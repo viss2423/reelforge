@@ -183,15 +183,15 @@ function SoundRow({
       Match cuts
     </Button>
   )
-  const lead = 'grid size-11 shrink-0 place-items-center rounded-full transition-colors'
+  const lead = 'grid size-10 shrink-0 place-items-center rounded-md transition-colors duration-100'
   return (
     <li
-      className="flex flex-col border-b border-line/60 py-1.5 last:border-b-0"
+      className="flex flex-col border-b border-line py-1.5 last:border-b-0"
       data-testid="trending-sound"
     >
       <div className="flex items-center gap-2.5">
         {compact ? (
-          <span className={cn(lead, 'bg-accent/10 text-accent')} aria-hidden>
+          <span className={cn(lead, 'bg-surface-2 text-muted')} aria-hidden>
             <TrendingUp size={18} />
           </span>
         ) : previewEnabled ? (
@@ -230,10 +230,10 @@ function SoundRow({
           </a>
         )}
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-sm font-semibold">
+          <p className="flex items-center gap-1.5 text-small font-medium">
             <span className="truncate">{sound.title}</span>
             {sound.fresh && (
-              <span className="shrink-0 rounded-full bg-accent/15 px-1.5 text-[11px] font-semibold text-accent">
+              <span className="shrink-0 rounded-sm bg-surface-3 px-1.5 text-label font-medium text-muted">
                 {freshness(sound)}
               </span>
             )}
@@ -257,7 +257,6 @@ function SoundRow({
           onClick={() => void similar()}
           data-testid="find-similar"
           aria-label={`Add a free track similar to ${sound.title}`}
-          className="rounded-full"
         >
           Similar
         </Button>
@@ -286,7 +285,7 @@ function SoundRow({
           No official preview.
           <button
             type="button"
-            className="min-h-8 font-semibold text-accent underline"
+            className="min-h-8 font-medium text-accent underline"
             onClick={() => void similar()}
           >
             Use the closest free match

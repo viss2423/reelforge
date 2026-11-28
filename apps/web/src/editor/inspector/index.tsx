@@ -6,7 +6,7 @@
  * 3. project settings and AI shortcuts when nothing is selected.
  */
 import { formatTimecode, type Clip } from '@reelforge/core'
-import { ChevronLeft, MousePointerClick, Wand2, Captions } from 'lucide-react'
+import { BrainCircuit, ChevronLeft, MousePointerClick, Captions } from 'lucide-react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { editorStore } from '@/state/editorStore.ts'
@@ -51,7 +51,7 @@ function Header({
   onBack?: () => void
 }) {
   return (
-    <header className="sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b border-line bg-surface/95 px-3 backdrop-blur">
+    <header className="sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b border-line bg-surface px-3">
       {onBack && (
         <IconButton
           size="sm"
@@ -61,7 +61,7 @@ function Header({
         />
       )}
       <div className="flex min-w-0 flex-col">
-        <h2 className="truncate text-[15px] font-semibold">{title}</h2>
+        <h2 className="truncate text-headline">{title}</h2>
         {subtitle && <span className="truncate text-xs text-muted tabular-nums">{subtitle}</span>}
       </div>
     </header>
@@ -112,14 +112,12 @@ function ProjectProperties() {
         </span>
       </Hint>
       <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
+        <Button
+          icon={<BrainCircuit size={16} strokeWidth={1.75} />}
           onClick={() => open(ROOT_PANEL.ai)}
-          className="panels-magic flex h-11 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold ring-1 ring-white/10"
         >
-          <Wand2 size={16} className="text-muted" />
-          Magic
-        </button>
+          AI
+        </Button>
         <Button icon={<Captions size={16} />} onClick={() => open(ROOT_PANEL.captions)}>
           Captions
         </Button>

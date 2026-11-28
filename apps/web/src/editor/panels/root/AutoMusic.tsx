@@ -5,17 +5,7 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack } from '@reelforge/core'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Copy,
-  Music,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Search,
-  Sparkles,
-  TrendingUp,
-} from 'lucide-react'
+import { Copy, Music, Pause, Play, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
@@ -85,8 +75,8 @@ function LicenceBadge({ track }: { track: Pick<LibraryTrack, 'licence'> }) {
     <span
       className={
         track.licence.attributionRequired
-          ? 'rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-semibold text-muted'
-          : 'rounded-md bg-success/15 px-1.5 py-0.5 text-[11px] font-semibold text-success'
+          ? 'rounded-sm bg-surface-3 px-1.5 py-0.5 text-label font-medium text-muted'
+          : 'rounded-sm bg-surface-3 px-1.5 py-0.5 text-label font-medium text-muted'
       }
       title={
         track.licence.attributionRequired ? 'Credit the artist in your caption' : 'No credit needed'
@@ -117,12 +107,12 @@ function TrackRow({
         type="button"
         aria-label={previewing ? `Stop preview of ${track.title}` : `Preview ${track.title}`}
         onClick={() => togglePreview(track.id)}
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-violet/20 text-muted"
+        className="grid size-10 shrink-0 place-items-center rounded-md bg-surface-2 text-fg hover:bg-surface-3"
       >
         {previewing ? <Pause size={18} /> : <Play size={18} />}
       </button>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-semibold">{track.title}</span>
+        <span className="truncate text-small font-medium">{track.title}</span>
         <span className="flex items-center gap-1.5 truncate text-xs text-muted">
           <span className="truncate">{track.artist || track.source}</span>
           {track.bpm !== undefined && (
@@ -204,24 +194,20 @@ export function AutoMusicSection() {
   return (
     <section
       aria-label="Auto music"
-      className="flex flex-col gap-3 rounded-3xl bg-surface-2 p-4"
+      className="flex flex-col gap-3 rounded-xl border border-line p-3"
       data-testid="auto-music-card"
     >
-      <div className="flex items-center gap-2.5">
-        <span className="grid size-9 place-items-center rounded-xl bg-accent/15 text-accent">
-          <Music size={18} />
-        </span>
+      <div className="flex items-center gap-3">
+        <Music size={20} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
         <div className="flex min-w-0 flex-col">
-          <h3 className="text-[17px] leading-tight font-semibold">Auto music</h3>
-          <p className="truncate text-sm text-muted">A free track, cut to your reel.</p>
+          <h3 className="text-headline">Match my reel</h3>
+          <p className="truncate text-small text-muted">A free track, cut to your reel</p>
         </div>
       </div>
       <Chips label="Vibe" options={MOOD_OPTIONS} value={mood} onChange={setMood} />
       <Button
         variant="primary"
-        size="lg"
         block
-        icon={<Sparkles size={18} />}
         loading={status !== undefined}
         onClick={() => void run()}
         data-testid="auto-music"
@@ -241,7 +227,7 @@ export function AutoMusicSection() {
         <div className="panels-enter flex flex-col gap-1" data-testid="auto-music-pick">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold">{result.pick.title}</span>
+              <span className="block truncate text-small font-medium">{result.pick.title}</span>
               <span className="block truncate text-xs text-muted">
                 {[
                   result.pick.artist,
@@ -282,7 +268,7 @@ export function AutoMusicSection() {
           maxLength={200}
           placeholder="Describe it: summer road trip, gym…"
           aria-label="Describe the vibe"
-          className="h-11 rounded-xl bg-surface px-3 text-sm ring-1 ring-line outline-none focus:ring-accent"
+          className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 outline-none focus:border-accent"
         />
         <Toggle
           label="Duck under speech"
@@ -308,13 +294,13 @@ function TrendingHint({ hint }: { hint: { title: string; bpm?: number; url?: str
   }
   return (
     <div
-      className="flex items-center gap-2 rounded-2xl bg-surface py-1.5 pr-1.5 pl-3"
+      className="flex items-center gap-2 rounded-lg bg-surface-2 py-1.5 pr-1.5 pl-3"
       data-testid="trending-hint"
     >
-      <TrendingUp size={16} className="shrink-0 text-accent" />
+      <TrendingUp size={16} className="shrink-0 text-muted" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[11px] text-muted">Template sound · add when posting</span>
-        <span className="truncate text-sm font-semibold">{text}</span>
+        <span className="text-xs text-muted">Template sound · add when posting</span>
+        <span className="truncate text-small font-medium">{text}</span>
       </span>
       <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={() => void copy()}>
         Copy
@@ -373,7 +359,7 @@ export function MusicLibrarySection() {
 
   return (
     <Section title="Royalty-free library">
-      <div className="flex h-11 items-center gap-2 rounded-xl bg-surface-2 pr-1 pl-3 ring-1 ring-transparent focus-within:ring-accent">
+      <div className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent">
         <Search size={16} className="shrink-0 text-muted" />
         <input
           type="search"
@@ -381,7 +367,7 @@ export function MusicLibrarySection() {
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search title, genre…"
           aria-label="Search music"
-          className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none"
+          className="h-full min-w-0 flex-1 bg-transparent outline-none"
         />
         <select
           aria-label="Tempo"
@@ -389,7 +375,7 @@ export function MusicLibrarySection() {
           onChange={(e) =>
             setBpm(BPM_OPTIONS.find((o) => o.value === e.target.value)?.value ?? 'any')
           }
-          className="h-9 shrink-0 rounded-lg bg-surface-3 px-2 text-xs font-semibold"
+          className="h-9 shrink-0 rounded-md bg-surface-3 px-2 text-xs font-medium"
         >
           {BPM_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -405,7 +391,7 @@ export function MusicLibrarySection() {
         onChange={(m) => setMood(m === mood ? undefined : m)}
       />
       {!enabled ? (
-        <p className="py-6 text-center text-sm text-muted">Pick a mood or search.</p>
+        <p className="py-6 text-center text-small text-muted">Pick a mood or search.</p>
       ) : search.isPending ? (
         <div className="flex justify-center py-4">
           <Spinner />
@@ -424,7 +410,9 @@ export function MusicLibrarySection() {
           ))}
         </ul>
       )}
-      <p className="text-xs text-muted">Free to use: CC0 and CC BY. Credits go in your caption.</p>
+      <p className="text-small text-muted">
+        Free to use: CC0 and CC BY. Credits go in your caption.
+      </p>
     </Section>
   )
 }

@@ -119,8 +119,8 @@ export function Toggle({
       className="flex min-h-11 w-full items-center justify-between gap-3 text-left disabled:opacity-50"
     >
       <span className="flex flex-col">
-        <span className="text-[15px]">{label}</span>
-        {description && <span className="text-xs text-muted">{description}</span>}
+        <span>{label}</span>
+        {description && <span className="text-small text-muted">{description}</span>}
       </span>
       <span
         aria-hidden
@@ -223,7 +223,7 @@ export function Tile({
     >
       <span
         className={cn(
-          'relative grid w-full place-items-center overflow-hidden rounded-xl bg-surface-2 ring-2 transition-shadow',
+          'relative grid w-full place-items-center overflow-hidden rounded-md bg-surface-2 ring-2 transition-shadow duration-150',
           aspect === 'square' && 'aspect-square',
           aspect === 'portrait' && 'aspect-[9/16]',
           aspect === 'wide' && 'aspect-[16/10]',
@@ -238,7 +238,12 @@ export function Tile({
         )}
         {badge}
       </span>
-      <span className={cn('truncate text-xs', selected ? 'font-semibold text-fg' : 'text-muted')}>
+      <span
+        className={cn(
+          'line-clamp-2 text-xs leading-4',
+          selected ? 'font-medium text-fg' : 'text-muted',
+        )}
+      >
         {label}
       </span>
     </button>
@@ -303,7 +308,7 @@ export function SecondsSlider({
 
 /** Empty / guidance message inside a panel. */
 export function Hint({ children }: { children: ReactNode }) {
-  return <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-sm text-muted">{children}</p>
+  return <p className="rounded-lg bg-surface-2 px-3 py-2.5 text-small text-muted">{children}</p>
 }
 
 /** Horizontal chip list (single choice). */
@@ -335,10 +340,10 @@ export function Chips<T extends string>({
             onChange(o.value)
           }}
           className={cn(
-            'h-9 shrink-0 rounded-full border px-3.5 text-sm font-semibold whitespace-nowrap',
+            'h-9 shrink-0 rounded-md border px-3 text-small font-medium whitespace-nowrap transition-colors duration-150',
             o.value === value
-              ? 'border-accent bg-accent text-accent-fg'
-              : 'border-line bg-surface-2 text-fg hover:bg-surface-3',
+              ? 'border-accent bg-accent-soft text-fg'
+              : 'border-line bg-surface-2 text-muted hover:text-fg',
           )}
         >
           {o.label}
@@ -381,7 +386,7 @@ export function Advanced({
           openState.set(key, !open)
           setOpen(!open)
         }}
-        className="-mx-2 flex min-h-11 items-center gap-1.5 self-start rounded-xl px-2 text-sm font-semibold text-muted hover:text-fg"
+        className="-mx-2 flex min-h-11 items-center gap-1.5 self-start rounded-lg px-2 text-small font-medium text-muted hover:text-fg"
       >
         <ChevronDown
           size={16}
@@ -469,17 +474,17 @@ export function ChoiceTiles<T extends string>({
             onClick={() => pick(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              'flex min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-center transition-[background-color,box-shadow,color] duration-200 disabled:opacity-40',
+              'flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center transition-[background-color,box-shadow,color] duration-150 disabled:opacity-40',
               size === 'md' ? 'min-h-[4.25rem] py-2' : 'min-h-14 py-1.5',
               on
-                ? 'bg-accent/15 text-fg ring-2 ring-accent'
+                ? 'bg-accent-soft text-fg ring-1 ring-accent'
                 : 'bg-surface-2 text-muted hover:text-fg',
             )}
           >
-            <span className={cn('grid place-items-center', on && 'text-accent')} aria-hidden>
+            <span className={cn('grid place-items-center', on && 'text-fg')} aria-hidden>
               {o.icon}
             </span>
-            <span className="line-clamp-2 max-w-full text-xs leading-tight font-semibold">
+            <span className="line-clamp-2 max-w-full text-xs leading-tight font-medium">
               {o.label}
             </span>
             {o.meta !== undefined && (
@@ -498,10 +503,7 @@ export function ChoiceTiles<T extends string>({
 export function ValueBubble({ value, label }: { value: string; label: string }) {
   return (
     <div className="flex justify-center" aria-hidden>
-      <span
-        className="rounded-full bg-surface-2 px-4 py-1.5 text-2xl font-semibold tabular-nums"
-        title={label}
-      >
+      <span className="text-title tabular-nums" title={label}>
         {value}
       </span>
     </div>
@@ -563,8 +565,8 @@ export function SwatchPicker({
               aria-pressed={on}
               onClick={() => pick(c)}
               className={cn(
-                'size-9 shrink-0 rounded-full ring-1 ring-white/15 transition-transform duration-150 active:scale-90',
-                on && 'ring-2 ring-accent ring-offset-2 ring-offset-surface',
+                'size-9 shrink-0 rounded-full ring-1 ring-line-strong transition-transform duration-100 active:scale-90',
+                on && 'ring-2 ring-fg ring-offset-2 ring-offset-surface',
               )}
               style={{ background: c }}
             />
@@ -576,8 +578,8 @@ export function SwatchPicker({
           aria-expanded={custom}
           onClick={() => setCustom(!custom)}
           className={cn(
-            'relative size-9 shrink-0 rounded-full ring-1 ring-white/15',
-            (custom || !known) && 'ring-2 ring-accent ring-offset-2 ring-offset-surface',
+            'relative size-9 shrink-0 rounded-full ring-1 ring-line-strong',
+            (custom || !known) && 'ring-2 ring-fg ring-offset-2 ring-offset-surface',
           )}
           style={{
             background: 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)',

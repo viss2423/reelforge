@@ -1,5 +1,5 @@
 /**
- * Running Magic tasks as slim rows pinned to the top of the panel: live progress with
+ * Running AI tasks as slim rows pinned to the top of the panel: live progress with
  * cancel, the result to apply or discard, or the error with Retry. Each row carries
  * `data-testid="task-<id>"` like the full TaskCard does, and stays the same element as the
  * task moves from running to its outcome.
@@ -16,8 +16,8 @@ function Running({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
   return (
     <>
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm">
-          <span className="font-semibold">{t.label}</span>
+        <span className="min-w-0 flex-1 truncate text-small">
+          <span className="font-medium">{t.label}</span>
           <span className="text-muted"> · {t.message}</span>
         </span>
         <span className="text-xs text-muted tabular-nums">{pct}%</span>
@@ -56,8 +56,8 @@ function Outcome({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
       ) : (
         <AlertTriangle size={18} className="shrink-0 text-danger" />
       )}
-      <span className="flex min-w-0 flex-1 flex-col text-sm">
-        <span className="truncate font-semibold">
+      <span className="flex min-w-0 flex-1 flex-col text-small">
+        <span className="truncate font-medium">
           {review ? t.review?.summary : `${t.label} failed`}
         </span>
         {detail && <span className="truncate text-xs text-muted">{detail}</span>}
@@ -89,8 +89,8 @@ function TaskRow({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
   return (
     <li
       className={cn(
-        'flex flex-col gap-1.5 rounded-2xl py-2 pl-3',
-        running ? 'bg-surface-2 pr-1' : review ? 'bg-accent/10 pr-2' : 'bg-danger/10 pr-2',
+        'flex flex-col gap-1.5 rounded-lg py-2 pl-3',
+        running ? 'bg-surface-2 pr-1' : review ? 'bg-accent-soft pr-2' : 'bg-danger/10 pr-2',
       )}
       data-testid={`task-${t.id}`}
       role={running ? undefined : review ? 'status' : 'alert'}
@@ -107,8 +107,8 @@ export function TaskStrip({ tasks = aiTasks }: { tasks?: AiTasks }) {
   if (active.length === 0) return null
   return (
     <ul
-      aria-label="Magic tasks"
-      className="sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-1.5 bg-surface/95 px-4 pt-3 pb-2 backdrop-blur-md"
+      aria-label="AI tasks"
+      className="sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-1.5 border-b border-line bg-surface px-4 pt-3 pb-2"
     >
       {active.map((t) => (
         <TaskRow key={t.id} t={t} tasks={tasks} />
