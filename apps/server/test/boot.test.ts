@@ -1,5 +1,6 @@
 import https from 'node:https'
 import http from 'node:http'
+import http2 from 'node:http2'
 import os from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config.ts'
@@ -95,6 +96,85 @@ describe.skipIf(!tools)('boot smoke test', () => {
     expect(ok.status).toBe(200)
     expect(JSON.parse(ok.body)).toEqual([])
     agent.destroy()
+  })
+
+  it('negotiates HTTP/2 (ALPN h2) and still upgrades the event socket over HTTP/1.1', async () => {
+    const token = server.auth.issue('h2-test').token
+    const session = http2.connect(`https://localhost:${server.httpsPort}`, { ca: server.caPem })
+    try {
+      const { status, body, encoding } = await new Promise<{
+        status: number
+        body: string
+        encoding: string | undefined
+      }>((resolve, reject) => {
+        const req = session.request({
+          ':path': '/api/projects',
+          authorization: `Bearer ${token}`,
+        })
+        let status = 0
+        let encoding: string | undefined
+        let body = ''
+        req.on('response', (h) => {
+          status = Number(h[':status'])
+          encoding = h['content-encoding'] as string | undefined
+        })
+        req.setEncoding('utf8')
+        req.on('data', (c: string) => (body += c))
+        req.on('end', () => resolve({ status, body, encoding }))
+        req.on('error', reject)
+        req.end()
+      })
+      expect(session.alpnProtocol).toBe('h2')
+      expect(status).toBe(200)
+      expect(encoding).toBeUndefined()
+      expect(JSON.parse(body)).toEqual([])
+    } finally {
+      session.close()
+    }
+    // a raw HTTP/1.1 upgrade (what browsers do for WebSockets) on the same TLS port
+    const hello = await new Promise<{ type: string; build?: string }>((resolve, reject) => {
+      const req = https.request({
+        host: 'localhost',
+        port: server.httpsPort,
+        path: `/api/events?token=${encodeURIComponent(token)}`,
+        ca: server.caPem,
+        ALPNProtocols: ['http/1.1'],
+        headers: {
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        },
+      })
+      req.on('upgrade', (res, socket, head) => {
+        expect(res.statusCode).toBe(101)
+        let buf = head
+        const tryParse = (): void => {
+          // first server frame: unmasked text, 7-bit or 16-bit length
+          if (buf.length < 2) return
+          let len = buf[1]! & 0x7f
+          let off = 2
+          if (len === 126) {
+            if (buf.length < 4) return
+            len = buf.readUInt16BE(2)
+            off = 4
+          }
+          if (buf.length < off + len) return
+          socket.destroy()
+          resolve(JSON.parse(buf.subarray(off, off + len).toString('utf8')))
+        }
+        socket.on('data', (d: Buffer) => {
+          buf = Buffer.concat([buf, d])
+          tryParse()
+        })
+        tryParse()
+      })
+      req.on('response', (res) => reject(new Error(`no upgrade: ${res.statusCode}`)))
+      req.on('error', reject)
+      req.end()
+    })
+    expect(hello.type).toBe('hello')
+    expect(hello.build).toBe(server.build.sha)
   })
 
   it('serves the landing page, CA and redirects on plain HTTP', async () => {

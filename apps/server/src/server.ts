@@ -269,6 +269,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       urls,
       tailscale: () => detectTailscale(),
       https: { key: tls.key, cert: tls.cert },
+      http2: config.http2,
     })
     cleanup.push(() => app.close())
     httpsPort = await listen(app, config.httpsPort, config.host)

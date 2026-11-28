@@ -44,6 +44,8 @@ export interface AppDeps {
   tailscale?: () => Promise<TailscaleStatus>
   /** TLS material; omitted → plain HTTP (tests). */
   https?: { key: string; cert: string }
+  /** Serve HTTP/2 (with HTTP/1.1 fallback) over TLS; default on. */
+  http2?: boolean
   /** WebSocket heartbeat interval (ms). */
   heartbeatMs?: number
 }

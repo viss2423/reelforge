@@ -68,6 +68,8 @@ export interface Config {
   jamendoClientId: string | undefined
   /** Local trend engine (src/trends). */
   trends: TrendsConfig
+  /** HTTP/2 with HTTP/1.1 fallback on the HTTPS port (REELFORGE_HTTP2, default on). */
+  http2: boolean
 }
 
 const DURATION = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?$/i
@@ -156,6 +158,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     musicOnline: bool(pick(env, 'MUSIC_ONLINE'), true),
     jamendoClientId: pick(env, 'JAMENDO_CLIENT_ID'),
     trends: trendsConfig(env, packsUrl),
+    http2: bool(pick(env, 'HTTP2'), true),
   })
 }
 
