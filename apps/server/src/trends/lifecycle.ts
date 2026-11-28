@@ -53,7 +53,8 @@ export interface Life {
   firstSeen: string
 }
 
-export type LiveSignal = TrendSignal & Life & { /** No source reports it any more. */ decaying?: boolean }
+export type LiveSignal = TrendSignal &
+  Life & { /** No source reports it any more. */ decaying?: boolean }
 
 const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x))
 
@@ -72,7 +73,9 @@ export const lifecycleOf = (
   const rankDelta = ref ? ref.rank - rank : undefined
   const last = points.slice(-3).map((p) => p.rank)
   const recentUp =
-    last.length >= 2 ? last.at(-2)! >= last.at(-1)! && last.at(-1)! >= rank : rankDelta !== undefined
+    last.length >= 2
+      ? last.at(-2)! >= last.at(-1)! && last.at(-1)! >= rank
+      : rankDelta !== undefined
   const fallingStreak =
     last.length >= 3 && last[0]! < last[1]! && last[1]! < last[2]! && last[2]! < rank
   const growth = s.growth ?? 0

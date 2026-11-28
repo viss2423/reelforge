@@ -29,14 +29,26 @@ describe('reel filter and niches', () => {
       ['weather cork', 'weather'],
       ['euromillions results', 'lottery'],
     ] as const
-    for (const [t, reason] of drop) expect(classifyTopic(t), t).toMatchObject({ reelable: false, reason })
-    for (const t of ['grand theft auto vi', 'christmas nails', 'strictly come dancing week 10', 'black friday'])
+    for (const [t, reason] of drop)
+      expect(classifyTopic(t), t).toMatchObject({ reelable: false, reason })
+    for (const t of [
+      'grand theft auto vi',
+      'christmas nails',
+      'strictly come dancing week 10',
+      'black friday',
+    ])
       expect(classifyTopic(t).reelable, t).toBe(true)
     // A short name is judged with its headlines; a source's own category counts too.
-    expect(classifyTopic('ger brennan', 'Ger Brennan named new minister for sport').reelable).toBe(false)
+    expect(classifyTopic('ger brennan', 'Ger Brennan named new minister for sport').reelable).toBe(
+      false,
+    )
     expect(classifyTopic('bird photography', '', 'politics').reelable).toBe(false)
     // Sports fixtures stay but count less.
-    expect(classifyTopic('wales vs japan')).toMatchObject({ reelable: true, reason: 'sports', factor: 0.6 })
+    expect(classifyTopic('wales vs japan')).toMatchObject({
+      reelable: true,
+      reason: 'sports',
+      factor: 0.6,
+    })
   })
 
   it('tags niches from words and source categories', () => {
@@ -74,13 +86,20 @@ describe('reel filter and niches', () => {
       ],
       new Date('2026-11-28T12:00:00Z'),
     )
-    expect(filtered).toEqual([{ text: 'black friday deals on tvs', reason: 'deals', source: 'google-trends' }])
+    expect(filtered).toEqual([
+      { text: 'black friday deals on tvs', reason: 'deals', source: 'google-trends' },
+    ])
     const topic = (t: string) => signals.find((s) => s.kind === 'topic' && s.text === t)
     expect(topic('christmas cookie recipe')?.niches).toContain('food')
     // A charting artist's name is music.
     expect(topic('duran duran')?.niches).toContain('music')
     const sound = signals.find((s) => s.kind === 'sound')!
-    expect(sound).toMatchObject({ growth: 0.2, climb: 6, niches: ['music'], meta: { link: 'https://open.spotify.com/track/x' } })
+    expect(sound).toMatchObject({
+      growth: 0.2,
+      climb: 6,
+      niches: ['music'],
+      meta: { link: 'https://open.spotify.com/track/x' },
+    })
   })
 })
 
@@ -98,7 +117,9 @@ describe('lifecycle', () => {
     expect(rising).toMatchObject({ lifecycle: 'rising', rankDelta: 8 })
     expect(rising.velocity).toBeGreaterThan(0)
     // Source-reported growth alone is enough (kworb +12 %/day).
-    expect(lifecycleOf({ ...two, growth: 0.12 }, 30, pts(30, 30), now - 3 * 24 * H, now).lifecycle).toBe('rising')
+    expect(
+      lifecycleOf({ ...two, growth: 0.12 }, 30, pts(30, 30), now - 3 * 24 * H, now).lifecycle,
+    ).toBe('rising')
     expect(lifecycleOf(two, 3, pts(3, 2, 3), now - 3 * 24 * H, now).lifecycle).toBe('peaking')
     const fading = lifecycleOf(two, 25, pts(10, 15, 20), now - 3 * 24 * H, now)
     expect(fading.lifecycle).toBe('fading')
@@ -106,16 +127,35 @@ describe('lifecycle', () => {
   })
 
   it('boosts rising items, and decays items that left every source', () => {
-    const sig = (text: string, weight: number): TrendSignal => ({ kind: 'topic', text, weight, sources: ['google-trends'] })
+    const sig = (text: string, weight: number): TrendSignal => ({
+      kind: 'topic',
+      text,
+      weight,
+      sources: ['google-trends'],
+    })
     const history = new Map([['topic:climber', pts(30, 20, 9)]])
     const seen = new Map([
       [
         'topic:gone yesterday',
-        { kind: 'topic' as const, key: 'gone yesterday', firstSeen: now - 3 * 24 * H, lastSeen: now - 24 * H, lastWeight: 0.8, signal: sig('gone yesterday', 0.8) },
+        {
+          kind: 'topic' as const,
+          key: 'gone yesterday',
+          firstSeen: now - 3 * 24 * H,
+          lastSeen: now - 24 * H,
+          lastWeight: 0.8,
+          signal: sig('gone yesterday', 0.8),
+        },
       ],
       [
         'topic:gone last week',
-        { kind: 'topic' as const, key: 'gone last week', firstSeen: now - 12 * 24 * H, lastSeen: now - 10 * 24 * H, lastWeight: 0.8, signal: sig('gone last week', 0.8) },
+        {
+          kind: 'topic' as const,
+          key: 'gone last week',
+          firstSeen: now - 12 * 24 * H,
+          lastSeen: now - 10 * 24 * H,
+          lastWeight: 0.8,
+          signal: sig('gone last week', 0.8),
+        },
       ],
     ])
     const out = applyLifecycle([sig('steady one', 1), sig('climber', 0.9)], history, seen, now)
@@ -132,19 +172,35 @@ describe('snapshot store', () => {
     const db = new SnapshotStore(':memory:')
     try {
       const t0 = Date.parse('2026-11-01T00:00:00Z')
-      const item = { kind: 'sound' as const, title: 'Babydoll (Sped Up)', weight: 1, value: 1000, meta: { artist: 'Jamie Miller' } }
+      const item = {
+        kind: 'sound' as const,
+        title: 'Babydoll (Sped Up)',
+        weight: 1,
+        value: 1000,
+        meta: { artist: 'Jamie Miller' },
+      }
       expect(itemKey(item)).toBe('jamie miller babydoll')
       db.recordBatch({ source: 'kworb', region: 'IE', at: t0, items: [item] })
-      db.recordBatch({ source: 'kworb', region: 'IE', at: t0 + 24 * H, items: [{ ...item, value: 1500 }] })
+      db.recordBatch({
+        source: 'kworb',
+        region: 'IE',
+        at: t0 + 24 * H,
+        items: [{ ...item, value: 1500 }],
+      })
       expect(db.latestBatches()).toHaveLength(1)
       expect(db.latestBatches()[0]!.items[0]!.value).toBe(1500)
       expect(db.lastFetches().get('kworb@IE')).toBe(t0 + 24 * H)
-      expect(db.itemHistory('kworb', 'IE', 'jamie miller babydoll', 0).map((r) => r.value)).toEqual([1000, 1500])
+      expect(db.itemHistory('kworb', 'IE', 'jamie miller babydoll', 0).map((r) => r.value)).toEqual(
+        [1000, 1500],
+      )
       const s: TrendSignal = { kind: 'sound', text: 'babydoll', weight: 1, sources: ['kworb'] }
       db.markSeen('IE', t0, [s])
       db.markSeen('IE', t0 + 24 * H, [s])
       db.recordSignals('IE', t0, [s])
-      expect(db.seen('IE', 0).get('sound:babydoll')).toMatchObject({ firstSeen: t0, lastSeen: t0 + 24 * H })
+      expect(db.seen('IE', 0).get('sound:babydoll')).toMatchObject({
+        firstSeen: t0,
+        lastSeen: t0 + 24 * H,
+      })
       expect(db.history('IE', 0).get('sound:babydoll')).toEqual([{ at: t0, rank: 1, weight: 1 }])
       db.prune(t0 + 40 * 24 * H)
       expect(db.itemHistory('kworb', 'IE', 'jamie miller babydoll', 0)).toEqual([])
@@ -245,7 +301,9 @@ describe('freshness loop', () => {
       const n2 = await t.service.fetchDue(signal)
       const ids = t.calls.slice(before).map((u) => new URL(u).host)
       expect(n2).toBe(7)
-      expect(new Set(ids)).toEqual(new Set(['trends.google.com', 'news.google.com', 'public.api.bsky.app']))
+      expect(new Set(ids)).toEqual(
+        new Set(['trends.google.com', 'news.google.com', 'public.api.bsky.app']),
+      )
       // Switching a source off in Settings stops it.
       t.service.setSettings({ disabledSources: ['bluesky'] })
       t.clock.now = new Date(t.clock.now.getTime() + 2 * 60 * 60_000)
@@ -312,7 +370,11 @@ describe('freshness loop', () => {
       expect(items.length).toBeGreaterThan(before)
       expect(items.some((i) => i.micro && i.trend === target.text)).toBe(true)
       const idea = t.service.state.ideas.find((i) => i.topic === target.text)
-      expect(idea?.hooks).toEqual(['Everyone is posting this', 'I tried the trend', 'Wait for the drop'])
+      expect(idea?.hooks).toEqual([
+        'Everyone is posting this',
+        'I tried the trend',
+        'Wait for the drop',
+      ])
       expect(t.service.summary().llmBudget).toEqual({ microToday: 1, microMax: MICRO_PER_DAY })
       // Same trend: not again within 72 h; and nothing within 2 h of the last run.
       expect(t.service.nextMicroTrend()).toBeUndefined()

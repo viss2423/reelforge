@@ -22,7 +22,10 @@ export const bundledPacks = async () => {
 export const FIXTURE_URLS: Array<[RegExp, string]> = [
   [/trends\.google\.com\/trending\/rss\?geo=IE/, 'google-trends-ie.xml'],
   [/trends\.google\.com\/trending\/rss/, 'google-trends-us.xml'],
-  [/wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top-per-country/, 'wikipedia-top-per-country-ie.json'],
+  [
+    /wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top-per-country/,
+    'wikipedia-top-per-country-ie.json',
+  ],
   [/wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top\//, 'wikipedia-top.json'],
   [/kworb\.net\/spotify\/country\/[a-z]{2}_daily\.html/, 'kworb-ie-daily.html'],
   [/news\.google\.com\/rss/, 'google-news-ie.xml'],

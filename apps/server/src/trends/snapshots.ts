@@ -108,7 +108,8 @@ export class SnapshotStore {
       history: p(
         'SELECT kind, key, rank, weight, at FROM signal_history WHERE scope = ? AND at >= ? ORDER BY at',
       ),
-      upsertSeen: p(`INSERT INTO signal_seen (scope, kind, key, first_seen, last_seen, last_weight, data)
+      upsertSeen:
+        p(`INSERT INTO signal_seen (scope, kind, key, first_seen, last_seen, last_weight, data)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (scope, kind, key) DO UPDATE SET last_seen = excluded.last_seen,
           last_weight = excluded.last_weight, data = excluded.data`),
@@ -160,7 +161,9 @@ export class SnapshotStore {
   /** `source@region` → time of its last fetch (ms). */
   lastFetches(): Map<string, number> {
     return new Map(
-      this.#s.lastFetch!.all().map((r) => [`${String(r.source)}@${String(r.region)}`, Number(r.at)]),
+      this.#s
+        .lastFetch!.all()
+        .map((r) => [`${String(r.source)}@${String(r.region)}`, Number(r.at)]),
     )
   }
 

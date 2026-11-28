@@ -105,7 +105,10 @@ describe('TrendsService', () => {
         ['instagram', 'disabled'],
       ])
       // Opt-in source: off until switched on, with the reason shown.
-      expect(state.sources.find((s) => s.id === 'instagram')).toMatchObject({ off: true, optIn: true })
+      expect(state.sources.find((s) => s.id === 'instagram')).toMatchObject({
+        off: true,
+        optIn: true,
+      })
       const snap = t.packs.snapshot
       const live = snap.manifests.find((m) => m.id === 'trending-live')
       expect(live?.templates.length).toBeGreaterThan(0)

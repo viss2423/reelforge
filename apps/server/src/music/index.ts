@@ -179,8 +179,13 @@ export class MusicService {
     const { tracks, warnings } = await this.library.search(
       {
         terms,
-        tags: [...(genre ? [genre.toLowerCase()] : []), ...(profile?.tags.slice(0, 2) ?? [])],
+        tags: [
+          ...(genre ? [genre.toLowerCase()] : []),
+          ...(r.sound?.tags?.slice(0, 1) ?? []),
+          ...(profile?.tags.slice(0, 2) ?? []),
+        ],
         instrumental: r.hasSpeech,
+        bpm: r.targetBpm ?? (r.sound?.bpm || undefined),
         limit: 20,
       },
       opts.signal ? { signal: opts.signal } : {},

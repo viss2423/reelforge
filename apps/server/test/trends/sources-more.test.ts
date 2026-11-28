@@ -118,15 +118,31 @@ describe('new trend sources (fixtures)', () => {
     expect(items[0]).toMatchObject({ kind: 'sound', title: 'Last Christmas', value: 51234 })
     expect(keys[0]).toContain('country=Ireland')
     expect(keys[0]).not.toContain('SECRET')
-    expect(parseLastfmTags(fixture('lastfm-toptags.json'))).toEqual(['christmas', 'pop', '80s', 'synthpop'])
+    expect(parseLastfmTags(fixture('lastfm-toptags.json'))).toEqual([
+      'christmas',
+      'pop',
+      '80s',
+      'synthpop',
+    ])
     expect(() => parseLastfmGeo('{"error":10,"message":"Invalid API key"}')).toThrow(/Invalid/)
   })
 
   it('GetSongBPM + Last.fm tags enrich sounds (metadata only), keyless → untouched', async () => {
-    expect(parseGetSongBpm(fixture('getsongbpm-search.json'), { title: 'last christmas', artist: 'Wham!' })).toEqual({ bpm: 107, key: 'D' })
+    expect(
+      parseGetSongBpm(fixture('getsongbpm-search.json'), {
+        title: 'last christmas',
+        artist: 'Wham!',
+      }),
+    ).toEqual({ bpm: 107, key: 'D' })
     expect(parseGetSongBpm('{"search":{"error":"no result"}}', { title: 'x' })).toEqual({})
     const sounds = (): TrendSignal[] => [
-      { kind: 'sound', text: 'last christmas', weight: 1, sources: ['kworb'], meta: { artist: 'Wham!' } },
+      {
+        kind: 'sound',
+        text: 'last christmas',
+        weight: 1,
+        sources: ['kworb'],
+        meta: { artist: 'Wham!' },
+      },
     ]
     const none = sounds()
     expect(await enrichSounds(fixtureCtx(), none)).toBe(0)
@@ -134,7 +150,11 @@ describe('new trend sources (fixtures)', () => {
     const s = sounds()
     const n = await enrichSounds(fixtureCtx({ keys: { getsongbpm: 'k', lastfm: 'k' } }), s)
     expect(n).toBe(1)
-    expect(s[0]!.meta).toMatchObject({ bpm: 107, key: 'D', tags: ['christmas', 'pop', '80s', 'synthpop'] })
+    expect(s[0]!.meta).toMatchObject({
+      bpm: 107,
+      key: 'D',
+      tags: ['christmas', 'pop', '80s', 'synthpop'],
+    })
   })
 
   it('Pinterest: needs a token; growing keywords for the GB+IE group with growth', async () => {

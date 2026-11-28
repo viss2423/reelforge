@@ -199,10 +199,7 @@ const maxOf = (a: number | undefined, b: number | undefined): number | undefined
  * on two services beats one charting on one) and are normalised to 0..1 per kind. Topics
  * that are not reel material (politics, crime, injuries, deals…) are filtered out.
  */
-export const extractDetailed = (
-  bySource: readonly SourceBatch[],
-  now: Date,
-): Extraction => {
+export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Extraction => {
   const acc = new Map<string, Acc>()
   const filtered: Extraction['filtered'] = []
   const add = (
@@ -263,7 +260,11 @@ export const extractDetailed = (
       if (item.kind === 'topic') {
         const verdict = classifyTopic(item.title, item.text ?? '', item.category)
         if (!verdict.reelable) {
-          filtered.push({ text: normalize(item.title), reason: verdict.reason ?? 'filtered', source })
+          filtered.push({
+            text: normalize(item.title),
+            reason: verdict.reason ?? 'filtered',
+            source,
+          })
           continue
         }
         add('topic', normalize(item.title), w * verdict.factor, source, {

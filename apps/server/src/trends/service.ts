@@ -587,7 +587,9 @@ export class TrendsService {
           t - b.at <= BATCH_MAX_AGE,
       )
     const scopes = ['ALL', ...this.regions.map((r) => r.code)]
-    const extracted = new Map(scopes.map((s) => [s, extractDetailed(this.#batchesFor(s, batches), now)]))
+    const extracted = new Map(
+      scopes.map((s) => [s, extractDetailed(this.#batchesFor(s, batches), now)]),
+    )
     // Tempo/key/tags for the blended top sounds (cached for weeks), copied to every scope.
     const all = extracted.get('ALL')!
     await enrichSounds(
@@ -690,7 +692,11 @@ export class TrendsService {
     if (!q || this.#running || this.#busy() || this.stale()) return
     const trend = this.nextMicroTrend()
     if (!trend) return
-    q.enqueue('trends', { mode: 'micro', kind: trend.kind, text: trend.text } satisfies TrendsJobPayload)
+    q.enqueue('trends', {
+      mode: 'micro',
+      kind: trend.kind,
+      text: trend.text,
+    } satisfies TrendsJobPayload)
   }
 
   /**
@@ -746,12 +752,7 @@ export class TrendsService {
     }
     if (trend.kind === 'sound')
       gen.templates.push(
-        ...remixTemplates(
-          cat,
-          [trend, ...signals.filter((s) => s.kind !== 'sound')],
-          taken,
-          1,
-        ),
+        ...remixTemplates(cat, [trend, ...signals.filter((s) => s.kind !== 'sound')], taken, 1),
       )
     const llmMs = Math.round(performance.now() - t0)
     progress(0.5, 'Validating')
@@ -771,15 +772,19 @@ export class TrendsService {
       count: budget.count + 1,
       lastAt: now.toISOString(),
       done: Object.fromEntries(
-        Object.entries({ ...budget.done, [`${trend.kind}:${trend.text}`]: now.toISOString() }).filter(
-          ([, at]) => now.getTime() - Date.parse(at) < MICRO_REPEAT_MS,
-        ),
+        Object.entries({
+          ...budget.done,
+          [`${trend.kind}:${trend.text}`]: now.toISOString(),
+        }).filter(([, at]) => now.getTime() - Date.parse(at) < MICRO_REPEAT_MS),
       ),
     }
     this.#state.ms = { ...this.#state.ms, microLlm: llmMs }
     if (gen.errors.length) this.#state.llm = { ...this.#state.llm, errors: gen.errors }
     await this.#save()
-    this.#o.log.info({ trend: trend.text, items: gen.templates.length, ms: llmMs }, 'trend micro-run')
+    this.#o.log.info(
+      { trend: trend.text, items: gen.templates.length, ms: llmMs },
+      'trend micro-run',
+    )
     return this.#state
   }
 
@@ -802,7 +807,14 @@ export class TrendsService {
     return new Set<string>(
       previous
         ? (
-            ['captionStyles', 'textPresets', 'templates', 'filters', 'animations', 'effects'] as const
+            [
+              'captionStyles',
+              'textPresets',
+              'templates',
+              'filters',
+              'animations',
+              'effects',
+            ] as const
           ).flatMap((c) => (previous[c] as Array<{ id: string }>).map((i) => i.id))
         : [],
     )
@@ -1272,8 +1284,7 @@ export interface TrendsSummary {
 }
 
 export type TrendsJobPayload =
-  | { mode?: 'full' }
-  | { mode: 'micro'; kind: TrendSignal['kind']; text: string }
+  { mode?: 'full' } | { mode: 'micro'; kind: TrendSignal['kind']; text: string }
 
 /** The `trends` job: a full run or one micro-run, low priority, in the AI resource class. */
 export const trendsJob = (service: () => TrendsService | undefined): JobDefinition => ({
@@ -1294,4 +1305,3 @@ export const trendsJob = (service: () => TrendsService | undefined): JobDefiniti
     return { generatedAt: state.generatedAt, items: state.items.length, ms: state.ms }
   },
 })
-

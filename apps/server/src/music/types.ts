@@ -14,6 +14,8 @@ export interface SourceQuery {
   tags: string[]
   /** Ask for instrumentals (speech on the reel). */
   instrumental?: boolean
+  /** Tempo to lean towards (a trending sound's BPM), where a catalogue can filter by it. */
+  bpm?: number | undefined
   limit: number
 }
 
