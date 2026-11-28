@@ -117,7 +117,7 @@ function TrackRow({
         type="button"
         aria-label={previewing ? `Stop preview of ${track.title}` : `Preview ${track.title}`}
         onClick={() => togglePreview(track.id)}
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-violet/20 text-violet"
+        className="grid size-10 shrink-0 place-items-center rounded-full bg-violet/20 text-muted"
       >
         {previewing ? <Pause size={18} /> : <Play size={18} />}
       </button>
@@ -212,7 +212,7 @@ export function AutoMusicSection() {
           <Music size={18} />
         </span>
         <div className="flex min-w-0 flex-col">
-          <h3 className="text-[17px] leading-tight font-bold">Auto music</h3>
+          <h3 className="text-[17px] leading-tight font-semibold">Auto music</h3>
           <p className="truncate text-sm text-muted">A free track, cut to your reel.</p>
         </div>
       </div>
@@ -221,7 +221,6 @@ export function AutoMusicSection() {
         variant="primary"
         size="lg"
         block
-        className="panels-cta"
         icon={<Sparkles size={18} />}
         loading={status !== undefined}
         onClick={() => void run()}

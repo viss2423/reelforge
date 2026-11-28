@@ -312,7 +312,7 @@ export function TrackControls({
   return (
     <div className="flex flex-col gap-4">
       <section aria-label="Tracks">
-        <h3 className="mb-1 text-[13px] font-semibold tracking-wide text-muted uppercase">
+        <h3 className="mb-1 text-overline text-muted">
           Tracks
         </h3>
         <ul className="flex flex-col">
@@ -355,7 +355,7 @@ export function TrackControls({
         </ul>
       </section>
       <section aria-label="Add track">
-        <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-muted uppercase">
+        <h3 className="mb-2 text-overline text-muted">
           Add track
         </h3>
         <div className="grid grid-cols-3 gap-2">
@@ -422,7 +422,7 @@ function Timecode() {
     <span
       ref={ref}
       data-testid="timeline-timecode"
-      className="font-mono text-[10px] text-muted tabular-nums"
+      className="text-[10px] text-muted tabular-nums"
       aria-label="Playhead time"
     />
   )

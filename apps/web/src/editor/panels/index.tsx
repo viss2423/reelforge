@@ -151,7 +151,7 @@ function MoreSheet({ dock, open, onClose }: { dock: Dock; open: boolean; onClose
         {dock.more.map((g) => (
           <section key={g.title} aria-label={g.title}>
             {dock.more.length > 1 && (
-              <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-muted uppercase">
+              <h3 className="mb-2 text-overline text-muted">
                 {g.title}
               </h3>
             )}

@@ -39,6 +39,7 @@ import { useEditorShortcuts } from './shortcuts.ts'
 import { Timeline } from './timeline/index.tsx'
 import { TopBar } from './TopBar.tsx'
 import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
+import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
 import { PreviewArea } from './viewer/PreviewArea.tsx'
 
@@ -56,6 +57,7 @@ export function EditorScreen() {
 /** Mounted only once the project is in the store, so slots can assume `project !== null`. */
 function EditorShell() {
   useEditorShortcuts()
+  useQuickToolLauncher()
   const desktop = useIsDesktop()
   return (
     <div className="flex h-full flex-col bg-canvas pt-safe" data-testid="editor">

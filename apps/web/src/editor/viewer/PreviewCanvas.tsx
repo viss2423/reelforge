@@ -1,4 +1,4 @@
-import { MonitorOff, Plus, Wand2 } from 'lucide-react'
+import { Clapperboard, MonitorOff, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useQueryClient } from '@tanstack/react-query'
@@ -92,7 +92,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     <div ref={boxRef} className={cn('relative grid min-h-0 min-w-0 place-items-center', className)}>
       {/* The overlay sits outside the clipped box so handles stay grabbable past the edges. */}
       <div className="relative" style={{ width: css.width, height: css.height }}>
-        <div className="relative size-full overflow-hidden rounded-lg bg-preview shadow-pop">
+        <div className="relative size-full overflow-hidden rounded-sm bg-preview">
           <canvas
             ref={canvasRef}
             width={backing.width || 1}
@@ -123,28 +123,22 @@ export function PreviewCanvas({ className }: { className?: string }) {
   )
 }
 
-/** An empty project's stage: one big glass "Add clips", and Magic → Auto edit as the aside. */
+/** An empty project's stage: one "Add clips" action, and Auto edit as the quiet aside. */
 function EmptyStage() {
   const s = editorStore.getState
   return (
     <div
-      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 overflow-hidden rounded-lg p-4 text-center"
+      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 overflow-hidden rounded-lg bg-surface p-4 text-center"
       data-testid="empty-stage"
     >
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_70%_at_50%_35%,color-mix(in_srgb,var(--rf-violet)_22%,transparent),transparent_70%)]"
-      />
       <button
         type="button"
         onClick={() => s().setActivePanel(MEDIA_PANEL)}
         data-testid="add-media"
-        className="shell-glass relative flex flex-col items-center gap-3 rounded-3xl px-7 py-6 transition-transform duration-200 ease-[var(--ease-spring)] hover:bg-black/55 active:scale-[0.97]"
+        className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-5 font-semibold text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
       >
-        <span className="shell-gradient grid size-14 place-items-center rounded-full text-white shadow-pop">
-          <Plus size={28} strokeWidth={2.5} aria-hidden />
-        </span>
-        <span className="text-[17px] font-semibold">Add clips</span>
+        <Plus size={20} strokeWidth={2} aria-hidden />
+        Add clips
       </button>
       <button
         type="button"
@@ -152,18 +146,11 @@ function EmptyStage() {
           s().setActivePanel(ROOT_PANEL.ai)
           s().setActiveTool('ai')
         }}
-        aria-label="Or try Magic: Auto edit"
-        className="group relative flex flex-col items-center gap-1.5 text-[13px] whitespace-nowrap text-white/75 transition-colors hover:text-white"
+        aria-label="Or try Auto edit"
+        className="inline-flex h-11 items-center gap-2 rounded-xl px-3 text-small font-medium text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
       >
-        <span>or try</span>
-        <span className="shell-magic inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 font-semibold text-white shadow-pop transition-transform duration-150 ease-[var(--ease-spring)] group-active:scale-95">
-          <Wand2 size={14} aria-hidden />
-          Magic
-          <span aria-hidden className="opacity-80">
-            →
-          </span>
-          Auto edit
-        </span>
+        <Clapperboard size={18} strokeWidth={1.75} aria-hidden />
+        or Auto edit your clips
       </button>
     </div>
   )

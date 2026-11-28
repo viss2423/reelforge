@@ -70,7 +70,7 @@ export function Section({
         {canCollapse ? (
           <button
             type="button"
-            className="flex min-h-8 flex-1 items-center gap-1.5 text-left text-[13px] font-semibold tracking-wide text-muted uppercase"
+            className="flex min-h-8 flex-1 items-center gap-1.5 text-left text-overline text-muted"
             aria-expanded={open}
             onClick={toggle}
           >
@@ -80,7 +80,7 @@ export function Section({
         ) : (
           <h3
             className={cn(
-              'text-[13px] font-semibold tracking-wide text-muted uppercase',
+              'text-overline text-muted',
               repeated && 'sr-only',
             )}
           >
@@ -506,7 +506,7 @@ export function ValueBubble({ value, label }: { value: string; label: string }) 
   return (
     <div className="flex justify-center" aria-hidden>
       <span
-        className="rounded-full bg-surface-2 px-4 py-1.5 text-2xl font-bold tabular-nums"
+        className="rounded-full bg-surface-2 px-4 py-1.5 text-2xl font-semibold tabular-nums"
         title={label}
       >
         {value}

@@ -94,7 +94,6 @@ export function AutoEditSheet({
           variant="primary"
           size="lg"
           block
-          className="bg-magic"
           icon={<Sparkles size={18} />}
           disabled={!n}
           loading={create.isPending}
@@ -134,7 +133,7 @@ export function AutoEditSheet({
         ) : (
           <div className="flex flex-col gap-5">
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-[13px] font-semibold tracking-wider text-muted uppercase">
+              <legend className="mb-2 text-overline text-muted">
                 Length
               </legend>
               <TileGroup
@@ -151,7 +150,7 @@ export function AutoEditSheet({
               />
             </fieldset>
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-[13px] font-semibold tracking-wider text-muted uppercase">
+              <legend className="mb-2 text-overline text-muted">
                 Vibe
               </legend>
               <TileGroup
@@ -262,7 +261,7 @@ function Steps({ step, clips, onStep }: { step: Step; clips: number; onStep: (s:
             >
               <span
                 className={cn(
-                  'grid size-8 place-items-center rounded-full text-xs font-bold tabular-nums',
+                  'grid size-8 place-items-center rounded-full text-xs font-semibold tabular-nums',
                   current || done ? 'bg-magic text-white' : 'bg-surface-2',
                 )}
               >
@@ -351,7 +350,7 @@ function TileGroup({
           >
             {o.big ? (
               <>
-                <span className="text-2xl leading-none font-bold tabular-nums">{o.big}</span>
+                <span className="text-2xl leading-none font-semibold tabular-nums">{o.big}</span>
                 <span className="text-xs font-medium text-muted">{o.small}</span>
               </>
             ) : (

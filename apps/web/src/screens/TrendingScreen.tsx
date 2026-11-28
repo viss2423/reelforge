@@ -312,7 +312,7 @@ function TrendingContent({
                 <span
                   aria-hidden
                   className={cn(
-                    'w-7 shrink-0 text-center text-[28px] leading-none font-extrabold tabular-nums',
+                    'w-7 shrink-0 text-center text-[28px] leading-none font-semibold tabular-nums',
                     i === 0 ? 'bg-magic bg-clip-text text-transparent' : 'text-subtle',
                   )}
                 >
@@ -365,7 +365,7 @@ function TrendingContent({
                   onClick={() => onTopic(s.text)}
                   className="flex h-10 items-center gap-2 rounded-full bg-surface-2 px-3.5 text-sm font-medium transition-colors hover:bg-surface-3"
                 >
-                  {s.format && <Sparkles size={14} aria-hidden className="text-violet" />}
+                  {s.format && <Sparkles size={14} aria-hidden className="text-muted" />}
                   {displayTitle(s.text)}
                   <SourceDots ids={s.sources} />
                 </button>
@@ -420,7 +420,7 @@ function TrendingContent({
                   className="flex h-9 items-center gap-0.5 rounded-full bg-violet/12 px-3 text-sm font-medium text-fg transition-colors hover:bg-violet/25"
                   onClick={() => void copy(`#${h}`, `#${h}`)}
                 >
-                  <Hash size={13} aria-hidden className="text-violet" />
+                  <Hash size={13} aria-hidden className="text-muted" />
                   {h}
                 </button>
               </li>
@@ -638,7 +638,7 @@ function IdeaSection({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="flex min-h-8 items-center justify-between text-[13px] font-semibold tracking-wider text-muted uppercase">
+      <h3 className="flex min-h-8 items-center justify-between text-overline text-muted">
         {title}
         {action}
       </h3>
@@ -714,7 +714,6 @@ function IdeaBody({ idea, onDone }: { idea: ReelIdea; onDone: () => void }) {
         variant="primary"
         size="lg"
         block
-        className="bg-magic"
         icon={<Sparkles size={18} />}
         onClick={make}
       >

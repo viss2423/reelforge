@@ -79,14 +79,14 @@ export function Tabs<T extends string>({
               onClick={() => onChange(t.id)}
               onKeyDown={(e) => onKeyDown(e, i)}
               className={cn(
-                'relative flex min-h-11 shrink-0 items-center gap-2 px-3 text-sm font-semibold whitespace-nowrap transition-colors',
+                'relative flex min-h-11 shrink-0 items-center gap-2 px-3 text-small font-medium whitespace-nowrap transition-colors duration-150',
                 selected ? 'text-fg' : 'text-muted hover:text-fg',
               )}
             >
               {t.icon}
               {t.label}
               {selected && (
-                <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" />
+                <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-fg" />
               )}
             </button>
           )

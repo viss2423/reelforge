@@ -61,7 +61,7 @@ function Header({
         />
       )}
       <div className="flex min-w-0 flex-col">
-        <h2 className="truncate text-[15px] font-bold">{title}</h2>
+        <h2 className="truncate text-[15px] font-semibold">{title}</h2>
         {subtitle && <span className="truncate text-xs text-muted tabular-nums">{subtitle}</span>}
       </div>
     </header>
@@ -117,7 +117,7 @@ function ProjectProperties() {
           onClick={() => open(ROOT_PANEL.ai)}
           className="panels-magic flex h-11 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold ring-1 ring-white/10"
         >
-          <Wand2 size={16} className="text-violet" />
+          <Wand2 size={16} className="text-muted" />
           Magic
         </button>
         <Button icon={<Captions size={16} />} onClick={() => open(ROOT_PANEL.captions)}>

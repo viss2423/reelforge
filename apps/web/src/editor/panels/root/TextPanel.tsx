@@ -30,7 +30,6 @@ export function TextPanel() {
         variant="primary"
         size="lg"
         block
-        className="panels-cta"
         icon={<Type size={18} />}
         onClick={() => insert()}
       >

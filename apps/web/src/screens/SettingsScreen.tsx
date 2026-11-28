@@ -510,7 +510,7 @@ function Diagnostics() {
         {s?.urls?.length ? (
           <Row label="Addresses">
             {s.urls.map((u) => (
-              <span key={u} className="block font-mono text-xs break-all">
+              <span key={u} className="block tabular-nums text-xs break-all">
                 {u}
               </span>
             ))}

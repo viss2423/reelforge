@@ -207,7 +207,7 @@ function SoundRow({
             className={cn(
               lead,
               previewing
-                ? 'panels-cta bg-accent text-accent-fg'
+                ? 'bg-accent text-accent-fg'
                 : 'bg-surface-2 text-fg hover:bg-surface-3',
             )}
           >

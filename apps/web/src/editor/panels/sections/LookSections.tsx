@@ -171,7 +171,7 @@ export function FilterSection({ clips }: { clips: readonly MediaClip[] }) {
             {f.thumbPath ? (
               <PackThumb path={f.thumbPath} />
             ) : (
-              <span className="text-xs font-bold text-muted">{f.item.name.slice(0, 2)}</span>
+              <span className="text-xs font-semibold text-muted">{f.item.name.slice(0, 2)}</span>
             )}
           </Tile>
         ))}

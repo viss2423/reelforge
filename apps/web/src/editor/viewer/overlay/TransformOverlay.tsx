@@ -7,11 +7,13 @@
 import { produce } from 'immer'
 import { Crop as CropIcon, Ellipsis, LayoutTemplate, Check } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { locateClip, useEditor } from '@/state/selectors.ts'
 import { setEditPref, useEditPref } from '../../editPrefs.ts'
 import { ShellMenu, ShellMenuItem } from '../../ShellMenu.tsx'
+import { STAGE_ACTIONS_ID } from '../../layout.ts'
 import { setText } from '../../panels/model/edits.ts'
 import { setPreviewOverride } from '../previewOverride.ts'
 import { OverlayController } from './controller.ts'
@@ -160,7 +162,7 @@ export function TransformOverlay({ width, height }: { width: number; height: num
         hidden
         aria-hidden
         data-testid="transform-badge"
-        className="pointer-events-none absolute top-0 left-0 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[11px] text-white"
+        className="pointer-events-none absolute top-0 left-0 rounded bg-black/80 px-1.5 py-0.5 tabular-nums text-[11px] text-white"
       />
       {/* An empty stage shows its own call to action instead of options. */}
       {hasClips && (
@@ -193,6 +195,7 @@ function OverlayToolbar({
   onCrop: () => void
   safeZones: boolean
 }) {
+  const target = useStageActionsTarget()
   // Cropping: a single glass "Done" pill replaces the menu until the crop is finished.
   if (crop)
     return (
@@ -203,25 +206,26 @@ function OverlayToolbar({
         aria-label="Done cropping"
         data-testid="crop-toggle"
         onClick={onCrop}
-        className="shell-glass shell-pop absolute top-2 left-1/2 z-10 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+        className="shell-glass shell-pop absolute top-2 left-1/2 z-10 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full px-4 text-small font-semibold"
       >
         <Check size={16} aria-hidden />
         Done
       </button>
     )
-  return (
+  const menu = (tone: 'glass' | 'plain') => (
     <ShellMenu
       data-ov-ignore
       label="Preview options"
-      tone="glass"
-      icon={<Ellipsis size={18} />}
+      tone={tone}
+      icon={<Ellipsis size={tone === 'plain' ? 20 : 18} />}
       triggerTestId="stage-more"
-      className="absolute top-2 right-2 z-10"
+      className={tone === 'plain' ? 'relative' : 'absolute top-2 right-2 z-10'}
+      {...(tone === 'plain' ? { triggerClassName: 'size-9 rounded-lg' } : {})}
     >
       {(close) => (
         <>
           <ShellMenuItem
-            tone="glass"
+            tone={tone}
             icon={<LayoutTemplate size={16} />}
             label="Safe zones"
             hint="Where Reels, TikTok and Shorts draw their buttons"
@@ -231,7 +235,7 @@ function OverlayToolbar({
           />
           {media && (
             <ShellMenuItem
-              tone="glass"
+              tone={tone}
               icon={<CropIcon size={16} />}
               label="Crop"
               data-testid="crop-toggle"
@@ -245,6 +249,15 @@ function OverlayToolbar({
       )}
     </ShellMenu>
   )
+  // In the editor the menu sits in the top bar, off the video; standalone it floats on it.
+  return target ? createPortal(menu('plain'), target) : menu('glass')
+}
+
+/** The top bar's slot for the preview options, once it is in the document. */
+const useStageActionsTarget = (): HTMLElement | null => {
+  const [el, setEl] = useState<HTMLElement | null>(null)
+  useEffect(() => setEl(document.getElementById(STAGE_ACTIONS_ID)), [])
+  return el
 }
 
 /** Reels UI overlay zones; also shown faintly while moving a clip. */

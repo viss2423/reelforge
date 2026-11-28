@@ -214,7 +214,6 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
           block
           variant="primary"
           size="lg"
-          className="bg-magic"
           loading={create.isPending}
           disabled={selection.length === 0 || uploading.length > 0}
           onClick={submit}
@@ -297,7 +296,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
                     className="absolute inset-0 size-full object-cover"
                   />
                   {n !== -1 && (
-                    <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-accent text-xs font-bold text-white">
+                    <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-accent text-xs font-semibold text-white">
                       {n < slots ? n + 1 : <Check size={14} />}
                     </span>
                   )}

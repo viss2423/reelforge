@@ -38,7 +38,7 @@ function Running({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
         className="mr-2 h-1 overflow-hidden rounded-full bg-surface-3"
       >
         <div
-          className="panels-cta h-full origin-left rounded-full bg-accent transition-transform duration-300"
+          className="h-full origin-left rounded-full bg-accent transition-transform duration-300"
           style={{ transform: `scaleX(${t.progress})` }}
         />
       </div>
@@ -69,7 +69,6 @@ function Outcome({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
         <Button
           size="sm"
           variant="primary"
-          className="panels-cta"
           onClick={() => tasks.apply(t.id)}
         >
           Apply

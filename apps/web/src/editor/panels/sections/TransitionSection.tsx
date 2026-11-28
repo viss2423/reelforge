@@ -94,7 +94,7 @@ export function TransitionSection({ clip }: { clip: MediaClip }) {
             {c.thumbPath ? (
               <PackThumb path={c.thumbPath} />
             ) : (
-              <span className="text-xs font-bold text-muted">{c.name}</span>
+              <span className="text-xs font-semibold text-muted">{c.name}</span>
             )}
           </Tile>
         ))}

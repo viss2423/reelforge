@@ -55,6 +55,7 @@ import {
 import { startBestMoments, startCopywriter, startImproveCaptions } from './llmtools.ts'
 import { useAiTask, type AiTaskId } from './tasks.ts'
 import { TaskStrip } from './TaskStrip.tsx'
+import { takePendingAiTool } from './pendingTool.ts'
 
 /** Pause lengths offered for silence removal (µs). */
 const PACES = [
@@ -208,7 +209,6 @@ function Action({
       variant="primary"
       size="lg"
       block
-      className="panels-cta"
       icon={icon ?? <Sparkles size={18} />}
       loading={running}
       disabled={disabled}
@@ -478,11 +478,11 @@ function ToolView({ id, onBack }: { id: MagicToolId; onBack: () => void }) {
         >
           <ChevronLeft size={22} />
         </button>
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-violet/15 text-violet">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-violet/15 text-muted">
           {tool.icon}
         </span>
         <div className="ml-1.5 flex min-w-0 flex-col">
-          <h3 className="text-[17px] leading-tight font-bold">{tool.label}</h3>
+          <h3 className="text-[17px] leading-tight font-semibold">{tool.label}</h3>
           <p className="text-sm leading-snug text-muted">{tool.blurb}</p>
         </div>
       </header>
@@ -528,7 +528,7 @@ function ToolTile({ tool, onOpen }: { tool: ToolDef; onOpen: () => void }) {
       className="relative flex min-h-[4.5rem] items-center gap-3 rounded-2xl bg-surface-2 px-3 text-left transition-[background-color,transform] duration-150 hover:bg-surface-3 active:scale-[0.97]"
     >
       <span
-        className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet/15 text-violet"
+        className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet/15 text-muted"
         aria-hidden
       >
         {tool.icon}
@@ -573,7 +573,7 @@ function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void
       aria-label="Ask Magic"
       className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 ring-1 ring-line focus-within:ring-accent"
     >
-      <Sparkles size={16} className="shrink-0 text-violet" aria-hidden />
+      <Sparkles size={16} className="shrink-0 text-muted" aria-hidden />
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
@@ -587,7 +587,7 @@ function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void
         type="submit"
         aria-label="Ask"
         disabled={q.trim() === ''}
-        className="panels-cta grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-opacity disabled:opacity-30"
+        className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-opacity disabled:opacity-30"
       >
         <ArrowUp size={18} />
       </button>
@@ -596,7 +596,7 @@ function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void
 }
 
 export function AiPanel() {
-  const [view, setView] = useState<MagicToolId | null>(null)
+  const [view, setView] = useState<MagicToolId | null>(takePendingAiTool)
   const [more, setMore] = useState(false)
   const llm = useLlmInstalled()
   const open = (id: MagicToolId) => {
@@ -613,7 +613,7 @@ export function AiPanel() {
         <>
           <AutoEditHero />
           <section aria-label="Magic tools" className="flex flex-col gap-2.5">
-            <h3 className="text-[13px] font-semibold tracking-wide text-muted uppercase">Tools</h3>
+            <h3 className="text-overline text-muted">Tools</h3>
             <div className="grid grid-cols-2 gap-2">
               {shown.map((t) => (
                 <ToolTile key={t.id} tool={t} onOpen={() => open(t.id)} />

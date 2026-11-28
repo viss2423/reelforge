@@ -180,7 +180,7 @@ export function ColorPicker({
       onClick={() => pick(c)}
       className={cn(
         'size-8 shrink-0 rounded-full border border-line',
-        c === value && 'ring-2 ring-accent ring-offset-2 ring-offset-surface',
+        c === value && 'ring-2 ring-fg ring-offset-2 ring-offset-surface',
       )}
       style={{ background: c }}
     />
@@ -254,7 +254,7 @@ export function ColorPicker({
           spellCheck={false}
           autoCapitalize="characters"
           className={cn(
-            'h-10 min-w-0 flex-1 rounded-lg border bg-surface-2 px-3 font-mono text-sm uppercase outline-none',
+            'h-10 min-w-0 flex-1 rounded-md border bg-surface-2 px-3 text-small tabular-nums uppercase outline-none',
             hexDraft !== null && !normalizeHex(hexDraft)
               ? 'border-danger'
               : 'border-line focus:border-accent',

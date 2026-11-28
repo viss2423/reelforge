@@ -37,7 +37,7 @@ export function FileButton({
       htmlFor={id}
       aria-label={label}
       className={cn(
-        'relative inline-flex cursor-pointer select-none items-center justify-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent',
+        'relative inline-flex cursor-pointer select-none items-center justify-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent-line',
         disabled && 'pointer-events-none opacity-50',
         className,
       )}

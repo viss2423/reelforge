@@ -108,7 +108,7 @@ export function MediaLibrary({ onAdded, className }: { onAdded?: () => void; cla
                   onFiles={(files) => enqueueUploads(files, projectId ? { projectId } : {})}
                   className="aspect-square w-full flex-col gap-1.5 rounded-xl bg-accent/10 text-sm font-semibold text-accent ring-1 ring-accent/40 ring-inset transition-transform duration-150 hover:bg-accent/15 active:scale-95"
                 >
-                  <span className="panels-cta grid size-10 place-items-center rounded-full bg-accent text-accent-fg">
+                  <span className="grid size-10 place-items-center rounded-full bg-accent text-accent-fg">
                     <Plus size={22} />
                   </span>
                   Upload

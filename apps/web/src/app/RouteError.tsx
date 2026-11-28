@@ -16,7 +16,7 @@ export function RouteError() {
       <EmptyState
         icon={<TriangleAlert size={28} />}
         title="Something went wrong"
-        description={<span className="font-mono text-xs break-all">{message}</span>}
+        description={<span className="tabular-nums text-xs break-all">{message}</span>}
         action={
           <div className="flex gap-2">
             <Button onClick={() => location.reload()}>Reload</Button>

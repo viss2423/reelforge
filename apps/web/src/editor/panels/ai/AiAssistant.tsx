@@ -111,7 +111,7 @@ export function AutoEditHero() {
           <Clapperboard size={18} />
         </span>
         <div className="flex min-w-0 flex-col">
-          <h3 className="text-lg leading-tight font-bold">Auto edit</h3>
+          <h3 className="text-lg leading-tight font-semibold">Auto edit</h3>
           <p className="truncate text-sm text-muted">Your clips, cut into a finished reel.</p>
         </div>
       </div>
@@ -128,7 +128,6 @@ export function AutoEditHero() {
         variant="primary"
         size="lg"
         block
-        className="panels-cta"
         icon={<Sparkles size={18} />}
         loading={running}
         onClick={() =>
@@ -166,7 +165,7 @@ export function CopyResult() {
   if (!copy) return null
   return (
     <div className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3" data-testid="copy-result">
-      <span className="text-[13px] font-semibold tracking-wide text-muted uppercase">Hooks</span>
+      <span className="text-overline text-muted">Hooks</span>
       {copy.hooks.map((h) => (
         <div key={h} className="flex items-center gap-2">
           <span className="min-w-0 flex-1 text-sm font-semibold">{h}</span>

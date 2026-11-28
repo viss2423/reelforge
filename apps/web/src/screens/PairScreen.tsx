@@ -85,7 +85,7 @@ export function PairScreen() {
         <div className="flex flex-col items-center gap-4 text-center">
           <Logo className="size-16 drop-shadow-[0_8px_24px_rgb(255_45_122/0.35)]" />
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-[26px] leading-tight font-bold tracking-tight">
+            <h1 className="text-[26px] leading-tight font-semibold tracking-tight">
               Connect to your ReelForge
             </h1>
             <p className="text-[15px] text-muted">Enter the code shown on your computer</p>
@@ -98,7 +98,7 @@ export function PairScreen() {
             <Button
               variant="primary"
               size="lg"
-              className="bg-magic rounded-full"
+              className=""
               onClick={() => void navigate(destination, { replace: true })}
             >
               Continue
@@ -129,7 +129,7 @@ export function PairScreen() {
                   if (v.length === CODE_LENGTH) void submit(v)
                 }}
                 className={cn(
-                  'h-18 w-full rounded-3xl bg-surface pl-[0.5em] text-center font-mono text-[34px] font-semibold tracking-[0.5em] tabular-nums ring-1 ring-line outline-none transition-shadow placeholder:text-subtle focus:ring-2 focus:ring-accent',
+                  'h-18 w-full rounded-3xl bg-surface pl-[0.5em] text-center text-[34px] font-semibold tracking-[0.5em] tabular-nums ring-1 ring-line outline-none transition-shadow placeholder:text-subtle focus:ring-2 focus:ring-accent',
                   error && 'ring-2 ring-danger',
                 )}
               />
@@ -156,7 +156,7 @@ export function PairScreen() {
               variant="primary"
               size="lg"
               block
-              className="bg-magic rounded-full"
+              className=""
               loading={busy}
               disabled={code.length !== CODE_LENGTH}
             >

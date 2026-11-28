@@ -192,7 +192,7 @@ export function Slider({
   return (
     <div className={cn('flex flex-col gap-1.5', disabled && 'opacity-50', className)}>
       <div className="flex items-center justify-between gap-2">
-        <span id={`${id}-label`} className="text-sm text-muted">
+        <span id={`${id}-label`} className="text-small text-muted">
           {label}
         </span>
         {showValue &&
@@ -201,7 +201,7 @@ export function Slider({
               autoFocus
               aria-label={`${label} value`}
               inputMode="decimal"
-              className="w-20 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-right text-sm tabular-nums outline-none focus:border-accent"
+              className="w-20 rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-right text-small tabular-nums outline-none focus:border-accent"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onBlur={commitDraft}
@@ -215,7 +215,7 @@ export function Slider({
               type="button"
               disabled={disabled}
               aria-label={`Edit ${label} value`}
-              className="min-h-7 rounded-md px-1.5 text-sm font-semibold tabular-nums hover:bg-surface-2"
+              className="min-h-7 rounded-md px-1.5 text-small font-medium tabular-nums hover:bg-surface-2"
               onClick={() => {
                 setDraft(String(quantize(value, min, max, step)))
                 setEditing(true)
@@ -235,7 +235,7 @@ export function Slider({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        <div ref={trackRef} className="relative h-1.5 w-full rounded-full bg-surface-3">
+        <div ref={trackRef} className="relative h-1 w-full rounded-full bg-surface-3">
           <div
             className="absolute inset-y-0 rounded-full bg-accent"
             style={
@@ -247,7 +247,7 @@ export function Slider({
           {defaultValue !== undefined && defaultValue !== min && (
             <div
               aria-hidden
-              className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded bg-subtle"
+              className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded bg-muted"
               style={{ left: `${((defaultValue - min) / range) * 100}%` }}
             />
           )}
@@ -264,7 +264,7 @@ export function Slider({
           aria-disabled={disabled || undefined}
           data-thumb="1"
           onKeyDown={onKeyDown}
-          className="absolute top-1/2 size-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent bg-white shadow-md outline-none focus-visible:ring-4 focus-visible:ring-accent/40"
+          className="absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_3px_rgb(0_0_0/0.45)] ring-1 ring-black/10 outline-none focus-visible:ring-4 focus-visible:ring-accent-line/50"
           style={{ left: `${pct}%` }}
         />
       </div>

@@ -20,8 +20,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
 
   return (
     <div className="group relative" data-testid="project-card">
-      <Link to={`/p/${project.id}`} className="block rounded-2xl">
-        <div className="relative aspect-[9/16] overflow-hidden rounded-2xl bg-surface-2 transition-transform duration-200 ease-[var(--ease-spring)] group-active:scale-[0.98]">
+      <Link to={`/p/${project.id}`} className="block rounded-md">
+        <div className="relative aspect-[9/16] overflow-hidden rounded-md bg-surface-2 transition-opacity duration-100 group-active:opacity-80">
           {project.thumbAssetId && !posterFailed ? (
             <img
               src={api.posterUrl(project.thumbAssetId)}
@@ -32,25 +32,23 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
               className="absolute inset-0 size-full object-cover"
             />
           ) : (
-            <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-violet/25 to-accent/15 text-white/70">
-              <Clapperboard size={28} aria-hidden />
+            <div className="absolute inset-0 grid place-items-center text-subtle">
+              <Clapperboard size={24} strokeWidth={1.75} aria-hidden />
             </div>
           )}
-          {project.duration > 0 && (
-            <span className="glass absolute bottom-2 left-2 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums">
-              {formatDuration(project.duration)}
-            </span>
-          )}
         </div>
-        <div className="pt-2 pr-9">
-          <p className="truncate text-[15px] font-semibold">{project.name}</p>
-          <p className="truncate text-xs text-muted">{formatRelative(project.updatedAt)}</p>
+        <div className="pt-1.5 pr-7">
+          <p className="truncate text-small font-medium">{project.name}</p>
+          <p className="truncate text-xs text-muted tabular-nums">
+            {project.duration > 0 && `${formatDuration(project.duration)} · `}
+            {formatRelative(project.updatedAt)}
+          </p>
         </div>
       </Link>
       <IconButton
         label={`Options for ${project.name}`}
         icon={<EllipsisVertical size={18} />}
-        className="absolute -right-2 bottom-0 text-muted"
+        className="absolute -right-3 -bottom-1.5 text-muted"
         onClick={() => setMenu(true)}
       />
 
@@ -62,6 +60,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
       >
         <div className="flex flex-col gap-2">
           <Button
+            variant="ghost"
+            className="justify-start"
             icon={<Copy size={18} />}
             loading={duplicate.isPending}
             onClick={() =>
@@ -78,7 +78,7 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
           </Button>
           <Button
             variant="ghost"
-            className="text-danger"
+            className="justify-start text-danger"
             icon={<Trash2 size={18} />}
             onClick={() => {
               setMenu(false)

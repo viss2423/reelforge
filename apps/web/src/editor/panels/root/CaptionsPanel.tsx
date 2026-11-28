@@ -305,7 +305,6 @@ export function CaptionsPanel() {
             variant="primary"
             size="lg"
             block
-            className="panels-cta"
             icon={<CaptionsIcon size={18} />}
             onClick={generate}
           >

@@ -241,7 +241,7 @@ export function Timeline() {
               hidden
               aria-hidden
               data-testid="drag-badge"
-              className="pointer-events-none absolute top-0 left-0 z-40 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] text-white"
+              className="pointer-events-none absolute top-0 left-0 z-40 rounded bg-black/80 px-1.5 py-0.5 tabular-nums text-[10px] text-white"
             />
             <div
               ref={playheadRef}

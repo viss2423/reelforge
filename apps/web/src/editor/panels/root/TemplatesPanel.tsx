@@ -148,7 +148,6 @@ export function TemplatesPanel() {
               variant="primary"
               size="lg"
               block
-              className="panels-cta"
               onClick={() => useHere(picked)}
             >
               Use with my clips

@@ -9,6 +9,9 @@
  */
 export const MEDIA_PANEL = 'media'
 
+/** Where the preview's option menu (safe zones, crop) renders: off the video, in the top bar. */
+export const STAGE_ACTIONS_ID = 'rf-stage-actions'
+
 /** Timeline slot height on phones, as a fraction of the viewport height. */
 export const MOBILE_TIMELINE_VH = 0.3
 

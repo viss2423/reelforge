@@ -31,14 +31,14 @@ export function IconButton({
       aria-pressed={pressed}
       className={cn(
         // No base `position`: callers may pass `absolute` etc. (cn does not merge conflicts).
-        'inline-flex shrink-0 select-none items-center justify-center rounded-xl transition-colors disabled:opacity-40',
-        size === 'md' ? 'size-11' : 'size-8 rounded-lg',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-xl transition-colors duration-100 disabled:opacity-40',
+        size === 'md' ? 'size-11' : 'size-8 rounded-md',
         // Invisible hit-area extension keeps small buttons at 44 px for touch.
         size === 'sm' && 'relative before:absolute before:-inset-1.5 before:content-[""]',
         variant === 'ghost' && 'text-fg hover:bg-surface-2',
         variant === 'solid' && 'bg-surface-2 text-fg hover:bg-surface-3',
         variant === 'accent' && 'bg-accent text-accent-fg hover:bg-accent-hover',
-        pressed && 'bg-surface-3 text-accent',
+        pressed && 'bg-accent-soft text-accent',
         className,
       )}
       {...rest}

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router'
 import { events } from '@/api/index.ts'
 import { applyServerEvent, qk, refetchAfterReconnect, upsertById } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
+import { isExportWatched } from '@/exports/watch.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { onAssetUploaded } from '@/state/uploads.ts'
 
@@ -45,6 +46,8 @@ export function Realtime() {
 const notifyExport = (qc: ReturnType<typeof useQueryClient>, job: Job, open: () => void): void => {
   const prev = qc.getQueryData<Job[]>(qk.jobs)?.find((j) => j.id === job.id)
   if (prev?.status === job.status) return
+  // The open Export dialog already shows this job's result (and a toast would cover it).
+  if (isExportWatched(job.id)) return
   if (job.status === 'done') {
     toast('Export ready', { tone: 'success', action: { label: 'View', onClick: open } })
   } else if (job.status === 'failed') {

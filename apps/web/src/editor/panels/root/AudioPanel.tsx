@@ -137,7 +137,7 @@ function MineTab() {
           className="panels-enter flex items-center gap-3 rounded-2xl bg-danger/10 py-2 pr-2 pl-4"
         >
           <span className="size-3 animate-pulse rounded-full bg-danger" aria-hidden />
-          <span className="flex-1 font-mono text-lg tabular-nums" aria-live="off">
+          <span className="flex-1 text-lg tabular-nums" aria-live="off">
             {formatDuration(elapsed * 1000)}
           </span>
           <Button variant="ghost" icon={<X size={16} />} onClick={cancel}>
@@ -158,7 +158,7 @@ function MineTab() {
             label="Upload music"
             className={tileClass}
           >
-            {uploading ? <Spinner /> : <Upload size={22} className="text-violet" />}
+            {uploading ? <Spinner /> : <Upload size={22} className="text-muted" />}
             Upload
           </FileButton>
           <button
@@ -188,7 +188,7 @@ function MineTab() {
                   onClick={() => addAudio(a, editorStore.getState().playhead, 'music')}
                   className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left hover:bg-surface-2"
                 >
-                  <span className="grid size-9 place-items-center rounded-lg bg-violet/20 text-violet">
+                  <span className="grid size-9 place-items-center rounded-lg bg-violet/20 text-muted">
                     <Music size={18} />
                   </span>
                   <span className="min-w-0 flex-1 truncate text-sm">{a.name}</span>
