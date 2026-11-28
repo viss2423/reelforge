@@ -630,6 +630,7 @@ export class TrendsService {
     const scores = rankItems(
       base.manifests.filter((m) => m.id !== LIVE_PACK),
       signals,
+      now,
     )
     const overlay = this.#o.packs.overlay
     const changed =

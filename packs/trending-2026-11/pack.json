@@ -1,11 +1,11 @@
 {
   "id": "trending-2026-11",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Trending · November 2026",
-  "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up.",
+  "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up; plus the late-November formats: year recap by month, then and now, the Christmas switch, SD-card dumps, soft launches, add-to-cart, chore waltz and more.",
   "author": "ReelForge community",
   "license": "CC0-1.0",
-  "curatedAt": "2026-11-06",
+  "curatedAt": "2026-11-28",
   "files": [
     {
       "path": "luts/autumn-amber.cube",
@@ -308,14 +308,64 @@
       "size": 3678
     },
     {
+      "path": "thumbs/template-add-to-cart.webp",
+      "sha256": "1a519d95be81119fbe2ea7b5576549409bfda3017554d98420e76f312b8eaccd",
+      "size": 4708
+    },
+    {
+      "path": "thumbs/template-appointment-timestamps.webp",
+      "sha256": "6d6dbbc5997cabe641bb0fa7c351150de2fe74fab7fe125d2167c910065c0421",
+      "size": 3698
+    },
+    {
+      "path": "thumbs/template-chore-waltz.webp",
+      "sha256": "85cbbda15514515c85eac6e66d1a0890744fd4df98a5fd58be4855783ce79b7c",
+      "size": 3764
+    },
+    {
+      "path": "thumbs/template-confetti-drop.webp",
+      "sha256": "26b72d082fd473134aff3efbc83fc400860fa9809a2bfa53e1b6836c05cc02cd",
+      "size": 3304
+    },
+    {
       "path": "thumbs/template-day-in-my-life.webp",
       "sha256": "504412db1035ac5003430bfded5dcf61c454ed90babefd77629f193d29fdba50",
       "size": 3610
     },
     {
+      "path": "thumbs/template-dear-santa.webp",
+      "sha256": "d65e0ad3725f0cbeec3cbeccce7bc3a31fdc5dafa6653adce099debe26c9cbcc",
+      "size": 4346
+    },
+    {
+      "path": "thumbs/template-episodic-story.webp",
+      "sha256": "1fc0b3bdb166b9c618eda5939e80756e88115dd225c1c8c97039aa27daad601b",
+      "size": 3636
+    },
+    {
+      "path": "thumbs/template-everybody-except-me.webp",
+      "sha256": "fb980992cbb8b67a87956157058be1bb9f62b77df5b18943702e49fd71630868",
+      "size": 3942
+    },
+    {
+      "path": "thumbs/template-festive-walkthrough.webp",
+      "sha256": "2568f3c57e70d5c917c25ac5becede1836f050d82947bf2ecb8d220dfe681d85",
+      "size": 4054
+    },
+    {
+      "path": "thumbs/template-game-loading-intro.webp",
+      "sha256": "dff056c616153176506f1eb8a48941682d500ea5d0fe0406e6d22ab7f28caf09",
+      "size": 4020
+    },
+    {
       "path": "thumbs/template-glow-up.webp",
       "sha256": "548d73fee329a489a179a864132533152956f27eef0d998c8975320d07d2c052",
       "size": 1822
+    },
+    {
+      "path": "thumbs/template-goals-list.webp",
+      "sha256": "c48ec3a79b8dc37ca88bdef57781df51433b637848edbab9be5761635c80c335",
+      "size": 3610
     },
     {
       "path": "thumbs/template-grwm.webp",
@@ -328,9 +378,29 @@
       "size": 3760
     },
     {
+      "path": "thumbs/template-me-vs-them.webp",
+      "sha256": "8350eeb6adcf94009dd300e64ef24a312656dea7a76af7e4d7a4ea3764602a96",
+      "size": 3464
+    },
+    {
+      "path": "thumbs/template-month-dump-soft.webp",
+      "sha256": "9e9fe819db14ec136a5a1c3ce9470f788b38f7e868a37620ab5ae08889563924",
+      "size": 3192
+    },
+    {
+      "path": "thumbs/template-nonchalant-throwback.webp",
+      "sha256": "0ae42916b3dc683649e6d0eec4c462db93801033e3b613056bb500cd8f0d849b",
+      "size": 4750
+    },
+    {
       "path": "thumbs/template-outfit-transition.webp",
       "sha256": "67308b59677d38762e5f852b0cd19475c85ad90e502866758883ee1ec6ebc228",
       "size": 4006
+    },
+    {
+      "path": "thumbs/template-overthinking-repeat.webp",
+      "sha256": "89ca9f8b7515ca697fdd6f6feaae2b7394a0f8fec1dc2d13a2bde660f595f12e",
+      "size": 4832
     },
     {
       "path": "thumbs/template-photo-dump.webp",
@@ -348,9 +418,44 @@
       "size": 4220
     },
     {
+      "path": "thumbs/template-ranking-countdown.webp",
+      "sha256": "f76bf874075e334bf2377460dc0f5d61b603b907ddbd5913048302b69044b425",
+      "size": 3864
+    },
+    {
+      "path": "thumbs/template-reaction-cut-drama.webp",
+      "sha256": "d0d33816c9d226ca1faa04d45d72ae2ab3f1ab717494036d131f0a40a05f64cd",
+      "size": 4608
+    },
+    {
       "path": "thumbs/template-reveal-carousel.webp",
       "sha256": "90b4db2a70115deca8cfde7747b2aa6c9589625c1db271dad376eda856a6699d",
       "size": 3460
+    },
+    {
+      "path": "thumbs/template-runway-turn.webp",
+      "sha256": "26b72d082fd473134aff3efbc83fc400860fa9809a2bfa53e1b6836c05cc02cd",
+      "size": 3304
+    },
+    {
+      "path": "thumbs/template-sd-card-dump.webp",
+      "sha256": "f2e6ef260a738fcf5054340758ba1ad99ba89071473ce235dc23d100bfc54e08",
+      "size": 4054
+    },
+    {
+      "path": "thumbs/template-silly-little-life.webp",
+      "sha256": "288e44760a8fe4e714323c1c3a3d8fe5f046d6b95f1936694d03ed37d9cfe80e",
+      "size": 3868
+    },
+    {
+      "path": "thumbs/template-soft-launch-reveal.webp",
+      "sha256": "3b7fabf309e67fc967c7498e73fb759bccdd1e91534d262a3ffc4ece8598863d",
+      "size": 3802
+    },
+    {
+      "path": "thumbs/template-story-offer-reveal.webp",
+      "sha256": "06f6a545a12bcf5ca51686294383f63a55a34d7956364d9bf15c2def1abdab34",
+      "size": 5878
     },
     {
       "path": "thumbs/template-story-time.webp",
@@ -358,14 +463,39 @@
       "size": 4296
     },
     {
+      "path": "thumbs/template-switch-to-christmas.webp",
+      "sha256": "98160cb523735313eb714a7ff8a7580aeb8a3b79cb9930ca1376a6f4e7875e1d",
+      "size": 4366
+    },
+    {
+      "path": "thumbs/template-text-zoom.webp",
+      "sha256": "d3821b49554825b64558ccd2513edfed4957ec3614ece5bce50d99c97f32a52f",
+      "size": 4098
+    },
+    {
+      "path": "thumbs/template-then-and-now.webp",
+      "sha256": "7d95abf46ee8f8c81920d9410a769060e477601e978192adb684a445b332158b",
+      "size": 2168
+    },
+    {
       "path": "thumbs/template-travel-montage.webp",
       "sha256": "2550c3de4b1158aa0020ecfe3c54bdd305a85424c7bb2dc5319a8075a79cb093",
       "size": 3706
     },
     {
+      "path": "thumbs/template-wish-ironic-result.webp",
+      "sha256": "b7c4d8f12164220fbf42ecd6ad7c9df306891fb585e80da88da2458997696ce1",
+      "size": 3892
+    },
+    {
       "path": "thumbs/template-workout.webp",
       "sha256": "9a3b5da1acb4e17ecb61e0860df26b680f60af380aa0854f9bc0cba6a269b60d",
       "size": 4150
+    },
+    {
+      "path": "thumbs/template-year-recap-months.webp",
+      "sha256": "f40f97ef00db4e5e2dacf958d433d8186f7b711bbb594e0d27814f20c88800d4",
+      "size": 4066
     },
     {
       "path": "thumbs/text-cta-comment.webp",
@@ -2697,6 +2827,958 @@
       ],
       "musicHint": { "title": "Cosy seasonal acoustic, ~96 BPM", "bpm": 96 },
       "thumb": "thumbs/template-holiday-countdown.webp"
+    },
+    {
+      "id": "year-recap-months",
+      "name": "Not Much This Year",
+      "trendScore": 92,
+      "tags": ["recap", "year-in-review", "photo-dump", "beat-sync", "new"],
+      "description": "Twelve clips, one per month, cut hard on every other beat: the \"I feel like I haven't done much this year\" recap.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": {
+            "text": "i feel like i haven't done much this year",
+            "preset": "trending-2026-11/title-minimal"
+          }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in February", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in March", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in April", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in May", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in June", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in July", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in August", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in September", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in October", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in November", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "text": { "text": "a random day in December", "preset": "trending-2026-11/label-day" }
+        }
+      ],
+      "musicHint": { "title": "Nostalgic indie build, ~100 BPM", "bpm": 100 },
+      "expiresAt": "2027-01-06",
+      "thumb": "thumbs/template-year-recap-months.webp"
+    },
+    {
+      "id": "then-and-now",
+      "name": "Then and Now",
+      "trendScore": 88,
+      "tags": ["then-and-now", "before-and-after", "throwback", "recreation", "new"],
+      "description": "An old photo, then the recreation today, switched on the drop.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 5000000,
+          "kind": "image",
+          "filter": "trending-2026-11/sepia-memory",
+          "text": { "text": "2019", "preset": "trending-2026-11/title-throwback" }
+        },
+        {
+          "duration": 5000000,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 },
+          "text": { "text": "2026", "preset": "trending-2026-11/title-throwback" }
+        }
+      ],
+      "musicHint": { "title": "Reflective build into a drop, ~96 BPM", "bpm": 96 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-then-and-now.webp"
+    },
+    {
+      "id": "switch-to-christmas",
+      "name": "It's Time (Christmas Switch)",
+      "trendScore": 91,
+      "tags": ["holiday", "christmas", "transition", "before-and-after", "new"],
+      "description": "Two matched tripod shots, before and after decorating, switched exactly on the cue.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3000000,
+          "kind": "video",
+          "text": {
+            "text": "it's november... you know what that means",
+            "preset": "trending-2026-11/title-minimal"
+          }
+        },
+        {
+          "duration": 3000000,
+          "kind": "video",
+          "filter": "trending-2026-11/cozy-holiday",
+          "effects": ["trending-2026-11/flash-beat"],
+          "transitionIn": { "type": "flash", "duration": 120000 },
+          "text": { "text": "it's time", "preset": "trending-2026-11/title-kinetic" }
+        }
+      ],
+      "musicHint": { "title": "Festive pop with a clear cue, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-switch-to-christmas.webp"
+    },
+    {
+      "id": "dear-santa",
+      "name": "Dear Santa, I’m a Size…",
+      "trendScore": 84,
+      "tags": ["holiday", "christmas", "comedy", "text-pop", "new"],
+      "description": "One shot, a setup line on beat one and the punchline on beat five.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2400000,
+          "kind": "video",
+          "text": { "text": "dear santa, i'm a size...", "preset": "trending-2026-11/hook-pov" }
+        },
+        {
+          "duration": 3600000,
+          "kind": "video",
+          "text": {
+            "text": "...and i have been very good this year",
+            "preset": "trending-2026-11/hook-pov"
+          }
+        }
+      ],
+      "musicHint": { "title": "Playful holiday jingle, ~100 BPM", "bpm": 100 },
+      "expiresAt": "2026-12-25",
+      "thumb": "thumbs/template-dear-santa.webp"
+    },
+    {
+      "id": "appointment-timestamps",
+      "name": "Appointment Timestamps",
+      "trendScore": 86,
+      "tags": ["day-in-my-life", "vlog", "timestamps", "routine", "new"],
+      "description": "Six moments of an appointment or workday with the real time on each, cut on the bar lines.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3750000,
+          "kind": "video",
+          "text": { "text": "09:12 - arrived", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 3750000,
+          "kind": "video",
+          "text": { "text": "09:40 - prep", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 3750000,
+          "kind": "video",
+          "text": { "text": "10:15 - the work", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 3750000,
+          "kind": "video",
+          "text": { "text": "11:02 - details", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 3750000,
+          "kind": "video",
+          "text": { "text": "11:30 - the result", "preset": "trending-2026-11/label-day" }
+        },
+        {
+          "duration": 3750000,
+          "kind": "video",
+          "text": { "text": "11:34 - walk out", "preset": "trending-2026-11/label-day" }
+        }
+      ],
+      "musicHint": { "title": "Light house groove, ~128 BPM", "bpm": 128 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-appointment-timestamps.webp"
+    },
+    {
+      "id": "festive-walkthrough",
+      "name": "Slow Festive Walk-Through",
+      "trendScore": 82,
+      "tags": ["holiday", "cozy", "walkthrough", "shop", "new"],
+      "description": "One continuous walk-through in four parts, slowing to half speed on every stop. No cuts to notice.",
+      "fps": 30,
+      "slots": [
+        { "duration": 4000000, "kind": "video", "filter": "trending-2026-11/cozy-holiday" },
+        {
+          "duration": 4000000,
+          "kind": "video",
+          "filter": "trending-2026-11/cozy-holiday",
+          "speed": 0.5
+        },
+        { "duration": 4000000, "kind": "video", "filter": "trending-2026-11/cozy-holiday" },
+        {
+          "duration": 4000000,
+          "kind": "video",
+          "filter": "trending-2026-11/cozy-holiday",
+          "speed": 0.5,
+          "text": { "text": "comment SHOP for the list", "preset": "trending-2026-11/cta-comment" }
+        }
+      ],
+      "musicHint": { "title": "Warm acoustic holiday, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-festive-walkthrough.webp"
+    },
+    {
+      "id": "soft-launch-reveal",
+      "name": "Soft Launch → Reveal",
+      "trendScore": 85,
+      "tags": ["reveal", "soft-launch", "relationship", "teaser", "new"],
+      "description": "Four quick teaser close-ups (hands, two coffees, a silhouette), then a hard cut to the full reveal on the chorus.",
+      "fps": 30,
+      "slots": [
+        { "duration": 1090909, "kind": "any" },
+        { "duration": 1090909, "kind": "any" },
+        { "duration": 1090909, "kind": "any" },
+        { "duration": 1090909, "kind": "any" },
+        {
+          "duration": 4363636,
+          "kind": "video",
+          "effects": ["trending-2026-11/flash-beat"],
+          "transitionIn": { "type": "flash", "duration": 120000 },
+          "text": {
+            "text": "soft launch to hard launch",
+            "preset": "trending-2026-11/title-minimal"
+          }
+        }
+      ],
+      "musicHint": { "title": "Romantic pop into the chorus, ~110 BPM", "bpm": 110 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-soft-launch-reveal.webp"
+    },
+    {
+      "id": "story-offer-reveal",
+      "name": "Story → Offer Reveal",
+      "trendScore": 83,
+      "tags": ["product", "offer", "reveal", "small-business", "new"],
+      "description": "A short behind-the-scenes story; the offer, date and keyword appear only on the last frame.",
+      "fps": 30,
+      "slots": [
+        { "duration": 2000000, "kind": "video" },
+        { "duration": 2000000, "kind": "video" },
+        { "duration": 2000000, "kind": "video" },
+        { "duration": 2000000, "kind": "video" },
+        {
+          "duration": 3000000,
+          "kind": "any",
+          "effects": ["trending-2026-11/flash-beat"],
+          "transitionIn": { "type": "flash", "duration": 120000 },
+          "text": {
+            "text": "this weekend only - comment GIFT",
+            "preset": "trending-2026-11/label-price"
+          }
+        }
+      ],
+      "musicHint": { "title": "Upbeat build with a drop, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-03",
+      "thumb": "thumbs/template-story-offer-reveal.webp"
+    },
+    {
+      "id": "text-zoom",
+      "name": "Quiet Text Zoom",
+      "trendScore": 80,
+      "tags": ["minimal", "aesthetic", "quote", "text-zoom", "new"],
+      "description": "One ambient clip and a single small line of text, held for eight slow beats.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 8000000,
+          "kind": "video",
+          "effects": ["essentials/glow-soft"],
+          "text": {
+            "text": "some days are just for slowing down",
+            "preset": "trending-2026-11/title-minimal"
+          }
+        }
+      ],
+      "musicHint": { "title": "Soft ambient piano, ~120 BPM (half-time feel)", "bpm": 120 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-text-zoom.webp"
+    },
+    {
+      "id": "month-dump-soft",
+      "name": "Month Dump (Soft)",
+      "trendScore": 87,
+      "tags": ["photo-dump", "recap", "carousel", "film", "new"],
+      "description": "Ten moments of the month with gentle crossfades on the beat and a warm film look.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "text": { "text": "november", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 1200000,
+          "kind": "any",
+          "filter": "trending-2026-11/warm-400-film",
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        }
+      ],
+      "musicHint": { "title": "Dreamy indie pop, ~100 BPM", "bpm": 100 },
+      "expiresAt": "2026-12-31",
+      "thumb": "thumbs/template-month-dump-soft.webp"
+    },
+    {
+      "id": "sd-card-dump",
+      "name": "Lately on My SD Card",
+      "trendScore": 89,
+      "tags": ["photo-dump", "y2k", "digicam", "camcorder", "beat-sync", "new"],
+      "description": "A camcorder-style intro, then sixteen flash cuts on every beat with a digicam look.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 937500,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "effects": ["trending-2026-11/vhs-2000s"],
+          "text": { "text": "lately on my sd card", "preset": "trending-2026-11/title-throwback" }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "filter": "trending-2026-11/y2k-digicam",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        }
+      ],
+      "musicHint": { "title": "Glitchy electro-pop, ~128 BPM", "bpm": 128 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-sd-card-dump.webp"
+    },
+    {
+      "id": "silly-little-life",
+      "name": "My Silly Little Life",
+      "trendScore": 86,
+      "tags": ["photo-dump", "day-in-my-life", "vlog", "beat-sync", "new"],
+      "description": "Twenty tiny handheld moments, one per beat.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 545455,
+          "kind": "any",
+          "filter": "essentials/natural-pop",
+          "text": { "text": "my silly little life", "preset": "trending-2026-11/quote-handwritten" }
+        },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" },
+        { "duration": 545455, "kind": "any", "filter": "essentials/natural-pop" }
+      ],
+      "musicHint": { "title": "Bouncy lo-fi pop, ~110 BPM", "bpm": 110 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-silly-little-life.webp"
+    },
+    {
+      "id": "nonchalant-throwback",
+      "name": "Nonchalant → Throwback",
+      "trendScore": 84,
+      "tags": ["comedy", "throwback", "family", "pov", "new"],
+      "description": "Someone acting cool today, then a hard cut on the beat switch to the old footage that proves otherwise.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3600000,
+          "kind": "video",
+          "text": {
+            "text": "when they act nonchalant but there was a time",
+            "preset": "trending-2026-11/hook-pov"
+          }
+        },
+        {
+          "duration": 4800000,
+          "kind": "video",
+          "filter": "trending-2026-11/throwback-2016",
+          "effects": ["trending-2026-11/vhs-2000s"]
+        }
+      ],
+      "musicHint": { "title": "Smooth beat with a switch-up, ~100 BPM", "bpm": 100 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-nonchalant-throwback.webp"
+    },
+    {
+      "id": "reaction-cut-drama",
+      "name": "Reaction-Cut Drama",
+      "trendScore": 83,
+      "tags": ["comedy", "reaction", "friends", "dinner", "new"],
+      "description": "Ten reaction shots cut on the beat to a topic label, with one slow sip held for a full bar.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 1000000,
+          "kind": "video",
+          "text": { "text": "someone mentions travel", "preset": "trending-2026-11/label-tip" }
+        },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 2000000, "kind": "video", "speed": 0.5 },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 1000000, "kind": "video" },
+        { "duration": 1000000, "kind": "video" }
+      ],
+      "musicHint": { "title": "Dramatic strings, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-reaction-cut-drama.webp"
+    },
+    {
+      "id": "overthinking-repeat",
+      "name": "Overthinking (Repeat)",
+      "trendScore": 81,
+      "tags": ["comedy", "lip-sync", "relatable", "storytime", "new"],
+      "description": "The same line four times in jump cuts, punching in a little more on every repeat.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2400000,
+          "kind": "video",
+          "effects": ["trending-2026-11/beat-punch"],
+          "text": {
+            "text": "rereading a text for the tenth time",
+            "preset": "trending-2026-11/hook-pov"
+          }
+        },
+        { "duration": 2400000, "kind": "video", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 2400000, "kind": "video", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 2400000, "kind": "video", "effects": ["trending-2026-11/beat-punch"] }
+      ],
+      "musicHint": { "title": "Looping spoken-word beat, ~100 BPM", "bpm": 100 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-overthinking-repeat.webp"
+    },
+    {
+      "id": "everybody-except-me",
+      "name": "Everybody… Except Me",
+      "trendScore": 85,
+      "tags": ["comedy", "pov", "relatable", "new"],
+      "description": "Everyone doing the normal thing, then you doing your version, hit on the cue.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 4363636,
+          "kind": "video",
+          "text": { "text": "everybody:", "preset": "trending-2026-11/label-tip" }
+        },
+        {
+          "duration": 4363636,
+          "kind": "video",
+          "effects": ["trending-2026-11/flash-beat"],
+          "transitionIn": { "type": "flash", "duration": 120000 },
+          "text": { "text": "me:", "preset": "trending-2026-11/label-tip" }
+        }
+      ],
+      "musicHint": { "title": "Chant-style beat with a hit, ~110 BPM", "bpm": 110 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-everybody-except-me.webp"
+    },
+    {
+      "id": "wish-ironic-result",
+      "name": "Wish → Ironic Result",
+      "trendScore": 82,
+      "tags": ["comedy", "transition", "snap", "pov", "new"],
+      "description": "Make a wish, snap, and get exactly what you asked for (not what you meant).",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3272727,
+          "kind": "video",
+          "text": { "text": "i wish for...", "preset": "trending-2026-11/hook-pov" }
+        },
+        {
+          "duration": 545455,
+          "kind": "video",
+          "effects": ["trending-2026-11/flash-beat"],
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        {
+          "duration": 3272727,
+          "kind": "video",
+          "transitionIn": { "type": "whip", "duration": 200000 }
+        }
+      ],
+      "musicHint": { "title": "Magical chime into a beat, ~110 BPM", "bpm": 110 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-wish-ironic-result.webp"
+    },
+    {
+      "id": "confetti-drop",
+      "name": "Pop on the Drop",
+      "trendScore": 84,
+      "tags": ["beat-sync", "drop", "celebration", "transition", "new"],
+      "description": "One shot that builds, then a speed ramp and a flash exactly on the drop.",
+      "fps": 30,
+      "slots": [
+        { "duration": 3750000, "kind": "video" },
+        {
+          "duration": 1875000,
+          "kind": "video",
+          "effects": ["trending-2026-11/flash-beat", "trending-2026-11/zoom-pulse-hard"],
+          "speed": 0.5
+        }
+      ],
+      "musicHint": { "title": "Big-room build and drop, ~128 BPM", "bpm": 128 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-confetti-drop.webp"
+    },
+    {
+      "id": "runway-turn",
+      "name": "Runway Turn Reveal",
+      "trendScore": 87,
+      "tags": ["outfit-transition", "fashion", "ootd", "runway", "new"],
+      "description": "A wide full-body walk, then a zoom punch on the beat as you turn.",
+      "fps": 30,
+      "slots": [
+        { "duration": 2769231, "kind": "video" },
+        { "duration": 1846154, "kind": "video", "effects": ["trending-2026-11/beat-punch"] }
+      ],
+      "musicHint": { "title": "Fashion runway beat, ~130 BPM", "bpm": 130 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-runway-turn.webp"
+    },
+    {
+      "id": "goals-list",
+      "name": "Goals for Next Year",
+      "trendScore": 86,
+      "tags": ["goals", "new-year", "motivation", "list", "new"],
+      "description": "A lyric shot, then four progress clips with one goal line per bar.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "next year i will...", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "any",
+          "text": { "text": "1. move somewhere new", "preset": "trending-2026-11/label-tip" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "any",
+          "text": { "text": "2. run the race", "preset": "trending-2026-11/label-tip" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "any",
+          "text": { "text": "3. learn to cook properly", "preset": "trending-2026-11/label-tip" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "any",
+          "text": { "text": "4. be a bit kinder to me", "preset": "trending-2026-11/label-tip" }
+        }
+      ],
+      "musicHint": { "title": "Uplifting anthem, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2027-01-10",
+      "thumb": "thumbs/template-goals-list.webp"
+    },
+    {
+      "id": "episodic-story",
+      "name": "Numbered Episode",
+      "trendScore": 85,
+      "tags": ["storytime", "part-two", "series", "voiceover", "new"],
+      "description": "Part one of a story in six shots with voiceover and burned-in captions, ending on a cliffhanger.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 5333333,
+          "kind": "video",
+          "text": { "text": "part 1 - day 1", "preset": "trending-2026-11/hook-storytime" }
+        },
+        { "duration": 5333333, "kind": "video" },
+        { "duration": 5333333, "kind": "video" },
+        { "duration": 5333333, "kind": "video" },
+        { "duration": 5333333, "kind": "video" },
+        {
+          "duration": 5333333,
+          "kind": "video",
+          "transitionIn": { "type": "fadeblack", "duration": 300000 },
+          "text": { "text": "follow for part 2", "preset": "trending-2026-11/hook-part-two" }
+        }
+      ],
+      "captionStyle": "trending-2026-11/bold-podcast",
+      "musicHint": { "title": "Low suspense bed, ~90 BPM", "bpm": 90 },
+      "expiresAt": "2026-12-31",
+      "thumb": "thumbs/template-episodic-story.webp"
+    },
+    {
+      "id": "add-to-cart",
+      "name": "Add to Cart",
+      "trendScore": 84,
+      "tags": ["product", "haul", "gift-guide", "beat-sync", "new"],
+      "description": "Eight finds, one per beat, each landing with a punch.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 1000000,
+          "kind": "any",
+          "text": { "text": "adding to cart:", "preset": "trending-2026-11/label-price" }
+        },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] },
+        { "duration": 500000, "kind": "image", "effects": ["trending-2026-11/beat-punch"] }
+      ],
+      "musicHint": { "title": "Bright pop with a steady kick, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-24",
+      "thumb": "thumbs/template-add-to-cart.webp"
+    },
+    {
+      "id": "ranking-countdown",
+      "name": "Ranking, Five to One",
+      "trendScore": 83,
+      "tags": ["countdown", "tier-list", "ranking", "list", "new"],
+      "description": "Five clips counted down from five to one, cut on the bars.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "text": { "text": "#5", "preset": "essentials/countdown-number" }
+        },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "text": { "text": "#4", "preset": "essentials/countdown-number" }
+        },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "text": { "text": "#3", "preset": "essentials/countdown-number" }
+        },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "text": { "text": "#2", "preset": "essentials/countdown-number" }
+        },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "text": { "text": "#1", "preset": "essentials/countdown-number" }
+        }
+      ],
+      "musicHint": { "title": "Steady hip-hop beat, ~100 BPM", "bpm": 100 },
+      "expiresAt": "2026-12-31",
+      "thumb": "thumbs/template-ranking-countdown.webp"
+    },
+    {
+      "id": "me-vs-them",
+      "name": "Me vs Them",
+      "trendScore": 80,
+      "tags": ["comparison", "comedy", "before-and-after", "relatable", "new"],
+      "description": "Two sides compared shot for shot, alternating on every bar (a split-screen in sequence).",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "them", "preset": "essentials/label-before" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "me", "preset": "essentials/label-after" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "them", "preset": "essentials/label-before" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "me", "preset": "essentials/label-after" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "them", "preset": "essentials/label-before" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "text": { "text": "me", "preset": "essentials/label-after" }
+        }
+      ],
+      "musicHint": { "title": "Punchy beat, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-me-vs-them.webp"
+    },
+    {
+      "id": "chore-waltz",
+      "name": "Chore Waltz",
+      "trendScore": 81,
+      "tags": ["routine", "cleaning", "reset", "slow-motion", "new"],
+      "description": "A cleaning routine in slow motion, one movement per waltz bar (three beats), gliding between them.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "speed": 0.5,
+          "text": {
+            "text": "the sunday reset waltz",
+            "preset": "trending-2026-11/quote-handwritten"
+          }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "speed": 0.5,
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "speed": 0.5,
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "speed": 0.5,
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "speed": 0.5,
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        },
+        {
+          "duration": 2000000,
+          "kind": "video",
+          "speed": 0.5,
+          "transitionIn": { "type": "dissolve", "duration": 300000 }
+        }
+      ],
+      "musicHint": { "title": "Classical waltz in 3/4, ~90 BPM", "bpm": 90 },
+      "expiresAt": "2026-12-26",
+      "thumb": "thumbs/template-chore-waltz.webp"
+    },
+    {
+      "id": "game-loading-intro",
+      "name": "Game Loading Screen",
+      "trendScore": 86,
+      "tags": ["gaming", "intro", "neon", "cinematic", "new"],
+      "description": "Open-world game style: a neon-graded poster shot with a loading line, then the title card zoom.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3000000,
+          "kind": "any",
+          "filter": "trending-2026-11/night-neon",
+          "effects": ["trending-2026-11/beat-punch"],
+          "text": { "text": "loading...", "preset": "trending-2026-11/title-neon" }
+        },
+        {
+          "duration": 2000000,
+          "kind": "any",
+          "filter": "trending-2026-11/night-neon",
+          "effects": ["trending-2026-11/zoom-pulse-hard"],
+          "transitionIn": { "type": "zoomin", "duration": 250000 },
+          "text": { "text": "mission: monday", "preset": "trending-2026-11/title-kinetic" }
+        }
+      ],
+      "musicHint": { "title": "Moody synthwave, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2026-12-31",
+      "thumb": "thumbs/template-game-loading-intro.webp"
     }
   ]
 }

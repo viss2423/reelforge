@@ -395,3 +395,34 @@ describe('freshness loop', () => {
     }
   })
 })
+
+describe('trending formats in the pack', () => {
+  it('ships the 26 late-November formats as beat-aligned templates that cool after expiry', async () => {
+    const { FORMATS } = await import('../../../../scripts/lib-packs/formats.mjs')
+    const { bundledPacks } = await import('./helpers.ts')
+    const { rankItems, EXPIRED, rescore } = await import('../../src/trends/rank.ts')
+    const tree = await bundledPacks()
+    const pack = tree.manifests.find((m) => m.id === 'trending-2026-11')!
+    expect(FORMATS).toHaveLength(26)
+    for (const f of FORMATS as Array<{ id: string; bpm: number }>) {
+      const tpl = pack.templates.find((x) => x.id === f.id)
+      expect(tpl, f.id).toBeDefined()
+      expect(tpl!.thumb).toBe(`thumbs/template-${f.id}.webp`)
+      expect(tpl!.expiresAt).toMatch(/^2026-12|^2027-01/)
+      // Whole beats at the suggested tempo: cuts land on the beat.
+      for (const s of tpl!.slots) {
+        const beats = (s.duration * f.bpm) / 60_000_000
+        expect(Math.abs(beats - Math.round(beats)), f.id).toBeLessThan(0.001)
+      }
+    }
+    const recap = pack.templates.find((x) => x.id === 'year-recap-months')!
+    const before = rankItems([pack], [], new Date('2026-12-01T00:00:00Z')).get(
+      'trending-2026-11/year-recap-months',
+    )
+    const after = rankItems([pack], [], new Date('2027-02-01T00:00:00Z')).get(
+      'trending-2026-11/year-recap-months',
+    )
+    expect(before).toBe(rescore(recap.trendScore, 0))
+    expect(after).toBe(Math.round(before! * EXPIRED))
+  })
+})

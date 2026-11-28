@@ -69,18 +69,26 @@ export const rescore = (base: number, match: number): number => {
 export const rankItems = (
   manifests: readonly PackManifest[],
   signals: readonly TrendSignal[],
+  now: Date = new Date(),
 ): Map<string, number> => {
   const useful = signals.filter((s) => s.weight >= 0.05)
+  const today = now.toISOString().slice(0, 10)
   const out = new Map<string, number>()
   for (const m of manifests)
     for (const c of COLLECTIONS)
-      for (const item of m[c] as Array<Rankable & { id: string }>)
+      for (const item of m[c] as Array<Rankable & { id: string; expiresAt?: string }>) {
+        const score = rescore(item.trendScore, matchStrength(itemText(item, item.id), useful))
+        // A format past its expected 3-4 weeks has saturated: it cools off (still usable).
         out.set(
           `${m.id}/${item.id}`,
-          rescore(item.trendScore, matchStrength(itemText(item, item.id), useful)),
+          item.expiresAt && item.expiresAt < today ? Math.round(score * EXPIRED) : score,
         )
+      }
   return out
 }
+
+/** Score multiplier for templates past `expiresAt`. */
+export const EXPIRED = 0.7
 
 /** Items of a collection that best match the signals (for "suggested template"). */
 export const bestMatches = <T extends Rankable & { id: string }>(

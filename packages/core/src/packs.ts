@@ -187,6 +187,14 @@ export const TemplatePreset = PackItemBase.extend({
     .object({ title: z.string(), bpm: z.number().optional(), url: z.string().optional() })
     .optional(),
   background: HexColor.optional(),
+  /**
+   * ISO date after which the format is expected to have saturated (formats trend for 3-4
+   * weeks). The trend engine cools the template's score after it; it stays usable.
+   */
+  expiresAt: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 })
 
 export const PackManifest = z.object({
