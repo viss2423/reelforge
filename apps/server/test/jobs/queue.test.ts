@@ -123,6 +123,25 @@ describe('JobQueue', () => {
     expect(io.maxConcurrent).toBe(4)
   })
 
+  it('runs a proxy (gpu-proxy) while an export holds the gpu-encode slot', async () => {
+    const exp = controllable()
+    const prx = controllable()
+    const { queue } = await setup([
+      def('export', 'gpu-encode', exp.handler),
+      def('proxy', 'gpu-proxy', prx.handler),
+    ])
+    queue.start()
+    const e = queue.enqueue('export', { name: 'e' })
+    await waitFor(() => exp.started.length === 1)
+    const p = queue.enqueue('proxy', { name: 'p' })
+    await waitFor(() => prx.started.length === 1)
+    await waitFor(() => prx.gates.has(p.id))
+    prx.release(p.id)
+    await waitFor(() => exp.gates.has(e.id))
+    exp.release(e.id)
+    await queue.idle()
+  })
+
   it('honours configured concurrency overrides', async () => {
     const c = controllable()
     const { queue } = await setup([def('export', 'gpu-encode', c.handler)], {

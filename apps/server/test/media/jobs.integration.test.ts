@@ -175,12 +175,12 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
     const info = await ffprobe(t, proxy, ['-show_streams', '-show_format'])
     const v = (info.streams as Stream[]).find((s) => s.codec_type === 'video')!
     const a = (info.streams as Stream[]).find((s) => s.codec_type === 'audio')!
-    // 720×1280 fitted into 960 on the long side, rotation baked in (no display matrix left).
-    expect(v).toMatchObject({ codec_name: 'h264', width: 540, height: 960, pix_fmt: 'yuv420p' })
+    // 720×1280 fitted into 640 on the long side, rotation baked in (no display matrix left).
+    expect(v).toMatchObject({ codec_name: 'h264', width: 360, height: 640, pix_fmt: 'yuv420p' })
     expect(v.has_b_frames).toBe(0)
     expect(v.side_data_list ?? []).toEqual([])
     expect(a).toMatchObject({ codec_name: 'aac', sample_rate: '48000', channels: 2 })
-    // GOP 15 at 30 fps → a keyframe every 0.5 s: 0, .5, 1, 1.5, 2, 2.5.
+    // GOP 30 at 30 fps → a keyframe every second: 0, 1, 2.
     const keys = await ffprobe(t, proxy, [
       '-select_streams',
       'v',
@@ -190,8 +190,8 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
       'frame=pts_time',
     ])
     const times = (keys.frames as Array<{ pts_time: string }>).map((fr) => Number(fr.pts_time))
-    expect(times).toHaveLength(6)
-    times.forEach((time, i) => expect(time).toBeCloseTo(i * 0.5, 1))
+    expect(times).toHaveLength(3)
+    times.forEach((time, i) => expect(time).toBeCloseTo(i, 1))
     // +faststart: the moov atom precedes mdat.
     const head = (await readFile(proxy)).subarray(0, 64 * 1024).toString('latin1')
     expect(head.indexOf('moov')).toBeGreaterThan(-1)

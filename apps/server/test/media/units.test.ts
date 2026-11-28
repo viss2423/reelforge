@@ -213,12 +213,13 @@ const baseInfo: MediaInfo = {
 const libx264 = proxyEncoders({ hwEncoders: {}, cpuThreads: 8 }).at(-1)!
 
 describe('proxyArgs', () => {
-  it('scales to 960 long side with GOP 15, AAC stereo 48 kHz and faststart', () => {
+  it('scales to 640 long side with GOP 30, a capped rate, AAC stereo 48 kHz and faststart', () => {
     const args = proxyArgs(baseInfo, 'in.mov', 'out.mp4', libx264)
     const s = args.join(' ')
-    expect(s).toContain('-vf scale=540:960:flags=bilinear,format=yuv420p,setsar=1')
-    expect(s).toContain('keyint=15:min-keyint=15:scenecut=0:bframes=0')
-    expect(s).toContain('-c:a aac -aac_coder fast -b:a 128k -ar 48000 -ac 2')
+    expect(s).toContain('-vf scale=360:640:flags=bilinear,format=yuv420p,setsar=1')
+    expect(s).toContain('keyint=30:min-keyint=30:scenecut=0:bframes=0')
+    expect(s).toContain('-maxrate 1200k -bufsize 2400k')
+    expect(s).toContain('-c:a aac -aac_coder fast -b:a 96k -ar 48000 -ac 2')
     expect(s).toContain('-movflags +faststart')
     expect(s).not.toContain('-hwaccel')
     expect(s).not.toContain('-fps_mode')
@@ -272,7 +273,9 @@ describe('encoders and filters', () => {
     ).toEqual(['libx264'])
     for (const hw of ['h264_amf', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox']) {
       const [enc] = proxyEncoders({ hwEncoders: { h264: hw }, cpuThreads: 8 })
-      expect(enc!.args.join(' ')).toContain('-g 15 -bf 0')
+      expect(enc!.args.join(' ')).toContain('-g 30 -bf 0')
+      expect(enc!.args.join(' ')).toContain('800k')
+      expect(enc!.args.join(' ')).not.toMatch(/cqp|constqp|global_quality/)
     }
   })
 

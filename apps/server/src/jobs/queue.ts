@@ -1,7 +1,7 @@
 /**
  * Persistent job queue with resource-class scheduling.
  *
- * - Each job kind belongs to a resource class (io / cpu / gpu-encode / ai); the queue runs at
+ * - Each job kind belongs to a resource class (io / cpu / gpu-encode / gpu-proxy / ai); the queue runs at
  *   most `concurrency[class]` jobs of a class at once, so an export never starves proxy
  *   generation and GPU encoders are never oversubscribed (AMF has few sessions).
  * - Within a class: lowest `priority` first, FIFO (insertion sequence) among equals.
@@ -31,6 +31,7 @@ export const DEFAULT_CONCURRENCY: Readonly<Record<ResourceClass, number>> = {
   io: 4,
   cpu: 2,
   'gpu-encode': 1,
+  'gpu-proxy': 1,
   ai: 1,
 }
 

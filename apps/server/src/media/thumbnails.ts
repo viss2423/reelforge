@@ -206,6 +206,11 @@ export const makeThumbnails = async (opts: {
   index: string
   poster: string
   signal: AbortSignal
+  /**
+   * Called once `poster.jpg` is in place — before the (slower) sprite is done — so clients
+   * can show a new upload's first frame while its proxy is still being made.
+   */
+  onPoster?: () => void
 }): Promise<ThumbsIndex> => {
   const { tools, info, input, signal } = opts
   const tmp = (f: string): string => `${f}.part.jpg`
@@ -249,13 +254,18 @@ export const makeThumbnails = async (opts: {
             ]
           : spriteArgs(info, input, sprite, layout, keyframesOnly)
       // Sprite and poster decode different parts of the file; run them concurrently.
+      // The poster (one fast-seeked frame) is published as soon as it exists; it is not
+      // lowPriority: it is what a phone shows of a new clip until the proxy is ready.
       await Promise.all([
         run(tools.ffmpeg, spriteCmd, { signal, lowPriority: true }),
-        run(tools.ffmpeg, posterArgs(info, input, poster), { signal, lowPriority: true }),
+        run(tools.ffmpeg, posterArgs(info, input, poster), { signal }).then(async () => {
+          await rename(poster, opts.poster)
+          opts.onPoster?.()
+        }),
       ])
     }
     await rename(sprite, opts.sprite)
-    await rename(poster, opts.poster)
+    if (info.kind === 'audio') await rename(poster, opts.poster)
     await writeFile(`${opts.index}.part`, JSON.stringify(layout))
     await rename(`${opts.index}.part`, opts.index)
     return layout

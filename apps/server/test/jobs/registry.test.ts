@@ -39,7 +39,7 @@ describe('job registry', () => {
 
   it('assigns every job a resource class and a numeric default priority', () => {
     for (const d of allJobDefinitions()) {
-      expect(['io', 'cpu', 'gpu-encode', 'ai']).toContain(d.resource)
+      expect(['io', 'cpu', 'gpu-encode', 'gpu-proxy', 'ai']).toContain(d.resource)
       expect(typeof d.defaultPriority).toBe('number')
     }
   })

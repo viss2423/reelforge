@@ -250,10 +250,14 @@ class Engine implements PreviewEngine {
     return this.#opts.mediaUrl(a.id, a.proxy === 'ready' ? 'proxy' : 'original')
   }
 
-  /** Poster stand-in for a video whose proxy is pending (undefined until thumbnails exist). */
+  /**
+   * Poster stand-in for a video whose proxy is pending. The host publishes the poster early
+   * in its thumbnails job and re-sends the asset then; a request made before that fails
+   * quietly and is retried on that asset event.
+   */
   #posterOf(assetId: string): string | undefined {
     const a = this.#assets[assetId]
-    if (!a || !proxyPending(a) || a.thumbnails !== 'ready') return undefined
+    if (!a || !proxyPending(a) || !a.hasVideo || a.thumbnails === 'failed') return undefined
     return this.#opts.posterUrl?.(a.id)
   }
 
