@@ -98,6 +98,11 @@ src/ids.ts           id generation (crypto.randomUUID-based, short)
 - `insertMusicClip(p, { asset, sourceStart?, length?, duck?, beats?, downbeats? })` — the music bed: from the chorus, trimmed to the reel, fades, beat/bar markers, replaces old music; `musicCredits`, `withoutMusic` (export "No music").
 - `assembleAutoEdit(p, plan, assets) → AutoEditStats` — Auto Edit in one dispatch: moments in story order, look, music via `insertMusicClip`, cuts on beats or — with a clear downbeat grid (`hasClearDownbeats`, `musicSyncOptions`) — on bars, captions, hook text. `applyCaptionEmphasis` styles LLM-picked keywords.
 - `applyTemplate(template, assets, { packs }) → Project`
+- `applyAutoZoom(p, moments, { intensity })` / `zoomMoments(p)` / `removeAutoZoom` — punch-in `transform.scale` keyframes on emphasised words (bars without speech); clips flagged `autoZoom` own their scale keys.
+- `removeTimelineRanges(p, ranges)` — transcript cutting: playback-time ranges → source cuts on main video clips (ripple, captions and stored caption tracks re-anchor); `wordsCutRange`, `fillerCutRanges`, `pauseCutRanges`, `transcriptFillers`, `longPauses`.
+- `setCover` / `withCover(p)` — `Project.cover` (`t`, title, style, position); `withCover` adds the title as a locked text clip for the preview and the host's cover render.
+- `addCaptionTrack` / `showCaptionTrack` / `captionPhrases` / `translatedWords` — `Project.captionTracks` hold other caption languages; translations keep the phrase timing.
+- `parseEditRequest` / `normalizeActions` / `describeAction` (`assist.ts`) — the "Ask to edit" operation set and its offline keyword parser.
 - `applyReframe(p, clipId, path: {t: Us, x: number}[])` — keyframes `transform.x` to follow subject.
 - `normalizeMainTrack(p)` — enforces contiguity; called by ops that touch main.
 - Time mapping helpers: `timelineToSource(clip, t)`, `sourceToTimeline(clip, s)`.
@@ -202,6 +207,7 @@ without a code.
 | GET    | `/api/jobs?active=1&projectId=` · `/api/jobs/:id`                                |                                                                                                          |
 | POST   | `/api/jobs/:id/cancel`                                                           |                                                                                                          |
 | GET    | `/api/exports/:jobId/file`                                                       | MP4, Range, `?download=1` sets Content-Disposition                                                       |
+| GET    | `/api/projects/:id/cover.jpg?size=thumb&download=1`                              | rendered reel cover (job `cover`); `GET /api/projects` summaries carry `coverAt`                         |
 | GET    | `/api/projects/:id/ass`                                                          | generated `.ass` for the preview (JASSUB)                                                                |
 | GET    | `/api/music/sources` · `/search` · `/tracks/:id` · `/tracks/:id/preview`         | royalty-free music library, 10 s chorus previews (see `apps/server/src/music/README.md`)                 |
 | POST   | `/api/music/suggest` · `/api/music/import`                                       | ranked suggestions (job `music.suggest`, trend-matched by default) · import a pick as an audio asset     |
@@ -230,6 +236,8 @@ landing page with the local CA download so phones can trust HTTPS and install th
 | matte                            | ai         | MODNet subject matte → `matte.mkv` (FFV1, export) + `matte-proxy.mp4` (preview); cached on `asset.matte`                |
 | highlights, copywriter, emphasis | ai         | local LLM (llama.cpp Vulkan, `src/ai/llm/`): best moments, hook/caption/hashtags, caption keywords                      |
 | music.suggest                    | cpu        | royalty-free search, trend-matched ranking, BPM/chorus analysis of the best picks (`src/music`)                         |
+| cover                            | gpu-encode | cover frame + title through the export pipeline → `<root>/covers/<projectId>.jpg` (+ 360-px `.thumb.jpg`)               |
+| assistant, translate, shorts     | ai         | `src/ai/assist/`: ask-to-edit plan (LLM → core `EditAction`s, keyword fallback), caption translation, scored shorts     |
 | trends                           | ai         | daily trend refresh: free sources → ranking → LLM-generated live pack (`src/trends`), lowest priority                   |
 
 ## Web (`@reelforge/web`)
