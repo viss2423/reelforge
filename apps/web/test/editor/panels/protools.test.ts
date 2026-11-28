@@ -299,7 +299,7 @@ describe('ask to edit', () => {
       copywriter: () => ({ hooks: ['Wait for it'], caption: 'c', hashtags: ['#a'] }),
     })
     tasks = createAiTasks({ store, jobs: h.deps })
-    startAsk({ request: 'punchier start with zooms', llm: true }, tasks)
+    startAsk({ request: 'ponle más gancho al inicio', llm: true }, tasks)
     expect((await settle('assist'))?.review?.detail).toBe(
       '1. Zoom in on key words (60 %)\n2. Stronger hook: title on the opening and a punch-in',
     )

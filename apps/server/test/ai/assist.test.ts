@@ -54,7 +54,7 @@ describe('ask to edit (planEdit)', () => {
         { op: 'zoom', number: 70, text: '' },
       ],
     }))
-    const r = await planEdit({ request: 'make it 15 s with captions and zooms', context, llm })
+    const r = await planEdit({ request: 'hazlo de quince segundos con subtítulos', context, llm })
     expect(r.ranker).toBe('llm')
     expect(r.actions).toEqual([
       { op: 'length', seconds: 15 },
@@ -66,15 +66,17 @@ describe('ask to edit (planEdit)', () => {
     expect(r.model).toBe('fake.gguf')
   })
 
-  it('falls back to keywords without a model or when the model returns nothing usable', async () => {
-    const none = await planEdit({ request: 'remove silences', context })
-    expect(none).toMatchObject({ ranker: 'keywords', actions: [{ op: 'silences', pace: 'tight' }] })
-    const { llm } = fakeLlm(() => ({ actions: [] }))
-    const empty = await planEdit({ request: 'add captions', context, llm })
-    expect(empty).toMatchObject({ ranker: 'keywords', actions: [{ op: 'captions' }] })
+  it('plain requests skip the model; nothing understood comes back empty', async () => {
+    const { llm, calls } = fakeLlm(() => ({ actions: [] }))
+    const kw = await planEdit({ request: 'remove silences', context, llm })
+    expect(kw).toMatchObject({ ranker: 'keywords', actions: [{ op: 'silences', pace: 'tight' }] })
+    expect(calls).toHaveLength(0)
+    const empty = await planEdit({ request: 'mach es schöner', context, llm })
+    expect(empty).toMatchObject({ ranker: 'keywords', actions: [] })
+    expect(calls).toHaveLength(1)
     const off = fakeLlm(() => ({}), false)
-    expect((await planEdit({ request: 'zoom on key words', context, llm: off.llm })).ranker).toBe(
-      'keywords',
+    expect((await planEdit({ request: 'mach es schöner', context, llm: off.llm })).actions).toEqual(
+      [],
     )
     expect(off.calls).toHaveLength(0)
   })

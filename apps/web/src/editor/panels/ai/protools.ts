@@ -444,8 +444,9 @@ export interface AskOptions {
 export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
   tasks.start('assist', 'Ask to edit', async (ctx) => {
     const p = projectOf(ctx.store)
-    let actions: EditAction[]
-    if (o.llm) {
+    // Plain requests are parsed on the device; the host model only sees the rest.
+    let actions: EditAction[] = parseEditRequest(o.request)
+    if (!actions.length && o.llm) {
       ctx.report(0.02, 'Reading your request')
       const music = musicClips(p).length > 0
       const [job] = await runJobs(
@@ -471,7 +472,7 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
         },
       )
       actions = readPlan(job!.result).actions
-    } else actions = parseEditRequest(o.request)
+    }
     if (!actions.length)
       throw new OpError(
         'not_understood',

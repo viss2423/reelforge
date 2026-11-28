@@ -2,7 +2,7 @@
  * "Ask to edit": the local LLM maps a typed request onto a few editor operations. Output is
  * grammar-constrained to a list of `{ op, number, text }` with `op` an enum of the real
  * operations, then validated by core's `normalizeActions`; the editor shows the plan and
- * applies it as one undo step. Without a model, core's keyword parser answers instead.
+ * applies it as one undo step. Requests core's keyword parser understands skip the model.
  */
 import {
   EDIT_OPS,
@@ -42,7 +42,7 @@ export const PLAN_SYSTEM = [
   '- beats: cut clips on the music beat.',
   `- translate: translate captions; text = language code (${Object.keys(LANGUAGES).join(', ')}).`,
   '- speed: playback speed; number = factor such as 1.25 or 0.75.',
-  `Return 1 to ${MAX_EDIT_ACTIONS} operations in the order they should run. If nothing fits, return none.`,
+  `Use only the operations the request asks for, never extra ones. Return 1 to ${MAX_EDIT_ACTIONS} operations. If nothing fits, return none.`,
 ].join('\n')
 
 export const planPrompt = (request: string, c: EditContext): string =>
@@ -82,12 +82,16 @@ export interface PlanInput {
 }
 
 /**
- * Plans the edit with the model when available. If the model returns nothing usable, the
- * keyword parser gets a chance too, so a plain "add captions" never comes back empty.
+ * Plans the edit: keyword parser first, the model for anything it does not understand.
  */
 export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
   const started = performance.now()
   const ms = () => Math.round(performance.now() - started)
+  // Plain requests the keyword parser understands need no model: instant, and exact (the
+  // model tends to add steps nobody asked for). The model handles everything else, such as
+  // other languages and free phrasing.
+  const keywords = parseEditRequest(i.request)
+  if (keywords.length) return { actions: keywords, ranker: 'keywords', ms: ms() }
   if (i.llm && (await i.llm.available())) {
     const r = await i.llm.complete({
       system: PLAN_SYSTEM,
@@ -109,5 +113,5 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
         ms: ms(),
       }
   }
-  return { actions: parseEditRequest(i.request), ranker: 'keywords', ms: ms() }
+  return { actions: [], ranker: 'keywords', ms: ms() }
 }

@@ -48,6 +48,9 @@ try {
     'remove the pauses and add captions',
     'make the hook punchier and zoom on key words',
     'translate the captions to spanish',
+    // Not understood by the keyword parser: these reach the model.
+    'hazlo de quince segundos con subtítulos',
+    'Untertitel auf Deutsch bitte',
   ]) {
     const [r, ms] = await time(() => planEdit({ request, context: ctx, llm }))
     log('ask-to-edit plan', ms, {
