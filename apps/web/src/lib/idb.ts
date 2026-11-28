@@ -3,11 +3,12 @@
  * One database, a few key/value object stores. Values must be structured-cloneable
  * (Files and Blobs are, so shared media can be parked here without reading it).
  */
-export type IdbStore = 'uploads' | 'shared' | 'drafts'
+export type IdbStore = 'uploads' | 'shared' | 'drafts' | 'cache'
 
 const DB_NAME = 'reelforge'
-const DB_VERSION = 1
-const STORES: readonly IdbStore[] = ['uploads', 'shared', 'drafts']
+/** 2: + `cache` (persisted server-state snapshot). Upgrades only add missing stores. */
+const DB_VERSION = 2
+const STORES: readonly IdbStore[] = ['uploads', 'shared', 'drafts', 'cache']
 
 let dbPromise: Promise<IDBDatabase> | undefined
 
