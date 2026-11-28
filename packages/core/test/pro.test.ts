@@ -79,7 +79,7 @@ describe('auto zoom', () => {
       zoomFactor(0.5),
     )
     expect(b!.transform.scale.keyframes[1]!.t).toBe(2_060_000)
-    expect(validateProject(p, assets).filter((i) => i.severity === 'error')).toEqual([])
+    expect(validateProject(p, assets)).toEqual([])
 
     // Re-running at another intensity replaces, never stacks.
     applyAutoZoom(p, moments, { intensity: 1 })
@@ -167,7 +167,7 @@ describe('transcript cutting', () => {
     expect(projectDuration(p)).toBe(8_000_000 - removed)
     expect(p.captions!.words.length).toBe(before - 4)
     expect(p.captions!.words.map((x) => x.text).slice(0, 4)).toEqual(['w0', 'w1', 'w4', 'w5'])
-    expect(validateProject(p, assets).filter((i) => i.severity === 'error')).toEqual([])
+    expect(validateProject(p, assets)).toEqual([])
   })
 })
 

@@ -326,7 +326,7 @@ describe('cover', () => {
     expect(s().history.undoLabel).toBe('Set cover')
     expect(saveCover({ t: sec(1), title: 'Hi', style: 'box', position: 'top' }, store)).toBe(false)
     const h = host({ cover: () => ({ version: 42 }) })
-    const flush = vi.fn(async () => undefined)
+    const flush = vi.fn<() => Promise<void>>(async () => undefined)
     const v = await renderCover('p1', project().cover, h.deps, flush)
     expect(v).toBe(42)
     expect(flush).toHaveBeenCalled()
