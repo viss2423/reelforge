@@ -6,14 +6,21 @@
  */
 import { produce } from 'immer'
 import { Crop as CropIcon, Ellipsis, LayoutTemplate, Check } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { locateClip, useEditor } from '@/state/selectors.ts'
 import { setEditPref, useEditPref } from '../../editPrefs.ts'
 import { ShellMenu, ShellMenuItem } from '../../ShellMenu.tsx'
-import { STAGE_ACTIONS_ID } from '../../layout.ts'
+import { stageActionsSlot } from '../../layout.ts'
 import { setText } from '../../panels/model/edits.ts'
 import { setPreviewOverride } from '../previewOverride.ts'
 import { OverlayController } from './controller.ts'
@@ -254,11 +261,8 @@ function OverlayToolbar({
 }
 
 /** The top bar's slot for the preview options, once it is in the document. */
-const useStageActionsTarget = (): HTMLElement | null => {
-  const [el, setEl] = useState<HTMLElement | null>(null)
-  useEffect(() => setEl(document.getElementById(STAGE_ACTIONS_ID)), [])
-  return el
-}
+const useStageActionsTarget = (): HTMLElement | null =>
+  useSyncExternalStore(stageActionsSlot.subscribe, stageActionsSlot.get, () => null)
 
 /** Reels UI overlay zones; also shown faintly while moving a clip. */
 function SafeZones({ visible }: { visible: boolean }) {

@@ -14,7 +14,7 @@ import { useProjectName, useSyncInfo } from '@/state/selectors.ts'
 import { useUploads } from '@/state/uploads.ts'
 import { ExportDialog, RESOLUTION_LABEL } from './export/ExportDialog.tsx'
 import { loadExportSettings } from './export/estimate.ts'
-import { STAGE_ACTIONS_ID } from './layout.ts'
+import { setStageActionsSlot } from './layout.ts'
 import { flushProject } from './session.ts'
 
 const JOB_LABEL: Record<Job['kind'], string> = {
@@ -96,13 +96,18 @@ function SyncBadge() {
   const { status, error } = useSyncInfo()
   const problem = status === 'offline' || status === 'error'
   const saving = status === 'saving' || status === 'pending'
+  // "Saved" shows when a save lands, then fades after a moment.
   const [fresh, setFresh] = useState(false)
+  const [prev, setPrev] = useState(status)
+  if (status !== prev) {
+    setPrev(status)
+    setFresh(status === 'saved')
+  }
   useEffect(() => {
-    if (status !== 'saved') return
-    setFresh(true)
+    if (!fresh) return
     const t = setTimeout(() => setFresh(false), SAVED_MS)
     return () => clearTimeout(t)
-  }, [status])
+  }, [fresh])
   const text = problem
     ? status === 'offline'
       ? 'Offline'
@@ -244,7 +249,7 @@ export function TopBar() {
         <SyncBadge />
       </div>
       <Activity />
-      <div id={STAGE_ACTIONS_ID} className="contents" />
+      <div ref={setStageActionsSlot} className="contents" />
       <button
         type="button"
         onClick={openExport}
