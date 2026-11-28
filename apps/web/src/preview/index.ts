@@ -8,6 +8,11 @@ import type { ByteSource } from './media/byteSource.ts'
 export interface PreviewEngineOptions {
   mediaUrl(assetId: string, variant: 'proxy' | 'original'): string
   /**
+   * Poster still of a video asset (`/api/assets/:id/poster.jpg`). Shown in place of a video
+   * whose proxy is still being made, so the original is never streamed to the device.
+   */
+  posterUrl?: ((assetId: string) => string) | undefined
+  /**
    * Server-generated .ass URL. Kept for compatibility; the engine builds the .ass in the
    * browser with core's `buildAss` so text edits show with zero latency.
    */
