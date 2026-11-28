@@ -617,6 +617,14 @@ export const ServerEvent = z.discriminatedUnion('type', [
     origin: z.string(),
   }),
   z.object({ type: z.literal('packs'), version: z.string() }),
-  z.object({ type: z.literal('hello'), serverVersion: z.string(), deviceId: z.string() }),
+  z.object({
+    type: z.literal('hello'),
+    serverVersion: z.string(),
+    deviceId: z.string(),
+    /** Commit the server runs. */
+    build: z.string().optional(),
+    /** Commit the served web app was built from (the PWA compares it with its own). */
+    webBuild: z.string().optional(),
+  }),
 ])
 export type ServerEvent = z.infer<typeof ServerEvent>

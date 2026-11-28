@@ -58,7 +58,7 @@ const persisted = (key: QueryKey): boolean => {
 export async function restoreQueryCache(
   qc: QueryClient,
   storage: PersistStorage = idbPersistStorage,
-  build: string = __APP_VERSION__,
+  build: string = __APP_BUILD__,
   now: number = Date.now(),
 ): Promise<number> {
   const snap = await storage.get()
@@ -79,7 +79,7 @@ export async function restoreQueryCache(
 export function persistQueryCache(
   qc: QueryClient,
   storage: PersistStorage = idbPersistStorage,
-  build: string = __APP_VERSION__,
+  build: string = __APP_BUILD__,
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   const write = (): void => {

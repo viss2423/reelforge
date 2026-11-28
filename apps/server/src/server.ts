@@ -8,7 +8,8 @@ import type { Server as HttpsServer } from 'node:https'
 import type { FastifyInstance } from 'fastify'
 import { sharedLlm, shutdownLlms } from './ai/llm/index.ts'
 import { AuthService } from './auth/index.ts'
-import { type Config, dataPaths, ensureDataPaths } from './config.ts'
+import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
+import { type Config, dataPaths, ensureDataPaths, REPO_ROOT } from './config.ts'
 import type { DataPaths } from './contracts.ts'
 import { SqliteStore } from './db/store.ts'
 import { buildApp } from './http/app.ts'
@@ -51,6 +52,8 @@ const INTERFACE_POLL_MS = 30_000
 
 export interface ServerHandle {
   config: Config
+  /** Commit this server runs. */
+  build: BuildInfo
   paths: DataPaths
   tools: PlatformToolchain
   store: SqliteStore
@@ -223,8 +226,12 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       `https://${hostname}.local${portSuffix()}`,
       `https://localhost${portSuffix()}`,
     ]
+    const build = detectServerBuild(REPO_ROOT)
+    log.info({ build }, 'build')
     const app = await buildApp({
       version: config.version,
+      build,
+      webBuild: webBuildReader(config.webDist),
       webDist: config.webDist,
       paths,
       tools,
@@ -268,6 +275,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     let closing: Promise<void> | undefined
     return {
       config,
+      build,
       paths,
       tools,
       store,

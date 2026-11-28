@@ -19,6 +19,8 @@ export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const cpus = os.cpus()
     return {
       version: deps.version,
+      build: deps.build ?? null,
+      webBuild: deps.webBuild?.() ?? null,
       node: process.versions.node,
       platform: process.platform,
       arch: process.arch,

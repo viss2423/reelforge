@@ -26,7 +26,15 @@ export const pairUrl = (base: string, code: string): string => `${base}/pair?cod
 export const authRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   const pub = { config: { public: true } }
 
-  app.get('/api/health', pub, async () => ({ ok: true, version: deps.version }))
+  app.get('/api/health', pub, async (_req, reply) => {
+    void reply.header('cache-control', 'no-store')
+    return {
+      ok: true,
+      version: deps.version,
+      ...(deps.build ? { build: deps.build } : {}),
+      ...(deps.webBuild?.() ? { web: deps.webBuild() } : {}),
+    }
+  })
 
   app.get('/api/pair/info', pub, async (req, reply) => {
     requireLoopback(req)

@@ -9,7 +9,15 @@
 import { PackIndex, PackManifest, Project } from '@reelforge/core'
 import { z } from 'zod'
 
-export const Health = z.looseObject({ ok: z.boolean(), version: z.string() })
+const Build = z.looseObject({ sha: z.string(), date: z.string() })
+export const Health = z.looseObject({
+  ok: z.boolean(),
+  version: z.string(),
+  /** Commit the server runs. */
+  build: Build.optional(),
+  /** Build of the web app the server serves. */
+  web: Build.optional(),
+})
 export type Health = z.infer<typeof Health>
 
 export const PairResult = z.looseObject({ token: z.string().min(1), deviceId: z.string().min(1) })

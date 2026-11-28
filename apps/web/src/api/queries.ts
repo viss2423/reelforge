@@ -12,6 +12,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { ApiError, type CreateProjectInput } from './client.ts'
+import { onServedBuild } from '@/app/updates.ts'
 import { api } from './index.ts'
 
 export const qk = {
@@ -72,6 +73,7 @@ export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
       void qc.invalidateQueries({ queryKey: qk.trends })
       return
     case 'hello':
+      onServedBuild(e.webBuild)
       return
   }
 }

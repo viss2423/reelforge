@@ -97,6 +97,16 @@ export const eventRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       client.alive = true
       if (!isBinary && Buffer.isBuffer(data) && data.equals(PING)) socket.send(PONG)
     })
-    socket.send(JSON.stringify({ type: 'hello', serverVersion: deps.version, deviceId }))
+    // build/webBuild let the PWA notice a deploy and offer "Update available".
+    const web = deps.webBuild?.()
+    socket.send(
+      JSON.stringify({
+        type: 'hello',
+        serverVersion: deps.version,
+        deviceId,
+        ...(deps.build ? { build: deps.build.sha } : {}),
+        ...(web ? { webBuild: web.sha } : {}),
+      }),
+    )
   })
 }

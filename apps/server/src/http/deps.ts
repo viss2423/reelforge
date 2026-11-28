@@ -2,6 +2,7 @@
 import type { FastifyRequest } from 'fastify'
 import type { z } from 'zod'
 import type { AuthService } from '../auth/index.ts'
+import type { BuildInfo } from '../build.ts'
 import type { DataPaths } from '../contracts.ts'
 import type { DeviceRecord, SqliteStore } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
@@ -16,6 +17,10 @@ import { HttpError } from './errors.ts'
 
 export interface AppDeps {
   version: string
+  /** Commit the server runs (absent in minimal test apps). */
+  build?: BuildInfo
+  /** Build of the served web app (`dist/build.json`), if known. */
+  webBuild?: () => BuildInfo | undefined
   /** Built PWA directory, if any. */
   webDist: string | undefined
   paths: DataPaths
