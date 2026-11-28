@@ -1,0 +1,32 @@
+{
+ "trends": [
+  {
+   "keyword": "christmas nails",
+   "pct_growth_wow": 85,
+   "pct_growth_mom": 240,
+   "pct_growth_yoy": 12,
+   "time_series": {}
+  },
+  {
+   "keyword": "winter outfits",
+   "pct_growth_wow": 40,
+   "pct_growth_mom": 120,
+   "pct_growth_yoy": 8,
+   "time_series": {}
+  },
+  {
+   "keyword": "gingerbread house ideas",
+   "pct_growth_wow": 66,
+   "pct_growth_mom": 180,
+   "pct_growth_yoy": 5,
+   "time_series": {}
+  },
+  {
+   "keyword": "black friday deals",
+   "pct_growth_wow": 300,
+   "pct_growth_mom": 900,
+   "pct_growth_yoy": 2,
+   "time_series": {}
+  }
+ ]
+}

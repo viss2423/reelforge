@@ -1,0 +1,45 @@
+{
+ "kind": "youtube#videoListResponse",
+ "items": [
+  {
+   "kind": "youtube#video",
+   "id": "abc123def45",
+   "snippet": {
+    "title": "Jamie Miller - Babydoll (Official Music Video)",
+    "channelTitle": "Jamie Miller",
+    "description": "Stream Babydoll now",
+    "tags": [
+     "jamie miller",
+     "babydoll"
+    ]
+   },
+   "statistics": {
+    "viewCount": "2400000"
+   }
+  },
+  {
+   "kind": "youtube#video",
+   "id": "xyz987uvw65",
+   "snippet": {
+    "title": "Housewife",
+    "channelTitle": "Tate McRae - Topic",
+    "description": ""
+   },
+   "statistics": {
+    "viewCount": "980000"
+   }
+  },
+  {
+   "kind": "youtube#video",
+   "id": "qqq111www22",
+   "snippet": {
+    "title": "TOP 50 SONGS OF THE WEEK - NOVEMBER 2026 MEGAMIX COMPILATION WITH EVERY HIT YOU NEED TO HEAR TODAY",
+    "channelTitle": "Hits Daily",
+    "description": ""
+   },
+   "statistics": {
+    "viewCount": "50000"
+   }
+  }
+ ]
+}

@@ -20,8 +20,20 @@ export const bundledPacks = async () => {
 
 /** URL → recorded body. Unknown URLs fail like a 404. */
 export const FIXTURE_URLS: Array<[RegExp, string]> = [
+  [/trends\.google\.com\/trending\/rss\?geo=IE/, 'google-trends-ie.xml'],
   [/trends\.google\.com\/trending\/rss/, 'google-trends-us.xml'],
-  [/wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top/, 'wikipedia-top.json'],
+  [/wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top-per-country/, 'wikipedia-top-per-country-ie.json'],
+  [/wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top\//, 'wikipedia-top.json'],
+  [/kworb\.net\/spotify\/country\/[a-z]{2}_daily\.html/, 'kworb-ie-daily.html'],
+  [/news\.google\.com\/rss/, 'google-news-ie.xml'],
+  [/public\.api\.bsky\.app\/xrpc\/app\.bsky\.unspecced\.getTrends/, 'bluesky-trends.json'],
+  [/mastodon\.social\/api\/v1\/trends\/tags/, 'mastodon-tags.json'],
+  [/audioscrobbler\.com\/2\.0\/\?method=geo\.gettoptracks/, 'lastfm-geo-ie.json'],
+  [/audioscrobbler\.com\/2\.0\/\?method=track\.gettoptags/, 'lastfm-toptags.json'],
+  [/api\.getsong\.co\/search/, 'getsongbpm-search.json'],
+  [/api\.pinterest\.com\/v5\/trends\/keywords/, 'pinterest-trends-gbie.json'],
+  [/graph\.facebook\.com\/v\d+\.\d+\/ig_audio/, 'instagram-audio.json'],
+  [/googleapis\.com\/youtube\/v3\/videos.*videoCategoryId=10/, 'youtube-music.json'],
   [/rss\.marketingtools\.apple\.com/, 'apple-music.json'],
   [/api\.deezer\.com\/chart/, 'deezer-chart.json'],
   [/api\.deezer\.com\/track\/142706538/, 'deezer-track-142706538.json'],
@@ -72,6 +84,44 @@ export const fakeLlm = (
     opts.calls?.push(req.prompt.split('\n').at(-1) ?? '')
     const p = req.prompt
     let items: unknown[] = []
+    if (p.includes('Rising right now')) {
+      const micro = {
+        template: {
+          name: 'Rising Beat Recap',
+          description: 'Recap cut on the beat of what is rising today.',
+          tags: ['recap', 'beat-sync'],
+          sound: '',
+          bpm: 120,
+          trend: 'rising',
+          hookText: 'this is everywhere today',
+          hookPreset: 'essentials/title-bold',
+          slots: [
+            { beats: 4, kind: 'video', transition: 'cut' },
+            { beats: 2, kind: 'image', transition: 'flash' },
+            { beats: 2, kind: 'image', transition: 'whip' },
+            { beats: 4, kind: 'video', transition: 'cut' },
+            { beats: 4, kind: 'video', transition: 'fade' },
+          ],
+        },
+        hooks: ['Everyone is posting this', 'I tried the trend', 'Wait for the drop'],
+        caption: {
+          name: 'Rising Pop',
+          tags: ['pop'],
+          font: 'Montserrat',
+          weight: 900,
+          uppercase: true,
+          mode: 'pop',
+          color: '#FFFFFF',
+          activeColor: '#FFE14D',
+          keywordColor: '#FF4D8D',
+          strokeWidth: 6,
+          wordsPerLine: 3,
+          position: 'lower',
+        },
+      }
+      opts.calls?.push('micro')
+      return { text: JSON.stringify(micro), json: micro, tokensPerSecond: 40 }
+    }
     if (p.includes('caption styles'))
       items = [
         {

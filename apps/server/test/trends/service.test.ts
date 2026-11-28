@@ -20,7 +20,7 @@ import { SoundPreviews } from '../../src/trends/sounds.ts'
 
 const CONFIG: TrendsConfig = {
   enabled: true,
-  region: 'US',
+  regions: [{ code: 'US', weight: 1 }],
   hour: 4,
   youtubeKey: 'k',
   redditId: 'a',

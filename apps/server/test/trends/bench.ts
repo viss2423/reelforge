@@ -15,6 +15,7 @@ import { PacksService } from '../../src/packs/service.ts'
 import { detectToolchain } from '../../src/toolchain.ts'
 import { dataPaths, ensureDataPaths } from '../../src/config.ts'
 import { TrendsService } from '../../src/trends/service.ts'
+import { parseRegions } from '../../src/trends/sources/regions.ts'
 import { BUNDLED, fakeLlm, fixtureFetch } from './helpers.ts'
 
 const offline = process.argv.includes('--offline')
@@ -35,7 +36,13 @@ try {
   const service = new TrendsService({
     dataRoot: dir,
     packs,
-    config: { enabled: true, region: 'US', hour: 4, publish: undefined, publishMode: 'pr' },
+    config: {
+      enabled: true,
+      regions: parseRegions(process.env.TRENDS_REGIONS),
+      hour: 4,
+      publish: undefined,
+      publishMode: 'pr',
+    },
     llm: fakeLlm(),
     log,
     ffmpeg: tools.ffmpeg,

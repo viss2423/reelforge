@@ -7,7 +7,12 @@ import type { SourceItem, TrendSource } from '../types.ts'
 
 interface AppleFeed {
   feed?: {
-    results?: Array<{ name: string; artistName: string; genres?: Array<{ name: string }> }>
+    results?: Array<{
+      name: string
+      artistName: string
+      url?: string
+      genres?: Array<{ name: string }>
+    }>
   }
 }
 
@@ -19,7 +24,11 @@ export const parseAppleMusic = (json: string): SourceItem[] => {
       kind: 'sound' as const,
       title: r.name,
       weight: 1 - i / Math.max(1, results.length),
-      meta: { artist: r.artistName, ...(genre ? { genre } : {}) },
+      meta: {
+        artist: r.artistName,
+        ...(genre ? { genre } : {}),
+        ...(r.url?.startsWith('https://music.apple.com/') ? { link: r.url } : {}),
+      },
     }
   })
 }
@@ -27,6 +36,9 @@ export const parseAppleMusic = (json: string): SourceItem[] => {
 export const appleMusic: TrendSource = {
   id: 'apple-music',
   name: 'Apple Music most played',
+  ttlMs: 12 * 3_600_000,
+  regional: true,
+  credit: { label: 'Charts from Apple Music', url: 'https://music.apple.com/' },
   disabledReason: () => undefined,
   async fetch(ctx) {
     const cc = encodeURIComponent(ctx.region.toLowerCase())

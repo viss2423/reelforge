@@ -1,5 +1,6 @@
 /**
- * Trend engine: Trending Now data, on-demand refresh, reel ideas, settings, and trending
+ * Trend engine: Trending Now data (per region, per niche), on-demand refresh, reel ideas,
+ * settings (niches, source toggles, auto-publish), and trending
  * sounds: a beat grid for "Match cuts" (always: the chart BPM) and — only when the host
  * opts in with TRENDS_SOUND_PREVIEW=1 — Deezer's official 30 s preview, streamed through
  * for playback only (never stored, never an asset, never exported) and analysed for beats.
@@ -8,11 +9,26 @@ import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { analyzeSoundBeats } from '../../trends/sound-beats.ts'
+import { NICHES } from '../../trends/types.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError } from '../errors.ts'
 
 const IdeaBody = z.object({ topic: z.string().trim().min(2).max(80) })
-const SettingsBody = z.object({ autoPublish: z.boolean() })
+const SettingsBody = z
+  .object({
+    autoPublish: z.boolean(),
+    niches: z.array(z.enum(NICHES)).max(NICHES.length),
+    disabledSources: z.array(z.string().max(40)).max(40),
+    enabledOptIn: z.array(z.string().max(40)).max(10),
+  })
+  .partial()
+const SummaryQuery = z.object({
+  region: z
+    .string()
+    .regex(/^[A-Za-z]{2,3}$/)
+    .optional(),
+  niche: z.string().max(20).optional(),
+})
 const SoundQuery = z.object({
   title: z.string().trim().min(1).max(300),
   artist: z.string().trim().max(300).optional(),
@@ -33,9 +49,11 @@ export const trendRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     return deps.trends
   }
 
-  app.get('/api/trends', async (_req, reply) => {
+  /** Trending Now data; `?region=IE` picks a region (default: all, blended), `?niche=food` filters. */
+  app.get('/api/trends', async (req, reply) => {
+    const q = parse(SummaryQuery, req.query)
     void reply.header('cache-control', 'no-cache')
-    return trends().summary()
+    return trends().summary(q)
   })
 
   /** Starts (or joins) a refresh job; progress arrives as `job` events. */

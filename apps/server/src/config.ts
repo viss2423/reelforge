@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DataPaths } from './contracts.ts'
 import type { TrendsConfig } from './trends/service.ts'
+import { parseRegions, type RegionWeight } from './trends/sources/regions.ts'
 import pkg from '../package.json' with { type: 'json' }
 
 /** Server version reported by /api/health, the WebSocket hello and the startup banner. */
@@ -159,6 +160,17 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
   })
 }
 
+/**
+ * `TRENDS_REGIONS` (`IE,GB,US` or `IE:0.5,GB:0.3,US:0.2`); the older single `TRENDS_REGION`
+ * still works when `TRENDS_REGIONS` is unset.
+ */
+const trendRegions = (env: NodeJS.ProcessEnv): RegionWeight[] => {
+  const list = pick(env, 'TRENDS_REGIONS')
+  const one = pick(env, 'TRENDS_REGION')
+  if (!list && one) return parseRegions(one.toUpperCase().slice(0, 2))
+  return parseRegions(list)
+}
+
 /** `TRENDS*`, `PUBLISH_TRENDS*` and the optional free source keys. */
 export const trendsConfig = (env: NodeJS.ProcessEnv, packsUrl: string): TrendsConfig => {
   const hour = Number(pick(env, 'TRENDS_HOUR') ?? 4)
@@ -174,11 +186,16 @@ export const trendsConfig = (env: NodeJS.ProcessEnv, packsUrl: string): TrendsCo
   const fromPacks = /raw\.githubusercontent\.com\/([^/]+\/[^/]+)\//.exec(packsUrl)?.[1]
   return {
     enabled: bool(pick(env, 'TRENDS'), true),
-    region: (pick(env, 'TRENDS_REGION') ?? 'US').toUpperCase().slice(0, 2),
+    regions: trendRegions(env),
     hour,
     youtubeKey: pick(env, 'YOUTUBE_API_KEY'),
     redditId: pick(env, 'REDDIT_CLIENT_ID'),
     redditSecret: pick(env, 'REDDIT_CLIENT_SECRET'),
+    lastfmKey: pick(env, 'LASTFM_API_KEY'),
+    getsongbpmKey: pick(env, 'GETSONGBPM_API_KEY'),
+    pinterestToken: pick(env, 'PINTEREST_TOKEN'),
+    instagramToken: pick(env, 'INSTAGRAM_TOKEN'),
+    instagramUserId: pick(env, 'INSTAGRAM_USER_ID'),
     publish: publish === 'github' ? 'github' : undefined,
     publishMode: mode,
     publishRepo: pick(env, 'PUBLISH_TRENDS_REPO') ?? fromPacks,

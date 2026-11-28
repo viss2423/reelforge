@@ -60,6 +60,8 @@ export interface Sound {
   measured: boolean
   weight: number
   genre?: string | undefined
+  key?: string | undefined
+  tags?: string[] | undefined
 }
 
 /** Top sounds with a tempo (measured, else the genre's typical tempo). */
@@ -71,6 +73,8 @@ export const soundsOf = (signals: readonly TrendSignal[], n = 8): Sound[] =>
     measured: s.meta?.bpm !== undefined,
     weight: s.weight,
     ...(s.meta?.genre ? { genre: s.meta.genre } : {}),
+    ...(s.meta?.key ? { key: s.meta.key } : {}),
+    ...(s.meta?.tags?.length ? { tags: s.meta.tags } : {}),
   }))
 
 /** Score for a fresh item: hot because it is built from what is trending today. */
@@ -449,4 +453,85 @@ export const reelIdeas = async (o: {
     }
   })
   return { ideas, usedLlm: fromLlm.length > 0, ...(error ? { error } : {}) }
+}
+
+/* ------------------------------------------------------------------ micro-run (one call) */
+
+export const MicroSpec = z.object({
+  template: TemplateSpec,
+  hooks: z.array(z.string().min(2).max(80)).min(1).max(3),
+  caption: CaptionSpec,
+})
+export type MicroSpec = z.infer<typeof MicroSpec>
+
+export interface MicroResult extends Generated {
+  hooks: string[]
+}
+
+/**
+ * An incremental run for one newly Rising trend: a single LLM call returns one template spec,
+ * three hooks and one caption style, compiled like the daily run's items.
+ */
+export const microGenerate = async (o: {
+  llm: LlmPort
+  cat: Catalogue
+  signals: readonly TrendSignal[]
+  trend: TrendSignal
+  taken: Set<string>
+  signal: AbortSignal
+}): Promise<MicroResult> => {
+  const sounds = soundsOf(o.signals)
+  const out: MicroResult = {
+    captionStyles: [],
+    textPresets: [],
+    templates: [],
+    hashtags: [],
+    errors: [],
+    hooks: [],
+  }
+  const focus =
+    o.trend.kind === 'sound'
+      ? `the trending sound "${displayTitle(o.trend.text)}"${o.trend.meta?.artist ? ` by ${o.trend.meta.artist}` : ''}`
+      : `the rising ${o.trend.kind} "${o.trend.text}"`
+  try {
+    const res = await o.llm.complete({
+      system: SYSTEM,
+      prompt: `${signalBrief(o.signals, sounds)}\n\nFonts: ${fontList(o.cat)}\nTransitions: cut, whip, flash, glitch, spin, zoomin, fade, dissolve, slideleft, slideup\nEffect refs: ${o.cat.effects.slice(0, 12).join(', ')}\nFilter refs: ${o.cat.filters.slice(0, 12).join(', ')}\nHook preset refs: ${o.cat.textPresets.slice(0, 12).join(', ')}\n\nRising right now: ${focus}. Write ONE reel template for it (slots are whole beats 1-16, 4-12 slots, 8-30 s), 3 hook lines (max 8 words each) and ONE caption style. "trend" names it.`,
+      schema: z.toJSONSchema(MicroSpec, { io: 'input' }),
+      maxTokens: 1_400,
+      temperature: 0.8,
+      signal: o.signal,
+    })
+    const parsed = MicroSpec.safeParse(res.json ?? extractJson(res.text))
+    if (!parsed.success) throw new Error('LLM reply does not match the micro-run schema')
+    if (res.tokensPerSecond) out.tokensPerSecond = res.tokensPerSecond
+    const spec = parsed.data
+    const origin: Origin = { trend: o.trend.text, kind: o.trend.kind }
+    const capId = uniqueId(spec.caption.name, o.taken)
+    out.captionStyles.push({
+      item: compileCaption(spec.caption, o.cat, capId, freshScore(o.trend.weight)),
+      origin,
+    })
+    const sound =
+      o.trend.kind === 'sound'
+        ? sounds.find((s) => normalize(s.title) === normalize(o.trend.text))
+        : sounds.find((s) => normalize(s.title) === normalize(spec.template.sound))
+    const tplId = uniqueId(spec.template.name, o.taken)
+    const tpl = compileTemplate(
+      spec.template,
+      o.cat,
+      { textPresets: o.cat.textPresets, captionStyles: o.cat.captionStyles },
+      tplId,
+      freshScore(o.trend.weight),
+      sound,
+    )
+    // The caption style written in the same call is the one this template uses.
+    tpl.captionStyle = `${LIVE_PACK}/${capId}`
+    out.templates.push({ item: tpl, origin })
+    out.hooks = spec.hooks
+  } catch (err) {
+    if (o.signal.aborted) throw err
+    out.errors.push(`micro: ${(err as Error).message}`)
+  }
+  return out
 }

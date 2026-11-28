@@ -152,10 +152,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       log,
       trendSounds: () => trends.soundProfiles(),
     })
-    cleanup.push(() => {
-      trends.stop()
-      return trends.idle()
-    })
+    cleanup.push(() => trends.close())
 
     const queue = new JobQueue({
       store,

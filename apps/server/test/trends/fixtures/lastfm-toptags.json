@@ -1,0 +1,45 @@
+{
+ "toptags": {
+  "tag": [
+   {
+    "count": 100,
+    "name": "christmas",
+    "url": ""
+   },
+   {
+    "count": 62,
+    "name": "pop",
+    "url": ""
+   },
+   {
+    "count": 40,
+    "name": "80s",
+    "url": ""
+   },
+   {
+    "count": 33,
+    "name": "seen live",
+    "url": ""
+   },
+   {
+    "count": 21,
+    "name": "synthpop",
+    "url": ""
+   },
+   {
+    "count": 9,
+    "name": "Favourites",
+    "url": ""
+   },
+   {
+    "count": 3,
+    "name": "rare",
+    "url": ""
+   }
+  ],
+  "@attr": {
+   "artist": "Wham!",
+   "track": "Last Christmas"
+  }
+ }
+}

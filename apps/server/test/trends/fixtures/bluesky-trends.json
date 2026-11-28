@@ -1,0 +1,255 @@
+{
+ "recIdStr": "8410652851933183759",
+ "trends": [
+  {
+   "topic": "672ee501d5a7",
+   "displayName": "Israeli strike hits Gaza clinic",
+   "description": "Doctors Without Borders says two of its watchmen were killed; Israel says it targeted Hamas.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/672ee501d5a7",
+   "startedAt": "2026-11-24T09:24:19.631131+00:00",
+   "postCount": 1982,
+   "status": "trending",
+   "category": "politics"
+  },
+  {
+   "topic": "7a0e0bdaea55",
+   "displayName": "Victoria votes in state election",
+   "description": "Liberal leader Jess Wilson released costings after about 2 million Victorians voted early.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/7a0e0bdaea55",
+   "startedAt": "2026-11-26T21:34:24.025781+00:00",
+   "postCount": 2054,
+   "status": "cooling",
+   "category": "politics"
+  },
+  {
+   "topic": "b30e2b26d3d6",
+   "displayName": "Thanksgiving Day celebrations",
+   "description": "Users share holiday wishes, dinner prep, cooking wins, and how their day is going.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/b30e2b26d3d6",
+   "startedAt": "2026-11-23T15:54:22.037238+00:00",
+   "postCount": 22020,
+   "status": "cooling",
+   "category": "culture"
+  },
+  {
+   "topic": "e91b9e15d194",
+   "displayName": "Bird photography",
+   "description": "Users share photos of flickers, redwings, ospreys, and other birds for daily themes.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/e91b9e15d194",
+   "startedAt": "2026-11-11T16:34:21.254650+00:00",
+   "postCount": 5050,
+   "status": "stale",
+   "category": "culture"
+  },
+  {
+   "topic": "2cc52c572630",
+   "displayName": "WWE's AI-voiced Bronson Reed tribute",
+   "description": "WWE posted a video remembering wrestler Jermaine Haley that appears to use an AI voiceover.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/2cc52c572630",
+   "startedAt": "2026-11-28T00:24:21.848021+00:00",
+   "postCount": 838,
+   "status": "stale",
+   "category": "sports"
+  },
+  {
+   "topic": "049763533cfe",
+   "displayName": "Macy's parade postponed to Saturday",
+   "description": "A nor'easter forces the first-ever delay of New York's 100th Macy's Thanksgiving Day Parade.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/049763533cfe",
+   "startedAt": "2026-11-25T14:54:28.889824+00:00",
+   "postCount": 3038,
+   "status": "stale",
+   "category": "culture"
+  },
+  {
+   "topic": "062b0da2c4f0",
+   "displayName": "\"Define cinema with a photo\" trend",
+   "description": "Users share single movie stills that they feel capture the essence of film.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/062b0da2c4f0",
+   "startedAt": "2026-11-27T22:44:22.320037+00:00",
+   "postCount": 172,
+   "status": "stale",
+   "category": "entertainment"
+  },
+  {
+   "topic": "00fbbcfbde85",
+   "displayName": "Grand Theft Auto VI",
+   "description": "Users share playthroughs, fan fiction, and opinions on reviews of Rockstar's new open-world game.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/00fbbcfbde85",
+   "startedAt": "2026-11-25T04:54:19.460472+00:00",
+   "postCount": 4489,
+   "status": "stale",
+   "category": "entertainment"
+  },
+  {
+   "topic": "716f7ca460d4",
+   "displayName": "Nvidia reinstates Jensen Huang",
+   "description": "The chipmaker's board brought back its CEO after pressure from Donald Trump following a scandal.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/716f7ca460d4",
+   "startedAt": "2026-11-24T23:14:22.685612+00:00",
+   "postCount": 1254,
+   "status": "stale",
+   "category": "business"
+  },
+  {
+   "topic": "775809b8587a",
+   "displayName": "Jimi Hendrix's birthday",
+   "description": "Users remember the Seattle-born guitarist, born November 27, 1942, and share favorite songs.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/775809b8587a",
+   "startedAt": "2026-11-27T15:24:20.535162+00:00",
+   "postCount": 114,
+   "status": "stale",
+   "category": "entertainment"
+  },
+  {
+   "topic": "68567f362007",
+   "displayName": "Elon Musk's government subsidies",
+   "description": "Users note Musk attacks Medicaid, Medicare and Social Security while his companies rely on federal money.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/68567f362007",
+   "startedAt": "2026-11-27T03:04:23.345672+00:00",
+   "postCount": 528,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "42a525891bb2",
+   "displayName": "Hackers breach Air Force cloud platform",
+   "description": "Reuters says the Cloud One breach may expose sensitive military tactical, personnel and logistics data.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/42a525891bb2",
+   "startedAt": "2026-11-24T20:44:18.344667+00:00",
+   "postCount": 3510,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "947b3bbc998c",
+   "displayName": "Most famous person you're related to",
+   "description": "Users name their best-known relatives, from Daniel Boone to a Social Security architect.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/947b3bbc998c",
+   "startedAt": "2026-11-27T15:04:24.785255+00:00",
+   "postCount": 3119,
+   "status": "stale",
+   "category": "culture"
+  },
+  {
+   "topic": "75e988121eb8",
+   "displayName": "Congress nears ban on Chinese vehicles",
+   "description": "Bipartisan bill backed by Sens. Bernie Moreno and John Cornyn would bar Chinese-made cars from US markets.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/75e988121eb8",
+   "startedAt": "2026-11-26T18:04:23.646887+00:00",
+   "postCount": 251,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "6e83a5924f0d",
+   "displayName": "Ukraine claims Libya warship sinking",
+   "description": "Volodymyr Zelenskyy says seven naval drones sank the Russian corvette Merkury at Benghazi port.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/6e83a5924f0d",
+   "startedAt": "2026-11-22T12:24:22.802906+00:00",
+   "postCount": 4065,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "6d6ef12d751f",
+   "displayName": "Boreen daily trivia scores",
+   "description": "Users share their mileage from puzzle 016 of the English trivia game that rewards rare answers.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/6d6ef12d751f",
+   "startedAt": "2026-11-24T08:54:19.623256+00:00",
+   "postCount": 811,
+   "status": "stale",
+   "category": "entertainment"
+  },
+  {
+   "topic": "fba11daf4901",
+   "displayName": "Riemann hypothesis proof claimed",
+   "description": "Anthropic mathematician Levent Alpöge says he found a proof with help from the company's AI, Claude.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/fba11daf4901",
+   "startedAt": "2026-11-20T15:04:28.225674+00:00",
+   "postCount": 2578,
+   "status": "stale",
+   "category": "science-tech"
+  },
+  {
+   "topic": "9af36f07571d",
+   "displayName": "Fox News and American decline",
+   "description": "Users argue that Rupert Murdoch's cable network started a long slide in US civic life.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/9af36f07571d",
+   "startedAt": "2026-11-19T19:14:18.610331+00:00",
+   "postCount": 580,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "ae05639304a3",
+   "displayName": "ICE reportedly called on lawyer's clients",
+   "description": "Immigration attorney Sheryl Weikal left social media after critics of her influencer funding allegedly reported her clients.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/ae05639304a3",
+   "startedAt": "2026-11-28T01:24:21.104488+00:00",
+   "postCount": 265,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "83c4fcfd81e4",
+   "displayName": "Silksong Sea of Sorrow release date",
+   "description": "Team Cherry's free Hollow Knight: Silksong expansion launches December 11, revealed in Cherry Time stream.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/83c4fcfd81e4",
+   "startedAt": "2026-11-27T15:14:23.920337+00:00",
+   "postCount": 267,
+   "status": "stale",
+   "category": "entertainment"
+  },
+  {
+   "topic": "45c49ee4b7a3",
+   "displayName": "Trump officials move onto military bases",
+   "description": "About six Cabinet members, including Scott Bessent, now live in secure Washington military housing.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/45c49ee4b7a3",
+   "startedAt": "2026-11-27T13:34:20.539274+00:00",
+   "postCount": 262,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "eb851329b118",
+   "displayName": "Gates Foundation funds AI school tools",
+   "description": "Bill Gates' charity plans to test AI learning tools in schools serving many low-income students.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/eb851329b118",
+   "startedAt": "2026-11-27T23:24:20.818866+00:00",
+   "postCount": 338,
+   "status": "stale",
+   "category": "science-tech"
+  },
+  {
+   "topic": "ff57499ceaf7",
+   "displayName": "Birthday twin spectrum prompt",
+   "description": "Users name the most mismatched celebrities who share their birthday, like Jim Henson and Khomeini.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/ff57499ceaf7",
+   "startedAt": "2026-11-26T13:44:23.590310+00:00",
+   "postCount": 2386,
+   "status": "stale",
+   "category": "culture"
+  },
+  {
+   "topic": "bb7164615f0f",
+   "displayName": "Supreme Court Bill 21 ruling",
+   "description": "Canada's top court rules on Quebec's ban on religious symbols for public sector workers.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/bb7164615f0f",
+   "startedAt": "2026-11-27T05:54:20.244679+00:00",
+   "postCount": 410,
+   "status": "stale",
+   "category": "politics"
+  },
+  {
+   "topic": "8ba284217058",
+   "displayName": "Holiday food bank donations",
+   "description": "Users urge giving to local food pantries and kitchens as SNAP cuts and rising prices deepen hunger.",
+   "link": "/profile/did:plc:qrz3lhbyuxbeilrc6nekdqme/feed/8ba284217058",
+   "startedAt": "2026-11-25T16:14:27.207811+00:00",
+   "postCount": 318,
+   "status": "stale",
+   "category": "other"
+  }
+ ]
+}

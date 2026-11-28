@@ -1,7 +1,7 @@
 /**
  * Google Trends "Trending now" RSS (`trends.google.com/trending/rss?geo=XX`): the day's
  * fastest-rising searches with approximate traffic and related headlines. Public feed, no
- * key; fetched at most every 3 h.
+ * key; it updates roughly hourly, so it is fetched at most hourly per region.
  */
 import type { SourceItem, TrendSource } from '../types.ts'
 import { blocks, child } from './xml.ts'
@@ -35,11 +35,13 @@ export const parseGoogleTrends = (xml: string): SourceItem[] => {
 export const googleTrends: TrendSource = {
   id: 'google-trends',
   name: 'Google Trends (daily searches)',
+  ttlMs: 3_600_000,
+  regional: true,
   disabledReason: () => undefined,
   async fetch(ctx) {
     const geo = encodeURIComponent(ctx.region.toUpperCase())
     const xml = await ctx.get(`https://trends.google.com/trending/rss?geo=${geo}`, {
-      ttlMs: 3 * 3_600_000,
+      ttlMs: 3_600_000,
     })
     return parseGoogleTrends(xml)
   },
