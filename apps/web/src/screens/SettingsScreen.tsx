@@ -117,12 +117,12 @@ function Row({
 }) {
   return (
     <div className={cn('flex min-h-12 items-center justify-between gap-4 px-4 py-2.5', className)}>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div>{label}</div>
         {hint && <div className="truncate text-small text-muted">{hint}</div>}
       </div>
       {children !== undefined && (
-        <div className="min-w-0 shrink text-right text-small break-words text-muted tabular-nums">
+        <div className="max-w-[55%] min-w-0 shrink-0 text-right text-small break-words text-muted tabular-nums">
           {children}
         </div>
       )}

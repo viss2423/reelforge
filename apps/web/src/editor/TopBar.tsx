@@ -135,7 +135,8 @@ function SyncBadge() {
         ) : (
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
         ))}
-      <span className={cn(!visible && 'sr-only', problem && 'max-sm:sr-only')}>{text}</span>
+      {/* Phones keep the room for the project name: words only on wider screens. */}
+      <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
     </span>
   )
 }

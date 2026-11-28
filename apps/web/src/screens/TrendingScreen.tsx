@@ -338,10 +338,12 @@ function TrendingContent({
                   type="button"
                   aria-label={`Reel idea for ${s.text}`}
                   onClick={() => onTopic(s.text)}
-                  className="flex h-9 items-center gap-1.5 rounded-md bg-surface-2 px-3 text-small font-medium transition-colors duration-100 hover:bg-surface-3"
+                  className="flex h-9 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3 text-left text-small font-medium transition-colors duration-100 hover:bg-surface-3"
                 >
-                  {s.format && <Clapperboard size={14} aria-hidden className="text-muted" />}
-                  {displayTitle(s.text)}
+                  {s.format && (
+                    <Clapperboard size={14} aria-hidden className="shrink-0 text-muted" />
+                  )}
+                  <span className="truncate">{displayTitle(s.text)}</span>
                 </button>
               </li>
             ))}
