@@ -33,27 +33,27 @@ export class GpuLock {
     for (const f of w) f()
   }
 
-  async #until(ok: () => boolean, signal?: AbortSignal): Promise<void> {
-    while (!ok()) {
-      signal?.throwIfAborted()
-      await new Promise<void>((resolve, reject) => {
-        const onAbort = (): void => {
-          this.#waiters = this.#waiters.filter((x) => x !== wake)
-          reject(signal?.reason instanceof Error ? signal.reason : new Error('cancelled'))
-        }
-        const wake: Waiter = () => {
-          signal?.removeEventListener('abort', onAbort)
-          resolve()
-        }
-        this.#waiters.push(wake)
-        signal?.addEventListener('abort', onAbort, { once: true })
-      })
-    }
+  /** Waits for the next state change. Callers re-check and take the lease synchronously. */
+  #wait(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        this.#waiters = this.#waiters.filter((x) => x !== wake)
+        reject(signal?.reason instanceof Error ? signal.reason : new Error('cancelled'))
+      }
+      const wake: Waiter = () => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }
+      this.#waiters.push(wake)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
   }
 
   /** Runs `fn` holding a shared lease (LLM requests and warm-ups). */
   async shared<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    await this.#until(() => !this.#exclusive && this.#exclusiveWaiting === 0, signal)
+    // Check and take in the same tick (no await in between), so two acquirers never race.
+    while (this.#exclusive || this.#exclusiveWaiting > 0) await this.#wait(signal)
     this.#shared++
     try {
       return await fn()
@@ -70,7 +70,7 @@ export class GpuLock {
   ): Promise<T> {
     this.#exclusiveWaiting++
     try {
-      await this.#until(() => !this.#exclusive && this.#shared === 0, opts.signal)
+      while (this.#exclusive || this.#shared > 0) await this.#wait(opts.signal)
     } finally {
       this.#exclusiveWaiting--
       // An aborted waiter must release the LLM requests it was holding back.

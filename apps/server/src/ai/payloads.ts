@@ -23,7 +23,7 @@ export const TranscribePayloadSchema = z.object({
   /** Extra filler words/phrases (lower-case) on top of the language defaults. */
   fillers: z.array(z.string().min(1).max(40)).max(200).optional(),
   /** Force a backend (default: fastest available with accurate word timing). */
-  backend: z.enum(['auto', 'cli', 'hybrid']).optional(),
+  backend: z.enum(['auto', 'cli', 'hybrid', 'parakeet']).optional(),
 })
 export type TranscribeOptions = z.infer<typeof TranscribePayloadSchema>
 

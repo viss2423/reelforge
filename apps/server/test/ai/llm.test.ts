@@ -41,12 +41,19 @@ import {
   type Ranking,
 } from '../../src/ai/llm/highlights.ts'
 import { createLlmJobs } from '../../src/ai/llm/jobs.ts'
+import { GpuLock } from '../../src/ai/gpu.ts'
 import { chatBody, createLlm, createMutex, parseJsonOutput } from '../../src/ai/llm/port.ts'
 import {
+  DEFAULT_TUNING,
+  findLlamaServer,
   findLlmInstall,
+  findSmallLlmInstall,
   generationThreads,
+  hasMtpHead,
   LLAMA_SERVER_EXE,
   llamaServerArgs,
+  llmServerDirs,
+  mtpSibling,
   pickModel,
 } from '../../src/ai/llm/runtime.ts'
 import {
@@ -131,6 +138,78 @@ describe('runtime', () => {
     expect(generationThreads(16)).toBe(8)
     expect(generationThreads(1)).toBe(1)
   })
+
+  it('tunes the GPU instance: flash attention on, q8_0 KV, prompt cache, MTP when asked', () => {
+    const base = { model: 'm.gguf', port: 1, apiKey: 'k', threads: 8, ctx: 8192 }
+    const plain = llamaServerArgs({ ...base, gpu: true }).join(' ')
+    expect(plain).toContain('--flash-attn on')
+    expect(plain).toContain('--cache-type-k q8_0 --cache-type-v q8_0')
+    expect(plain).toContain(`--cache-ram ${DEFAULT_TUNING.cacheRamMiB}`)
+    expect(plain).not.toContain('--spec-type')
+    const mtp = llamaServerArgs({ ...base, gpu: true, mtp: true }).join(' ')
+    expect(mtp).toContain(`--spec-type draft-mtp --spec-draft-n-max ${DEFAULT_TUNING.mtpDraft}`)
+    // MTP is single-slot only; a draft length of 0 turns it off.
+    const multi = llamaServerArgs({ ...base, gpu: true, mtp: true, tuning: { parallel: 3 } })
+    expect(multi.join(' ')).toContain('--parallel 3')
+    expect(multi).not.toContain('draft-mtp')
+    const off = llamaServerArgs({ ...base, gpu: true, mtp: true, tuning: { mtpDraft: 0 } })
+    expect(off).not.toContain('draft-mtp')
+    // The CPU keeps an f16 cache (no forced flash attention there).
+    const cpu = llamaServerArgs({ ...base, gpu: false, tuning: { kvType: 'q8_0' } }).join(' ')
+    expect(cpu).toContain('--cache-type-k f16')
+    expect(cpu).not.toContain('--flash-attn')
+  })
+
+  it('prefers the newest versioned runtime folder, then the legacy one', () => {
+    const root = path.join(tmp.dir, 'rt')
+    const paths = { bin: path.join(root, 'bin'), models: path.join(root, 'models') }
+    expect(llmServerDirs(paths)).toEqual([path.join(paths.bin, 'llm')])
+    for (const d of ['llm', 'llm-b12588', 'llm-b12830', 'llm-bogus']) {
+      mkdirSync(path.join(paths.bin, d), { recursive: true })
+    }
+    expect(llmServerDirs(paths)).toEqual(
+      ['llm-b12830', 'llm-b12588', 'llm'].map((d) => path.join(paths.bin, d)),
+    )
+    expect(findLlamaServer(paths, {})).toBeUndefined()
+    writeFileSync(path.join(paths.bin, 'llm', LLAMA_SERVER_EXE), '')
+    expect(findLlamaServer(paths, {})).toBe(path.join(paths.bin, 'llm', LLAMA_SERVER_EXE))
+    writeFileSync(path.join(paths.bin, 'llm-b12830', LLAMA_SERVER_EXE), '')
+    expect(findLlamaServer(paths, {})).toBe(path.join(paths.bin, 'llm-b12830', LLAMA_SERVER_EXE))
+    const other = path.join(paths.bin, 'llm', LLAMA_SERVER_EXE)
+    expect(findLlamaServer(paths, { REELFORGE_LLM_SERVER: other })).toBe(other)
+  })
+
+  it('upgrades a configured model to its MTP sibling and turns speculation on', () => {
+    expect(hasMtpHead('Qwen3.5-4B-MTP-Q4_K_M.gguf')).toBe(true)
+    expect(hasMtpHead('Qwen3.5-4B-Q4_K_M.gguf')).toBe(false)
+    const files = ['Qwen3.5-4B-Q4_K_M.gguf', 'Qwen3.5-4B-MTP-Q4_K_M.gguf', 'Qwen3.5-2B-Q4_K_M.gguf']
+    expect(mtpSibling('Qwen3.5-4B-Q4_K_M.gguf', files)).toBe('Qwen3.5-4B-MTP-Q4_K_M.gguf')
+    expect(mtpSibling('Qwen3.5-2B-Q4_K_M.gguf', files)).toBeUndefined()
+    expect(pickModel(files)).toBe('Qwen3.5-4B-MTP-Q4_K_M.gguf')
+    expect(pickModel(files, 'Qwen3.5-4B-Q4_K_M.gguf')).toBe('Qwen3.5-4B-MTP-Q4_K_M.gguf')
+    expect(pickModel(files, 'Qwen3.5-2B-Q4_K_M.gguf')).toBe('Qwen3.5-2B-Q4_K_M.gguf')
+
+    const root = path.join(tmp.dir, 'mtp')
+    const paths = { bin: path.join(root, 'bin'), models: path.join(root, 'models') }
+    mkdirSync(path.join(paths.bin, 'llm-b12830'), { recursive: true })
+    writeFileSync(path.join(paths.bin, 'llm-b12830', LLAMA_SERVER_EXE), '')
+    const dir = path.join(paths.models, 'llm')
+    mkdirSync(dir, { recursive: true })
+    for (const f of files) writeFileSync(path.join(dir, f), '')
+    writeFileSync(
+      path.join(dir, 'default.json'),
+      JSON.stringify({ model: 'Qwen3.5-4B-Q4_K_M.gguf' }),
+    )
+    const i = findLlmInstall(paths, {})!
+    expect(path.basename(i.model)).toBe('Qwen3.5-4B-MTP-Q4_K_M.gguf')
+    expect(i.mtp).toBe(true)
+    const off = findLlmInstall(paths, { REELFORGE_LLM_SPEC: 'off' })!
+    expect(path.basename(off.model)).toBe('Qwen3.5-4B-Q4_K_M.gguf')
+    expect(off.mtp).toBe(false)
+    // The small model is a separate install; disabled on request.
+    expect(path.basename(findSmallLlmInstall(paths, {})!.model)).toBe('Qwen3.5-2B-Q4_K_M.gguf')
+    expect(findSmallLlmInstall(paths, { REELFORGE_LLM_SMALL: 'off' })).toBeUndefined()
+  })
 })
 
 /* ------------------------------------------------------------------ port + lifecycle */
@@ -144,7 +223,7 @@ interface FakeChild extends EventEmitter {
 }
 
 /** A fake llama-server: a child that "listens" on the port in its argv until killed. */
-const fakeRuntime = (opts: { failGpu?: boolean; delayMs?: number } = {}) => {
+const fakeRuntime = (opts: { failGpu?: boolean; failMtp?: boolean; delayMs?: number } = {}) => {
   const live = new Map<number, FakeChild>()
   const spawned: string[][] = []
   const requests: Array<{ url: string; body?: unknown }> = []
@@ -166,7 +245,7 @@ const fakeRuntime = (opts: { failGpu?: boolean; delayMs?: number } = {}) => {
       },
     }) as FakeChild
     const gpu = args.includes('999')
-    if (gpu && opts.failGpu) {
+    if ((gpu && opts.failGpu) || (opts.failMtp && args.includes('draft-mtp'))) {
       setTimeout(() => {
         child.stderr.write('ggml_vulkan: error: out of memory\n')
         child.exitCode = 1
@@ -297,6 +376,52 @@ describe('createLlm', () => {
     await expect(llm.complete({ prompt: 'x', signal: ac.signal })).rejects.toThrow(/abort/i)
     expect(rt.spawned).toHaveLength(0)
     await llm.unload()
+  })
+
+  it('retries without MTP (still on the GPU) when the speculative instance fails', async () => {
+    const rt = fakeRuntime({ failMtp: true })
+    const llm = createLlm({ paths: llmPaths(), install: { ...install, mtp: true }, ...rt })
+    await llm.complete({ prompt: 'x' })
+    expect(rt.spawned).toHaveLength(2)
+    expect(rt.spawned[0]).toContain('draft-mtp')
+    expect(rt.spawned[1]).not.toContain('draft-mtp')
+    expect(rt.spawned[1]).toContain('999')
+    expect(await llm.info()).toMatchObject({ backend: 'vulkan', speculative: false })
+    await llm.unload()
+  })
+
+  it('runs up to tuning.parallel requests at once', async () => {
+    const rt = fakeRuntime({ delayMs: 20 })
+    const llm = createLlm({ paths: llmPaths(), install, ...rt, tuning: { parallel: 2 } })
+    await Promise.all([1, 2, 3, 4].map((i) => llm.complete({ prompt: String(i) })))
+    expect(rt.maxActive).toBe(2)
+    expect(rt.spawned[0]!.join(' ')).toContain('--parallel 2')
+    await llm.unload()
+  })
+
+  it('warms on demand, but not while a GPU-heavy job holds the iGPU', async () => {
+    const rt = fakeRuntime()
+    const gpu = new GpuLock()
+    const llm = createLlm({ paths: llmPaths(), install, ...rt, gpu })
+    let release!: () => void
+    const held = gpu.exclusive(() => new Promise<void>((r) => (release = r)))
+    await vi.waitFor(() => expect(gpu.contended).toBe(true))
+    expect(await llm.warm()).toBe(false)
+    expect(rt.spawned).toHaveLength(0)
+    // An LLM request waits for the exclusive holder.
+    let done = false
+    const req = llm.complete({ prompt: 'x' }).then(() => (done = true))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(done).toBe(false)
+    release()
+    await held
+    await req
+    expect(done).toBe(true)
+    expect(await llm.warm()).toBe(true)
+    expect(llm.busy()).toBe(false)
+    expect((await llm.info())?.loaded).toBe(true)
+    await llm.unload()
+    expect(await createLlm({ paths: llmPaths(), install: () => undefined }).warm()).toBe(false)
   })
 
   it('helpers: body defaults, fence-tolerant JSON, mutex ordering after failures', async () => {

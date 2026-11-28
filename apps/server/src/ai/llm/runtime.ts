@@ -216,7 +216,7 @@ export const DEFAULT_TUNING: Readonly<LlmTuning> = {
   cacheRamMiB: 1024,
   kvType: 'q8_0',
   ubatch: 512,
-  mtpDraft: 3,
+  mtpDraft: 2,
 }
 
 export interface ServerArgsOptions {
