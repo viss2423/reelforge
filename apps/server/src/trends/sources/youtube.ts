@@ -33,7 +33,8 @@ const VIDEO_NOISE =
   /\s*[([][^)\]]*(official|video|audio|lyric|visuali[sz]er|music|live|mv|4k|hd)[^)\]]*[)\]]\s*|\s*\|.*$/gi
 
 /** Charts of charts, mixes and playlists are not one song. */
-const COMPILATION = /(top d+|megamix|compilation|playlist|mashup|full album|hits of|best songs)/i
+const COMPILATION =
+  /\b(top \d+|megamix|compilation|playlist|mashup|full album|hits of|best songs)\b/i
 
 /** "Artist - Song (Official Video)" → { artist, title }; undefined when not a song title. */
 export const songFromVideoTitle = (

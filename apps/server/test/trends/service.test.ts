@@ -49,11 +49,12 @@ const setup = async (
   let settings: TrendsSettings | undefined
   const fetch = fixtureFetch()
   const clock = { now: over.now ?? new Date('2026-11-20T12:00:00') }
-  const make = () =>
-    new TrendsService({
+  const made: TrendsService[] = []
+  const make = (cfg: Partial<TrendsConfig> = {}) => {
+    const svc = new TrendsService({
       dataRoot: q.paths.root,
       packs,
-      config: { ...CONFIG, ...over.config },
+      config: { ...CONFIG, ...over.config, ...cfg },
       llm: over.llm ?? fakeLlm(),
       log,
       ffmpeg: 'ffmpeg',
@@ -70,9 +71,17 @@ const setup = async (
       skipThumbs: true,
       ...(over.exec ? { exec: over.exec } : {}),
     })
+    made.push(svc)
+    return svc
+  }
   const service = make()
   await service.init()
-  return { ...q, packs, service, events, clock, make }
+  // The snapshot database must be closed before the temp dir can be removed (Windows).
+  const cleanup = async () => {
+    for (const m of made) await m.close()
+    await q.cleanup()
+  }
+  return { ...q, cleanup, packs, service, events, clock, make, settings: () => settings }
 }
 
 describe('TrendsService', () => {
@@ -83,11 +92,20 @@ describe('TrendsService', () => {
       expect(state.sources.map((s) => [s.id, s.state])).toEqual([
         ['google-trends', 'ok'],
         ['wikipedia', 'ok'],
+        ['google-news', 'ok'],
+        ['kworb', 'ok'],
         ['apple-music', 'ok'],
+        ['lastfm', 'disabled'],
         ['deezer', 'ok'],
         ['youtube', 'ok'],
+        ['bluesky', 'ok'],
+        ['mastodon', 'ok'],
+        ['pinterest', 'disabled'],
         ['reddit', 'ok'],
+        ['instagram', 'disabled'],
       ])
+      // Opt-in source: off until switched on, with the reason shown.
+      expect(state.sources.find((s) => s.id === 'instagram')).toMatchObject({ off: true, optIn: true })
       const snap = t.packs.snapshot
       const live = snap.manifests.find((m) => m.id === 'trending-live')
       expect(live?.templates.length).toBeGreaterThan(0)
@@ -110,9 +128,14 @@ describe('TrendsService', () => {
       expect(sum.items.find((i) => i.ref === 'trending-live/snow-day-dump')?.trend).toBe(
         'photo dump',
       )
-      expect(sum.sounds[0]!.link).toMatch(/^https:\/\/www\.deezer\.com\/search\//)
+      // The real song: its chart page (Spotify via kworb, Apple…), else a Deezer search.
+      expect(sum.sounds[0]!.link).toMatch(
+        /^https:\/\/(open\.spotify\.com|music\.apple\.com|www\.deezer\.com)\//,
+      )
+      expect(sum.credits.some((c) => c.url === 'https://kworb.net/')).toBe(true)
       expect(sum.topics.length).toBeGreaterThan(5)
-      expect(sum.ideas.length).toBe(8)
+      // Only the top 3 ideas are written ahead; the rest are written when a card opens.
+      expect(sum.ideas.length).toBe(3)
       expect(sum.llm.used).toBe(true)
       expect(sum.hashtags).toContain('winterphotodump')
 
@@ -164,11 +187,14 @@ describe('TrendsService', () => {
           hostGapMs: 0,
         }),
         skipThumbs: true,
+        // A host that never fetched anything (no snapshot history to fall back on).
+        snapshotsFile: ':memory:',
       })
       await broken.init()
       await expect(broken.refresh()).rejects.toThrow(/no trend source/)
       expect(broken.summary().lastError).toMatch(/no trend source/)
       expect(t.packs.snapshot.index?.version).toBe(before)
+      await broken.close()
     } finally {
       await t.cleanup()
     }
@@ -249,7 +275,12 @@ describe('TrendsService', () => {
     }
     const t = await setup({ config: { publish: 'github' }, exec })
     try {
-      expect(t.service.settings()).toEqual({ autoPublish: true })
+      expect(t.service.settings()).toEqual({
+        autoPublish: true,
+        niches: [],
+        disabledSources: [],
+        enabledOptIn: [],
+      })
       await t.service.refresh()
       expect(t.service.summary().publish).toMatchObject({
         status: 'published (pr)',
@@ -338,7 +369,31 @@ describe('trend routes', () => {
         headers: h.headers,
         payload: { autoPublish: true },
       })
-      expect(put.json()).toEqual({ autoPublish: true })
+      expect(put.json()).toMatchObject({ autoPublish: true, niches: [] })
+      const niches = await app.inject({
+        method: 'PUT',
+        url: '/api/trends/settings',
+        headers: h.headers,
+        payload: { niches: ['food', 'travel'], disabledSources: ['bluesky'] },
+      })
+      expect(niches.json()).toMatchObject({
+        autoPublish: true,
+        niches: ['food', 'travel'],
+        disabledSources: ['bluesky'],
+      })
+      const badNiche = await app.inject({
+        method: 'PUT',
+        url: '/api/trends/settings',
+        headers: h.headers,
+        payload: { niches: ['politics'] },
+      })
+      expect(badNiche.statusCode).toBe(400)
+      const byRegion = await app.inject({
+        method: 'GET',
+        url: '/api/trends?region=US&niche=food',
+        headers: h.headers,
+      })
+      expect(byRegion.json()).toMatchObject({ niche: 'food' })
       // Synced trending-sound previews are opt-in (TRENDS_SOUND_PREVIEW=1).
       const info = await app.inject({
         method: 'GET',
