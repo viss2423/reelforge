@@ -9,7 +9,7 @@ import { toast } from '@/components/Toast.tsx'
 import { useAssetsMap, useProject } from '@/state/selectors.ts'
 
 export const creditsCaption = (lines: readonly string[]): string =>
-  lines.length === 0 ? '' : `🎵 Music: ${lines.join(' | ')}`
+  lines.length === 0 ? '' : `Music: ${lines.join(' | ')}`
 
 export function MusicCredits() {
   const project = useProject()
@@ -27,13 +27,13 @@ export function MusicCredits() {
   }
   return (
     <div
-      className="flex w-full items-center gap-2.5 rounded-2xl bg-surface-2 py-1.5 pr-1.5 pl-3"
+      className="flex w-full items-center gap-2.5 rounded-lg bg-surface-2 py-1.5 pr-1.5 pl-3"
       data-testid="music-credits"
     >
       <Music size={16} className="shrink-0 text-muted" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[11px] text-muted">Music credit for your caption</span>
-        <span className="truncate text-sm" title={text}>
+        <span className="text-xs text-muted">Music credit for your caption</span>
+        <span className="truncate text-small" title={text}>
           {text}
         </span>
       </span>

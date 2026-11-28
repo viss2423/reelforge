@@ -1,10 +1,10 @@
 /**
- * Home → "Make a reel" (Auto edit) as a two-step wizard: 1 pick clips → 2 length + vibe →
+ * Home → "Auto edit" as a two-step wizard: 1 pick clips → 2 length + vibe →
  * Go. ReelForge creates the project, uploads in the background and the editor runs Auto
  * edit as soon as the clips have landed. Opened with `?autoedit=1&topic=…&vibe=…` from the
  * trends screen.
  */
-import { Check, ChevronDown, Film, Music, Sparkles, Upload, X } from 'lucide-react'
+import { Check, ChevronDown, Clapperboard, Film, ImagePlus, Music, X } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useCreateProject } from '@/api/queries.ts'
@@ -23,15 +23,6 @@ import { newProjectName } from './useImport.ts'
 export interface AutoEditPrefill {
   topic?: string
   vibe?: string
-}
-
-/** One emoji per vibe: a quick visual cue on the tiles (decorative). */
-const VIBE_EMOJI: Record<string, string> = {
-  energetic: '⚡',
-  cinematic: '🎬',
-  aesthetic: '🌸',
-  fun: '🎉',
-  talking: '🎙️',
 }
 
 type Step = 1 | 2
@@ -87,20 +78,20 @@ export function AutoEditSheet({
     <AdaptiveModal
       open={open}
       onClose={onClose}
-      title="Make a reel"
+      title="Auto edit"
       locked={create.isPending}
       footer={
         <Button
           variant="primary"
           size="lg"
           block
-          icon={<Sparkles size={18} />}
+          icon={n ? <Clapperboard size={18} strokeWidth={1.75} /> : undefined}
           disabled={!n}
           loading={create.isPending}
           onClick={() => void start()}
           data-testid="autoedit-start"
         >
-          {n ? `Make my reel · ${n} clip${n === 1 ? '' : 's'}` : 'Pick clips first'}
+          {n ? `Auto edit ${n} clip${n === 1 ? '' : 's'}` : 'Pick clips first'}
         </Button>
       }
     >
@@ -113,15 +104,13 @@ export function AutoEditSheet({
               testId="autoedit-clips"
               accept="video/*,image/*"
               onFiles={addClips}
-              className="min-h-44 flex-col gap-3 rounded-3xl border-2 border-dashed border-line bg-surface-2/60 px-6 text-center transition-colors hover:border-accent/60"
+              className="min-h-32 flex-col gap-2 rounded-xl bg-surface-2 px-6 text-center transition-colors duration-100 hover:bg-surface-3"
             >
-              <span className="bg-magic grid size-14 place-items-center rounded-full text-white shadow-pop">
-                <Upload size={24} aria-hidden />
-              </span>
-              <span className="text-base font-semibold">
+              <ImagePlus size={28} strokeWidth={1.75} className="text-muted" aria-hidden />
+              <span className="font-semibold">
                 {n ? 'Add more clips' : 'Pick videos and photos'}
               </span>
-              <span className="text-xs text-muted">In the order you want them</span>
+              <span className="text-small text-muted">In the order you want them</span>
             </FileButton>
             {n > 0 && (
               <ClipList
@@ -152,25 +141,21 @@ export function AutoEditSheet({
               <TileGroup
                 label="Vibe"
                 className="grid-cols-2 sm:grid-cols-3"
-                options={VIBES.map((v) => ({
-                  value: v.id,
-                  label: v.label,
-                  emoji: VIBE_EMOJI[v.id] ?? '✨',
-                }))}
+                options={VIBES.map((v) => ({ value: v.id, label: v.label }))}
                 value={vibe}
                 onChange={setVibe}
               />
             </fieldset>
 
-            <div className="rounded-2xl bg-surface-2/60">
+            <div className="rounded-xl border border-line">
               <button
                 type="button"
                 aria-expanded={extras}
                 onClick={() => setExtras((v) => !v)}
-                className="flex min-h-12 w-full items-center gap-3 px-4 text-left text-sm"
+                className="flex min-h-12 w-full items-center gap-3 px-4 text-left text-small"
               >
                 <span className="min-w-0 flex-1 truncate">
-                  <span className="font-semibold">Song & topic</span>
+                  <span className="font-medium">Song & topic</span>
                   <span className="text-muted">
                     {' · '}
                     {[music ? music.name : 'Auto music', topic.trim() || null]
@@ -192,7 +177,7 @@ export function AutoEditSheet({
                       accept="audio/*"
                       multiple={false}
                       onFiles={(f) => setMusic(f[0] ?? null)}
-                      className="h-11 gap-2 rounded-full bg-surface-3 px-4 text-sm font-semibold"
+                      className="h-11 gap-2 rounded-xl bg-surface-2 px-4 text-small font-medium"
                     >
                       <Music size={16} aria-hidden />
                       {music ? 'Change song' : 'Add a song'}
@@ -202,7 +187,7 @@ export function AutoEditSheet({
                         type="button"
                         aria-label="Use auto music"
                         onClick={() => setMusic(null)}
-                        className="grid size-11 place-items-center rounded-full text-muted hover:bg-surface-3"
+                        className="grid size-11 place-items-center rounded-lg text-muted hover:bg-surface-2"
                       >
                         <X size={16} />
                       </button>
@@ -212,14 +197,14 @@ export function AutoEditSheet({
                       </span>
                     )}
                   </div>
-                  <label className="flex flex-col gap-1.5 text-sm font-semibold">
+                  <label className="flex flex-col gap-1.5 text-small font-medium">
                     Topic
                     <input
                       value={topic}
                       maxLength={80}
                       placeholder="e.g. Lisbon weekend"
                       onChange={(e) => setTopic(e.target.value)}
-                      className="h-11 rounded-xl border border-line bg-surface px-3 text-base font-normal outline-none focus:border-accent"
+                      className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
                     />
                   </label>
                 </div>
@@ -251,14 +236,14 @@ function Steps({ step, clips, onStep }: { step: Step; clips: number; onStep: (s:
               disabled={it.n === 2 && clips === 0}
               onClick={() => onStep(it.n)}
               className={cn(
-                'flex h-10 flex-1 items-center gap-2 rounded-full pr-3 pl-1 text-sm font-semibold transition-colors disabled:opacity-50',
-                current ? 'bg-surface-3 text-fg' : 'text-muted hover:text-fg',
+                'flex h-10 flex-1 items-center gap-2 rounded-lg pr-3 pl-1.5 text-small font-medium transition-colors duration-150 disabled:opacity-50',
+                current ? 'bg-surface-2 text-fg' : 'text-muted hover:text-fg',
               )}
             >
               <span
                 className={cn(
-                  'grid size-8 place-items-center rounded-full text-xs font-semibold tabular-nums',
-                  current || done ? 'bg-magic text-white' : 'bg-surface-2',
+                  'grid size-6 place-items-center rounded-full text-xs font-semibold tabular-nums',
+                  current || done ? 'bg-accent text-accent-fg' : 'bg-surface-3',
                 )}
               >
                 {done ? <Check size={14} aria-hidden /> : it.n}
@@ -279,7 +264,7 @@ function ClipList({ clips, onRemove }: { clips: File[]; onRemove: (i: number) =>
       {clips.map((f, i) => (
         <li
           key={`${f.name}-${i}`}
-          className="flex min-h-11 items-center gap-3 rounded-xl bg-surface-2/60 pr-1 pl-3 text-sm"
+          className="flex min-h-11 items-center gap-3 rounded-lg bg-surface-2 pr-1 pl-3 text-small"
         >
           <span className="w-5 shrink-0 text-xs text-muted tabular-nums">{i + 1}</span>
           <Film size={16} aria-hidden className="shrink-0 text-muted" />
@@ -287,7 +272,7 @@ function ClipList({ clips, onRemove }: { clips: File[]; onRemove: (i: number) =>
           <button
             type="button"
             aria-label={`Remove ${f.name}`}
-            className="grid size-11 place-items-center rounded-full text-muted hover:text-fg"
+            className="grid size-11 place-items-center rounded-lg text-muted hover:text-fg"
             onClick={() => onRemove(i)}
           >
             <X size={16} />
@@ -304,7 +289,6 @@ interface Tile {
   label: string
   big?: string
   small?: string
-  emoji?: string
 }
 
 /** Big tappable radio tiles. */
@@ -337,25 +321,20 @@ function TileGroup({
               onChange(o.value)
             }}
             className={cn(
-              'relative flex min-h-16 items-center gap-3 rounded-2xl px-4 text-left font-semibold transition-[background-color,box-shadow,transform] duration-200 ease-[var(--ease-spring)] active:scale-[0.97]',
-              o.big && 'flex-col justify-center gap-0 text-center',
+              'relative flex items-center gap-3 rounded-xl px-4 text-left font-medium transition-[background-color,box-shadow] duration-150',
+              o.big ? 'min-h-16 flex-col justify-center gap-0 text-center' : 'min-h-11',
               checked
-                ? 'bg-accent/12 text-fg ring-2 ring-accent'
+                ? 'bg-accent-soft text-fg ring-1 ring-accent'
                 : 'bg-surface-2 text-fg ring-1 ring-transparent hover:bg-surface-3',
             )}
           >
             {o.big ? (
               <>
-                <span className="text-2xl leading-none font-semibold tabular-nums">{o.big}</span>
-                <span className="text-xs font-medium text-muted">{o.small}</span>
+                <span className="text-title tabular-nums">{o.big}</span>
+                <span className="text-xs text-muted">{o.small}</span>
               </>
             ) : (
-              <>
-                <span aria-hidden className="text-xl">
-                  {o.emoji}
-                </span>
-                <span className="min-w-0 text-[15px] leading-tight">{o.label}</span>
-              </>
+              <span className="min-w-0 leading-tight">{o.label}</span>
             )}
           </button>
         )

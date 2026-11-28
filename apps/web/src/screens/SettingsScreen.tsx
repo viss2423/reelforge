@@ -30,6 +30,7 @@ import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
+import { deviceLabels } from '@/lib/devices.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
@@ -60,7 +61,7 @@ export function SettingsScreen() {
           aria-expanded={advanced}
           aria-controls="settings-advanced"
           onClick={() => setAdvanced((v) => !v)}
-          className="flex h-12 w-full items-center justify-between rounded-2xl bg-surface px-4 text-[15px] font-semibold hover:bg-surface-2"
+          className="flex h-12 w-full items-center justify-between rounded-xl border border-line bg-surface px-4 font-medium hover:bg-surface-2"
         >
           Advanced
           <ChevronDown
@@ -72,7 +73,7 @@ export function SettingsScreen() {
         {advanced && (
           <div
             id="settings-advanced"
-            className="animate-rf-rise grid grid-cols-1 gap-x-8 lg:grid-cols-2"
+            className="animate-rise grid grid-cols-1 gap-x-8 lg:grid-cols-2"
           >
             <div className="min-w-0">
               <TrendsAdvanced />
@@ -91,7 +92,12 @@ export function SettingsScreen() {
 
 function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('flex flex-col overflow-hidden rounded-2xl bg-surface', className)}>
+    <div
+      className={cn(
+        'flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-card',
+        className,
+      )}
+    >
       {children}
     </div>
   )
@@ -110,13 +116,15 @@ function Row({
   className?: string
 }) {
   return (
-    <div className={cn('flex min-h-14 items-center justify-between gap-4 px-4 py-3', className)}>
+    <div className={cn('flex min-h-12 items-center justify-between gap-4 px-4 py-2.5', className)}>
       <div className="min-w-0">
-        <div className="text-[15px] font-medium">{label}</div>
-        {hint && <div className="truncate text-xs text-muted">{hint}</div>}
+        <div>{label}</div>
+        {hint && <div className="truncate text-small text-muted">{hint}</div>}
       </div>
       {children !== undefined && (
-        <div className="min-w-0 shrink text-right text-sm break-words text-muted">{children}</div>
+        <div className="min-w-0 shrink text-right text-small break-words text-muted tabular-nums">
+          {children}
+        </div>
       )}
     </div>
   )
@@ -178,7 +186,6 @@ function Install() {
             <Button
               size="sm"
               variant="primary"
-              className="h-9 rounded-full px-4"
               icon={<Download size={16} />}
               onClick={() => void promptInstall()}
             >
@@ -206,6 +213,7 @@ function Devices() {
   const revoke = useRevokeDevice()
   const navigate = useNavigate()
   const me = deviceId()
+  const labels = deviceLabels(devices.data ?? [])
   const signOut = () => {
     auth.clear()
     void navigate('/pair', { replace: true })
@@ -219,27 +227,31 @@ function Devices() {
             <Skeleton className="h-10 w-full" />
           </div>
         ) : devices.isError ? (
-          <p className="p-4 text-sm text-danger">{devices.error.message}</p>
+          <p className="p-4 text-small text-danger">{devices.error.message}</p>
         ) : (
           devices.data.map((d) => {
             const current = d.current ?? d.id === me
+            const name = labels.get(d.id) ?? d.name
             return (
-              <div key={d.id} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-muted">
-                  <Smartphone size={17} aria-hidden />
-                </span>
+              <div key={d.id} className="flex min-h-12 items-center gap-3 px-4 py-2.5">
+                <Smartphone
+                  size={20}
+                  strokeWidth={1.75}
+                  className="shrink-0 text-muted"
+                  aria-hidden
+                />
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-2 truncate text-[15px] font-medium">
-                    <span className="truncate">{d.name}</span>
-                    {current && (
-                      <span className="shrink-0 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent">
-                        This device
-                      </span>
-                    )}
+                  <p className="truncate" data-testid="device-name">
+                    {name}
                   </p>
-                  {d.lastSeenAt && (
-                    <p className="text-xs text-muted">Active {formatRelative(d.lastSeenAt)}</p>
-                  )}
+                  <p className="truncate text-small text-muted">
+                    {[
+                      current && 'This device',
+                      d.lastSeenAt && `Active ${formatRelative(d.lastSeenAt)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
                 </div>
                 {!current && (
                   <Button
@@ -249,7 +261,7 @@ function Devices() {
                     loading={revoke.isPending && revoke.variables === d.id}
                     onClick={() =>
                       revoke.mutate(d.id, {
-                        onSuccess: () => toast.success(`${d.name} removed`),
+                        onSuccess: () => toast.success(`${name} removed`),
                         onError: (e) => toast.error('Could not remove device', e.message),
                       })
                     }
@@ -261,12 +273,14 @@ function Devices() {
             )
           })
         )}
+      </Card>
+      <Card className="mt-3">
         <button
           type="button"
           onClick={signOut}
-          className="flex min-h-12 items-center gap-3 px-4 text-left text-[15px] font-medium text-danger hover:bg-surface-2"
+          className="flex min-h-12 items-center gap-3 px-4 text-left text-danger hover:bg-surface-2"
         >
-          <LogOut size={18} aria-hidden />
+          <LogOut size={18} strokeWidth={1.75} aria-hidden />
           Forget this device
         </button>
       </Card>
@@ -298,7 +312,7 @@ function Host() {
             ))}
           </div>
         ) : sys.isError ? (
-          <p className="p-4 text-sm text-danger">{sys.error.message}</p>
+          <p className="p-4 text-small text-danger">{sys.error.message}</p>
         ) : (
           <>
             <Row label="Name" hint="Where your videos are edited and saved">
@@ -333,7 +347,7 @@ function Content() {
           <Button
             size="sm"
             variant="ghost"
-            className="h-9 rounded-full"
+
             icon={<RefreshCw size={15} />}
             loading={sync.isPending}
             onClick={() =>
@@ -360,7 +374,7 @@ function Content() {
             <Button
               size="sm"
               variant="ghost"
-              className="h-9 rounded-full"
+
               icon={<RefreshCw size={15} />}
               loading={refresh.isPending || t.running}
               onClick={() =>
@@ -394,7 +408,7 @@ function TrendsAdvanced() {
             <Skeleton className="h-10 w-full" />
           </div>
         ) : trends.isError ? (
-          <p className="p-4 text-sm text-danger">{trends.error.message}</p>
+          <p className="p-4 text-small text-danger">{trends.error.message}</p>
         ) : t ? (
           <>
             {t.nextRunAt && !t.running && (
@@ -403,10 +417,10 @@ function TrendsAdvanced() {
             {t.lastError && <Row label="Last error">{t.lastError}</Row>}
             <Row label="Local AI">{t.llm.used ? 'Writing new presets' : 'Ranking only'}</Row>
             <div className="px-4 py-3" data-testid="trend-sources">
-              <p className="mb-2 text-[15px] font-medium">Sources</p>
+              <p className="mb-2">Sources</p>
               <ul className="flex flex-col gap-1.5">
                 {t.sources.map((s) => (
-                  <li key={s.id} className="flex items-center justify-between gap-3 text-sm">
+                  <li key={s.id} className="flex items-center justify-between gap-3 text-small">
                     <span className="flex items-center gap-2">
                       <span
                         aria-hidden
@@ -416,7 +430,7 @@ function TrendsAdvanced() {
                             ? 'bg-success'
                             : s.state === 'error'
                               ? 'bg-danger'
-                              : 'bg-line',
+                              : 'bg-line-strong',
                         )}
                       />
                       {sourceLabel(s.id)}
@@ -486,7 +500,7 @@ function Diagnostics() {
   return (
     <>
       <SectionTitle>Diagnostics</SectionTitle>
-      <Card className="text-sm">
+      <Card>
         <Row label="CPU">{s?.cpu ? `${s.cpu.model} · ${s.cpu.threads} threads` : DASH}</Row>
         <Row label="GPU">{s?.gpu ?? DASH}</Row>
         <Row label="GPU encoders">{encoders.length ? encoders.join(', ') : 'None'}</Row>

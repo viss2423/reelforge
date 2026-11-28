@@ -73,9 +73,9 @@ export function StickersPanel() {
             multiple={false}
             disabled={busy}
             label="Upload an image"
-            className="aspect-square w-full flex-col gap-1 self-start rounded-xl bg-accent/10 text-xs font-semibold text-accent ring-1 ring-accent/40 ring-inset hover:bg-accent/15"
+            className="aspect-square w-full flex-col gap-1 self-start rounded-md border border-dashed border-line-strong text-xs font-medium text-muted hover:text-fg"
           >
-            {busy ? <Spinner /> : <ImagePlus size={22} />}
+            {busy ? <Spinner /> : <ImagePlus size={22} strokeWidth={1.75} />}
             Upload
           </FileButton>
           {images.map((a) => (

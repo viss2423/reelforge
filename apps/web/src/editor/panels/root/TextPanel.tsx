@@ -26,11 +26,11 @@ export function TextPanel() {
   const hasPresets = catalog(packs, 'textPresets').length > 0
   return (
     <PanelBody>
-      <Button variant="primary" size="lg" block icon={<Type size={18} />} onClick={() => insert()}>
+      <Button block icon={<Type size={18} strokeWidth={1.75} />} onClick={() => insert()}>
         Add text
       </Button>
       {hasPresets && (
-        <Section title="Trending styles">
+        <Section title="Styles">
           <TextPresetGallery onPick={(p) => insert(p)} />
         </Section>
       )}

@@ -20,6 +20,8 @@ export const Device = z.looseObject({
   name: z.string(),
   createdAt: z.string().optional(),
   lastSeenAt: z.string().optional(),
+  /** The browser it paired from (names generic devices in Settings). */
+  userAgent: z.string().optional(),
   /** True for the device making the request. */
   current: z.boolean().optional(),
 })

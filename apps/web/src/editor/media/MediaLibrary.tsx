@@ -106,12 +106,10 @@ export function MediaLibrary({ onAdded, className }: { onAdded?: () => void; cla
                   label="Upload media"
                   testId="library-upload"
                   onFiles={(files) => enqueueUploads(files, projectId ? { projectId } : {})}
-                  className="aspect-square w-full flex-col gap-1.5 rounded-xl bg-accent/10 text-sm font-semibold text-accent ring-1 ring-accent/40 ring-inset transition-transform duration-150 hover:bg-accent/15 active:scale-95"
+                  className="aspect-square w-full flex-col gap-1.5 rounded-md border border-dashed border-line-strong text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-2"
                 >
-                  <span className="grid size-10 place-items-center rounded-full bg-accent text-accent-fg">
-                    <Plus size={22} />
-                  </span>
-                  Upload
+                  <Plus size={24} strokeWidth={1.75} className="text-muted" aria-hidden />
+                  Add clips
                 </FileButton>
               </li>
               {shown.map((a) => (
@@ -119,7 +117,7 @@ export function MediaLibrary({ onAdded, className }: { onAdded?: () => void; cla
               ))}
             </ul>
             {shown.length === 0 && active.length === 0 && (
-              <p className="mt-4 text-center text-sm text-muted">
+              <p className="mt-4 text-center text-small text-muted">
                 {filter === 'all'
                   ? 'Your videos, photos and music show up here.'
                   : 'Nothing of this type yet.'}
@@ -145,7 +143,7 @@ function UploadRow({ task }: { task: UploadTask }) {
           size={28}
           stroke={3}
           label={`Uploading ${task.name}`}
-          className="text-accent"
+          className="text-fg"
         />
       )}
       <span className="min-w-0 flex-1">
@@ -201,11 +199,11 @@ export function AssetTile({
         data-asset-id={asset.id}
         data-proxy={asset.proxy}
         data-ready={ready}
-        className="relative block aspect-square w-full overflow-hidden rounded-xl bg-surface-2 active:scale-95"
+        className="relative block aspect-square w-full overflow-hidden rounded-md bg-surface-2 active:opacity-80"
       >
         {asset.kind === 'audio' ? (
-          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-violet/30 to-accent/30 text-fg">
-            <Music size={26} />
+          <span className="absolute inset-0 grid place-items-center bg-track-audio text-fg">
+            <Music size={24} strokeWidth={1.75} />
           </span>
         ) : asset.thumbnails !== 'ready' || posterFailed ? (
           // The poster only exists once the host's thumbnails job is done; asking earlier
@@ -225,7 +223,7 @@ export function AssetTile({
           />
         )}
         {asset.duration !== undefined && asset.kind !== 'image' && (
-          <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 text-[11px] font-semibold text-white tabular-nums">
+          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-[11px] font-medium text-white tabular-nums">
             {formatDuration(asset.duration)}
           </span>
         )}
@@ -237,12 +235,12 @@ export function AssetTile({
           />
         )}
         {(proxyBusy || !ready) && asset.proxy !== 'failed' && (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded bg-black/70 px-1 py-0.5 text-[10px] font-semibold text-white">
+          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-black/70 px-1 py-0.5 text-[10px] font-medium text-white">
             <Spinner size={10} /> {ready ? 'Optimizing' : 'Processing'}
           </span>
         )}
         {asset.proxy === 'failed' && (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded bg-danger/90 px-1 py-0.5 text-[10px] font-semibold text-white">
+          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-danger-fill px-1 py-0.5 text-[10px] font-medium text-white">
             <CircleAlert size={10} /> Failed
           </span>
         )}

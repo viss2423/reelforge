@@ -63,10 +63,7 @@ function MatteStatus({ clip, asset }: { clip: MediaClip; asset: Asset | undefine
     matteJobs.start(clip.assetId, m, { ...(projectId ? { projectId } : {}), force })
   if (state === 'running') {
     return (
-      <div
-        className="flex items-center gap-3 rounded-2xl bg-surface-2 py-2 pr-2 pl-3"
-        role="status"
-      >
+      <div className="flex items-center gap-3 rounded-lg bg-surface-2 py-2 pr-2 pl-3" role="status">
         <ProgressRing
           value={job?.progress}
           label="Separating subject"
@@ -87,7 +84,7 @@ function MatteStatus({ clip, asset }: { clip: MediaClip; asset: Asset | undefine
   }
   if (state === 'failed') {
     return (
-      <div className="flex flex-col gap-2 rounded-2xl bg-danger/10 p-3" role="alert">
+      <div className="flex flex-col gap-2 rounded-lg bg-danger/10 p-3" role="alert">
         <p className="flex items-start gap-2 text-sm text-danger">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           {job?.error ?? 'Subject separation failed.'}

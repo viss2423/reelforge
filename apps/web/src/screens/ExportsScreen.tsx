@@ -29,7 +29,7 @@ export function ExportsScreen() {
         {jobs.isPending ? (
           <div className="flex flex-col gap-2">
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-24 w-full rounded-2xl" />
+              <Skeleton key={i} className="h-20 w-full rounded-xl" />
             ))}
           </div>
         ) : jobs.isError ? (
@@ -46,9 +46,9 @@ export function ExportsScreen() {
             action={
               <Link
                 to="/"
-                className="bg-magic inline-flex h-11 items-center rounded-full px-5 font-semibold text-white"
+                className="inline-flex h-11 items-center rounded-xl bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
               >
-                Make a reel
+                New project
               </Link>
             }
           />
@@ -90,7 +90,7 @@ const outputInfo = (job: Job): { size?: number; duration?: number } => {
 function Thumb({ project }: { project: ProjectSummary | undefined }) {
   const [failed, setFailed] = useState(false)
   return (
-    <span className="relative block aspect-[9/16] w-12 shrink-0 overflow-hidden rounded-lg bg-gradient-to-br from-violet/30 to-accent/20">
+    <span className="relative block aspect-[9/16] w-10 shrink-0 overflow-hidden rounded-sm bg-surface-2">
       {project?.thumbAssetId && !failed ? (
         <img
           src={api.posterUrl(project.thumbAssetId)}
@@ -101,7 +101,7 @@ function Thumb({ project }: { project: ProjectSummary | undefined }) {
           className="absolute inset-0 size-full object-cover"
         />
       ) : (
-        <Film size={18} aria-hidden className="absolute inset-0 m-auto text-white/70" />
+        <Film size={18} aria-hidden className="absolute inset-0 m-auto text-subtle" />
       )}
     </span>
   )
@@ -130,8 +130,8 @@ function ExportRow({
   return (
     <li
       className={cn(
-        'overflow-hidden rounded-2xl bg-surface transition-colors',
-        expanded && 'bg-surface-2/60',
+        'overflow-hidden rounded-xl border border-line bg-surface transition-colors duration-150',
+        expanded && 'bg-surface-2',
       )}
       data-status={job.status}
     >
@@ -144,12 +144,10 @@ function ExportRow({
       >
         <Thumb project={project} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold">
-            {project?.name ?? 'Deleted project'}
-          </span>
+          <span className="block truncate font-medium">{project?.name ?? 'Deleted project'}</span>
           <span
             className={cn(
-              'mt-0.5 block truncate text-xs tabular-nums',
+              'mt-0.5 block truncate text-small tabular-nums',
               job.status === 'failed' ? 'text-danger' : 'text-muted',
             )}
           >
@@ -173,14 +171,14 @@ function ExportRow({
         </div>
       )}
       {job.status === 'failed' && job.error && (
-        <p className="flex gap-2 px-4 pb-3 text-sm text-danger">
+        <p className="flex gap-2 px-4 pb-3 text-small text-danger">
           <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
           <span className="line-clamp-2">{job.error}</span>
         </p>
       )}
       {done && expanded && (
-        <div className="animate-rf-rise flex flex-col gap-3 px-3 pb-3 sm:flex-row sm:items-end">
-          <ExportPlayer job={job} className="max-h-[60vh] rounded-xl sm:w-56" />
+        <div className="animate-rise flex flex-col gap-3 px-3 pb-3 sm:flex-row sm:items-end">
+          <ExportPlayer job={job} className="max-h-[60vh] rounded-md sm:w-56" />
           <ExportActions job={job} projectName={project?.name} />
         </div>
       )}

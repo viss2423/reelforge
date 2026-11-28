@@ -47,12 +47,12 @@ export const landingPage = (opts: { appUrl: string; qrSvg: string }): string => 
 <meta name="color-scheme" content="dark light">
 <title>Connect to ReelForge</title>
 <style>
-:root{--bg:#0b0b0f;--card:#16161d;--fg:#f4f4f5;--muted:#a1a1aa;--accent:#ff3d71;--line:#27272a}
-@media (prefers-color-scheme:light){:root{--bg:#f4f4f5;--card:#fff;--fg:#18181b;--muted:#52525b;--line:#e4e4e7}}
+:root{--bg:#0e0e10;--card:#17171a;--fg:#f2f2f3;--muted:#a0a0a8;--accent:#ffb224;--on-accent:#1a1200;--line:#2c2c31}
+@media (prefers-color-scheme:light){:root{--bg:#f7f7f8;--card:#fff;--fg:#111113;--muted:#5c5c66;--line:#e2e2e6}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 32px}
 main{max-width:34rem;margin:0 auto}h1{font-size:1.6rem;margin:.5rem 0 1rem}h2{font-size:1.05rem;margin:0 0 .5rem}
-section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}
-.btn{display:block;text-align:center;background:var(--accent);color:#fff;text-decoration:none;font-weight:700;padding:14px;border-radius:12px;margin:12px 0 4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+.btn{display:block;text-align:center;background:var(--accent);color:var(--on-accent);text-decoration:none;font-weight:600;padding:14px;border-radius:10px;margin:12px 0 4px}
 .btn.alt{background:transparent;color:var(--fg);border:1px solid var(--line)}
 ol{padding-left:1.2rem;margin:.25rem 0}li{margin:.2rem 0}small,.muted{color:var(--muted)}
 details{margin-top:.5rem}summary{cursor:pointer;font-weight:600}

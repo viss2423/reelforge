@@ -50,7 +50,7 @@ export function TemplatePoster({
   )
   return (
     <div
-      className={cn('relative aspect-[9/16] overflow-hidden rounded-2xl', className)}
+      className={cn('relative aspect-[9/16] overflow-hidden rounded-md', className)}
       style={{ backgroundImage: look.background }}
     >
       <div className="absolute inset-x-2 top-[40%] flex -translate-y-1/2 justify-center">
@@ -74,31 +74,29 @@ export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick
     <button
       type="button"
       onClick={onClick}
-      className="group block w-full rounded-2xl text-left"
+      className="group block w-full rounded-md text-left"
       aria-label={`Use template ${template.name}`}
     >
       <TemplatePoster
         entry={entry}
-        className="shadow-[0_6px_20px_rgb(0_0_0/0.25)] transition-transform duration-200 ease-[var(--ease-spring)] group-active:scale-[0.97]"
+        className="transition-opacity duration-100 group-active:opacity-80"
       >
         {entry.fresh ? (
-          <span className="glass absolute top-2 left-2 flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold">
-            <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+          <span className="glass absolute top-1.5 left-1.5 rounded-sm px-1.5 py-0.5 text-label font-medium">
             New today
           </span>
         ) : (
           template.trendScore >= 80 && (
-            <span className="glass absolute top-2 left-2 flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold">
-              <Flame size={11} className="text-warning" aria-hidden /> Hot
+            <span className="glass absolute top-1.5 left-1.5 flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-label font-medium">
+              <Flame size={11} aria-hidden /> Hot
             </span>
           )
         )}
-        <span className="absolute inset-x-2 bottom-2 flex gap-1 text-[11px] font-semibold tabular-nums">
-          <span className="glass rounded-full px-2 py-0.5">{template.slots.length} clips</span>
-          <span className="glass rounded-full px-2 py-0.5">{formatDuration(entry.duration)}</span>
+        <span className="glass absolute right-1.5 bottom-1.5 rounded-sm px-1.5 py-0.5 text-label font-medium tabular-nums">
+          {template.slots.length} clips · {formatDuration(entry.duration)}
         </span>
       </TemplatePoster>
-      <p className="mt-2 truncate text-sm font-semibold">{template.name}</p>
+      <p className="mt-1.5 truncate text-small font-medium">{template.name}</p>
       {entry.trend && <p className="truncate text-xs text-muted">from “{entry.trend}”</p>}
     </button>
   )
@@ -120,7 +118,7 @@ export function TemplateRail({
       data-testid={testId}
     >
       {entries.map((t) => (
-        <li key={t.ref} className="w-36 shrink-0 snap-start sm:w-40">
+        <li key={t.ref} className="w-32 shrink-0 snap-start sm:w-36">
           <TemplateCard entry={t} onClick={() => onPick(t)} />
         </li>
       ))}
@@ -141,7 +139,7 @@ export function TemplateCarousel() {
         <SectionTitle>Trending templates</SectionTitle>
         <div className="flex gap-3 overflow-hidden">
           {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="aspect-[9/16] w-36 shrink-0 rounded-2xl" />
+            <Skeleton key={i} className="aspect-[9/16] w-32 shrink-0 rounded-md" />
           ))}
         </div>
       </>
@@ -226,17 +224,17 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
     >
       <div className="flex flex-col gap-4">
         <div className="flex items-center gap-4">
-          <TemplatePoster entry={entry} scale={0.09} className="w-20 shrink-0 rounded-xl" />
+          <TemplatePoster entry={entry} scale={0.09} className="w-20 shrink-0 rounded-sm" />
           <div className="flex min-w-0 flex-col gap-2">
             {template.description && (
-              <p className="line-clamp-2 text-sm text-muted">{template.description}</p>
+              <p className="line-clamp-2 text-small text-muted">{template.description}</p>
             )}
             <div className="flex flex-wrap gap-1.5 text-xs font-medium text-muted">
-              <span className="rounded-full bg-surface-2 px-2.5 py-1 tabular-nums">
+              <span className="rounded-md bg-surface-2 px-2 py-1 tabular-nums">
                 {slots} clips · {formatDuration(entry.duration)}
               </span>
               {template.musicHint && (
-                <span className="flex min-w-0 items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1">
+                <span className="flex min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 py-1">
                   <Music size={12} aria-hidden />
                   <span className="truncate">
                     {template.musicHint.title}
@@ -247,7 +245,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
             </div>
           </div>
         </div>
-        <p className="text-sm font-semibold">
+        <p className="text-small font-medium">
           Pick up to {slots}, in order{' '}
           <span className="font-normal text-muted">· fewer is fine</span>
         </p>
@@ -256,7 +254,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
             <FileButton
               accept="video/*,image/*"
               onFiles={(files) => setUploadIds((ids) => [...ids, ...enqueueUploads(files)])}
-              className="aspect-[9/16] w-full flex-col gap-1 rounded-xl border border-dashed border-line text-sm text-muted"
+              className="aspect-[9/16] w-full flex-col gap-1 rounded-md border border-dashed border-line-strong text-small text-muted"
             >
               <ImagePlus size={24} />
               From device
@@ -265,7 +263,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
           {uploading.map((t) => (
             <li
               key={t.id}
-              className="grid aspect-[9/16] place-items-center rounded-xl bg-surface-2"
+              className="grid aspect-[9/16] place-items-center rounded-md bg-surface-2"
             >
               <ProgressRing
                 value={t.size ? t.loaded / t.size : undefined}
@@ -284,7 +282,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
                   aria-label={`${n !== -1 ? 'Deselect' : 'Select'} ${a.name}`}
                   onClick={() => toggle(a.id)}
                   className={cn(
-                    'relative block aspect-[9/16] w-full overflow-hidden rounded-xl bg-surface-2',
+                    'relative block aspect-[9/16] w-full overflow-hidden rounded-md bg-surface-2',
                     n !== -1 && 'ring-3 ring-accent',
                   )}
                 >
@@ -296,7 +294,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
                     className="absolute inset-0 size-full object-cover"
                   />
                   {n !== -1 && (
-                    <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-accent text-xs font-semibold text-white">
+                    <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-fg">
                       {n < slots ? n + 1 : <Check size={14} />}
                     </span>
                   )}

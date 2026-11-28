@@ -13,7 +13,7 @@ import { sendFile, type CachePolicy } from '../send.ts'
 
 const PLACEHOLDER = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>ReelForge</title>
-<body style="font-family:system-ui;background:#0b0b0f;color:#e5e7eb;display:grid;place-items:center;min-height:100vh;margin:0">
+<body style="font-family:system-ui;background:#0e0e10;color:#f2f2f3;display:grid;place-items:center;min-height:100vh;margin:0">
 <main style="max-width:32rem;padding:1.5rem"><h1>ReelForge server is running</h1>
 <p>The web app has not been built yet. Run <code>pnpm --filter @reelforge/web build</code> and reload.</p></main></body></html>`
 

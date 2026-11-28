@@ -408,7 +408,7 @@ test.describe('auto music', () => {
     await expect(credits).toContainText('"Night Drive" by DJ X · CC BY 4.0')
     await credits.getByRole('button', { name: 'Copy credits' }).click()
     expect(await page.evaluate(() => (window as { __copied?: string }).__copied)).toContain(
-      '🎵 Music: "Night Drive"',
+      'Music: "Night Drive"',
     )
   })
 })
