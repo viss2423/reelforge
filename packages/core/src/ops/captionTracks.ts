@@ -53,7 +53,7 @@ export const splitWords = (text: string): string[] => {
   if (!t) return []
   const words = t.split(/\s+/)
   if (words.length > 1) return words
-  const chars = [...t]
+  const chars = Array.from(t)
   if (chars.length <= 6) return [t]
   // Balanced chunks of at most 4 characters.
   const size = Math.ceil(chars.length / Math.ceil(chars.length / 4))
@@ -83,7 +83,7 @@ export function translatedWords(
     }
     const start = src[0]!.start
     const end = Math.max(start + parts.length, src.at(-1)!.end)
-    const weights = parts.map((p) => Math.max(1, [...p].length))
+    const weights = parts.map((p) => Math.max(1, Array.from(p).length))
     const total = weights.reduce((a, b) => a + b, 0)
     const emphasis = src.some((w) => w.emphasis)
     let acc = 0

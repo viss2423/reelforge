@@ -58,6 +58,8 @@ describe('toolsFor', () => {
       'templates',
       'ai',
       'canvas',
+      'transcript',
+      'cover',
     ])
     expect(ROOT_TOOLS.every((t) => t.run || isRootPanel(t.panel ?? null))).toBe(true)
   })
@@ -169,6 +171,8 @@ describe('dockFor', () => {
       'filters',
       'templates',
       'canvas',
+      'transcript',
+      'cover',
     ])
   })
 

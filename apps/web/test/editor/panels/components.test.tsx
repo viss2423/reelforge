@@ -182,15 +182,29 @@ describe('AI panel', () => {
     await waitFor(() => expect(cancelJob).toHaveBeenCalled())
   })
 
-  it('"Ask Magic" opens the tool for a short request, and back returns to the grid', () => {
+  it('"Ask to edit" opens a tool that is not an editing step, and back returns to the grid', () => {
     openAi()
-    const ask = screen.getByRole('textbox', { name: 'Ask Magic' })
-    fireEvent.change(ask, { target: { value: 'cut the pauses' } })
+    const ask = screen.getByRole('textbox', { name: 'Ask to edit' })
+    fireEvent.change(ask, { target: { value: 'reframe this to vertical' } })
     fireEvent.submit(ask)
-    expect(screen.getByRole('region', { name: 'Silences' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Find silences' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Reframe' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Back to Magic' }))
     expect(screen.getByRole('region', { name: 'Magic tools' })).toBeTruthy()
+  })
+
+  it('"Ask to edit" lists the steps, then applies them as one undo step', async () => {
+    openAi()
+    const ask = screen.getByRole('textbox', { name: 'Ask to edit' })
+    fireEvent.change(ask, { target: { value: 'remove silences' } })
+    fireEvent.submit(ask)
+    const plan = await screen.findByTestId('ask-plan')
+    expect(within(plan).getByText('1. Remove silences (tight)')).toBeTruthy()
+    expect(createJob.mock.calls.map(([j]) => j.kind)).toContain('silence')
+    const before = s().history.undoLabel
+    fireEvent.click(within(plan).getByTestId('ask-apply'))
+    await waitFor(() => expect(s().history.undoLabel).toBe('Ask: remove silences'))
+    expect(before).not.toBe('Ask: remove silences')
+    expect(screen.queryByTestId('ask-plan')).toBeNull()
   })
 
   it('voice toggles apply to every voice clip in one step', () => {

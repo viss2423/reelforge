@@ -56,7 +56,7 @@ const hookScore = (s: Segment): number => {
   if (s.kind !== 'speech') return s.score
   const t = s.text.trim()
   let v = s.score
-  if (/\?$/.test(t)) v += 0.2
+  if (t.endsWith('?')) v += 0.2
   if (/\d/.test(t)) v += 0.1
   if (/^(how|why|what|this|stop|here'?s|the (one|only|best|worst)|never|you)/i.test(t)) v += 0.15
   if (words(t).length > 18) v -= 0.15
@@ -172,7 +172,7 @@ const reasonFor = (c: Candidate, segs: readonly Segment[]): string => {
   const last = segs[c.last]!
   if (first.kind !== 'speech') return 'Strong visuals from start to finish'
   if (isCta(last)) return 'Strong opening line, ends on a call to action'
-  if (/\?$/.test(first.text.trim())) return 'Opens with a question'
+  if (first.text.trim().endsWith('?')) return 'Opens with a question'
   return 'Strong opening line and dense speech'
 }
 

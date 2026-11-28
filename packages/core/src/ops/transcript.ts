@@ -27,7 +27,7 @@ export function transcriptFillers(words: readonly Word[]): boolean[] {
     if (normalizeWord(w.text) !== 'like') return false
     const prev = words[i - 1]
     const next = words[i + 1]
-    const comma = /,$/.test(w.text.trim()) || (prev !== undefined && /,$/.test(prev.text.trim()))
+    const comma = w.text.trim().endsWith(',') || (prev?.text.trim().endsWith(',') ?? false)
     const before = prev ? w.start - prev.end : Infinity
     const after = next ? next.start - w.end : Infinity
     return comma || (before >= LIKE_GAP && after >= LIKE_GAP)

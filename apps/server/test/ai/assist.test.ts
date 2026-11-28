@@ -165,8 +165,10 @@ describe('shorts from a long video', () => {
     }
     const picks = pickShorts(cands, 3)
     expect(picks).toHaveLength(3)
-    for (const a of picks)
-      for (const b of picks) if (a !== b) expect(a.start < b.end && b.start < a.end).toBe(false)
+    const overlaps = picks.flatMap((a) =>
+      picks.filter((b) => a !== b && a.start < b.end && b.start < a.end),
+    )
+    expect(overlaps).toEqual([])
   })
 
   it('heuristic: scored, titled, never starts on the greeting', async () => {

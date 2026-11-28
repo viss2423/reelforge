@@ -6,7 +6,6 @@
  */
 import type { AudioClip, MediaClip } from '@reelforge/core'
 import {
-  ArrowUp,
   AudioWaveform,
   Captions,
   ChevronDown,
@@ -27,7 +26,7 @@ import {
   Wand2,
   ZoomIn,
 } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'

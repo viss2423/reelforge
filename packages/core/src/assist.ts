@@ -146,7 +146,7 @@ const secondsIn = (q: string): number | undefined => {
   const m = /(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)?\b/.exec(q)
   if (m) {
     const n = Number(m[1])
-    return m[2] && /^m/.test(m[2]) ? n * 60 : n
+    return m[2]?.startsWith('m') ? n * 60 : n
   }
   for (const [w, n] of Object.entries(WORD_NUMBERS)) if (q.includes(w)) return n
   return undefined
