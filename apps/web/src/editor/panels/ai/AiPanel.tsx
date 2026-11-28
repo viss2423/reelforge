@@ -13,6 +13,9 @@ import {
   ChevronLeft,
   Crop,
   Eraser,
+  FileText,
+  Film,
+  Languages,
   Highlighter,
   Mic,
   Music,
@@ -22,6 +25,7 @@ import {
   Type,
   UserRoundX,
   Wand2,
+  ZoomIn,
 } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button } from '@/components/Button.tsx'
@@ -39,7 +43,9 @@ import { setAudio } from '../model/edits.ts'
 import { CLIP_PANEL, ROOT_PANEL } from '../panelIds.ts'
 import { Chips, Hint, PanelBody, Toggle } from '../ui.tsx'
 import { AutoEditHero, CopyResult, NeedsModel, useLlmInstalled } from './AiAssistant.tsx'
-import { routeAsk, type MagicToolId } from './ask.ts'
+import { type MagicToolId } from './ask.ts'
+import { AskBar } from './AskBar.tsx'
+import { ShortsTool, TranslateTool, ZoomTool } from './ProTools.tsx'
 import { TARGETS } from './autoedit/flow.ts'
 import { landscapeClips, musicClips, type BeatCut } from './flows.ts'
 import {
@@ -170,6 +176,34 @@ const TOOLS: readonly ToolDef[] = [
     icon: <Highlighter size={22} />,
     task: 'emphasis',
     needsModel: true,
+  },
+  {
+    id: 'zoom',
+    label: 'Auto zoom',
+    blurb: 'Punch-in zooms on key words. One undo step.',
+    icon: <ZoomIn size={22} />,
+    task: 'zoom',
+  },
+  {
+    id: 'transcript',
+    label: 'Transcript',
+    blurb: 'Edit the video by deleting words.',
+    icon: <FileText size={22} />,
+  },
+  {
+    id: 'translate',
+    label: 'Translate',
+    blurb: 'Captions in another language, same timing.',
+    icon: <Languages size={22} />,
+    task: 'translate',
+    needsModel: true,
+  },
+  {
+    id: 'shorts',
+    label: 'Shorts',
+    blurb: 'Several scored shorts from one long video.',
+    icon: <Film size={22} />,
+    task: 'shorts',
   },
   {
     id: 'magic',
@@ -459,7 +493,14 @@ function ToolBody({ id }: { id: MagicToolId }) {
           Magic edit
         </Action>
       )
+    case 'zoom':
+      return <ZoomTool />
+    case 'translate':
+      return <TranslateTool />
+    case 'shorts':
+      return <ShortsTool />
     case 'removebg':
+    case 'transcript':
       return null
   }
   return null
@@ -552,55 +593,13 @@ const openRemoveBackground = () => {
   s.setActivePanel(CLIP_PANEL.background)
 }
 
-function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void }) {
-  const [q, setQ] = useState('')
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const r = routeAsk(q)
-    if (r.kind === 'unknown') {
-      toast('Try “add captions”, “cut the pauses” or “add music”')
-      return
-    }
-    setQ('')
-    if (r.kind === 'music') editorStore.getState().setActivePanel(ROOT_PANEL.audio)
-    else if (r.kind === 'autoedit') onRoute('autoedit')
-    else onRoute(r.id)
-  }
-  return (
-    <form
-      onSubmit={submit}
-      role="search"
-      aria-label="Ask Magic"
-      className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 ring-1 ring-line focus-within:ring-accent"
-    >
-      <Sparkles size={16} className="shrink-0 text-violet" aria-hidden />
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Ask Magic… “cut the pauses”"
-        aria-label="Ask Magic"
-        enterKeyHint="go"
-        maxLength={120}
-        className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle"
-      />
-      <button
-        type="submit"
-        aria-label="Ask"
-        disabled={q.trim() === ''}
-        className="panels-cta grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-opacity disabled:opacity-30"
-      >
-        <ArrowUp size={18} />
-      </button>
-    </form>
-  )
-}
-
 export function AiPanel() {
   const [view, setView] = useState<MagicToolId | null>(null)
   const [more, setMore] = useState(false)
   const llm = useLlmInstalled()
   const open = (id: MagicToolId) => {
     if (id === 'removebg') openRemoveBackground()
+    else if (id === 'transcript') editorStore.getState().setActivePanel(ROOT_PANEL.transcript)
     else setView(id)
   }
   const shown = more ? TOOLS : TOOLS.slice(0, FIRST)
@@ -611,6 +610,18 @@ export function AiPanel() {
         <ToolView key={view} id={view} onBack={() => setView(null)} />
       ) : (
         <>
+          <AskBar
+            onRoute={(id) => {
+              if (id === 'autoedit') {
+                document
+                  .querySelector<HTMLElement>('section[aria-label="Auto edit"] button.panels-cta')
+                  ?.focus()
+                return
+              }
+              if (TOOLS.findIndex((t) => t.id === id) >= FIRST) setMore(true)
+              open(id)
+            }}
+          />
           <AutoEditHero />
           <section aria-label="Magic tools" className="flex flex-col gap-2.5">
             <h3 className="text-[13px] font-semibold tracking-wide text-muted uppercase">Tools</h3>
@@ -633,18 +644,6 @@ export function AiPanel() {
             </button>
             {llm === false && <NeedsModel text="Hook and Caption pop need the local AI model." />}
           </section>
-          <AskMagic
-            onRoute={(id) => {
-              if (id === 'autoedit') {
-                document
-                  .querySelector<HTMLElement>('section[aria-label="Auto edit"] button.panels-cta')
-                  ?.focus()
-                return
-              }
-              if (TOOLS.findIndex((t) => t.id === id) >= FIRST) setMore(true)
-              open(id)
-            }}
-          />
         </>
       )}
     </PanelBody>

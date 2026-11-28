@@ -480,6 +480,15 @@ export class ApiClient {
   exportFileUrl(jobId: string, download = false): string {
     return this.url(`/api/exports/${enc(jobId)}/file${download ? '?download=1' : ''}`)
   }
+  /** Rendered reel cover (job `cover`); `v` busts the cache after a re-render. */
+  coverUrl(projectId: string, o: { thumb?: boolean; download?: boolean; v?: number } = {}): string {
+    const q = new URLSearchParams()
+    if (o.thumb) q.set('size', 'thumb')
+    if (o.download) q.set('download', '1')
+    if (o.v !== undefined) q.set('v', String(o.v))
+    const qs = q.toString()
+    return this.url(`/api/projects/${enc(projectId)}/cover.jpg${qs ? `?${qs}` : ''}`)
+  }
   /** `.ass` subtitle document for the preview; revision busts the HTTP cache. */
   assUrl(projectId: string, revision: number): string {
     return this.url(`/api/projects/${enc(projectId)}/ass?rev=${revision}`)

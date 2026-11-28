@@ -17,6 +17,10 @@ export type MagicToolId =
   | 'scenes'
   | 'emphasis'
   | 'magic'
+  | 'zoom'
+  | 'translate'
+  | 'shorts'
+  | 'transcript'
 
 export type AskRoute =
   { kind: 'tool'; id: MagicToolId } | { kind: 'autoedit' } | { kind: 'music' } | { kind: 'unknown' }

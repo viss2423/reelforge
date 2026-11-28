@@ -22,9 +22,13 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
     <div className="group relative" data-testid="project-card">
       <Link to={`/p/${project.id}`} className="block rounded-2xl">
         <div className="relative aspect-[9/16] overflow-hidden rounded-2xl bg-surface-2 transition-transform duration-200 ease-[var(--ease-spring)] group-active:scale-[0.98]">
-          {project.thumbAssetId && !posterFailed ? (
+          {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
             <img
-              src={api.posterUrl(project.thumbAssetId)}
+              src={
+                project.coverAt !== undefined
+                  ? api.coverUrl(project.id, { thumb: true, v: project.coverAt })
+                  : api.posterUrl(project.thumbAssetId!)
+              }
               alt=""
               loading="lazy"
               decoding="async"

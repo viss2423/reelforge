@@ -30,6 +30,8 @@ import {
   Waves,
   Wand,
   Frame,
+  FileText,
+  ImageIcon,
   ArrowLeftRight,
   type LucideIcon,
 } from 'lucide-react'
@@ -135,6 +137,8 @@ export const ROOT_TOOLS: readonly ToolDef[] = [
   { id: 'templates', label: 'Templates', icon: LayoutTemplate, panel: ROOT_PANEL.templates },
   { id: 'ai', label: 'Magic', icon: Wand2, panel: ROOT_PANEL.ai },
   { id: 'canvas', label: 'Canvas', icon: Frame, panel: ROOT_PANEL.canvas },
+  { id: 'transcript', label: 'Transcript', icon: FileText, panel: ROOT_PANEL.transcript },
+  { id: 'cover', label: 'Cover', icon: ImageIcon, panel: ROOT_PANEL.cover },
 ]
 
 const SPLIT: ToolDef = {

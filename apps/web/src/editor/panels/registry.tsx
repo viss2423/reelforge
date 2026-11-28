@@ -10,10 +10,12 @@ import { hasAudio, isMedia, isSticker, isText, isVisual } from './model/draft.ts
 import { CLIP_PANEL, ROOT_PANEL, type ClipPanelId, type PanelId } from './panelIds.ts'
 import { AudioPanel } from './root/AudioPanel.tsx'
 import { CaptionsPanel } from './root/CaptionsPanel.tsx'
+import { CoverPanel } from './root/CoverPanel.tsx'
 import { LookPanel } from './root/LookPanel.tsx'
 import { StickersPanel } from './root/StickersPanel.tsx'
 import { TemplatesPanel } from './root/TemplatesPanel.tsx'
 import { TextPanel } from './root/TextPanel.tsx'
+import { TranscriptPanel } from './root/TranscriptPanel.tsx'
 import { AnimationSection } from './sections/AnimationSection.tsx'
 import { AudioSection } from './sections/AudioSection.tsx'
 import { BackgroundSection } from './sections/BackgroundSection.tsx'
@@ -153,6 +155,12 @@ const DEFS: Readonly<Record<PanelId, PanelDef>> = {
         <CanvasSection />
       </PanelBody>
     ),
+  },
+  [ROOT_PANEL.cover]: { title: 'Cover', snap: TALL, render: () => <CoverPanel /> },
+  [ROOT_PANEL.transcript]: {
+    title: 'Transcript',
+    snap: TALL,
+    render: () => <TranscriptPanel />,
   },
   [CLIP_PANEL.speed]: clipPanel(CLIP_PANEL.speed, 'Speed', TALL),
   [CLIP_PANEL.volume]: clipPanel(CLIP_PANEL.volume, 'Volume', TALL),

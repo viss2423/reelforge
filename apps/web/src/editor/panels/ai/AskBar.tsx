@@ -1,0 +1,140 @@
+/**
+ * "Ask to edit": type what you want ("make it 15 s", "remove silences", "zoom on key
+ * words"); the local model (or, without one, keyword matching on the device) turns it into a
+ * few editor steps, which are listed for review and applied as one undo step.
+ */
+import { ArrowUp, Check, X } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Button } from '@/components/Button.tsx'
+import { usePacksData } from '../hooks.ts'
+import { parseEditRequest } from '@reelforge/core'
+import { editorStore } from '@/state/editorStore.ts'
+import { ROOT_PANEL } from '../panelIds.ts'
+import { useLlmInstalled } from './AiAssistant.tsx'
+import { routeAsk, type MagicToolId } from './ask.ts'
+import { startAsk } from './protools.ts'
+import { aiTasks, useAiTask } from './tasks.ts'
+
+export const ASK_SUGGESTIONS = [
+  'Make it 15 s',
+  'Add captions',
+  'Remove silences',
+  'Zoom on key words',
+  'Make the hook punchier',
+] as const
+
+/** The plan waiting for review (or the reason it failed). */
+function AskPlan() {
+  const t = useAiTask('assist')
+  if (!t || t.status === 'running') return null
+  if (t.status === 'error')
+    return (
+      <p className="rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger" data-testid="ask-error">
+        {t.error}
+      </p>
+    )
+  const steps = t.review?.detail?.split('\n') ?? []
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-surface-2 p-3" data-testid="ask-plan">
+      <span className="text-sm font-semibold text-fg">This will:</span>
+      <ol className="flex flex-col gap-1 text-sm text-fg">
+        {steps.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ol>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          variant="primary"
+          icon={<Check size={16} />}
+          onClick={() => aiTasks.apply('assist')}
+          data-testid="ask-apply"
+        >
+          Apply
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<X size={16} />}
+          onClick={() => aiTasks.dismiss('assist')}
+        >
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export function AskBar({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void }) {
+  const [q, setQ] = useState('')
+  const llm = useLlmInstalled()
+  const packs = usePacksData()
+  const running = useAiTask('assist')?.status === 'running'
+  const ask = (request: string) => {
+    const text = request.trim()
+    if (!text) return
+    // Requests for tools that are not editing steps (reframe, background, music…) open the tool.
+    if (!parseEditRequest(text).length) {
+      const r = routeAsk(text)
+      if (r.kind !== 'unknown') {
+        setQ('')
+        if (r.kind === 'music') editorStore.getState().setActivePanel(ROOT_PANEL.audio)
+        else onRoute(r.kind === 'autoedit' ? 'autoedit' : r.id)
+        return
+      }
+    }
+    startAsk({ request: text, llm: llm === true, ...(packs ? { packs } : {}) })
+    setQ('')
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    ask(q)
+  }
+  return (
+    <section aria-label="Ask to edit" className="flex flex-col gap-2" data-testid="ask-bar">
+      <form
+        onSubmit={submit}
+        className="flex h-12 items-center gap-2 rounded-xl bg-surface-2 pr-1 pl-3 ring-1 ring-line focus-within:ring-accent"
+      >
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Ask to edit, e.g. “make it 15 s”"
+          aria-label="Ask to edit"
+          data-testid="ask-input"
+          enterKeyHint="go"
+          maxLength={300}
+          className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-muted"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="primary"
+          aria-label="Ask"
+          loading={running}
+          disabled={q.trim() === ''}
+          icon={<ArrowUp size={18} />}
+          data-testid="ask-submit"
+        />
+      </form>
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5" aria-label="Suggestions">
+        {ASK_SUGGESTIONS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => ask(s)}
+            className="h-8 shrink-0 rounded-lg px-2.5 text-[13px] text-muted ring-1 ring-line hover:bg-surface-2 hover:text-fg"
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      {llm === false && (
+        <p className="text-xs text-muted">
+          Without the local AI model, requests are matched by keywords on this device.
+        </p>
+      )}
+      <AskPlan />
+    </section>
+  )
+}

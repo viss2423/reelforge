@@ -1,0 +1,289 @@
+/**
+ * The finish step after an export: the video, Share (the OS share sheet with the file, so
+ * Instagram / TikTok / WhatsApp are one tap away), Download, and the post kit — caption and
+ * hashtags from the copywriter, the trending sound to add in the app, and the cover image.
+ */
+import type { Job } from '@reelforge/core'
+import { ClipboardCopy, Download, HardDriveDownload, ImageIcon, Music, Share2 } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { api } from '@/api/index.ts'
+import { useTrends } from '@/api/queries.ts'
+import { Button } from '@/components/Button.tsx'
+import { Spinner } from '@/components/Spinner.tsx'
+import { toast } from '@/components/Toast.tsx'
+import { ExportPlayer } from '@/exports/ExportResult.tsx'
+import {
+  canShareFiles,
+  canStreamSave,
+  exportFileName,
+  saveExportToDisk,
+  shareExport,
+} from '@/exports/share.ts'
+import { cn } from '@/lib/cn.ts'
+import { editorStore } from '@/state/editorStore.ts'
+import { useEditor } from '@/state/selectors.ts'
+import { renderCover, sameCover, useCoverRender } from '../cover/cover.ts'
+import { useLlmInstalled, copyText } from '../panels/ai/AiAssistant.tsx'
+import { startCopywriter, useCopyResult } from '../panels/ai/llmtools.ts'
+import { useAiTask } from '../panels/ai/tasks.ts'
+import { useAutoEditSession } from '../panels/ai/autoedit/session.ts'
+import { ROOT_PANEL } from '../panels/panelIds.ts'
+import { useSoundPreview } from '../soundPreview.ts'
+import { MusicCredits } from './MusicCredits.tsx'
+
+/** Caption + hashtags as one paste-ready block. */
+export const postText = (caption: string, hashtags: readonly string[]): string =>
+  [caption.trim(), hashtags.join(' ')].filter(Boolean).join('\n\n')
+
+/** The trending sound to name: the one previewed, else Auto edit's pick, else the top trend. */
+const useTrendingSound = (): string | undefined => {
+  const projectId = useEditor((s) => s.project?.id)
+  const previewed = useSoundPreview((s) => s.sound)
+  const auto = useAutoEditSession(projectId)?.result.trendingSound
+  const trends = useTrends()
+  const top = trends.data?.sounds[0]
+  const pick = previewed ?? auto ?? top
+  if (!pick) return undefined
+  const artist = 'artist' in pick ? pick.artist : undefined
+  const name = 'title' in pick ? pick.title : (pick as { name: string }).name
+  return artist ? `${name} — ${artist}` : name
+}
+
+function Row({ children, testId }: { children: ReactNode; testId: string }) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-surface-2 p-3" data-testid={testId}>
+      {children}
+    </div>
+  )
+}
+
+function CaptionRow() {
+  const projectId = useEditor((s) => s.project?.id)
+  const copy = useCopyResult(projectId)
+  const llm = useLlmInstalled()
+  const writing = useAiTask('copy')?.status === 'running'
+  const trends = useTrends()
+  if (copy) {
+    const text = postText(copy.caption, copy.hashtags)
+    return (
+      <Row testId="share-caption">
+        <p className="min-w-0 flex-1 text-sm whitespace-pre-line text-fg">{text}</p>
+        <Button
+          size="sm"
+          icon={<ClipboardCopy size={16} />}
+          onClick={() => void copyText(text, 'Caption and hashtags')}
+          data-testid="share-copy-caption"
+        >
+          Copy caption + hashtags
+        </Button>
+      </Row>
+    )
+  }
+  if (llm)
+    return (
+      <Row testId="share-caption">
+        <p className="min-w-0 flex-1 text-sm text-muted">Caption and hashtags for your post</p>
+        <Button
+          size="sm"
+          loading={writing}
+          onClick={() => startCopywriter()}
+          data-testid="share-write-caption"
+        >
+          Write caption
+        </Button>
+      </Row>
+    )
+  const tags = (trends.data?.hashtags ?? []).slice(0, 8)
+  if (!tags.length) return null
+  const text = tags.map((t) => (t.startsWith('#') ? t : `#${t}`)).join(' ')
+  return (
+    <Row testId="share-caption">
+      <p className="min-w-0 flex-1 text-sm text-fg">{text}</p>
+      <Button
+        size="sm"
+        icon={<ClipboardCopy size={16} />}
+        onClick={() => void copyText(text, 'Hashtags')}
+        data-testid="share-copy-caption"
+      >
+        Copy hashtags
+      </Button>
+    </Row>
+  )
+}
+
+function SoundRow() {
+  const sound = useTrendingSound()
+  if (!sound) return null
+  return (
+    <Row testId="share-sound">
+      <Music size={18} className="shrink-0 text-muted" aria-hidden />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-xs text-muted">Add this trending sound in Instagram or TikTok</span>
+        <span className="truncate text-sm font-semibold text-fg">{sound}</span>
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<ClipboardCopy size={16} />}
+        onClick={() => void copyText(sound, 'Sound name')}
+      >
+        Copy
+      </Button>
+    </Row>
+  )
+}
+
+function CoverRow({ onClose }: { onClose: () => void }) {
+  const projectId = useEditor((s) => s.project?.id)
+  const cover = useEditor((s) => s.project?.cover)
+  const render = useCoverRender(projectId)
+  const fresh = render?.status === 'ready' && sameCover(render.cover, cover)
+  useEffect(() => {
+    // The export reflects the latest edit; so must the cover offered with it.
+    if (!projectId || !cover || fresh || render?.status === 'rendering') return
+    renderCover(projectId, cover).catch(() => undefined)
+  }, [projectId, cover, fresh, render?.status])
+  if (!projectId) return null
+  if (!cover)
+    return (
+      <Row testId="share-cover">
+        <ImageIcon size={18} className="shrink-0 text-muted" aria-hidden />
+        <p className="min-w-0 flex-1 text-sm text-muted">
+          No cover chosen: the first frame is used.
+        </p>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            onClose()
+            editorStore.getState().setActivePanel(ROOT_PANEL.cover)
+          }}
+          data-testid="share-choose-cover"
+        >
+          Choose cover
+        </Button>
+      </Row>
+    )
+  return (
+    <Row testId="share-cover">
+      {fresh && render?.version !== undefined ? (
+        <img
+          src={api.coverUrl(projectId, { thumb: true, v: render.version })}
+          alt="Cover"
+          className="aspect-[9/16] w-12 shrink-0 rounded-md object-cover"
+        />
+      ) : (
+        <span className="grid aspect-[9/16] w-12 shrink-0 place-items-center rounded-md bg-surface-3">
+          {render?.status === 'failed' ? <ImageIcon size={16} /> : <Spinner size={16} />}
+        </span>
+      )}
+      <span className="min-w-0 flex-1 text-sm text-muted">
+        {render?.status === 'failed' ? 'The cover could not be rendered' : 'Reel cover'}
+      </span>
+      {fresh && render?.version !== undefined && (
+        <a
+          href={api.coverUrl(projectId, { download: true, v: render.version })}
+          download
+          data-testid="share-cover-download"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-fg ring-1 ring-line hover:bg-surface-3"
+        >
+          <Download size={16} />
+          Download cover
+        </a>
+      )}
+    </Row>
+  )
+}
+
+/** Share / Download / Save for the exported file. */
+function FileActions({ job, projectName }: { job: Job; projectName: string }) {
+  const [busy, setBusy] = useState<'share' | 'save' | null>(null)
+  const name = exportFileName(projectName, job.id)
+  const share = canShareFiles()
+  const save = !share && canStreamSave()
+  const run = async (kind: 'share' | 'save') => {
+    setBusy(kind)
+    try {
+      const ok =
+        kind === 'share' ? await shareExport(job.id, name) : await saveExportToDisk(job.id, name)
+      if (ok && kind === 'save') toast.success('Saved', name)
+    } catch (err) {
+      toast.error(
+        kind === 'share' ? 'Could not share' : 'Could not save',
+        err instanceof Error ? err.message : undefined,
+      )
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div className="flex w-full gap-2">
+      {share && (
+        <Button
+          variant="primary"
+          size="lg"
+          className="flex-1"
+          icon={<Share2 size={20} />}
+          loading={busy === 'share'}
+          onClick={() => void run('share')}
+          data-testid="export-share"
+        >
+          Share
+        </Button>
+      )}
+      <a
+        href={api.exportFileUrl(job.id, true)}
+        download={name}
+        data-testid="export-download"
+        className={cn(
+          'inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl font-semibold',
+          share || save ? 'bg-surface-2 text-fg ring-1 ring-line' : 'bg-accent text-accent-fg',
+        )}
+      >
+        <Download size={20} />
+        {share ? 'Save video' : 'Download'}
+      </a>
+      {save && (
+        <Button
+          variant="primary"
+          size="lg"
+          className="flex-1"
+          icon={<HardDriveDownload size={20} />}
+          loading={busy === 'save'}
+          onClick={() => void run('save')}
+        >
+          Save as…
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function ShareStep({
+  job,
+  projectName,
+  onClose,
+}: {
+  job: Job
+  projectName: string
+  onClose: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-4" data-testid="export-done">
+      <div className="flex justify-center">
+        <ExportPlayer job={job} className="max-h-[38vh] w-auto" />
+      </div>
+      <FileActions job={job} projectName={projectName} />
+      <section aria-label="Post kit" className="flex flex-col gap-2" data-testid="share-kit">
+        <h3 className="text-sm font-semibold text-muted">For your post</h3>
+        <CaptionRow />
+        <SoundRow />
+        <CoverRow onClose={onClose} />
+      </section>
+      <MusicCredits />
+      <Button variant="ghost" onClick={onClose} data-testid="export-back-to-edit">
+        Back to edit
+      </Button>
+    </div>
+  )
+}
