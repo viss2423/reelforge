@@ -156,9 +156,5 @@ export function ShellMenuItem({
 
 /** Section title inside a ShellMenu. */
 export function ShellMenuLabel({ children }: { children: ReactNode }) {
-  return (
-    <p className="px-2.5 pt-2 pb-1 text-overline text-muted">
-      {children}
-    </p>
-  )
+  return <p className="px-2.5 pt-2 pb-1 text-overline text-muted">{children}</p>
 }

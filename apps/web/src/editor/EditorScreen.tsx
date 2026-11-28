@@ -110,13 +110,13 @@ function MobileLayout() {
       {/* "Add media" lives in the timeline (the "+" on the main track) and the empty stage. */}
       <PreviewArea className="min-h-0 flex-1" />
       <div
-        className="shrink-0 overflow-hidden rounded-t-3xl bg-surface pt-1"
+        className="shrink-0 overflow-hidden border-t border-line bg-surface"
         style={{ height: `${MOBILE_TIMELINE_VH * 100}dvh` }}
         data-slot="timeline"
       >
         <Timeline />
       </div>
-      <div className="shrink-0 bg-surface pb-safe" data-slot="tools">
+      <div className="shrink-0 border-t border-line bg-surface pb-safe" data-slot="tools">
         <ToolPanels variant="mobile" />
       </div>
       <Sheet

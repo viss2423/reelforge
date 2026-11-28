@@ -34,10 +34,7 @@ function Timecode() {
   const t = usePlayhead()
   const total = useDuration()
   return (
-    <span
-      className="text-small whitespace-nowrap text-muted tabular-nums"
-      data-testid="timecode"
-    >
+    <span className="text-small whitespace-nowrap text-muted tabular-nums" data-testid="timecode">
       <span className="text-fg">{formatTimecode(t, false)}</span>
       <span className="text-subtle"> / </span>
       {formatTimecode(total, false)}

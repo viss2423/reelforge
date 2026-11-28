@@ -26,13 +26,7 @@ export function TextPanel() {
   const hasPresets = catalog(packs, 'textPresets').length > 0
   return (
     <PanelBody>
-      <Button
-        variant="primary"
-        size="lg"
-        block
-        icon={<Type size={18} />}
-        onClick={() => insert()}
-      >
+      <Button variant="primary" size="lg" block icon={<Type size={18} />} onClick={() => insert()}>
         Add text
       </Button>
       {hasPresets && (

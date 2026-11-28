@@ -133,9 +133,7 @@ export function AutoEditSheet({
         ) : (
           <div className="flex flex-col gap-5">
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-overline text-muted">
-                Length
-              </legend>
+              <legend className="mb-2 text-overline text-muted">Length</legend>
               <TileGroup
                 label="Length"
                 className="grid-cols-3"
@@ -150,9 +148,7 @@ export function AutoEditSheet({
               />
             </fieldset>
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-overline text-muted">
-                Vibe
-              </legend>
+              <legend className="mb-2 text-overline text-muted">Vibe</legend>
               <TileGroup
                 label="Vibe"
                 className="grid-cols-2 sm:grid-cols-3"

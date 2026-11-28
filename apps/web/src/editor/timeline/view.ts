@@ -118,7 +118,7 @@ export class TimelineView {
   #followPausedUntil = 0
   #pendingZoom: { zoom: number; anchorX: number; anchorT: number | undefined } | null = null
   #panning = false
-  #colors = { tick: '#6c6c7c', label: '#a3a3b2', major: '#a3a3b2' }
+  #colors = { tick: '#71717a', label: '#a0a0a8', major: '#a0a0a8' }
   #rulerSize = { w: 0, h: 0, dpr: 0 }
   #cleanups: Array<() => void> = []
   #scrollSaveTimer: ReturnType<typeof setTimeout> | undefined
@@ -568,9 +568,9 @@ export class TimelineView {
     const cs = getComputedStyle(this.els.viewport)
     const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback
     this.#colors = {
-      tick: v('--rf-subtle', '#6c6c7c'),
-      label: v('--rf-muted', '#a3a3b2'),
-      major: v('--rf-muted', '#a3a3b2'),
+      tick: v('--rf-subtle', '#71717a'),
+      label: v('--rf-muted', '#a0a0a8'),
+      major: v('--rf-muted', '#a0a0a8'),
     }
   }
 
@@ -592,11 +592,12 @@ export class TimelineView {
     const spec = tickSpec(this.ppu, this.fps)
     const t0 = Math.max(0, this.timeAtViewportX(0))
     const t1 = this.timeAtViewportX(this.width + 40)
-    // A light ruler: small labels at major ticks, dots between (no hard tick comb).
-    ctx.font = '500 10px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+    // Real tick marks along the bottom edge, 11 px labels beside the major ones.
+    ctx.font =
+      '500 11px "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'left'
-    const mid = Math.round(RULER_HEIGHT / 2)
+    const mid = Math.round(RULER_HEIGHT / 2) - 1
     for (let i = firstTickIndex(spec, t0, this.fps); ; i++) {
       const t = tickTime(spec, i, this.fps)
       if (t > t1) break
@@ -604,14 +605,14 @@ export class TimelineView {
       if (i % spec.majorEvery === 0) {
         ctx.globalAlpha = 1
         ctx.fillStyle = this.#colors.label
-        ctx.fillText(tickLabel(t, spec, this.fps), x + 3, mid)
-        ctx.globalAlpha = 0.6
+        ctx.fillText(tickLabel(t, spec, this.fps), x + 4, mid)
+        ctx.globalAlpha = 0.8
         ctx.fillStyle = this.#colors.major
-        ctx.fillRect(x, mid - 4, 1, 8)
+        ctx.fillRect(x, RULER_HEIGHT - 8, 1, 8)
       } else {
-        ctx.globalAlpha = 0.55
+        ctx.globalAlpha = 0.7
         ctx.fillStyle = this.#colors.tick
-        ctx.fillRect(x - 0.5, mid - 1, 2, 2)
+        ctx.fillRect(x, RULER_HEIGHT - 4, 1, 4)
       }
     }
     ctx.globalAlpha = 1

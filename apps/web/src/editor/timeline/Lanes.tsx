@@ -84,9 +84,8 @@ export const TrackLane = memo(function TrackLane({
       data-track-kind={track.kind}
       className={cn(
         'absolute inset-x-0',
-        main ? 'rounded-md bg-surface-2/80' : 'bg-surface-2/30',
-        track.locked &&
-          'bg-[repeating-linear-gradient(135deg,transparent_0_6px,rgb(127_127_127/0.08)_6px_12px)]',
+        main ? 'rounded-sm bg-surface-2' : 'bg-surface-2/40',
+        track.locked && 'bg-surface-3/50',
       )}
       style={{ top: row.y, height: row.height }}
     >
@@ -145,7 +144,7 @@ function TransitionHandle({
       {active && overlapPx >= 2 && (
         <div
           aria-hidden
-          className="pointer-events-none absolute top-0 z-10 bg-white/25 bg-[linear-gradient(90deg,transparent,rgb(255_255_255/0.35),transparent)]"
+          className="pointer-events-none absolute top-0 z-10 bg-white/25"
           style={{ left: x - overlapPx / 2, width: overlapPx, height }}
         />
       )}
@@ -157,12 +156,12 @@ function TransitionHandle({
         title={active ? 'Edit transition' : 'Add transition'}
         onClick={() => openTransition(editorStore, clipId, trackId)}
         className={cn(
-          'absolute z-10 flex size-5 -translate-x-1/2 items-center justify-center rounded-md border shadow',
+          'absolute z-10 flex size-5 -translate-x-1/2 items-center justify-center rounded-sm border',
           // 44 px touch target without a 44 px visual.
           'before:absolute before:-inset-2.5 before:content-[""]',
           active
-            ? 'border-white bg-accent text-accent-fg'
-            : 'border-white/70 bg-surface-3/90 text-fg hover:bg-surface-3',
+            ? 'border-transparent bg-accent text-accent-fg'
+            : 'border-line-strong bg-surface-3 text-fg hover:bg-line-strong',
         )}
         style={{ left: x, top: height / 2 - 10 }}
       >
@@ -178,7 +177,7 @@ function EmptyMainHint() {
       type="button"
       data-tl-ignore
       onClick={() => editorStore.getState().setActivePanel(MEDIA_PANEL)}
-      className="absolute inset-y-1 left-4 flex items-center gap-2 rounded-md border border-dashed border-line px-3 text-xs text-muted hover:text-fg"
+      className="absolute inset-y-1 left-4 flex items-center gap-2 rounded-sm border border-dashed border-line-strong px-3 text-small text-muted hover:text-fg"
     >
       <Plus size={14} /> Add media
     </button>
@@ -257,12 +256,12 @@ export const CaptionLane = memo(function CaptionLane({
             data-word-index={it.index}
             title={it.word.text}
             className={cn(
-              'absolute inset-y-0.5 truncate rounded-sm px-1 text-[10px] leading-[18px] font-semibold',
+              'absolute inset-y-0.5 truncate rounded-sm px-1 text-[10px] leading-[18px] font-medium',
               it.word.filler
-                ? 'bg-surface-3 text-subtle line-through'
+                ? 'bg-surface-3 text-muted line-through'
                 : it.word.emphasis
-                  ? 'bg-amber-400 text-black'
-                  : 'bg-sky-500/80 text-white',
+                  ? 'bg-accent text-accent-fg'
+                  : 'bg-track-caption text-fg',
             )}
             style={{ left: it.x, width: Math.max(2, it.w - 1) }}
           >
@@ -272,7 +271,7 @@ export const CaptionLane = memo(function CaptionLane({
           <div
             key={`b${it.x}`}
             aria-hidden
-            className="absolute inset-y-1.5 rounded-sm bg-sky-500/60"
+            className="absolute inset-y-1.5 rounded-sm bg-track-caption"
             style={{ left: it.x, width: it.w }}
           />
         ),
@@ -332,10 +331,10 @@ export const MarkerLane = memo(function MarkerLane({
           className={cn(
             'absolute',
             m.kind === 'scene'
-              ? 'inset-y-0 w-0.5 bg-violet'
-              : 'top-1/2 size-1 -translate-y-1/2 rounded-full bg-muted',
+              ? 'inset-y-0 w-0.5 bg-info/70'
+              : 'top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-accent/60',
           )}
-          style={{ left: m.kind === 'scene' ? x - 1 : x - 2 }}
+          style={{ left: m.kind === 'scene' ? x - 1 : x - 3 }}
         />
       ),
     )

@@ -78,14 +78,7 @@ export function Section({
             {title}
           </button>
         ) : (
-          <h3
-            className={cn(
-              'text-overline text-muted',
-              repeated && 'sr-only',
-            )}
-          >
-            {title}
-          </h3>
+          <h3 className={cn('text-overline text-muted', repeated && 'sr-only')}>{title}</h3>
         )}
         {action}
       </header>

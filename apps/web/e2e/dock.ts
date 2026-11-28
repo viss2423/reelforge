@@ -1,6 +1,6 @@
 /**
- * Editor shell helpers shared by the mocked and real-server specs: the tool dock (phones
- * keep most tools behind "More"), the stage's "⋯" menu and the timeline options.
+ * Editor shell helpers shared by the mocked and real-server specs: the tool dock (one
+ * scrolling row of every tool), the preview's "⋯" menu and the timeline options.
  */
 import { expect, type Page } from '@playwright/test'
 
@@ -8,21 +8,12 @@ import { expect, type Page } from '@playwright/test'
 export const dockTool = (page: Page, id: string) =>
   page.getByRole('toolbar', { name: 'Tools' }).locator(`[data-tool="${id}"]`)
 
-/**
- * Activates tool `id`: straight from the dock, or through the "More" grid (a panel tool
- * opened there then shows, pressed, in the dock).
- */
+/** Activates tool `id` from the dock (scrolling it into view when it is off to the side). */
 export const openTool = async (page: Page, id: string): Promise<void> => {
-  const direct = dockTool(page, id)
-  if (await direct.isVisible()) {
-    await direct.click()
-    return
-  }
-  await page.getByTestId('dock-more').click()
-  await page.getByTestId('dock-more-sheet').locator(`[data-tool="${id}"]`).click()
+  await dockTool(page, id).click()
 }
 
-/** Clicks an item (by test id) in the stage's glass "⋯" menu. */
+/** Clicks an item (by test id) in the preview's "⋯" menu (in the editor's top bar). */
 export const stageOption = async (page: Page, testId: string): Promise<void> => {
   await page.getByTestId('stage-more').click()
   await page.getByTestId(testId).click()

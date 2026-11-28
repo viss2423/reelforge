@@ -172,8 +172,8 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             <div className="flex min-w-0 flex-col gap-0.5">
               <p className="truncate text-headline">{projectName || 'Your reel'}</p>
               <p className="text-small text-muted tabular-nums">
-                {formatDuration(duration)} · {RESOLUTION_LABEL[settings.resolution]} · {fps} fps
-                · ~{formatBytes(estimate)}
+                {formatDuration(duration)} · {RESOLUTION_LABEL[settings.resolution]} · {fps} fps · ~
+                {formatBytes(estimate)}
               </p>
             </div>
           </div>
@@ -332,7 +332,9 @@ function Progress({ job }: { job: Job }) {
       >
         Cancel
       </Button>
-      <p className="text-small text-muted">You can close this. It keeps going and lands in Exports.</p>
+      <p className="text-small text-muted">
+        You can close this. It keeps going and lands in Exports.
+      </p>
     </div>
   )
 }

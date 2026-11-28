@@ -22,11 +22,11 @@ import {
   Scissors,
   SlidersHorizontal,
   Smile,
-  Sparkles,
+  Blend,
+  BrainCircuit,
   Trash2,
   Type,
   Volume2,
-  Wand2,
   Waves,
   Wand,
   Frame,
@@ -130,10 +130,10 @@ export const ROOT_TOOLS: readonly ToolDef[] = [
   { id: 'text', label: 'Text', icon: Type, panel: ROOT_PANEL.text },
   { id: 'captions', label: 'Captions', icon: Captions, panel: ROOT_PANEL.captions },
   { id: 'stickers', label: 'Stickers', icon: Smile, panel: ROOT_PANEL.stickers },
-  { id: 'effects', label: 'Effects', icon: Sparkles, panel: ROOT_PANEL.effects },
+  { id: 'effects', label: 'Effects', icon: Blend, panel: ROOT_PANEL.effects },
   { id: 'filters', label: 'Filters', icon: Palette, panel: ROOT_PANEL.filters },
   { id: 'templates', label: 'Templates', icon: LayoutTemplate, panel: ROOT_PANEL.templates },
-  { id: 'ai', label: 'Magic', icon: Wand2, panel: ROOT_PANEL.ai },
+  { id: 'ai', label: 'AI', icon: BrainCircuit, panel: ROOT_PANEL.ai },
   { id: 'canvas', label: 'Canvas', icon: Frame, panel: ROOT_PANEL.canvas },
 ]
 
@@ -179,7 +179,7 @@ export const toolsFor = (
     tools.push(
       { id: 'adjust', label: 'Adjust', icon: SlidersHorizontal, panel: CLIP_PANEL.adjust },
       { id: 'filter', label: 'Filter', icon: Palette, panel: CLIP_PANEL.filter },
-      { id: 'effects', label: 'Effects', icon: Sparkles, panel: CLIP_PANEL.effects },
+      { id: 'effects', label: 'Effects', icon: Blend, panel: CLIP_PANEL.effects },
     )
   }
   if (isVisual(clip))
@@ -225,14 +225,28 @@ export interface ToolGroup {
   tools: ToolDef[]
 }
 
-/** What the dock shows: a few primary tools, the rest behind "More". */
+/**
+ * What the dock shows: the primary tools first, then the rest (phones show them all in one
+ * scrolling row; the desktop strip mutes the rest).
+ */
 export interface Dock {
   primary: ToolDef[]
   more: ToolGroup[]
 }
 
-/** Root dock, in order (Magic first). Everything else goes behind "More". */
-const ROOT_DOCK: readonly string[] = ['ai', 'audio', 'text', 'captions', 'effects']
+/** Root dock, in order: every project tool, AI among them like any other tool. */
+const ROOT_DOCK: readonly string[] = [
+  'edit',
+  'audio',
+  'text',
+  'captions',
+  'ai',
+  'effects',
+  'filters',
+  'stickers',
+  'templates',
+  'canvas',
+]
 
 /** Clip dock: the first four of these that apply, then Delete. */
 const CLIP_DOCK_PRIORITY: readonly string[] = [

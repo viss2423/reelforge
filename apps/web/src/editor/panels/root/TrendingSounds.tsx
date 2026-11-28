@@ -206,9 +206,7 @@ function SoundRow({
             data-testid="preview-sound"
             className={cn(
               lead,
-              previewing
-                ? 'bg-accent text-accent-fg'
-                : 'bg-surface-2 text-fg hover:bg-surface-3',
+              previewing ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-fg hover:bg-surface-3',
             )}
           >
             {busy === 'preview' ? (

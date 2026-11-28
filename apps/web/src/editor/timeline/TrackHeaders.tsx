@@ -312,9 +312,7 @@ export function TrackControls({
   return (
     <div className="flex flex-col gap-4">
       <section aria-label="Tracks">
-        <h3 className="mb-1 text-overline text-muted">
-          Tracks
-        </h3>
+        <h3 className="mb-1 text-overline text-muted">Tracks</h3>
         <ul className="flex flex-col">
           {rows.map((row) => {
             if (row.type === 'markers') return null
@@ -355,9 +353,7 @@ export function TrackControls({
         </ul>
       </section>
       <section aria-label="Add track">
-        <h3 className="mb-2 text-overline text-muted">
-          Add track
-        </h3>
+        <h3 className="mb-2 text-overline text-muted">Add track</h3>
         <div className="grid grid-cols-3 gap-2">
           {ADD_KINDS.map(({ kind, label, icon: Icon }) => (
             <button

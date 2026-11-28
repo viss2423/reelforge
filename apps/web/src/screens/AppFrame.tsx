@@ -45,7 +45,9 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
                 className={({ isActive }) =>
                   cn(
                     'flex h-9 items-center gap-2 rounded-lg px-3 text-small font-medium transition-colors duration-150',
-                    isActive ? 'bg-surface-3 text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+                    isActive
+                      ? 'bg-surface-3 text-fg'
+                      : 'text-muted hover:bg-surface-2 hover:text-fg',
                   )
                 }
               >

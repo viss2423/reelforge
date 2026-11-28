@@ -66,11 +66,7 @@ function Outcome({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
         {review ? 'Discard' : 'Dismiss'}
       </Button>
       {review ? (
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => tasks.apply(t.id)}
-        >
+        <Button size="sm" variant="primary" onClick={() => tasks.apply(t.id)}>
           Apply
         </Button>
       ) : (

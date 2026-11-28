@@ -213,7 +213,6 @@ function Activity() {
   )
 }
 
-
 /**
  * Editor header (48 px): back, the project title (tap to rename) with its save state,
  * background activity, the preview options, a quality chip and the screen's one primary

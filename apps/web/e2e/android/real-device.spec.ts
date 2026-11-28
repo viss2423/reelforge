@@ -254,28 +254,17 @@ test.describe('real Android device', () => {
     await new Promise((r) => setTimeout(r, 1000))
   }
   /**
-   * Opens a tool panel from the tool dock with a real tap. Tools that aren't docked are
-   * behind "More": tap it, then the tool in its grid; the open tool then shows, pressed, in
-   * the dock.
+   * Opens a tool panel from the tool dock with a real tap. The dock is one scrolling row:
+   * bring the tool into view first (instantly, so the tap lands where it was measured).
    */
   const openTool = async (id: string) => {
     const sel = `[role="toolbar"] [data-tool="${id}"]`
-    const docked = await tab.eval<boolean>((q: string) => !!document.querySelector(q), sel)
-    if (docked) await fingerTap(sel)
-    else {
-      await fingerTap('[data-testid="dock-more"]')
-      const item = `[data-testid="dock-more-sheet"] [data-tool="${id}"]`
-      // Let the grid sheet finish sliding in before tapping into it.
-      let b = await tab.waitBox(item)
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 80))
-        const next = await tab.waitBox(item)
-        const still = Math.abs(next.y - b.y) < 0.5
-        b = next
-        if (still) break
-      }
-      await fingerTap(item)
-    }
+    await tab.eval<boolean>((q: string) => {
+      const el = document.querySelector(q)
+      el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' })
+      return !!el
+    }, sel)
+    await fingerTap(sel)
     await tab.waitFor(
       `${id} panel`,
       (q: string) => document.querySelector(q)?.getAttribute('aria-pressed') === 'true',

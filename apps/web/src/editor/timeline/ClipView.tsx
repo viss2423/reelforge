@@ -5,7 +5,7 @@
  * testing); this component handles keyboard access: focus, Enter/Space select, arrows nudge.
  */
 import { formatTimecode, type Clip, type TrackKind } from '@reelforge/core'
-import { Droplet, Gauge, Lock, Music, Rewind, Smile, Sparkles, Type, VolumeX } from 'lucide-react'
+import { Blend, Droplet, Gauge, Lock, Music, Rewind, Smile, Type, VolumeX } from 'lucide-react'
 import {
   memo,
   useCallback,
@@ -55,14 +55,15 @@ const TYPE_LABEL: Record<Clip['type'], string> = {
 
 const colorClass = (clip: Clip, kind: TrackKind): string => {
   switch (clip.type) {
+    // Muted track tints (data, not chrome): the footage and the selection carry the colour.
     case 'audio':
-      return 'bg-emerald-600/75 text-white'
+      return 'bg-track-audio text-fg'
     case 'text':
-      return 'bg-amber-400/90 text-black'
+      return 'bg-track-text text-fg'
     case 'sticker':
-      return 'bg-pink-500/75 text-white'
+      return 'bg-track-sticker text-fg'
     default:
-      return kind === 'main' ? 'bg-violet-600/55 text-white' : 'bg-sky-600/70 text-white'
+      return kind === 'main' ? 'bg-track-video text-fg' : 'bg-track-caption text-fg'
   }
 }
 
@@ -182,11 +183,11 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
       data-selected={selected || undefined}
       onKeyDown={onKeyDown}
       className={cn(
-        'absolute top-0 overflow-hidden rounded-md outline-none select-none',
+        'absolute top-0 overflow-hidden rounded-sm outline-none select-none',
         colorClass(clip, trackKind),
         hidden && 'opacity-40',
         locked && 'saturate-50',
-        'focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+        'focus-visible:ring-2 focus-visible:ring-accent-line focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
         'transition-[scale] duration-150',
         'data-dragging:z-20 data-dragging:opacity-90 data-dragging:shadow-pop data-dragging:will-change-transform',
         'data-shifting:transition-transform data-shifting:duration-150 data-shifting:will-change-transform',
@@ -197,7 +198,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
       <div data-clip-media className="absolute inset-0 data-slipping:opacity-0">
         {media}
       </div>
-      {width > 28 && <ClipLabel clip={clip} name={name} locked={locked} />}
+      {width > 28 && <ClipLabel clip={clip} name={name} locked={locked} selected={selected} />}
       {selected && (
         <SelectionChrome clip={clip} width={width} ppu={ppu} from={from} to={to} locked={locked} />
       )}
@@ -205,7 +206,17 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   )
 })
 
-function ClipLabel({ clip, name, locked }: { clip: Clip; name: string; locked: boolean }) {
+function ClipLabel({
+  clip,
+  name,
+  locked,
+  selected,
+}: {
+  clip: Clip
+  name: string
+  locked: boolean
+  selected: boolean
+}) {
   const badges: ReactNode[] = []
   if (locked) badges.push(<Lock key="lock" size={10} aria-label="Locked" />)
   if ((clip.type === 'video' || clip.type === 'audio') && clip.speed !== 1)
@@ -228,7 +239,7 @@ function ClipLabel({ clip, name, locked }: { clip: Clip; name: string; locked: b
         className="flex items-center gap-0.5"
         aria-label={`${clip.effects.length} effects`}
       >
-        <Sparkles size={10} />
+        <Blend size={10} />
         {clip.effects.length > 1 && clip.effects.length}
       </span>,
     )
@@ -244,9 +255,11 @@ function ClipLabel({ clip, name, locked }: { clip: Clip; name: string; locked: b
       <Music size={11} className="shrink-0" />
     ) : null
   const onMedia = clip.type === 'video' || clip.type === 'image'
+  // The filmstrip speaks for itself: a media clip's file name shows only once selected.
+  const showName = !onMedia || selected
   return (
-    <div className="pointer-events-none absolute inset-x-1 top-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-4 font-semibold">
-      {(icon || onMedia) && (
+    <div className="pointer-events-none absolute inset-x-1 top-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-4 font-medium">
+      {showName && (icon || onMedia) && (
         <span
           className={cn(
             'flex min-w-0 items-center gap-1 truncate rounded px-1',
@@ -286,22 +299,22 @@ function SelectionChrome({
   const kfs = keyframeTimes(clip)
   return (
     <>
-      <div className="pointer-events-none absolute inset-0 rounded-md ring-2 ring-white ring-inset" />
+      <div className="pointer-events-none absolute inset-0 rounded-sm ring-2 ring-accent ring-inset" />
       {!locked && width >= HANDLE_WIDTH * 2 && (
         <>
           <div
             data-handle="start"
-            className="pointer-events-none absolute inset-y-0 left-0 flex items-center justify-center rounded-l-md bg-white"
+            className="pointer-events-none absolute inset-y-0 left-0 flex items-center justify-center rounded-l-sm bg-accent"
             style={{ width: HANDLE_WIDTH }}
           >
-            <span className="h-1/3 w-0.5 rounded bg-black/50" />
+            <span className="h-1/3 w-0.5 rounded bg-accent-fg/60" />
           </div>
           <div
             data-handle="end"
-            className="pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center rounded-r-md bg-white"
+            className="pointer-events-none absolute inset-y-0 right-0 flex items-center justify-center rounded-r-sm bg-accent"
             style={{ width: HANDLE_WIDTH }}
           >
-            <span className="h-1/3 w-0.5 rounded bg-black/50" />
+            <span className="h-1/3 w-0.5 rounded bg-accent-fg/60" />
           </div>
         </>
       )}
@@ -422,9 +435,12 @@ function WaveformCanvas({
       dpr,
       sourceStart: srcStart,
       usPerPx: (reverse ? -speed : speed) / ppu,
-      color: 'rgba(255,255,255,0.8)',
+      color:
+        clip.type === 'audio'
+          ? getComputedStyle(canvas).getPropertyValue('--rf-track-wave').trim() || '#4ed6a4'
+          : 'rgba(255,255,255,0.8)',
     })
-  }, [wave, w, height, srcStart, speed, reverse, ppu])
+  }, [wave, w, height, srcStart, speed, reverse, ppu, clip.type])
   if (!wave || w === 0) return null
   return (
     <canvas

@@ -710,13 +710,7 @@ function IdeaBody({ idea, onDone }: { idea: ReelIdea; onDone: () => void }) {
           {template.template.musicHint ? ` · ♪ ${template.template.musicHint.title}` : ''}
         </p>
       )}
-      <Button
-        variant="primary"
-        size="lg"
-        block
-        icon={<Sparkles size={18} />}
-        onClick={make}
-      >
+      <Button variant="primary" size="lg" block icon={<Sparkles size={18} />} onClick={make}>
         Make this reel
       </Button>
       {sheet && <TemplateSheet entry={sheet} onClose={() => setSheet(null)} />}
