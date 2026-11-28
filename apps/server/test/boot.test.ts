@@ -55,7 +55,12 @@ describe.skipIf(!tools)('boot smoke test', () => {
     const agent = new https.Agent({ ca: server.caPem })
     const res = await get(`https://localhost:${server.httpsPort}/api/health`, { agent })
     expect(res.status).toBe(200)
-    expect(JSON.parse(res.body)).toEqual({ ok: true, version: server.config.version })
+    expect(JSON.parse(res.body)).toEqual({
+      ok: true,
+      version: server.config.version,
+      build: server.build,
+    })
+    expect(server.build.sha).toMatch(/^([0-9a-f]{12}|dev)$/)
     expect(res.headers['strict-transport-security']).toContain('max-age')
     await expect(
       get(`https://localhost:${server.httpsPort}/api/health`, { agent: new https.Agent() }),

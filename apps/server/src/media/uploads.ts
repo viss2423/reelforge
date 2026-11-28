@@ -119,6 +119,8 @@ export class Uploads {
   readonly #deps: UploadsDeps
   readonly #chunkSize: number
   readonly #completing = new Set<string>()
+  /** Last chunk/creation time per upload (ms): "is anyone uploading right now?". */
+  readonly #touched = new Map<string, number>()
 
   constructor(deps: UploadsDeps) {
     this.#deps = deps
@@ -178,7 +180,22 @@ export class Uploads {
       ...(deviceId ? { deviceId } : {}),
       createdAt: new Date().toISOString(),
     })
+    this.#touched.set(id, Date.now())
     return this.#status(rec)
+  }
+
+  /**
+   * Uploads that received a chunk within `windowMs` (or are being completed). A planned
+   * restart (self-update) waits while this is non-zero; a phone that went quiet longer than
+   * the window resumes its upload after the restart anyway.
+   */
+  activeCount(windowMs = 120_000, now = Date.now()): number {
+    let n = this.#completing.size
+    for (const [id, at] of this.#touched) {
+      if (now - at > windowMs) this.#touched.delete(id)
+      else if (!this.#completing.has(id)) n++
+    }
+    return n
   }
 
   #status(u: UploadRecord): UploadStatus {
@@ -236,6 +253,7 @@ export class Uploads {
       }
     }
 
+    this.#touched.set(id, Date.now())
     const fh = await open(uploadTempFile(this.#deps.paths, id), 'r+')
     let position = index * u.chunkSize
     let written = 0
@@ -325,11 +343,13 @@ export class Uploads {
       return asset
     } finally {
       this.#completing.delete(id)
+      this.#touched.delete(id)
     }
   }
 
   /** Abandons an upload and deletes its temp file. */
   async abort(id: string): Promise<void> {
+    this.#touched.delete(id)
     this.#get(id)
     this.#deps.store.deleteUpload(id)
     await rm(uploadTempFile(this.#deps.paths, id), { force: true })

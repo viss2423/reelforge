@@ -10,6 +10,7 @@ import Fastify, { LogController, type FastifyInstance, type FastifyServerOptions
 import { tokenFromRequest } from '../auth/index.ts'
 import type { AppDeps } from './deps.ts'
 import { errorHandler } from './errors.ts'
+import { adminRoutes } from './routes/admin.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
@@ -17,6 +18,7 @@ import { mediaRoutes } from './routes/media.ts'
 import { musicRoutes } from './routes/music.ts'
 import { packRoutes } from './routes/packs.ts'
 import { projectRoutes } from './routes/projects.ts'
+import { remoteRoutes } from './routes/remote.ts'
 import { systemRoutes } from './routes/system.ts'
 import { trendRoutes } from './routes/trends.ts'
 import { webRoutes } from './routes/web.ts'
@@ -93,6 +95,8 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   })
 
   authRoutes(app, deps)
+  adminRoutes(app, deps)
+  remoteRoutes(app, deps)
   systemRoutes(app, deps)
   projectRoutes(app, deps)
   mediaRoutes(app, deps)

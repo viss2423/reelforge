@@ -29,6 +29,7 @@ import { PacksService } from './packs/service.ts'
 import { detectToolchain, type EncoderCache, type PlatformToolchain } from './toolchain.ts'
 import type { LlmPort } from './trends/llm-port.ts'
 import { TrendsService, trendsJob, type TrendsSettings } from './trends/service.ts'
+import { UpdateService, type UpdateSettings } from './update/service.ts'
 
 /**
  * Listens and returns the bound port. The default host '::' is dual stack: `localhost`
@@ -81,6 +82,8 @@ export interface StartOptions {
   llm?: LlmPort
   /** Don't schedule trend refreshes (tests). Manual refreshes still work. */
   scheduleTrends?: boolean
+  /** A loopback `POST /api/admin/restart` arrived (index.ts drains and exits with 75). */
+  onRestart?: () => void
 }
 
 const TRENDS_SETTINGS_KEY = 'trends.settings'
@@ -220,7 +223,18 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
 
     let httpsPort = config.httpsPort
     const portSuffix = (): string => (httpsPort === 443 ? '' : `:${httpsPort}`)
+    // The MagicDNS name (in the certificate already) is THE address to use from anywhere:
+    // it comes first. Refreshed with the interface poll (the tailnet name can change).
+    let magicDns = (await detectTailscale()).dnsName
+    const tsPoll = setInterval(() => {
+      void detectTailscale().then((ts) => {
+        magicDns = ts.dnsName
+      })
+    }, INTERFACE_POLL_MS)
+    tsPoll.unref()
+    cleanup.push(() => clearInterval(tsPoll))
     const urls = (): string[] => [
+      ...(magicDns ? [`https://${magicDns}${portSuffix()}`] : []),
       ...httpsUrls(httpsPort),
       ...(config.mdns ? [`https://${MDNS_NAME}${portSuffix()}`] : []),
       `https://${hostname}.local${portSuffix()}`,
@@ -232,6 +246,15 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       version: config.version,
       build,
       webBuild: webBuildReader(config.webDist),
+      updates: new UpdateService({
+        dataDir: paths.root,
+        root: REPO_ROOT,
+        settings: {
+          get: () => store.getSetting<UpdateSettings>('updates.settings'),
+          set: (v) => store.setSetting('updates.settings', v),
+        },
+      }),
+      ...(opts.onRestart ? { requestRestart: opts.onRestart } : {}),
       webDist: config.webDist,
       paths,
       tools,

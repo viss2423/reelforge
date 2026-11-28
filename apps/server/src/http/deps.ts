@@ -13,6 +13,7 @@ import type { TailscaleStatus } from '../net/tailscale.ts'
 import type { PacksService } from '../packs/service.ts'
 import type { PlatformToolchain } from '../toolchain.ts'
 import type { TrendsService } from '../trends/service.ts'
+import type { UpdateService } from '../update/service.ts'
 import { HttpError } from './errors.ts'
 
 export interface AppDeps {
@@ -21,6 +22,10 @@ export interface AppDeps {
   build?: BuildInfo
   /** Build of the served web app (`dist/build.json`), if known. */
   webBuild?: () => BuildInfo | undefined
+  /** Self-update settings/state (absent in minimal test apps). */
+  updates?: UpdateService
+  /** Planned restart: drain, close and exit with RESTART_EXIT_CODE (set by index.ts). */
+  requestRestart?: () => void
   /** Built PWA directory, if any. */
   webDist: string | undefined
   paths: DataPaths

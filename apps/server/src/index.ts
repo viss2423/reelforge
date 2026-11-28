@@ -5,6 +5,7 @@
 import QRCode from 'qrcode'
 import { loadConfig } from './config.ts'
 import { createLogger } from './logger.ts'
+import { RESTART_EXIT_CODE } from './http/routes/admin.ts'
 import { pairUrl } from './http/routes/auth.ts'
 import { primaryLanAddress } from './net/interfaces.ts'
 import { startServer, type ServerHandle } from './server.ts'
@@ -40,8 +41,13 @@ const main = async (): Promise<void> => {
   const config = loadConfig()
   const log = createLogger(config)
   let server: ServerHandle
+  let shutdown: (signal: string, exitCode?: number) => void = () => undefined
   try {
-    server = await startServer(config, { log })
+    // A planned restart (self-update): exit with 75 so the launcher relaunches at once.
+    server = await startServer(config, {
+      log,
+      onRestart: () => shutdown('restart', RESTART_EXIT_CODE),
+    })
   } catch (err) {
     log.error({ err }, 'ReelForge failed to start')
     process.exitCode = 1
@@ -52,19 +58,21 @@ const main = async (): Promise<void> => {
   else log.info({ urls: server.urls() }, 'ReelForge is running')
 
   let stopping = false
-  const shutdown = (signal: string): void => {
+  shutdown = (signal: string, exitCode = 0): void => {
     if (stopping) return
     stopping = true
     log.info({ signal }, 'shutting down')
     const force = setTimeout(() => {
       log.error('shutdown timed out; exiting')
-      process.exit(1)
+      process.exit(exitCode || 1)
     }, SHUTDOWN_TIMEOUT_MS)
     force.unref()
     server.close().then(
       () => {
         log.flush()
-        process.exitCode = 0
+        process.exitCode = exitCode
+        // a restart must not wait for stray handles (sockets of unreachable phones)
+        if (exitCode !== 0) setTimeout(() => process.exit(exitCode), 200).unref()
       },
       (err: unknown) => {
         log.error({ err }, 'shutdown failed')

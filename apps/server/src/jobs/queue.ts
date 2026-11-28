@@ -172,6 +172,19 @@ export class JobQueue {
     return this.#deps.store.getJob(id)
   }
 
+  /**
+   * Queued and running jobs that a planned restart should wait for: everything except
+   * preemptible background work (the trend run), which is requeued and resumes after it.
+   */
+  busyJobs(): Job[] {
+    return [
+      ...[...this.#running.values()].map((r) => r.entry),
+      ...[...this.#pending.values()].flat(),
+    ]
+      .filter((e) => !e.def.preemptible)
+      .map((e) => e.job)
+  }
+
   /** Cancels every active job matching `predicate` (e.g. all jobs of a deleted asset). */
   cancelWhere(predicate: (job: Job) => boolean): number {
     const ids = [
