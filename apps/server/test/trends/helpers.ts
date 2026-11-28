@@ -119,7 +119,6 @@ export const fakeLlm = (
           position: 'lower',
         },
       }
-      opts.calls?.push('micro')
       return { text: JSON.stringify(micro), json: micro, tokensPerSecond: 40 }
     }
     if (p.includes('caption styles'))

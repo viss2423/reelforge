@@ -480,9 +480,14 @@ export class TrendsService {
                 this.#http.get(url, {
                   signal,
                   ...opts,
-                  // A manual refresh accepts copies up to an hour old, never older.
-                  ...(force && opts?.ttlMs !== undefined
-                    ? { ttlMs: Math.min(opts.ttlMs, HOUR) }
+                  // The scheduler owns the cadence: the HTTP cache only absorbs repeats
+                  // within it (a manual refresh accepts copies up to an hour old).
+                  ...(opts?.ttlMs !== undefined
+                    ? {
+                        ttlMs: force
+                          ? Math.min(opts.ttlMs, HOUR)
+                          : Math.max(0, Math.min(opts.ttlMs, src.ttlMs) - 10 * 60_000),
+                      }
                     : {}),
                 }),
               fetch: this.#o.fetch ?? fetch,
