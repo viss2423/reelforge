@@ -8,6 +8,9 @@ import {
   buildCaptions,
   captionPhrases,
   coverTime,
+  describeAction,
+  normalizeActions,
+  parseEditRequest,
   fillerCutRanges,
   longPauses,
   pauseCutRanges,
@@ -234,5 +237,54 @@ describe('caption tracks and translation timing', () => {
     expect(p.captions!.words.map((x) => x.text)).toEqual(english.filter((t) => t !== 'w1'))
     expect(p.captions!.words[1]!.start).toBe(500_000)
     expect(p.captionTracks!.map((t) => t.language)).toEqual(['es'])
+  })
+})
+
+describe('ask to edit (keyword parser)', () => {
+  const ops = (q: string) => parseEditRequest(q)
+  it.each([
+    ['make it 15 s', [{ op: 'length', seconds: 15 }]],
+    ['cut it to 20 seconds', [{ op: 'length', seconds: 20 }]],
+    ['keep it under a minute', [{ op: 'length', seconds: 60 }]],
+    ['add captions', [{ op: 'captions' }]],
+    ['remove silences', [{ op: 'silences', pace: 'tight' }]],
+    ['cut all the pauses fast', [{ op: 'silences', pace: 'fast' }]],
+    ['get rid of the ums', [{ op: 'fillers' }]],
+    ['make the hook punchier', [{ op: 'hook' }]],
+    ['zoom on key words', [{ op: 'zoom', intensity: 0.5 }]],
+    ['subtle zoom', [{ op: 'zoom', intensity: 0.25 }]],
+    ['translate the captions to Spanish', [{ op: 'translate', language: 'es' }]],
+    ['speed it up', [{ op: 'speed', factor: 1.25 }]],
+    ['play at 2x', [{ op: 'speed', factor: 2 }]],
+    ['sync to the beat', [{ op: 'beats' }]],
+    ['add captions and remove silences', [{ op: 'silences', pace: 'tight' }, { op: 'captions' }]],
+    ['hello there', []],
+  ])('%s', (q, expected) => {
+    expect(ops(q)).toEqual(expected)
+  })
+
+  it('normalises model output: clamps, drops unknown ops and duplicates, caps the count', () => {
+    expect(
+      normalizeActions([
+        { op: 'zoom', number: 80, text: '' },
+        { op: 'zoom', number: 0.2, text: '' },
+        { op: 'length', number: 2, text: '' },
+        { op: 'delete_everything', number: 0, text: '' },
+        { op: 'translate', number: 0, text: 'German' },
+        { op: 'translate', number: 0, text: 'klingon' },
+        { op: 'speed', number: 9, text: '' },
+        { op: 'silences', number: 0, text: 'weird' },
+        { op: 'captions', number: 0, text: '' },
+      ]),
+    ).toEqual([
+      { op: 'zoom', intensity: 0.8 },
+      { op: 'translate', language: 'de' },
+      { op: 'speed', factor: 4 },
+      { op: 'silences', pace: 'tight' },
+    ])
+    expect(normalizeActions('nope')).toEqual([])
+    expect(describeAction({ op: 'translate', language: 'es' })).toBe(
+      'Translate captions to Spanish',
+    )
   })
 })

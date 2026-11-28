@@ -26,6 +26,10 @@ describe('job registry', () => {
         'highlights',
         'copywriter',
         'emphasis',
+        'cover',
+        'assistant',
+        'translate',
+        'shorts',
       ].toSorted(),
     )
     expect(new Set(kinds).size).toBe(kinds.length)
