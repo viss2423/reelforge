@@ -43,7 +43,14 @@ const config: UserConfig = {
       injectRegister: false,
       manifest: pwaManifest,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        // + the modern libass WASM (text preview offline); the legacy (non-SIMD) worker is
+        // only for old browsers and is fetched on demand there instead of precached.
+        globPatterns: [
+          '**/*.{js,css,html,svg,png,webmanifest}',
+          'assets/jassub-worker-modern-*.wasm',
+        ],
+        globIgnores: ['assets/jassub-worker-!(modern)*'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       devOptions: { enabled: false },
     }),
@@ -66,5 +73,19 @@ const config: UserConfig = {
     target: 'es2023',
     sourcemap: true,
     reportCompressedSize: true,
+    rolldownOptions: {
+      output: {
+        // React, the router and TanStack Query in one long-lived chunk: deploys rarely change
+        // it, so a phone re-downloads only the app's own chunks after an update.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              test: /[/\\]node_modules[/\\](?:react|react-dom|scheduler|react-router|@tanstack[/\\][^/\\]+)[/\\]/,
+            },
+          ],
+        },
+      },
+    },
   },
 }

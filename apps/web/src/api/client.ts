@@ -35,13 +35,13 @@ import {
   SoundBeats,
   SoundPreviewInfo,
   SystemWire,
-  toSystemInfo,
   Trends,
   type SystemInfo,
   UploadInit,
   UploadStatus,
   type Packs,
 } from './schemas.ts'
+import { toSystemInfo } from './system.ts'
 
 /** Manifests may arrive as an array or keyed by pack id; the app always sees an array. */
 const normalizePacks = (wire: PacksWire): Packs => ({
