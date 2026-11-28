@@ -310,7 +310,9 @@ test.describe('real Android device', () => {
     await adb(serial, 'shell', ...intent, 'com.android.chrome')
     await expect.poll(async () => !!(await version()), { timeout: 20_000 }).toBe(true)
     m.chrome = (await version())!.Browser
-    tab = await TabDriver.open(DEVTOOLS)
+    // Drive the marker tab itself: the intent put it on screen. (A tab created over DevTools
+    // can open behind the owner's tabs, where it never renders or takes input.)
+    tab = await TabDriver.attach(DEVTOOLS, (url) => url.includes('rf-device-test'))
     // The phone does not trust the host's local CA (installing it would change the phone);
     // ignore certificate errors in this tab's DevTools session only.
     await tab.send('Security.setIgnoreCertificateErrors', { ignore: true })

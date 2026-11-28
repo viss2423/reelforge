@@ -70,6 +70,29 @@ export class TabDriver {
    * `Target.createTarget` call (no auto-attach to other tabs), then driven over its own
    * page WebSocket.
    */
+  /**
+   * Attaches to the open tab whose URL matches `match` (waiting up to `timeout` for it to
+   * appear). Use it for a tab an Android intent just opened: Chrome shows that one, while
+   * a tab created over DevTools can land behind the owner's tabs or in another window.
+   */
+  static async attach(endpoint: string, match: (url: string) => boolean, timeout = 15_000) {
+    const end = Date.now() + timeout
+    for (;;) {
+      const list = (await (await fetch(`${endpoint}/json/list`)).json()) as {
+        id: string
+        type: string
+        url: string
+      }[]
+      const t = list.find((x) => x.type === 'page' && match(x.url))
+      if (t) {
+        const ws = await connect(`ws://${new URL(endpoint).host}/devtools/page/${t.id}`)
+        return new TabDriver(endpoint, { id: t.id, url: t.url }, ws)
+      }
+      if (Date.now() > end) throw new Error('the tab opened by the intent never appeared')
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }
+
   static async open(endpoint: string): Promise<TabDriver> {
     const version = (await (await fetch(`${endpoint}/json/version`)).json()) as {
       webSocketDebuggerUrl: string
