@@ -43,7 +43,11 @@ const config: UserConfig = {
       injectRegister: false,
       manifest: pwaManifest,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        // Only the Latin Inter subset is precached; the others load on demand (unicode-range).
+        globPatterns: [
+          '**/*.{js,css,html,svg,png,webmanifest}',
+          'fonts/inter-latin-wght-normal.woff2',
+        ],
       },
       devOptions: { enabled: false },
     }),
