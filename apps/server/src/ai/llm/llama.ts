@@ -15,7 +15,7 @@ import { createServer } from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Logger } from '../../contracts.ts'
-import { llamaServerArgs, type LlmInstall } from './runtime.ts'
+import { llamaServerArgs, type LlmInstall, type LlmTuning } from './runtime.ts'
 
 const execFileP = promisify(execFile)
 
@@ -79,9 +79,13 @@ export interface LlamaServerOptions {
   install: LlmInstall
   /** Directory for the pid file. */
   runDir: string
+  /** Instance name (pid file suffix) when several instances share `runDir`. */
+  name?: string
   threads: number
   ctx?: number
   idleMs?: number
+  /** Slots, prompt cache, KV type, MTP draft length (defaults: `DEFAULT_TUNING`). */
+  tuning?: Partial<LlmTuning>
   log?: Logger
   /** Injected for tests. */
   spawnServer?: (exe: string, args: string[]) => ChildProcess
@@ -96,6 +100,8 @@ export interface LlamaEndpoint {
   backend: 'vulkan' | 'cpu'
   /** Model load time of this instance (ms). */
   loadMs: number
+  /** MTP speculative decoding is active. */
+  mtp: boolean
 }
 
 export class LlamaServer {
@@ -106,6 +112,7 @@ export class LlamaServer {
   private idleTimer: NodeJS.Timeout | undefined
   private busy = 0
   private gpuFailed = false
+  private mtpFailed = false
   private orphanChecked = false
 
   constructor(o: LlamaServerOptions) {
@@ -124,8 +131,27 @@ export class LlamaServer {
     return this.endpoint?.backend
   }
 
+  /** True while a request holds the server (or one is starting it). */
+  get inUse(): boolean {
+    return this.busy > 0
+  }
+
+  get mtp(): boolean {
+    return this.endpoint?.mtp ?? false
+  }
+
+  /**
+   * Loads the model ahead of the first request (e.g. while ASR runs, or when the user opens
+   * the AI panel). Idle-unloads as usual if nothing follows.
+   */
+  async warm(signal?: AbortSignal): Promise<void> {
+    await this.acquire(signal)
+    this.release()
+  }
+
   private get pidFile(): string {
-    return path.join(this.o.runDir, 'llama-server.pid')
+    const n = this.o.name ? `-${this.o.name}` : ''
+    return path.join(this.o.runDir, `llama-server${n}.pid`)
   }
 
   /** Marks a request as running (no idle unload until `release`). Starts the server if needed. */
@@ -163,16 +189,29 @@ export class LlamaServer {
     }
     const wantGpu = this.o.install.device !== 'cpu' && !this.gpuFailed
     try {
-      return await this.launch(wantGpu, signal)
+      return await this.launchSpec(wantGpu, signal)
     } catch (err) {
       if (!wantGpu || this.o.install.device === 'gpu' || signal?.aborted) throw err
       this.o.log?.warn({ err }, 'llama-server failed on the GPU; falling back to the CPU')
       this.gpuFailed = true
-      return this.launch(false, signal)
+      return this.launchSpec(false, signal)
     }
   }
 
-  private async launch(gpu: boolean, signal?: AbortSignal): Promise<LlamaEndpoint> {
+  /** Launches with MTP when the model has a head; if that instance fails, once without. */
+  private async launchSpec(gpu: boolean, signal?: AbortSignal): Promise<LlamaEndpoint> {
+    const wantMtp = this.o.install.mtp === true && !this.mtpFailed
+    try {
+      return await this.launch(gpu, wantMtp, signal)
+    } catch (err) {
+      if (!wantMtp || signal?.aborted) throw err
+      this.o.log?.warn({ err }, 'llama-server failed with MTP; retrying without speculation')
+      this.mtpFailed = true
+      return this.launch(gpu, false, signal)
+    }
+  }
+
+  private async launch(gpu: boolean, mtp: boolean, signal?: AbortSignal): Promise<LlamaEndpoint> {
     const port = await freePort()
     const apiKey = randomBytes(18).toString('base64url')
     const args = llamaServerArgs({
@@ -182,6 +221,8 @@ export class LlamaServer {
       gpu,
       threads: this.o.threads,
       ctx: this.o.ctx ?? 8192,
+      mtp,
+      ...(this.o.tuning ? { tuning: this.o.tuning } : {}),
     })
     const started = performance.now()
     const child = this.o.spawnServer
@@ -242,12 +283,14 @@ export class LlamaServer {
       apiKey,
       backend: gpu ? 'vulkan' : 'cpu',
       loadMs: Math.round(performance.now() - started),
+      mtp,
     }
     this.endpoint = endpoint
     this.o.log?.info(
       {
         model: path.basename(this.o.install.model),
         backend: endpoint.backend,
+        mtp,
         ms: endpoint.loadMs,
       },
       'LLM loaded',

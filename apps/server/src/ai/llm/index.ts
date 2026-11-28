@@ -1,60 +1,166 @@
 /**
- * Local LLM module: `createLlm(deps)` (the LlmPort other modules use), the LLM jobs, and a
- * shared instance per data directory so the model stays loaded between consecutive
- * requests and unloads after five idle minutes. See README.md for models and benchmarks.
+ * Local LLM module: `createLlm(deps)` (the LlmPort other modules use), the LLM jobs, and
+ * shared instances per data directory so a model stays loaded between consecutive requests
+ * and unloads when idle:
+ *
+ * - `sharedLlm`      interactive: the main model (MTP speculative decoding when installed),
+ *                    one slot, prompt cache on. Highlights, copywriter, Auto Edit, chat.
+ * - `sharedSmallLlm` the small model (Qwen3.5-2B) for index-style tasks when installed;
+ *                    falls back to `sharedLlm`.
+ * - `sharedBatchLlm` background batch work (the trends refresh): the main model with
+ *                    several slots so independent calls decode together. It never stays
+ *                    loaded next to an idle interactive instance.
+ *
+ * All of them take a shared lease on the iGPU (ai/gpu.ts); GPU-heavy jobs wrapped with
+ * `exclusiveAi` unload them first. See README.md for models, tuning and benchmarks.
  */
 import path from 'node:path'
 import type { DataPaths, JobContext, JobDefinition, Logger } from '../../contracts.ts'
+import { gpuLock } from '../gpu.ts'
 import { createLlmJobs } from './jobs.ts'
 import { createLlm, type ManagedLlm } from './port.ts'
-import { findLlmInstall } from './runtime.ts'
+import { findLlmInstall, findSmallLlmInstall } from './runtime.ts'
+import type { LlmPort } from './types.ts'
 
 export { createLlm, type LlmDeps, type ManagedLlm } from './port.ts'
 export { LlmUnavailableError, type LlmPort, type LlmRequest, type LlmResult } from './types.ts'
 export { createLlmJobs, type LlmResolver } from './jobs.ts'
 
-const shared = new Map<string, ManagedLlm>()
+type Paths = Pick<DataPaths, 'root' | 'bin' | 'models' | 'tmp'>
 
-/** The process-wide LLM for a data directory (created on first use, never loads eagerly). */
-export const sharedLlm = (
-  paths: Pick<DataPaths, 'root' | 'bin' | 'models' | 'tmp'>,
-  log?: Logger,
-): ManagedLlm => {
+/** Idle unload of the interactive model (frees ~3 GB of shared memory). */
+export const INTERACTIVE_IDLE_MS = 5 * 60_000
+/** The extra instances leave sooner: they only serve bursts. */
+export const SMALL_IDLE_MS = 90_000
+export const BATCH_IDLE_MS = 60_000
+/** Slots of the batch instance (aggregate throughput measured in README.md). */
+export const BATCH_SLOTS = 3
+
+interface Instances {
+  main: ManagedLlm
+  small: ManagedLlm
+  batch: ManagedLlm
+}
+
+const shared = new Map<string, Instances>()
+
+const instancesFor = (paths: Paths, log?: Logger): Instances => {
   const key = path.resolve(paths.root)
-  let llm = shared.get(key)
-  if (!llm) {
-    llm = createLlm({ paths, ...(log ? { log } : {}) })
-    shared.set(key, llm)
-  }
-  return llm
+  let i = shared.get(key)
+  if (i) return i
+  const base = { paths, gpu: gpuLock, ...(log ? { log } : {}) }
+  const main = createLlm({ ...base, idleMs: INTERACTIVE_IDLE_MS })
+  const small = createLlm({
+    ...base,
+    name: 'small',
+    idleMs: SMALL_IDLE_MS,
+    install: () => findSmallLlmInstall(paths),
+    // Index tasks are short: a smaller context keeps the second instance light.
+    ctx: 4096,
+  })
+  const batch = createLlm({
+    ...base,
+    name: 'batch',
+    idleMs: BATCH_IDLE_MS,
+    tuning: { parallel: BATCH_SLOTS, mtpDraft: 0 },
+    // Each slot gets ctx / slots tokens.
+    ctx: 4096 * BATCH_SLOTS,
+    install: () => {
+      const m = findLlmInstall(paths)
+      return m ? { ...m, mtp: false } : undefined
+    },
+  })
+  /** Before one instance loads, drop the other big one if nothing is using it. */
+  const yieldTo = (self: ManagedLlm, other: ManagedLlm): ManagedLlm => ({
+    ...self,
+    complete: async (req) => {
+      if (!other.busy()) await other.unload()
+      return self.complete(req)
+    },
+    warm: async (signal) => {
+      if (!other.busy()) await other.unload()
+      return self.warm(signal)
+    },
+  })
+  i = { main: yieldTo(main, batch), small, batch: yieldTo(batch, main) }
+  shared.set(key, i)
+  return i
+}
+
+/** The process-wide interactive LLM for a data directory (created on first use, lazy). */
+export const sharedLlm = (paths: Paths, log?: Logger): ManagedLlm => instancesFor(paths, log).main
+
+/** The small model when installed, else the interactive one. */
+export const sharedSmallLlm = (paths: Paths, log?: Logger): ManagedLlm => {
+  const i = instancesFor(paths, log)
+  return findSmallLlmInstall(paths) ? i.small : i.main
+}
+
+/** The multi-slot background instance (trends refresh). */
+export const sharedBatchLlm = (paths: Paths, log?: Logger): ManagedLlm =>
+  instancesFor(paths, log).batch
+
+/** Unloads every LLM instance of one data directory. */
+export const unloadLlms = async (paths: Pick<DataPaths, 'root'>): Promise<void> => {
+  const i = shared.get(path.resolve(paths.root))
+  if (!i) return
+  await Promise.all([i.main.unload(), i.small.unload(), i.batch.unload()])
 }
 
 /** Unloads every shared LLM (server shutdown). */
 export const shutdownLlms = async (): Promise<void> => {
-  await Promise.all([...shared.values()].map((l) => l.unload().catch(() => undefined)))
+  await Promise.all(
+    [...shared.values()].flatMap((i) =>
+      [i.main, i.small, i.batch].map((l) => l.unload().catch(() => undefined)),
+    ),
+  )
 }
+
+/**
+ * Loads the interactive model ahead of use (Auto Edit start, AI panel opened). Returns
+ * false without loading when nothing is installed or a GPU-heavy job holds the iGPU.
+ */
+export const warmLlm = (paths: Paths, log?: Logger, signal?: AbortSignal): Promise<boolean> =>
+  sharedLlm(paths, log).warm(signal)
 
 /** Installed model summary for `/api/system` (no model load). */
 export const llmStatus = (
   paths: Pick<DataPaths, 'bin' | 'models'>,
-): { installed: boolean; model: string | null } => {
+): {
+  installed: boolean
+  model: string | null
+  runtime: string | null
+  speculative: boolean
+  smallModel: string | null
+} => {
   const i = findLlmInstall(paths)
-  return { installed: i !== undefined, model: i ? path.basename(i.model) : null }
+  const small = findSmallLlmInstall(paths)
+  return {
+    installed: i !== undefined,
+    model: i ? path.basename(i.model) : null,
+    runtime: i ? path.basename(path.dirname(i.server)) : null,
+    speculative: i?.mtp === true,
+    smallModel: small ? path.basename(small.model) : null,
+  }
 }
 
-const sharedFor = (ctx: JobContext): ManagedLlm => sharedLlm(ctx.paths, ctx.log)
+const mainFor = (ctx: JobContext): LlmPort => sharedLlm(ctx.paths, ctx.log)
+const smallFor = (ctx: JobContext): LlmPort => sharedSmallLlm(ctx.paths, ctx.log)
 
-/** The LLM jobs bound to the shared instance. */
-export const llmJobs: JobDefinition[] = createLlmJobs(sharedFor)
+/** The LLM jobs bound to the shared instances. */
+export const llmJobs: JobDefinition[] = createLlmJobs(mainFor, smallFor)
+
+/** Runs `fn` holding the iGPU alone, after unloading this data directory's LLMs. */
+export const withExclusiveGpu = <T>(
+  ctx: Pick<JobContext, 'paths' | 'signal'>,
+  fn: () => Promise<T>,
+): Promise<T> => gpuLock.exclusive(fn, { before: () => unloadLlms(ctx.paths), signal: ctx.signal })
 
 /**
- * Wraps another `ai`-class job (whisper, face tracking, segmentation …) so the LLM is
- * unloaded before it runs: two large models never share the 16 GB of unified memory.
+ * Wraps a GPU-heavy job (matting on DirectML, …) so it holds the iGPU alone: running LLM
+ * requests finish first, the LLM is unloaded, and new LLM requests wait until it is done.
  */
 export const exclusiveAi = (def: JobDefinition): JobDefinition => ({
   ...def,
-  handler: async (ctx) => {
-    await shared.get(path.resolve(ctx.paths.root))?.unload()
-    return def.handler(ctx)
-  },
+  handler: (ctx) => withExclusiveGpu(ctx, () => def.handler(ctx)),
 })

@@ -98,7 +98,13 @@ const loadSources = async (
   return out
 }
 
-export const createLlmJobs = (llmOf: LlmResolver): JobDefinition[] => [
+/**
+ * `smallOf` resolves the model for index-style tasks (emphasis); it defaults to `llmOf`.
+ */
+export const createLlmJobs = (
+  llmOf: LlmResolver,
+  smallOf: LlmResolver = llmOf,
+): JobDefinition[] => [
   {
     kind: 'highlights',
     resource: 'ai',
@@ -154,7 +160,7 @@ export const createLlmJobs = (llmOf: LlmResolver): JobDefinition[] => [
     defaultPriority: 35,
     handler: async (ctx) => {
       const o = parsePayload(EmphasisPayloadSchema, ctx.payload)
-      const llm = await requireLlm(llmOf(ctx))
+      const llm = await requireLlm(smallOf(ctx))
       ctx.progress(0.05, 'Choosing key words')
       const result = await computeEmphasis({
         llm,

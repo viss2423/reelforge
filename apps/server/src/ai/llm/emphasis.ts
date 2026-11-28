@@ -223,7 +223,8 @@ export const computeEmphasis = async (i: EmphasisInput): Promise<EmphasisResult>
       system: EMPHASIS_SYSTEM,
       prompt: emphasisPrompt(slice, i.language),
       schema: emphasisSchema(max),
-      maxTokens: 60 + max * 14,
+      // Generous cap: long words (German) and grammar whitespace cost tokens; the schema bounds the size.
+      maxTokens: 120 + max * 24,
       temperature: 0.2,
       ...(i.signal ? { signal: i.signal } : {}),
     })
