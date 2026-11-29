@@ -51,7 +51,9 @@ export function TrendFilters({
                 onClick={() => onNiche(n)}
                 className={cn(
                   'h-8 shrink-0 rounded-full px-3 text-[13px] font-medium whitespace-nowrap transition-colors',
-                  niche === n ? 'bg-fg text-bg' : 'bg-surface-2 text-muted hover:text-fg',
+                  niche === n
+                    ? 'bg-accent text-accent-fg'
+                    : 'bg-surface-2 text-muted hover:text-fg',
                 )}
               >
                 {n ? nicheLabel(n) : 'All niches'}
@@ -100,7 +102,8 @@ export function LifecycleBadge({
 }) {
   const l = item.lifecycle ? LIFECYCLE[item.lifecycle] : undefined
   if (!l) return null
-  const v = item.lifecycle === 'rising' || item.lifecycle === 'fading' ? velocityText(item) : undefined
+  const v =
+    item.lifecycle === 'rising' || item.lifecycle === 'fading' ? velocityText(item) : undefined
   const Icon =
     item.lifecycle === 'rising'
       ? ArrowUpRight

@@ -42,9 +42,22 @@ export const SOURCE_LABEL: Record<string, string> = {
   youtube: 'YouTube',
   reddit: 'Reddit',
   calendar: 'Calendar',
+  kworb: 'Spotify charts (kworb)',
+  lastfm: 'Last.fm',
+  'google-news': 'Google News',
+  bluesky: 'Bluesky',
+  mastodon: 'Mastodon',
+  pinterest: 'Pinterest',
+  instagram: 'Instagram audio',
 }
 
 export const sourceLabel = (id: string): string => SOURCE_LABEL[id] ?? id
+
+/** "IE" → "IE", "ALL" → "All". */
+export const regionLabel = (code: string): string => (code === 'ALL' ? 'All' : code)
+
+/** "food" → "Food". */
+export const nicheLabel = (n: string): string => n.charAt(0).toUpperCase() + n.slice(1)
 
 /** Caption + hashtags ready to paste into a post. */
 export const postText = (idea: Pick<ReelIdea, 'caption' | 'hashtags'>): string =>

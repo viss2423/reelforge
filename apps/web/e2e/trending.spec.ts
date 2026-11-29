@@ -54,9 +54,26 @@ const trends = {
       error: 'Set YOUTUBE_API_KEY (free) to enable',
     },
   ],
+  region: 'ALL',
+  regions: [
+    { code: 'ALL', weight: 1 },
+    { code: 'IE', weight: 0.5 },
+    { code: 'GB', weight: 0.3 },
+    { code: 'US', weight: 0.2 },
+  ],
+  niche: null,
+  niches: ['fitness', 'food', 'travel', 'gaming'],
+  credits: [{ label: 'Spotify chart data via kworb.net', url: 'https://kworb.net/' }],
   topics: [
-    { text: 'oklahoma state basketball', weight: 1, sources: ['google-trends'] },
-    { text: 'thanksgiving', weight: 0.5, sources: ['calendar'] },
+    {
+      text: 'oklahoma state basketball',
+      weight: 1,
+      sources: ['google-trends'],
+      lifecycle: 'rising',
+      growth: 0.25,
+      niches: [],
+    },
+    { text: 'thanksgiving', weight: 0.5, sources: ['calendar'], niches: ['food'] },
   ],
   hashtags: ['winterphotodump', 'cozyseason'],
   formats: [{ text: 'photo dump', weight: 1, sources: ['reddit', 'youtube'] }],
@@ -70,6 +87,7 @@ const trends = {
       weight: 1,
       sources: ['deezer'],
       link: 'https://www.deezer.com/search/Dracula',
+      lifecycle: 'peaking',
     },
   ],
   items: [
@@ -102,7 +120,12 @@ const trends = {
 }
 
 const mockApi = async (page: Page) => {
-  const calls = { refresh: 0, ideas: [] as string[] }
+  const calls = {
+    refresh: 0,
+    ideas: [] as string[],
+    queries: [] as string[],
+    settings: [] as unknown[],
+  }
   await page.addInitScript(() => {
     localStorage.setItem('rf.token', 'e2e-token')
     localStorage.setItem('rf.deviceId', 'e2e-device')
@@ -110,10 +133,37 @@ const mockApi = async (page: Page) => {
   await page.routeWebSocket(/\/api\/events/, () => undefined)
   await page.route(/\/api\//, async (route) => {
     const req = route.request()
-    const { pathname } = new URL(req.url())
+    const { pathname, searchParams } = new URL(req.url())
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
-    if (pathname === '/api/trends') return json(trends)
+    if (pathname === '/api/trends' && req.method() === 'GET') {
+      calls.queries.push(searchParams.toString())
+      const region = searchParams.get('region') ?? 'ALL'
+      const niche = searchParams.get('niche')
+      const topics =
+        region === 'IE'
+          ? [
+              {
+                text: 'wales vs japan',
+                weight: 1,
+                sources: ['google-trends'],
+                lifecycle: 'new',
+                niches: [],
+              },
+            ]
+          : trends.topics
+      return json({
+        ...trends,
+        region,
+        niche,
+        topics: niche ? topics.filter((t) => t.niches.includes(niche)) : topics,
+      })
+    }
+    if (pathname === '/api/trends/settings') {
+      const body = req.postDataJSON() as Record<string, unknown>
+      calls.settings.push(body)
+      return json({ ...trends.settings, ...body })
+    }
     if (pathname === '/api/trends/refresh') {
       calls.refresh++
       return json({ jobId: 'j1' }, 202)
@@ -227,4 +277,42 @@ test('Settings → Trends: sources, refresh, publish toggle state', async ({ pag
   await expect(page.getByRole('switch', { name: 'Auto-publish trends' })).toBeDisabled()
   await page.getByRole('button', { name: 'Refresh now' }).click()
   await expect.poll(() => calls.refresh).toBe(1)
+})
+
+test('Trending: region switch, niche filter, lifecycle badges and source credits', async ({
+  page,
+}) => {
+  const calls = await mockApi(page)
+  await page.goto('/trending')
+  const topics = page.getByTestId('trend-topics')
+  // Rising with velocity from the sources; a peaking sound.
+  await expect(topics.getByTestId('trend-lifecycle').first()).toHaveText(/Rising\s*\+25%\/day/)
+  await expect(page.getByTestId('trend-sounds').getByTestId('trend-lifecycle')).toHaveText(
+    'Peaking',
+  )
+  await expect(page.getByTestId('trend-credits')).toContainText('kworb.net')
+  // Region switch asks the host for that region.
+  const filters = page.getByTestId('trend-filters')
+  await filters.getByRole('radio', { name: 'IE' }).click()
+  await expect(topics.getByText('wales vs japan')).toBeVisible()
+  await expect(topics.getByTestId('trend-lifecycle')).toHaveText('New')
+  expect(calls.queries).toContain('region=IE')
+  await filters.getByRole('radio', { name: 'All' }).click()
+  // Niche filter.
+  await filters.getByRole('button', { name: 'Food' }).click()
+  await expect(topics.getByText('thanksgiving')).toBeVisible()
+  await expect(topics.getByText('oklahoma state basketball')).toHaveCount(0)
+  expect(calls.queries).toContain('niche=food')
+})
+
+test('Settings → Trends: switch a source off and pick niches', async ({ page }) => {
+  const calls = await mockApi(page)
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Advanced' }).click()
+  const deezer = page.getByRole('switch', { name: 'Use Deezer' })
+  await expect(deezer).toHaveAttribute('aria-checked', 'true')
+  await deezer.click()
+  await expect.poll(() => calls.settings).toContainEqual({ disabledSources: ['deezer'] })
+  await page.getByTestId('trend-niches').getByRole('button', { name: 'Travel' }).click()
+  await expect.poll(() => calls.settings).toContainEqual({ niches: ['travel'] })
 })

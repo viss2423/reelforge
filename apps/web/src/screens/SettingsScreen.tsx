@@ -31,7 +31,7 @@ import { Skeleton } from '@/components/Skeleton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
-import { sourceLabel } from '@/lib/trends.ts'
+import { nicheLabel, sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 
 /**
@@ -421,20 +421,24 @@ function TrendsAdvanced() {
                       />
                       {sourceLabel(s.id)}
                     </span>
-                    <span
-                      className="min-w-0 truncate text-right text-xs text-muted"
-                      title={s.error}
-                    >
-                      {s.state === 'ok'
-                        ? `${s.items} items`
-                        : s.state === 'disabled'
-                          ? (s.error ?? 'Off')
-                          : 'Unavailable'}
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="min-w-0 truncate text-right text-xs text-muted"
+                        title={s.error}
+                      >
+                        {s.state === 'ok'
+                          ? `${s.items} items`
+                          : s.state === 'disabled'
+                            ? (s.error ?? 'Off')
+                            : 'Unavailable'}
+                      </span>
+                      <SourceSwitch source={s} settings={t.settings} />
                     </span>
                   </li>
                 ))}
               </ul>
             </div>
+            <NichePicker settings={t.settings} niches={t.niches ?? []} />
             <Row
               label="Auto-publish to GitHub"
               hint={
@@ -474,6 +478,96 @@ function TrendsAdvanced() {
         ) : null}
       </Card>
     </>
+  )
+}
+
+type TrendsData = NonNullable<ReturnType<typeof useTrends>['data']>
+
+/** Per-source on/off (opt-in sources such as Instagram start off). */
+function SourceSwitch({
+  source,
+  settings,
+}: {
+  source: TrendsData['sources'][number]
+  settings: TrendsData['settings']
+}) {
+  const save = useTrendSettings()
+  const on = source.optIn
+    ? (settings.enabledOptIn ?? []).includes(source.id)
+    : !(settings.disabledSources ?? []).includes(source.id)
+  const toggle = () => {
+    const list = source.optIn ? (settings.enabledOptIn ?? []) : (settings.disabledSources ?? [])
+    const has = list.includes(source.id)
+    const next = has ? list.filter((x) => x !== source.id) : [...list, source.id]
+    save.mutate(source.optIn ? { enabledOptIn: next } : { disabledSources: next }, {
+      onError: (e) => toast.error('Could not save', e.message),
+    })
+  }
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={`Use ${sourceLabel(source.id)}`}
+      disabled={save.isPending}
+      onClick={toggle}
+      className={cn(
+        'relative block h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40',
+        on ? 'bg-accent' : 'bg-surface-3',
+      )}
+    >
+      <span
+        className={cn(
+          'absolute top-0.5 size-4 rounded-full bg-white transition-[left] duration-200',
+          on ? 'left-[18px]' : 'left-0.5',
+        )}
+      />
+    </button>
+  )
+}
+
+/** The owner's niches: their topics come first on Trending ("For you"). */
+function NichePicker({
+  settings,
+  niches,
+}: {
+  settings: TrendsData['settings']
+  niches: readonly string[]
+}) {
+  const save = useTrendSettings()
+  if (!niches.length) return null
+  const mine = settings.niches ?? []
+  return (
+    <div className="px-4 py-3" data-testid="trend-niches">
+      <p className="text-[15px] font-medium">My niches</p>
+      <p className="mb-2 text-xs text-muted">Topics in these come first on Trending.</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {niches.map((n) => {
+          const on = mine.includes(n)
+          return (
+            <li key={n}>
+              <button
+                type="button"
+                aria-pressed={on}
+                disabled={save.isPending}
+                onClick={() =>
+                  save.mutate(
+                    { niches: on ? mine.filter((x) => x !== n) : [...mine, n] },
+                    { onError: (e) => toast.error('Could not save', e.message) },
+                  )
+                }
+                className={cn(
+                  'h-8 rounded-full px-3 text-[13px] font-medium transition-colors',
+                  on ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-muted hover:text-fg',
+                )}
+              >
+                {nicheLabel(n)}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
