@@ -7,6 +7,8 @@
  * - Strong ETag from size+mtime; If-None-Match / If-Modified-Since → 304; If-Range honoured.
  * - Bodies are streamed with a 256 KiB read buffer (fewer syscalls than the 64 KiB default
  *   when a phone scrubs through a proxy).
+ * - `precompressed`: a fresh `<file>.br` written at build time is sent as is (Brotli 11,
+ *   ~10-15 % smaller than the on-the-fly level 5 and no compression CPU per request).
  */
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -95,6 +97,31 @@ export interface SendFileOptions {
   cache: CachePolicy
   /** Sets Content-Disposition: attachment with this file name. */
   downloadName?: string
+  /** Serve a sibling `.br` file (if fresh) to clients that accept Brotli. */
+  precompressed?: boolean
+}
+
+const acceptsBrotli = (header: string | string[] | undefined): boolean => {
+  const v = Array.isArray(header) ? header.join(',') : (header ?? '')
+  return v.split(',').some((part) => {
+    const [name, ...params] = part.trim().split(';')
+    if (name?.trim().toLowerCase() !== 'br') return false
+    const q = params.map((p) => /^\s*q=([\d.]+)/.exec(p)?.[1]).find((x) => x !== undefined)
+    return q === undefined || Number(q) > 0
+  })
+}
+
+/** The `.br` sibling of `file` when it exists and is not older than the file itself. */
+const brotliSibling = async (
+  file: string,
+  mtimeMs: number,
+): Promise<{ path: string; size: number } | undefined> => {
+  try {
+    const st = await stat(`${file}.br`)
+    return st.isFile() && st.mtimeMs >= mtimeMs ? { path: `${file}.br`, size: st.size } : undefined
+  } catch {
+    return undefined
+  }
 }
 
 const etagMatches = (header: string | undefined, etag: string): boolean => {
@@ -123,8 +150,15 @@ export const sendFile = async (
     throw new HttpError(404, 'not_found', 'file not found')
   }
   if (!st.isFile()) throw new HttpError(404, 'not_found', 'file not found')
-  const size = st.size
-  const etag = `"${size.toString(36)}-${Math.trunc(st.mtimeMs).toString(36)}"`
+  const h = req.headers
+  // Range requests always get identity bytes (offsets refer to the uncompressed file).
+  const encoded =
+    opts.precompressed && h.range === undefined && acceptsBrotli(h['accept-encoding'])
+      ? await brotliSibling(file, st.mtimeMs)
+      : undefined
+  if (opts.precompressed) reply.header('vary', 'accept-encoding')
+  const size = encoded?.size ?? st.size
+  const etag = `"${st.size.toString(36)}-${Math.trunc(st.mtimeMs).toString(36)}${encoded ? '-br' : ''}"`
   const lastModified = st.mtime.toUTCString()
   reply
     .header('etag', etag)
@@ -133,8 +167,7 @@ export const sendFile = async (
     .header('accept-ranges', 'bytes')
     .header('content-type', opts.type ?? contentTypeFor(file))
   if (opts.downloadName) reply.header('content-disposition', attachmentHeader(opts.downloadName))
-
-  const h = req.headers
+  if (encoded) reply.header('content-encoding', 'br')
   const notModified =
     h['if-none-match'] !== undefined
       ? etagMatches(h['if-none-match'], etag)
@@ -165,5 +198,7 @@ export const sendFile = async (
   // without opening the file.
   if (req.method === 'HEAD') return reply.send(Readable.from([]))
   if (length === 0) return reply.send()
-  return reply.send(createReadStream(file, { start, end, highWaterMark: 256 * 1024 }))
+  return reply.send(
+    createReadStream(encoded?.path ?? file, { start, end, highWaterMark: 256 * 1024 }),
+  )
 }

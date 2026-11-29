@@ -9,7 +9,15 @@
 import { PackIndex, PackManifest, Project } from '@reelforge/core'
 import { z } from 'zod'
 
-export const Health = z.looseObject({ ok: z.boolean(), version: z.string() })
+const Build = z.looseObject({ sha: z.string(), date: z.string() })
+export const Health = z.looseObject({
+  ok: z.boolean(),
+  version: z.string(),
+  /** Commit the server runs. */
+  build: Build.optional(),
+  /** Build of the web app the server serves. */
+  web: Build.optional(),
+})
 export type Health = z.infer<typeof Health>
 
 export const PairResult = z.looseObject({ token: z.string().min(1), deviceId: z.string().min(1) })
@@ -93,36 +101,6 @@ export const SystemWire = z.looseObject({
     .nullish(),
 })
 export type SystemWire = z.infer<typeof SystemWire>
-
-/** `ggml-large-v3-turbo-q5_0.bin` → `large-v3-turbo-q5_0`. */
-const modelName = (file: string): string => file.replace(/^ggml-/, '').replace(/\.bin$/, '')
-
-/** Flattens the server's `/api/system` payload into what the UI shows. */
-export const toSystemInfo = (w: SystemWire): SystemInfo => {
-  const t = w.toolchain
-  const ts = w.tailscale?.running ? w.tailscale : undefined
-  return {
-    version: w.version,
-    ...(w.hostname !== undefined && { hostname: w.hostname }),
-    ...(w.platform !== undefined && { platform: w.platform }),
-    ...(w.cpu && { cpu: w.cpu }),
-    ...(w.memory && { memory: w.memory }),
-    ...(w.disk && { disk: w.disk }),
-    ...(t?.ffmpegVersion !== undefined && { ffmpegVersion: t.ffmpegVersion }),
-    ...(t?.hwEncoders && { hwEncoders: t.hwEncoders }),
-    ...(t && {
-      whisper: { installed: !!t.whisper, models: (t.whisperModels ?? []).map(modelName) },
-    }),
-    ...(t?.llm && { llm: t.llm }),
-    ...(w.urls && { urls: w.urls }),
-    ...(ts && {
-      tailscale: {
-        ...(ts.dnsName !== undefined && { hostname: ts.dnsName }),
-        ...(ts.ips?.[0] !== undefined && { ip: ts.ips[0] }),
-      },
-    }),
-  }
-}
 
 export const UploadInit = z.looseObject({
   uploadId: z.string().min(1),

@@ -53,14 +53,33 @@ export interface VideoEncoder {
   args: string[]
 }
 
+/** Proxy keyframe interval (frames): ≤ 1 s seeks at 30 fps, half the keyframes of GOP 15. */
+export const PROXY_GOP = 30
+/**
+ * Proxy video bitrate: average / peak (kb/s). Proxies are streamed to phones on mobile data
+ * (through Tailscale), so they are bitrate-capped rather than constant-quality: at 640 px
+ * 0.8 Mb/s measured SSIM 0.962 at 640 px (0.981 for the former 960 px CQP proxy at 2.4×
+ * the bytes) on a 4K phone clip; see docs/remote.md.
+ */
+export const PROXY_VIDEO_KBPS = { avg: 800, peak: 1200 } as const
+const RATE = [
+  '-b:v',
+  `${PROXY_VIDEO_KBPS.avg}k`,
+  '-maxrate',
+  `${PROXY_VIDEO_KBPS.peak}k`,
+  '-bufsize',
+  `${PROXY_VIDEO_KBPS.peak * 2}k`,
+]
+
 /**
  * Proxy encoders in preference order: the GPU H.264 encoder that passed the startup test
- * encode, then libx264. Proxies are optimised for scrubbing: GOP 15, no B-frames.
+ * encode, then libx264. Proxies are optimised for scrubbing over a slow link: GOP
+ * {@link PROXY_GOP}, no B-frames, peak-capped VBR.
  */
 export const proxyEncoders = (
   tools: Pick<Toolchain, 'hwEncoders' | 'cpuThreads'>,
 ): VideoEncoder[] => {
-  const gop = ['-g', '15', '-bf', '0']
+  const gop = ['-g', String(PROXY_GOP), '-bf', '0']
   const out: VideoEncoder[] = []
   const hw = tools.hwEncoders.h264
   if (hw === 'h264_amf')
@@ -72,28 +91,19 @@ export const proxyEncoders = (
         '-usage',
         'transcoding',
         '-quality',
-        'speed',
+        'balanced',
         '-rc',
-        'cqp',
-        '-qp_i',
-        '24',
-        '-qp_p',
-        '26',
+        'vbr_peak',
+        ...RATE,
         ...gop,
       ],
     })
   else if (hw === 'h264_nvenc')
-    out.push({
-      name: hw,
-      args: ['-c:v', hw, '-preset', 'p2', '-rc', 'constqp', '-qp', '26', ...gop],
-    })
+    out.push({ name: hw, args: ['-c:v', hw, '-preset', 'p4', '-rc', 'vbr', ...RATE, ...gop] })
   else if (hw === 'h264_qsv')
-    out.push({
-      name: hw,
-      args: ['-c:v', hw, '-preset', 'veryfast', '-global_quality', '26', ...gop],
-    })
+    out.push({ name: hw, args: ['-c:v', hw, '-preset', 'veryfast', ...RATE, ...gop] })
   else if (hw === 'h264_videotoolbox')
-    out.push({ name: hw, args: ['-c:v', hw, '-q:v', '55', '-realtime', '1', ...gop] })
+    out.push({ name: hw, args: ['-c:v', hw, ...RATE, '-realtime', '1', ...gop] })
   // VAAPI needs hwupload in the graph; proxies use libx264 there.
   out.push({
     name: 'libx264',
@@ -102,12 +112,17 @@ export const proxyEncoders = (
       'libx264',
       '-preset',
       'veryfast',
+      // capped CRF: constant quality, but never above the peak rate
       '-crf',
-      '23',
+      '25',
+      '-maxrate',
+      `${PROXY_VIDEO_KBPS.peak}k`,
+      '-bufsize',
+      `${PROXY_VIDEO_KBPS.peak * 2}k`,
       '-profile:v',
       'high',
       '-x264-params',
-      'keyint=15:min-keyint=15:scenecut=0:bframes=0',
+      `keyint=${PROXY_GOP}:min-keyint=${PROXY_GOP}:scenecut=0:bframes=0`,
     ],
   })
   return out

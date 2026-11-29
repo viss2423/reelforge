@@ -9,6 +9,7 @@ import {
   Smartphone,
   Sun,
 } from 'lucide-react'
+import { buildLabel } from '@/app/updates.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { auth, deviceId } from '@/api/index.ts'
@@ -34,6 +35,7 @@ import { deviceLabels } from '@/lib/devices.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { nicheLabel, sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
+import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
 
 /**
  * Settings, grouped into calm cards: look, this app, devices, your computer and content
@@ -52,7 +54,9 @@ export function SettingsScreen() {
         </div>
         <div className="min-w-0">
           <Host />
+          <RemoteAccess />
           <Content />
+          <Updates />
         </div>
       </div>
       <div className="mx-auto mt-8 max-w-5xl">
@@ -659,11 +663,15 @@ function Storage() {
 
 function About() {
   const health = useHealth()
+  const server = health.data?.build
   return (
-    <p className="mt-8 text-center text-xs text-muted">
-      ReelForge {__APP_VERSION__}
+    <p className="mt-8 text-center text-xs text-muted" data-testid="about-version">
+      ReelForge {__APP_VERSION__} · {buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
       {health.data?.version && health.data.version !== __APP_VERSION__
         ? ` · server ${health.data.version}`
+        : ''}
+      {server && server.sha !== __APP_BUILD__
+        ? ` · server ${buildLabel(server.sha, server.date)}`
         : ''}
       <br />
       Open source and self-hosted: your videos never leave your computer.

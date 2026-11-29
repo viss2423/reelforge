@@ -2,6 +2,7 @@
 import type { FastifyRequest } from 'fastify'
 import type { z } from 'zod'
 import type { AuthService } from '../auth/index.ts'
+import type { BuildInfo } from '../build.ts'
 import type { DataPaths } from '../contracts.ts'
 import type { DeviceRecord, SqliteStore } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
@@ -12,10 +13,19 @@ import type { TailscaleStatus } from '../net/tailscale.ts'
 import type { PacksService } from '../packs/service.ts'
 import type { PlatformToolchain } from '../toolchain.ts'
 import type { TrendsService } from '../trends/service.ts'
+import type { UpdateService } from '../update/service.ts'
 import { HttpError } from './errors.ts'
 
 export interface AppDeps {
   version: string
+  /** Commit the server runs (absent in minimal test apps). */
+  build?: BuildInfo
+  /** Build of the served web app (`dist/build.json`), if known. */
+  webBuild?: () => BuildInfo | undefined
+  /** Self-update settings/state (absent in minimal test apps). */
+  updates?: UpdateService
+  /** Planned restart: drain, close and exit with RESTART_EXIT_CODE (set by index.ts). */
+  requestRestart?: () => void
   /** Built PWA directory, if any. */
   webDist: string | undefined
   paths: DataPaths
@@ -34,6 +44,8 @@ export interface AppDeps {
   tailscale?: () => Promise<TailscaleStatus>
   /** TLS material; omitted → plain HTTP (tests). */
   https?: { key: string; cert: string }
+  /** Serve HTTP/2 (with HTTP/1.1 fallback) over TLS; default on. */
+  http2?: boolean
   /** WebSocket heartbeat interval (ms). */
   heartbeatMs?: number
 }

@@ -102,7 +102,7 @@ const probe = define<{ assetId: string }>({
 
 const proxy = define<{ assetId: string }>({
   kind: 'proxy',
-  resource: 'gpu-encode',
+  resource: 'gpu-proxy',
   defaultPriority: PRIORITY.proxy,
   handler: async (ctx) => {
     const asset = loadAsset(ctx)
@@ -134,6 +134,8 @@ const thumbnails = define<{ assetId: string }>({
         index: assetFile(ctx.paths, asset, 'thumbsIndex'),
         poster: assetFile(ctx.paths, asset, 'poster'),
         signal: ctx.signal,
+        // re-broadcast the asset: previews waiting for this clip's proxy retry the poster
+        onPoster: () => void update(ctx, asset.id, {}),
       }),
     )
   },

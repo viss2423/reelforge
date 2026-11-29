@@ -23,6 +23,7 @@ import {
 } from '@reelforge/core'
 import { z, type ZodType } from 'zod'
 import { auth } from './auth.ts'
+import type { RemoteAccess, RemotePair, UpdatesInfo } from './host.ts'
 import {
   ConflictBody,
   Device,
@@ -35,7 +36,6 @@ import {
   SoundBeats,
   SoundPreviewInfo,
   SystemWire,
-  toSystemInfo,
   Trends,
   type TrendSettings,
   type SystemInfo,
@@ -43,6 +43,7 @@ import {
   UploadStatus,
   type Packs,
 } from './schemas.ts'
+import { toSystemInfo } from './system.ts'
 
 /** Manifests may arrive as an array or keyed by pack id; the app always sees an array. */
 const normalizePacks = (wire: PacksWire): Packs => ({
@@ -464,6 +465,24 @@ export class ApiClient {
   /** Partial update: auto-publish, niches, source toggles. */
   setTrendSettings(settings: Partial<TrendSettings>): Promise<TrendSettings> {
     return this.request('PUT', '/api/trends/settings', { body: settings })
+  }
+
+  /* ---------------------------------------------------------------- host: remote access, updates */
+
+  remote(signal?: AbortSignal): Promise<RemoteAccess> {
+    return this.request('GET', '/api/remote', { signal })
+  }
+  pairRemote(): Promise<RemotePair> {
+    return this.request('POST', '/api/remote/pair')
+  }
+  updates(signal?: AbortSignal): Promise<UpdatesInfo> {
+    return this.request('GET', '/api/updates', { signal })
+  }
+  setUpdates(enabled: boolean): Promise<{ enabled: boolean }> {
+    return this.request('PUT', '/api/updates', { body: { enabled } })
+  }
+  checkUpdates(): Promise<{ started: boolean }> {
+    return this.request('POST', '/api/updates/check')
   }
 
   /* ---------------------------------------------------------------- URLs for media elements */

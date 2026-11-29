@@ -2,17 +2,29 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { api, auth } from '@/api/index.ts'
+import { idbPersistStorage, persistQueryCache, restoreQueryCache } from '@/api/persist.ts'
 import { createQueryClient } from '@/api/queries.ts'
 import { routes } from './routes.tsx'
 
 const router = createBrowserRouter(routes)
 
-// A 401 anywhere means the token was revoked or expired: drop it; RequireAuth re-pairs.
-api.onUnauthorized = () => auth.clear()
+// A 401 anywhere means the token was revoked or expired: drop it (and the cached server
+// state of the host it belonged to); RequireAuth re-pairs.
+api.onUnauthorized = () => {
+  auth.clear()
+  void idbPersistStorage.clear()
+}
+
+/** The app's query client, warmed from (and persisted to) IndexedDB. */
+const createAppQueryClient = () => {
+  const qc = createQueryClient()
+  void restoreQueryCache(qc).finally(() => persistQueryCache(qc))
+  return qc
+}
 
 /** App root: server-state cache + router. */
 export function App() {
-  const [queryClient] = useState(createQueryClient)
+  const [queryClient] = useState(createAppQueryClient)
   return (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

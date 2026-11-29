@@ -577,8 +577,12 @@ export function parseMoov(moov: Uint8Array): Mp4Info {
   }
 }
 
-/** How much to read up-front: faststart proxies have their moov in the first few tens of KB. */
-const HEAD_PROBE = 256 * 1024
+/**
+ * How much to read up-front. A faststart proxy keeps `moov` first, at ~4 KB plus ~8 bytes
+ * per sample (≈ 40 KB for a minute at 30 fps), so 64 KB covers most clips in one read over a
+ * slow link; a longer clip costs exactly one more read for the rest of the box.
+ */
+export const HEAD_PROBE = 64 * 1024
 
 /**
  * Locate and parse the `moov` box using as few range reads as possible:
@@ -608,10 +612,8 @@ export async function readMp4Info(src: ByteSource, signal?: AbortSignal): Promis
       size = size32 === 0 ? fileSize - at : size32
     }
     if (type === 'moov') {
-      const bytes =
-        at + size <= head.byteLength
-          ? head.subarray(at, at + size)
-          : await src.read(at, size, signal)
+      if (!Number.isFinite(size)) throw new Mp4Error('truncated moov box')
+      const bytes = await boxBytes(src, head, at, size, signal)
       if (bytes.byteLength < size) throw new Mp4Error('truncated moov box')
       return parseMoov(bytes)
     }
@@ -620,6 +622,27 @@ export async function readMp4Info(src: ByteSource, signal?: AbortSignal): Promis
     at += size
   }
   throw new Mp4Error('no moov box found')
+}
+
+/**
+ * Bytes [at, at+size) of the file: from the head read when it covers them, else only the
+ * missing tail is fetched (the head's part is reused, never downloaded twice).
+ */
+async function boxBytes(
+  src: ByteSource,
+  head: Uint8Array,
+  at: number,
+  size: number,
+  signal: AbortSignal | undefined,
+): Promise<Uint8Array> {
+  if (at + size <= head.byteLength) return head.subarray(at, at + size)
+  if (at >= head.byteLength) return src.read(at, size, signal)
+  const have = head.subarray(at)
+  const rest = await src.read(head.byteLength, size - have.byteLength, signal)
+  const out = new Uint8Array(have.byteLength + rest.byteLength)
+  out.set(have, 0)
+  out.set(rest, have.byteLength)
+  return out
 }
 
 /* ------------------------------------------------------------------ lookups */

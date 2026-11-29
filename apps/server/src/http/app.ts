@@ -10,6 +10,7 @@ import Fastify, { LogController, type FastifyInstance, type FastifyServerOptions
 import { tokenFromRequest } from '../auth/index.ts'
 import type { AppDeps } from './deps.ts'
 import { errorHandler } from './errors.ts'
+import { adminRoutes } from './routes/admin.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
@@ -17,6 +18,7 @@ import { mediaRoutes } from './routes/media.ts'
 import { musicRoutes } from './routes/music.ts'
 import { packRoutes } from './routes/packs.ts'
 import { projectRoutes } from './routes/projects.ts'
+import { remoteRoutes } from './routes/remote.ts'
 import { systemRoutes } from './routes/system.ts'
 import { trendRoutes } from './routes/trends.ts'
 import { webRoutes } from './routes/web.ts'
@@ -36,7 +38,10 @@ const COMPRESSIBLE =
   /^(?:text\/|application\/(?:json|javascript|manifest\+json|xml)|image\/svg\+xml)/
 
 export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
-  const options: FastifyServerOptions & { https?: import('node:tls').SecureContextOptions } = {
+  const options: FastifyServerOptions & {
+    https?: import('node:tls').SecureContextOptions & { allowHTTP1?: boolean }
+    http2?: boolean
+  } = {
     loggerInstance: deps.log,
     logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 1024 * 1024,
@@ -45,9 +50,19 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
     requestTimeout: 0,
     return503OnClosing: true,
     routerOptions: { ignoreTrailingSlash: true, maxParamLength: 512 },
-    ...(deps.https ? { https: { ...deps.https, minVersion: 'TLSv1.2' } } : {}),
+    // HTTP/2 over TLS (ALPN h2) with HTTP/1.1 fallback: one connection per phone instead of
+    // six, header compression, and a single TLS handshake to redo after a mobile radio drop.
+    // WebSocket upgrades (and old clients) use HTTP/1.1 on the same port.
+    ...(deps.https
+      ? {
+          https: { ...deps.https, minVersion: 'TLSv1.2', allowHTTP1: true },
+          ...(deps.http2 === false ? {} : { http2: true }),
+        }
+      : {}),
   }
-  const app = Fastify(options) as unknown as FastifyInstance
+  // The HTTP/2 server type differs from the HTTP/1 one only in raw request/reply classes, which
+  // the routes do not touch beyond what both share.
+  const app = Fastify(options as FastifyServerOptions) as unknown as FastifyInstance
   app.decorateRequest('device', null)
   app.setErrorHandler(errorHandler)
 
@@ -93,6 +108,8 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   })
 
   authRoutes(app, deps)
+  adminRoutes(app, deps)
+  remoteRoutes(app, deps)
   systemRoutes(app, deps)
   projectRoutes(app, deps)
   mediaRoutes(app, deps)

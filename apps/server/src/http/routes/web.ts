@@ -55,7 +55,10 @@ export const webRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       const file = resolveInside(dist, rel)
       if (file) {
         try {
-          return await sendFile(req, reply, file, { cache: webCachePolicy(rel) })
+          return await sendFile(req, reply, file, {
+            cache: webCachePolicy(rel),
+            precompressed: true,
+          })
         } catch {
           // not a file of the build: fall through to the SPA shell / 404
         }
@@ -63,6 +66,9 @@ export const webRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     }
     // Client-side routes (/editor/abc) get the app shell; missing assets stay 404.
     if (path.extname(rel) !== '' || !wantsHtml(req)) throw notFound('file')
-    return sendFile(req, reply, path.join(dist, 'index.html'), { cache: 'revalidate' })
+    return sendFile(req, reply, path.join(dist, 'index.html'), {
+      cache: 'revalidate',
+      precompressed: true,
+    })
   })
 }

@@ -33,6 +33,8 @@ export interface HarnessOptions {
   packsUrl?: string
   chunkSize?: number
   heartbeatMs?: number
+  /** Extra AppDeps (build, updates, requestRestart). */
+  deps?: Partial<Parameters<typeof buildApp>[0]>
 }
 
 export const UPLOAD_CHUNK = 1024
@@ -84,6 +86,7 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
     urls: () => ['https://192.168.1.10:8443', 'https://localhost:8443'],
     tailscale: async () => ({ installed: false, running: false, ips: [] }),
     ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
+    ...opts.deps,
   })
   await app.ready()
   const { token, deviceId } = auth.issue('Test phone')

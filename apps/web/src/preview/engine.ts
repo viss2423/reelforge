@@ -42,7 +42,7 @@ import { poolKey, SourcePool } from './media/pool.ts'
 import { createMediaStats, type PixelSource } from './media/source.ts'
 import { hasWebCodecs, WebCodecsSource } from './media/webcodecs.ts'
 import { AdaptiveQuality, type QualityMode } from './quality.ts'
-import { TextLayer } from './text/textLayer.ts'
+import type { TextLayer } from './text/textLayer.ts'
 import {
   BACKGROUND_BLUR_PX,
   computeFill,
@@ -83,13 +83,29 @@ function deviceBudget(): {
 
 const asLayerSource = (src: PixelSource): LayerSource | undefined => src.info
 
+/** Whether anything would be drawn by the text layer (text clips or captions). */
+export const projectHasText = (p: Project): boolean =>
+  (p.captions?.enabled !== false && (p.captions?.words.length ?? 0) > 0) ||
+  p.tracks.some((t) => t.kind === 'text' && !t.hidden && t.clips.length > 0)
+
+/** A video whose proxy is not made yet (it will be: pending/processing). */
+const proxyPending = (a: Asset): boolean =>
+  a.kind === 'video' && (a.proxy === 'pending' || a.proxy === 'processing')
+
 class Engine implements PreviewEngine {
   readonly #canvas: HTMLCanvasElement
   readonly #opts: PreviewEngineOptions
   readonly #gl: WebGL2RenderingContext
   #comp: Compositor | undefined
   #luts: LutStore | undefined
-  readonly #text: TextLayer | undefined
+  /**
+   * libass text layer, created on the first project that has text or captions: JASSUB's
+   * worker, ~2 MB WASM and default font (≈ 1 MB over the wire, 15–30 MB of memory) are not
+   * loaded for footage-only edits.
+   */
+  #text: TextLayer | undefined
+  #textLoading: Promise<void> | undefined
+  #textUnavailable = false
   readonly #audio: AudioEngine
   #overlayToken = 0
   readonly #files: MediaFiles
@@ -175,14 +191,6 @@ class Engine implements PreviewEngine {
     this.#audio.onUnlock = () => {
       if (this.#playing && !this.#waiting) this.#startClock(this.#time)
     }
-    let text: TextLayer | undefined
-    try {
-      text = new TextLayer(canvas, { fonts: opts.fonts, ...opts.jassub })
-    } catch {
-      // no Worker/WASM/OffscreenCanvas: video still previews, text is unavailable
-      text = undefined
-    }
-    this.#text = text
     this.stats = {
       fps: 0,
       frameMs: 0,
@@ -229,10 +237,35 @@ class Engine implements PreviewEngine {
 
   /* ------------------------------------------------------------------ model */
 
+  /**
+   * URL to decode an asset from: the proxy once ready. While a video's proxy is still being
+   * made there is none — streaming the (often 4K, ~60 Mb/s) original to a phone on mobile
+   * data would cost far more than waiting; visuals show the poster meanwhile
+   * ({@link #posterOf}) and switch over when the 'asset' event marks the proxy ready.
+   */
   #assetUrl(assetId: string): string | undefined {
     const a = this.#assets[assetId]
     if (!a) return undefined
+    if (proxyPending(a)) return undefined
     return this.#opts.mediaUrl(a.id, a.proxy === 'ready' ? 'proxy' : 'original')
+  }
+
+  /**
+   * Poster stand-in for a video whose proxy is pending. The host publishes the poster early
+   * in its thumbnails job and re-sends the asset then; a request made before that fails
+   * quietly and is retried on that asset event.
+   */
+  #posterOf(assetId: string): string | undefined {
+    const a = this.#assets[assetId]
+    if (!a || !proxyPending(a) || !a.hasVideo || a.thumbnails === 'failed') return undefined
+    return this.#opts.posterUrl?.(a.id)
+  }
+
+  /** True when a clip's media is a video still waiting for its proxy (never stalls playback). */
+  #waitingForProxy(clip: VisualClip): boolean {
+    if (clip.type === 'sticker') return false
+    const a = this.#assets[clip.assetId]
+    return !!a && proxyPending(a)
   }
 
   #clipUrl(clip: VisualClip): string | undefined {
@@ -244,6 +277,11 @@ class Engine implements PreviewEngine {
   }
 
   #openSource(clip: VisualClip, previous: PixelSource | undefined): PixelSource | null {
+    const poster = clip.type === 'sticker' ? undefined : this.#posterOf(clip.assetId)
+    if (poster) {
+      this.#sourceUrls.set(poolKey(clip), poster)
+      return previous ? null : new ImageSource(poster, this.#images)
+    }
     const url = this.#clipUrl(clip)
     if (!url) return null
     this.#sourceUrls.set(poolKey(clip), url)
@@ -301,7 +339,9 @@ class Engine implements PreviewEngine {
       const keep = new Set<string>()
       for (const [key, url] of this.#sourceUrls) {
         const assetId = key.slice(key.indexOf('|') + 1)
-        const now = this.#assets[assetId] ? this.#assetUrl(assetId) : url
+        const now = this.#assets[assetId]
+          ? (this.#posterOf(assetId) ?? this.#assetUrl(assetId))
+          : url
         if (now === url) keep.add(key)
       }
       if (keep.size !== this.#sourceUrls.size) {
@@ -360,8 +400,38 @@ class Engine implements PreviewEngine {
     this.#rebuildVoices()
   }
 
+  /** Load and create the text layer (once), then show the current project's text. */
+  #ensureText(): void {
+    if (this.#text || this.#textLoading || this.#textUnavailable || this.#destroyed) return
+    this.#textLoading = import('./text/textLayer.ts').then(
+      ({ TextLayer }) => {
+        this.#textLoading = undefined
+        if (this.#destroyed) return
+        try {
+          this.#text = new TextLayer(this.#canvas, {
+            fonts: this.#opts.fonts,
+            ...this.#opts.jassub,
+          })
+        } catch {
+          // no Worker/WASM/OffscreenCanvas: video still previews, text is unavailable
+          this.#textUnavailable = true
+          return
+        }
+        this.#scheduleAss()
+        this.#invalidate()
+      },
+      () => {
+        // chunk failed to load (offline before it was cached): retry on the next text edit
+        this.#textLoading = undefined
+      },
+    )
+  }
+
   #scheduleAss(): void {
-    if (!this.#text) return
+    if (!this.#text) {
+      if (this.#project && projectHasText(this.#project)) this.#ensureText()
+      return
+    }
     clearTimeout(this.#assTimer)
     this.#assTimer = setTimeout(() => {
       const p = this.#project
@@ -644,7 +714,8 @@ class Engine implements PreviewEngine {
     if (!clip) return
     const src = this.#pool.get(clip)
     if (!src) {
-      this.#complete = false
+      // a clip still waiting for its proxy (and poster) is skipped, not waited for
+      if (!this.#waitingForProxy(clip)) this.#complete = false
       return
     }
     const info = asLayerSource(src)

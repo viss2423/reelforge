@@ -1,7 +1,8 @@
 /**
- * Editing proxies: ≤ 960 px on the long side, H.264 yuv420p, GOP 15 without B-frames (every
- * half second is a keyframe → instant seeking/scrubbing on phones), AAC 128k 48 kHz stereo,
- * `+faststart`, HDR tone-mapped to SDR BT.709, rotation baked in, VFR made CFR.
+ * Editing proxies: ≤ 640 px on the long side, H.264 yuv420p at ~0.8 Mb/s (peak 1.2), GOP 30
+ * without B-frames (a keyframe every second → fast seeking/scrubbing on phones), AAC 96k
+ * 48 kHz stereo, `+faststart`, HDR tone-mapped to SDR BT.709, rotation baked in, VFR made
+ * CFR. About 6.5 MB per minute: a phone on mobile data streams it comfortably.
  *
  * Measured on the reference host (Ryzen 7 8840U / 780M): 1080×1920 H.264 → ~6.5× realtime;
  * 2160×3840 HEVC 10-bit HLG → ~1.5× realtime (decode-bound; hardware decode is used for
@@ -14,7 +15,14 @@ import { FFMPEG_BASE, run } from './ffmpeg.ts'
 import { BT709_TAGS, fitEven, proxyEncoders, tonemapFilter, type VideoEncoder } from './filters.ts'
 import type { MediaInfo } from './probe.ts'
 
-export const PROXY_MAX_LONG_SIDE = 960
+export const PROXY_MAX_LONG_SIDE = 640
+/**
+ * Long side of AI matte preview masks: the former proxy size. Gray masks compress to little,
+ * and a soft edge upscaled from 640 px shows on the subject outline.
+ */
+export const MATTE_PREVIEW_LONG_SIDE = 960
+/** Proxy audio bitrate (preview only; the export always reads the original). */
+export const PROXY_AUDIO_BITRATE = '96k'
 /** Pixel count above which hardware decoding pays off (see module docs). */
 const HW_DECODE_MIN_PIXELS = 1920 * 1080 * 1.5
 
@@ -55,7 +63,18 @@ export const proxyArgs = (
   // made the audio the slowest stream of a proxy job (a 60 s clip: ~5 s of AAC vs ~3 s for
   // decode + scale + GPU encode).
   if (info.audioStreamIndex !== undefined)
-    args.push('-c:a', 'aac', '-aac_coder', 'fast', '-b:a', '128k', '-ar', '48000', '-ac', '2')
+    args.push(
+      '-c:a',
+      'aac',
+      '-aac_coder',
+      'fast',
+      '-b:a',
+      PROXY_AUDIO_BITRATE,
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+    )
   args.push(
     '-sn',
     '-dn',

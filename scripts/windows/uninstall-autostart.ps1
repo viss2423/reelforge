@@ -37,6 +37,11 @@ if ($task -and $PSCmdlet.ShouldProcess($TaskName, 'Stop and unregister scheduled
   if ($task.State -eq 'Running') { Stop-ScheduledTask -TaskName $TaskName }
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
+foreach ($extra in 'ReelForge-Update', 'ReelForge-Backup') {
+  if ((Get-ScheduledTask -TaskName $extra -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess($extra, 'Unregister scheduled task')) {
+    Unregister-ScheduledTask -TaskName $extra -Confirm:$false
+  }
+}
 
 $rules = @(Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue)
 if ($rules.Count -gt 0 -and $PSCmdlet.ShouldProcess("firewall group $RuleGroup", "Remove $($rules.Count) rule(s)")) {

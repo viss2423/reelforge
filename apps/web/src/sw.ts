@@ -7,16 +7,18 @@
  *   offline; navigations fall back to the cached index.html.
  * - Pack files (`/api/packs/files/*`: LUTs, stickers, fonts, thumbs) are content-addressed
  *   and immutable → cache-first.
- * - Everything else under `/api/*` (JSON, media, proxies, exports, WebSocket) is NEVER
- *   cached: it is live editing state or multi-GB media that would blow the storage quota
- *   and break HTTP Range streaming.
+ * - Preview proxies (`/api/assets/:id/proxy`, small and immutable) are kept in a capped LRU
+ *   cache filled by one background download per file (lib/proxyCache.ts), so reopening a
+ *   project on mobile data — or offline — costs no proxy bytes.
+ * - Everything else under `/api/*` (JSON, originals, exports, WebSocket) is NEVER cached:
+ *   it is live editing state or multi-GB media that would blow the storage quota.
  *
  * Web Share Target: Android shares (`POST /share-target`, multipart) are intercepted here,
  * the files are parked in IndexedDB (no reading into memory: File objects are stored as
  * blobs) and the app is opened at `/share-target?id=…` to run the import flow.
  */
 import { clientsClaim } from 'workbox-core'
-import { ExpirationPlugin } from 'workbox-expiration'
+import { CacheExpiration, ExpirationPlugin } from 'workbox-expiration'
 import {
   cleanupOutdatedCaches,
   createHandlerBoundToURL,
@@ -24,6 +26,7 @@ import {
 } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
+import { isProxyUrl, ProxyCache } from '@/lib/proxyCache.ts'
 import { putSharedBatch } from '@/lib/shareInbox.ts'
 
 declare const self: ServiceWorkerGlobalScope
@@ -48,6 +51,34 @@ registerRoute(
     plugins: [new ExpirationPlugin({ maxEntries: 600, purgeOnQuotaError: true })],
   }),
 )
+
+const PROXY_CACHE = 'rf-proxies'
+/** ~40 proxies (≈ 6.5 MB per minute each) and 30 days unused; quota errors purge the cache. */
+const proxyExpiration = new CacheExpiration(PROXY_CACHE, {
+  maxEntries: 40,
+  maxAgeSeconds: 30 * 24 * 3600,
+})
+const proxies = new ProxyCache({
+  cache: () => caches.open(PROXY_CACHE),
+  fetch: (input, init) => fetch(input, init),
+  touch: async (url) => {
+    await proxyExpiration.updateTimestamp(url)
+    await proxyExpiration.expireEntries()
+  },
+  saveData: () =>
+    (self.navigator as WorkerNavigator & { connection?: { saveData?: boolean } }).connection
+      ?.saveData === true,
+})
+
+const handleProxy = async (event: FetchEvent): Promise<Response> => {
+  try {
+    return await proxies.handle(event.request, (p) => event.waitUntil(p))
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'QuotaExceededError')
+      await caches.delete(PROXY_CACHE)
+    return fetch(event.request)
+  }
+}
 
 /** Handles the Web Share Target POST and redirects into the app's import flow. */
 const handleShare = async (request: Request): Promise<Response> => {
@@ -75,6 +106,12 @@ self.addEventListener('fetch', (event) => {
     url.pathname === '/share-target'
   ) {
     event.respondWith(handleShare(event.request))
+  } else if (
+    event.request.method === 'GET' &&
+    url.origin === self.location.origin &&
+    isProxyUrl(url)
+  ) {
+    event.respondWith(handleProxy(event))
   }
 })
 

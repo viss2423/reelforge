@@ -8,7 +8,8 @@ import type { Server as HttpsServer } from 'node:https'
 import type { FastifyInstance } from 'fastify'
 import { sharedLlm, shutdownLlms } from './ai/llm/index.ts'
 import { AuthService } from './auth/index.ts'
-import { type Config, dataPaths, ensureDataPaths } from './config.ts'
+import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
+import { type Config, dataPaths, ensureDataPaths, REPO_ROOT } from './config.ts'
 import type { DataPaths } from './contracts.ts'
 import { SqliteStore } from './db/store.ts'
 import { buildApp } from './http/app.ts'
@@ -28,6 +29,7 @@ import { PacksService } from './packs/service.ts'
 import { detectToolchain, type EncoderCache, type PlatformToolchain } from './toolchain.ts'
 import type { LlmPort } from './trends/llm-port.ts'
 import { TrendsService, trendsJob, type TrendsSettings } from './trends/service.ts'
+import { UpdateService, type UpdateSettings } from './update/service.ts'
 
 /**
  * Listens and returns the bound port. The default host '::' is dual stack: `localhost`
@@ -51,6 +53,8 @@ const INTERFACE_POLL_MS = 30_000
 
 export interface ServerHandle {
   config: Config
+  /** Commit this server runs. */
+  build: BuildInfo
   paths: DataPaths
   tools: PlatformToolchain
   store: SqliteStore
@@ -78,6 +82,8 @@ export interface StartOptions {
   llm?: LlmPort
   /** Don't schedule trend refreshes (tests). Manual refreshes still work. */
   scheduleTrends?: boolean
+  /** A loopback `POST /api/admin/restart` arrived (index.ts drains and exits with 75). */
+  onRestart?: () => void
 }
 
 const TRENDS_SETTINGS_KEY = 'trends.settings'
@@ -214,14 +220,38 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
 
     let httpsPort = config.httpsPort
     const portSuffix = (): string => (httpsPort === 443 ? '' : `:${httpsPort}`)
+    // The MagicDNS name (in the certificate already) is THE address to use from anywhere:
+    // it comes first. Refreshed with the interface poll (the tailnet name can change).
+    let magicDns = (await detectTailscale()).dnsName
+    const tsPoll = setInterval(() => {
+      void detectTailscale().then((ts) => {
+        magicDns = ts.dnsName
+      })
+    }, INTERFACE_POLL_MS)
+    tsPoll.unref()
+    cleanup.push(() => clearInterval(tsPoll))
     const urls = (): string[] => [
+      ...(magicDns ? [`https://${magicDns}${portSuffix()}`] : []),
       ...httpsUrls(httpsPort),
       ...(config.mdns ? [`https://${MDNS_NAME}${portSuffix()}`] : []),
       `https://${hostname}.local${portSuffix()}`,
       `https://localhost${portSuffix()}`,
     ]
+    const build = detectServerBuild(REPO_ROOT)
+    log.info({ build }, 'build')
     const app = await buildApp({
       version: config.version,
+      build,
+      webBuild: webBuildReader(config.webDist),
+      updates: new UpdateService({
+        dataDir: paths.root,
+        root: REPO_ROOT,
+        settings: {
+          get: () => store.getSetting<UpdateSettings>('updates.settings'),
+          set: (v) => store.setSetting('updates.settings', v),
+        },
+      }),
+      ...(opts.onRestart ? { requestRestart: opts.onRestart } : {}),
       webDist: config.webDist,
       paths,
       tools,
@@ -236,6 +266,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       urls,
       tailscale: () => detectTailscale(),
       https: { key: tls.key, cert: tls.cert },
+      http2: config.http2,
     })
     cleanup.push(() => app.close())
     httpsPort = await listen(app, config.httpsPort, config.host)
@@ -265,6 +296,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     let closing: Promise<void> | undefined
     return {
       config,
+      build,
       paths,
       tools,
       store,

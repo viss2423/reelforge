@@ -5,9 +5,9 @@
  * Project routes run the real core ops (createProject/insert*, applyTemplate, buildAss).
  */
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { gunzipSync } from 'node:zlib'
+import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib'
 import type { Asset, Job, JobKind, Project, ServerEvent } from '@reelforge/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { JobDefinition } from '../../src/contracts.ts'
@@ -804,6 +804,55 @@ describe('web app serving', () => {
     // Malformed percent-encoding is rejected by the router itself.
     expect((await h.app.inject({ url: '/%E0%A4%A' })).statusCode).toBe(400)
     expect((await h.app.inject({ url: '/api/nope', headers: html })).statusCode).toBe(404)
+  })
+
+  it('sends the precompressed .br of a build file when it is fresh and accepted', async () => {
+    const js = path.join(dist, 'assets', 'pre-abc.js')
+    const body = `console.log(${'2+'.repeat(900)}2)`
+    await writeFile(js, body)
+    await writeFile(`${js}.br`, brotliCompressSync(Buffer.from(body)))
+    h = await makeApp({ webDist: dist })
+    const br = await h.app.inject({
+      url: '/assets/pre-abc.js',
+      headers: { 'accept-encoding': 'gzip, deflate, br' },
+    })
+    expect(br.statusCode).toBe(200)
+    expect(br.headers['content-encoding']).toBe('br')
+    expect(br.headers.vary).toContain('accept-encoding')
+    expect(br.headers['content-type']).toBe('text/javascript; charset=utf-8')
+    expect(brotliDecompressSync(br.rawPayload).toString()).toBe(body)
+    expect(String(br.headers.etag)).toMatch(/-br"$/)
+    // revalidation of the br variant
+    const again = await h.app.inject({
+      url: '/assets/pre-abc.js',
+      headers: { 'accept-encoding': 'br', 'if-none-match': String(br.headers.etag) },
+    })
+    expect(again.statusCode).toBe(304)
+    // no br → on-the-fly gzip of the original; br;q=0 is a refusal
+    for (const enc of ['gzip', 'br;q=0, gzip']) {
+      const gz = await h.app.inject({
+        url: '/assets/pre-abc.js',
+        headers: { 'accept-encoding': enc },
+      })
+      expect(gz.headers['content-encoding']).toBe('gzip')
+      expect(gunzipSync(gz.rawPayload).toString()).toBe(body)
+    }
+    // ranges always address the identity bytes
+    const range = await h.app.inject({
+      url: '/assets/pre-abc.js',
+      headers: { 'accept-encoding': 'br', range: 'bytes=0-6' },
+    })
+    expect(range.statusCode).toBe(206)
+    expect(range.body).toBe('console')
+    // a .br older than its file (stale build) is ignored: the new file is sent
+    await writeFile(js, `${body};`)
+    const later = new Date(Date.now() + 60_000)
+    await utimes(js, later, later)
+    const stale = await h.app.inject({
+      url: '/assets/pre-abc.js',
+      headers: { 'accept-encoding': 'br' },
+    })
+    expect(brotliDecompressSync(stale.rawPayload).toString()).toBe(`${body};`)
   })
 
   it('shows a placeholder page when the web app has not been built', async () => {

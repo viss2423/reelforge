@@ -130,6 +130,10 @@ installing Tailscale) and shows them in Settings. Pair through
 `https://<machine>.<tailnet>.ts.net:8443` exactly as on the LAN; nothing is exposed to the
 internet.
 
+Settings → **Remote access** shows that address with a QR code: install the app from it
+once and it works at home and on mobile data. What makes remote editing fast, how the host
+updates itself and how to keep it always on: [docs/remote.md](docs/remote.md).
+
 ## Configuration
 
 Environment variables (all optional):
@@ -138,6 +142,7 @@ Environment variables (all optional):
 | -------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
 | `REELFORGE_DATA`                                         | `~/.reelforge`            | Projects, media, exports, models, certificates                                       |
 | `REELFORGE_HTTPS_PORT` / `REELFORGE_HTTP_PORT`           | `8443` / `8080`           | Ports                                                                                |
+| `REELFORGE_HTTP2`                                        | `1`                       | HTTP/2 (with HTTP/1.1 fallback) on the HTTPS port                                    |
 | `HOST`                                                   | `::`                      | Bind address (`::` = IPv6 and IPv4; falls back to `0.0.0.0` without IPv6)            |
 | `FFMPEG_PATH`                                            | auto                      | FFmpeg binary or directory                                                           |
 | `MDNS`                                                   | off                       | Answer `reelforge.local` on the LAN                                                  |

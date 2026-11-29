@@ -13,7 +13,7 @@
  */
 import { spawn } from 'node:child_process'
 import { fitEven } from '../../media/filters.ts'
-import { PROXY_MAX_LONG_SIDE } from '../../media/proxy.ts'
+import { MATTE_PREVIEW_LONG_SIDE } from '../../media/proxy.ts'
 import { CancelledError, ToolError } from '../proc.ts'
 
 export interface MatteWriterOptions {
@@ -32,7 +32,7 @@ export interface MatteWriterOptions {
 
 /** FFmpeg argv for the writer (pure; unit-tested). */
 export const matteWriterArgs = (o: Omit<MatteWriterOptions, 'ffmpeg' | 'signal'>): string[] => {
-  const p = fitEven(o.width, o.height, PROXY_MAX_LONG_SIDE)
+  const p = fitEven(o.width, o.height, MATTE_PREVIEW_LONG_SIDE)
   const input = [
     '-hide_banner',
     '-nostdin',

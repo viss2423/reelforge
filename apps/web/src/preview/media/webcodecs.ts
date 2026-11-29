@@ -16,6 +16,7 @@
  */
 import { frameRankAt, type Mp4Track, type SampleTable } from './mp4.ts'
 import { planDecode, type DecodePlan, type DecodeRun } from './decodePlan.ts'
+import { SampleFetcher } from './prefetch.ts'
 import type { MediaFile } from './mediaFile.ts'
 import type { FrameHandle, MediaStats, PixelSource, SourceInfo } from './source.ts'
 
@@ -31,14 +32,6 @@ const AHEAD = 6
 const STEP_AHEAD = 2
 /** How long a paused seek waits for the target frame before flushing the decoder (ms). */
 const OUTPUT_WAIT_MS = 12
-/** Samples fetched per byte-range request beyond the wanted one (≈ two GOPs). */
-const FETCH_SAMPLES = 30
-
-interface ByteWindow {
-  /** File offset of data[0]. */
-  start: number
-  data: Uint8Array
-}
 
 /** Is WebCodecs video decoding available in this browser? */
 export const hasWebCodecs = (): boolean =>
@@ -65,7 +58,7 @@ export class WebCodecsSource implements PixelSource {
   #pumping = false
   #again = false
   #closed = false
-  #bytes: ByteWindow | undefined
+  #fetcher: SampleFetcher | undefined
   #version = 0
   /** Timestamp of the latest output since the last reset (in-flight detection). */
   #lastOut = Number.NEGATIVE_INFINITY
@@ -102,6 +95,7 @@ export class WebCodecsSource implements PixelSource {
       this.#track = v
       this.#samples = v.samples
       this.#config = config
+      this.#fetcher = new SampleFetcher(v.samples, this.#file.source, this.#stats)
       this.#decoder = new VideoDecoder({
         output: (f) => this.#onFrame(f),
         error: (e) => this.#fail(e),
@@ -243,7 +237,7 @@ export class WebCodecsSource implements PixelSource {
       if (this.#again) return
       // back-pressure: let the decoder drain before queueing more
       if (this.#frames.length + dec.decodeQueueSize >= HOLD && this.#playing) return
-      const data = await this.#sampleBytes(i)
+      const data = await this.#fetcher!.bytes(i, this.#playing)
       if (gen !== this.#gen || this.#closed) return
       dec.decode(
         new EncodedVideoChunk({
@@ -285,29 +279,6 @@ export class WebCodecsSource implements PixelSource {
     })
   }
 
-  /** Bytes of sample i, fetching a window of upcoming samples in one range request. */
-  async #sampleBytes(i: number): Promise<Uint8Array> {
-    const s = this.#samples!
-    const off = s.offset[i]!
-    const size = s.size[i]!
-    const w = this.#bytes
-    if (w && off >= w.start && off + size <= w.start + w.data.byteLength) {
-      return w.data.subarray(off - w.start, off - w.start + size)
-    }
-    const last = Math.min(s.count - 1, i + FETCH_SAMPLES)
-    let start = off
-    let end = off + size
-    for (let k = i; k <= last; k++) {
-      const o = s.offset[k]!
-      if (o < start) start = o
-      if (o + s.size[k]! > end) end = o + s.size[k]!
-    }
-    const data = await this.#file.source.read(start, end - start)
-    this.#stats.bytesFetched += data.byteLength
-    this.#bytes = { start, data }
-    return data.subarray(off - start, off - start + size)
-  }
-
   close(): void {
     if (this.#closed) return
     this.#closed = true
@@ -317,7 +288,7 @@ export class WebCodecsSource implements PixelSource {
       this.#stats.activeDecoders--
       if (this.#decoder.state !== 'closed') this.#decoder.close()
     }
-    this.#bytes = undefined
+    this.#fetcher?.close()
   }
 
   /** @internal for stats overlays */

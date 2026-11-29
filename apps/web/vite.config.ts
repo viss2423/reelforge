@@ -1,15 +1,49 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import { defineConfig, type UserConfig } from 'vite'
+import { defineConfig, type Plugin, type UserConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { pwaManifest } from './pwa-manifest.ts'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string
 }
+
+/**
+ * Commit the bundle is built from: REELFORGE_BUILD_SHA (deploy script), else git, else 'dev'.
+ * Written to dist/build.json too; the server reports it so installed PWAs can tell that a
+ * newer build is being served and offer "Update available".
+ */
+const build = ((): { sha: string; date: string } => {
+  const env = process.env.REELFORGE_BUILD_SHA
+  if (env && /^[0-9a-f]{7,40}$/i.test(env))
+    return { sha: env.slice(0, 12).toLowerCase(), date: process.env.REELFORGE_BUILD_DATE ?? '' }
+  const git = (args: string[]): string =>
+    execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  try {
+    return {
+      sha: git(['rev-parse', 'HEAD']).slice(0, 12),
+      date: git(['log', '-1', '--format=%cI']),
+    }
+  } catch {
+    return { sha: 'dev', date: '' }
+  }
+})()
+
+const buildInfo = (): Plugin => ({
+  name: 'reelforge-build-info',
+  apply: 'build',
+  generateBundle() {
+    this.emitFile({
+      type: 'asset',
+      fileName: 'build.json',
+      source: JSON.stringify({ ...build, version: pkg.version }),
+    })
+  },
+})
 
 /** Backend the dev server proxies `/api` (HTTP + WebSocket) to. */
 const apiTarget = process.env.REELFORGE_API ?? 'https://localhost:8443'
@@ -28,8 +62,11 @@ const config: UserConfig = {
   },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_BUILD__: JSON.stringify(build.sha),
+    __APP_BUILD_DATE__: JSON.stringify(build.date),
   },
   plugins: [
+    buildInfo(),
     react(),
     // React Compiler (stable Babel build): automatic memoisation keeps the editor's
     // re-render cost proportional to what actually changed.
@@ -44,10 +81,15 @@ const config: UserConfig = {
       manifest: pwaManifest,
       injectManifest: {
         // Only the Latin Inter subset is precached; the others load on demand (unicode-range).
+        // + the modern libass WASM (text preview offline); the legacy (non-SIMD) worker is
+        // only for old browsers and is fetched on demand there instead of precached.
         globPatterns: [
           '**/*.{js,css,html,svg,png,webmanifest}',
           'fonts/inter-latin-wght-normal.woff2',
+          'assets/jassub-worker-modern-*.wasm',
         ],
+        globIgnores: ['assets/jassub-worker-!(modern)*'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       devOptions: { enabled: false },
     }),
@@ -70,5 +112,19 @@ const config: UserConfig = {
     target: 'es2023',
     sourcemap: true,
     reportCompressedSize: true,
+    rolldownOptions: {
+      output: {
+        // React, the router and TanStack Query in one long-lived chunk: deploys rarely change
+        // it, so a phone re-downloads only the app's own chunks after an update.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor',
+              test: /[/\\]node_modules[/\\](?:react|react-dom|scheduler|react-router|@tanstack[/\\][^/\\]+)[/\\]/,
+            },
+          ],
+        },
+      },
+    },
   },
 }

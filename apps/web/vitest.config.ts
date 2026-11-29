@@ -9,6 +9,8 @@ export default defineConfig({
   },
   define: {
     __APP_VERSION__: JSON.stringify('0.0.0-test'),
+    __APP_BUILD__: JSON.stringify('test00000000'),
+    __APP_BUILD_DATE__: JSON.stringify(''),
   },
   test: {
     projects: [

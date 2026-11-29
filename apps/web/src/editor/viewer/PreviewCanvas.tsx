@@ -59,6 +59,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     try {
       engine = createPreviewEngine(canvas, {
         mediaUrl: (id, variant) => api.mediaUrl(id, variant),
+        posterUrl: (id) => api.posterUrl(id),
         matteUrl: (id, version) => api.matteUrl(id, version),
         assUrl: (id, rev) => api.assUrl(id, rev),
         packFileUrl: (p) => api.packFileUrl(p),

@@ -6,6 +6,7 @@ import {
   __test,
   byteSpan,
   frameRankAt,
+  HEAD_PROBE,
   keyframeBefore,
   Mp4Error,
   parseMoov,
@@ -104,6 +105,30 @@ describe.skipIf(!HAS_FFMPEG)('mp4 demuxer on ffmpeg-generated files', () => {
     expect(info.video?.samples.count).toBe(60)
     expect(src.reads.length).toBeGreaterThan(1)
     expect(src.reads.length).toBeLessThanOrEqual(4)
+  })
+
+  it('reads a moov larger than the head probe with one more read of only the tail', async () => {
+    // grow the proxy's moov past HEAD_PROBE with a `free` child (ignored by the parser)
+    const bytes = readBytes(proxy)
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let at = 0
+    while (String.fromCharCode(...bytes.subarray(at + 4, at + 8)) !== 'moov') at += dv.getUint32(at)
+    const moovSize = dv.getUint32(at)
+    const pad = HEAD_PROBE + 1000
+    const big = new Uint8Array(bytes.byteLength + pad)
+    big.set(bytes.subarray(0, at + moovSize), 0)
+    big.set(bytes.subarray(at + moovSize), at + moovSize + pad)
+    const bv = new DataView(big.buffer)
+    bv.setUint32(at, moovSize + pad)
+    bv.setUint32(at + moovSize, pad)
+    big.set([0x66, 0x72, 0x65, 0x65], at + moovSize + 4) // 'free'
+    const src = new CountingSource(big)
+    const info = await readMp4Info(src)
+    expect(info.video?.samples.count).toBe(90)
+    expect(src.reads).toEqual([
+      [0, HEAD_PROBE],
+      [HEAD_PROBE, at + moovSize + pad - HEAD_PROBE],
+    ])
   })
 
   it('handles B-frames: ctts, presentation order and edit lists', async () => {
