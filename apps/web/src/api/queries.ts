@@ -25,6 +25,8 @@ export const qk = {
   trends: ['trends'] as const,
   system: ['system'] as const,
   devices: ['devices'] as const,
+  remote: ['remote'] as const,
+  updates: ['updates'] as const,
 }
 
 export const createQueryClient = (): QueryClient =>
@@ -137,6 +139,37 @@ export const useSystem = () =>
 
 export const useDevices = () =>
   useQuery({ queryKey: qk.devices, queryFn: ({ signal }) => api.devices(signal) })
+
+/** Canonical address + QR (Settings → Remote access). */
+export const useRemoteAccess = () =>
+  useQuery({ queryKey: qk.remote, queryFn: ({ signal }) => api.remote(signal), staleTime: 60_000 })
+
+/** Self-update state (Settings → Updates). */
+export const useUpdates = () =>
+  useQuery({
+    queryKey: qk.updates,
+    queryFn: ({ signal }) => api.updates(signal),
+    staleTime: 30_000,
+  })
+
+export const useSetUpdates = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (enabled: boolean) => api.setUpdates(enabled),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.updates }),
+  })
+}
+
+export const useCheckUpdates = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.checkUpdates(),
+    // the updater writes its result a few seconds later
+    onSuccess: () => {
+      setTimeout(() => void qc.invalidateQueries({ queryKey: qk.updates }), 5_000)
+    },
+  })
+}
 
 /* ------------------------------------------------------------------ mutations */
 

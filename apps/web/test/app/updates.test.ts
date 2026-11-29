@@ -14,7 +14,7 @@ describe('app updates', () => {
   })
 
   it('a hello announcing another web build asks the service worker to update', () => {
-    const check = vi.fn(async () => undefined)
+    const check = vi.fn<() => Promise<void>>(async () => undefined)
     setUpdateChecker(check)
     onServedBuild('test00000000') // same as this test build
     expect(check).not.toHaveBeenCalled()

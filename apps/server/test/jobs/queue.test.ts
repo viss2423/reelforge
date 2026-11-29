@@ -135,6 +135,7 @@ describe('JobQueue', () => {
     await waitFor(() => exp.started.length === 1)
     const p = queue.enqueue('proxy', { name: 'p' })
     await waitFor(() => prx.started.length === 1)
+    expect(exp.started).toEqual(['e']) // the export is still running
     await waitFor(() => prx.gates.has(p.id))
     prx.release(p.id)
     await waitFor(() => exp.gates.has(e.id))

@@ -66,7 +66,7 @@ describe('admin routes', () => {
 
   it('restart answers 202 then drains; ifIdle refuses while busy', async () => {
     const probe = blockingProbe()
-    const restart = vi.fn()
+    const restart = vi.fn<() => void>()
     h = await makeApp({ definitions: [probe.def], deps: { requestRestart: restart } })
     expect(
       (await h.app.inject({ method: 'POST', url: '/api/admin/restart', remoteAddress: REMOTE }))

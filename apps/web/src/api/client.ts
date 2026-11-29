@@ -23,6 +23,7 @@ import {
 } from '@reelforge/core'
 import { z, type ZodType } from 'zod'
 import { auth } from './auth.ts'
+import type { RemoteAccess, RemotePair, UpdatesInfo } from './host.ts'
 import {
   ConflictBody,
   Device,
@@ -454,6 +455,24 @@ export class ApiClient {
   }
   setTrendSettings(settings: { autoPublish: boolean }): Promise<{ autoPublish: boolean }> {
     return this.request('PUT', '/api/trends/settings', { body: settings })
+  }
+
+  /* ---------------------------------------------------------------- host: remote access, updates */
+
+  remote(signal?: AbortSignal): Promise<RemoteAccess> {
+    return this.request('GET', '/api/remote', { signal })
+  }
+  pairRemote(): Promise<RemotePair> {
+    return this.request('POST', '/api/remote/pair')
+  }
+  updates(signal?: AbortSignal): Promise<UpdatesInfo> {
+    return this.request('GET', '/api/updates', { signal })
+  }
+  setUpdates(enabled: boolean): Promise<{ enabled: boolean }> {
+    return this.request('PUT', '/api/updates', { body: { enabled } })
+  }
+  checkUpdates(): Promise<{ started: boolean }> {
+    return this.request('POST', '/api/updates/check')
   }
 
   /* ---------------------------------------------------------------- URLs for media elements */

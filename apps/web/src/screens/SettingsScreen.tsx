@@ -34,6 +34,7 @@ import { cn } from '@/lib/cn.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
+import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
 
 /**
  * Settings, grouped into calm cards: look, this app, devices, your computer and content
@@ -52,7 +53,9 @@ export function SettingsScreen() {
         </div>
         <div className="min-w-0">
           <Host />
+          <RemoteAccess />
           <Content />
+          <Updates />
         </div>
       </div>
       <div className="mx-auto mt-8 max-w-5xl">

@@ -35,13 +35,16 @@ function network(opts: { chunk?: number; gate?: Promise<void> } = {}) {
   return { fetch, calls }
 }
 
+const keyOf = (u: RequestInfo | URL): string =>
+  typeof u === 'string' ? u : u instanceof URL ? u.href : u.url
+
 function memoryCache() {
   const store = new Map<string, Response>()
   return {
     store,
     cache: async () => ({
-      match: async (u: RequestInfo | URL) => store.get(String(u))?.clone(),
-      put: async (u: RequestInfo | URL, r: Response) => void store.set(String(u), r),
+      match: async (u: RequestInfo | URL) => store.get(keyOf(u))?.clone(),
+      put: async (u: RequestInfo | URL, r: Response) => void store.set(keyOf(u), r),
     }),
   }
 }
@@ -67,7 +70,9 @@ describe('proxy cache', () => {
       touch: (u) => void touched.push(u),
     })
     let finished: Promise<unknown> = Promise.resolve()
-    const r1 = await pc.handle(get('bytes=0-1499'), (p) => (finished = p))
+    const r1 = await pc.handle(get('bytes=0-1499'), (p) => {
+      finished = p
+    })
     expect(r1.status).toBe(206)
     expect(r1.headers.get('content-range')).toBe('bytes 0-1499/10000')
     expect(await bytes(r1)).toEqual(FILE.slice(0, 1500))
@@ -94,9 +99,13 @@ describe('proxy cache', () => {
     const mem = memoryCache()
     const pc = new ProxyCache({ cache: mem.cache, fetch: net.fetch, waitAheadBytes: 1000 })
     let finished: Promise<unknown> = Promise.resolve()
-    expect(await bytes(await pc.handle(get('bytes=0-99'), (p) => (finished = p)))).toEqual(
-      FILE.slice(0, 100),
-    )
+    expect(
+      await bytes(
+        await pc.handle(get('bytes=0-99'), (p) => {
+          finished = p
+        }),
+      ),
+    ).toEqual(FILE.slice(0, 100))
     const seek = await pc.handle(get('bytes=8000-8999'))
     expect(await bytes(seek)).toEqual(FILE.slice(8000, 9000))
     expect(net.calls.map((c) => c.range)).toEqual([null, 'bytes=8000-8999'])
@@ -110,7 +119,9 @@ describe('proxy cache', () => {
     const mem = memoryCache()
     const pc = new ProxyCache({ cache: mem.cache, fetch: net.fetch, maxBytes: 5000 })
     let finished: Promise<unknown> = Promise.resolve()
-    const r = await pc.handle(get('bytes=0-99'), (p) => (finished = p))
+    const r = await pc.handle(get('bytes=0-99'), (p) => {
+      finished = p
+    })
     expect(await bytes(r)).toEqual(FILE.slice(0, 100))
     await finished
     expect(mem.store.size).toBe(0)
