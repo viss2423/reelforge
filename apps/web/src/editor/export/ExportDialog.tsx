@@ -1,19 +1,15 @@
 import type { ExportSettings, Job } from '@reelforge/core'
 import {
   CircleAlert,
+  Clapperboard,
   Cpu,
   Download,
-  Gauge,
-  Gem,
   HardDriveDownload,
-  Music,
   Share2,
-  Sparkles,
-  TrendingUp,
   X,
   Zap,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '@/api/index.ts'
 import { useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -22,6 +18,7 @@ import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { ExportPlayer } from '@/exports/ExportResult.tsx'
+import { watchExport } from '@/exports/watch.ts'
 import {
   canShareFiles,
   canStreamSave,
@@ -35,7 +32,7 @@ import { editorStore } from '@/state/editorStore.ts'
 import { useDuration, useEditor, useFps, useProjectName } from '@/state/selectors.ts'
 import { mainMediaClips } from '../panels/model/draft.ts'
 import { TrendingSounds } from '../panels/root/TrendingSounds.tsx'
-import { Advanced, ChoiceTiles } from '../panels/ui.tsx'
+import { Advanced, Toggle } from '../panels/ui.tsx'
 import { flushProject } from '../session.ts'
 import { useSoundPreview } from '../soundPreview.ts'
 import { estimateExportBytes, loadExportSettings, saveExportSettings } from './estimate.ts'
@@ -43,38 +40,11 @@ import { MusicCredits } from './MusicCredits.tsx'
 
 type Fps = NonNullable<ExportSettings['fps']>
 type Music = NonNullable<ExportSettings['music']>
-const FPS_OPTIONS: readonly Fps[] = [24, 25, 30, 50, 60]
 
-/** The three one-tap qualities; Advanced still sets resolution and quality separately. */
-const PRESETS = [
-  {
-    value: 'good',
-    label: 'Good',
-    icon: <Gauge size={20} />,
-    resolution: '720p',
-    quality: 'standard',
-  },
-  {
-    value: 'best',
-    label: 'Best',
-    icon: <Sparkles size={20} />,
-    resolution: '1080p',
-    quality: 'high',
-  },
-  { value: 'max', label: 'Max', icon: <Gem size={20} />, resolution: '2160p', quality: 'max' },
-] as const satisfies readonly {
-  value: string
-  label: string
-  icon: ReactNode
-  resolution: ExportSettings['resolution']
-  quality: ExportSettings['quality']
-}[]
-type Preset = (typeof PRESETS)[number]['value']
+/** Frame rates offered up front (the project's own rate is added when it differs). */
+const QUICK_FPS: readonly Fps[] = [24, 30, 60]
 
-const presetOf = (s: ExportSettings): Preset | '' =>
-  PRESETS.find((p) => p.resolution === s.resolution && p.quality === s.quality)?.value ?? ''
-
-const RESOLUTION_LABEL: Record<ExportSettings['resolution'], string> = {
+export const RESOLUTION_LABEL: Record<ExportSettings['resolution'], string> = {
   '720p': '720p',
   '1080p': '1080p',
   '1440p': '2K',
@@ -90,7 +60,7 @@ function Poster() {
   })
   const [failed, setFailed] = useState(false)
   return (
-    <span className="relative block aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-2xl bg-surface-2 ring-1 ring-line">
+    <span className="relative block aspect-[9/16] w-16 shrink-0 overflow-hidden rounded-sm bg-surface-2">
       {assetId && !failed ? (
         <img
           src={api.posterUrl(assetId)}
@@ -101,7 +71,7 @@ function Poster() {
         />
       ) : (
         <span className="absolute inset-0 grid place-items-center text-subtle">
-          <Sparkles size={22} />
+          <Clapperboard size={20} strokeWidth={1.75} />
         </span>
       )}
     </span>
@@ -131,6 +101,14 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const set = <K extends keyof ExportSettings>(k: K, v: ExportSettings[K]) =>
     setSettings((s) => ({ ...s, [k]: v }))
+  const fpsOptions = QUICK_FPS.includes(projectFps)
+    ? QUICK_FPS
+    : [...QUICK_FPS, projectFps].toSorted((x, y) => x - y)
+
+  // Remembered as you go, so the top bar's quality chip always shows the current choice.
+  useEffect(() => saveExportSettings(settings), [settings])
+  // While this dialog shows the job, the global "Export ready" toast stays quiet.
+  useEffect(() => (open && jobId ? watchExport(jobId) : undefined), [open, jobId])
 
   const run = async () => {
     const projectId = editorStore.getState().project?.id
@@ -170,14 +148,13 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             block
             size="lg"
             variant="primary"
-            className="panels-cta"
             loading={preparing}
             disabled={duration === 0}
             onClick={() => void run()}
             data-testid="export-start"
           >
             Export
-            <span className="font-normal opacity-80 tabular-nums">
+            <span className="font-medium tabular-nums">
               · {RESOLUTION_LABEL[settings.resolution]} · ~{formatBytes(estimate)}
             </span>
           </Button>
@@ -190,80 +167,56 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
     >
       {showSettings ? (
         <div className="flex flex-col gap-5">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <Poster />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <p className="truncate text-[17px] font-bold">{projectName || 'Your reel'}</p>
-              <p className="text-sm text-muted tabular-nums">
-                {formatDuration(duration)} · {RESOLUTION_LABEL[settings.resolution]} · {fps} fps
+              <p className="truncate text-headline">{projectName || 'Your reel'}</p>
+              <p className="text-small text-muted tabular-nums">
+                {formatDuration(duration)} · {RESOLUTION_LABEL[settings.resolution]} · {fps} fps · ~
+                {formatBytes(estimate)}
               </p>
-              <p className="text-sm text-muted tabular-nums">~{formatBytes(estimate)}</p>
             </div>
           </div>
 
-          <Field label="Quality">
-            <ChoiceTiles<Preset | ''>
-              label="Quality preset"
-              value={presetOf(settings)}
-              onChange={(v) => {
-                const p = PRESETS.find((x) => x.value === v)
-                if (p) setSettings((s) => ({ ...s, resolution: p.resolution, quality: p.quality }))
-              }}
-              options={PRESETS.map((p) => ({
-                value: p.value,
-                label: p.label,
-                icon: p.icon,
-                meta: `${RESOLUTION_LABEL[p.resolution]} · ~${formatBytes(
-                  estimateExportBytes(
-                    { ...settings, resolution: p.resolution, quality: p.quality },
-                    fps,
-                    duration,
-                  ),
-                  0,
-                )}`,
-              }))}
+          <Field label="Resolution">
+            <SegmentedControl<ExportSettings['resolution']>
+              label="Resolution"
+              value={settings.resolution}
+              onChange={(v) => set('resolution', v)}
+              options={[
+                { value: '720p', label: '720p' },
+                { value: '1080p', label: '1080p' },
+                { value: '1440p', label: '2K' },
+                { value: '2160p', label: '4K' },
+              ]}
+            />
+          </Field>
+          <Field label="Frame rate">
+            <SegmentedControl<Fps>
+              label="Frame rate"
+              value={fps}
+              onChange={(v) => set('fps', v === projectFps ? undefined : v)}
+              options={fpsOptions.map((f) => ({ value: f, label: String(f) }))}
             />
           </Field>
 
-          <Field label="Music">
-            <ChoiceTiles<Music>
-              label="Music"
-              value={music}
-              onChange={setMusicChoice}
-              options={[
-                { value: 'keep', label: 'Free track baked in', icon: <Music size={20} /> },
-                {
-                  value: 'none',
-                  label: 'Add trending sound in Instagram',
-                  icon: <TrendingUp size={20} />,
-                },
-              ]}
+          <div className="-my-1 flex flex-col gap-1">
+            <Toggle
+              label="Include music"
+              checked={music === 'keep'}
+              onChange={(on) => setMusicChoice(on ? 'keep' : 'none')}
             />
-            <p className="mt-2 text-xs text-muted" data-testid="export-music-hint">
+            <p className="text-small text-muted" data-testid="export-music-hint">
               {music === 'none'
                 ? 'Exports without music (voice and effects stay): add the sound in Instagram when you post.'
                 : 'Your royalty-free music is mixed into the video.'}
             </p>
-          </Field>
+          </div>
           {music === 'none' && <TrendingSounds compact />}
 
           <MusicCredits />
 
           <Advanced id="export">
-            <Field label="Resolution">
-              <SegmentedControl<ExportSettings['resolution']>
-                label="Resolution"
-                size="sm"
-                value={settings.resolution}
-                onChange={(v) => set('resolution', v)}
-                options={[
-                  { value: '720p', label: '720p' },
-                  { value: '1080p', label: '1080p' },
-                  { value: '1440p', label: '2K' },
-                  { value: '2160p', label: '4K' },
-                ]}
-              />
-            </Field>
             <Field label="Bitrate">
               <SegmentedControl<ExportSettings['quality']>
                 label="Bitrate"
@@ -276,15 +229,6 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
                   { value: 'high', label: 'High' },
                   { value: 'max', label: 'Max' },
                 ]}
-              />
-            </Field>
-            <Field label="Frame rate">
-              <SegmentedControl<Fps>
-                label="Frame rate"
-                size="sm"
-                value={fps}
-                onChange={(v) => set('fps', v === projectFps ? undefined : v)}
-                options={FPS_OPTIONS.map((f) => ({ value: f, label: String(f) }))}
               />
             </Field>
             <Field label="Codec">
@@ -319,7 +263,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             </Field>
             <label className="flex min-h-11 items-center justify-between gap-3">
               <span>
-                <span className="block text-[15px]">Normalize loudness</span>
+                <span className="block">Normalize loudness</span>
                 <span className="block text-xs text-muted">
                   {settings.loudnessTarget} LUFS, like Reels and TikTok
                 </span>
@@ -341,7 +285,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
         </div>
       ) : job.status === 'failed' ? (
         <p
-          className="flex gap-2 rounded-2xl bg-danger/10 p-3 text-danger"
+          className="flex gap-2 rounded-xl bg-danger/10 p-3 text-danger"
           data-testid="export-failed"
         >
           <CircleAlert size={18} className="mt-0.5 shrink-0" />
@@ -365,20 +309,20 @@ function Progress({ job }: { job: Job }) {
       <span className="relative grid place-items-center">
         <ProgressRing
           value={queued ? undefined : job.progress}
-          size={132}
-          stroke={8}
+          size={120}
+          stroke={6}
           label="Export progress"
           className="text-accent"
         />
         {!queued && (
-          <span className="absolute text-3xl font-bold tabular-nums" aria-hidden>
+          <span className="absolute text-3xl font-semibold tabular-nums" aria-hidden>
             {pct}%
           </span>
         )}
       </span>
       <div className="flex flex-col gap-0.5">
-        <p className="text-[17px] font-semibold">{queued ? 'Waiting to start…' : 'Exporting…'}</p>
-        <p className="min-h-5 text-sm text-muted tabular-nums">{eta || job.message || ' '}</p>
+        <p className="text-headline">{queued ? 'Waiting to start…' : 'Exporting…'}</p>
+        <p className="min-h-5 text-small text-muted tabular-nums">{eta || job.message || ' '}</p>
       </div>
       <Button
         variant="ghost"
@@ -388,7 +332,9 @@ function Progress({ job }: { job: Job }) {
       >
         Cancel
       </Button>
-      <p className="text-xs text-muted">You can close this. It keeps going and lands in Exports.</p>
+      <p className="text-small text-muted">
+        You can close this. It keeps going and lands in Exports.
+      </p>
     </div>
   )
 }
@@ -414,7 +360,7 @@ function DoneActions({ job, projectName }: { job: Job; projectName: string }) {
       setBusy(null)
     }
   }
-  const big = 'h-14 flex-1 rounded-2xl text-base'
+  const big = 'h-12 flex-1 rounded-xl'
   return (
     <div className="flex w-full gap-2">
       <a
@@ -422,11 +368,11 @@ function DoneActions({ job, projectName }: { job: Job; projectName: string }) {
         download={name}
         data-testid="export-download"
         className={cn(
-          'inline-flex items-center justify-center gap-2 font-semibold',
+          'inline-flex items-center justify-center gap-2',
           big,
           share || save
-            ? 'bg-surface-2 text-fg ring-1 ring-line'
-            : 'panels-cta bg-accent text-accent-fg',
+            ? 'border border-line bg-surface-2 font-medium text-fg'
+            : 'bg-accent font-semibold text-accent-fg',
         )}
       >
         <Download size={20} />
@@ -435,7 +381,7 @@ function DoneActions({ job, projectName }: { job: Job; projectName: string }) {
       {share && (
         <Button
           variant="primary"
-          className={cn('panels-cta', big)}
+          className={big}
           icon={<Share2 size={20} />}
           loading={busy === 'share'}
           onClick={() => void run('share')}
@@ -446,7 +392,7 @@ function DoneActions({ job, projectName }: { job: Job; projectName: string }) {
       {save && (
         <Button
           variant="primary"
-          className={cn('panels-cta', big)}
+          className={big}
           icon={<HardDriveDownload size={20} />}
           loading={busy === 'save'}
           onClick={() => void run('save')}
@@ -461,7 +407,7 @@ function DoneActions({ job, projectName }: { job: Job; projectName: string }) {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <p className="mb-2 text-[13px] font-semibold tracking-wide text-muted uppercase">{label}</p>
+      <p className="mb-2 text-overline text-muted">{label}</p>
       {children}
     </div>
   )

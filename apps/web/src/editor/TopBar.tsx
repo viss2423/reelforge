@@ -1,18 +1,20 @@
 import type { Job } from '@reelforge/core'
-import { ChevronLeft, Upload } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronDown, ChevronLeft, CloudOff, TriangleAlert } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { isActiveJob, useJobs } from '@/api/queries.ts'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
-import { Spinner } from '@/components/Spinner.tsx'
+
 import { cn } from '@/lib/cn.ts'
 import { formatEta } from '@/lib/format.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useProjectName, useSyncInfo } from '@/state/selectors.ts'
 import { useUploads } from '@/state/uploads.ts'
-import { ExportDialog } from './export/ExportDialog.tsx'
+import { ExportDialog, RESOLUTION_LABEL } from './export/ExportDialog.tsx'
+import { loadExportSettings } from './export/estimate.ts'
+import { setStageActionsSlot } from './layout.ts'
 import { flushProject } from './session.ts'
 
 const JOB_LABEL: Record<Job['kind'], string> = {
@@ -58,7 +60,7 @@ function ProjectName() {
     <span className="relative inline-grid max-w-full min-w-0 shrink grid-cols-1">
       <span
         aria-hidden
-        className="invisible col-start-1 row-start-1 overflow-hidden px-2 text-[17px] font-semibold whitespace-pre"
+        className="invisible col-start-1 row-start-1 overflow-hidden px-2 text-headline whitespace-pre"
       >
         {value || ' '}
       </span>
@@ -77,50 +79,64 @@ function ProjectName() {
           }
         }}
         maxLength={200}
-        className="col-start-1 row-start-1 h-10 w-full min-w-0 truncate rounded-xl bg-transparent px-2 text-[17px] font-semibold outline-none transition-colors hover:bg-surface-2 focus:bg-surface-2"
+        className="col-start-1 row-start-1 h-9 w-full min-w-0 truncate rounded-lg bg-transparent px-2 text-headline outline-none transition-colors duration-150 hover:bg-surface-2 focus:bg-surface-2"
       />
     </span>
   )
 }
 
-/** Save state as a tiny mark after the title: dot (saved), spinner (saving), amber (problem). */
+/** How long "Saved" stays up after a save. */
+const SAVED_MS = 2000
+
+/**
+ * Save state in words after the title: "Saving…", then a brief "Saved"; offline and errors
+ * stay up with an icon. The calm states are always announced to screen readers.
+ */
 function SyncBadge() {
   const { status, error } = useSyncInfo()
   const problem = status === 'offline' || status === 'error'
   const saving = status === 'saving' || status === 'pending'
+  // "Saved" shows when a save lands, then fades after a moment.
+  const [fresh, setFresh] = useState(false)
+  const [prev, setPrev] = useState(status)
+  if (status !== prev) {
+    setPrev(status)
+    setFresh(status === 'saved')
+  }
+  useEffect(() => {
+    if (!fresh) return
+    const t = setTimeout(() => setFresh(false), SAVED_MS)
+    return () => clearTimeout(t)
+  }, [fresh])
   const text = problem
     ? status === 'offline'
       ? 'Offline'
       : 'Not saved'
     : saving
-      ? 'Saving'
+      ? 'Saving…'
       : status === 'saved'
         ? 'Saved'
         : ''
+  const visible = problem || saving || fresh
   return (
     <span
       role="status"
       title={problem ? (error ?? text) : text || undefined}
       className={cn(
-        'flex shrink-0 items-center gap-1.5 text-xs',
+        'flex shrink-0 items-center gap-1 text-xs',
         problem ? 'text-warning' : 'text-muted',
       )}
       data-testid="sync"
       data-status={status}
     >
-      {saving ? (
-        <Spinner size={12} />
-      ) : (
-        <span
-          aria-hidden
-          className={cn(
-            'size-1.5 rounded-full transition-colors duration-300',
-            problem ? 'bg-warning' : status === 'saved' ? 'bg-success/80' : 'bg-subtle',
-          )}
-        />
-      )}
-      {/* Problems say so in words; the calm states are a dot (read out to screen readers). */}
-      <span className={problem ? 'max-sm:sr-only' : 'sr-only'}>{text}</span>
+      {problem &&
+        (status === 'offline' ? (
+          <CloudOff size={16} strokeWidth={1.75} aria-hidden />
+        ) : (
+          <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
+        ))}
+      {/* Phones keep the room for the project name: words only on wider screens. */}
+      <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
     </span>
   )
 }
@@ -144,11 +160,20 @@ function Activity() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={`${count} task${count === 1 ? '' : 's'} running`}
-        className="touch-target relative grid place-items-center text-accent"
+        title="Background tasks"
+        className="touch-target flex items-center justify-center gap-1.5 rounded-lg px-1.5 text-xs text-muted hover:text-fg"
         data-testid="activity"
       >
-        <ProgressRing value={progress} size={28} stroke={3} label="Background tasks" />
-        <span className="absolute text-[10px] font-bold text-fg">{count}</span>
+        <ProgressRing
+          value={progress}
+          size={18}
+          stroke={2.5}
+          label="Background tasks"
+          className="text-fg"
+        />
+        <span className="max-sm:sr-only">
+          {uploads.length > 0 ? `Uploading ${uploads.length}` : 'Working'}
+        </span>
       </button>
       <AdaptiveModal
         open={open}
@@ -164,9 +189,9 @@ function Activity() {
                 size={32}
                 stroke={3}
                 label="Upload"
-                className="text-accent"
+                className="text-fg"
               />
-              <span className="min-w-0 flex-1 truncate text-sm">Uploading {u.name}</span>
+              <span className="min-w-0 flex-1 truncate">Uploading {u.name}</span>
             </li>
           ))}
           {jobs.map((j) => (
@@ -176,11 +201,11 @@ function Activity() {
                 size={32}
                 stroke={3}
                 label={JOB_LABEL[j.kind]}
-                className="text-violet"
+                className="text-muted"
               />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{JOB_LABEL[j.kind]}</span>
-                <span className="block truncate text-xs text-muted">
+                <span className="block truncate">{JOB_LABEL[j.kind]}</span>
+                <span className="block truncate text-small text-muted tabular-nums">
                   {j.status === 'queued'
                     ? 'Queued'
                     : [j.message, formatEta(j.eta)].filter(Boolean).join(' · ')}
@@ -195,39 +220,53 @@ function Activity() {
 }
 
 /**
- * Editor header: back, the project title (tap to rename) with its save mark, background
- * activity, and the screen's one primary action, Export. Undo/redo live in the transport.
+ * Editor header (48 px): back, the project title (tap to rename) with its save state,
+ * background activity, the preview options, a quality chip and the screen's one primary
+ * action, Export. Undo/redo live in the transport.
  */
 export function TopBar() {
   const navigate = useNavigate()
   const [exportOpen, setExportOpen] = useState(false)
   const s = editorStore.getState
+  const openExport = () => {
+    s().setPlaying(false)
+    setExportOpen(true)
+  }
+  // Re-read on every render: the dialog saves the choice as it changes.
+  const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 bg-canvas pr-2 pl-1 lg:bg-surface lg:pr-3">
+    <header className="flex h-12 shrink-0 items-center gap-1 bg-canvas pr-2 pl-0.5 lg:h-14 lg:border-b lg:border-line lg:bg-surface lg:pr-3">
       <IconButton
         label="Back to projects"
-        icon={<ChevronLeft size={24} />}
+        icon={<ChevronLeft size={24} strokeWidth={1.75} />}
         onClick={() => {
           // Leave immediately; the session keeps flushing in the background.
           void flushProject().catch(() => undefined)
           void navigate('/')
         }}
       />
-      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
         <ProjectName />
         <SyncBadge />
       </div>
       <Activity />
+      <div ref={setStageActionsSlot} className="contents" />
       <button
         type="button"
-        onClick={() => {
-          s().setPlaying(false)
-          setExportOpen(true)
-        }}
-        data-testid="export-open"
-        className="shell-primary ml-1 inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-[15px] font-semibold"
+        onClick={openExport}
+        aria-label={`Export settings: ${resolution}`}
+        data-testid="export-quality"
+        className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
       >
-        <Upload size={16} strokeWidth={2.5} aria-hidden />
+        {resolution}
+        <ChevronDown size={14} aria-hidden />
+      </button>
+      <button
+        type="button"
+        onClick={openExport}
+        data-testid="export-open"
+        className="inline-flex h-9 shrink-0 items-center rounded-xl bg-accent px-4 font-semibold text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
+      >
         Export
       </button>
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />

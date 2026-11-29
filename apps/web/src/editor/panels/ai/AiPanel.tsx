@@ -1,27 +1,29 @@
 /**
- * Magic: the Auto edit hero, then a grid of one-word tools. A tile opens its options in a
- * nested view; running tasks show as slim rows pinned on top; "Ask Magic…" finds the tool
- * for a short request. Every tool runs on the host, can be cancelled or retried, and lands
- * as a single undo step.
+ * AI: Auto edit, then a list of tools named by what they do (glyph, outcome, one line and a
+ * rough time). A row opens its options in a nested view; running tasks show as slim rows
+ * pinned on top; "Find a tool" routes a short request to the right one. Every tool runs on
+ * the host, can be cancelled or retried, and lands as a single undo step.
  */
 import type { AudioClip, MediaClip } from '@reelforge/core'
 import {
   ArrowUp,
+  AudioLines,
   AudioWaveform,
   Captions,
   ChevronDown,
   ChevronLeft,
-  Crop,
+  ChevronRight,
+  Crosshair,
   Eraser,
   Highlighter,
+  ListChecks,
+  MessageSquareX,
   Mic,
   Music,
-  Scissors,
+  PenLine,
+  ScanFace,
   ScissorsLineDashed,
-  Sparkles,
-  Type,
-  UserRoundX,
-  Wand2,
+  Search,
 } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button } from '@/components/Button.tsx'
@@ -55,6 +57,7 @@ import {
 import { startBestMoments, startCopywriter, startImproveCaptions } from './llmtools.ts'
 import { useAiTask, type AiTaskId } from './tasks.ts'
 import { TaskStrip } from './TaskStrip.tsx'
+import { takePendingAiTool } from './pendingTool.ts'
 
 /** Pause lengths offered for silence removal (µs). */
 const PACES = [
@@ -83,11 +86,14 @@ const TARGET_OPTIONS = TARGETS.map((t) => ({ value: String(t), label: `${t} s` }
 
 interface ToolDef {
   id: MagicToolId
+  /** What it does, as the row's title. */
   label: string
-  /** One line in the tool's view. */
+  /** One line under the title. */
   blurb: string
+  /** Rough time on a typical 30–60 s reel (it depends on the clips). */
+  eta: string
   icon: ReactNode
-  /** The AI task the tool runs (drives the tile's status dot). */
+  /** The AI task the tool runs (drives the row's status). */
   task?: AiTaskId
   needsModel?: boolean
 }
@@ -95,99 +101,111 @@ interface ToolDef {
 const TOOLS: readonly ToolDef[] = [
   {
     id: 'captions',
-    label: 'Captions',
-    blurb: 'Word-by-word captions in the trending style.',
-    icon: <Captions size={22} />,
+    label: 'Auto captions',
+    blurb: 'Word-by-word captions in the trending style',
+    eta: '~20 s',
+    icon: <Captions size={20} strokeWidth={1.75} />,
     task: 'captions',
   },
   {
     id: 'silence',
-    label: 'Silences',
-    blurb: 'Cut the pauses. You see what it saves first.',
-    icon: <AudioWaveform size={22} />,
+    label: 'Remove silences',
+    blurb: 'Cuts the pauses; you see what it saves first',
+    eta: '~10 s',
+    icon: <AudioWaveform size={20} strokeWidth={1.75} />,
     task: 'silence',
   },
   {
     id: 'copy',
-    label: 'Hook',
-    blurb: 'Hook titles, a post caption and hashtags.',
-    icon: <Type size={22} />,
+    label: 'Hook & caption',
+    blurb: 'Hook titles, a post caption and hashtags',
+    eta: '~15 s',
+    icon: <PenLine size={20} strokeWidth={1.75} />,
     task: 'copy',
     needsModel: true,
   },
   {
     id: 'beats',
     label: 'Beat sync',
-    blurb: 'Cut your clips on the beat of the music.',
-    icon: <Music size={22} />,
+    blurb: 'Cuts your clips on the beat of the music',
+    eta: '~5 s',
+    icon: <AudioLines size={20} strokeWidth={1.75} />,
     task: 'beats',
   },
   {
     id: 'reframe',
-    label: 'Reframe',
-    blurb: 'Follow the subject when landscape goes 9:16.',
-    icon: <Crop size={22} />,
+    label: 'Auto reframe',
+    blurb: 'Follows the subject when landscape goes 9:16',
+    eta: '~30 s',
+    icon: <ScanFace size={20} strokeWidth={1.75} />,
     task: 'reframe',
   },
   {
     id: 'removebg',
-    label: 'Remove BG',
-    blurb: 'Cut the subject out of the clip.',
-    icon: <UserRoundX size={22} />,
+    label: 'Remove background',
+    blurb: 'Cuts the subject out of the clip',
+    eta: '~1 min',
+    icon: <Eraser size={20} strokeWidth={1.75} />,
   },
   // Behind "More tools".
   {
     id: 'voice',
     label: 'Clean audio',
-    blurb: 'Clearer voices, less background noise.',
-    icon: <Mic size={22} />,
+    blurb: 'Clearer voices, less background noise',
+    eta: 'Instant',
+    icon: <Mic size={20} strokeWidth={1.75} />,
   },
   {
     id: 'highlights',
-    label: 'Highlights',
-    blurb: 'Keep the hook and the strongest moments.',
-    icon: <Scissors size={22} />,
+    label: 'Best moments',
+    blurb: 'Keeps the hook and the strongest moments',
+    eta: '~20 s',
+    icon: <Crosshair size={20} strokeWidth={1.75} />,
     task: 'highlights',
   },
   {
     id: 'fillers',
-    label: 'Fillers',
-    blurb: 'Cut the “um”s and “uh”s.',
-    icon: <Eraser size={22} />,
+    label: 'Remove filler words',
+    blurb: 'Cuts the “um”s and “uh”s',
+    eta: '~20 s',
+    icon: <MessageSquareX size={20} strokeWidth={1.75} />,
     task: 'fillers',
   },
   {
     id: 'scenes',
-    label: 'Scenes',
-    blurb: 'Split long takes into shots.',
-    icon: <ScissorsLineDashed size={22} />,
+    label: 'Split scenes',
+    blurb: 'Splits long takes into shots',
+    eta: '~10 s',
+    icon: <ScissorsLineDashed size={20} strokeWidth={1.75} />,
     task: 'scenes',
   },
   {
     id: 'emphasis',
-    label: 'Caption pop',
-    blurb: 'Highlight key words, add emoji and chapters.',
-    icon: <Highlighter size={22} />,
+    label: 'Highlight key words',
+    blurb: 'Colours key words, adds emoji and chapters',
+    eta: '~15 s',
+    icon: <Highlighter size={20} strokeWidth={1.75} />,
     task: 'emphasis',
     needsModel: true,
   },
   {
     id: 'magic',
     label: 'Quick clean',
-    blurb: 'Silences, fillers, beat sync and captions in one tap.',
-    icon: <Wand2 size={22} />,
+    blurb: 'Silences, fillers, beat sync and captions in one go',
+    eta: '~1 min',
+    icon: <ListChecks size={20} strokeWidth={1.75} />,
     task: 'magic',
   },
 ]
 
-/** Tiles shown before "More tools". */
+/** Rows shown before "More tools". */
 const FIRST = 6
 
 const toolById = (id: MagicToolId): ToolDef => TOOLS.find((t) => t.id === id)!
 
 /* ------------------------------------------------------------------ shared bits */
 
-/** The tool's one action: the gradient button, busy while its task runs. */
+/** The tool's one action (it starts a long job), busy while its task runs. */
 function Action({
   task,
   icon,
@@ -208,8 +226,7 @@ function Action({
       variant="primary"
       size="lg"
       block
-      className="panels-cta"
-      icon={icon ?? <Sparkles size={18} />}
+      icon={icon}
       loading={running}
       disabled={disabled}
       onClick={() => {
@@ -275,7 +292,7 @@ function BeatSyncTool() {
         <Hint>Add a music track first.</Hint>
         <Button
           block
-          icon={<Music size={18} />}
+          icon={<Music size={18} strokeWidth={1.75} />}
           onClick={() => editorStore.getState().setActivePanel(ROOT_PANEL.audio)}
         >
           Add music
@@ -295,7 +312,7 @@ function BeatSyncTool() {
       <SegmentedControl label="Cut on" options={CUTS} value={cut} onChange={setCut} />
       <Action
         task="beats"
-        icon={<Music size={18} />}
+        icon={<Music size={18} strokeWidth={1.75} />}
         disabled={!clipId}
         onClick={() => clipId && startBeatSync({ musicClipId: clipId, cut })}
       >
@@ -324,7 +341,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
       return (
         <Action
           task="captions"
-          icon={<Captions size={18} />}
+          icon={<Captions size={18} strokeWidth={1.75} />}
           onClick={() => startCaptions(captionStyle())}
         >
           Generate captions
@@ -336,7 +353,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
           <SegmentedControl label="Pace" options={PACES} value={pace} onChange={setPace} />
           <Action
             task="silence"
-            icon={<AudioWaveform size={18} />}
+            icon={<AudioWaveform size={18} strokeWidth={1.75} />}
             onClick={() =>
               startSilence({ minSilence: PACES.find((p) => p.value === pace)!.minSilence })
             }
@@ -347,7 +364,11 @@ function ToolBody({ id }: { id: MagicToolId }) {
       )
     case 'fillers':
       return (
-        <Action task="fillers" icon={<Eraser size={18} />} onClick={() => startFillers(language)}>
+        <Action
+          task="fillers"
+          icon={<MessageSquareX size={18} strokeWidth={1.75} />}
+          onClick={() => startFillers(language)}
+        >
           Find filler words
         </Action>
       )
@@ -357,7 +378,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
           {llm === false && <NeedsModel />}
           <Action
             task="copy"
-            icon={<Type size={18} />}
+            icon={<PenLine size={18} strokeWidth={1.75} />}
             disabled={llm !== true}
             onClick={() => startCopywriter()}
           >
@@ -377,7 +398,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
           />
           <Action
             task="highlights"
-            icon={<Scissors size={18} />}
+            icon={<Crosshair size={18} strokeWidth={1.75} />}
             onClick={() => startBestMoments(Number(target))}
           >
             Find best moments
@@ -401,7 +422,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
           )}
           <Action
             task="reframe"
-            icon={<Crop size={18} />}
+            icon={<ScanFace size={18} strokeWidth={1.75} />}
             disabled={landscape === 0}
             onClick={() =>
               startReframe(
@@ -417,7 +438,11 @@ function ToolBody({ id }: { id: MagicToolId }) {
       )
     case 'scenes':
       return (
-        <Action task="scenes" icon={<ScissorsLineDashed size={18} />} onClick={() => startScenes()}>
+        <Action
+          task="scenes"
+          icon={<ScissorsLineDashed size={18} strokeWidth={1.75} />}
+          onClick={() => startScenes()}
+        >
           Split scenes
         </Action>
       )
@@ -434,7 +459,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
           />
           <Action
             task="emphasis"
-            icon={<Highlighter size={18} />}
+            icon={<Highlighter size={18} strokeWidth={1.75} />}
             disabled={llm !== true || !hasCaptions}
             onClick={() => startImproveCaptions({ chapters })}
           >
@@ -448,7 +473,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
       return (
         <Action
           task="magic"
-          icon={<Wand2 size={18} />}
+          icon={<ListChecks size={18} strokeWidth={1.75} />}
           onClick={() =>
             startMagic({
               ...captionStyle(),
@@ -456,7 +481,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
             })
           }
         >
-          Magic edit
+          Run quick clean
         </Action>
       )
     case 'removebg':
@@ -472,18 +497,20 @@ function ToolView({ id, onBack }: { id: MagicToolId; onBack: () => void }) {
       <header className="-ml-2 flex items-center gap-1">
         <button
           type="button"
-          aria-label="Back to Magic"
+          aria-label="Back to AI tools"
           onClick={onBack}
-          className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
         >
-          <ChevronLeft size={22} />
+          <ChevronLeft size={22} strokeWidth={1.75} />
         </button>
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-violet/15 text-violet">
+        <span className="grid size-6 shrink-0 place-items-center text-muted" aria-hidden>
           {tool.icon}
         </span>
-        <div className="ml-1.5 flex min-w-0 flex-col">
-          <h3 className="text-[17px] leading-tight font-bold">{tool.label}</h3>
-          <p className="text-sm leading-snug text-muted">{tool.blurb}</p>
+        <div className="ml-2 flex min-w-0 flex-col">
+          <h3 className="text-headline">{tool.label}</h3>
+          <p className="text-small text-muted">
+            {tool.blurb} · <span className="tabular-nums">{tool.eta}</span>
+          </p>
         </div>
       </header>
       <ToolBody id={id} />
@@ -491,9 +518,9 @@ function ToolView({ id, onBack }: { id: MagicToolId; onBack: () => void }) {
   )
 }
 
-/* ------------------------------------------------------------------ the grid */
+/* ------------------------------------------------------------------ the list */
 
-function TileStatus({ task }: { task: AiTaskId }) {
+function RowStatus({ task }: { task: AiTaskId }) {
   const t = useAiTask(task)
   if (!t) return null
   if (t.status === 'running')
@@ -503,39 +530,40 @@ function TileStatus({ task }: { task: AiTaskId }) {
         size={18}
         stroke={2.5}
         label={`${t.label} running`}
-        className="absolute top-2 right-2 text-accent"
+        className="text-fg"
       />
     )
   return (
-    <span
-      aria-label={t.status === 'review' ? 'Ready to review' : 'Failed'}
-      className={cn(
-        'absolute top-2.5 right-2.5 size-2.5 rounded-full',
-        t.status === 'review' ? 'bg-accent' : 'bg-danger',
-      )}
-    />
+    <span className={cn('text-small', t.status === 'review' ? 'text-accent' : 'text-danger')}>
+      {t.status === 'review' ? 'Ready to review' : 'Failed'}
+    </span>
   )
 }
 
-function ToolTile({ tool, onOpen }: { tool: ToolDef; onOpen: () => void }) {
+function ToolRow({ tool, onOpen }: { tool: ToolDef; onOpen: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={() => {
-        haptic(5)
-        onOpen()
-      }}
-      className="relative flex min-h-[4.5rem] items-center gap-3 rounded-2xl bg-surface-2 px-3 text-left transition-[background-color,transform] duration-150 hover:bg-surface-3 active:scale-[0.97]"
-    >
-      <span
-        className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet/15 text-violet"
-        aria-hidden
+    <li>
+      <button
+        type="button"
+        aria-label={tool.label}
+        onClick={() => {
+          haptic(5)
+          onOpen()
+        }}
+        className="flex min-h-14 w-full items-center gap-3 rounded-lg px-2 text-left transition-colors duration-100 hover:bg-surface-2"
       >
-        {tool.icon}
-      </span>
-      <span className="min-w-0 text-[15px] leading-tight font-semibold">{tool.label}</span>
-      {tool.task && <TileStatus task={tool.task} />}
-    </button>
+        <span className="grid size-6 shrink-0 place-items-center text-muted" aria-hidden>
+          {tool.icon}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-medium">{tool.label}</span>
+          <span className="truncate text-small text-muted">{tool.blurb}</span>
+        </span>
+        {tool.task && <RowStatus task={tool.task} />}
+        <span className="shrink-0 text-small text-muted tabular-nums">{tool.eta}</span>
+        <ChevronRight size={16} className="shrink-0 text-subtle" aria-hidden />
+      </button>
+    </li>
   )
 }
 
@@ -552,7 +580,8 @@ const openRemoveBackground = () => {
   s.setActivePanel(CLIP_PANEL.background)
 }
 
-function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void }) {
+/** Finds the tool for a short request ("cut the pauses", "add music"). */
+function FindTool({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void }) {
   const [q, setQ] = useState('')
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -570,24 +599,24 @@ function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void
     <form
       onSubmit={submit}
       role="search"
-      aria-label="Ask Magic"
-      className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 ring-1 ring-line focus-within:ring-accent"
+      aria-label="Find a tool"
+      className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent"
     >
-      <Sparkles size={16} className="shrink-0 text-violet" aria-hidden />
+      <Search size={16} className="shrink-0 text-muted" aria-hidden />
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Ask Magic… “cut the pauses”"
-        aria-label="Ask Magic"
+        placeholder="Find a tool… “cut the pauses”"
+        aria-label="Find a tool"
         enterKeyHint="go"
         maxLength={120}
-        className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle"
+        className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-subtle"
       />
       <button
         type="submit"
-        aria-label="Ask"
+        aria-label="Go"
         disabled={q.trim() === ''}
-        className="panels-cta grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-opacity disabled:opacity-30"
+        className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg transition-colors duration-100 disabled:bg-surface-3 disabled:text-muted"
       >
         <ArrowUp size={18} />
       </button>
@@ -596,7 +625,7 @@ function AskMagic({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void
 }
 
 export function AiPanel() {
-  const [view, setView] = useState<MagicToolId | null>(null)
+  const [view, setView] = useState<MagicToolId | null>(takePendingAiTool)
   const [more, setMore] = useState(false)
   const llm = useLlmInstalled()
   const open = (id: MagicToolId) => {
@@ -612,32 +641,36 @@ export function AiPanel() {
       ) : (
         <>
           <AutoEditHero />
-          <section aria-label="Magic tools" className="flex flex-col gap-2.5">
-            <h3 className="text-[13px] font-semibold tracking-wide text-muted uppercase">Tools</h3>
-            <div className="grid grid-cols-2 gap-2">
+          <section aria-label="AI tools" className="flex flex-col gap-1">
+            <h3 className="text-overline text-muted">Tools</h3>
+            <ul className="-mx-2 flex flex-col">
               {shown.map((t) => (
-                <ToolTile key={t.id} tool={t} onOpen={() => open(t.id)} />
+                <ToolRow key={t.id} tool={t} onOpen={() => open(t.id)} />
               ))}
-            </div>
+            </ul>
             <button
               type="button"
               aria-expanded={more}
               onClick={() => setMore(!more)}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-semibold text-muted hover:text-fg"
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-small font-medium text-muted hover:text-fg"
             >
               {more ? 'Fewer tools' : 'More tools'}
               <ChevronDown
                 size={16}
-                className={cn('transition-transform duration-200', more && 'rotate-180')}
+                className={cn('transition-transform duration-150', more && 'rotate-180')}
               />
             </button>
-            {llm === false && <NeedsModel text="Hook and Caption pop need the local AI model." />}
+            {llm === false && (
+              <NeedsModel text="Hook & caption and Highlight key words need the local AI model." />
+            )}
           </section>
-          <AskMagic
+          <FindTool
             onRoute={(id) => {
               if (id === 'autoedit') {
                 document
-                  .querySelector<HTMLElement>('section[aria-label="Auto edit"] button.panels-cta')
+                  .querySelector<HTMLElement>(
+                    'section[aria-label="Auto edit"] [data-autoedit-start]',
+                  )
                   ?.focus()
                 return
               }

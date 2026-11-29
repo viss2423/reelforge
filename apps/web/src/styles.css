@@ -1,10 +1,84 @@
 @import 'tailwindcss';
 
 /*
- * Design tokens. Components only use the semantic Tailwind colours below (bg-surface,
- * text-muted, border-line, bg-accent …); the raw values switch with [data-theme].
+ * ReelForge design system v2: calm neutral chrome so the footage is the colour, one accent
+ * (Marigold) for the primary action and selection, and AI tools that look like any other tool.
+ *
+ * Components only use the semantic Tailwind names below (bg-surface, text-fg, text-muted,
+ * border-line, bg-accent, text-accent …); the raw values switch with [data-theme].
+ *
+ * Rules (enforced by test/design/guard.test.ts):
+ * - No gradients on chrome (buttons, cards, icons, text, borders, badges, backgrounds). Only
+ *   black→transparent scrims over video, content thumbnails and loading skeletons.
+ * - No infinite animations other than spinners, progress and skeletons.
+ * - No coloured shadows or glows.
  */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* Inter Variable (OFL-1.1, see /fonts/Inter-OFL.txt), self-hosted so the PWA works offline. */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-cyrillic-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-cyrillic-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-greek-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+1F00-1FFF;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-greek-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-vietnamese-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301,
+    U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
 
 @theme inline {
   --color-canvas: var(--rf-canvas);
@@ -12,32 +86,89 @@
   --color-surface-2: var(--rf-surface-2);
   --color-surface-3: var(--rf-surface-3);
   --color-line: var(--rf-line);
+  --color-line-strong: var(--rf-line-strong);
   --color-fg: var(--rf-fg);
   --color-muted: var(--rf-muted);
   --color-subtle: var(--rf-subtle);
+  /* Accent as a fill (CTA, slider fill, selected toggle). Text on it: accent-fg. */
   --color-accent: var(--rf-accent);
   --color-accent-hover: var(--rf-accent-hover);
-  --color-accent-fg: #ffffff;
-  --color-violet: var(--rf-violet);
+  --color-accent-fg: var(--rf-accent-fg);
+  /* Accent as text or an outline on surfaces (links, selection rings): AA in both themes. */
+  --color-accent-text: var(--rf-accent-text);
+  --color-accent-line: var(--rf-accent-line);
+  --color-accent-soft: var(--rf-accent-soft);
   --color-success: var(--rf-success);
   --color-warning: var(--rf-warning);
   --color-danger: var(--rf-danger);
+  --color-danger-fill: var(--rf-danger-fill);
+  --color-info: var(--rf-info);
   --color-scrim: var(--rf-scrim);
   --color-preview: #000000;
+  /* Timeline track tints (data, not chrome). */
+  --color-track-video: var(--rf-track-video);
+  --color-track-audio: var(--rf-track-audio);
+  --color-track-wave: var(--rf-track-wave);
+  --color-track-text: var(--rf-track-text);
+  --color-track-caption: var(--rf-track-caption);
+  --color-track-sticker: var(--rf-track-sticker);
+  --color-track-effect: var(--rf-track-effect);
+  /* Deprecated: the violet second accent is retired. Kept as a neutral alias so stray uses
+     render calm instead of disappearing; the design guard test flags new ones. */
+  --color-violet: var(--rf-muted);
+  --shadow-pop: var(--rf-shadow-pop);
+  --shadow-sheet: var(--rf-shadow-sheet);
+  --shadow-card: var(--rf-shadow-card);
 }
 
 @theme {
   --font-sans:
     'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Menlo, monospace;
-  --radius-card: 1rem;
-  --shadow-sheet: 0 -8px 32px rgb(0 0 0 / 0.35);
-  --shadow-pop: 0 12px 40px rgb(0 0 0 / 0.4);
+    'Helvetica Neue', Arial, 'Noto Sans Devanagari', sans-serif;
+  /* No monospace in the UI: numbers use Inter's tabular figures (`tabular-nums`). */
+  --font-mono:
+    'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* Type scale: display / title / headline / body / small / label / overline. */
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --text-display--letter-spacing: -0.02em;
+  --text-display--font-weight: 600;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-title--letter-spacing: -0.01em;
+  --text-title--font-weight: 600;
+  --text-headline: 17px;
+  --text-headline--line-height: 22px;
+  --text-headline--font-weight: 600;
+  --text-body: 15px;
+  --text-body--line-height: 20px;
+  --text-small: 13px;
+  --text-small--line-height: 18px;
+  --text-label: 11px;
+  --text-label--line-height: 14px;
+  --text-label--letter-spacing: 0.01em;
+  --text-overline: 12px;
+  --text-overline--line-height: 16px;
+  --text-overline--font-weight: 600;
+
+  /* Radii: 4 clips/thumbs · 6 chips/inputs · 10 buttons/tiles/cards · 14 sheets/dialogs. */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 14px;
+  --radius-3xl: 16px;
+  --radius-card: 10px;
+
+  /* Motion: 100 press · 160 fade/toggle · 220 panel in · 180 out. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
-  --animate-fade-in: fade-in 160ms ease-out;
-  --animate-slide-up: slide-up 280ms var(--ease-spring);
+  --animate-fade-in: fade-in 160ms var(--ease-standard);
+  --animate-slide-up: slide-up 260ms var(--ease-spring);
   --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-rise: rise 160ms var(--ease-standard) both;
 
   @keyframes fade-in {
     from {
@@ -49,6 +180,7 @@
       transform: translateY(100%);
     }
   }
+  /* Loading skeletons only. */
   @keyframes shimmer {
     from {
       background-position: -200% 0;
@@ -57,45 +189,105 @@
       background-position: 200% 0;
     }
   }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
 }
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
-  --rf-canvas: #0b0b10;
-  --rf-surface: #15151c;
-  --rf-surface-2: #1d1d26;
-  --rf-surface-3: #272731;
-  --rf-line: #2d2d39;
-  --rf-fg: #f4f4f7;
-  --rf-muted: #a3a3b2;
-  --rf-subtle: #6c6c7c;
-  --rf-accent: #ff2d7a;
-  --rf-accent-hover: #ff4c8e;
-  --rf-violet: #8b5cf6;
-  --rf-success: #22c55e;
-  --rf-warning: #f59e0b;
-  --rf-danger: #ef4444;
+  --rf-canvas: #0e0e10;
+  --rf-surface: #17171a;
+  --rf-surface-2: #1f1f23;
+  --rf-surface-3: #2a2a2f;
+  --rf-line: #2c2c31;
+  --rf-line-strong: #3a3a40;
+  --rf-fg: #f2f2f3;
+  --rf-muted: #a0a0a8;
+  --rf-subtle: #71717a;
+  --rf-accent: #ffb224;
+  --rf-accent-hover: #ffc34d;
+  --rf-accent-fg: #1a1200;
+  --rf-accent-text: #ffb224;
+  --rf-accent-line: #ffb224;
+  --rf-accent-soft: rgb(255 178 36 / 0.14);
+  --rf-success: #3dd68c;
+  --rf-warning: #ff8f4d;
+  --rf-danger: #ff6369;
+  --rf-danger-fill: #d13438;
+  --rf-info: #6cb6ff;
   --rf-scrim: rgb(0 0 0 / 0.6);
+  --rf-hairline: rgb(255 255 255 / 0.06);
+  --rf-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.5);
+  --rf-shadow-sheet: 0 -1px 0 rgb(255 255 255 / 0.06);
+  --rf-shadow-card: none;
+  --rf-track-video: #2a2a2f;
+  --rf-track-audio: #1e4d3f;
+  --rf-track-wave: #4ed6a4;
+  --rf-track-text: #3a4566;
+  --rf-track-caption: #33405a;
+  --rf-track-sticker: #4d3a52;
+  --rf-track-effect: #45405f;
 }
 
 [data-theme='light'] {
   color-scheme: light;
-  --rf-canvas: #f5f5f8;
+  --rf-canvas: #f7f7f8;
   --rf-surface: #ffffff;
-  --rf-surface-2: #efeff4;
-  --rf-surface-3: #e4e4eb;
-  --rf-line: #dadae3;
-  --rf-fg: #121218;
-  --rf-muted: #5a5a6a;
-  --rf-subtle: #8b8b9a;
-  --rf-accent: #e5126a;
-  --rf-accent-hover: #f0247a;
-  --rf-violet: #7c3aed;
-  --rf-success: #16a34a;
-  --rf-warning: #d97706;
-  --rf-danger: #dc2626;
+  --rf-surface-2: #f0f0f2;
+  --rf-surface-3: #e6e6e9;
+  --rf-line: #e2e2e6;
+  --rf-line-strong: #cfcfd5;
+  --rf-fg: #111113;
+  --rf-muted: #5c5c66;
+  --rf-subtle: #8b8b94;
+  --rf-accent: #ffb224;
+  --rf-accent-hover: #f5a50f;
+  --rf-accent-fg: #1a1200;
+  /* Marigold is 1.8:1 on white: text and outlines use a deeper amber in the light theme. */
+  --rf-accent-text: #8a5700;
+  --rf-accent-line: #a86800;
+  --rf-accent-soft: rgb(255 178 36 / 0.18);
+  --rf-success: #127a45;
+  --rf-warning: #b5470b;
+  --rf-danger: #ce2c31;
+  --rf-danger-fill: #ce2c31;
+  --rf-info: #0a66c2;
   --rf-scrim: rgb(0 0 0 / 0.4);
+  --rf-hairline: rgb(16 16 20 / 0.08);
+  --rf-shadow-pop: 0 8px 24px rgb(16 16 20 / 0.12);
+  --rf-shadow-sheet: 0 -1px 0 rgb(16 16 20 / 0.06), 0 -8px 24px rgb(16 16 20 / 0.08);
+  --rf-shadow-card: 0 1px 2px rgb(16 16 20 / 0.06);
+  --rf-track-video: #d9d9de;
+  --rf-track-audio: #bfe3d5;
+  --rf-track-wave: #1d8a63;
+  --rf-track-text: #c9d0e6;
+  --rf-track-caption: #c6d0e3;
+  --rf-track-sticker: #e0cfe5;
+  --rf-track-effect: #d6d2ea;
+}
+
+/*
+ * Accent as text/outline: in the dark theme it is the accent itself; in the light theme a
+ * deeper amber (marigold text on white is 1.8:1). Unlayered, so it wins over Tailwind's
+ * generated `text-accent` / `border-accent` / `ring-accent` for every caller, including UI
+ * from other branches that doesn't know about `accent-text`.
+ */
+[data-theme='light'] .text-accent {
+  color: var(--rf-accent-text);
+}
+[data-theme='light'] .border-accent {
+  border-color: var(--rf-accent-line);
+}
+[data-theme='light'] .ring-accent {
+  --tw-ring-color: var(--rf-accent-line);
+}
+[data-theme='light'] .outline-accent {
+  outline-color: var(--rf-accent-line);
 }
 
 /* Safe-area helpers for notches / home indicators. */
@@ -115,6 +307,10 @@
   min-width: 44px;
   min-height: 44px;
 }
+/* A sheet or bar's top edge in the dark theme: a hairline, not a shadow. */
+@utility hairline-t {
+  box-shadow: inset 0 1px 0 var(--rf-hairline);
+}
 
 @layer base {
   html,
@@ -130,9 +326,19 @@
     @apply bg-canvas text-fg font-sans antialiased;
     overscroll-behavior: none;
     font-size: 15px;
+    line-height: 20px;
+    /* Inter: disambiguated l / I (filenames, codes). */
+    font-feature-settings:
+      'cv05' 1,
+      'cv08' 1;
+  }
+  /* Nothing in the UI is heavier than semibold. */
+  b,
+  strong {
+    font-weight: 600;
   }
   :focus-visible {
-    outline: 2px solid var(--rf-accent);
+    outline: 2px solid var(--rf-accent-line);
     outline-offset: 2px;
   }
   button {
@@ -140,6 +346,10 @@
   }
   button:disabled {
     cursor: default;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--rf-subtle);
   }
 }
 
@@ -152,131 +362,32 @@
   }
 }
 
-/* ui:shell — editor shell (top bar, stage, transport, timeline chrome, tool dock) */
-@utility shell-gradient {
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--rf-accent) 86%, #000) 0%,
-    color-mix(in srgb, var(--rf-violet) 88%, #000) 100%
-  );
-}
-/* The one primary action per screen (e.g. Export): hot-pink → violet pill. */
-@utility shell-primary {
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--rf-accent) 86%, #000) 0%,
-    color-mix(in srgb, var(--rf-violet) 88%, #000) 100%
-  );
-  color: #ffffff;
-  box-shadow: 0 6px 20px -8px color-mix(in srgb, var(--rf-accent) 70%, transparent);
-  transition:
-    filter 150ms var(--ease-spring),
-    transform 150ms var(--ease-spring);
-  &:hover {
-    filter: brightness(1.08);
-  }
-  &:active {
-    transform: scale(0.97);
-  }
-}
-/* Translucent control floating over the video. Small elements only (backdrop blur). */
-@utility shell-glass {
-  background-color: rgb(0 0 0 / 0.4);
+/* Translucent control floating over the video (small elements only: backdrop blur). */
+@utility glass {
+  background-color: rgb(0 0 0 / 0.45);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
   color: #ffffff;
 }
-/* Magic (AI) entry points: a slow gradient shimmer, special without shouting. */
-@utility shell-magic {
-  /* Deeper than accent/violet so white labels on it keep their contrast. */
-  background-image: linear-gradient(
-    120deg,
-    #d6156a 0%,
-    #7c3aed 42%,
-    #9b6cf3 50%,
-    #7c3aed 58%,
-    #d6156a 100%
-  );
-  background-size: 250% 100%;
-  animation: shell-magic 4.5s ease-in-out infinite;
+@utility shell-glass {
+  background-color: rgb(0 0 0 / 0.45);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #ffffff;
 }
-@keyframes shell-magic {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-}
-@keyframes shell-pop {
+
+/* Popovers and nested panel views appear with a short fade-rise. */
+@keyframes pop {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.97);
+    transform: translateY(4px);
   }
 }
 @utility shell-pop {
-  animation: shell-pop 180ms var(--ease-spring);
+  animation: pop 160ms var(--ease-standard);
 }
-@media (prefers-reduced-motion: reduce) {
-  .shell-magic,
-  .shell-pop {
-    animation: none !important;
-  }
-}
-
-/* ui:screens — app screens outside the editor (Home, Trending, Exports, Settings, Pair). */
-@theme {
-  --animate-rf-drift: rf-drift 14s ease-in-out infinite alternate;
-  --animate-rf-shimmer: rf-shimmer 3.2s linear infinite;
-  --animate-rf-rise: rf-rise 220ms var(--ease-spring) both;
-
-  @keyframes rf-drift {
-    0% {
-      background-position: 0% 30%;
-    }
-    100% {
-      background-position: 100% 70%;
-    }
-  }
-  @keyframes rf-shimmer {
-    from {
-      transform: translateX(-120%) skewX(-18deg);
-    }
-    to {
-      transform: translateX(260%) skewX(-18deg);
-    }
-  }
-  @keyframes rf-rise {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-  }
-}
-
-/* Translucent pill for controls that float over media or the page. */
-@utility glass {
-  background-color: rgb(0 0 0 / 0.4);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
-  color: #fff;
-}
-
-/* The "Magic" gradient: accent → violet, used for the one primary action per screen. */
-@utility bg-magic {
-  background-image: linear-gradient(120deg, var(--rf-accent), var(--rf-violet));
-}
-
-/* Soft, slowly drifting gradient for the hero card (paused for reduced motion). */
-@utility bg-magic-soft {
-  background-image:
-    radial-gradient(120% 90% at 0% 0%, rgb(255 45 122 / 0.55), transparent 60%),
-    radial-gradient(120% 90% at 100% 100%, rgb(139 92 246 / 0.6), transparent 60%),
-    linear-gradient(135deg, #2a0f2e, #1a1240 50%, #3a0f2a);
-  background-size: 180% 180%;
+@utility panels-enter {
+  animation: pop 160ms var(--ease-standard);
 }
 
 @utility no-scrollbar {
@@ -286,68 +397,31 @@
   }
 }
 
-/* A light sweep across Magic entry points: special without shouting. */
-.rf-shimmer {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
+/*
+ * Deprecated v1 utilities (pink→violet gradients, shimmer). Kept only as flat aliases so code
+ * from other branches still renders in the new look; don't use them in new code.
+ */
+@utility shell-primary {
+  background-color: var(--rf-accent);
+  color: var(--rf-accent-fg);
 }
-.rf-shimmer::after {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 40%;
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.16), transparent);
-  animation: var(--animate-rf-shimmer);
-  pointer-events: none;
-  z-index: -1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rf-shimmer::after,
-  .animate-rf-drift,
-  .animate-rf-shimmer {
-    animation: none !important;
-  }
-}
-
-/* ui:panels — tool sheets, Export dialog and media library (panels agent) */
-@keyframes panels-shimmer {
-  from {
-    background-position: 0% 50%;
-  }
-  to {
-    background-position: 200% 50%;
-  }
-}
-@keyframes panels-pop {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.98);
-  }
-}
-/* The one primary action of a panel: hot pink → violet. */
 @utility panels-cta {
-  background-image: linear-gradient(120deg, var(--rf-accent) 10%, var(--rf-violet) 120%);
+  background-color: var(--rf-accent);
+  color: var(--rf-accent-fg);
 }
-/* "Magic" surfaces: a slow, subtle gradient drift. */
+@utility bg-magic {
+  background-color: var(--rf-accent);
+  color: var(--rf-accent-fg);
+}
+@utility shell-gradient {
+  background-color: var(--rf-surface-3);
+}
+@utility shell-magic {
+  background-color: var(--rf-surface-3);
+}
 @utility panels-magic {
-  background-image: linear-gradient(
-    110deg,
-    color-mix(in oklab, var(--rf-violet) 26%, var(--rf-surface-2)),
-    color-mix(in oklab, var(--rf-accent) 18%, var(--rf-surface-2)),
-    color-mix(in oklab, var(--rf-violet) 26%, var(--rf-surface-2))
-  );
-  background-size: 200% 100%;
-  animation: panels-shimmer 8s linear infinite;
+  background-color: var(--rf-surface-2);
 }
-/* Nested views and expanding rows slide in with the app's spring. */
-@utility panels-enter {
-  animation: panels-pop 200ms var(--ease-spring);
-}
-@media (prefers-reduced-motion: reduce) {
-  .panels-magic,
-  .panels-enter {
-    animation: none !important;
-  }
+@utility bg-magic-soft {
+  background-color: var(--rf-surface-2);
 }

@@ -170,7 +170,7 @@ export function TranscriptEditor() {
               'rounded-md px-1.5 py-0.5 text-sm data-[active]:bg-accent/25',
               sel === i ? 'bg-accent text-accent-fg' : 'hover:bg-surface-2',
               isFiller(w) && 'text-muted line-through decoration-danger/60',
-              w.emphasis && 'font-bold',
+              w.emphasis && 'font-semibold',
             )}
           >
             {w.text}

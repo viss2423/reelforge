@@ -177,26 +177,26 @@ const seekInto = async (page: Page, id: string, fraction: number) => {
   await pointer(page, isTouch(page)).tap(b.x + b.width * fraction, ruler.y + ruler.height / 2)
 }
 
-/** The Magic tile that holds each tool's start button. */
-const MAGIC_TILE: Record<string, string> = {
-  'Generate captions': 'Captions',
-  'Find silences': 'Silences',
+/** The AI panel row that holds each tool's start button. */
+const AI_ROW: Record<string, string> = {
+  'Generate captions': 'Auto captions',
+  'Find silences': 'Remove silences',
   'Sync to beat': 'Beat sync',
 }
 
 /**
- * Opens the Magic panel, opens the tool's tile and starts it; returns the task's row (which
+ * Opens the AI panel, opens the tool's row and starts it; returns the task's row (which
  * fails fast with the task's error in `until`).
  */
 const runAiTask = async (page: Page, button: string, task: string) => {
   await deselect(page)
   if ((await tool(page, 'ai').getAttribute('aria-pressed')) !== 'true')
     await tool(page, 'ai').click()
-  const back = page.getByRole('button', { name: 'Back to Magic' })
+  const back = page.getByRole('button', { name: 'Back to AI tools' })
   if (await back.isVisible()) await back.click()
   await page
-    .getByRole('region', { name: 'Magic tools' })
-    .getByRole('button', { name: MAGIC_TILE[button]!, exact: true })
+    .getByRole('region', { name: 'AI tools' })
+    .getByRole('button', { name: AI_ROW[button]!, exact: true })
     .click()
   await page.getByRole('button', { name: button, exact: true }).click()
   return page.getByTestId(`task-${task}`)

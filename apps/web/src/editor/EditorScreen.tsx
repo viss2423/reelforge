@@ -39,6 +39,7 @@ import { useEditorShortcuts } from './shortcuts.ts'
 import { Timeline } from './timeline/index.tsx'
 import { TopBar } from './TopBar.tsx'
 import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
+import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
 import { PreviewArea } from './viewer/PreviewArea.tsx'
 
@@ -56,6 +57,7 @@ export function EditorScreen() {
 /** Mounted only once the project is in the store, so slots can assume `project !== null`. */
 function EditorShell() {
   useEditorShortcuts()
+  useQuickToolLauncher()
   const desktop = useIsDesktop()
   return (
     <div className="flex h-full flex-col bg-canvas pt-safe" data-testid="editor">
@@ -108,13 +110,13 @@ function MobileLayout() {
       {/* "Add media" lives in the timeline (the "+" on the main track) and the empty stage. */}
       <PreviewArea className="min-h-0 flex-1" />
       <div
-        className="shrink-0 overflow-hidden rounded-t-3xl bg-surface pt-1"
+        className="shrink-0 overflow-hidden border-t border-line bg-surface"
         style={{ height: `${MOBILE_TIMELINE_VH * 100}dvh` }}
         data-slot="timeline"
       >
         <Timeline />
       </div>
-      <div className="shrink-0 bg-surface pb-safe" data-slot="tools">
+      <div className="shrink-0 border-t border-line bg-surface pb-safe" data-slot="tools">
         <ToolPanels variant="mobile" />
       </div>
       <Sheet

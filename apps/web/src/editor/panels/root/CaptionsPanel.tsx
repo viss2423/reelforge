@@ -150,7 +150,7 @@ function PositionPad({ y, handlers }: { y: number; handlers: GestureHandlers<num
     <div
       ref={ref}
       role="presentation"
-      className="relative aspect-[9/16] w-20 shrink-0 touch-none rounded-lg border border-line bg-surface-2"
+      className="relative aspect-[9/16] w-20 shrink-0 touch-none rounded-sm border border-line-strong bg-surface-2"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
         dragging.current = true
@@ -171,7 +171,7 @@ function PositionPad({ y, handlers }: { y: number; handlers: GestureHandlers<num
       }}
     >
       <div
-        className="absolute inset-x-1.5 h-2.5 -translate-y-1/2 rounded bg-accent"
+        className="absolute inset-x-1.5 h-2.5 -translate-y-1/2 rounded-sm bg-accent"
         style={{ top: `${(y / 1920) * 100}%` }}
       />
     </div>
@@ -305,7 +305,6 @@ export function CaptionsPanel() {
             variant="primary"
             size="lg"
             block
-            className="panels-cta"
             icon={<CaptionsIcon size={18} />}
             onClick={generate}
           >

@@ -253,7 +253,7 @@ export function Sheet({
         tabIndex={-1}
         data-snap={snap}
         className={cn(
-          'absolute inset-x-0 bottom-0 flex flex-col rounded-t-3xl border-t border-line bg-surface shadow-sheet outline-none',
+          'absolute inset-x-0 bottom-0 flex flex-col rounded-t-2xl border-t border-line bg-surface shadow-sheet outline-none',
           closing ? 'pointer-events-none' : 'pointer-events-auto',
           dragY === null && 'transition-transform duration-300 ease-[var(--ease-spring)]',
           className,
@@ -269,9 +269,9 @@ export function Sheet({
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
-          <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-surface-3" />
+          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line-strong" />
           <div className={cn('flex min-h-11 items-center gap-2 px-4', hideTitle && 'sr-only')}>
-            <h2 className="flex-1 truncate text-base font-semibold">{title}</h2>
+            <h2 className="flex-1 truncate text-headline">{title}</h2>
             {headerAction}
           </div>
         </div>

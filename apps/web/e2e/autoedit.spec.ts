@@ -215,7 +215,7 @@ test.describe('Auto edit', () => {
       ])
   })
 
-  test('Magic panel: Make it a reel, switch version, and the no-model hint', async ({ page }) => {
+  test('AI panel: Auto edit my clips, switch version, and the no-model hint', async ({ page }) => {
     const a1 = video('a1')
     const a2 = video('a2')
     const mock = await mockApi(page, {
@@ -225,9 +225,9 @@ test.describe('Auto edit', () => {
     })
     await page.goto(`/p/${PROJECT_ID}`)
     await expect(page.getByTestId('editor')).toBeVisible()
-    await dockTool(page, 'ai').click() // Magic
+    await dockTool(page, 'ai').click()
     await expect(page.getByText(/need the local AI model/)).toBeVisible()
-    await page.getByRole('button', { name: 'Make it a reel' }).click()
+    await page.getByRole('button', { name: 'Auto edit my clips' }).click()
     await expect.poll(() => mainClips(lastSave(mock)).length, { timeout: 30_000 }).toBe(3)
     expect(mock.jobKinds).not.toContain('copywriter') // no model on this host
     const versions = page.getByTestId('autoedit-variants')

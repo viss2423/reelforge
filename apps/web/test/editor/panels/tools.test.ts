@@ -159,17 +159,22 @@ const dockOf = (clipId?: string) => {
 }
 
 describe('dockFor', () => {
-  it('root: Magic first, then Audio, Text, Captions, Effects; the rest behind More', () => {
+  it('root: every project tool in one row, AI named plainly among them', () => {
     const d = dockOf()
-    expect(ids(d.primary)).toEqual(['ai', 'audio', 'text', 'captions', 'effects'])
-    expect(d.primary[0]!.label).toBe('Magic')
-    expect(d.more.flatMap((g) => ids(g.tools))).toEqual([
+    expect(ids(d.primary)).toEqual([
       'edit',
-      'stickers',
+      'audio',
+      'text',
+      'captions',
+      'ai',
+      'effects',
       'filters',
+      'stickers',
       'templates',
       'canvas',
     ])
+    expect(d.primary.find((t) => t.id === 'ai')!.label).toBe('AI')
+    expect(d.more).toEqual([])
   })
 
   it('clip: the five most used, Delete last; every other tool grouped under More', () => {

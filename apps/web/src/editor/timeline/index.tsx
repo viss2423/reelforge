@@ -210,7 +210,7 @@ export function Timeline() {
               hidden
               aria-hidden
               data-testid="insert-indicator"
-              className="pointer-events-none absolute top-0 left-0 z-30 w-0.5 rounded-full bg-accent shadow-[0_0_8px_var(--rf-accent)]"
+              className="pointer-events-none absolute top-0 left-0 z-30 w-0.5 rounded-full bg-accent"
             />
             <div
               ref={guideRef}
@@ -219,7 +219,7 @@ export function Timeline() {
               data-testid="snap-guide"
               className={cn(
                 'pointer-events-none absolute inset-y-0 left-0 z-30 w-px bg-warning',
-                'data-[kind=playhead]:bg-accent data-[kind=marker]:bg-accent data-[kind=beat]:bg-violet data-[kind=scene]:bg-violet',
+                'data-[kind=playhead]:bg-fg data-[kind=marker]:bg-accent data-[kind=beat]:bg-accent/60 data-[kind=scene]:bg-info',
               )}
             />
             <div
@@ -227,7 +227,7 @@ export function Timeline() {
               hidden
               aria-hidden
               data-testid="slip-ghost"
-              className="pointer-events-none absolute top-0 left-0 z-20 overflow-hidden rounded-md opacity-90 ring-2 ring-warning data-[kind=audio]:bg-emerald-600/40 data-[kind=video]:bg-violet-600/40"
+              className="pointer-events-none absolute top-0 left-0 z-20 overflow-hidden rounded-sm opacity-90 ring-2 ring-warning data-[kind=audio]:bg-track-audio/60 data-[kind=video]:bg-track-video/60"
             />
             <div
               ref={marqueeRef}
@@ -241,7 +241,7 @@ export function Timeline() {
               hidden
               aria-hidden
               data-testid="drag-badge"
-              className="pointer-events-none absolute top-0 left-0 z-40 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] text-white"
+              className="pointer-events-none absolute top-0 left-0 z-40 rounded-sm bg-black/80 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums"
             />
             <div
               ref={playheadRef}
@@ -249,8 +249,8 @@ export function Timeline() {
               data-testid="timeline-playhead"
               className="pointer-events-none absolute inset-y-0 left-0 z-30 w-0"
             >
-              <div className="absolute inset-y-0 -left-px w-0.5 bg-fg shadow-[0_0_2px_rgb(0_0_0/0.6)]" />
-              <div className="absolute top-0 -left-[6px] h-3.5 w-3 rounded-b-sm bg-fg [clip-path:polygon(0_0,100%_0,100%_60%,50%_100%,0_60%)]" />
+              <div className="absolute inset-y-0 -left-px w-0.5 bg-fg" />
+              <div className="absolute top-0 -left-[5px] h-3 w-2.5 bg-fg [clip-path:polygon(0_0,100%_0,100%_60%,50%_100%,0_60%)]" />
             </div>
             {!desktop && (
               // Scrolls vertically with the lanes (the view moves it like the header column).
@@ -277,16 +277,16 @@ export function Timeline() {
 }
 
 /**
- * CapCut-style "+" pinned to the right end of the main track (phones): the clips slide
- * under a soft fade, and the button opens the media library.
+ * CapCut-style "+" pinned to the right end of the main track (phones), in its own column so
+ * it never sits on a clip; it opens the media library.
  */
 function AddToMain({ top, height }: { top: number; height: number }) {
-  const size = Math.min(40, height - 8)
+  const size = Math.min(32, height - 8)
   return (
-    <div className="absolute right-0 flex items-center pr-2" style={{ top, height }}>
+    <div className="absolute right-0 flex items-center pr-2 pl-2" style={{ top, height }}>
       <div
         aria-hidden
-        className="absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-surface from-45% to-transparent"
+        className="absolute inset-y-0 right-0 left-0 border-l border-line bg-surface"
       />
       <button
         type="button"
@@ -295,10 +295,10 @@ function AddToMain({ top, height }: { top: number; height: number }) {
         title="Add media"
         data-testid="add-media"
         onClick={() => editorStore.getState().setActivePanel(MEDIA_PANEL)}
-        className="pointer-events-auto relative grid place-items-center rounded-xl bg-fg text-canvas shadow-pop transition-transform duration-150 ease-[var(--ease-spring)] before:absolute before:-inset-1 before:content-[''] active:scale-95"
+        className="pointer-events-auto relative grid place-items-center rounded-md bg-surface-3 text-fg transition-colors duration-100 before:absolute before:-inset-1.5 before:content-[''] hover:bg-line-strong"
         style={{ width: size, height: size }}
       >
-        <Plus size={22} strokeWidth={2.5} />
+        <Plus size={20} strokeWidth={2} />
       </button>
     </div>
   )

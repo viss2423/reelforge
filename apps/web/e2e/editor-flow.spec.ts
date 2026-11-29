@@ -30,7 +30,7 @@ let projectId = ''
 
 test('create a project', async ({ pairedPage: page }) => {
   projectId = await createProject(page)
-  await expect(page.getByLabel('Project name')).toHaveValue(/^Reel · /)
+  await expect(page.getByLabel('Project name')).toHaveValue('Untitled reel')
   // A fresh project has nothing to export yet.
   await page.getByTestId('export-open').click()
   await expect(page.getByTestId('export-start')).toBeDisabled()

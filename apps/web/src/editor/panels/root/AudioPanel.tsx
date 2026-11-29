@@ -34,7 +34,7 @@ export const addAudio = (asset: Asset, at: Us, role: AudioClip['role']): string 
 }
 
 const tileClass =
-  'flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-surface-2 px-2 text-sm font-semibold transition-[background-color,transform] duration-150 hover:bg-surface-3 active:scale-[0.97]'
+  'flex h-12 items-center justify-center gap-2 rounded-xl bg-surface-2 px-3 text-small font-medium transition-colors duration-100 hover:bg-surface-3'
 
 type RecState =
   | { status: 'idle' }
@@ -134,10 +134,10 @@ function MineTab() {
       {state.status === 'recording' ? (
         <section
           aria-label="Voiceover"
-          className="panels-enter flex items-center gap-3 rounded-2xl bg-danger/10 py-2 pr-2 pl-4"
+          className="panels-enter flex items-center gap-3 rounded-xl bg-danger/10 py-2 pr-2 pl-4"
         >
-          <span className="size-3 animate-pulse rounded-full bg-danger" aria-hidden />
-          <span className="flex-1 font-mono text-lg tabular-nums" aria-live="off">
+          <span className="size-2.5 rounded-full bg-danger" aria-hidden />
+          <span className="flex-1 text-headline tabular-nums" aria-live="off">
             {formatDuration(elapsed * 1000)}
           </span>
           <Button variant="ghost" icon={<X size={16} />} onClick={cancel}>
@@ -158,7 +158,11 @@ function MineTab() {
             label="Upload music"
             className={tileClass}
           >
-            {uploading ? <Spinner /> : <Upload size={22} className="text-violet" />}
+            {uploading ? (
+              <Spinner />
+            ) : (
+              <Upload size={20} strokeWidth={1.75} className="text-muted" />
+            )}
             Upload
           </FileButton>
           <button
@@ -168,12 +172,16 @@ function MineTab() {
             className={cn(tileClass, 'disabled:opacity-50')}
             aria-label="Record voiceover"
           >
-            {state.status === 'idle' ? <Mic size={22} className="text-accent" /> : <Spinner />}
+            {state.status === 'idle' ? (
+              <Mic size={20} strokeWidth={1.75} className="text-muted" />
+            ) : (
+              <Spinner />
+            )}
             Voiceover
           </button>
         </div>
       )}
-      <p className="-mt-2 text-xs text-muted">
+      <p className="-mt-2 text-small text-muted">
         {recordable
           ? 'Recording starts at the playhead and plays your edit.'
           : 'Recording needs ReelForge opened over HTTPS on your phone.'}
@@ -186,14 +194,14 @@ function MineTab() {
                 <button
                   type="button"
                   onClick={() => addAudio(a, editorStore.getState().playhead, 'music')}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left hover:bg-surface-2"
+                  className="flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-surface-2"
                 >
-                  <span className="grid size-9 place-items-center rounded-lg bg-violet/20 text-violet">
-                    <Music size={18} />
+                  <span className="grid size-10 place-items-center rounded-md bg-surface-2 text-muted">
+                    <Music size={18} strokeWidth={1.75} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-sm">{a.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-small font-medium">{a.name}</span>
                   {a.duration !== undefined && (
-                    <span className="text-xs text-muted tabular-nums">
+                    <span className="text-small text-muted tabular-nums">
                       {formatDuration(a.duration)}
                     </span>
                   )}

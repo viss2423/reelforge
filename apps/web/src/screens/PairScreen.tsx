@@ -76,29 +76,21 @@ export function PairScreen() {
 
   return (
     <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-5 pt-safe pb-safe">
-      {/* Soft glow behind the mark (decorative; static for reduced motion). */}
-      <div
-        aria-hidden
-        className="bg-magic-soft animate-rf-drift pointer-events-none absolute -top-40 left-1/2 h-96 w-[36rem] -translate-x-1/2 rounded-full opacity-60 blur-3xl"
-      />
-      <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-8 py-10">
+      <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-7 py-10">
         <div className="flex flex-col items-center gap-4 text-center">
-          <Logo className="size-16 drop-shadow-[0_8px_24px_rgb(255_45_122/0.35)]" />
-          <div className="flex flex-col gap-1.5">
-            <h1 className="text-[26px] leading-tight font-bold tracking-tight">
-              Connect to your ReelForge
-            </h1>
-            <p className="text-[15px] text-muted">Enter the code shown on your computer</p>
+          <Logo className="size-12" />
+          <div className="flex flex-col gap-1">
+            <h1 className="text-title">Connect to your ReelForge</h1>
+            <p className="text-muted">Enter the 6-digit code shown on your computer</p>
           </div>
         </div>
 
         {token ? (
-          <div className="flex flex-col gap-3 rounded-3xl bg-surface p-5 text-center">
+          <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 text-center">
             <p>This device is already paired.</p>
             <Button
               variant="primary"
               size="lg"
-              className="bg-magic rounded-full"
               onClick={() => void navigate(destination, { replace: true })}
             >
               Continue
@@ -129,8 +121,8 @@ export function PairScreen() {
                   if (v.length === CODE_LENGTH) void submit(v)
                 }}
                 className={cn(
-                  'h-18 w-full rounded-3xl bg-surface pl-[0.5em] text-center font-mono text-[34px] font-semibold tracking-[0.5em] tabular-nums ring-1 ring-line outline-none transition-shadow placeholder:text-subtle focus:ring-2 focus:ring-accent',
-                  error && 'ring-2 ring-danger',
+                  'h-16 w-full rounded-xl border border-line-strong bg-surface pl-[0.5em] text-center text-display tracking-[0.5em] tabular-nums outline-none transition-colors duration-150 placeholder:text-subtle focus:border-accent',
+                  error && 'border-danger',
                 )}
               />
               {/* Progress dots: one per digit typed. */}
@@ -139,7 +131,7 @@ export function PairScreen() {
                   <span
                     key={i}
                     className={cn(
-                      'h-1.5 w-6 rounded-full transition-colors duration-200',
+                      'h-1 w-6 rounded-full transition-colors duration-150',
                       i < code.length ? 'bg-accent' : 'bg-surface-3',
                     )}
                   />
@@ -147,7 +139,7 @@ export function PairScreen() {
               </div>
             </div>
             {error && (
-              <p id="pair-error" role="alert" className="text-center text-sm text-danger">
+              <p id="pair-error" role="alert" className="text-center text-small text-danger">
                 {error}
               </p>
             )}
@@ -156,7 +148,6 @@ export function PairScreen() {
               variant="primary"
               size="lg"
               block
-              className="bg-magic rounded-full"
               loading={busy}
               disabled={code.length !== CODE_LENGTH}
             >
@@ -165,16 +156,29 @@ export function PairScreen() {
           </form>
         )}
 
-        <p id="pair-help" className="flex items-center justify-center gap-2 text-sm text-muted">
-          <Monitor size={16} aria-hidden className="shrink-0" />
-          <span>
-            On your computer: <b className="font-semibold text-fg">Pair a device</b>
-          </span>
-        </p>
+        <ol id="pair-help" className="flex flex-col gap-2 text-small text-muted">
+          {[
+            <>Open ReelForge on your computer</>,
+            <>
+              Choose <b className="font-medium text-fg">Pair a device</b>
+            </>,
+            <>Type the code here, or scan its QR code with this phone</>,
+          ].map((step, i) => (
+            <li key={i} className="flex items-center gap-3">
+              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-medium text-fg tabular-nums">
+                {i + 1}
+              </span>
+              <span className="flex items-center gap-1.5">
+                {i === 0 && <Monitor size={14} aria-hidden className="shrink-0" />}
+                {step}
+              </span>
+            </li>
+          ))}
+        </ol>
 
         {insecure && (
-          <details className="group rounded-2xl bg-warning/10 text-sm ring-1 ring-warning/30">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 font-semibold">
+          <details className="group rounded-xl border border-line bg-surface text-small">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 font-medium">
               <ShieldAlert size={18} className="shrink-0 text-warning" aria-hidden />
               <span className="flex-1">Secure connection needed to install</span>
               <ChevronDown

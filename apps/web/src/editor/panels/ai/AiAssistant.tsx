@@ -1,9 +1,9 @@
 /**
- * The language-model half of the Magic panel: the Auto edit hero (with its versions and the
+ * The language-model half of the AI panel: the Auto edit hero (with its versions and the
  * trending sound to add when posting) and the copywriter's result. Tools that need the
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
-import { ClipboardCopy, Clapperboard, Info, Plus, Sparkles } from 'lucide-react'
+import { ClipboardCopy, Clapperboard, Info, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -34,12 +34,12 @@ export const NO_LLM_HINT =
 /** One line saying a tool needs the local model, with the setup steps behind ⓘ. */
 export function NeedsModel({ text = 'Needs the local AI model.' }: { text?: string }) {
   return (
-    <p className="flex min-h-11 items-center gap-1 text-xs text-muted">
+    <p className="flex min-h-11 items-center gap-1 text-small text-muted">
       <span>{text}</span>
       <button
         type="button"
         aria-label="How to install the AI model"
-        className="grid size-11 shrink-0 place-items-center rounded-full hover:text-fg"
+        className="grid size-11 shrink-0 place-items-center rounded-lg hover:text-fg"
         onClick={() => toast('Install the AI model', { description: NO_LLM_HINT })}
       >
         <Info size={16} />
@@ -55,7 +55,7 @@ function Variants() {
   if (!session || session.result.variants.length < 2) return null
   return (
     <div className="flex flex-col gap-1.5" data-testid="autoedit-variants">
-      <span className="text-xs font-semibold text-muted">Try another version</span>
+      <span className="text-overline text-muted">Try another version</span>
       <Chips
         label="Auto edit version"
         options={session.result.variants.map((v, i) => ({ value: String(i), label: v.label }))}
@@ -74,12 +74,12 @@ function TrendingSoundCard() {
   const label = sound.artist ? `${sound.name} — ${sound.artist}` : sound.name
   return (
     <div
-      className="flex items-center gap-2 rounded-2xl bg-black/25 py-1.5 pr-1.5 pl-3"
+      className="flex items-center gap-2 rounded-lg border border-line py-1.5 pr-1.5 pl-3"
       data-testid="trending-sound"
     >
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-[11px] text-muted">Add when posting</span>
-        <span className="truncate text-sm font-semibold">{label}</span>
+        <span className="text-xs text-muted">Add when posting</span>
+        <span className="truncate text-small font-medium">{label}</span>
       </span>
       <Button
         size="sm"
@@ -93,7 +93,7 @@ function TrendingSoundCard() {
   )
 }
 
-/** The hero of the Magic panel: length, vibe and one button. */
+/** Auto edit at the top of the AI panel: length, vibe and one button. */
 export function AutoEditHero() {
   const packs = usePacksData()
   const llm = useLlmInstalled()
@@ -104,15 +104,13 @@ export function AutoEditHero() {
   return (
     <section
       aria-label="Auto edit"
-      className="panels-magic flex flex-col gap-3 rounded-3xl p-4 ring-1 ring-white/10"
+      className="flex flex-col gap-3 rounded-xl border border-line p-3"
     >
-      <div className="flex items-center gap-2.5">
-        <span className="grid size-9 place-items-center rounded-xl bg-white/10 text-fg">
-          <Clapperboard size={18} />
-        </span>
+      <div className="flex items-center gap-3">
+        <Clapperboard size={20} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
         <div className="flex min-w-0 flex-col">
-          <h3 className="text-lg leading-tight font-bold">Auto edit</h3>
-          <p className="truncate text-sm text-muted">Your clips, cut into a finished reel.</p>
+          <h3 className="text-headline">Auto edit</h3>
+          <p className="truncate text-small text-muted">Your clips, cut to the beat · ~30 s</p>
         </div>
       </div>
       <SegmentedControl
@@ -121,15 +119,13 @@ export function AutoEditHero() {
         options={TARGET_OPTIONS}
         value={target}
         onChange={setTarget}
-        className="bg-black/25"
       />
       <Chips label="Vibe" options={VIBE_OPTIONS} value={vibe} onChange={setVibe} />
       <Button
         variant="primary"
         size="lg"
         block
-        className="panels-cta"
-        icon={<Sparkles size={18} />}
+        data-autoedit-start
         loading={running}
         onClick={() =>
           startAutoEdit({
@@ -141,7 +137,7 @@ export function AutoEditHero() {
           })
         }
       >
-        Make it a reel
+        Auto edit my clips
       </Button>
       <Variants />
       <TrendingSoundCard />
@@ -165,11 +161,11 @@ export function CopyResult() {
   const packs = usePacksData()
   if (!copy) return null
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3" data-testid="copy-result">
-      <span className="text-[13px] font-semibold tracking-wide text-muted uppercase">Hooks</span>
+    <div className="flex flex-col gap-2 rounded-xl bg-surface-2 p-3" data-testid="copy-result">
+      <span className="text-overline text-muted">Hooks</span>
       {copy.hooks.map((h) => (
         <div key={h} className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-sm font-semibold">{h}</span>
+          <span className="min-w-0 flex-1 text-small font-medium">{h}</span>
           <Button
             size="sm"
             variant="ghost"

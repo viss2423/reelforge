@@ -73,7 +73,7 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
                 />
               )}
               {a.duration !== undefined && (
-                <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[10px] text-white tabular-nums">
+                <span className="absolute right-1 bottom-1 rounded-sm bg-black/60 px-1 text-[10px] text-white tabular-nums">
                   {formatDuration(a.duration)}
                 </span>
               )}

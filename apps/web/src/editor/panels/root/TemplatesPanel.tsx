@@ -110,11 +110,11 @@ export function TemplatesPanel() {
               badge={
                 <>
                   {t.fresh && (
-                    <span className="absolute top-1 left-1 rounded bg-accent px-1 text-[10px] font-semibold text-accent-fg">
+                    <span className="absolute top-1 left-1 rounded-sm bg-black/60 px-1 text-[10px] font-medium text-white">
                       New today
                     </span>
                   )}
-                  <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[10px] text-white tabular-nums">
+                  <span className="absolute right-1 bottom-1 rounded-sm bg-black/60 px-1 text-[10px] text-white tabular-nums">
                     {t.template.slots.length} · {formatTimecode(t.duration, false)}
                   </span>
                 </>
@@ -123,7 +123,7 @@ export function TemplatesPanel() {
               {t.thumbPath ? (
                 <PackThumb path={t.thumbPath} />
               ) : (
-                <LayoutTemplate size={24} className="text-muted" />
+                <LayoutTemplate size={24} strokeWidth={1.75} className="text-muted" />
               )}
             </Tile>
           ))}
@@ -142,15 +142,9 @@ export function TemplatesPanel() {
             )}
             <p className="text-sm">
               {picked.template.slots.length} clips · {formatTimecode(picked.duration, false)}
-              {picked.template.musicHint ? ` · ♪ ${picked.template.musicHint.title}` : ''}
+              {picked.template.musicHint ? ` · Sound: ${picked.template.musicHint.title}` : ''}
             </p>
-            <Button
-              variant="primary"
-              size="lg"
-              block
-              className="panels-cta"
-              onClick={() => useHere(picked)}
-            >
+            <Button variant="primary" block onClick={() => useHere(picked)}>
               Use with my clips
             </Button>
             <Button

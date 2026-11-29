@@ -9,6 +9,26 @@
  */
 export const MEDIA_PANEL = 'media'
 
+/* Where the preview's option menu (safe zones, crop) renders: off the video, in the top bar. */
+let stageSlot: HTMLElement | null = null
+const stageSlotListeners = new Set<() => void>()
+
+/** Ref callback for the top bar's slot. */
+export const setStageActionsSlot = (el: HTMLElement | null): void => {
+  if (el === stageSlot) return
+  stageSlot = el
+  for (const l of stageSlotListeners) l()
+}
+
+/** `useSyncExternalStore` source for the slot (null outside the editor shell). */
+export const stageActionsSlot = {
+  subscribe: (cb: () => void): (() => void) => {
+    stageSlotListeners.add(cb)
+    return () => stageSlotListeners.delete(cb)
+  },
+  get: (): HTMLElement | null => stageSlot,
+}
+
 /** Timeline slot height on phones, as a fraction of the viewport height. */
 export const MOBILE_TIMELINE_VH = 0.3
 

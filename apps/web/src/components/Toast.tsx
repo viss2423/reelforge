@@ -80,7 +80,7 @@ export function Toaster() {
           <div
             key={t.id}
             role={t.tone === 'error' ? 'alert' : 'status'}
-            className="animate-fade-in pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-2xl border border-line bg-surface-2/95 p-3 shadow-pop backdrop-blur"
+            className="animate-fade-in pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border border-line bg-surface-3 p-3 shadow-pop"
           >
             <Icon
               size={20}
@@ -88,12 +88,12 @@ export function Toaster() {
                 'mt-0.5 shrink-0',
                 t.tone === 'error' && 'text-danger',
                 t.tone === 'success' && 'text-success',
-                t.tone === 'info' && 'text-violet',
+                t.tone === 'info' && 'text-info',
               )}
             />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">{t.title}</p>
-              {t.description && <p className="mt-0.5 text-sm text-muted">{t.description}</p>}
+              <p className="font-medium">{t.title}</p>
+              {t.description && <p className="mt-0.5 text-small text-muted">{t.description}</p>}
             </div>
             {t.action && (
               <button

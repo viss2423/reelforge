@@ -14,7 +14,8 @@ import {
   Pause,
   Play,
   RefreshCw,
-  Sparkles,
+  Clapperboard,
+  TriangleAlert,
   TrendingUp,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
@@ -40,18 +41,6 @@ const PULL_THRESHOLD = 70
 const TOP = 5
 const CHIPS_COLLAPSED = 8
 const TAGS_COLLAPSED = 10
-
-/** One colour per trend source, shown as a tiny dot instead of repeating its name. */
-const SOURCE_COLOR: Record<string, string> = {
-  'google-trends': '#4c8bf5',
-  wikipedia: '#b8b8c6',
-  'apple-music': '#fa2d55',
-  deezer: '#a238ff',
-  youtube: '#ff3b30',
-  reddit: '#ff6a1a',
-  calendar: '#f5b014',
-}
-const sourceColor = (id: string): string => SOURCE_COLOR[id] ?? '#8b8b9a'
 
 /** "10h ago"-style age for the freshness chip. */
 export const shortAgo = (iso: string, now = Date.now()): string => {
@@ -146,15 +135,12 @@ export function TrendingScreen() {
               aria-expanded={legend}
               aria-controls="trend-sources-legend"
               onClick={() => setLegend((v) => !v)}
-              className="flex h-8 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-xs font-medium text-muted tabular-nums hover:text-fg"
+              className={cn(
+                'flex h-8 items-center gap-1.5 rounded-md px-2 text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
+                t.stale && !busy && 'text-warning',
+              )}
             >
-              <span
-                aria-hidden
-                className={cn(
-                  'size-1.5 rounded-full',
-                  busy ? 'animate-pulse bg-accent' : t.stale ? 'bg-warning' : 'bg-success',
-                )}
-              />
+              {t.stale && !busy && <TriangleAlert size={14} aria-hidden />}
               {busy ? (
                 'Refreshing…'
               ) : (
@@ -170,7 +156,7 @@ export function TrendingScreen() {
             label="Refresh trends"
             onClick={doRefresh}
             disabled={busy}
-            icon={busy ? <Spinner size={18} /> : <RefreshCw size={19} />}
+            icon={busy ? <Spinner size={18} /> : <RefreshCw size={20} strokeWidth={1.75} />}
           />
         </>
       }
@@ -178,7 +164,7 @@ export function TrendingScreen() {
       <div {...handlers} data-testid="trending">
         <div
           aria-hidden
-          className="flex items-end justify-center overflow-hidden text-xs text-muted transition-[height]"
+          className="flex items-end justify-center overflow-hidden text-small text-muted transition-[height]"
           style={{ height: pull }}
         >
           {pull >= PULL_THRESHOLD ? 'Release to refresh' : pull > 0 ? 'Pull to refresh' : ''}
@@ -186,7 +172,7 @@ export function TrendingScreen() {
         {trends.isPending ? (
           <div className="mt-4 flex flex-col gap-3">
             {[0, 1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-16 w-full rounded-2xl" />
+              <Skeleton key={i} className="h-12 w-full rounded-lg" />
             ))}
           </div>
         ) : trends.isError ? (
@@ -201,7 +187,7 @@ export function TrendingScreen() {
             title={busy ? 'Finding today’s trends…' : 'No trends yet'}
             description={t?.lastError ? `Last try failed: ${t.lastError}` : 'Checked once a day.'}
             action={
-              <Button variant="primary" className="bg-magic" loading={busy} onClick={doRefresh}>
+              <Button variant="primary" loading={busy} onClick={doRefresh}>
                 Check now
               </Button>
             }
@@ -225,17 +211,12 @@ function SourcesLegend({ trends }: { trends: Trends }) {
       id="trend-sources-legend"
       data-testid="trend-sources-legend"
       aria-label="Sources"
-      className="animate-rf-rise mt-2 flex flex-wrap gap-x-4 gap-y-2 rounded-2xl bg-surface px-4 py-3 text-xs text-muted"
+      className="animate-rise mt-2 flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3 text-small text-muted"
     >
       {trends.sources
         .filter((s) => s.state === 'ok')
         .map((s) => (
           <li key={s.id} className="flex items-center gap-1.5">
-            <span
-              aria-hidden
-              className="size-2 rounded-full"
-              style={{ backgroundColor: sourceColor(s.id) }}
-            />
             <span className="text-fg">{sourceLabel(s.id)}</span>
             <span className="tabular-nums">{s.items}</span>
           </li>
@@ -244,20 +225,14 @@ function SourcesLegend({ trends }: { trends: Trends }) {
   )
 }
 
-/** Tiny coloured dots for a topic's sources (names stay in the accessible text). */
+/** Where a topic was seen, in words ("Google Trends · Reddit +1"), never unexplained dots. */
 function SourceDots({ ids }: { ids: readonly string[] }) {
+  if (ids.length === 0) return null
+  const names = ids.map(sourceLabel)
   return (
-    <span className="relative inline-flex shrink-0 items-center gap-1">
-      {ids.map((id) => (
-        <span
-          key={id}
-          title={sourceLabel(id)}
-          aria-hidden
-          className="size-1.5 rounded-full"
-          style={{ backgroundColor: sourceColor(id) }}
-        />
-      ))}
-      <span className="sr-only">{ids.map(sourceLabel).join(', ')}</span>
+    <span className="truncate text-small font-normal text-muted" title={names.join(', ')}>
+      {names.slice(0, 2).join(' · ')}
+      {names.length > 2 && ` +${names.length - 2}`}
     </span>
   )
 }
@@ -296,30 +271,29 @@ function TrendingContent({
     <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
       <section className="min-w-0 lg:order-1 lg:row-span-2">
         <SectionTitle className="mt-4">Top topics</SectionTitle>
-        <ol className="flex flex-col gap-1" data-testid="trend-topics">
+        <ol
+          className="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface"
+          data-testid="trend-topics"
+        >
           {top.map((s, i) => (
             <li
               key={s.text}
-              className="animate-rf-rise flex items-center gap-1 rounded-2xl bg-surface pr-1.5 transition-colors hover:bg-surface-2"
-              style={{ animationDelay: `${i * 40}ms` }}
+              className="flex items-center gap-1 pr-2 transition-colors duration-100 hover:bg-surface-2"
             >
               <button
                 type="button"
                 aria-label={`Reel idea for ${s.text}`}
                 onClick={() => onTopic(s.text)}
-                className="flex min-h-16 min-w-0 flex-1 items-center gap-4 rounded-2xl py-2 pl-4 text-left"
+                className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pl-3 text-left"
               >
                 <span
                   aria-hidden
-                  className={cn(
-                    'w-7 shrink-0 text-center text-[28px] leading-none font-extrabold tabular-nums',
-                    i === 0 ? 'bg-magic bg-clip-text text-transparent' : 'text-subtle',
-                  )}
+                  className="w-6 shrink-0 text-center text-small text-muted tabular-nums"
                 >
                   {i + 1}
                 </span>
-                <span className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="truncate text-[16px] font-semibold">{displayTitle(s.text)}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{displayTitle(s.text)}</span>
                   <SourceDots ids={s.sources} />
                 </span>
               </button>
@@ -328,9 +302,10 @@ function TrendingContent({
                 aria-label={`Make a reel about ${s.text}`}
                 title="Make this reel"
                 onClick={() => make(s.text)}
-                className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2 text-fg transition-colors hover:bg-accent hover:text-accent-fg"
+                className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
               >
-                <ArrowUpRight size={20} />
+                Make
+                <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden className="text-muted" />
               </button>
             </li>
           ))}
@@ -346,7 +321,7 @@ function TrendingContent({
                   type="button"
                   aria-expanded={allChips}
                   onClick={() => setAllChips((v) => !v)}
-                  className="h-8 rounded-full px-3 text-sm font-semibold text-accent hover:bg-surface-2"
+                  className="-mr-2 h-8 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
                 >
                   {allChips ? 'Show less' : `Show all (${chips.length})`}
                 </button>
@@ -363,11 +338,12 @@ function TrendingContent({
                   type="button"
                   aria-label={`Reel idea for ${s.text}`}
                   onClick={() => onTopic(s.text)}
-                  className="flex h-10 items-center gap-2 rounded-full bg-surface-2 px-3.5 text-sm font-medium transition-colors hover:bg-surface-3"
+                  className="flex h-9 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3 text-left text-small font-medium transition-colors duration-100 hover:bg-surface-3"
                 >
-                  {s.format && <Sparkles size={14} aria-hidden className="text-violet" />}
-                  {displayTitle(s.text)}
-                  <SourceDots ids={s.sources} />
+                  {s.format && (
+                    <Clapperboard size={14} aria-hidden className="shrink-0 text-muted" />
+                  )}
+                  <span className="truncate">{displayTitle(s.text)}</span>
                 </button>
               </li>
             ))}
@@ -392,7 +368,7 @@ function TrendingContent({
                     type="button"
                     aria-expanded={allTags}
                     onClick={() => setAllTags((v) => !v)}
-                    className="h-8 rounded-full px-3 text-sm font-semibold text-muted hover:bg-surface-2 hover:text-fg"
+                    className="h-8 rounded-md px-2 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
                   >
                     {allTags ? 'Less' : `All ${trends.hashtags.length}`}
                   </button>
@@ -402,7 +378,7 @@ function TrendingContent({
                   onClick={() =>
                     void copy(trends.hashtags.map((h) => `#${h}`).join(' '), 'Hashtags')
                   }
-                  className="flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-accent hover:bg-surface-2"
+                  className="-mr-2 flex h-8 items-center gap-1.5 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
                 >
                   <Copy size={14} aria-hidden /> Copy all
                 </button>
@@ -417,10 +393,10 @@ function TrendingContent({
                 <button
                   type="button"
                   aria-label={`Copy #${h}`}
-                  className="flex h-9 items-center gap-0.5 rounded-full bg-violet/12 px-3 text-sm font-medium text-fg transition-colors hover:bg-violet/25"
+                  className="flex h-9 items-center gap-0.5 rounded-md bg-surface-2 px-3 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
                   onClick={() => void copy(`#${h}`, `#${h}`)}
                 >
-                  <Hash size={13} aria-hidden className="text-violet" />
+                  <Hash size={13} aria-hidden className="text-muted" />
                   {h}
                 </button>
               </li>
@@ -505,51 +481,45 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
       className="no-scrollbar -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:-mx-6 md:scroll-px-6 md:px-6"
       data-testid="trend-sounds"
     >
-      {sounds.map((s, i) => {
+      {sounds.map((s) => {
         const key = `${s.title}|${s.artist ?? ''}`
         const playing = player.state?.key === key
         return (
           <li
             key={key}
-            className="flex w-60 shrink-0 snap-start flex-col gap-3 rounded-2xl bg-surface p-3"
+            className="flex w-60 shrink-0 snap-start flex-col gap-3 rounded-xl border border-line bg-surface p-3"
           >
             <div className="flex items-center gap-3">
               <div
                 aria-hidden
-                className="grid size-12 shrink-0 place-items-center rounded-xl text-white"
-                style={{
-                  backgroundImage: `linear-gradient(135deg, ${GRADS[i % GRADS.length]!.join(', ')})`,
-                }}
+                className="grid size-10 shrink-0 place-items-center rounded-md bg-surface-2 text-muted"
               >
-                <Music2 size={20} />
+                <Music2 size={20} strokeWidth={1.75} />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-semibold">{s.title}</p>
-                <p className="truncate text-xs text-muted">{s.artist ?? ' '}</p>
+                <p className="truncate font-medium">{s.title}</p>
+                <p className="truncate text-small text-muted">{s.artist ?? ' '}</p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-muted">
+            <div className="flex min-w-0 items-center gap-1.5 text-small text-muted">
               <span
-                className="rounded-full bg-surface-2 px-2 py-0.5 font-medium tabular-nums"
+                className="shrink-0 tabular-nums"
                 title={s.measured ? undefined : 'Estimated tempo'}
               >
                 {s.measured ? '' : '~'}
                 {Math.round(s.bpm)} BPM
               </span>
-              {s.fresh && (
-                <span className="rounded-full bg-accent/15 px-2 py-0.5 font-medium text-accent">
-                  New
-                </span>
-              )}
+              {s.fresh && <span className="shrink-0">· New</span>}
+              <span aria-hidden>·</span>
               <SourceDots ids={s.sources} />
             </div>
             <div className="mt-auto flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void navigate(`/?autoedit=1&vibe=${vibeForSound(s)}`)}
-                className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-surface-2 text-sm font-semibold transition-colors hover:bg-surface-3"
+                className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-surface-2 text-small font-medium transition-colors duration-100 hover:bg-surface-3"
               >
-                <Sparkles size={15} aria-hidden className="text-accent" />
+                <Clapperboard size={15} strokeWidth={1.75} aria-hidden className="text-muted" />
                 Use vibe
               </button>
               {previews && (
@@ -558,7 +528,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
                   aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
                   aria-pressed={playing}
                   onClick={() => void player.toggle(key, s)}
-                  className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 transition-colors hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
+                  className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-2 transition-colors duration-100 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
                 >
                   {playing && player.state?.loading ? (
                     <Spinner size={16} />
@@ -575,7 +545,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
                 rel="noreferrer noopener"
                 aria-label={`Find ${s.title}`}
                 title="Open"
-                className="grid size-10 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+                className="grid size-9 place-items-center rounded-lg text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
               >
                 <ExternalLink size={16} />
               </a>
@@ -586,14 +556,6 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
     </ul>
   )
 }
-
-const GRADS: readonly (readonly [string, string])[] = [
-  ['#ff2d7a', '#8b5cf6'],
-  ['#0ea5c6', '#6d5ef0'],
-  ['#f59e0b', '#ef4444'],
-  ['#22c55e', '#0ea5c6'],
-  ['#a238ff', '#fa2d55'],
-]
 
 /** Reel idea for a topic: cached ideas from the daily run, else asked from the host. */
 function IdeaSheet({
@@ -617,9 +579,9 @@ function IdeaSheet({
       {idea ? (
         <IdeaBody idea={idea} onDone={onClose} />
       ) : ask.isError ? (
-        <p className="text-sm text-danger">{ask.error.message}</p>
+        <p className="text-small text-danger">{ask.error.message}</p>
       ) : (
-        <div className="flex items-center gap-2 py-6 text-sm text-muted">
+        <div className="flex items-center gap-2 py-6 text-small text-muted">
           <Spinner size={18} /> Writing an idea…
         </div>
       )}
@@ -638,7 +600,7 @@ function IdeaSection({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="flex min-h-8 items-center justify-between text-[13px] font-semibold tracking-wider text-muted uppercase">
+      <h3 className="flex min-h-8 items-center justify-between text-overline text-muted">
         {title}
         {action}
       </h3>
@@ -668,20 +630,20 @@ function IdeaBody({ idea, onDone }: { idea: ReelIdea; onDone: () => void }) {
       <IdeaSection
         title={
           <span className="flex items-center gap-1.5">
-            <Lightbulb size={14} className="text-warning" aria-hidden /> Hooks
+            <Lightbulb size={14} aria-hidden /> Hooks
           </span>
         }
       >
         <ul className="flex flex-col gap-1.5">
           {idea.hooks.map((h) => (
-            <li key={h} className="rounded-xl bg-surface-2 px-3.5 py-2.5 text-[15px] font-medium">
+            <li key={h} className="rounded-lg bg-surface-2 px-3 py-2.5 font-medium">
               {h}
             </li>
           ))}
         </ul>
       </IdeaSection>
       <IdeaSection title="Shots">
-        <ol className="flex flex-col gap-1.5 text-[15px]">
+        <ol className="flex flex-col gap-1.5">
           {idea.shots.map((s, i) => (
             <li key={s} className="flex gap-3">
               <span className="w-4 shrink-0 text-right text-muted tabular-nums">{i + 1}</span>
@@ -696,28 +658,21 @@ function IdeaBody({ idea, onDone }: { idea: ReelIdea; onDone: () => void }) {
           <button
             type="button"
             onClick={() => void copy(postText(idea), 'Caption')}
-            className="flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-semibold tracking-normal text-accent normal-case hover:bg-surface-2"
+            className="-mr-2 flex h-8 items-center gap-1.5 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
           >
             <Copy size={14} aria-hidden /> Copy
           </button>
         }
       >
-        <p className="text-[15px] whitespace-pre-line">{postText(idea)}</p>
+        <p className="whitespace-pre-line">{postText(idea)}</p>
       </IdeaSection>
       {template && (
-        <p className="text-sm text-muted">
-          Template: <b className="font-semibold text-fg">{template.template.name}</b>
-          {template.template.musicHint ? ` · ♪ ${template.template.musicHint.title}` : ''}
+        <p className="text-small text-muted">
+          Template: <b className="font-medium text-fg">{template.template.name}</b>
+          {template.template.musicHint ? ` · Sound: ${template.template.musicHint.title}` : ''}
         </p>
       )}
-      <Button
-        variant="primary"
-        size="lg"
-        block
-        className="bg-magic"
-        icon={<Sparkles size={18} />}
-        onClick={make}
-      >
+      <Button variant="primary" size="lg" block onClick={make}>
         Make this reel
       </Button>
       {sheet && <TemplateSheet entry={sheet} onClose={() => setSheet(null)} />}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { routeAsk } from '@/editor/panels/ai/ask.ts'
 
-describe('Ask Magic routing', () => {
+describe('"Find a tool" routing', () => {
   it.each([
     ['add captions', { kind: 'tool', id: 'captions' }],
     ['Subtitles please', { kind: 'tool', id: 'captions' }],

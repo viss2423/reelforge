@@ -52,7 +52,7 @@ function Mini({ label, icon, onClick }: { label: string; icon: ReactNode; onClic
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="grid size-7 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+      className="grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg"
     >
       {icon}
     </button>
@@ -78,7 +78,7 @@ export function TimelineOptions({
     // The fade lets taps through to the ruler (they seek); only the buttons take them.
     <div
       data-tl-ignore
-      className="pointer-events-none absolute top-0 right-0 z-40 flex items-center gap-0.5 bg-gradient-to-l from-surface from-70% to-transparent pr-1.5 pl-5 [&>*]:pointer-events-auto"
+      className="pointer-events-none absolute top-0 right-0 z-40 flex items-center gap-0.5 bg-surface pr-1.5 pl-1.5 [&>*]:pointer-events-auto"
       style={{ height: RULER_HEIGHT }}
     >
       {desktop && (

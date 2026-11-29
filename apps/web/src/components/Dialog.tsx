@@ -49,7 +49,7 @@ export function Dialog({
       ref={ref}
       aria-label={title}
       className={cn(
-        'm-auto w-[min(92vw,32rem)] max-h-[88vh] overflow-hidden rounded-3xl border border-line bg-surface p-0 text-fg shadow-pop backdrop:bg-scrim',
+        'm-auto w-[min(92vw,32rem)] max-h-[88vh] overflow-hidden rounded-2xl border border-line bg-surface p-0 text-fg shadow-pop backdrop:bg-scrim',
         className,
       )}
       onCancel={(e) => {
@@ -65,8 +65,8 @@ export function Dialog({
         <div className="flex max-h-[88vh] flex-col">
           <header className="flex items-start gap-3 px-5 pt-5 pb-3">
             <div className="min-w-0 flex-1">
-              <h2 className="text-lg font-semibold">{title}</h2>
-              {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+              <h2 className="text-headline">{title}</h2>
+              {description && <p className="mt-1 text-small text-muted">{description}</p>}
             </div>
             <IconButton
               label="Close"
@@ -106,7 +106,7 @@ export function AdaptiveModal(
       {...(className ? { className } : {})}
     >
       <div className="px-4 pb-4">
-        {description && <p className="mb-3 text-sm text-muted">{description}</p>}
+        {description && <p className="mb-3 text-small text-muted">{description}</p>}
         {children}
       </div>
       {footer && (

@@ -3,9 +3,8 @@ import { useCreateProject } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { enqueueUploads } from '@/state/uploads.ts'
 
-/** Default name for a new project, e.g. "Reel · Nov 6, 14:05". */
-export const newProjectName = (now = new Date()): string =>
-  `Reel · ${now.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+/** Default name for a new project; the editor's top bar renames it in place. */
+export const newProjectName = (): string => 'Untitled reel'
 
 /**
  * Creates a project and opens it. With files, they upload in the background and the editor
@@ -15,11 +14,12 @@ export const newProjectName = (now = new Date()): string =>
 export const useStartProject = () => {
   const create = useCreateProject()
   const navigate = useNavigate()
-  const start = async (files: readonly File[] = []): Promise<void> => {
+  /** `tool` opens the editor on that AI tool (Home's quick tools). */
+  const start = async (files: readonly File[] = [], tool?: string): Promise<void> => {
     try {
       const project = await create.mutateAsync({ name: newProjectName() })
       if (files.length) enqueueUploads(files, { projectId: project.id, addToTimeline: true })
-      void navigate(`/p/${project.id}`)
+      void navigate(`/p/${project.id}${tool ? `?tool=${encodeURIComponent(tool)}` : ''}`)
     } catch (err) {
       toast.error('Could not create the project', err instanceof Error ? err.message : undefined)
     }

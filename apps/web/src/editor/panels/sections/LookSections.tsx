@@ -4,7 +4,7 @@
  * the first clip's values.
  */
 import type { Adjustments, MediaClip } from '@reelforge/core'
-import { Ban, Sparkles, Trash2 } from 'lucide-react'
+import { Ban, Blend, Trash2 } from 'lucide-react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Slider } from '@/components/Slider.tsx'
@@ -119,16 +119,19 @@ export function AdjustSection({ clips }: { clips: readonly MediaClip[] }) {
                   aria-checked={on}
                   onClick={() => setPicked(a.key)}
                   className={cn(
-                    'relative flex h-10 shrink-0 items-center rounded-full px-3.5 text-sm font-semibold whitespace-nowrap transition-colors',
-                    on ? 'bg-fg text-canvas' : 'bg-surface-2 text-muted hover:text-fg',
+                    'relative flex h-10 shrink-0 items-center rounded-md px-3 text-small font-medium whitespace-nowrap transition-colors duration-150',
+                    on
+                      ? 'bg-surface-3 text-fg ring-1 ring-line-strong'
+                      : 'bg-surface-2 text-muted hover:text-fg',
                   )}
                 >
                   {a.label}
                   {changed && (
-                    <>
-                      <span aria-hidden className="ml-1.5 size-1.5 rounded-full bg-accent" />
-                      <span className="sr-only"> (changed)</span>
-                    </>
+                    <span className="ml-1.5 text-accent tabular-nums">
+                      <span className="sr-only"> changed to </span>
+                      {first.adjustments[a.key] > 0 ? '+' : ''}
+                      {first.adjustments[a.key]}
+                    </span>
                   )}
                 </button>
               )
@@ -171,7 +174,7 @@ export function FilterSection({ clips }: { clips: readonly MediaClip[] }) {
             {f.thumbPath ? (
               <PackThumb path={f.thumbPath} />
             ) : (
-              <span className="text-xs font-bold text-muted">{f.item.name.slice(0, 2)}</span>
+              <span className="text-xs font-semibold text-muted">{f.item.name.slice(0, 2)}</span>
             )}
           </Tile>
         ))}
@@ -220,7 +223,7 @@ export function EffectsSection({ clips }: { clips: readonly MediaClip[] }) {
             {e.thumbPath ? (
               <PackThumb path={e.thumbPath} />
             ) : (
-              <Sparkles size={22} className="text-muted" />
+              <Blend size={22} strokeWidth={1.75} className="text-muted" />
             )}
           </Tile>
         ))}

@@ -34,10 +34,7 @@ function Timecode() {
   const t = usePlayhead()
   const total = useDuration()
   return (
-    <span
-      className="font-mono text-xs whitespace-nowrap text-muted tabular-nums"
-      data-testid="timecode"
-    >
+    <span className="text-small whitespace-nowrap text-muted tabular-nums" data-testid="timecode">
       <span className="text-fg">{formatTimecode(t, false)}</span>
       <span className="text-subtle"> / </span>
       {formatTimecode(total, false)}
@@ -58,7 +55,7 @@ function Quiet({
       aria-label={label}
       title={label}
       className={cn(
-        'grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent',
+        'grid size-11 shrink-0 place-items-center rounded-lg text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:text-subtle disabled:opacity-60 disabled:hover:bg-transparent',
         className,
       )}
       {...rest}
@@ -76,13 +73,13 @@ function History() {
     <>
       <Quiet
         label={history.undoLabel ? `Undo ${history.undoLabel}` : 'Undo'}
-        icon={<Undo2 size={19} />}
+        icon={<Undo2 size={20} strokeWidth={1.75} />}
         disabled={!history.canUndo}
         onClick={() => s().undo()}
       />
       <Quiet
         label={history.redoLabel ? `Redo ${history.redoLabel}` : 'Redo'}
-        icon={<Redo2 size={19} />}
+        icon={<Redo2 size={20} strokeWidth={1.75} />}
         disabled={!history.canRedo}
         onClick={() => s().redo()}
       />
@@ -131,12 +128,12 @@ function PlayButton({ onHold }: { onHold: () => void }) {
         }
         editorStore.getState().togglePlaying()
       }}
-      className="grid size-12 shrink-0 place-items-center rounded-full bg-fg text-canvas shadow-pop transition-transform duration-150 ease-[var(--ease-spring)] select-none [-webkit-touch-callout:none] hover:scale-105 active:scale-95"
+      className="grid size-11 shrink-0 place-items-center rounded-lg text-fg transition-[background-color,transform] duration-100 select-none [-webkit-touch-callout:none] hover:bg-surface-2 active:scale-95"
     >
       {playing ? (
-        <Pause size={22} fill="currentColor" />
+        <Pause size={28} strokeWidth={1.5} fill="currentColor" />
       ) : (
-        <Play size={22} fill="currentColor" className="translate-x-px" />
+        <Play size={28} strokeWidth={1.5} fill="currentColor" className="translate-x-0.5" />
       )}
     </button>
   )
@@ -199,7 +196,7 @@ export function Transport({
   const phoneStepper = !desktop && stepper
   const pop = 'shell-pop bg-surface-2 text-fg'
   return (
-    <div className={cn('flex h-16 shrink-0 items-center gap-1 px-2', className)}>
+    <div className={cn('flex h-12 shrink-0 items-center gap-1 px-1', className)}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {phoneStepper ? (
           <>
@@ -237,7 +234,13 @@ export function Transport({
         {trailing}
         <Quiet
           label={fullscreen ? 'Exit full screen' : 'Full screen'}
-          icon={fullscreen ? <Minimize size={19} /> : <Maximize size={19} />}
+          icon={
+            fullscreen ? (
+              <Minimize size={20} strokeWidth={1.75} />
+            ) : (
+              <Maximize size={20} strokeWidth={1.75} />
+            )
+          }
           onClick={onToggleFullscreen}
         />
       </div>

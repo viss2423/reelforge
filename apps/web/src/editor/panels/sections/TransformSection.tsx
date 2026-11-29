@@ -207,7 +207,7 @@ export function TransformSection({ clip, onOverlay }: { clip: VisualClip; onOver
       {media && <CropControls clip={media} />}
       {media && onOverlay && (
         <Section title="Blend" collapsible defaultOpen={false}>
-          <label className="flex items-center justify-between gap-3 text-[15px]">
+          <label className="flex items-center justify-between gap-3">
             Blend mode
             <select
               className="h-10 rounded-lg border border-line bg-surface-2 px-2 text-sm capitalize"

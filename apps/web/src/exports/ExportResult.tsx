@@ -90,7 +90,7 @@ export function ExportPlayer({ job, className }: { job: Job; className?: string 
       controls
       playsInline
       preload="metadata"
-      className={cn('aspect-[9/16] w-full rounded-card bg-black object-contain', className)}
+      className={cn('aspect-[9/16] w-full rounded-md bg-black object-contain', className)}
     />
   )
 }
@@ -106,11 +106,11 @@ export function ExportProgress({ job }: { job: Job }) {
         size={48}
         label="Export progress"
         showLabel
-        className="text-accent"
+        className="text-fg"
       />
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{queued ? 'Waiting to start…' : 'Exporting…'}</p>
-        <p className="truncate text-sm text-muted">
+        <p className="truncate text-small text-muted tabular-nums">
           {[job.message, formatEta(job.eta)].filter(Boolean).join(' · ') || ' '}
         </p>
       </div>

@@ -1,6 +1,6 @@
 /** In / out / loop animation pickers for text and sticker clips (packs + builtins). */
 import type { StickerClip, TextClip } from '@reelforge/core'
-import { Ban, Wand2 } from 'lucide-react'
+import { Ban, Wand } from 'lucide-react'
 import { useState } from 'react'
 import { Tabs } from '@/components/Tabs.tsx'
 import { usePacksData } from '../hooks.ts'
@@ -48,7 +48,7 @@ export function AnimationSection({ clip }: { clip: TextClip | StickerClip }) {
             {c.thumbPath ? (
               <PackThumb path={c.thumbPath} />
             ) : (
-              <Wand2 size={20} className="text-muted" />
+              <Wand size={20} strokeWidth={1.75} className="text-muted" />
             )}
           </Tile>
         ))}
