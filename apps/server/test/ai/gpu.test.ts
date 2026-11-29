@@ -52,7 +52,7 @@ describe('GpuLock', () => {
     await tick()
     const waiting = lock.shared(() => Promise.resolve('later'))
     ac.abort()
-    await expect(ex).rejects.toThrow()
+    await expect(ex).rejects.toThrow(/abort/i)
     // The aborted exclusive waiter no longer holds back shared requests.
     await expect(waiting).resolves.toBe('later')
     end()

@@ -57,9 +57,9 @@ const llm = createLlm({
   name: `bench-${process.pid}`,
 })
 if (env.VERBOSE) {
-  const inner = llm.complete
+  const base = { ...llm }
   llm.complete = async (req) => {
-    const r = await inner(req)
+    const r = await base.complete(req)
     console.log(
       `   call: prompt ${r.promptTokens} tok @ ${r.promptTokensPerSecond} tok/s, out ${r.completionTokens} tok @ ${r.tokensPerSecond} tok/s, ${r.ms} ms`,
     )

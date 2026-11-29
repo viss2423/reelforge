@@ -98,6 +98,10 @@ function TrendingSoundCard() {
 export function AutoEditHero() {
   const packs = usePacksData()
   const llm = useLlmInstalled()
+  // Opening the AI panel starts loading the models, so the first AI tap does not wait.
+  useEffect(() => {
+    if (llm) void api.warmAi()
+  }, [llm])
   const language = useEditor((s) => s.project?.captions?.language ?? 'auto')
   const running = useAiTask('autoedit')?.status === 'running'
   const [target, setTarget] = useState<string>('30')
