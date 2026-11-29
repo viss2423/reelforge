@@ -574,18 +574,21 @@ preview stats: ${JSON.stringify(await stats())}`)
     await expect.poll(width0).toBeGreaterThan(w1 * 1.5)
   })
 
-  test('Magic panel opens with its tools', async () => {
+  test('AI panel opens with its tools', async () => {
     await tab.eval(() =>
       document.querySelector<HTMLButtonElement>('[role="toolbar"] [aria-label="Done"]')?.click(),
     )
     await tab.tapOn('[role="toolbar"] [data-tool="ai"]')
-    await tab.waitFor('Magic tools', () => {
-      const grid = document.querySelector('[aria-label="Magic tools"]')
-      const labels = [...(grid?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim())
+    await tab.waitFor('AI tools', () => {
+      const list = document.querySelector('[aria-label="AI tools"]')
+      const labels = [...(list?.querySelectorAll('button') ?? [])].map((b) =>
+        b.getAttribute('aria-label'),
+      )
       return (
         !!document.querySelector('[aria-label="Auto edit"]') &&
-        labels.includes('Captions') &&
-        labels.includes('Silences')
+        !!document.querySelector('[aria-label="Ask to edit"]') &&
+        labels.includes('Auto captions') &&
+        labels.includes('Remove silences')
       )
     })
     await closeSheet()

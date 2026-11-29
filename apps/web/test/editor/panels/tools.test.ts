@@ -58,6 +58,8 @@ describe('toolsFor', () => {
       'templates',
       'ai',
       'canvas',
+      'transcript',
+      'cover',
     ])
     expect(ROOT_TOOLS.every((t) => t.run || isRootPanel(t.panel ?? null))).toBe(true)
   })
@@ -167,11 +169,13 @@ describe('dockFor', () => {
       'text',
       'captions',
       'ai',
+      'transcript',
       'effects',
       'filters',
       'stickers',
       'templates',
       'canvas',
+      'cover',
     ])
     expect(d.primary.find((t) => t.id === 'ai')!.label).toBe('AI')
     expect(d.more).toEqual([])

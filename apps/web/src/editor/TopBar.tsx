@@ -36,6 +36,10 @@ const JOB_LABEL: Record<Job['kind'], string> = {
   highlights: 'Choosing best moments',
   copywriter: 'Writing copy',
   emphasis: 'Styling captions',
+  cover: 'Rendering the cover',
+  translate: 'Translating captions',
+  assistant: 'Planning the edit',
+  shorts: 'Finding shorts',
 }
 
 /**

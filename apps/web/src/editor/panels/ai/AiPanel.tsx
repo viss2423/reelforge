@@ -1,12 +1,11 @@
 /**
  * AI: Auto edit, then a list of tools named by what they do (glyph, outcome, one line and a
  * rough time). A row opens its options in a nested view; running tasks show as slim rows
- * pinned on top; "Find a tool" routes a short request to the right one. Every tool runs on
+ * pinned on top; "Ask to edit" plans edits from a short request (or opens the right tool). Every tool runs on
  * the host, can be cancelled or retried, and lands as a single undo step.
  */
 import type { AudioClip, MediaClip } from '@reelforge/core'
 import {
-  ArrowUp,
   AudioLines,
   AudioWaveform,
   Captions,
@@ -15,6 +14,9 @@ import {
   ChevronRight,
   Crosshair,
   Eraser,
+  FileText,
+  Film,
+  Languages,
   Highlighter,
   ListChecks,
   MessageSquareX,
@@ -23,9 +25,9 @@ import {
   PenLine,
   ScanFace,
   ScissorsLineDashed,
-  Search,
+  ZoomIn,
 } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
@@ -41,7 +43,9 @@ import { setAudio } from '../model/edits.ts'
 import { CLIP_PANEL, ROOT_PANEL } from '../panelIds.ts'
 import { Chips, Hint, PanelBody, Toggle } from '../ui.tsx'
 import { AutoEditHero, CopyResult, NeedsModel, useLlmInstalled } from './AiAssistant.tsx'
-import { routeAsk, type MagicToolId } from './ask.ts'
+import { type MagicToolId } from './ask.ts'
+import { AskBar } from './AskBar.tsx'
+import { ShortsTool, TranslateTool, ZoomTool } from './ProTools.tsx'
 import { TARGETS } from './autoedit/flow.ts'
 import { landscapeClips, musicClips, type BeatCut } from './flows.ts'
 import {
@@ -187,6 +191,38 @@ const TOOLS: readonly ToolDef[] = [
     icon: <Highlighter size={20} strokeWidth={1.75} />,
     task: 'emphasis',
     needsModel: true,
+  },
+  {
+    id: 'zoom',
+    label: 'Auto zoom',
+    blurb: 'Punch-in zooms on the key words',
+    eta: '~5 s',
+    icon: <ZoomIn size={20} strokeWidth={1.75} />,
+    task: 'zoom',
+  },
+  {
+    id: 'transcript',
+    label: 'Transcript',
+    blurb: 'Edit the video by deleting words',
+    eta: 'Instant',
+    icon: <FileText size={20} strokeWidth={1.75} />,
+  },
+  {
+    id: 'translate',
+    label: 'Translate',
+    blurb: 'Captions in another language, same timing',
+    eta: '~1 min',
+    icon: <Languages size={20} strokeWidth={1.75} />,
+    task: 'translate',
+    needsModel: true,
+  },
+  {
+    id: 'shorts',
+    label: 'Shorts',
+    blurb: 'Several scored shorts from one long video',
+    eta: '~1 min',
+    icon: <Film size={20} strokeWidth={1.75} />,
+    task: 'shorts',
   },
   {
     id: 'magic',
@@ -484,7 +520,14 @@ function ToolBody({ id }: { id: MagicToolId }) {
           Run quick clean
         </Action>
       )
+    case 'zoom':
+      return <ZoomTool />
+    case 'translate':
+      return <TranslateTool />
+    case 'shorts':
+      return <ShortsTool />
     case 'removebg':
+    case 'transcript':
       return null
   }
   return null
@@ -580,56 +623,13 @@ const openRemoveBackground = () => {
   s.setActivePanel(CLIP_PANEL.background)
 }
 
-/** Finds the tool for a short request ("cut the pauses", "add music"). */
-function FindTool({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') => void }) {
-  const [q, setQ] = useState('')
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const r = routeAsk(q)
-    if (r.kind === 'unknown') {
-      toast('Try “add captions”, “cut the pauses” or “add music”')
-      return
-    }
-    setQ('')
-    if (r.kind === 'music') editorStore.getState().setActivePanel(ROOT_PANEL.audio)
-    else if (r.kind === 'autoedit') onRoute('autoedit')
-    else onRoute(r.id)
-  }
-  return (
-    <form
-      onSubmit={submit}
-      role="search"
-      aria-label="Find a tool"
-      className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent"
-    >
-      <Search size={16} className="shrink-0 text-muted" aria-hidden />
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Find a tool… “cut the pauses”"
-        aria-label="Find a tool"
-        enterKeyHint="go"
-        maxLength={120}
-        className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-subtle"
-      />
-      <button
-        type="submit"
-        aria-label="Go"
-        disabled={q.trim() === ''}
-        className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg transition-colors duration-100 disabled:bg-surface-3 disabled:text-muted"
-      >
-        <ArrowUp size={18} />
-      </button>
-    </form>
-  )
-}
-
 export function AiPanel() {
   const [view, setView] = useState<MagicToolId | null>(takePendingAiTool)
   const [more, setMore] = useState(false)
   const llm = useLlmInstalled()
   const open = (id: MagicToolId) => {
     if (id === 'removebg') openRemoveBackground()
+    else if (id === 'transcript') editorStore.getState().setActivePanel(ROOT_PANEL.transcript)
     else setView(id)
   }
   const shown = more ? TOOLS : TOOLS.slice(0, FIRST)
@@ -640,6 +640,20 @@ export function AiPanel() {
         <ToolView key={view} id={view} onBack={() => setView(null)} />
       ) : (
         <>
+          <AskBar
+            onRoute={(id) => {
+              if (id === 'autoedit') {
+                document
+                  .querySelector<HTMLElement>(
+                    'section[aria-label="Auto edit"] [data-autoedit-start]',
+                  )
+                  ?.focus()
+                return
+              }
+              if (TOOLS.findIndex((t) => t.id === id) >= FIRST) setMore(true)
+              open(id)
+            }}
+          />
           <AutoEditHero />
           <section aria-label="AI tools" className="flex flex-col gap-1">
             <h3 className="text-overline text-muted">Tools</h3>
@@ -664,20 +678,6 @@ export function AiPanel() {
               <NeedsModel text="Hook & caption and Highlight key words need the local AI model." />
             )}
           </section>
-          <FindTool
-            onRoute={(id) => {
-              if (id === 'autoedit') {
-                document
-                  .querySelector<HTMLElement>(
-                    'section[aria-label="Auto edit"] [data-autoedit-start]',
-                  )
-                  ?.focus()
-                return
-              }
-              if (TOOLS.findIndex((t) => t.id === id) >= FIRST) setMore(true)
-              open(id)
-            }}
-          />
         </>
       )}
     </PanelBody>

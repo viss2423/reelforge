@@ -4,11 +4,13 @@
  *             `<exports>/<jobId>.mp4` + `<jobId>.jpg` poster;
  * - `preview` fast 540×960 draft render of a time range ("accurate preview") to
  *             `<exports>/<jobId>.mp4`, so the same file route serves it.
- * Both run in the `gpu-encode` resource class.
+ * - `cover`   the cover frame + title as JPEGs (`render/cover.ts`).
+ * All run in the `gpu-encode` resource class.
  */
 import { ExportSettings, frameDuration, type Project, withoutMusic } from '@reelforge/core'
 import type { ExportPayload, JobContext, JobDefinition, PreviewPayload } from '../contracts.ts'
 import { exportFile } from '../paths.ts'
+import { runCover, type CoverPayload } from './cover.ts'
 import { defaultDeps, renderProject, type RenderDeps, type RenderOutcome } from './pipeline.ts'
 
 export {
@@ -22,7 +24,7 @@ export {
 export const PREVIEW_SIZE = { width: 540, height: 960 } as const
 
 /** Queue priorities: previews are interactive, exports sit behind proxies. */
-export const RENDER_PRIORITY = { preview: 18, export: 40 } as const
+export const RENDER_PRIORITY = { preview: 18, cover: 22, export: 40 } as const
 
 function loadProject(ctx: JobContext, projectId: string): Project {
   const project = ctx.store.getProject(projectId)
@@ -81,5 +83,11 @@ export const renderJobs: JobDefinition[] = [
     resource: 'gpu-encode',
     defaultPriority: RENDER_PRIORITY.preview,
     handler: (ctx) => runPreview(ctx as JobContext<PreviewPayload>),
+  },
+  {
+    kind: 'cover',
+    resource: 'gpu-encode',
+    defaultPriority: RENDER_PRIORITY.cover,
+    handler: (ctx) => runCover(ctx as JobContext<CoverPayload>),
   },
 ]

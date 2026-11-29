@@ -113,8 +113,10 @@ const audible = (e: MainLayoutEntry, trackMuted: boolean): boolean =>
  * Snapshot the source position of every caption word that falls on an audible main-track
  * video clip. Words elsewhere (voice-over, overlays) are left untouched by re-anchoring.
  */
-function anchorCaptions(p: Project): Array<Anchor | undefined> | undefined {
-  const words = p.captions?.words
+function anchorWords(
+  p: Project,
+  words: readonly Word[] | undefined,
+): Array<Anchor | undefined> | undefined {
   if (!words || words.length === 0) return undefined
   const track = p.tracks.find((t) => t.kind === 'main')
   if (!track) return undefined
@@ -144,9 +146,11 @@ function anchorCaptions(p: Project): Array<Anchor | undefined> | undefined {
 }
 
 /** Re-map anchored words through the current main layout; words whose source is gone drop. */
-function reanchorCaptions(p: Project, anchors: ReadonlyArray<Anchor | undefined>): void {
-  const captions = p.captions
-  if (!captions) return
+function reanchorWords(
+  p: Project,
+  words: readonly Word[],
+  anchors: ReadonlyArray<Anchor | undefined>,
+): Word[] {
   const layout = mainTrackLayout(p)
   const byAsset = new Map<string, Array<{ e: MainLayoutEntry; prof: SpeedProfile }>>()
   for (const e of layout) {
@@ -156,7 +160,7 @@ function reanchorCaptions(p: Project, anchors: ReadonlyArray<Anchor | undefined>
     byAsset.set(e.clip.assetId, list)
   }
   const out: Word[] = []
-  for (const [index, word] of captions.words.entries()) {
+  for (const [index, word] of words.entries()) {
     const anchor = anchors[index]
     if (!anchor) {
       out.push(word)
@@ -186,7 +190,7 @@ function reanchorCaptions(p: Project, anchors: ReadonlyArray<Anchor | undefined>
     out.push({ ...word, start, end: Math.max(start + 1, Math.round(b)) })
   }
   out.sort((x, y) => x.start - y.start || x.end - y.end)
-  captions.words = out
+  return out
 }
 
 /**
@@ -194,9 +198,15 @@ function reanchorCaptions(p: Project, anchors: ReadonlyArray<Anchor | undefined>
  * and re-map captions through the new layout.
  */
 export function editMain<T>(p: Project, fn: () => T): T {
-  const anchors = anchorCaptions(p)
+  const anchors = anchorWords(p, p.captions?.words)
+  // Stored caption languages (translations) follow the same cuts as the shown captions.
+  const stored = (p.captionTracks ?? []).map((t) => anchorWords(p, t.words))
   const result = fn()
   normalizeMainTrack(p)
-  if (anchors) reanchorCaptions(p, anchors)
+  if (anchors && p.captions) p.captions.words = reanchorWords(p, p.captions.words, anchors)
+  p.captionTracks?.forEach((t, i) => {
+    const a = stored[i]
+    if (a) t.words = reanchorWords(p, t.words, a)
+  })
   return result
 }

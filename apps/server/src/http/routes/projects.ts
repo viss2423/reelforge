@@ -11,18 +11,25 @@ import {
   type AnimationPreset,
   type Asset,
 } from '@reelforge/core'
+import { statSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { RevisionConflictError } from '../../contracts.ts'
+import { coverFile } from '../../paths.ts'
 import type { PacksService } from '../../packs/service.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
+import { sendFile } from '../send.ts'
 
 const IdParams = z.object({ id: z.string().min(1).max(64) })
 const CreateBody = z.object({
   name: z.string().trim().min(1).max(200),
   templateRef: z.string().min(3).max(200).optional(),
   assetIds: z.array(z.string().min(1).max(64)).max(500).optional(),
+})
+const CoverQuery = z.object({
+  size: z.enum(['full', 'thumb']).optional(),
+  download: z.enum(['0', '1', 'true', 'false']).optional(),
 })
 const SaveBody = z.object({
   project: Project,
@@ -52,7 +59,39 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     return project
   }
 
-  app.get('/api/projects', async () => store.listProjects())
+  /** mtime (ms) of the rendered cover thumbnail, if the project has one. */
+  const coverAt = (id: string): number | undefined => {
+    try {
+      return Math.round(statSync(coverFile(deps.paths, id, true)).mtimeMs)
+    } catch {
+      return undefined
+    }
+  }
+
+  app.get('/api/projects', async () =>
+    store.listProjects().map((p) => {
+      const at = coverAt(p.id)
+      return at === undefined ? p : { ...p, coverAt: at }
+    }),
+  )
+
+  // The rendered cover (job `cover`): full 1080×1920 or the 360-px grid thumbnail.
+  app.get('/api/projects/:id/cover.jpg', async (req, reply) => {
+    const { id } = parse(IdParams, req.params)
+    const q = parse(CoverQuery, req.query)
+    const project = getProject(id)
+    const download = q.download === '1' || q.download === 'true'
+    const name = project.name
+      .replace(/[^\w\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 60)
+    return sendFile(req, reply, coverFile(deps.paths, id, q.size === 'thumb'), {
+      cache: 'revalidate',
+      type: 'image/jpeg',
+      ...(download ? { downloadName: `${name || 'reel'}-cover.jpg` } : {}),
+    })
+  })
 
   app.post('/api/projects', async (req, reply) => {
     const body = parse(CreateBody, req.body)

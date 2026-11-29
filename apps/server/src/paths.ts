@@ -51,3 +51,9 @@ export const assetFile = (
       return path.join(dir, 'audio.f32')
   }
 }
+
+/** Rendered reel cover of a project: `<root>/covers/<projectId>.jpg` (+ `.thumb.jpg`). */
+export const coverFile = (paths: DataPaths, projectId: string, thumb = false): string => {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) throw new Error(`invalid project id: ${projectId}`)
+  return path.join(paths.root, 'covers', `${projectId}${thumb ? '.thumb' : ''}.jpg`)
+}

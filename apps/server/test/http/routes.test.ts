@@ -12,7 +12,7 @@ import type { Asset, Job, JobKind, Project, ServerEvent } from '@reelforge/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { JobDefinition } from '../../src/contracts.ts'
 import { animationResolver } from '../../src/http/routes/projects.ts'
-import { exportFile } from '../../src/paths.ts'
+import { coverFile, exportFile } from '../../src/paths.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { delay, tempDir, waitFor } from '../helpers.ts'
 import { makeApp, UPLOAD_CHUNK, type Harness } from './harness.ts'
@@ -311,6 +311,30 @@ describe('REST API', () => {
           .statusCode,
       ).toBe(304)
       expect((await api('GET', '/api/projects/p_missing/ass')).statusCode).toBe(404)
+    })
+
+    it('serves the rendered cover and lists its time on the project', async () => {
+      const created = (await api('POST', '/api/projects', { name: 'Cover me' })).json() as Project
+      expect((await api('GET', `/api/projects/${created.id}/cover.jpg`)).statusCode).toBe(404)
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
+      await mkdir(path.join(h.paths.root, 'covers'), { recursive: true })
+      await writeFile(coverFile(h.paths, created.id), jpeg)
+      await writeFile(coverFile(h.paths, created.id, true), jpeg.subarray(0, 5))
+      const full = await api('GET', `/api/projects/${created.id}/cover.jpg?download=1`)
+      expect(full.statusCode).toBe(200)
+      expect(full.headers['content-type']).toBe('image/jpeg')
+      expect(full.headers['content-disposition']).toContain('Cover-me-cover.jpg')
+      expect(full.rawPayload.length).toBe(jpeg.length)
+      const thumb = await api('GET', `/api/projects/${created.id}/cover.jpg?size=thumb`)
+      expect(thumb.rawPayload.length).toBe(5)
+      const listed = (await api('GET', '/api/projects')).json() as Array<{
+        id: string
+        coverAt?: number
+      }>
+      expect(listed.find((p) => p.id === created.id)?.coverAt).toBeGreaterThan(0)
+      expect((await api('GET', `/api/projects/${created.id}/cover.jpg?size=big`)).statusCode).toBe(
+        400,
+      )
     })
   })
 

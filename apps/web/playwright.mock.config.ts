@@ -20,6 +20,7 @@ export default defineConfig({
     'music.spec.ts',
     'trending.spec.ts',
     'autoedit.spec.ts',
+    'pro.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,

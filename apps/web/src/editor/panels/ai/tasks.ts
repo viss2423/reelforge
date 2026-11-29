@@ -25,6 +25,10 @@ export type AiTaskId =
   | 'highlights'
   | 'copy'
   | 'emphasis'
+  | 'zoom'
+  | 'translate'
+  | 'shorts'
+  | 'assist'
 
 /** What a finished flow hands back: a message, or a preview the user confirms. */
 export type TaskOutcome =

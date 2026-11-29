@@ -211,7 +211,7 @@ export const cutStats = (p: Project, store: EditorStoreApi, plan: CutPlan): CutS
 }
 
 /** Applies per-asset cuts to every targeted clip of the draft (call inside a recipe). */
-const applyCuts = (d: Project, store: EditorStoreApi, plan: CutPlan): void => {
+export const applyCuts = (d: Project, store: EditorStoreApi, plan: CutPlan): void => {
   // Resolve targets first: cutting splits clips into new ids.
   const targets = cutTargets(d, store, plan.scope).map((c) => c.id)
   for (const id of targets) {
@@ -328,7 +328,12 @@ export interface BeatTimes {
 }
 
 /** Replaces beat markers and re-times main-track cuts to the beats (call inside a recipe). */
-const applyBeats = (d: Project, musicClipId: string, times: BeatTimes, cut: BeatCut): number => {
+export const applyBeats = (
+  d: Project,
+  musicClipId: string,
+  times: BeatTimes,
+  cut: BeatCut,
+): number => {
   const clip = locate(d, musicClipId)?.clip
   if (!isAudioClip(clip)) throw new OpError('no_music', 'The music clip was removed')
   const beats = timelineBeats(clip, times.beats)

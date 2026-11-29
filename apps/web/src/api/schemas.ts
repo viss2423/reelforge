@@ -34,6 +34,8 @@ export const ProjectSummary = z.looseObject({
   updatedAt: z.string(),
   thumbAssetId: z.string().optional(),
   duration: z.number(),
+  /** When the rendered cover was last written (ms); absent without a cover. */
+  coverAt: z.number().optional(),
 })
 export type ProjectSummary = z.infer<typeof ProjectSummary>
 

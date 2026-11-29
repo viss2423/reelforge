@@ -12,6 +12,8 @@ export const ROOT_PANEL = {
   templates: 'templates',
   ai: 'ai',
   canvas: 'canvas',
+  cover: 'cover',
+  transcript: 'transcript',
 } as const
 
 export const CLIP_PANEL = {

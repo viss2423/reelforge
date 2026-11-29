@@ -1,14 +1,5 @@
 import type { ExportSettings, Job } from '@reelforge/core'
-import {
-  CircleAlert,
-  Clapperboard,
-  Cpu,
-  Download,
-  HardDriveDownload,
-  Share2,
-  X,
-  Zap,
-} from 'lucide-react'
+import { CircleAlert, Clapperboard, Cpu, X, Zap } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '@/api/index.ts'
 import { useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
@@ -17,16 +8,7 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { toast } from '@/components/Toast.tsx'
-import { ExportPlayer } from '@/exports/ExportResult.tsx'
 import { watchExport } from '@/exports/watch.ts'
-import {
-  canShareFiles,
-  canStreamSave,
-  exportFileName,
-  saveExportToDisk,
-  shareExport,
-} from '@/exports/share.ts'
-import { cn } from '@/lib/cn.ts'
 import { formatBytes, formatDuration, formatEta } from '@/lib/format.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useDuration, useEditor, useFps, useProjectName } from '@/state/selectors.ts'
@@ -37,6 +19,7 @@ import { flushProject } from '../session.ts'
 import { useSoundPreview } from '../soundPreview.ts'
 import { estimateExportBytes, loadExportSettings, saveExportSettings } from './estimate.ts'
 import { MusicCredits } from './MusicCredits.tsx'
+import { ShareStep } from './ShareStep.tsx'
 
 type Fps = NonNullable<ExportSettings['fps']>
 type Music = NonNullable<ExportSettings['music']>
@@ -278,11 +261,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           </Advanced>
         </div>
       ) : job.status === 'done' ? (
-        <div className="flex flex-col items-center gap-4" data-testid="export-done">
-          <ExportPlayer job={job} className="max-h-[42vh] w-auto" />
-          <DoneActions job={job} projectName={projectName} />
-          <MusicCredits />
-        </div>
+        <ShareStep job={job} projectName={projectName} onClose={close} />
       ) : job.status === 'failed' ? (
         <p
           className="flex gap-2 rounded-xl bg-danger/10 p-3 text-danger"
@@ -335,71 +314,6 @@ function Progress({ job }: { job: Job }) {
       <p className="text-small text-muted">
         You can close this. It keeps going and lands in Exports.
       </p>
-    </div>
-  )
-}
-
-/** Download and Share (or Save to device) as two big buttons. */
-function DoneActions({ job, projectName }: { job: Job; projectName: string }) {
-  const [busy, setBusy] = useState<'share' | 'save' | null>(null)
-  const name = exportFileName(projectName, job.id)
-  const share = canShareFiles()
-  const save = !share && canStreamSave()
-  const run = async (kind: 'share' | 'save') => {
-    setBusy(kind)
-    try {
-      const ok =
-        kind === 'share' ? await shareExport(job.id, name) : await saveExportToDisk(job.id, name)
-      if (ok && kind === 'save') toast.success('Saved', name)
-    } catch (err) {
-      toast.error(
-        kind === 'share' ? 'Could not share' : 'Could not save',
-        err instanceof Error ? err.message : undefined,
-      )
-    } finally {
-      setBusy(null)
-    }
-  }
-  const big = 'h-12 flex-1 rounded-xl'
-  return (
-    <div className="flex w-full gap-2">
-      <a
-        href={api.exportFileUrl(job.id, true)}
-        download={name}
-        data-testid="export-download"
-        className={cn(
-          'inline-flex items-center justify-center gap-2',
-          big,
-          share || save
-            ? 'border border-line bg-surface-2 font-medium text-fg'
-            : 'bg-accent font-semibold text-accent-fg',
-        )}
-      >
-        <Download size={20} />
-        Download
-      </a>
-      {share && (
-        <Button
-          variant="primary"
-          className={big}
-          icon={<Share2 size={20} />}
-          loading={busy === 'share'}
-          onClick={() => void run('share')}
-        >
-          Share
-        </Button>
-      )}
-      {save && (
-        <Button
-          variant="primary"
-          className={big}
-          icon={<HardDriveDownload size={20} />}
-          loading={busy === 'save'}
-          onClick={() => void run('save')}
-        >
-          Save
-        </Button>
-      )}
     </div>
   )
 }

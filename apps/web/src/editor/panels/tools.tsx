@@ -30,6 +30,8 @@ import {
   Waves,
   Wand,
   Frame,
+  FileText,
+  ImageIcon,
   ArrowLeftRight,
   type LucideIcon,
 } from 'lucide-react'
@@ -135,6 +137,8 @@ export const ROOT_TOOLS: readonly ToolDef[] = [
   { id: 'templates', label: 'Templates', icon: LayoutTemplate, panel: ROOT_PANEL.templates },
   { id: 'ai', label: 'AI', icon: BrainCircuit, panel: ROOT_PANEL.ai },
   { id: 'canvas', label: 'Canvas', icon: Frame, panel: ROOT_PANEL.canvas },
+  { id: 'transcript', label: 'Transcript', icon: FileText, panel: ROOT_PANEL.transcript },
+  { id: 'cover', label: 'Cover', icon: ImageIcon, panel: ROOT_PANEL.cover },
 ]
 
 const SPLIT: ToolDef = {
@@ -241,11 +245,13 @@ const ROOT_DOCK: readonly string[] = [
   'text',
   'captions',
   'ai',
+  'transcript',
   'effects',
   'filters',
   'stickers',
   'templates',
   'canvas',
+  'cover',
 ]
 
 /** Clip dock: the first four of these that apply, then Delete. */

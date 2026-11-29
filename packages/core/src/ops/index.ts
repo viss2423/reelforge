@@ -108,3 +108,36 @@ export {
   type AutoEditStats,
 } from './autoedit.ts'
 export { applyCaptionEmphasis, type CaptionMark } from './emphasis.ts'
+export {
+  ZOOM_ATTACK,
+  ZOOM_HOLD,
+  ZOOM_RELEASE,
+  applyAutoZoom,
+  punchKeyframes,
+  removeAutoZoom,
+  zoomFactor,
+  zoomMoments,
+  type AutoZoomOptions,
+  type ZoomMoment,
+} from './zoom.ts'
+export {
+  LONG_PAUSE,
+  PAUSE_KEEP,
+  fillerCutRanges,
+  longPauses,
+  pauseCutRanges,
+  removeTimelineRanges,
+  transcriptFillers,
+  wordsCutRange,
+  type Pause,
+} from './transcript.ts'
+export { COVER_STYLES, COVER_TRACK_ID, COVER_Y, coverTime, setCover, withCover } from './cover.ts'
+export {
+  addCaptionTrack,
+  captionPhrases,
+  removeCaptionTrack,
+  showCaptionTrack,
+  splitWords,
+  translatedWords,
+  type Phrase,
+} from './captionTracks.ts'
