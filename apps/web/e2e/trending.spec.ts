@@ -140,7 +140,7 @@ const mockApi = async (page: Page) => {
       calls.queries.push(searchParams.toString())
       const region = searchParams.get('region') ?? 'ALL'
       const niche = searchParams.get('niche')
-      const topics =
+      const topics: Array<{ text: string; niches: string[]; [k: string]: unknown }> =
         region === 'IE'
           ? [
               {
