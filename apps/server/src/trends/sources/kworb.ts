@@ -25,18 +25,18 @@ const climbOf = (s: string | undefined): number | undefined => {
 
 export const parseKworb = (html: string, limit = 60): SourceItem[] => {
   const body = /<tbody>([\s\S]*?)<\/tbody>/.exec(html)?.[1] ?? ''
-  const rows = [...body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => m[1] ?? '')
+  const rows = [...body.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => m[1] ?? '')
+  // Whitespace-tolerant: reformatted markup (attributes or text on their own lines) parses.
+  const text = (s: string | undefined): string => decodeXml(s ?? '').replace(/\s+/g, ' ')
   const out: Array<SourceItem & { pos: number }> = []
   for (const row of rows) {
     const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1] ?? '')
     // Pos, P+, Artist - Title, Days, Pk, (xN), Streams, Streams+, 7Day, 7Day+, Total
     if (cells.length < 8) continue
     const pos = num(cells[0])
-    const links = [...(cells[2] ?? '').matchAll(/<a href="([^"]*)">([\s\S]*?)<\/a>/g)]
+    const links = [...(cells[2] ?? '').matchAll(/<a\s+href="([^"]*)"\s*>([\s\S]*?)<\/a\s*>/g)]
     const track = links.find((l) => (l[1] ?? '').includes('/track/'))
-    const artists = links
-      .filter((l) => (l[1] ?? '').includes('/artist/'))
-      .map((l) => decodeXml(l[2] ?? ''))
+    const artists = links.filter((l) => (l[1] ?? '').includes('/artist/')).map((l) => text(l[2]))
     if (!pos || !track || !artists.length) continue
     const streams = num(cells[6])
     const delta = num(cells[7])
@@ -46,7 +46,7 @@ export const parseKworb = (html: string, limit = 60): SourceItem[] => {
     out.push({
       pos,
       kind: 'sound',
-      title: decodeXml(track[2] ?? ''),
+      title: text(track[2]),
       weight: 0,
       meta: {
         artist: artists.join(', '),

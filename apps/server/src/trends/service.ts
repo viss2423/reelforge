@@ -934,7 +934,20 @@ export class TrendsService {
       progress(0.3, 'Writing new presets')
       let llmUsed = false
       let gen = undefined as Awaited<ReturnType<typeof llmGenerate>> | undefined
-      if (await this.#o.llm.available().catch(() => false)) {
+      const llmOk = await this.#o.llm.available().catch(() => false)
+      // Ideas for the top topics only (others are written when their card opens), asked
+      // alongside the presets: they only need the templates that exist already.
+      const topics = topOf(signals, 'topic', PREFETCH_IDEAS).map((s) => s.text)
+      const ideasP = reelIdeas({
+        llm: llmOk ? this.#o.llm : undefined,
+        topics,
+        templates: this.#templatePool(),
+        signals,
+        signal,
+      })
+      // Awaited below; this only keeps an abort during generation from going unhandled.
+      ideasP.catch(() => undefined)
+      if (llmOk) {
         gen = await llmGenerate({ llm: this.#o.llm, cat, signals, taken, signal })
         llmUsed = gen.captionStyles.length + gen.textPresets.length + gen.templates.length > 0
       }
@@ -956,15 +969,7 @@ export class TrendsService {
       t = lap('pack', t)
 
       progress(0.85, 'Writing reel ideas')
-      // Only the top few are written ahead; other topics get theirs when their card opens.
-      const topics = topOf(signals, 'topic', PREFETCH_IDEAS).map((s) => s.text)
-      const ideas = await reelIdeas({
-        llm: gen ? this.#o.llm : undefined,
-        topics,
-        templates: this.#templatePool(),
-        signals,
-        signal,
-      })
+      const ideas = await ideasP
       t = lap('ideas', t)
 
       const llmHashtags = gen?.hashtags ?? this.#state.llmHashtags ?? []

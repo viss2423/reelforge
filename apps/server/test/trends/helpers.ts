@@ -208,7 +208,7 @@ export const fakeLlm = (
           ],
         },
       ]
-    else if (p.includes('Suggest 20 hashtags'))
+    else if (p.includes('hashtags (without #)'))
       items = ['winterphotodump', 'cozyseason', '#Snow Day!']
     else if (p.includes('reel idea'))
       items = [
