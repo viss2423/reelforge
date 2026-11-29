@@ -138,7 +138,6 @@ describe.skipIf(!tools)('boot smoke test', () => {
         port: server.httpsPort,
         path: `/api/events?token=${encodeURIComponent(token)}`,
         ca: server.caPem,
-        ALPNProtocols: ['http/1.1'],
         headers: {
           connection: 'Upgrade',
           upgrade: 'websocket',
