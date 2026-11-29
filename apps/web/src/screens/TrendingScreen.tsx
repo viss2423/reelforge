@@ -481,7 +481,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
       className="no-scrollbar -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:-mx-6 md:scroll-px-6 md:px-6"
       data-testid="trend-sounds"
     >
-      {sounds.map((s, i) => {
+      {sounds.map((s) => {
         const key = `${s.title}|${s.artist ?? ''}`
         const playing = player.state?.key === key
         return (
