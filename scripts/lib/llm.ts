@@ -1,7 +1,11 @@
 /**
  * Local language model for the AI assistant (highlights, copywriter, caption emphasis):
- * a pinned llama.cpp `llama-server` build plus one GGUF instruction model, both SHA-256
- * verified, installed into `<data>/bin/llm/` and `<data>/models/llm/`.
+ * a pinned llama.cpp `llama-server` build plus GGUF instruction models, all SHA-256
+ * verified, installed into `<data>/bin/llm-<tag>/` and `<data>/models/llm/`.
+ *
+ * Each pinned build gets its own folder next to the previous ones (the server picks the
+ * newest, apps/server/src/ai/llm/runtime.ts), so updating never swaps DLLs under a running
+ * llama-server and an older checkout keeps using `bin/llm/`.
  *
  * Choices are benchmarked on the reference host (Ryzen 7 PRO 8840U / Radeon 780M, 16 GB);
  * see apps/server/src/ai/llm/README.md. The Windows/Linux Vulkan builds also contain the
@@ -17,7 +21,7 @@ import type { PinnedFile } from './manifest.ts'
 
 const run = promisify(execFile)
 
-export const LLAMA_CPP_TAG = 'b12588'
+export const LLAMA_CPP_TAG = 'b12830'
 const GH = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_CPP_TAG}`
 
 export interface LlamaBuild {
@@ -35,48 +39,48 @@ export const LLAMA_BUILDS: readonly LlamaBuild[] = [
     platform: 'win32',
     arch: 'x64',
     asset: `llama-${LLAMA_CPP_TAG}-bin-win-vulkan-x64.zip`,
-    sha256: '77d3b4107c2a5c9747f167a3743092a36e96292e8e1bcca2d46139ddd70ee484',
-    size: 38_844_463,
+    sha256: '933d0c91c7882bb5e3c407b486c1ec974ae893d4e6b67fd4e51d441ccd97d526',
+    size: 39_354_642,
     backend: 'vulkan',
   },
   {
     platform: 'win32',
     arch: 'arm64',
     asset: `llama-${LLAMA_CPP_TAG}-bin-win-vulkan-arm64.zip`,
-    sha256: 'df94ad127b492e11199deca2687488631ab70021b4ba3df2d4672121869082c9',
-    size: 26_520_879,
+    sha256: 'c1e4ee0c8686084185837f8ba5e4786b232bf299b3ad5a1cc5e5666d49e55136',
+    size: 26_936_179,
     backend: 'vulkan',
   },
   {
     platform: 'linux',
     arch: 'x64',
     asset: `llama-${LLAMA_CPP_TAG}-bin-ubuntu-vulkan-x64.tar.gz`,
-    sha256: '090362432bb98f779206dc5b70d745557429f2dd562cb52daa73f95a1231f412',
-    size: 36_858_396,
+    sha256: '0d4224c9a3f9dba30144b4b170f9c778250073eccf730ee509601875fba78ff0',
+    size: 37_321_333,
     backend: 'vulkan',
   },
   {
     platform: 'linux',
     arch: 'arm64',
     asset: `llama-${LLAMA_CPP_TAG}-bin-ubuntu-vulkan-arm64.tar.gz`,
-    sha256: '6fcec816671e5bb1801b5a0ad934f4fdcd90aa69b67f89d104bd0ca194b3666b',
-    size: 29_829_886,
+    sha256: '851cfa6ef131c8217cd7433b92852488f91b72c9f0d26e1bb7fd0480dfbd7755',
+    size: 30_221_709,
     backend: 'vulkan',
   },
   {
     platform: 'darwin',
     arch: 'arm64',
     asset: `llama-${LLAMA_CPP_TAG}-bin-macos-arm64.tar.gz`,
-    sha256: 'bce95d28432c35e600215591c02cc9fdd741e1f6aca2162753d51af92fe52850',
-    size: 16_569_192,
+    sha256: '9197a0fcfdd0709055dda34f1dc8269e2b8dbf0e49343ce5f36326a849ef7ccd',
+    size: 16_930_557,
     backend: 'metal',
   },
   {
     platform: 'darwin',
     arch: 'x64',
     asset: `llama-${LLAMA_CPP_TAG}-bin-macos-x64.tar.gz`,
-    sha256: '4d34aac56ea38af2d5ba2fa8e07af7123532a49a6d132f714ceb7657d1e2f7d7',
-    size: 12_351_244,
+    sha256: 'e54c3d121ffa055889c73c36a27b20984388344acbfbe5e6dacd278fff9fa76c',
+    size: 12_657_879,
     backend: 'cpu',
   },
 ]
@@ -97,12 +101,25 @@ const HF = 'https://huggingface.co'
  */
 export const LLM_MODELS: readonly LlmModel[] = [
   {
+    id: 'qwen3.5-4b-mtp',
+    url: `${HF}/unsloth/Qwen3.5-4B-MTP-GGUF/resolve/86835bf9949e4d14d6860f7910b1340ad4f271a9/Qwen3.5-4B-Q4_K_M.gguf`,
+    sha256: '3874209241c9a397e2f62cd3f70f80fd2dfbf0dfccb6838416bdb48a714e8630',
+    size: 2_834_975_040,
+    // Same file name upstream as the plain build: stored under its own name so neither
+    // overwrites the other.
+    dest: 'models/llm/Qwen3.5-4B-MTP-Q4_K_M.gguf',
+    description:
+      'Qwen3.5 4B Q4_K_M + MTP head — the 4B with speculative decoding, ~30 % faster (default)',
+    license: 'Apache-2.0',
+    params: '4.3B',
+  },
+  {
     id: 'qwen3.5-4b',
     url: `${HF}/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf`,
     sha256: '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4',
     size: 2_740_937_888,
     dest: 'models/llm/Qwen3.5-4B-Q4_K_M.gguf',
-    description: 'Qwen3.5 4B Q4_K_M — best quality per second on the iGPU (default)',
+    description: 'Qwen3.5 4B Q4_K_M — the same model without the MTP head',
     license: 'Apache-2.0',
     params: '4.2B',
   },
@@ -128,7 +145,7 @@ export const LLM_MODELS: readonly LlmModel[] = [
   },
 ]
 
-export const DEFAULT_LLM_MODEL = 'qwen3.5-4b'
+export const DEFAULT_LLM_MODEL = 'qwen3.5-4b-mtp'
 
 export const LLAMA_SERVER = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
 
@@ -154,7 +171,11 @@ export interface InstallLlmOptions {
   signal?: AbortSignal
 }
 
-/** Installs the pinned llama.cpp build into `<data>/bin/llm` (idempotent). */
+/** Folder of the pinned build, relative to the data dir. */
+export const llamaBinDir = (dataDir: string): string =>
+  path.join(dataDir, 'bin', `llm-${LLAMA_CPP_TAG}`)
+
+/** Installs the pinned llama.cpp build into `<data>/bin/llm-<tag>` (idempotent). */
 export const installLlamaCpp = async (
   o: InstallLlmOptions,
 ): Promise<{ status: string; detail: string }> => {
@@ -164,7 +185,7 @@ export const installLlamaCpp = async (
       status: 'unsupported',
       detail: `no llama.cpp build for ${process.platform}/${process.arch}`,
     }
-  const binDir = path.join(o.dataDir, 'bin', 'llm')
+  const binDir = llamaBinDir(o.dataDir)
   const stamp = path.join(binDir, 'VERSION.json')
   if (!o.force && existsSync(path.join(binDir, LLAMA_SERVER)) && existsSync(stamp)) {
     const { readFile } = await import('node:fs/promises')
@@ -186,7 +207,7 @@ export const installLlamaCpp = async (
     force: o.force,
     ...(o.signal ? { signal: o.signal } : {}),
   })
-  const staging = path.join(o.dataDir, 'bin', '.llm-staging')
+  const staging = path.join(o.dataDir, 'bin', `.llm-${LLAMA_CPP_TAG}-staging`)
   await rm(staging, { recursive: true, force: true })
   await extract(archive, staging)
   const exe = await findFile(staging, LLAMA_SERVER)
@@ -205,7 +226,8 @@ export const installLlamaCpp = async (
     path.join(exeDir, 'VERSION.json'),
     `${JSON.stringify({ tag: LLAMA_CPP_TAG, asset: build.asset, sha256: build.sha256, backend: build.backend, installedAt: new Date().toISOString() }, null, 2)}\n`,
   )
-  const old = path.join(o.dataDir, 'bin', '.llm-old')
+  // Only this build's own folder is replaced (a forced reinstall); other builds stay.
+  const old = path.join(o.dataDir, 'bin', `.llm-${LLAMA_CPP_TAG}-old`)
   await rm(old, { recursive: true, force: true })
   if (existsSync(binDir)) await rename(binDir, old)
   try {

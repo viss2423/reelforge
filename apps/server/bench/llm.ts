@@ -56,6 +56,17 @@ const llm = createLlm({
   tuning,
   name: `bench-${process.pid}`,
 })
+if (env.VERBOSE) {
+  const inner = llm.complete
+  llm.complete = async (req) => {
+    const r = await inner(req)
+    console.log(
+      `   call: prompt ${r.promptTokens} tok @ ${r.promptTokensPerSecond} tok/s, out ${r.completionTokens} tok @ ${r.tokensPerSecond} tok/s, ${r.ms} ms`,
+    )
+    if (env.VERBOSE === '2') console.log(r.text)
+    return r
+  }
+}
 
 interface Row {
   rep: number
