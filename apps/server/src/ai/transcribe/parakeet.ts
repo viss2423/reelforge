@@ -64,6 +64,8 @@ const STATE_SIZE = 2 * 640
 /** Window length bounds for chunked decoding (seconds). */
 export const CHUNK_MAX_S = 75
 const CHUNK_SEARCH_S = 15
+/** The encoder takes seconds to load: keep the sessions for consecutive clips (≈1 GB RAM). */
+export const PARAKEET_IDLE_MS = 10 * 60_000
 
 export interface ParakeetModel {
   dir: string
@@ -191,12 +193,19 @@ export const tokensToWords = (
     }
     cur = undefined
   }
+  // A bare "▁" piece (digits are spelled one piece per digit) means the next piece opens a word.
+  let pendingSpace = false
   for (const tk of tokens) {
     const piece = pieces[tk.id] ?? ''
     if (!piece || SPECIAL.test(piece)) continue
+    if (piece === '▁') {
+      pendingSpace = true
+      continue
+    }
     const start = offsetUs + tk.frame * FRAME_US
     const end = offsetUs + (tk.frame + Math.max(1, tk.duration)) * FRAME_US
-    const opens = piece.startsWith('▁')
+    const opens = piece.startsWith('▁') || pendingSpace
+    pendingSpace = false
     const text = piece.replace(/▁/g, ' ')
     // Punctuation-only pieces attach to the previous word even after a word boundary.
     if (opens && /\p{L}|\p{N}/u.test(text)) {
@@ -265,6 +274,28 @@ export interface ParakeetOptions {
   threads?: number
 }
 
+/** Loads the three sessions ahead of use (Auto Edit start, AI panel opened). */
+export const warmParakeet = async (model: ParakeetModel, threads?: number): Promise<void> => {
+  const t = threads ?? Math.max(1, Math.floor(os.availableParallelism() / 2))
+  await Promise.all([
+    withSession(
+      model.preprocessor,
+      { provider: 'cpu', threads: 2, idleMs: PARAKEET_IDLE_MS },
+      async () => undefined,
+    ),
+    withSession(
+      model.encoder,
+      { provider: 'cpu', threads: t, idleMs: PARAKEET_IDLE_MS },
+      async () => undefined,
+    ),
+    withSession(
+      model.decoder,
+      { provider: 'cpu', threads: 1, idleMs: PARAKEET_IDLE_MS },
+      async () => undefined,
+    ),
+  ])
+}
+
 /** Transcribes mono 16 kHz audio into time-ordered words. */
 export const transcribeParakeet = async (o: ParakeetOptions): Promise<RawWord[]> => {
   const { pieces, blank } = vocabOf(o.model.vocab)
@@ -276,44 +307,52 @@ export const transcribeParakeet = async (o: ParakeetOptions): Promise<RawWord[]>
   for (const [a, b] of windows) {
     o.signal?.throwIfAborted()
     const wave = o.samples.subarray(a, b)
-    const feats = await withSession(o.model.preprocessor, { provider: 'cpu', threads: 2 }, (s) =>
-      s.run({
-        waveforms: new ort.Tensor('float32', wave, [1, wave.length]),
-        waveforms_lens: new ort.Tensor('int64', BigInt64Array.from([BigInt(wave.length)]), [1]),
-      }),
+    const feats = await withSession(
+      o.model.preprocessor,
+      { provider: 'cpu', threads: 2, idleMs: PARAKEET_IDLE_MS },
+      (s) =>
+        s.run({
+          waveforms: new ort.Tensor('float32', wave, [1, wave.length]),
+          waveforms_lens: new ort.Tensor('int64', BigInt64Array.from([BigInt(wave.length)]), [1]),
+        }),
     )
-    const enc = await withSession(o.model.encoder, { provider: 'cpu', threads }, (s) =>
-      s.run({ audio_signal: feats.features!, length: feats.features_lens! }),
+    const enc = await withSession(
+      o.model.encoder,
+      { provider: 'cpu', threads, idleMs: PARAKEET_IDLE_MS },
+      (s) => s.run({ audio_signal: feats.features!, length: feats.features_lens! }),
     )
     const encOut = enc.outputs!
     const [, dim, frames] = encOut.dims as [number, number, number]
     const valid = Math.min(frames, Number((enc.encoded_lengths!.data as BigInt64Array)[0]))
     const data = encOut.data as Float32Array
     const frame = new Float32Array(dim)
-    const tokens = await withSession(o.model.decoder, { provider: 'cpu', threads: 1 }, (s) =>
-      tdtGreedy(
-        valid,
-        vocabSize,
-        blank,
-        async (t, prev, state) => {
-          for (let d = 0; d < dim; d++) frame[d] = data[d * frames + t]!
-          const r = await s.run({
-            encoder_outputs: new ort.Tensor('float32', frame, [1, dim, 1]),
-            targets: new ort.Tensor('int32', Int32Array.from([prev]), [1, 1]),
-            target_length: new ort.Tensor('int32', Int32Array.from([1]), [1]),
-            input_states_1: new ort.Tensor('float32', state[0]!, [2, 1, 640]),
-            input_states_2: new ort.Tensor('float32', state[1]!, [2, 1, 640]),
-          })
-          return {
-            logits: r.outputs!.data as Float32Array,
-            state: [
-              r.output_states_1!.data as Float32Array,
-              r.output_states_2!.data as Float32Array,
-            ],
-          }
-        },
-        o.signal,
-      ),
+    const tokens = await withSession(
+      o.model.decoder,
+      { provider: 'cpu', threads: 1, idleMs: PARAKEET_IDLE_MS },
+      (s) =>
+        tdtGreedy(
+          valid,
+          vocabSize,
+          blank,
+          async (t, prev, state) => {
+            for (let d = 0; d < dim; d++) frame[d] = data[d * frames + t]!
+            const r = await s.run({
+              encoder_outputs: new ort.Tensor('float32', frame, [1, dim, 1]),
+              targets: new ort.Tensor('int32', Int32Array.from([prev]), [1, 1]),
+              target_length: new ort.Tensor('int32', Int32Array.from([1]), [1]),
+              input_states_1: new ort.Tensor('float32', state[0]!, [2, 1, 640]),
+              input_states_2: new ort.Tensor('float32', state[1]!, [2, 1, 640]),
+            })
+            return {
+              logits: r.outputs!.data as Float32Array,
+              state: [
+                r.output_states_1!.data as Float32Array,
+                r.output_states_2!.data as Float32Array,
+              ],
+            }
+          },
+          o.signal,
+        ),
     )
     words.push(...tokensToWords(tokens, pieces, Math.round((a * 1_000_000) / SAMPLE_RATE)))
     o.onProgress?.(b / total)

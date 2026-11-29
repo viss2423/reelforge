@@ -4,7 +4,8 @@
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
 import { ClipboardCopy, Clapperboard, Info, Plus, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '@/api/index.ts'
 import { useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'

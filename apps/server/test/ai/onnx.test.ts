@@ -74,6 +74,10 @@ describe('bootstrap manifest of the neural models', () => {
       'models/beats/beat_this_mel_filterbank.bin',
       'models/objects/dfine_s_coco.onnx',
       'models/saliency/u2netp.onnx',
+      'models/asr/parakeet-tdt-0.6b-v3-int8/nemo128.onnx',
+      'models/asr/parakeet-tdt-0.6b-v3-int8/decoder_joint-model.int8.onnx',
+      'models/asr/parakeet-tdt-0.6b-v3-int8/vocab.txt',
+      'models/asr/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx',
     ])
     for (const m of AI_MODELS) {
       expect(m.url).toMatch(/^https:\/\/huggingface\.co\/.+\/resolve\/[0-9a-f]{40}\//)

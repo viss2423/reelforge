@@ -27,22 +27,75 @@ Other modules take an `LlmPort` and tests pass a fake.
 
 ## How it runs
 
-- **Runtime**: llama.cpp `llama-server` (pinned release `b12588`, Vulkan build on
+- **Runtime**: llama.cpp `llama-server` (pinned release `b12830`, Vulkan build on
   Windows/Linux — it also holds the CPU backends incl. Zen 4 — Metal on Apple silicon),
-  installed by `pnpm bootstrap` into `<data>/bin/llm/` (SHA-256 verified).
-- **Lifecycle** (`llama.ts`): started lazily on the first request on a free loopback port
-  with a random API key, one slot, reasoning off, `--cache-ram 0`; unloaded after 5 idle
-  minutes, on shutdown, and before any other `ai`-class job (whisper, face tracking) runs
-  (`exclusiveAi`), so two big models never share the 16 GB. A pid file lets the next boot
-  kill an instance orphaned by a crash. If the Vulkan instance dies during load (driver
-  problem, out of memory) it retries on the CPU.
-- **Scheduling**: the three jobs are resource class `ai` (concurrency 1) and requests are
-  additionally serialised in the port.
+  installed by `pnpm bootstrap` into `<data>/bin/llm-b12830/` (SHA-256 verified). Every
+  pinned build gets its own folder; the server uses the newest (`runtime.ts`), falling back
+  to the legacy `<data>/bin/llm/`, so an update never swaps DLLs under a running server.
+- **Model**: `Qwen3.5-4B-MTP-Q4_K_M.gguf` — Qwen3.5 4B plus its multi-token-prediction
+  head, run with **MTP speculative decoding** (`--spec-type draft-mtp
+  --spec-draft-n-max 2`). If default.json names the plain `Qwen3.5-4B-Q4_K_M.gguf` and the
+  MTP file is installed, the MTP file is used. If an MTP instance fails to start it retries
+  without speculation on the same device (then GPU → CPU as before).
+- **Tuning** (`DEFAULT_TUNING` in `runtime.ts`): `--flash-attn on`, q8_0 KV cache,
+  `--cache-ram 1024` (host-RAM prompt cache: consecutive calls with the same system prompt
+  skip re-processing it), one slot.
+- **Instances** (`index.ts`): `sharedLlm` (interactive, 5 min idle unload), `sharedSmallLlm`
+  (Qwen3.5-2B for index-style tasks when installed and enabled, 90 s idle) and
+  `sharedBatchLlm` (3 slots, no MTP, 60 s idle) for background batch work. The batch and
+  interactive instances never stay loaded side by side when one is idle.
+- **iGPU lock** (`../gpu.ts`): LLM requests and warm-ups hold a shared lease; GPU-heavy jobs
+  (matting on DirectML, whisper on the GPU) take the exclusive lease, which waits for running
+  LLM requests, unloads the LLMs and holds new requests back. CPU models (Parakeet ASR,
+  YuNet/D-FINE reframe, beats, scenes) take no lease, so the LLM stays loaded and can load
+  while ASR runs.
+- **Warm-up**: `POST /api/ai/warm` (sent when the editor's AI panel opens) loads the LLM and
+  the Parakeet sessions in the background, so the first AI tap does not wait for a load.
+- **Lifecycle** (`llama.ts`): started lazily on the first request (or a warm-up) on a free
+  loopback port with a random API key, reasoning off; unloaded when idle, on shutdown, and
+  by GPU-heavy jobs. A pid file per instance lets the next boot kill one orphaned by a crash.
+- **Scheduling**: the LLM jobs are resource class `ai` (concurrency 1) and requests run at
+  most `tuning.parallel` at a time in the port.
 - **Constrained output**: every structured call sends a JSON Schema
   (`response_format: json_schema`), compiled to a grammar by llama.cpp. Segment ids are an
-  `enum` of the real ids, so answers always map onto real cut points.
+  `enum` of the real ids, so answers always map onto real cut points. (A whitespace-free
+  grammar was tried to cut the ~40 % of output tokens that are JSON indentation: llama.cpp
+  sampled it at 3.5–5.5 tok/s and the model produced empty lists — dropped.)
 - **Missing model**: `available()` is false; `highlights` falls back to the heuristic ranker,
   `copywriter`/`emphasis` fail with a clear message and the UI disables them with a hint.
+
+## Tuning measurements (Nov 2026, reference host on AC power)
+
+All on the reference host below while other builds/tests were running on it (CPU 50–99 %
+busy), so absolute numbers are noisy; A/B pairs were run back to back.
+
+`llama-bench -ngl 99 -fa 1 -p 512 -n 128 -r 3` (tok/s):
+
+| model / build                                    | prompt (pp512) | generation (tg128) |
+| ------------------------------------------------ | -------------- | ------------------ |
+| Qwen3.5-4B Q4_K_M, b12588 (old pin)              | 150.9          | 8.2                |
+| Qwen3.5-4B Q4_K_M, **b12830**                    | 166.6          | 9.3                |
+| Qwen3.5-4B-MTP Q4_K_M, b12830 (no speculation)   | 177.7          | 10.7               |
+| Qwen3-4B-Instruct-2507 Q4_K_M (dense control)    | 198.3          | 13.9               |
+| Granite-4.2-3B Q4_K_M (dense)                    | 205.9          | 13.9               |
+| Qwen3.5-2B Q4_K_M                                | 443.4          | 23.9               |
+
+- The Windows "Best performance" power mode changed nothing on AC (8.5 vs 9.3 tok/s, noise).
+  The gap to the ~17–22 tok/s estimate is the architecture: Qwen3.5's Gated-DeltaNet layers
+  run ~35 % slower on the 780M's Vulkan path than a dense 4B of similar size.
+- **MTP speculative decoding** (llama-server, copywriter-style JSON-schema prompt, 6 runs
+  each, ~330 output tokens): off 9.1 tok/s, draft 1 11.5, **draft 2 11.9 (+31 %, 55 %
+  acceptance)**, draft 3 9.8 (acceptance falls to 44 %). Default: draft 2.
+- End to end over the evaluation set (4 transcripts × highlights + copywriter + emphasis
+  with chapters, `bench/llm.ts`): b12588 plain 375 s total (highlights median 37 s,
+  copy 16.8 s, emphasis 43.2 s, one emphasis answer cut off) → b12830 + MTP + prompt cache
+  367 s (highlights 31 s, copy 17 s, emphasis 43 s, all 12 tasks OK). Generation speed rose
+  9 → 11–13 tok/s but the box was busier during the second run; the wall-time win under
+  equal load is expected to follow the tok/s gain on the generation share (~70 % of each
+  call).
+- Dense alternatives (Qwen3-4B-2507, Granite 4.2 3B) generate ~45 % faster but were not
+  switched to: Qwen3.5-4B's multilingual JSON/copy quality is what the eval set was tuned
+  on; both are documented as candidates for a later quality A/B.
 
 ## Jobs
 
@@ -95,12 +148,17 @@ Gemma 4's mmproj/MTP drafter and Qwen3.6 (only 27B/35B so far) were not options.
 ## Switching models
 
 ```
-pnpm bootstrap -- --llm-model qwen3.5-2b      # qwen3.5-4b (default) | qwen3.5-2b | qwen3.5-9b | none
+pnpm bootstrap -- --llm-model qwen3.5-2b      # qwen3.5-4b-mtp (default) | qwen3.5-4b | qwen3.5-2b | qwen3.5-9b | none
 ```
 
 The chosen file is recorded in `<data>/models/llm/default.json`. Any other GGUF dropped
 into that folder works: set `REELFORGE_LLM_MODEL` to its file name (or an absolute path).
-`REELFORGE_LLM_DEVICE=cpu` forces CPU inference.
+`REELFORGE_LLM_DEVICE=cpu` forces CPU inference, `REELFORGE_LLM_SPEC=off` turns MTP off,
+`REELFORGE_LLM_SMALL=on` routes caption emphasis to an installed Qwen3.5-2B, and
+`REELFORGE_LLM_SERVER` points at another llama-server.
+
+Benchmark: `node apps/server/bench/llm.ts` (env: SERVER, MODEL, MTP, CACHE, KV, UB, TASKS,
+REPS, VERBOSE).
 
 ## Tests
 

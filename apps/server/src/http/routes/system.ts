@@ -3,7 +3,8 @@ import { statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
-import { llmStatus } from '../../ai/llm/index.ts'
+import { llmStatus, warmLlm } from '../../ai/llm/index.ts'
+import { findParakeet, warmParakeet } from '../../ai/transcribe/parakeet.ts'
 import type { AppDeps } from '../deps.ts'
 
 export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
@@ -35,11 +36,30 @@ export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         whisper: tools.whisper ?? null,
         whisperModels: tools.whisperModels.map((m) => path.basename(m)),
         llm: llmStatus(paths),
+        asr: { parakeet: findParakeet(paths.models) !== undefined },
       },
       jobs: { kinds: queue.kinds, classes: queue.stats() },
       packs: { version: packs.version ?? null, source: packs.snapshot.source },
       urls: deps.urls(),
       tailscale,
     }
+  })
+
+  /**
+   * Loads the local AI models ahead of use (the editor's AI panel opened, Auto Edit about to
+   * start): the LLM on the iGPU and the Parakeet sessions on the CPU, in the background. A
+   * GPU-heavy job holding the iGPU makes the LLM part a no-op. Answers at once.
+   */
+  app.post('/api/ai/warm', async () => {
+    const { paths, log } = deps
+    const pk = findParakeet(paths.models)
+    const llm = llmStatus(paths).installed
+    if (llm) {
+      void warmLlm(paths, log).catch((err: unknown) => log.warn({ err }, 'LLM warm-up failed'))
+    }
+    if (pk) {
+      void warmParakeet(pk).catch((err: unknown) => log.warn({ err }, 'Parakeet warm-up failed'))
+    }
+    return { llm, parakeet: pk !== undefined }
   })
 }

@@ -71,6 +71,17 @@ describe('parakeet helpers', () => {
     ])
   })
 
+  it('splits words at bare word-boundary pieces (digits come one piece each)', () => {
+    const pieces = ['▁at', '▁', '1', '0', '%', '▁for', '<blk>']
+    const tk = (id: number, frame: number) => ({ id, frame, duration: 1, prob: 0.9 })
+    const words = tokensToWords(
+      [tk(0, 0), tk(1, 2), tk(2, 2), tk(3, 3), tk(4, 4), tk(5, 6)],
+      pieces,
+    )
+    expect(words.map((w) => w.text)).toEqual(['at', '10%', 'for'])
+    expect(words[1]!.start).toBe(2 * FRAME_US)
+  })
+
   it('decodes greedily: blank advances, durations jump, state only follows real tokens', async () => {
     // vocab: 0 = "a", 1 = "b", 2 = blank; durations 0..4 follow.
     const vocab = 3

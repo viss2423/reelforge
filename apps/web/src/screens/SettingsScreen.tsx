@@ -496,13 +496,21 @@ function Diagnostics() {
         </Row>
         <Row label="FFmpeg">{s?.ffmpegVersion ?? DASH}</Row>
         <Row label="Speech models">
-          {s?.whisper?.installed ? s.whisper.models.join(', ') || 'None' : 'Not installed'}
+          {[
+            s?.parakeet && 'Parakeet v3 (CPU)',
+            s?.whisper?.installed && (s.whisper.models.join(', ') || null),
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'Not installed'}
         </Row>
         <Row label="AI model">
           {s?.llm?.installed
-            ? (s.llm.model ?? 'Installed').replace(/\.gguf$/i, '')
+            ? `${(s.llm.model ?? 'Installed').replace(/\.gguf$/i, '')}${s.llm.speculative ? ' · fast decoding' : ''}`
             : 'Not installed (run pnpm bootstrap)'}
         </Row>
+        {s?.parakeet && (
+          <Row label="Credits">Speech recognition: NVIDIA Parakeet-TDT-0.6B-v3 (CC BY 4.0)</Row>
+        )}
         <Row label="Content packs">
           {idx ? `v${idx.version} · ${idx.packs.length} packs` : DASH}
         </Row>

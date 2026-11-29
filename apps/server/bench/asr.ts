@@ -80,7 +80,7 @@ const onsetMae = (
   let matched = 0
   for (const w of words) {
     const n = norm(w.text)
-    for (let k = j; k < Math.min(marks.length, j + 4); k++) {
+    for (let k = j; k < Math.min(marks.length, j + 8); k++) {
       if (norm(marks[k]!.w) === n) {
         sum += Math.abs(w.start - marks[k]!.t)
         matched++
@@ -111,7 +111,11 @@ const inputs: Array<{ file: string; ref?: string; marks?: Mark[] }> = []
 const args = process.argv.slice(2)
 if (args[0] === '--sapi') {
   const en = EVAL_SET.filter((t) => t.language === 'en')
-  const text = [...en, ...en, ...en].flatMap((t) => t.sentences).join(' ')
+  const reps = Number(process.env.SAPI_REPEAT ?? 3)
+  const text = Array.from({ length: reps }, () => en)
+    .flat()
+    .flatMap((t) => t.sentences)
+    .join(' ')
   const wav = path.join(tmp, 'sapi.wav')
   inputs.push({ file: wav, ref: text, marks: sapi(text, wav) })
 } else {
@@ -145,6 +149,14 @@ for (const [n, input] of inputs.entries()) {
     try {
       const r = (await job.handler(ctx)) as TranscribeResult
       const ms = performance.now() - s
+      if (process.env.DUMP && input.marks) {
+        for (const [k, w] of r.words.slice(0, 120).entries()) {
+          const m = input.marks[k]
+          console.log(
+            `  ${String(k).padStart(3)} ${w.text.padEnd(14)} ${(w.start / 1e6).toFixed(2)}  | ${(m?.w ?? '').padEnd(14)} ${((m?.t ?? 0) / 1e6).toFixed(2)}`,
+          )
+        }
+      }
       const mins = duration / 60e6
       const line = [
         path.basename(input.file).padEnd(24),
