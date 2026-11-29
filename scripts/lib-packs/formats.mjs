@@ -257,9 +257,9 @@ export const FORMATS = [
     bpm: 100,
     expiresAt: '2026-12-31',
     music: 'Dreamy indie pop, ~100 BPM',
-    slots: rep(10, { beats: 2, kind: 'any', filter: `${TP}/warm-400-film` }, (i) => ({
-      ...(i > 0 ? { t: 'dissolve' } : { text: 'november', preset: `${TP}/title-minimal` }),
-    })),
+    slots: rep(10, { beats: 2, kind: 'any', filter: `${TP}/warm-400-film` }, (i) =>
+      i > 0 ? { t: 'dissolve' } : { text: 'november', preset: `${TP}/title-minimal` },
+    ),
   },
   {
     id: 'sd-card-dump',

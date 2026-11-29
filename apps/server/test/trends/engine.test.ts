@@ -30,14 +30,14 @@ describe('reel filter and niches', () => {
       ['euromillions results', 'lottery'],
     ] as const
     for (const [t, reason] of drop)
-      expect(classifyTopic(t), t).toMatchObject({ reelable: false, reason })
+      expect({ t, ...classifyTopic(t) }).toMatchObject({ t, reelable: false, reason })
     for (const t of [
       'grand theft auto vi',
       'christmas nails',
       'strictly come dancing week 10',
       'black friday',
     ])
-      expect(classifyTopic(t).reelable, t).toBe(true)
+      expect({ t, ok: classifyTopic(t).reelable }).toEqual({ t, ok: true })
     // A short name is judged with its headlines; a source's own category counts too.
     expect(classifyTopic('ger brennan', 'Ger Brennan named new minister for sport').reelable).toBe(
       false,
@@ -406,13 +406,13 @@ describe('trending formats in the pack', () => {
     expect(FORMATS).toHaveLength(26)
     for (const f of FORMATS as Array<{ id: string; bpm: number }>) {
       const tpl = pack.templates.find((x) => x.id === f.id)
-      expect(tpl, f.id).toBeDefined()
+      expect(tpl).toBeDefined()
       expect(tpl!.thumb).toBe(`thumbs/template-${f.id}.webp`)
       expect(tpl!.expiresAt).toMatch(/^2026-12|^2027-01/)
       // Whole beats at the suggested tempo: cuts land on the beat.
       for (const s of tpl!.slots) {
         const beats = (s.duration * f.bpm) / 60_000_000
-        expect(Math.abs(beats - Math.round(beats)), f.id).toBeLessThan(0.001)
+        expect(Math.abs(beats - Math.round(beats))).toBeLessThan(0.001)
       }
     }
     const recap = pack.templates.find((x) => x.id === 'year-recap-months')!

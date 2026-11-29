@@ -86,7 +86,7 @@ describe('new trend sources (fixtures)', () => {
     expect(items[0]!.title).toBe(
       'jennifer carroll macneill: the high-flying minister hoping to avoid a fall',
     )
-    expect(items.every((i) => !/ - the irish times$/.test(i.title))).toBe(true)
+    expect(items.every((i) => !i.title.endsWith(' - the irish times'))).toBe(true)
     expect(parseGoogleNews('<rss></rss>')).toEqual([])
     expect(googleNews.supports?.('JP')).toBe(false)
   })

@@ -129,6 +129,6 @@ describe.skipIf(!process.env.RF_LIVE_TRENDS)('live smoke (RF_LIVE_TRENDS=1)', ()
         }
       }
     // Public feeds rate-limit now and then (Google News answers 429 to bursts): allow one.
-    expect(failures.length, failures.join('; ')).toBeLessThanOrEqual(1)
+    expect(failures).toHaveLength(Math.min(failures.length, 1))
   })
 })
