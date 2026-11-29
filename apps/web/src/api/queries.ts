@@ -13,6 +13,7 @@ import {
 } from '@tanstack/react-query'
 import { ApiError, type CreateProjectInput } from './client.ts'
 import { api } from './index.ts'
+import type { TrendSettings } from './schemas.ts'
 
 export const qk = {
   health: ['health'] as const,
@@ -123,11 +124,13 @@ export const usePacks = () =>
     staleTime: 10 * 60_000,
   })
 
-export const useTrends = () =>
+/** Trending Now (optionally one region / one niche); every variant refreshes together. */
+export const useTrends = (opts: { region?: string; niche?: string } = {}) =>
   useQuery({
-    queryKey: qk.trends,
-    queryFn: ({ signal }) => api.trends(signal),
+    queryKey: [...qk.trends, opts.region ?? 'ALL', opts.niche ?? ''],
+    queryFn: ({ signal }) => api.trends(signal, opts),
     staleTime: 5 * 60_000,
+    placeholderData: (prev) => prev,
   })
 
 export const useSystem = () =>
@@ -218,7 +221,7 @@ export const useTrendIdea = () =>
 export const useTrendSettings = () => {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (s: { autoPublish: boolean }) => api.setTrendSettings(s),
+    mutationFn: (s: Partial<TrendSettings>) => api.setTrendSettings(s),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.trends }),
   })
 }

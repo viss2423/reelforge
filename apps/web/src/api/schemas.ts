@@ -149,11 +149,34 @@ export interface Packs {
 
 /* ------------------------------------------------------------------ trends */
 
+/** Where a trend is in its life on the charts. */
+export const TrendLifecycle = z.enum(['new', 'rising', 'peaking', 'steady', 'fading'])
+export type TrendLifecycle = z.infer<typeof TrendLifecycle>
+
 const TrendSignalWire = z.looseObject({
   text: z.string(),
   weight: z.number(),
   sources: z.array(z.string()),
+  lifecycle: TrendLifecycle.optional(),
+  /** -1..1, positive = climbing. */
+  velocity: z.number().optional(),
+  /** Places gained in ~24 h. */
+  rankDelta: z.number().optional(),
+  /** Source-reported growth per day (0.12 = +12 %). */
+  growth: z.number().optional(),
+  niches: z.array(z.string()).optional(),
+  /** In one of the owner's niches (Settings → Trends). */
+  forYou: z.boolean().optional(),
 })
+
+/** `PUT /api/trends/settings` (partial) and its echo. */
+export const TrendSettings = z.looseObject({
+  autoPublish: z.boolean(),
+  niches: z.array(z.string()).optional(),
+  disabledSources: z.array(z.string()).optional(),
+  enabledOptIn: z.array(z.string()).optional(),
+})
+export type TrendSettings = z.infer<typeof TrendSettings>
 export type TrendSignalWire = z.infer<typeof TrendSignalWire>
 
 export const ReelIdea = z.looseObject({
@@ -183,8 +206,23 @@ export const Trends = z.looseObject({
       state: z.enum(['ok', 'error', 'disabled']),
       items: z.number(),
       error: z.string().optional(),
+      /** Switched off in Settings → Trends. */
+      off: z.boolean().optional(),
+      /** Off unless switched on (Instagram trending audio). */
+      optIn: z.boolean().optional(),
+      regions: z.array(z.string()).optional(),
+      credit: z.looseObject({ label: z.string(), url: z.string() }).optional(),
     }),
   ),
+  /** Scope shown: 'ALL' (all regions blended) or a region code. */
+  region: z.string().optional(),
+  regions: z.array(z.looseObject({ code: z.string(), weight: z.number() })).optional(),
+  niche: z.string().nullable().optional(),
+  niches: z.array(z.string()).optional(),
+  /** Items that just turned Rising (topics, sounds, formats). */
+  rising: z.array(TrendSignalWire.extend({ kind: z.string() })).optional(),
+  /** Attribution the sources' terms ask for (kworb, GetSongBPM backlink…). */
+  credits: z.array(z.looseObject({ label: z.string(), url: z.string() })).optional(),
   topics: z.array(TrendSignalWire),
   hashtags: z.array(z.string()),
   formats: z.array(TrendSignalWire),
@@ -202,6 +240,11 @@ export const Trends = z.looseObject({
       energy: z.number().optional(),
       firstSeen: z.string().optional(),
       fresh: z.boolean().optional(),
+      lifecycle: TrendLifecycle.optional(),
+      velocity: z.number().optional(),
+      growth: z.number().optional(),
+      climb: z.number().optional(),
+      key: z.string().optional(),
     }),
   ),
   items: z.array(
@@ -216,7 +259,7 @@ export const Trends = z.looseObject({
   ),
   ideas: z.array(ReelIdea),
   llm: z.looseObject({ used: z.boolean() }),
-  settings: z.looseObject({ autoPublish: z.boolean() }),
+  settings: TrendSettings,
   publishAvailable: z.boolean(),
   /** Synced trending-sound previews are enabled on the host (TRENDS_SOUND_PREVIEW=1). */
   soundPreview: z.boolean().optional(),

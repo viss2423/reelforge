@@ -37,6 +37,7 @@ import {
   SystemWire,
   toSystemInfo,
   Trends,
+  type TrendSettings,
   type SystemInfo,
   UploadInit,
   UploadStatus,
@@ -410,8 +411,16 @@ export class ApiClient {
 
   /* ---------------------------------------------------------------- trends */
 
-  trends(signal?: AbortSignal): Promise<Trends> {
-    return this.request('GET', '/api/trends', { schema: import.meta.env.DEV && Trends, signal })
+  /** Trending Now; `region` ('IE'…; default all blended) and `niche` ('food'…) narrow it. */
+  trends(signal?: AbortSignal, opts: { region?: string; niche?: string } = {}): Promise<Trends> {
+    const q = new URLSearchParams()
+    if (opts.region && opts.region !== 'ALL') q.set('region', opts.region)
+    if (opts.niche) q.set('niche', opts.niche)
+    const qs = q.toString()
+    return this.request('GET', `/api/trends${qs ? `?${qs}` : ''}`, {
+      schema: import.meta.env.DEV && Trends,
+      signal,
+    })
   }
   /** Starts (or joins) a trend refresh job on the host. */
   refreshTrends(): Promise<{ jobId: string }> {
@@ -452,7 +461,8 @@ export class ApiClient {
       signal,
     })
   }
-  setTrendSettings(settings: { autoPublish: boolean }): Promise<{ autoPublish: boolean }> {
+  /** Partial update: auto-publish, niches, source toggles. */
+  setTrendSettings(settings: Partial<TrendSettings>): Promise<TrendSettings> {
     return this.request('PUT', '/api/trends/settings', { body: settings })
   }
 
