@@ -97,6 +97,7 @@ test('cover: pick a frame and a title; the host renders it', async ({ pairedPage
 
 test('auto zoom: punch-ins on the key words, saved to the host', async ({ pairedPage: page }) => {
   await page.goto(`/p/${projectId}`)
+  await expect(page.getByTestId('timeline-clip')).toHaveCount(1)
   await openTool(page, 'ai')
   const tile = page.getByRole('button', { name: 'Auto zoom', exact: true })
   if (!(await tile.isVisible())) await page.getByRole('button', { name: 'More tools' }).click()
@@ -112,6 +113,7 @@ test('transcript: remove the filler and delete words (ripple cut)', async ({
   pairedPage: page,
 }) => {
   await page.goto(`/p/${projectId}`)
+  await expect(page.getByTestId('timeline-clip')).toHaveCount(1)
   await openTool(page, 'transcript')
   const words = page.getByTestId('transcript-word')
   await expect(words).toHaveCount(6)
