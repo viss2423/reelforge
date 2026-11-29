@@ -190,7 +190,7 @@ export const createTranscribeJob = (deps: TranscribeDeps = {}): JobDefinition =>
           threads,
           onProgress: (f) => ctx.progress(DECODE_SHARE + (0.97 - DECODE_SHARE) * f, label),
         })
-        const q = judgeParakeet(pkWords)
+        const q = judgeParakeet(pkWords, durationUs)
         if (language !== 'auto' || q.trusted || opts.backend === 'parakeet') {
           const elapsed = performance.now() - started
           const lang = language !== 'auto' ? language : (q.language ?? 'auto')

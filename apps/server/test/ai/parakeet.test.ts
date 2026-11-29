@@ -62,13 +62,13 @@ describe('parakeet helpers', () => {
         text: 'Hello',
         start: 1_000_000 + 2 * FRAME_US,
         end: 1_000_000 + 5 * FRAME_US,
-        confidence: 0.8,
+        confidence: expect.closeTo(0.85, 6),
       },
       {
         text: 'world.',
         start: 1_000_000 + 7 * FRAME_US,
         end: 1_000_000 + 11 * FRAME_US,
-        confidence: 0.95,
+        confidence: expect.closeTo(0.97, 6),
       },
     ])
   })
@@ -171,7 +171,12 @@ describe('engine routing and transcript judging', () => {
     const en = 'this is the thing that you want and it is good for you'
     expect(judgeParakeet(words(en, 0.9))).toMatchObject({ trusted: true, language: 'en' })
     expect(judgeParakeet(words(en, 0.3)).trusted).toBe(false)
-    expect(judgeParakeet(words('ka ra mo shi ta na ni ko re so', 0.8)).trusted).toBe(false)
+    expect(judgeParakeet(words('kaz rum moshi tako nibu korel sotu miraq', 0.8)).trusted).toBe(
+      false,
+    )
+    // A minute of audio that produced two words: speech Parakeet cannot write (zh, hi …).
+    expect(judgeParakeet(words('Musku ishat.', 0.6), 60_000_000).trusted).toBe(false)
+    expect(judgeParakeet([], 87_000_000).trusted).toBe(false)
     // Too short to judge.
     expect(judgeParakeet(words('ka ra mo', 0.2)).trusted).toBe(true)
   })

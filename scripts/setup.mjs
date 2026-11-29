@@ -10,7 +10,7 @@
  *   models/beats|objects|saliency/       neural beat tracker, person detector, saliency (ai-models.ts)
  *   models/matte/*.onnx                  subject matting (AI background removal)
  *   bin/llm-<tag>/llama-server(.exe)     llama.cpp (Vulkan) for the local AI assistant
- *   models/asr/parakeet-*/               Parakeet-TDT speech recognition (CPU, 25 languages)
+ *   models/asr/parakeet-tdt-0.6b-v3-int8/ Parakeet-TDT speech recognition (CPU, 25 languages)
  *   models/llm/*.gguf                    instruction model (--llm-model)
  *
  * Idempotent and resumable: re-running skips verified files and resumes partial downloads.

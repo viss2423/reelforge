@@ -79,18 +79,27 @@ export interface ParakeetQuality {
 /** Mean word confidence below this means Parakeet was guessing (unsupported language). */
 export const MIN_MEAN_CONFIDENCE = 0.55
 
+/** Fewer words per minute of audio than this means Parakeet heard speech it cannot write. */
+export const MIN_WORDS_PER_MINUTE = 20
+
 /**
- * Judges a Parakeet transcript: trusted unless it is long enough to judge (≥ 8 words) and
- * either the confidence is low or no known language's function words show up.
+ * Judges a Parakeet transcript. Untrusted when almost nothing came out of a long clip
+ * (Chinese or Hindi speech gives 0–2 words: Parakeet emits nothing it cannot spell), or
+ * when a transcript long enough to judge (≥ 8 words) has low confidence or no known
+ * language's function words.
  */
 export const judgeParakeet = (
   words: ReadonlyArray<{ text: string; confidence: number }>,
+  durationUs = 0,
 ): ParakeetQuality => {
   const meanConfidence = words.length
     ? words.reduce((s, w) => s + w.confidence, 0) / words.length
     : 0
   const g = guessLanguage(words.map((w) => w.text))
   const judgeable = words.length >= 8
-  const trusted = !judgeable || (meanConfidence >= MIN_MEAN_CONFIDENCE && g.language !== undefined)
+  const minutes = durationUs / 60e6
+  const tooFew = minutes >= 0.25 && words.length / minutes < MIN_WORDS_PER_MINUTE
+  const trusted =
+    !tooFew && (!judgeable || (meanConfidence >= MIN_MEAN_CONFIDENCE && g.language !== undefined))
   return { meanConfidence, language: g.language, trusted }
 }

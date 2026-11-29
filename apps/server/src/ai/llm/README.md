@@ -34,7 +34,7 @@ Other modules take an `LlmPort` and tests pass a fake.
   to the legacy `<data>/bin/llm/`, so an update never swaps DLLs under a running server.
 - **Model**: `Qwen3.5-4B-MTP-Q4_K_M.gguf` — Qwen3.5 4B plus its multi-token-prediction
   head, run with **MTP speculative decoding** (`--spec-type draft-mtp
-  --spec-draft-n-max 2`). If default.json names the plain `Qwen3.5-4B-Q4_K_M.gguf` and the
+--spec-draft-n-max 2`). If default.json names the plain `Qwen3.5-4B-Q4_K_M.gguf` and the
   MTP file is installed, the MTP file is used. If an MTP instance fails to start it retries
   without speculation on the same device (then GPU → CPU as before).
 - **Tuning** (`DEFAULT_TUNING` in `runtime.ts`): `--flash-attn on`, q8_0 KV cache,
@@ -71,14 +71,14 @@ busy), so absolute numbers are noisy; A/B pairs were run back to back.
 
 `llama-bench -ngl 99 -fa 1 -p 512 -n 128 -r 3` (tok/s):
 
-| model / build                                    | prompt (pp512) | generation (tg128) |
-| ------------------------------------------------ | -------------- | ------------------ |
-| Qwen3.5-4B Q4_K_M, b12588 (old pin)              | 150.9          | 8.2                |
-| Qwen3.5-4B Q4_K_M, **b12830**                    | 166.6          | 9.3                |
-| Qwen3.5-4B-MTP Q4_K_M, b12830 (no speculation)   | 177.7          | 10.7               |
-| Qwen3-4B-Instruct-2507 Q4_K_M (dense control)    | 198.3          | 13.9               |
-| Granite-4.2-3B Q4_K_M (dense)                    | 205.9          | 13.9               |
-| Qwen3.5-2B Q4_K_M                                | 443.4          | 23.9               |
+| model / build                                  | prompt (pp512) | generation (tg128) |
+| ---------------------------------------------- | -------------- | ------------------ |
+| Qwen3.5-4B Q4_K_M, b12588 (old pin)            | 150.9          | 8.2                |
+| Qwen3.5-4B Q4_K_M, **b12830**                  | 166.6          | 9.3                |
+| Qwen3.5-4B-MTP Q4_K_M, b12830 (no speculation) | 177.7          | 10.7               |
+| Qwen3-4B-Instruct-2507 Q4_K_M (dense control)  | 198.3          | 13.9               |
+| Granite-4.2-3B Q4_K_M (dense)                  | 205.9          | 13.9               |
+| Qwen3.5-2B Q4_K_M                              | 443.4          | 23.9               |
 
 - The Windows "Best performance" power mode changed nothing on AC (8.5 vs 9.3 tok/s, noise).
   The gap to the ~17–22 tok/s estimate is the architecture: Qwen3.5's Gated-DeltaNet layers

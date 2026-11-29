@@ -188,7 +188,9 @@ export const tokensToWords = (
         text: cur.text.trim(),
         start: cur.start,
         end: Math.max(cur.end, cur.start + FRAME_US / 2),
-        confidence: Math.min(...cur.probs),
+        // Mean token probability (like whisper's word confidence); the minimum is too harsh
+        // for words spelled in several pieces and made refine.ts drop real words.
+        confidence: cur.probs.reduce((s, x) => s + x, 0) / cur.probs.length,
       })
     }
     cur = undefined
