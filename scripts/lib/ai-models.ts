@@ -6,6 +6,8 @@
  * - beats/    Beat This! small (JKU Linz, MIT) + its torchaudio mel filterbank
  * - objects/  D-FINE small, COCO (Apache-2.0): person and salient-object detection
  * - saliency/ U²-Netp (Apache-2.0): salient-region fallback for shots without subjects
+ * - asr/      NVIDIA Parakeet-TDT-0.6B-v3 int8 ONNX (CC-BY-4.0, attribution in NOTICE):
+ *             speech recognition for 25 European languages on the CPU
  */
 import type { PinnedFile } from './manifest.ts'
 
@@ -50,10 +52,51 @@ export const SALIENCY_MODEL: PinnedFile = {
   description: 'U²-Netp salient-object model (Apache-2.0)',
 }
 
+/** Parakeet-TDT-0.6B-v3 int8 ONNX export (istupakov/parakeet-tdt-0.6b-v3-onnx, CC-BY-4.0). */
+const PARAKEET_BASE = `${HF}/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce`
+const PARAKEET_DIR = 'models/asr/parakeet-tdt-0.6b-v3-int8'
+
+export const PARAKEET_MODELS: readonly PinnedFile[] = [
+  {
+    id: 'parakeet-preprocessor',
+    url: `${PARAKEET_BASE}/nemo128.onnx`,
+    sha256: 'a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f',
+    size: 139_764,
+    dest: `${PARAKEET_DIR}/nemo128.onnx`,
+    description: 'Parakeet mel front end (CC-BY-4.0, NVIDIA)',
+  },
+  {
+    id: 'parakeet-decoder',
+    url: `${PARAKEET_BASE}/decoder_joint-model.int8.onnx`,
+    sha256: 'eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70',
+    size: 18_202_004,
+    dest: `${PARAKEET_DIR}/decoder_joint-model.int8.onnx`,
+    description: 'Parakeet TDT decoder + joint, int8 (CC-BY-4.0, NVIDIA)',
+  },
+  {
+    id: 'parakeet-vocab',
+    url: `${PARAKEET_BASE}/vocab.txt`,
+    sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d',
+    size: 93_939,
+    dest: `${PARAKEET_DIR}/vocab.txt`,
+    description: 'Parakeet SentencePiece vocabulary (CC-BY-4.0, NVIDIA)',
+  },
+  {
+    id: 'parakeet-encoder',
+    url: `${PARAKEET_BASE}/encoder-model.int8.onnx`,
+    sha256: '6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09',
+    size: 652_183_999,
+    dest: `${PARAKEET_DIR}/encoder-model.int8.onnx`,
+    description:
+      'Parakeet-TDT-0.6B-v3 encoder, int8 — CPU speech recognition, 25 languages (CC-BY-4.0, NVIDIA)',
+  },
+]
+
 /** Everything this module installs, in download order. */
 export const AI_MODELS: readonly PinnedFile[] = [
   BEAT_MODEL,
   BEAT_FILTERBANK,
   OBJECT_MODEL,
   SALIENCY_MODEL,
+  ...PARAKEET_MODELS,
 ]

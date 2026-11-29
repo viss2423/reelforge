@@ -21,7 +21,7 @@ Tools and models come from `pnpm bootstrap` (`scripts/setup.mjs`) and live in th
 (`REELFORGE_DATA`, default `~/.reelforge`): `bin/whisper/whisper-cli(.exe)`,
 `models/whisper/ggml-*.bin`, `models/face/yunet.onnx`, `models/rnnoise/*.rnnn`,
 `models/beats/*` (Beat This! + mel filterbank), `models/objects/dfine_s_coco.onnx`,
-`models/saliency/u2netp.onnx` (see `scripts/lib/ai-models.ts`), `models/matte/modnet.onnx`.
+`models/saliency/u2netp.onnx`, `models/asr/parakeet-tdt-0.6b-v3-int8/*` (see `scripts/lib/ai-models.ts`), `models/matte/modnet.onnx`.
 The `matte` job (AI background removal, text behind subject) is documented, with its
 benchmark, in [matte/README.md](matte/README.md).
 
@@ -62,6 +62,42 @@ Speech is a 59 s SAPI TTS sample whose ground-truth word onsets are known.
   that fall in silence. The result has large-model accuracy at roughly base-model speed.
 - `backend: 'cli'` (or requesting the small model directly) runs a single whisper-cli pass.
 - On short clips (≈10 s) the RTF rises to 0.5–0.9 because model load dominates.
+
+### Parakeet-TDT (default for European languages, CPU)
+
+`transcribe/parakeet.ts` runs NVIDIA Parakeet-TDT-0.6B-v3 (int8 ONNX, CC-BY-4.0, credited in
+Settings → Diagnostics and MODELS.md) in onnxruntime on the CPU: one pass gives text,
+punctuation and word timings (token frame + predicted duration, 80 ms frames), so there is
+no second timing model, and the iGPU stays free — the LLM can load or run at the same time
+(the whisper GPU path holds the iGPU alone, ai/gpu.ts). Audio is cut into ≤ 75 s windows at
+the quietest 20 ms near each limit.
+
+Routing (`wantsParakeet`): used when installed and the language is one of its 25 (bg, hr,
+cs, da, nl, en, et, fi, fr, de, el, hu, it, lv, lt, mt, pl, pt, ro, sk, sl, es, sv, ru, uk)
+or `auto`, and no whisper model/backend was requested. With `auto`, the transcript is
+judged (`lang.ts`): fewer than 20 words per minute (Chinese and Hindi speech come out as
+0–2 words), or ≥ 8 words with mean confidence < 0.55 or no known function words → it is
+redone with whisper (`fallback: 'unsupported-language'`). The language is guessed from
+function words for filler marking.
+
+Measured on the reference host **while it was heavily loaded by other builds** (CPU 55–99 %
+busy; the whisper hybrid ran at RTF 1.0 instead of its usual 0.335), so treat the times as
+relative:
+
+| clip                                   | backend  | wall                                       | WER   | onset error                 |
+| -------------------------------------- | -------- | ------------------------------------------ | ----- | --------------------------- |
+| SAPI English, 2.4 min (3× eval set)    | parakeet | 130 s                                      | 7.9 % | ±50 ms (raw, before refine) |
+| same                                   | hybrid   | 279 s                                      | 4.8 % | 48 ms                       |
+| German spoken-Wikipedia reading, 2 min | parakeet | 158 s                                      | —     | —                           |
+| Hindi speech / Chinese article (auto)  | parakeet | 59 / 42 s → 2 / 0 words → whisper fallback |       |                             |
+
+- WER difference is mostly number formatting ("100%", "40" vs the spoken words in the
+  reference) — arguably better for captions.
+- The 650 MB int8 encoder takes 25–80 s to create a session on the loaded host; sessions
+  stay cached for 10 minutes and `POST /api/ai/warm` (AI panel opened) preloads them.
+  Unloaded, the encoder ran 2.7–3.5 s per 7.5 s of audio and the decoder 7–13 ms per step,
+  both far from published CPU numbers (~30× realtime) — re-measure on a quiet host.
+- `backend: 'hybrid' | 'cli'` or a whisper `model` in the payload still forces whisper.
 
 ### Other jobs
 

@@ -22,21 +22,26 @@
  */
 import type { JobDefinition } from '../contracts.ts'
 import { beatsJob } from './beats/index.ts'
-import { createAssistJobs } from './assist/jobs.ts'
-import { exclusiveAi, llmJobs, sharedLlm } from './llm/index.ts'
 import { matteJob } from './matte/index.ts'
 import { reframeJob } from './reframe/index.ts'
 import { scenesJob } from './scenes.ts'
 import { silenceJob } from './silence.ts'
-import { transcribeJob } from './transcribe/index.ts'
+import { createAssistJobs } from './assist/jobs.ts'
+import { exclusiveAi, llmJobs, sharedLlm, withExclusiveGpu } from './llm/index.ts'
+import { createTranscribeJob } from './transcribe/index.ts'
 
-/** Non-LLM `ai`-class jobs unload the LLM first (see llm/index.ts). */
+/**
+ * GPU-heavy work holds the iGPU alone and unloads the LLM first (ai/gpu.ts): matting
+ * (DirectML) always, transcription only on its whisper-GPU path. CPU models (Parakeet,
+ * reframe's YuNet + D-FINE, beats, scenes) leave a loaded LLM alone, so the next LLM call
+ * does not pay a reload.
+ */
 export const aiJobs: JobDefinition[] = [
-  exclusiveAi(transcribeJob),
+  createTranscribeJob({ withGpu: withExclusiveGpu }),
   silenceJob,
   beatsJob,
   scenesJob,
-  exclusiveAi(reframeJob),
+  reframeJob,
   exclusiveAi(matteJob),
   ...llmJobs,
   ...createAssistJobs((ctx) => sharedLlm(ctx.paths, ctx.log)),

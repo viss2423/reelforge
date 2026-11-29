@@ -25,6 +25,7 @@ export const toSystemInfo = (w: SystemWire): SystemInfo => {
       whisper: { installed: !!t.whisper, models: (t.whisperModels ?? []).map(modelName) },
     }),
     ...(t?.llm && { llm: t.llm }),
+    ...(t?.asr && { parakeet: t.asr.parakeet }),
     ...(w.urls && { urls: w.urls }),
     ...(ts && {
       tailscale: {

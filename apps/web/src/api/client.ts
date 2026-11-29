@@ -213,6 +213,14 @@ export class ApiClient {
   revokeDevice(id: string): Promise<void> {
     return this.request('DELETE', `/api/devices/${enc(id)}`)
   }
+  /** Loads the host's local AI model ahead of use (best effort: failures are ignored). */
+  async warmAi(): Promise<void> {
+    try {
+      await this.request('POST', '/api/ai/warm')
+    } catch {
+      // Optional: the first AI request loads the model anyway.
+    }
+  }
   async system(signal?: AbortSignal): Promise<SystemInfo> {
     const wire = await this.request<SystemWire>('GET', '/api/system', {
       schema: import.meta.env.DEV && SystemWire,

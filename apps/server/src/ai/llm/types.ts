@@ -34,6 +34,8 @@ export interface LlmInfo {
   /** `vulkan`, `cpu`, … */
   backend: string
   loaded: boolean
+  /** MTP speculative decoding (active when loaded, else what the next load will use). */
+  speculative?: boolean
 }
 
 export interface LlmPort {
@@ -44,6 +46,8 @@ export interface LlmPort {
   info?(): Promise<LlmInfo | undefined>
   /** Frees the model now (e.g. before another large model runs). */
   unload?(): Promise<void>
+  /** Loads the model ahead of the first request; false when nothing is installed. */
+  warm?(signal?: AbortSignal): Promise<boolean>
 }
 
 /** Thrown when no runtime or model is installed; callers turn it into a clear UI message. */

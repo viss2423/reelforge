@@ -11,6 +11,7 @@ import type { Word } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WHISPER_EXE } from '../../src/ai/transcribe/engines.ts'
 import { transcribeJob, type TranscribeResult } from '../../src/ai/transcribe/index.ts'
+import { findParakeet } from '../../src/ai/transcribe/parakeet.ts'
 import { normalizeWord } from '../../src/ai/transcribe/words.ts'
 import {
   addAssetFile,
@@ -182,13 +183,28 @@ describe.skipIf(skipBecause(skipReason))('transcribe job (SAPI speech → whispe
       !existsSync(model('large-v3-turbo-q5_0')) &&
         'large-v3-turbo-q5_0 missing — run `pnpm bootstrap`',
     ),
-  )('default model (auto backend): accurate words and onsets', { timeout: 300_000 }, async () => {
-    const r = await transcribe({})
+  )('large model (hybrid backend): accurate words and onsets', { timeout: 300_000 }, async () => {
+    const r = await transcribe({ backend: 'hybrid' })
     expect(r.model).toBe('large-v3-turbo-q5_0')
     expectWellFormed(r)
     const { mae, matched } = onsetError(r.words, marks)
     console.warn(
       `[bench] transcribe ${r.model}/${r.backend}: RTF ${r.realtimeFactor}, onset MAE ${(mae / 1000).toFixed(0)} ms over ${matched} words`,
+    )
+    expect(matched).toBeGreaterThanOrEqual(18)
+    expect(mae).toBeLessThan(80_000)
+  })
+
+  it.skipIf(
+    skipBecause(!findParakeet(paths.models) && 'Parakeet model missing — run `pnpm bootstrap`'),
+  )('Parakeet (auto backend, CPU): accurate words and onsets', { timeout: 300_000 }, async () => {
+    const r = await transcribe({})
+    expect(r.backend).toBe('parakeet')
+    expect(r.model).toBe('parakeet-tdt-0.6b-v3')
+    expectWellFormed(r)
+    const { mae, matched } = onsetError(r.words, marks)
+    console.warn(
+      `[bench] transcribe parakeet: RTF ${r.realtimeFactor}, onset MAE ${(mae / 1000).toFixed(0)} ms over ${matched} words`,
     )
     expect(matched).toBeGreaterThanOrEqual(18)
     expect(mae).toBeLessThan(80_000)

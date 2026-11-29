@@ -16,6 +16,8 @@ export interface SessionOptions {
   provider: ExecutionProvider
   /** Intra-op threads (default: a quarter of the cores, leaving room for FFmpeg). */
   threads?: number
+  /** Idle time before release (default `IDLE_MS`); large models that load slowly keep longer. */
+  idleMs?: number
 }
 
 interface Entry {
@@ -90,7 +92,7 @@ export const withSession = async <T>(
   } finally {
     entry.users--
     if (entry.users === 0 && entries.get(key) === entry) {
-      entry.timer = setTimeout(() => release(key), IDLE_MS)
+      entry.timer = setTimeout(() => release(key), o.idleMs ?? IDLE_MS)
       entry.timer.unref()
     }
   }

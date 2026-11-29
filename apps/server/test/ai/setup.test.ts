@@ -34,6 +34,9 @@ import {
 import {
   LLAMA_BUILDS,
   LLM_MODELS,
+  DEFAULT_LLM_MODEL,
+  LLAMA_CPP_TAG,
+  llamaBinDir,
   llamaBuildFor,
   setActiveModel,
 } from '../../../../scripts/lib/llm.ts'
@@ -390,11 +393,21 @@ describe('llm bootstrap manifest', () => {
     for (const b of LLAMA_BUILDS) expect(b.sha256).toMatch(/^[a-f0-9]{64}$/)
     expect(llamaBuildFor('win32', 'x64')?.backend).toBe('vulkan')
     expect(llamaBuildFor('aix', 'x64')).toBeUndefined()
+    // The default carries the MTP head, stored under its own name (the upstream file name
+    // equals the plain build), and every model lands in a distinct file.
+    const def = LLM_MODELS.find((m) => m.id === DEFAULT_LLM_MODEL)!
+    expect(def.dest).toBe('models/llm/Qwen3.5-4B-MTP-Q4_K_M.gguf')
+    expect(new Set(LLM_MODELS.map((m) => m.dest)).size).toBe(LLM_MODELS.length)
+    // Each pinned build installs beside the previous ones.
+    expect(llamaBinDir('/d')).toBe(path.join('/d', 'bin', `llm-${LLAMA_CPP_TAG}`))
   })
 
   it('records the chosen model for the server', async () => {
     const t = makeTempDir('llm-active')
-    await setActiveModel(t.dir, LLM_MODELS[1]!)
+    await setActiveModel(
+      t.dir,
+      LLM_MODELS.find((m) => m.id === 'qwen3.5-2b')!,
+    )
     expect(
       JSON.parse(readFileSync(path.join(t.dir, 'models', 'llm', 'default.json'), 'utf8')),
     ).toEqual({

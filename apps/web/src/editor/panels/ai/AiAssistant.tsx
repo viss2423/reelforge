@@ -4,7 +4,8 @@
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
 import { ClipboardCopy, Clapperboard, Info, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '@/api/index.ts'
 import { useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
@@ -97,6 +98,10 @@ function TrendingSoundCard() {
 export function AutoEditHero() {
   const packs = usePacksData()
   const llm = useLlmInstalled()
+  // Opening the AI panel starts loading the models, so the first AI tap does not wait.
+  useEffect(() => {
+    if (llm) void api.warmAi()
+  }, [llm])
   const language = useEditor((s) => s.project?.captions?.language ?? 'auto')
   const running = useAiTask('autoedit')?.status === 'running'
   const [target, setTarget] = useState<string>('30')

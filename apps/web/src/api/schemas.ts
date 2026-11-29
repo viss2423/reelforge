@@ -65,7 +65,15 @@ export const SystemInfo = z.looseObject({
   hwEncoders: Encoders.optional(),
   whisper: z.looseObject({ installed: z.boolean(), models: z.array(z.string()) }).optional(),
   /** Local language model (AI hooks, best moments, captions emphasis). */
-  llm: z.looseObject({ installed: z.boolean(), model: z.string().nullish() }).optional(),
+  llm: z
+    .looseObject({
+      installed: z.boolean(),
+      model: z.string().nullish(),
+      speculative: z.boolean().optional(),
+    })
+    .optional(),
+  /** Parakeet speech recognition (CPU) is installed. */
+  parakeet: z.boolean().optional(),
   disk: z.looseObject({ free: z.number(), total: z.number() }).optional(),
   urls: z.array(z.string()).optional(),
   tailscale: z
@@ -88,7 +96,14 @@ export const SystemWire = z.looseObject({
       hwEncoders: Encoders.optional(),
       whisper: z.string().nullish(),
       whisperModels: z.array(z.string()).optional(),
-      llm: z.looseObject({ installed: z.boolean(), model: z.string().nullish() }).optional(),
+      llm: z
+        .looseObject({
+          installed: z.boolean(),
+          model: z.string().nullish(),
+          speculative: z.boolean().optional(),
+        })
+        .optional(),
+      asr: z.looseObject({ parakeet: z.boolean() }).optional(),
     })
     .optional(),
   urls: z.array(z.string()).optional(),
