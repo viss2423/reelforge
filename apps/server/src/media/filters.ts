@@ -58,7 +58,8 @@ export const PROXY_GOP = 30
 /**
  * Proxy video bitrate: average / peak (kb/s). Proxies are streamed to phones on mobile data
  * (through Tailscale), so they are bitrate-capped rather than constant-quality: at 640 px
- * 0.8 Mb/s measured SSIM ≈ 0.97 against the same-size reference (see docs/remote.md).
+ * 0.8 Mb/s measured SSIM 0.962 at 640 px (0.981 for the former 960 px CQP proxy at 2.4×
+ * the bytes) on a 4K phone clip; see docs/remote.md.
  */
 export const PROXY_VIDEO_KBPS = { avg: 800, peak: 1200 } as const
 const RATE = [
