@@ -10,7 +10,7 @@ import {
   Sun,
 } from 'lucide-react'
 import { buildLabel } from '@/app/updates.ts'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { auth, deviceId } from '@/api/index.ts'
 import {
@@ -36,6 +36,7 @@ import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { nicheLabel, sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
+import { Card, Row, Switch } from './settings/kit.tsx'
 
 /**
  * Settings, grouped into calm cards: look, this app, devices, your computer and content
@@ -55,8 +56,8 @@ export function SettingsScreen() {
         <div className="min-w-0">
           <Host />
           <RemoteAccess />
-          <Content />
           <Updates />
+          <Content />
         </div>
       </div>
       <div className="mx-auto mt-8 max-w-5xl">
@@ -91,46 +92,6 @@ export function SettingsScreen() {
         <About />
       </div>
     </AppFrame>
-  )
-}
-
-function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-card',
-        className,
-      )}
-    >
-      {children}
-    </div>
-  )
-}
-
-/** Label (plus a muted one-liner) on the left, value or control on the right. */
-function Row({
-  label,
-  hint,
-  children,
-  className,
-}: {
-  label: ReactNode
-  hint?: ReactNode
-  children?: ReactNode
-  className?: string
-}) {
-  return (
-    <div className={cn('flex min-h-12 items-center justify-between gap-4 px-4 py-2.5', className)}>
-      <div className="min-w-0 flex-1">
-        <div>{label}</div>
-        {hint && <div className="truncate text-small text-muted">{hint}</div>}
-      </div>
-      {children !== undefined && (
-        <div className="max-w-[55%] min-w-0 shrink-0 text-right text-small break-words text-muted tabular-nums">
-          {children}
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -441,7 +402,7 @@ function TrendsAdvanced() {
                     </span>
                     <span className="flex min-w-0 items-center gap-2">
                       <span
-                        className="min-w-0 truncate text-right text-xs text-muted"
+                        className="min-w-0 truncate text-right text-small text-muted"
                         title={s.error}
                       >
                         {s.state === 'ok'
@@ -467,30 +428,17 @@ function TrendsAdvanced() {
                     : undefined
               }
             >
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoPublish}
-                aria-label="Auto-publish trends"
+              <Switch
+                label="Auto-publish trends"
+                checked={autoPublish}
                 disabled={!t.publishAvailable || settings.isPending}
-                onClick={() =>
+                onChange={(on) =>
                   settings.mutate(
-                    { autoPublish: !autoPublish },
+                    { autoPublish: on },
                     { onError: (e) => toast.error('Could not save', e.message) },
                   )
                 }
-                className={cn(
-                  'relative block h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40',
-                  autoPublish ? 'bg-accent' : 'bg-surface-3',
-                )}
-              >
-                <span
-                  className={cn(
-                    'absolute top-0.5 size-6 rounded-full bg-white transition-[left] duration-200 ease-[var(--ease-spring)]',
-                    autoPublish ? 'left-[22px]' : 'left-0.5',
-                  )}
-                />
-              </button>
+              />
             </Row>
           </>
         ) : null}
@@ -522,25 +470,12 @@ function SourceSwitch({
     })
   }
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={`Use ${sourceLabel(source.id)}`}
+    <Switch
+      label={`Use ${sourceLabel(source.id)}`}
+      checked={on}
       disabled={save.isPending}
-      onClick={toggle}
-      className={cn(
-        'relative block h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40',
-        on ? 'bg-accent' : 'bg-surface-3',
-      )}
-    >
-      <span
-        className={cn(
-          'absolute top-0.5 size-4 rounded-full bg-white transition-[left] duration-200',
-          on ? 'left-[18px]' : 'left-0.5',
-        )}
-      />
-    </button>
+      onChange={toggle}
+    />
   )
 }
 
@@ -557,8 +492,8 @@ function NichePicker({
   const mine = settings.niches ?? []
   return (
     <div className="px-4 py-3" data-testid="trend-niches">
-      <p className="text-[15px] font-medium">My niches</p>
-      <p className="mb-2 text-xs text-muted">Topics in these come first on Trending.</p>
+      <p>My niches</p>
+      <p className="mb-2 text-small text-muted">Topics in these come first on Trending.</p>
       <ul className="flex flex-wrap gap-1.5">
         {niches.map((n) => {
           const on = mine.includes(n)
@@ -575,8 +510,10 @@ function NichePicker({
                   )
                 }
                 className={cn(
-                  'h-8 rounded-full px-3 text-[13px] font-medium transition-colors',
-                  on ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-muted hover:text-fg',
+                  'h-8 rounded-md border px-3 text-small font-medium transition-colors duration-150',
+                  on
+                    ? 'border-accent bg-accent-soft text-fg'
+                    : 'border-line bg-surface-2 text-muted hover:text-fg',
                 )}
               >
                 {nicheLabel(n)}
@@ -630,7 +567,7 @@ function Diagnostics() {
         {s?.urls?.length ? (
           <Row label="Addresses">
             {s.urls.map((u) => (
-              <span key={u} className="block tabular-nums text-xs break-all">
+              <span key={u} className="block break-all tabular-nums">
                 {u}
               </span>
             ))}
@@ -673,7 +610,7 @@ function About() {
   const health = useHealth()
   const server = health.data?.build
   return (
-    <p className="mt-8 text-center text-xs text-muted" data-testid="about-version">
+    <p className="mt-8 text-center text-small text-muted" data-testid="about-version">
       ReelForge {__APP_VERSION__} · {buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
       {health.data?.version && health.data.version !== __APP_VERSION__
         ? ` · server ${health.data.version}`
