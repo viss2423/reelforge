@@ -1,0 +1,28 @@
+{
+  "search": [
+    {
+      "id": "gYyL4",
+      "title": "Last Christmas",
+      "uri": "https://getsongbpm.com/song/last-christmas/gYyL4",
+      "artist": {
+        "id": "x",
+        "name": "Wham!",
+        "uri": "https://getsongbpm.com/artist/wham/x"
+      },
+      "tempo": "107",
+      "time_sig": "4/4",
+      "key_of": "D",
+      "open_key": "3d"
+    },
+    {
+      "id": "zz",
+      "title": "Last Christmas (Cover)",
+      "artist": {
+        "id": "y",
+        "name": "Somebody Else"
+      },
+      "tempo": "90",
+      "key_of": "C♯m"
+    }
+  ]
+}

@@ -34,6 +34,8 @@ export const parseRedditListing = (json: string): SourceItem[] => {
 export const reddit: TrendSource = {
   id: 'reddit',
   name: 'Reddit creator communities',
+  ttlMs: 3 * 3_600_000,
+  regional: false,
   disabledReason: (ctx) =>
     ctx.keys.redditId && ctx.keys.redditSecret
       ? undefined
@@ -60,7 +62,7 @@ export const reddit: TrendSource = {
       const json = await ctx.get(
         `https://oauth.reddit.com/r/${sub}/top?t=day&limit=25&raw_json=1`,
         {
-          ttlMs: 12 * 3_600_000,
+          ttlMs: 3 * 3_600_000,
           headers: { authorization: `Bearer ${token}` },
         },
       )

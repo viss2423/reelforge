@@ -1,6 +1,6 @@
 {
-  "version": "2026.11.6+2150db6f213c",
-  "updatedAt": "2026-11-06",
+  "version": "2026.11.28+82b6e5961ff1",
+  "updatedAt": "2026-11-28",
   "minAppVersion": "0.1.0",
   "packs": [
     {
@@ -13,10 +13,10 @@
     },
     {
       "id": "trending-2026-11",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "name": "Trending · November 2026",
-      "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up.",
-      "curatedAt": "2026-11-06",
+      "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up; plus the late-November formats: year recap by month, then and now, the Christmas switch, SD-card dumps, soft launches, add-to-cart, chore waltz and more.",
+      "curatedAt": "2026-11-28",
       "tags": ["trending", "2026-11", "holiday"]
     }
   ],

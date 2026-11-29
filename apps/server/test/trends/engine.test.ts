@@ -1,0 +1,428 @@
+/** Freshness loop: reel filter, niches, snapshots, lifecycle labels, ticks and micro-runs. */
+import { describe, expect, it } from 'vitest'
+import { EventBus } from '../../src/jobs/events.ts'
+import { PacksService } from '../../src/packs/service.ts'
+import { classifyTopic, nichesOf } from '../../src/trends/classify.ts'
+import { extractDetailed } from '../../src/trends/extract.ts'
+import { PoliteHttp } from '../../src/trends/http.ts'
+import { applyLifecycle, lifecycleOf } from '../../src/trends/lifecycle.ts'
+import { noLlm, type LlmPort } from '../../src/trends/llm-port.ts'
+import { MICRO_PER_DAY, TrendsService, trendsJob } from '../../src/trends/service.ts'
+import { SnapshotStore, itemKey } from '../../src/trends/snapshots.ts'
+import type { TrendSignal } from '../../src/trends/types.ts'
+import { log, makeQueue } from '../helpers.ts'
+import { BUNDLED, fakeLlm, fixtureFetch } from './helpers.ts'
+
+const H = 3_600_000
+
+describe('reel filter and niches', () => {
+  it('drops politics, crime, injuries, deals, finance; keeps reel material', () => {
+    const drop = [
+      ['jennifer carroll macneill appointed minister', 'politics'],
+      ['victoria votes in state election', 'politics'],
+      ['israeli strike hits gaza clinic', 'conflict'],
+      ['man arrested after shooting in dublin', 'crime'],
+      ['star striker ruled out with acl injury', 'injury'],
+      ['black friday deals on tvs', 'deals'],
+      ['30% off winter coats', 'deals'],
+      ['ftse 100 shares fall', 'finance'],
+      ['weather cork', 'weather'],
+      ['euromillions results', 'lottery'],
+    ] as const
+    for (const [t, reason] of drop)
+      expect({ t, ...classifyTopic(t) }).toMatchObject({ t, reelable: false, reason })
+    for (const t of [
+      'grand theft auto vi',
+      'christmas nails',
+      'strictly come dancing week 10',
+      'black friday',
+    ])
+      expect({ t, ok: classifyTopic(t).reelable }).toEqual({ t, ok: true })
+    // A short name is judged with its headlines; a source's own category counts too.
+    expect(classifyTopic('ger brennan', 'Ger Brennan named new minister for sport').reelable).toBe(
+      false,
+    )
+    expect(classifyTopic('bird photography', '', 'politics').reelable).toBe(false)
+    // Sports fixtures stay but count less.
+    expect(classifyTopic('wales vs japan')).toMatchObject({
+      reelable: true,
+      reason: 'sports',
+      factor: 0.6,
+    })
+  })
+
+  it('tags niches from words and source categories', () => {
+    expect(nichesOf('easy christmas cookie recipe')).toEqual(['food', 'lifestyle'])
+    expect(nichesOf('winter outfits haul')).toEqual(['fashion'])
+    expect(nichesOf('grand theft auto vi')).toEqual(['gaming'])
+    expect(nichesOf('silksong release date', 'video-games')).toEqual(['gaming'])
+    expect(nichesOf('hyrox training plan')).toEqual(['fitness'])
+  })
+
+  it('extraction filters topics, tags niches, keeps source velocity and links', () => {
+    const { signals, filtered } = extractDetailed(
+      [
+        {
+          source: 'google-trends',
+          items: [
+            { kind: 'topic', title: 'black friday deals on tvs', weight: 1 },
+            { kind: 'topic', title: 'christmas cookie recipe', weight: 0.9 },
+            { kind: 'topic', title: 'duran duran', weight: 0.5 },
+          ],
+        },
+        {
+          source: 'kworb',
+          items: [
+            {
+              kind: 'sound',
+              title: 'Ordinary World',
+              weight: 1,
+              growth: 0.2,
+              climb: 6,
+              meta: { artist: 'Duran Duran', link: 'https://open.spotify.com/track/x' },
+            },
+          ],
+        },
+      ],
+      new Date('2026-11-28T12:00:00Z'),
+    )
+    expect(filtered).toEqual([
+      { text: 'black friday deals on tvs', reason: 'deals', source: 'google-trends' },
+    ])
+    const topic = (t: string) => signals.find((s) => s.kind === 'topic' && s.text === t)
+    expect(topic('christmas cookie recipe')?.niches).toContain('food')
+    // A charting artist's name is music.
+    expect(topic('duran duran')?.niches).toContain('music')
+    const sound = signals.find((s) => s.kind === 'sound')!
+    expect(sound).toMatchObject({
+      growth: 0.2,
+      climb: 6,
+      niches: ['music'],
+      meta: { link: 'https://open.spotify.com/track/x' },
+    })
+  })
+})
+
+describe('lifecycle', () => {
+  const now = Date.parse('2026-11-28T12:00:00Z')
+  const pts = (...ranks: number[]) =>
+    ranks.map((rank, i) => ({ rank, weight: 1, at: now - (ranks.length - i) * 12 * H }))
+
+  it('labels New / Rising / Peaking / Fading / Steady with velocity', () => {
+    const one = { sources: ['kworb'] }
+    const two = { sources: ['kworb', 'apple-music'] }
+    expect(lifecycleOf(one, 5, [], now - H, now).lifecycle).toBe('new')
+    expect(lifecycleOf(two, 5, [], now - H, now).lifecycle).toBe('steady')
+    const rising = lifecycleOf(two, 4, pts(20, 12, 8), now - 3 * 24 * H, now)
+    expect(rising).toMatchObject({ lifecycle: 'rising', rankDelta: 8 })
+    expect(rising.velocity).toBeGreaterThan(0)
+    // Source-reported growth alone is enough (kworb +12 %/day).
+    expect(
+      lifecycleOf({ ...two, growth: 0.12 }, 30, pts(30, 30), now - 3 * 24 * H, now).lifecycle,
+    ).toBe('rising')
+    expect(lifecycleOf(two, 3, pts(3, 2, 3), now - 3 * 24 * H, now).lifecycle).toBe('peaking')
+    const fading = lifecycleOf(two, 25, pts(10, 15, 20), now - 3 * 24 * H, now)
+    expect(fading.lifecycle).toBe('fading')
+    expect(fading.velocity).toBeLessThan(0)
+  })
+
+  it('boosts rising items, and decays items that left every source', () => {
+    const sig = (text: string, weight: number): TrendSignal => ({
+      kind: 'topic',
+      text,
+      weight,
+      sources: ['google-trends'],
+    })
+    const history = new Map([['topic:climber', pts(30, 20, 9)]])
+    const seen = new Map([
+      [
+        'topic:gone yesterday',
+        {
+          kind: 'topic' as const,
+          key: 'gone yesterday',
+          firstSeen: now - 3 * 24 * H,
+          lastSeen: now - 24 * H,
+          lastWeight: 0.8,
+          signal: sig('gone yesterday', 0.8),
+        },
+      ],
+      [
+        'topic:gone last week',
+        {
+          kind: 'topic' as const,
+          key: 'gone last week',
+          firstSeen: now - 12 * 24 * H,
+          lastSeen: now - 10 * 24 * H,
+          lastWeight: 0.8,
+          signal: sig('gone last week', 0.8),
+        },
+      ],
+    ])
+    const out = applyLifecycle([sig('steady one', 1), sig('climber', 0.9)], history, seen, now)
+    expect(out[0]).toMatchObject({ text: 'climber', lifecycle: 'rising', weight: 1 })
+    const gone = out.find((s) => s.text === 'gone yesterday')
+    expect(gone).toMatchObject({ lifecycle: 'fading', decaying: true })
+    expect(gone!.weight).toBeLessThan(0.5)
+    expect(out.some((s) => s.text === 'gone last week')).toBe(false) // below the floor
+  })
+})
+
+describe('snapshot store', () => {
+  it('keeps batches, item history, signal history and first-seen; prunes after 30 days', () => {
+    const db = new SnapshotStore(':memory:')
+    try {
+      const t0 = Date.parse('2026-11-01T00:00:00Z')
+      const item = {
+        kind: 'sound' as const,
+        title: 'Babydoll (Sped Up)',
+        weight: 1,
+        value: 1000,
+        meta: { artist: 'Jamie Miller' },
+      }
+      expect(itemKey(item)).toBe('jamie miller babydoll')
+      db.recordBatch({ source: 'kworb', region: 'IE', at: t0, items: [item] })
+      db.recordBatch({
+        source: 'kworb',
+        region: 'IE',
+        at: t0 + 24 * H,
+        items: [{ ...item, value: 1500 }],
+      })
+      expect(db.latestBatches()).toHaveLength(1)
+      expect(db.latestBatches()[0]!.items[0]!.value).toBe(1500)
+      expect(db.lastFetches().get('kworb@IE')).toBe(t0 + 24 * H)
+      expect(db.itemHistory('kworb', 'IE', 'jamie miller babydoll', 0).map((r) => r.value)).toEqual(
+        [1000, 1500],
+      )
+      const s: TrendSignal = { kind: 'sound', text: 'babydoll', weight: 1, sources: ['kworb'] }
+      db.markSeen('IE', t0, [s])
+      db.markSeen('IE', t0 + 24 * H, [s])
+      db.recordSignals('IE', t0, [s])
+      expect(db.seen('IE', 0).get('sound:babydoll')).toMatchObject({
+        firstSeen: t0,
+        lastSeen: t0 + 24 * H,
+      })
+      expect(db.history('IE', 0).get('sound:babydoll')).toEqual([{ at: t0, rank: 1, weight: 1 }])
+      db.prune(t0 + 40 * 24 * H)
+      expect(db.itemHistory('kworb', 'IE', 'jamie miller babydoll', 0)).toEqual([])
+      expect(db.history('IE', 0).size).toBe(0)
+      // The newest batch per source survives so a restart can still re-rank.
+      expect(db.latestBatches()).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+  })
+})
+
+const engine = async (over: { llm?: LlmPort; now?: Date } = {}) => {
+  const q = await makeQueue([])
+  const packs = new PacksService({
+    root: q.paths.packs,
+    bundledDir: BUNDLED,
+    url: 'http://127.0.0.1:9/packs',
+    appVersion: '0.1.0',
+    log,
+    bus: new EventBus(),
+  })
+  await packs.init()
+  const calls: string[] = []
+  const fetch = fixtureFetch(calls)
+  const clock = { now: over.now ?? new Date('2026-11-28T12:00:00') }
+  let settings: import('../../src/trends/service.ts').TrendsSettings | undefined
+  const service = new TrendsService({
+    dataRoot: q.paths.root,
+    packs,
+    config: {
+      enabled: true,
+      regions: [
+        { code: 'IE', weight: 0.5 },
+        { code: 'GB', weight: 0.3 },
+        { code: 'US', weight: 0.2 },
+      ],
+      hour: 4,
+      publish: undefined,
+      publishMode: 'pr',
+    },
+    llm: over.llm ?? fakeLlm(),
+    log,
+    ffmpeg: 'ffmpeg',
+    userAgent: 'test',
+    settings: { get: () => settings, set: (v) => (settings = v) },
+    fetch,
+    http: new PoliteHttp({
+      cacheDir: `${q.paths.root}/trends/cache`,
+      userAgent: 'test',
+      fetch,
+      hostGapMs: 0,
+      clock: () => clock.now.getTime(),
+    }),
+    clock: () => clock.now,
+    skipThumbs: true,
+  })
+  await service.init()
+  return {
+    ...q,
+    packs,
+    service,
+    calls,
+    clock,
+    cleanup: async () => {
+      await service.close()
+      await q.cleanup()
+    },
+  }
+}
+
+describe('freshness loop', () => {
+  it('fetches each source on its own cadence, per region, and re-ranks without the LLM', async () => {
+    const calls: string[] = []
+    const llm = fakeLlm({ calls })
+    const t = await engine({ llm })
+    try {
+      const signal = new AbortController().signal
+      const n = await t.service.fetchDue(signal)
+      expect(n).toBeGreaterThan(10)
+      // Regional sources once per region, global ones once.
+      const kworbs = t.calls.filter((u) => u.includes('kworb.net'))
+      expect(kworbs.map((u) => /country\/(\w+)_daily/.exec(u)![1])).toEqual(['ie', 'gb', 'us'])
+      expect(t.calls.filter((u) => u.includes('bsky.app'))).toHaveLength(1)
+      await t.service.rerank(signal)
+      expect(calls).toEqual([]) // no LLM
+      const state = t.service.state
+      expect(state.byRegion?.IE?.length).toBeGreaterThan(5)
+      expect(state.filtered?.some((f) => f.reason === 'politics')).toBe(true)
+      expect(state.signals.every((s) => s.lifecycle)).toBe(true)
+      // Ten minutes later nothing is due: no requests, no re-rank needed.
+      const before = t.calls.length
+      t.clock.now = new Date(t.clock.now.getTime() + 10 * 60_000)
+      expect(await t.service.fetchDue(signal)).toBe(0)
+      expect(t.calls.length).toBe(before)
+      // An hour later only the hourly sources are due (Google Trends/News per region, Bluesky).
+      t.clock.now = new Date(t.clock.now.getTime() + 60 * 60_000)
+      const n2 = await t.service.fetchDue(signal)
+      const ids = t.calls.slice(before).map((u) => new URL(u).host)
+      expect(n2).toBe(7)
+      expect(new Set(ids)).toEqual(
+        new Set(['trends.google.com', 'news.google.com', 'public.api.bsky.app']),
+      )
+      // Switching a source off in Settings stops it.
+      t.service.setSettings({ disabledSources: ['bluesky'] })
+      t.clock.now = new Date(t.clock.now.getTime() + 2 * 60 * 60_000)
+      const mark = t.calls.length
+      await t.service.fetchDue(signal)
+      expect(t.calls.slice(mark).some((u) => u.includes('bsky.app'))).toBe(false)
+      await t.service.rerank(signal)
+      expect(t.service.state.sources.find((s) => s.id === 'bluesky')).toMatchObject({ off: true })
+    } finally {
+      await t.cleanup()
+    }
+  })
+
+  it('summary: per-region switch, niche filter, For you boost, velocity on sounds', async () => {
+    const t = await engine({ llm: noLlm })
+    try {
+      await t.service.tick()
+      const all = t.service.summary()
+      expect(all.region).toBe('ALL')
+      expect(all.regions.map((r) => r.code)).toEqual(['ALL', 'IE', 'GB', 'US'])
+      expect(all.topics.every((x) => x.lifecycle)).toBe(true)
+      expect(all.topics.some((x) => /minister|election|gaza/.test(x.text))).toBe(false)
+      const ie = t.service.summary({ region: 'ie' })
+      expect(ie.region).toBe('IE')
+      expect(ie.topics.map((x) => x.text)).toContain('wales vs japan')
+      expect(t.service.summary({ region: 'zz' }).region).toBe('ALL')
+      const gaming = t.service.summary({ niche: 'gaming' })
+      expect(gaming.niche).toBe('gaming')
+      expect(gaming.topics.length).toBeGreaterThan(0)
+      expect(gaming.topics.every((x) => x.niches.includes('gaming'))).toBe(true)
+      // Kworb gives growth/climb: sounds carry velocity and the real song link.
+      const babydoll = all.sounds.find((s) => s.title.toLowerCase() === 'babydoll')
+      expect(babydoll?.link).toMatch(/^https:\/\/open\.spotify\.com\/track\//)
+      expect(typeof babydoll?.velocity).toBe('number')
+      t.service.setSettings({ niches: ['gaming'] })
+      const forYou = t.service.summary()
+      const firstGaming = (s: typeof all) => s.topics.findIndex((x) => x.niches.includes('gaming'))
+      expect(t.service.summary({ niche: 'gaming' }).topics.every((x) => x.forYou)).toBe(true)
+      expect(firstGaming(forYou)).toBeLessThanOrEqual(firstGaming(all))
+    } finally {
+      await t.cleanup()
+    }
+  })
+
+  it('micro-runs: one LLM call for a new Rising item, at most 3 a day, 2 h apart', async () => {
+    const calls: string[] = []
+    const t = await engine({ llm: fakeLlm({ calls }) })
+    const q = await makeQueue([trendsJob(() => t.service)])
+    try {
+      await t.service.refresh()
+      expect(t.service.state.ideas.length).toBe(3)
+      calls.length = 0
+      // Make a topic Rising: it climbed in the top region's history.
+      const ie = t.service.state.byRegion!.IE!
+      const target = ie.find((s) => s.kind === 'topic' && !s.decaying)!
+      target.lifecycle = 'rising'
+      const next = t.service.nextMicroTrend()
+      expect(next?.text).toBe(target.text)
+      const before = t.service.state.items.length
+      await t.service.micro({ kind: target.kind, text: target.text })
+      expect(calls).toHaveLength(1) // exactly one call
+      expect(calls[0]).toContain('Rising right now')
+      const items = t.service.state.items
+      expect(items.length).toBeGreaterThan(before)
+      expect(items.some((i) => i.micro && i.trend === target.text)).toBe(true)
+      const idea = t.service.state.ideas.find((i) => i.topic === target.text)
+      expect(idea?.hooks).toEqual([
+        'Everyone is posting this',
+        'I tried the trend',
+        'Wait for the drop',
+      ])
+      expect(t.service.summary().llmBudget).toEqual({ microToday: 1, microMax: MICRO_PER_DAY })
+      // Same trend: not again within 72 h; and nothing within 2 h of the last run.
+      expect(t.service.nextMicroTrend()).toBeUndefined()
+      t.clock.now = new Date(t.clock.now.getTime() + 3 * H)
+      expect(t.service.nextMicroTrend()?.text).not.toBe(target.text)
+      // The daily cap.
+      t.service.state.micro = { ...t.service.state.micro!, count: MICRO_PER_DAY }
+      expect(t.service.nextMicroTrend()).toBeUndefined()
+      // Runs as a `trends` job with a micro payload.
+      t.service.state.micro = { ...t.service.state.micro!, count: 0, lastAt: undefined }
+      q.queue.start()
+      const job = q.queue.enqueue('trends', { mode: 'micro', kind: 'topic', text: 'snow day' })
+      await q.queue.idle()
+      expect(q.store.getJob(job.id)?.status).toBe('done')
+    } finally {
+      await q.cleanup()
+      await t.cleanup()
+    }
+  })
+})
+
+describe('trending formats in the pack', () => {
+  it('ships the 26 late-November formats as beat-aligned templates that cool after expiry', async () => {
+    const { FORMATS } = await import('../../../../scripts/lib-packs/formats.mjs')
+    const { bundledPacks } = await import('./helpers.ts')
+    const { rankItems, EXPIRED, rescore } = await import('../../src/trends/rank.ts')
+    const tree = await bundledPacks()
+    const pack = tree.manifests.find((m) => m.id === 'trending-2026-11')!
+    expect(FORMATS).toHaveLength(26)
+    for (const f of FORMATS as Array<{ id: string; bpm: number }>) {
+      const tpl = pack.templates.find((x) => x.id === f.id)
+      expect(tpl).toBeDefined()
+      expect(tpl!.thumb).toBe(`thumbs/template-${f.id}.webp`)
+      expect(tpl!.expiresAt).toMatch(/^2026-12|^2027-01/)
+      // Whole beats at the suggested tempo: cuts land on the beat.
+      for (const s of tpl!.slots) {
+        const beats = (s.duration * f.bpm) / 60_000_000
+        expect(Math.abs(beats - Math.round(beats))).toBeLessThan(0.001)
+      }
+    }
+    const recap = pack.templates.find((x) => x.id === 'year-recap-months')!
+    const before = rankItems([pack], [], new Date('2026-12-01T00:00:00Z')).get(
+      'trending-2026-11/year-recap-months',
+    )
+    const after = rankItems([pack], [], new Date('2027-02-01T00:00:00Z')).get(
+      'trending-2026-11/year-recap-months',
+    )
+    expect(before).toBe(rescore(recap.trendScore, 0))
+    expect(after).toBe(Math.round(before! * EXPIRED))
+  })
+})

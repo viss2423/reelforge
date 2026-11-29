@@ -1,8 +1,16 @@
 /**
- * The trend engine: fetch signals → rank existing items → generate new ones → publish the
- * `trending-live` pack and the Trending Now data. Runs as a low-priority `trends` job (AI
- * resource class, so it never overlaps another model) once a day at a quiet hour, at startup
- * when the last refresh is older than 24 h, and on demand from Settings / Trending Now.
+ * The trend engine, in three loops (see README "Freshness"):
+ *
+ * 1. **Fetch** (every 10-minute tick): each source on its own cadence (1 h for Google
+ *    Trends/News and Bluesky … 24 h for charts), per configured region, into the SQLite
+ *    snapshot store. No LLM, a few small HTTP requests at most.
+ * 2. **Re-rank** (every tick that brought new data): signals per region and blended,
+ *    reel filter, niches, velocity and New / Rising / Peaking / Fading labels, decay of items
+ *    that left the charts, pack scores (overlay). No LLM; milliseconds.
+ * 3. **Generate** (jobs, low priority, AI resource class): the daily full run at the quiet
+ *    hour (remixes + four LLM calls + ideas for the top 3 topics) and up to three
+ *    single-call micro-runs a day for items that just turned Rising. Hooks for any other
+ *    topic are written lazily when its card opens (`ideaFor`).
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -12,32 +20,53 @@ import type { JobQueue } from '../jobs/queue.ts'
 import { activeLocalDir, localPacksRoot, readLocalPack } from '../packs/local.ts'
 import type { PacksService } from '../packs/service.ts'
 import { LIVE_PACK, buildCatalogue } from './catalogue.ts'
-import { extractSignals, normalize, topOf } from './extract.ts'
+import { GETSONGBPM_CREDIT, enrichSounds } from './enrich.ts'
+import { extractDetailed, normalize, topOf, type SourceBatch } from './extract.ts'
 import {
+  fallbackIdea,
   llmGenerate,
+  microGenerate,
   reelIdeas,
   remixTemplates,
   soundsOf,
+  type Generated,
   type Origin,
   type ReelIdea,
 } from './generate.ts'
 import { PoliteHttp } from './http.ts'
+import { applyLifecycle, type LiveSignal } from './lifecycle.ts'
 import type { LlmPort } from './llm-port.ts'
-import { buildLivePack, type LiveCollection } from './livepack.ts'
+import { buildLivePack, type LiveCollection, type NewItems } from './livepack.ts'
 import { publishLivePack, type Exec, type PublishResult } from './publish.ts'
 import { rankItems } from './rank.ts'
+import { SnapshotStore } from './snapshots.ts'
 import { ALL_SOURCES } from './sources/index.ts'
+import { DEFAULT_REGIONS, type RegionWeight } from './sources/regions.ts'
 import { SoundPreviews, soundFeel, soundProfile } from './sounds.ts'
-import type { SourceItem, SourceStatus, TrendSignal, TrendSource } from './types.ts'
+import {
+  NICHES,
+  type Lifecycle,
+  type Niche,
+  type SourceKeys,
+  type SourceStatus,
+  type TrendSignal,
+  type TrendSource,
+} from './types.ts'
 
 export interface TrendsConfig {
   enabled: boolean
-  region: string
+  /** Countries to follow with their weights (TRENDS_REGIONS, default IE 0.5, GB 0.3, US 0.2). */
+  regions: RegionWeight[]
   /** Local hour (0-23) for the daily run. */
   hour: number
   youtubeKey?: string | undefined
   redditId?: string | undefined
   redditSecret?: string | undefined
+  lastfmKey?: string | undefined
+  getsongbpmKey?: string | undefined
+  pinterestToken?: string | undefined
+  instagramToken?: string | undefined
+  instagramUserId?: string | undefined
   /** PUBLISH_TRENDS=github → auto-publish defaults to on (the UI toggle overrides). */
   publish: 'github' | undefined
   publishMode: 'pr' | 'main'
@@ -57,28 +86,53 @@ export interface GeneratedItemInfo {
   trend: string
   kind: Origin['kind']
   createdAt: string
+  /** Made by a micro-run for a Rising item (vs the daily run). */
+  micro?: boolean
+}
+
+export interface MicroBudget {
+  /** Local date (YYYY-MM-DD) the count is for. */
+  day: string
+  count: number
+  lastAt?: string
+  /** `kind:text` → ISO time it was generated for (not regenerated for 72 h). */
+  done: Record<string, string>
 }
 
 export interface TrendsState {
   generatedAt?: string
   lastAttemptAt?: string
   lastError?: string
+  /** Last cheap re-rank (every tick that brought new source data). */
+  rerankedAt?: string
   sources: SourceStatus[]
-  signals: TrendSignal[]
+  /** Blended across regions (ALL), with lifecycle labels. */
+  signals: LiveSignal[]
+  /** Per region. */
+  byRegion?: Record<string, LiveSignal[]>
+  /** Topics dropped as not reel material (latest re-rank). */
+  filtered?: Array<{ text: string; reason: string; source: string }>
   scores: Array<[string, number]>
   items: GeneratedItemInfo[]
+  /** Hashtags the LLM suggested in the last daily run. */
+  llmHashtags?: string[]
   hashtags: string[]
   ideas: ReelIdea[]
   llm: { used: boolean; tokensPerSecond?: number; errors?: string[] }
   dropped: Array<{ ref: string; reason: string }>
   ms?: Record<string, number>
   publish?: { at: string; status: string; url?: string; error?: string }
-  /** First time each sound (normalised title) was seen on a chart, ISO. */
-  soundsSeen?: Record<string, string>
+  micro?: MicroBudget
 }
 
 export interface TrendsSettings {
   autoPublish: boolean
+  /** Niches the owner makes reels in: their topics are boosted ("For you"). */
+  niches?: Niche[]
+  /** Sources switched off in Settings → Trends. */
+  disabledSources?: string[]
+  /** Opt-in sources switched on (Instagram trending audio). */
+  enabledOptIn?: string[]
 }
 
 export interface TrendsServiceOptions {
@@ -97,11 +151,23 @@ export interface TrendsServiceOptions {
   clock?: () => Date
   /** Unit tests: no FFmpeg thumbnails. */
   skipThumbs?: boolean
+  /** SQLite file for snapshots (tests: ':memory:'). */
+  snapshotsFile?: string
 }
 
-const STALE_MS = 24 * 3_600_000
-const IDEA_TOPICS = 8
+const HOUR = 3_600_000
+const STALE_MS = 24 * HOUR
+/** Ideas written ahead by the daily run; any other topic's hooks are written on demand. */
+const PREFETCH_IDEAS = 3
 const MAX_IDEAS = 60
+/** Micro-runs: at most this many a day, this far apart, never the same trend within 72 h. */
+export const MICRO_PER_DAY = 3
+const MICRO_GAP_MS = 2 * HOUR
+const MICRO_REPEAT_MS = 72 * HOUR
+/** Personalised feed: topics in the owner's niches count this much more. */
+const NICHE_BOOST = 1.6
+/** How long a source's last batch keeps counting when the source stops answering. */
+const BATCH_MAX_AGE = 7 * 24 * HOUR
 
 const emptyState = (): TrendsState => ({
   sources: [],
@@ -114,14 +180,23 @@ const emptyState = (): TrendsState => ({
   dropped: [],
 })
 
+const localDay = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 export class TrendsService {
   readonly #o: TrendsServiceOptions
   readonly #dir: string
   readonly #http: PoliteHttp
+  #store: SnapshotStore | undefined
   #state: TrendsState = emptyState()
   #running: Promise<TrendsState> | undefined
+  #fetching: Promise<number> | undefined
+  #ticking = false
   #timer: ReturnType<typeof setInterval> | undefined
   #queue: JobQueue | undefined
+  /** `source@region` → last failed attempt (ms), to back off a failing source. */
+  readonly #failedAt = new Map<string, number>()
+  readonly #errors = new Map<string, string>()
   /** Official 30 s previews of trending sounds (streamed for playback only). */
   readonly previews: SoundPreviews
 
@@ -149,17 +224,60 @@ export class TrendsService {
     return this.#running !== undefined
   }
 
+  get regions(): RegionWeight[] {
+    return this.#o.config.regions.length ? this.#o.config.regions : [...DEFAULT_REGIONS]
+  }
+
+  get #sources(): readonly TrendSource[] {
+    return this.#o.sources ?? ALL_SOURCES
+  }
+
   #now(): Date {
     return this.#o.clock?.() ?? new Date()
   }
 
-  settings(): TrendsSettings {
-    return this.#o.settings.get() ?? { autoPublish: this.#o.config.publish === 'github' }
+  get #keys(): SourceKeys {
+    const c = this.#o.config
+    return {
+      youtube: c.youtubeKey,
+      redditId: c.redditId,
+      redditSecret: c.redditSecret,
+      lastfm: c.lastfmKey,
+      getsongbpm: c.getsongbpmKey,
+      pinterest: c.pinterestToken,
+      instagramToken: c.instagramToken,
+      instagramUserId: c.instagramUserId,
+    }
   }
 
-  setSettings(next: TrendsSettings): TrendsSettings {
-    this.#o.settings.set(next)
-    return next
+  #snapshots(): SnapshotStore {
+    this.#store ??= new SnapshotStore(
+      this.#o.snapshotsFile ?? path.join(this.#dir, 'snapshots.sqlite'),
+    )
+    return this.#store
+  }
+
+  settings(): Required<TrendsSettings> {
+    const s = this.#o.settings.get()
+    return {
+      autoPublish: s?.autoPublish ?? this.#o.config.publish === 'github',
+      niches: (s?.niches ?? []).filter((n) => (NICHES as readonly string[]).includes(n)),
+      disabledSources: s?.disabledSources ?? [],
+      enabledOptIn: s?.enabledOptIn ?? [],
+    }
+  }
+
+  /** Merges a partial settings change; source toggles take effect on the next tick. */
+  setSettings(next: Partial<TrendsSettings>): Required<TrendsSettings> {
+    const merged = { ...this.settings(), ...next }
+    this.#o.settings.set(merged)
+    return this.settings()
+  }
+
+  /** Whether a source is switched on (opt-in sources must be switched on explicitly). */
+  sourceOn(src: TrendSource): boolean {
+    const s = this.settings()
+    return src.optIn ? s.enabledOptIn.includes(src.id) : !s.disabledSources.includes(src.id)
   }
 
   /** Loads persisted state and the last live pack into the packs overlay. */
@@ -191,7 +309,7 @@ export class TrendsService {
     await rename(`${file}.tmp`, file)
   }
 
-  /** Whether the last successful refresh is older than 24 h (or never happened). */
+  /** Whether the last successful full run is older than 24 h (or never happened). */
   stale(now = this.#now()): boolean {
     const at = this.#state.generatedAt ? Date.parse(this.#state.generatedAt) : Number.NaN
     return !Number.isFinite(at) || now.getTime() - at > STALE_MS
@@ -201,16 +319,16 @@ export class TrendsService {
 
   #activeJobId: string | undefined
 
-  /** Enqueues a refresh job unless one is active. Returns its id. */
+  /** Enqueues a full refresh job unless one is active. Returns its id. */
   enqueue(): string | undefined {
     const q = this.#queue
     if (!q) return undefined
     if (this.#activeJobId && q.active(this.#activeJobId)) return this.#activeJobId
-    this.#activeJobId = q.enqueue('trends', {}).id
+    this.#activeJobId = q.enqueue('trends', { mode: 'full' } satisfies TrendsJobPayload).id
     return this.#activeJobId
   }
 
-  /** Whether exports or other AI jobs are busy (the daily run waits for a quiet moment). */
+  /** Whether exports or other AI jobs are busy (generation waits for a quiet moment). */
   #busy(): boolean {
     const s = this.#queue?.stats()
     if (!s) return true
@@ -218,22 +336,22 @@ export class TrendsService {
   }
 
   /**
-   * Decides whether to start a run now: when stale (startup / missed day) or at the quiet
-   * hour on a day without a run, and only while no export or AI job is running.
+   * Decides whether to start a full run now: when stale (startup / missed day) or at the
+   * quiet hour on a day without a run, and only while no export or AI job is running.
    */
   shouldRun(now = this.#now()): boolean {
     if (!this.#o.config.enabled || this.#running || this.#busy()) return false
     if (this.stale(now)) {
       // Back off for an hour after a failed attempt so a dead network is not hammered.
       const last = this.#state.lastAttemptAt ? Date.parse(this.#state.lastAttemptAt) : 0
-      return now.getTime() - last > 3_600_000
+      return now.getTime() - last > HOUR
     }
     const last = this.#state.generatedAt ? new Date(this.#state.generatedAt) : undefined
     const ranToday = last !== undefined && last.toDateString() === now.toDateString()
     return now.getHours() === this.#o.config.hour && !ranToday
   }
 
-  /** Next planned run time (ISO), for the UI. */
+  /** Next planned full run time (ISO), for the UI. */
   nextRunAt(now = this.#now()): string {
     if (this.stale(now)) return now.toISOString()
     const next = new Date(now)
@@ -248,7 +366,7 @@ export class TrendsService {
   }
 
   /**
-   * Connects the job queue and starts the scheduler: first check `delayMs` after boot (so a
+   * Connects the job queue and starts the scheduler: first tick `delayMs` after boot (so a
    * stale engine refreshes soon after startup without slowing it), then every `checkMs`.
    */
   start(
@@ -260,7 +378,7 @@ export class TrendsService {
     this.stop()
     if (!this.#o.config.enabled || !schedule) return
     const tick = (): void => {
-      if (this.shouldRun()) this.enqueue()
+      this.tick().catch((err: unknown) => this.#o.log.warn({ err }, 'trend tick failed'))
     }
     const first = setTimeout(() => {
       tick()
@@ -279,87 +397,510 @@ export class TrendsService {
 
   async idle(): Promise<void> {
     await this.#running?.catch(() => undefined)
+    await this.#fetching?.catch(() => undefined)
   }
 
-  /* ------------------------------------------------------------------ refresh */
+  /** Closes the snapshot database (server shutdown / tests). */
+  async close(): Promise<void> {
+    this.stop()
+    await this.idle()
+    this.#store?.close()
+    this.#store = undefined
+  }
 
-  /** Runs a full refresh (single-flight). */
-  refresh(
+  /**
+   * One scheduler tick: fetch the sources that are due, re-rank when anything new arrived
+   * (no LLM), then start the daily run when it is time, else maybe one micro-run.
+   */
+  async tick(signal: AbortSignal = new AbortController().signal): Promise<void> {
+    if (!this.#o.config.enabled || this.#ticking) return
+    this.#ticking = true
+    try {
+      const fetched = await this.fetchDue(signal)
+      if (fetched > 0 || !this.#state.rerankedAt) await this.rerank(signal)
+      if (this.shouldRun()) this.enqueue()
+      else this.#maybeMicro()
+    } finally {
+      this.#ticking = false
+    }
+  }
+
+  /* ------------------------------------------------------------------ fetch loop */
+
+  /** (source, region) pairs to fetch, given the configured regions. */
+  #targets(): Array<{ src: TrendSource; region: string }> {
+    const out: Array<{ src: TrendSource; region: string }> = []
+    for (const src of this.#sources) {
+      if (!src.regional) out.push({ src, region: 'GLOBAL' })
+      else
+        for (const r of this.regions)
+          if (!src.supports || src.supports(r.code)) out.push({ src, region: r.code })
+    }
+    return out
+  }
+
+  /**
+   * Fetches every enabled source whose cadence says it is due (all of them with `force`),
+   * records the batches, and returns how many were fetched. Single-flight.
+   */
+  fetchDue(signal: AbortSignal, force = false): Promise<number> {
+    this.#fetching ??= this.#fetchDue(signal, force).finally(() => {
+      this.#fetching = undefined
+    })
+    return this.#fetching
+  }
+
+  async #fetchDue(signal: AbortSignal, force: boolean): Promise<number> {
+    const keys = this.#keys
+    const store = this.#snapshots()
+    const now = this.#now()
+    const t = now.getTime()
+    const last = store.lastFetches()
+    const due = this.#targets().filter(({ src, region }) => {
+      if (!this.sourceOn(src) || src.disabledReason({ keys })) return false
+      const k = `${src.id}@${region}`
+      const failed = this.#failedAt.get(k)
+      if (!force && failed !== undefined && t - failed < Math.min(src.ttlMs, HOUR)) return false
+      const at = last.get(k)
+      // A few minutes of slack so a 1 h source is not pushed to the next tick each time.
+      return force || at === undefined || t - at >= src.ttlMs - 5 * 60_000
+    })
+    // Sources in parallel; regions of one source in sequence (one host at a time anyway).
+    const bySource = new Map<string, Array<{ src: TrendSource; region: string }>>()
+    for (const d of due) bySource.set(d.src.id, [...(bySource.get(d.src.id) ?? []), d])
+    let fetched = 0
+    await Promise.all(
+      [...bySource.values()].map(async (list) => {
+        for (const { src, region } of list) {
+          const k = `${src.id}@${region}`
+          try {
+            // oxlint-disable-next-line no-await-in-loop
+            const items = await src.fetch({
+              get: (url, opts) =>
+                this.#http.get(url, {
+                  signal,
+                  ...opts,
+                  // The scheduler owns the cadence: the HTTP cache only absorbs repeats
+                  // within it (a manual refresh accepts copies up to an hour old).
+                  ...(opts?.ttlMs !== undefined
+                    ? {
+                        ttlMs: force
+                          ? Math.min(opts.ttlMs, HOUR)
+                          : Math.max(0, Math.min(opts.ttlMs, src.ttlMs) - 10 * 60_000),
+                      }
+                    : {}),
+                }),
+              fetch: this.#o.fetch ?? fetch,
+              signal,
+              now,
+              region,
+              keys,
+            })
+            store.recordBatch({ source: src.id, region, at: t, items })
+            this.#failedAt.delete(k)
+            this.#errors.delete(k)
+            fetched++
+          } catch (err) {
+            if (signal.aborted) throw err
+            this.#o.log.warn({ source: src.id, region, err }, 'trend source failed')
+            this.#failedAt.set(k, t)
+            this.#errors.set(k, (err as Error).message)
+          }
+        }
+      }),
+    )
+    this.#state.sources = this.#statuses(now)
+    return fetched
+  }
+
+  /** Per-source status from the snapshot store and the last errors. */
+  #statuses(now: Date): SourceStatus[] {
+    const keys = this.#keys
+    const batches = this.#snapshots().latestBatches()
+    const targets = this.#targets()
+    return this.#sources.map((src) => {
+      const base: SourceStatus = {
+        id: src.id,
+        name: src.name,
+        state: 'disabled',
+        items: 0,
+        ...(src.optIn ? { optIn: true } : {}),
+        ...(src.credit ? { credit: src.credit } : {}),
+      }
+      const reason = src.disabledReason({ keys })
+      if (!this.sourceOn(src))
+        return { ...base, off: true, error: src.optIn ? 'Off (opt-in)' : 'Switched off' }
+      if (reason) return { ...base, error: reason }
+      const regions = targets.filter((x) => x.src.id === src.id).map((x) => x.region)
+      const mine = batches.filter((b) => b.source === src.id && regions.includes(b.region))
+      const errs = regions.flatMap((r) => this.#errors.get(`${src.id}@${r}`) ?? [])
+      const checked = Math.max(0, ...mine.map((b) => b.at))
+      const nextAt = Math.min(
+        ...regions.map((r) => (mine.find((b) => b.region === r)?.at ?? now.getTime()) + src.ttlMs),
+      )
+      return {
+        ...base,
+        state: mine.length ? 'ok' : errs.length ? 'error' : 'disabled',
+        items: mine.reduce((n, b) => n + b.items.length, 0),
+        regions,
+        ...(checked ? { checkedAt: new Date(checked).toISOString() } : {}),
+        ...(Number.isFinite(nextAt) ? { nextAt: new Date(nextAt).toISOString() } : {}),
+        ...(errs.length ? { error: errs[0] } : mine.length ? {} : { error: 'Not fetched yet' }),
+      }
+    })
+  }
+
+  /* ------------------------------------------------------------------ re-rank loop */
+
+  /** Batches feeding a scope, scaled by region weight. */
+  #batchesFor(scope: string, batches: ReturnType<SnapshotStore['latestBatches']>): SourceBatch[] {
+    const regions = this.regions
+    const top = Math.max(...regions.map((r) => r.weight))
+    const out: SourceBatch[] = []
+    for (const b of batches) {
+      if (b.region === 'GLOBAL') out.push({ source: b.source, items: b.items, factor: 0.6 })
+      else if (scope === 'ALL') {
+        const r = regions.find((x) => x.code === b.region)
+        if (r) out.push({ source: b.source, items: b.items, factor: r.weight / top })
+      } else if (b.region === scope) out.push({ source: b.source, items: b.items, factor: 1 })
+    }
+    return out
+  }
+
+  /**
+   * Cheap re-rank, no LLM: signals per scope (ALL + each region) from the newest batches,
+   * reel filter + niches, sound enrichment, lifecycle + decay, pack scores. Returns the
+   * blended signals.
+   */
+  async rerank(signal: AbortSignal = new AbortController().signal): Promise<LiveSignal[]> {
+    const now = this.#now()
+    const t = now.getTime()
+    const store = this.#snapshots()
+    const on = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.id))
+    const regionCodes = new Set(this.regions.map((r) => r.code))
+    const batches = store
+      .latestBatches()
+      .filter(
+        (b) =>
+          on.has(b.source) &&
+          (b.region === 'GLOBAL' || regionCodes.has(b.region)) &&
+          t - b.at <= BATCH_MAX_AGE,
+      )
+    const scopes = ['ALL', ...this.regions.map((r) => r.code)]
+    const extracted = new Map(
+      scopes.map((s) => [s, extractDetailed(this.#batchesFor(s, batches), now)]),
+    )
+    // Tempo/key/tags for the blended top sounds (cached for weeks), copied to every scope.
+    const all = extracted.get('ALL')!
+    await enrichSounds(
+      {
+        get: (url, opts) => this.#http.get(url, { signal, ...opts }),
+        keys: this.#keys,
+      },
+      all.signals,
+    ).catch((err: unknown) => {
+      if (signal.aborted) throw err
+    })
+    const meta = new Map(
+      all.signals.filter((s) => s.kind === 'sound' && s.meta).map((s) => [s.text, s.meta!]),
+    )
+    const live = new Map<string, LiveSignal[]>()
+    for (const scope of scopes) {
+      const { signals } = extracted.get(scope)!
+      for (const s of signals) if (s.kind === 'sound' && meta.has(s.text)) s.meta = meta.get(s.text)
+      const result = applyLifecycle(
+        signals,
+        store.history(scope, t - 3 * 24 * HOUR),
+        store.seen(scope, t - 14 * 24 * HOUR),
+        t,
+      )
+      live.set(scope, result)
+      store.markSeen(scope, t, perKind(signals, 60))
+      if (t - store.lastHistoryAt(scope) >= 55 * 60_000)
+        store.recordSignals(
+          scope,
+          t,
+          result.filter((s) => !s.decaying),
+        )
+    }
+    store.prune(t)
+
+    const signals = live.get('ALL')!
+    const base = this.#o.packs.base
+    const scores = rankItems(
+      base.manifests.filter((m) => m.id !== LIVE_PACK),
+      signals,
+      now,
+    )
+    const overlay = this.#o.packs.overlay
+    const changed =
+      !overlay.scores ||
+      overlay.scores.size !== scores.size ||
+      [...scores].some(([k, v]) => overlay.scores?.get(k) !== v)
+    if (changed) this.#o.packs.setOverlay({ manifest: overlay.manifest, dir: overlay.dir, scores })
+    this.#state = {
+      ...this.#state,
+      rerankedAt: now.toISOString(),
+      signals: signals.slice(0, 200),
+      byRegion: Object.fromEntries(
+        this.regions.map((r) => [r.code, (live.get(r.code) ?? []).slice(0, 150)]),
+      ),
+      filtered: all.filtered.slice(0, 40),
+      scores: [...scores],
+      hashtags: [
+        ...new Set([
+          ...(this.#state.llmHashtags ?? []),
+          ...topOf(signals, 'hashtag', 20).map((s) => s.text),
+        ]),
+      ].slice(0, 30),
+      sources: this.#statuses(now),
+    }
+    await this.#save()
+    return signals
+  }
+
+  /* ------------------------------------------------------------------ micro-runs */
+
+  #budget(now: Date): MicroBudget {
+    const day = localDay(now)
+    const b = this.#state.micro
+    return b && b.day === day ? b : { day, count: 0, done: b?.done ?? {} }
+  }
+
+  /**
+   * The next Rising item in the owner's top region worth a micro-run, if the budget allows:
+   * ≤ 3 a day, ≥ 2 h apart, not one generated for in the last 72 h, not one the daily run
+   * already made items for.
+   */
+  nextMicroTrend(now = this.#now()): LiveSignal | undefined {
+    const budget = this.#budget(now)
+    if (budget.count >= MICRO_PER_DAY) return undefined
+    if (budget.lastAt && now.getTime() - Date.parse(budget.lastAt) < MICRO_GAP_MS) return undefined
+    const top = this.regions[0]?.code ?? 'ALL'
+    const pool = this.#state.byRegion?.[top] ?? this.#state.signals
+    const made = new Set(this.#state.items.map((i) => normalize(i.trend)))
+    return pool.find((s) => {
+      if (s.lifecycle !== 'rising' || s.decaying) return false
+      if (s.kind !== 'topic' && s.kind !== 'sound' && s.kind !== 'format') return false
+      const done = budget.done[`${s.kind}:${s.text}`]
+      if (done && now.getTime() - Date.parse(done) < MICRO_REPEAT_MS) return false
+      return !made.has(normalize(s.text))
+    })
+  }
+
+  #maybeMicro(): void {
+    const q = this.#queue
+    if (!q || this.#running || this.#busy() || this.stale()) return
+    const trend = this.nextMicroTrend()
+    if (!trend) return
+    q.enqueue('trends', {
+      mode: 'micro',
+      kind: trend.kind,
+      text: trend.text,
+    } satisfies TrendsJobPayload)
+  }
+
+  /**
+   * One micro-run for a Rising item: a single LLM call (one template, three hooks, one
+   * caption style) plus a beat remix when it is a sound; LLM-free remix/idea without a model.
+   */
+  micro(
+    trend: { kind: TrendSignal['kind']; text: string },
     signal: AbortSignal = new AbortController().signal,
     progress: (p: number, msg?: string) => void = () => {},
   ): Promise<TrendsState> {
-    this.#running ??= this.#refresh(signal, progress).finally(() => {
+    this.#running ??= this.#micro(trend, signal, progress).finally(() => {
       this.#running = undefined
     })
     return this.#running
   }
 
-  async #fetchSources(
+  async #micro(
+    want: { kind: TrendSignal['kind']; text: string },
     signal: AbortSignal,
-  ): Promise<Array<{ source: string; items: SourceItem[] }>> {
-    const keys = {
-      youtube: this.#o.config.youtubeKey,
-      redditId: this.#o.config.redditId,
-      redditSecret: this.#o.config.redditSecret,
-    }
+    progress: (p: number, msg?: string) => void,
+  ): Promise<TrendsState> {
     const now = this.#now()
-    const statuses: SourceStatus[] = []
-    const results = await Promise.all(
-      (this.#o.sources ?? ALL_SOURCES).map(async (src) => {
-        const disabled = src.disabledReason({ keys })
-        if (disabled) {
-          statuses.push({
-            id: src.id,
-            name: src.name,
-            state: 'disabled',
-            items: 0,
-            error: disabled,
-          })
-          return { source: src.id, items: [] as SourceItem[] }
-        }
-        const t0 = performance.now()
-        try {
-          const items = await src.fetch({
-            get: (url, opts) => this.#http.get(url, { signal, ...opts }),
-            fetch: this.#o.fetch ?? fetch,
-            signal,
-            now,
-            region: this.#o.config.region,
-            keys,
-          })
-          statuses.push({
-            id: src.id,
-            name: src.name,
-            state: 'ok',
-            items: items.length,
-            ms: Math.round(performance.now() - t0),
-            checkedAt: now.toISOString(),
-          })
-          return { source: src.id, items }
-        } catch (err) {
-          if (signal.aborted) throw err
-          this.#o.log.warn({ source: src.id, err }, 'trend source failed')
-          statuses.push({
-            id: src.id,
-            name: src.name,
-            state: 'error',
-            items: 0,
-            ms: Math.round(performance.now() - t0),
-            error: (err as Error).message,
-            checkedAt: now.toISOString(),
-          })
-          return { source: src.id, items: [] as SourceItem[] }
-        }
-      }),
+    const budget = this.#budget(now)
+    const signals = this.#state.signals
+    const trend = signals.find((s) => s.kind === want.kind && s.text === want.text) ?? {
+      kind: want.kind,
+      text: want.text,
+      weight: 0.8,
+      sources: [],
+    }
+    progress(0.1, `Writing for “${trend.text}”`)
+    const base = this.#o.packs.base
+    const baseManifests = base.manifests.filter((m) => m.id !== LIVE_PACK)
+    const cat = buildCatalogue(baseManifests, base.index)
+    const taken = this.#takenIds()
+    const gen: Generated = {
+      captionStyles: [],
+      textPresets: [],
+      templates: [],
+      hashtags: [],
+      errors: [],
+    }
+    let hooks: string[] = []
+    const t0 = performance.now()
+    if (await this.#o.llm.available().catch(() => false)) {
+      const r = await microGenerate({ llm: this.#o.llm, cat, signals, trend, taken, signal })
+      gen.captionStyles.push(...r.captionStyles)
+      gen.templates.push(...r.templates)
+      gen.errors.push(...r.errors)
+      hooks = r.hooks
+      if (r.tokensPerSecond) gen.tokensPerSecond = r.tokensPerSecond
+    }
+    if (trend.kind === 'sound')
+      gen.templates.push(
+        ...remixTemplates(cat, [trend, ...signals.filter((s) => s.kind !== 'sound')], taken, 1),
+      )
+    const llmMs = Math.round(performance.now() - t0)
+    progress(0.5, 'Validating')
+    if (gen.templates.length + gen.captionStyles.length > 0)
+      await this.#publishFresh(gen, now, signal, true)
+    if (trend.kind === 'topic') {
+      const idea = hooks.length
+        ? { ...fallbackIdea(trend.text, this.#templatePool(), signals), hooks: hooks.slice(0, 3) }
+        : fallbackIdea(trend.text, this.#templatePool(), signals)
+      this.#state.ideas = [
+        ...this.#state.ideas.filter((i) => normalize(i.topic) !== normalize(trend.text)),
+        idea,
+      ].slice(-MAX_IDEAS)
+    }
+    this.#state.micro = {
+      ...budget,
+      count: budget.count + 1,
+      lastAt: now.toISOString(),
+      done: Object.fromEntries(
+        Object.entries({
+          ...budget.done,
+          [`${trend.kind}:${trend.text}`]: now.toISOString(),
+        }).filter(([, at]) => now.getTime() - Date.parse(at) < MICRO_REPEAT_MS),
+      ),
+    }
+    this.#state.ms = { ...this.#state.ms, microLlm: llmMs }
+    if (gen.errors.length) this.#state.llm = { ...this.#state.llm, errors: gen.errors }
+    await this.#save()
+    this.#o.log.info(
+      { trend: trend.text, items: gen.templates.length, ms: llmMs },
+      'trend micro-run',
     )
-    const order = (this.#o.sources ?? ALL_SOURCES).map((s) => s.id)
-    this.#state.sources = statuses.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
-    return results
+    return this.#state
+  }
+
+  /* ------------------------------------------------------------------ full run */
+
+  /** Runs a full refresh (single-flight; `force` refetches every source, e.g. manual). */
+  refresh(
+    signal: AbortSignal = new AbortController().signal,
+    progress: (p: number, msg?: string) => void = () => {},
+    force = true,
+  ): Promise<TrendsState> {
+    this.#running ??= this.#refresh(signal, progress, force).finally(() => {
+      this.#running = undefined
+    })
+    return this.#running
+  }
+
+  #takenIds(): Set<string> {
+    const previous = this.#o.packs.overlay.manifest
+    return new Set<string>(
+      previous
+        ? (
+            [
+              'captionStyles',
+              'textPresets',
+              'templates',
+              'filters',
+              'animations',
+              'effects',
+            ] as const
+          ).flatMap((c) => (previous[c] as Array<{ id: string }>).map((i) => i.id))
+        : [],
+    )
+  }
+
+  #templatePool(): Array<{ ref: string; item: TemplatePreset }> {
+    const live = this.#o.packs.overlay.manifest
+    return [
+      ...(live?.templates ?? []).map((item) => ({ ref: `${LIVE_PACK}/${item.id}`, item })),
+      ...this.#o.packs.base.manifests
+        .filter((m) => m.id !== LIVE_PACK)
+        .flatMap((m) => m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item }))),
+    ]
+  }
+
+  /** Validates fresh items into the live pack, swaps it in and records item info. */
+  async #publishFresh(
+    gen: Pick<Generated, 'captionStyles' | 'textPresets' | 'templates'>,
+    now: Date,
+    signal: AbortSignal,
+    micro = false,
+  ): Promise<{ manifest: PackManifest; dir: string; ms: Record<string, number> }> {
+    const base = this.#o.packs.base
+    const baseManifests = base.manifests.filter((m) => m.id !== LIVE_PACK)
+    const previous = this.#o.packs.overlay.manifest
+    const iso = now.toISOString()
+    const createdAt = new Map(this.#state.items.map((i) => [i.ref, i.createdAt]))
+    const fresh: NewItems = {
+      captionStyles: gen.captionStyles.map((g) => g.item),
+      textPresets: gen.textPresets.map((g) => g.item),
+      templates: gen.templates.map((g) => g.item),
+    }
+    const origins = new Map<string, Origin>(
+      [...gen.captionStyles, ...gen.textPresets, ...gen.templates].map((g) => [
+        `${LIVE_PACK}/${g.item.id}`,
+        g.origin,
+      ]),
+    )
+    for (const ref of origins.keys()) createdAt.set(ref, iso)
+    const built = await buildLivePack({
+      root: localPacksRoot(this.#o.dataRoot),
+      base: { manifests: baseManifests, index: base.index, dir: base.dir },
+      previous,
+      previousDir: this.#o.packs.overlay.dir,
+      createdAt,
+      fresh,
+      now,
+      ffmpeg: this.#o.ffmpeg,
+      log: this.#o.log,
+      signal,
+      ...(this.#o.skipThumbs ? { skipThumbs: true } : {}),
+    })
+    // Item info: carried items keep their origin/creation time; new ones get today's.
+    const prevInfo = new Map(this.#state.items.map((i) => [i.ref, i]))
+    const items: GeneratedItemInfo[] = []
+    for (const c of ['templates', 'textPresets', 'captionStyles'] as const)
+      for (const item of built.manifest[c]) {
+        const ref = `${LIVE_PACK}/${item.id}`
+        const origin = origins.get(ref)
+        const prev = prevInfo.get(ref)
+        if (origin && built.added.includes(ref))
+          items.push({
+            ref,
+            collection: c,
+            name: item.name,
+            trend: origin.trend,
+            kind: origin.kind,
+            createdAt: iso,
+            ...(micro ? { micro: true } : {}),
+          })
+        else if (prev) items.push(prev)
+      }
+    this.#o.packs.setOverlay({
+      manifest: built.manifest,
+      dir: built.dir,
+      scores: new Map(this.#state.scores),
+    })
+    this.#state = { ...this.#state, items, dropped: built.dropped }
+    return { manifest: built.manifest, dir: built.dir, ms: built.ms }
   }
 
   async #refresh(
     signal: AbortSignal,
     progress: (p: number, msg?: string) => void,
+    force: boolean,
   ): Promise<TrendsState> {
     const t0 = performance.now()
     const now = this.#now()
@@ -373,145 +914,83 @@ export class TrendsService {
     try {
       progress(0.02, 'Reading trend sources')
       let t = performance.now()
-      const raw = await this.#fetchSources(signal)
-      if (
-        raw.every((r) => r.items.length === 0) &&
-        this.#state.sources.some((s) => s.state === 'error')
-      )
+      await this.fetchDue(signal, force)
+      const anyData = this.#snapshots()
+        .latestBatches()
+        .some((b) => b.items.length > 0 && now.getTime() - b.at <= BATCH_MAX_AGE)
+      if (!anyData && this.#state.sources.some((s) => s.state === 'error'))
         throw new Error('no trend source could be reached')
-      const signals = extractSignals(raw, now)
       t = lap('sources', t)
 
-      progress(0.2, 'Ranking packs')
-      const base = this.#o.packs.base
-      const baseManifests = base.manifests.filter((m) => m.id !== LIVE_PACK)
-      const scores = rankItems(baseManifests, signals)
+      progress(0.15, 'Ranking packs')
+      const signals = await this.rerank(signal)
       t = lap('rank', t)
 
+      const base = this.#o.packs.base
+      const baseManifests = base.manifests.filter((m) => m.id !== LIVE_PACK)
       const cat = buildCatalogue(baseManifests, base.index)
-      const previous = this.#o.packs.overlay.manifest
-      const taken = new Set<string>(
-        previous
-          ? (
-              [
-                'captionStyles',
-                'textPresets',
-                'templates',
-                'filters',
-                'animations',
-                'effects',
-              ] as const
-            ).flatMap((c) => (previous[c] as Array<{ id: string }>).map((i) => i.id))
-          : [],
-      )
+      const taken = this.#takenIds()
       const remixed = remixTemplates(cat, signals, taken)
       progress(0.3, 'Writing new presets')
       let llmUsed = false
       let gen = undefined as Awaited<ReturnType<typeof llmGenerate>> | undefined
-      if (await this.#o.llm.available().catch(() => false)) {
+      const llmOk = await this.#o.llm.available().catch(() => false)
+      // Ideas for the top topics only (others are written when their card opens), asked
+      // alongside the presets: they only need the templates that exist already.
+      const topics = topOf(signals, 'topic', PREFETCH_IDEAS).map((s) => s.text)
+      const ideasP = reelIdeas({
+        llm: llmOk ? this.#o.llm : undefined,
+        topics,
+        templates: this.#templatePool(),
+        signals,
+        signal,
+      })
+      // Awaited below; this only keeps an abort during generation from going unhandled.
+      ideasP.catch(() => undefined)
+      if (llmOk) {
         gen = await llmGenerate({ llm: this.#o.llm, cat, signals, taken, signal })
         llmUsed = gen.captionStyles.length + gen.textPresets.length + gen.templates.length > 0
       }
       t = lap('generate', t)
 
       progress(0.6, 'Validating and rendering thumbnails')
-      const createdAt = new Map(this.#state.items.map((i) => [i.ref, i.createdAt]))
-      const iso = now.toISOString()
-      const fresh = {
-        captionStyles: gen?.captionStyles.map((g) => g.item) ?? [],
-        textPresets: gen?.textPresets.map((g) => g.item) ?? [],
-        // Generated templates first: they are the reason this pack exists.
-        templates: [...(gen?.templates.map((g) => g.item) ?? []), ...remixed.map((r) => r.item)],
-      }
-      const origins = new Map<string, Origin>(
-        [
-          ...(gen?.captionStyles ?? []),
-          ...(gen?.textPresets ?? []),
-          ...(gen?.templates ?? []),
-          ...remixed,
-        ].map((g) => [`${LIVE_PACK}/${g.item.id}`, g.origin]),
-      )
-      for (const ref of origins.keys()) createdAt.set(ref, iso)
-      const built = await buildLivePack({
-        root: localPacksRoot(this.#o.dataRoot),
-        base: { manifests: baseManifests, index: base.index, dir: base.dir },
-        previous,
-        previousDir: this.#o.packs.overlay.dir,
-        createdAt,
-        fresh,
+      const built = await this.#publishFresh(
+        {
+          captionStyles: gen?.captionStyles ?? [],
+          textPresets: gen?.textPresets ?? [],
+          // Generated templates first: they are the reason this pack exists.
+          templates: [...(gen?.templates ?? []), ...remixed],
+        },
         now,
-        ffmpeg: this.#o.ffmpeg,
-        log: this.#o.log,
         signal,
-        ...(this.#o.skipThumbs ? { skipThumbs: true } : {}),
-      })
-      ms.validate = built.ms.validate
-      ms.thumbs = built.ms.thumbs
+      )
+      ms.validate = built.ms.validate ?? 0
+      ms.thumbs = built.ms.thumbs ?? 0
       t = lap('pack', t)
 
-      // Item info: carried items keep their origin/creation time; new ones get today's.
-      const prevInfo = new Map(this.#state.items.map((i) => [i.ref, i]))
-      const items: GeneratedItemInfo[] = []
-      for (const c of ['templates', 'textPresets', 'captionStyles'] as const)
-        for (const item of built.manifest[c]) {
-          const ref = `${LIVE_PACK}/${item.id}`
-          const origin = origins.get(ref)
-          const prev = prevInfo.get(ref)
-          if (origin && built.added.includes(ref))
-            items.push({
-              ref,
-              collection: c,
-              name: item.name,
-              trend: origin.trend,
-              kind: origin.kind,
-              createdAt: iso,
-            })
-          else if (prev) items.push(prev)
-        }
-
-      this.#o.packs.setOverlay({ manifest: built.manifest, dir: built.dir, scores })
-
       progress(0.85, 'Writing reel ideas')
-      const templatePool: Array<{ ref: string; item: TemplatePreset }> = [
-        ...built.manifest.templates.map((item) => ({ ref: `${LIVE_PACK}/${item.id}`, item })),
-        ...baseManifests.flatMap((m) =>
-          m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })),
-        ),
-      ]
-      const topics = topOf(signals, 'topic', IDEA_TOPICS).map((s) => s.text)
-      const ideas = await reelIdeas({
-        llm: gen ? this.#o.llm : undefined,
-        topics,
-        templates: templatePool,
-        signals,
-        signal,
-      })
+      const ideas = await ideasP
       t = lap('ideas', t)
 
-      const hashtags = [
-        ...new Set([...(gen?.hashtags ?? []), ...topOf(signals, 'hashtag', 20).map((s) => s.text)]),
-      ].slice(0, 30)
+      const llmHashtags = gen?.hashtags ?? this.#state.llmHashtags ?? []
       const llmErrors = [...(gen?.errors ?? []), ...(ideas.error ? [`ideas: ${ideas.error}`] : [])]
-      const seen: Record<string, string> = {}
-      for (const x of soundsOf(signals, 30)) {
-        const k = normalize(x.title)
-        seen[k] = this.#state.soundsSeen?.[k] ?? iso
-      }
+      const keep = new Set(topics.map(normalize))
       this.#state = {
         ...this.#state,
-        soundsSeen: seen,
-        generatedAt: iso,
-        signals: signals.slice(0, 200),
-        scores: [...scores],
-        items,
-        hashtags,
-        ideas: ideas.ideas,
+        generatedAt: now.toISOString(),
+        llmHashtags,
+        hashtags: [
+          ...new Set([...llmHashtags, ...topOf(signals, 'hashtag', 20).map((s) => s.text)]),
+        ].slice(0, 30),
+        ideas: [
+          ...this.#state.ideas.filter((i) => !keep.has(normalize(i.topic))),
+          ...ideas.ideas,
+        ].slice(-MAX_IDEAS),
         llm: {
           used: llmUsed || ideas.usedLlm,
           ...(gen?.tokensPerSecond ? { tokensPerSecond: gen.tokensPerSecond } : {}),
           ...(llmErrors.length ? { errors: llmErrors } : {}),
         },
-        dropped: built.dropped,
         ms: { ...ms, total: Math.round(performance.now() - t0) },
       }
       delete this.#state.lastError
@@ -522,7 +1001,7 @@ export class TrendsService {
         await this.#publish(built.manifest, built.dir)
       }
       this.#o.log.info(
-        { ms: this.#state.ms, items: items.length, dropped: built.dropped.length, llm: llmUsed },
+        { ms: this.#state.ms, items: this.#state.items.length, llm: llmUsed },
         'trends refreshed',
       )
       return this.#state
@@ -596,11 +1075,54 @@ export class TrendsService {
     return soundsOf(this.#state.signals, n).map(soundProfile)
   }
 
-  /** Summary for `GET /api/trends`. */
-  summary(): TrendsSummary {
+  /** Source credits to show next to the data (some sources' terms require them). */
+  credits(): Array<{ label: string; url: string }> {
+    const used = new Set(this.#state.sources.filter((s) => s.state === 'ok').map((s) => s.id))
+    const out = this.#sources.filter((s) => s.credit && used.has(s.id)).map((s) => s.credit!)
+    if (this.#o.config.getsongbpmKey) out.push(GETSONGBPM_CREDIT)
+    return out
+  }
+
+  /**
+   * Summary for `GET /api/trends`: `region` picks a scope (default: the blend of all
+   * regions), `niche` narrows topics and hashtags to one niche. Without a niche filter, topics
+   * in the owner's niches (Settings) are boosted ("For you").
+   */
+  summary(opts: { region?: string | undefined; niche?: string | undefined } = {}): TrendsSummary {
     const s = this.#state
     const now = this.#now()
-    const fresh = (iso: string) => now.getTime() - Date.parse(iso) < 36 * 3_600_000
+    const settings = this.settings()
+    const fresh = (iso: string) => now.getTime() - Date.parse(iso) < 36 * HOUR
+    const region = opts.region?.toUpperCase()
+    const scope = region && s.byRegion?.[region] ? region : 'ALL'
+    const pool: LiveSignal[] = scope === 'ALL' ? s.signals : s.byRegion![scope]!
+    const niche = (NICHES as readonly string[]).includes(opts.niche ?? '')
+      ? (opts.niche as Niche)
+      : undefined
+    const mine = new Set(settings.niches)
+    const ranked = (kind: TrendSignal['kind']) => {
+      let list = pool.filter((x) => x.kind === kind)
+      if (niche) list = list.filter((x) => x.niches?.includes(niche))
+      else if (mine.size && (kind === 'topic' || kind === 'hashtag'))
+        list = list
+          .map((x) =>
+            x.niches?.some((n) => mine.has(n)) ? { ...x, weight: x.weight * NICHE_BOOST } : x,
+          )
+          .sort((a, b) => b.weight - a.weight)
+      return list
+    }
+    const wire = (x: LiveSignal): TrendSignalSummary => ({
+      text: x.text,
+      weight: Math.round(Math.min(1, x.weight) * 1000) / 1000,
+      sources: x.sources,
+      lifecycle: x.lifecycle ?? 'steady',
+      velocity: x.velocity ?? 0,
+      ...(x.rankDelta !== undefined ? { rankDelta: x.rankDelta } : {}),
+      ...(x.growth !== undefined ? { growth: x.growth } : {}),
+      niches: x.niches ?? [],
+      ...(x.firstSeen ? { firstSeen: x.firstSeen } : {}),
+      ...(x.niches?.some((n) => mine.has(n)) ? { forYou: true } : {}),
+    })
     const live = this.#o.packs.overlay.manifest
     const liveIds = new Set(
       live
@@ -609,35 +1131,59 @@ export class TrendsService {
           )
         : [],
     )
-    const signals = (kind: TrendSignal['kind'], n: number) =>
-      topOf(s.signals, kind, n).map((x) => ({ text: x.text, weight: x.weight, sources: x.sources }))
+    const soundSignals = pool.filter((x) => x.kind === 'sound').slice(0, 12)
+    const nicheHashtags = niche ? new Set(ranked('hashtag').map((x) => x.text)) : undefined
     return {
       enabled: this.#o.config.enabled,
       generatedAt: s.generatedAt ?? null,
       lastAttemptAt: s.lastAttemptAt ?? null,
       lastError: s.lastError ?? null,
+      rerankedAt: s.rerankedAt ?? null,
       stale: this.stale(now),
       running:
         this.running ||
         (this.#activeJobId !== undefined && this.#queue?.active(this.#activeJobId) !== undefined),
       nextRunAt: this.#o.config.enabled ? this.nextRunAt(now) : null,
+      region: scope,
+      regions: [
+        { code: 'ALL', weight: 1 },
+        ...this.regions.map((r) => ({ code: r.code, weight: r.weight })),
+      ],
+      niche: niche ?? null,
+      niches: [...NICHES],
       sources: s.sources,
-      topics: signals('topic', 20),
-      hashtags: s.hashtags.slice(0, 24),
-      formats: signals('format', 10),
-      aesthetics: signals('aesthetic', 10),
-      sounds: soundsOf(s.signals, 12).map((x) => {
-        const sig = topOf(s.signals, 'sound', 12).find(
-          (y) => normalize(y.text) === normalize(x.title),
+      credits: this.credits(),
+      topics: ranked('topic').slice(0, 20).map(wire),
+      rising: pool
+        .filter(
+          (x) =>
+            x.lifecycle === 'rising' &&
+            (x.kind === 'topic' || x.kind === 'sound' || x.kind === 'format') &&
+            (!niche || x.niches?.includes(niche)),
         )
-        const firstSeen = s.soundsSeen?.[normalize(x.title)]
+        .slice(0, 8)
+        .map((x) => ({ kind: x.kind, ...wire(x) })),
+      hashtags: (nicheHashtags ? s.hashtags.filter((h) => nicheHashtags.has(h)) : s.hashtags).slice(
+        0,
+        24,
+      ),
+      formats: ranked('format').slice(0, 10).map(wire),
+      aesthetics: ranked('aesthetic').slice(0, 10).map(wire),
+      sounds: soundsOf(soundSignals, 12).map((x) => {
+        const sig = soundSignals.find((y) => normalize(y.text) === normalize(x.title))
         return {
           ...x,
           ...soundFeel(x),
-          ...(firstSeen ? { firstSeen } : {}),
-          fresh: firstSeen ? fresh(firstSeen) : false,
+          ...(sig?.firstSeen ? { firstSeen: sig.firstSeen } : {}),
+          fresh: sig?.firstSeen ? fresh(sig.firstSeen) : false,
           sources: sig?.sources ?? [],
-          link: `https://www.deezer.com/search/${encodeURIComponent(`${x.title} ${x.artist ?? ''}`.trim())}`,
+          lifecycle: sig?.lifecycle ?? 'steady',
+          velocity: sig?.velocity ?? 0,
+          ...(sig?.growth !== undefined ? { growth: sig.growth } : {}),
+          ...(sig?.climb !== undefined ? { climb: sig.climb } : {}),
+          link:
+            sig?.meta?.link ??
+            `https://www.deezer.com/search/${encodeURIComponent(`${x.title} ${x.artist ?? ''}`.trim())}`,
         }
       }),
       items: s.items
@@ -645,7 +1191,12 @@ export class TrendsService {
         .map((i) => ({ ...i, fresh: fresh(i.createdAt) })),
       ideas: s.ideas,
       llm: s.llm,
-      settings: this.settings(),
+      llmBudget: {
+        microToday: this.#budget(now).count,
+        microMax: MICRO_PER_DAY,
+      },
+      filteredCount: s.filtered?.length ?? 0,
+      settings,
       publishAvailable: this.#o.config.publish === 'github',
       soundPreview: this.soundPreview,
       publish: s.publish ?? null,
@@ -654,19 +1205,55 @@ export class TrendsService {
   }
 }
 
+/** Keeps the first `n` signals of each kind. */
+const perKind = <T extends TrendSignal>(signals: readonly T[], n: number): T[] => {
+  const counts = new Map<string, number>()
+  return signals.filter((s) => {
+    const c = (counts.get(s.kind) ?? 0) + 1
+    counts.set(s.kind, c)
+    return c <= n
+  })
+}
+
+export interface TrendSignalSummary {
+  text: string
+  weight: number
+  sources: string[]
+  lifecycle: Lifecycle
+  /** -1..1 (positive = climbing). */
+  velocity: number
+  /** Places gained in ~24 h. */
+  rankDelta?: number
+  /** Source-reported growth per day (0.12 = +12 %). */
+  growth?: number
+  niches: Niche[]
+  firstSeen?: string
+  /** In one of the owner's niches. */
+  forYou?: boolean
+}
+
 export interface TrendsSummary {
   enabled: boolean
   generatedAt: string | null
   lastAttemptAt: string | null
   lastError: string | null
+  rerankedAt: string | null
   stale: boolean
   running: boolean
   nextRunAt: string | null
+  /** Scope shown: 'ALL' (blend) or a region code. */
+  region: string
+  regions: Array<{ code: string; weight: number }>
+  niche: Niche | null
+  niches: Niche[]
   sources: SourceStatus[]
-  topics: Array<{ text: string; weight: number; sources: string[] }>
+  credits: Array<{ label: string; url: string }>
+  topics: TrendSignalSummary[]
+  /** Items that turned Rising (topics, sounds, formats), best first. */
+  rising: Array<TrendSignalSummary & { kind: TrendSignal['kind'] }>
   hashtags: string[]
-  formats: Array<{ text: string; weight: number; sources: string[] }>
-  aesthetics: Array<{ text: string; weight: number; sources: string[] }>
+  formats: TrendSignalSummary[]
+  aesthetics: TrendSignalSummary[]
   sounds: Array<{
     title: string
     artist?: string | undefined
@@ -674,18 +1261,27 @@ export interface TrendsSummary {
     measured: boolean
     weight: number
     genre?: string | undefined
+    key?: string | undefined
+    tags?: string[] | undefined
     mood: MusicMood
     energy: number
     /** First seen on a chart (ISO) and whether that was within 36 h. */
     firstSeen?: string
     fresh: boolean
     sources: string[]
+    lifecycle: Lifecycle
+    velocity: number
+    growth?: number
+    climb?: number
+    /** The real song (Spotify/Apple/YouTube/Last.fm page, else a Deezer search). */
     link: string
   }>
   items: Array<GeneratedItemInfo & { fresh: boolean }>
   ideas: ReelIdea[]
   llm: TrendsState['llm']
-  settings: TrendsSettings
+  llmBudget: { microToday: number; microMax: number }
+  filteredCount: number
+  settings: Required<TrendsSettings>
   publishAvailable: boolean
   /** Synced previews of trending sounds are enabled (TRENDS_SOUND_PREVIEW=1). */
   soundPreview: boolean
@@ -693,17 +1289,25 @@ export interface TrendsSummary {
   ms: Record<string, number> | null
 }
 
-/** The `trends` job: one refresh, low priority, in the AI resource class. */
+export type TrendsJobPayload =
+  { mode?: 'full' } | { mode: 'micro'; kind: TrendSignal['kind']; text: string }
+
+/** The `trends` job: a full run or one micro-run, low priority, in the AI resource class. */
 export const trendsJob = (service: () => TrendsService | undefined): JobDefinition => ({
   kind: 'trends',
   resource: 'ai',
   defaultPriority: 200,
-  // ~10 min of local-LLM work: yield to the user's AI jobs, finish when it is quiet.
+  // Local-LLM work: yield to the user's AI jobs, finish when it is quiet.
   preemptible: true,
   handler: async (ctx) => {
     const s = service()
     if (!s) throw new Error('trend engine is not running')
-    const state = await s.refresh(ctx.signal, (p, m) => ctx.progress(p, m))
+    const p = (ctx.payload ?? {}) as TrendsJobPayload
+    if (p.mode === 'micro') {
+      const state = await s.micro(p, ctx.signal, (x, m) => ctx.progress(x, m))
+      return { micro: p.text, items: state.items.length, ms: state.ms }
+    }
+    const state = await s.refresh(ctx.signal, (x, m) => ctx.progress(x, m))
     return { generatedAt: state.generatedAt, items: state.items.length, ms: state.ms }
   },
 })

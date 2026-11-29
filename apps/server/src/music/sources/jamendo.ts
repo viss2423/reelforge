@@ -74,6 +74,14 @@ export const mapJamendo = (raw: unknown): SourceTrack | undefined => {
   }
 }
 
+/** Jamendo's tempo classes for a BPM (it has no numeric BPM filter). */
+export const jamendoSpeed = (bpm: number | undefined): string | undefined => {
+  if (!bpm) return undefined
+  let b = bpm
+  while (b > 170) b /= 2
+  return b < 70 ? 'verylow' : b < 95 ? 'low' : b < 115 ? 'medium' : b < 135 ? 'high' : 'veryhigh'
+}
+
 export class JamendoSource implements MusicSource {
   readonly id = 'jamendo'
   readonly name = 'Jamendo'
@@ -104,8 +112,11 @@ export class JamendoSource implements MusicSource {
       ccnc: 'false',
       ccnd: 'false',
       ccsa: 'false',
-      order: 'popularity_total',
+      // What people play this week, so picks feel current (research: trends.md §2).
+      order: 'popularity_week',
     })
+    const speed = jamendoSpeed(q.bpm)
+    if (speed) params.set('speed', speed)
     if (q.terms) params.set('search', q.terms)
     if (q.tags.length) params.set('fuzzytags', q.tags.slice(0, 4).join('+'))
     if (q.instrumental) params.set('vocalinstrumental', 'instrumental')

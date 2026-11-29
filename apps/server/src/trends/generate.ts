@@ -60,6 +60,8 @@ export interface Sound {
   measured: boolean
   weight: number
   genre?: string | undefined
+  key?: string | undefined
+  tags?: string[] | undefined
 }
 
 /** Top sounds with a tempo (measured, else the genre's typical tempo). */
@@ -71,6 +73,8 @@ export const soundsOf = (signals: readonly TrendSignal[], n = 8): Sound[] =>
     measured: s.meta?.bpm !== undefined,
     weight: s.weight,
     ...(s.meta?.genre ? { genre: s.meta.genre } : {}),
+    ...(s.meta?.key ? { key: s.meta.key } : {}),
+    ...(s.meta?.tags?.length ? { tags: s.meta.tags } : {}),
   }))
 
 /** Score for a fresh item: hot because it is built from what is trending today. */
@@ -227,7 +231,8 @@ export interface LlmGenerateOptions {
 
 export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => {
   const { llm, cat, signals, taken, signal } = o
-  const counts = { captions: 3, texts: 5, templates: 4, ...o.counts }
+  // Sized for a laptop: ~2/3 of the old token budget (the daily run must stay under ~3 min).
+  const counts = { captions: 2, texts: 4, templates: 3, ...o.counts }
   const sounds = soundsOf(signals)
   const brief = signalBrief(signals, sounds)
   const tps: number[] = []
@@ -248,16 +253,51 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
     }
   }
 
-  const captions = await step('caption styles', () =>
-    ask(
-      llm,
-      z.object({ items: z.array(CaptionSpec) }),
-      listSchema(CaptionSpec, counts.captions),
-      `${brief}\n\nFonts (family (weights)): ${fontList(cat)}\n\nCreate ${counts.captions} caption styles that fit these trends. Colours are #RRGGBB. Tags: 2-4 lowercase trend words (formats/aesthetics above).`,
-      signal,
-      tps,
+  // Captions, hooks and hashtags do not depend on each other: ask together, so a runtime
+  // with parallel slots answers them at once (a serial one simply queues them).
+  const [captions, texts, tags] = await Promise.all([
+    step('caption styles', () =>
+      ask(
+        llm,
+        z.object({ items: z.array(CaptionSpec) }),
+        listSchema(CaptionSpec, counts.captions),
+        `${brief}\n\nFonts (family (weights)): ${fontList(cat)}\n\nCreate ${counts.captions} caption styles that fit these trends. Colours are #RRGGBB. Tags: 2-4 lowercase trend words (formats/aesthetics above).`,
+        signal,
+        tps,
+        1_200,
+      ),
     ),
-  )
+    step('text presets', () =>
+      ask(
+        llm,
+        z.object({ items: z.array(TextSpec) }),
+        listSchema(TextSpec, counts.texts),
+        `${brief}
+
+Fonts: ${fontList(cat)}
+AnimationIn refs: ${cat.animations.in.join(', ')}
+AnimationOut refs: ${cat.animations.out.join(', ')}
+
+Create ${counts.texts} hook text presets: sampleText is a short hook in today's trending phrasing (e.g. formats above), max 6 words.`,
+        signal,
+        tps,
+        1_200,
+      ),
+    ),
+    step('hashtags', () =>
+      ask(
+        llm,
+        z.object({ items: z.array(z.string().max(40)) }),
+        listSchema(z.string().max(40), 15),
+        `${brief}
+
+Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; lowercase; no brand names.`,
+        signal,
+        tps,
+        300,
+      ),
+    ),
+  ])
   for (const spec of captions.slice(0, counts.captions)) {
     const id = uniqueId(spec.name, taken)
     out.captionStyles.push({
@@ -266,16 +306,6 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
     })
   }
 
-  const texts = await step('text presets', () =>
-    ask(
-      llm,
-      z.object({ items: z.array(TextSpec) }),
-      listSchema(TextSpec, counts.texts),
-      `${brief}\n\nFonts: ${fontList(cat)}\nAnimationIn refs: ${cat.animations.in.join(', ')}\nAnimationOut refs: ${cat.animations.out.join(', ')}\n\nCreate ${counts.texts} hook text presets: sampleText is a short hook in today's trending phrasing (e.g. formats above), max 6 words.`,
-      signal,
-      tps,
-    ),
-  )
   for (const spec of texts.slice(0, counts.texts)) {
     const id = uniqueId(spec.name, taken)
     out.textPresets.push({
@@ -297,7 +327,7 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
       `${brief}\n\nTransitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${cat.effects.join(', ')}\nFilter refs: ${cat.filters.join(', ')}\nHook preset refs: ${hookRefs.join(', ')}\nCaption style refs: ${captionRefs.join(', ')}\n\nCreate ${counts.templates} reel templates for today's formats. Use a listed sound name and its BPM when one fits (else sound ""). Slots are whole beats (1-16); 4-12 slots; total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
       signal,
       tps,
-      2_600,
+      2_000,
     ),
   )
   for (const spec of templates.slice(0, counts.templates)) {
@@ -318,17 +348,6 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
     })
   }
 
-  const tags = await step('hashtags', () =>
-    ask(
-      llm,
-      z.object({ items: z.array(z.string().max(40)) }),
-      listSchema(z.string().max(40), 20),
-      `${brief}\n\nSuggest 20 hashtags (without #) a creator could add today; mix broad and niche; lowercase; no brand names.`,
-      signal,
-      tps,
-      400,
-    ),
-  )
   out.hashtags = [
     ...new Set(tags.map((t) => slugify(t).replaceAll('-', '')).filter((t) => t.length >= 3)),
   ]
@@ -422,7 +441,7 @@ export const reelIdeas = async (o: {
             ', ',
           )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.\nTopics:\n${o.topics.map((t) => `- ${t}`).join('\n')}`,
         schema: listSchema(ReelIdea, o.topics.length),
-        maxTokens: 400 * o.topics.length + 200,
+        maxTokens: 320 * o.topics.length + 160,
         temperature: 0.7,
         signal: o.signal,
       })
@@ -449,4 +468,85 @@ export const reelIdeas = async (o: {
     }
   })
   return { ideas, usedLlm: fromLlm.length > 0, ...(error ? { error } : {}) }
+}
+
+/* ------------------------------------------------------------------ micro-run (one call) */
+
+export const MicroSpec = z.object({
+  template: TemplateSpec,
+  hooks: z.array(z.string().min(2).max(80)).min(1).max(3),
+  caption: CaptionSpec,
+})
+export type MicroSpec = z.infer<typeof MicroSpec>
+
+export interface MicroResult extends Generated {
+  hooks: string[]
+}
+
+/**
+ * An incremental run for one newly Rising trend: a single LLM call returns one template spec,
+ * three hooks and one caption style, compiled like the daily run's items.
+ */
+export const microGenerate = async (o: {
+  llm: LlmPort
+  cat: Catalogue
+  signals: readonly TrendSignal[]
+  trend: TrendSignal
+  taken: Set<string>
+  signal: AbortSignal
+}): Promise<MicroResult> => {
+  const sounds = soundsOf(o.signals)
+  const out: MicroResult = {
+    captionStyles: [],
+    textPresets: [],
+    templates: [],
+    hashtags: [],
+    errors: [],
+    hooks: [],
+  }
+  const focus =
+    o.trend.kind === 'sound'
+      ? `the trending sound "${displayTitle(o.trend.text)}"${o.trend.meta?.artist ? ` by ${o.trend.meta.artist}` : ''}`
+      : `the rising ${o.trend.kind} "${o.trend.text}"`
+  try {
+    const res = await o.llm.complete({
+      system: SYSTEM,
+      prompt: `${signalBrief(o.signals, sounds)}\n\nFonts: ${fontList(o.cat)}\nTransitions: cut, whip, flash, glitch, spin, zoomin, fade, dissolve, slideleft, slideup\nEffect refs: ${o.cat.effects.slice(0, 12).join(', ')}\nFilter refs: ${o.cat.filters.slice(0, 12).join(', ')}\nHook preset refs: ${o.cat.textPresets.slice(0, 12).join(', ')}\n\nRising right now: ${focus}. Write ONE reel template for it (slots are whole beats 1-16, 4-12 slots, 8-30 s), 3 hook lines (max 8 words each) and ONE caption style. "trend" names it.`,
+      schema: z.toJSONSchema(MicroSpec, { io: 'input' }),
+      maxTokens: 1_400,
+      temperature: 0.8,
+      signal: o.signal,
+    })
+    const parsed = MicroSpec.safeParse(res.json ?? extractJson(res.text))
+    if (!parsed.success) throw new Error('LLM reply does not match the micro-run schema')
+    if (res.tokensPerSecond) out.tokensPerSecond = res.tokensPerSecond
+    const spec = parsed.data
+    const origin: Origin = { trend: o.trend.text, kind: o.trend.kind }
+    const capId = uniqueId(spec.caption.name, o.taken)
+    out.captionStyles.push({
+      item: compileCaption(spec.caption, o.cat, capId, freshScore(o.trend.weight)),
+      origin,
+    })
+    const sound =
+      o.trend.kind === 'sound'
+        ? sounds.find((s) => normalize(s.title) === normalize(o.trend.text))
+        : sounds.find((s) => normalize(s.title) === normalize(spec.template.sound))
+    const tplId = uniqueId(spec.template.name, o.taken)
+    const tpl = compileTemplate(
+      spec.template,
+      o.cat,
+      { textPresets: o.cat.textPresets, captionStyles: o.cat.captionStyles },
+      tplId,
+      freshScore(o.trend.weight),
+      sound,
+    )
+    // The caption style written in the same call is the one this template uses.
+    tpl.captionStyle = `${LIVE_PACK}/${capId}`
+    out.templates.push({ item: tpl, origin })
+    out.hooks = spec.hooks
+  } catch (err) {
+    if (o.signal.aborted) throw err
+    out.errors.push(`micro: ${(err as Error).message}`)
+  }
+  return out
 }

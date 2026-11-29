@@ -17,8 +17,9 @@
  *
  * Trend order (the default for Auto music and Auto Edit): with trending-sound profiles the
  * final score is 0.55 × the score above + 0.45 × similarity to the closest trending sound
- * (tempo 0.5, genre/mood words 0.25, energy 0.25; chart rank scales it), so the pick sounds
- * like what is popular today while still fitting the reel.
+ * (`trendSimilarity`: style words 0.35, beat-grid tempo fit ±4 % or half/double 0.25, energy
+ * 0.15, key compatibility 0.10; chart rank scales it), so the pick sounds like what is
+ * popular today while still fitting the reel.
  */
 import type { LibraryTrack, MusicMood, RankedTrack, TrendSoundProfile } from '@reelforge/core'
 import { MOODS, tokens } from './types.ts'
@@ -51,16 +52,98 @@ const wanted = (q: RankQuery): string[] => {
   return [...words]
 }
 
-/** 0..1 similarity of a library track to one trending sound. */
+/**
+ * "Sounds like" tempo: within ±4 % of the trending song's BPM, or of half/double it, the
+ * beat grids line up for "Match cuts" (1); further away it falls off quickly.
+ */
+export const beatGridFit = (bpm: number, target: number): number => {
+  for (const k of [0.5, 1, 2]) if (Math.abs((bpm * k) / target - 1) <= 0.04) return 1
+  return 0.6 * tempoMatch(bpm, target)
+}
+
+const CAMELOT: Record<string, string> = {
+  C: '8B',
+  G: '9B',
+  D: '10B',
+  A: '11B',
+  E: '12B',
+  B: '1B',
+  'F#': '2B',
+  Gb: '2B',
+  Db: '3B',
+  'C#': '3B',
+  Ab: '4B',
+  'G#': '4B',
+  Eb: '5B',
+  'D#': '5B',
+  Bb: '6B',
+  'A#': '6B',
+  F: '7B',
+  Am: '8A',
+  Em: '9A',
+  Bm: '10A',
+  'F#m': '11A',
+  Gbm: '11A',
+  'C#m': '12A',
+  Dbm: '12A',
+  'G#m': '1A',
+  Abm: '1A',
+  'D#m': '2A',
+  Ebm: '2A',
+  'A#m': '3A',
+  Bbm: '3A',
+  Fm: '4A',
+  Cm: '5A',
+  Gm: '6A',
+  Dm: '7A',
+}
+
+/** Camelot code of a key name ("F#m", "Bb", "A minor") or undefined. */
+export const camelot = (key: string | undefined): string | undefined => {
+  if (!key) return undefined
+  const k = key
+    .trim()
+    .replace('♯', '#')
+    .replace('♭', 'b')
+    .replace(/\s*(minor|min)$/i, 'm')
+    .replace(/\s*(major|maj)$/i, '')
+  const norm = k.charAt(0).toUpperCase() + k.slice(1)
+  return CAMELOT[norm]
+}
+
+/** Harmonic compatibility 0..1: same key, relative major/minor, Camelot neighbour; 0.5 unknown. */
+export const keyMatch = (a: string | undefined, b: string | undefined): number => {
+  const x = camelot(a)
+  const y = camelot(b)
+  if (!x || !y) return 0.5
+  if (x === y) return 1
+  const [nx, lx] = [Number.parseInt(x, 10), x.slice(-1)]
+  const [ny, ly] = [Number.parseInt(y, 10), y.slice(-1)]
+  if (nx === ny) return 0.85
+  const d = Math.min((nx - ny + 12) % 12, (ny - nx + 12) % 12)
+  return lx === ly && d === 1 ? 0.7 : 0.25
+}
+
+/**
+ * 0..1 similarity of a library track to one trending sound, from metadata on the trend side
+ * (the trending song's audio is never fetched) and the host analysis on the library side:
+ * style words 0.35 (genre + mood + Last.fm tags), tempo 0.25 (beat-grid fit), energy 0.15,
+ * key 0.10 — normalised to 0..1.
+ */
 export const trendSimilarity = (t: LibraryTrack, s: TrendSoundProfile): number => {
-  const tempo = t.bpm && s.bpm ? tempoMatch(t.bpm, s.bpm) : 0.5
-  const words = new Set([...tokens(s.genre), ...(s.mood ? MOODS[s.mood].tags : [])])
-  const hay = new Set([...t.tags, ...t.genres])
+  const tempo = t.bpm && s.bpm ? beatGridFit(t.bpm, s.bpm) : 0.5
+  const words = new Set([
+    ...tokens(s.genre),
+    ...(s.mood ? MOODS[s.mood].tags : []),
+    ...(s.tags ?? []).flatMap((x) => tokens(x)),
+  ])
+  const hay = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
   const hits = [...words].filter((w) => hay.has(w)).length
   const style = words.size ? Math.min(1, hits / Math.min(2, words.size)) : 0.5
   const energy =
     t.energy !== undefined && s.energy !== undefined ? 1 - Math.abs(t.energy - s.energy) : 0.5
-  return 0.5 * tempo + 0.25 * style + 0.25 * energy
+  const key = keyMatch(t.key, s.key)
+  return (0.35 * style + 0.25 * tempo + 0.15 * energy + 0.1 * key) / 0.85
 }
 
 /** Closest trending sound (chart rank weighs in) and its similarity. */

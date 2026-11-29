@@ -19,6 +19,8 @@ export interface TrendSound {
   measured: boolean
   weight: number
   genre?: string | undefined
+  key?: string | undefined
+  tags?: string[] | undefined
 }
 
 interface GenreFeel {
@@ -57,9 +59,11 @@ const tempoFeel = (bpm: number): { mood: MusicMood; energy: number } =>
 
 /** Mood and energy of a sound from its genre (else its tempo). */
 export const soundFeel = (
-  s: Pick<TrendSound, 'bpm' | 'genre'>,
+  s: Pick<TrendSound, 'bpm' | 'genre' | 'tags'>,
 ): { mood: MusicMood; energy: number } => {
-  const g = s.genre ? GENRE_FEEL.find((f) => f.re.test(s.genre!)) : undefined
+  // Listener tags (Last.fm: "dance", "chill", "sad") say more than a store genre.
+  const text = [...(s.tags ?? []), s.genre ?? ''].join(' ').trim()
+  const g = text ? GENRE_FEEL.find((f) => f.re.test(text)) : undefined
   if (g) {
     // Fast songs of a calm genre still feel livelier (and vice versa).
     const nudge = s.bpm >= 128 ? 0.1 : s.bpm <= 80 ? -0.1 : 0
@@ -76,6 +80,8 @@ export const soundProfile = (s: TrendSound): TrendSoundProfile => {
     ...(s.artist ? { artist: s.artist.slice(0, 300) } : {}),
     ...(s.bpm > 0 ? { bpm: s.bpm } : {}),
     ...(s.genre ? { genre: s.genre.slice(0, 60) } : {}),
+    ...(s.key ? { key: s.key.slice(0, 4) } : {}),
+    ...(s.tags?.length ? { tags: s.tags.slice(0, 12).map((t) => t.slice(0, 40)) } : {}),
     mood: feel.mood,
     energy: feel.energy,
     weight: Math.min(1, Math.max(0, s.weight)),

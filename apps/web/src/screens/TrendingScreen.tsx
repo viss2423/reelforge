@@ -36,6 +36,7 @@ import { latestMatchingTemplate, listTemplates, type TemplateEntry } from '@/lib
 import { autoEditUrl, postText, sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 import { TemplateRail, TemplateSheet } from './home/Templates.tsx'
+import { LifecycleBadge, TrendCredits, TrendFilters } from './trending/TrendBits.tsx'
 
 const PULL_THRESHOLD = 70
 const TOP = 5
@@ -109,7 +110,9 @@ export const vibeForSound = (s: Pick<Sound, 'mood' | 'genre' | 'energy' | 'bpm'>
 }
 
 export function TrendingScreen() {
-  const trends = useTrends()
+  const [region, setRegion] = useState('ALL')
+  const [niche, setNiche] = useState('')
+  const trends = useTrends({ region, niche })
   const refresh = useRefreshTrends()
   const [topic, setTopic] = useState<string | null>(null)
   const [legend, setLegend] = useState(false)
@@ -195,7 +198,15 @@ export function TrendingScreen() {
         ) : (
           <>
             {legend && <SourcesLegend trends={t} />}
+            <TrendFilters
+              trends={t}
+              region={t.region ?? region}
+              niche={niche}
+              onRegion={setRegion}
+              onNiche={setNiche}
+            />
             <TrendingContent trends={t} onTopic={setTopic} />
+            <TrendCredits trends={t} />
           </>
         )}
       </div>
@@ -293,7 +304,10 @@ function TrendingContent({
                   {i + 1}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">{displayTitle(s.text)}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-medium">{displayTitle(s.text)}</span>
+                    <LifecycleBadge item={s} />
+                  </span>
                   <SourceDots ids={s.sources} />
                 </span>
               </button>
@@ -509,7 +523,11 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
                 {s.measured ? '' : '~'}
                 {Math.round(s.bpm)} BPM
               </span>
-              {s.fresh && <span className="shrink-0">· New</span>}
+              {s.lifecycle && s.lifecycle !== 'steady' ? (
+                <LifecycleBadge item={s} />
+              ) : (
+                s.fresh && <span className="shrink-0">· New</span>
+              )}
               <span aria-hidden>·</span>
               <SourceDots ids={s.sources} />
             </div>

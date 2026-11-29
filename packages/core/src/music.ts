@@ -74,7 +74,7 @@ export const MusicSearchQuery = z.object({
 export type MusicSearchQuery = z.infer<typeof MusicSearchQuery>
 
 /**
- * A sound that is trending today (from the trend engine: Deezer/Apple charts). Only its
+ * A sound that is trending today (from the trend engine: kworb/Apple/Deezer/Last.fm charts). Only its
  * metadata is used to find a similar royalty-free track; its audio is never stored.
  */
 export const TrendSoundProfile = z.object({
@@ -87,6 +87,10 @@ export const TrendSoundProfile = z.object({
   energy: z.number().min(0).max(1).optional(),
   /** 0..1 chart strength (1 = top). */
   weight: z.number().min(0).max(1).default(1),
+  /** Musical key ("F#m", "D") from tempo/key metadata (GetSongBPM), when known. */
+  key: z.string().max(4).optional(),
+  /** Genre/mood tags (Last.fm: "dance", "chill", "80s"…). */
+  tags: z.array(z.string().max(40)).max(12).optional(),
 })
 export type TrendSoundProfile = z.input<typeof TrendSoundProfile>
 

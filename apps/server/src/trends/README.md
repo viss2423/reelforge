@@ -1,8 +1,9 @@
 # Trend engine (`src/trends`)
 
 Keeps ReelForge's trends current 24/7 on the host, for free: no paid APIs, no cloud AI,
-no accounts beyond optional free keys. Once a day (and on demand) it reads public trend
-signals, re-ranks every pack item, generates new caption styles, hook presets and
+no accounts beyond optional free keys. Every 10 minutes it reads the public trend signals
+that are due (per country) and re-ranks without an LLM; once a day (and for items that just
+turned Rising) it re-ranks every pack item, generates new caption styles, hook presets and
 templates, and publishes them as the local `trending-live` pack plus the data behind the
 **Trending Now** screen.
 
@@ -24,36 +25,101 @@ sources/*  ──►  extract.ts  ──►  rank.ts ─────────
 
 ## Sources
 
-| Source               | Endpoint                                                                 | Key          | Gives                                  | Fetch cadence    |
-| -------------------- | ------------------------------------------------------------------------ | ------------ | -------------------------------------- | ---------------- |
-| Google Trends        | `trends.google.com/trending/rss?geo=US` (public RSS)                     | none         | rising searches, traffic, headlines    | ≤ every 3 h      |
-| Wikipedia most read  | Wikimedia REST `metrics/pageviews/top/en.wikipedia/…` (CC0 data)         | none         | what people read about (films, games…) | daily            |
-| Apple Music          | `rss.marketingtools.apple.com/api/v2/us/music/most-played/25/songs.json` | none         | trending songs + genres                | ≤ every 12 h     |
-| Deezer chart         | `api.deezer.com/chart/0/tracks`, `/track/<id>`                           | none         | trending songs + tempo where known     | ≤ 12 h, BPM 30 d |
-| YouTube most popular | Data API v3 `videos?chart=mostPopular`                                   | free API key | titles, tags, hashtags, formats        | ≤ every 12 h     |
-| Reddit creator subs  | `oauth.reddit.com/r/<sub>/top?t=day` (app-only OAuth)                    | free app id  | creator chatter: formats, caption cues | ≤ every 12 h     |
-| Calendar (built in)  | —                                                                        | —            | seasonal moments (always available)    | —                |
+Every source is fetched **per configured region** (`TRENDS_REGIONS`, default `IE,GB,US`
+weighted 0.5/0.3/0.2) when it has regional data, else once ("GLOBAL"), each on its own cadence.
+Every source can be switched off in **Settings → Trends**; opt-in sources start off.
 
-Every source is a `TrendSource` (`types.ts`) and is tested against recorded responses in
-`test/trends/fixtures` (YouTube and Reddit fixtures are synthetic samples in the
-documented response shape because live calls need keys). `RF_LIVE_TRENDS=1 pnpm test`
-runs one live smoke test against the keyless sources.
+| Source                   | Endpoint                                                                 | Key                           | Gives                                           | Cadence |
+| ------------------------ | ------------------------------------------------------------------------ | ----------------------------- | ----------------------------------------------- | ------- |
+| Google Trends            | `trends.google.com/trending/rss?geo=IE` (public RSS)                     | none                          | rising searches, traffic, headlines             | 1 h     |
+| Google News              | `news.google.com/rss/headlines/section/topic/ENTERTAINMENT?gl=IE…`       | none                          | pop-culture headlines                           | 1 h     |
+| Bluesky trending         | `public.api.bsky.app/xrpc/app.bsky.unspecced.getTrends` (global)         | none                          | topics, post counts, category (politics → drop) | 1 h     |
+| Mastodon                 | `mastodon.social/api/v1/trends/tags` (global)                            | none                          | hashtags with 7-day use history (velocity)      | 3 h     |
+| Reddit creator subs      | `oauth.reddit.com/r/<sub>/top?t=day` (app-only OAuth, global)            | free app id                   | creator chatter: formats, caption cues          | 3 h     |
+| YouTube most popular     | Data API v3 `videos?chart=mostPopular&regionCode=IE` (+ Music category)  | free API key                  | titles, tags, hashtags, formats, songs          | 6 h     |
+| Apple Music              | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links            | 12 h    |
+| Deezer chart             | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known              | 12 h    |
+| kworb Spotify daily      | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day      | 24 h    |
+| Wikipedia most read      | Wikimedia `metrics/pageviews/top-per-country/IE/all-access/…` (CC0 data) | none                          | what the country reads about                    | 24 h    |
+| Last.fm                  | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags          | 24 h    |
+| Pinterest Trends         | `api.pinterest.com/v5/trends/keywords/GB+IE/top/growing`                 | `PINTEREST_TOKEN`             | growing aesthetics/recipes/outfits + growth     | 24 h    |
+| Instagram trending audio | Graph API `ig_audio?audio_type=music` (account region) — **opt-in**      | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending       | 3 h     |
+| GetSongBPM (enrichment)  | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                   | 90 d    |
+| Calendar (built in)      | —                                                                        | —                             | seasonal moments (always available)             | —       |
+
+Every source is a `TrendSource` (`types.ts`: `ttlMs`, `regional`, `optIn`, `credit`) and is
+tested against recorded responses in `test/trends/fixtures`: kworb, Google Trends IE,
+Wikipedia IE, Google News, Bluesky and Mastodon are trimmed live recordings (26–28 Nov 2026);
+YouTube, Reddit, Last.fm, GetSongBPM, Pinterest and Instagram are samples in the documented
+response shape because live calls need keys. `RF_LIVE_TRENDS=1 pnpm --filter
+@reelforge/server exec vitest run test/trends/sources.test.ts` runs a live smoke test of every
+keyless source for IE, GB and US.
 
 ### Terms of service and politeness
 
-- Only official feeds/APIs are used, never scraping. TikTok's Creative Center and Instagram
-  are **not** used: their terms forbid automated collection and there is no free API.
-- Reddit blocks anonymous JSON/RSS since 2025 (HTTP 403/429); the source therefore uses
-  the official Data API with a free "script" app (100 requests/min free tier; we use ~6/day).
-- YouTube costs 1 quota unit per call out of 10 000/day; we use ~2/day.
-- Deezer: ~11 requests/day against a 50 requests/5 s quota. **No audio is downloaded** —
-  only names and the `bpm` metadata field. Sound names and links (Deezer search) are shown
-  so the user attaches the real sound when posting.
-- `http.ts`: descriptive User-Agent (Wikimedia's policy), disk cache with TTL so a source is
-  hit at most once per TTL however often refreshes run, ETag/Last-Modified revalidation,
-  ≥ 1 s between requests to one host, exponential backoff honouring `Retry-After` on
-  429/5xx, no retries on other 4xx, and the last good copy is used when a source is down.
-  API keys never reach cache file names or logs.
+- Only official feeds/APIs and sites whose robots.txt and terms allow it. **Never scraped**:
+  TikTok (Creative Center included; ToS §4.5 forbids automated extraction), YouTube Charts,
+  Shazam, Billboard (TollBit paywall) and Trends24 (EU TDM reservation). Spotify's API is not
+  used for charts (Viral 50 discontinued, editorial playlists closed to new apps).
+- **kworb**: unofficial (numbers are Spotify's). robots.txt is `Allow: /` and the FAQ says
+  "feel free to use the data". One page per country per day, names and ranks only, credited
+  in the UI; stop if asked.
+- **Deezer** (terms risk): the ToU updated 27 Oct 2026 reserve API access for "expressly
+  selected and approved" developers and non-commercial use. ReelForge keeps ~11 requests a
+  day, links to Deezer, never downloads audio, and treats Deezer as replaceable (kworb/Last.fm
+  for charts, GetSongBPM for tempo). Switch it off in Settings if you prefer.
+- **Last.fm, Jamendo API**: free for non-commercial use. A single-user, self-hosted MIT app is
+  fine; a hosted or paid edition would need agreements. Last.fm is credited in the UI.
+- **GetSongBPM** requires a visible backlink: the Trending screen credits it (with a link to
+  getsongbpm.com) whenever the key is set, and this README links it:
+  [GetSongBPM](https://getsongbpm.com).
+- **Google News** is a public feed for personal readers: headlines with links only, at most
+  hourly per region, filtered to reel-worthy topics.
+- **YouTube** policies: attribution (credited), and stored API data is deleted after 30 days
+  (the snapshot store prunes everything older than 30 days).
+- **Instagram trending audio** (owner decision, off by default): needs your own Business or
+  Creator account linked to a Facebook Page and a token with `instagram_basic` +
+  `instagram_content_publish`. App Review is probably not needed while only your own account
+  (with a role on your Meta app) uses it — verify. Names, artists and on-platform links only:
+  `download_url` is never requested or stored and the responses skip the disk cache. Turn it on
+  in Settings → Trends after setting `INSTAGRAM_TOKEN` and `INSTAGRAM_USER_ID`.
+- Reddit blocks anonymous JSON/RSS since 2025 (HTTP 403/429); the source therefore uses the
+  official Data API with a free "script" app.
+- `http.ts`: descriptive User-Agent (Wikimedia's policy), disk cache with TTL, ETag /
+  Last-Modified revalidation, ≥ 1 s between requests to one host, exponential backoff honouring
+  `Retry-After` on 429/5xx, no retries on other 4xx, and the last good copy is used when a
+  source is down. API keys never reach cache file names or logs.
+
+## Freshness: fetch, re-rank, generate
+
+```
+every 10 min ── fetchDue ── sources whose cadence is up (per region) ──► snapshots.sqlite
+             └─ rerank (no LLM) ── extract per scope (ALL + each region) ─ reel filter ─ niches
+                                 ─ enrich sounds (GetSongBPM/Last.fm, cached weeks)
+                                 ─ lifecycle + decay ─ pack scores (overlay) ─ state.json
+             └─ daily full run at TRENDS_HOUR, or one micro-run for a new Rising item (jobs)
+```
+
+- **Snapshot store** (`snapshots.ts`, `<data>/trends/snapshots.sqlite`, its own file so the
+  app database's migrations are untouched): raw batches (3 days, always the newest per
+  source/region so a restart re-ranks offline), per-item chart history `(source, region,
+item_key, rank, value, fetched_at)`, hourly signal ranks per scope and first/last-seen —
+  all pruned after 30 days.
+- **Reel filter** (`classify.ts`): topics about politics, conflict, crime, deaths/disasters,
+  injuries, shopping deals, finance, weather alerts and lotteries are dropped (Bluesky's own
+  `politics` category too); sports fixtures stay at 0.6× weight. Dropped topics are listed in
+  `state.filtered` for debugging.
+- **Niches**: fitness, food, travel, fashion, tech, comedy, beauty, gaming, music, lifestyle,
+  from keyword lexicons and source categories (a topic that is a charting artist is music).
+  Settings → Trends → My niches boosts those topics 1.6× ("For you"); `?niche=` filters.
+- **Lifecycle** (`lifecycle.ts`): New (first seen < 24 h, < 2 sources), Rising (rank up ≥ 5 in
+  ~24 h and not falling, or a source reports ≥ +10 %/day or a ≥ 5-place climb), Peaking (top
+  10, ≥ 24 h, flat), Fading (down ≥ 5, falling 3 snapshots, or ≤ −10 %/day), else Steady.
+  Score = weight × lifecycle bonus (rising 1.35 … fading 0.7) × confirmation (≥ 2 sources
+  1.15) × region weight. Items that left every source decay with half-lives of 2 days
+  (topics), 10 days (sounds) and 8 days (formats/looks) and drop below 0.05.
+- **Formats expire**: pack templates may carry `expiresAt` (formats saturate in 3–4 weeks);
+  past it their score cools to 70 % — still usable, no longer pushed.
 
 ## Ranking (works without an LLM)
 
@@ -93,14 +159,25 @@ can match, animation shapes, transition timing) + sanity rules (3–90 s templat
 concurrency 2. The pack is staged, then `packs/local/active.json` is swapped atomically.
 The export pipeline resolves `trending-live/…` refs through the same pointer.
 
-## Scheduling and resources
+## Scheduling, resources and the LLM budget
 
-- Runs as a `trends` job in the queue's `ai` resource class at priority 200 (lowest), so
-  it never overlaps another model and yields to everything interactive.
-- At startup (after 90 s) when the last refresh is older than 24 h, and daily at
-  `TRENDS_HOUR` (default 04:00), only when no export or AI job is queued or running.
-  A failed attempt is retried at most hourly.
-- Manual: Settings → Trends → Refresh now, or pull-to-refresh on Trending Now.
+- Fetching and re-ranking run in the server process on every 10-minute tick (a few small
+  HTTP requests at most, then milliseconds of ranking). No model is touched.
+- **Daily full run** (`trends` job, `ai` resource class, priority 200, preemptible): at
+  startup (after 90 s) when the last run is older than 24 h, and daily at `TRENDS_HOUR`
+  (default 04:00), only when no export or AI job is queued or running. Remixes + four
+  structured LLM calls (caption styles, hook presets, templates, hashtags) + **reel ideas for
+  the top 3 topics only** (it used to write 8). A failed attempt is retried at most hourly.
+- **Micro-runs** (same job kind, `{ mode: 'micro' }`): when an item in the owner's top region
+  turns **Rising** and nothing was generated for it yet, one LLM call writes one template
+  spec, three hooks and one caption style for it (plus a rule-based beat remix for a sound).
+  At most **3 a day**, **2 h apart**, never the same trend within 72 h, never while the daily
+  run is stale or other AI/export work is waiting. Without a model, micro-runs still remix
+  rising sounds and write template-based ideas.
+- **Lazy hooks**: any other topic's hooks are written when its card opens (`POST
+/api/trends/ideas`, cached).
+- Manual: Settings → Trends → Refresh now, or pull-to-refresh on Trending (refetches every
+  source, accepting cached copies up to an hour old).
 
 ## Publishing (optional)
 
@@ -113,24 +190,44 @@ never touched, ref updates are fast-forward only (`force: false`).
 
 ## Configuration
 
-| Env                                           | Default           | Meaning                       |
-| --------------------------------------------- | ----------------- | ----------------------------- |
-| `TRENDS`                                      | `true`            | enable the scheduler          |
-| `TRENDS_REGION`                               | `US`              | country for regional charts   |
-| `TRENDS_HOUR`                                 | `4`               | local hour of the daily run   |
-| `YOUTUBE_API_KEY`                             | —                 | enables the YouTube source    |
-| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`   | —                 | enables the Reddit source     |
-| `PUBLISH_TRENDS`                              | off               | `github` enables auto-publish |
-| `PUBLISH_TRENDS_MODE` / `PUBLISH_TRENDS_REPO` | `pr` / packs repo | publish target                |
+| Env                                           | Default           | Meaning                                      |
+| --------------------------------------------- | ----------------- | -------------------------------------------- |
+| `TRENDS`                                      | `true`            | enable the scheduler                         |
+| `TRENDS_REGIONS`                              | `IE,GB,US`        | countries (`IE:0.5,GB:0.3,US:0.2` weights)   |
+| `TRENDS_REGION`                               | —                 | legacy single country (used when no REGIONS) |
+| `TRENDS_HOUR`                                 | `4`               | local hour of the daily run                  |
+| `YOUTUBE_API_KEY`                             | —                 | enables YouTube                              |
+| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`   | —                 | enables Reddit                               |
+| `LASTFM_API_KEY`                              | —                 | enables Last.fm charts + tags                |
+| `GETSONGBPM_API_KEY`                          | —                 | tempo/key enrichment (backlink shown)        |
+| `PINTEREST_TOKEN`                             | —                 | enables Pinterest Trends                     |
+| `INSTAGRAM_TOKEN` / `INSTAGRAM_USER_ID`       | —                 | Instagram trending audio (then opt in in UI) |
+| `PUBLISH_TRENDS`                              | off               | `github` enables auto-publish                |
+| `PUBLISH_TRENDS_MODE` / `PUBLISH_TRENDS_REPO` | `pr` / packs repo | publish target                               |
 
 ## HTTP API
 
-- `GET /api/trends` → topics, formats, aesthetics, hashtags, sounds (name, artist, BPM,
-  link, sources), generated items (ref, trend, createdAt, fresh), ideas, source status,
-  settings. Auto Edit can pick "the latest matching template" from `items`.
+- `GET /api/trends?region=IE&niche=food` → topics / formats / aesthetics / hashtags (each with
+  `lifecycle`, `velocity`, `rankDelta`, `growth`, `niches`, `forYou`), `rising`, sounds (name,
+  artist, BPM, key, tags, lifecycle, velocity, link to the real song), generated items, ideas,
+  per-source status (regions, next fetch, off/opt-in, credit), `credits`, `regions`, `niches`,
+  `llmBudget`, settings. `region` defaults to the blend of all regions.
 - `POST /api/trends/refresh` → `202 { jobId }` (joins a running refresh).
-- `POST /api/trends/ideas { topic }` → reel idea.
-- `PUT /api/trends/settings { autoPublish }`.
+- `POST /api/trends/ideas { topic }` → reel idea (written on demand, cached).
+- `PUT /api/trends/settings { autoPublish?, niches?, disabledSources?, enabledOptIn? }`
+  (partial).
+
+## "Sounds like" (music)
+
+Trend side = metadata only (chart genre, Last.fm tags, GetSongBPM tempo/key, Deezer BPM, the
+genre's typical tempo); library side = the host analysis of royalty-free tracks (Openverse,
+ccMixter, Jamendo with `order=popularity_week` and the trend tempo's `speed` class). See
+`music/rank.ts`: style words 0.35, beat-grid tempo fit (±4 % or half/double) 0.25, energy
+0.15, key compatibility (same, relative, Camelot neighbour) 0.10. CLAP audio-text embeddings
+were evaluated and not shipped yet: see the result notes (needs a RoBERTa tokenizer and the
+HTSAT mel front-end in TypeScript plus a 120–600 MB model under `~/.reelforge/models/clap`).
+Music stays royalty-free (CC0/PDM/BY) and never AI-generated; real trending songs are shown by
+name with a link to open them.
 
 ## Measured (ThinkPad T15, Ryzen 7 PRO 8840U)
 

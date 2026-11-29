@@ -27,12 +27,20 @@ describe('trend sources (recorded fixtures)', () => {
     expect(decodeXml('Men&apos;s &amp; <![CDATA[a<b]]> &#233;&#x41;')).toBe("Men's & a<b éA")
   })
 
-  it('Wikipedia: drops evergreen/meta pages', async () => {
-    const items = await wikipedia.fetch(fixtureCtx())
+  it('Wikipedia: per-country most read, evergreen/meta pages and other editions dropped', async () => {
+    const urls: string[] = []
+    const ctx = fixtureCtx({ region: 'IE' })
+    const get = ctx.get.bind(ctx)
+    const items = await wikipedia.fetch({ ...ctx, get: (u, o) => (urls.push(u), get(u, o)) })
+    expect(urls[0]).toContain('/top-per-country/IE/all-access/2026/11/19')
     const titles = items.map((i) => i.title)
+    expect(titles[0]).toBe('andy taylor (guitarist)')
+    expect(items[0]!.value).toBe(5900)
     expect(titles).not.toContain('main page')
-    expect(titles.some((t) => t.startsWith('special:'))).toBe(false)
-    expect(titles[0]).toBe('grand theft auto vi')
+    expect(titles.some((t) => /special:|wikipédia:|wikipedia:|メインページ/.test(t))).toBe(false)
+    // The global en.wikipedia shape still parses.
+    const global = parseWikipediaTop(fixture('wikipedia-top.json'))
+    expect(global[0]!.title).toBe('grand theft auto vi')
     expect(parseWikipediaTop('{}')).toEqual([])
   })
 
@@ -64,8 +72,13 @@ describe('trend sources (recorded fixtures)', () => {
     expect(youtube.disabledReason({ keys: {} })).toMatch(/YOUTUBE_API_KEY/)
     expect(reddit.disabledReason({ keys: {} })).toMatch(/REDDIT_CLIENT_ID/)
     const yt = await youtube.fetch(fixtureCtx({ keys: { youtube: 'k' } }))
-    expect(yt).toHaveLength(3)
+    // 3 most-popular videos + 2 songs from the Music category (the megamix is not a song).
+    expect(yt).toHaveLength(5)
     expect(yt[0]!.meta?.tags).toContain('photo dump')
+    expect(yt.filter((i) => i.kind === 'sound').map((i) => [i.title, i.meta?.artist])).toEqual([
+      ['Babydoll', 'Jamie Miller'],
+      ['Housewife', 'Tate McRae'],
+    ])
     const rd = await reddit.fetch(fixtureCtx({ keys: { redditId: 'a', redditSecret: 'b' } }))
     // Five subreddits served the same fixture; the untitled post is skipped.
     expect(rd).toHaveLength(15)
@@ -89,9 +102,9 @@ describe('trend sources (recorded fixtures)', () => {
 })
 
 describe.skipIf(!process.env.RF_LIVE_TRENDS)('live smoke (RF_LIVE_TRENDS=1)', () => {
-  it('keyless sources answer and parse', async () => {
-    const signal = AbortSignal.timeout(60_000)
-    const ctx = {
+  it('keyless sources answer and parse, per region', { timeout: 180_000 }, async () => {
+    const signal = AbortSignal.timeout(170_000)
+    const base = {
       get: async (url: string) => {
         const res = await fetch(url, { headers: { 'user-agent': 'ReelForge test' }, signal })
         if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`)
@@ -100,13 +113,22 @@ describe.skipIf(!process.env.RF_LIVE_TRENDS)('live smoke (RF_LIVE_TRENDS=1)', ()
       fetch,
       signal,
       now: new Date(),
-      region: 'US',
       keys: {},
     }
-    for (const src of [googleTrends, wikipedia, appleMusic, deezer]) {
-      const items = await src.fetch(ctx)
-      console.warn(`${src.id}: ${items.length} items, e.g. ${items[0]?.title}`)
-      expect(items.length).toBeGreaterThan(3)
-    }
+    const keyless = ALL_SOURCES.filter((s) => !s.disabledReason({ keys: {} }) && !s.optIn)
+    const failures: string[] = []
+    for (const src of keyless)
+      for (const region of src.regional ? ['IE', 'GB', 'US'] : ['GLOBAL']) {
+        if (src.supports && !src.supports(region)) continue
+        try {
+          const items = await src.fetch({ ...base, region })
+          console.warn(`${src.id}@${region}: ${items.length} items, e.g. ${items[0]?.title}`)
+          if (items.length < 3) failures.push(`${src.id}@${region}: ${items.length} items`)
+        } catch (err) {
+          failures.push(`${src.id}@${region}: ${(err as Error).message}`)
+        }
+      }
+    // Public feeds rate-limit now and then (Google News answers 429 to bursts): allow one.
+    expect(failures).toHaveLength(Math.min(failures.length, 1))
   })
 })

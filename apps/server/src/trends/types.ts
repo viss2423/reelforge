@@ -9,6 +9,36 @@ export type SignalKind =
   | 'aesthetic' // a look / colour word ("y2k", "pastel", "neon")
   | 'caption' // a caption-style cue ("lowercase", "word by word", "karaoke")
 
+/** Creator niches a topic or sound can belong to (Settings → Trends → My niches). */
+export const NICHES = [
+  'fitness',
+  'food',
+  'travel',
+  'fashion',
+  'tech',
+  'comedy',
+  'beauty',
+  'gaming',
+  'music',
+  'lifestyle',
+] as const
+export type Niche = (typeof NICHES)[number]
+
+/** Where an item is in its life on the charts (Virlo-style creator labels). */
+export type Lifecycle = 'new' | 'rising' | 'peaking' | 'steady' | 'fading'
+
+export interface SignalMeta {
+  artist?: string
+  bpm?: number
+  genre?: string
+  /** Musical key ("C#m", "F") when an enrichment source knows it. */
+  key?: string
+  /** Genre/mood tags (Last.fm). */
+  tags?: string[]
+  /** A page where the real song can be opened (Spotify track, Apple, Deezer…). */
+  link?: string
+}
+
 export interface TrendSignal {
   kind: SignalKind
   /** Normalised lower-case text ("photo dump", "#fyp" → "fyp"). */
@@ -17,7 +47,13 @@ export interface TrendSignal {
   weight: number
   /** Source ids that reported it (filled by aggregation). */
   sources: string[]
-  meta?: { artist?: string; bpm?: number; genre?: string }
+  meta?: SignalMeta
+  /** Niches it belongs to (topic/sound/hashtag). */
+  niches?: Niche[]
+  /** Source-reported growth per day (0.12 = +12 %/day), when a source gives one. */
+  growth?: number
+  /** Source-reported rank change since the previous chart (positive = climbing). */
+  climb?: number
 }
 
 /** Raw observation from one source before extraction. */
@@ -29,7 +65,26 @@ export interface SourceItem {
   /** 0..1 rank strength (1 = top of the chart). */
   weight: number
   kind: 'topic' | 'video' | 'post' | 'sound'
-  meta?: { artist?: string; bpm?: number; genre?: string; tags?: string[] }
+  meta?: SignalMeta & { tags?: string[] }
+  /** Raw metric the source ranks by (streams, searches, views, posts). */
+  value?: number
+  /** Value change per day as a fraction of value (kworb Δstreams/streams…). */
+  growth?: number
+  /** Rank change since the previous chart (kworb "P+"), positive = up. */
+  climb?: number
+  /** Category the source assigned ("politics", "sports"…), used by the reel filter. */
+  category?: string
+}
+
+export interface SourceKeys {
+  youtube?: string | undefined
+  redditId?: string | undefined
+  redditSecret?: string | undefined
+  lastfm?: string | undefined
+  getsongbpm?: string | undefined
+  pinterest?: string | undefined
+  instagramToken?: string | undefined
+  instagramUserId?: string | undefined
 }
 
 export interface SourceContext {
@@ -42,21 +97,28 @@ export interface SourceContext {
   fetch: typeof fetch
   signal: AbortSignal
   now: Date
+  /** ISO 3166-1 alpha-2 country this call is for ("IE"), or "GLOBAL" for global sources. */
   region: string
   /** Optional credentials from config (never logged). */
-  keys: {
-    youtube?: string | undefined
-    redditId?: string | undefined
-    redditSecret?: string | undefined
-  }
+  keys: SourceKeys
 }
 
 /** A pluggable signal source. */
 export interface TrendSource {
   id: string
   name: string
+  /** How often the source is worth asking (its own cadence; see README "Freshness"). */
+  ttlMs: number
+  /** Fetched once per configured region (else once, region "GLOBAL"). */
+  regional: boolean
+  /** Off unless the owner switches it on (opt-in sources). */
+  optIn?: boolean
+  /** Attribution the UI shows next to its data (required by some terms). */
+  credit?: { label: string; url: string }
   /** Why it is off (missing key…), or undefined when usable. */
   disabledReason(ctx: Pick<SourceContext, 'keys'>): string | undefined
+  /** Region codes it supports (others are skipped); undefined = any. */
+  supports?(region: string): boolean
   fetch(ctx: SourceContext): Promise<SourceItem[]>
 }
 
@@ -68,4 +130,12 @@ export interface SourceStatus {
   ms?: number
   error?: string
   checkedAt?: string
+  /** Regions it was fetched for. */
+  regions?: string[]
+  /** Next time it is due (ISO). */
+  nextAt?: string
+  /** Switched off in Settings → Trends. */
+  off?: boolean
+  optIn?: boolean
+  credit?: { label: string; url: string }
 }

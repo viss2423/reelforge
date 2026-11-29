@@ -4,7 +4,15 @@
  * cues). Pure and deterministic; the lexicons below are the engine's vocabulary and the
  * same words pack items are tagged with, which is what makes ranking work without an LLM.
  */
-import type { SignalKind, SourceItem, TrendSignal } from './types.ts'
+import { classifyTopic, nichesOf } from './classify.ts'
+import {
+  NICHES,
+  type Niche,
+  type SignalKind,
+  type SignalMeta,
+  type SourceItem,
+  type TrendSignal,
+} from './types.ts'
 
 /** Canonical phrase → pattern (matched on normalised text). */
 type Lexicon = ReadonlyArray<readonly [string, RegExp]>
@@ -106,6 +114,13 @@ export const SOURCE_WEIGHT: Record<string, number> = {
   'apple-music': 1,
   deezer: 1,
   calendar: 0.5,
+  kworb: 1.1,
+  lastfm: 0.7,
+  'google-news': 0.5,
+  bluesky: 0.5,
+  mastodon: 0.4,
+  pinterest: 0.8,
+  instagram: 1.3,
 }
 
 /** Lower-case, accents stripped, punctuation → spaces, whitespace collapsed. */
@@ -153,72 +168,133 @@ interface Acc {
   text: string
   weight: number
   sources: Set<string>
-  meta: NonNullable<TrendSignal['meta']>
+  meta: SignalMeta
+  niches: Set<Niche>
+  growth?: number
+  climb?: number
 }
 
 /** A song title without "(feat. …)" / " - Remix" noise, for cross-chart matching. */
 export const soundKey = (title: string): string =>
   normalize(title.replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/\s+-\s+.*$/, ''))
 
+/** One source's items for one region; `factor` scales them (region weight). */
+export interface SourceBatch {
+  source: string
+  items: readonly SourceItem[]
+  factor?: number
+}
+
+export interface Extraction {
+  signals: TrendSignal[]
+  /** Topics dropped as not reel material, with the reason (politics, deals…). */
+  filtered: Array<{ text: string; reason: string; source: string }>
+}
+
+const maxOf = (a: number | undefined, b: number | undefined): number | undefined =>
+  a === undefined ? b : b === undefined ? a : Math.max(a, b)
+
 /**
  * Turns per-source items into ranked signals. Weights add up across sources (a song charting
- * on two services beats one charting on one) and are normalised to 0..1 per kind.
+ * on two services beats one charting on one) and are normalised to 0..1 per kind. Topics
+ * that are not reel material (politics, crime, injuries, deals…) are filtered out.
  */
-export const extractSignals = (
-  bySource: ReadonlyArray<{ source: string; items: readonly SourceItem[] }>,
-  now: Date,
-): TrendSignal[] => {
+export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Extraction => {
   const acc = new Map<string, Acc>()
+  const filtered: Extraction['filtered'] = []
   const add = (
     kind: SignalKind,
     text: string,
     weight: number,
     source: string,
-    meta?: TrendSignal['meta'],
+    extra: {
+      meta?: SignalMeta | undefined
+      niches?: readonly Niche[]
+      growth?: number | undefined
+      climb?: number | undefined
+    } = {},
   ): void => {
     if (!text || weight <= 0) return
     const key = `${kind}:${text}`
     let a = acc.get(key)
     if (!a) {
-      a = { kind, text, weight: 0, sources: new Set(), meta: {} }
+      a = { kind, text, weight: 0, sources: new Set(), meta: {}, niches: new Set() }
       acc.set(key, a)
     }
     a.weight += weight
     a.sources.add(source)
-    if (meta?.artist && !a.meta.artist) a.meta.artist = meta.artist
-    if (meta?.genre && !a.meta.genre) a.meta.genre = meta.genre
-    if (meta?.bpm && !a.meta.bpm) a.meta.bpm = meta.bpm
+    const m = extra.meta
+    if (m?.artist && !a.meta.artist) a.meta.artist = m.artist
+    if (m?.genre && !a.meta.genre) a.meta.genre = m.genre
+    if (m?.bpm && !a.meta.bpm) a.meta.bpm = m.bpm
+    if (m?.key && !a.meta.key) a.meta.key = m.key
+    if (m?.link && !a.meta.link) a.meta.link = m.link
+    if (m?.tags?.length && !a.meta.tags?.length) a.meta.tags = m.tags.slice(0, 8)
+    for (const n of extra.niches ?? []) a.niches.add(n)
+    a.growth = maxOf(a.growth, extra.growth)
+    a.climb = maxOf(a.climb, extra.climb)
   }
 
-  for (const { source, items } of bySource) {
-    const sw = SOURCE_WEIGHT[source] ?? 0.7
+  for (const { source, items, factor = 1 } of bySource) {
+    const sw = (SOURCE_WEIGHT[source] ?? 0.7) * factor
     for (const item of items) {
       const w = Math.max(0, Math.min(1, item.weight)) * sw
+      const velocity = { growth: item.growth, climb: item.climb }
       if (item.kind === 'sound') {
-        add('sound', soundKey(item.title), w, source, {
+        const meta: SignalMeta = {
           ...(item.meta?.artist ? { artist: item.meta.artist } : {}),
           ...(item.meta?.genre ? { genre: item.meta.genre } : {}),
           ...(item.meta?.bpm ? { bpm: item.meta.bpm } : {}),
+          ...(item.meta?.key ? { key: item.meta.key } : {}),
+          ...(item.meta?.link ? { link: item.meta.link } : {}),
+        }
+        add('sound', soundKey(item.title), w, source, {
+          meta,
+          niches: ['music', ...nichesOf(item.meta?.genre ?? '')],
+          ...velocity,
         })
         continue
       }
       const raw = `${item.title} ${item.text ?? ''} ${(item.meta?.tags ?? []).map((t) => `#${t.replace(/\s+/g, '')}`).join(' ')}`
       const text = normalize(raw)
-      if (item.kind === 'topic') add('topic', normalize(item.title), w, source)
-      for (const tag of hashtags(raw)) add('hashtag', tag, w, source)
+      if (item.kind === 'topic') {
+        const verdict = classifyTopic(item.title, item.text ?? '', item.category)
+        if (!verdict.reelable) {
+          filtered.push({
+            text: normalize(item.title),
+            reason: verdict.reason ?? 'filtered',
+            source,
+          })
+          continue
+        }
+        add('topic', normalize(item.title), w * verdict.factor, source, {
+          niches: verdict.niches,
+          ...velocity,
+        })
+      }
+      for (const tag of hashtags(raw))
+        add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
       for (const f of lexiconHits(FORMATS, text)) add('format', f, w, source)
       for (const f of lexiconHits(AESTHETICS, text)) add('aesthetic', f, w, source)
       for (const f of lexiconHits(CAPTION_CUES, text)) add('caption', f, w * 0.8, source)
     }
   }
   for (const moment of SEASONAL[now.getMonth()] ?? []) {
-    add('topic', moment, SOURCE_WEIGHT.calendar ?? 0.5, 'calendar')
+    add('topic', moment, SOURCE_WEIGHT.calendar ?? 0.5, 'calendar', { niches: nichesOf(moment) })
     for (const a of lexiconHits(AESTHETICS, moment)) add('aesthetic', a, 0.5, 'calendar')
   }
 
+  // A topic that is a charting artist ("duran duran" on Wikipedia) is music.
+  const artists = new Set(
+    [...acc.values()]
+      .filter((a) => a.kind === 'sound' && a.meta.artist)
+      .flatMap((a) => a.meta.artist!.split(/,|&| x | feat\.? /i).map((x) => normalize(x))),
+  )
+  for (const a of acc.values()) if (a.kind === 'topic' && artists.has(a.text)) a.niches.add('music')
+
   const max = new Map<SignalKind, number>()
   for (const a of acc.values()) max.set(a.kind, Math.max(max.get(a.kind) ?? 0, a.weight))
-  return [...acc.values()]
+  const signals = [...acc.values()]
     .map((a) => {
       const s: TrendSignal = {
         kind: a.kind,
@@ -227,12 +303,20 @@ export const extractSignals = (
         sources: [...a.sources].sort(),
       }
       if (Object.keys(a.meta).length) s.meta = a.meta
+      if (a.niches.size) s.niches = NICHES.filter((n) => a.niches.has(n))
+      if (a.growth !== undefined) s.growth = a.growth
+      if (a.climb !== undefined) s.climb = a.climb
       return s
     })
     .sort(
       (x, y) => y.weight - x.weight || x.kind.localeCompare(y.kind) || x.text.localeCompare(y.text),
     )
+  return { signals, filtered }
 }
+
+/** Signals only (see `extractDetailed`). */
+export const extractSignals = (bySource: readonly SourceBatch[], now: Date): TrendSignal[] =>
+  extractDetailed(bySource, now).signals
 
 /** The top `n` signals of a kind. */
 export const topOf = (
