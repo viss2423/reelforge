@@ -106,7 +106,8 @@ test('auto zoom: punch-ins on the key words, saved to the host', async ({ paired
   await expect
     .poll(async () => mainOf(await getProject(page))[0]?.autoZoom, { timeout: 30_000 })
     .toEqual({ intensity: 0.5 })
-  expect(mainOf(await getProject(page))[0]!.transform.scale.keyframes.length).toBe(8)
+  // The two key words are 1.25 s apart: thinned to one punch (in, peak, hold, out).
+  expect(mainOf(await getProject(page))[0]!.transform.scale.keyframes.length).toBe(4)
 })
 
 test('transcript: remove the filler and delete words (ripple cut)', async ({
