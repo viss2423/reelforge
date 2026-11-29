@@ -14,7 +14,8 @@
  * Env: `REELFORGE_LLM_MODEL` (file name or absolute path) overrides the active model,
  * `REELFORGE_LLM_DEVICE=cpu` forces CPU inference, `REELFORGE_LLM_SERVER` (absolute path)
  * overrides the runtime, `REELFORGE_LLM_SPEC=off` disables speculative decoding,
- * `REELFORGE_LLM_SMALL=off` keeps every task on the main model.
+ * `REELFORGE_LLM_SMALL=on` sends caption emphasis to an installed Qwen3.5-2B (opt-in: its
+ * A/B against the 4B did not show a clear win on this host, and it drifts languages).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -168,14 +169,14 @@ export const findLlmInstall = (
 }
 
 /**
- * The small model for simple index tasks (its own short-lived instance), or undefined —
- * callers then use the main model.
+ * The small model for simple index tasks (its own short-lived instance) when enabled with
+ * `REELFORGE_LLM_SMALL=on` and installed, else undefined — callers then use the main model.
  */
 export const findSmallLlmInstall = (
   paths: Pick<DataPaths, 'bin' | 'models'>,
   env: NodeJS.ProcessEnv = process.env,
 ): LlmInstall | undefined => {
-  if (env.REELFORGE_LLM_SMALL === 'off') return undefined
+  if (env.REELFORGE_LLM_SMALL !== 'on') return undefined
   const main = findLlmInstall(paths, env)
   if (!main) return undefined
   let files: string[]

@@ -12,6 +12,8 @@ import {
   tokensToWords,
   type JointStep,
 } from '../../src/ai/transcribe/parakeet.ts'
+import { wantsParakeet } from '../../src/ai/transcribe/index.ts'
+import { guessLanguage, judgeParakeet } from '../../src/ai/transcribe/lang.ts'
 import { makeTempDir } from './helpers.ts'
 
 const tmp = makeTempDir('parakeet')
@@ -137,5 +139,40 @@ describe('parakeet helpers', () => {
     expect(b.at(-1)![1]).toBe(samples.length)
     for (let k = 1; k < b.length; k++) expect(b[k]![0]).toBe(b[k - 1]![1])
     expect(chunkBounds(new Float32Array(10 * sr), sr, 75, 15)).toEqual([[0, 10 * sr]])
+  })
+})
+
+describe('engine routing and transcript judging', () => {
+  it('uses Parakeet for its languages and auto, unless a whisper model/backend is asked for', () => {
+    expect(wantsParakeet({}, true)).toBe(true)
+    expect(wantsParakeet({ language: 'de' }, true)).toBe(true)
+    expect(wantsParakeet({ language: 'ja' }, true)).toBe(false)
+    expect(wantsParakeet({ language: 'en', model: 'base' }, true)).toBe(false)
+    expect(wantsParakeet({ backend: 'hybrid' }, true)).toBe(false)
+    expect(wantsParakeet({}, false)).toBe(false)
+    expect(wantsParakeet({ backend: 'parakeet', language: 'ja' }, false)).toBe(true)
+  })
+
+  it('guesses the language from function words', () => {
+    const say = (s: string) => s.split(' ')
+    expect(guessLanguage(say('this is the thing that you want and it is good')).language).toBe('en')
+    expect(guessLanguage(say('das ist nicht der Weg und ich bin auch mit dabei')).language).toBe(
+      'de',
+    )
+    expect(
+      guessLanguage(say('el vuelo es más barato que la otra opción para todos')).language,
+    ).toBe('es')
+    expect(guessLanguage(say('xq zlorp vint bralk')).language).toBeUndefined()
+  })
+
+  it('distrusts long, low-confidence or unrecognisable transcripts only', () => {
+    const words = (text: string, confidence: number) =>
+      text.split(' ').map((t) => ({ text: t, confidence }))
+    const en = 'this is the thing that you want and it is good for you'
+    expect(judgeParakeet(words(en, 0.9))).toMatchObject({ trusted: true, language: 'en' })
+    expect(judgeParakeet(words(en, 0.3)).trusted).toBe(false)
+    expect(judgeParakeet(words('ka ra mo shi ta na ni ko re so', 0.8)).trusted).toBe(false)
+    // Too short to judge.
+    expect(judgeParakeet(words('ka ra mo', 0.2)).trusted).toBe(true)
   })
 })
