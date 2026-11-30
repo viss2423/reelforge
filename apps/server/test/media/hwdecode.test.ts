@@ -27,7 +27,14 @@ const CI_STDERR = `Device creation failed: -1313558101.
 Error opening output file pipe:1.
 Error opening output files: Unknown error occurred`
 
-const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
+type LogFn = (obj: unknown, msg?: string) => void
+type Probe = (ffmpeg: string, args: string[]) => Promise<unknown>
+const log = {
+  info: vi.fn<LogFn>(),
+  warn: vi.fn<LogFn>(),
+  error: vi.fn<LogFn>(),
+  debug: vi.fn<LogFn>(),
+}
 
 // Independent of how the suite itself was started (e.g. REELFORGE_HWACCEL=off).
 beforeEach(() => {
@@ -59,7 +66,7 @@ describe('probe', () => {
   })
 
   it('a working device (the owner’s 780M) keeps hardware decode on', async () => {
-    const runProbe = vi.fn(async () => undefined)
+    const runProbe = vi.fn<Probe>(async () => undefined)
     const p = await probeHwDecode('ffmpeg-ok', { platform: 'win32', env: {}, runProbe })
     expect(p).toEqual({ api: 'd3d11va' })
     expect(runProbe).toHaveBeenCalledWith('ffmpeg-ok', hwDecodeProbeArgs('d3d11va'))
@@ -69,7 +76,7 @@ describe('probe', () => {
   })
 
   it('no device (CI runner, VM, session 0) → software, with the reason', async () => {
-    const runProbe = vi.fn(async () => {
+    const runProbe = vi.fn<Probe>(async () => {
       throw Object.assign(new Error('ffmpeg failed'), {
         stderr: 'Device creation failed: -1313558101.',
       })
@@ -94,7 +101,7 @@ describe('probe', () => {
   })
 
   it('skips the probe when FFmpeg lacks the API or it is turned off', async () => {
-    const runProbe = vi.fn(async () => undefined)
+    const runProbe = vi.fn<Probe>(async () => undefined)
     expect(
       await probeHwDecode('ffmpeg-noapi', {
         platform: 'win32',
@@ -155,18 +162,18 @@ describe('runtime fallback', () => {
     // Later runs don't even try.
     expect(hwaccelInputArgs('d3d11va', 'win32')).toEqual([])
     expect(activeHwDecode('d3d11va')).toBeUndefined()
-    const runProbe = vi.fn(async () => undefined)
+    const runProbe = vi.fn<Probe>(async () => undefined)
     await probeHwDecode('ffmpeg-later', { platform: 'win32', env: {}, runProbe })
     expect(await analysisHwaccelArgs('ffmpeg-later', 'win32')).toEqual([])
   })
 
   it('does not retry other failures, or runs that were already in software', async () => {
-    const other = vi.fn(async () => {
+    const other = vi.fn<() => Promise<never>>(async () => {
       throw new ToolError('ffmpeg', 1, ['moov atom not found'])
     })
     await expect(withHwDecodeFallback(['-hwaccel', 'd3d11va'], other, log)).rejects.toThrow(/moov/)
     expect(other).toHaveBeenCalledTimes(1)
-    const soft = vi.fn(async () => {
+    const soft = vi.fn<() => Promise<never>>(async () => {
       throw new ToolError('ffmpeg', 1, CI_STDERR.split('\n'))
     })
     await expect(withHwDecodeFallback([], soft, log)).rejects.toThrow(/Device creation/)
@@ -178,7 +185,7 @@ describe('runtime fallback', () => {
 describe('REELFORGE_HWACCEL=broken (test override)', () => {
   it('turns every -hwaccel into a device that cannot be created', async () => {
     vi.stubEnv('REELFORGE_HWACCEL', 'broken')
-    const runProbe = vi.fn(async () => undefined)
+    const runProbe = vi.fn<Probe>(async () => undefined)
     expect(await probeHwDecode('ffmpeg-b', { platform: 'win32', runProbe })).toEqual({
       api: 'd3d11va',
     })

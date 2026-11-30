@@ -2,7 +2,7 @@
  * Child-process helpers shared by the AI jobs: cancellation via AbortSignal, line-oriented
  * stderr parsing, bounded diagnostic tails and raw stdout streaming (no buffering).
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { killTree } from '../media/kill.ts'
 

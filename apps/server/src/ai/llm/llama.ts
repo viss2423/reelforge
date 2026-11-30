@@ -36,7 +36,6 @@ export const freePort = (): Promise<number> =>
     })
   })
 
-
 /** Kills a llama-server left behind by a crashed previous run (only if it IS llama-server). */
 export const killOrphan = async (pidFile: string): Promise<void> => {
   let pid: number

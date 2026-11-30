@@ -102,7 +102,8 @@ afterEach(() => {
     /does not match schema/.test(String(c[0])),
   )
   consoleError.mockRestore()
-  expect(mismatches.map((c) => String(c[0]))).toEqual([])
+  if (mismatches.length > 0)
+    throw new Error(`API fixture out of date: ${mismatches.map((c) => String(c[0])).join('; ')}`)
 })
 
 const renderAt = (path: string) => {

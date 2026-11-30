@@ -1,6 +1,6 @@
 import type { ExportSettings, Job } from '@reelforge/core'
 import { CircleAlert, Clapperboard, Cpu, X, Zap } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/api/index.ts'
 import { useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -63,7 +63,7 @@ function Poster() {
 
 /** Export settings → live progress (WebSocket-driven) → download / share. */
 export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [settings, setSettings] = useState<ExportSettings>(loadExportSettings)
+  const [chosen, setSettings] = useState<ExportSettings>(loadExportSettings)
   const [jobId, setJobId] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   const job = useJobs((l) => (jobId ? l.find((j) => j.id === jobId) : undefined)).data
@@ -72,12 +72,19 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const duration = useDuration()
   const projectFps = useFps()
   const projectName = useProjectName()
-  const fps = settings.fps ?? projectFps
-  const gpu = system.data?.hwEncoders?.[settings.codec]
   // Hosts report their FFmpeg's CPU encoders (older ones don't: assume all three).
   const sw = system.data?.swEncoders
+  const hwEnc = system.data?.hwEncoders
   const cpuCan = (c: ExportSettings['codec']) => !sw || !!sw[c]
-  const encodable = (c: ExportSettings['codec']) => cpuCan(c) || !!system.data?.hwEncoders?.[c]
+  const encodable = (c: ExportSettings['codec']) => cpuCan(c) || !!hwEnc?.[c]
+  // A remembered codec this host can't encode (another host, a smaller FFmpeg build) → H.264.
+  const chosenOk = !sw || !!sw[chosen.codec] || !!hwEnc?.[chosen.codec]
+  const settings = useMemo<ExportSettings>(
+    () => (chosenOk ? chosen : { ...chosen, codec: 'h264' }),
+    [chosen, chosenOk],
+  )
+  const fps = settings.fps ?? projectFps
+  const gpu = hwEnc?.[settings.codec]
   const estimate = estimateExportBytes(settings, fps, duration)
 
   // After picking or previewing a trending sound the creator adds it in Instagram: "No music" is the
@@ -92,11 +99,6 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
     ? QUICK_FPS
     : [...QUICK_FPS, projectFps].toSorted((x, y) => x - y)
 
-  // A remembered codec this host can't encode (another host, a smaller FFmpeg build) → H.264.
-  const codecOk = encodable(settings.codec)
-  useEffect(() => {
-    if (system.isSuccess && !codecOk) setSettings((s) => ({ ...s, codec: 'h264' }))
-  }, [system.isSuccess, codecOk])
   // Remembered as you go, so the top bar's quality chip always shows the current choice.
   useEffect(() => saveExportSettings(settings), [settings])
   // While this dialog shows the job, the global "Export ready" toast stays quiet.
