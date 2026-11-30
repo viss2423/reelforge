@@ -1,6 +1,6 @@
 import type { Asset } from '@reelforge/core'
 import { Check, Flame, ImagePlus, Music } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
 import { useAssets, useCreateProject, usePacks, useTrends } from '@/api/queries.ts'
@@ -10,7 +10,7 @@ import { FileButton } from '@/components/FileButton.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
 import { toast } from '@/components/Toast.tsx'
-import { registerPackFonts, textPreviewStyle } from '@/editor/panels/textPreview.ts'
+import { PackText } from '@/editor/panels/PackText.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatDuration } from '@/lib/format.ts'
 import { listTemplates, type TemplateEntry } from '@/lib/packs.ts'
@@ -42,7 +42,6 @@ export function TemplatePoster({
   children?: ReactNode
 }) {
   const packs = usePacks()
-  useEffect(() => registerPackFonts(packs.data), [packs.data])
   const { template } = entry
   const look = useMemo(
     () => templateLook(template, packs.data, entry.trend),
@@ -54,20 +53,22 @@ export function TemplatePoster({
       style={{ backgroundImage: look.background }}
     >
       <div className="absolute inset-x-2 top-[40%] flex -translate-y-1/2 justify-center">
-        <span
-          aria-hidden
+        <PackText
+          textStyle={look.style}
+          scale={scale}
+          fallback={FALLBACK_HOOK}
+          ariaHidden
           className="line-clamp-4 max-w-full"
-          style={look.style ? textPreviewStyle(look.style, scale) : FALLBACK_HOOK}
         >
           {look.hook}
-        </span>
+        </PackText>
       </div>
       {children}
     </div>
   )
 }
 
-/** A template tile: poster, "New today"/"Hot" pill, clip count and length as glass chips. */
+/** A template tile: poster, "New today"/"Hot" pill, clip count and length as scrim chips. */
 export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick: () => void }) {
   const { template } = entry
   return (
@@ -82,17 +83,17 @@ export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick
         className="transition-opacity duration-100 group-active:opacity-80"
       >
         {entry.fresh ? (
-          <span className="glass absolute top-1.5 left-1.5 rounded-sm px-1.5 py-0.5 text-label font-medium">
+          <span className="scrim absolute top-1.5 left-1.5 rounded-sm px-1.5 py-0.5 text-label font-medium">
             New today
           </span>
         ) : (
           template.trendScore >= 80 && (
-            <span className="glass absolute top-1.5 left-1.5 flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-label font-medium">
+            <span className="scrim absolute top-1.5 left-1.5 flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-label font-medium">
               <Flame size={11} aria-hidden /> Hot
             </span>
           )
         )}
-        <span className="glass absolute right-1.5 bottom-1.5 rounded-sm px-1.5 py-0.5 text-label font-medium tabular-nums">
+        <span className="scrim absolute right-1.5 bottom-1.5 rounded-sm px-1.5 py-0.5 text-label font-medium tabular-nums">
           {template.slots.length} clips · {formatDuration(entry.duration)}
         </span>
       </TemplatePoster>

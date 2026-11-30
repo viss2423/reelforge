@@ -362,13 +362,17 @@
   }
 }
 
-/* Translucent control floating over the video (small elements only: backdrop blur). */
-@utility glass {
-  background-color: rgb(0 0 0 / 0.45);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+/*
+ * Dark chip over artwork that repeats in lists (template cards). No backdrop blur here: each
+ * backdrop-filter is its own compositing layer, and a rail of ~90 of them stopped WebKit
+ * producing frames at all on software-rendered machines (requestAnimationFrame never fired).
+ * Keep backdrop blur (shell-glass) to the few controls floating over the video.
+ */
+@utility scrim {
+  background-color: rgb(0 0 0 / 0.55);
   color: #ffffff;
 }
+/* Translucent control floating over the video (a few small elements only: backdrop blur). */
 @utility shell-glass {
   background-color: rgb(0 0 0 / 0.45);
   -webkit-backdrop-filter: blur(12px);

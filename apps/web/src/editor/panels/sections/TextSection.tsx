@@ -4,10 +4,10 @@
  */
 import type { TextClip, TextPreset, TextStyle } from '@reelforge/core'
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react'
-import { useEffect } from 'react'
+import { useRef } from 'react'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { Slider } from '@/components/Slider.tsx'
-import type { Packs } from '@/api/schemas.ts'
+import { useNearViewport, usePackFont } from '@/lib/packFontLoader.ts'
 import { usePacksData } from '../hooks.ts'
 import { catalog, fontFamilies, type CatalogItem } from '../model/catalog.ts'
 import { edit, gesture } from '../model/commands.ts'
@@ -18,7 +18,8 @@ import {
   setText,
   setTextStyle,
 } from '../model/edits.ts'
-import { FALLBACK_FAMILIES, registerPackFonts, textPreviewStyle } from '../textPreview.ts'
+import { PackText } from '../PackText.tsx'
+import { FALLBACK_FAMILIES } from '../textPreview.ts'
 import {
   Advanced,
   Gallery,
@@ -33,11 +34,6 @@ import {
 /** Tile scale: canvas px → tile px for a ~96 px wide tile. */
 const TILE_SCALE = 0.22
 
-/** Registers pack fonts once packs are known (tiles render in the real typefaces). */
-export const usePackFonts = (packs: Packs | undefined): void => {
-  useEffect(() => registerPackFonts(packs), [packs])
-}
-
 /** Trending text presets; `onPick` either restyles a clip or inserts new text. */
 export function TextPresetGallery({
   selectedRef,
@@ -47,7 +43,6 @@ export function TextPresetGallery({
   onPick: (preset: CatalogItem<TextPreset>) => void
 }) {
   const packs = usePacksData()
-  usePackFonts(packs)
   const presets = catalog(packs, 'textPresets')
   if (presets.length === 0) return null
   return (
@@ -63,12 +58,13 @@ export function TextPresetGallery({
           {p.thumbPath ? (
             <PackThumb path={p.thumbPath} />
           ) : (
-            <span
+            <PackText
+              textStyle={p.item.style}
+              scale={TILE_SCALE}
               className="max-w-full px-1 text-center"
-              style={textPreviewStyle(p.item.style, TILE_SCALE)}
             >
               {p.item.sampleText}
-            </span>
+            </PackText>
           )}
         </Tile>
       ))}
@@ -91,7 +87,6 @@ function FontPicker({
   onPick: (family: string, weights: number[]) => void
 }) {
   const packs = usePacksData()
-  usePackFonts(packs)
   const families = fontFamilies(packs)
   const list = families.length
     ? families
@@ -99,23 +94,47 @@ function FontPicker({
   return (
     <div role="radiogroup" aria-label="Font" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
       {list.map((f) => (
-        <button
+        <FontOption
           key={f.family}
-          type="button"
-          role="radio"
-          aria-checked={style.fontFamily === f.family}
-          onClick={() => onPick(f.family, f.weights)}
-          className={
-            style.fontFamily === f.family
-              ? 'h-11 shrink-0 rounded-xl border-2 border-accent bg-surface-2 px-3 text-base whitespace-nowrap'
-              : 'h-11 shrink-0 rounded-xl border-2 border-transparent bg-surface-2 px-3 text-base whitespace-nowrap'
-          }
-          style={{ fontFamily: `"${f.family}", system-ui, sans-serif` }}
-        >
-          {f.family}
-        </button>
+          family={f.family}
+          checked={style.fontFamily === f.family}
+          onPick={() => onPick(f.family, f.weights)}
+        />
       ))}
     </div>
+  )
+}
+
+/** One font in the picker, its label drawn in that typeface once it scrolls near view. */
+function FontOption({
+  family,
+  checked,
+  onPick,
+}: {
+  family: string
+  checked: boolean
+  onPick: () => void
+}) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const packs = usePacksData()
+  const near = useNearViewport(ref)
+  const ready = usePackFont(packs, { family, weight: 400, italic: false }, near)
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      onClick={onPick}
+      className={
+        checked
+          ? 'h-11 shrink-0 rounded-xl border-2 border-accent bg-surface-2 px-3 text-base whitespace-nowrap'
+          : 'h-11 shrink-0 rounded-xl border-2 border-transparent bg-surface-2 px-3 text-base whitespace-nowrap'
+      }
+      style={{ fontFamily: ready ? `"${family}", system-ui, sans-serif` : 'system-ui, sans-serif' }}
+    >
+      {family}
+    </button>
   )
 }
 

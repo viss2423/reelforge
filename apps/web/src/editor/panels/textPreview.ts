@@ -1,31 +1,18 @@
 /**
- * CSS previews of text/caption styles for gallery tiles and the font list. Pack fonts are
- * registered with the document once as FontFace objects: registering is free, and the
- * browser downloads a face only when a tile actually renders text in it.
+ * CSS previews of text/caption styles for gallery tiles, template cards and the font list.
+ * Pack fonts load on demand (see `lib/packFontLoader.ts`): a preview renders in the system
+ * font until its own face has loaded, so pass `fontReady` from `usePackFont`.
  */
 import type { TextStyle } from '@reelforge/core'
 import type { CSSProperties } from 'react'
-import { api } from '@/api/index.ts'
-import type { Packs } from '@/api/schemas.ts'
+import type { FontRequest } from '@/lib/packFontLoader.ts'
 
-const registered = new Set<string>()
-
-/** Registers every pack font face (idempotent; no-op where FontFace is unavailable). */
-export const registerPackFonts = (packs: Packs | undefined): void => {
-  if (!packs || typeof FontFace === 'undefined' || typeof document === 'undefined') return
-  for (const f of packs.index.fonts) {
-    for (const file of f.files) {
-      if (registered.has(file.path)) continue
-      registered.add(file.path)
-      const face = new FontFace(f.family, `url("${api.packFileUrl(file.path)}")`, {
-        weight: String(file.weight),
-        style: file.italic ? 'italic' : 'normal',
-        display: 'swap',
-      })
-      document.fonts.add(face)
-    }
-  }
-}
+/** The pack face a style renders in. */
+export const fontRequestOf = (s: TextStyle): FontRequest => ({
+  family: s.fontFamily,
+  weight: s.fontWeight,
+  italic: s.italic,
+})
 
 /** Font families every install ships (shared convention), used before packs load. */
 export const FALLBACK_FAMILIES = [
@@ -48,10 +35,15 @@ export const FALLBACK_FAMILIES = [
 
 /**
  * Inline style approximating a TextStyle at `scale` (1 = canvas px). Stroke uses
- * paint-order so the outline sits behind the fill, as libass renders it.
+ * paint-order so the outline sits behind the fill, as libass renders it. Until
+ * `fontReady`, the family is left out (system font) so the browser doesn't fetch it.
  */
-export const textPreviewStyle = (s: TextStyle, scale: number): CSSProperties => ({
-  fontFamily: `"${s.fontFamily}", system-ui, sans-serif`,
+export const textPreviewStyle = (
+  s: TextStyle,
+  scale: number,
+  fontReady: boolean,
+): CSSProperties => ({
+  fontFamily: fontReady ? `"${s.fontFamily}", system-ui, sans-serif` : 'system-ui, sans-serif',
   fontWeight: s.fontWeight,
   fontStyle: s.italic ? 'italic' : 'normal',
   fontSize: Math.max(8, s.fontSize * scale),

@@ -17,8 +17,7 @@ import { catalog } from '../model/catalog.ts'
 import { edit, gesture, type GestureHandlers } from '../model/commands.ts'
 import { clamp } from '../model/draft.ts'
 import { applyCaptionStyle, setCaptionStyle, setCaptionsProps } from '../model/transcript.ts'
-import { usePackFonts } from '../sections/TextSection.tsx'
-import { textPreviewStyle } from '../textPreview.ts'
+import { PackText } from '../PackText.tsx'
 import {
   Advanced,
   Chips,
@@ -97,15 +96,14 @@ export function LanguageSelect({
 
 /** Preview of a caption style: three words, the middle one "spoken". */
 function CaptionSample({ style }: { style: CaptionStyle }) {
-  const base = textPreviewStyle(style.base, 0.2)
   return (
-    <span className="px-1 text-center" style={base}>
+    <PackText textStyle={style.base} scale={0.2} className="px-1 text-center">
       <span>THE </span>
       <span style={{ color: style.activeColor, backgroundColor: style.activeBackgroundColor }}>
         BEST
       </span>
       <span> PART</span>
-    </span>
+    </PackText>
   )
 }
 
@@ -117,7 +115,6 @@ function StyleGallery({
   onPick: (style: CaptionStyle, ref: string) => void
 }) {
   const packs = usePacksData()
-  usePackFonts(packs)
   const styles = catalog(packs, 'captionStyles')
   if (styles.length === 0) return null
   return (
