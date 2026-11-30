@@ -43,7 +43,11 @@ jobs:
       - run: node scripts/build-packs.mjs --check
       - run: pnpm lint
       - run: pnpm typecheck
+      # setup.test.ts resolves whisper.cpp releases through the GitHub API: unauthenticated calls
+      # share the runner IP's 60/h limit and fail with 403; the job token lifts it.
       - run: pnpm test
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: pnpm build
 
   e2e:
