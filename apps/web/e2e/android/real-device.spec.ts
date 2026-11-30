@@ -644,7 +644,7 @@ preview stats: ${JSON.stringify(await stats())}`)
   test('auto edit this project with the local LLM, variants to choose from', async () => {
     test.setTimeout(300_000)
     await openTool('ai')
-    await tapText('Make it a reel')
+    await tapText('Auto edit my clips')
     const t0 = Date.now()
     const outcome = await tab.waitFor<string>(
       'auto edit variants',
