@@ -73,14 +73,13 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const duration = useDuration()
   const projectFps = useFps()
   const projectName = useProjectName()
-  const support = codecSupport(system.data)
+  const support = useMemo(() => codecSupport(system.data), [system.data])
   const cpuCan = support.cpu
   const encodable = support.any
   // A remembered codec this host can't encode (another host, a smaller FFmpeg build) → H.264.
-  const chosenOk = encodable(chosen.codec)
   const settings = useMemo<ExportSettings>(
-    () => (chosenOk ? chosen : encodableSettings(chosen, support)),
-    [chosen, chosenOk],
+    () => encodableSettings(chosen, support),
+    [chosen, support],
   )
   const fps = settings.fps ?? projectFps
   const gpu = system.data?.hwEncoders?.[settings.codec]

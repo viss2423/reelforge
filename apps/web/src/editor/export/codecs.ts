@@ -11,9 +11,9 @@ type Encoders = Pick<SystemInfo, 'hwEncoders' | 'swEncoders'>
 
 export interface CodecSupport {
   /** A CPU encoder for the codec is compiled in. */
-  cpu(codec: Codec): boolean
+  cpu: (codec: Codec) => boolean
   /** The codec can be exported at all (CPU or GPU). */
-  any(codec: Codec): boolean
+  any: (codec: Codec) => boolean
 }
 
 export const codecSupport = (sys: Encoders | undefined): CodecSupport => {
