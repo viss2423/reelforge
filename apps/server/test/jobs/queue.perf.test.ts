@@ -3,7 +3,9 @@
  * so nothing else competes for the CPU or the disk while it measures.
  */
 import { afterEach, expect, it } from 'vitest'
+import { skipBecause } from '../ai/helpers.ts'
 import { makeQueue } from '../helpers.ts'
+import { perfSkipReason } from '../perf.ts'
 
 let cleanup: (() => Promise<void>) | undefined
 afterEach(async () => {
@@ -12,7 +14,7 @@ afterEach(async () => {
 })
 
 // Typically under 1 s on the host (enqueue, run and persist every job in SQLite).
-it('schedules thousands of jobs quickly', async () => {
+it.skipIf(skipBecause(perfSkipReason()))('schedules thousands of jobs quickly', async () => {
   let done = 0
   const q = await makeQueue([
     {

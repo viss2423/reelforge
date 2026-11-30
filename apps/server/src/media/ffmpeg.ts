@@ -10,6 +10,8 @@ import os from 'node:os'
 import { killTree } from './kill.ts'
 
 const STDERR_TAIL = 8 * 1024
+/** Longest a killed run waits for the process to exit before settling anyway. */
+const KILL_GRACE_MS = 5_000
 
 export class FfmpegError extends Error {
   readonly code: number | null
@@ -119,16 +121,27 @@ export const run = (
       if (err) reject(err)
       else resolve({ stdout: Buffer.concat(chunks), stderr })
     }
-    const onAbort = (): void => {
+    // Killed (abort/timeout): settle once FFmpeg has exited and released its output files,
+    // so callers can delete partial outputs (the Windows tree kill is asynchronous). Capped,
+    // in case the process can't be reaped.
+    let killedWith: Error | undefined
+    const killThenFinish = (err: Error): void => {
+      if (settled || killedWith) return
+      killedWith = err
       kill(child)
-      finish(abortError(signal!))
+      clearTimeout(timer)
+      timer = setTimeout(() => finish(err), KILL_GRACE_MS)
     }
+    const onAbort = (): void => killThenFinish(abortError(signal!))
     signal?.addEventListener('abort', onAbort, { once: true })
     if (opts.timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        kill(child)
-        finish(new FfmpegError(`${bin} timed out after ${opts.timeoutMs} ms`, null, stderr))
-      }, opts.timeoutMs)
+      timer = setTimeout(
+        () =>
+          killThenFinish(
+            new FfmpegError(`${bin} timed out after ${opts.timeoutMs} ms`, null, stderr),
+          ),
+        opts.timeoutMs,
+      )
     }
 
     child.stderr!.on('data', (c: Buffer) => {
@@ -150,9 +163,10 @@ export const run = (
         } else chunks.push(c)
       })
     }
-    child.once('error', (err) => finish(err))
+    child.once('error', (err) => finish(killedWith ?? err))
     child.once('close', (code) => {
-      if (code === 0) finish(undefined)
+      if (killedWith) finish(killedWith)
+      else if (code === 0) finish(undefined)
       else {
         const lastLine = stderr.trim().split('\n').slice(-3).join(' | ')
         finish(new FfmpegError(`${bin} exited with code ${code}: ${lastLine}`, code, stderr))

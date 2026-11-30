@@ -5,6 +5,10 @@
  * without NVIDIA GPUs, and AMF fails without a recent driver. So every candidate encodes a few
  * 256×256 frames (in parallel, with a timeout); only passing encoders are used. The result is
  * cached in settings keyed by FFmpeg path + version so later boots are instant.
+ *
+ * Hardware DECODE is probed the same way (media/hwdecode.ts: the device is created once, in
+ * parallel, per process, since the same machine may boot with or without a usable GPU), and
+ * the compiled-in CPU encoders are listed so no export asks for one this build lacks.
  */
 import { existsSync, statSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'

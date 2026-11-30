@@ -138,22 +138,23 @@ updates itself and how to keep it always on: [docs/remote.md](docs/remote.md).
 
 Environment variables (all optional):
 
-| Variable                                                 | Default                   | Meaning                                                                              |
-| -------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
-| `REELFORGE_DATA`                                         | `~/.reelforge`            | Projects, media, exports, models, certificates                                       |
-| `REELFORGE_HTTPS_PORT` / `REELFORGE_HTTP_PORT`           | `8443` / `8080`           | Ports                                                                                |
-| `REELFORGE_HTTP2`                                        | `1`                       | HTTP/2 (with HTTP/1.1 fallback) on the HTTPS port                                    |
-| `HOST`                                                   | `::`                      | Bind address (`::` = IPv6 and IPv4; falls back to `0.0.0.0` without IPv6)            |
-| `FFMPEG_PATH`                                            | auto                      | FFmpeg binary or directory                                                           |
-| `MDNS`                                                   | off                       | Answer `reelforge.local` on the LAN                                                  |
-| `MAX_UPLOAD_SIZE`                                        | `20GB`                    | Largest single upload                                                                |
-| `GPU_ENCODE_CONCURRENCY`                                 | `1`                       | Parallel GPU encodes                                                                 |
-| `EXPORT_RETENTION` / `JOB_RETENTION`                     | `30d` / `7d`              | Pruning of finished exports / jobs                                                   |
-| `REELFORGE_PACKS_SYNC` / `PACKS_SYNC_INTERVAL`           | on / `6h`                 | Trend-pack updates from GitHub (`off` serves `./packs`)                              |
-| `LOG_LEVEL` / `LOG_PRETTY`                               | `info` / on in a terminal | Logging                                                                              |
-| `TRENDS` / `TRENDS_REGION` / `TRENDS_HOUR`               | on / `US` / `4`           | Daily trend refresh (see `apps/server/src/trends/README.md`)                         |
-| `TRENDS_SOUND_PREVIEW`                                   | off                       | Synced Deezer previews of trending sounds (terms: `apps/server/src/music/README.md`) |
-| `REELFORGE_MUSIC_ONLINE` / `REELFORGE_JAMENDO_CLIENT_ID` | on / unset                | Royalty-free music search                                                            |
+| Variable                                                 | Default                   | Meaning                                                                               |
+| -------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------- |
+| `REELFORGE_DATA`                                         | `~/.reelforge`            | Projects, media, exports, models, certificates                                        |
+| `REELFORGE_HTTPS_PORT` / `REELFORGE_HTTP_PORT`           | `8443` / `8080`           | Ports                                                                                 |
+| `REELFORGE_HTTP2`                                        | `1`                       | HTTP/2 (with HTTP/1.1 fallback) on the HTTPS port                                     |
+| `HOST`                                                   | `::`                      | Bind address (`::` = IPv6 and IPv4; falls back to `0.0.0.0` without IPv6)             |
+| `FFMPEG_PATH`                                            | auto                      | FFmpeg binary or directory                                                            |
+| `REELFORGE_HWACCEL`                                      | auto                      | `off`: never decode on the GPU (startup probes the device; failures fall back anyway) |
+| `MDNS`                                                   | off                       | Answer `reelforge.local` on the LAN                                                   |
+| `MAX_UPLOAD_SIZE`                                        | `20GB`                    | Largest single upload                                                                 |
+| `GPU_ENCODE_CONCURRENCY`                                 | `1`                       | Parallel GPU encodes                                                                  |
+| `EXPORT_RETENTION` / `JOB_RETENTION`                     | `30d` / `7d`              | Pruning of finished exports / jobs                                                    |
+| `REELFORGE_PACKS_SYNC` / `PACKS_SYNC_INTERVAL`           | on / `6h`                 | Trend-pack updates from GitHub (`off` serves `./packs`)                               |
+| `LOG_LEVEL` / `LOG_PRETTY`                               | `info` / on in a terminal | Logging                                                                               |
+| `TRENDS` / `TRENDS_REGION` / `TRENDS_HOUR`               | on / `US` / `4`           | Daily trend refresh (see `apps/server/src/trends/README.md`)                          |
+| `TRENDS_SOUND_PREVIEW`                                   | off                       | Synced Deezer previews of trending sounds (terms: `apps/server/src/music/README.md`)  |
+| `REELFORGE_MUSIC_ONLINE` / `REELFORGE_JAMENDO_CLIENT_ID` | on / unset                | Royalty-free music search                                                             |
 
 ## Performance
 
@@ -182,6 +183,7 @@ Details per subsystem: [AI backends](apps/server/src/ai/README.md),
 | "Your connection is not private" / no _Install app_ option | The local CA is not trusted on that device yet (step 2 above). On iPhone the _Certificate Trust Settings_ switch is required, installing the profile alone is not enough.                                |
 | Pairing code rejected                                      | Codes rotate every 5 minutes and are rate limited; use the current one from the terminal or Settings on the computer.                                                                                    |
 | Auto captions say whisper is not installed                 | Run `pnpm bootstrap` (with the same `REELFORGE_DATA` as the server) and restart ReelForge.                                                                                                               |
+| Server log: `hardware decode unavailable`                  | No usable D3D11 device in this session (VM, Remote Desktop, a service in session 0): decoding runs in software, slower for 4K/HEVC. Start ReelForge in the desktop session to use the GPU.               |
 | Export uses the CPU                                        | Settings → Host lists the GPU encoders the startup test encode verified. Update the GPU driver; check the server log for `GPU encode failed; using CPU`.                                                 |
 | "Port already in use"                                      | Another ReelForge (e.g. the autostart task) is running: `Stop-ScheduledTask ReelForge`, or set `REELFORGE_HTTPS_PORT` / `REELFORGE_HTTP_PORT`.                                                           |
 | Preview shows "Preview unavailable"                        | The browser lacks WebGL2 or WebCodecs; update it. Editing and exporting still work.                                                                                                                      |

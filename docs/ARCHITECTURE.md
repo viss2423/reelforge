@@ -332,6 +332,13 @@ WebCodecs preview measured through `window.__rfPreviewStats` (first frame, seek 
 stalls, pixels), touch trim/reorder/pinch, export, installability. It skips with the reason
 when no unlocked device is attached.
 
+Wall-clock budget tests (`apps/server/test/*.perf.test.ts`) run strictly on a developer
+machine and are skipped with the reason printed when `CI` is set (shared runners are 2–30×
+slower for unrelated reasons); `RF_PERF=1` runs them anyway. Hardware paths are probed, not
+assumed: GPU-only checks skip with the reason on hosts without the device, and
+`REELFORGE_HWACCEL=off` / `=broken` run the suites with hardware decode turned off / failing
+at run time (exercising the software retry).
+
 Global setup generates every fixture (FFmpeg lavfi, Windows SAPI for speech); no binary
 fixtures are committed. Playwright stops the web server only after global teardown, so the
 run's data dir (with the server's open SQLite files) is swept by the next run instead.

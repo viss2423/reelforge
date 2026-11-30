@@ -10,7 +10,11 @@ import path from 'node:path'
 import type { Word } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WHISPER_EXE } from '../../src/ai/transcribe/engines.ts'
-import { transcribeJob, type TranscribeResult } from '../../src/ai/transcribe/index.ts'
+import {
+  hybridUnavailable,
+  transcribeJob,
+  type TranscribeResult,
+} from '../../src/ai/transcribe/index.ts'
 import { findParakeet } from '../../src/ai/transcribe/parakeet.ts'
 import { normalizeWord } from '../../src/ai/transcribe/words.ts'
 import {
@@ -21,6 +25,7 @@ import {
   makePaths,
   makeTempDir,
   MemoryStore,
+  FFMPEG_BIN,
   NO_FFMPEG,
   skipBecause,
 } from './helpers.ts'
@@ -33,6 +38,10 @@ const skipReason =
   NO_FFMPEG ||
   (!existsSync(WHISPER) && `whisper-cli not installed at ${WHISPER} — run \`pnpm bootstrap\``) ||
   (!existsSync(model('base')) && 'whisper model "base" missing — run `pnpm bootstrap`')
+
+const hybridReason = skipReason
+  ? undefined
+  : await hybridUnavailable(FFMPEG_BIN, path.join(DATA_DIR, 'models'), 'large-v3-turbo-q5_0')
 
 const TEXT =
   'The quick brown fox jumps over the lazy dog. ' +
@@ -180,8 +189,11 @@ describe.skipIf(skipBecause(skipReason))('transcribe job (SAPI speech → whispe
 
   it.skipIf(
     skipBecause(
-      !existsSync(model('large-v3-turbo-q5_0')) &&
-        'large-v3-turbo-q5_0 missing — run `pnpm bootstrap`',
+      (!existsSync(model('large-v3-turbo-q5_0')) &&
+        'large-v3-turbo-q5_0 missing — run `pnpm bootstrap`') ||
+        // Exactly what the job requires: the whisper filter (not in every FFmpeg build, e.g.
+        // gyan.dev essentials) and a separate small timing model.
+        hybridReason,
     ),
   )('large model (hybrid backend): accurate words and onsets', { timeout: 300_000 }, async () => {
     const r = await transcribe({ backend: 'hybrid' })

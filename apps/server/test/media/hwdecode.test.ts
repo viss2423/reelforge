@@ -3,7 +3,7 @@
  * device probe mocked: a GPU-less host (the Windows CI runner, a VM, session 0) must decode in
  * software, and a device failure at run time must retry once in software and stay there.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   analysisHwaccelArgs,
   applyHwaccelOverride,
@@ -28,6 +28,11 @@ Error opening output file pipe:1.
 Error opening output files: Unknown error occurred`
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
+
+// Independent of how the suite itself was started (e.g. REELFORGE_HWACCEL=off).
+beforeEach(() => {
+  vi.stubEnv('REELFORGE_HWACCEL', '')
+})
 
 afterEach(() => {
   resetHwDecodeForTests()
@@ -187,7 +192,7 @@ describe('REELFORGE_HWACCEL=broken (test override)', () => {
     expect(
       applyHwaccelOverride(['-hwaccel', 'd3d11va', '-i', 'a.mp4', '-i', 'b.mp4'], 'win32'),
     ).toEqual(['-hwaccel', 'dxva2', '-hwaccel_device', '99', '-i', 'a.mp4', '-i', 'b.mp4'])
-    vi.unstubAllEnvs()
+    vi.stubEnv('REELFORGE_HWACCEL', '')
     expect(applyHwaccelOverride(['-hwaccel', 'd3d11va', '-i', 'a.mp4'])).toEqual([
       '-hwaccel',
       'd3d11va',

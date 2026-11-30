@@ -165,7 +165,7 @@ export const computeMatte = async (
     if (!writer || frames === 0) throw new Error('no video frames decoded')
     await writer.end()
   } catch (err) {
-    writer?.abort()
+    await writer?.abort()
     throw err
   } finally {
     seg.close()

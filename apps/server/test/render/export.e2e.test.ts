@@ -5,13 +5,15 @@
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Project, TransitionType } from '@reelforge/core'
 import { TransitionType as TransitionTypeSchema } from '@reelforge/core'
 import type { ExportPayload, PreviewPayload } from '../../src/contracts.ts'
 import { runExport, runPreview } from '../../src/render/index.ts'
 import { BUNDLED_PACKS } from '../../src/render/packs.ts'
 import type { RenderDeps } from '../../src/render/pipeline.ts'
+import { hwDecodeDisabled, probeHwDecode, resetHwDecodeForTests } from '../../src/media/hwdecode.ts'
+import { EncoderUnavailableError } from '../../src/render/encoders.ts'
 import {
   FIXTURES,
   addFixture,
@@ -669,8 +671,15 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     expect(Math.min(...rgb)).toBeLessThan(230)
   })
 
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    resetHwDecodeForTests()
+  })
+
   it('decodes HEVC on the GPU (d3d11va) with the same picture as software', async ({ skip }) => {
     if (process.platform !== 'win32') skip('d3d11va is Windows-only')
+    const probed = await probeHwDecode(env.tools.ffmpeg)
+    if (!probed.api) skip(`no D3D11 device on this host (${probed.reason ?? 'unknown'})`)
     const project = makeProject([
       { kind: 'main', clips: mainClips([{ duration: 1_000_000, assetId: 'hdr' }]) },
     ])
@@ -686,15 +695,57 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     }
   })
 
-  it('encodes HEVC (hvc1) and AV1 on the CPU', async () => {
+  it('falls back to software decode when the hardware device cannot be created', async ({
+    skip,
+  }) => {
+    if (process.platform !== 'win32') skip('the broken-device override uses DXVA2 (Windows)')
+    const project = makeProject([
+      { kind: 'main', clips: mainClips([{ duration: 1_000_000, assetId: 'hdr' }]) },
+    ])
+    // The decode device "passed" the startup probe but fails when the export opens it.
+    vi.stubEnv('REELFORGE_HWACCEL', 'broken')
+    env.tools.hwDecode = 'd3d11va'
+    try {
+      const { result, job } = await exportProject(project)
+      // Logged once (the session then stays in software), and the export still succeeds.
+      expect(job.warnings).toHaveLength(1)
+      expect(hwDecodeDisabled()).toMatch(/Device creation failed|Direct3D/)
+      expectDuration(await probe(result.file), 1)
+    } finally {
+      delete env.tools.hwDecode
+    }
+  })
+
+  it('encodes HEVC (hvc1) on the CPU', async ({ skip }) => {
+    if (!env.tools.swEncoders?.hevc) skip('this FFmpeg has no CPU HEVC encoder (libx265)')
     const project = makeProject([{ kind: 'main', clips: mainClips([{ duration: 1_000_000 }]) }])
     const hevc = await exportProject(project, { codec: 'hevc', encoder: 'cpu' })
     expect(videoStream(await probe(hevc.result.file))).toMatchObject({
       codec_name: 'hevc',
       codec_tag_string: 'hvc1',
     })
+  })
+
+  it('encodes AV1 on the CPU (SVT-AV1, or libaom in builds without it)', async ({ skip }) => {
+    const av1Encoder = env.tools.swEncoders?.av1
+    if (!av1Encoder) skip('this FFmpeg has no CPU AV1 encoder (libsvtav1 / libaom-av1)')
+    const project = makeProject([{ kind: 'main', clips: mainClips([{ duration: 1_000_000 }]) }])
     const av1 = await exportProject(project, { codec: 'av1', encoder: 'cpu' })
+    expect(av1.result.encoder).toBe(av1Encoder)
     expect(videoStream(await probe(av1.result.file))).toMatchObject({ codec_name: 'av1' })
+  })
+
+  it('fails clearly when this FFmpeg cannot encode the codec at all', async () => {
+    const saved = env.tools.swEncoders
+    env.tools.swEncoders = { h264: 'libx264' }
+    try {
+      const project = makeProject([{ kind: 'main', clips: mainClips([{ duration: 1_000_000 }]) }])
+      await expect(exportProject(project, { codec: 'av1', encoder: 'auto' })).rejects.toThrow(
+        EncoderUnavailableError,
+      )
+    } finally {
+      env.tools.swEncoders = saved
+    }
   })
 
   it('uses the GPU encoder when available', async ({ skip }) => {

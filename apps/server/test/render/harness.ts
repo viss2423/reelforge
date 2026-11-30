@@ -10,6 +10,7 @@ import path from 'node:path'
 import { Asset, Project, type Job, type JobKind, type Clip, type Track } from '@reelforge/core'
 import type { DataPaths, JobContext, Logger, Store, Toolchain } from '../../src/contracts.ts'
 import { assetFile } from '../../src/paths.ts'
+import { parseEncoders, softwareEncoders } from '../../src/toolchain.ts'
 
 export const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg'
 export const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe'
@@ -18,6 +19,12 @@ export const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe'
 export const ffmpegAvailable = (): boolean =>
   spawnSync(FFMPEG, ['-version'], { stdio: 'ignore' }).status === 0 &&
   spawnSync(FFPROBE, ['-version'], { stdio: 'ignore' }).status === 0
+
+/** The CPU encoders compiled into the test FFmpeg, as the toolchain reports them. */
+export const testSoftwareEncoders = (): NonNullable<Toolchain['swEncoders']> => {
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-encoders'], { encoding: 'utf8' })
+  return softwareEncoders(parseEncoders(r.stdout ?? ''))
+}
 
 /** Run a command to completion, resolving stdout (Buffer) or rejecting with stderr. */
 export function run(bin: string, args: readonly string[]): Promise<Buffer> {
@@ -165,6 +172,7 @@ export async function createEnv(hw: Toolchain['hwEncoders'] = {}): Promise<Env> 
       ffprobe: FFPROBE,
       ffmpegVersion: 'test',
       hwEncoders: hw,
+      swEncoders: testSoftwareEncoders(),
       whisperModels: [],
       cpuThreads: 8,
     },

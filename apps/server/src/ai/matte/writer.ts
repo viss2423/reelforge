@@ -105,8 +105,8 @@ export interface MatteWriter {
   write(frame: Uint8Array): Promise<void>
   /** Close stdin and wait for FFmpeg to finish both files. */
   end(): Promise<void>
-  /** Kill the process (failed/cancelled job). */
-  abort(): void
+  /** Kill the process (failed/cancelled job); resolves once it has exited and closed its files. */
+  abort(): Promise<void>
 }
 
 export const openMatteWriter = (o: MatteWriterOptions): MatteWriter => {
@@ -163,9 +163,12 @@ export const openMatteWriter = (o: MatteWriterOptions): MatteWriter => {
       if (o.signal?.aborted) throw new CancelledError()
       if (code !== 0) throw spawnError ?? new ToolError('ffmpeg', code, tail)
     },
-    abort() {
+    async abort() {
       o.signal?.removeEventListener('abort', onAbort)
       kill()
+      // The tree kill is asynchronous on Windows: wait, or the caller's cleanup of the
+      // partial files races FFmpeg still holding them (EBUSY).
+      await done
     },
   }
 }

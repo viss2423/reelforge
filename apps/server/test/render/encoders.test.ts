@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   cpuEncoder,
+  EncoderUnavailableError,
   hardwareEncoder,
   pickEncoder,
   videoBitrate,
@@ -125,5 +126,35 @@ describe('pickEncoder', () => {
     expect(pickEncoder('auto', hw, { ...T, codec: 'av1' }).video).toBe('libsvtav1')
     expect(pickEncoder('gpu', {}, T).video).toBe('libx264')
     expect(pickEncoder('auto', { h264: 'h264_unknownhw' }, T).video).toBe('libx264')
+  })
+
+  // gyan.dev 'essentials' (Chocolatey's ffmpeg) has libaom-av1 but no libsvtav1.
+  const ESSENTIALS = { h264: 'libx264', hevc: 'libx265', av1: 'libaom-av1' }
+
+  it('falls back to libaom-av1 without SVT-AV1 (realtime mode for the fast qualities)', () => {
+    const a = pickEncoder('cpu', {}, { ...T, codec: 'av1', quality: 'draft' }, ESSENTIALS)
+    expect(a).toMatchObject({ video: 'libaom-av1', pixFmt: 'yuv420p', hardware: false })
+    expect(after(a.args, '-usage')).toBe('realtime')
+    expect(after(a.args, '-cpu-used')).toBe('8')
+    expect(after(a.args, '-row-mt')).toBe('1')
+    expect(after(a.args, '-g')).toBe('60')
+    const max = cpuEncoder({ ...T, codec: 'av1', quality: 'max' }, ESSENTIALS)
+    expect(after(max.args, '-usage')).toBe('good')
+    // libaom's cpu-used tops out at 8.
+    const preview = cpuEncoder({ ...T, codec: 'av1', preview: true }, ESSENTIALS)
+    expect(Number(after(preview.args, '-cpu-used'))).toBeLessThanOrEqual(8)
+  })
+
+  it('never picks an encoder this FFmpeg lacks', () => {
+    const h264Only = { h264: 'libx264' }
+    expect(() => pickEncoder('auto', {}, { ...T, codec: 'av1' }, h264Only)).toThrow(
+      EncoderUnavailableError,
+    )
+    expect(() => cpuEncoder({ ...T, codec: 'hevc' }, h264Only)).toThrow(/HEVC export needs/)
+    // A verified GPU encoder still serves the codec, even when the CPU was asked for.
+    expect(pickEncoder('cpu', { av1: 'av1_amf' }, { ...T, codec: 'av1' }, h264Only).video).toBe(
+      'av1_amf',
+    )
+    expect(pickEncoder('cpu', {}, T, h264Only).video).toBe('libx264')
   })
 })

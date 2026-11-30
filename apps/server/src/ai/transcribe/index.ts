@@ -88,6 +88,42 @@ interface Plan {
   cli: string
 }
 
+const HYBRID_NEEDS =
+  'hybrid transcription needs FFmpeg with the whisper filter and a small timing model (base/tiny) different from the main model'
+
+/** Why the hybrid backend can't run with `main` (undefined = it can). */
+const hybridBlocker = async (
+  ffmpeg: string,
+  main: ModelInfo,
+  timing: ModelInfo | undefined,
+): Promise<string | undefined> => {
+  if (timing === undefined) return `${HYBRID_NEEDS} (no timing model installed)`
+  if (timing.id === main.id) return `${HYBRID_NEEDS} (the timing model is the main model)`
+  if (!(await hasWhisperFilter(ffmpeg)))
+    return `${HYBRID_NEEDS} (this FFmpeg has no whisper filter)`
+  return undefined
+}
+
+/**
+ * Why `backend: 'hybrid'` would fail for `model` with this FFmpeg and models directory
+ * (undefined = it would run). The same check the job makes, for callers that want to know
+ * up front (tests skip on it).
+ */
+export const hybridUnavailable = async (
+  ffmpeg: string,
+  modelsDir: string,
+  model?: string,
+): Promise<string | undefined> => {
+  const models = await listModels(modelsDir)
+  let main: ModelInfo
+  try {
+    main = resolveModel(models, model)
+  } catch (err) {
+    return (err as Error).message
+  }
+  return hybridBlocker(ffmpeg, main, alignmentModel(models))
+}
+
 const plan = async (ctx: JobContext, opts: TranscribeOptions): Promise<Plan> => {
   const models = await listModels(ctx.paths.models)
   const main = resolveModel(models, opts.model)
@@ -95,13 +131,9 @@ const plan = async (ctx: JobContext, opts: TranscribeOptions): Promise<Plan> => 
   if (!cli) throw new Error('whisper.cpp is not installed — run `pnpm bootstrap`')
   const timing = alignmentModel(models)
   const want = opts.backend ?? 'auto'
-  const hybridOk =
-    timing !== undefined && timing.id !== main.id && (await hasWhisperFilter(ctx.tools.ffmpeg))
-  if (want === 'hybrid' && !hybridOk) {
-    throw new Error(
-      'hybrid transcription needs FFmpeg with the whisper filter and a small timing model (base/tiny) different from the main model',
-    )
-  }
+  const blocker = await hybridBlocker(ctx.tools.ffmpeg, main, timing)
+  const hybridOk = blocker === undefined
+  if (want === 'hybrid' && blocker !== undefined) throw new Error(blocker)
   if (hybridOk && want !== 'cli' && timing) return { backend: 'hybrid', main, timing, cli }
   return { backend: 'cli', main, timing: main, cli }
 }
