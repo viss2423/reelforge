@@ -17,6 +17,7 @@ import { TrendingSounds } from '../panels/root/TrendingSounds.tsx'
 import { Advanced, Toggle } from '../panels/ui.tsx'
 import { flushProject } from '../session.ts'
 import { useSoundPreview } from '../soundPreview.ts'
+import { codecSupport, encodableSettings } from './codecs.ts'
 import { estimateExportBytes, loadExportSettings, saveExportSettings } from './estimate.ts'
 import { MusicCredits } from './MusicCredits.tsx'
 import { ShareStep } from './ShareStep.tsx'
@@ -72,19 +73,17 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const duration = useDuration()
   const projectFps = useFps()
   const projectName = useProjectName()
-  // Hosts report their FFmpeg's CPU encoders (older ones don't: assume all three).
-  const sw = system.data?.swEncoders
-  const hwEnc = system.data?.hwEncoders
-  const cpuCan = (c: ExportSettings['codec']) => !sw || !!sw[c]
-  const encodable = (c: ExportSettings['codec']) => cpuCan(c) || !!hwEnc?.[c]
+  const support = codecSupport(system.data)
+  const cpuCan = support.cpu
+  const encodable = support.any
   // A remembered codec this host can't encode (another host, a smaller FFmpeg build) → H.264.
-  const chosenOk = !sw || !!sw[chosen.codec] || !!hwEnc?.[chosen.codec]
+  const chosenOk = encodable(chosen.codec)
   const settings = useMemo<ExportSettings>(
-    () => (chosenOk ? chosen : { ...chosen, codec: 'h264' }),
+    () => (chosenOk ? chosen : encodableSettings(chosen, support)),
     [chosen, chosenOk],
   )
   const fps = settings.fps ?? projectFps
-  const gpu = hwEnc?.[settings.codec]
+  const gpu = system.data?.hwEncoders?.[settings.codec]
   const estimate = estimateExportBytes(settings, fps, duration)
 
   // After picking or previewing a trending sound the creator adds it in Instagram: "No music" is the
