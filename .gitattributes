@@ -1,0 +1,28 @@
+# Text files are checked out with LF on every OS: Prettier enforces "endOfLine": "lf", so a
+# CRLF checkout (core.autocrlf on Windows, the default on GitHub's Windows runners) would
+# fail `pnpm format:check` on every file. packs/ has its own .gitattributes (-text) because
+# pack files are content-addressed.
+* text=auto eol=lf
+
+# Binary assets: never touch their bytes.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.wasm binary
+*.onnx binary
+*.gguf binary
+*.mp3 binary
+*.mp4 binary
+*.m4a binary
+*.mov binary
+*.wav binary
+*.webm binary
+*.zip binary
+*.sqlite binary

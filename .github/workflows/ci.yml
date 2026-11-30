@@ -18,16 +18,24 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      # LF checkouts on Windows too (also pinned by .gitattributes), so Prettier passes there.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 26
           cache: pnpm
-      - name: Install FFmpeg
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
+      # FFmpeg from the OS package manager (FedericoCarboni/setup-ffmpeg@v3 broke: "Failed to
+      # read version from readme"). Ubuntu's ffmpeg has libass/libx264; Chocolatey's package is
+      # the gyan.dev full build and puts ffmpeg/ffprobe shims on PATH.
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - run: ffmpeg -hide_banner -version && ffprobe -hide_banner -version
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: node scripts/build-packs.mjs --check
@@ -47,9 +55,8 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @reelforge/web exec playwright install --with-deps chromium webkit
