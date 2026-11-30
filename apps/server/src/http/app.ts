@@ -63,6 +63,15 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   // The HTTP/2 server type differs from the HTTP/1 one only in raw request/reply classes, which
   // the routes do not touch beyond what both share.
   const app = Fastify(options as FastifyServerOptions) as unknown as FastifyInstance
+  // Fastify applies keepAliveTimeout/requestTimeout only to HTTP/1 servers. On the HTTP/2
+  // server the HTTP/1.1 fallback (WebSockets, older clients, API tools) would otherwise get
+  // Node's defaults: idle keep-alive sockets closed after 5 s (clients reusing one then hit
+  // ECONNRESET) and requests cut off after 5 min (slow uploads on mobile data).
+  const raw = app.server as unknown as { keepAliveTimeout?: number; requestTimeout?: number }
+  if (options.http2) {
+    raw.keepAliveTimeout = options.keepAliveTimeout!
+    raw.requestTimeout = 0
+  }
   app.decorateRequest('device', null)
   app.setErrorHandler(errorHandler)
 

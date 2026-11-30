@@ -56,11 +56,14 @@ describe.skipIf(!tools)('boot smoke test', () => {
     const agent = new https.Agent({ ca: server.caPem })
     const res = await get(`https://localhost:${server.httpsPort}/api/health`, { agent })
     expect(res.status).toBe(200)
-    expect(JSON.parse(res.body)).toEqual({
+    // `web` (the served web build) is there only when apps/web/dist has been built.
+    const { web, ...health } = JSON.parse(res.body) as { web?: unknown }
+    expect(health).toEqual({
       ok: true,
       version: server.config.version,
       build: server.build,
     })
+    expect(web === undefined || typeof (web as { sha?: unknown }).sha === 'string').toBe(true)
     expect(server.build.sha).toMatch(/^([0-9a-f]{12}|dev)$/)
     expect(res.headers['strict-transport-security']).toContain('max-age')
     await expect(
@@ -175,6 +178,29 @@ describe.skipIf(!tools)('boot smoke test', () => {
     expect(hello.type).toBe('hello')
     expect(hello.build).toBe(server.build.sha)
   })
+
+  it('keeps an idle HTTP/1.1 keep-alive connection open past the 5 s Node default', async () => {
+    const agent = new https.Agent({ ca: server.caPem, keepAlive: true, maxSockets: 1 })
+    const reqOnce = (): Promise<{ status: number; reused: boolean }> =>
+      new Promise((resolve, reject) => {
+        const req = https.get(
+          `https://localhost:${server.httpsPort}/api/health`,
+          { agent, ALPNProtocols: ['http/1.1'] } as https.RequestOptions,
+          (res) => {
+            res.resume()
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, reused: req.reusedSocket }))
+          },
+        )
+        req.on('error', reject)
+      })
+    try {
+      expect((await reqOnce()).status).toBe(200)
+      await new Promise((r) => setTimeout(r, 6_000))
+      expect(await reqOnce()).toEqual({ status: 200, reused: true })
+    } finally {
+      agent.destroy()
+    }
+  }, 20_000)
 
   it('serves the landing page, CA and redirects on plain HTTP', async () => {
     const base = `http://127.0.0.1:${server.httpPort}`
