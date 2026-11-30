@@ -48,7 +48,7 @@ export function ZoomTool() {
         value={level}
         onChange={setLevel}
       />
-      <p className="text-xs text-muted">
+      <p className="text-small text-muted">
         {hasCaptions
           ? 'Punch-ins land on the highlighted key words of your captions.'
           : 'The speech is transcribed first; without speech, zooms follow the music bars.'}
@@ -112,7 +112,7 @@ export function TranslateTool() {
       </Button>
       {stored && stored.length > 0 && (
         <div className="flex flex-col gap-1.5" data-testid="caption-languages">
-          <span className="text-sm font-semibold text-muted">
+          <span className="text-overline text-muted">
             {`Showing ${LANGUAGES[shown] ?? 'original'} · other languages`}
           </span>
           {stored.map((t) => (
@@ -120,7 +120,7 @@ export function TranslateTool() {
               key={t.id}
               className="flex items-center gap-2 rounded-xl bg-surface-2 py-1 pr-1 pl-3"
             >
-              <span className="min-w-0 flex-1 text-sm text-fg">
+              <span className="min-w-0 flex-1 text-small text-fg">
                 {LANGUAGES[t.language] ?? (t.language === 'auto' ? 'Original' : t.language)}
               </span>
               <Button
@@ -197,8 +197,8 @@ export function ShortsTool() {
                 {s.score}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm font-semibold text-fg">{s.title}</span>
-                <span className="truncate text-xs text-muted">
+                <span className="truncate font-medium text-fg">{s.title}</span>
+                <span className="truncate text-small text-muted">
                   {`${fmt(s.start)}–${fmt(s.end)} · ${s.reason}`}
                 </span>
               </span>

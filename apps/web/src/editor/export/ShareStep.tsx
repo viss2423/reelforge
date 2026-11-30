@@ -67,7 +67,7 @@ function CaptionRow() {
     const text = postText(copy.caption, copy.hashtags)
     return (
       <Row testId="share-caption">
-        <p className="min-w-0 flex-1 text-sm whitespace-pre-line text-fg">{text}</p>
+        <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg">{text}</p>
         <Button
           size="sm"
           icon={<ClipboardCopy size={16} />}
@@ -82,7 +82,7 @@ function CaptionRow() {
   if (llm)
     return (
       <Row testId="share-caption">
-        <p className="min-w-0 flex-1 text-sm text-muted">Caption and hashtags for your post</p>
+        <p className="min-w-0 flex-1 text-small text-muted">Caption and hashtags for your post</p>
         <Button
           size="sm"
           loading={writing}
@@ -98,7 +98,7 @@ function CaptionRow() {
   const text = tags.map((t) => (t.startsWith('#') ? t : `#${t}`)).join(' ')
   return (
     <Row testId="share-caption">
-      <p className="min-w-0 flex-1 text-sm text-fg">{text}</p>
+      <p className="min-w-0 flex-1 text-small text-fg">{text}</p>
       <Button
         size="sm"
         icon={<ClipboardCopy size={16} />}
@@ -118,8 +118,10 @@ function SoundRow() {
     <Row testId="share-sound">
       <Music size={18} className="shrink-0 text-muted" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-xs text-muted">Add this trending sound in Instagram or TikTok</span>
-        <span className="truncate text-sm font-semibold text-fg">{sound}</span>
+        <span className="text-small text-muted">
+          Add this trending sound in Instagram or TikTok
+        </span>
+        <span className="truncate font-medium text-fg">{sound}</span>
       </span>
       <Button
         size="sm"
@@ -148,7 +150,7 @@ function CoverRow({ onClose }: { onClose: () => void }) {
     return (
       <Row testId="share-cover">
         <ImageIcon size={18} className="shrink-0 text-muted" aria-hidden />
-        <p className="min-w-0 flex-1 text-sm text-muted">
+        <p className="min-w-0 flex-1 text-small text-muted">
           No cover chosen: the first frame is used.
         </p>
         <Button
@@ -177,7 +179,7 @@ function CoverRow({ onClose }: { onClose: () => void }) {
           {render?.status === 'failed' ? <ImageIcon size={16} /> : <Spinner size={16} />}
         </span>
       )}
-      <span className="min-w-0 flex-1 text-sm text-muted">
+      <span className="min-w-0 flex-1 text-small text-muted">
         {render?.status === 'failed' ? 'The cover could not be rendered' : 'Reel cover'}
       </span>
       {fresh && render?.version !== undefined && (
@@ -185,7 +187,7 @@ function CoverRow({ onClose }: { onClose: () => void }) {
           href={api.coverUrl(projectId, { download: true, v: render.version })}
           download
           data-testid="share-cover-download"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-fg ring-1 ring-line hover:bg-surface-3"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg border border-line hover:bg-surface-3"
         >
           <Download size={16} />
           Download cover
@@ -237,7 +239,7 @@ function FileActions({ job, projectName }: { job: Job; projectName: string }) {
         data-testid="export-download"
         className={cn(
           'inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl font-semibold',
-          share || save ? 'bg-surface-2 text-fg ring-1 ring-line' : 'bg-accent text-accent-fg',
+          share || save ? 'bg-surface-2 text-fg border border-line' : 'bg-accent text-accent-fg',
         )}
       >
         <Download size={20} />
@@ -275,7 +277,7 @@ export function ShareStep({
       </div>
       <FileActions job={job} projectName={projectName} />
       <section aria-label="Post kit" className="flex flex-col gap-2" data-testid="share-kit">
-        <h3 className="text-sm font-semibold text-muted">For your post</h3>
+        <h3 className="text-overline text-muted">For your post</h3>
         <CaptionRow />
         <SoundRow />
         <CoverRow onClose={onClose} />

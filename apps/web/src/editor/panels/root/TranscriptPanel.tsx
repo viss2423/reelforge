@@ -140,7 +140,7 @@ export function TranscriptPanel() {
           className="flex items-center gap-2 rounded-xl bg-surface-2 p-2"
           data-testid="transcript-selection"
         >
-          <span className="min-w-0 flex-1 truncate pl-1 text-sm text-fg">
+          <span className="min-w-0 flex-1 truncate pl-1 text-small text-fg">
             {`${count} ${count === 1 ? 'word' : 'words'} · ${seconds(selRange.end - selRange.start)}`}
           </span>
           <Button
@@ -165,7 +165,7 @@ export function TranscriptPanel() {
         </div>
       )}
 
-      <p className="text-xs text-muted">
+      <p className="text-small text-muted">
         Tap a word, then tap another to select a stretch. Fillers are struck through; long pauses
         show their length.
       </p>
@@ -188,7 +188,7 @@ export function TranscriptPanel() {
                 aria-pressed={selected}
                 onClick={() => tap(i)}
                 className={cn(
-                  'rounded px-1 text-[15px] text-fg data-[active]:underline data-[active]:decoration-accent data-[active]:decoration-2 data-[active]:underline-offset-4',
+                  'rounded px-1 text-fg data-[active]:underline data-[active]:decoration-accent data-[active]:decoration-2 data-[active]:underline-offset-4',
                   selected ? 'bg-accent text-accent-fg' : 'hover:bg-surface-2',
                   fillers[i] && !selected && 'bg-danger/15 text-muted line-through',
                 )}
@@ -201,7 +201,7 @@ export function TranscriptPanel() {
                   data-testid="transcript-pause"
                   aria-label={`Pause of ${seconds(pause.end - pause.start)}`}
                   onClick={() => editorStore.getState().setPlayhead(pause.start)}
-                  className="rounded bg-surface-3 px-1.5 text-xs text-muted tabular-nums"
+                  className="rounded bg-surface-3 px-1.5 text-small text-muted tabular-nums"
                 >
                   {seconds(pause.end - pause.start)}
                 </button>

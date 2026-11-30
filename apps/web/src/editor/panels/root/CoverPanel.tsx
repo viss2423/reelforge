@@ -118,7 +118,7 @@ export function CoverPanel() {
         </Button>
       </div>
       <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-semibold text-muted">Title (optional)</span>
+        <span className="text-overline text-muted">Title (optional)</span>
         <input
           data-testid="cover-title"
           value={draft.title ?? ''}
@@ -177,13 +177,13 @@ export function CoverPanel() {
             alt="Rendered cover"
             className="aspect-[9/16] w-16 rounded-md object-cover"
           />
-          <p className="min-w-0 flex-1 text-sm text-muted">
+          <p className="min-w-0 flex-1 text-small text-muted">
             Used for the project thumbnail and offered when you share.
           </p>
           <a
             href={api.coverUrl(projectId, { download: true, v: render.version })}
             download
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-fg hover:bg-surface-3"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg hover:bg-surface-3"
           >
             <Download size={16} />
             Download
@@ -191,7 +191,7 @@ export function CoverPanel() {
         </div>
       )}
       {stored === undefined && !draft.title && (
-        <p className="text-xs text-muted">{`Cover at ${formatTimecode(t)}.`}</p>
+        <p className="text-small text-muted">{`Cover at ${formatTimecode(t)}.`}</p>
       )}
     </PanelBody>
   )
