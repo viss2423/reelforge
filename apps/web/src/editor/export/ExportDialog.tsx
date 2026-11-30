@@ -74,6 +74,10 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const projectName = useProjectName()
   const fps = settings.fps ?? projectFps
   const gpu = system.data?.hwEncoders?.[settings.codec]
+  // Hosts report their FFmpeg's CPU encoders (older ones don't: assume all three).
+  const sw = system.data?.swEncoders
+  const cpuCan = (c: ExportSettings['codec']) => !sw || !!sw[c]
+  const encodable = (c: ExportSettings['codec']) => cpuCan(c) || !!system.data?.hwEncoders?.[c]
   const estimate = estimateExportBytes(settings, fps, duration)
 
   // After picking or previewing a trending sound the creator adds it in Instagram: "No music" is the
@@ -88,6 +92,11 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
     ? QUICK_FPS
     : [...QUICK_FPS, projectFps].toSorted((x, y) => x - y)
 
+  // A remembered codec this host can't encode (another host, a smaller FFmpeg build) → H.264.
+  const codecOk = encodable(settings.codec)
+  useEffect(() => {
+    if (system.isSuccess && !codecOk) setSettings((s) => ({ ...s, codec: 'h264' }))
+  }, [system.isSuccess, codecOk])
   // Remembered as you go, so the top bar's quality chip always shows the current choice.
   useEffect(() => saveExportSettings(settings), [settings])
   // While this dialog shows the job, the global "Export ready" toast stays quiet.
@@ -221,9 +230,9 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
                 value={settings.codec}
                 onChange={(v) => set('codec', v)}
                 options={[
-                  { value: 'h264', label: 'H.264' },
-                  { value: 'hevc', label: 'HEVC' },
-                  { value: 'av1', label: 'AV1' },
+                  { value: 'h264', label: 'H.264', disabled: !encodable('h264') },
+                  { value: 'hevc', label: 'HEVC', disabled: !encodable('hevc') },
+                  { value: 'av1', label: 'AV1', disabled: !encodable('av1') },
                 ]}
               />
             </Field>
@@ -236,12 +245,16 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
                 options={[
                   { value: 'auto', label: 'Auto' },
                   { value: 'gpu', label: 'GPU', disabled: system.isSuccess && !gpu },
-                  { value: 'cpu', label: 'CPU' },
+                  { value: 'cpu', label: 'CPU', disabled: !cpuCan(settings.codec) },
                 ]}
               />
               <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
                 {gpu ? <Zap size={14} className="text-warning" /> : <Cpu size={14} />}
-                {gpu ? `GPU encoding available (${gpu})` : 'This codec encodes on the CPU (slower)'}
+                {!encodable(settings.codec)
+                  ? "This host's FFmpeg can't encode this codec"
+                  : gpu
+                    ? `GPU encoding available (${gpu})`
+                    : 'This codec encodes on the CPU (slower)'}
               </p>
             </Field>
             <label className="flex min-h-11 items-center justify-between gap-3">

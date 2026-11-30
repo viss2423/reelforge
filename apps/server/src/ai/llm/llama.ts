@@ -15,6 +15,7 @@ import { createServer } from 'node:net'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Logger } from '../../contracts.ts'
+import { killTree } from '../../media/kill.ts'
 import { llamaServerArgs, type LlmInstall, type LlmTuning } from './runtime.ts'
 
 const execFileP = promisify(execFile)
@@ -35,15 +36,6 @@ export const freePort = (): Promise<number> =>
     })
   })
 
-const killTree = (child: ChildProcess): void => {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  if (process.platform === 'win32' && child.pid !== undefined) {
-    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
-      windowsHide: true,
-      stdio: 'ignore',
-    }).on('error', () => child.kill())
-  } else child.kill('SIGKILL')
-}
 
 /** Kills a llama-server left behind by a crashed previous run (only if it IS llama-server). */
 export const killOrphan = async (pidFile: string): Promise<void> => {

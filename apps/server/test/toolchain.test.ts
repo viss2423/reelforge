@@ -16,10 +16,12 @@ import {
   parseEncoders,
   parseFfmpegVersion,
   parseHwaccels,
+  softwareEncoders,
   testEncodeArgs,
   verifyEncoders,
   whichSync,
 } from '../src/toolchain.ts'
+import { resetHwDecodeForTests } from '../src/media/hwdecode.ts'
 import { log, realToolchain, tempData, tempDir } from './helpers.ts'
 
 type FakeRun = (bin: string, args: readonly string[], opts?: RunOptions) => Promise<RunResult>
@@ -36,6 +38,7 @@ vi.mock('../src/media/ffmpeg.ts', async (importOriginal) => {
 
 afterEach(() => {
   fake.run = undefined
+  resetHwDecodeForTests()
 })
 
 const ok = (stdout = ''): RunResult => ({ stdout: Buffer.from(stdout), stderr: '' })
@@ -290,6 +293,83 @@ describe('encoder verification', () => {
     } finally {
       await cleanup()
     }
+  })
+
+  it('lists the best compiled-in CPU encoder per codec (libaom-av1 when SVT-AV1 is missing)', () => {
+    expect(softwareEncoders(new Set(['libx264', 'libx265', 'libsvtav1', 'libaom-av1']))).toEqual({
+      h264: 'libx264',
+      hevc: 'libx265',
+      av1: 'libsvtav1',
+    })
+    // gyan.dev "essentials" (the Chocolatey package on the Windows CI runner).
+    expect(softwareEncoders(new Set(['libx264', 'libx265', 'libaom-av1']))).toEqual({
+      h264: 'libx264',
+      hevc: 'libx265',
+      av1: 'libaom-av1',
+    })
+    expect(softwareEncoders(parseEncoders(ENCODERS_OUT))).toEqual({ h264: 'libx264' })
+  })
+
+  describe('hardware decode on Windows', () => {
+    const detectWin = async (
+      probe: () => Promise<unknown>,
+      env: NodeJS.ProcessEnv = { PATH: '' },
+    ): Promise<{ tools: Awaited<ReturnType<typeof detectToolchain>>; probes: number }> => {
+      const { paths, cleanup } = await tempData()
+      let probes = 0
+      try {
+        await writeFile(path.join(paths.bin, 'ffmpeg.exe'), '')
+        await writeFile(path.join(paths.bin, 'ffprobe.exe'), '')
+        fake.run = async (_bin, args) => {
+          if (args.includes('-version')) return ok('ffmpeg version 9.1-essentials_build Copyright')
+          if (args.includes('-encoders')) return ok(ENCODERS_OUT)
+          if (args.includes('-hwaccels')) return ok('Hardware acceleration methods:\nd3d11va\n')
+          return ok()
+        }
+        const tools = await detectToolchain({
+          paths,
+          log,
+          env,
+          platform: 'win32',
+          skipEncoderProbe: true,
+          runHwDecodeProbe: async () => {
+            probes++
+            return probe()
+          },
+        })
+        return { tools, probes }
+      } finally {
+        await cleanup()
+      }
+    }
+
+    it('keeps d3d11va when the device can be created (the owner’s laptop)', async () => {
+      const { tools, probes } = await detectWin(async () => undefined)
+      expect(probes).toBe(1)
+      expect(tools.hwDecode).toBe('d3d11va')
+      expect(tools.hwDecodeNote).toBeUndefined()
+      expect(tools.swEncoders).toEqual({ h264: 'libx264' })
+    })
+
+    it('decodes in software when FFmpeg lists d3d11va but there is no device', async () => {
+      const { tools } = await detectWin(async () => {
+        throw Object.assign(new Error('ffmpeg failed'), {
+          stderr: 'Device creation failed: -1313558101.',
+        })
+      })
+      expect(tools.hwDecode).toBeUndefined()
+      expect(tools.hwDecodeNote).toMatch(/d3d11va device unavailable/)
+    })
+
+    it('REELFORGE_HWACCEL=off skips the probe', async () => {
+      const { tools, probes } = await detectWin(async () => undefined, {
+        PATH: '',
+        REELFORGE_HWACCEL: 'off',
+      })
+      expect(probes).toBe(0)
+      expect(tools.hwDecode).toBeUndefined()
+      expect(tools.hwDecodeNote).toMatch(/off/)
+    })
   })
 
   it(`rejects FFmpeg older than ${MIN_FFMPEG_MAJOR}`, async () => {

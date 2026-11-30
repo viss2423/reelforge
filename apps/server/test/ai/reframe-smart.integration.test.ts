@@ -45,7 +45,7 @@ describe.skipIf(
 )('smart reframe (real models)', () => {
   const clip = path.join(tmp.dir, 'blob.mp4')
   const makeClip = (): void => {
-    // A bright disc crossing a dark noisy background, with a 440 Hz tone.
+    // A bright square crossing a dark noisy background, with a 440 Hz tone.
     ffmpeg([
       '-f',
       'lavfi',
@@ -55,8 +55,14 @@ describe.skipIf(
       'lavfi',
       '-i',
       'sine=f=440:d=6',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=white:s=120x120:r=10:d=6',
+      // The moving square is an overlay, not drawbox: FFmpeg 9.1's drawbox evaluates a
+      // time-dependent x at configure time (t = NaN) and rejects it as out of range.
       '-filter_complex',
-      "[0]geq=lum='128+60*sin(X/9)':cb=128:cr=128,drawbox=x='40+90*t':y=120:w=120:h=120:c=white:t=fill[v]",
+      "[0]geq=lum='128+60*sin(X/9)':cb=128:cr=128[bg];[bg][2]overlay=x='40+90*t':y=120[v]",
       '-map',
       '[v]',
       '-map',

@@ -12,6 +12,7 @@
 import { rename, rm } from 'node:fs/promises'
 import type { Toolchain } from '../contracts.ts'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
+import { hwaccelInputArgs, withHwDecodeFallback } from './hwdecode.ts'
 import { BT709_TAGS, fitEven, proxyEncoders, tonemapFilter, type VideoEncoder } from './filters.ts'
 import type { MediaInfo } from './probe.ts'
 
@@ -35,7 +36,8 @@ export const proxyArgs = (
   input: string,
   output: string,
   encoder: VideoEncoder,
-  hwDecode?: string,
+  /** Decode API (`d3d11va` → `-hwaccel d3d11va`) or the exact input args to use. */
+  hwDecode?: string | readonly string[],
 ): string[] => {
   if (info.videoStreamIndex === undefined || !info.width || !info.height)
     throw new Error('proxy requires a video stream')
@@ -50,7 +52,8 @@ export const proxyArgs = (
     .filter(Boolean)
     .join(',')
   const args = [...FFMPEG_BASE]
-  if (hwDecode && info.width * info.height >= HW_DECODE_MIN_PIXELS) args.push('-hwaccel', hwDecode)
+  if (hwDecode && info.width * info.height >= HW_DECODE_MIN_PIXELS)
+    args.push(...(typeof hwDecode === 'string' ? ['-hwaccel', hwDecode] : hwDecode))
   args.push('-i', input, '-map', `0:${info.videoStreamIndex}`)
   if (info.audioStreamIndex !== undefined) args.push('-map', `0:${info.audioStreamIndex}`)
   args.push('-vf', vf, ...encoder.args)
@@ -120,15 +123,19 @@ export const makeProxy = async (opts: {
   let lastError: unknown
   for (const encoder of encoders) {
     try {
-      await run(tools.ffmpeg, proxyArgs(info, input, part, encoder, tools.hwDecode), {
-        signal,
-        lowPriority: true,
-        onProgress: ({ outTimeUs, speed }) => {
-          if (!onProgress || duration <= 0) return
-          const fraction = Math.min(1, outTimeUs / duration)
-          const eta = speed && speed > 0 ? (duration - outTimeUs) / speed : undefined
-          onProgress(fraction, eta)
-        },
+      // A hardware-decode device failure retries this encoder with software decode.
+      await withHwDecodeFallback(hwaccelInputArgs(tools.hwDecode), async (hw) => {
+        await rm(part, { force: true })
+        await run(tools.ffmpeg, proxyArgs(info, input, part, encoder, hw), {
+          signal,
+          lowPriority: true,
+          onProgress: ({ outTimeUs, speed }) => {
+            if (!onProgress || duration <= 0) return
+            const fraction = Math.min(1, outTimeUs / duration)
+            const eta = speed && speed > 0 ? (duration - outTimeUs) / speed : undefined
+            onProgress(fraction, eta)
+          },
+        })
       })
       await rename(part, output)
       return { encoder: encoder.name, ...fitEven(info.width!, info.height!, PROXY_MAX_LONG_SIDE) }

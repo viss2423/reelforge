@@ -4,6 +4,7 @@
  * parser for `-progress pipe:1` output.
  */
 import { spawn } from 'node:child_process'
+import { killTree } from '../media/kill.ts'
 
 /** Keeps the last `capacity` characters of a stream (error context without unbounded memory). */
 export class RingBuffer {
@@ -172,7 +173,8 @@ export function runFfmpeg(o: RunFfmpegOptions): Promise<RunFfmpegResult> {
     let aborted = false
     const onAbort = (): void => {
       aborted = true
-      child.kill('SIGKILL')
+      // The whole tree: killing a Chocolatey/Scoop shim alone leaves ffmpeg holding our pipes.
+      killTree(child)
     }
     o.signal?.addEventListener('abort', onAbort, { once: true })
     child.once('error', (err) => {

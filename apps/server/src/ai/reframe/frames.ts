@@ -10,9 +10,11 @@
  * 60 s 1080p H.264 2.3 s vs 3.2–6.1 s when every frame is downloaded; 30 s 4K HEVC 4.1 s
  * vs 5.1 s (software decode: 12 s). FFmpeg cannot auto-rotate GPU frames, so the rotation
  * is probed and applied after the download; codecs D3D11VA cannot decode fall back to the
- * portable path.
+ * portable path. Without a usable D3D11 device (CI, VMs, session 0) both paths decode in
+ * software; a device failure at run time retries in software (media/hwdecode.ts).
  */
-import { FF_HWACCEL, FF_PROGRESS, parseProgressLine } from '../media.ts'
+import { analysisHwaccelArgs, disableHwDecode, isHwDecodeFailure } from '../../media/hwdecode.ts'
+import { FF_PROGRESS, parseProgressLine } from '../media.ts'
 import { run, ToolError, type RunResult } from '../proc.ts'
 
 /** One decoded RGB24 frame. */
@@ -206,9 +208,19 @@ export const streamFrames = async (o: FrameStreamOptions): Promise<number> => {
   const head = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'error', ...FF_PROGRESS]
   const tail = ['-map', '0:v:0', '-an', '-sn', '-dn', '-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1']
   const sample = o.fps > 0 ? `fps=${o.fps},` : ''
-  const portable = [...head, ...FF_HWACCEL, '-i', o.file, '-vf', `${sample}${scale}`, ...tail]
+  const hw = await analysisHwaccelArgs(o.ffmpeg)
+  const portableWith = (hwArgs: readonly string[]): string[] => [
+    ...head,
+    ...hwArgs,
+    '-i',
+    o.file,
+    '-vf',
+    `${sample}${scale}`,
+    ...tail,
+  ]
+  const portable = portableWith(hw)
   const rotation =
-    process.platform === 'win32' && o.ffprobe
+    process.platform === 'win32' && o.ffprobe && hw.join(' ') === '-hwaccel d3d11va'
       ? await probeRotation(o.ffprobe, o.file, o.signal)
       : undefined
   const rotate = rotation === undefined ? undefined : rotationFilters(rotation)
@@ -254,6 +266,17 @@ export const streamFrames = async (o: FrameStreamOptions): Promise<number> => {
     if (gpuResident && r.code !== 0 && parser.frames === 0) {
       parser = newParser()
       r = await decode(portable)
+    }
+    // No usable hardware device after all (lost GPU, RDP, session 0): software, and stay there.
+    if (hw.length > 0 && r.code !== 0 && parser.frames === 0 && isHwDecodeFailure(r.stderrTail)) {
+      disableHwDecode(
+        r.stderrTail
+          .filter((l) => l.trim())
+          .slice(-3)
+          .join(' '),
+      )
+      parser = newParser()
+      r = await decode(portableWith([]))
     }
   } catch (err) {
     // Cancelled or failed: drop pending frames so the consumer stops promptly.

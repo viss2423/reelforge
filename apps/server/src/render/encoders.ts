@@ -197,8 +197,36 @@ const SVT_AV1: Readonly<Record<Quality, { preset: number; crf: number }>> = {
   max: { preset: 4, crf: 26 },
 }
 
-/** Software encoder for a codec (the universal fallback). */
-export function cpuEncoder(t: EncodeTarget): EncoderPick {
+/**
+ * libaom fallback for FFmpeg builds without SVT-AV1 (e.g. gyan.dev "essentials"): ~6×
+ * slower than SVT at equal settings, so the faster qualities use its realtime mode
+ * (1080×1920: ~0.6 s per second of video at cpu-used 8 on a 4-core runner).
+ */
+const AOM_AV1: Readonly<Record<Quality, { usage: string; cpuUsed: number; crf: number }>> = {
+  draft: { usage: 'realtime', cpuUsed: 8, crf: 36 },
+  standard: { usage: 'realtime', cpuUsed: 6, crf: 32 },
+  high: { usage: 'good', cpuUsed: 6, crf: 30 },
+  max: { usage: 'good', cpuUsed: 4, crf: 26 },
+}
+
+const CODEC_NAME: Readonly<Record<Codec, string>> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }
+
+/** The codec cannot be encoded: no verified hardware encoder and no compiled-in CPU one. */
+export class EncoderUnavailableError extends Error {
+  constructor(codec: Codec) {
+    super(
+      `${CODEC_NAME[codec]} export needs an FFmpeg build with a ${CODEC_NAME[codec]} encoder (this one has none); choose another codec or install a full FFmpeg build`,
+    )
+    this.name = 'EncoderUnavailableError'
+  }
+}
+
+/**
+ * Software encoder for a codec (the universal fallback). `sw` is the toolchain's
+ * compiled-in CPU encoders; undefined = assume the usual libx264/libx265/libsvtav1.
+ */
+export function cpuEncoder(t: EncodeTarget, sw?: Toolchain['swEncoders']): EncoderPick {
+  if (sw && !sw[t.codec]) throw new EncoderUnavailableError(t.codec)
   const b = videoBitrate(t)
   const g = gop(t)
   switch (t.codec) {
@@ -248,6 +276,28 @@ export function cpuEncoder(t: EncodeTarget): EncoderPick {
       }
     }
     case 'av1': {
+      if (sw?.av1 === 'libaom-av1') {
+        const p = t.preview ? { usage: 'realtime', cpuUsed: 8, crf: 40 } : AOM_AV1[t.quality]
+        return {
+          video: 'libaom-av1',
+          args: [
+            '-usage',
+            p.usage,
+            '-cpu-used',
+            String(p.cpuUsed),
+            '-crf',
+            String(p.crf),
+            '-row-mt',
+            '1',
+            '-tiles',
+            '2x2',
+            '-g',
+            String(g),
+          ],
+          pixFmt: 'yuv420p',
+          hardware: false,
+        }
+      }
       const p = t.preview ? { preset: 12, crf: 40 } : SVT_AV1[t.quality]
       return {
         video: 'libsvtav1',
@@ -270,17 +320,27 @@ export function hardwareEncoder(video: string, t: EncodeTarget): EncoderPick | u
 
 /**
  * Choose the encoder for an export: `cpu` → software; `auto`/`gpu` → the verified hardware
- * encoder for the codec when the toolchain has one, else software.
+ * encoder for the codec when the toolchain has one, else software. A codec this FFmpeg
+ * cannot encode on the CPU still uses its hardware encoder when `cpu` was asked for, and
+ * throws {@link EncoderUnavailableError} when there is neither.
  */
 export function pickEncoder(
   mode: ExportSettings['encoder'],
   hw: Toolchain['hwEncoders'],
   t: EncodeTarget,
+  sw?: Toolchain['swEncoders'],
 ): EncoderPick {
-  if (mode !== 'cpu') {
+  const hardware = (): EncoderPick | undefined => {
     const name = hw[t.codec]
-    const pick = name ? hardwareEncoder(name, t) : undefined
+    return name ? hardwareEncoder(name, t) : undefined
+  }
+  if (mode !== 'cpu') {
+    const pick = hardware()
     if (pick) return pick
   }
-  return cpuEncoder(t)
+  if (sw && !sw[t.codec]) {
+    const pick = hardware()
+    if (pick) return pick
+  }
+  return cpuEncoder(t, sw)
 }

@@ -41,7 +41,26 @@ const routesTable = (): Record<string, Handler> => ({
     status: 200,
     body: { index: { version: '1', updatedAt: '2026-01-01', packs: [], fonts: [] }, manifests: [] },
   }),
-  'GET /api/system': () => ({ status: 200, body: {} }),
+  // The shape the server sends (version is always present; tools nest under toolchain).
+  'GET /api/system': () => ({
+    status: 200,
+    body: {
+      version: '0.1.0',
+      hostname: 'laptop',
+      platform: 'win32',
+      cpu: { model: 'Ryzen 7', threads: 16 },
+      disk: null,
+      toolchain: {
+        ffmpegVersion: '9.1',
+        hwEncoders: {},
+        hwDecode: null,
+        whisper: null,
+        whisperModels: [],
+      },
+      urls: ['https://192.168.1.2:8443'],
+      tailscale: null,
+    },
+  }),
   'GET /api/devices': () => ({ status: 200, body: [] }),
 })
 
@@ -70,10 +89,20 @@ beforeEach(() => {
   vi.spyOn(events, 'stop').mockImplementation(() => undefined)
   resetSessionForTests()
   auth.clear()
+  consoleError = vi.spyOn(console, 'error')
 })
+
+let consoleError: Mock<typeof console.error>
 
 afterEach(() => {
   editorStore.getState().unload()
+  // A fixture out of step with the API schemas shows up as an '[api] … does not match schema'
+  // error (and a broken screen); fail the test instead of only logging it.
+  const mismatches = consoleError.mock.calls.filter((c) =>
+    /does not match schema/.test(String(c[0])),
+  )
+  consoleError.mockRestore()
+  expect(mismatches.map((c) => String(c[0]))).toEqual([])
 })
 
 const renderAt = (path: string) => {

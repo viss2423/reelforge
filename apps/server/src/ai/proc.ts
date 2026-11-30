@@ -4,6 +4,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
+import { killTree } from '../media/kill.ts'
 
 /** Thrown when a job's AbortSignal fires; the queue maps it to `cancelled`. */
 export class CancelledError extends Error {
@@ -86,17 +87,7 @@ const lineSplitter = (
 }
 
 /** Kill a child (and on Windows its whole tree, so whisper's worker threads die too). */
-const kill = (child: ChildProcess): void => {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  if (process.platform === 'win32' && child.pid !== undefined) {
-    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
-      windowsHide: true,
-      stdio: 'ignore',
-    }).on('error', () => child.kill())
-  } else {
-    child.kill('SIGKILL')
-  }
-}
+const kill = killTree
 
 /**
  * Run `cmd args`, streaming its output to the given callbacks. Resolves with the exit code

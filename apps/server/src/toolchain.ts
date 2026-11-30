@@ -12,6 +12,13 @@ import os from 'node:os'
 import path from 'node:path'
 import type { DataPaths, Logger, Toolchain } from './contracts.ts'
 import { run } from './media/ffmpeg.ts'
+import {
+  hwaccelMode,
+  preferredHwDecode,
+  probeHwDecode,
+  setHwDecodeLogger,
+  type ProbeOptions,
+} from './media/hwdecode.ts'
 
 export const MIN_FFMPEG_MAJOR = 7
 
@@ -37,6 +44,8 @@ export interface ToolchainOptions {
   cache?: { get(): EncoderCache | undefined; set(value: EncoderCache): void }
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
+  /** Test seam for the hardware-decode device probe. */
+  runHwDecodeProbe?: ProbeOptions['runProbe']
 }
 
 const CACHE_TTL_MS = 30 * 86_400_000
@@ -155,6 +164,23 @@ export const parseEncoders = (text: string): Set<string> => {
   return out
 }
 
+/** CPU encoders per codec in preference order (SVT-AV1 is much faster than libaom). */
+export const SOFTWARE_ENCODERS: Readonly<Record<Codec, readonly string[]>> = {
+  h264: ['libx264'],
+  hevc: ['libx265'],
+  av1: ['libsvtav1', 'libaom-av1'],
+}
+
+/** The best compiled-in software encoder per codec (gyan.dev "essentials" has no libsvtav1). */
+export const softwareEncoders = (available: Set<string>): NonNullable<Toolchain['swEncoders']> => {
+  const out: NonNullable<Toolchain['swEncoders']> = {}
+  for (const codec of CODECS) {
+    const best = SOFTWARE_ENCODERS[codec].find((e) => available.has(e))
+    if (best) out[codec] = best
+  }
+  return out
+}
+
 /** Parses `ffmpeg -hwaccels`. */
 export const parseHwaccels = (text: string): string[] =>
   text
@@ -265,6 +291,15 @@ export const detectToolchain = async (opts: ToolchainOptions): Promise<PlatformT
       `FFmpeg ${version} is too old; ReelForge needs FFmpeg ${MIN_FFMPEG_MAJOR}+ (${ffmpeg})`,
     )
   const hwaccels = parseHwaccels(hwaccelsOut!)
+  const compiled = parseEncoders(encodersOut!)
+  setHwDecodeLogger(opts.log)
+  // Creates the decode device (~0.2 s) while the encoders are verified.
+  const hwDecodeProbe = probeHwDecode(ffmpeg, {
+    platform,
+    env,
+    hwaccels,
+    ...(opts.runHwDecodeProbe ? { runProbe: opts.runHwDecodeProbe } : {}),
+  })
 
   let hwEncoders: Toolchain['hwEncoders'] = {}
   if (!opts.skipEncoderProbe) {
@@ -278,7 +313,7 @@ export const detectToolchain = async (opts: ToolchainOptions): Promise<PlatformT
       hwEncoders = cached.hwEncoders
     } else {
       const t0 = performance.now()
-      hwEncoders = await verifyEncoders(ffmpeg, parseEncoders(encodersOut!), platform, opts.log)
+      hwEncoders = await verifyEncoders(ffmpeg, compiled, platform, opts.log)
       opts.log.info(
         { hwEncoders, ms: Math.round(performance.now() - t0) },
         'verified hardware encoders',
@@ -294,17 +329,20 @@ export const detectToolchain = async (opts: ToolchainOptions): Promise<PlatformT
     ffmpegVersion: version,
     ffmpegMajor: major,
     hwEncoders,
+    swEncoders: softwareEncoders(compiled),
     hwaccels,
     whisperModels: await listModels(path.join(opts.paths.models, 'whisper')),
     cpuThreads: os.availableParallelism(),
   }
   if (isFile(whisperBin)) tools.whisper = whisperBin
-  const hwDecode =
-    platform === 'win32' && hwaccels.includes('d3d11va')
-      ? 'd3d11va'
-      : platform === 'darwin' && hwaccels.includes('videotoolbox')
-        ? 'videotoolbox'
-        : undefined
-  if (hwDecode) tools.hwDecode = hwDecode
+  const decode = await hwDecodeProbe
+  if (decode.api) tools.hwDecode = decode.api
+  else if (decode.reason) {
+    tools.hwDecodeNote = decode.reason
+    // Only worth a warning where FFmpeg claims the API (a GPU-less host, session 0, a VM).
+    const api = preferredHwDecode(platform)
+    if (api && hwaccels.includes(api) && hwaccelMode(env) !== 'off')
+      opts.log.warn({ reason: decode.reason }, 'hardware decode unavailable; decoding in software')
+  }
   return tools
 }

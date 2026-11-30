@@ -63,6 +63,8 @@ export const SystemInfo = z.looseObject({
   gpu: z.string().optional(),
   ffmpegVersion: z.string().optional(),
   hwEncoders: Encoders.optional(),
+  /** CPU encoders compiled into the host's FFmpeg; a codec missing here (and in hwEncoders) can't be exported. */
+  swEncoders: Encoders.optional(),
   whisper: z.looseObject({ installed: z.boolean(), models: z.array(z.string()) }).optional(),
   /** Local language model (AI hooks, best moments, captions emphasis). */
   llm: z
@@ -94,6 +96,7 @@ export const SystemWire = z.looseObject({
     .looseObject({
       ffmpegVersion: z.string().optional(),
       hwEncoders: Encoders.optional(),
+      swEncoders: Encoders.nullish(),
       whisper: z.string().nullish(),
       whisperModels: z.array(z.string()).optional(),
       llm: z

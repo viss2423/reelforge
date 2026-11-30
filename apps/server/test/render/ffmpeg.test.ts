@@ -169,6 +169,27 @@ describe.skipIf(!ffmpegAvailable())('runFfmpeg', () => {
     ).rejects.toBeInstanceOf(FfmpegAbortError)
   })
 
+  // Chocolatey/Scoop install ffmpeg.exe as a shim that starts the real binary as a child
+  // sharing its stdio. Killing only the shim left ffmpeg running and holding our pipes, so
+  // the run never settled (the 60 s timeout on the Windows CI runner). cmd.exe stands in for
+  // the shim (a Node shim would not do: libuv's job object takes its children down with it).
+  it.runIf(process.platform === 'win32')(
+    'kills the whole process tree on abort (package-manager shims)',
+    async () => {
+      const ac = new AbortController()
+      const started = Date.now()
+      const run = runFfmpeg({
+        bin: 'cmd.exe',
+        args: ['/d', '/c', FFMPEG, '-f', 'lavfi', '-i', 'testsrc2=s=64x64:r=30', '-f', 'null', '-'],
+        signal: ac.signal,
+      })
+      setTimeout(() => ac.abort(), 500)
+      await expect(run).rejects.toBeInstanceOf(FfmpegAbortError)
+      expect(Date.now() - started).toBeLessThan(10_000)
+    },
+    20_000,
+  )
+
   it('rejects when the binary does not exist', async () => {
     await expect(runFfmpeg({ bin: 'definitely-not-ffmpeg-xyz', args: [] })).rejects.toThrow(
       /ENOENT/,

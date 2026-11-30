@@ -7,6 +7,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
+import { killTree } from './kill.ts'
 
 const STDERR_TAIL = 8 * 1024
 
@@ -76,11 +77,9 @@ const parseProgressBlock = (block: string, onProgress: (p: FfmpegProgress) => vo
   if (outTimeUs >= 0) onProgress(speed === undefined ? { outTimeUs } : { outTimeUs, speed })
 }
 
-const kill = (child: ChildProcess): void => {
-  if (child.exitCode !== null || child.killed) return
-  // On Windows SIGKILL maps to TerminateProcess; elsewhere give FFmpeg no chance to linger.
-  child.kill('SIGKILL')
-}
+// The whole tree: a package-manager shim (Chocolatey, Scoop) would otherwise leave the real
+// ffmpeg running. Elsewhere SIGKILL gives FFmpeg no chance to linger.
+const kill = (child: ChildProcess): void => killTree(child)
 
 /** Runs a tool to completion. Rejects with FfmpegError on non-zero exit, or the abort reason. */
 export const run = (

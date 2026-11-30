@@ -21,6 +21,7 @@ export const toSystemInfo = (w: SystemWire): SystemInfo => {
     ...(w.disk && { disk: w.disk }),
     ...(t?.ffmpegVersion !== undefined && { ffmpegVersion: t.ffmpegVersion }),
     ...(t?.hwEncoders && { hwEncoders: t.hwEncoders }),
+    ...(t?.swEncoders && { swEncoders: t.swEncoders }),
     ...(t && {
       whisper: { installed: !!t.whisper, models: (t.whisperModels ?? []).map(modelName) },
     }),

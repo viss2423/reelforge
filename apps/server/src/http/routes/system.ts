@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { llmStatus, warmLlm } from '../../ai/llm/index.ts'
 import { findParakeet, warmParakeet } from '../../ai/transcribe/parakeet.ts'
+import { activeHwDecode, hwDecodeDisabled } from '../../media/hwdecode.ts'
 import type { AppDeps } from '../deps.ts'
 
 export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
@@ -34,7 +35,9 @@ export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         ffmpeg: tools.ffmpeg,
         ffmpegVersion: tools.ffmpegVersion,
         hwEncoders: tools.hwEncoders,
-        hwDecode: tools.hwDecode ?? null,
+        swEncoders: tools.swEncoders ?? null,
+        hwDecode: activeHwDecode(tools.hwDecode) ?? null,
+        hwDecodeNote: hwDecodeDisabled() ?? tools.hwDecodeNote ?? null,
         whisper: tools.whisper ?? null,
         whisperModels: tools.whisperModels.map((m) => path.basename(m)),
         llm: llmStatus(paths),

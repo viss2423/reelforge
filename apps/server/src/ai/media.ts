@@ -60,13 +60,6 @@ export const parseProgressLine = (line: string): number | undefined => {
 export const FF_BASE = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'error'] as const
 export const FF_PROGRESS = ['-progress', 'pipe:2', '-stats_period', '0.25'] as const
 
-/**
- * Hardware decode for analysis passes. On Windows D3D11VA is requested explicitly: measured
- * on a 30 s 4K HEVC clip (Radeon 780M) it decodes+samples in 6.4 s vs 8.1 s with `auto` and
- * 17.9 s in software. FFmpeg falls back to software decoding for unsupported codecs.
- */
-export const FF_HWACCEL = ['-hwaccel', process.platform === 'win32' ? 'd3d11va' : 'auto'] as const
-
 export interface PcmStreamOptions {
   ffmpeg: string
   file: string

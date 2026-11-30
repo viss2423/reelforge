@@ -24,6 +24,12 @@ import {
 } from '@reelforge/core'
 import type { JobContext } from '../contracts.ts'
 import { readyMatte } from '../ai/matte/index.ts'
+import {
+  activeHwDecode,
+  applyHwaccelOverride,
+  disableHwDecode,
+  isHwDecodeFailure,
+} from '../media/hwdecode.ts'
 import { flatFontsDir } from '../packs/fonts.ts'
 import { activeLocalDir, localPacksRoot } from '../packs/local.ts'
 import { collectAssets } from './assets.ts'
@@ -217,7 +223,8 @@ export async function renderProject(
       // Measured on the Ryzen 7 8840U / 780M (10 s 2160×3840 → 1080×1920, AMF encode):
       // d3d11va decode is ~19 % faster for HEVC but ~20 % slower for H.264, whose software
       // decoder outruns the GPU→RAM frame copy. So only HEVC (most phone footage) uses it.
-      ...(ctx.tools.hwDecode
+      // Hardware decode only with a device that was created at startup and hasn't failed since.
+      ...(activeHwDecode(ctx.tools.hwDecode)
         ? { hwaccel: ctx.tools.hwDecode, hwaccelCodecs: HW_DECODE_CODECS }
         : {}),
     }
@@ -247,9 +254,11 @@ export async function renderProject(
       }
     }
 
-    const encode = async (encoder: EncoderPick): Promise<number> => {
+    let hwDecode = base.hwaccel !== undefined
+    const encodeOnce = async (encoder: EncoderPick): Promise<number> => {
+      const { hwaccel: _hw, hwaccelCodecs: _codecs, ...soft } = base
       const plan = compileRender(project, {
-        ...base,
+        ...(hwDecode ? base : soft),
         settings: effective,
         loudness,
         encoder,
@@ -259,14 +268,27 @@ export async function renderProject(
       await writeFile(plan.filterGraphPath, plan.filterGraph)
       await runFfmpeg({
         bin: ctx.tools.ffmpeg,
-        args: ['-progress', 'pipe:1', '-nostats', ...plan.args],
+        args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
         signal: ctx.signal,
         onProgress: passProgress(ctx, plan.duration, encodeFrom, 0.98, 'Encoding'),
       })
       return plan.duration
     }
+    // The decode device could not be set up (GPU gone, RDP, session 0): decode in software,
+    // for this render and the rest of the session.
+    const encode = async (encoder: EncoderPick): Promise<number> => {
+      try {
+        return await encodeOnce(encoder)
+      } catch (err) {
+        if (!hwDecode || !(err instanceof FfmpegError) || !isHwDecodeFailure(err.stderr)) throw err
+        disableHwDecode(err.message, ctx.log)
+        hwDecode = false
+        await removeQuietly(partial)
+        return encodeOnce(encoder)
+      }
+    }
 
-    let encoder = pickEncoder(settings.encoder, ctx.tools.hwEncoders, target)
+    let encoder = pickEncoder(settings.encoder, ctx.tools.hwEncoders, target, ctx.tools.swEncoders)
     let fallbackReason: string | undefined
     let duration: number
     try {
@@ -278,7 +300,9 @@ export async function renderProject(
       fallbackReason = err.message
       ctx.log.warn({ encoder: encoder.video, err: err.message }, 'GPU encode failed; using CPU')
       await removeQuietly(partial)
-      encoder = cpuEncoder(target)
+      // No CPU encoder for this codec in this FFmpeg: the GPU error is the one worth showing.
+      if (ctx.tools.swEncoders && !ctx.tools.swEncoders[target.codec]) throw err
+      encoder = cpuEncoder(target, ctx.tools.swEncoders)
       duration = await encode(encoder)
     }
 

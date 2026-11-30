@@ -25,12 +25,23 @@ export interface Toolchain {
   ffmpegVersion: string
   /** Hardware encoders that passed a real test encode at startup. */
   hwEncoders: { h264?: string; hevc?: string; av1?: string }
+  /**
+   * Software encoders compiled into this FFmpeg, best per codec (`libsvtav1`, else
+   * `libaom-av1`…). A codec missing here cannot be encoded on the CPU. Undefined = not
+   * probed (assume the usual libx264/libx265/libsvtav1).
+   */
+  swEncoders?: { h264?: string; hevc?: string; av1?: string }
   /** whisper.cpp CLI path if installed (scripts/setup.mjs). */
   whisper?: string
   whisperModels: string[]
   cpuThreads: number
-  /** Verified hardware decode API (e.g. for large 4K/HEVC sources), if any. */
+  /**
+   * Hardware decode API whose device was actually created at startup (media/hwdecode.ts);
+   * absent on hosts without a usable GPU (CI, VMs, session 0) or with REELFORGE_HWACCEL=off.
+   */
   hwDecode?: 'd3d11va' | 'videotoolbox'
+  /** Why there is no hardware decode, when there is none. */
+  hwDecodeNote?: string
   /** `ffmpeg -hwaccels` output. */
   hwaccels?: string[]
 }

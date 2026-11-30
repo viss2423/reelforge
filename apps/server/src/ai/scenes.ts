@@ -3,7 +3,8 @@
  * decode when available). Cut times are the first frame of each new shot, in source us.
  */
 import type { JobDefinition } from '../contracts.ts'
-import { cacheOnAsset, FF_HWACCEL, FF_PROGRESS, parseProgressLine, resolveAsset } from './media.ts'
+import { analysisHwaccelArgs, withHwDecodeFallback } from '../media/hwdecode.ts'
+import { cacheOnAsset, FF_PROGRESS, parseProgressLine, resolveAsset } from './media.ts'
 import { parsePayload, ScenesPayloadSchema } from './payloads.ts'
 import { runChecked } from './proc.ts'
 
@@ -39,45 +40,50 @@ export interface SceneOptions {
 
 /** Detect shot cuts in a video file. */
 export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
-  const cuts: number[] = []
-  await runChecked(
-    'ffmpeg scdet',
-    o.ffmpeg,
-    [
-      '-hide_banner',
-      '-nostdin',
-      '-nostats',
-      // scdet reports through the log at info level; everything else stays quiet enough.
-      '-loglevel',
-      'info',
-      ...FF_PROGRESS,
-      ...FF_HWACCEL,
-      '-i',
-      o.file,
-      '-map',
-      '0:v:0',
-      '-an',
-      '-sn',
-      '-dn',
-      '-vf',
-      `scale=320:-2:flags=fast_bilinear,scdet=threshold=${o.threshold ?? 10}`,
-      '-f',
-      'null',
-      '-',
-    ],
-    {
-      ...(o.signal ? { signal: o.signal } : {}),
-      onStderrLine: (line) => {
-        const cut = parseScdetLine(line)
-        if (cut !== undefined) {
-          cuts.push(cut)
-          return
-        }
-        const t = parseProgressLine(line)
-        if (t !== undefined) o.onTime?.(t)
+  let cuts: number[] = []
+  const hw = await analysisHwaccelArgs(o.ffmpeg)
+  // A hardware-decode device failure retries once in software (see media/hwdecode.ts).
+  await withHwDecodeFallback(hw, (hwArgs) => {
+    cuts = []
+    return runChecked(
+      'ffmpeg scdet',
+      o.ffmpeg,
+      [
+        '-hide_banner',
+        '-nostdin',
+        '-nostats',
+        // scdet reports through the log at info level; everything else stays quiet enough.
+        '-loglevel',
+        'info',
+        ...FF_PROGRESS,
+        ...hwArgs,
+        '-i',
+        o.file,
+        '-map',
+        '0:v:0',
+        '-an',
+        '-sn',
+        '-dn',
+        '-vf',
+        `scale=320:-2:flags=fast_bilinear,scdet=threshold=${o.threshold ?? 10}`,
+        '-f',
+        'null',
+        '-',
+      ],
+      {
+        ...(o.signal ? { signal: o.signal } : {}),
+        onStderrLine: (line) => {
+          const cut = parseScdetLine(line)
+          if (cut !== undefined) {
+            cuts.push(cut)
+            return
+          }
+          const t = parseProgressLine(line)
+          if (t !== undefined) o.onTime?.(t)
+        },
       },
-    },
-  )
+    )
+  })
   return cleanCuts(cuts)
 }
 

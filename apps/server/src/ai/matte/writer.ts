@@ -13,6 +13,7 @@
  */
 import { spawn } from 'node:child_process'
 import { fitEven } from '../../media/filters.ts'
+import { killTree } from '../../media/kill.ts'
 import { MATTE_PREVIEW_LONG_SIDE } from '../../media/proxy.ts'
 import { CancelledError, ToolError } from '../proc.ts'
 
@@ -130,7 +131,7 @@ export const openMatteWriter = (o: MatteWriterOptions): MatteWriter => {
   // Write errors (EPIPE after FFmpeg died) surface through the exit code instead.
   child.stdin.on('error', () => undefined)
   const kill = (): void => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    killTree(child)
   }
   const onAbort = (): void => kill()
   o.signal?.addEventListener('abort', onAbort, { once: true })

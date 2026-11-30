@@ -190,7 +190,7 @@ const mockApi = async (page: Page) => {
         manifests,
       })
     if (pathname === '/api/devices') return json([])
-    if (pathname === '/api/system') return json({})
+    if (pathname === '/api/system') return json({ version: 'e2e', toolchain: {} })
     if (['/api/projects', '/api/jobs', '/api/assets'].includes(pathname)) return json([])
     return json({ error: 'not found' }, 404)
   })
