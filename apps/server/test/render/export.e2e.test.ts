@@ -12,7 +12,12 @@ import type { ExportPayload, PreviewPayload } from '../../src/contracts.ts'
 import { runExport, runPreview } from '../../src/render/index.ts'
 import { BUNDLED_PACKS } from '../../src/render/packs.ts'
 import type { RenderDeps } from '../../src/render/pipeline.ts'
-import { hwDecodeDisabled, probeHwDecode, resetHwDecodeForTests } from '../../src/media/hwdecode.ts'
+import {
+  hwaccelMode,
+  hwDecodeDisabled,
+  probeHwDecode,
+  resetHwDecodeForTests,
+} from '../../src/media/hwdecode.ts'
 import { EncoderUnavailableError } from '../../src/render/encoders.ts'
 import {
   FIXTURES,
@@ -678,6 +683,7 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
 
   it('decodes HEVC on the GPU (d3d11va) with the same picture as software', async ({ skip }) => {
     if (process.platform !== 'win32') skip('d3d11va is Windows-only')
+    if (hwaccelMode() === 'broken') skip('REELFORGE_HWACCEL=broken: the device fails by design')
     const probed = await probeHwDecode(env.tools.ffmpeg)
     if (!probed.api) skip(`no D3D11 device on this host (${probed.reason ?? 'unknown'})`)
     const project = makeProject([
