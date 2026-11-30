@@ -143,7 +143,7 @@ export const startMagic = (
   },
   tasks: AiTasks = aiTasks,
 ): void =>
-  tasks.start('magic', 'Magic edit', async (ctx) => {
+  tasks.start('magic', 'Quick clean', async (ctx) => {
     const s = await magicEdit(ctx, o)
     const parts = [
       s.silences && plural(s.silences, 'silence'),

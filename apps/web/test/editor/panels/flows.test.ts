@@ -419,7 +419,7 @@ describe('magic edit', () => {
       new Set(['silence', 'transcribe', 'beats']),
     )
     expect(fake.syncToBeats).toHaveBeenCalledTimes(1)
-    expect(s().history.undoLabel).toBe('Magic edit')
+    expect(s().history.undoLabel).toBe('Quick clean')
     s().undo()
     expect(s().project).toEqual(before)
     expect(s().history.canUndo).toBe(false)

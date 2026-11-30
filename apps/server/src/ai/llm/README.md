@@ -3,7 +3,7 @@
 A fully local language model that makes edits better: it picks the hook and the best moments
 of your footage (**highlights**), writes hook titles, a post caption and hashtags in the
 video's language (**copywriter**), chooses caption keywords/emoji and chapters
-(**emphasis**), and powers the one-tap **Auto edit** (with Magic edit using highlights too).
+(**emphasis**), and powers the one-tap **Auto edit** (with Quick clean using highlights too).
 Nothing leaves the host.
 
 ```ts

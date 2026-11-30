@@ -509,7 +509,7 @@ export interface MagicSummary {
   removed: Us
   captionWords: number
   beatSynced: boolean
-  /** Moments kept when Magic edit also cut to the highlights. */
+  /** Moments kept when Quick clean also cut to the highlights. */
   moments?: number
 }
 
@@ -593,7 +593,7 @@ export const magicEdit = async (ctx: FlowContext, o: MagicOptions): Promise<Magi
       ])
     const sAll = cutStats(now, ctx.store, union)
     let beatSynced = false
-    const captionWords = ctx.store.getState().dispatch('Magic edit', (d) => {
+    const captionWords = ctx.store.getState().dispatch('Quick clean', (d) => {
       if (moments?.length) assembleAutoEdit(d, { moments }, ctx.store.getState().assets)
       applyCuts(d, ctx.store, silencePlan)
       applyCuts(d, ctx.store, fillerPlan)
