@@ -4,7 +4,7 @@
  * source credits some sources' terms require (kworb, Last.fm, the GetSongBPM backlink).
  * Semantic colour tokens only, so the screen's restyle carries over.
  */
-import { ArrowDownRight, ArrowUpRight, Dot, Flame, Star } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Flame, Star } from 'lucide-react'
 import type { Trends, TrendLifecycle } from '@/api/schemas.ts'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { cn } from '@/lib/cn.ts'
@@ -113,7 +113,7 @@ export function LifecycleBadge({
         ? ArrowDownRight
         : item.lifecycle === 'peaking'
           ? Flame
-          : Dot
+          : null
   return (
     <span
       data-testid="trend-lifecycle"
@@ -124,7 +124,7 @@ export function LifecycleBadge({
         className,
       )}
     >
-      <Icon size={11} aria-hidden />
+      {Icon && <Icon size={11} aria-hidden />}
       {l.label}
       {v ? <span className="font-medium opacity-80"> {v}</span> : null}
     </span>

@@ -103,7 +103,11 @@ function TaskRow({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
 /** Every active task, newest last. Renders nothing when idle. */
 export function TaskStrip({ tasks = aiTasks }: { tasks?: AiTasks }) {
   const list = useStore(tasks.store, (s) => s.tasks)
-  const active = Object.values(list).filter((t): t is TaskState => !!t)
+  // An Ask-to-edit plan waiting for review is listed in full (with Apply) by the Ask bar
+  // itself; a second, truncated Apply row here would only repeat it.
+  const active = Object.values(list).filter(
+    (t): t is TaskState => !!t && !(t.id === 'assist' && t.status === 'review'),
+  )
   if (active.length === 0) return null
   return (
     <ul

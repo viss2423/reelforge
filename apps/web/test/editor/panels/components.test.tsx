@@ -210,6 +210,8 @@ describe('AI panel', () => {
     fireEvent.submit(ask)
     const plan = await screen.findByTestId('ask-plan')
     expect(within(plan).getByText('1. Remove silences (tight)')).toBeTruthy()
+    // Listed once: the task strip does not repeat the plan's Apply row.
+    expect(screen.queryByTestId('task-assist')).toBeNull()
     expect(createJob.mock.calls.map(([j]) => j.kind)).toContain('silence')
     const before = s().history.undoLabel
     fireEvent.click(within(plan).getByTestId('ask-apply'))
