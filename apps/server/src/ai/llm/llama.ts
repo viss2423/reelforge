@@ -120,8 +120,15 @@ export class LlamaServer {
   }
 
   private kill(child: ChildProcess): void {
+    this.killed.add(child)
     ;(this.o.killServer ?? killTree)(child)
   }
+
+  /** Children we stopped on purpose (any other exit is a crash). */
+  private readonly killed = new WeakSet<ChildProcess>()
+
+  /** The last unexpected exit (code/signal and stderr tail), for the next request's error. */
+  lastCrash: string | undefined
 
   get loaded(): boolean {
     return this.endpoint !== undefined
@@ -166,6 +173,11 @@ export class LlamaServer {
     }
   }
 
+  /** Starts a server for a request that already holds `acquire` (after `reset`). */
+  ensureFresh(signal?: AbortSignal): Promise<LlamaEndpoint> {
+    return this.ensure(signal)
+  }
+
   release(): void {
     this.busy = Math.max(0, this.busy - 1)
     if (this.busy > 0 || !this.endpoint) return
@@ -175,7 +187,8 @@ export class LlamaServer {
   }
 
   private ensure(signal?: AbortSignal): Promise<LlamaEndpoint> {
-    if (this.endpoint && this.child?.exitCode === null) return Promise.resolve(this.endpoint)
+    if (this.endpoint && this.child?.exitCode === null && this.child.signalCode === null)
+      return Promise.resolve(this.endpoint)
     this.starting ??= this.start(signal).finally(() => {
       this.starting = undefined
     })
@@ -243,8 +256,15 @@ export class LlamaServer {
       }
     })
     let exited = false
-    child.once('exit', () => {
+    child.once('exit', (code, sig) => {
       exited = true
+      if (!this.killed.has(child)) {
+        this.lastCrash = `exit ${code ?? sig}: ${tail.slice(-6).join(' | ')}`
+        this.o.log?.warn(
+          { code, signal: sig, tail: tail.slice(-12) },
+          'llama-server exited unexpectedly',
+        )
+      }
       if (this.child === child) {
         this.child = undefined
         this.endpoint = undefined
@@ -296,6 +316,17 @@ export class LlamaServer {
       'LLM loaded',
     )
     return endpoint
+  }
+
+  /**
+   * Drops the endpoint after a request lost its connection (the server crashed or is
+   * crashing), so the next `acquire` launches a fresh one. Kills a half-dead child.
+   */
+  reset(): void {
+    const child = this.child
+    this.child = undefined
+    this.endpoint = undefined
+    if (child && child.exitCode === null && child.signalCode === null) this.kill(child)
   }
 
   /** Stops the server now (frees the model). Safe to call at any time. */

@@ -224,7 +224,10 @@ interface FakeChild extends EventEmitter {
 }
 
 /** A fake llama-server: a child that "listens" on the port in its argv until killed. */
-const fakeRuntime = (opts: { failGpu?: boolean; failMtp?: boolean; delayMs?: number } = {}) => {
+const fakeRuntime = (
+  opts: { failGpu?: boolean; failMtp?: boolean; delayMs?: number; crashes?: number } = {},
+) => {
+  let crashes = opts.crashes ?? 0
   const live = new Map<number, FakeChild>()
   const spawned: string[][] = []
   const requests: Array<{ url: string; body?: unknown }> = []
@@ -262,6 +265,18 @@ const fakeRuntime = (opts: { failGpu?: boolean; failMtp?: boolean; delayMs?: num
     if (url.endsWith('/health')) return new Response('{"status":"ok"}', { status: 200 })
     const body = JSON.parse(init?.body as string) as Record<string, unknown>
     requests.push({ url, body })
+    if (crashes > 0) {
+      // The server dies mid-request: the socket resets, then the process exits.
+      crashes--
+      const child = live.get(port)!
+      live.delete(port)
+      setTimeout(() => {
+        child.stderr.write('ggml_vulkan: Device memory allocation failed\n')
+        child.exitCode = 3
+        child.emit('exit', 3)
+      }, 1)
+      throw new TypeError('fetch failed', { cause: new Error('read ECONNRESET') })
+    }
     active++
     maxActive = Math.max(maxActive, active)
     await new Promise((r) => setTimeout(r, opts.delayMs ?? 5))
@@ -388,6 +403,27 @@ describe('createLlm', () => {
     expect(rt.spawned[1]).not.toContain('draft-mtp')
     expect(rt.spawned[1]).toContain('999')
     expect(await llm.info()).toMatchObject({ backend: 'vulkan', speculative: false })
+    await llm.unload()
+  })
+
+  it('relaunches once and retries when llama-server crashes mid-request', async () => {
+    const rt = fakeRuntime({ crashes: 1 })
+    const llm = createLlm({ paths: llmPaths(), install, ...rt })
+    const r = await llm.complete({ prompt: 'x' })
+    expect(r.text).toBe('hello')
+    expect(rt.spawned).toHaveLength(2)
+    expect(rt.requests.filter((q) => q.url.endsWith('/chat/completions'))).toHaveLength(2)
+    // The next request reuses the relaunched server.
+    await llm.complete({ prompt: 'y' })
+    expect(rt.spawned).toHaveLength(2)
+    await llm.unload()
+  })
+
+  it('gives a clear error when the relaunched server crashes too', async () => {
+    const rt = fakeRuntime({ crashes: 2 })
+    const llm = createLlm({ paths: llmPaths(), install, ...rt })
+    await expect(llm.complete({ prompt: 'x' })).rejects.toThrow(/local AI stopped unexpectedly/)
+    expect(rt.spawned).toHaveLength(2)
     await llm.unload()
   })
 

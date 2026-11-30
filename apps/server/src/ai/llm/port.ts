@@ -162,12 +162,32 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
         const srv = getServer(install)
         const ep = await srv.acquire(req.signal)
         try {
-          const res = await fetchImpl(`${ep.url}/v1/chat/completions`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${ep.apiKey}` },
-            body: JSON.stringify(chatBody(req)),
-            ...(req.signal ? { signal: req.signal } : {}),
-          })
+          const post = (e: { url: string; apiKey: string }) =>
+            fetchImpl(`${e.url}/v1/chat/completions`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: `Bearer ${e.apiKey}` },
+              body: JSON.stringify(chatBody(req)),
+              ...(req.signal ? { signal: req.signal } : {}),
+            })
+          let res: Response
+          try {
+            res = await post(ep)
+          } catch (err) {
+            // The connection dropped (llama-server crashed, e.g. the iGPU ran out of memory
+            // under load): relaunch once and retry; cancellations are not retried.
+            if (req.signal?.aborted || !(err instanceof TypeError)) throw err
+            deps.log?.warn({ err, crash: srv.lastCrash }, 'LLM connection lost; relaunching once')
+            srv.reset()
+            try {
+              res = await post(await srv.ensureFresh(req.signal))
+            } catch (again) {
+              if (req.signal?.aborted) throw again
+              throw new Error(
+                `The local AI stopped unexpectedly${srv.lastCrash ? ` (${srv.lastCrash})` : ''}`,
+                { cause: again },
+              )
+            }
+          }
           if (!res.ok) {
             const detail = (await res.text().catch(() => '')).slice(0, 300)
             throw new Error(`LLM request failed (HTTP ${res.status})${detail ? `: ${detail}` : ''}`)
