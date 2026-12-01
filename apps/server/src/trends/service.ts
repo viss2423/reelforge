@@ -38,6 +38,7 @@ import { applyLifecycle, type LiveSignal } from './lifecycle.ts'
 import type { LlmPort } from './llm-port.ts'
 import { buildLivePack, type LiveCollection, type NewItems } from './livepack.ts'
 import { publishLivePack, type Exec, type PublishResult } from './publish.ts'
+import { withPlatforms } from './platform-mix.ts'
 import { rankItems } from './rank.ts'
 import { SnapshotStore } from './snapshots.ts'
 import { ALL_SOURCES } from './sources/index.ts'
@@ -47,6 +48,7 @@ import {
   NICHES,
   type Lifecycle,
   type Niche,
+  type Platform,
   type SourceKeys,
   type SourceStatus,
   type TrendSignal,
@@ -67,6 +69,8 @@ export interface TrendsConfig {
   pinterestToken?: string | undefined
   instagramToken?: string | undefined
   instagramUserId?: string | undefined
+  /** X API bearer token (pay-per-use) for the official X trends source. */
+  xBearerToken?: string | undefined
   /** PUBLISH_TRENDS=github → auto-publish defaults to on (the UI toggle overrides). */
   publish: 'github' | undefined
   publishMode: 'pr' | 'main'
@@ -253,6 +257,7 @@ export class TrendsService {
       pinterest: c.pinterestToken,
       instagramToken: c.instagramToken,
       instagramUserId: c.instagramUserId,
+      xBearer: c.xBearerToken,
     }
   }
 
@@ -532,6 +537,8 @@ export class TrendsService {
         items: 0,
         ...(src.optIn ? { optIn: true } : {}),
         ...(src.credit ? { credit: src.credit } : {}),
+        ...(src.platform ? { platform: src.platform } : {}),
+        ...(src.terms ? { terms: src.terms } : {}),
       }
       const reason = src.disabledReason({ keys })
       if (!this.sourceOn(src))
@@ -1138,6 +1145,7 @@ export class TrendsService {
       ...(x.rankDelta !== undefined ? { rankDelta: x.rankDelta } : {}),
       ...(x.growth !== undefined ? { growth: x.growth } : {}),
       niches: x.niches ?? [],
+      ...(x.platforms?.length ? { platforms: x.platforms } : {}),
       ...(x.firstSeen ? { firstSeen: x.firstSeen } : {}),
       ...(x.niches?.some((n) => mine.has(n)) ? { forYou: true } : {}),
     })
@@ -1149,7 +1157,10 @@ export class TrendsService {
           )
         : [],
     )
-    const soundSignals = pool.filter((x) => x.kind === 'sound').slice(0, 12)
+    const soundSignals = withPlatforms(
+      pool.filter((x) => x.kind === 'sound'),
+      12,
+    )
     const nicheHashtags = niche ? new Set(ranked('hashtag').map((x) => x.text)) : undefined
     return {
       enabled: this.#o.config.enabled,
@@ -1171,7 +1182,7 @@ export class TrendsService {
       niches: [...NICHES],
       sources: s.sources,
       credits: this.credits(),
-      topics: ranked('topic').slice(0, 20).map(wire),
+      topics: withPlatforms(ranked('topic'), 20).map(wire),
       rising: pool
         .filter(
           (x) =>
@@ -1195,6 +1206,7 @@ export class TrendsService {
           ...(sig?.firstSeen ? { firstSeen: sig.firstSeen } : {}),
           fresh: sig?.firstSeen ? fresh(sig.firstSeen) : false,
           sources: sig?.sources ?? [],
+          ...(sig?.platforms?.length ? { platforms: sig.platforms } : {}),
           lifecycle: sig?.lifecycle ?? 'steady',
           velocity: sig?.velocity ?? 0,
           ...(sig?.growth !== undefined ? { growth: sig.growth } : {}),
@@ -1245,6 +1257,8 @@ export interface TrendSignalSummary {
   /** Source-reported growth per day (0.12 = +12 %). */
   growth?: number
   niches: Niche[]
+  /** Social platforms whose sources report it ("Trending on TikTok"). */
+  platforms?: Platform[]
   firstSeen?: string
   /** In one of the owner's niches. */
   forYou?: boolean
@@ -1287,6 +1301,7 @@ export interface TrendsSummary {
     firstSeen?: string
     fresh: boolean
     sources: string[]
+    platforms?: Platform[]
     lifecycle: Lifecycle
     velocity: number
     growth?: number

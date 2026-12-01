@@ -43,7 +43,13 @@ Every source can be switched off in **Settings → Trends**; opt-in sources star
 | Wikipedia most read      | Wikimedia `metrics/pageviews/top-per-country/IE/all-access/…` (CC0 data) | none                          | what the country reads about                    | 24 h    |
 | Last.fm                  | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags          | 24 h    |
 | Pinterest Trends         | `api.pinterest.com/v5/trends/keywords/GB+IE/top/growing`                 | `PINTEREST_TOKEN`             | growing aesthetics/recipes/outfits + growth     | 24 h    |
+| Instagram Reels roundup  | SocialPilot weekly post via WordPress REST `/wp-json/wp/v2/posts?slug=…` | none                          | Reels audio (link, stage, mood, count), formats | 24 h    |
 | Instagram trending audio | Graph API `ig_audio?audio_type=music` (account region) — **opt-in**      | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending       | 3 h     |
+| TikTok songs — opt-in    | `tokchart.com/tiktok-trending-songs/uk` (JSON-LD; US, CA, AU…)           | none                          | top-10 TikTok songs per country (no IE chart)   | 24 h    |
+| TikTok hashtags — opt-in | `tokchart.com/tiktok-trending-hashtags` (JSON-LD, global)                | none                          | trending hashtags (Latin script only)           | 24 h    |
+| Shazam — opt-in          | `shazam.com/services/charts/csv/top-200/ireland`                         | none                          | what people identify (leads streaming charts)   | 24 h    |
+| X trends — opt-in        | `trends24.in/ireland/` (hourly cards → climb)                            | none                          | X topics + hashtags, tweet counts               | 3 h     |
+| X trends (API) — opt-in  | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts               | 3 h     |
 | GetSongBPM (enrichment)  | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                   | 90 d    |
 | Calendar (built in)      | —                                                                        | —                             | seasonal moments (always available)             | —       |
 
@@ -57,10 +63,24 @@ keyless source for IE, GB and US.
 
 ### Terms of service and politeness
 
-- Only official feeds/APIs and sites whose robots.txt and terms allow it. **Never scraped**:
-  TikTok (Creative Center included; ToS §4.5 forbids automated extraction), YouTube Charts,
-  Shazam, Billboard (TollBit paywall) and Trends24 (EU TDM reservation). Spotify's API is not
-  used for charts (Viral 50 discontinued, editorial playlists closed to new apps).
+- On by default: only official feeds/APIs and sites whose robots.txt and terms allow it.
+- **Opt-in, off by default, because their terms forbid automated reading** (checked 1 Dec
+  2026; each says so in Settings → Trends, and switching one on is the owner's call):
+  Tokchart (TikTok songs/hashtags; robots.txt allows, terms forbid "scraping the website";
+  its paywalled numbers are never read, only the free JSON-LD names), trends24 (X trends;
+  terms: "You shall NOT scrape…"), Shazam (robots.txt allows the CSV path, but shazam.com
+  falls under Apple's website terms, which bar robots). When on: one page per country a day
+  (3 h for X), cached, ≥ 1 s per host, backoff, generic User-Agent.
+- **Not implemented**: TikTok Creative Center (its data API needs signed requests and ToS
+  §4.5 forbids automated extraction), Threads (robots.txt: automated collection prohibited
+  without written permission), getdaytrends (terms forbid mass extraction; trends24 covers
+  X), YouTube Charts, Billboard (TollBit paywall), Spotify Viral 50 (discontinued May 2026;
+  kworb has no viral page). Spotify's API is not used for charts.
+- **Instagram Reels roundup** (SocialPilot): robots.txt allows the blog and the WordPress
+  API and its terms have no clause against automated reading. One request a day, credited;
+  a roundup older than three weeks is ignored. Its "Stage: Rising" label makes the sound
+  Rising; mood words become the sound's tags.
+- **X API** is the terms-clean route to X trends but pay-per-use (about $0.01 a request).
 - **kworb**: unofficial (numbers are Spotify's). robots.txt is `Allow: /` and the FAQ says
   "feel free to use the data". One page per country per day, names and ranks only, credited
   in the UI; stop if asked.
@@ -89,6 +109,16 @@ keyless source for IE, GB and US.
   Last-Modified revalidation, ≥ 1 s between requests to one host, exponential backoff honouring
   `Retry-After` on 429/5xx, no retries on other 4xx, and the last good copy is used when a
   source is down. API keys never reach cache file names or logs.
+
+### Platforms
+
+Sources that speak for a social platform carry `platform` (`tiktok`, `instagram`, `x`,
+`youtube`; table in `sources/platforms.ts`). Extraction tags each signal with the platforms
+of the sources that reported it, so Trending shows "Trending on TikTok" or, when the item is
+Rising, "Rising on Instagram". Blended ranking favours songs on several charts, so
+`platform-mix.ts` keeps each platform's best sound and topic on screen. Trending shows "Last
+updated <time> · <N> sources" (newest successful fetch, sources answering) and Settings →
+Trends lists each source's last success, items, error and terms note.
 
 ## Freshness: fetch, re-rank, generate
 
@@ -209,6 +239,7 @@ never touched, ref updates are fast-forward only (`force: false`).
 | `GETSONGBPM_API_KEY`                          | —                 | tempo/key enrichment (backlink shown)        |
 | `PINTEREST_TOKEN`                             | —                 | enables Pinterest Trends                     |
 | `INSTAGRAM_TOKEN` / `INSTAGRAM_USER_ID`       | —                 | Instagram trending audio (then opt in in UI) |
+| `X_BEARER_TOKEN`                              | —                 | official X trends (paid; then opt in in UI)  |
 | `PUBLISH_TRENDS`                              | off               | `github` enables auto-publish                |
 | `PUBLISH_TRENDS_MODE` / `PUBLISH_TRENDS_REPO` | `pr` / packs repo | publish target                               |
 

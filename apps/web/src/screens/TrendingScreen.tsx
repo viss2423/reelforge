@@ -36,7 +36,13 @@ import { latestMatchingTemplate, listTemplates, type TemplateEntry } from '@/lib
 import { autoEditUrl, postText, sourceLabel } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 import { TemplateRail, TemplateSheet } from './home/Templates.tsx'
-import { LifecycleBadge, TrendCredits, TrendFilters } from './trending/TrendBits.tsx'
+import {
+  LifecycleBadge,
+  PlatformBadge,
+  TrendCredits,
+  TrendFilters,
+  TrendFreshness,
+} from './trending/TrendBits.tsx'
 
 const PULL_THRESHOLD = 70
 const TOP = 5
@@ -197,6 +203,7 @@ export function TrendingScreen() {
           />
         ) : (
           <>
+            <TrendFreshness trends={t} />
             {legend && <SourcesLegend trends={t} />}
             <TrendFilters
               trends={t}
@@ -308,7 +315,10 @@ function TrendingContent({
                     <span className="truncate font-medium">{displayTitle(s.text)}</span>
                     <LifecycleBadge item={s} />
                   </span>
-                  <SourceDots ids={s.sources} />
+                  <span className="flex min-w-0 items-center gap-2">
+                    <PlatformBadge item={s} />
+                    <SourceDots ids={s.sources} />
+                  </span>
                 </span>
               </button>
               <button
@@ -515,6 +525,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
                 <p className="truncate text-small text-muted">{s.artist ?? ' '}</p>
               </div>
             </div>
+            {s.platforms?.length ? <PlatformBadge item={s} className="self-start" /> : null}
             <div className="flex min-w-0 items-center gap-1.5 text-small text-muted">
               <span
                 className="shrink-0 tabular-nums"

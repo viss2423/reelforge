@@ -45,6 +45,7 @@ export const instagram: TrendSource = {
   ttlMs: 3 * 3_600_000,
   regional: false,
   optIn: true,
+  platform: 'instagram',
   disabledReason: (ctx) =>
     ctx.keys.instagramToken && ctx.keys.instagramUserId
       ? undefined

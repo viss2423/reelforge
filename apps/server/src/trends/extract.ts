@@ -5,6 +5,7 @@
  * same words pack items are tagged with, which is what makes ranking work without an LLM.
  */
 import { classifyTopic, nichesOf } from './classify.ts'
+import { platformsOf } from './sources/platforms.ts'
 import {
   NICHES,
   type Niche,
@@ -121,6 +122,14 @@ export const SOURCE_WEIGHT: Record<string, number> = {
   mastodon: 0.4,
   pinterest: 0.8,
   instagram: 1.3,
+  // Platform charts: what short-form video is actually using.
+  'tiktok-songs': 1.3,
+  'tiktok-hashtags': 1,
+  'instagram-roundup': 1.2,
+  shazam: 0.9,
+  // X trends are mostly news/sport chatter: useful confirmation, light weight.
+  'x-trends': 0.6,
+  'x-api': 0.6,
 }
 
 /** Lower-case, accents stripped, punctuation → spaces, whitespace collapsed. */
@@ -172,6 +181,7 @@ interface Acc {
   niches: Set<Niche>
   growth?: number
   climb?: number
+  stage?: 'rising' | 'fading'
 }
 
 /** A song title without "(feat. …)" / " - Remix" noise, for cross-chart matching. */
@@ -212,6 +222,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
       niches?: readonly Niche[]
       growth?: number | undefined
       climb?: number | undefined
+      stage?: 'rising' | 'fading' | undefined
     } = {},
   ): void => {
     if (!text || weight <= 0) return
@@ -233,13 +244,14 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     for (const n of extra.niches ?? []) a.niches.add(n)
     a.growth = maxOf(a.growth, extra.growth)
     a.climb = maxOf(a.climb, extra.climb)
+    if (extra.stage && a.stage !== 'rising') a.stage = extra.stage
   }
 
   for (const { source, items, factor = 1 } of bySource) {
     const sw = (SOURCE_WEIGHT[source] ?? 0.7) * factor
     for (const item of items) {
       const w = Math.max(0, Math.min(1, item.weight)) * sw
-      const velocity = { growth: item.growth, climb: item.climb }
+      const velocity = { growth: item.growth, climb: item.climb, stage: item.stage }
       if (item.kind === 'sound') {
         const meta: SignalMeta = {
           ...(item.meta?.artist ? { artist: item.meta.artist } : {}),
@@ -247,6 +259,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
           ...(item.meta?.bpm ? { bpm: item.meta.bpm } : {}),
           ...(item.meta?.key ? { key: item.meta.key } : {}),
           ...(item.meta?.link ? { link: item.meta.link } : {}),
+          ...(item.meta?.tags?.length ? { tags: item.meta.tags } : {}),
         }
         add('sound', soundKey(item.title), w, source, {
           meta,
@@ -274,7 +287,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
       }
       for (const tag of hashtags(raw))
         add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
-      for (const f of lexiconHits(FORMATS, text)) add('format', f, w, source)
+      for (const f of lexiconHits(FORMATS, text)) add('format', f, w, source, { stage: item.stage })
       for (const f of lexiconHits(AESTHETICS, text)) add('aesthetic', f, w, source)
       for (const f of lexiconHits(CAPTION_CUES, text)) add('caption', f, w * 0.8, source)
     }
@@ -306,6 +319,9 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
       if (a.niches.size) s.niches = NICHES.filter((n) => a.niches.has(n))
       if (a.growth !== undefined) s.growth = a.growth
       if (a.climb !== undefined) s.climb = a.climb
+      if (a.stage) s.stage = a.stage
+      const platforms = platformsOf(a.sources)
+      if (platforms.length) s.platforms = platforms
       return s
     })
     .sort(

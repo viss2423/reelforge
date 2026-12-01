@@ -1,5 +1,6 @@
 /** Helpers for the trend engine's data (`GET /api/trends`). */
 import type { ReelIdea } from '@/api/schemas.ts'
+import { formatRelative } from '@/lib/format.ts'
 
 /**
  * Integration points. `autoEditPath`: route of the Auto Edit flow. "Make this reel" opens
@@ -49,6 +50,52 @@ export const SOURCE_LABEL: Record<string, string> = {
   mastodon: 'Mastodon',
   pinterest: 'Pinterest',
   instagram: 'Instagram audio',
+  'instagram-roundup': 'Instagram Reels roundup',
+  'tiktok-songs': 'TikTok songs',
+  'tiktok-hashtags': 'TikTok hashtags',
+  shazam: 'Shazam',
+  'x-trends': 'X trends (trends24)',
+  'x-api': 'X trends (API)',
+}
+
+/** Display names of the social platforms sources speak for. */
+export const PLATFORM_LABEL: Record<string, string> = {
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  x: 'X',
+  youtube: 'YouTube',
+}
+
+export const platformLabel = (p: string): string => PLATFORM_LABEL[p] ?? p
+
+/** "Trending on TikTok" / "Rising on Instagram" for an item's first platform. */
+export const platformBadgeText = (
+  platforms: readonly string[] | undefined,
+  lifecycle?: string,
+): string | undefined => {
+  const p = platforms?.[0]
+  if (!p) return undefined
+  return `${lifecycle === 'rising' ? 'Rising' : 'Trending'} on ${platformLabel(p)}`
+}
+
+/**
+ * Freshness for the Trending header: the newest successful source fetch (or re-rank) and how
+ * many sources are answering. Undefined until anything was fetched.
+ */
+export const freshness = (t: {
+  rerankedAt?: string | null | undefined
+  generatedAt?: string | null | undefined
+  sources: ReadonlyArray<{ state: string; checkedAt?: string | undefined }>
+}): { at: string; sources: number } | undefined => {
+  const ok = t.sources.filter((s) => s.state === 'ok')
+  const times = [
+    ...ok.map((s) => s.checkedAt),
+    t.rerankedAt ?? undefined,
+    t.generatedAt ?? undefined,
+  ].filter((x): x is string => !!x && !Number.isNaN(Date.parse(x)))
+  if (!times.length) return undefined
+  const at = times.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b))
+  return { at, sources: ok.length }
 }
 
 export const sourceLabel = (id: string): string => SOURCE_LABEL[id] ?? id
@@ -64,3 +111,17 @@ export const postText = (idea: Pick<ReelIdea, 'caption' | 'hashtags'>): string =
   [idea.caption, idea.hashtags.map((h) => `#${h.replace(/^#/, '')}`).join(' ')]
     .filter(Boolean)
     .join('\n\n')
+
+/** Settings → Trends status line: "Updated 5m ago · 42 items", the error, or why it is off. */
+export const sourceStatusText = (
+  s: { state: string; items: number; error?: string | undefined; checkedAt?: string | undefined },
+  now = Date.now(),
+): string => {
+  const last = s.checkedAt ? `Updated ${formatRelative(s.checkedAt, now)}` : undefined
+  if (s.state === 'ok')
+    return [last, `${s.items} items`, s.error ? `last try failed: ${s.error}` : undefined]
+      .filter(Boolean)
+      .join(' · ')
+  if (s.state === 'error') return `Failed: ${s.error ?? 'unavailable'}`
+  return s.error ?? 'Off'
+}

@@ -1,6 +1,9 @@
 /** Shared types of the trend engine. */
 
 /** What a signal describes; drives how it is matched and what the generator does with it. */
+/** Social platforms a source speaks for ("Trending on TikTok" badges). */
+export type Platform = 'tiktok' | 'instagram' | 'x' | 'youtube'
+
 export type SignalKind =
   | 'topic' // a subject people search/watch right now ("oklahoma state basketball")
   | 'hashtag' // "#photodump"
@@ -54,6 +57,10 @@ export interface TrendSignal {
   growth?: number
   /** Source-reported rank change since the previous chart (positive = climbing). */
   climb?: number
+  /** Social platforms whose sources reported it (from the sources' `platform`). */
+  platforms?: Platform[]
+  /** A source's own stage label ("Rising" in an editors' roundup); rising wins. */
+  stage?: 'rising' | 'fading'
 }
 
 /** Raw observation from one source before extraction. */
@@ -74,6 +81,8 @@ export interface SourceItem {
   climb?: number
   /** Category the source assigned ("politics", "sports"…), used by the reel filter. */
   category?: string
+  /** The source's own stage label for it (editors marking a sound "Rising"). */
+  stage?: 'rising' | 'fading'
 }
 
 export interface SourceKeys {
@@ -85,6 +94,8 @@ export interface SourceKeys {
   pinterest?: string | undefined
   instagramToken?: string | undefined
   instagramUserId?: string | undefined
+  /** X API bearer token (pay-per-use; enables the official X trends source). */
+  xBearer?: string | undefined
 }
 
 export interface SourceContext {
@@ -115,6 +126,10 @@ export interface TrendSource {
   optIn?: boolean
   /** Attribution the UI shows next to its data (required by some terms). */
   credit?: { label: string; url: string }
+  /** The social platform its data comes from (drives "Trending on TikTok" badges). */
+  platform?: Platform
+  /** Terms note shown in Settings → Trends (why an opt-in source starts off). */
+  terms?: string
   /** Why it is off (missing key…), or undefined when usable. */
   disabledReason(ctx: Pick<SourceContext, 'keys'>): string | undefined
   /** Region codes it supports (others are skipped); undefined = any. */
@@ -138,4 +153,6 @@ export interface SourceStatus {
   off?: boolean
   optIn?: boolean
   credit?: { label: string; url: string }
+  platform?: Platform
+  terms?: string
 }

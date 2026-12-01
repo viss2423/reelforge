@@ -4,7 +4,16 @@ import type { Job } from '@reelforge/core'
 import { applyServerEvent, qk } from '@/api/queries.ts'
 import type { Packs } from '@/api/schemas.ts'
 import { latestMatchingTemplate, listTemplates } from '@/lib/packs.ts'
-import { autoEditUrl, vibeForIdea, postText, sourceLabel, trendsIntegration } from '@/lib/trends.ts'
+import {
+  autoEditUrl,
+  freshness,
+  platformBadgeText,
+  postText,
+  sourceLabel,
+  sourceStatusText,
+  trendsIntegration,
+  vibeForIdea,
+} from '@/lib/trends.ts'
 
 const tpl = (id: string, name: string, trendScore: number, tags: string[] = []) => ({
   id,
@@ -96,5 +105,55 @@ describe('trend helpers', () => {
     qc.setQueryData(qk.trends, { generatedAt: null })
     applyServerEvent(qc, { type: 'packs', version: 'v' })
     expect(qc.getQueryState(qk.trends)?.isInvalidated).toBe(true)
+  })
+})
+
+describe('platforms and freshness', () => {
+  it('platform badge text: Rising when rising, else Trending; first platform', () => {
+    expect(platformBadgeText(['tiktok', 'instagram'], 'peaking')).toBe('Trending on TikTok')
+    expect(platformBadgeText(['instagram'], 'rising')).toBe('Rising on Instagram')
+    expect(platformBadgeText(['x'])).toBe('Trending on X')
+    expect(platformBadgeText([], 'rising')).toBeUndefined()
+    expect(platformBadgeText(undefined)).toBeUndefined()
+  })
+
+  it('freshness: newest successful fetch and the number of sources answering', () => {
+    const t = {
+      generatedAt: '2026-12-01T04:00:00Z',
+      rerankedAt: '2026-12-01T09:00:00Z',
+      sources: [
+        { state: 'ok', checkedAt: '2026-12-01T09:50:00Z' },
+        { state: 'ok', checkedAt: '2026-12-01T08:00:00Z' },
+        { state: 'error', checkedAt: '2026-12-01T10:00:00Z' },
+        { state: 'disabled' },
+      ],
+    }
+    expect(freshness(t)).toEqual({ at: '2026-12-01T09:50:00Z', sources: 2 })
+    expect(freshness({ sources: [] })).toBeUndefined()
+    expect(freshness({ rerankedAt: '2026-12-01T09:00:00Z', sources: [] })).toEqual({
+      at: '2026-12-01T09:00:00Z',
+      sources: 0,
+    })
+  })
+
+  it('source status line for Settings → Trends', () => {
+    const now = Date.parse('2026-12-01T10:00:00Z')
+    expect(
+      sourceStatusText({ state: 'ok', items: 42, checkedAt: '2026-12-01T09:55:00Z' }, now),
+    ).toBe('Updated 5 minutes ago · 42 items')
+    expect(
+      sourceStatusText(
+        { state: 'ok', items: 3, checkedAt: '2026-12-01T09:00:00Z', error: 'HTTP 429' },
+        now,
+      ),
+    ).toBe('Updated 1 hour ago · 3 items · last try failed: HTTP 429')
+    expect(sourceStatusText({ state: 'error', items: 0, error: 'HTTP 503' })).toBe(
+      'Failed: HTTP 503',
+    )
+    expect(sourceStatusText({ state: 'disabled', items: 0, error: 'Off (opt-in)' })).toBe(
+      'Off (opt-in)',
+    )
+    expect(sourceLabel('tiktok-songs')).toBe('TikTok songs')
+    expect(sourceLabel('instagram-roundup')).toBe('Instagram Reels roundup')
   })
 })

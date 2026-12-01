@@ -317,6 +317,43 @@ describe('freshness loop', () => {
     }
   })
 
+  it('platform sources: opt-in toggles, per-source status, platform tags in the summary', async () => {
+    const t = await engine({ llm: noLlm })
+    try {
+      const signal = new AbortController().signal
+      await t.service.tick(signal)
+      // Off by default: nothing is requested from sources whose terms forbid automated reading.
+      expect(t.calls.some((u) => /tokchart|trends24|shazam/.test(u))).toBe(false)
+      const before = t.service.summary()
+      // The Instagram roundup is on by default and tags its sounds.
+      expect(before.sounds.some((s) => s.platforms?.includes('instagram'))).toBe(true)
+      const roundup = before.sources.find((s) => s.id === 'instagram-roundup')!
+      expect(roundup).toMatchObject({ state: 'ok', platform: 'instagram' })
+      expect(roundup.items).toBeGreaterThan(10)
+      expect(Date.parse(roundup.checkedAt!)).toBe(t.clock.now.getTime())
+
+      t.service.setSettings({ enabledOptIn: ['tiktok-songs', 'x-trends'] })
+      await t.service.tick(signal)
+      // TikTok songs for the countries Tokchart charts (GB, US; no Irish chart).
+      expect(
+        t.calls.filter((u) => u.includes('tokchart.com')).map((u) => u.split('/').at(-1)),
+      ).toEqual(['uk', 'united-states'])
+      expect(t.calls.filter((u) => u.includes('trends24.in'))).toHaveLength(3)
+      const after = t.service.summary()
+      const babydoll = after.sounds.find((s) => s.title.toLowerCase() === 'babydoll')
+      expect(babydoll?.platforms).toContain('tiktok')
+      expect(after.sources.find((s) => s.id === 'tiktok-songs')).toMatchObject({
+        state: 'ok',
+        regions: ['GB', 'US'],
+      })
+      expect(after.sources.find((s) => s.id === 'x-trends')).toMatchObject({ state: 'ok' })
+      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(true)
+      expect(after.credits.map((c) => c.url)).toContain('https://tokchart.com/')
+    } finally {
+      await t.cleanup()
+    }
+  })
+
   it('summary: per-region switch, niche filter, For you boost, velocity on sounds', async () => {
     const t = await engine({ llm: noLlm })
     try {
@@ -358,6 +395,9 @@ describe('freshness loop', () => {
       calls.length = 0
       // Make a topic Rising: it climbed in the top region's history.
       const ie = t.service.state.byRegion!.IE!
+      // Sources can label items Rising themselves (the Instagram roundup's "Stage: Rising"):
+      // start from a quiet board so the one we make Rising is the next micro-run.
+      for (const s of ie) if (s.lifecycle === 'rising') s.lifecycle = 'steady'
       const target = ie.find((s) => s.kind === 'topic' && !s.decaying)!
       target.lifecycle = 'rising'
       const next = t.service.nextMicroTrend()
