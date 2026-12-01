@@ -1,0 +1,561 @@
+/**
+ * Style intents → concrete edits. "Make it more cinematic" is not one tool but a bundle:
+ * colour (adjustments + a film-look filter), cinematic bars, pacing (shot length), softer
+ * transitions, gentle motion and a music mood. Each look is a deterministic preset applied
+ * in steps (`amount` +1 = "more", -1 = "less"), so the same request always produces the
+ * same edit, a repeated "more" strengthens it and "less" walks it back.
+ *
+ * Everything here is pure and runs inside one editor dispatch (one undo step). Things that
+ * need the host (a new music track, the best-shot ranking) are returned as requests for
+ * the caller (`StyleResult.musicMood`).
+ */
+import type { MusicMood } from '../music.ts'
+import type {
+  Adjustments,
+  Asset,
+  FilterRef,
+  Keyframe,
+  MediaClip,
+  Project,
+  TransitionType,
+  Us,
+} from '../schema.ts'
+import { OpError, clamp } from './errors.ts'
+import { deleteClips, extendClip, moveClip } from './edit.ts'
+import { editMain } from './main.ts'
+import { reelLength } from './music.ts'
+import { isMediaClip, mainTrack, mainTrackLayout, minClipDuration } from './project.ts'
+import { sliceInPlace } from './slice.ts'
+import { applyAutoZoom, zoomMoments } from './zoom.ts'
+
+export const LOOK_IDS = ['cinematic', 'energetic', 'calm', 'vintage'] as const
+export type LookId = (typeof LOOK_IDS)[number]
+
+type AdjustKey = keyof Adjustments
+
+export interface LookPreset {
+  id: LookId
+  label: string
+  /** Adjustment change per step (added, then clamped to each field's range). */
+  adjust: Partial<Record<AdjustKey, number>>
+  /** Adds cinematic bars (one rung per step). */
+  letterbox: boolean
+  /** Shot length factor per step (>1 = longer shots, slower pacing). */
+  pace: number
+  /** Transition put between main clips, on every `every`-th cut. */
+  transition: { type: TransitionType; duration: Us; every: number }
+  /** Motion: slow push-in, punch-ins on key moments, or none. */
+  zoom: 'gentle' | 'punch' | 'none'
+  /** Music mood asked of the royalty-free library (never generated). */
+  music: MusicMood
+  /** Pack filter tags that fit the look (the caller resolves a ref from its packs). */
+  filterTags: readonly string[]
+  /** Filter strength on the first step. */
+  filterIntensity: number
+}
+
+export const LOOKS: Readonly<Record<LookId, LookPreset>> = {
+  cinematic: {
+    id: 'cinematic',
+    label: 'cinematic',
+    adjust: {
+      contrast: 10,
+      saturation: -10,
+      highlights: -10,
+      temperature: 4,
+      grain: 12,
+      vignette: 18,
+    },
+    letterbox: true,
+    pace: 1.2,
+    transition: { type: 'dissolve', duration: 600_000, every: 1 },
+    zoom: 'gentle',
+    music: 'cinematic',
+    filterTags: ['cinematic', 'film', 'moody', 'teal', 'orange'],
+    filterIntensity: 0.6,
+  },
+  energetic: {
+    id: 'energetic',
+    label: 'energetic',
+    adjust: { contrast: 12, saturation: 15, vibrance: 10, sharpen: 10 },
+    letterbox: false,
+    pace: 0.8,
+    transition: { type: 'whip', duration: 250_000, every: 2 },
+    zoom: 'punch',
+    music: 'energetic',
+    filterTags: ['vivid', 'pop', 'bold', 'energy', 'punchy'],
+    filterIntensity: 0.5,
+  },
+  calm: {
+    id: 'calm',
+    label: 'calm',
+    adjust: { contrast: -8, saturation: -12, temperature: 6, highlights: -8 },
+    letterbox: false,
+    pace: 1.25,
+    transition: { type: 'fade', duration: 800_000, every: 1 },
+    zoom: 'gentle',
+    music: 'chill',
+    filterTags: ['soft', 'pastel', 'aesthetic', 'minimal', 'calm'],
+    filterIntensity: 0.5,
+  },
+  vintage: {
+    id: 'vintage',
+    label: 'vintage',
+    adjust: { saturation: -20, temperature: 14, contrast: -6, grain: 25, vignette: 20 },
+    letterbox: false,
+    pace: 1,
+    transition: { type: 'fadeblack', duration: 500_000, every: 2 },
+    zoom: 'none',
+    music: 'lofi',
+    filterTags: ['vintage', 'retro', 'analog', 'film', 'grain'],
+    filterIntensity: 0.7,
+  },
+}
+
+/** Brighter (+) / darker (-) per step. */
+export const BRIGHTNESS_STEP: Partial<Record<AdjustKey, number>> = {
+  brightness: 12,
+  exposure: 6,
+  shadows: 8,
+}
+
+/**
+ * Bar rungs: landscape footage gets real widescreen bands (1.9:1, then 2.35:1); on vertical
+ * footage those would hide most of the picture, so the bars stay slight (≈10 % and 15 % of
+ * the height each).
+ */
+export const LETTERBOX_WIDE: readonly number[] = [1.9, 2.35]
+export const LETTERBOX_TALL: readonly number[] = [0.7, 0.8]
+
+/** Height in canvas px of each bar for a band ratio (0 when the band fills the canvas). */
+export function letterboxBar(ratio: number | undefined, width = 1080, height = 1920): number {
+  if (!ratio || ratio <= 0) return 0
+  const band = Math.min(height, width / ratio)
+  return Math.max(0, Math.floor((height - band) / 2))
+}
+
+/** What a style edit changed (one short line each) and what it needs from the host. */
+export interface StyleResult {
+  changes: string[]
+  /** A new royalty-free track in this mood should replace the music (caller's job). */
+  musicMood?: MusicMood
+}
+
+/** Asset facts the style ops read (durations bound extensions; size gives orientation). */
+export type StyleAssets = Readonly<
+  Record<string, Pick<Asset, 'duration' | 'width' | 'height' | 'rotation' | 'name' | 'kind'>>
+>
+
+const SEC = 1_000_000
+const MIN_SHOT: Us = 600_000
+const MAX_STILL: Us = 10 * SEC
+const LOOK_FILTER_MIN = 0.1
+
+/** Every visual media clip (main and overlay tracks). */
+export const mediaClips = (p: Project): MediaClip[] =>
+  p.tracks.flatMap((t) =>
+    t.kind === 'main' || t.kind === 'overlay' ? t.clips.filter(isMediaClip) : [],
+  )
+
+const mainClips = (p: Project): MediaClip[] => mainTrack(p).clips.filter(isMediaClip)
+
+/** Adds `delta × amount` to the adjustments of every visual clip. Returns clips touched. */
+export function shiftAdjustments(
+  p: Project,
+  delta: Partial<Record<AdjustKey, number>>,
+  amount: number,
+): number {
+  const clips = mediaClips(p)
+  for (const c of clips)
+    for (const [k, v] of Object.entries(delta) as Array<[AdjustKey, number]>) {
+      const lo = k === 'sharpen' || k === 'vignette' || k === 'grain' || k === 'blur' ? 0 : -100
+      c.adjustments[k] = clamp(Math.round(c.adjustments[k] + v * amount), lo, 100)
+    }
+  return clips.length
+}
+
+/** True when most of the main track's picture is landscape. */
+export function mostlyLandscape(p: Project, assets: StyleAssets): boolean {
+  let wide = 0
+  let tall = 0
+  for (const c of mainClips(p)) {
+    const a = assets[c.assetId]
+    if (!a?.width || !a.height) continue
+    const rotated = Math.abs(a.rotation ?? 0) % 180 === 90
+    const w = rotated ? a.height : a.width
+    const h = rotated ? a.width : a.height
+    if (w > h) wide += c.duration
+    else tall += c.duration
+  }
+  return wide > tall
+}
+
+/** Steps the cinematic bars up (amount > 0) or down (< 0) the rungs for this footage. */
+export function stepLetterbox(p: Project, assets: StyleAssets, amount: number): string | null {
+  const rungs = mostlyLandscape(p, assets) ? LETTERBOX_WIDE : LETTERBOX_TALL
+  const cur = p.settings.letterbox
+  // Index of the current rung (-1 = no bars); a ratio from elsewhere snaps to the nearest.
+  let i = -1
+  if (cur !== undefined) {
+    let best = Infinity
+    rungs.forEach((r, k) => {
+      if (Math.abs(r - cur) < best) {
+        best = Math.abs(r - cur)
+        i = k
+      }
+    })
+  }
+  const next = clamp(i + Math.sign(amount) * Math.max(1, Math.abs(Math.round(amount))), -1, 1)
+  if (next === i && cur !== undefined) return null
+  if (next < 0) {
+    if (cur === undefined) return null
+    delete p.settings.letterbox
+    return 'Removed the cinematic bars'
+  }
+  const ratio = rungs[Math.min(next, rungs.length - 1)]!
+  if (ratio === cur) return null
+  p.settings.letterbox = ratio
+  return ratio >= 1
+    ? `Cinematic bars (${ratio}:1)`
+    : `${cur === undefined ? 'Slight' : 'Wider'} cinematic bars`
+}
+
+/** Keeps the music bed covering the whole reel after the picture changed length. */
+export function fitMusicToReel(p: Project, assets: StyleAssets): void {
+  const length = reelLength(p)
+  if (length <= 0) return
+  for (const t of p.tracks) {
+    if (t.kind !== 'audio' || t.locked) continue
+    for (const c of t.clips) {
+      if (c.type !== 'audio' || c.role !== 'music' || c.start !== 0) continue
+      if (c.duration > length) c.duration = length
+      else if (c.duration < length)
+        extendClip(c, 0, length - c.duration, assets[c.assetId]?.duration)
+      c.audio.fadeOut = Math.min(c.audio.fadeOut, Math.floor(c.duration / 4))
+      c.audio.fadeIn = Math.min(c.audio.fadeIn, Math.floor(c.duration / 4))
+    }
+  }
+}
+
+/**
+ * Changes shot length by `factor` (> 1 longer). Stills always follow; videos are trimmed
+ * or extended at their tail within the available source, except when the reel has
+ * captions (speech): then videos keep their cuts so no sentence is chopped. The music bed
+ * is refitted. Returns how many clips changed.
+ */
+export function retimeShots(
+  p: Project,
+  factor: number,
+  assets: StyleAssets,
+  opts: { videos?: boolean } = {},
+): number {
+  if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) < 0.01) return 0
+  const speech = (p.captions?.words.length ?? 0) > 0
+  const videos = opts.videos ?? !speech
+  const min = Math.max(MIN_SHOT, minClipDuration(p.settings.fps))
+  let changed = 0
+  editMain(p, () => {
+    for (const c of mainClips(p)) {
+      const before = c.duration
+      const wanted = Math.round(before * factor)
+      if (c.type === 'image') {
+        c.duration = clamp(wanted, Math.min(before, min), Math.max(before, MAX_STILL))
+      } else if (videos) {
+        if (wanted > before) extendClip(c, 0, wanted - before, assets[c.assetId]?.duration)
+        else if (before > min) {
+          // A tail trim: ramps, keyframes and the source mapping stay exact.
+          sliceInPlace(c, 0, Math.max(min, wanted), true, true)
+        }
+      }
+      if (c.duration !== before) changed++
+    }
+  })
+  if (changed) fitMusicToReel(p, assets)
+  return changed
+}
+
+/** Puts `t` on every `every`-th cut of the main track (talking reels: at most every 3rd). */
+export function setTransitions(
+  p: Project,
+  t: { type: TransitionType; duration: Us; every: number },
+): number {
+  const speech = (p.captions?.words.length ?? 0) > 0
+  const every = Math.max(1, speech ? Math.max(3, t.every) : t.every)
+  let n = 0
+  editMain(p, () => {
+    mainClips(p).forEach((c, i) => {
+      if (i === 0) return
+      if (i % every === 0) {
+        c.transitionIn = { type: t.type, duration: t.duration }
+        n++
+      }
+    })
+  })
+  return n
+}
+
+/** Removes transitions of `type` (all when undefined). */
+export function removeTransitions(p: Project, type?: TransitionType): number {
+  let n = 0
+  for (const c of mainClips(p))
+    if (c.transitionIn && (!type || c.transitionIn.type === type)) {
+      delete c.transitionIn
+      n++
+    }
+  return n
+}
+
+/** Slow push-in: stills zoom in; videos without their own scale animation get +6 %. */
+export function gentleZoom(p: Project): number {
+  let n = 0
+  for (const c of mainClips(p)) {
+    if (c.type === 'image') {
+      if (c.autoMotion === 'none') {
+        c.autoMotion = 'zoomIn'
+        n++
+      }
+      continue
+    }
+    if (c.transform.scale.keyframes.length) continue
+    const base = c.transform.scale.value
+    const keys: Keyframe[] = [
+      { t: 0, value: base, easing: 'linear' },
+      {
+        t: Math.max(1, c.duration - 1),
+        value: Math.round(base * 1.06 * 1000) / 1000,
+        easing: 'linear',
+      },
+    ]
+    c.transform.scale.keyframes = keys
+    c.autoZoom = { intensity: 0.1 }
+    n++
+  }
+  return n
+}
+
+/** Undoes `gentleZoom` (and other automatic zooms). */
+export function removeGentleZoom(p: Project): number {
+  let n = 0
+  for (const c of mainClips(p)) {
+    if (c.type === 'image' && c.autoMotion === 'zoomIn') {
+      c.autoMotion = 'none'
+      n++
+    } else if (c.autoZoom) {
+      c.transform.scale.keyframes = []
+      delete c.autoZoom
+      n++
+    }
+  }
+  return n
+}
+
+/** Punch-ins on key words / bars, else at each shot's start. */
+export function punchZoom(p: Project, intensity = 0.5): number {
+  let moments = zoomMoments(p)
+  if (!moments.length)
+    moments = mainTrackLayout(p).map((e) => ({ start: e.start + 100_000, end: e.start + 500_000 }))
+  return applyAutoZoom(p, moments, { intensity })
+}
+
+/**
+ * Sets (amount > 0) or weakens (amount < 0) the look filter on every visual clip. A clip
+ * that already has this filter gets stronger; "less" lowers any filter and drops it near 0.
+ */
+export function stepFilter(
+  p: Project,
+  filter: FilterRef | null | undefined,
+  amount: number,
+): number {
+  let n = 0
+  for (const c of mediaClips(p)) {
+    if (amount > 0) {
+      if (!filter) continue
+      const same = c.filter?.ref === filter.ref
+      const intensity = same
+        ? clamp(c.filter!.intensity + 0.2 * amount, 0, 1)
+        : clamp(filter.intensity + 0.2 * (amount - 1), 0, 1)
+      c.filter = { ref: filter.ref, intensity: Math.round(intensity * 100) / 100 }
+      n++
+    } else if (c.filter) {
+      const intensity = c.filter.intensity + 0.3 * amount
+      if (intensity < LOOK_FILTER_MIN) delete c.filter
+      else c.filter.intensity = Math.round(intensity * 100) / 100
+      n++
+    }
+  }
+  return n
+}
+
+export interface LookOptions {
+  assets: StyleAssets
+  /** The pack filter to use for this look (resolved by the caller from `filterTags`). */
+  filter?: FilterRef | null
+}
+
+/**
+ * Applies a look `amount` steps (+1 "more cinematic", -1 "less cinematic"). Returns what
+ * changed, plus the music mood to fetch for positive steps.
+ */
+export function applyLook(p: Project, look: LookId, amount: number, o: LookOptions): StyleResult {
+  const preset = LOOKS[look]
+  const a = clamp(Math.round(amount) || 1, -3, 3)
+  const up = a > 0
+  const changes: string[] = []
+  if (!mainClips(p).length) throw new OpError('no_clips', 'Add some clips first')
+
+  if (shiftAdjustments(p, preset.adjust, a) > 0) {
+    const words = describeAdjust(preset.adjust, a)
+    if (words) changes.push(words)
+  }
+  const f = stepFilter(p, up ? o.filter : null, a)
+  if (f > 0)
+    changes.push(up ? `${capital(preset.label)} colour filter` : 'Toned the colour filter down')
+  if (preset.letterbox) {
+    const bars = stepLetterbox(p, o.assets, a)
+    if (bars) changes.push(bars)
+  }
+  if (preset.pace !== 1) {
+    const factor = preset.pace ** a
+    const n = retimeShots(p, factor, o.assets)
+    if (n > 0)
+      changes.push(factor > 1 ? 'Longer shots, slower pacing' : 'Shorter shots, quicker pacing')
+  }
+  if (up) {
+    const n = setTransitions(p, preset.transition)
+    if (n > 0) changes.push(`${transitionName(preset.transition.type)} between shots`)
+  } else if (removeTransitions(p, preset.transition.type) > 0) changes.push('Back to hard cuts')
+  if (preset.zoom === 'gentle') {
+    const n = up ? gentleZoom(p) : removeGentleZoom(p)
+    if (n > 0) changes.push(up ? 'Gentle push-in on each shot' : 'Removed the slow zooms')
+  } else if (preset.zoom === 'punch') {
+    const n = up ? punchZoom(p, clamp(0.35 + 0.15 * a, 0.2, 0.9)) : removeGentleZoom(p)
+    if (n > 0) changes.push(up ? 'Punch-in zooms on key moments' : 'Removed the zooms')
+  }
+  return { changes, ...(up ? { musicMood: preset.music } : {}) }
+}
+
+const transitionName = (t: TransitionType): string =>
+  ({
+    dissolve: 'Soft dissolves',
+    fade: 'Slow fades',
+    whip: 'Quick whip transitions',
+    fadeblack: 'Dips to black',
+  })[t as 'dissolve'] ?? `${capital(t)} transitions`
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+const ADJUST_WORDS: Partial<Record<AdjustKey, [string, string]>> = {
+  contrast: ['more contrast', 'less contrast'],
+  saturation: ['richer colour', 'muted colour'],
+  temperature: ['warmer', 'cooler'],
+  grain: ['film grain', 'less grain'],
+  vignette: ['vignette', 'less vignette'],
+  brightness: ['brighter', 'darker'],
+  vibrance: ['more vibrance', 'less vibrance'],
+  sharpen: ['sharper', 'softer'],
+}
+
+/** "Colour: more contrast, muted colour, film grain" for a change. */
+const describeAdjust = (delta: Partial<Record<AdjustKey, number>>, amount: number): string => {
+  const parts: string[] = []
+  for (const [k, v] of Object.entries(delta) as Array<[AdjustKey, number]>) {
+    const w = ADJUST_WORDS[k]
+    if (w) parts.push(v * amount > 0 ? w[0] : w[1])
+  }
+  return parts.length ? `Colour: ${parts.join(', ')}` : ''
+}
+
+/** Brighter (amount > 0) or darker. */
+export function adjustBrightness(p: Project, amount: number): StyleResult {
+  if (!mediaClips(p).length) throw new OpError('no_clips', 'Add some clips first')
+  shiftAdjustments(p, BRIGHTNESS_STEP, amount)
+  return { changes: [amount > 0 ? 'Brighter picture' : 'Darker, moodier picture'] }
+}
+
+/** Caption size ×1.2 per step (bigger) or ÷1.2 (smaller). */
+export function scaleCaptions(p: Project, amount: number): StyleResult {
+  const c = p.captions
+  if (!c?.words.length)
+    throw new OpError('no_captions', 'There are no captions yet. Say "add captions" first')
+  const before = c.style.base.fontSize
+  const size = clamp(Math.round(before * 1.2 ** amount), 24, 200)
+  if (size === before) return { changes: [] }
+  c.style.base.fontSize = size
+  return { changes: [`Captions ${size > before ? 'bigger' : 'smaller'} (${before} → ${size} px)`] }
+}
+
+/** Removes the `index`-th main clip (1-based; -1 = the last one). */
+export function removeMainClip(p: Project, index: number): StyleResult {
+  const clips = mainClips(p)
+  const i = index < 0 ? clips.length + index : index - 1
+  const clip = clips[i]
+  if (!clip)
+    throw new OpError(
+      'no_clip',
+      `There is no clip ${index < 0 ? 'to remove' : index} (the reel has ${clips.length})`,
+    )
+  if (clips.length === 1) throw new OpError('last_clip', 'That is the only clip in the reel')
+  deleteClips(p, [clip.id])
+  return { changes: [`Removed clip ${i + 1}${clip.name ? ` (${clip.name})` : ''}`] }
+}
+
+/** Moves `clipId` to the start of the main track. */
+export function moveToFront(p: Project, clipId: string): StyleResult {
+  const clips = mainClips(p)
+  const i = clips.findIndex((c) => c.id === clipId)
+  if (i < 0) throw new OpError('no_clip', 'That shot is not in the reel any more')
+  if (i === 0) return { changes: ['The best shot already opens the reel'] }
+  moveClip(p, clipId, { index: 0 })
+  return { changes: [`Moved shot ${i + 1} to the start`] }
+}
+
+/** Lowercase words of a file name ("IMG_2041 Beach-day.jpg" → img 2041 beach day). */
+const nameWords = (name: string): string[] =>
+  name
+    .toLowerCase()
+    .replace(/\.[a-z0-9]{2,5}$/, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+
+/** Whether a file name matches a query word (prefix match, so "beach" finds "beaches"). */
+export const nameMatches = (name: string, query: string): boolean => {
+  const words = nameWords(name)
+  const q = query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 1)
+  return (
+    q.length > 0 &&
+    q.every((w) => words.some((n) => n.startsWith(w) || (w.startsWith(n) && n.length >= 4)))
+  )
+}
+
+/**
+ * Keeps only the main clips whose media matches: by kind (photos / videos) and/or by a word
+ * in the file name ("beach"). Throws when nothing would be left.
+ */
+export function keepOnly(
+  p: Project,
+  assets: StyleAssets,
+  q: { query?: string; media?: 'image' | 'video' },
+): StyleResult {
+  const clips = mainClips(p)
+  const keep = clips.filter((c) => {
+    if (q.media && c.type !== q.media) return false
+    if (!q.query) return true
+    const a = assets[c.assetId]
+    return nameMatches(a?.name ?? c.name ?? '', q.query) || nameMatches(c.name ?? '', q.query)
+  })
+  const what = [q.query, q.media === 'image' ? 'photos' : q.media === 'video' ? 'videos' : 'clips']
+    .filter(Boolean)
+    .join(' ')
+  if (!keep.length)
+    throw new OpError('no_match', `No ${what} found in the reel (matching is by file name)`)
+  if (keep.length === clips.length) return { changes: [`Every clip is already one of the ${what}`] }
+  const ids = new Set(keep.map((c) => c.id))
+  deleteClips(
+    p,
+    clips.filter((c) => !ids.has(c.id)).map((c) => c.id),
+  )
+  return { changes: [`Kept only the ${what} (${keep.length} of ${clips.length} clips)`] }
+}

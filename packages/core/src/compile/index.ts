@@ -21,6 +21,7 @@ import { renderLayout, renderDuration, renderWindow, type FrameSpan } from './la
 import type { CompileContext, RenderPlan } from './types.ts'
 import {
   applyBehindText,
+  applyLetterbox,
   applyText,
   buildMainTrack,
   buildOverlays,
@@ -109,6 +110,7 @@ export function compileRender(project: Project, ctx: CompileContext): RenderPlan
       ? applyBehindText(env, project, video, layout, window, behind)
       : applyText(env, video, window, behind)
   }
+  video = applyLetterbox(env, project, video)
   video = applyText(
     env,
     video,

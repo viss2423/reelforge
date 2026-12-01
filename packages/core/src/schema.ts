@@ -57,6 +57,12 @@ export const ProjectSettings = z.object({
   background: HexColor.default('#000000'),
   /** Optional blurred-fill behind letterboxed media (very common on Reels). */
   backgroundBlur: z.boolean().default(false),
+  /**
+   * Cinematic bars: aspect ratio (width / height) of the visible band, e.g. 1.9 or 2.35.
+   * Black bars cover the rest of the canvas above and below, over the picture and under
+   * text and captions. Absent = no bars.
+   */
+  letterbox: z.number().min(0.5625).max(3).optional(),
 })
 export type ProjectSettings = z.infer<typeof ProjectSettings>
 
@@ -563,8 +569,13 @@ export const Asset = z.object({
   matte: AssetMatte.optional(),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
+  /**
+   * Content fingerprint (see `fingerprintPlan`): re-uploading the same file reuses this
+   * asset instead of storing it again.
+   */
+  fingerprint: z.string().max(80).optional(),
 })
-export type Asset = z.infer<typeof Asset>
+export type Asset =z.infer<typeof Asset>
 
 /* ------------------------------------------------------------------ export */
 

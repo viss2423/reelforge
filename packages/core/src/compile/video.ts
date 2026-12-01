@@ -3,6 +3,7 @@
  * overlay tracks → text & captions (libass) → output pixel format and colour tags.
  */
 import type { MediaClip, Project, StickerClip } from '../schema.ts'
+import { letterboxBar } from '../ops/style.ts'
 import { filter } from './escape.ts'
 import { num } from './expr.ts'
 import { clipWindow, frameSpan, usToFrame, type FrameSpan, type MainLayout } from './layout.ts'
@@ -180,5 +181,19 @@ export function finishVideo(env: VideoEnv, comp: string, pixFmt: string): string
   return env.g.chain(comp, [
     `format=${pixFmt}`,
     'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+  ])
+}
+
+/**
+ * Cinematic bars (`settings.letterbox`): two black boxes over the picture, under text and
+ * captions. Bar height is computed on the canvas and scaled to the export size.
+ */
+export function applyLetterbox(env: VideoEnv, project: Project, comp: string): string {
+  const bar = letterboxBar(project.settings.letterbox)
+  if (bar <= 0) return comp
+  const h = Math.max(1, Math.round(bar * (env.H / 1920)))
+  return env.g.chain(comp, [
+    filter('drawbox', { x: 0, y: 0, w: 'iw', h, color: 'black', t: 'fill' }),
+    filter('drawbox', { x: 0, y: `ih-${h}`, w: 'iw', h, color: 'black', t: 'fill' }),
   ])
 }
