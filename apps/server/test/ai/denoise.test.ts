@@ -162,28 +162,32 @@ describe.skipIf(skipBecause(!model && 'DeepFilterNet3 missing (run `pnpm bootstr
     })
 
     it.skipIf(skipBecause(NO_FFMPEG))(
-      'the denoise job renders voice-clean.flac, caches it and the compiler path resolves',
+      'denoises across blocks, serves concurrent jobs from cache and resolves the compiler path',
       async () => {
-        const { noisy } = noisyVoice(4)
+        const { noisy } = noisyVoice(32)
         const raw = path.join(tmp.dir, 'in.f32')
         const { writeFileSync } = await import('node:fs')
         writeFileSync(raw, Buffer.from(noisy.buffer))
         const wav = path.join(tmp.dir, 'voice.wav')
         ffmpeg(['-f', 'f32le', '-ar', '48000', '-ac', '1', '-i', raw, '-ac', '2', wav])
         const store = new MemoryStore()
-        const asset = makeAsset('a1', 'voice.wav', { kind: 'audio', hasAudio: true, duration: 4e6 })
+        const asset = makeAsset('a1', 'voice.wav', {
+          kind: 'audio',
+          hasAudio: true,
+          duration: 32e6,
+        })
         addAssetFile(paths, store, asset, wav)
         const ctx = makeContext('denoise', { assetId: 'a1' }, paths, store)
-        const r = (await denoiseJob.handler(ctx)) as { cached: boolean; seconds: number }
-        expect(r.cached).toBe(false)
-        expect(r.seconds).toBeCloseTo(4, 1)
+        const [r, again] = (await Promise.all([
+          denoiseJob.handler(ctx),
+          denoiseJob.handler(makeContext('denoise', { assetId: 'a1' }, paths, store)),
+        ])) as { cached: boolean; seconds: number }[]
+        expect(r?.cached).toBe(false)
+        expect(r?.seconds).toBeCloseTo(32, 1)
         const a = store.getAsset('a1')!
         expect(a.cleanVoice).toMatchObject({ status: 'ready', model: 'deepfilternet3', version: 1 })
         expect(readyCleanVoice(paths, a)).toBe(cleanVoiceFile(paths, 'a1'))
-        const again = (await denoiseJob.handler(
-          makeContext('denoise', { assetId: 'a1' }, paths, store),
-        )) as { cached: boolean }
-        expect(again.cached).toBe(true)
+        expect(again?.cached).toBe(true)
         await expect(
           denoiseJob.handler(makeContext('denoise', { assetId: 'nope' }, paths, store)),
         ).rejects.toThrow(/not found/)

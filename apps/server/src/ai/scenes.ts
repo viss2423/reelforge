@@ -125,7 +125,9 @@ export const scenesJob: JobDefinition = {
     const onTime = (t: number): void => {
       if (total > 0) ctx.progress(Math.min(0.99, t / total), 'Detecting scenes')
     }
-    const model = opts.engine === 'scdet' ? undefined : findShotModel(ctx.paths)
+    const useScdet =
+      opts.engine === 'scdet' || (opts.engine !== 'transnet' && opts.threshold !== undefined)
+    const model = useScdet ? undefined : findShotModel(ctx.paths)
     if (opts.engine === 'transnet' && !model) {
       throw new Error('the shot-detection model is not installed — run `pnpm bootstrap`')
     }
