@@ -71,16 +71,32 @@ describe.skipIf(skipBecause(NO_FFMPEG))('scene detection (FFmpeg scdet)', () => 
     )
   })
 
-  it('caches cuts on the asset via the job', async () => {
+  it('caches cuts on the asset via the job (scdet engine)', async () => {
     const paths = makePaths(tmp.dir)
     const store = new MemoryStore()
     addAssetFile(paths, store, makeAsset('v1', 'cuts.mp4', { duration: 10_000_000 }), file)
-    const ctx = makeContext('scenes', { assetId: 'v1' }, paths, store)
-    const r = (await scenesJob.handler(ctx)) as { scenes: number[] }
+    const ctx = makeContext('scenes', { assetId: 'v1', engine: 'scdet' }, paths, store)
+    const r = (await scenesJob.handler(ctx)) as { scenes: number[]; engine: string }
+    expect(r.engine).toBe('scdet')
     expect(r.scenes).toHaveLength(4)
     expect(store.getAsset('v1')?.scenes).toEqual(r.scenes)
     expect(ctx.events).toHaveLength(1)
     expect(ctx.progressLog.some((p) => p.p > 0 && p.p < 1)).toBe(true)
+  })
+
+  it('falls back to scdet when the shot model is not installed', async () => {
+    const paths = { ...makePaths(tmp.dir), models: path.join(tmp.dir, 'no-models') }
+    const store = new MemoryStore()
+    addAssetFile(paths, store, makeAsset('v2', 'cuts.mp4', { duration: 10_000_000 }), file)
+    const r = (await scenesJob.handler(makeContext('scenes', { assetId: 'v2' }, paths, store))) as {
+      engine: string
+      scenes: number[]
+    }
+    expect(r.engine).toBe('scdet')
+    expect(r.scenes).toHaveLength(4)
+    await expect(
+      scenesJob.handler(makeContext('scenes', { assetId: 'v2', engine: 'transnet' }, paths, store)),
+    ).rejects.toThrow(/not installed/)
   })
 
   it('a high threshold suppresses weak cuts', async () => {

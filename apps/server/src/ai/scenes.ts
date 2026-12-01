@@ -1,9 +1,14 @@
 /**
- * `scenes` job: shot-cut detection with FFmpeg `scdet` on a 320 px downscale (hardware
- * decode when available). Cut times are the first frame of each new shot, in source us.
+ * `scenes` job: shot-cut detection with TransNetV2 (shots/transnet.ts) when installed, else
+ * FFmpeg `scdet` on a 320 px downscale (hardware decode when available). Cut times are the
+ * first frame of each new shot, in source us.
  */
-import type { JobDefinition } from '../contracts.ts'
+import { existsSync } from 'node:fs'
+import type { Asset } from '@reelforge/core'
+import type { JobContext, JobDefinition } from '../contracts.ts'
 import { analysisHwaccelArgs, withHwDecodeFallback } from '../media/hwdecode.ts'
+import { assetFile } from '../paths.ts'
+import { detectShots, findShotModel } from './shots/transnet.ts'
 import { cacheOnAsset, FF_PROGRESS, parseProgressLine, resolveAsset } from './media.ts'
 import { parsePayload, ScenesPayloadSchema } from './payloads.ts'
 import { runChecked } from './proc.ts'
@@ -87,27 +92,77 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
   return cleanCuts(cuts)
 }
 
+export type SceneEngine = 'transnet' | 'scdet'
+
+export interface ScenesResult {
+  scenes: number[]
+  engine: SceneEngine
+  /** Why TransNetV2 was not used although installed (it failed and scdet took over). */
+  fallback?: string
+}
+
+/** The editing proxy when it is ready (640 px decodes far faster), else the original. */
+const analysisFile = (ctx: JobContext, asset: Asset, original: string): string => {
+  const proxy = assetFile(ctx.paths, asset, 'proxy')
+  return asset.proxy === 'ready' && existsSync(proxy) ? proxy : original
+}
+
+/**
+ * Shot cuts of a video asset: TransNetV2 (finds dissolves and fades, ignores flashes and fast
+ * pans; see shots/transnet.ts) when the model is installed, FFmpeg `scdet` otherwise or when
+ * the network fails. Cached on the asset, so Auto edit, highlights, reframe and "Split at
+ * scenes" all cut on the same shot boundaries.
+ */
 export const scenesJob: JobDefinition = {
   kind: 'scenes',
   resource: 'cpu',
   defaultPriority: 30,
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<ScenesResult> => {
     const opts = parsePayload(ScenesPayloadSchema, ctx.payload)
     const { asset, file } = resolveAsset(ctx, opts.assetId)
     if (asset.kind !== 'video') throw new Error('scene detection needs a video asset')
     const total = asset.duration ?? 0
+    const onTime = (t: number): void => {
+      if (total > 0) ctx.progress(Math.min(0.99, t / total), 'Detecting scenes')
+    }
+    const model = opts.engine === 'scdet' ? undefined : findShotModel(ctx.paths)
+    if (opts.engine === 'transnet' && !model) {
+      throw new Error('the shot-detection model is not installed — run `pnpm bootstrap`')
+    }
     ctx.progress(0, 'Detecting scenes')
-    const scenes = await detectScenes({
-      ffmpeg: ctx.tools.ffmpeg,
-      file,
-      signal: ctx.signal,
-      ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
-      onTime: (t) => {
-        if (total > 0) ctx.progress(Math.min(0.99, t / total), 'Detecting scenes')
-      },
-    })
-    cacheOnAsset(ctx, asset.id, { scenes })
-    ctx.progress(1, `${scenes.length} cuts`)
-    return { scenes }
+    let result: ScenesResult | undefined
+    let fallback: string | undefined
+    if (model) {
+      try {
+        const r = await detectShots({
+          ffmpeg: ctx.tools.ffmpeg,
+          file: analysisFile(ctx, asset, file),
+          model,
+          ...(asset.fps ? { fps: asset.fps } : {}),
+          ...(opts.provider && opts.provider !== 'auto' ? { provider: opts.provider } : {}),
+          signal: ctx.signal,
+          onTime,
+        })
+        result = { scenes: cleanCuts(r.cuts), engine: 'transnet' }
+      } catch (err) {
+        if (ctx.signal.aborted || opts.engine === 'transnet') throw err
+        fallback = err instanceof Error ? err.message : String(err)
+        ctx.log.warn({ err: fallback }, 'TransNetV2 failed; falling back to scdet')
+      }
+    }
+    result ??= {
+      scenes: await detectScenes({
+        ffmpeg: ctx.tools.ffmpeg,
+        file,
+        signal: ctx.signal,
+        ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
+        onTime,
+      }),
+      engine: 'scdet',
+      ...(fallback ? { fallback } : {}),
+    }
+    cacheOnAsset(ctx, asset.id, { scenes: result.scenes })
+    ctx.progress(1, `${result.scenes.length} cuts`)
+    return result
   },
 }

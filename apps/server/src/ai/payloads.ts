@@ -42,8 +42,12 @@ export const BeatsPayloadSchema = z.object({
 
 export const ScenesPayloadSchema = z.object({
   assetId: AssetId,
+  /** 'auto' (default): TransNetV2 when installed, else FFmpeg scdet. */
+  engine: z.enum(['auto', 'transnet', 'scdet']).optional(),
   /** scdet threshold in percent (FFmpeg default 10). */
   threshold: z.number().min(1).max(100).optional(),
+  /** TransNetV2 execution provider (default: DirectML on Windows, shared GPU lease). */
+  provider: z.enum(['auto', 'cpu', 'dml']).optional(),
 })
 
 export const ReframePayloadSchema = z.object({
