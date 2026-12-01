@@ -1,0 +1,79 @@
+/** Reel chat planning: keyword parser first, the model (grammar-constrained) for the rest. */
+import { afterAll, describe, expect, it } from 'vitest'
+import { CHAT_SCHEMA, planChat } from '../../src/ai/assist/chat.ts'
+import { createAssistJobs } from '../../src/ai/assist/jobs.ts'
+import type { LlmPort, LlmRequest } from '../../src/ai/llm/types.ts'
+import { makeContext, makePaths, makeTempDir, MemoryStore } from './helpers.ts'
+
+const fakeLlm = (answer: (req: LlmRequest) => unknown, available = true) => {
+  const calls: LlmRequest[] = []
+  const llm: LlmPort = {
+    available: async () => available,
+    complete: async (req) => {
+      calls.push(req)
+      return { text: '', json: answer(req), tokensPerSecond: 9 }
+    },
+    info: async () => ({ model: 'fake.gguf', backend: 'cpu', loaded: true }),
+  }
+  return { llm, calls }
+}
+
+const context = { duration: 20_000_000, clips: 5, hasCaptions: true, hasMusic: true }
+
+describe('planChat', () => {
+  it('plain requests never reach the model', async () => {
+    const { llm, calls } = fakeLlm(() => ({ intents: [] }))
+    const r = await planChat({ request: 'make it more cinematic', context, llm })
+    expect(r).toMatchObject({
+      ranker: 'keywords',
+      intents: [{ kind: 'look', look: 'cinematic', amount: 1 }],
+    })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('maps free phrasing through the model, validated', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [
+        { intent: 'cinematic', number: 1, text: '' },
+        { intent: 'music', number: 0, text: 'cinematic' },
+        { intent: 'bogus', number: 0, text: '' },
+      ],
+    }))
+    const r = await planChat({
+      request: 'dale un rollo de peli',
+      context: { ...context, previous: 'brighter' },
+      llm,
+    })
+    expect(r.ranker).toBe('llm')
+    expect(r.model).toBe('fake.gguf')
+    expect(r.intents).toEqual([
+      { kind: 'look', look: 'cinematic', amount: 1 },
+      { kind: 'music', mood: 'cinematic' },
+    ])
+    expect(calls[0]!.schema).toBe(CHAT_SCHEMA)
+    expect(calls[0]!.prompt).toContain('Previous request: brighter')
+    expect(calls[0]!.prompt).toContain('5 clips')
+  })
+
+  it('returns nothing without a model for unknown phrasing', async () => {
+    const { llm } = fakeLlm(() => ({}), false)
+    expect((await planChat({ request: 'dale un rollo de peli', context, llm })).intents).toEqual([])
+  })
+
+  it('runs as the assistant job in chat mode', async () => {
+    const { dir, cleanup } = makeTempDir('chat')
+    afterAll(cleanup)
+    const job = createAssistJobs(() => fakeLlm(() => ({}), false).llm).find(
+      (j) => j.kind === 'assistant',
+    )!
+    const result = (await job.handler(
+      makeContext(
+        'assistant',
+        { request: 'put the best shot first', mode: 'chat', context },
+        makePaths(dir),
+        new MemoryStore(),
+      ),
+    )) as { intents: unknown[] }
+    expect(result.intents).toEqual([{ kind: 'bestFirst' }])
+  })
+})

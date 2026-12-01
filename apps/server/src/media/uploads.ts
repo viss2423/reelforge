@@ -14,6 +14,7 @@ import { newId, type Asset, type AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { bitmapIndices, type SqliteStore, type UploadRecord } from '../db/store.ts'
 import { assetDir, assetFile } from '../paths.ts'
+import { fileFingerprint, findDuplicate } from './fingerprint.ts'
 
 export const CHUNK_SIZE = 8 * 1024 * 1024
 /** Coalesce socket reads into ~1 MiB writes to keep syscalls (and threadpool hops) low. */
@@ -306,6 +307,14 @@ export class Uploads {
    * and registers the Asset (state 'pending' until the probe job runs).
    */
   async complete(id: string): Promise<Asset> {
+    return (await this.completeUpload(id)).asset
+  }
+
+  /**
+   * Like `complete`, but says whether the file turned out to be one already in the library
+   * (same content fingerprint): then the new copy is dropped and the existing asset returned.
+   */
+  async completeUpload(id: string): Promise<{ asset: Asset; duplicate: boolean }> {
     const u = this.#get(id)
     const missing = u.chunks - bitmapIndices(u.received, u.chunks).length
     if (missing > 0) {
@@ -332,15 +341,23 @@ export class Uploads {
         waveform: 'pending',
       }
       await mkdir(assetDir(this.#deps.paths, asset.id), { recursive: true })
-      await rename(
-        uploadTempFile(this.#deps.paths, id),
-        assetFile(this.#deps.paths, asset, 'original'),
-      )
+      const file = assetFile(this.#deps.paths, asset, 'original')
+      await rename(uploadTempFile(this.#deps.paths, id), file)
+      const fingerprint = await fileFingerprint(file, u.size).catch(() => undefined)
+      const existing = fingerprint
+        ? await findDuplicate(this.#deps.store, this.#deps.paths, fingerprint, u.size)
+        : undefined
+      if (existing) {
+        this.#deps.store.deleteUpload(id)
+        await rm(assetDir(this.#deps.paths, asset.id), { recursive: true, force: true })
+        return { asset: existing, duplicate: true }
+      }
+      if (fingerprint) asset.fingerprint = fingerprint
       this.#deps.store.transaction(() => {
         this.#deps.store.putAsset(asset)
         this.#deps.store.deleteUpload(id)
       })
-      return asset
+      return { asset, duplicate: false }
     } finally {
       this.#completing.delete(id)
       this.#touched.delete(id)

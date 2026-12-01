@@ -20,12 +20,18 @@ import type { PacksService } from '../../packs/service.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
 import { sendFile } from '../send.ts'
+import { removeAsset } from './media.ts'
 
 const IdParams = z.object({ id: z.string().min(1).max(64) })
 const CreateBody = z.object({
   name: z.string().trim().min(1).max(200),
   templateRef: z.string().min(3).max(200).optional(),
   assetIds: z.array(z.string().min(1).max(64)).max(500).optional(),
+})
+const DeleteQuery = z.object({ media: z.enum(['keep', 'unused']).optional() })
+const RemakeBody = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  templateRef: z.string().min(3).max(200).optional(),
 })
 const CoverQuery = z.object({
   size: z.enum(['full', 'thumb']).optional(),
@@ -93,26 +99,51 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     })
   })
 
-  app.post('/api/projects', async (req, reply) => {
-    const body = parse(CreateBody, req.body)
-    const assets = loadAssets(deps, body.assetIds ?? [])
+  /** A new project from library assets (in order), optionally through a template. */
+  const newProject = (name: string, assets: Asset[], templateRef?: string): Project => {
     let project: Project
-    if (body.templateRef) {
-      const template = packs.findTemplate(body.templateRef)
-      if (!template)
-        throw new HttpError(404, 'not_found', `template not found: ${body.templateRef}`)
-      project = applyTemplate(template, assets, {
-        packs: packs.snapshot.manifests,
-        name: body.name,
-      })
+    if (templateRef) {
+      const template = packs.findTemplate(templateRef)
+      if (!template) throw new HttpError(404, 'not_found', `template not found: ${templateRef}`)
+      project = applyTemplate(template, assets, { packs: packs.snapshot.manifests, name })
     } else {
-      project = createProject({ name: body.name })
+      project = createProject({ name })
       const main = project.tracks.find((t) => t.kind === 'main')
       for (const asset of assets) {
         if (asset.kind === 'audio') insertAudioClip(project, { asset, at: 0 })
         else if (main) insertMediaClip(project, { trackId: main.id, asset })
       }
     }
+    return project
+  }
+
+  app.post('/api/projects', async (req, reply) => {
+    const body = parse(CreateBody, req.body)
+    const project = newProject(body.name, loadAssets(deps, body.assetIds ?? []), body.templateRef)
+    const revision = store.saveProject(project, 0)
+    return reply.code(201).send({ ...project, revision })
+  })
+
+  // "Make another reel from these": a new project from the same photos and videos (main
+  // track first, in order, then overlays), without re-uploading anything.
+  app.post('/api/projects/:id/remake', async (req, reply) => {
+    const source = getProject(parse(IdParams, req.params).id)
+    const body = parse(RemakeBody, req.body ?? {})
+    const ids: string[] = []
+    const kinds = (k: string) => (k === 'main' ? 0 : k === 'overlay' ? 1 : 2)
+    for (const t of source.tracks.toSorted((a, b) => kinds(a.kind) - kinds(b.kind))) {
+      if (t.kind !== 'main' && t.kind !== 'overlay') continue
+      for (const c of t.clips)
+        if ((c.type === 'video' || c.type === 'image') && !ids.includes(c.assetId))
+          ids.push(c.assetId)
+    }
+    const assets = ids.flatMap((id) => {
+      const a = store.getAsset(id)
+      return a ? [a] : []
+    })
+    if (!assets.length) throw new HttpError(409, 'no_media', 'this project has no photos or videos')
+    const name = body.name ?? `${source.name} (2)`.slice(0, 200)
+    const project = newProject(name, assets, body.templateRef)
     const revision = store.saveProject(project, 0)
     return reply.code(201).send({ ...project, revision })
   })
@@ -143,8 +174,15 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.delete('/api/projects/:id', async (req, reply) => {
     const { id } = parse(IdParams, req.params)
+    const q = parse(DeleteQuery, req.query)
     getProject(id)
+    // `?media=unused` also removes media only this project used; media another project
+    // still uses always stays.
+    const before = q.media === 'unused' ? store.assetUsage() : undefined
     store.deleteProject(id)
+    if (before)
+      for (const [assetId, users] of before)
+        if (users.length === 1 && users[0]!.id === id) await removeAsset(deps, assetId)
     return reply.code(204).send()
   })
 

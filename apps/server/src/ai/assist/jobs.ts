@@ -4,6 +4,7 @@
  * | kind      | payload                                            | result          |
  * | --------- | -------------------------------------------------- | --------------- |
  * | assistant | { request, context: { duration, hasCaptions, … } } | EditPlanResult  |
+ * | assistant | { request, mode: 'chat', context }                 | ChatPlanResult  |
  * | translate | { phrases[], language, from? }                     | TranslateResult |
  * | shorts    | { assetId, target, count, start?, end?, useLlm? }  | ShortsResult    |
  *
@@ -17,6 +18,7 @@ import type { LlmResolver } from '../llm/jobs.ts'
 import { LlmUnavailableError } from '../llm/types.ts'
 import { assetVisualStats } from '../llm/visual.ts'
 import { parsePayload } from '../payloads.ts'
+import { planChat } from './chat.ts'
 import { planEdit } from './plan.ts'
 import { computeShorts } from './shorts.ts'
 import { translatePhrases } from './translate.ts'
@@ -33,9 +35,13 @@ export const AssistantPayloadSchema = z.object({
       hasCaptions: z.boolean().default(false),
       hasMusic: z.boolean().default(false),
       language: z.string().max(10).optional(),
+      clips: z.number().int().nonnegative().max(5000).default(0),
+      previous: z.string().max(300).optional(),
     })
-    .default({ duration: 0, hasCaptions: false, hasMusic: false }),
+    .default({ duration: 0, hasCaptions: false, hasMusic: false, clips: 0 }),
   useLlm: z.boolean().optional(),
+  /** `chat`: reel-chat intents (looks, clip asks, follow-ups) instead of edit operations. */
+  mode: z.enum(['edit', 'chat']).default('edit'),
 })
 
 export const TranslatePayloadSchema = z.object({
@@ -64,6 +70,22 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
       const o = parsePayload(AssistantPayloadSchema, ctx.payload)
       ctx.progress(0.1, 'Reading your request')
       const llm = o.useLlm === false ? undefined : llmOf(ctx)
+      if (o.mode === 'chat') {
+        const chat = await planChat({
+          request: o.request,
+          context: {
+            duration: o.context.duration,
+            clips: o.context.clips,
+            hasCaptions: o.context.hasCaptions,
+            hasMusic: o.context.hasMusic,
+            ...(o.context.previous ? { previous: o.context.previous } : {}),
+          },
+          ...(llm ? { llm } : {}),
+          signal: ctx.signal,
+        })
+        ctx.progress(1, `${chat.intents.length} changes`)
+        return chat
+      }
       const result = await planEdit({
         request: o.request,
         context: {

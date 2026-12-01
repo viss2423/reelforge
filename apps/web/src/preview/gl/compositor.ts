@@ -250,6 +250,25 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT)
   }
 
+  /**
+   * Cinematic bars: black across the top and bottom `fraction` of `name`'s height each
+   * (a scissored clear, no draw call).
+   */
+  bars(name: TargetName, fraction: number): void {
+    if (!(fraction > 0)) return
+    const gl = this.gl
+    const px = Math.round(this.#h * Math.min(0.5, fraction))
+    if (px <= 0) return
+    bindTarget(gl, this.#target(name), 0, 0)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.clearColor(0, 0, 0, 1)
+    gl.scissor(0, 0, this.#w, px)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.scissor(0, this.#h - px, this.#w, px)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.disable(gl.SCISSOR_TEST)
+  }
+
   /** Upload (if changed) and return the texture for a layer's source. */
   #sourceTexture(d: TextureRef): SourceTexture | undefined {
     if (!d.image) return undefined
