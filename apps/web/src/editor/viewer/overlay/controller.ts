@@ -77,6 +77,12 @@ const DRAG_PX = { mouse: 3, touch: 8 }
 const SNAP_PX = 8
 /** Extra hit slop around clips for touch (CSS px). */
 const TOUCH_SLOP_PX = 12
+/**
+ * Most time between lifting the first tap and pressing the second for a double-tap. Measured
+ * on the events' own timestamps (when the input happened), not when the handlers ran: the
+ * first tap selects the clip, and a slow phone may still be re-rendering when the second tap
+ * arrives — the user tapped in time even if the handler runs late.
+ */
 const DOUBLE_TAP_MS = 350
 const HAPTIC_SNAP = 6
 
@@ -85,6 +91,10 @@ const EPS: Record<Prop, number> = { x: 0.005, y: 0.005, scale: 1e-5, rotation: 0
 const ROUND: Record<Prop, number> = { x: 100, y: 100, scale: 10000, rotation: 100 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+/** When the input happened; falls back to now for events without a usable timestamp. */
+const eventTime = (e: Event): number =>
+  e.timeStamp > 0 && e.timeStamp <= performance.now() ? e.timeStamp : performance.now()
 
 /** Writes transform values (keyframe-aware) onto clip `clipId` of a draft. */
 export function applyTransform(
@@ -161,6 +171,8 @@ type Press = {
   touch: boolean
   hit: { placed: Placed; pose: Pose } | null
   moved: boolean
+  /** Event time of the press (DOMHighResTimeStamp, same clock as performance.now()). */
+  at: number
 }
 
 export class OverlayController {
@@ -181,7 +193,8 @@ export class OverlayController {
   #gesture: Gesture | null = null
   #raf = 0
   #rect = { left: 0, top: 0 }
-  #lastTap: { clipId: string; at: number } | null = null
+  /** The previous tap: its clip and when it lifted (event time). */
+  #lastTap: { clipId: string; upAt: number } | null = null
   #shift = false
   #alt = false
   #cleanups: Array<() => void> = []
@@ -338,6 +351,7 @@ export class OverlayController {
       touch,
       hit: hit ?? null,
       moved: false,
+      at: eventTime(e),
     }
   }
 
@@ -381,10 +395,10 @@ export class OverlayController {
     const press = this.#press
     this.#press = null
     if (!press || press.id !== e.pointerId || press.moved) return
-    this.#tap(press)
+    this.#tap(press, eventTime(e))
   }
 
-  #tap(press: Press): void {
+  #tap(press: Press, upAt: number): void {
     const s = this.store.getState()
     if (!press.hit) {
       if (!this.cropMode) s.clearSelection()
@@ -392,18 +406,17 @@ export class OverlayController {
       return
     }
     const clip = press.hit.placed.clip
-    const now = performance.now()
     if (
       clip.type === 'text' &&
       this.#lastTap?.clipId === clip.id &&
-      now - this.#lastTap.at < DOUBLE_TAP_MS &&
+      press.at - this.#lastTap.upAt < DOUBLE_TAP_MS &&
       !press.hit.placed.track.locked
     ) {
       this.#lastTap = null
       this.#cb.onEditText(clip.id)
       return
     }
-    this.#lastTap = { clipId: clip.id, at: now }
+    this.#lastTap = { clipId: clip.id, upAt }
   }
 
   #onCancel = (e: PointerEvent): void => {
