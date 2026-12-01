@@ -198,6 +198,8 @@ export function Sheet({
 
   const onPointerDown = (e: ReactPointerEvent) => {
     if (e.button !== 0) return
+    // Header actions (Reset…) are buttons, not a drag surface: capturing would eat their click.
+    if (e.target instanceof Element && e.target.closest('button, a, input')) return
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, v: 0, h: snapH }
     setDragY(snapH)

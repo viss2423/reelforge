@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '@/api/index.ts'
 import { ColorPicker, DEFAULT_SWATCHES, type ColorPickerProps } from '@/components/ColorPicker.tsx'
 import { Slider, type SliderProps } from '@/components/Slider.tsx'
@@ -35,6 +36,12 @@ export const SectionsCollapsible = createContext(false)
  */
 export const PanelTitle = createContext<string | undefined>(undefined)
 
+/**
+ * The sheet header's action slot: a section that repeats the sheet title puts its action
+ * (Adjust's Reset…) there, next to the title, instead of in a row of its own (CapCut).
+ */
+export const SheetHeaderSlot = createContext<HTMLElement | null>(null)
+
 export function Section({
   title,
   children,
@@ -54,7 +61,17 @@ export function Section({
   const canCollapse = collapsible ?? inherited
   const [open, setOpen] = useState(() => openState.get(title) ?? defaultOpen)
   const panelTitle = useContext(PanelTitle)
+  const headerSlot = useContext(SheetHeaderSlot)
   const repeated = !canCollapse && panelTitle?.toLowerCase() === title.toLowerCase()
+  if (repeated && action && headerSlot) {
+    return (
+      <section className={cn('flex flex-col gap-2.5', className)} aria-label={title}>
+        <h3 className="sr-only">{title}</h3>
+        {createPortal(action, headerSlot)}
+        {children}
+      </section>
+    )
+  }
   const toggle = () => {
     openState.set(title, !open)
     setOpen(!open)
