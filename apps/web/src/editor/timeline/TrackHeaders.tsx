@@ -315,7 +315,7 @@ export function TrackControls({
         <h3 className="mb-1 text-overline text-muted">Tracks</h3>
         <ul className="flex flex-col">
           {rows.map((row) => {
-            if (row.type === 'markers') return null
+            if (row.type === 'markers' || row.type === 'placeholder') return null
             if (row.type === 'captions')
               return (
                 <li key={row.key} className="flex h-11 items-center gap-3">

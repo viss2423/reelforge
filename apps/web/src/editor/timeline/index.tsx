@@ -4,13 +4,14 @@
  * snapping guides — is painted imperatively by `TimelineView` in requestAnimationFrame,
  * driven by `TimelineGestures`. Edits are committed as single store dispatches.
  */
-import { Plus } from 'lucide-react'
+import { Music, Plus, Type } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type DragEvent } from 'react'
 import { cn } from '@/lib/cn.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { editorStore, useEditor, useFps, useTracks, useZoom } from '@/state/index.ts'
 import { ASSET_DRAG_MIME } from '../media/MediaLibrary.tsx'
 import { MEDIA_PANEL } from '../layout.ts'
+import { activateTool, ROOT_TOOLS } from '../panels/tools.tsx'
 import { dropAsset, trackAccepts } from './commands.ts'
 import { ADD_TRACK_SPACE, RULER_HEIGHT } from './constants.ts'
 import { TimelineViewContext } from './context.ts'
@@ -54,7 +55,8 @@ export function Timeline() {
   const zoom = useZoom()
   const ppu = pxPerUs(zoom)
   const hasCaptions = words.length > 0
-  const layout = layoutRows(tracks, hasCaptions, markers.length > 0)
+  // Placeholder rows once there is something on the timeline to add audio and text to.
+  const layout = layoutRows(tracks, hasCaptions, markers.length > 0, !empty)
   const mainRow = layout.rows.find((r) => r.type === 'track' && r.track.kind === 'main')
 
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -190,6 +192,8 @@ export function Timeline() {
                       win={win}
                       pinned={pinned}
                     />
+                  ) : row.type === 'placeholder' ? (
+                    <PlaceholderLane key={row.key} row={row} />
                   ) : row.type === 'captions' ? (
                     <CaptionLane
                       key={row.key}
@@ -273,6 +277,32 @@ export function Timeline() {
         </div>
       </div>
     </TimelineViewContext>
+  )
+}
+
+/**
+ * Muted "+ Add audio" / "+ Add text" row under the main track while those tracks are empty
+ * (CapCut): the whole row is the button, and it runs the dock's Audio / Text tool.
+ */
+function PlaceholderLane({ row }: { row: Extract<Row, { type: 'placeholder' }> }) {
+  const Icon = row.kind === 'audio' ? Music : Type
+  const label = row.kind === 'audio' ? 'Add audio' : 'Add text'
+  return (
+    <button
+      type="button"
+      data-tl-ignore
+      data-testid={`timeline-add-${row.kind}`}
+      onClick={() => {
+        const tool = ROOT_TOOLS.find((t) => t.id === row.kind)
+        if (tool) activateTool(tool, editorStore)
+      }}
+      className="absolute left-0 flex min-w-full items-center gap-1.5 rounded-sm border border-dashed border-line-strong px-3 text-small text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
+      style={{ top: row.y, height: row.height, width: '100%' }}
+    >
+      <Plus size={14} strokeWidth={2} aria-hidden />
+      <Icon size={14} strokeWidth={1.75} aria-hidden />
+      {label}
+    </button>
   )
 }
 

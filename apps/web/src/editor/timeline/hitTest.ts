@@ -78,6 +78,7 @@ export const hitTest = (ctx: HitContext, x: number, y: number): Hit => {
   if (row.type === 'markers')
     return { kind: 'markers', row: ri, t, marker: markerNear(ctx.markers, t, 10 / ctx.ppu) }
   if (row.type === 'captions') return { kind: 'captions', row: ri, t, word: wordAt(ctx.words, t) }
+  if (row.type === 'placeholder') return { kind: 'empty', t }
   return hitTrack(ctx, ri, row.track, x, t)
 }
 

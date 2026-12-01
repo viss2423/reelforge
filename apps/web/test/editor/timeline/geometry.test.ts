@@ -125,6 +125,25 @@ describe('layoutRows', () => {
     expect(rows.map((r) => r.key)).toEqual(['markers', 'captions', 'o2', 't1', 'o1', 'main', 'a1'])
   })
 
+  it('with placeholders, empty text and audio tracks become "+ Add" rows under main', () => {
+    const keys = (ts: typeof tracks) => layoutRows(ts, false, false, true).rows.map((r) => r.key)
+    expect(keys(tracks)).toEqual(['o2', 'o1', 'main', 'add-audio', 'add-text'])
+    const withText = [...tracks]
+    withText[2] = track('text', [clip('text', 0, sec(1))], 't1')
+    expect(keys(withText)).toEqual(['o2', 't1', 'o1', 'main', 'add-audio'])
+    const withAudio = [...tracks]
+    withAudio[3] = track('audio', [clip('audio', 0, sec(1))], 'a1')
+    expect(keys(withAudio)).toEqual(['o2', 'o1', 'main', 'a1', 'add-text'])
+    // Off by default: every track keeps its row.
+    expect(layoutRows(tracks, false, false).rows.map((r) => r.key)).toEqual([
+      'o2',
+      't1',
+      'o1',
+      'main',
+      'a1',
+    ])
+  })
+
   it('stacks rows with gaps and padding', () => {
     const { rows, height } = layoutRows([track('main', [])], false)
     expect(rows[0]).toMatchObject({ type: 'markers', y: ROWS_PAD })

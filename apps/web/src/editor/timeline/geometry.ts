@@ -19,6 +19,7 @@ import {
   CONTENT_PAD,
   MARKER_ROW_HEIGHT,
   OVERSCAN,
+  PLACEHOLDER_ROW_HEIGHT,
   ROW_GAP,
   ROWS_PAD,
   TRACK_ROW_HEIGHT,
@@ -152,6 +153,8 @@ export type Row =
   | { type: 'markers'; key: 'markers'; y: number; height: number }
   | { type: 'captions'; key: 'captions'; y: number; height: number }
   | { type: 'track'; key: string; track: Track; y: number; height: number }
+  /** Muted '+ Add audio' / '+ Add text' row standing in for empty tracks of that kind. */
+  | { type: 'placeholder'; key: string; kind: 'audio' | 'text'; y: number; height: number }
 
 export interface RowLayout {
   rows: Row[]
@@ -163,12 +166,15 @@ export interface RowLayout {
  * Vertical order (top → bottom): markers, captions, visual tracks top-most first (later
  * tracks draw on top, so they sit higher), the main track, then audio tracks. This mirrors
  * the stacking order of the preview so the timeline reads like the frame. The marker row is
- * left out when there are no markers (`hasMarkers: false`).
+ * left out when there are no markers (`hasMarkers: false`). With `placeholders`, text and
+ * audio tracks that are all empty make way for '+ Add audio' / '+ Add text' rows under the
+ * main track (CapCut), so an empty timeline reads as an invitation, not dead space.
  */
 export const layoutRows = (
   tracks: readonly Track[],
   hasCaptions: boolean,
   hasMarkers = true,
+  placeholders = false,
 ): RowLayout => {
   const rows: Row[] = []
   let y = ROWS_PAD
@@ -185,12 +191,20 @@ export const layoutRows = (
   })
   if (hasMarkers) push({ type: 'markers', key: 'markers', y, height: MARKER_ROW_HEIGHT })
   if (hasCaptions) push({ type: 'captions', key: 'captions', y, height: CAPTION_ROW_HEIGHT })
+  const allEmpty = (kind: 'audio' | 'text') =>
+    placeholders && tracks.every((t) => t.kind !== kind || t.clips.length === 0)
+  const noText = allEmpty('text')
+  const noAudio = allEmpty('audio')
   for (let i = tracks.length - 1; i >= 0; i--) {
     const t = tracks[i]!
-    if (t.kind === 'overlay' || t.kind === 'text') push(track(t))
+    if (t.kind === 'overlay' || (t.kind === 'text' && !noText)) push(track(t))
   }
   for (const t of tracks) if (t.kind === 'main') push(track(t))
-  for (const t of tracks) if (t.kind === 'audio') push(track(t))
+  if (!noAudio) for (const t of tracks) if (t.kind === 'audio') push(track(t))
+  for (const kind of ['audio', 'text'] as const) {
+    if (kind === 'audio' ? !noAudio : !noText) continue
+    push({ type: 'placeholder', key: `add-${kind}`, kind, y, height: PLACEHOLDER_ROW_HEIGHT })
+  }
   return { rows, height: y - ROW_GAP + ROWS_PAD }
 }
 
