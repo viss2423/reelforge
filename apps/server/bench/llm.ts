@@ -60,7 +60,7 @@ const llm = createLlm({
 })
 let lastOut = 0
 {
-  const inner = llm.complete
+  const inner = llm.complete.bind(llm)
   llm.complete = async (req) => {
     const r = await inner(req)
     lastOut += r.completionTokens ?? 0

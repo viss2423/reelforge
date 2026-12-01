@@ -144,7 +144,7 @@ describe('LLM generation (fake port)', () => {
     const kind = (p: string): string =>
       p.includes('reel template') ? 'templates' : p.includes('reel idea') ? 'ideas' : 'stage 1'
     const llm = {
-      available: base.available,
+      available: () => base.available(),
       complete: async (req: Parameters<typeof base.complete>[0]) => {
         inFlight++
         const k = kind(req.prompt)
