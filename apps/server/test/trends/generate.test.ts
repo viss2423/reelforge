@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildCatalogue, snapFont, uniqueId } from '../../src/trends/catalogue.ts'
+import {
+  buildCatalogue,
+  refList,
+  resolveRef,
+  snapFont,
+  uniqueId,
+} from '../../src/trends/catalogue.ts'
 import { extractSignals } from '../../src/trends/extract.ts'
 import {
   extractJson,
@@ -233,5 +239,25 @@ describe('reel ideas', () => {
     expect(fallbackIdea('snow day', templates, signals)).toEqual(
       fallbackIdea('snow day', templates, signals),
     )
+  })
+})
+
+describe('compact ref lists', () => {
+  it('groups refs by pack and resolves refs written without their pack', () => {
+    const refs = ['essentials/a', 'essentials/b', 'trending-2026-11/c']
+    expect(refList(refs)).toBe('essentials/{a, b}; trending-2026-11/{c}')
+    expect(refList(refs, (r) => r.toUpperCase())).toBe(
+      'essentials/{ESSENTIALS/A, ESSENTIALS/B}; trending-2026-11/{TRENDING-2026-11/C}',
+    )
+    expect(resolveRef('essentials/b', refs)).toBe('essentials/b')
+    expect(resolveRef('c', refs)).toBe('trending-2026-11/c')
+    expect(resolveRef('trending-2026-11/{c}', refs)).toBe('trending-2026-11/c')
+    expect(resolveRef('  clips  ', ['essentials/clips'])).toBe('essentials/clips')
+    expect(resolveRef('other/c', refs)).toBeUndefined()
+    expect(resolveRef('essentials/{a}', [...refs, 'other/a'])).toBe('essentials/a')
+    expect(resolveRef('nope', refs)).toBeUndefined()
+    expect(resolveRef('', refs)).toBeUndefined()
+    // Ambiguous bare names are not guessed.
+    expect(resolveRef('a', [...refs, 'other/a'])).toBeUndefined()
   })
 })

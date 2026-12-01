@@ -27,8 +27,18 @@ const llm = createLlm({
   idleMs: 60_000,
 })
 
-const log = (step: string, ms: number, extra: Record<string, unknown> = {}) =>
-  process.stdout.write(`${JSON.stringify({ step, ms: Math.round(ms), ...extra })}\n`)
+// Output tokens since the last log line (REELFORGE_LLM_COMPACT=off compares pretty JSON).
+let out = 0
+const complete = llm.complete.bind(llm)
+llm.complete = async (req) => {
+  const r = await complete(req)
+  out += r.completionTokens ?? 0
+  return r
+}
+const log = (step: string, ms: number, extra: Record<string, unknown> = {}) => {
+  process.stdout.write(`${JSON.stringify({ step, ms: Math.round(ms), out, ...extra })}\n`)
+  out = 0
+}
 
 const time = async <T>(fn: () => Promise<T>): Promise<[T, number]> => {
   const t = performance.now()

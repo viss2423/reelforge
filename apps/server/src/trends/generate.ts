@@ -28,6 +28,8 @@ import {
   compileText,
   listSchema,
   musicTitle,
+  refList,
+  resolveRef,
   slugify,
   uniqueId,
   type Catalogue,
@@ -283,7 +285,7 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
   // the hook call + a template call the run's critical path.)
   const newHooks = Array.from({ length: counts.texts }, (_, i) => `${NEW_HOOK}${i + 1}`)
   const newCaptions = Array.from({ length: counts.captions }, (_, i) => `${NEW_CAPTION}${i + 1}`)
-  const refsBlock = `Transitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${cat.effects.join(', ')}\nFilter refs: ${cat.filters.join(', ')}\nHook preset refs (${newHooks.join(', ')} are today's new ones): ${[...newHooks, ...cat.textPresets].join(', ')}\nCaption style refs (${newCaptions.join(', ')} are today's new ones): ${[...newCaptions, ...cat.captionStyles].join(', ')}`
+  const refsBlock = `Transitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${refList(cat.effects)}\nFilter refs: ${refList(cat.filters)}\nHook preset refs: ${newHooks.join(', ')} (today's new ones); ${refList(cat.textPresets)}\nCaption style refs: ${newCaptions.join(', ')} (today's new ones); ${refList(cat.captionStyles)}`
   // One template per call, each built for a different trend: the distinct focus keeps them as
   // varied as one call writing all of them.
   const focuses = templateFocuses(signals, counts.templates)
@@ -314,8 +316,8 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
         `${brief}
 
 Fonts: ${fontList(cat)}
-AnimationIn refs: ${cat.animations.in.join(', ')}
-AnimationOut refs: ${cat.animations.out.join(', ')}
+AnimationIn refs: ${refList(cat.animations.in)}
+AnimationOut refs: ${refList(cat.animations.out)}
 
 Create ${counts.texts} hook text presets: sampleText is a short hook in today's trending phrasing (e.g. formats above), max 6 words.`,
         signal,
@@ -481,15 +483,13 @@ export const reelIdeas = async (o: {
   const errors: string[] = []
   const llm = o.llm
   if (llm && o.topics.length) {
-    // The shared prefix (signals + template list) is identical for every topic, so the
-    // runtime's prompt cache serves it once; one call per topic lets parallel slots decode
-    // them together and a single bad answer only costs that topic.
-    const head = `${signalBrief(o.signals, soundsOf(o.signals))}\n\nTemplate refs (name): ${o.templates
-      .slice(0, 30)
-      .map((t) => `${t.ref} (${t.item.name})`)
-      .join(
-        ', ',
-      )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.`
+    // One call per topic: parallel slots decode them together (a one-slot runtime reuses the
+    // identical prefix from its prompt cache), and a bad answer only costs that topic.
+    const names = new Map(o.templates.map((t) => [t.ref, t.item.name]))
+    const head = `${signalBrief(o.signals, soundsOf(o.signals))}\n\nTemplate refs (name): ${refList(
+      o.templates.slice(0, 30).map((t) => t.ref),
+      (ref) => `${ref.slice(ref.indexOf('/') + 1)} (${names.get(ref) ?? ''})`,
+    )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.`
     const answers = await Promise.all(
       o.topics.map(async (topic) => {
         try {
@@ -525,7 +525,7 @@ export const reelIdeas = async (o: {
     return {
       ...llmIdea,
       topic,
-      template: refs.includes(llmIdea.template) ? llmIdea.template : fb.template,
+      template: resolveRef(llmIdea.template, refs) ?? fb.template,
       hashtags: llmIdea.hashtags.map((h) => h.replace(/^#/, '')),
     }
   })
@@ -573,7 +573,7 @@ export const microGenerate = async (o: {
   try {
     const res = await o.llm.complete({
       system: SYSTEM,
-      prompt: `${signalBrief(o.signals, sounds)}\n\nFonts: ${fontList(o.cat)}\nTransitions: cut, whip, flash, glitch, spin, zoomin, fade, dissolve, slideleft, slideup\nEffect refs: ${o.cat.effects.slice(0, 12).join(', ')}\nFilter refs: ${o.cat.filters.slice(0, 12).join(', ')}\nHook preset refs: ${o.cat.textPresets.slice(0, 12).join(', ')}\n\nRising right now: ${focus}. Write ONE reel template for it (slots are whole beats 1-16, 4-12 slots, 8-30 s), 3 hook lines (max 8 words each) and ONE caption style. "trend" names it.`,
+      prompt: `${signalBrief(o.signals, sounds)}\n\nFonts: ${fontList(o.cat)}\nTransitions: cut, whip, flash, glitch, spin, zoomin, fade, dissolve, slideleft, slideup\nEffect refs: ${refList(o.cat.effects.slice(0, 12))}\nFilter refs: ${refList(o.cat.filters.slice(0, 12))}\nHook preset refs: ${refList(o.cat.textPresets.slice(0, 12))}\n\nRising right now: ${focus}. Write ONE reel template for it (slots are whole beats 1-16, 4-12 slots, 8-30 s), 3 hook lines (max 8 words each) and ONE caption style. "trend" names it.`,
       schema: z.toJSONSchema(MicroSpec, { io: 'input' }),
       maxTokens: 1_400,
       temperature: 0.8,

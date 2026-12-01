@@ -198,8 +198,41 @@ export const snapFont = (
   return { fontFamily: fam ?? 'Montserrat', fontWeight: w }
 }
 
+/**
+ * Refs for a prompt, grouped by pack: `essentials/{shake-subtle, zoom-pulse}; trending-2026-11/{…}`.
+ * The pack prefix is written once instead of per ref (a third of the prompt tokens of a
+ * template call). Order is kept within each pack.
+ */
+export const refList = (refs: readonly string[], label?: (ref: string) => string): string => {
+  const groups = new Map<string, string[]>()
+  for (const ref of refs) {
+    const slash = ref.indexOf('/')
+    const pack = slash > 0 ? ref.slice(0, slash) : ''
+    const name = label ? label(ref) : ref.slice(slash + 1)
+    const names = groups.get(pack) ?? []
+    names.push(name)
+    groups.set(pack, names)
+  }
+  return [...groups]
+    .map(([pack, names]) => (pack ? `${pack}/{${names.join(', ')}}` : names.join(', ')))
+    .join('; ')
+}
+
+/**
+ * `ref` when allowed; else the one allowed ref it names without its pack (`zoom-pulse` →
+ * `essentials/zoom-pulse`), as a model reading a grouped list may write; else undefined.
+ */
+export const resolveRef = (ref: string, allowed: readonly string[]): string | undefined => {
+  const normalized = ref.trim().replace(/\/\{([^{}]+)\}$/, '/$1')
+  if (!normalized) return undefined
+  if (allowed.includes(normalized)) return normalized
+  if (normalized.includes('/')) return undefined
+  const hits = allowed.filter((r) => r.endsWith(`/${normalized}`))
+  return hits.length === 1 ? hits[0] : undefined
+}
+
 const pickRef = (ref: string, allowed: readonly string[], fallback: string | undefined) =>
-  allowed.includes(ref) ? ref : fallback
+  resolveRef(ref, allowed) ?? fallback
 
 const tagsOf = (tags: readonly string[]): string[] => [
   ...new Set(tags.map((t) => slugify(t)).filter((t) => t.length >= 2)),
@@ -300,7 +333,7 @@ export const compileTemplate = (
     const slot: TemplatePreset['slots'][number] = {
       duration,
       kind: s.kind,
-      effects: s.effect && cat.effects.includes(s.effect) ? [s.effect] : [],
+      effects: [resolveRef(s.effect, cat.effects)].filter((e): e is string => e !== undefined),
       speed: 1,
     }
     if (filter) slot.filter = filter
