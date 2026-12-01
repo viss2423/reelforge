@@ -4,7 +4,8 @@
  * "Auto edit this project" and its variant switcher, plus the LLM-less hint. Jobs finish
  * immediately with canned host results; edits are read back from autosave PUT bodies.
  */
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Project, sec } from '@reelforge/core'
 import { dockTool } from './dock.ts'
 

@@ -7,7 +7,10 @@
  *   (visible + 1 s look-ahead) → source.want() → compose layers → present → text.render(t)
  *   → audio.schedule(t) → adaptive quality.
  * While paused the loop only runs until every visible source shows its exact frame, so an
- * idle editor costs nothing.
+ * idle editor costs nothing. A paused frame still waiting for pixels is not re-composited
+ * every animation frame: it re-renders when a source reports progress (MediaStats.wake,
+ * image and LUT loads), with a slow safety re-check — on a busy phone or a CPU-starved
+ * runner (software GL) the busy loop would otherwise hog the main thread and delay input.
  */
 import {
   BACKGROUND_BLUR_SIGMA,
@@ -59,6 +62,8 @@ const PLAY_HORIZON_US = 1_000_000
 const PAUSE_HORIZON_US = 300_000
 /** Consecutive starved frames before playback stalls and emits 'waiting'. */
 const STALL_FRAMES = 8
+/** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
+const PAUSED_RECHECK_MS = 500
 /** ASS regeneration debounce (ms). */
 const ASS_DEBOUNCE_MS = 50
 
@@ -144,6 +149,7 @@ class Engine implements PreviewEngine {
   #lost = false
   #destroyed = false
   #assTimer: ReturnType<typeof setTimeout> | undefined
+  #recheckTimer: ReturnType<typeof setTimeout> | undefined
   #sourceUrls = new Map<string, string>()
   readonly stats: PreviewStats
 
@@ -170,6 +176,8 @@ class Engine implements PreviewEngine {
     const open = opts.openMedia ?? ((url: string) => new HttpByteSource(url))
     this.#files = new MediaFiles(open)
     this.#images = new ImageCache(budget.imageBytes)
+    this.#images.onLoad = this.#wake
+    this.#mediaStats.wake = this.#wake
     this.#useWebCodecs =
       opts.decoder === 'element' ? false : opts.decoder === 'webcodecs' || hasWebCodecs()
     this.#pool = new SourcePool(
@@ -533,6 +541,11 @@ class Engine implements PreviewEngine {
     if (!this.#raf && !this.#destroyed) this.#raf = requestAnimationFrame(this.#frame)
   }
 
+  /** A source made progress: re-render if the paused frame is still waiting for pixels. */
+  readonly #wake = (): void => {
+    if (!this.#playing && !this.#complete) this.#invalidate()
+  }
+
   readonly #frame = (now: number): void => {
     this.#raf = 0
     if (this.#destroyed) return
@@ -578,9 +591,13 @@ class Engine implements PreviewEngine {
         this.#emit('ended')
       }
     }
-    // keep looping while playing, or until the paused frame is complete
-    if (this.#playing || !this.#complete || this.#dirty)
-      this.#raf = requestAnimationFrame(this.#frame)
+    // keep looping while playing or invalidated; a paused frame still waiting for pixels
+    // waits for a source to wake it (plus a slow safety re-check) instead of spinning
+    clearTimeout(this.#recheckTimer)
+    this.#recheckTimer = undefined
+    if (this.#playing || this.#dirty) this.#raf = requestAnimationFrame(this.#frame)
+    else if (!this.#complete)
+      this.#recheckTimer = setTimeout(() => this.#invalidate(), PAUSED_RECHECK_MS)
   }
 
   #updateStats(cost: number, dt: number): void {
@@ -867,6 +884,7 @@ class Engine implements PreviewEngine {
     this.#destroyed = true
     cancelAnimationFrame(this.#raf)
     clearTimeout(this.#assTimer)
+    clearTimeout(this.#recheckTimer)
     this.#canvas.removeEventListener('webglcontextlost', this.#onLost)
     this.#canvas.removeEventListener('webglcontextrestored', this.#onRestored)
     this.#pool.closeAll()

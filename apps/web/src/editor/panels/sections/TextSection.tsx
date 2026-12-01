@@ -4,7 +4,7 @@
  */
 import type { TextClip, TextPreset, TextStyle } from '@reelforge/core'
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react'
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { Slider } from '@/components/Slider.tsx'
 import { useNearViewport, usePackFont } from '@/lib/packFontLoader.ts'
@@ -19,6 +19,7 @@ import {
   setTextStyle,
 } from '../model/edits.ts'
 import { PackText } from '../PackText.tsx'
+import { takeTextFocus } from '../textFocus.ts'
 import { FALLBACK_FAMILIES } from '../textPreview.ts'
 import {
   Advanced,
@@ -342,9 +343,17 @@ export function TextStyleEditor({ clip }: { clip: TextClip }) {
 }
 
 export function TextContent({ clip }: { clip: TextClip }) {
+  const field = useRef<HTMLTextAreaElement>(null)
+  // Text just added from the dock: type straight away (the placeholder is selected).
+  useEffect(() => {
+    if (!takeTextFocus(clip.id)) return
+    field.current?.focus({ preventScroll: true })
+    field.current?.select()
+  }, [clip.id])
   return (
     <Section title="Text">
       <textarea
+        ref={field}
         aria-label="Text"
         value={clip.text}
         rows={3}

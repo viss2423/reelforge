@@ -197,6 +197,25 @@ export class JobQueue {
     return ids.length
   }
 
+  /**
+   * `cancelWhere`, then waits until the cancelled running jobs have settled, so nothing they
+   * write (output files, their job row) lands after the caller cleans up. A job still running
+   * after `timeoutMs` is abandoned: its late settlement no longer touches the store.
+   */
+  async cancelWhereSettled(predicate: (job: Job) => boolean, timeoutMs = 5000): Promise<number> {
+    const running = [...this.#running.values()].filter((r) => predicate(r.entry.job))
+    const n = this.cancelWhere(predicate)
+    if (running.length === 0) return n
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = await Promise.race([
+      Promise.all(running.map((r) => r.done)).then(() => false),
+      new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(true), timeoutMs))),
+    ])
+    clearTimeout(timer)
+    if (timedOut) for (const r of running) r.abandoned = true
+    return n
+  }
+
   /** Live view of an active job (fresher than the persisted copy between throttled writes). */
   active(id: string): Job | undefined {
     return (

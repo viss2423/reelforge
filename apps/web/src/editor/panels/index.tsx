@@ -8,14 +8,16 @@
  * is the one whose panel is open. Desktop has room for every tool: primary ones first, the
  * rest after a hairline, quieter.
  */
-import { ChevronLeft } from 'lucide-react'
+import { Check, ChevronLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { IconButton } from '@/components/IconButton.tsx'
 import { Sheet } from '@/components/Sheet.tsx'
 import { cn } from '@/lib/cn.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { locateClip, useActivePanel, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { useAnyAiRunning } from './ai/tasks.ts'
 import { isClipPanel } from './panelIds.ts'
+import { SheetHeaderSlot } from './ui.tsx'
 import { clipPanelApplies, panelDef } from './registry.tsx'
 import { activateTool, dockFor, toolsFor, type Dock, type ToolDef } from './tools.tsx'
 
@@ -202,6 +204,7 @@ function PanelSheets() {
   const [shown, setShown] = useState(panel)
   if (open && panel !== shown) setShown(panel)
   const def = panelDef(open ? panel : shown)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
   if (!def) return null
   return (
     <Sheet
@@ -212,8 +215,20 @@ function PanelSheets() {
       modal={false}
       snapPoints={def.snap}
       fit
+      headerAction={
+        <>
+          <div ref={setSlot} data-testid="sheet-header-action" className="contents" />
+          {/* CapCut-style confirm: changes are live, so the check just closes the panel. */}
+          <IconButton
+            label="Close panel"
+            icon={<Check size={22} strokeWidth={2} />}
+            onClick={() => closePanel()}
+            data-testid="sheet-done"
+          />
+        </>
+      }
     >
-      {def.render()}
+      <SheetHeaderSlot.Provider value={slot}>{def.render()}</SheetHeaderSlot.Provider>
     </Sheet>
   )
 }

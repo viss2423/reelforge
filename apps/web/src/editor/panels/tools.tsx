@@ -55,9 +55,10 @@ import {
   locate,
   mainClipAt,
 } from './model/draft.ts'
-import { moveLayer, setMediaProps, toggleAllKeyframes } from './model/edits.ts'
+import { addText, moveLayer, setMediaProps, toggleAllKeyframes } from './model/edits.ts'
 import { keyframeTime } from './model/keyframes.ts'
 import { CLIP_PANEL, ROOT_PANEL, type PanelId } from './panelIds.ts'
+import { requestTextFocus } from './textFocus.ts'
 
 export interface ToolDef {
   id: string
@@ -120,6 +121,24 @@ const layer = (dir: 'forward' | 'backward') => (store: EditorStoreApi) => {
   if (moved === false) toast(dir === 'forward' ? 'Already in front' : 'Already at the back')
 }
 
+/**
+ * Adds text (plain, or a pack preset) at the playhead as one undo step, selects it and opens
+ * its style sheet with the text field focused, so one tap on Text starts typing (CapCut).
+ */
+export const insertText = (
+  store: EditorStoreApi = editorStore,
+  preset?: Parameters<typeof addText>[2],
+): void => {
+  const s = store.getState()
+  const label = preset ? `Add text: ${preset.item.name}` : 'Add text'
+  const clip = edit(label, (d) => addText(d, s.playhead, preset), { store })
+  if (!clip) return
+  s.select([clip.id])
+  if (!preset) requestTextFocus(clip.id)
+  s.setActivePanel(CLIP_PANEL.text)
+  s.setActiveTool('text')
+}
+
 const toggleReverse = (store: EditorStoreApi) => {
   const clip = selected(store)
   if (!isVideo(clip)) return
@@ -129,7 +148,7 @@ const toggleReverse = (store: EditorStoreApi) => {
 export const ROOT_TOOLS: readonly ToolDef[] = [
   { id: 'edit', label: 'Edit', icon: Scissors, run: selectClipAtPlayhead },
   { id: 'audio', label: 'Audio', icon: Music, panel: ROOT_PANEL.audio },
-  { id: 'text', label: 'Text', icon: Type, panel: ROOT_PANEL.text },
+  { id: 'text', label: 'Text', icon: Type, run: (s) => insertText(s) },
   { id: 'captions', label: 'Captions', icon: Captions, panel: ROOT_PANEL.captions },
   { id: 'stickers', label: 'Stickers', icon: Smile, panel: ROOT_PANEL.stickers },
   { id: 'effects', label: 'Effects', icon: Blend, panel: ROOT_PANEL.effects },

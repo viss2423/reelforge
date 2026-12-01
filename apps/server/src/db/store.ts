@@ -136,6 +136,8 @@ export class SqliteStore implements Store {
         "SELECT id, kind, finished_at FROM jobs WHERE status IN ('done','failed','cancelled') AND finished_at < ?",
       ),
       deleteJob: p('DELETE FROM jobs WHERE id = ?'),
+      projectJobs: p('SELECT id, kind FROM jobs WHERE project_id = ?'),
+      deleteProjectJobs: p('DELETE FROM jobs WHERE project_id = ?'),
       getSetting: p('SELECT value FROM settings WHERE key = ?'),
       setSetting: p(
         'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
@@ -370,6 +372,16 @@ export class SqliteStore implements Store {
 
   deleteJob(id: string): void {
     this.#stmt('deleteJob').run(id)
+  }
+
+  /** Removes every job row of a project; returns the removed jobs' ids and kinds. */
+  deleteProjectJobs(projectId: string): Array<{ id: string; kind: string }> {
+    const rows = (this.#stmt('projectJobs').all(projectId) as Row[]).map((r) => ({
+      id: String(r.id),
+      kind: String(r.kind),
+    }))
+    this.#stmt('deleteProjectJobs').run(projectId)
+    return rows
   }
 
   /* ------------------------------------------------------------ settings */

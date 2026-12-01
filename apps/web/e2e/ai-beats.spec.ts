@@ -4,7 +4,8 @@
  * tracker stores them), so no job runs and the edit is read back from the autosave PUT. The
  * main track's cut must land on a bar start, not just on any beat.
  */
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type Clip } from '@reelforge/core'
 
 const PROJECT_ID = 'beats-e2e'

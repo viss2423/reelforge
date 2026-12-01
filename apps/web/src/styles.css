@@ -183,10 +183,10 @@
   /* Loading skeletons only. */
   @keyframes shimmer {
     from {
-      background-position: -200% 0;
+      transform: translateX(-100%);
     }
     to {
-      background-position: 200% 0;
+      transform: translateX(100%);
     }
   }
   @keyframes rise {

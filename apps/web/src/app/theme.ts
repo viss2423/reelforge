@@ -1,5 +1,5 @@
 /**
- * Theme preference (dark default, light, or follow the OS). The resolved theme is written to
+ * Theme preference: follow the OS ('system', the default until the user picks), dark or light. The resolved theme is written to
  * `<html data-theme>`; index.html applies the stored preference before first paint so
  * there is no flash.
  */
@@ -14,16 +14,20 @@ const listeners = new Set<() => void>()
 const readPref = (): ThemePref => {
   try {
     const v = localStorage.getItem(KEY)
-    return v === 'light' || v === 'system' ? v : 'dark'
+    return v === 'light' || v === 'dark' ? v : 'system'
   } catch {
-    return 'dark'
+    return 'system'
   }
 }
 
-let pref: ThemePref = typeof localStorage === 'undefined' ? 'dark' : readPref()
+let pref: ThemePref = typeof localStorage === 'undefined' ? 'system' : readPref()
 
 const resolve = (p: ThemePref): 'dark' | 'light' =>
-  p === 'system' ? (matchMedia(LIGHT_QUERY).matches ? 'light' : 'dark') : p
+  p !== 'system'
+    ? p
+    : typeof matchMedia === 'function' && matchMedia(LIGHT_QUERY).matches
+      ? 'light'
+      : 'dark'
 
 /** Applies the current preference to the document (and the browser chrome colour). */
 export const applyTheme = (): void => {
@@ -62,5 +66,5 @@ export const useThemePref = (): ThemePref =>
       return () => listeners.delete(cb)
     },
     () => pref,
-    () => 'dark',
+    () => 'system',
   )

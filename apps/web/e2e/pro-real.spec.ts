@@ -16,7 +16,7 @@ import { createProject, expect, openMediaLibrary, test } from './fixtures.ts'
 test.describe.configure({ mode: 'serial' })
 
 const name = (info: TestInfo) =>
-  `pro-${info.project.name.replace(/\W+/g, '-').toLowerCase()}-r${info.retry}.mp4`
+  `pro-${info.project.name.replace(/\W+/g, '-').toLowerCase()}-r${info.retry}-${info.repeatEachIndex}.mp4`
 
 const w = (text: string, start: number, end: number, extra: Partial<Word> = {}): Word => ({
   text,

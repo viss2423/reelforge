@@ -239,7 +239,7 @@ export function TopBar() {
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-12 shrink-0 items-center gap-1 bg-canvas pr-2 pl-0.5 lg:h-14 lg:border-b lg:border-line lg:bg-surface lg:pr-3">
+    <header className="flex h-12 shrink-0 items-center gap-0.5 bg-canvas pr-2 pl-0.5 sm:gap-1 lg:h-14 lg:border-b lg:border-line lg:bg-surface lg:pr-3">
       <IconButton
         label="Back to projects"
         icon={<ChevronLeft size={24} strokeWidth={1.75} />}
@@ -260,7 +260,8 @@ export function TopBar() {
         onClick={openExport}
         aria-label={`Export settings: ${resolution}`}
         data-testid="export-quality"
-        className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
+        // Narrow phones give its room to the project name (Export opens the same settings).
+        className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg max-[399px]:hidden"
       >
         {resolution}
         <ChevronDown size={14} aria-hidden />
@@ -269,7 +270,7 @@ export function TopBar() {
         type="button"
         onClick={openExport}
         data-testid="export-open"
-        className="inline-flex h-9 shrink-0 items-center rounded-xl bg-accent px-4 font-semibold text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
+        className="inline-flex h-9 shrink-0 items-center rounded-xl bg-accent px-3 font-semibold sm:px-4 text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
       >
         Export
       </button>

@@ -52,9 +52,14 @@ export class ElementSource implements PixelSource {
         rotation: 0,
         duration: v.duration * 1e6,
       }
+      stats.wake?.()
     })
+    // readyState and seeking feed frame(): a paused engine waiting for pixels re-checks
+    for (const type of ['loadeddata', 'seeked', 'canplay'])
+      v.addEventListener(type, () => stats.wake?.())
     v.addEventListener('error', () => {
       this.error = new Error(`video element failed: ${v.error?.message ?? 'unknown'}`)
+      stats.wake?.()
     })
     v.src = url
     this.#video = v
@@ -65,6 +70,7 @@ export class ElementSource implements PixelSource {
         this.#presented = Math.round(meta.mediaTime * 1e6)
         this.#version++
         this.#stats.framesDecoded++
+        this.#stats.wake?.()
         v.requestVideoFrameCallback(onFrame)
       }
       v.requestVideoFrameCallback(onFrame)

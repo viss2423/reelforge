@@ -139,6 +139,26 @@ describe('tool bar and sheets (phone)', () => {
     expect(within(bar).getByRole('button', { name: /Captions/ })).toBeTruthy()
   })
 
+  it("puts Adjust's Reset in the sheet header, next to the title", async () => {
+    s().dispatch('brighten', (d) => {
+      const v2 = d.tracks.flatMap((t) => t.clips).find((c) => c.id === 'v2') as MediaClip
+      v2.adjustments.brightness = 30
+    })
+    wrap(<ToolPanels variant="mobile" />)
+    act(() => {
+      s().select(['v2'])
+      s().setActivePanel(CLIP_PANEL.adjust)
+    })
+    const sheet = await screen.findByRole('dialog', { name: 'Adjust' })
+    const header = within(sheet).getByTestId('sheet-header-action')
+    const reset = within(header).getByRole('button', { name: 'Reset' })
+    fireEvent.click(reset)
+    expect(clip<MediaClip>('v2').adjustments.brightness).toBe(0)
+    // The header's check closes the panel (edits are already live).
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Close panel' }))
+    expect(s().activePanel).toBeNull()
+  })
+
   it('renders every panel definition without crashing', () => {
     s().select(['v2'])
     for (const id of [...Object.values(ROOT_PANEL), ...Object.values(CLIP_PANEL)]) {

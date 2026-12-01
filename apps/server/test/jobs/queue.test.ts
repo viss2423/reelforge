@@ -247,6 +247,35 @@ describe('JobQueue', () => {
     ])
   })
 
+  it('cancelWhereSettled waits for cancelled jobs, and abandons one that ignores the abort', async () => {
+    let settled = false
+    const stubborn = deferred()
+    const { queue, store } = await setup([
+      def('proxy', 'gpu-encode', async (ctx) => {
+        await new Promise<void>((resolve) =>
+          ctx.signal.addEventListener('abort', () => setTimeout(resolve, 30)),
+        )
+        settled = true
+      }),
+      def('export', 'cpu', () => stubborn.promise), // never looks at its signal
+    ])
+    queue.start()
+    const polite = queue.enqueue('proxy', {}, { projectId: 'p' })
+    await waitFor(() => store.getJob(polite.id)?.status === 'running')
+    expect(await queue.cancelWhereSettled((j) => j.projectId === 'p')).toBe(1)
+    expect(settled).toBe(true)
+    expect(store.getJob(polite.id)?.status).toBe('cancelled')
+
+    const late = queue.enqueue('export', {}, { projectId: 'q' })
+    await waitFor(() => store.getJob(late.id)?.status === 'running')
+    expect(await queue.cancelWhereSettled((j) => j.projectId === 'q', 20)).toBe(1)
+    store.deleteJob(late.id)
+    stubborn.resolve()
+    await queue.idle()
+    // Its late settlement does not write the deleted row back.
+    expect(store.getJob(late.id)).toBeUndefined()
+  })
+
   it('marks failures with the error message', async () => {
     const { queue, store } = await setup([
       def('probe', 'io', async () => {

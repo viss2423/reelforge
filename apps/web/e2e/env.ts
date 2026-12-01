@@ -38,3 +38,15 @@ export const E2E_PAIR_CODE = '246810'
 export const HTTPS_PORT = Number(process.env.RF_E2E_HTTPS_PORT ?? 18443)
 export const HTTP_PORT = Number(process.env.RF_E2E_HTTP_PORT ?? 18080)
 export const BASE_URL = `https://localhost:${HTTPS_PORT}`
+
+/**
+ * Chromium launch options for `RF_E2E_SOFTWARE_GL=1`: WebGL on SwiftShader (CPU), as on a
+ * GPU-less CI runner. Spread into the Chromium projects' `use`.
+ */
+export const softwareGl = process.env.RF_E2E_SOFTWARE_GL
+  ? {
+      launchOptions: {
+        args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+      },
+    }
+  : {}

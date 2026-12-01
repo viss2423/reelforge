@@ -5,10 +5,11 @@
  * Edits are read back from the autosave `PUT` bodies; the desktop run also measures the
  * overlay's per-frame cost during a drag.
  */
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type Clip } from '@reelforge/core'
-import { enableEditMode, stageOption } from './dock.ts'
-import { isTouch, pointer } from './pointer.ts'
+import { enableEditMode, openTool, stageOption } from './dock.ts'
+import { doubleTap, isTouch, pointer } from './pointer.ts'
 
 const PROJECT_ID = 'edit-e2e'
 
@@ -222,9 +223,7 @@ test.describe('on-canvas transform', () => {
     const mock = await open(page)
     await page.getByTestId('timeline-ruler').click({ position: { x: 16 + 180, y: 10 } })
     const at = await canvas(page)
-    const p = ov(page)
-    await p.tap(...at(540, 300))
-    await p.tap(...at(540, 300))
+    await doubleTap(page, ...at(540, 300), isTouch(page))
     const editor = page.getByTestId('inline-text-editor')
     await expect(editor).toBeVisible()
     await editor.fill('Edited on canvas')
@@ -365,5 +364,68 @@ test.describe('overlay performance', () => {
     info.annotations.push({ type: 'perf', description: JSON.stringify(stats) })
     expect(stats.n).toBeGreaterThan(10)
     expect(stats.p95).toBeLessThan(8)
+  })
+})
+
+test.describe('preview idle cost', () => {
+  test('a paused frame waiting for its video does not re-composite every frame', async ({
+    page,
+  }) => {
+    await mockApi(page, makeProject())
+    // The proxy never answers: the paused frame stays inexact (as during a slow seek decode).
+    await page.route(/\/api\/assets\/a1\/proxy/, () => undefined)
+    await page.goto(`/p/${PROJECT_ID}`)
+    await expect(page.getByTestId('transform-overlay')).toBeVisible()
+    type Stats = { framesComposited: number; frameExact: boolean }
+    const stats = () =>
+      page.evaluate(() => (globalThis as { __rfPreviewStats?: Stats }).__rfPreviewStats)
+    await expect.poll(async () => (await stats())?.framesComposited ?? 0).toBeGreaterThan(0)
+    await page.waitForTimeout(500)
+    const before = (await stats())!
+    expect(before.frameExact).toBe(false)
+    await page.waitForTimeout(2000)
+    const after = (await stats())!
+    // Only the slow safety re-check runs (every 500 ms), not ~120 frames of compositing.
+    expect(after.framesComposited - before.framesComposited).toBeLessThanOrEqual(6)
+  })
+})
+
+test.describe('CapCut-style shortcuts', () => {
+  test('one tap on Text adds text at the playhead with its sheet open; Undo removes it', async ({
+    page,
+  }) => {
+    const mock = await open(page)
+    await page.getByTestId('timeline-ruler').click({ position: { x: 16 + 120, y: 10 } })
+    const texts = () =>
+      (last(mock)?.tracks ?? []).flatMap((t) => t.clips).filter((c) => c.type === 'text')
+    await openTool(page, 'text')
+    // Phones: the style sheet; desktop: the inspector shows the same panel.
+    const sheet = isTouch(page)
+      ? page.getByRole('dialog', { name: 'Edit text' })
+      : page.locator('body')
+    if (isTouch(page)) await expect(sheet).toBeVisible()
+    const field = sheet.getByRole('textbox', { name: 'Text' })
+    await expect(field).toBeFocused()
+    await expect.poll(() => texts().length).toBe(3)
+    const added = texts().find((c) => c.id !== 'tx' && c.id !== 'ty')!
+    expect(added).toMatchObject({ text: 'Your text' })
+    expect(added.start).toBeGreaterThan(0)
+    await page.keyboard.type('Hi')
+    await expect.poll(() => texts().find((c) => c.id === added.id)).toMatchObject({ text: 'Hi' })
+  })
+
+  test('an empty audio track shows "+ Add audio" under the main track, which opens Audio', async ({
+    page,
+  }) => {
+    test.skip(!isTouch(page), 'the sheet is the phone layout')
+    await open(page)
+    const add = page.getByTestId('timeline-add-audio')
+    await expect(add).toBeVisible()
+    // The project has text, so there is no text placeholder.
+    await expect(page.getByTestId('timeline-add-text')).toHaveCount(0)
+    const main = (await page.locator('[data-track-kind="main"]').boundingBox())!
+    expect((await add.boundingBox())!.y).toBeGreaterThan(main.y + main.height - 1)
+    await add.click()
+    await expect(page.getByRole('dialog', { name: 'Audio' })).toBeVisible()
   })
 })

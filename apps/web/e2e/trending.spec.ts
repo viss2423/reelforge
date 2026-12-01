@@ -5,7 +5,8 @@
  * lists generated templates first with a "New today" badge; Settings shows the Trends
  * section with source status and the refresh button.
  */
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { PackManifest } from '@reelforge/core'
 
 const template = (id: string, name: string, trendScore: number, tags: string[] = []) => ({

@@ -104,6 +104,7 @@ export class WebCodecsSource implements PixelSource {
       this.#stats.activeDecoders++
       this.info = { width: v.width, height: v.height, rotation: v.rotation, duration: v.duration }
       this.#pump()
+      this.#stats.wake?.()
     } catch (e) {
       this.#fail(e)
     }
@@ -112,6 +113,7 @@ export class WebCodecsSource implements PixelSource {
   #fail(e: unknown): void {
     this.error = e instanceof Error ? e : new Error(String(e))
     this.close()
+    this.#stats.wake?.()
   }
 
   want(t: number, playing: boolean, rate: number): void {
@@ -162,6 +164,7 @@ export class WebCodecsSource implements PixelSource {
     this.#trim()
     if (this.#waiter && f.timestamp >= this.#waiter.ts) this.#waiter.resolve()
     if (this.#run.runStart >= 0) this.#pump()
+    this.#stats.wake?.()
   }
 
   /** Close frames that can no longer be shown; keep the display frame and read-ahead. */

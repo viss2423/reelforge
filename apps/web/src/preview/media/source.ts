@@ -45,6 +45,12 @@ export interface MediaStats {
   decoderResets: number
   bytesFetched: number
   activeDecoders: number
+  /**
+   * Called by sources whenever what they can show may have changed (a frame decoded, opened,
+   * failed). The engine uses it to re-render a paused frame that is still waiting for pixels
+   * instead of re-compositing every animation frame until they arrive.
+   */
+  wake?: () => void
 }
 
 export const createMediaStats = (): MediaStats => ({
