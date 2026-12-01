@@ -86,9 +86,10 @@ export const parseRoundup = (json: string, now: Date): SourceItem[] => {
   const html = post?.content?.rendered ?? ''
   const modified = post?.modified_gmt ? Date.parse(`${post.modified_gmt}Z`) : Number.NaN
   if (!html || (Number.isFinite(modified) && now.getTime() - modified > STALE_MS)) return []
-  const sections = [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>([\s\S]*?)(?=<h2|$)/g)].map(
-    (m) => ({ title: text(m[1] ?? ''), body: m[2] ?? '' }),
-  )
+  const sections = [...html.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>([\s\S]*?)(?=<h2|$)/g)].map((m) => ({
+    title: text(m[1] ?? ''),
+    body: m[2] ?? '',
+  }))
   const songs = sections.find(
     (s) => /trending/i.test(s.title) && /audio|songs?/i.test(s.title) && !/format/i.test(s.title),
   )
@@ -99,14 +100,14 @@ export const parseRoundup = (json: string, now: Date): SourceItem[] => {
     const { title, artist } = splitHead(e.head)
     if (!title) continue
     const mood = field(e.body, 'Mood')
-    const posts = field(e.body, 'Post count')
+    const reels = field(e.body, 'Post count')
     const stage = stageOf(field(e.body, 'Stage'))
     const link = linkOf(e.body)
     const tags = (mood ?? '')
       .split(/[,/]/)
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean)
-    const value = posts ? countOf(posts) : undefined
+    const value = reels ? countOf(reels) : undefined
     out.push({
       kind: 'sound',
       title,

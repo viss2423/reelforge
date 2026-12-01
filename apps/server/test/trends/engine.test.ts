@@ -335,9 +335,9 @@ describe('freshness loop', () => {
       t.service.setSettings({ enabledOptIn: ['tiktok-songs', 'x-trends'] })
       await t.service.tick(signal)
       // TikTok songs for the countries Tokchart charts (GB, US; no Irish chart).
-      expect(t.calls.filter((u) => u.includes('tokchart.com')).map((u) => u.split('/').at(-1))).toEqual(
-        ['uk', 'united-states'],
-      )
+      expect(
+        t.calls.filter((u) => u.includes('tokchart.com')).map((u) => u.split('/').at(-1)),
+      ).toEqual(['uk', 'united-states'])
       expect(t.calls.filter((u) => u.includes('trends24.in'))).toHaveLength(3)
       const after = t.service.summary()
       const babydoll = after.sounds.find((s) => s.title.toLowerCase() === 'babydoll')
@@ -347,9 +347,7 @@ describe('freshness loop', () => {
         regions: ['GB', 'US'],
       })
       expect(after.sources.find((s) => s.id === 'x-trends')).toMatchObject({ state: 'ok' })
-      expect(
-        [...after.topics, ...after.rising].some((x) => x.platforms?.includes('x')),
-      ).toBe(true)
+      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(true)
       expect(after.credits.map((c) => c.url)).toContain('https://tokchart.com/')
     } finally {
       await t.cleanup()

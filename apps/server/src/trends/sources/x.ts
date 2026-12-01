@@ -78,11 +78,11 @@ interface Card {
 const trends24Cards = (html: string): Card[] => {
   const cards: Card[] = []
   for (const m of html.matchAll(
-    /<h3[^>]*data-timestamp=["']?([\d.]+)["']?[^>]*>[\s\S]*?<\/h3>\s*<ol[^>]*>([\s\S]*?)<\/ol>/g,
+    /<h3[^>]*data-timestamp=["']?([\d.]+)["']?[^>]*>[\s\S]*?<\/h3\s*>\s*<ol[^>]*>([\s\S]*?)<\/ol\s*>/g,
   )) {
     const names = [
       ...(m[2] ?? '').matchAll(
-        /<a[^>]*class=["']?trend-link["']?[^>]*>([\s\S]*?)<\/a>(?:\s*<span[^>]*data-count=["']?(\d*)["']?)?/g,
+        /<a[^>]*class=["']?trend-link["']?[^>]*>([\s\S]*?)<\/a\s*>(?:\s*<span[^>]*data-count=["']?(\d*)["']?)?/g,
       ),
     ]
       .map((x) => ({
@@ -92,7 +92,7 @@ const trends24Cards = (html: string): Card[] => {
       .filter((x) => x.name)
     if (names.length) cards.push({ at: Number(m[1]) * 1000, names })
   }
-  return cards.sort((a, b) => b.at - a.at)
+  return cards.toSorted((a, b) => b.at - a.at)
 }
 
 /**

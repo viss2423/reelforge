@@ -65,9 +65,9 @@ describe('TikTok (Tokchart)', () => {
 
   it('a changed layout yields nothing rather than garbage', () => {
     expect(parseTokchartSongs('<html><body>new design</body></html>')).toEqual([])
-    expect(
-      parseTokchartHashtags('<script type="application/ld+json">{not json</script>'),
-    ).toEqual([])
+    expect(parseTokchartHashtags('<script type="application/ld+json">{not json</script>')).toEqual(
+      [],
+    )
   })
 })
 
@@ -106,9 +106,7 @@ describe('X trends', () => {
     expect(seen[0]!.auth).toBe('Bearer secret-token')
     expect(items[0]).toMatchObject({ kind: 'post', title: '#WinterWonderland', value: 48210 })
     expect(items[1]).toMatchObject({ kind: 'topic', title: 'hozier' })
-    expect(() => parseXApiTrends('{"errors":[{"message":"Unauthorized"}]}')).toThrow(
-      /Unauthorized/,
-    )
+    expect(() => parseXApiTrends('{"errors":[{"message":"Unauthorized"}]}')).toThrow(/Unauthorized/)
   })
 })
 
@@ -153,9 +151,9 @@ describe('Instagram weekly roundup (SocialPilot, WordPress REST)', () => {
       meta: { artist: 'Madonna' },
     })
     // Edit formats from the "Templates and Formats" section.
-    const formats = items.filter((i) => i.kind === 'video')
-    expect(formats[0]).toMatchObject({ title: 'Christmas Tree Filming Hack', stage: 'rising' })
-    expect(formats[0]!.text).toMatch(/exposure/)
+    const format = items.find((i) => i.kind === 'video')
+    expect(format).toMatchObject({ title: 'Christmas Tree Filming Hack', stage: 'rising' })
+    expect(format!.text).toMatch(/exposure/)
   })
 
   it('a roundup older than three weeks counts as stale', () => {
@@ -202,7 +200,9 @@ describe('platforms', () => {
       [
         {
           source: 'tiktok-songs',
-          items: [{ kind: 'sound', title: 'Babydoll', weight: 1, meta: { artist: 'Jamie Miller' } }],
+          items: [
+            { kind: 'sound', title: 'Babydoll', weight: 1, meta: { artist: 'Jamie Miller' } },
+          ],
         },
         {
           source: 'instagram-roundup',
@@ -217,7 +217,8 @@ describe('platforms', () => {
       ],
       NOW,
     )
-    const by = (kind: string, text: string) => signals.find((s) => s.kind === kind && s.text === text)
+    const by = (kind: string, text: string) =>
+      signals.find((s) => s.kind === kind && s.text === text)
     expect(by('sound', 'babydoll')).toMatchObject({
       platforms: ['tiktok', 'instagram'],
       stage: 'rising',
@@ -230,9 +231,9 @@ describe('platforms', () => {
 
   it('a source-labelled stage drives the lifecycle (Rising on Instagram)', () => {
     const t = NOW.getTime()
-    expect(lifecycleOf({ sources: ['instagram-roundup'], stage: 'rising' }, 8, [], t, t).lifecycle).toBe(
-      'rising',
-    )
+    expect(
+      lifecycleOf({ sources: ['instagram-roundup'], stage: 'rising' }, 8, [], t, t).lifecycle,
+    ).toBe('rising')
     expect(
       lifecycleOf({ sources: ['a', 'b'], stage: 'fading' }, 8, [], t - 3 * 86_400_000, t).lifecycle,
     ).toBe('fading')

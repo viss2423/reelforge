@@ -43,7 +43,10 @@ export const FIXTURE_URLS: Array<[RegExp, string]> = [
   [/api\.deezer\.com\/track\/3818963601/, 'deezer-track-3818963601.json'],
   [/googleapis\.com\/youtube\/v3\/videos/, 'youtube-most-popular.json'],
   [/oauth\.reddit\.com\/r\//, 'reddit-top.json'],
-  [/socialpilot\.co\/wp-json\/wp\/v2\/posts\?slug=instagram-reels-trends/, 'socialpilot-ig-reels.json'],
+  [
+    /socialpilot\.co\/wp-json\/wp\/v2\/posts\?slug=instagram-reels-trends/,
+    'socialpilot-ig-reels.json',
+  ],
   [/tokchart\.com\/tiktok-trending-songs\//, 'tokchart-songs-uk.html'],
   [/tokchart\.com\/tiktok-trending-hashtags/, 'tokchart-hashtags.html'],
   [/shazam\.com\/services\/charts\/csv\/top-200\//, 'shazam-top200-ie.csv'],

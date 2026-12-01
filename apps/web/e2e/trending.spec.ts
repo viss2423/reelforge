@@ -361,9 +361,7 @@ test('Trending: last-updated line, platform badges; Settings shows each sourceâ€
   const calls = await mockApi(page)
   await page.goto('/trending')
   // Newest successful source fetch (TikTok, 5 minutes ago) and the sources answering.
-  await expect(page.getByTestId('trends-freshness')).toHaveText(
-    /Last updated 5m ago Â· 3 sources/,
-  )
+  await expect(page.getByTestId('trends-freshness')).toHaveText(/Last updated 5m ago Â· 3 sources/)
   const topics = page.getByTestId('trend-topics')
   await expect(topics.getByTestId('trend-platform').first()).toHaveText('Rising on X')
   const sound = page.getByTestId('trend-sounds').getByTestId('trend-platform')
@@ -380,9 +378,9 @@ test('Trending: last-updated line, platform badges; Settings shows each sourceâ€
   )
   await expect(tiktok).toContainText('TikTok')
   await expect(tiktok).toContainText('terms forbid scraping')
-  await expect(page.getByTestId('trend-source-shazam').getByTestId('trend-source-status')).toHaveText(
-    'Failed: HTTP 503 for www.shazam.com',
-  )
+  await expect(
+    page.getByTestId('trend-source-shazam').getByTestId('trend-source-status'),
+  ).toHaveText('Failed: HTTP 503 for www.shazam.com')
   const x = page.getByTestId('trend-source-x-trends')
   await expect(x).toContainText('Off (opt-in)')
   await expect(x).toContainText('terms forbid automated retrieval')

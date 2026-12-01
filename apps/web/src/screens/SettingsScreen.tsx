@@ -409,7 +409,10 @@ function TrendsAdvanced() {
                           <span className="text-label text-muted">{platformLabel(s.platform)}</span>
                         )}
                       </span>
-                      <span className="pl-4 text-small text-muted" data-testid="trend-source-status">
+                      <span
+                        className="pl-4 text-small text-muted"
+                        data-testid="trend-source-status"
+                      >
                         {sourceStatusText(s)}
                       </span>
                       {s.terms && (s.optIn || s.state !== 'ok') && (
@@ -452,7 +455,6 @@ function TrendsAdvanced() {
 }
 
 type TrendsData = NonNullable<ReturnType<typeof useTrends>['data']>
-
 
 /** Per-source on/off (opt-in sources such as Instagram start off). */
 function SourceSwitch({

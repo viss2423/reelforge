@@ -13,9 +13,7 @@ export const withPlatforms = <T extends { platforms?: readonly Platform[] | unde
 ): T[] => {
   const top = pool.slice(0, n)
   const has = (list: readonly T[], p: Platform) => list.some((x) => x.platforms?.includes(p))
-  const missing = [...new Set(pool.flatMap((x) => x.platforms ?? []))].filter(
-    (p) => !has(top, p),
-  )
+  const missing = [...new Set(pool.flatMap((x) => x.platforms ?? []))].filter((p) => !has(top, p))
   // A short pool is shown whole already.
   if (!missing.length || top.length < n) return top
   const chosen = new Set(top)
@@ -23,7 +21,7 @@ export const withPlatforms = <T extends { platforms?: readonly Platform[] | unde
     const best = pool.find((x) => !chosen.has(x) && x.platforms?.includes(p))
     if (!best) continue
     // Replace the lowest-ranked untagged item (never another platform's representative).
-    const victim = [...chosen].reverse().find((x) => !x.platforms?.length)
+    const victim = [...chosen].toReversed().find((x) => !x.platforms?.length)
     if (!victim) break
     chosen.delete(victim)
     chosen.add(best)

@@ -42,7 +42,7 @@ interface LdList {
 /** The page's ranked `ItemList` (JSON-LD), or [] when the markup changed. */
 export const tokchartList = (html: string): Array<{ position: number; item: LdThing }> => {
   for (const m of html.matchAll(
-    /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g,
+    /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script\s*>/g,
   )) {
     let data: LdList
     try {
@@ -55,7 +55,7 @@ export const tokchartList = (html: string): Array<{ position: number; item: LdTh
     return list.itemListElement
       .filter((e) => typeof e.position === 'number' && e.item?.name)
       .map((e) => ({ position: e.position!, item: e.item! }))
-      .sort((a, b) => a.position - b.position)
+      .toSorted((a, b) => a.position - b.position)
   }
   return []
 }
@@ -86,15 +86,17 @@ export const parseTokchartSongs = (html: string): SourceItem[] => {
 export const parseTokchartHashtags = (html: string): SourceItem[] => {
   const list = tokchartList(html)
   const max = Math.max(10, ...list.map((e) => e.position))
-  return list
-    .map(({ position, item }) => ({ position, tag: decodeXml(item.name!).replace(/^#*/, '') }))
-    // The global list mixes in Arabic/Thai/… campaign tags: keep Latin-script ones only.
-    .filter((x) => /^[\p{Script=Latin}\p{N}_]{2,40}$/u.test(x.tag))
-    .map(({ position, tag }) => ({
-      kind: 'post' as const,
-      title: `#${tag}`,
-      weight: weightOf(position, max),
-    }))
+  return (
+    list
+      .map(({ position, item }) => ({ position, tag: decodeXml(item.name!).replace(/^#*/, '') }))
+      // The global list mixes in Arabic/Thai/… campaign tags: keep Latin-script ones only.
+      .filter((x) => /^[\p{Script=Latin}\p{N}_]{2,40}$/u.test(x.tag))
+      .map(({ position, tag }) => ({
+        kind: 'post' as const,
+        title: `#${tag}`,
+        weight: weightOf(position, max),
+      }))
+  )
 }
 
 const CREDIT = { label: 'TikTok charts via Tokchart', url: 'https://tokchart.com/' }
