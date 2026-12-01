@@ -8,7 +8,6 @@ import {
   buildCaptions,
   describeIntent,
   fingerprintPlan,
-  FINGERPRINT_SAMPLE,
   insertMediaClip,
   keepOnly,
   letterboxBar,
@@ -337,13 +336,13 @@ describe('clip-level style ops', () => {
 })
 
 describe('fingerprintPlan', () => {
-  it('hashes small files whole and samples big ones', () => {
-    expect(fingerprintPlan(10)).toEqual({ prefix: 'rf1:10:', ranges: [[0, 10]] })
-    const S = FINGERPRINT_SAMPLE
-    const big = fingerprintPlan(100 * S + 7)
-    expect(big.ranges).toHaveLength(3)
-    expect(big.ranges[0]).toEqual([0, S])
-    expect(big.ranges[2]).toEqual([99 * S + 7, 100 * S + 7])
-    for (const [a, b] of big.ranges) expect(b - a).toBe(S)
+  it('covers every byte of a large file with bounded chunks', () => {
+    expect(fingerprintPlan(10)).toEqual({ prefix: 'rf2:10:', ranges: [[0, 10]] })
+    const chunk = 4 * 1024 * 1024
+    expect(fingerprintPlan(2 * chunk + 7).ranges).toEqual([
+      [0, chunk],
+      [chunk, 2 * chunk],
+      [2 * chunk, 2 * chunk + 7],
+    ])
   })
 })

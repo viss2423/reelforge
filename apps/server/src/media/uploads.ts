@@ -14,7 +14,7 @@ import { newId, type Asset, type AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { bitmapIndices, type SqliteStore, type UploadRecord } from '../db/store.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { fileFingerprint, findDuplicate } from './fingerprint.ts'
+import { fileFingerprint, findDuplicate, indexedDuplicate } from './fingerprint.ts'
 
 export const CHUNK_SIZE = 8 * 1024 * 1024
 /** Coalesce socket reads into ~1 MiB writes to keep syscalls (and threadpool hops) low. */
@@ -344,19 +344,24 @@ export class Uploads {
       const file = assetFile(this.#deps.paths, asset, 'original')
       await rename(uploadTempFile(this.#deps.paths, id), file)
       const fingerprint = await fileFingerprint(file, u.size).catch(() => undefined)
-      const existing = fingerprint
-        ? await findDuplicate(this.#deps.store, this.#deps.paths, fingerprint, u.size)
-        : undefined
+      const { store, paths } = this.#deps
+      if (fingerprint) {
+        asset.fingerprint = fingerprint
+        await findDuplicate(store, paths, fingerprint, u.size)
+      }
+      const existing = store.transaction(() => {
+        // Another upload may have registered these bytes while we checked legacy assets.
+        const already = fingerprint
+          ? indexedDuplicate(store, paths, fingerprint, u.size)
+          : undefined
+        if (!already) store.putAsset(asset)
+        store.deleteUpload(id)
+        return already
+      })
       if (existing) {
-        this.#deps.store.deleteUpload(id)
-        await rm(assetDir(this.#deps.paths, asset.id), { recursive: true, force: true })
+        await rm(assetDir(paths, asset.id), { recursive: true, force: true })
         return { asset: existing, duplicate: true }
       }
-      if (fingerprint) asset.fingerprint = fingerprint
-      this.#deps.store.transaction(() => {
-        this.#deps.store.putAsset(asset)
-        this.#deps.store.deleteUpload(id)
-      })
       return { asset, duplicate: false }
     } finally {
       this.#completing.delete(id)

@@ -88,6 +88,14 @@ describe('Uploader', () => {
     expect(c).not.toBe(a)
   })
 
+  it('fingerprints bytes across the full file', async () => {
+    const bytes = new Uint8Array(8 * 1024 * 1024)
+    const original = await contentFingerprint(new Blob([bytes]))
+    bytes[2 * 1024 * 1024] = 1
+    expect(original).toMatch(/^[a-f0-9]{64}$/)
+    expect(await contentFingerprint(new Blob([bytes]))).not.toBe(original)
+  })
+
   it('slices the file into server-sized chunks and completes', async () => {
     const { api, send, uploader, resume } = setup()
     const file = makeFile(25)

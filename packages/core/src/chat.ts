@@ -499,6 +499,13 @@ export const ChatMessage = z.object({
   intents: z.array(ChatIntentWire).max(MAX_CHAT_INTENTS).optional(),
   /** Assistant turns that edited: JSON patches that revert the turn (Immer inverse patches). */
   undo: z.array(z.unknown()).max(20_000).optional(),
+  /** Values and clip identities that must still match before applying inverse patches. */
+  undoExpected: z
+    .array(
+      z.object({ path: z.array(z.union([z.string(), z.number()])), value: z.string().optional() }),
+    )
+    .max(20_000)
+    .optional(),
   /** Label of the undo step the turn created. */
   label: z.string().max(120).optional(),
   /** The turn was undone (from the chat). */
@@ -516,24 +523,16 @@ export type ChatMessageInput = z.infer<typeof ChatMessageInput>
 
 /* ------------------------------------------------------------------ upload fingerprint */
 
-/** Bytes read from each sampled region of a file. */
-export const FINGERPRINT_SAMPLE = 1024 * 1024
+/** Size of a chunk hashed independently so the client never buffers an entire video. */
+const FINGERPRINT_CHUNK = 4 * 1024 * 1024
 
 /**
- * What to hash for a file's content fingerprint: the size, then the whole file when it is
- * small, else its first, middle and last 1 MiB. Client and host hash the same bytes (SHA-256)
- * so re-uploading a file is recognised before a single chunk is sent.
+ * The fingerprint is SHA-256 over this prefix and every chunk's SHA-256 digest in file order.
+ * The prefix includes the file size and identifies the fingerprint format.
  */
 export function fingerprintPlan(size: number): { prefix: string; ranges: Array<[number, number]> } {
-  const S = FINGERPRINT_SAMPLE
-  if (size <= 3 * S) return { prefix: `rf1:${size}:`, ranges: [[0, size]] }
-  const mid = Math.floor(size / 2) - S / 2
-  return {
-    prefix: `rf1:${size}:`,
-    ranges: [
-      [0, S],
-      [mid, mid + S],
-      [size - S, size],
-    ],
-  }
+  const ranges: Array<[number, number]> = []
+  for (let start = 0; start < size; start += FINGERPRINT_CHUNK)
+    ranges.push([start, Math.min(start + FINGERPRINT_CHUNK, size)])
+  return { prefix: `rf2:${size}:`, ranges }
 }

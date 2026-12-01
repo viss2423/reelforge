@@ -20,21 +20,22 @@ import { richStore } from './panels/helpers.ts'
 const memoryHost = () => {
   const saved: ChatMessage[] = []
   const host: ChatHost = {
-    load: vi.fn(async () => [...saved]),
-    append: vi.fn(async (_p: string, m: ChatMessage[]) => void saved.push(...m)),
-    patch: vi.fn(async (_p: string, id: string, patch: { undone?: boolean }) => {
+    load: async () => [...saved],
+    append: async (_p, messages) => void saved.push(...messages),
+    patch: async (_p, id, patch) => {
       const m = saved.find((x) => x.id === id)
       if (m) Object.assign(m, patch)
-    }),
+    },
   }
   return { host, saved }
 }
 
+const suggestNoMusic = vi.fn<MusicPort['suggest']>(async () => [])
 const noMusic: MusicPort = {
-  suggest: vi.fn(async () => []),
-  import: vi.fn(async () => {
+  suggest: suggestNoMusic,
+  import: async () => {
     throw new Error('unused')
-  }),
+  },
 }
 
 let store: EditorStoreApi
@@ -68,7 +69,7 @@ describe('reel chat', () => {
     expect(reply.changes!.some((c) => /cinematic bars/i.test(c))).toBe(true)
     expect(reply.undo!.length).toBeGreaterThan(0)
     // The user's own song is never swapped by a look.
-    expect(noMusic.suggest).not.toHaveBeenCalled()
+    expect(suggestNoMusic).not.toHaveBeenCalled()
     // Both messages are stored on the host.
     await vi.waitFor(() => expect(saved.map((m) => m.role)).toEqual(['user', 'assistant']))
   })
@@ -88,6 +89,30 @@ describe('reel chat', () => {
     expect(last().undone).toBe(true)
     expect(activeTurns(chatStore.getState().messages)).toHaveLength(0)
     await vi.waitFor(() => expect(saved.find((m) => m.id === turn.id)?.undone).toBe(true))
+  })
+
+  it('will not overwrite a manual adjustment made after a chat turn', async () => {
+    await sendChat('brighter', { llm: false }, deps)
+    const turn = last()
+    store.getState().dispatch('Adjust', (d) => {
+      main(d)[0]!.adjustments.brightness = -5
+    })
+    const before = store.getState().project
+    undoTurn(turn.id, deps)
+    expect(store.getState().project).toBe(before)
+    expect(last().undone).toBeUndefined()
+  })
+
+  it('will not apply inverse edits to clips that moved to different positions', async () => {
+    await sendChat('brighter', { llm: false }, deps)
+    const turn = last()
+    store.getState().dispatch('Move', (d) => {
+      main(d).reverse()
+    })
+    const before = store.getState().project
+    undoTurn(turn.id, deps)
+    expect(store.getState().project).toBe(before)
+    expect(last().undone).toBeUndefined()
   })
 
   it('"more" / "less" follow the previous turn; "undo that" and "start over" revert', async () => {
@@ -115,12 +140,12 @@ describe('reel chat', () => {
 
   it('"change the music" imports a royalty-free, trend-matched track', async () => {
     const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
-    const music: MusicPort = {
-      suggest: vi.fn(async () => [{ id: 'jamendo:1', title: 'Night Drive' }]),
-      import: vi.fn(async () => ({ asset: song })),
-    }
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [
+      { id: 'jamendo:1', title: 'Night Drive' },
+    ])
+    const music: MusicPort = { suggest, import: async () => ({ asset: song }) }
     await sendChat('change the music', { llm: false }, { ...deps, music })
-    expect(music.suggest).toHaveBeenCalledWith(
+    expect(suggest).toHaveBeenCalledWith(
       expect.objectContaining({ order: 'trend' }),
       expect.anything(),
     )

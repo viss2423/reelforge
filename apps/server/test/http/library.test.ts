@@ -16,11 +16,13 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { fileFingerprint } from '../../src/media/fingerprint.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
-import { makeApp, UPLOAD_CHUNK, type Harness } from './harness.ts'
+import { makeApp, type Harness } from './harness.ts'
 
 let h: Harness
 beforeEach(async () => {
   h = await makeApp({
+    maxUploadBytes: 8 * 1024 * 1024,
+    chunkSize: 1024 * 1024,
     definitions: [
       { kind: 'probe', resource: 'io', defaultPriority: 10, handler: async () => undefined },
     ],
@@ -44,7 +46,8 @@ const api = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, p
 const fp = (bytes: Buffer): string => {
   const plan = fingerprintPlan(bytes.length)
   const hash = createHash('sha256').update(plan.prefix)
-  for (const [a, b] of plan.ranges) hash.update(bytes.subarray(a, b))
+  for (const [a, b] of plan.ranges)
+    hash.update(createHash('sha256').update(bytes.subarray(a, b)).digest())
   return hash.digest('hex')
 }
 
@@ -88,12 +91,17 @@ const upload = async (bytes: Buffer, fingerprint?: string) => {
     ...(fingerprint ? { fingerprint } : {}),
   })
   if (init.statusCode === 200) return { init, chunks: 0 }
-  const { uploadId, chunks } = init.json() as { uploadId: string; chunks: number }
+  expect(init.statusCode).toBe(201)
+  const { uploadId, chunks, chunkSize } = init.json() as {
+    uploadId: string
+    chunks: number
+    chunkSize: number
+  }
   for (let i = 0; i < chunks; i++)
     await api(
       'PUT',
       `/api/uploads/${uploadId}/chunks/${i}`,
-      bytes.subarray(i * UPLOAD_CHUNK, (i + 1) * UPLOAD_CHUNK),
+      bytes.subarray(i * chunkSize, (i + 1) * chunkSize),
     )
   return { init, chunks, complete: await api('POST', `/api/uploads/${uploadId}/complete`) }
 }
@@ -157,12 +165,30 @@ describe('reel chat persistence', () => {
 })
 
 describe('upload dedupe', () => {
-  it('server and client fingerprints agree (small and sampled files)', async () => {
+  it('server and client fingerprints agree (small files and multiple chunks)', async () => {
     for (const size of [10, 5 * 1024 * 1024 + 3]) {
       const bytes = randomBytes(size)
       const a = await addAsset(bytes)
       expect(await fileFingerprint(assetFile(h.paths, a, 'original'), size)).toBe(fp(bytes))
     }
+  })
+
+  it('does not reuse a same-size file with a difference outside the old sampled regions', async () => {
+    const first = Buffer.alloc(8 * 1024 * 1024)
+    const second = Buffer.from(first)
+    second[2 * 1024 * 1024] = 1
+    await addAsset(first)
+    const result = await upload(second, fp(second))
+    expect(result.init.statusCode).toBe(201)
+    expect(result.complete?.statusCode).toBe(201)
+    expect(h.store.listAssets()).toHaveLength(2)
+  })
+
+  it('coalesces concurrent uploads with identical bytes', async () => {
+    const bytes = randomBytes(3000)
+    const uploaded = await Promise.all([upload(bytes), upload(bytes)])
+    expect(uploaded.map((result) => result.complete?.statusCode).toSorted()).toEqual([200, 201])
+    expect(h.store.listAssets()).toHaveLength(1)
   })
 
   it('a known fingerprint returns the library asset without an upload', async () => {

@@ -27,6 +27,7 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  maxUploadBytes?: number
   definitions?: JobDefinition[]
   webDist?: string
   bundledPacks?: string
@@ -66,7 +67,7 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
   const uploads = new Uploads({
     store,
     paths,
-    maxUploadBytes: 1024 * 1024,
+    maxUploadBytes: opts.maxUploadBytes ?? 1024 * 1024,
     chunkSize: opts.chunkSize ?? UPLOAD_CHUNK,
     freeBytes: async () => Number.MAX_SAFE_INTEGER,
   })

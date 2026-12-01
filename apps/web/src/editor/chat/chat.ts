@@ -3,8 +3,8 @@
  * on-device keyword parser, else the host model through the `assistant` job in chat mode),
  * host analysis runs first (a new royalty-free track, the best-shot ranking, Ask-to-edit
  * steps), then every change lands in ONE dispatch — one undo step per turn. The turn keeps
- * the inverse patches, so "Undo" on that turn (or "undo that") reverts exactly it, even
- * after a reload: the conversation is stored with the project on the host.
+ * the inverse patches and the values they expect, so a saved turn can be safely undone
+ * after reload or after unrelated edits.
  */
 import {
   applyLook,
@@ -54,8 +54,59 @@ import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
 
 const SEC = 1_000_000
-/** Undo patches above this size are not stored (the turn can still be undone until reload). */
+/** Maximum size of a stored undo step, including the values it expects. */
 const MAX_UNDO_BYTES = 2 * 1024 * 1024
+
+type UndoExpectation = NonNullable<ChatMessage['undoExpected']>[number]
+
+const childAt = (value: unknown, key: number | string): unknown =>
+  value !== null && typeof value === 'object' && Object.hasOwn(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined
+
+/** Project saves can reorder object keys, so compare values in a stable order. */
+const undoValue = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, childAt(item, key)]),
+        )
+      : item,
+  )
+
+const undoExpectations = (project: Project, inverse: readonly Patch[]): UndoExpectation[] => {
+  const expected = new Map<string, UndoExpectation>()
+  const remember = (path: Patch['path'], value: unknown) => {
+    const key = JSON.stringify(path)
+    if (expected.has(key)) return
+    expected.set(key, { path, value: undoValue(value) })
+  }
+  for (const patch of inverse) {
+    let value: unknown = project
+    const path: Patch['path'] = []
+    for (const [index, key] of patch.path.entries()) {
+      const child = childAt(value, key)
+      const last = index === patch.path.length - 1
+      if (Array.isArray(value)) {
+        const id = childAt(child, 'id')
+        // A structural edit changes array positions. Verify the whole array in that case.
+        // For a field on an existing clip or track, checking its ID preserves unrelated edits.
+        if (last || typeof id !== 'string') {
+          remember(path, value)
+          break
+        }
+        remember([...path, key, 'id'], id)
+      }
+      path.push(key)
+      value = child
+      if (last) remember([...path], value)
+    }
+    if (!patch.path.length) remember([], value)
+  }
+  return [...expected.values()]
+}
 
 export interface ChatBusy {
   text: string
@@ -507,8 +558,8 @@ const applyIntents = async (
       intents: intents as unknown as Record<string, unknown>[],
     })
   if (track && musicMood) markLookMusic(intents, musicMood)
-  const undo =
-    JSON.stringify(inverse).length <= MAX_UNDO_BYTES ? (clone(inverse) as unknown[]) : undefined
+  const undoExpected = undoExpectations(store.getState().project!, inverse)
+  const undo = JSON.stringify({ inverse, undoExpected }).length <= MAX_UNDO_BYTES
   // Things that did not happen ("no other track found") go in the text, not the change list.
   const misses = notes.filter((n) => !n.startsWith('Ask:'))
   const text = misses.length ? `${summary(intents)} ${misses.join('. ')}.` : summary(intents)
@@ -516,7 +567,7 @@ const applyIntents = async (
     changes: lines.slice(0, 40),
     intents: intents as unknown as Record<string, unknown>[],
     label,
-    ...(undo ? { undo } : {}),
+    ...(undo ? { undo: clone(inverse), undoExpected } : {}),
   })
 }
 
@@ -564,10 +615,20 @@ const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
   const store = deps.store
   const label =
     turns.length === 1 ? `Undo ${turns[0]!.label ?? 'chat change'}` : 'Undo chat changes'
-  const before = store.getState().project
   store.getState().dispatch(label.slice(0, 60), (d) => {
     let next = d as Project
-    for (const t of turns.toReversed()) next = applyPatches(next, t.undo as Patch[]) as Project
+    for (const turn of turns.toReversed()) {
+      const expected = turn.undoExpected
+      if (
+        !expected?.length ||
+        expected.some(({ path, value }) => undoValue(path.reduce<unknown>(childAt, next)) !== value)
+      )
+        throw new OpError(
+          'cannot_undo',
+          'The reel changed after this turn. Use the editor history.',
+        )
+      next = applyPatches(next, turn.undo as Patch[])
+    }
     if (next !== d) Object.assign(d, next)
     if (validateProject(d as Project).length)
       throw new OpError(
@@ -575,7 +636,6 @@ const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
         'The reel changed too much since; use Undo in the top bar instead',
       )
   })
-  if (store.getState().project === before) return
   const projectId = store.getState().project?.id ?? ''
   for (const t of turns) {
     replace({ ...t, undone: true })

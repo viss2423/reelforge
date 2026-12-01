@@ -104,22 +104,29 @@ export const fileFingerprint = (file: File): string =>
   `${file.name}|${file.size}|${file.lastModified}|${file.type}`
 
 /**
- * Content fingerprint (core `fingerprintPlan`: size + first/middle/last MiB, SHA-256), so
- * the host can recognise a file already in the library before any chunk is sent. Reads at
- * most 3 MiB. Undefined where WebCrypto is unavailable (plain-HTTP pages): the host then
- * still recognises the duplicate when the upload completes.
+ * Hashes the full file in bounded chunks so the host can recognise a duplicate before
+ * uploading. If WebCrypto is unavailable, the host checks when the upload completes.
  */
-export const contentFingerprint = async (file: Blob): Promise<string | undefined> => {
+export const contentFingerprint = async (
+  file: Blob,
+  signal?: AbortSignal,
+): Promise<string | undefined> => {
   const subtle = globalThis.crypto?.subtle
   if (!subtle) return undefined
   try {
     const plan = fingerprintPlan(file.size)
-    const parts: BlobPart[] = [plan.prefix]
-    for (const [a, b] of plan.ranges) parts.push(file.slice(a, b))
-    const bytes = await new Blob(parts).arrayBuffer()
-    const digest = new Uint8Array(await subtle.digest('SHA-256', bytes))
+    const prefix = new TextEncoder().encode(plan.prefix)
+    const hashes = new Uint8Array(prefix.length + plan.ranges.length * 32)
+    hashes.set(prefix)
+    for (const [index, [start, end]] of plan.ranges.entries()) {
+      signal?.throwIfAborted()
+      const bytes = await file.slice(start, end).arrayBuffer()
+      hashes.set(new Uint8Array(await subtle.digest('SHA-256', bytes)), prefix.length + index * 32)
+    }
+    const digest = new Uint8Array(await subtle.digest('SHA-256', hashes))
     return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
   } catch {
+    signal?.throwIfAborted()
     return undefined
   }
 }
@@ -264,7 +271,7 @@ export class Uploader {
         await this.resume.delete(fp)
       }
     }
-    const fingerprint = await contentFingerprint(file)
+    const fingerprint = await contentFingerprint(file, signal)
     signal?.throwIfAborted()
     const init = await this.retrying(
       () =>
