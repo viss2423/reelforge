@@ -208,6 +208,11 @@ without a code.
 | POST   | `/api/jobs/:id/cancel`                                                           |                                                                                                          |
 | GET    | `/api/exports/:jobId/file`                                                       | MP4, Range, `?download=1` sets Content-Disposition                                                       |
 | GET    | `/api/projects/:id/cover.jpg?size=thumb&download=1`                              | rendered reel cover (job `cover`); `GET /api/projects` summaries carry `coverAt`                         |
+| GET    | `/api/projects/:id/chat` · POST · PATCH `/chat/:messageId` · DELETE              | reel chat history (messages, change lists, undo patches); deleted with the project                       |
+| POST   | `/api/projects/:id/remake`                                                       | "make another reel from these": new project from the same photos/videos (no upload)                      |
+| DELETE | `/api/projects/:id?media=unused`                                                 | also deletes media no other project uses (default keeps all media)                                       |
+| GET    | `/api/assets/usage`                                                              | asset id → projects using it; `DELETE /api/assets/:id` answers 409 `in_use` unless `?force=1`            |
+| POST   | `/api/uploads` `{ …, fingerprint }`                                              | content fingerprint (core `fingerprintPlan`); 200 `{ duplicate, asset }` when already in the library     |
 | GET    | `/api/projects/:id/ass`                                                          | generated `.ass` for the preview (JASSUB)                                                                |
 | GET    | `/api/music/sources` · `/search` · `/tracks/:id` · `/tracks/:id/preview`         | royalty-free music library, 10 s chorus previews (see `apps/server/src/music/README.md`)                 |
 | POST   | `/api/music/suggest` · `/api/music/import`                                       | ranked suggestions (job `music.suggest`, trend-matched by default) · import a pick as an audio asset     |
@@ -224,21 +229,21 @@ landing page with the local CA download so phones can trust HTTPS and install th
 
 ### Job kinds → resource class
 
-| kind                             | class      | notes                                                                                                                   |
-| -------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
-| probe, waveform, thumbnails      | io / cpu   | fast, high priority                                                                                                     |
-| proxy                            | gpu-encode | 540×960, H.264, GOP 15, AAC — instant scrubbing on phones                                                               |
-| export, preview                  | gpu-encode | AMF/NVENC/QSV → libx264/libx265/libsvtav1 fallback                                                                      |
-| transcribe                       | ai         | whisper.cpp, word timestamps, cached per asset                                                                          |
-| silence, scenes                  | cpu        | FFmpeg `silencedetect` / `scdet`                                                                                        |
-| beats                            | cpu        | Beat This! neural beat/downbeat tracker (log-mel in a worker, ONNX), DSP fallback                                       |
-| reframe                          | ai         | D-FINE people/objects + YuNet faces + saliency, speaker/group planner, spring camera (YuNet-only fast mode as fallback) |
-| matte                            | ai         | MODNet subject matte → `matte.mkv` (FFV1, export) + `matte-proxy.mp4` (preview); cached on `asset.matte`                |
-| highlights, copywriter, emphasis | ai         | local LLM (llama.cpp Vulkan, `src/ai/llm/`): best moments, hook/caption/hashtags, caption keywords                      |
-| music.suggest                    | cpu        | royalty-free search, trend-matched ranking, BPM/chorus analysis of the best picks (`src/music`)                         |
-| cover                            | gpu-encode | cover frame + title through the export pipeline → `<root>/covers/<projectId>.jpg` (+ 360-px `.thumb.jpg`)               |
-| assistant, translate, shorts     | ai         | `src/ai/assist/`: ask-to-edit plan (LLM → core `EditAction`s, keyword fallback), caption translation, scored shorts     |
-| trends                           | ai         | daily trend refresh: free sources → ranking → LLM-generated live pack (`src/trends`), lowest priority                   |
+| kind                             | class      | notes                                                                                                                                                       |
+| -------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| probe, waveform, thumbnails      | io / cpu   | fast, high priority                                                                                                                                         |
+| proxy                            | gpu-encode | 540×960, H.264, GOP 15, AAC — instant scrubbing on phones                                                                                                   |
+| export, preview                  | gpu-encode | AMF/NVENC/QSV → libx264/libx265/libsvtav1 fallback                                                                                                          |
+| transcribe                       | ai         | whisper.cpp, word timestamps, cached per asset                                                                                                              |
+| silence, scenes                  | cpu        | FFmpeg `silencedetect` / `scdet`                                                                                                                            |
+| beats                            | cpu        | Beat This! neural beat/downbeat tracker (log-mel in a worker, ONNX), DSP fallback                                                                           |
+| reframe                          | ai         | D-FINE people/objects + YuNet faces + saliency, speaker/group planner, spring camera (YuNet-only fast mode as fallback)                                     |
+| matte                            | ai         | MODNet subject matte → `matte.mkv` (FFV1, export) + `matte-proxy.mp4` (preview); cached on `asset.matte`                                                    |
+| highlights, copywriter, emphasis | ai         | local LLM (llama.cpp Vulkan, `src/ai/llm/`): best moments, hook/caption/hashtags, caption keywords                                                          |
+| music.suggest                    | cpu        | royalty-free search, trend-matched ranking, BPM/chorus analysis of the best picks (`src/music`)                                                             |
+| cover                            | gpu-encode | cover frame + title through the export pipeline → `<root>/covers/<projectId>.jpg` (+ 360-px `.thumb.jpg`)                                                   |
+| assistant, translate, shorts     | ai         | `src/ai/assist/`: ask-to-edit plan (LLM → core `EditAction`s, keyword fallback; `mode: chat` → reel-chat `ChatIntent`s), caption translation, scored shorts |
+| trends                           | ai         | daily trend refresh: free sources → ranking → LLM-generated live pack (`src/trends`), lowest priority                                                       |
 
 ## Web (`@reelforge/web`)
 
