@@ -65,7 +65,10 @@ Other modules take an `LlmPort` and tests pass a fake.
   ~40–50 % of its output tokens. Every structured call appends a formatting-only hint to the
   system prompt ("minified JSON on one line … write the values exactly as you otherwise
   would", `COMPACT_JSON_HINT` in `port.ts`); the grammar is unchanged. On the evaluation
-  set this halves the output tokens (5941 → 2966 over 31 calls) with the same task quality.
+  set an initial run used roughly half as many output tokens (5941 → 2966 over 31 calls).
+  A later four-transcript comparison passed 4/4 for copy and emphasis in both modes.
+  Highlights passed 3/4 with compact output and 4/4 with pretty output, with one extra
+  filler segment in the compact Spanish result.
   Per-call tok/s drops (whitespace tokens were the MTP head's easiest guesses) but wall time
   falls. `REELFORGE_LLM_COMPACT=off` restores pretty output (`bench/llm.ts AB=1` compares
   both back to back). A whitespace-free _grammar_ was tried earlier and dropped: forcing the

@@ -187,7 +187,9 @@ describe('upload dedupe', () => {
   it('coalesces concurrent uploads with identical bytes', async () => {
     const bytes = randomBytes(3000)
     const uploaded = await Promise.all([upload(bytes), upload(bytes)])
-    expect(uploaded.map((result) => result.complete?.statusCode).toSorted()).toEqual([200, 201])
+    expect(uploaded.map((result) => result.complete?.statusCode)).toEqual(
+      expect.arrayContaining([200, 201]),
+    )
     expect(h.store.listAssets()).toHaveLength(1)
   })
 
