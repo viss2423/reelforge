@@ -112,7 +112,7 @@ class Engine implements PreviewEngine {
   #text: TextLayer | undefined
   #textLoading: Promise<void> | undefined
   #textUnavailable = false
-  readonly #audio: AudioEngine
+  readonly #audio: AudioEngine | undefined
   #overlayToken = 0
   readonly #files: MediaFiles
   readonly #images: ImageCache
@@ -191,14 +191,16 @@ class Engine implements PreviewEngine {
       Math.max(2, (this.#useWebCodecs ? budget.decoders : budget.elementDecoders) >> 1),
     )
     this.#layerCtx = { resolveEffect: opts.resolveEffect, resolveAnimation: opts.resolveAnimation }
-    this.#audio = new AudioEngine({
-      files: this.#files,
-      urlOf: (id) => this.#assetUrl(id),
-      cacheBytes: budget.audioBytes,
-    })
-    this.#audio.unlock()
-    this.#audio.onUnlock = () => {
-      if (this.#playing && !this.#waiting) this.#startClock(this.#time)
+    if (typeof AudioContext !== 'undefined') {
+      this.#audio = new AudioEngine({
+        files: this.#files,
+        urlOf: (id) => this.#assetUrl(id),
+        cacheBytes: budget.audioBytes,
+      })
+      this.#audio.unlock()
+      this.#audio.onUnlock = () => {
+        if (this.#playing && !this.#waiting) this.#startClock(this.#time)
+      }
     }
     this.stats = {
       fps: 0,
@@ -381,7 +383,7 @@ class Engine implements PreviewEngine {
   }
 
   #rebuildVoices(): void {
-    if (!this.#project || !this.#index) return
+    if (!this.#audio || !this.#project || !this.#index) return
     let voices = collectVoices(this.#project, this.#index.layout, this.#assets, {
       solo: this.#solo,
     })
@@ -396,6 +398,10 @@ class Engine implements PreviewEngine {
   }
 
   async setSoundPreview(audio: ArrayBuffer | undefined): Promise<void> {
+    if (!this.#audio) {
+      if (audio) throw new Error('Audio preview is unavailable in this browser')
+      return
+    }
     const token = ++this.#overlayToken
     // decodeAudioData detaches its input: decode a copy so the caller keeps the bytes.
     const buffer = audio ? await this.#audio.ctx.decodeAudioData(audio.slice(0)) : undefined
@@ -488,7 +494,7 @@ class Engine implements PreviewEngine {
     this.#time = tt
     this.#clock.seek(tt, performance.now())
     if (this.#playing) this.#startWhenReady()
-    this.#audio.prefetch(tt)
+    this.#audio?.prefetch(tt)
     this.#emit('time')
     this.#invalidate()
   }
@@ -507,7 +513,7 @@ class Engine implements PreviewEngine {
     this.#playing = false
     this.#waiting = false
     this.#time = this.#clock.stop()
-    this.#audio.stop()
+    this.#audio?.stop()
     this.#emit('pause')
     this.#invalidate()
   }
@@ -520,13 +526,13 @@ class Engine implements PreviewEngine {
    */
   #startWhenReady(): void {
     this.#clock.stop()
-    this.#audio.stop()
+    this.#audio?.stop()
     this.#waiting = true
     this.#starved = 0
   }
 
   #startClock(t: number): void {
-    const anchor = this.#audio.play(t)
+    const anchor = this.#audio?.play(t)
     this.#clock.start(t, performance.now(), anchor)
   }
 
@@ -553,7 +559,7 @@ class Engine implements PreviewEngine {
     const dt = this.#lastFrameAt ? now - this.#lastFrameAt : 0
     this.#lastFrameAt = now
     if (this.#playing && !this.#waiting) {
-      const master = this.#audio.anchor ? audioOutputTime(this.#audio.ctx, now) : undefined
+      const master = this.#audio?.anchor ? audioOutputTime(this.#audio.ctx, now) : undefined
       const t = this.#clock.tick(now, master)
       this.#time = Math.min(t, this.duration)
       this.#emit('time')
@@ -578,7 +584,7 @@ class Engine implements PreviewEngine {
           this.#waiting = true
           this.stats.waiting = true
           this.#clock.stop()
-          this.#audio.stop()
+          this.#audio?.stop()
           this.#emit('waiting')
         }
       } else {
@@ -587,7 +593,7 @@ class Engine implements PreviewEngine {
       if (this.#time >= this.duration && !this.#waiting) {
         this.#playing = false
         this.#clock.stop()
-        this.#audio.stop()
+        this.#audio?.stop()
         this.#emit('pause')
         this.#emit('ended')
       }
@@ -615,7 +621,7 @@ class Engine implements PreviewEngine {
     s.bytesFetched = m.bytesFetched
     s.qualityLevel = this.#quality.level
     s.gpuBytes = this.#comp?.gpuBytes ?? 0
-    s.audioDecodedBytes = this.#audio.decodedBytes
+    s.audioDecodedBytes = this.#audio?.decodedBytes ?? 0
     s.imageBytes = this.#images.bytes
     s.time = this.#time
   }
@@ -679,7 +685,7 @@ class Engine implements PreviewEngine {
     if (bar > 0) comp.bars('acc', bar / 1920)
     comp.present()
     this.#text?.render(t)
-    if (this.#playing && !this.#waiting) this.#audio.schedule(t)
+    if (this.#playing && !this.#waiting) this.#audio?.schedule(t)
     const s = this.stats
     s.framesComposited++
     if (this.#playing && !this.#waiting && !this.#complete) s.inexactFrames++
@@ -895,7 +901,7 @@ class Engine implements PreviewEngine {
     for (const s of this.#bgImages.values()) s.close()
     this.#bgImages.clear()
     this.#images.clear()
-    this.#audio.destroy()
+    this.#audio?.destroy()
     this.#text?.destroy()
     this.#luts?.clear()
     this.#comp?.dispose()
