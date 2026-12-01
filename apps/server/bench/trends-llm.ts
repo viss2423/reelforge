@@ -5,7 +5,7 @@
  *
  *   node apps/server/bench/trends-llm.ts            (both instances, interactive first)
  *
- * Env: INSTANCES (default `main,batch`), DATA (default ~/.reelforge; models are only read).
+ * Env: INSTANCES (default `main,batch`), PASSES (default `cold,warm`), VERBOSE (per-call timeline), DATA (default ~/.reelforge; models are only read).
  * `main` is sharedLlm (one slot, MTP), `batch` is sharedBatchLlm (BATCH_SLOTS slots, no MTP).
  * Each instance runs once cold (includes the model load) and once warm.
  */
@@ -45,12 +45,32 @@ const templates = manifests
 
 const results: Record<string, unknown> = {}
 for (const name of (process.env.INSTANCES ?? 'main,batch').split(',')) {
-  const llm = name === 'batch' ? sharedBatchLlm(paths) : sharedLlm(paths)
-  for (const pass of ['cold', 'warm']) {
+  const inner = name === 'batch' ? sharedBatchLlm(paths) : sharedLlm(paths)
+  let t0 = 0
+  // Per-call timeline: start/end (s since the pass began), prompt/output tokens, speed.
+  const llm: typeof inner = {
+    ...inner,
+    complete: async (req) => {
+      const start = performance.now() - t0
+      const r = await inner.complete(req)
+      const end = performance.now() - t0
+      const what =
+        /Create \d+ [\w ]+?(?=[:.,])|Suggest \d+ hashtags|- [^\n]+$/.exec(req.prompt)?.[0] ?? '?'
+      if (process.env.VERBOSE)
+        console.log(
+          `  ${(start / 1000).toFixed(1).padStart(6)} → ${(end / 1000).toFixed(1).padStart(6)} s  prompt ${r.promptTokens} @ ${r.promptTokensPerSecond}  out ${r.completionTokens} @ ${r.tokensPerSecond} tok/s  ${what.slice(0, 50)}`,
+        )
+      if (process.env.VERBOSE && (r.completionTokens ?? 0) < 20) console.log(`    ${r.text}`)
+      return r
+    },
+  }
+  for (const pass of (process.env.PASSES ?? 'cold,warm').split(',')) {
     const signal = new AbortController().signal
-    const t0 = performance.now()
+    t0 = performance.now()
+    // Same order as TrendsService.refresh: presets first, then the ideas.
+    const genP = llmGenerate({ llm, cat, signals, taken: new Set(), signal })
     const [gen, ideas] = await Promise.all([
-      llmGenerate({ llm, cat, signals, taken: new Set(), signal }),
+      genP,
       reelIdeas({ llm, topics, templates, signals, signal }),
     ])
     const s = Math.round((performance.now() - t0) / 100) / 10

@@ -34,7 +34,7 @@ export const INTERACTIVE_IDLE_MS = 5 * 60_000
 export const SMALL_IDLE_MS = 90_000
 export const BATCH_IDLE_MS = 60_000
 /** Slots of the batch instance (aggregate throughput measured in README.md). */
-export const BATCH_SLOTS = 3
+export const BATCH_SLOTS = 4
 
 interface Instances {
   main: ManagedLlm
@@ -43,6 +43,44 @@ interface Instances {
 }
 
 const shared = new Map<string, Instances>()
+
+/** Before `self` loads, drop `other` (the other big instance) if nothing is using it. */
+const yieldTo = (self: ManagedLlm, other: ManagedLlm): ManagedLlm => ({
+  ...self,
+  complete: async (req) => {
+    if (!other.busy()) await other.unload()
+    return self.complete(req)
+  },
+  warm: async (signal) => {
+    if (!other.busy()) await other.unload()
+    return self.warm(signal)
+  },
+})
+
+/**
+ * The interactive and batch instances of one data directory, never both loaded for nothing:
+ * each unloads the other when it is idle. While the batch instance is busy (the trends run),
+ * an interactive request takes its next free slot, ahead of queued batch calls, instead of
+ * loading a second ~3 GB copy beside it, and a warm-up has nothing to do. (AI jobs preempt
+ * the trends run anyway; this covers everything else.) Exported for tests.
+ */
+export const pairInstances = (
+  main: ManagedLlm,
+  batch: ManagedLlm,
+): { main: ManagedLlm; batch: ManagedLlm } => {
+  const mainFirst = yieldTo(main, batch)
+  return {
+    main: {
+      ...mainFirst,
+      complete: (req) =>
+        batch.busy() && !main.busy()
+          ? batch.complete({ ...req, urgent: true })
+          : mainFirst.complete(req),
+      warm: (signal) => (batch.busy() ? Promise.resolve(false) : mainFirst.warm(signal)),
+    },
+    batch: yieldTo(batch, main),
+  }
+}
 
 const instancesFor = (paths: Paths, log?: Logger): Instances => {
   const key = path.resolve(paths.root)
@@ -70,19 +108,8 @@ const instancesFor = (paths: Paths, log?: Logger): Instances => {
       return m ? { ...m, mtp: false } : undefined
     },
   })
-  /** Before one instance loads, drop the other big one if nothing is using it. */
-  const yieldTo = (self: ManagedLlm, other: ManagedLlm): ManagedLlm => ({
-    ...self,
-    complete: async (req) => {
-      if (!other.busy()) await other.unload()
-      return self.complete(req)
-    },
-    warm: async (signal) => {
-      if (!other.busy()) await other.unload()
-      return self.warm(signal)
-    },
-  })
-  i = { main: yieldTo(main, batch), small, batch: yieldTo(batch, main) }
+  const pair = pairInstances(main, batch)
+  i = { main: pair.main, small, batch: pair.batch }
   shared.set(key, i)
   return i
 }

@@ -12,6 +12,8 @@ export interface LlmRequest {
   maxTokens?: number
   temperature?: number
   signal?: AbortSignal
+  /** Jumps the queue of an instance whose slots are busy with batch work (a person waits). */
+  urgent?: boolean
 }
 
 export interface LlmResult {

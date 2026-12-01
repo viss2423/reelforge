@@ -220,6 +220,29 @@ const originFrom = (tags: readonly string[], signals: readonly TrendSignal[]): O
   return hit ? { trend: hit.text, kind: hit.kind } : { trend: 'today’s trends', kind: 'mixed' }
 }
 
+/** Placeholders templates use for the presets written in the same run. */
+export const NEW_HOOK = 'new/hook-'
+export const NEW_CAPTION = 'new/caption-'
+
+/** `new/hook-2` → the second new preset's live ref (unknown numbers → '', the default). */
+export const resolveNewRef = (ref: string, prefix: string, live: readonly string[]): string => {
+  if (!ref.startsWith(prefix)) return ref
+  const n = Number(ref.slice(prefix.length))
+  return (Number.isInteger(n) && live[n - 1]) || ''
+}
+
+/** Output cap of one template call (a compact template is ~250–450 tokens). */
+const TEMPLATE_TOKENS = 900
+
+/** Distinct trends to build the day's templates for: formats first, then aesthetics, topics. */
+export const templateFocuses = (signals: readonly TrendSignal[], n: number): string[] => {
+  const out: string[] = []
+  for (const kind of ['format', 'aesthetic', 'topic'] as const)
+    for (const s of topOf(signals, kind, n))
+      if (out.length < n && !out.includes(s.text)) out.push(s.text)
+  return out
+}
+
 export interface LlmGenerateOptions {
   llm: LlmPort
   cat: Catalogue
@@ -253,20 +276,36 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
     }
   }
 
-  // Captions, hooks and hashtags do not depend on each other: ask together, so a runtime
-  // with parallel slots answers them at once (a serial one simply queues them).
-  const [captions, texts, tags] = await Promise.all([
-    step('caption styles', () =>
-      ask(
-        llm,
-        z.object({ items: z.array(CaptionSpec) }),
-        listSchema(CaptionSpec, counts.captions),
-        `${brief}\n\nFonts (family (weights)): ${fontList(cat)}\n\nCreate ${counts.captions} caption styles that fit these trends. Colours are #RRGGBB. Tags: 2-4 lowercase trend words (formats/aesthetics above).`,
-        signal,
-        tps,
-        1_200,
-      ),
-    ),
+  // Every call is asked at once, the long template calls first: a runtime with parallel
+  // slots decodes them together (a serial one simply queues them). The templates do not wait
+  // for the new hook presets and caption styles: they pick them by placeholder
+  // (`new/hook-2`), mapped to the real ids once those are compiled. (Waiting for them made
+  // the hook call + a template call the run's critical path.)
+  const newHooks = Array.from({ length: counts.texts }, (_, i) => `${NEW_HOOK}${i + 1}`)
+  const newCaptions = Array.from({ length: counts.captions }, (_, i) => `${NEW_CAPTION}${i + 1}`)
+  const refsBlock = `Transitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${cat.effects.join(', ')}\nFilter refs: ${cat.filters.join(', ')}\nHook preset refs (${newHooks.join(', ')} are today's new ones): ${[...newHooks, ...cat.textPresets].join(', ')}\nCaption style refs (${newCaptions.join(', ')} are today's new ones): ${[...newCaptions, ...cat.captionStyles].join(', ')}`
+  // One template per call, each built for a different trend: the distinct focus keeps them as
+  // varied as one call writing all of them.
+  const focuses = templateFocuses(signals, counts.templates)
+  const templatesP = Promise.all(
+    Array.from({ length: counts.templates }, (_, i) => {
+      const focus = focuses[i]
+      return step(`template ${i + 1}`, async () =>
+        (
+          await ask(
+            llm,
+            z.object({ items: z.array(TemplateSpec) }),
+            listSchema(TemplateSpec, 1),
+            `${brief}\n\n${refsBlock}\n\nCreate 1 reel template for today's formats${focus ? `, built for "${focus}"` : ''}. Use a listed sound name and its BPM when one fits (else sound ""). Slots are whole beats (1-16); 4-12 slots; total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
+            signal,
+            tps,
+            TEMPLATE_TOKENS,
+          )
+        ).slice(0, 1),
+      )
+    }),
+  )
+  const [texts, captions, tags, perCall] = await Promise.all([
     step('text presets', () =>
       ask(
         llm,
@@ -279,6 +318,17 @@ AnimationIn refs: ${cat.animations.in.join(', ')}
 AnimationOut refs: ${cat.animations.out.join(', ')}
 
 Create ${counts.texts} hook text presets: sampleText is a short hook in today's trending phrasing (e.g. formats above), max 6 words.`,
+        signal,
+        tps,
+        1_200,
+      ),
+    ),
+    step('caption styles', () =>
+      ask(
+        llm,
+        z.object({ items: z.array(CaptionSpec) }),
+        listSchema(CaptionSpec, counts.captions),
+        `${brief}\n\nFonts (family (weights)): ${fontList(cat)}\n\nCreate ${counts.captions} caption styles that fit these trends. Colours are #RRGGBB. Tags: 2-4 lowercase trend words (formats/aesthetics above).`,
         signal,
         tps,
         1_200,
@@ -297,6 +347,7 @@ Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; 
         300,
       ),
     ),
+    templatesP,
   ])
   for (const spec of captions.slice(0, counts.captions)) {
     const id = uniqueId(spec.name, taken)
@@ -314,23 +365,17 @@ Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; 
     })
   }
 
-  const hookRefs = [...out.textPresets.map((t) => `${LIVE_PACK}/${t.item.id}`), ...cat.textPresets]
-  const captionRefs = [
-    ...out.captionStyles.map((c) => `${LIVE_PACK}/${c.item.id}`),
-    ...cat.captionStyles,
-  ]
-  const templates = await step('templates', () =>
-    ask(
-      llm,
-      z.object({ items: z.array(TemplateSpec) }),
-      listSchema(TemplateSpec, counts.templates),
-      `${brief}\n\nTransitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${cat.effects.join(', ')}\nFilter refs: ${cat.filters.join(', ')}\nHook preset refs: ${hookRefs.join(', ')}\nCaption style refs: ${captionRefs.join(', ')}\n\nCreate ${counts.templates} reel templates for today's formats. Use a listed sound name and its BPM when one fits (else sound ""). Slots are whole beats (1-16); 4-12 slots; total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
-      signal,
-      tps,
-      2_000,
-    ),
-  )
-  for (const spec of templates.slice(0, counts.templates)) {
+  const liveHooks = out.textPresets.map((t) => `${LIVE_PACK}/${t.item.id}`)
+  const liveCaptions = out.captionStyles.map((c) => `${LIVE_PACK}/${c.item.id}`)
+  const hookRefs = [...liveHooks, ...cat.textPresets]
+  const captionRefs = [...liveCaptions, ...cat.captionStyles]
+  const templates = perCall.flat()
+  for (const raw of templates.slice(0, counts.templates)) {
+    const spec = {
+      ...raw,
+      hookPreset: resolveNewRef(raw.hookPreset, NEW_HOOK, liveHooks),
+      captionStyle: resolveNewRef(raw.captionStyle, NEW_CAPTION, liveCaptions),
+    }
     const sound = sounds.find((s) => normalize(s.title) === normalize(spec.sound))
     const id = uniqueId(spec.name, taken)
     out.templates.push({
@@ -357,6 +402,9 @@ Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; 
 }
 
 /* ------------------------------------------------------------------ reel ideas */
+
+/** Output cap of one idea call (a compact idea is ~150–250 tokens). */
+const IDEA_TOKENS = 420
 
 export const ReelIdea = z.object({
   topic: z.string().max(80),
@@ -428,36 +476,50 @@ export const reelIdeas = async (o: {
   signal: AbortSignal
 }): Promise<{ ideas: ReelIdea[]; usedLlm: boolean; error?: string }> => {
   const refs = o.templates.map((t) => t.ref)
-  let fromLlm: ReelIdea[] = []
-  let error: string | undefined
-  if (o.llm && o.topics.length) {
-    try {
-      const res = await o.llm.complete({
-        system: SYSTEM,
-        prompt: `${signalBrief(o.signals, soundsOf(o.signals))}\n\nTemplate refs (name): ${o.templates
-          .slice(0, 30)
-          .map((t) => `${t.ref} (${t.item.name})`)
-          .join(
-            ', ',
-          )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.\nTopics:\n${o.topics.map((t) => `- ${t}`).join('\n')}`,
-        schema: listSchema(ReelIdea, o.topics.length),
-        maxTokens: 320 * o.topics.length + 160,
-        temperature: 0.7,
-        signal: o.signal,
-      })
-      const raw = res.json ?? extractJson(res.text)
-      const items = z.object({ items: z.array(z.unknown()) }).safeParse(raw)
-      fromLlm = (items.success ? items.data.items : []).flatMap((it) => {
-        const p = ReelIdea.safeParse(it)
-        return p.success ? [p.data] : []
-      })
-    } catch (err) {
-      if (o.signal.aborted) throw err
-      error = (err as Error).message
-    }
+  /** The LLM idea per topic (index-aligned with `topics`). */
+  const fromLlm: Array<ReelIdea | undefined> = []
+  const errors: string[] = []
+  const llm = o.llm
+  if (llm && o.topics.length) {
+    // The shared prefix (signals + template list) is identical for every topic, so the
+    // runtime's prompt cache serves it once; one call per topic lets parallel slots decode
+    // them together and a single bad answer only costs that topic.
+    const head = `${signalBrief(o.signals, soundsOf(o.signals))}\n\nTemplate refs (name): ${o.templates
+      .slice(0, 30)
+      .map((t) => `${t.ref} (${t.item.name})`)
+      .join(
+        ', ',
+      )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.`
+    const answers = await Promise.all(
+      o.topics.map(async (topic) => {
+        try {
+          const res = await llm.complete({
+            system: SYSTEM,
+            prompt: `${head}\nTopics:\n- ${topic}`,
+            schema: listSchema(ReelIdea, 1),
+            maxTokens: IDEA_TOKENS,
+            temperature: 0.7,
+            signal: o.signal,
+          })
+          const raw = res.json ?? extractJson(res.text)
+          const items = z.object({ items: z.array(z.unknown()) }).safeParse(raw)
+          return (items.success ? items.data.items : []).flatMap((it) => {
+            const p = ReelIdea.safeParse(it)
+            return p.success ? [p.data] : []
+          })
+        } catch (err) {
+          if (o.signal.aborted) throw err
+          errors.push((err as Error).message)
+          return []
+        }
+      }),
+    )
+    // Each call answers one topic: its first valid idea is that topic's, whatever it calls it.
+    fromLlm.push(...answers.map((a) => a[0]))
   }
-  const ideas = o.topics.map((topic) => {
-    const llmIdea = fromLlm.find((i) => normalize(i.topic) === normalize(topic))
+  const error = errors.length ? [...new Set(errors)].join('; ') : undefined
+  const ideas = o.topics.map((topic, i) => {
+    const llmIdea = fromLlm[i]
     const fb = fallbackIdea(topic, o.templates, o.signals)
     if (!llmIdea) return fb
     return {
@@ -467,7 +529,7 @@ export const reelIdeas = async (o: {
       hashtags: llmIdea.hashtags.map((h) => h.replace(/^#/, '')),
     }
   })
-  return { ideas, usedLlm: fromLlm.length > 0, ...(error ? { error } : {}) }
+  return { ideas, usedLlm: fromLlm.some(Boolean), ...(error ? { error } : {}) }
 }
 
 /* ------------------------------------------------------------------ micro-run (one call) */

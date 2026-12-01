@@ -165,9 +165,16 @@ The export pipeline resolves `trending-live/…` refs through the same pointer.
   HTTP requests at most, then milliseconds of ranking). No model is touched.
 - **Daily full run** (`trends` job, `ai` resource class, priority 200, preemptible): at
   startup (after 90 s) when the last run is older than 24 h, and daily at `TRENDS_HOUR`
-  (default 04:00), only when no export or AI job is queued or running. Remixes + four
-  structured LLM calls (caption styles, hook presets, templates, hashtags) + **reel ideas for
-  the top 3 topics only** (it used to write 8). A failed attempt is retried at most hourly.
+  (default 04:00), only when no export or AI job is queued or running. Remixes + structured
+  LLM calls: caption styles ∥ hook presets ∥ hashtags, then **one call per template** (3,
+  each built for a different top format/aesthetic/topic; they wait for the new hook and
+  caption refs), plus **one reel-idea call per top topic** (3; it used to write 8). The
+  calls are asked together on the multi-slot LLM instance (`sharedBatchLlm`, 4 slots), so
+  the iGPU decodes several answers at once (aggregate throughput 1 → 4 streams: 6.5 → 16.5
+  tok/s, `llama-batched-bench`); the model loads while the sources download. All answers
+  are compact JSON (see ../ai/llm/README.md). A failed attempt is retried at most hourly.
+  Benchmarks: `bench/trends-daily.ts` (the whole run on live sources, private data dir) and
+  `bench/trends-llm.ts` (LLM stage only, fixtures).
 - **Micro-runs** (same job kind, `{ mode: 'micro' }`): when an item in the owner's top region
   turns **Rising** and nothing was generated for it yet, one LLM call writes one template
   spec, three hooks and one caption style for it (plus a rule-based beat remix for a sound).

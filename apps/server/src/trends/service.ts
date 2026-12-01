@@ -139,7 +139,13 @@ export interface TrendsServiceOptions {
   dataRoot: string
   packs: PacksService
   config: TrendsConfig
+  /** Interactive LLM: ideas for one topic on demand, micro-runs. */
   llm: LlmPort
+  /**
+   * LLM for the daily run (default `llm`): a multi-slot instance, so the run's independent
+   * calls decode together.
+   */
+  batchLlm?: LlmPort
   log: Logger
   ffmpeg: string
   userAgent: string
@@ -911,9 +917,18 @@ export class TrendsService {
     }
     // A new state object per run: callers may still hold the previous run's result.
     this.#state = { ...this.#state, lastAttemptAt: now.toISOString() }
+    const llm = this.#o.batchLlm ?? this.#o.llm
     try {
       progress(0.02, 'Reading trend sources')
       let t = performance.now()
+      // The model loads while the sources download (they take longer than the load).
+      const llmOkP = llm.available().catch(() => false)
+      void llmOkP.then((ok) => {
+        if (ok && !signal.aborted)
+          llm.warm?.(signal).catch((err: unknown) => {
+            if (!signal.aborted) this.#o.log.warn({ err }, 'trend LLM warm-up failed')
+          })
+      })
       await this.fetchDue(signal, force)
       const anyData = this.#snapshots()
         .latestBatches()
@@ -934,12 +949,15 @@ export class TrendsService {
       progress(0.3, 'Writing new presets')
       let llmUsed = false
       let gen = undefined as Awaited<ReturnType<typeof llmGenerate>> | undefined
-      const llmOk = await this.#o.llm.available().catch(() => false)
-      // Ideas for the top topics only (others are written when their card opens), asked
-      // alongside the presets: they only need the templates that exist already.
+      const llmOk = await llmOkP
+      // Presets first (the templates wait for the new hook and caption refs), then the ideas
+      // for the top topics (others are written when their card opens): they only need the
+      // templates that exist already. All of it is asked together, so a multi-slot runtime
+      // decodes it at once and the presets reach the queue ahead of the ideas.
+      const genP = llmOk ? llmGenerate({ llm, cat, signals, taken, signal }) : undefined
       const topics = topOf(signals, 'topic', PREFETCH_IDEAS).map((s) => s.text)
       const ideasP = reelIdeas({
-        llm: llmOk ? this.#o.llm : undefined,
+        llm: llmOk ? llm : undefined,
         topics,
         templates: this.#templatePool(),
         signals,
@@ -947,8 +965,8 @@ export class TrendsService {
       })
       // Awaited below; this only keeps an abort during generation from going unhandled.
       ideasP.catch(() => undefined)
-      if (llmOk) {
-        gen = await llmGenerate({ llm: this.#o.llm, cat, signals, taken, signal })
+      if (genP) {
+        gen = await genP
         llmUsed = gen.captionStyles.length + gen.textPresets.length + gen.templates.length > 0
       }
       t = lap('generate', t)

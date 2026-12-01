@@ -8,6 +8,10 @@ import {
   reelIdeas,
   remixTemplates,
   soundsOf,
+  templateFocuses,
+  resolveNewRef,
+  NEW_HOOK,
+  NEW_CAPTION,
 } from '../../src/trends/generate.ts'
 import { appleMusic } from '../../src/trends/sources/apple-music.ts'
 import { deezer } from '../../src/trends/sources/deezer.ts'
@@ -85,7 +89,12 @@ describe('LLM generation (fake port)', () => {
       taken: new Set(),
       signal: new AbortController().signal,
     })
-    expect(calls).toHaveLength(4)
+    // One call per template (3, each for a different trend, asked first), hooks, captions, hashtags.
+    expect(calls).toHaveLength(6)
+    expect(calls.slice(0, 3).every((c) => c.includes('reel template'))).toBe(true)
+    const focus = calls.slice(0, 3).map((c) => /built for "([^"]+)"/.exec(c)?.[1])
+    expect(new Set(focus).size).toBe(3)
+    expect(focus).toEqual(templateFocuses(signals, 3))
     expect(gen.captionStyles.map((c) => c.item.id)).toEqual(['frosted-karaoke'])
     expect(gen.captionStyles[0]!.item.style.base.fontFamily).toBe('Poppins')
     const [cozy, unknown] = gen.textPresets.map((t) => t.item)
@@ -122,7 +131,68 @@ describe('LLM generation (fake port)', () => {
       signal: new AbortController().signal,
     })
     expect(gen.templates).toEqual([])
-    expect(gen.errors.length).toBe(4)
+    // captions, hooks, hashtags and each of the 3 template calls
+    expect(gen.errors.length).toBe(6)
+    expect(gen.errors.filter((e) => e.startsWith('template '))).toHaveLength(3)
+  })
+
+  it('asks independent calls together so parallel slots decode them at once', async () => {
+    const { cat, signals } = await setup()
+    const base = fakeLlm()
+    let inFlight = 0
+    const peak: Record<string, number> = {}
+    const kind = (p: string): string =>
+      p.includes('reel template') ? 'templates' : p.includes('reel idea') ? 'ideas' : 'stage 1'
+    const llm = {
+      available: () => base.available(),
+      complete: async (req: Parameters<typeof base.complete>[0]) => {
+        inFlight++
+        const k = kind(req.prompt)
+        peak[k] = Math.max(peak[k] ?? 0, inFlight)
+        await new Promise((r) => setTimeout(r, 20))
+        inFlight--
+        return base.complete(req)
+      },
+    }
+    const signal = new AbortController().signal
+    const gen = await llmGenerate({ llm, cat, signals, taken: new Set(), signal })
+    // Everything at once: the templates pick the new presets by placeholder, so they do not wait.
+    expect(Math.max(peak['stage 1'] ?? 0, peak.templates ?? 0)).toBe(6)
+    expect(gen.templates.length).toBeGreaterThan(0)
+    inFlight = 0
+    const { ideas } = await reelIdeas({
+      llm,
+      topics: ['oklahoma state basketball', 'thanksgiving', 'snow day'],
+      templates: cat.packs.flatMap((m) =>
+        m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })),
+      ),
+      signals,
+      signal,
+    })
+    expect(peak.ideas).toBe(3)
+    expect(ideas.map((i) => i.topic)).toEqual([
+      'oklahoma state basketball',
+      'thanksgiving',
+      'snow day',
+    ])
+  })
+
+  it('maps new-preset placeholders to the live refs written in the same run', () => {
+    const live = ['trending-live/a', 'trending-live/b']
+    expect(resolveNewRef('new/hook-2', NEW_HOOK, live)).toBe('trending-live/b')
+    expect(resolveNewRef('new/hook-3', NEW_HOOK, live)).toBe('') // not written: default
+    expect(resolveNewRef('new/hook-x', NEW_HOOK, live)).toBe('')
+    expect(resolveNewRef('essentials/title-bold', NEW_HOOK, live)).toBe('essentials/title-bold')
+    expect(resolveNewRef('new/caption-1', NEW_CAPTION, live)).toBe('trending-live/a')
+  })
+
+  it('template focuses: distinct trends, formats first', async () => {
+    const { signals } = await setup()
+    const f = templateFocuses(signals, 3)
+    expect(f).toHaveLength(3)
+    expect(new Set(f).size).toBe(3)
+    expect(f[0]).toBe(signals.filter((s) => s.kind === 'format')[0]?.text)
+    expect(templateFocuses([], 3)).toEqual([])
   })
 
   it('extracts JSON from chatty replies', () => {
