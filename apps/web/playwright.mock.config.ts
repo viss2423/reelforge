@@ -6,6 +6,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
+import { softwareGl } from './e2e/env.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.RF_E2E_UI_PORT ?? 4174)
@@ -34,11 +35,15 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'Pixel 9 (mocked API)', use: { ...devices['Pixel 9'] } },
+    { name: 'Pixel 9 (mocked API)', use: { ...devices['Pixel 9'], ...softwareGl } },
     { name: 'iPhone 16 (mocked API)', use: { ...devices['iPhone 16'] } },
     {
       name: 'Desktop Chrome (mocked API)',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        ...softwareGl,
+      },
     },
   ],
   webServer: {

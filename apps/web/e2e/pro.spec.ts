@@ -4,7 +4,8 @@
  * translation and shorts from a long video. Host jobs finish at once with canned results;
  * every edit is read back from the autosave PUT bodies.
  */
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type MediaClip, type Word } from '@reelforge/core'
 import { openTool } from './dock.ts'
 

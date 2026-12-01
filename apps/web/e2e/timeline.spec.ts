@@ -7,7 +7,8 @@
  * from the server), so these specs exercise the web app and the core ops it bundles, and
  * read edits back from the autosave `PUT` bodies.
  */
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type Clip } from '@reelforge/core'
 import { isTouch, pointer } from './pointer.ts'
 

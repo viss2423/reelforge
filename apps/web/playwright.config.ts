@@ -16,7 +16,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
-import { BASE_URL, E2E_DATA, E2E_PAIR_CODE, HTTPS_PORT, HTTP_PORT } from './e2e/env.ts'
+import { BASE_URL, E2E_DATA, E2E_PAIR_CODE, HTTPS_PORT, HTTP_PORT, softwareGl } from './e2e/env.ts'
 import { linkTools } from './e2e/tools.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -47,11 +47,15 @@ export default defineConfig({
     actionTimeout: 30_000,
   },
   projects: [
-    { name: 'Pixel 9', use: { ...devices['Pixel 9'] } },
+    { name: 'Pixel 9', use: { ...devices['Pixel 9'], ...softwareGl } },
     { name: 'iPhone 16', use: { ...devices['iPhone 16'] } },
     {
       name: 'Desktop Chrome',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        ...softwareGl,
+      },
     },
   ],
   webServer: {

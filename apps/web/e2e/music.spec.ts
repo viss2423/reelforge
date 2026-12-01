@@ -7,7 +7,8 @@
  * track, previews the official clip with the reel, matches cuts to it and makes the export
  * default to "No music".
  */
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type MusicSuggestResult, type RankedTrack } from '@reelforge/core'
 
 const PROJECT_ID = 'music-e2e'

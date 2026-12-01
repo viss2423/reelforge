@@ -5,7 +5,8 @@
  * plus helpers for the editor layouts (desktop shows the media library inline, phones open
  * it in a bottom sheet).
  */
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test as base } from './throttle.ts'
 import { E2E_PAIR_CODE } from './env.ts'
 
 interface Session {

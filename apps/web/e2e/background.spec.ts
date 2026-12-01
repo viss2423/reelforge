@@ -4,7 +4,8 @@
  * arrive over the live-sync socket, and flip "Behind subject" on a text clip. Edits are read
  * back from the autosave `PUT` bodies.
  */
-import { expect, test, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import { expect, test } from './throttle.ts'
 import { Asset, Job, Project, sec, type Clip } from '@reelforge/core'
 import { openTool } from './dock.ts'
 
