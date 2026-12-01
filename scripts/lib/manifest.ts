@@ -14,6 +14,11 @@ export interface PinnedFile {
   /** Path relative to the data dir. */
   dest: string
   description: string
+  /**
+   * The download is a tar archive: after verifying it, these members (path inside the
+   * archive → SHA-256) are extracted flat into `dir` (relative to the data dir) and verified.
+   */
+  extract?: { dir: string; files: Readonly<Record<string, string>> }
 }
 
 const HF_WHISPER = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main'

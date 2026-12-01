@@ -74,16 +74,29 @@ describe('bootstrap manifest of the neural models', () => {
       'models/beats/beat_this_mel_filterbank.bin',
       'models/objects/dfine_s_coco.onnx',
       'models/saliency/u2netp.onnx',
+      'models/shots/transnetv2.onnx',
+      'models/denoise/DeepFilterNet3_onnx.tar.gz',
       'models/asr/parakeet-tdt-0.6b-v3-int8/nemo128.onnx',
       'models/asr/parakeet-tdt-0.6b-v3-int8/decoder_joint-model.int8.onnx',
       'models/asr/parakeet-tdt-0.6b-v3-int8/vocab.txt',
       'models/asr/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx',
     ])
     for (const m of AI_MODELS) {
-      expect(m.url).toMatch(/^https:\/\/huggingface\.co\/.+\/resolve\/[0-9a-f]{40}\//)
+      expect(m.url).toMatch(
+        /^https:\/\/(huggingface\.co\/.+\/resolve|raw\.githubusercontent\.com\/[^/]+\/[^/]+)\/[0-9a-f]{40}\//,
+      )
       expect(m.sha256).toMatch(/^[0-9a-f]{64}$/)
       expect(m.size).toBeGreaterThan(1000)
     }
     expect(new Set(AI_MODELS.map((m) => m.id)).size).toBe(AI_MODELS.length)
+  })
+
+  it('pins every member of an archive download by sha256', () => {
+    const archives = AI_MODELS.filter((m) => m.extract)
+    expect(archives.map((m) => m.id)).toEqual(['deepfilternet3'])
+    for (const m of archives) {
+      expect(m.extract!.dir).toMatch(/^models\//)
+      for (const sha of Object.values(m.extract!.files)) expect(sha).toMatch(/^[0-9a-f]{64}$/)
+    }
   })
 })

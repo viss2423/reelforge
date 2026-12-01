@@ -6,6 +6,9 @@
  * - beats/    Beat This! small (JKU Linz, MIT) + its torchaudio mel filterbank
  * - objects/  D-FINE small, COCO (Apache-2.0): person and salient-object detection
  * - saliency/ U²-Netp (Apache-2.0): salient-region fallback for shots without subjects
+ * - shots/    TransNetV2 (MIT, Souček & Lokoč): shot-boundary detection (cuts, dissolves, fades)
+ * - denoise/  DeepFilterNet3 (MIT OR Apache-2.0, Schröter et al.): "Clean voice" speech
+ *             enhancement; the official ONNX archive, extracted and verified per file
  * - asr/      NVIDIA Parakeet-TDT-0.6B-v3 int8 ONNX (CC-BY-4.0, attribution in NOTICE):
  *             speech recognition for 25 European languages on the CPU
  */
@@ -92,11 +95,45 @@ export const PARAKEET_MODELS: readonly PinnedFile[] = [
   },
 ]
 
+/** TransNetV2 ONNX export (elya5/transnetv2, MIT; weights from soCzech/TransNetV2). */
+export const SHOT_MODEL: PinnedFile = {
+  id: 'transnetv2',
+  url: `${HF}/elya5/transnetv2/resolve/e1cfcb717af91e41ffb84b5fd851505682c576ee/transnetv2.onnx`,
+  sha256: 'c4d54a682bace32f25136ef83ca2c9d403e8f8193775efeb995172a0d95a8e0c',
+  size: 31_250_929,
+  dest: 'models/shots/transnetv2.onnx',
+  description: 'TransNetV2 — shot-boundary detection: cuts, dissolves, fades (MIT)',
+}
+
+/**
+ * DeepFilterNet3 official ONNX export (Rikorose/DeepFilterNet, models/DeepFilterNet3_onnx.tar.gz
+ * at a pinned commit; MIT OR Apache-2.0). The archive is kept so re-runs are cached.
+ */
+export const DENOISE_MODEL: PinnedFile = {
+  id: 'deepfilternet3',
+  url: 'https://raw.githubusercontent.com/Rikorose/DeepFilterNet/d375b2d8309e0935d165700c91da9de862a99c31/models/DeepFilterNet3_onnx.tar.gz',
+  sha256: 'c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616',
+  size: 7_983_136,
+  dest: 'models/denoise/DeepFilterNet3_onnx.tar.gz',
+  description: 'DeepFilterNet3 — Clean voice speech enhancement (MIT OR Apache-2.0)',
+  extract: {
+    dir: 'models/denoise/deepfilternet3',
+    files: {
+      'tmp/export/enc.onnx': '7c5399d3da8a50ebef1c1a0ae421b33376aa5e45d0e92df16da7e83c9c131916',
+      'tmp/export/erb_dec.onnx': 'ab669a1d10afe20911728b33053a452071042317a90581092b325da7b2f9d895',
+      'tmp/export/df_dec.onnx': '23114ce3b0f6464b763ee62f7bb8aab6b2a129a21eabd5bcfe59413db05f278a',
+      'tmp/export/config.ini': '415eb925d44990d938fb739f514aa3662c1ec0ea836cff044fa1291b82cb4290',
+    },
+  },
+}
+
 /** Everything this module installs, in download order. */
 export const AI_MODELS: readonly PinnedFile[] = [
   BEAT_MODEL,
   BEAT_FILTERBANK,
   OBJECT_MODEL,
   SALIENCY_MODEL,
+  SHOT_MODEL,
+  DENOISE_MODEL,
   ...PARAKEET_MODELS,
 ]

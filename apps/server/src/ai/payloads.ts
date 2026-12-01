@@ -72,6 +72,17 @@ export const MattePayloadSchema = z.object({
   force: z.boolean().optional(),
 })
 
+export const DenoisePayloadSchema = z.object({
+  assetId: AssetId,
+  /**
+   * Maximum noise attenuation in dB (keeps some room tone; e.g. 24). Absent = the model's
+   * full suppression.
+   */
+  attenLimitDb: z.number().min(6).max(100).optional(),
+  /** Re-render even if a clean-voice file with the same settings exists. */
+  force: z.boolean().optional(),
+})
+
 /** Parse a payload, turning zod issues into one readable error message. */
 export const parsePayload = <T>(schema: z.ZodType<T>, payload: unknown): T => {
   const r = schema.safeParse(payload)

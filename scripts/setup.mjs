@@ -8,6 +8,7 @@
  *   models/face/yunet.onnx               face detector for auto-reframe
  *   models/rnnoise/sh.rnnn               voice denoiser for FFmpeg arnndn
  *   models/beats|objects|saliency/       neural beat tracker, person detector, saliency (ai-models.ts)
+ *   models/shots, models/denoise/        TransNetV2 shot cuts, DeepFilterNet3 Clean voice (ai-models.ts)
  *   models/matte/*.onnx                  subject matting (AI background removal)
  *   bin/llm-<tag>/llama-server(.exe)     llama.cpp (Vulkan) for the local AI assistant
  *   models/asr/parakeet-tdt-0.6b-v3-int8/ Parakeet-TDT speech recognition (CPU, 25 languages)
@@ -21,6 +22,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { checkFfmpeg, checkNode } from './lib/checks.ts'
 import { AI_MODELS } from './lib/ai-models.ts'
+import { extractPinned } from './lib/archive.ts'
 import { download } from './lib/download.ts'
 import {
   DEFAULT_WHISPER_MODELS,
@@ -157,7 +159,11 @@ const fetchPinned = (file) => async () => {
     force: args.force,
     signal: controller.signal,
   })
-  return { status: r.status, detail: `${formatBytes(r.size)}  sha256 ${r.sha256.slice(0, 12)}…` }
+  const extracted = await extractPinned(dataDir, file)
+  return {
+    status: r.status,
+    detail: `${formatBytes(r.size)}  sha256 ${r.sha256.slice(0, 12)}…${extracted ? `  (${extracted} files extracted)` : ''}`,
+  }
 }
 
 try {

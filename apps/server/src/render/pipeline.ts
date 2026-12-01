@@ -24,6 +24,7 @@ import {
 } from '@reelforge/core'
 import type { JobContext } from '../contracts.ts'
 import { readyMatte } from '../ai/matte/index.ts'
+import { readyCleanVoice } from '../ai/denoise/index.ts'
 import {
   activeHwDecode,
   applyHwaccelOverride,
@@ -212,6 +213,7 @@ export async function renderProject(
       assPath,
       ...(assBehindPath ? { assBehindPath } : {}),
       resolveMatte: (id) => readyMatte(ctx.paths, ctx.store.getAsset(id)),
+      resolveCleanVoice: (id) => readyCleanVoice(ctx.paths, ctx.store.getAsset(id)),
       fontsDir,
       resolveLut: (r) => packs.resolveLut(r),
       resolveLutMix: (r, k) => baked.get(`${r}@${quantizeIntensity(k)}`),
