@@ -51,6 +51,11 @@ export interface CompileContext {
   resolveSticker(ref: string): string | undefined
   resolveEffect(ref: string): EffectPreset | undefined
   encoder: EncoderChoice
+  /**
+   * Clean-voice audio (AI speech enhancement, source timing, audio only) of an asset, if ready.
+   * Clips with `audio.cleanVoice` play it instead of the asset's own track.
+   */
+  resolveCleanVoice?(assetId: string): string | undefined
   /** Optional RNNoise model (.rnnn) for `arnndn`; when absent denoise uses `afftdn`. */
   rnnoiseModel?: string
   /**

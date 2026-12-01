@@ -210,6 +210,12 @@ export const AudioProps = z.object({
   denoise: z.boolean().default(false),
   /** Voice enhance: EQ + compression preset. */
   enhanceVoice: z.boolean().default(false),
+  /**
+   * Clean voice: play the asset's AI speech-enhanced audio (DeepFilterNet3, rendered by the
+   * `denoise` job next to the original) instead of its own track. Non-destructive: turning it
+   * off restores the original; without a ready rendering the original plays.
+   */
+  cleanVoice: z.boolean().default(false),
   /** Keep pitch when speed != 1. */
   preservePitch: z.boolean().default(true),
 })
@@ -482,6 +488,18 @@ export type Project = z.infer<typeof Project>
 export const AssetKind = z.enum(['video', 'image', 'audio'])
 export type AssetKind = z.infer<typeof AssetKind>
 
+/** AI speech-enhanced audio of an asset (written by the `denoise` job as `voice-clean.flac`). */
+export const AssetCleanVoice = z.object({
+  status: z.enum(['processing', 'ready', 'failed']),
+  /** Model id that produced it (`deepfilternet3`). */
+  model: z.string(),
+  /** Noise attenuation limit in dB it was rendered with (absent = unlimited). */
+  attenLimitDb: z.number().optional(),
+  /** Bumped on every rebuild. */
+  version: z.number().int().nonnegative().default(0),
+})
+export type AssetCleanVoice = z.infer<typeof AssetCleanVoice>
+
 /** Cached subject matte of an asset (written by the `matte` job). */
 export const AssetMatte = z.object({
   status: z.enum(['processing', 'ready', 'failed']),
@@ -561,6 +579,8 @@ export const Asset = z.object({
   scenes: z.array(Us).optional(),
   /** Subject matte from the `matte` job (files `matte.mkv` + `matte-proxy.mp4` next to it). */
   matte: AssetMatte.optional(),
+  /** Clean-voice rendering from the `denoise` job (file `voice-clean.flac` next to it). */
+  cleanVoice: AssetCleanVoice.optional(),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
 })

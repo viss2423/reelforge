@@ -351,6 +351,35 @@ describe('Auto edit flow', () => {
     const stats = applyAutoEdit(store, r, r.variants[1]!)
     expect(stats.clips).toBe(2)
   })
+
+  it('optionally renders Clean voice for talking footage and switches it on in the same step', async () => {
+    const r = await planAutoEdit(ctx(), {
+      target: 30,
+      vibe: 'cinematic',
+      language: 'en',
+      llm: false,
+      cleanVoice: true,
+    })
+    const denoised = host.inputs.filter((i) => i.kind === 'denoise').map((i) => i.assetId)
+    expect(denoised.length).toBeGreaterThan(0)
+    const byId = (a: string | undefined, b: string | undefined) => (a ?? '').localeCompare(b ?? '')
+    expect(r.cleanVoice?.toSorted(byId)).toEqual(denoised.toSorted(byId))
+    applyAutoEdit(store, r, r.variants[0]!)
+    const main = mainOf(project()).filter((c) => c.type === 'video')
+    expect(main.length).toBeGreaterThan(0)
+    for (const c of main) expect(c.type === 'video' && c.audio.cleanVoice).toBe(true)
+    expect(store.getState().history.undoLabel).toBe('Auto edit')
+    // Off by default.
+    host.inputs.length = 0
+    const plain = await planAutoEdit(ctx(), {
+      target: 30,
+      vibe: 'cinematic',
+      language: 'en',
+      llm: false,
+    })
+    expect(plain.cleanVoice).toBeUndefined()
+    expect(host.inputs.some((i) => i.kind === 'denoise')).toBe(false)
+  })
 })
 
 describe('vibe styles and trends', () => {

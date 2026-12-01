@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { llmStatus, warmLlm } from '../../ai/llm/index.ts'
+import { findDfnModel } from '../../ai/denoise/infer.ts'
+import { findShotModel } from '../../ai/shots/transnet.ts'
 import { findParakeet, warmParakeet } from '../../ai/transcribe/parakeet.ts'
 import { activeHwDecode, hwDecodeDisabled } from '../../media/hwdecode.ts'
 import type { AppDeps } from '../deps.ts'
@@ -42,6 +44,11 @@ export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         whisperModels: tools.whisperModels.map((m) => path.basename(m)),
         llm: llmStatus(paths),
         asr: { parakeet: findParakeet(paths.models) !== undefined },
+        // Optional CPU/iGPU models: TransNetV2 shot cuts, DeepFilterNet3 Clean voice.
+        models: {
+          shots: findShotModel(paths) !== undefined,
+          cleanVoice: findDfnModel(paths) !== undefined,
+        },
       },
       jobs: { kinds: queue.kinds, classes: queue.stats() },
       packs: { version: packs.version ?? null, source: packs.snapshot.source },

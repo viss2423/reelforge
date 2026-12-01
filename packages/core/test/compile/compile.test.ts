@@ -886,6 +886,24 @@ describe('audio', () => {
     expect(names(rn)).not.toContain('afftdn')
   })
 
+  it('clean voice plays the rendered speech-enhanced file instead of the asset track', () => {
+    const p = project([main([{ duration: 2_000_000, audio: { cleanVoice: true, denoise: true } }])])
+    const clean = 'C:\\media\\v1\\voice-clean.flac'
+    const plan = compile(
+      p,
+      ctx({ rnnoiseModel: 'C:\\models\\rnnoise\\sh.rnnn', resolveCleanVoice: () => clean }),
+    )
+    expect(plan.args).toContain(clean)
+    // The rendering is already denoised: no second (weaker) denoiser on top.
+    expect(names(plan.filterGraph)).not.toContain('arnndn')
+    // Not ready yet (or turned off): the original track and the user's denoise toggle apply.
+    const fallback = compile(p, ctx({ rnnoiseModel: 'C:\\models\\rnnoise\\sh.rnnn' }))
+    expect(fallback.args).not.toContain(clean)
+    expect(names(fallback.filterGraph)).toContain('arnndn')
+    const off = project([main([{ duration: 2_000_000, audio: { cleanVoice: false } }])])
+    expect(compile(off, ctx({ resolveCleanVoice: () => clean })).args).not.toContain(clean)
+  })
+
   it('crossfades main-track audio across transitions (equal power)', () => {
     const g = compile(
       project([

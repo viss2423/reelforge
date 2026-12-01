@@ -20,6 +20,7 @@ import {
   planFillers,
   planSilence,
   splitScenes,
+  cleanVoice,
   timelineBeats,
   type FlowContext,
 } from '@/editor/panels/ai/flows.ts'
@@ -433,6 +434,56 @@ describe('magic edit', () => {
     expect(summary.beatSynced).toBe(false)
     const ps = reports.map(([p]) => p)
     for (let i = 1; i < ps.length; i++) expect(ps[i]).toBeGreaterThanOrEqual(ps[i - 1]!)
+  })
+})
+
+describe('clean voice', () => {
+  const voiced = () =>
+    s()
+      .project!.tracks.flatMap((t) => t.clips)
+      .filter((c) => 'audio' in c && c.audio.cleanVoice)
+      .map((c) => c.id)
+
+  it('renders each speech asset once on the host and switches the clips in ONE undo step', async () => {
+    const n = await cleanVoice(ctx())
+    expect(n).toBeGreaterThan(0)
+    const jobs = host.inputs.filter((i) => i.kind === 'denoise')
+    expect(new Set(jobs.map((j) => j.assetId)).size).toBe(jobs.length)
+    expect(jobs.every((j) => (j.payload as { assetId: string }).assetId === j.assetId)).toBe(true)
+    expect(voiced()).toHaveLength(n)
+    expect(s().history.undoLabel).toBe('Clean voice')
+    s().undo()
+    expect(voiced()).toEqual([])
+  })
+
+  it('reuses a ready rendering and can target one clip', async () => {
+    const id = s().project!.tracks[0]!.clips[0]!.id
+    const assetId = (s().project!.tracks[0]!.clips[0] as MediaClip).assetId
+    s().setAssets(
+      Object.values(s().assets).map((a) =>
+        a.id === assetId
+          ? { ...a, cleanVoice: { status: 'ready' as const, model: 'deepfilternet3', version: 1 } }
+          : a,
+      ),
+    )
+    host.inputs.length = 0
+    expect(await cleanVoice(ctx(), [id])).toBe(1)
+    expect(voiced()).toEqual([id])
+    expect(host.inputs.filter((i) => i.kind === 'denoise')).toEqual([])
+  })
+
+  it('Quick clean can include it as an optional step (speech clips only)', async () => {
+    const summary = await magicEdit(ctx(), { style, language: 'auto', cleanVoice: true })
+    expect(host.inputs.some((i) => i.kind === 'denoise')).toBe(true)
+    expect(summary.cleanVoice).toBe(voiced().length)
+    expect(voiced().length).toBeGreaterThan(0)
+    expect(s().history.undoLabel).toBe('Quick clean')
+  })
+
+  it('a failed rendering does not fail Quick clean', async () => {
+    host.failNext('model missing')
+    const summary = await magicEdit(ctx(), { style, language: 'auto', cleanVoice: true })
+    expect(summary.captionWords).toBeGreaterThan(0)
   })
 })
 

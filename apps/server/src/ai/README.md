@@ -8,7 +8,8 @@ registers.
 | transcribe | ai       | `{ words, language, model, backend, … }` | `transcript`         |
 | silence    | cpu      | `{ ranges, thresholdDb, … }`             | no                   |
 | beats      | cpu      | `{ bpm, beats, downbeats, engine }`      | `beats`, `downbeats` |
-| scenes     | cpu      | `{ scenes }`                             | `scenes`             |
+| scenes     | cpu      | `{ scenes, engine, fallback? }`          | `scenes`             |
+| denoise    | cpu      | `{ model, cached, seconds, speed }`      | `cleanVoice`         |
 | reframe    | ai       | `{ path, subjects, mode, … }`            | no                   |
 | matte      | ai       | `{ model, provider, frames, fps… }`      | `matte`              |
 | highlights | ai       | `{ variants[{ moments[] }], ranker }`    | no                   |
@@ -21,7 +22,8 @@ Tools and models come from `pnpm bootstrap` (`scripts/setup.mjs`) and live in th
 (`REELFORGE_DATA`, default `~/.reelforge`): `bin/whisper/whisper-cli(.exe)`,
 `models/whisper/ggml-*.bin`, `models/face/yunet.onnx`, `models/rnnoise/*.rnnn`,
 `models/beats/*` (Beat This! + mel filterbank), `models/objects/dfine_s_coco.onnx`,
-`models/saliency/u2netp.onnx`, `models/asr/parakeet-tdt-0.6b-v3-int8/*` (see `scripts/lib/ai-models.ts`), `models/matte/modnet.onnx`.
+`models/saliency/u2netp.onnx`, `models/shots/transnetv2.onnx`,
+`models/denoise/deepfilternet3/*`, `models/asr/parakeet-tdt-0.6b-v3-int8/*` (see `scripts/lib/ai-models.ts`), `models/matte/modnet.onnx`.
 The `matte` job (AI background removal, text behind subject) is documented, with its
 benchmark, in [matte/README.md](matte/README.md).
 
@@ -117,11 +119,97 @@ relative:
   140 ms for CPU. `auto` therefore selects CPU, and `provider: 'dml'` stays available for
   weak CPUs. Frames stream as raw video from FFmpeg (D3D11VA decode with a portable
   fallback, rotation honoured) with backpressure, so memory stays flat on long videos.
-- **scenes**: `scdet` on a 320 px hardware-decoded downscale, with cuts closer than 250 ms
+- **scenes** (fallback engine): `scdet` on a 320 px hardware-decoded downscale, with cuts closer than 250 ms
   merged.
 - **silence**: the threshold is max(-50 dB, speech level − 25 dB). The speech level is
   the 80th percentile of gated 10 ms RMS levels from the same decode, and ranges are padded by
   100 ms on each side.
+
+## Shot boundaries (`scenes`): TransNetV2
+
+**Default engine: TransNetV2** (Souček & Lokoč 2020; MIT), `shots/transnet.ts`, with FFmpeg
+`scdet` as the fallback when the model is missing or fails (`engine: 'scdet'` forces it). The
+cached `scenes` feed Auto edit and highlights (visual segments are cut at shot starts),
+reframe (the camera cuts instead of panning) and "Split at scenes", so all of them now cut on
+real shot changes, including dissolves and fades.
+
+- **Input**: 48×27 RGB frames from the editing proxy (640 px, much cheaper to decode than the
+  original) at the source rate up to 30 fps (60 fps → 30). 100-frame windows, step 50, the
+  middle 50 predictions kept, 25 copies of the first / last frame as padding (the reference
+  `predict_frames`). Decode overlaps inference (one window in flight).
+- **Post-processing**: the reference uses only the cut head (> 0.5). We also use the
+  transition head: a frame belongs to a transition if either head is > 0.5, runs closer than 8
+  frames merge (a fade through black is one transition), a run counts if the cut head fired or
+  the transition head held ≥ 2 frames, and the new shot starts on the first frame after the run.
+  This catches dissolves whose cut-head peak is below 0.5.
+- **Provider**: DirectML by default on Windows, under a _shared_ iGPU lease (`ai/gpu.ts`): it
+  overlaps LLM requests (31 MB of weights, nothing to unload) but waits for exclusive jobs
+  (matting, whisper on the GPU). CPU elsewhere, or with `REELFORGE_SHOTS_PROVIDER=cpu` /
+  payload `provider: 'cpu'`. A DirectML load failure falls back to the CPU.
+
+Benchmark (`bench/shots.ts`). Synthetic reel, 40 s at 25 fps with exact ground truth: 12
+shots built from Sintel / Tears of Steel stills with Ken Burns moves plus two real single-shot
+takes; 5 hard cuts, 3 dissolves, 2 fades through black, 1 wipe; distractors that are _not_
+cuts: a 2-frame camera flash, a whip pan and a strobe. Match tolerance ±2 frames (gradual
+transitions: anywhere inside the transition ±2 frames). Host heavily loaded by other builds
+(CPU 90 %+, a vite build running), so the times are pessimistic:
+
+| engine         | precision | recall | F1   | missed                           | false cuts                    | speed (decode + inference) |
+| -------------- | --------- | ------ | ---- | -------------------------------- | ----------------------------- | -------------------------- |
+| scdet          | 0.47      | 0.54   | 0.50 | 3 dissolves/fades, 1 wipe, 1 cut | 8 (flash, every strobe flash) | 3 s (≈ 340 frames/s)       |
+| TransNetV2 CPU | 1.00      | 0.92   | 0.96 | the wipe                         | 0                             | 11–18 frames/s             |
+| TransNetV2 DML | 1.00      | 0.92   | 0.96 | the wipe                         | 0                             | 24–62 frames/s             |
+
+Real footage: Tears of Steel (60 s, hard cuts only): both engines give the identical 12 cuts.
+Sintel trailer (52 s, many dissolves and fades to titles): scdet finds 6, TransNetV2 18; I
+checked every extra one frame by frame: 17 are real transitions scdet missed (dissolves, fades
+to/from black, title cards), 1 is a false cut (19.58 s, a figure running through a dark alley).
+
+Speed: inference alone is ≈ 2.4 s per 100-frame window on 4 CPU threads (3D convolutions;
+rewriting them as 2D convolutions made no difference) and ≈ 0.3 s on DirectML (160 frames/s),
+so a 60 s clip takes ≈ 10–25 s on DirectML and about real time on the CPU. That is slower
+than scdet but runs once per asset (cached) and in parallel with transcription in Auto edit.
+
+## Clean voice (`denoise`): DeepFilterNet3
+
+**DeepFilterNet3** (Schröter et al., INTERSPEECH 2023; MIT OR Apache-2.0), the three official
+ONNX graphs from the project's release archive (`enc`, `erb_dec`, `df_dec`, 2.2 M parameters,
+48 kHz full band). The signal processing around them (Vorbis-window STFT 960/480, ERB and
+complex features with exponential normalisation, ERB gains, the 5-tap complex deep filter,
+overlap-add, delay compensation) is ported from libDF to TypeScript (`denoise/dfn.ts`, with a
+mixed-radix FFT for 960 points in `denoise/fft.ts`). It runs entirely in a worker thread
+(`denoise/worker.ts`), so the server stays responsive.
+
+- **Non-destructive**: the job renders `voice-clean.flac` (mono, 48 kHz) next to the original
+  and records `asset.cleanVoice`. Clips opt in with `audio.cleanVoice`; the export plays the
+  rendering instead of the asset's track (`CompileContext.resolveCleanVoice`) and skips the
+  RNNoise denoise on top. Turning the switch off (or undo) restores the original; without a
+  ready rendering the original plays. The editor preview still plays the original track (as it
+  already does for the RNNoise denoise and voice enhance).
+- **Where**: AI → Clean audio → _Clean voice_, the clip's Voice & mix section, and optionally
+  inside Quick clean and Auto edit (on when the model is installed; applied to clips with
+  speech only; a failed rendering never fails the edit).
+- **Accuracy of the port**: compared with the reference pipeline (libdf 0.5.6 Python bindings
+  for the DSP + onnxruntime with the same graphs, following `df/enhance.py`): run as one block
+  the output matches to 1.6e-6 (111 dB SNR of the difference). Long files run in 30 s blocks
+  that re-read 3 s of history (the graphs reset their GRU state on every run): 29–30 dB from the
+  single-block result at a 7–10 s block size, and identical at the default 30 s block on a 20 s
+  test. `test/ai/denoise.test.ts` checks 48 reference samples.
+- **Quality**: 20 s of real speech mixed with pink noise, 120 Hz hum and clatter at 5 dB SNR:
+  SI-SDR 5.4 dB → 13.6 dB (identical to the reference).
+- **Speed** on the loaded host: DSP 0.06× realtime, the whole job 0.27–0.32× realtime (20 s
+  of audio in 5.4–6.4 s); the published 0.017 RTF is for an idle 4-thread CPU.
+
+## Shot tagging (SigLIP2): measured, not shipped
+
+SigLIP2-base (Apache-2.0) zero-shot shot tags were evaluated for Auto edit ranking. On this
+host the vision tower costs **505–535 ms per 224 px frame** with the int8 ONNX export (811 ms
+fp32) on 4 CPU threads, and 141 ms on DirectML (fp32, batch 8) — about 10× the research
+estimate. One frame per shot (or per 3 s of a long take) adds 5–12 s of CPU per minute of
+footage, competing with Parakeet ASR, which is already the CPU bottleneck of Auto edit; on
+DirectML it would contend with the LLM. It also needs a 94–372 MB download and label
+embeddings computed offline with the 283 MB text tower and its Gemma tokenizer. Not worth it
+until ASR leaves the CPU free or a smaller tagger (MobileCLIP-class) is evaluated.
 
 ## Neural beat tracking (`beats`)
 

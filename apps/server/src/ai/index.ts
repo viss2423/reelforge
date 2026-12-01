@@ -7,6 +7,7 @@
  * | silence    | cpu      | silence.ts           |
  * | beats      | cpu      | beats/index.ts       |
  * | scenes     | cpu      | scenes.ts            |
+ * | denoise    | cpu      | denoise/index.ts     |
  * | reframe    | ai       | reframe/index.ts     |
  * | matte      | ai       | matte/index.ts       |
  * | highlights | ai       | llm/jobs.ts          |
@@ -22,6 +23,7 @@
  */
 import type { JobDefinition } from '../contracts.ts'
 import { beatsJob } from './beats/index.ts'
+import { denoiseJob } from './denoise/index.ts'
 import { matteJob } from './matte/index.ts'
 import { reframeJob } from './reframe/index.ts'
 import { scenesJob } from './scenes.ts'
@@ -41,6 +43,7 @@ export const aiJobs: JobDefinition[] = [
   silenceJob,
   beatsJob,
   scenesJob,
+  denoiseJob,
   reframeJob,
   exclusiveAi(matteJob),
   ...llmJobs,

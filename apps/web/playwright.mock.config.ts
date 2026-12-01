@@ -22,6 +22,7 @@ export default defineConfig({
     'trending.spec.ts',
     'autoedit.spec.ts',
     'pro.spec.ts',
+    'clean-voice.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,

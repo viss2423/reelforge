@@ -55,6 +55,8 @@ type Bus = 'voice' | 'duck' | 'other'
 interface AudioItem {
   clip: MediaClip | AudioClip
   path: string
+  /** `path` is the asset's clean-voice rendering (audio only, already denoised). */
+  clean: boolean
   win: ClipWindow
   /** Clip length in frames (before windowing). */
   frames: number
@@ -75,17 +77,18 @@ function collect(
 ): AudioItem[] {
   const { ctx, fps } = env
   const out: AudioItem[] = []
-  const audible = (c: MediaClip | AudioClip): string | undefined => {
+  const audible = (c: MediaClip | AudioClip): { path: string; clean: boolean } | undefined => {
     const a = ctx.assets[c.assetId]
     if (!a || !a.hasAudio || c.audio.muted || c.audio.volume <= 0) return undefined
     if (c.type === 'image') return undefined
-    return a.path
+    const clean = c.audio.cleanVoice ? ctx.resolveCleanVoice?.(c.assetId) : undefined
+    return clean ? { path: clean, clean: true } : { path: a.path, clean: false }
   }
   if (layout.track && !layout.track.muted) {
     const items = layout.items
     for (const [i, item] of items.entries()) {
-      const path = audible(item.clip)
-      if (!path) continue
+      const src = audible(item.clip)
+      if (!src) continue
       const span = { start: usToFrame(item.start, fps), end: usToFrame(item.end, fps) }
       const win = clipWindow(span, window)
       if (!win) continue
@@ -96,7 +99,7 @@ function collect(
       const xOut = next && next.overlap > 0 ? span.end - usToFrame(next.start, fps) : 0
       out.push({
         clip: item.clip,
-        path,
+        ...src,
         win,
         frames: span.end - span.start,
         xIn,
@@ -109,8 +112,8 @@ function collect(
     if (track.muted || (track.kind !== 'overlay' && track.kind !== 'audio')) continue
     for (const clip of track.clips) {
       if (clip.type !== 'video' && clip.type !== 'audio') continue
-      const path = audible(clip)
-      if (!path) continue
+      const src = audible(clip)
+      if (!src) continue
       const span = frameSpan(clip.start, clip.duration, fps)
       const win = clipWindow(span, window)
       if (!win) continue
@@ -122,7 +125,7 @@ function collect(
               ? 'voice'
               : 'other'
           : 'voice'
-      out.push({ clip, path, win, frames: span.end - span.start, xIn: 0, xOut: 0, bus })
+      out.push({ clip, ...src, win, frames: span.end - span.start, xIn: 0, xOut: 0, bus })
     }
   }
   return out
@@ -180,7 +183,7 @@ function clipChain(env: AudioEnv, item: AudioItem, windowStart: number): string 
   )
   const reverse = media && clip.reverse
   const spec: InputSpec =
-    env.analysis || reverse || !media
+    env.analysis || reverse || !media || item.clean
       ? { path: item.path, seek: sw.start, duration: sw.span + SOURCE_MARGIN_US, audioOnly: true }
       : {
           path: item.path,
@@ -198,7 +201,8 @@ function clipChain(env: AudioEnv, item: AudioItem, windowStart: number): string 
     'asetpts=PTS-STARTPTS',
     filter('atrim', { end: sw.span / 1e6 }),
     reverse ? 'areverse' : undefined,
-    a.denoise
+    // The clean-voice rendering is already denoised (by a far stronger model).
+    a.denoise && !item.clean
       ? ctx.rnnoiseModel
         ? filter('arnndn', { m: ctx.rnnoiseModel.replaceAll('\\', '/') })
         : 'afftdn=nf=-25:tn=1'

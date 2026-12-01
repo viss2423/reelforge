@@ -76,6 +76,8 @@ export const SystemInfo = z.looseObject({
     .optional(),
   /** Parakeet speech recognition (CPU) is installed. */
   parakeet: z.boolean().optional(),
+  /** Optional models: TransNetV2 shot detection, DeepFilterNet3 Clean voice. */
+  aiModels: z.looseObject({ shots: z.boolean(), cleanVoice: z.boolean() }).optional(),
   disk: z.looseObject({ free: z.number(), total: z.number() }).optional(),
   urls: z.array(z.string()).optional(),
   tailscale: z
@@ -107,6 +109,7 @@ export const SystemWire = z.looseObject({
         })
         .optional(),
       asr: z.looseObject({ parakeet: z.boolean() }).optional(),
+      models: z.looseObject({ shots: z.boolean(), cleanVoice: z.boolean() }).optional(),
     })
     .optional(),
   urls: z.array(z.string()).optional(),

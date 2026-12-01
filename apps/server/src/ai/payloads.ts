@@ -42,8 +42,12 @@ export const BeatsPayloadSchema = z.object({
 
 export const ScenesPayloadSchema = z.object({
   assetId: AssetId,
+  /** 'auto' (default): TransNetV2 when installed, else FFmpeg scdet. */
+  engine: z.enum(['auto', 'transnet', 'scdet']).optional(),
   /** scdet threshold in percent (FFmpeg default 10). */
   threshold: z.number().min(1).max(100).optional(),
+  /** TransNetV2 execution provider (default: DirectML on Windows, shared GPU lease). */
+  provider: z.enum(['auto', 'cpu', 'dml']).optional(),
 })
 
 export const ReframePayloadSchema = z.object({
@@ -65,6 +69,17 @@ export const MattePayloadSchema = z.object({
   /** ONNX execution provider (default: DirectML on Windows when it loads, else CPU). */
   provider: z.enum(['auto', 'cpu', 'dml']).optional(),
   /** Recompute even if a matte from the same model is cached. */
+  force: z.boolean().optional(),
+})
+
+export const DenoisePayloadSchema = z.object({
+  assetId: AssetId,
+  /**
+   * Maximum noise attenuation in dB (keeps some room tone; e.g. 24). Absent = the model's
+   * full suppression.
+   */
+  attenLimitDb: z.number().min(6).max(100).optional(),
+  /** Re-render even if a clean-voice file with the same settings exists. */
   force: z.boolean().optional(),
 })
 
