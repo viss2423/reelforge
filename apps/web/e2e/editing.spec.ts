@@ -305,8 +305,9 @@ test.describe('timeline pro edits', () => {
     const touch = isTouch(page)
     const m0 = await clipBox(page, 'm0')
     const tx = await clipBox(page, 'tx')
-    // From the (empty) audio lane under m0 up-right across m0, m1 and the text clip.
-    const start: [number, number] = [m0.x + 70, m0.y + m0.height + 22]
+    // Start in the gutter above the Add audio button so the drag begins on the timeline.
+    const audio = (await page.getByTestId('timeline-add-audio').boundingBox())!
+    const start: [number, number] = [m0.x + 70, audio.y - 2]
     const end: [number, number] = [m0.x + 270, tx.y + tx.height / 2]
     if (touch) {
       const p = pointer(page, true)
