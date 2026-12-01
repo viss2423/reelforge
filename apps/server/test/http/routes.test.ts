@@ -80,6 +80,25 @@ const definitions: JobDefinition[] = [
         gates.set(ctx.job.id, () => resolve(undefined))
       }),
   },
+  {
+    // A cover render that is still writing when its project goes: it honours the abort, but
+    // only after a delay, and writes its file on the way out (like FFmpeg flushing).
+    kind: 'cover',
+    resource: 'cpu',
+    defaultPriority: 20,
+    handler: (ctx) =>
+      new Promise((_resolve, reject) => {
+        gates.set(ctx.job.id, () => undefined)
+        ctx.signal.addEventListener('abort', () => {
+          setTimeout(() => {
+            void writeFile(coverFile(ctx.paths, ctx.job.projectId!), 'late').then(
+              () => reject(ctx.signal.reason as Error),
+              reject,
+            )
+          }, 50)
+        })
+      }),
+  },
 ]
 
 describe('REST API', () => {
@@ -311,6 +330,61 @@ describe('REST API', () => {
           .statusCode,
       ).toBe(304)
       expect((await api('GET', '/api/projects/p_missing/ass')).statusCode).toBe(404)
+    })
+
+    it('deleting a project removes its covers, jobs and exports but keeps shared assets', async () => {
+      const asset = await addAsset(randomBytes(64), { duration: 5_000_000 })
+      const doomed = (
+        await api('POST', '/api/projects', { name: 'Doomed', assetIds: [asset.id] })
+      ).json() as Project
+      const kept = (await api('POST', '/api/projects', { name: 'Kept' })).json() as Project
+      await mkdir(path.join(h.paths.root, 'covers'), { recursive: true })
+      for (const p of [doomed, kept]) {
+        await writeFile(coverFile(h.paths, p.id), 'jpg')
+        await writeFile(coverFile(h.paths, p.id, true), 'jpg')
+      }
+      // A finished export of each project, then a cover render of the doomed one still running.
+      const exportOf = async (p: Project): Promise<Job> => {
+        const job = (
+          await api('POST', '/api/jobs', { kind: 'export', projectId: p.id })
+        ).json() as Job
+        await waitFor(() => gates.has(job.id))
+        gates.get(job.id)!()
+        await waitFor(() => h.store.getJob(job.id)?.status === 'done')
+        return job
+      }
+      const doomedExport = await exportOf(doomed)
+      const keptExport = await exportOf(kept)
+      const cover = (
+        await api('POST', '/api/jobs', { kind: 'cover', projectId: doomed.id })
+      ).json() as Job
+      await waitFor(() => gates.has(cover.id))
+      const exists = (f: string) =>
+        readFile(f).then(
+          () => true,
+          () => false,
+        )
+      expect(await exists(exportFile(h.paths, doomedExport.id))).toBe(true)
+
+      expect((await api('DELETE', `/api/projects/${doomed.id}`)).statusCode).toBe(204)
+      await h.queue.idle()
+      await delay(100)
+
+      // Nothing of the deleted project is left: not its row, files, job rows or the late write.
+      expect(h.store.getProject(doomed.id)).toBeUndefined()
+      expect(await exists(coverFile(h.paths, doomed.id))).toBe(false)
+      expect(await exists(coverFile(h.paths, doomed.id, true))).toBe(false)
+      expect(await exists(exportFile(h.paths, doomedExport.id))).toBe(false)
+      expect(h.store.listJobs({ projectId: doomed.id })).toEqual([])
+      expect(h.store.getJob(cover.id)).toBeUndefined()
+      expect((await api('GET', `/api/jobs/${doomedExport.id}`)).statusCode).toBe(404)
+      // The other project and the shared media library are untouched.
+      expect(await exists(coverFile(h.paths, kept.id))).toBe(true)
+      expect(await exists(coverFile(h.paths, kept.id, true))).toBe(true)
+      expect(await exists(exportFile(h.paths, keptExport.id))).toBe(true)
+      expect(h.store.listJobs({ projectId: kept.id }).map((j) => j.id)).toEqual([keptExport.id])
+      expect(h.store.getAsset(asset.id)).toBeDefined()
+      expect(await exists(assetFile(h.paths, asset, 'original'))).toBe(true)
     })
 
     it('serves the rendered cover and lists its time on the project', async () => {
@@ -708,7 +782,7 @@ describe('REST API', () => {
         memory: { total: expect.any(Number) },
         disk: { free: expect.any(Number), total: expect.any(Number) },
         toolchain: { ffmpegVersion: '9.0.2', hwEncoders: {} },
-        jobs: { kinds: ['export', 'probe'], classes: { 'gpu-encode': { limit: 1 } } },
+        jobs: { kinds: ['export', 'probe', 'cover'], classes: { 'gpu-encode': { limit: 1 } } },
         packs: { version: '2026.11.7', source: 'bundled' },
         urls: ['https://192.168.1.10:8443', 'https://localhost:8443'],
         tailscale: { installed: false },

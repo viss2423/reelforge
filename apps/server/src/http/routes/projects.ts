@@ -12,10 +12,11 @@ import {
   type Asset,
 } from '@reelforge/core'
 import { statSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { RevisionConflictError } from '../../contracts.ts'
-import { coverFile } from '../../paths.ts'
+import { coverFile, exportFile } from '../../paths.ts'
 import type { PacksService } from '../../packs/service.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -51,7 +52,7 @@ const loadAssets = (deps: AppDeps, ids: readonly string[]): Asset[] =>
   })
 
 export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
-  const { store, packs, bus } = deps
+  const { store, packs, bus, queue } = deps
 
   const getProject = (id: string): Project => {
     const project = store.getProject(id)
@@ -141,10 +142,19 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     return { revision }
   })
 
+  // Deleting a project removes everything that exists only for it: its jobs (cancelled first,
+  // so a running export or cover can't write after the cleanup), their rows, export MP4s and the
+  // rendered cover. Assets stay: they are the host-wide media library other projects share.
   app.delete('/api/projects/:id', async (req, reply) => {
     const { id } = parse(IdParams, req.params)
     getProject(id)
+    await queue.cancelWhereSettled((job) => job.projectId === id)
     store.deleteProject(id)
+    const files = [coverFile(deps.paths, id), coverFile(deps.paths, id, true)]
+    for (const job of store.deleteProjectJobs(id))
+      if (job.kind === 'export') files.push(exportFile(deps.paths, job.id))
+    // Cancelled FFmpeg processes may hold files open for a moment (Windows): retry briefly.
+    await Promise.all(files.map((f) => rm(f, { force: true, maxRetries: 10, retryDelay: 100 })))
     return reply.code(204).send()
   })
 
