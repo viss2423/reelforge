@@ -360,8 +360,12 @@ test('Trending: last-updated line, platform badges; Settings shows each source鈥
 }) => {
   const calls = await mockApi(page)
   await page.goto('/trending')
-  // Newest successful source fetch (TikTok, 5 minutes ago) and the sources answering.
-  await expect(page.getByTestId('trends-freshness')).toHaveText(/Last updated 5m ago 路 3 sources/)
+  // The newest of the daily run (the mock's generatedAt, set when the spec loaded) and the
+  // sources' last successful fetches, and how many sources answer (Google Trends, Deezer,
+  // TikTok). The mock's times age while the suite runs, hence the tolerant age.
+  await expect(page.getByTestId('trends-freshness')).toHaveText(
+    /^Last updated (just now|\d+m ago) 路 3 sources$/,
+  )
   const topics = page.getByTestId('trend-topics')
   await expect(topics.getByTestId('trend-platform').first()).toHaveText('Rising on X')
   const sound = page.getByTestId('trend-sounds').getByTestId('trend-platform')
@@ -374,7 +378,7 @@ test('Trending: last-updated line, platform badges; Settings shows each source鈥
   const tiktok = page.getByTestId('trend-source-tiktok-songs')
   await expect(tiktok).toHaveAttribute('data-state', 'ok')
   await expect(tiktok.getByTestId('trend-source-status')).toHaveText(
-    /Updated 5 minutes ago 路 20 items/,
+    /^Updated \d+ minutes ago 路 20 items$/,
   )
   await expect(tiktok).toContainText('TikTok')
   await expect(tiktok).toContainText('terms forbid scraping')
