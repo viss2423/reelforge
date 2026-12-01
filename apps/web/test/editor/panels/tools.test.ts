@@ -228,6 +228,25 @@ describe('activateTool', () => {
     expect(toasts.plain).toHaveBeenCalledWith('Add a video or photo to start editing')
   })
 
+  it('Text inserts a text clip at the playhead in one tap and opens its sheet (one undo step)', () => {
+    const text = ROOT_TOOLS.find((t) => t.id === 'text')!
+    const texts = () =>
+      s()
+        .project!.tracks.flatMap((t) => t.clips)
+        .filter((c) => c.type === 'text')
+    const before = texts().length
+    s().setPlayhead(sec(2))
+    activateTool(text, store)
+    const added = texts().find((c) => !['txt'].includes(c.id))!
+    expect(texts()).toHaveLength(before + 1)
+    expect(added).toMatchObject({ start: sec(2), text: 'Your text' })
+    expect(s()).toMatchObject({ activePanel: CLIP_PANEL.text, activeTool: 'text' })
+    expect(s().selection.clipIds).toEqual([added.id])
+    expect(s().history.undoLabel).toBe('Add text')
+    s().undo()
+    expect(texts()).toHaveLength(before)
+  })
+
   it('Split splits the selection at the playhead', () => {
     s().select(['v2'])
     s().setPlayhead(sec(3))
