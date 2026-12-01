@@ -446,6 +446,10 @@ test.describe('trending sounds', () => {
   test('preview with my reel, match cuts, export without music', async ({ page }) => {
     const mock = await mockApi(page)
     await openAudioPanel(page)
+    test.skip(
+      !(await page.evaluate(() => typeof AudioContext !== 'undefined')),
+      'in-editor preview requires Web Audio',
+    )
     const row = page.getByTestId('trending-sound').first()
     await row.getByTestId('preview-sound').click()
     await expect(row.getByTestId('sound-previewing')).toBeVisible()
@@ -470,11 +474,29 @@ test.describe('trending sounds', () => {
   test('a sound without an official preview offers the closest free match', async ({ page }) => {
     const mock = await mockApi(page)
     await openAudioPanel(page)
+    test.skip(
+      !(await page.evaluate(() => typeof AudioContext !== 'undefined')),
+      'in-editor preview requires Web Audio',
+    )
     const row = page.getByTestId('trending-sound').nth(1)
     await row.getByTestId('preview-sound').click()
     await expect(row.getByTestId('no-preview')).toBeVisible()
     await row.getByRole('button', { name: 'Use the closest free match' }).click()
     await expect.poll(() => mock.imports.length).toBe(1)
+    expect(mock.previews).toHaveLength(0)
+  })
+
+  test('a browser without Web Audio offers the provider link instead of in-editor preview', async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(globalThis, 'AudioContext', { value: undefined }),
+    )
+    const mock = await mockApi(page)
+    await openAudioPanel(page)
+    const row = page.getByTestId('trending-sound').first()
+    await expect(row.getByTestId('preview-sound')).toHaveCount(0)
+    await expect(row.getByTestId('listen-sound')).toHaveAttribute('href', trends.sounds[0]!.link)
     expect(mock.previews).toHaveLength(0)
   })
 

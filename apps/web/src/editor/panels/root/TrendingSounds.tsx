@@ -52,6 +52,7 @@ const same = (a: { title: string; artist?: string | undefined } | undefined, b: 
 export function TrendingSounds({ compact = false }: { compact?: boolean }) {
   const trends = useTrends()
   const sounds = (trends.data?.sounds ?? []).slice(0, compact ? 3 : MAX_SOUNDS)
+  const previewEnabled = trends.data?.soundPreview === true && typeof AudioContext !== 'undefined'
   if (trends.isPending) return null
   return (
     <Section title="Trending today">
@@ -64,7 +65,7 @@ export function TrendingSounds({ compact = false }: { compact?: boolean }) {
               key={`${s.title}|${s.artist ?? ''}`}
               sound={s}
               compact={compact}
-              previewEnabled={trends.data?.soundPreview === true}
+              previewEnabled={previewEnabled}
             />
           ))}
         </ul>
