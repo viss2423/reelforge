@@ -36,7 +36,7 @@ function Timecode() {
   return (
     <span className="text-small whitespace-nowrap text-muted tabular-nums" data-testid="timecode">
       <span className="text-fg">{formatTimecode(t, false)}</span>
-      <span className="text-subtle"> / </span>
+      <span className="text-muted"> / </span>
       {formatTimecode(total, false)}
     </span>
   )
