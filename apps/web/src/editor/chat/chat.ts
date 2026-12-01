@@ -401,10 +401,10 @@ const applyIntents = async (
         }
         if (track.asset.duration) store.getState().upsertAsset(track.asset)
         else notes.push('The new track is still being processed')
-      } else notes.push('No other matching royalty-free track was found')
+      } else notes.push('The music stays: no other matching royalty-free track was found')
     } catch (err) {
       if (ctx.signal.aborted) throw err
-      notes.push('The music library is not reachable right now')
+      notes.push('The music stays: the music library is not reachable right now')
     }
   }
 
@@ -509,8 +509,11 @@ const applyIntents = async (
   if (track && musicMood) markLookMusic(intents, musicMood)
   const undo =
     JSON.stringify(inverse).length <= MAX_UNDO_BYTES ? (clone(inverse) as unknown[]) : undefined
-  return message('assistant', summary(intents), {
-    changes: [...lines, ...notes.filter((n) => !n.startsWith('Ask:'))].slice(0, 40),
+  // Things that did not happen ("no other track found") go in the text, not the change list.
+  const misses = notes.filter((n) => !n.startsWith('Ask:'))
+  const text = misses.length ? `${summary(intents)} ${misses.join('. ')}.` : summary(intents)
+  return message('assistant', text, {
+    changes: lines.slice(0, 40),
     intents: intents as unknown as Record<string, unknown>[],
     label,
     ...(undo ? { undo } : {}),
