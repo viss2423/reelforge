@@ -412,6 +412,14 @@ test.describe('CapCut-style shortcuts', () => {
     expect(added.start).toBeGreaterThan(0)
     await page.keyboard.type('Hi')
     await expect.poll(() => texts().find((c) => c.id === added.id)).toMatchObject({ text: 'Hi' })
+    await page.keyboard.press('Escape')
+    const undo = page.getByRole('button', { name: /^Undo/ })
+    await undo.click()
+    await expect
+      .poll(() => texts().find((c) => c.id === added.id))
+      .toMatchObject({ text: 'Your text' })
+    await undo.click()
+    await expect.poll(() => texts().some((c) => c.id === added.id)).toBe(false)
   })
 
   test('an empty audio track shows "+ Add audio" under the main track, which opens Audio', async ({

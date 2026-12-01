@@ -173,11 +173,23 @@ export function Sheet({
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // Focus management + Escape.
+  // Capture the opener before children can focus their own controls.
+  useLayoutEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && !panelRef.current?.contains(active))
+      restoreFocus.current = active
+  }, [open])
+
   useEffect(() => {
     if (!open) return
-    restoreFocus.current = document.activeElement as HTMLElement | null
-    panelRef.current?.focus({ preventScroll: true })
+    if (!panelRef.current?.contains(document.activeElement))
+      panelRef.current?.focus({ preventScroll: true })
+    return () => restoreFocus.current?.focus?.({ preventScroll: true })
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && dismissible) {
         e.stopPropagation()
@@ -185,10 +197,7 @@ export function Sheet({
       }
     }
     document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      restoreFocus.current?.focus?.({ preventScroll: true })
-    }
+    return () => document.removeEventListener('keydown', onKey)
   }, [open, dismissible, onClose])
 
   if (!mounted) return null

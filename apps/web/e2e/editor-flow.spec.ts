@@ -5,10 +5,10 @@
  *
  * Steps share one project, so they run serially; each test re-opens it by id.
  */
-import { readFile } from 'node:fs/promises'
 import type { TestInfo } from '@playwright/test'
 import { createProject, expect, openMediaLibrary, test } from './fixtures.ts'
 import { SAMPLE_SECONDS, SAMPLE_VIDEO } from './env.ts'
+import { mp4Fixture } from './media-fixture.ts'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -20,11 +20,7 @@ test.describe.configure({ mode: 'serial' })
  */
 const sampleName = (info: TestInfo, tag: string): string =>
   `${tag}-${info.project.name.replace(/\W+/g, '-').toLowerCase()}-r${info.retry}.mp4`
-const sampleFile = async (name: string) => ({
-  name,
-  mimeType: 'video/mp4',
-  buffer: await readFile(SAMPLE_VIDEO),
-})
+const sampleFile = (name: string) => mp4Fixture(SAMPLE_VIDEO, name)
 
 let projectId = ''
 

@@ -109,6 +109,9 @@ const config: UserConfig = {
     },
   },
   build: {
+    ...(process.env.RF_E2E_WEB_DIST
+      ? { outDir: process.env.RF_E2E_WEB_DIST, emptyOutDir: true }
+      : {}),
     target: 'es2023',
     sourcemap: true,
     reportCompressedSize: true,

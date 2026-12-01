@@ -6,7 +6,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
-import { softwareGl } from './e2e/env.ts'
+import { E2E_WEB_DIST, softwareGl } from './e2e/env.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.RF_E2E_UI_PORT ?? 4174)
@@ -56,5 +56,6 @@ export default defineConfig({
     timeout: 240_000,
     stdout: 'pipe',
     stderr: 'pipe',
+    env: { RF_E2E_WEB_DIST: E2E_WEB_DIST },
   },
 })

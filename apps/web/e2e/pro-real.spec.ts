@@ -6,12 +6,12 @@
  *
  * Steps share one project, so they run serially; each re-opens it by id.
  */
-import { readFile } from 'node:fs/promises'
 import type { Page, TestInfo } from '@playwright/test'
 import type { MediaClip, Project, Word } from '@reelforge/core'
 import { openTool } from './dock.ts'
 import { SAMPLE_VIDEO } from './env.ts'
 import { createProject, expect, openMediaLibrary, test } from './fixtures.ts'
+import { mp4Fixture } from './media-fixture.ts'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -41,11 +41,9 @@ test('set up: a clip on the timeline with a transcript', async ({ pairedPage: pa
   projectId = await createProject(page)
   deviceId = (await page.evaluate(() => localStorage.getItem('rf.deviceId'))) ?? 'e2e'
   const library = await openMediaLibrary(page)
-  await library.getByTestId('library-upload').setInputFiles({
-    name: name(info),
-    mimeType: 'video/mp4',
-    buffer: await readFile(SAMPLE_VIDEO),
-  })
+  await library
+    .getByTestId('library-upload')
+    .setInputFiles(await mp4Fixture(SAMPLE_VIDEO, name(info)))
   const tile = library.getByRole('button', { name: `Add ${name(info)} to timeline` })
   await expect(tile).toHaveAttribute('data-ready', 'true', { timeout: 60_000 })
   await tile.click()

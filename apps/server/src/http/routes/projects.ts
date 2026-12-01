@@ -180,21 +180,21 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const { id } = parse(IdParams, req.params)
     const q = parse(DeleteQuery, req.query)
     getProject(id)
-    await queue.cancelWhereSettled((job) => job.projectId === id)
     const unused =
       q.media === 'unused'
         ? [...store.assetUsage()].filter(([, users]) => users.length === 1 && users[0]?.id === id)
         : []
     store.deleteProject(id)
-    const files = [coverFile(deps.paths, id), coverFile(deps.paths, id, true)]
-    for (const job of store.deleteProjectJobs(id))
-      if (job.kind === 'export') files.push(exportFile(deps.paths, job.id))
-    // Cancelled FFmpeg processes may hold files open for a moment (Windows): retry briefly.
+    const cleanup = queue
+      .cancelWhereSettled((job) => job.projectId === id)
+      .then(async () => {
+        const files = [coverFile(deps.paths, id), coverFile(deps.paths, id, true)]
+        for (const job of store.deleteProjectJobs(id))
+          if (job.kind === 'export') files.push(exportFile(deps.paths, job.id))
+        await Promise.all(files.map((file) => rm(file, { force: true })))
+      })
     // Remove the unused media records before yielding, while this usage snapshot is current.
-    await Promise.all([
-      ...unused.map(([assetId]) => removeAsset(deps, assetId)),
-      ...files.map((f) => rm(f, { force: true, maxRetries: 10, retryDelay: 100 })),
-    ])
+    await Promise.all([cleanup, ...unused.map(([assetId]) => removeAsset(deps, assetId))])
     return reply.code(204).send()
   })
 

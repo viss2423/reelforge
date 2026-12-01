@@ -13,7 +13,7 @@
  * Chromium projects only: Playwright's WebKit on Windows has no AudioContext/WebCodecs, so
  * the iPhone project gets the editor smoke test at the bottom instead.
  */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
@@ -23,6 +23,7 @@ import type { Clip, Job, Project, Track } from '@reelforge/core'
 import { openTool } from './dock.ts'
 import { FLOW_MEDIA } from './env.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
+import { mp4Fixture } from './media-fixture.ts'
 import { brightFraction, grayFrameAt, grayPng, integratedLoudness, probe } from './media.ts'
 import { isTouch, pointer } from './pointer.ts'
 import { aiUnavailable } from './tools.ts'
@@ -91,16 +92,10 @@ const unique = (info: TestInfo, base: string): string => {
   return `${path.basename(base, ext)}-${tag}${ext}`
 }
 
-const fileFor = async (file: string, name: string, mimeType: string) => ({
-  name,
-  mimeType,
-  buffer: await readFile(file),
-})
-
 /** Uploads through the media library and waits until the host has probed and proxied it. */
 const uploadMedia = async (page: Page, file: string, name: string) => {
   const library = await openMediaLibrary(page)
-  await library.getByTestId('library-upload').setInputFiles(await fileFor(file, name, 'video/mp4'))
+  await library.getByTestId('library-upload').setInputFiles(await mp4Fixture(file, name))
   const tile = library.getByRole('button', { name: `Add ${name} to timeline` })
   await expect(tile).toHaveAttribute('data-ready', 'true', { timeout: 60_000 })
   await expect(tile).toHaveAttribute('data-proxy', 'ready', { timeout: 90_000 })
@@ -317,7 +312,7 @@ test.describe('full flow on real media', () => {
       await page.getByRole('tab', { name: 'Mine' }).click()
       await page
         .getByTestId('upload-music')
-        .setInputFiles(await fileFor(FLOW_MEDIA.music, names.music, 'audio/mp4'))
+        .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, names.music, 'audio/mp4'))
       await until(
         page,
         id,

@@ -16,7 +16,15 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
-import { BASE_URL, E2E_DATA, E2E_PAIR_CODE, HTTPS_PORT, HTTP_PORT, softwareGl } from './e2e/env.ts'
+import {
+  BASE_URL,
+  E2E_DATA,
+  E2E_PAIR_CODE,
+  E2E_WEB_DIST,
+  HTTPS_PORT,
+  HTTP_PORT,
+  softwareGl,
+} from './e2e/env.ts'
 import { linkTools } from './e2e/tools.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -72,7 +80,8 @@ export default defineConfig({
       REELFORGE_DATA: E2E_DATA,
       REELFORGE_HTTPS_PORT: String(HTTPS_PORT),
       REELFORGE_HTTP_PORT: String(HTTP_PORT),
-      REELFORGE_WEB_DIST: path.join(here, 'dist'),
+      REELFORGE_WEB_DIST: E2E_WEB_DIST,
+      RF_E2E_WEB_DIST: E2E_WEB_DIST,
       REELFORGE_TEST_PAIR_CODE: E2E_PAIR_CODE,
       REELFORGE_PACKS_SYNC: 'off',
     },

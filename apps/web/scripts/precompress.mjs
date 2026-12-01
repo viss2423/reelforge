@@ -15,7 +15,9 @@ import { promisify } from 'node:util'
 
 const br = promisify(brotliCompress)
 const here = path.dirname(fileURLToPath(import.meta.url))
-const dist = path.resolve(process.argv[2] ?? path.join(here, '..', 'dist'))
+const dist = path.resolve(
+  process.argv[2] ?? process.env.RF_E2E_WEB_DIST ?? path.join(here, '..', 'dist'),
+)
 const COMPRESSIBLE = /\.(?:js|mjs|css|html|svg|wasm|json|webmanifest|txt)$/i
 /** Below this the headers cost more than the saving. */
 const MIN_BYTES = 1024
