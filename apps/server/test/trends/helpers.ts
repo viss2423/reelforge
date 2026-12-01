@@ -186,9 +186,10 @@ export const fakeLlm = (
             bpm: 110,
             trend: 'photo dump',
             filter: 'trending-2026-11/winter-frost',
-            captionStyle: 'trending-live/frosted-karaoke',
+            // Placeholders for the presets written in the same run (mapped to their live refs).
+            captionStyle: 'new/caption-1',
             hookText: 'snow day photo dump',
-            hookPreset: 'trending-live/cozy-pov-hook',
+            hookPreset: 'new/hook-1',
             slots: [
               { beats: 4, kind: 'image', transition: 'cut' },
               {

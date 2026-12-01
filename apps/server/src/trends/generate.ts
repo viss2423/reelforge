@@ -220,6 +220,17 @@ const originFrom = (tags: readonly string[], signals: readonly TrendSignal[]): O
   return hit ? { trend: hit.text, kind: hit.kind } : { trend: 'today’s trends', kind: 'mixed' }
 }
 
+/** Placeholders templates use for the presets written in the same run. */
+export const NEW_HOOK = 'new/hook-'
+export const NEW_CAPTION = 'new/caption-'
+
+/** `new/hook-2` → the second new preset's live ref (unknown numbers → '', the default). */
+export const resolveNewRef = (ref: string, prefix: string, live: readonly string[]): string => {
+  if (!ref.startsWith(prefix)) return ref
+  const n = Number(ref.slice(prefix.length))
+  return (Number.isInteger(n) && live[n - 1]) || ''
+}
+
 /** Output cap of one template call (a compact template is ~250–450 tokens). */
 const TEMPLATE_TOKENS = 900
 
@@ -265,20 +276,36 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
     }
   }
 
-  // Captions, hooks and hashtags do not depend on each other: ask together, so a runtime
-  // with parallel slots answers them at once (a serial one simply queues them).
-  const [captions, texts, tags] = await Promise.all([
-    step('caption styles', () =>
-      ask(
-        llm,
-        z.object({ items: z.array(CaptionSpec) }),
-        listSchema(CaptionSpec, counts.captions),
-        `${brief}\n\nFonts (family (weights)): ${fontList(cat)}\n\nCreate ${counts.captions} caption styles that fit these trends. Colours are #RRGGBB. Tags: 2-4 lowercase trend words (formats/aesthetics above).`,
-        signal,
-        tps,
-        1_200,
-      ),
-    ),
+  // Every call is asked at once, the long template calls first: a runtime with parallel
+  // slots decodes them together (a serial one simply queues them). The templates do not wait
+  // for the new hook presets and caption styles: they pick them by placeholder
+  // (`new/hook-2`), mapped to the real ids once those are compiled. (Waiting for them made
+  // the hook call + a template call the run's critical path.)
+  const newHooks = Array.from({ length: counts.texts }, (_, i) => `${NEW_HOOK}${i + 1}`)
+  const newCaptions = Array.from({ length: counts.captions }, (_, i) => `${NEW_CAPTION}${i + 1}`)
+  const refsBlock = `Transitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${cat.effects.join(', ')}\nFilter refs: ${cat.filters.join(', ')}\nHook preset refs (${newHooks.join(', ')} are today's new ones): ${[...newHooks, ...cat.textPresets].join(', ')}\nCaption style refs (${newCaptions.join(', ')} are today's new ones): ${[...newCaptions, ...cat.captionStyles].join(', ')}`
+  // One template per call, each built for a different trend: the distinct focus keeps them as
+  // varied as one call writing all of them.
+  const focuses = templateFocuses(signals, counts.templates)
+  const templatesP = Promise.all(
+    Array.from({ length: counts.templates }, (_, i) => {
+      const focus = focuses[i]
+      return step(`template ${i + 1}`, async () =>
+        (
+          await ask(
+            llm,
+            z.object({ items: z.array(TemplateSpec) }),
+            listSchema(TemplateSpec, 1),
+            `${brief}\n\n${refsBlock}\n\nCreate 1 reel template for today's formats${focus ? `, built for "${focus}"` : ''}. Use a listed sound name and its BPM when one fits (else sound ""). Slots are whole beats (1-16); 4-12 slots; total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
+            signal,
+            tps,
+            TEMPLATE_TOKENS,
+          )
+        ).slice(0, 1),
+      )
+    }),
+  )
+  const [texts, captions, tags, perCall] = await Promise.all([
     step('text presets', () =>
       ask(
         llm,
@@ -291,6 +318,17 @@ AnimationIn refs: ${cat.animations.in.join(', ')}
 AnimationOut refs: ${cat.animations.out.join(', ')}
 
 Create ${counts.texts} hook text presets: sampleText is a short hook in today's trending phrasing (e.g. formats above), max 6 words.`,
+        signal,
+        tps,
+        1_200,
+      ),
+    ),
+    step('caption styles', () =>
+      ask(
+        llm,
+        z.object({ items: z.array(CaptionSpec) }),
+        listSchema(CaptionSpec, counts.captions),
+        `${brief}\n\nFonts (family (weights)): ${fontList(cat)}\n\nCreate ${counts.captions} caption styles that fit these trends. Colours are #RRGGBB. Tags: 2-4 lowercase trend words (formats/aesthetics above).`,
         signal,
         tps,
         1_200,
@@ -309,6 +347,7 @@ Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; 
         300,
       ),
     ),
+    templatesP,
   ])
   for (const spec of captions.slice(0, counts.captions)) {
     const id = uniqueId(spec.name, taken)
@@ -326,36 +365,17 @@ Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; 
     })
   }
 
-  const hookRefs = [...out.textPresets.map((t) => `${LIVE_PACK}/${t.item.id}`), ...cat.textPresets]
-  const captionRefs = [
-    ...out.captionStyles.map((c) => `${LIVE_PACK}/${c.item.id}`),
-    ...cat.captionStyles,
-  ]
-  // One template per call, each built for a different trend, asked together: a runtime with
-  // parallel slots decodes them at once (one ~2000-token call was the run's critical path),
-  // and the distinct focus keeps them as varied as one call writing all of them.
-  const refsBlock = `Transitions: cut, ${['whip', 'flash', 'glitch', 'spin', 'zoomin', 'fade', 'dissolve', 'slideleft', 'slideup', 'smoothleft', 'circleopen', 'pixelize'].join(', ')}\nEffect refs: ${cat.effects.join(', ')}\nFilter refs: ${cat.filters.join(', ')}\nHook preset refs: ${hookRefs.join(', ')}\nCaption style refs: ${captionRefs.join(', ')}`
-  const focuses = templateFocuses(signals, counts.templates)
-  const perCall = await Promise.all(
-    Array.from({ length: counts.templates }, (_, i) => {
-      const focus = focuses[i]
-      return step(`template ${i + 1}`, async () =>
-        (
-          await ask(
-            llm,
-            z.object({ items: z.array(TemplateSpec) }),
-            listSchema(TemplateSpec, 1),
-            `${brief}\n\n${refsBlock}\n\nCreate 1 reel template for today's formats${focus ? `, built for "${focus}"` : ''}. Use a listed sound name and its BPM when one fits (else sound ""). Slots are whole beats (1-16); 4-12 slots; total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
-            signal,
-            tps,
-            TEMPLATE_TOKENS,
-          )
-        ).slice(0, 1),
-      )
-    }),
-  )
+  const liveHooks = out.textPresets.map((t) => `${LIVE_PACK}/${t.item.id}`)
+  const liveCaptions = out.captionStyles.map((c) => `${LIVE_PACK}/${c.item.id}`)
+  const hookRefs = [...liveHooks, ...cat.textPresets]
+  const captionRefs = [...liveCaptions, ...cat.captionStyles]
   const templates = perCall.flat()
-  for (const spec of templates.slice(0, counts.templates)) {
+  for (const raw of templates.slice(0, counts.templates)) {
+    const spec = {
+      ...raw,
+      hookPreset: resolveNewRef(raw.hookPreset, NEW_HOOK, liveHooks),
+      captionStyle: resolveNewRef(raw.captionStyle, NEW_CAPTION, liveCaptions),
+    }
     const sound = sounds.find((s) => normalize(s.title) === normalize(spec.sound))
     const id = uniqueId(spec.name, taken)
     out.templates.push({

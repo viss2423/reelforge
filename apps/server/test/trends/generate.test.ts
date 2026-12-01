@@ -9,6 +9,9 @@ import {
   remixTemplates,
   soundsOf,
   templateFocuses,
+  resolveNewRef,
+  NEW_HOOK,
+  NEW_CAPTION,
 } from '../../src/trends/generate.ts'
 import { appleMusic } from '../../src/trends/sources/apple-music.ts'
 import { deezer } from '../../src/trends/sources/deezer.ts'
@@ -86,9 +89,10 @@ describe('LLM generation (fake port)', () => {
       taken: new Set(),
       signal: new AbortController().signal,
     })
-    // Captions, hooks, hashtags, then one call per template (3), each for a different trend.
+    // One call per template (3, each for a different trend, asked first), hooks, captions, hashtags.
     expect(calls).toHaveLength(6)
-    const focus = calls.slice(3).map((c) => /built for "([^"]+)"/.exec(c)?.[1])
+    expect(calls.slice(0, 3).every((c) => c.includes('reel template'))).toBe(true)
+    const focus = calls.slice(0, 3).map((c) => /built for "([^"]+)"/.exec(c)?.[1])
     expect(new Set(focus).size).toBe(3)
     expect(focus).toEqual(templateFocuses(signals, 3))
     expect(gen.captionStyles.map((c) => c.item.id)).toEqual(['frosted-karaoke'])
@@ -152,9 +156,8 @@ describe('LLM generation (fake port)', () => {
     }
     const signal = new AbortController().signal
     const gen = await llmGenerate({ llm, cat, signals, taken: new Set(), signal })
-    // Captions ∥ hooks ∥ hashtags, then the three templates together (they need the new refs).
-    expect(peak['stage 1']).toBe(3)
-    expect(peak.templates).toBe(3)
+    // Everything at once: the templates pick the new presets by placeholder, so they do not wait.
+    expect(Math.max(peak['stage 1'] ?? 0, peak.templates ?? 0)).toBe(6)
     expect(gen.templates.length).toBeGreaterThan(0)
     inFlight = 0
     const { ideas } = await reelIdeas({
@@ -172,6 +175,15 @@ describe('LLM generation (fake port)', () => {
       'thanksgiving',
       'snow day',
     ])
+  })
+
+  it('maps new-preset placeholders to the live refs written in the same run', () => {
+    const live = ['trending-live/a', 'trending-live/b']
+    expect(resolveNewRef('new/hook-2', NEW_HOOK, live)).toBe('trending-live/b')
+    expect(resolveNewRef('new/hook-3', NEW_HOOK, live)).toBe('') // not written: default
+    expect(resolveNewRef('new/hook-x', NEW_HOOK, live)).toBe('')
+    expect(resolveNewRef('essentials/title-bold', NEW_HOOK, live)).toBe('essentials/title-bold')
+    expect(resolveNewRef('new/caption-1', NEW_CAPTION, live)).toBe('trending-live/a')
   })
 
   it('template focuses: distinct trends, formats first', async () => {
