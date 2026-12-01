@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GpuLock } from '../../src/ai/gpu.ts'
 import { createSemaphore } from '../../src/ai/llm/port.ts'
+import { pairInstances } from '../../src/ai/llm/index.ts'
 
 const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms))
 
@@ -79,5 +80,71 @@ describe('createSemaphore', () => {
     )
     expect(max).toBe(2)
     expect(order).toEqual([1, 2, 3, 4, 5])
+  })
+})
+
+describe('createSemaphore (urgent)', () => {
+  it('runs an urgent waiter before queued ones, without exceeding the bound', async () => {
+    const sem = createSemaphore(1)
+    const order: string[] = []
+    const job = (name: string) => async () => {
+      order.push(name)
+      await tick(5)
+    }
+    const all = [
+      sem.run(job('batch 1')),
+      sem.run(job('batch 2')),
+      sem.run(job('batch 3')),
+      sem.run(job('person'), true),
+    ]
+    await Promise.all(all)
+    // The running call finishes; the person goes next, then the queued batch calls in order.
+    expect(order).toEqual(['batch 1', 'person', 'batch 2', 'batch 3'])
+  })
+})
+
+describe('pairInstances', () => {
+  const fake = (name: string, log: string[]) => {
+    let busy = false
+    return {
+      setBusy: (b: boolean) => (busy = b),
+      llm: {
+        available: async () => true,
+        busy: () => busy,
+        info: async () => undefined,
+        unload: async () => void log.push(`unload ${name}`),
+        warm: async () => (log.push(`warm ${name}`), true),
+        complete: async (req: { prompt: string; urgent?: boolean }) => {
+          log.push(`${name}: ${req.prompt}${req.urgent ? ' (urgent)' : ''}`)
+          return { text: '', tokensPerSecond: 1 }
+        },
+      },
+    }
+  }
+
+  it('shares the busy batch instance instead of loading a second model', async () => {
+    const log: string[] = []
+    const main = fake('main', log)
+    const batch = fake('batch', log)
+    const pair = pairInstances(main.llm, batch.llm)
+    // Idle batch: the interactive request unloads it and runs on the main instance.
+    await pair.main.complete({ prompt: 'a' })
+    expect(log).toEqual(['unload batch', 'main: a'])
+    // Trends run in progress: the request jumps the batch queue, no second load, no warm-up.
+    log.length = 0
+    batch.setBusy(true)
+    await pair.main.complete({ prompt: 'b' })
+    expect(await pair.main.warm()).toBe(false)
+    expect(log).toEqual(['batch: b (urgent)'])
+    // The batch instance unloads an idle main instance before it loads.
+    log.length = 0
+    batch.setBusy(false)
+    await pair.batch.complete({ prompt: 'c' })
+    expect(log).toEqual(['unload main', 'batch: c'])
+    // Never unloads a busy one.
+    log.length = 0
+    main.setBusy(true)
+    await pair.batch.complete({ prompt: 'd' })
+    expect(log).toEqual(['batch: d'])
   })
 })

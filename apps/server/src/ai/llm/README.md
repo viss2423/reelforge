@@ -42,8 +42,10 @@ Other modules take an `LlmPort` and tests pass a fake.
   skip re-processing it), one slot.
 - **Instances** (`index.ts`): `sharedLlm` (interactive, 5 min idle unload), `sharedSmallLlm`
   (Qwen3.5-2B for index-style tasks when installed and enabled, 90 s idle) and
-  `sharedBatchLlm` (3 slots, no MTP, 60 s idle) for background batch work. The batch and
-  interactive instances never stay loaded side by side when one is idle.
+  `sharedBatchLlm` (4 slots, no MTP, 60 s idle) for background batch work (the trends daily
+  run). The batch and interactive instances never stay loaded side by side when one is idle;
+  while the batch instance is busy, an interactive request takes its next free slot (ahead of
+  queued batch calls) instead of loading a second copy, and warm-ups are skipped.
 - **iGPU lock** (`../gpu.ts`): LLM requests and warm-ups hold a shared lease; GPU-heavy jobs
   (matting on DirectML, whisper on the GPU) take the exclusive lease, which waits for running
   LLM requests, unloads the LLMs and holds new requests back. CPU models (Parakeet ASR,
@@ -58,9 +60,16 @@ Other modules take an `LlmPort` and tests pass a fake.
   most `tuning.parallel` at a time in the port.
 - **Constrained output**: every structured call sends a JSON Schema
   (`response_format: json_schema`), compiled to a grammar by llama.cpp. Segment ids are an
-  `enum` of the real ids, so answers always map onto real cut points. (A whitespace-free
-  grammar was tried to cut the ~40 % of output tokens that are JSON indentation: llama.cpp
-  sampled it at 3.5–5.5 tok/s and the model produced empty lists — dropped.)
+  `enum` of the real ids, so answers always map onto real cut points.
+- **Compact JSON**: left alone the model pretty-prints, and indentation/line breaks were
+  ~40–50 % of its output tokens. Every structured call appends a formatting-only hint to the
+  system prompt ("minified JSON on one line … write the values exactly as you otherwise
+  would", `COMPACT_JSON_HINT` in `port.ts`); the grammar is unchanged. On the evaluation
+  set this halves the output tokens (5941 → 2966 over 31 calls) with the same task quality.
+  Per-call tok/s drops (whitespace tokens were the MTP head's easiest guesses) but wall time
+  falls. `REELFORGE_LLM_COMPACT=off` restores pretty output (`bench/llm.ts AB=1` compares
+  both back to back). A whitespace-free _grammar_ was tried earlier and dropped: forcing the
+  model off the tokens it wants gave 3.5–5.5 tok/s and empty lists.
 - **Missing model**: `available()` is false; `highlights` falls back to the heuristic ranker,
   `copywriter`/`emphasis` fail with a clear message and the UI disables them with a hint.
 
