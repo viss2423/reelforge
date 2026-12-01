@@ -16,7 +16,7 @@ const run = promisify(execFile)
 /** System tar (bsdtar on Windows 10+; Git Bash's GNU tar mangles drive letters). */
 const tarBin = (): string =>
   process.platform === 'win32'
-    ? path.join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'tar.exe')
+    ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
     : 'tar'
 
 /** Extracts and verifies `file.extract` members; returns how many were (re)written. */
