@@ -74,13 +74,12 @@ keyless source for IE, GB and US.
 - **Not implemented**: TikTok Creative Center (its data API needs signed requests and ToS
   §4.5 forbids automated extraction), Threads (robots.txt: automated collection prohibited
   without written permission), getdaytrends (terms forbid mass extraction; trends24 covers
-  X), YouTube Charts, Billboard (TollBit paywall), Spotify Viral 50 (discontinued May 2026;
-  kworb has no viral page). Spotify's API is not used for charts.
+  X), YouTube Charts, Billboard and Spotify Viral 50. Spotify chart data comes from kworb.
 - **Instagram Reels roundup** (SocialPilot): robots.txt allows the blog and the WordPress
   API and its terms have no clause against automated reading. One request a day, credited;
   a roundup older than three weeks is ignored. Its "Stage: Rising" label makes the sound
   Rising; mood words become the sound's tags.
-- **X API** is the terms-clean route to X trends but pay-per-use (about $0.01 a request).
+- **X API** is billed per request, with a separate request for each configured country.
 - **kworb**: unofficial (numbers are Spotify's). robots.txt is `Allow: /` and the FAQ says
   "feel free to use the data". One page per country per day, names and ranks only, credited
   in the UI; stop if asked.

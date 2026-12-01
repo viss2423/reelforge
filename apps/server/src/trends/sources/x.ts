@@ -1,9 +1,8 @@
 /**
  * X (Twitter) trends per country, two ways:
  *
- * - `x-api`: the official X API v2 `GET /2/trends/by/woeid/{woeid}`. Clean on terms but
- *   pay-per-use (about $0.01 a request, so ~$1/month at one request per country every 3 h).
- *   Needs the owner's `X_BEARER_TOKEN`; opt-in because it costs money.
+ * - `x-api`: the official X API v2 `GET /2/trends/by/woeid/{woeid}`, billed per request.
+ *   Needs the owner's `X_BEARER_TOKEN` and is opt-in.
  * - `x-trends`: trends24.in, a free public mirror of X's trends that refreshes hourly. Its
  *   terms forbid scraping ("You shall NOT scrape or use any kind of technique to retrieve…"),
  *   so it is **opt-in, off by default**; when on, one page per country every 3 hours.
@@ -166,7 +165,7 @@ export const xApi: TrendSource = {
   regional: true,
   optIn: true,
   platform: 'x',
-  terms: 'Official X API, billed per request (about $1 a month for three countries).',
+  terms: 'Official X API, billed per request. Each configured country is fetched separately.',
   disabledReason: (ctx) =>
     ctx.keys.xBearer ? undefined : 'Set X_BEARER_TOKEN (X API, pay-per-use) to enable',
   supports: (region) => region.toUpperCase() in WOEID,
