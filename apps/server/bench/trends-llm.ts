@@ -49,8 +49,10 @@ for (const name of (process.env.INSTANCES ?? 'main,batch').split(',')) {
   for (const pass of ['cold', 'warm']) {
     const signal = new AbortController().signal
     const t0 = performance.now()
+    // Same order as TrendsService.refresh: presets first, then the ideas.
+    const genP = llmGenerate({ llm, cat, signals, taken: new Set(), signal })
     const [gen, ideas] = await Promise.all([
-      llmGenerate({ llm, cat, signals, taken: new Set(), signal }),
+      genP,
       reelIdeas({ llm, topics, templates, signals, signal }),
     ])
     const s = Math.round((performance.now() - t0) / 100) / 10

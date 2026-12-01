@@ -42,7 +42,15 @@ import {
 } from '../../src/ai/llm/highlights.ts'
 import { createLlmJobs } from '../../src/ai/llm/jobs.ts'
 import { GpuLock } from '../../src/ai/gpu.ts'
-import { chatBody, createLlm, createMutex, parseJsonOutput } from '../../src/ai/llm/port.ts'
+import {
+  COMPACT_JSON_HINT,
+  chatBody,
+  compactJsonEnabled,
+  createLlm,
+  createMutex,
+  parseJsonOutput,
+  systemPrompt,
+} from '../../src/ai/llm/port.ts'
 import {
   DEFAULT_TUNING,
   findLlamaServer,
@@ -327,7 +335,7 @@ describe('createLlm', () => {
     expect(r.promptTokensPerSecond).toBe(150)
     const body = rt.requests[0]!.body as Record<string, unknown>
     expect(body.messages).toEqual([
-      { role: 'system', content: 's' },
+      { role: 'system', content: `s\n${COMPACT_JSON_HINT}` },
       { role: 'user', content: 'p' },
     ])
     expect(body.response_format).toMatchObject({
@@ -461,6 +469,32 @@ describe('createLlm', () => {
     expect(await createLlm({ paths: llmPaths(), install: () => undefined }).warm()).toBe(false)
   })
 
+  it('structured calls ask for compact JSON (same schema, hint in the system prompt)', () => {
+    const schema = { type: 'object', properties: { a: { type: 'string' } } }
+    const body = chatBody({ system: 'You edit videos.', prompt: 'p', schema }, true) as {
+      messages: Array<{ role: string; content: string }>
+      response_format: { json_schema: { schema: object } }
+    }
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: `You edit videos.
+${COMPACT_JSON_HINT}`,
+    })
+    expect(body.messages[1]).toEqual({ role: 'user', content: 'p' })
+    // The grammar is untouched: whitespace stays legal, the model just does not use it.
+    expect(body.response_format.json_schema.schema).toBe(schema)
+    // No system prompt of its own: the hint becomes it.
+    expect(systemPrompt({ schema }, true)).toBe(COMPACT_JSON_HINT)
+    // Free-text calls and the A/B switch leave the prompt alone.
+    expect(systemPrompt({ system: 's' }, true)).toBe('s')
+    expect(systemPrompt({ system: 's', schema }, false)).toBe('s')
+    expect(compactJsonEnabled({})).toBe(true)
+    expect(compactJsonEnabled({ REELFORGE_LLM_COMPACT: 'off' })).toBe(false)
+    // The hint asks for formatting only, never for shorter content.
+    expect(COMPACT_JSON_HINT).toMatch(/minified/)
+    expect(COMPACT_JSON_HINT).toMatch(/only the formatting/)
+  })
+
   it('helpers: body defaults, fence-tolerant JSON, mutex ordering after failures', async () => {
     expect(chatBody({ prompt: 'p' })).toMatchObject({
       max_tokens: 512,
@@ -468,6 +502,11 @@ describe('createLlm', () => {
       stream: false,
     })
     expect(chatBody({ prompt: 'p' })).not.toHaveProperty('response_format')
+    // Free text calls are sent unchanged.
+    expect(chatBody({ system: 's', prompt: 'p' }).messages).toEqual([
+      { role: 'system', content: 's' },
+      { role: 'user', content: 'p' },
+    ])
     expect(parseJsonOutput('```json\n{"a":1}\n```')).toEqual({ a: 1 })
     const m = createMutex()
     const order: number[] = []

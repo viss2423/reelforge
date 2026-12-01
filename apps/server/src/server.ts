@@ -6,7 +6,7 @@
 import type { AddressInfo } from 'node:net'
 import type { Server as HttpsServer } from 'node:https'
 import type { FastifyInstance } from 'fastify'
-import { sharedLlm, shutdownLlms } from './ai/llm/index.ts'
+import { sharedBatchLlm, sharedLlm, shutdownLlms } from './ai/llm/index.ts'
 import { AuthService } from './auth/index.ts'
 import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
 import { type Config, dataPaths, ensureDataPaths, REPO_ROOT } from './config.ts'
@@ -143,6 +143,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       packs,
       config: config.trends,
       llm: opts.llm ?? sharedLlm(paths, log),
+      // The daily run's calls decode together on the multi-slot instance (README: trends).
+      ...(opts.llm ? {} : { batchLlm: sharedBatchLlm(paths, log) }),
       log,
       ffmpeg: tools.ffmpeg,
       userAgent: `ReelForge/${config.version} (self-hosted trend engine; +https://github.com/viss2423/reelforge)`,

@@ -13,6 +13,8 @@ export interface LlmPort {
     temperature?: number
     signal?: AbortSignal
   }): Promise<{ text: string; json?: unknown; tokensPerSecond: number }>
+  /** Loads the model ahead of the first request (optional; false when nothing is installed). */
+  warm?(signal?: AbortSignal): Promise<boolean>
 }
 
 /** Port used until a real LLM is wired in: never available. */

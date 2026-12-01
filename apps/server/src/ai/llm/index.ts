@@ -34,7 +34,7 @@ export const INTERACTIVE_IDLE_MS = 5 * 60_000
 export const SMALL_IDLE_MS = 90_000
 export const BATCH_IDLE_MS = 60_000
 /** Slots of the batch instance (aggregate throughput measured in README.md). */
-export const BATCH_SLOTS = 3
+export const BATCH_SLOTS = 4
 
 interface Instances {
   main: ManagedLlm
@@ -82,7 +82,20 @@ const instancesFor = (paths: Paths, log?: Logger): Instances => {
       return self.warm(signal)
     },
   })
-  i = { main: yieldTo(main, batch), small, batch: yieldTo(batch, main) }
+  /**
+   * While the batch instance is busy (the trends run), an interactive request shares its
+   * spare slot instead of loading a second ~3 GB copy of the model beside it; a warm-up then
+   * has nothing to do. (AI jobs preempt the trends run anyway; this covers everything else.)
+   */
+  const interactive: ManagedLlm = {
+    ...yieldTo(main, batch),
+    complete: (req) =>
+      batch.busy() && !main.busy()
+        ? batch.complete({ ...req, urgent: true })
+        : yieldTo(main, batch).complete(req),
+    warm: (signal) => (batch.busy() ? Promise.resolve(false) : yieldTo(main, batch).warm(signal)),
+  }
+  i = { main: interactive, small, batch: yieldTo(batch, main) }
   shared.set(key, i)
   return i
 }

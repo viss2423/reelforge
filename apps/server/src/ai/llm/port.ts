@@ -55,25 +55,55 @@ interface ChatResponse {
   }
 }
 
+/**
+ * Appended to the system prompt of every structured (JSON Schema) call. llama.cpp's schema
+ * grammar allows whitespace between tokens and, left alone, the model pretty-prints: the
+ * indentation and line breaks were ~40 % of its output tokens. Asked for minified JSON it
+ * writes the same values in 20–60 % fewer tokens. (Forbidding whitespace in the grammar
+ * instead pushes the model off its preferred tokens: slow sampling and degenerate output.)
+ */
+export const COMPACT_JSON_HINT =
+  'Format the JSON minified on one line, without indentation or line breaks. ' +
+  'This changes only the formatting: write the values exactly as you otherwise would.'
+
+/** Compact JSON output is on unless `REELFORGE_LLM_COMPACT=off` (for A/B benchmarks). */
+export const compactJsonEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  env.REELFORGE_LLM_COMPACT !== 'off'
+
+/** The system prompt sent: the caller's, plus the compact-JSON hint on structured calls. */
+export const systemPrompt = (
+  req: Pick<LlmRequest, 'system' | 'schema'>,
+  compact = compactJsonEnabled(),
+): string | undefined => {
+  if (!req.schema || !compact) return req.system
+  return req.system ? `${req.system.trimEnd()}\n${COMPACT_JSON_HINT}` : COMPACT_JSON_HINT
+}
+
 /** Builds the chat-completions body (exported for tests). */
-export const chatBody = (req: LlmRequest): Record<string, unknown> => ({
-  messages: [
-    ...(req.system ? [{ role: 'system', content: req.system }] : []),
-    { role: 'user', content: req.prompt },
-  ],
-  max_tokens: req.maxTokens ?? 512,
-  temperature: req.temperature ?? 0.2,
-  top_p: 0.9,
-  stream: false,
-  ...(req.schema
-    ? {
-        response_format: {
-          type: 'json_schema',
-          json_schema: { name: 'output', strict: true, schema: req.schema },
-        },
-      }
-    : {}),
-})
+export const chatBody = (
+  req: LlmRequest,
+  compact = compactJsonEnabled(),
+): Record<string, unknown> => {
+  const system = systemPrompt(req, compact)
+  return {
+    messages: [
+      ...(system ? [{ role: 'system', content: system }] : []),
+      { role: 'user', content: req.prompt },
+    ],
+    max_tokens: req.maxTokens ?? 512,
+    temperature: req.temperature ?? 0.2,
+    top_p: 0.9,
+    stream: false,
+    ...(req.schema
+      ? {
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'output', strict: true, schema: req.schema },
+          },
+        }
+      : {}),
+  }
+}
 
 /** Parses model output as JSON, tolerating stray code fences (constrained output has none). */
 export const parseJsonOutput = (text: string): unknown => {
@@ -85,14 +115,15 @@ export const parseJsonOutput = (text: string): unknown => {
   return JSON.parse(t)
 }
 
-/** A counting semaphore: `run` executes at most `n` callbacks at once, FIFO. */
+/** A counting semaphore: `run` executes at most `n` callbacks at once, FIFO (`urgent` first). */
 export const createSemaphore = (n: number) => {
   let active = 0
   const waiting: Array<() => void> = []
   const limit = Math.max(1, Math.floor(n))
   return {
-    async run<T>(fn: () => Promise<T>): Promise<T> {
-      if (active >= limit) await new Promise<void>((r) => waiting.push(r))
+    async run<T>(fn: () => Promise<T>, urgent = false): Promise<T> {
+      if (active >= limit)
+        await new Promise<void>((r) => (urgent ? waiting.unshift(r) : waiting.push(r)))
       else active++
       try {
         return await fn()
@@ -155,72 +186,79 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
   const complete = async (req: LlmRequest): Promise<LlmResult> => {
     const install = resolve()
     if (!install) throw new LlmUnavailableError()
-    return slots.run(() =>
-      onGpu(async () => {
-        req.signal?.throwIfAborted()
-        const started = performance.now()
-        const srv = getServer(install)
-        const ep = await srv.acquire(req.signal)
-        try {
-          const post = (e: { url: string; apiKey: string }) =>
-            fetchImpl(`${e.url}/v1/chat/completions`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', authorization: `Bearer ${e.apiKey}` },
-              body: JSON.stringify(chatBody(req)),
-              ...(req.signal ? { signal: req.signal } : {}),
-            })
-          let res: Response
+    return slots.run(
+      () =>
+        onGpu(async () => {
+          req.signal?.throwIfAborted()
+          const started = performance.now()
+          const srv = getServer(install)
+          const ep = await srv.acquire(req.signal)
           try {
-            res = await post(ep)
-          } catch (err) {
-            // The connection dropped (llama-server crashed, e.g. the iGPU ran out of memory
-            // under load): relaunch once and retry; cancellations are not retried.
-            if (req.signal?.aborted || !(err instanceof TypeError)) throw err
-            deps.log?.warn({ err, crash: srv.lastCrash }, 'LLM connection lost; relaunching once')
-            srv.reset()
+            const post = (e: { url: string; apiKey: string }) =>
+              fetchImpl(`${e.url}/v1/chat/completions`, {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  authorization: `Bearer ${e.apiKey}`,
+                },
+                body: JSON.stringify(chatBody(req)),
+                ...(req.signal ? { signal: req.signal } : {}),
+              })
+            let res: Response
             try {
-              res = await post(await srv.ensureFresh(req.signal))
-            } catch (again) {
-              if (req.signal?.aborted) throw again
-              throw new Error(
-                `The local AI stopped unexpectedly${srv.lastCrash ? ` (${srv.lastCrash})` : ''}`,
-                { cause: again },
-              )
-            }
-          }
-          if (!res.ok) {
-            const detail = (await res.text().catch(() => '')).slice(0, 300)
-            throw new Error(`LLM request failed (HTTP ${res.status})${detail ? `: ${detail}` : ''}`)
-          }
-          const body = (await res.json()) as ChatResponse
-          const text = body.choices?.[0]?.message?.content ?? ''
-          const t = body.timings ?? {}
-          const result: LlmResult = {
-            text,
-            tokensPerSecond: Math.round((t.predicted_per_second ?? 0) * 10) / 10,
-            promptTokensPerSecond: Math.round((t.prompt_per_second ?? 0) * 10) / 10,
-            promptTokens: t.prompt_n ?? body.usage?.prompt_tokens ?? 0,
-            completionTokens: t.predicted_n ?? body.usage?.completion_tokens ?? 0,
-            ms: Math.round(performance.now() - started),
-          }
-          if (req.schema) {
-            try {
-              result.json = parseJsonOutput(text)
+              res = await post(ep)
             } catch (err) {
-              const cut = body.choices?.[0]?.finish_reason === 'length'
+              // The connection dropped (llama-server crashed, e.g. the iGPU ran out of memory
+              // under load): relaunch once and retry; cancellations are not retried.
+              if (req.signal?.aborted || !(err instanceof TypeError)) throw err
+              deps.log?.warn({ err, crash: srv.lastCrash }, 'LLM connection lost; relaunching once')
+              srv.reset()
+              try {
+                res = await post(await srv.ensureFresh(req.signal))
+              } catch (again) {
+                if (req.signal?.aborted) throw again
+                throw new Error(
+                  `The local AI stopped unexpectedly${srv.lastCrash ? ` (${srv.lastCrash})` : ''}`,
+                  { cause: again },
+                )
+              }
+            }
+            if (!res.ok) {
+              const detail = (await res.text().catch(() => '')).slice(0, 300)
               throw new Error(
-                cut
-                  ? 'The AI answer was cut off (too long) — try a shorter video'
-                  : 'The AI returned malformed output',
-                { cause: err },
+                `LLM request failed (HTTP ${res.status})${detail ? `: ${detail}` : ''}`,
               )
             }
+            const body = (await res.json()) as ChatResponse
+            const text = body.choices?.[0]?.message?.content ?? ''
+            const t = body.timings ?? {}
+            const result: LlmResult = {
+              text,
+              tokensPerSecond: Math.round((t.predicted_per_second ?? 0) * 10) / 10,
+              promptTokensPerSecond: Math.round((t.prompt_per_second ?? 0) * 10) / 10,
+              promptTokens: t.prompt_n ?? body.usage?.prompt_tokens ?? 0,
+              completionTokens: t.predicted_n ?? body.usage?.completion_tokens ?? 0,
+              ms: Math.round(performance.now() - started),
+            }
+            if (req.schema) {
+              try {
+                result.json = parseJsonOutput(text)
+              } catch (err) {
+                const cut = body.choices?.[0]?.finish_reason === 'length'
+                throw new Error(
+                  cut
+                    ? 'The AI answer was cut off (too long) — try a shorter video'
+                    : 'The AI returned malformed output',
+                  { cause: err },
+                )
+              }
+            }
+            return result
+          } finally {
+            srv.release()
           }
-          return result
-        } finally {
-          srv.release()
-        }
-      }, req.signal),
+        }, req.signal),
+      req.urgent === true,
     )
   }
 
