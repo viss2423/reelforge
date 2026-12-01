@@ -25,6 +25,7 @@ import {
   stepLetterbox,
   validateProject,
   insertMusicClip,
+  intentToRaw,
   type MediaClip,
 } from '../src/index.ts'
 import { asset, captionStyle, project, projectWithMain, words } from './helpers.ts'
@@ -140,6 +141,23 @@ describe('resolveFollowUp', () => {
     ])
     expect(resolveFollowUp('more', [{ kind: 'bestFirst' }])).toEqual([])
   })
+  it('intentToRaw round-trips through normalizeIntents', () => {
+    const all = [
+      'much more cinematic',
+      'darker',
+      'shorter',
+      'use sadder music',
+      'put the best shot first',
+      'smaller captions',
+      'remove the last clip',
+      'use only the beach photos',
+      'make it 15 s',
+      'undo',
+    ].flatMap((t) => parseChatRequest(t))
+    expect(normalizeIntents(all.map(intentToRaw)).length).toBeGreaterThan(0)
+    for (const i of all) expect(normalizeIntents([intentToRaw(i)])).toEqual([i])
+  })
+
   it('describes every intent', () => {
     for (const t of ['more cinematic', 'change the music', 'remove the 2nd clip', 'undo'])
       for (const i of parseChatRequest(t)) expect(describeIntent(i).length).toBeGreaterThan(3)
@@ -252,7 +270,7 @@ describe('applyLook', () => {
       applyLook(p, look, 1, { assets })
       applyLook(p, look, 2, { assets })
       applyLook(p, look, -3, { assets })
-      valid(p)
+      expect(validateProject(p)).toEqual([])
     }
   })
 })

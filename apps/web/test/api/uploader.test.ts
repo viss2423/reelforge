@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError, type ApiClient } from '@/api/client.ts'
 import {
   Uploader,
+  contentFingerprint,
   fileFingerprint,
   type ChunkRequest,
   type ResumeRecord,
@@ -64,13 +65,42 @@ const setup = (
 }
 
 describe('Uploader', () => {
+  it('reuses a library asset with the same content without sending a chunk', async () => {
+    const { api, send, uploader } = setup()
+    const existing = makeAsset({ id: 'already-here' })
+    api.initUpload.mockResolvedValueOnce({ duplicate: true, asset: existing } as never)
+    const progress: number[] = []
+    const asset = await uploader.upload(makeFile(25), {
+      onProgress: (p) => progress.push(p.loaded),
+    })
+    expect(asset.id).toBe('already-here')
+    expect(send).not.toHaveBeenCalled()
+    expect(api.completeUpload).not.toHaveBeenCalled()
+    expect(progress.at(-1)).toBe(25)
+  })
+
+  it('fingerprints are the same for the same bytes and differ otherwise', async () => {
+    const a = await contentFingerprint(makeFile(25, 'a.mp4'))
+    const b = await contentFingerprint(makeFile(25, 'renamed.mp4'))
+    const c = await contentFingerprint(makeFile(26))
+    expect(a).toMatch(/^[0-9a-f]{64}$/)
+    expect(b).toBe(a)
+    expect(c).not.toBe(a)
+  })
+
   it('slices the file into server-sized chunks and completes', async () => {
     const { api, send, uploader, resume } = setup()
     const file = makeFile(25)
     const progress: number[] = []
     const asset = await uploader.upload(file, { onProgress: (p) => progress.push(p.loaded) })
     expect(asset.id).toBe('asset-u1')
-    expect(api.initUpload).toHaveBeenCalledWith({ name: 'video.mp4', size: 25, mime: 'video/mp4' })
+    // The content fingerprint lets the host spot a file it already has.
+    expect(api.initUpload).toHaveBeenCalledWith({
+      name: 'video.mp4',
+      size: 25,
+      mime: 'video/mp4',
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
     const sent = send.mock.calls.map(([r]) => [chunkIndex(r), r.blob.size])
     expect(sent.toSorted((a, b) => a[0]! - b[0]!)).toEqual([
       [0, 10],

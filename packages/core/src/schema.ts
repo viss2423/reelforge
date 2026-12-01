@@ -575,7 +575,7 @@ export const Asset = z.object({
    */
   fingerprint: z.string().max(80).optional(),
 })
-export type Asset =z.infer<typeof Asset>
+export type Asset = z.infer<typeof Asset>
 
 /* ------------------------------------------------------------------ export */
 

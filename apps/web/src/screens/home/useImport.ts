@@ -1,3 +1,4 @@
+import type { Asset } from '@reelforge/core'
 import { useNavigate } from 'react-router'
 import { useCreateProject } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
@@ -9,13 +10,14 @@ export const newProjectName = (): string => 'Untitled reel'
 /**
  * Creates a project and opens it. With files, they upload in the background and the editor
  * places each on the timeline (in pick order) as soon as it arrives — the user can start
- * editing the first clip while the rest are still uploading.
+ * editing the first clip while the rest are still uploading. Library assets ("From your
+ * library") are placed straight away, in pick order, without uploading anything.
  */
 export const useStartProject = () => {
   const create = useCreateProject()
   const navigate = useNavigate()
   /** `tool` opens the editor on that AI tool (Home's quick tools). */
-  const start = async (files: readonly File[] = [], tool?: string): Promise<void> => {
+  const start = async (files: ReadonlyArray<File | Asset> = [], tool?: string): Promise<void> => {
     try {
       const project = await create.mutateAsync({ name: newProjectName() })
       if (files.length) enqueueUploads(files, { projectId: project.id, addToTimeline: true })

@@ -6,7 +6,7 @@
  * Only types and DEV-guarded validation may reference this module: production code paths
  * must not import values from it, so the whole module (and zod) stays out of the bundle.
  */
-import { PackIndex, PackManifest, Project } from '@reelforge/core'
+import { Asset, PackIndex, PackManifest, Project } from '@reelforge/core'
 import { z } from 'zod'
 
 const Build = z.looseObject({ sha: z.string(), date: z.string() })
@@ -125,6 +125,13 @@ export const UploadInit = z.looseObject({
   chunkSize: z.number().int().positive(),
 })
 export type UploadInit = z.infer<typeof UploadInit>
+
+/** `POST /api/uploads` when the file's fingerprint is already in the library. */
+export const UploadDuplicate = z.looseObject({ duplicate: z.literal(true), asset: Asset })
+export type UploadDuplicate = z.infer<typeof UploadDuplicate>
+
+/** `GET /api/assets/usage`: asset id → the projects that use it. */
+export type AssetUsage = Record<string, Array<{ id: string; name: string }>>
 
 export const UploadStatus = z.looseObject({ received: z.array(z.number().int().nonnegative()) })
 export type UploadStatus = z.infer<typeof UploadStatus>

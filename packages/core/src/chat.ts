@@ -373,6 +373,43 @@ const actionArgs = (a: EditAction): { number?: number; text?: string } => {
   }
 }
 
+/** A ChatIntent back to the flat `{ intent, number, text }` form (re-validation on the wire). */
+export function intentToRaw(i: ChatIntent): Record<string, unknown> {
+  if (typeof i !== 'object' || i === null) return {}
+  switch (i.kind) {
+    case 'look':
+      return { intent: i.look, number: i.amount }
+    case 'brightness':
+      return { intent: i.amount > 0 ? 'brighter' : 'darker', number: Math.abs(i.amount) }
+    case 'length':
+      return { intent: i.direction }
+    case 'music':
+      return { intent: 'music', text: i.mood ?? '' }
+    case 'bestFirst':
+      return { intent: 'best_first' }
+    case 'captionSize':
+      return {
+        intent: i.amount > 0 ? 'bigger_captions' : 'smaller_captions',
+        number: Math.abs(i.amount),
+      }
+    case 'removeClip':
+      return { intent: 'remove_clip', number: i.index }
+    case 'keepOnly':
+      return {
+        intent: 'keep_only',
+        text: [i.query ?? '', i.media === 'image' ? 'photos' : i.media === 'video' ? 'videos' : '']
+          .join(' ')
+          .trim(),
+      }
+    case 'edit':
+      return i.action && typeof i.action === 'object'
+        ? { intent: i.action.op, ...actionArgs(i.action) }
+        : {}
+    default:
+      return { intent: (i as { kind?: unknown }).kind }
+  }
+}
+
 /** The intents with "more" / "less" resolved against the previous turn's intents. */
 export function resolveFollowUp(
   intent: 'more' | 'less',

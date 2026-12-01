@@ -38,6 +38,7 @@ import { useProjectSession } from './session.ts'
 import { useEditorShortcuts } from './shortcuts.ts'
 import { Timeline } from './timeline/index.tsx'
 import { TopBar } from './TopBar.tsx'
+import { AutoEditResultBar } from './chat/AutoEditResult.tsx'
 import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
 import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
@@ -62,6 +63,7 @@ function EditorShell() {
   return (
     <div className="flex h-full flex-col bg-canvas pt-safe" data-testid="editor">
       <TopBar />
+      <AutoEditResultBar />
       {desktop ? <DesktopLayout /> : <MobileLayout />}
     </div>
   )

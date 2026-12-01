@@ -1,0 +1,155 @@
+/** Reel chat controller: intents → one undo step per turn, per-turn undo, follow-ups, music. */
+import { sec, type ChatMessage, type MediaClip, type Project } from '@reelforge/core'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  activeTurns,
+  chatStore,
+  clipForMoment,
+  loadChat,
+  resetChatForTests,
+  sendChat,
+  undoTurn,
+  type ChatDeps,
+  type ChatHost,
+} from '@/editor/chat/chat.ts'
+import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
+import type { EditorStoreApi } from '@/state/editorStore.ts'
+import { makeAsset } from '../fixtures.ts'
+import { richStore } from './panels/helpers.ts'
+
+const memoryHost = () => {
+  const saved: ChatMessage[] = []
+  const host: ChatHost = {
+    load: vi.fn(async () => [...saved]),
+    append: vi.fn(async (_p: string, m: ChatMessage[]) => void saved.push(...m)),
+    patch: vi.fn(async (_p: string, id: string, patch: { undone?: boolean }) => {
+      const m = saved.find((x) => x.id === id)
+      if (m) Object.assign(m, patch)
+    }),
+  }
+  return { host, saved }
+}
+
+const noMusic: MusicPort = {
+  suggest: vi.fn(async () => []),
+  import: vi.fn(async () => {
+    throw new Error('unused')
+  }),
+}
+
+let store: EditorStoreApi
+let deps: ChatDeps
+let saved: ChatMessage[]
+beforeEach(() => {
+  resetChatForTests()
+  store = richStore()
+  const m = memoryHost()
+  saved = m.saved
+  deps = { store, jobs: { api: {} as never, events: {} as never }, host: m.host, music: noMusic }
+})
+afterEach(() => resetChatForTests())
+
+const main = (p: Project | null): MediaClip[] =>
+  p!.tracks.find((t) => t.kind === 'main')!.clips as MediaClip[]
+const last = () => chatStore.getState().messages.at(-1)!
+
+describe('reel chat', () => {
+  it('"make it more cinematic" applies a look as ONE undo step and lists the changes', async () => {
+    const before = store.getState().project
+    await sendChat('make it more cinematic', { llm: false }, deps)
+    const p = store.getState().project!
+    expect(p).not.toBe(before)
+    expect(p.settings.letterbox).toBeDefined()
+    expect(main(p)[0]!.adjustments.contrast).toBe(10)
+    expect(main(p)[1]!.transitionIn?.type).toBe('dissolve')
+    expect(store.getState().history.undoLabel).toBe('Chat: make it more cinematic')
+    const reply = last()
+    expect(reply.role).toBe('assistant')
+    expect(reply.changes!.some((c) => /cinematic bars/i.test(c))).toBe(true)
+    expect(reply.undo!.length).toBeGreaterThan(0)
+    // The user's own song is never swapped by a look.
+    expect(noMusic.suggest).not.toHaveBeenCalled()
+    // Both messages are stored on the host.
+    await vi.waitFor(() => expect(saved.map((m) => m.role)).toEqual(['user', 'assistant']))
+  })
+
+  it('Undo on a turn reverts exactly that turn, even after later edits', async () => {
+    const original = store.getState().project!
+    await sendChat('brighter', { llm: false }, deps)
+    const turn = last()
+    // An unrelated edit after the chat turn.
+    store.getState().dispatch('Rename', (d) => {
+      d.name = 'Renamed'
+    })
+    undoTurn(turn.id, deps)
+    const p = store.getState().project!
+    expect(main(p)[0]!.adjustments.brightness).toBe(main(original)[0]!.adjustments.brightness)
+    expect(p.name).toBe('Renamed')
+    expect(last().undone).toBe(true)
+    expect(activeTurns(chatStore.getState().messages)).toHaveLength(0)
+    await vi.waitFor(() => expect(saved.find((m) => m.id === turn.id)?.undone).toBe(true))
+  })
+
+  it('"more" / "less" follow the previous turn; "undo that" and "start over" revert', async () => {
+    await sendChat('more cinematic', { llm: false }, deps)
+    await sendChat('more', { llm: false }, deps)
+    expect(main(store.getState().project)[0]!.adjustments.contrast).toBe(20)
+    await sendChat('less', { llm: false }, deps)
+    expect(main(store.getState().project)[0]!.adjustments.contrast).toBe(10)
+    await sendChat('undo that', { llm: false }, deps)
+    expect(main(store.getState().project)[0]!.adjustments.contrast).toBe(20)
+    expect(last().reverts).toHaveLength(1)
+    await sendChat('start over', { llm: false }, deps)
+    const p = store.getState().project!
+    expect(main(p)[0]!.adjustments.contrast).toBe(0)
+    expect(p.settings.letterbox).toBeUndefined()
+  })
+
+  it('clip asks: remove the 2nd clip, bigger captions without captions explains', async () => {
+    await sendChat('remove the 2nd clip', { llm: false }, deps)
+    expect(main(store.getState().project).map((c) => c.id)).toEqual(['v1'])
+    await sendChat('make captions bigger', { llm: false }, deps)
+    expect(last()).toMatchObject({ error: true })
+    expect(last().text).toMatch(/no captions/i)
+  })
+
+  it('"change the music" imports a royalty-free, trend-matched track', async () => {
+    const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
+    const music: MusicPort = {
+      suggest: vi.fn(async () => [{ id: 'jamendo:1', title: 'Night Drive' }]),
+      import: vi.fn(async () => ({ asset: song })),
+    }
+    await sendChat('change the music', { llm: false }, { ...deps, music })
+    expect(music.suggest).toHaveBeenCalledWith(
+      expect.objectContaining({ order: 'trend' }),
+      expect.anything(),
+    )
+    const audio = store.getState().project!.tracks.find((t) => t.kind === 'audio')!.clips
+    expect(audio.map((c) => ('assetId' in c ? c.assetId : ''))).toEqual(['lib'])
+    expect(last().changes!.join(' ')).toMatch(/Night Drive.*royalty-free/)
+  })
+
+  it('unknown requests without the model get a helpful answer and change nothing', async () => {
+    const before = store.getState().project
+    await sendChat('what do you reckon', { llm: false }, deps)
+    expect(store.getState().project).toBe(before)
+    expect(last()).toMatchObject({ error: true })
+  })
+
+  it('loads the stored conversation of a project', async () => {
+    await sendChat('brighter', { llm: false }, deps)
+    await vi.waitFor(() => expect(saved).toHaveLength(2))
+    resetChatForTests()
+    await loadChat(store.getState().project!.id, deps)
+    expect(chatStore.getState().messages.map((m) => m.text)).toEqual([
+      'brighter',
+      expect.stringMatching(/brighter/i),
+    ])
+  })
+
+  it('maps a source moment to the clip that shows it', () => {
+    const clips = main(store.getState().project)
+    expect(clipForMoment(clips, { assetId: 'a2', start: sec(1), end: sec(2) })?.id).toBe('v2')
+    expect(clipForMoment(clips, { assetId: 'zz', start: 0, end: 1 })).toBeUndefined()
+  })
+})

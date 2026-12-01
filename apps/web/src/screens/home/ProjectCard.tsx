@@ -1,4 +1,4 @@
-import { Clapperboard, Copy, EllipsisVertical, Trash2 } from 'lucide-react'
+import { Clapperboard, Copy, EllipsisVertical, CopyPlus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -8,6 +8,7 @@ import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { toast } from '@/components/Toast.tsx'
+import { RemakeSheet } from '@/editor/chat/RemakeSheet.tsx'
 import { formatDuration, formatRelative } from '@/lib/format.ts'
 
 /** 9:16 project tile with poster, duration and an actions menu. */
@@ -15,6 +16,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
   const [menu, setMenu] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [posterFailed, setPosterFailed] = useState(false)
+  const [remake, setRemake] = useState(false)
+  const [dropMedia, setDropMedia] = useState(false)
   const remove = useDeleteProject()
   const duplicate = useDuplicateProject()
 
@@ -60,9 +63,21 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         open={menu}
         onClose={() => setMenu(false)}
         title={project.name}
-        snapPoints={[0.34]}
+        snapPoints={[0.42]}
       >
         <div className="flex flex-col gap-2">
+          <Button
+            variant="ghost"
+            className="justify-start"
+            icon={<CopyPlus size={18} />}
+            onClick={() => {
+              setMenu(false)
+              setRemake(true)
+            }}
+            data-testid="project-remake"
+          >
+            Make another reel from these
+          </Button>
           <Button
             variant="ghost"
             className="justify-start"
@@ -94,11 +109,24 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         </div>
       </AdaptiveModal>
 
+      {remake && (
+        <RemakeSheet
+          open
+          projectId={project.id}
+          projectName={project.name}
+          onClose={() => setRemake(false)}
+        />
+      )}
+
       <AdaptiveModal
         open={confirm}
         onClose={() => setConfirm(false)}
         title="Delete project?"
-        description={`“${project.name}” will be deleted. Your media stays in the library.`}
+        description={
+          dropMedia
+            ? `“${project.name}” will be deleted, with the media no other reel uses.`
+            : `“${project.name}” will be deleted. Your media stays in the library.`
+        }
         locked={remove.isPending}
         snapPoints={[0.34]}
         footer={
@@ -111,7 +139,7 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
               variant="danger"
               loading={remove.isPending}
               onClick={() =>
-                remove.mutate(project.id, {
+                remove.mutate(dropMedia ? { id: project.id, media: 'unused' } : project.id, {
                   onSuccess: () => setConfirm(false),
                   onError: (e) => toast.error('Could not delete', e.message),
                 })
@@ -121,7 +149,18 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
             </Button>
           </>
         }
-      />
+      >
+        <label className="flex min-h-11 items-center gap-3 text-small">
+          <input
+            type="checkbox"
+            checked={dropMedia}
+            onChange={(e) => setDropMedia(e.target.checked)}
+            className="size-5 accent-[var(--rf-accent)]"
+            data-testid="delete-media"
+          />
+          Also delete media only this reel uses
+        </label>
+      </AdaptiveModal>
     </div>
   )
 }

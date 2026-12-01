@@ -21,6 +21,7 @@ export const qk = {
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   assets: ['assets'] as const,
+  assetUsage: ['assets', 'usage'] as const,
   jobs: ['jobs'] as const,
   packs: ['packs'] as const,
   trends: ['trends'] as const,
@@ -107,6 +108,14 @@ export const useAssets = <T = Asset[]>(select?: (a: Asset[]) => T): UseQueryResu
     select,
   })
 
+/** Which projects use each asset (library picker, delete dialogs). */
+export const useAssetUsage = (enabled = true) =>
+  useQuery({
+    queryKey: qk.assetUsage,
+    queryFn: ({ signal }) => api.assetUsage(signal),
+    enabled,
+  })
+
 export const useJobs = <T = Job[]>(select?: (j: Job[]) => T): UseQueryResult<T> =>
   useQuery({
     queryKey: qk.jobs,
@@ -190,10 +199,13 @@ export const useCreateProject = () => {
 export const useDeleteProject = () => {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api.deleteProject(id),
-    onSuccess: (_v, id) => {
+    mutationFn: (v: string | { id: string; media?: 'keep' | 'unused' }) =>
+      typeof v === 'string' ? api.deleteProject(v) : api.deleteProject(v.id, { media: v.media }),
+    onSuccess: (_v, v) => {
+      const id = typeof v === 'string' ? v : v.id
       qc.removeQueries({ queryKey: qk.project(id) })
       void qc.invalidateQueries({ queryKey: qk.projects })
+      void qc.invalidateQueries({ queryKey: qk.assets })
     },
   })
 }

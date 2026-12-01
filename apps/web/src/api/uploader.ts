@@ -8,7 +8,7 @@
  * IndexedDB so an interrupted upload (tab closed, network lost) resumes from the chunks the
  * server already has (`GET /api/uploads/:id`).
  */
-import type { Asset } from '@reelforge/core'
+import { fingerprintPlan, type Asset } from '@reelforge/core'
 import { backoffDelay, isAbortError, sleep } from '@/lib/backoff.ts'
 import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
 import { ApiError, type ApiClient } from './client.ts'
@@ -103,6 +103,36 @@ export interface UploadFileOptions {
 export const fileFingerprint = (file: File): string =>
   `${file.name}|${file.size}|${file.lastModified}|${file.type}`
 
+/**
+ * Content fingerprint (core `fingerprintPlan`: size + first/middle/last MiB, SHA-256), so
+ * the host can recognise a file already in the library before any chunk is sent. Reads at
+ * most 3 MiB. Undefined where WebCrypto is unavailable (plain-HTTP pages): the host then
+ * still recognises the duplicate when the upload completes.
+ */
+export const contentFingerprint = async (file: Blob): Promise<string | undefined> => {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return undefined
+  try {
+    const plan = fingerprintPlan(file.size)
+    const parts: BlobPart[] = [plan.prefix]
+    for (const [a, b] of plan.ranges) parts.push(file.slice(a, b))
+    const bytes = await new Blob(parts).arrayBuffer()
+    const digest = new Uint8Array(await subtle.digest('SHA-256', bytes))
+    return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return undefined
+  }
+}
+
+/** Thrown inside an attempt when the host already has the file. */
+class AlreadyUploaded extends Error {
+  readonly asset: Asset
+  constructor(asset: Asset) {
+    super('already uploaded')
+    this.asset = asset
+  }
+}
+
 class UploadExpired extends Error {}
 
 export class Uploader {
@@ -126,12 +156,19 @@ export class Uploader {
   async upload(file: File, opts: UploadFileOptions = {}): Promise<Asset> {
     const fp = fileFingerprint(file)
     try {
-      return await this.attempt(file, fp, opts)
+      try {
+        return await this.attempt(file, fp, opts)
+      } catch (err) {
+        if (!(err instanceof UploadExpired)) throw err
+        // The server forgot the upload (expired/garbage-collected): start over once.
+        await this.resume.delete(fp)
+        return await this.attempt(file, fp, opts)
+      }
     } catch (err) {
-      if (!(err instanceof UploadExpired)) throw err
-      // The server forgot the upload (expired/garbage-collected): start over once.
-      await this.resume.delete(fp)
-      return this.attempt(file, fp, opts)
+      if (!(err instanceof AlreadyUploaded)) throw err
+      // Same content is already in the library: reuse it, nothing was sent.
+      opts.onProgress?.({ loaded: file.size, total: file.size })
+      return err.asset
     }
   }
 
@@ -227,21 +264,24 @@ export class Uploader {
         await this.resume.delete(fp)
       }
     }
+    const fingerprint = await contentFingerprint(file)
+    signal?.throwIfAborted()
     const init = await this.retrying(
       () =>
         this.api.initUpload({
           name: file.name,
           size: file.size,
           mime: file.type || 'application/octet-stream',
+          ...(fingerprint ? { fingerprint } : {}),
         }),
       signal,
     )
-    await this.resume.set(fp, {
-      uploadId: init.uploadId,
-      chunkSize: init.chunkSize,
-      createdAt: Date.now(),
-    })
-    return { uploadId: init.uploadId, chunkSize: init.chunkSize, received: new Set() }
+    if ('duplicate' in init && init.duplicate === true)
+      throw new AlreadyUploaded(init.asset as Asset)
+    const { uploadId, chunkSize } = init as { uploadId: string; chunkSize: number }
+    if (!uploadId) throw new Error('unexpected upload response')
+    await this.resume.set(fp, { uploadId, chunkSize, createdAt: Date.now() })
+    return { uploadId, chunkSize, received: new Set() }
   }
 
   private async sendWithRetry(req: ChunkRequest, onRetry: () => void): Promise<void> {

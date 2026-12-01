@@ -1,0 +1,593 @@
+/**
+ * Reel chat controller: one message in, one edit out. A request becomes `ChatIntent`s (the
+ * on-device keyword parser, else the host model through the `assistant` job in chat mode),
+ * host analysis runs first (a new royalty-free track, the best-shot ranking, Ask-to-edit
+ * steps), then every change lands in ONE dispatch — one undo step per turn. The turn keeps
+ * the inverse patches, so "Undo" on that turn (or "undo that") reverts exactly it, even
+ * after a reload: the conversation is stored with the project on the host.
+ */
+import {
+  applyLook,
+  adjustBrightness,
+  clone,
+  describeIntent,
+  insertMusicClip,
+  keepOnly,
+  LOOKS,
+  moveToFront,
+  newId,
+  intentToRaw,
+  normalizeIntents,
+  OpError,
+  parseChatRequest,
+  removeMainClip,
+  resolveFollowUp,
+  retimeShots,
+  scaleCaptions,
+  validateProject,
+  type Asset,
+  type ChatIntent,
+  type ChatMessage,
+  type EditAction,
+  type MediaClip,
+  type MusicMood,
+  type Project,
+  type Us,
+} from '@reelforge/core'
+import { applyPatches, type Patch } from 'immer'
+import { useStore } from 'zustand'
+import { createStore } from 'zustand/vanilla'
+import { api, events } from '@/api/index.ts'
+import type { Packs } from '@/api/schemas.ts'
+import { toast } from '@/components/Toast.tsx'
+import { isAbortError } from '@/lib/backoff.ts'
+import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
+import { describeError } from '../panels/model/commands.ts'
+import { ROOT_PANEL } from '../panels/panelIds.ts'
+import { catalog } from '../panels/model/catalog.ts'
+import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
+import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
+import { bestMatch } from '../panels/ai/autoedit/style.ts'
+import { musicClips, projectOf, type FlowContext } from '../panels/ai/flows.ts'
+import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
+import { planBestMoments } from '../panels/ai/llmtools.ts'
+import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
+
+const SEC = 1_000_000
+/** Undo patches above this size are not stored (the turn can still be undone until reload). */
+const MAX_UNDO_BYTES = 2 * 1024 * 1024
+
+export interface ChatBusy {
+  text: string
+  progress: number
+  message: string
+}
+
+export interface ChatState {
+  projectId: string | null
+  messages: ChatMessage[]
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  busy: ChatBusy | null
+}
+
+export const chatStore = createStore<ChatState>()(() => ({
+  projectId: null,
+  messages: [],
+  status: 'idle',
+  busy: null,
+}))
+
+export const useChat = <T>(selector: (s: ChatState) => T): T => useStore(chatStore, selector)
+
+/** The host side of the chat (swapped in tests). */
+export interface ChatHost {
+  load(projectId: string, signal?: AbortSignal): Promise<ChatMessage[]>
+  append(projectId: string, messages: ChatMessage[]): Promise<void>
+  patch(projectId: string, id: string, patch: { undone?: boolean }): Promise<void>
+}
+
+export const httpChatHost: ChatHost = {
+  load: async (projectId, signal) => (await api.chat(projectId, signal)).messages,
+  append: async (projectId, messages) => void (await api.appendChat(projectId, messages)),
+  patch: async (projectId, id, patch) => void (await api.patchChat(projectId, id, patch)),
+}
+
+export interface ChatDeps {
+  store: EditorStoreApi
+  jobs: JobDeps
+  host: ChatHost
+  music: MusicPort
+}
+
+const defaultDeps = (): ChatDeps => ({
+  store: editorStore,
+  jobs: { api, events },
+  host: httpChatHost,
+  music: httpMusic,
+})
+
+/** Opens the reel chat (the Ask bar expands into it), prefilled with `text`. */
+export const openReelChat = (text = ''): void => {
+  editorStore.getState().setActivePanel(ROOT_PANEL.chat)
+  editorStore.getState().setActiveTool(null)
+  if (text.trim()) pendingChatText.value = text.trim()
+}
+
+/** Text typed in the Ask bar before it expanded; the chat picks it up on open. */
+export const pendingChatText: { value: string } = { value: '' }
+
+let controller: AbortController | null = null
+
+/** Loads the conversation of `projectId` (once per project). */
+export const loadChat = async (
+  projectId: string,
+  deps: ChatDeps = defaultDeps(),
+): Promise<void> => {
+  const s = chatStore.getState()
+  if (s.projectId === projectId && (s.status === 'ready' || s.status === 'loading')) return
+  chatStore.setState({ projectId, messages: [], status: 'loading', busy: null })
+  try {
+    const messages = await deps.host.load(projectId)
+    if (chatStore.getState().projectId !== projectId) return
+    chatStore.setState({ messages, status: 'ready' })
+  } catch {
+    if (chatStore.getState().projectId !== projectId) return
+    // The chat still works; history just could not be read.
+    chatStore.setState({ status: 'error' })
+  }
+}
+
+/** Test hook. */
+export const resetChatForTests = (): void => {
+  controller?.abort()
+  controller = null
+  chatStore.setState({ projectId: null, messages: [], status: 'idle', busy: null })
+}
+
+const push = (...m: ChatMessage[]) =>
+  chatStore.setState((s) => ({ messages: [...s.messages, ...m] }))
+const replace = (m: ChatMessage) =>
+  chatStore.setState((s) => ({ messages: s.messages.map((x) => (x.id === m.id ? m : x)) }))
+
+const message = (role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}) =>
+  ({ id: newId('m'), role, text, createdAt: new Date().toISOString(), ...extra }) as ChatMessage
+
+const persist = (deps: ChatDeps, projectId: string, msgs: ChatMessage[]) =>
+  deps.host.append(projectId, msgs).catch(() => {
+    toast.error('Chat not saved', 'The change is made, but the conversation could not be stored.')
+  })
+
+/** Turns that edited and are not undone yet, oldest first. */
+export const activeTurns = (messages: readonly ChatMessage[]): ChatMessage[] =>
+  messages.filter((m) => m.role === 'assistant' && m.undo?.length && !m.undone && !m.error)
+
+/** Intents of the latest applied turn (for "more" / "less"). */
+const lastIntents = (messages: readonly ChatMessage[]): ChatIntent[] => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.role === 'assistant' && m.intents?.length && !m.undone && !m.error)
+      return m.intents as unknown as ChatIntent[]
+  }
+  return []
+}
+
+/** The pack filter that best fits a look (newest/trendiest among equal tag matches). */
+export const lookFilter = (packs: Packs | undefined, look: keyof typeof LOOKS) => {
+  const preset = LOOKS[look]
+  const best = bestMatch(catalog(packs, 'filters'), preset.filterTags)
+  if (!best || !best.item.tags.some((t) => preset.filterTags.includes(t))) return null
+  return { ref: best.ref, intensity: preset.filterIntensity }
+}
+
+/** Main clip that holds most of a source moment (the best shot). */
+export const clipForMoment = (
+  clips: readonly MediaClip[],
+  m: { assetId: string; start: Us; end: Us },
+): MediaClip | undefined => {
+  let best: MediaClip | undefined
+  let bestOverlap = -1
+  for (const c of clips) {
+    if (c.assetId !== m.assetId) continue
+    const from = c.type === 'image' ? m.start : c.in
+    const to = c.type === 'image' ? m.end : c.in + c.duration * c.speed
+    const overlap = Math.min(to, m.end) - Math.max(from, m.start)
+    if (overlap > bestOverlap) {
+      best = c
+      bestOverlap = overlap
+    }
+  }
+  return best
+}
+
+export interface SendOptions {
+  /** Host has the language model. */
+  llm: boolean
+  packs?: Packs
+}
+
+type Recipe = (d: Project, changes: string[]) => void
+
+/** Sends one chat message and applies the edit it asks for. */
+export const sendChat = async (
+  text: string,
+  o: SendOptions,
+  deps: ChatDeps = defaultDeps(),
+): Promise<void> => {
+  const request = text.trim().slice(0, 300)
+  const project = deps.store.getState().project
+  if (!request || !project || chatStore.getState().busy) return
+  const projectId = project.id
+  if (chatStore.getState().projectId !== projectId)
+    chatStore.setState({ projectId, messages: [], status: 'ready' })
+  const user = message('user', request)
+  push(user)
+  controller = new AbortController()
+  const signal = controller.signal
+  const report = (progress: number, msg: string) =>
+    chatStore.setState((s) => (s.busy ? { busy: { ...s.busy, progress, message: msg } } : {}))
+  chatStore.setState({ busy: { text: request, progress: 0, message: 'Reading your request' } })
+  const ctx: FlowContext = { store: deps.store, jobs: deps.jobs, signal, report }
+  let reply: ChatMessage
+  try {
+    reply = await runTurn(request, o, deps, ctx)
+  } catch (err) {
+    reply =
+      isAbortError(err) || signal.aborted
+        ? message('assistant', 'Stopped. Nothing was changed.', { error: true })
+        : message('assistant', describeError(err), { error: true })
+  } finally {
+    chatStore.setState({ busy: null })
+    controller = null
+  }
+  if (deps.store.getState().project?.id !== projectId) return
+  push(reply)
+  void persist(deps, projectId, [user, reply])
+}
+
+/** Stops the turn in progress (nothing is applied). */
+export const cancelChat = (): void => controller?.abort(new DOMException('Cancelled', 'AbortError'))
+
+const runTurn = async (
+  request: string,
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<ChatMessage> => {
+  const store = deps.store
+  const p = projectOf(store)
+  let intents = parseChatRequest(request)
+  if (!intents.length && o.llm) {
+    ctx.report(0.05, 'Thinking')
+    const history = chatStore.getState().messages.filter((m) => m.role === 'user')
+    const previous = history.at(-2)?.text
+    const [job] = await runJobs(
+      deps.jobs,
+      [
+        {
+          kind: 'assistant',
+          projectId: p.id,
+          payload: {
+            request,
+            mode: 'chat',
+            context: {
+              duration: mainMediaClips(p).reduce((n, c) => n + c.duration, 0),
+              clips: mainMediaClips(p).length,
+              hasCaptions: !!p.captions?.words.length,
+              hasMusic: musicClips(p).length > 0,
+              ...(previous ? { previous } : {}),
+            },
+          },
+        },
+      ],
+      { signal: ctx.signal, onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking') },
+    )
+    const r = job!.result as { intents?: unknown } | undefined
+    // Re-validated here too: the editor only runs known intents.
+    intents = normalizeIntents(
+      (Array.isArray(r?.intents) ? r.intents : []).map((i: unknown) =>
+        intentToRaw(i as ChatIntent),
+      ),
+    )
+  }
+  if (!intents.length)
+    return message(
+      'assistant',
+      'I did not catch that. Try “more cinematic”, “brighter”, “put the best shot first”, “change the music” or “remove the 3rd clip”.',
+      { error: true },
+    )
+
+  const first = intents[0]!
+  if (first.kind === 'undo' || first.kind === 'revert') return undoTurns(first.kind, deps)
+  if (first.kind === 'more' || first.kind === 'less') {
+    intents = resolveFollowUp(first.kind, lastIntents(chatStore.getState().messages))
+    if (!intents.length)
+      return message(
+        'assistant',
+        `${first.kind === 'more' ? 'More' : 'Less'} of what? Try “more cinematic” or “brighter”.`,
+        {
+          error: true,
+        },
+      )
+  }
+  return applyIntents(request, intents, o, deps, ctx)
+}
+
+const applyIntents = async (
+  request: string,
+  intents: ChatIntent[],
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<ChatMessage> => {
+  const store = deps.store
+  const p = projectOf(store)
+  const projectId = p.id
+  const recipes: Recipe[] = []
+  const notes: string[] = []
+  const assets = (): Readonly<Record<string, Asset>> => store.getState().assets
+  const hasSpeech = !!p.captions?.words.length
+
+  // 1. Host work first (nothing is applied until everything is ready).
+  const actions: EditAction[] = []
+  let musicMood: MusicMood | undefined
+  let wantMusic = false
+  for (const i of intents) {
+    if (i.kind === 'edit') actions.push(i.action)
+    if (i.kind === 'music') {
+      wantMusic = true
+      musicMood = i.mood ?? musicMood
+    }
+    if (i.kind === 'look' && i.amount > 0) {
+      // A look changes the music only when the current track came from the library (or
+      // there is none): the creator's own song is never swapped without asking.
+      const current = musicClips(p)[0]
+      const own = current && !assets()[current.assetId]?.music
+      if (!own && !lookMusicDone(i.look)) {
+        wantMusic = true
+        musicMood ??= LOOKS[i.look].music
+      }
+    }
+    if (i.kind === 'length' && i.direction === 'shorter') {
+      const total = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
+      if (mainMediaClips(p).some(isVideo) && total > 8 * SEC)
+        actions.push({ op: 'length', seconds: Math.max(5, Math.round((total * 0.7) / SEC)) })
+    }
+  }
+  if (actions.length) {
+    const steps = await prepareSteps(ctx, orderActions(actions), {
+      request,
+      llm: o.llm,
+      ...(o.packs ? { packs: o.packs } : {}),
+    })
+    recipes.push((d) => {
+      for (const s of steps) s(d)
+    })
+  }
+
+  let bestClipId: string | undefined
+  if (intents.some((i) => i.kind === 'bestFirst')) {
+    ctx.report(0.3, 'Finding the best shot')
+    const total = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
+    const { highlights } = await planBestMoments(ctx, Math.max(5, Math.round(total / SEC)))
+    const moments = highlights.variants[0]?.moments ?? []
+    const best = moments.find((m) => m.role === 'hook') ?? moments[0]
+    bestClipId = best ? clipForMoment(mainMediaClips(p), best)?.id : undefined
+    if (!bestClipId) notes.push('Could not tell which shot is best')
+  }
+
+  let track: { asset: Asset; start?: Us; beats?: Us[]; downbeats?: Us[]; title: string } | undefined
+  if (wantMusic) {
+    ctx.report(0.6, 'Finding music')
+    const reel = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
+    const current = musicClips(p)[0]
+    try {
+      // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
+      const list = await deps.music.suggest(
+        { mood: musicMood ?? 'upbeat', order: 'trend', duration: reel, hasSpeech },
+        ctx.signal,
+      )
+      const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
+      const pick = list.find((t) => t.id !== currentTrack)
+      if (pick) {
+        const imported = await deps.music.import(pick, ctx.signal)
+        track = {
+          asset: imported.asset,
+          title: pick.title,
+          ...(imported.section?.start !== undefined || pick.startAt !== undefined
+            ? { start: imported.section?.start ?? pick.startAt }
+            : {}),
+          ...(imported.beats?.length ? { beats: imported.beats } : {}),
+          ...(imported.downbeats?.length ? { downbeats: imported.downbeats } : {}),
+        }
+        if (track.asset.duration) store.getState().upsertAsset(track.asset)
+        else notes.push('The new track is still being processed')
+      } else notes.push('No other matching royalty-free track was found')
+    } catch (err) {
+      if (ctx.signal.aborted) throw err
+      notes.push('The music library is not reachable right now')
+    }
+  }
+
+  // 2. Every change in one dispatch.
+  for (const i of intents) {
+    switch (i.kind) {
+      case 'look':
+        recipes.push((d, ch) => {
+          const r = applyLook(d, i.look, i.amount, {
+            assets: assets(),
+            filter: lookFilter(o.packs, i.look),
+          })
+          ch.push(...r.changes)
+        })
+        break
+      case 'brightness':
+        recipes.push((d, ch) => ch.push(...adjustBrightness(d, i.amount).changes))
+        break
+      case 'captionSize':
+        recipes.push((d, ch) => ch.push(...scaleCaptions(d, i.amount).changes))
+        break
+      case 'removeClip':
+        recipes.push((d, ch) => ch.push(...removeMainClip(d, i.index).changes))
+        break
+      case 'keepOnly':
+        recipes.push((d, ch) =>
+          ch.push(
+            ...keepOnly(d, assets(), {
+              ...(i.query ? { query: i.query } : {}),
+              ...(i.media ? { media: i.media } : {}),
+            }).changes,
+          ),
+        )
+        break
+      case 'bestFirst':
+        if (bestClipId) {
+          const id = bestClipId
+          recipes.push((d, ch) => ch.push(...moveToFront(d, id).changes))
+        }
+        break
+      case 'length':
+        if (i.direction === 'longer' || !actions.some((a) => a.op === 'length'))
+          recipes.push((d, ch) => {
+            const n = retimeShots(d, i.direction === 'longer' ? 1.3 : 0.75, assets(), {
+              videos: true,
+            })
+            if (n)
+              ch.push(
+                i.direction === 'longer'
+                  ? 'Longer shots, a longer reel'
+                  : 'Shorter shots, a shorter reel',
+              )
+          })
+        break
+      case 'edit':
+      case 'music':
+        break
+    }
+  }
+  if (actions.length)
+    // Ask-to-edit steps were prepared above; list them.
+    recipesNote(actions, notes)
+  if (track?.asset.duration) {
+    const t = track
+    recipes.push((d, ch) => {
+      insertMusicClip(d, {
+        asset: t.asset,
+        ...(t.start !== undefined ? { sourceStart: t.start } : {}),
+        duck: hasSpeech,
+        ...(t.beats ? { beats: t.beats } : {}),
+        ...(t.downbeats ? { downbeats: t.downbeats } : {}),
+      })
+      ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
+    })
+  }
+
+  if (!recipes.length)
+    return message('assistant', notes.join('. ') || 'Nothing to change.', { error: true })
+  if (store.getState().project?.id !== projectId)
+    throw new OpError('project_changed', 'The project was closed before the edit was ready')
+
+  const label = `Chat: ${request.slice(0, 40)}`
+  const changes: string[] = []
+  let inverse: Patch[] = []
+  const off = store.getState().subscribeChanges((c) => {
+    if (c.source === 'dispatch' && c.label === label) inverse = [...c.inversePatches]
+  })
+  try {
+    store.getState().dispatch(label, (d) => {
+      for (const r of recipes) r(d as Project, changes)
+    })
+  } finally {
+    off()
+  }
+  const lines = [
+    ...new Set([...changes, ...notes.filter((n) => n.startsWith('Ask:')).map((n) => n.slice(5))]),
+  ]
+  if (!inverse.length)
+    return message('assistant', ['Nothing needed changing.', ...notes].join(' '), {
+      intents: intents as unknown as Record<string, unknown>[],
+    })
+  if (track && musicMood) markLookMusic(intents, musicMood)
+  const undo =
+    JSON.stringify(inverse).length <= MAX_UNDO_BYTES ? (clone(inverse) as unknown[]) : undefined
+  return message('assistant', summary(intents), {
+    changes: [...lines, ...notes.filter((n) => !n.startsWith('Ask:'))].slice(0, 40),
+    intents: intents as unknown as Record<string, unknown>[],
+    label,
+    ...(undo ? { undo } : {}),
+  })
+}
+
+/** "Ask:" notes carry the Ask-to-edit steps into the change list. */
+const recipesNote = (actions: EditAction[], notes: string[]) => {
+  for (const i of actions) notes.push(`Ask: ${describeIntent({ kind: 'edit', action: i })}`)
+}
+
+/** One line for the turn. */
+const summary = (intents: readonly ChatIntent[]): string => {
+  const parts = intents.map((i) => describeIntent(i).toLowerCase())
+  return `Done: ${parts.join(', ')}.`
+}
+
+/** Looks whose music change already happened in this session (no new track every "more"). */
+const lookMusic = new Map<string, MusicMood>()
+const lookMusicDone = (look: keyof typeof LOOKS): boolean =>
+  lookMusic.get(chatStore.getState().projectId ?? '') === LOOKS[look].music
+const markLookMusic = (intents: readonly ChatIntent[], mood: MusicMood) => {
+  if (intents.some((i) => i.kind === 'look' || i.kind === 'music'))
+    lookMusic.set(chatStore.getState().projectId ?? '', mood)
+}
+
+/** Undo the latest active turn, or every one of them ("start over"). */
+const undoTurns = (kind: 'undo' | 'revert', deps: ChatDeps): ChatMessage => {
+  const turns = activeTurns(chatStore.getState().messages)
+  const pick = kind === 'undo' ? turns.slice(-1) : turns
+  if (!pick.length)
+    return message('assistant', 'There is nothing to undo from this chat.', { error: true })
+  revertTurns(pick, deps)
+  return message(
+    'assistant',
+    kind === 'undo'
+      ? `Undid “${pick[0]!.label?.replace(/^Chat: /, '') ?? 'the last change'}”.`
+      : `Back to how it was before the chat (${pick.length} change${pick.length === 1 ? '' : 's'} undone).`,
+    { reverts: pick.map((m) => m.id) },
+  )
+}
+
+/**
+ * Reverts turns (newest first) as one new undo step and marks them undone. Throws when the
+ * reel changed since in a way the patches no longer fit.
+ */
+const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
+  const store = deps.store
+  const label =
+    turns.length === 1 ? `Undo ${turns[0]!.label ?? 'chat change'}` : 'Undo chat changes'
+  const before = store.getState().project
+  store.getState().dispatch(label.slice(0, 60), (d) => {
+    let next = d as Project
+    for (const t of turns.toReversed()) next = applyPatches(next, t.undo as Patch[]) as Project
+    if (next !== d) Object.assign(d, next)
+    if (validateProject(d as Project).length)
+      throw new OpError(
+        'cannot_undo',
+        'The reel changed too much since; use Undo in the top bar instead',
+      )
+  })
+  if (store.getState().project === before) return
+  const projectId = store.getState().project?.id ?? ''
+  for (const t of turns) {
+    replace({ ...t, undone: true })
+    void deps.host.patch(projectId, t.id, { undone: true }).catch(() => undefined)
+  }
+}
+
+/** The Undo button on one turn. */
+export const undoTurn = (id: string, deps: ChatDeps = defaultDeps()): void => {
+  const turn = chatStore.getState().messages.find((m) => m.id === id)
+  if (!turn?.undo?.length || turn.undone) return
+  try {
+    revertTurns([turn], deps)
+    toast('Change undone', { tone: 'success' })
+  } catch (err) {
+    toast.error('Could not undo', describeError(err))
+  }
+}
