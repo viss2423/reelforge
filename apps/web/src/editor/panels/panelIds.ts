@@ -14,6 +14,8 @@ export const ROOT_PANEL = {
   canvas: 'canvas',
   cover: 'cover',
   transcript: 'transcript',
+  /** Reel chat: edit by conversation (opened from the Ask bar and Auto edit's result). */
+  chat: 'chat',
 } as const
 
 export const CLIP_PANEL = {

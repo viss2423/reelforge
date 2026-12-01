@@ -1,4 +1,13 @@
-import { AudioWaveform, Captions, Clapperboard, Mic, Plus, ScanFace, Upload } from 'lucide-react'
+import {
+  AudioWaveform,
+  Captions,
+  Clapperboard,
+  FolderOpen,
+  Mic,
+  Plus,
+  ScanFace,
+  Upload,
+} from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { useProjects } from '@/api/queries.ts'
@@ -10,6 +19,7 @@ import { Skeleton } from '@/components/Skeleton.tsx'
 import type { QuickToolId } from '@/editor/panels/ai/pendingTool.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 import { AutoEditSheet } from './home/AutoEditSheet.tsx'
+import { LibraryPicker } from './home/LibraryPicker.tsx'
 import { ProjectCard } from './home/ProjectCard.tsx'
 import { TemplateCarousel } from './home/Templates.tsx'
 import { useStartProject } from './home/useImport.ts'
@@ -38,6 +48,7 @@ export function HomeScreen() {
   const projects = useProjects()
   const { start, pending } = useStartProject()
   const [showAll, setShowAll] = useState(false)
+  const [library, setLibrary] = useState(false)
   // `?autoedit=1&topic=…&vibe=…` (from the trends screen) opens Auto edit prefilled.
   const [params, setParams] = useSearchParams()
   const autoEditOpen = params.get('autoedit') === '1'
@@ -89,6 +100,16 @@ export function HomeScreen() {
           <Upload size={20} strokeWidth={1.75} aria-hidden />
           Import
         </FileButton>
+        <button
+          type="button"
+          data-testid="home-library"
+          disabled={pending}
+          onClick={() => setLibrary(true)}
+          className={QUICK_TILE}
+        >
+          <FolderOpen size={20} strokeWidth={1.75} aria-hidden />
+          From library
+        </button>
         {QUICK.map((q) => (
           <FileButton
             key={q.tool}
@@ -105,6 +126,15 @@ export function HomeScreen() {
           </FileButton>
         ))}
       </div>
+      <LibraryPicker
+        open={library}
+        onClose={() => setLibrary(false)}
+        confirmLabel={(n) => `New reel with ${n}`}
+        onPick={(assets) => {
+          setLibrary(false)
+          void start(assets)
+        }}
+      />
       {autoEditOpen && (
         <AutoEditSheet
           open

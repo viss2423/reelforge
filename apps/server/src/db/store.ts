@@ -10,6 +10,7 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
   projectDuration,
   type Asset,
+  type ChatMessage,
   type Job,
   type JobStatus,
   type Project,
@@ -116,8 +117,18 @@ export class SqliteStore implements Store {
       getAsset: p('SELECT data FROM assets WHERE id = ?'),
       listAssets: p('SELECT data FROM assets ORDER BY created_at DESC'),
       putAsset: p(
-        'INSERT INTO assets (id, created_at, data) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data',
+        'INSERT INTO assets (id, created_at, fingerprint, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint, data = excluded.data',
       ),
+      assetsByFingerprint: p('SELECT data FROM assets WHERE fingerprint = ? ORDER BY created_at'),
+      projectDocs: p('SELECT data FROM projects'),
+      listChat: p('SELECT data FROM chat_messages WHERE project_id = ? ORDER BY seq'),
+      getChat: p('SELECT data FROM chat_messages WHERE project_id = ? AND id = ?'),
+      maxChatSeq: p('SELECT COALESCE(MAX(seq), 0) AS seq FROM chat_messages WHERE project_id = ?'),
+      insertChat: p(
+        'INSERT INTO chat_messages (id, project_id, seq, created_at, data) VALUES (?, ?, ?, ?, ?)',
+      ),
+      updateChat: p('UPDATE chat_messages SET data = ? WHERE project_id = ? AND id = ?'),
+      clearChat: p('DELETE FROM chat_messages WHERE project_id = ?'),
       deleteAsset: p('DELETE FROM assets WHERE id = ?'),
       getJob: p('SELECT data, payload, priority, attempts, seq FROM jobs WHERE id = ?'),
       listJobsAll: p('SELECT data FROM jobs ORDER BY created_at DESC, seq DESC LIMIT ?'),
@@ -236,7 +247,69 @@ export class SqliteStore implements Store {
   }
 
   deleteProject(id: string): void {
-    this.#stmt('deleteProject').run(id)
+    this.transaction(() => {
+      this.#stmt('deleteProject').run(id)
+      this.#stmt('clearChat').run(id)
+    })
+  }
+
+  /**
+   * Which projects use each asset (clips on any track, AI background images). Projects are
+   * parsed on demand; a library holds tens to a few hundred of them.
+   */
+  assetUsage(): Map<string, Array<{ id: string; name: string }>> {
+    const out = new Map<string, Array<{ id: string; name: string }>>()
+    for (const r of this.#stmt('projectDocs').all() as Row[]) {
+      const p = JSON.parse(String(r.data)) as Project
+      const ids = new Set<string>()
+      for (const t of p.tracks)
+        for (const c of t.clips) {
+          if ('assetId' in c && c.assetId) ids.add(c.assetId)
+          if ((c.type === 'video' || c.type === 'image') && c.background?.assetId)
+            ids.add(c.background.assetId)
+        }
+      for (const id of ids) {
+        const list = out.get(id)
+        if (list) list.push({ id: p.id, name: p.name })
+        else out.set(id, [{ id: p.id, name: p.name }])
+      }
+    }
+    return out
+  }
+
+  /* ------------------------------------------------------------ reel chat */
+
+  listChat(projectId: string): ChatMessage[] {
+    return (this.#stmt('listChat').all(projectId) as Row[]).map(
+      (r) => JSON.parse(String(r.data)) as ChatMessage,
+    )
+  }
+
+  getChat(projectId: string, id: string): ChatMessage | undefined {
+    const row = this.#stmt('getChat').get(projectId, id) as Row | undefined
+    return row ? (JSON.parse(String(row.data)) as ChatMessage) : undefined
+  }
+
+  addChat(projectId: string, message: ChatMessage): void {
+    this.transaction(() => {
+      const seq = Number((this.#stmt('maxChatSeq').get(projectId) as Row).seq) + 1
+      this.#stmt('insertChat').run(
+        message.id,
+        projectId,
+        seq,
+        message.createdAt,
+        JSON.stringify(message),
+      )
+    })
+  }
+
+  putChat(projectId: string, message: ChatMessage): boolean {
+    const res = this.#stmt('updateChat').run(JSON.stringify(message), projectId, message.id)
+    return Number(res.changes) > 0
+  }
+
+  clearChat(projectId: string): void {
+    this.#stmt('clearChat').run(projectId)
   }
 
   /* ------------------------------------------------------------ assets */
@@ -251,7 +324,19 @@ export class SqliteStore implements Store {
   }
 
   putAsset(asset: Asset): void {
-    this.#stmt('putAsset').run(asset.id, asset.createdAt, JSON.stringify(asset))
+    this.#stmt('putAsset').run(
+      asset.id,
+      asset.createdAt,
+      asset.fingerprint ?? null,
+      JSON.stringify(asset),
+    )
+  }
+
+  /** Assets with this content fingerprint, oldest first. */
+  assetsByFingerprint(fingerprint: string): Asset[] {
+    return (this.#stmt('assetsByFingerprint').all(fingerprint) as Row[]).map(
+      (r) => JSON.parse(String(r.data)) as Asset,
+    )
   }
 
   patchAsset(id: string, patch: Partial<Asset>): Asset {

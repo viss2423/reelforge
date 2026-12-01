@@ -20,6 +20,7 @@ describe('job registry', () => {
         'silence',
         'beats',
         'scenes',
+        'denoise',
         'reframe',
         'matte',
         'music.suggest',

@@ -5,6 +5,7 @@ import type { Asset } from '@reelforge/core'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { matteProxyFile } from '../../ai/matte/index.ts'
+import { findDuplicate } from '../../media/fingerprint.ts'
 import { assetDir, assetFile, type AssetVariant } from '../../paths.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -16,7 +17,26 @@ const CreateUpload = z.object({
   name: z.string().min(1).max(1000),
   size: z.number().int().positive(),
   mime: z.string().max(200).default(''),
+  /** Content fingerprint (core `fingerprintPlan`, hex SHA-256): reuse a library copy. */
+  fingerprint: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 })
+const DeleteQuery = z.object({ force: z.enum(['0', '1', 'true', 'false']).optional() })
+
+/** Deletes an asset's record and files (cancelling its jobs first). */
+export const removeAsset = async (deps: AppDeps, id: string): Promise<void> => {
+  deps.queue.cancelWhere((job) => job.assetId === id)
+  deps.store.deleteAsset(id)
+  // Cancelled FFmpeg processes may hold files open for a moment (Windows): retry briefly.
+  await rm(assetDir(deps.paths, id), {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100,
+  })
+}
 
 const FILES: Record<string, { variant: AssetVariant; type?: string }> = {
   'thumbs.jpg': { variant: 'thumbs', type: 'image/jpeg' },
@@ -38,6 +58,11 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.post('/api/uploads', async (req, reply) => {
     const body = parse(CreateUpload, req.body)
+    // Already in the library (same content): nothing to send, the existing asset is reused.
+    if (body.fingerprint) {
+      const existing = await findDuplicate(store, paths, body.fingerprint, body.size)
+      if (existing) return reply.code(200).send({ duplicate: true, asset: existing })
+    }
     const status = await uploads.create(body, deviceOf(req).id)
     return reply.code(201).send(status)
   })
@@ -60,7 +85,8 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   })
 
   app.post('/api/uploads/:id/complete', async (req, reply) => {
-    const asset = await uploads.complete(parse(IdParams, req.params).id)
+    const { asset, duplicate } = await uploads.completeUpload(parse(IdParams, req.params).id)
+    if (duplicate) return reply.code(200).send(asset)
     bus.emit({ type: 'asset', asset })
     queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id })
     return reply.code(201).send(asset)
@@ -75,19 +101,26 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.get('/api/assets', async () => store.listAssets())
 
+  // Which projects use each asset: { [assetId]: [{ id, name }] } (unused assets are absent).
+  app.get('/api/assets/usage', async () => Object.fromEntries(store.assetUsage()))
+
   app.get('/api/assets/:id', async (req) => getAsset(parse(IdParams, req.params).id))
 
   app.delete('/api/assets/:id', async (req, reply) => {
     const asset = getAsset(parse(IdParams, req.params).id)
-    queue.cancelWhere((job) => job.assetId === asset.id)
-    store.deleteAsset(asset.id)
-    // Cancelled FFmpeg processes may hold files open for a moment (Windows): retry briefly.
-    await rm(assetDir(paths, asset.id), {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    })
+    const q = parse(DeleteQuery, req.query)
+    const force = q.force === '1' || q.force === 'true'
+    const users = store.assetUsage().get(asset.id) ?? []
+    // Media still used by a reel is never deleted by accident (`?force=1` to insist).
+    if (users.length && !force)
+      return reply.code(409).send({
+        error: {
+          code: 'in_use',
+          message: `used by ${users.length} project${users.length === 1 ? '' : 's'}`,
+        },
+        projects: users,
+      })
+    await removeAsset(deps, asset.id)
     return reply.code(204).send()
   })
 

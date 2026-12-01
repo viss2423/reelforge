@@ -18,6 +18,7 @@ import { startAutoEdit, switchVariant, useAutoEditSession } from './autoedit/ses
 import { VIBES } from './autoedit/style.ts'
 import { insertHookText, useCopyResult } from './llmtools.ts'
 import { useAiTask } from './tasks.ts'
+import { AutoEditFollowUps } from '../../chat/AutoEditResult.tsx'
 
 const TARGET_OPTIONS = TARGETS.map((t) => ({ value: String(t), label: `${t} s` }))
 const VIBE_OPTIONS = VIBES.map((v) => ({ value: v.id, label: v.label }))
@@ -113,6 +114,7 @@ export function AutoEditHero() {
   const running = useAiTask('autoedit')?.status === 'running'
   const [target, setTarget] = useState<string>('30')
   const [vibe, setVibe] = useState<string>(VIBES[0]!.id)
+  const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
     <section
       aria-label="Auto edit"
@@ -154,6 +156,11 @@ export function AutoEditHero() {
         Auto edit my clips
       </Button>
       <Variants />
+      {hasSession && (
+        <div className="flex flex-wrap gap-2" data-testid="autoedit-followups">
+          <AutoEditFollowUps />
+        </div>
+      )}
       <TrendingSoundCard />
     </section>
   )

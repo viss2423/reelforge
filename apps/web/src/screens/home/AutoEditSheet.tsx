@@ -4,7 +4,17 @@
  * edit as soon as the clips have landed. Opened with `?autoedit=1&topic=…&vibe=…` from the
  * trends screen.
  */
-import { Check, ChevronDown, Clapperboard, Film, ImagePlus, Music, X } from 'lucide-react'
+import type { Asset } from '@reelforge/core'
+import {
+  Check,
+  ChevronDown,
+  Clapperboard,
+  Film,
+  FolderOpen,
+  ImagePlus,
+  Music,
+  X,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useCreateProject } from '@/api/queries.ts'
@@ -18,6 +28,7 @@ import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { enqueueUploads } from '@/state/uploads.ts'
+import { LibraryPicker } from './LibraryPicker.tsx'
 import { newProjectName } from './useImport.ts'
 
 export interface AutoEditPrefill {
@@ -39,14 +50,15 @@ export function AutoEditSheet({
   const create = useCreateProject()
   const navigate = useNavigate()
   const [step, setStep] = useState<Step>(1)
-  const [clips, setClips] = useState<File[]>([])
+  const [clips, setClips] = useState<Array<File | Asset>>([])
+  const [library, setLibrary] = useState(false)
   const [music, setMusic] = useState<File | null>(null)
   const [target, setTarget] = useState<string>('30')
   const [vibe, setVibe] = useState<string>(vibeById(prefill?.vibe).id)
   const [topic, setTopic] = useState(prefill?.topic ?? '')
   const [extras, setExtras] = useState(false)
 
-  const addClips = (files: File[]) => {
+  const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])
     // Picking is the whole of step 1: move straight on to the look.
     setStep(2)
@@ -112,6 +124,24 @@ export function AutoEditSheet({
               </span>
               <span className="text-small text-muted">In the order you want them</span>
             </FileButton>
+            <Button
+              size="lg"
+              block
+              icon={<FolderOpen size={18} strokeWidth={1.75} />}
+              onClick={() => setLibrary(true)}
+              data-testid="autoedit-library"
+            >
+              From your library
+            </Button>
+            <LibraryPicker
+              open={library}
+              onClose={() => setLibrary(false)}
+              confirmLabel={(k) => `Add ${k} to Auto edit`}
+              onPick={(assets) => {
+                setLibrary(false)
+                addClips(assets)
+              }}
+            />
             {n > 0 && (
               <ClipList
                 clips={clips}
@@ -258,7 +288,13 @@ function Steps({ step, clips, onStep }: { step: Step; clips: number; onStep: (s:
   )
 }
 
-function ClipList({ clips, onRemove }: { clips: File[]; onRemove: (i: number) => void }) {
+function ClipList({
+  clips,
+  onRemove,
+}: {
+  clips: ReadonlyArray<File | Asset>
+  onRemove: (i: number) => void
+}) {
   return (
     <ul className="flex flex-col gap-1" aria-label="Chosen clips">
       {clips.map((f, i) => (

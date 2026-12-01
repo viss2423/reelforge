@@ -81,6 +81,24 @@ export const MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 2,
+    name: 'reel chat and asset fingerprints',
+    sql: /* sql */ `
+      CREATE TABLE chat_messages (
+        id         TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        data       TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX chat_messages_project ON chat_messages (project_id, seq);
+
+      ALTER TABLE assets ADD COLUMN fingerprint TEXT;
+      CREATE INDEX assets_fingerprint ON assets (fingerprint);
+      UPDATE assets SET fingerprint = json_extract(data, '$.fingerprint');
+    `,
+  },
 ]
 
 /** Applies pending migrations; returns the versions that were applied. */

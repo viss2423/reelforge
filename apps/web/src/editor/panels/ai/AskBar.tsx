@@ -3,9 +3,10 @@
  * words"); the local model (or, without one, keyword matching on the device) turns it into a
  * few editor steps, which are listed for review and applied as one undo step.
  */
-import { ArrowUp, Check, X } from 'lucide-react'
+import { ArrowUp, Check, MessagesSquare, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button.tsx'
+import { IconButton } from '@/components/IconButton.tsx'
 import { usePacksData } from '../hooks.ts'
 import { parseEditRequest } from '@reelforge/core'
 import { editorStore } from '@/state/editorStore.ts'
@@ -13,6 +14,7 @@ import { ROOT_PANEL } from '../panelIds.ts'
 import { useLlmInstalled } from './AiAssistant.tsx'
 import { routeAsk, type MagicToolId } from './ask.ts'
 import { startAsk } from './protools.ts'
+import { openReelChat } from '../../chat/chat.ts'
 import { aiTasks, useAiTask } from './tasks.ts'
 
 export const ASK_SUGGESTIONS = [
@@ -111,6 +113,13 @@ export function AskBar({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') =>
           enterKeyHint="go"
           maxLength={300}
           className="h-full min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-subtle"
+        />
+        <IconButton
+          size="sm"
+          label="Open reel chat"
+          icon={<MessagesSquare size={18} />}
+          onClick={() => openReelChat(q)}
+          data-testid="ask-open-chat"
         />
         <Button
           type="submit"

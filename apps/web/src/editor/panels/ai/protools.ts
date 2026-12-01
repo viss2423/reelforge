@@ -496,7 +496,7 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
   })
 
 /** Runs each step's host analysis (in order) and returns the recipes to apply. */
-const prepareSteps = async (
+export const prepareSteps = async (
   ctx: FlowContext,
   actions: readonly EditAction[],
   o: AskOptions,

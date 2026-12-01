@@ -18,6 +18,8 @@ import {
   MusicSourceInfo,
   MusicSuggestResult,
   Project,
+  type ChatMessage,
+  type ChatMessageInput,
   type MusicSearchQuery,
   type MusicSuggestRequest,
 } from '@reelforge/core'
@@ -39,7 +41,9 @@ import {
   Trends,
   type TrendSettings,
   type SystemInfo,
+  UploadDuplicate,
   UploadInit,
+  type AssetUsage,
   UploadStatus,
   type Packs,
 } from './schemas.ts'
@@ -276,8 +280,43 @@ export class ApiClient {
       throw err
     }
   }
-  deleteProject(id: string): Promise<void> {
-    return this.request('DELETE', `/api/projects/${enc(id)}`)
+  /** `media: 'unused'` also deletes media no other project uses. */
+  deleteProject(id: string, o: { media?: 'keep' | 'unused' } = {}): Promise<void> {
+    return this.request(
+      'DELETE',
+      `/api/projects/${enc(id)}${o.media === 'unused' ? '?media=unused' : ''}`,
+    )
+  }
+  /** "Make another reel from these": a new project with the same photos and videos. */
+  remakeProject(id: string, o: { name?: string; templateRef?: string } = {}): Promise<Project> {
+    return this.request('POST', `/api/projects/${enc(id)}/remake`, {
+      body: o,
+      schema: import.meta.env.DEV && Project,
+    })
+  }
+
+  /* ---------------------------------------------------------------- reel chat */
+
+  chat(projectId: string, signal?: AbortSignal): Promise<{ messages: ChatMessage[] }> {
+    return this.request('GET', `/api/projects/${enc(projectId)}/chat`, { signal })
+  }
+  appendChat(
+    projectId: string,
+    messages: ChatMessageInput[],
+  ): Promise<{ messages: ChatMessage[] }> {
+    return this.request('POST', `/api/projects/${enc(projectId)}/chat`, { body: { messages } })
+  }
+  patchChat(
+    projectId: string,
+    messageId: string,
+    patch: { undone?: boolean; text?: string; changes?: string[] },
+  ): Promise<ChatMessage> {
+    return this.request('PATCH', `/api/projects/${enc(projectId)}/chat/${enc(messageId)}`, {
+      body: patch,
+    })
+  }
+  clearChat(projectId: string): Promise<void> {
+    return this.request('DELETE', `/api/projects/${enc(projectId)}/chat`)
   }
   duplicateProject(id: string): Promise<Project> {
     return this.request('POST', `/api/projects/${enc(id)}/duplicate`, {
@@ -287,10 +326,19 @@ export class ApiClient {
 
   /* ---------------------------------------------------------------- uploads & assets */
 
-  initUpload(file: { name: string; size: number; mime: string }): Promise<UploadInit> {
+  /**
+   * Starts an upload. With a content `fingerprint` the host may answer that the file is
+   * already in the library (`{ duplicate: true, asset }`): nothing needs to be sent.
+   */
+  initUpload(file: {
+    name: string
+    size: number
+    mime: string
+    fingerprint?: string
+  }): Promise<UploadInit | UploadDuplicate> {
     return this.request('POST', '/api/uploads', {
       body: file,
-      schema: import.meta.env.DEV && UploadInit,
+      schema: import.meta.env.DEV && z.union([UploadDuplicate, UploadInit]),
     })
   }
   uploadStatus(uploadId: string, signal?: AbortSignal): Promise<UploadStatus> {
@@ -320,8 +368,12 @@ export class ApiClient {
       signal,
     })
   }
-  deleteAsset(id: string): Promise<void> {
-    return this.request('DELETE', `/api/assets/${enc(id)}`)
+  deleteAsset(id: string, o: { force?: boolean } = {}): Promise<void> {
+    return this.request('DELETE', `/api/assets/${enc(id)}${o.force ? '?force=1' : ''}`)
+  }
+  /** Which projects use each asset (unused assets are absent). */
+  assetUsage(signal?: AbortSignal): Promise<AssetUsage> {
+    return this.request('GET', '/api/assets/usage', { signal })
   }
 
   /* ---------------------------------------------------------------- jobs & exports */

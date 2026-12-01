@@ -15,6 +15,7 @@
 import {
   BACKGROUND_BLUR_SIGMA,
   buildAss,
+  letterboxBar,
   MATTE_FEATHER_SIGMA,
   type Asset,
   type MediaClip,
@@ -674,6 +675,8 @@ class Engine implements PreviewEngine {
     }
     for (let i = plan.overlaysBelowMain; i < plan.overlayCount; i++)
       this.#layer('acc', plan.overlays[i]!, t)
+    const bar = letterboxBar(p.settings.letterbox)
+    if (bar > 0) comp.bars('acc', bar / 1920)
     comp.present()
     this.#text?.render(t)
     if (this.#playing && !this.#waiting) this.#audio.schedule(t)

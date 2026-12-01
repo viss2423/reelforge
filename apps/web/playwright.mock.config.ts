@@ -23,6 +23,7 @@ export default defineConfig({
     'autoedit.spec.ts',
     'pro.spec.ts',
     'clean-voice.spec.ts',
+    'reelchat.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,

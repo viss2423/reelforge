@@ -5,6 +5,7 @@
 import type { Clip } from '@reelforge/core'
 import type { ReactNode } from 'react'
 import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
+import { ReelChat } from '../chat/ReelChat.tsx'
 import { AiPanel } from './ai/AiPanel.tsx'
 import { hasAudio, isMedia, isSticker, isText, isVisual } from './model/draft.ts'
 import { CLIP_PANEL, ROOT_PANEL, type ClipPanelId, type PanelId } from './panelIds.ts'
@@ -157,6 +158,7 @@ const DEFS: Readonly<Record<PanelId, PanelDef>> = {
     ),
   },
   [ROOT_PANEL.cover]: { title: 'Cover', snap: TALL, render: () => <CoverPanel /> },
+  [ROOT_PANEL.chat]: { title: 'Reel chat', snap: [0.6, 0.92], render: () => <ReelChat /> },
   [ROOT_PANEL.transcript]: {
     title: 'Transcript',
     snap: TALL,

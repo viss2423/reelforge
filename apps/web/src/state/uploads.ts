@@ -99,9 +99,15 @@ const run = async (id: string): Promise<void> => {
   }
 }
 
-/** Queues files for upload. Returns task ids in the same order. */
+const isFile = (x: File | Asset): x is File => typeof Blob !== 'undefined' && x instanceof Blob
+
+/**
+ * Queues files for upload. Returns task ids in the same order. Library assets may be mixed
+ * in ("From your library"): they are already on the host, so their tasks start out done and
+ * keep their place in the pick order without sending anything.
+ */
 export const enqueueUploads = (
-  list: Iterable<File>,
+  list: Iterable<File | Asset>,
   opts: { projectId?: string; addToTimeline?: boolean } = {},
 ): string[] => {
   const batchId = crypto.randomUUID()
@@ -109,6 +115,23 @@ export const enqueueUploads = (
   let order = 0
   for (const file of list) {
     const id = crypto.randomUUID()
+    if (!isFile(file)) {
+      tasks.push({
+        id,
+        batchId,
+        order: order++,
+        name: file.name,
+        size: file.size,
+        mime: file.mime,
+        loaded: file.size,
+        status: 'done',
+        asset: file,
+        ...(opts.projectId ? { projectId: opts.projectId } : {}),
+        addToTimeline: opts.addToTimeline ?? false,
+        inserted: false,
+      })
+      continue
+    }
     files.set(id, file)
     tasks.push({
       id,

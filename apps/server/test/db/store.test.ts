@@ -243,8 +243,11 @@ describe('migrations', () => {
       // the failed migration left nothing behind
       expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").get()).toBeUndefined()
       expect(db.prepare('SELECT version FROM migrations WHERE version = 99').get()).toBeUndefined()
-      const good = [...MIGRATIONS, { version: 2, name: 'add', sql: 'CREATE TABLE t2 (x INTEGER)' }]
-      expect(migrate(db, good)).toEqual([2])
+      const good = [
+        ...MIGRATIONS,
+        { version: 100, name: 'add', sql: 'CREATE TABLE t2 (x INTEGER)' },
+      ]
+      expect(migrate(db, good)).toEqual([100])
     } finally {
       db.close()
       await cleanup()
