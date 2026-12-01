@@ -21,6 +21,7 @@ export default defineConfig({
     'trending.spec.ts',
     'autoedit.spec.ts',
     'pro.spec.ts',
+    'reelchat.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,
