@@ -29,6 +29,7 @@ export type AiTaskId =
   | 'translate'
   | 'shorts'
   | 'assist'
+  | 'voice'
 
 /** What a finished flow hands back: a message, or a preview the user confirms. */
 export type TaskOutcome =

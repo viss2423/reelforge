@@ -33,6 +33,7 @@ import {
   musicClips,
   projectOf,
   readBeatTimes,
+  renderCleanVoice,
   transcribe,
   type FlowContext,
 } from '../flows.ts'
@@ -60,6 +61,8 @@ export interface AutoEditOptions {
   llm: boolean
   /** Add music from the library when the project has none. */
   autoMusic?: boolean
+  /** Render Clean voice (DeepFilterNet3) for footage with speech and turn it on. */
+  cleanVoice?: boolean
   packs?: Packs
 }
 
@@ -89,6 +92,8 @@ export interface AutoEditResult {
   trendingSound?: TrendingSound
   /** Non-fatal problems ("no music library", "hook text unavailable"). */
   notes: string[]
+  /** Assets with speech whose Clean voice rendering is ready: their clips get it switched on. */
+  cleanVoice?: string[]
 }
 
 const SEC = 1_000_000
@@ -221,6 +226,19 @@ export const planAutoEdit = async (
   })
   const label = 'Analysing your clips'
   const trendsP = deps.trends?.get(ctx.signal).catch(() => undefined) ?? Promise.resolve(undefined)
+  // Optional, in parallel with the analysis (CPU, cached per asset); never fails the edit.
+  const cleanP =
+    o.cleanVoice && speechAssets.length
+      ? renderCleanVoice({ ...ctx, report: () => undefined }, p.id, speechAssets).then(
+          (r) => Object.keys(r.results),
+          (err: unknown) => {
+            if (ctx.signal.aborted) throw err
+            notes.push('clean voice unavailable')
+            return [] as string[]
+          },
+        )
+      : Promise.resolve([] as string[])
+  cleanP.catch(() => undefined)
   const [speech, , beats] = await Promise.all([
     speechAssets.length
       ? transcribe(sub(0, label), speechAssets, o.language)
@@ -383,8 +401,13 @@ export const planAutoEdit = async (
       ...(music ? { music } : {}),
     }),
   }))
+  ctx.report(0.96, 'Cleaning voices')
+  const cleaned = (await cleanP).filter(
+    (id) => (transcripts[id]?.filter((w) => !w.filler).length ?? 0) >= 8,
+  )
   ctx.report(0.97, 'Editing')
   return {
+    ...(cleaned.length ? { cleanVoice: cleaned } : {}),
     ranker: highlights.ranker,
     variants,
     assets,
@@ -400,12 +423,19 @@ export const AUTO_EDIT_LABEL = 'Auto edit'
 /** Applies one variant as a single undo step. */
 export const applyAutoEdit = (
   store: EditorStoreApi,
-  result: Pick<AutoEditResult, 'assets'>,
+  result: Pick<AutoEditResult, 'assets' | 'cleanVoice'>,
   variant: AutoEditVariant,
 ): AutoEditStats =>
   store.getState().dispatch(AUTO_EDIT_LABEL, (d: Project) => {
     const assets = { ...result.assets, ...store.getState().assets }
-    return assembleAutoEdit(d, variant.plan, assets)
+    const stats = assembleAutoEdit(d, variant.plan, assets)
+    const clean = new Set(result.cleanVoice ?? [])
+    if (clean.size)
+      for (const t of d.tracks)
+        for (const c of t.clips)
+          if ((c.type === 'video' || c.type === 'audio') && clean.has(c.assetId))
+            c.audio = { ...c.audio, cleanVoice: true }
+    return stats
   })
 
 /** Plans then applies the first variant, guarding against project switches. */

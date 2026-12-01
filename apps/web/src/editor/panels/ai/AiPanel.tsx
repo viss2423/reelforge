@@ -42,7 +42,13 @@ import { hasAudio, isAudioClip, isVideo, mainClipAt, mainMediaClips } from '../m
 import { setAudio } from '../model/edits.ts'
 import { CLIP_PANEL, ROOT_PANEL } from '../panelIds.ts'
 import { Chips, Hint, PanelBody, Toggle } from '../ui.tsx'
-import { AutoEditHero, CopyResult, NeedsModel, useLlmInstalled } from './AiAssistant.tsx'
+import {
+  AutoEditHero,
+  CopyResult,
+  NeedsModel,
+  useCleanVoiceInstalled,
+  useLlmInstalled,
+} from './AiAssistant.tsx'
 import { type MagicToolId } from './ask.ts'
 import { AskBar } from './AskBar.tsx'
 import { ShortsTool, TranslateTool, ZoomTool } from './ProTools.tsx'
@@ -51,6 +57,7 @@ import { landscapeClips, musicClips, type BeatCut } from './flows.ts'
 import {
   captionStyleFor,
   startBeatSync,
+  startCleanVoice,
   startCaptions,
   startFillers,
   startMagic,
@@ -155,8 +162,8 @@ const TOOLS: readonly ToolDef[] = [
   {
     id: 'voice',
     label: 'Clean audio',
-    blurb: 'Clearer voices, less background noise',
-    eta: 'Instant',
+    blurb: 'AI clean voice, less background noise',
+    eta: '~20 s',
     icon: <Mic size={20} strokeWidth={1.75} />,
   },
   {
@@ -295,10 +302,28 @@ const useVoiceClips = () =>
 function VoiceTool() {
   const clips = useVoiceClips()
   const ids = clips.map((c) => c.id)
-  const all = (k: 'enhanceVoice' | 'denoise') =>
+  const installed = useCleanVoiceInstalled()
+  const task = useAiTask('voice')
+  const all = (k: 'enhanceVoice' | 'denoise' | 'cleanVoice') =>
     clips.length > 0 && clips.every((c) => hasAudio(c) && c.audio[k])
   return (
     <div className="flex flex-col gap-1">
+      <Toggle
+        label="Clean voice"
+        description={
+          task?.status === 'running'
+            ? 'Cleaning on your computer…'
+            : 'AI removes noise, wind and room echo from speech'
+        }
+        disabled={clips.length === 0 || installed !== true || task?.status === 'running'}
+        checked={all('cleanVoice')}
+        onChange={(on) =>
+          on
+            ? startCleanVoice(ids)
+            : edit('Clean voice off', (d) => setAudio(d, ids, { cleanVoice: false }))
+        }
+      />
+      {installed === false && <NeedsModel text="Clean voice needs its AI model." />}
       <Toggle
         label="Enhance voice"
         description="Studio EQ and compression"
@@ -361,6 +386,7 @@ function BeatSyncTool() {
 function ToolBody({ id }: { id: MagicToolId }) {
   const packs = usePacksData()
   const llm = useLlmInstalled()
+  const cleanVoiceModel = useCleanVoiceInstalled()
   const language = useEditor((s) => s.project?.captions?.language ?? 'auto')
   const landscape = useEditor((s) => (s.project ? landscapeClips(s.project, s.assets).length : 0))
   const hasCaptions = useEditor((s) => (s.project?.captions?.words.length ?? 0) > 0)
@@ -514,6 +540,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
             startMagic({
               ...captionStyle(),
               ...(llm ? { highlights: { targetSeconds: 60 } } : {}),
+              ...(cleanVoiceModel ? { cleanVoice: true } : {}),
             })
           }
         >

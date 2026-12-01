@@ -394,6 +394,59 @@ export const beatSync = async (
   )
 }
 
+/* ------------------------------------------------------------------ clean voice */
+
+/** `denoise` job (DeepFilterNet3 Clean voice rendering) for one asset. */
+export const cleanVoiceJob =
+  (projectId: string) =>
+  (assetId: string): JobInput => ({ kind: 'denoise', assetId, projectId, payload: { assetId } })
+
+const cachedCleanVoice = (a: Asset | undefined): true | undefined =>
+  a?.cleanVoice?.status === 'ready' ? true : undefined
+
+/** Renders Clean voice for these assets on the host (cached renderings are reused). */
+export const renderCleanVoice = (
+  ctx: FlowContext,
+  projectId: string,
+  assetIds: readonly string[],
+  range?: [number, number],
+): Promise<Analysis<true>> =>
+  analyze(
+    ctx,
+    assetIds,
+    cleanVoiceJob(projectId),
+    () => true,
+    cachedCleanVoice,
+    'Cleaning voices',
+    range,
+  )
+
+/**
+ * Clean voice (AI speech enhancement): renders each speech clip's asset once on the host,
+ * then turns `audio.cleanVoice` on for those clips as ONE undo step. Non-destructive: the
+ * export plays the rendering instead of the original track; turning it off restores it.
+ * Returns the number of clips changed.
+ */
+export const cleanVoice = async (
+  ctx: FlowContext,
+  clipIds?: readonly string[],
+): Promise<number> => {
+  const p = projectOf(ctx.store)
+  const clips = speechClips(p, ctx.store).filter((c) => !clipIds || clipIds.includes(c.id))
+  if (!clips.length) throw new OpError('no_speech', 'Add a clip with sound first')
+  await renderCleanVoice(ctx, p.id, distinct(clips), [0, 0.98])
+  return ensureSameProject(ctx, p.id, () => {
+    const ids = clips.map((c) => c.id).filter((id) => locate(projectOf(ctx.store), id))
+    ctx.store.getState().dispatch('Clean voice', (d) => {
+      for (const id of ids) {
+        const c = locate(d, id)?.clip
+        if (c && hasAudio(c)) c.audio = { ...c.audio, cleanVoice: true }
+      }
+    })
+    return ids.length
+  })
+}
+
 /* ------------------------------------------------------------------ scenes */
 
 /** Splits main-track video clips at detected scene changes. Returns the number of splits. */
@@ -501,6 +554,8 @@ export interface MagicOptions extends CaptionOptions {
    * (applies when the main track is longer than 1.5 × the target).
    */
   highlights?: { targetSeconds: number }
+  /** Also render Clean voice (DeepFilterNet3) for the speech clips and turn it on. */
+  cleanVoice?: boolean
 }
 
 export interface MagicSummary {
@@ -511,6 +566,8 @@ export interface MagicSummary {
   beatSynced: boolean
   /** Moments kept when Quick clean also cut to the highlights. */
   moments?: number
+  /** Clips switched to Clean voice. */
+  cleanVoice?: number
 }
 
 /**
@@ -527,21 +584,34 @@ export const magicEdit = async (ctx: FlowContext, o: MagicOptions): Promise<Magi
   if (!silenceAssets.length && !speechAssets.length && !music)
     throw new OpError('empty', 'Add some clips first')
   const label = music ? 'Analysing speech and music' : 'Analysing speech'
-  // Three analyses in parallel; each owns a third of the progress bar.
-  const parts = [0, 0, 0]
+  // Analyses in parallel; each owns an equal share of the progress bar.
+  const voiceAssets = o.cleanVoice ? speechAssets : []
+  const parts = [0, 0, 0, 0]
+  const n = voiceAssets.length ? 4 : 3
   const sub = (i: number): FlowContext => ({
     ...ctx,
     report: (v) => {
       parts[i] = v
-      ctx.report(((parts[0]! + parts[1]! + parts[2]!) * 0.95) / 3, label)
+      ctx.report((parts.reduce((a, b) => a + b, 0) * 0.95) / n, label)
     },
   })
-  const [silence, speech, beats] = await Promise.all([
+  const cleaned = voiceAssets.length
+    ? renderCleanVoice(sub(3), p.id, voiceAssets).then(
+        (r) => new Set(Object.keys(r.results)),
+        (err: unknown) => {
+          // Optional step: Quick clean still finishes without it (unless cancelled).
+          if (ctx.signal.aborted) throw err
+          return new Set<string>()
+        },
+      )
+    : Promise.resolve(new Set<string>())
+  const [silence, speech, beats, voice] = await Promise.all([
     analyze(sub(0), silenceAssets, silenceJob(p.id, {}), readSilence, () => undefined, label),
     transcribe(sub(1), speechAssets, o.language),
     music
       ? analyze(sub(2), [music.assetId], beatsJob(p.id), readBeatTimes, cachedBeats, label)
       : Promise.resolve(undefined),
+    cleaned,
   ])
   let moments: HighlightMoment[] | undefined
   const mainLength = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
@@ -593,6 +663,7 @@ export const magicEdit = async (ctx: FlowContext, o: MagicOptions): Promise<Magi
       ])
     const sAll = cutStats(now, ctx.store, union)
     let beatSynced = false
+    let voiced = 0
     const captionWords = ctx.store.getState().dispatch('Quick clean', (d) => {
       if (moments?.length) assembleAutoEdit(d, { moments }, ctx.store.getState().assets)
       applyCuts(d, ctx.store, silencePlan)
@@ -604,6 +675,15 @@ export const magicEdit = async (ctx: FlowContext, o: MagicOptions): Promise<Magi
           beatSynced = true
         }
       }
+      // Clean voice only for clips that actually carry speech.
+      if (voice.size)
+        for (const c of speechClips(d, ctx.store)) {
+          const words = speech.results[c.assetId]?.filter((w) => !w.filler).length ?? 0
+          if (voice.has(c.assetId) && words >= 3 && !c.audio.cleanVoice) {
+            c.audio = { ...c.audio, cleanVoice: true }
+            voiced++
+          }
+        }
       const words = Object.values(speech.results).reduce((n, w) => n + w.length, 0)
       if (words > 0) buildCaptions(d, speech.results, o.style, captionOpts(o))
       return d.captions?.words.length ?? 0
@@ -615,6 +695,7 @@ export const magicEdit = async (ctx: FlowContext, o: MagicOptions): Promise<Magi
       captionWords,
       beatSynced,
       ...(moments?.length ? { moments: moments.length } : {}),
+      ...(voiced ? { cleanVoice: voiced } : {}),
     }
   })
 }

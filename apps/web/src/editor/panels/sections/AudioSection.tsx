@@ -5,6 +5,9 @@ import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { edit, gesture } from '../model/commands.ts'
 import { isAudioClip } from '../model/draft.ts'
 import { setAudio, setAudioClipProps } from '../model/edits.ts'
+import { useCleanVoiceInstalled } from '../ai/AiAssistant.tsx'
+import { startCleanVoice } from '../ai/launch.ts'
+import { useAiTask } from '../ai/tasks.ts'
 import { Advanced, HeroSlider, SecondsSlider, Section, Toggle } from '../ui.tsx'
 
 /** Longest fade offered: half the clip, at most 10 s. */
@@ -75,8 +78,25 @@ export function VoiceControls({
 }) {
   const audio = isAudioClip(clip) ? clip : undefined
   const Wrap = folded ? FoldedVoice : Section
+  const cleanModel = useCleanVoiceInstalled()
+  const cleaning = useAiTask('voice')?.status === 'running'
+  // Music and sound effects have no voice to clean.
+  const speech = !audio || audio.role === 'voiceover'
   return (
     <Wrap title="Voice & mix">
+      {speech && cleanModel && (
+        <Toggle
+          label="Clean voice"
+          description={cleaning ? 'Cleaning on your computer…' : 'AI removes noise and room echo'}
+          disabled={cleaning}
+          checked={clip.audio.cleanVoice}
+          onChange={(on) =>
+            on
+              ? startCleanVoice([clip.id])
+              : edit('Clean voice off', (d) => setAudio(d, [clip.id], { cleanVoice: false }))
+          }
+        />
+      )}
       <Toggle
         label="Enhance voice"
         description="Studio EQ and compression"

@@ -27,6 +27,7 @@ export const toSystemInfo = (w: SystemWire): SystemInfo => {
     }),
     ...(t?.llm && { llm: t.llm }),
     ...(t?.asr && { parakeet: t.asr.parakeet }),
+    ...(t?.models && { aiModels: t.models }),
     ...(w.urls && { urls: w.urls }),
     ...(ts && {
       tailscale: {

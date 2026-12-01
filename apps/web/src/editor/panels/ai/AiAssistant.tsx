@@ -28,6 +28,12 @@ export const useLlmInstalled = (): boolean | undefined => {
   return s.isPending ? undefined : (s.data?.llm?.installed ?? false)
 }
 
+/** Whether the host has the Clean voice model (DeepFilterNet3); undefined while loading. */
+export const useCleanVoiceInstalled = (): boolean | undefined => {
+  const s = useSystem()
+  return s.isPending ? undefined : (s.data?.aiModels?.cleanVoice ?? false)
+}
+
 /** How to get the model (shown on request, not as a paragraph in the panel). */
 export const NO_LLM_HINT =
   'Run `pnpm bootstrap` on the computer that runs ReelForge, then restart ReelForge.'
@@ -98,6 +104,7 @@ function TrendingSoundCard() {
 export function AutoEditHero() {
   const packs = usePacksData()
   const llm = useLlmInstalled()
+  const cleanVoice = useCleanVoiceInstalled()
   // Opening the AI panel starts loading the models, so the first AI tap does not wait.
   useEffect(() => {
     if (llm) void api.warmAi()
@@ -138,6 +145,8 @@ export function AutoEditHero() {
             vibe,
             language,
             llm: llm === true,
+            // Talking footage gets studio-clean speech when the host has the model.
+            ...(cleanVoice ? { cleanVoice: true } : {}),
             ...(packs ? { packs } : {}),
           })
         }

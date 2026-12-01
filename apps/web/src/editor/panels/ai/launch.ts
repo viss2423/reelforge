@@ -12,6 +12,7 @@ import {
   autoCaptions,
   autoReframe,
   beatSync,
+  cleanVoice,
   type BeatCut,
   cutStats,
   magicEdit,
@@ -124,6 +125,13 @@ export const startScenes = (tasks: AiTasks = aiTasks): void =>
       : { kind: 'done', message: 'No scene changes found', undoable: false }
   })
 
+/** Clean voice (AI speech enhancement) for the speech clips, or just `clipIds`. */
+export const startCleanVoice = (clipIds?: readonly string[], tasks: AiTasks = aiTasks): void =>
+  tasks.start('voice', 'Clean voice', async (ctx) => {
+    const n = await cleanVoice(ctx, clipIds)
+    return { kind: 'done', message: `Cleaned the voice in ${plural(n, 'clip')}` }
+  })
+
 export const startReframe = (
   clipIds?: readonly string[],
   tasks: AiTasks = aiTasks,
@@ -140,6 +148,7 @@ export const startMagic = (
     styleRef?: string
     language: string
     highlights?: { targetSeconds: number }
+    cleanVoice?: boolean
   },
   tasks: AiTasks = aiTasks,
 ): void =>
@@ -156,6 +165,7 @@ export const startMagic = (
       s.moments && `kept the ${s.moments} best moments`,
       s.beatSynced && 'synced to the beat',
       s.captionWords > 0 && 'captioned',
+      s.cleanVoice && 'cleaned the voice',
     ].filter(Boolean)
     return { kind: 'done', message: extra.length ? `${cut}, ${extra.join(' and ')}` : cut }
   })
