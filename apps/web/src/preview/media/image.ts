@@ -55,6 +55,8 @@ interface Entry {
 export class ImageCache {
   readonly #lru: LruCache<string, Entry>
   readonly #fetch: Fetcher
+  /** Called when a bitmap finishes loading (or fails). */
+  onLoad: (() => void) | undefined
 
   constructor(maxBytes = 192 * 1024 * 1024, fetcher: Fetcher = defaultFetch) {
     this.#fetch = fetcher
@@ -77,6 +79,7 @@ export class ImageCache {
         .catch((err: unknown) => {
           entry.error = err instanceof Error ? err : new Error(String(err))
         })
+        .finally(() => this.onLoad?.())
       this.#lru.set(url, entry, 1)
       e = entry
     }
