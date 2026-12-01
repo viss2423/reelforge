@@ -35,6 +35,7 @@ const manifests = [
 ]
 
 const now = new Date().toISOString()
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
 const trends = {
   enabled: true,
   generatedAt: now,
@@ -44,8 +45,43 @@ const trends = {
   running: false,
   nextRunAt: now,
   sources: [
-    { id: 'google-trends', name: 'Google Trends', state: 'ok', items: 20 },
-    { id: 'deezer', name: 'Deezer', state: 'ok', items: 15 },
+    {
+      id: 'google-trends',
+      name: 'Google Trends',
+      state: 'ok',
+      items: 20,
+      checkedAt: minutesAgo(30),
+    },
+    { id: 'deezer', name: 'Deezer', state: 'ok', items: 15, checkedAt: minutesAgo(90) },
+    {
+      id: 'tiktok-songs',
+      name: 'TikTok trending songs (Tokchart)',
+      state: 'ok',
+      items: 20,
+      checkedAt: minutesAgo(5),
+      optIn: true,
+      platform: 'tiktok',
+      terms: 'Off by default: Tokchart’s terms forbid scraping.',
+    },
+    {
+      id: 'x-trends',
+      name: 'X trends (trends24)',
+      state: 'disabled',
+      items: 0,
+      off: true,
+      optIn: true,
+      error: 'Off (opt-in)',
+      platform: 'x',
+      terms: 'Off by default: trends24’s terms forbid automated retrieval.',
+    },
+    {
+      id: 'shazam',
+      name: 'Shazam Top 200',
+      state: 'error',
+      items: 0,
+      error: 'HTTP 503 for www.shazam.com',
+      optIn: true,
+    },
     {
       id: 'youtube',
       name: 'YouTube',
@@ -72,6 +108,7 @@ const trends = {
       lifecycle: 'rising',
       growth: 0.25,
       niches: [],
+      platforms: ['x'],
     },
     { text: 'thanksgiving', weight: 0.5, sources: ['calendar'], niches: ['food'] },
   ],
@@ -85,7 +122,8 @@ const trends = {
       bpm: 118,
       measured: false,
       weight: 1,
-      sources: ['deezer'],
+      sources: ['deezer', 'tiktok-songs', 'instagram-roundup'],
+      platforms: ['tiktok', 'instagram'],
       link: 'https://www.deezer.com/search/Dracula',
       lifecycle: 'peaking',
     },
@@ -113,7 +151,7 @@ const trends = {
     },
   ],
   llm: { used: true },
-  settings: { autoPublish: false },
+  settings: { autoPublish: false, enabledOptIn: ['tiktok-songs', 'shazam'] },
   publishAvailable: false,
   publish: null,
   ms: null,
@@ -315,4 +353,44 @@ test('Settings → Trends: switch a source off and pick niches', async ({ page }
   await expect.poll(() => calls.settings).toContainEqual({ disabledSources: ['deezer'] })
   await page.getByTestId('trend-niches').getByRole('button', { name: 'Travel' }).click()
   await expect.poll(() => calls.settings).toContainEqual({ niches: ['travel'] })
+})
+
+test('Trending: last-updated line, platform badges; Settings shows each source’s status and terms', async ({
+  page,
+}) => {
+  const calls = await mockApi(page)
+  await page.goto('/trending')
+  // Newest successful source fetch (TikTok, 5 minutes ago) and the sources answering.
+  await expect(page.getByTestId('trends-freshness')).toHaveText(
+    /Last updated 5m ago · 3 sources/,
+  )
+  const topics = page.getByTestId('trend-topics')
+  await expect(topics.getByTestId('trend-platform').first()).toHaveText('Rising on X')
+  const sound = page.getByTestId('trend-sounds').getByTestId('trend-platform')
+  await expect(sound).toHaveText(/Trending on TikTok\s*\+1/)
+  await expect(sound).toHaveAttribute('data-platform', 'tiktok')
+  await expect(sound).toHaveAttribute('title', 'On TikTok, Instagram')
+
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Advanced' }).click()
+  const tiktok = page.getByTestId('trend-source-tiktok-songs')
+  await expect(tiktok).toHaveAttribute('data-state', 'ok')
+  await expect(tiktok.getByTestId('trend-source-status')).toHaveText(
+    /Updated 5 minutes ago · 20 items/,
+  )
+  await expect(tiktok).toContainText('TikTok')
+  await expect(tiktok).toContainText('terms forbid scraping')
+  await expect(page.getByTestId('trend-source-shazam').getByTestId('trend-source-status')).toHaveText(
+    'Failed: HTTP 503 for www.shazam.com',
+  )
+  const x = page.getByTestId('trend-source-x-trends')
+  await expect(x).toContainText('Off (opt-in)')
+  await expect(x).toContainText('terms forbid automated retrieval')
+  // Opt-in switches add to enabledOptIn.
+  const sw = page.getByRole('switch', { name: 'Use X trends (trends24)' })
+  await expect(sw).toHaveAttribute('aria-checked', 'false')
+  await sw.click()
+  await expect
+    .poll(() => calls.settings)
+    .toContainEqual({ enabledOptIn: ['tiktok-songs', 'shazam', 'x-trends'] })
 })

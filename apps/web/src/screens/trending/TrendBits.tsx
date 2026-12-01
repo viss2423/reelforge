@@ -8,7 +8,13 @@ import { ArrowDownRight, ArrowUpRight, Flame, Star } from 'lucide-react'
 import type { Trends, TrendLifecycle } from '@/api/schemas.ts'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { cn } from '@/lib/cn.ts'
-import { nicheLabel, regionLabel } from '@/lib/trends.ts'
+import {
+  freshness,
+  nicheLabel,
+  platformBadgeText,
+  platformLabel,
+  regionLabel,
+} from '@/lib/trends.ts'
 
 export function TrendFilters({
   trends,
@@ -147,4 +153,53 @@ export function TrendCredits({ trends }: { trends: Trends }) {
       ))}
     </p>
   )
+}
+
+/** "Trending on TikTok" / "Rising on Instagram" (first platform; the rest in the tooltip). */
+export function PlatformBadge({
+  item,
+  className,
+}: {
+  item: { platforms?: readonly string[] | undefined; lifecycle?: string | undefined }
+  className?: string
+}) {
+  const text = platformBadgeText(item.platforms, item.lifecycle)
+  if (!text) return null
+  const all = (item.platforms ?? []).map(platformLabel)
+  return (
+    <span
+      data-testid="trend-platform"
+      data-platform={item.platforms![0]}
+      title={all.length > 1 ? `On ${all.join(', ')}` : undefined}
+      className={cn(
+        'inline-flex h-5 shrink-0 items-center rounded-sm border border-line px-1.5 text-label font-medium whitespace-nowrap text-fg',
+        className,
+      )}
+    >
+      {text}
+      {all.length > 1 && <span className="ml-1 text-muted">+{all.length - 1}</span>}
+    </span>
+  )
+}
+
+/** "Updated 4m ago · 12 sources": shows the engine is still reading its sources. */
+export function TrendFreshness({ trends, now }: { trends: Trends; now?: number }) {
+  const f = freshness(trends)
+  if (!f) return null
+  return (
+    <p className="mt-3 text-small text-muted tabular-nums" data-testid="trends-freshness">
+      Last updated <time dateTime={f.at}>{agoText(f.at, now)}</time> · {f.sources}{' '}
+      {f.sources === 1 ? 'source' : 'sources'}
+    </p>
+  )
+}
+
+/** "just now" / "4m ago" / "3h ago" / "2d ago". */
+export const agoText = (iso: string, now = Date.now()): string => {
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000)
+  if (Number.isNaN(s)) return ''
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86_400)}d ago`
 }

@@ -167,6 +167,8 @@ const TrendSignalWire = z.looseObject({
   niches: z.array(z.string()).optional(),
   /** In one of the owner's niches (Settings → Trends). */
   forYou: z.boolean().optional(),
+  /** Social platforms whose sources report it ("Trending on TikTok"). */
+  platforms: z.array(z.string()).optional(),
 })
 
 /** `PUT /api/trends/settings` (partial) and its echo. */
@@ -195,6 +197,8 @@ export type ReelIdea = z.infer<typeof ReelIdea>
 export const Trends = z.looseObject({
   enabled: z.boolean(),
   generatedAt: z.string().nullable(),
+  /** Last cheap re-rank on fresh source data (every 10 minutes when something arrived). */
+  rerankedAt: z.string().nullable().optional(),
   lastError: z.string().nullable(),
   stale: z.boolean(),
   running: z.boolean(),
@@ -212,6 +216,14 @@ export const Trends = z.looseObject({
       optIn: z.boolean().optional(),
       regions: z.array(z.string()).optional(),
       credit: z.looseObject({ label: z.string(), url: z.string() }).optional(),
+      /** Last successful fetch (ISO). */
+      checkedAt: z.string().optional(),
+      /** Next time it is due (ISO). */
+      nextAt: z.string().optional(),
+      /** Social platform it speaks for (tiktok, instagram, x, youtube). */
+      platform: z.string().optional(),
+      /** Why an opt-in source starts off (terms). */
+      terms: z.string().optional(),
     }),
   ),
   /** Scope shown: 'ALL' (all regions blended) or a region code. */
@@ -234,6 +246,7 @@ export const Trends = z.looseObject({
       bpm: z.number(),
       measured: z.boolean(),
       sources: z.array(z.string()),
+      platforms: z.array(z.string()).optional(),
       link: z.string(),
       genre: z.string().optional(),
       mood: z.string().optional(),

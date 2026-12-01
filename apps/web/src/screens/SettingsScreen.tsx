@@ -33,7 +33,7 @@ import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { deviceLabels } from '@/lib/devices.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
-import { nicheLabel, sourceLabel } from '@/lib/trends.ts'
+import { nicheLabel, platformLabel, sourceLabel, sourceStatusText } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
 import { Card, Row, Switch } from './settings/kit.tsx'
@@ -385,34 +385,38 @@ function TrendsAdvanced() {
               <p className="mb-2">Sources</p>
               <ul className="flex flex-col gap-1.5">
                 {t.sources.map((s) => (
-                  <li key={s.id} className="flex items-center justify-between gap-3 text-small">
-                    <span className="flex items-center gap-2">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          'size-2 rounded-full',
-                          s.state === 'ok'
-                            ? 'bg-success'
-                            : s.state === 'error'
-                              ? 'bg-danger'
-                              : 'bg-line-strong',
+                  <li
+                    key={s.id}
+                    data-testid={`trend-source-${s.id}`}
+                    data-state={s.state}
+                    className="flex items-start justify-between gap-3 text-small"
+                  >
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="flex items-center gap-2">
+                        <span
+                          aria-hidden
+                          className={cn(
+                            'size-2 shrink-0 rounded-full',
+                            s.state === 'ok'
+                              ? 'bg-success'
+                              : s.state === 'error'
+                                ? 'bg-danger'
+                                : 'bg-line-strong',
+                          )}
+                        />
+                        {sourceLabel(s.id)}
+                        {s.platform && (
+                          <span className="text-label text-muted">{platformLabel(s.platform)}</span>
                         )}
-                      />
-                      {sourceLabel(s.id)}
-                    </span>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="min-w-0 truncate text-right text-small text-muted"
-                        title={s.error}
-                      >
-                        {s.state === 'ok'
-                          ? `${s.items} items`
-                          : s.state === 'disabled'
-                            ? (s.error ?? 'Off')
-                            : 'Unavailable'}
                       </span>
-                      <SourceSwitch source={s} settings={t.settings} />
+                      <span className="pl-4 text-small text-muted" data-testid="trend-source-status">
+                        {sourceStatusText(s)}
+                      </span>
+                      {s.terms && (s.optIn || s.state !== 'ok') && (
+                        <span className="pl-4 text-small text-subtle">{s.terms}</span>
+                      )}
                     </span>
+                    <SourceSwitch source={s} settings={t.settings} />
                   </li>
                 ))}
               </ul>
@@ -448,6 +452,7 @@ function TrendsAdvanced() {
 }
 
 type TrendsData = NonNullable<ReturnType<typeof useTrends>['data']>
+
 
 /** Per-source on/off (opt-in sources such as Instagram start off). */
 function SourceSwitch({
