@@ -73,6 +73,7 @@ export const youtube: TrendSource = {
   name: 'YouTube most popular',
   ttlMs: 6 * 3_600_000,
   regional: true,
+  platform: 'youtube',
   credit: { label: 'Data from YouTube', url: 'https://www.youtube.com/' },
   disabledReason: (ctx) => (ctx.keys.youtube ? undefined : 'Set YOUTUBE_API_KEY (free) to enable'),
   async fetch(ctx) {

@@ -102,8 +102,22 @@ describe('TrendsService', () => {
         ['mastodon', 'ok'],
         ['pinterest', 'disabled'],
         ['reddit', 'ok'],
+        ['instagram-roundup', 'ok'],
         ['instagram', 'disabled'],
+        ['tiktok-songs', 'disabled'],
+        ['tiktok-hashtags', 'disabled'],
+        ['shazam', 'disabled'],
+        ['x-trends', 'disabled'],
+        ['x-api', 'disabled'],
       ])
+      // Sources whose terms forbid automated reading are opt-in: off, with the terms shown.
+      for (const id of ['tiktok-songs', 'tiktok-hashtags', 'shazam', 'x-trends'])
+        expect(state.sources.find((s) => s.id === id)).toMatchObject({
+          off: true,
+          optIn: true,
+          terms: expect.stringMatching(/Off by default/),
+        })
+      expect(state.sources.find((s) => s.id === 'tiktok-songs')!.platform).toBe('tiktok')
       // Opt-in source: off until switched on, with the reason shown.
       expect(state.sources.find((s) => s.id === 'instagram')).toMatchObject({
         off: true,

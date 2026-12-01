@@ -199,6 +199,7 @@ export const trendsConfig = (env: NodeJS.ProcessEnv, packsUrl: string): TrendsCo
     pinterestToken: pick(env, 'PINTEREST_TOKEN'),
     instagramToken: pick(env, 'INSTAGRAM_TOKEN'),
     instagramUserId: pick(env, 'INSTAGRAM_USER_ID'),
+    xBearerToken: pick(env, 'X_BEARER_TOKEN'),
     publish: publish === 'github' ? 'github' : undefined,
     publishMode: mode,
     publishRepo: pick(env, 'PUBLISH_TRENDS_REPO') ?? fromPacks,

@@ -6,11 +6,12 @@
  * | label   | rule                                                                          |
  * | ------- | ----------------------------------------------------------------------------- |
  * | rising  | rank up ≥ 5 over ~24 h and not falling over the last two snapshots, or a      |
- * |         | source reports ≥ +10 %/day or a climb of ≥ 5 places                           |
+ * |         | source reports ≥ +10 %/day, a climb of ≥ 5 places, or labels it "Rising"     |
  * | new     | first seen < 24 h ago and in fewer than 2 sources                             |
  * | peaking | top 10 of its kind, seen ≥ 24 h, and flat (rank moved ≤ 2)                    |
  * | fading  | rank down ≥ 5 over ~24 h, or worse in each of the last 3 snapshots, or a      |
- * |         | source reports ≤ −10 %/day; also every item that left the charts (decaying)   |
+ * |         | source reports ≤ −10 %/day or labels it fading; also every item that left the |
+ * |         | charts (decaying)                                                             |
  * | steady  | everything else                                                               |
  *
  * Score = weight × lifecycle bonus × confirmation (≥ 2 sources). Items that left every source
@@ -63,7 +64,7 @@ const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.m
  * `rank` is its current rank within its kind.
  */
 export const lifecycleOf = (
-  s: Pick<TrendSignal, 'sources' | 'growth' | 'climb'>,
+  s: Pick<TrendSignal, 'sources' | 'growth' | 'climb' | 'stage'>,
   rank: number,
   points: readonly HistoryPoint[],
   firstSeen: number,
@@ -86,9 +87,11 @@ export const lifecycleOf = (
     velocity: Math.round(velocity * 100) / 100,
     ...(rankDelta !== undefined ? { rankDelta } : {}),
   })
-  if (((rankDelta ?? 0) >= 5 && recentUp) || growth >= 0.1 || climb >= 5) return out('rising')
+  if (((rankDelta ?? 0) >= 5 && recentUp) || growth >= 0.1 || climb >= 5 || s.stage === 'rising')
+    return out('rising')
   if (now - firstSeen < DAY && s.sources.length < 2) return out('new')
-  if ((rankDelta ?? 0) <= -5 || fallingStreak || growth <= -0.1) return out('fading')
+  if ((rankDelta ?? 0) <= -5 || fallingStreak || growth <= -0.1 || s.stage === 'fading')
+    return out('fading')
   if (rank <= 10 && now - firstSeen >= DAY && Math.abs(rankDelta ?? 0) <= 2) return out('peaking')
   return out('steady')
 }
