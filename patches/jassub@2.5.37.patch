@@ -1,0 +1,39 @@
+diff --git a/dist/worker/renderers/2d-renderer.js b/dist/worker/renderers/2d-renderer.js
+index 84c8821f25b9e127b80db4f93b723540e72e85f3..f53e5506fc7f441a328126f4eabdee2c78047110 100644
+--- a/dist/worker/renderers/2d-renderer.js
++++ b/dist/worker/renderers/2d-renderer.js
+@@ -4,7 +4,7 @@ import { CanvasRendererBase } from "./canvas-base.js";
+ const clamp = (v) => (v < 0 ? 0 : v > 1 ? 255 : Math.round(v * 255));
+ const CTX_OPTS = {
+     alpha: true,
+-    desynchronized: true,
++    desynchronized: false,
+     willReadFrequently: false
+ };
+ const MIN_PAGE_SIZE = 1024;
+diff --git a/dist/worker/renderers/webgl1-renderer.js b/dist/worker/renderers/webgl1-renderer.js
+index 060aa7f2f8b7d29e61458fed64ee89f8323120e6..ca7b29359288fe5e4dd2e8c0a4d63d4bb9f6acdb 100644
+--- a/dist/worker/renderers/webgl1-renderer.js
++++ b/dist/worker/renderers/webgl1-renderer.js
+@@ -138,7 +138,7 @@ export class WebGL1Renderer extends WebGLRendererBase {
+             depth: false,
+             preserveDrawingBuffer: false,
+             stencil: false,
+-            desynchronized: true,
++            desynchronized: false,
+             powerPreference: 'default'
+         });
+         if (!gl) {
+diff --git a/dist/worker/renderers/webgl2-renderer.js b/dist/worker/renderers/webgl2-renderer.js
+index f59d89aa7fe5c1343bb1e4536fc4960a318cc1c2..25749fafed94491a4ce97770b74ee022dcd26a5a 100644
+--- a/dist/worker/renderers/webgl2-renderer.js
++++ b/dist/worker/renderers/webgl2-renderer.js
+@@ -146,7 +146,7 @@ export class WebGL2Renderer extends WebGLRendererBase {
+             depth: false,
+             preserveDrawingBuffer: false,
+             stencil: false,
+-            desynchronized: true,
++            desynchronized: false,
+             powerPreference: 'default'
+         });
+         if (!gl) {

@@ -162,6 +162,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  jassub@2.5.37: 6893840dbeddc9242af5fb115a032b8fb3cf901d7725656cdffa7251a1315cde
+
 importers:
 
   .:
@@ -247,7 +250,7 @@ importers:
         version: 11.2.9
       jassub:
         specifier: ^2.5.34
-        version: 2.5.37
+        version: 2.5.37(patch_hash=6893840dbeddc9242af5fb115a032b8fb3cf901d7725656cdffa7251a1315cde)
       lucide-react:
         specifier: ^1.69.0
         version: 1.69.0(@types/react@19.3.0)(react@19.3.1)
@@ -5767,7 +5770,7 @@ snapshots:
       filelist: 1.0.6
       picocolors: 1.1.1
 
-  jassub@2.5.37:
+  jassub@2.5.37(patch_hash=6893840dbeddc9242af5fb115a032b8fb3cf901d7725656cdffa7251a1315cde):
     dependencies:
       abslink: 1.3.1
       lfa-ponyfill: 1.1.1

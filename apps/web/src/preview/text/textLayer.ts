@@ -52,6 +52,8 @@ export class TextLayer {
     this.#ro.observe(host)
     const availableFonts: Record<string, string> = {}
     for (const f of opts.fonts) availableFonts[f.family.toLowerCase()] ??= f.url
+    // The pinned JASSUB patch enables synchronized compositing so Android Chrome
+    // preserves the overlay's alpha over the picture canvas.
     this.#jassub = new JASSUB({
       canvas: c,
       subContent: '[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n',

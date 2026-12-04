@@ -19,3 +19,5 @@ allowBuilds:
 
 engineStrict: true
 autoInstallPeers: true
+patchedDependencies:
+  jassub@2.5.37: patches/jassub@2.5.37.patch
