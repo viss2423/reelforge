@@ -113,6 +113,60 @@ const mockApi = async (page: Page, project: Project, perf = false): Promise<Mock
 
 test.use({ serviceWorkers: 'block' })
 
+for (const missingPoster of [false, true]) {
+  test(`large mobile photo preview ${missingPoster ? 'falls back to the original' : 'uses the poster'}`, async ({
+    page,
+  }) => {
+    test.skip(!isTouch(page), 'touch-device photo preview')
+    const photo = Asset.parse({
+      ...asset,
+      kind: 'image',
+      mime: 'image/jpeg',
+      size: 6 * 1024 * 1024,
+      width: 3072,
+      height: 4096,
+      proxy: 'not-needed',
+      thumbnails: 'ready',
+    })
+    const project = Project.parse({
+      ...makeProject(),
+      tracks: [
+        {
+          id: 'main',
+          kind: 'main',
+          clips: [{ id: 'p0', type: 'image', assetId: photo.id, start: 0, duration: sec(2) }],
+        },
+      ],
+    })
+    const jpeg = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      return canvas.toDataURL('image/jpeg').split(',')[1]!
+    })
+    await mockApi(page, project)
+    await page.route(/\/api\/assets(?:\/a1)?$/, (route) =>
+      route.fulfill({ json: route.request().url().endsWith('/a1') ? photo : [photo] }),
+    )
+    let originals = 0
+    await page.route(/\/api\/assets\/a1\/(original|poster\.jpg)$/, (route) => {
+      const original = route.request().url().endsWith('/original')
+      if (original) originals++
+      if (!original && missingPoster) return route.fulfill({ status: 404 })
+      return route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64') })
+    })
+    await page.goto(`/p/${PROJECT_ID}`)
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (globalThis as { __rfPreviewStats?: { frameExact: boolean } }).__rfPreviewStats
+              ?.frameExact,
+        ),
+      )
+      .toBe(true)
+    expect(originals).toBe(missingPoster ? 1 : 0)
+  })
+}
+
 const open = async (page: Page, perf = false) => {
   const mock = await mockApi(page, makeProject(), perf)
   await page.goto(`/p/${PROJECT_ID}`)

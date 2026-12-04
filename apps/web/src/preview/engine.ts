@@ -74,6 +74,7 @@ function deviceBudget(): {
   elementDecoders: number
   audioBytes: number
   imageBytes: number
+  usePhotoPreviews: boolean
 } {
   const nav = globalThis.navigator as Navigator & { deviceMemory?: number }
   const mem = nav?.deviceMemory ?? 8
@@ -84,6 +85,7 @@ function deviceBudget(): {
     elementDecoders: small ? 2 : 4,
     audioBytes: (small ? 48 : 128) * 1024 * 1024,
     imageBytes: (small ? 96 : 256) * 1024 * 1024,
+    usePhotoPreviews: coarse,
   }
 }
 
@@ -116,6 +118,7 @@ class Engine implements PreviewEngine {
   #overlayToken = 0
   readonly #files: MediaFiles
   readonly #images: ImageCache
+  readonly #usePhotoPreviews: boolean
   readonly #pool: SourcePool
   /** Subject mattes (AI background), one decoder per clip like `#pool`. */
   readonly #mattes: SourcePool
@@ -177,6 +180,7 @@ class Engine implements PreviewEngine {
     const open = opts.openMedia ?? ((url: string) => new HttpByteSource(url))
     this.#files = new MediaFiles(open)
     this.#images = new ImageCache(budget.imageBytes)
+    this.#usePhotoPreviews = budget.usePhotoPreviews
     this.#images.onLoad = this.#wake
     this.#mediaStats.wake = this.#wake
     this.#useWebCodecs =
@@ -272,6 +276,21 @@ class Engine implements PreviewEngine {
     return this.#opts.posterUrl?.(a.id)
   }
 
+  /** Use the host's oriented JPEG preview for large photos on touch devices. */
+  #photoPreviewOf(asset: Asset | undefined): string | undefined {
+    if (
+      !this.#usePhotoPreviews ||
+      !this.#opts.posterUrl ||
+      asset?.kind !== 'image' ||
+      asset.mime !== 'image/jpeg' ||
+      asset.size <= 1024 * 1024 ||
+      asset.thumbnails === 'failed'
+    )
+      return undefined
+    // An empty string means the thumbnail job is still preparing the photo.
+    return asset.thumbnails === 'ready' ? this.#opts.posterUrl(asset.id) : ''
+  }
+
   /** True when a clip's media is a video still waiting for its proxy (never stalls playback). */
   #waitingForProxy(clip: VisualClip): boolean {
     if (clip.type === 'sticker') return false
@@ -288,17 +307,26 @@ class Engine implements PreviewEngine {
   }
 
   #openSource(clip: VisualClip, previous: PixelSource | undefined): PixelSource | null {
+    const key = poolKey(clip)
+    const asset = clip.type === 'sticker' ? undefined : this.#assets[clip.assetId]
+    const photo = this.#photoPreviewOf(asset)
+    if (photo === '') return null
+    if (photo && !previous) {
+      this.#sourceUrls.set(key, photo)
+      return new ImageSource(photo, this.#images)
+    }
+    // A missing or unreadable poster must not strand older projects.
+    const photoFallback = !!photo && this.#sourceUrls.get(key) === photo
     const poster = clip.type === 'sticker' ? undefined : this.#posterOf(clip.assetId)
     if (poster) {
-      this.#sourceUrls.set(poolKey(clip), poster)
+      this.#sourceUrls.set(key, poster)
       return previous ? null : new ImageSource(poster, this.#images)
     }
     const url = this.#clipUrl(clip)
     if (!url) return null
-    this.#sourceUrls.set(poolKey(clip), url)
-    const asset = clip.type === 'sticker' ? undefined : this.#assets[clip.assetId]
+    this.#sourceUrls.set(key, url)
     if (clip.type !== 'video' || asset?.kind === 'image') {
-      return previous ? null : new ImageSource(url, this.#images)
+      return previous && !photoFallback ? null : new ImageSource(url, this.#images)
     }
     if (previous?.kind === 'element') return null
     if (previous || !this.#useWebCodecs) return new ElementSource(url, this.#mediaStats)
@@ -351,7 +379,9 @@ class Engine implements PreviewEngine {
       for (const [key, url] of this.#sourceUrls) {
         const assetId = key.slice(key.indexOf('|') + 1)
         const now = this.#assets[assetId]
-          ? (this.#posterOf(assetId) ?? this.#assetUrl(assetId))
+          ? (this.#photoPreviewOf(this.#assets[assetId]) ??
+            this.#posterOf(assetId) ??
+            this.#assetUrl(assetId))
           : url
         if (now === url) keep.add(key)
       }

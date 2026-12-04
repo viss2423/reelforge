@@ -130,6 +130,7 @@ export function TrendingScreen() {
     })
   const { pull, handlers } = usePullToRefresh(doRefresh)
   const t = trends.data
+  const updatedAt = t?.rerankedAt ?? t?.generatedAt
   const busy = refresh.isPending || t?.running === true
 
   return (
@@ -137,7 +138,7 @@ export function TrendingScreen() {
       title="Trending"
       actions={
         <>
-          {t?.generatedAt && (
+          {t && updatedAt && (
             <button
               type="button"
               data-testid="trends-updated"
@@ -155,7 +156,7 @@ export function TrendingScreen() {
               ) : (
                 <>
                   <span className="sr-only sm:not-sr-only">Updated </span>
-                  {shortAgo(t.generatedAt)}
+                  {shortAgo(updatedAt)}
                 </>
               )}
               {t.stale && !busy ? <span className="sr-only"> (out of date)</span> : null}
@@ -190,7 +191,7 @@ export function TrendingScreen() {
             description={trends.error.message}
             action={<Button onClick={() => void trends.refetch()}>Retry</Button>}
           />
-        ) : !t?.generatedAt ? (
+        ) : !t || !updatedAt ? (
           <EmptyState
             icon={<TrendingUp size={28} />}
             title={busy ? 'Finding today’s trends…' : 'No trends yet'}

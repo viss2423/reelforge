@@ -158,7 +158,7 @@ const trends = {
   ms: null,
 }
 
-const mockApi = async (page: Page) => {
+const mockApi = async (page: Page, awaitingGeneration = false) => {
   const calls = {
     refresh: 0,
     ideas: [] as string[],
@@ -193,6 +193,9 @@ const mockApi = async (page: Page) => {
           : trends.topics
       return json({
         ...trends,
+        ...(awaitingGeneration
+          ? { generatedAt: null, rerankedAt: now, running: true, items: [], ideas: [] }
+          : {}),
         region,
         niche,
         topics: niche ? topics.filter((t) => t.niches.includes(niche)) : topics,
@@ -237,6 +240,18 @@ const mockApi = async (page: Page) => {
 }
 
 test.use({ serviceWorkers: 'block' })
+
+test('shows freshly ranked trends while the first AI pack is still generating', async ({
+  page,
+}) => {
+  await mockApi(page, true)
+  await page.goto('/trending')
+  await expect(
+    page.getByRole('button', { name: 'Reel idea for oklahoma state basketball' }),
+  ).toBeVisible()
+  await expect(page.getByTestId('trend-sounds')).toContainText('Dracula')
+  await expect(page.getByTestId('trends-updated')).toContainText('Refreshing')
+})
 
 test('Trending Now: topics, sounds, idea → Make this reel, refresh', async ({ page }) => {
   const calls = await mockApi(page)

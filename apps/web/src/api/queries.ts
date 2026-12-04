@@ -144,6 +144,9 @@ export const useTrends = (opts: { region?: string; niche?: string } = {}) =>
     queryFn: ({ signal }) => api.trends(signal, opts),
     staleTime: 5 * 60_000,
     placeholderData: (prev) => prev,
+    // Source ranking can finish before the first AI job or before a reconnecting socket.
+    refetchInterval: ({ state: { data } }) =>
+      data?.enabled && (data.running || (!data.rerankedAt && !data.generatedAt)) ? 10_000 : false,
   })
 
 export const useSystem = () =>

@@ -8,7 +8,7 @@ import { appleMusic } from '../../src/trends/sources/apple-music.ts'
 import { deezer } from '../../src/trends/sources/deezer.ts'
 import { bundledPacks, findItem, fixture, fixtureCtx } from './helpers.ts'
 
-const NOV = new Date('2026-11-20T12:00:00')
+const NOV = new Date('2026-11-20T12:00:00Z')
 
 const fixtureSignals = async () =>
   extractSignals(
@@ -70,7 +70,7 @@ describe('ranking without an LLM', () => {
   it('moves matching items up and lets the rest cool off gently', async () => {
     const { manifests } = await bundledPacks()
     const s = await fixtureSignals()
-    const scores = rankItems(manifests, s)
+    const scores = rankItems(manifests, s, NOV)
     const before = (ref: string) => {
       const [p, id] = ref.split('/')
       const m = manifests.find((x) => x.id === p)!
@@ -89,7 +89,7 @@ describe('ranking without an LLM', () => {
       expect(v).toBeGreaterThanOrEqual(Math.floor(before(ref) * 0.9))
     }
     // Deterministic and non-compounding: same inputs, same output.
-    expect(rankItems(manifests, s)).toEqual(scores)
+    expect(rankItems(manifests, s, NOV)).toEqual(scores)
   })
 
   it('rescore is bounded', () => {
