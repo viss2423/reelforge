@@ -279,7 +279,10 @@ test.describe('full flow on real media', () => {
       await tool(page, 'text').click()
       const preset = page.locator('[data-testid^="text-preset-"]').first()
       await preset.click()
-      let p = await until(page, id, 'text clip added', (q) => allClips(q, 'text').length === 1)
+      let p = await until(page, id, 'text preset saved', (q) => {
+        const clips = allClips(q, 'text')
+        return clips.length === 1 && clips[0]?.type === 'text' && !!clips[0].presetRef
+      })
       expect(allClips(p, 'text')[0]).toMatchObject({ start: 0, presetRef: expect.any(String) })
       await deselect(page)
 
