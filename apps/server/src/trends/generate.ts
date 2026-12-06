@@ -495,7 +495,7 @@ export const reelIdeas = async (o: {
     const head = `${signalBrief(o.signals, soundsOf(o.signals))}\n\nTemplate refs (name): ${refList(
       o.templates.slice(0, 30).map((t) => t.ref),
       (ref) => `${ref.slice(ref.indexOf('/') + 1)} (${names.get(ref) ?? ''})`,
-    )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.\nRules: a topic's context line says what it is; build the idea on that. Never invent facts, names, results or events the context does not give. If it is unclear what the topic is, make a reaction or explainer idea about it without claims. Leave out crime, court, death and politics angles; use a light one (a place's food, sport or scenery) instead. Every hook is a full, non-empty line.`
+    )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.\nRules: a topic's context line says what it is; build the idea on that. Never invent facts, names, results or events the context does not give. If it is unclear what the topic is, make a reaction or explainer idea about it without claims. Leave out crime, court, death and politics angles; use a light one (a place's food, sport or scenery) instead. Every hook is a full, non-empty line. Hashtags (and any in the caption) must fit this topic; use a trending one only when it does.`
     const answers = await Promise.all(
       o.topics.map(async (topic) => {
         try {
