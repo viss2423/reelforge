@@ -559,14 +559,23 @@ export class TrendsService {
       const nextAt = Math.min(
         ...regions.map((r) => (mine.find((b) => b.region === r)?.at ?? now.getTime()) + src.ttlMs),
       )
+      const items = mine.reduce((n, b) => n + b.items.length, 0)
+      // Answered, but with nothing: not healthy, whatever the HTTP status said.
+      const empty = mine.length > 0 && items === 0
       return {
         ...base,
-        state: mine.length ? 'ok' : errs.length ? 'error' : 'disabled',
-        items: mine.reduce((n, b) => n + b.items.length, 0),
+        state: mine.length && !empty ? 'ok' : errs.length || empty ? 'error' : 'disabled',
+        items,
         regions,
         ...(checked ? { checkedAt: new Date(checked).toISOString() } : {}),
         ...(Number.isFinite(nextAt) ? { nextAt: new Date(nextAt).toISOString() } : {}),
-        ...(errs.length ? { error: errs[0] } : mine.length ? {} : { error: 'Not fetched yet' }),
+        ...(errs.length
+          ? { error: errs[0] }
+          : empty
+            ? { error: 'Answered with no items' }
+            : mine.length
+              ? {}
+              : { error: 'Not fetched yet' }),
       }
     })
   }

@@ -19,7 +19,7 @@ const BLOCK: ReadonlyArray<readonly [string, RegExp]> = [
   ],
   [
     'crime',
-    /\b(killed|murder(ed|s)?|shooting|shot dead|stabb(ing|ed)|arrested|charged with|court|trial|sentenced|jailed|prison|garda[ií]?|police|manhunt|lawsuit|sued|indicted|fraud)\b/,
+    /\b(killed|murder(ed|er|ers|s)?|mass murderer|serial killer|spree killer|shooting|shooter|shot dead|convicted|executed|execution|criminal|gangster|mobster|stabb(ing|ed)|arrested|charged with|court|trial|sentenced|jailed|prison|garda[ií]?|police|manhunt|lawsuit|sued|indicted|fraud)\b/,
   ],
   [
     'tragedy',
