@@ -114,7 +114,9 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
     const raw = (r.json as { actions?: unknown } | undefined)?.actions
     const actions = normalizeActions(raw)
     const info = await i.llm.info?.()
-    if (actions.length)
+    // "Nothing I can do" from the model is respected (the keyword reading was doubtful);
+    // the keywords stay the fallback only for a broken answer.
+    if (actions.length || Array.isArray(raw))
       return {
         actions,
         ranker: 'llm',
