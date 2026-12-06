@@ -474,8 +474,9 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
           onProgress: (v) => ctx.report(0.02 + 0.13 * v, 'Reading your request'),
         },
       )
-      const planned = readPlan(job!.result).actions
-      actions = planned.length ? planned : keywords
+      // The model's "nothing I can do" stands; keywords only when no model answered.
+      const planned = readPlan(job!.result)
+      actions = planned.actions.length || planned.ranker === 'llm' ? planned.actions : keywords
     }
     if (!actions.length)
       throw new OpError(

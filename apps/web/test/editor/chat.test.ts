@@ -14,7 +14,7 @@ import {
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
-import type { JobInput } from '@reelforge/core'
+import type { JobInput } from '@/editor/panels/ai/jobs.ts'
 import { makeAsset } from '../fixtures.ts'
 import { makeJob, richStore } from './panels/helpers.ts'
 

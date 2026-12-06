@@ -359,16 +359,17 @@ const runTurn = async (
       ],
       { signal: ctx.signal, onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking') },
     )
-    const r = job!.result as { intents?: unknown } | undefined
-    // Re-validated here too: the editor only runs known intents.
-    // Re-validated here too: the editor only runs known intents. The keyword reading stays
-    // the fallback when the model finds nothing.
+    const r = job!.result as { intents?: unknown; ranker?: unknown } | undefined
+    // Re-validated here too: the editor only runs known intents. When the model read the
+    // request and found nothing it can do, that stands (the keyword reading was doubtful:
+    // "make the first clip shorter" must not shorten the whole reel); the keywords stay
+    // the fallback only when no model answered.
     const fromModel = normalizeIntents(
       (Array.isArray(r?.intents) ? r.intents : []).map((i: unknown) =>
         intentToRaw(i as ChatIntent),
       ),
     )
-    intents = fromModel.length ? fromModel : keywords
+    intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
   }
   if (!intents.length) return notUnderstood(request, o.llm)
 

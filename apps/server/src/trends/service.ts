@@ -313,11 +313,19 @@ export class TrendsService {
     )
   }
 
-  async #save(): Promise<void> {
-    await mkdir(this.#dir, { recursive: true })
-    const file = path.join(this.#dir, 'state.json')
-    await writeFile(`${file}.tmp`, JSON.stringify(this.#state))
-    await rename(`${file}.tmp`, file)
+  /** Saves queue one behind another: the re-rank timer and a refresh job can both save. */
+  #saving: Promise<void> = Promise.resolve()
+
+  #save(): Promise<void> {
+    const run = this.#saving.then(async () => {
+      await mkdir(this.#dir, { recursive: true })
+      const file = path.join(this.#dir, 'state.json')
+      // Serialised when it runs, so it writes the latest state.
+      await writeFile(`${file}.tmp`, JSON.stringify(this.#state))
+      await rename(`${file}.tmp`, file)
+    })
+    this.#saving = run.catch(() => undefined)
+    return run
   }
 
   /** Whether the last successful full run is older than 24 h (or never happened). */

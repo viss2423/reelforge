@@ -72,8 +72,16 @@ describe('ask to edit (planEdit)', () => {
     expect(kw).toMatchObject({ ranker: 'keywords', actions: [{ op: 'silences', pace: 'tight' }] })
     expect(calls).toHaveLength(0)
     const empty = await planEdit({ request: 'mach es schöner', context, llm })
-    expect(empty).toMatchObject({ ranker: 'keywords', actions: [] })
+    // The model's "nothing fits" stands (a doubtful keyword reading is not used instead).
+    expect(empty).toMatchObject({ ranker: 'llm', actions: [] })
     expect(calls).toHaveLength(1)
+    const doubtful = await planEdit({ request: "add captions but don't zoom", context, llm })
+    expect(doubtful).toMatchObject({ ranker: 'llm', actions: [] })
+    expect(calls).toHaveLength(2)
+    const broken = fakeLlm(() => ({}))
+    expect(
+      (await planEdit({ request: "add captions but don't zoom", context, llm: broken.llm })).ranker,
+    ).toBe('keywords')
     const off = fakeLlm(() => ({}), false)
     expect((await planEdit({ request: 'mach es schöner', context, llm: off.llm })).actions).toEqual(
       [],

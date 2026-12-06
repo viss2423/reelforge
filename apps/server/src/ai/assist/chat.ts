@@ -40,7 +40,7 @@ export const CHAT_SYSTEM = [
   'Intents (use only these; "number" is 0 and "text" is "" when unused):',
   '- cinematic | energetic | calm | vintage: change the whole look and pacing; number = +1 more, -1 less, +2 a lot.',
   '- brighter | darker: picture brightness.',
-  '- shorter | longer: reel length (no exact time).',
+  '- shorter | longer: the length of the whole reel (no exact time); never for one clip.',
   '- length: cut to an exact length; number = seconds.',
   '- music: a different royalty-free track; text = mood (upbeat, energetic, chill, emotional, cinematic, dark, romantic, funny, inspiring, lofi) or "".',
   '- best_first: move the best shot to the start.',
@@ -68,6 +68,7 @@ export const CHAT_SYSTEM = [
   '"summer travel vibe with happy music" → energetic 1, music "upbeat"',
   '"ponlo más oscuro" → darker 1',
   '"make the second clip slow motion" → none',
+  '"trim the third clip a bit" → none (one clip only)',
 ].join('\n')
 
 export const chatPrompt = (request: string, c: ChatContext): string =>
@@ -127,9 +128,13 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
       temperature: 0.1,
       ...(i.signal ? { signal: i.signal } : {}),
     })
-    const intents = normalizeIntents((r.json as { intents?: unknown } | undefined)?.intents)
+    const raw = (r.json as { intents?: unknown } | undefined)?.intents
+    const intents = normalizeIntents(raw)
     const info = await i.llm.info?.()
-    if (intents.length)
+    // An answer of "nothing I can do" is respected: these requests reached the model
+    // because the keyword reading is doubtful ("make the first clip shorter" must not
+    // shorten the whole reel). The keywords stay the fallback only for a broken answer.
+    if (intents.length || Array.isArray(raw))
       return {
         intents,
         ranker: 'llm',
