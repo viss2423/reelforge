@@ -1038,7 +1038,11 @@ export class TrendsService {
           ...new Set([...llmHashtags, ...topOf(signals, 'hashtag', 20).map((s) => s.text)]),
         ].slice(0, 30),
         ideas: [
-          ...this.#state.ideas.filter((i) => !keep.has(normalize(i.topic))),
+          // Template-based ideas from runs without the model go once it writes again (their
+          // cards are rewritten by it when opened).
+          ...this.#state.ideas.filter(
+            (i) => !keep.has(normalize(i.topic)) && (i.ai || !ideas.usedLlm),
+          ),
           ...ideas.ideas,
         ].slice(-MAX_IDEAS),
         llm: {
@@ -1098,8 +1102,9 @@ export class TrendsService {
   async ideaFor(topic: string, signal: AbortSignal): Promise<ReelIdea> {
     const key = normalize(topic)
     const cached = this.#state.ideas.find((i) => normalize(i.topic) === key)
-    if (cached) return cached
     const llmOk = await this.#o.llm.available().catch(() => false)
+    // A template-based idea is rewritten by the model once it can (written while it was off).
+    if (cached && (cached.ai || !llmOk)) return cached
     const snap = this.#o.packs.snapshot
     const templates = snap.manifests
       .flatMap((m) => m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })))
@@ -1115,7 +1120,10 @@ export class TrendsService {
       signal,
     })
     const idea = ideas[0]!
-    this.#state.ideas = [...this.#state.ideas, idea].slice(-MAX_IDEAS)
+    this.#state.ideas = [
+      ...this.#state.ideas.filter((i) => normalize(i.topic) !== key),
+      idea,
+    ].slice(-MAX_IDEAS)
     await this.#save()
     return idea
   }

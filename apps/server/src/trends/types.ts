@@ -61,6 +61,11 @@ export interface TrendSignal {
   platforms?: Platform[]
   /** A source's own stage label ("Rising" in an editors' roundup); rising wins. */
   stage?: 'rising' | 'fading'
+  /**
+   * Topics: what the strongest source said about it (Wikipedia's description, a headline),
+   * so idea writing knows "wexford" is an Irish county and not a product.
+   */
+  context?: string
 }
 
 /** Raw observation from one source before extraction. */

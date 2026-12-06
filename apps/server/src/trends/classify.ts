@@ -19,7 +19,7 @@ const BLOCK: ReadonlyArray<readonly [string, RegExp]> = [
   ],
   [
     'crime',
-    /\b(killed|murder(ed|er|ers|s)?|mass murderer|serial killer|spree killer|shooting|shooter|shot dead|convicted|executed|execution|criminal|gangster|mobster|stabb(ing|ed)|arrested|charged with|court|trial|sentenced|jailed|prison|garda[ií]?|police|manhunt|lawsuit|sued|indicted|fraud)\b/,
+    /\b(killed|murder(ed|er|ers|s)?|mass murderer|serial killer|spree killer|shooting|shooter|shot dead|convicted|executed|execution|criminal|gangster|mobster|allegations?|alleged|detectives?|assault(ed)?|abuse|stabb(ing|ed)|arrested|charged with|court|trial|sentenced|jailed|prison|garda[ií]?|police|manhunt|lawsuit|sued|indicted|fraud)\b/,
   ],
   [
     'tragedy',
@@ -96,6 +96,12 @@ export interface TopicVerdict {
 }
 
 const lower = (s: string): string => s.toLowerCase().normalize('NFKC')
+
+/** Why a short text (a hashtag) is not reel material, if it is not. */
+export const blockReason = (text: string): string | undefined => {
+  const t = lower(text)
+  return BLOCK.find(([, re]) => re.test(t))?.[0]
+}
 
 /** Niches of any text (topic, song title, hashtag). */
 export const nichesOf = (text: string, category?: string): Niche[] => {

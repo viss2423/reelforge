@@ -417,7 +417,8 @@ export const ReelIdea = z.object({
   hashtags: z.array(z.string().max(40)).max(8),
   template: z.string(),
 })
-export type ReelIdea = z.infer<typeof ReelIdea>
+/** A stored idea: `ai` marks one the model wrote (template-based ones are redone when it can). */
+export type ReelIdea = z.infer<typeof ReelIdea> & { ai?: boolean }
 
 const HOOKS = [
   'POV: you just found out about {t}',
@@ -445,13 +446,13 @@ export const fallbackIdea = (
   let seed = 7
   for (let i = 0; i < topic.length; i++) seed = (seed * 31 + topic.charCodeAt(i)) >>> 0
   const hooks = [0, 1, 2].map((k) => HOOKS[(seed + k) % HOOKS.length]!.replace('{t}', topic))
-  const shots = (t?.slots ?? [])
-    .slice(0, 5)
-    .map((s, i) =>
-      s.text?.text
-        ? `Clip ${i + 1}: on-screen text “${s.text.text}”`
-        : `Clip ${i + 1}: ${s.kind === 'image' ? 'photo' : 'video'} about ${topic} (${(s.duration / 1e6).toFixed(1)} s)`,
-    )
+  // The template's rhythm, not its sample text: "adding to cart:" says nothing about an actor.
+  const beats = ['the hook', 'the context', 'the best moment', 'your take']
+  const slots = (t?.slots ?? []).slice(0, 5)
+  const shots = slots.map(
+    (s, i) =>
+      `Clip ${i + 1}: ${s.kind === 'image' ? 'photo' : 'video'}, ${i === slots.length - 1 ? 'the payoff' : beats[i]} about ${topic} (${(s.duration / 1e6).toFixed(1)} s)`,
+  )
   const tagWords = topic
     .split(' ')
     .filter((w) => w.length > 2)
@@ -486,16 +487,21 @@ export const reelIdeas = async (o: {
     // One call per topic: parallel slots decode them together (a one-slot runtime reuses the
     // identical prefix from its prompt cache), and a bad answer only costs that topic.
     const names = new Map(o.templates.map((t) => [t.ref, t.item.name]))
+    const contexts = new Map(
+      o.signals.flatMap((s) =>
+        s.kind === 'topic' && s.context ? [[s.text, s.context] as const] : [],
+      ),
+    )
     const head = `${signalBrief(o.signals, soundsOf(o.signals))}\n\nTemplate refs (name): ${refList(
       o.templates.slice(0, 30).map((t) => t.ref),
       (ref) => `${ref.slice(ref.indexOf('/') + 1)} (${names.get(ref) ?? ''})`,
-    )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.`
+    )}\n\nFor each topic write one reel idea: 3 hook lines, a 3-6 step shot list, a caption, up to 8 hashtags (no #) and the best template ref.\nRules: a topic's context line says what it is; build the idea on that. Never invent facts, names, results or events the context does not give. If it is unclear what the topic is, make a reaction or explainer idea about it without claims. Leave out crime, court, death and politics angles; use a light one (a place's food, sport or scenery) instead. Every hook is a full, non-empty line.`
     const answers = await Promise.all(
       o.topics.map(async (topic) => {
         try {
           const res = await llm.complete({
             system: SYSTEM,
-            prompt: `${head}\nTopics:\n- ${topic}`,
+            prompt: `${head}\nTopics:\n- ${topic}${contexts.has(topic) ? `\n  context: ${contexts.get(topic)}` : ''}`,
             schema: listSchema(ReelIdea, 1),
             maxTokens: IDEA_TOKENS,
             temperature: 0.7,
@@ -505,7 +511,10 @@ export const reelIdeas = async (o: {
           const items = z.object({ items: z.array(z.unknown()) }).safeParse(raw)
           return (items.success ? items.data.items : []).flatMap((it) => {
             const p = ReelIdea.safeParse(it)
-            return p.success ? [p.data] : []
+            if (!p.success) return []
+            // Blank hook lines are dropped; an idea with none left is not an idea.
+            const hooks = p.data.hooks.map((h) => h.trim()).filter((h) => h.length > 1)
+            return hooks.length ? [{ ...p.data, hooks }] : []
           })
         } catch (err) {
           if (o.signal.aborted) throw err
@@ -525,6 +534,7 @@ export const reelIdeas = async (o: {
     return {
       ...llmIdea,
       topic,
+      ai: true,
       template: resolveRef(llmIdea.template, refs) ?? fb.template,
       hashtags: llmIdea.hashtags.map((h) => h.replace(/^#/, '')),
     }
