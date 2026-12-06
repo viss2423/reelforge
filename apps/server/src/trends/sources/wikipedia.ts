@@ -35,6 +35,26 @@ export const parseWikipediaTop = (json: string, limit = 40): SourceItem[] => {
   }))
 }
 
+/** How many of the top articles get their one-line description (cached for a week). */
+const DESCRIBE_TOP = 25
+
+/**
+ * Context for the reel filter: a bare most-read title ("nidal hasan") says nothing about
+ * why people read it. Wikipedia's short description does ("American mass murderer and
+ * former Army officer (1970–2026)"), and a death year of this year or last marks an
+ * obituary spike ("English actor (1933–2026)"), which is not reel material either.
+ */
+export const describeForFilter = (description: string, now: Date): string => {
+  const d = description.trim()
+  const died = /\(\s*(?:c\.\s*)?\d{3,4}\s*[–-]\s*(\d{4})\s*\)\s*$/.exec(d)
+  const year = now.getUTCFullYear()
+  const recent = died && Number(died[1]) >= year - 1 && Number(died[1]) <= year
+  return recent ? `${d}; died recently` : d
+}
+
+const summaryUrl = (title: string): string =>
+  `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replaceAll(' ', '_'))}`
+
 const ymd = (d: Date): string =>
   `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`
 
@@ -57,7 +77,22 @@ export const wikipedia: TrendSource = {
           `https://wikimedia.org/api/rest_v1/metrics/pageviews/top-per-country/${cc}/all-access/${ymd(day)}`,
           { ttlMs: 24 * 3_600_000 },
         )
-        return parseWikipediaTop(json)
+        const items = parseWikipediaTop(json)
+        for (const item of items.slice(0, DESCRIBE_TOP)) {
+          try {
+            // Sequential and cached: polite to the API, and one host at a time anyway.
+            // oxlint-disable-next-line no-await-in-loop
+            const summary = JSON.parse(
+              await ctx.get(summaryUrl(item.title), { ttlMs: 7 * 24 * 3_600_000 }),
+            ) as { description?: unknown }
+            if (typeof summary.description === 'string' && summary.description.trim())
+              item.text = describeForFilter(summary.description, ctx.now)
+          } catch (err) {
+            if (ctx.signal.aborted) throw err
+            // Context is a nice-to-have: the topic still counts, filtered on its title.
+          }
+        }
+        return items
       } catch (err) {
         lastErr = err
       }

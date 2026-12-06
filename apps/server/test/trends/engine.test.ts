@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { EventBus } from '../../src/jobs/events.ts'
 import { PacksService } from '../../src/packs/service.ts'
 import { classifyTopic, nichesOf } from '../../src/trends/classify.ts'
+import { describeForFilter } from '../../src/trends/sources/wikipedia.ts'
 import { extractDetailed } from '../../src/trends/extract.ts'
 import { PoliteHttp } from '../../src/trends/http.ts'
 import { applyLifecycle, lifecycleOf } from '../../src/trends/lifecycle.ts'
@@ -43,6 +44,24 @@ describe('reel filter and niches', () => {
       false,
     )
     expect(classifyTopic('bird photography', '', 'politics').reelable).toBe(false)
+    // Wikipedia's one-line description gives a bare most-read name its context (Dec 2026:
+    // these three topped the US/GB lists and became "Rating every … take" reel ideas).
+    const now = new Date('2026-12-06T12:00:00Z')
+    const wiki = (title: string, d: string) => classifyTopic(title, describeForFilter(d, now))
+    expect(
+      wiki('nidal hasan', 'American mass murderer and former Army officer (1970–2026)'),
+    ).toMatchObject({ reelable: false, reason: 'crime' })
+    expect(wiki('michael caine', 'English actor (1933–2026)')).toMatchObject({
+      reelable: false,
+      reason: 'tragedy',
+    })
+    expect(wiki('samantha morton', 'British actress (born 1977)').reelable).toBe(true)
+    expect(wiki('jonathan anderson', 'Irish fashion designer (born 1984)')).toMatchObject({
+      reelable: true,
+      niches: expect.arrayContaining(['fashion']),
+    })
+    // A long-dead figure is history, not an obituary spike.
+    expect(wiki('napoleon', 'French emperor (1769–1821)').reelable).toBe(true)
     // Sports fixtures stay but count less.
     expect(classifyTopic('wales vs japan')).toMatchObject({
       reelable: true,
