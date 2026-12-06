@@ -16,6 +16,7 @@ import {
   LOOKS,
   moveToFront,
   newId,
+  chatNeedsModel,
   intentToRaw,
   normalizeIntents,
   OpError,
@@ -48,6 +49,7 @@ import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
 import { bestMatch } from '../panels/ai/autoedit/style.ts'
+import { MAGIC_TOOL_LABELS, routeAsk } from '../panels/ai/ask.ts'
 import { musicClips, projectOf, type FlowContext } from '../panels/ai/flows.ts'
 import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
@@ -295,6 +297,28 @@ export const sendChat = async (
   void persist(deps, projectId, [user, reply])
 }
 
+/**
+ * The reply when no intent fits: points at the AI tool that does it when there is one
+ * ("remove the background noise" → Clean audio), else says what chat can change.
+ */
+export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
+  const route = routeAsk(request)
+  const tool =
+    route.kind === 'tool'
+      ? `the “${MAGIC_TOOL_LABELS[route.id]}” tool in the AI panel`
+      : route.kind === 'music'
+        ? 'the Audio panel'
+        : route.kind === 'autoedit'
+          ? 'Auto Edit in the AI panel'
+          : undefined
+  const examples =
+    'Try “more cinematic”, “brighter”, “put the best shot first”, “change the music to something chill”, “remove the 3rd clip” or “cut it to 20 s”.'
+  const text = tool
+    ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
+    : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. ${examples}`
+  return message('assistant', text, { error: true })
+}
+
 /** Stops the turn in progress (nothing is applied). */
 export const cancelChat = (): void => controller?.abort(new DOMException('Cancelled', 'AbortError'))
 
@@ -306,8 +330,11 @@ const runTurn = async (
 ): Promise<ChatMessage> => {
   const store = deps.store
   const p = projectOf(store)
-  let intents = parseChatRequest(request)
-  if (!intents.length && o.llm) {
+  const keywords = parseChatRequest(request)
+  let intents = keywords
+  // Plain asks run from the keywords on the device; anything the parser cannot read with
+  // confidence (negations, one clip singled out, complaints) goes to the host model.
+  if (o.llm && (!keywords.length || chatNeedsModel(request, keywords))) {
     ctx.report(0.05, 'Thinking')
     const history = chatStore.getState().messages.filter((m) => m.role === 'user')
     const previous = history.at(-2)?.text
@@ -334,18 +361,16 @@ const runTurn = async (
     )
     const r = job!.result as { intents?: unknown } | undefined
     // Re-validated here too: the editor only runs known intents.
-    intents = normalizeIntents(
+    // Re-validated here too: the editor only runs known intents. The keyword reading stays
+    // the fallback when the model finds nothing.
+    const fromModel = normalizeIntents(
       (Array.isArray(r?.intents) ? r.intents : []).map((i: unknown) =>
         intentToRaw(i as ChatIntent),
       ),
     )
+    intents = fromModel.length ? fromModel : keywords
   }
-  if (!intents.length)
-    return message(
-      'assistant',
-      'I did not catch that. Try “more cinematic”, “brighter”, “put the best shot first”, “change the music” or “remove the 3rd clip”.',
-      { error: true },
-    )
+  if (!intents.length) return notUnderstood(request, o.llm)
 
   const first = intents[0]!
   if (first.kind === 'undo' || first.kind === 'revert') return undoTurns(first.kind, deps)

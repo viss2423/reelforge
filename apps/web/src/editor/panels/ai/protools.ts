@@ -16,6 +16,7 @@ import {
   LANGUAGES,
   normalizeActions,
   OpError,
+  editNeedsModel,
   parseEditRequest,
   punchKeyframes,
   setClipSpeed,
@@ -444,9 +445,11 @@ export interface AskOptions {
 export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
   tasks.start('assist', 'Ask to edit', async (ctx) => {
     const p = projectOf(ctx.store)
-    // Plain requests are parsed on the device; the host model only sees the rest.
-    let actions: EditAction[] = parseEditRequest(o.request)
-    if (!actions.length && o.llm) {
+    // Plain requests are parsed on the device; the host model sees the rest and anything the
+    // keywords cannot read with confidence ("captions are too big", "the first clip…").
+    const keywords: EditAction[] = parseEditRequest(o.request)
+    let actions = keywords
+    if (o.llm && (!keywords.length || editNeedsModel(o.request, keywords))) {
       ctx.report(0.02, 'Reading your request')
       const music = musicClips(p).length > 0
       const [job] = await runJobs(
@@ -471,7 +474,8 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
           onProgress: (v) => ctx.report(0.02 + 0.13 * v, 'Reading your request'),
         },
       )
-      actions = readPlan(job!.result).actions
+      const planned = readPlan(job!.result).actions
+      actions = planned.length ? planned : keywords
     }
     if (!actions.length)
       throw new OpError(
