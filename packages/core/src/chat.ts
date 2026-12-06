@@ -284,12 +284,26 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
     eat(/\b(dark(er|en)?|moodier|dimmer|too bright)\b/)
   }
   const captions = /\b(captions?|subtitles?|subs|text)\b/
-  if (captions.test(q) && /\b(bigger|larger|huge|increase|bolder|readable)\b/.test(q)) {
+  // Complaints name the problem, not the fix: "too big" means smaller, "too small" bigger.
+  const tooBig = /\btoo (big|large|huge|massive)\b|\b(cover|block)s? (the|my) (face|video)\b/
+  const tooSmall = /\btoo (small|tiny)\b|\b(hard|difficult|impossible) to read\b|\bcan'?t read\b/
+  if (
+    captions.test(q) &&
+    !tooBig.test(q) &&
+    (tooSmall.test(q) || /\b(bigger|larger|huge|increase|bolder|readable)\b/.test(q))
+  ) {
     raw.push({ intent: 'bigger_captions', number: much })
-    eat(/\b(bigger|larger|huge|increase|bolder|readable|captions?|subtitles?|subs|text)\b/)
-  } else if (captions.test(q) && /\b(smaller|tiny|decrease|less big)\b/.test(q)) {
+    eat(
+      /\b(bigger|larger|huge|increase|bolder|readable|too (small|tiny)|(hard|difficult|impossible) to read|can'?t read|captions?|subtitles?|subs|text)\b/,
+    )
+  } else if (
+    captions.test(q) &&
+    (tooBig.test(q) || /\b(smaller|tiny|decrease|less big|shrink)\b/.test(q))
+  ) {
     raw.push({ intent: 'smaller_captions', number: much })
-    eat(/\b(smaller|tiny|decrease|captions?|subtitles?|subs|text)\b/)
+    eat(
+      /\b(smaller|tiny|decrease|shrink|too (big|large|huge|massive)|captions?|subtitles?|subs|text)\b/,
+    )
   }
   if (
     /\b(best|strongest|nicest|coolest|favou?rite|top)\b[^.]*\b(shot|clip|moment|part|bit|photo|one)\b[^.]*\b(first|start|beginning|front|open)\w*|\b(start|open|begin)\w* with the best\b/.test(
@@ -353,6 +367,49 @@ export function parseChatRequest(text: string): ChatIntent[] {
     raw.push({ intent: a.op, ...actionArgs(a) })
   }
   return normalizeIntents(raw)
+}
+
+/**
+ * Whether the keyword reading of `text` can be trusted on its own. The keyword parser is
+ * exact for plain asks ("brighter", "add captions and remove silences") but it only spots
+ * words: a negation, a clip-specific qualifier or a complaint can flip or narrow what the
+ * creator meant ("make the first clip shorter", "brighter but don't touch the music"), and a
+ * long request often holds asks it has no word for. Those go to the model when one is
+ * installed; the keyword intents stay the fallback.
+ */
+export function chatNeedsModel(text: string, keywordIntents: readonly ChatIntent[]): boolean {
+  const q = ` ${text.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim()} `
+  if (!q.trim()) return false
+  if (!keywordIntents.length) return true
+  // Conversation control ("undo that", "more") is always exact.
+  if (controlOf(q.trim())) return false
+  // Not English (accents/other scripts): keyword hits there are accidental.
+  if (/[^\p{ASCII}]/u.test(q.replace(/[“”‘’…–—]/g, ''))) return true
+  // Negation and exceptions narrow the request in ways the parser cannot express.
+  // ("not so dramatic" is the parser's own "less"; "doesn't fit" is a complaint it reads.)
+  if (
+    /\b(don'?t|do not|never|without|except|but keep|leave|keep the)\b|\bnot (?!so\b|as\b|that\b|too\b)/.test(
+      q,
+    )
+  )
+    return true
+  // One clip singled out ("the first clip", "clip 2", "the beach shot") for anything other
+  // than removing it.
+  const clipRef =
+    /\b(first|second|third|fourth|fifth|last|final|\d+(st|nd|rd|th)|this|that|middle|opening|ending)\b ?(clip|shot|photo|picture|video|scene|part|bit|one)\b|\b(clip|shot|scene) \d+\b|\bin the (middle|end)\b/
+  if (clipRef.test(q) && !keywordIntents.every((i) => i.kind === 'removeClip')) return true
+  // Complaints ("too loud", "too slow") describe a problem; the fix is the model's call
+  // unless the parser already read it as a complaint it knows.
+  if (
+    /\btoo (\w+)\b/.test(q) &&
+    !/\btoo (dark|bright|long|short|big|large|huge|massive|small|tiny|much)\b/.test(q)
+  )
+    return true
+  // Many words, few intents: likely asks the keywords did not catch.
+  const words = q.trim().split(' ').length
+  const clauses = q.split(/,|;|\band\b|\balso\b|\bthen\b|\bplus\b/).filter((s) => s.trim()).length
+  if (words > 9 && keywordIntents.length < clauses) return true
+  return false
 }
 
 /** An EditAction back to the flat `{ number, text }` form. */
@@ -536,3 +593,10 @@ export function fingerprintPlan(size: number): { prefix: string; ranges: Array<[
     ranges.push([start, Math.min(start + FINGERPRINT_CHUNK, size)])
   return { prefix: `rf2:${size}:`, ranges }
 }
+
+/** `chatNeedsModel` for Ask-to-edit: whether the keyword actions alone can be trusted. */
+export const editNeedsModel = (text: string, keywordActions: readonly EditAction[]): boolean =>
+  chatNeedsModel(
+    text,
+    keywordActions.map((action) => ({ kind: 'edit', action })),
+  )

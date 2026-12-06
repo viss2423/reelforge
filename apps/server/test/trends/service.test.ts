@@ -217,6 +217,48 @@ describe('TrendsService', () => {
     }
   })
 
+  it('keeps the last good copy when a source suddenly answers with no items', async () => {
+    const t = await setup()
+    try {
+      await t.service.refresh()
+      const deezer = () => t.service.state.sources.find((s) => s.id === 'deezer')!
+      expect(deezer().items).toBeGreaterThan(0)
+      // Deezer's chart now answers `{"data":[]}`; everything else is unchanged.
+      const base = fixtureFetch()
+      const emptyChart = (async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input)
+        return /deezer\.com\/chart/.test(url) ? Response.json({ data: [], total: 0 }) : base(input)
+      }) as typeof fetch
+      const later = new TrendsService({
+        dataRoot: t.paths.root,
+        packs: t.packs,
+        config: CONFIG,
+        llm: noLlm,
+        log,
+        ffmpeg: 'ffmpeg',
+        userAgent: 'test',
+        settings: { get: () => undefined, set: () => {} },
+        fetch: emptyChart,
+        http: new PoliteHttp({
+          cacheDir: `${t.paths.root}/empty-chart-cache`,
+          userAgent: 'test',
+          fetch: emptyChart,
+          hostGapMs: 0,
+        }),
+        clock: () => new Date(t.clock.now.getTime() + 13 * 3_600_000),
+        skipThumbs: true,
+      })
+      await later.init()
+      await later.fetchDue(new AbortController().signal, true)
+      const status = later.state.sources.find((s) => s.id === 'deezer')!
+      expect(status.items).toBeGreaterThan(0)
+      expect(status.error).toMatch(/no items/)
+      await later.close()
+    } finally {
+      await t.cleanup()
+    }
+  })
+
   it('scheduling: stale at startup, daily at the quiet hour, never while busy', async () => {
     const t = await setup()
     try {

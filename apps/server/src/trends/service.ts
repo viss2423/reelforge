@@ -467,6 +467,9 @@ export class TrendsService {
     const now = this.#now()
     const t = now.getTime()
     const last = store.lastFetches()
+    const hadItems = new Map(
+      store.latestBatches().map((b) => [`${b.source}@${b.region}`, b.items.length]),
+    )
     const due = this.#targets().filter(({ src, region }) => {
       if (!this.sourceOn(src) || src.disabledReason({ keys })) return false
       const k = `${src.id}@${region}`
@@ -507,6 +510,11 @@ export class TrendsService {
               region,
               keys,
             })
+            // A feed that had items and now answers with none is broken or restricted (the
+            // Deezer chart went empty in Dec 2026): keep the last good copy, which ages out
+            // after BATCH_MAX_AGE, and say so in Settings instead of reporting "ok, 0 items".
+            if (!items.length && (hadItems.get(k) ?? 0) > 0)
+              throw new Error('answered with no items; using the last good copy')
             store.recordBatch({ source: src.id, region, at: t, items })
             this.#failedAt.delete(k)
             this.#errors.delete(k)

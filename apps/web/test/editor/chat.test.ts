@@ -14,8 +14,9 @@ import {
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
+import type { JobInput } from '@reelforge/core'
 import { makeAsset } from '../fixtures.ts'
-import { richStore } from './panels/helpers.ts'
+import { makeJob, richStore } from './panels/helpers.ts'
 
 const memoryHost = () => {
   const saved: ChatMessage[] = []
@@ -159,6 +160,62 @@ describe('reel chat', () => {
     await sendChat('what do you reckon', { llm: false }, deps)
     expect(store.getState().project).toBe(before)
     expect(last()).toMatchObject({ error: true })
+  })
+
+  describe('routing between the keywords and the model', () => {
+    /** Host whose assistant job answers `intents`; records the requests it saw. */
+    const modelHost = (intents: unknown[]) => {
+      const asked: string[] = []
+      const jobs: ChatDeps['jobs'] = {
+        api: {
+          createJob: async (input: JobInput) => {
+            asked.push(String((input.payload as { request?: unknown }).request))
+            return makeJob({
+              id: 'j1',
+              kind: input.kind,
+              status: 'done',
+              progress: 1,
+              result: { intents },
+            })
+          },
+          job: async (id: string) => makeJob({ id, status: 'running' }),
+          cancelJob: async () => undefined,
+        },
+        events: { on: () => () => undefined },
+        pollMs: 60_000,
+      } as never
+      return { asked, jobs }
+    }
+
+    it('plain asks never wait for the model', async () => {
+      const m = modelHost([{ kind: 'brightness', amount: -1 }])
+      await sendChat('brighter', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toEqual([])
+      expect(last().changes!.join(' ')).toMatch(/bright/i)
+    })
+
+    it('a negation sends the request to the model, whose reading wins', async () => {
+      const m = modelHost([{ kind: 'brightness', amount: 1 }])
+      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toEqual(["brighter but don't touch the music"])
+      expect(suggestNoMusic).not.toHaveBeenCalled()
+      expect(last().error).toBeFalsy()
+    })
+
+    it('falls back to the keyword reading when the model finds nothing', async () => {
+      const m = modelHost([])
+      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toHaveLength(1)
+      expect(last().error).toBeFalsy()
+      expect(last().changes!.join(' ')).toMatch(/bright/i)
+    })
+
+    it('points at the AI tool when chat cannot do it', async () => {
+      const m = modelHost([])
+      await sendChat('remove the background noise', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(last()).toMatchObject({ error: true })
+      expect(last().text).toMatch(/Clean audio/)
+    })
   })
 
   it('loads the stored conversation of a project', async () => {
