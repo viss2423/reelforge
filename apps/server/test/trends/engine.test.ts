@@ -23,6 +23,7 @@ describe('reel filter and niches', () => {
       ['victoria votes in state election', 'politics'],
       ['israeli strike hits gaza clinic', 'conflict'],
       ['man arrested after shooting in dublin', 'crime'],
+      ['woman admits false allegation to detective', 'crime'],
       ['star striker ruled out with acl injury', 'injury'],
       ['black friday deals on tvs', 'deals'],
       ['30% off winter coats', 'deals'],
@@ -148,6 +149,35 @@ describe('reel filter and niches', () => {
       reason: 'tragedy',
       source: 'google-trends',
     })
+  })
+
+  it('topics keep their strongest context; hashtags pass the reel filter', () => {
+    const { signals } = extractDetailed(
+      [
+        {
+          source: 'wikipedia',
+          items: [{ kind: 'topic', title: 'wexford', text: 'County in Ireland', weight: 1 }],
+        },
+        {
+          source: 'google-news',
+          items: [{ kind: 'topic', title: 'wexford', text: 'Wexford win again', weight: 0.2 }],
+        },
+        {
+          source: 'mastodon',
+          items: [
+            { kind: 'post', title: '#hamas #caturday', weight: 1 },
+            { kind: 'post', title: '#christmasvibes', weight: 0.5 },
+          ],
+        },
+      ],
+      new Date('2026-12-06T12:00:00Z'),
+    )
+    expect(signals.find((s) => s.kind === 'topic' && s.text === 'wexford')?.context).toBe(
+      'County in Ireland',
+    )
+    const tags = signals.filter((s) => s.kind === 'hashtag').map((s) => s.text)
+    expect(tags).toEqual(expect.arrayContaining(['caturday', 'christmasvibes']))
+    expect(tags).not.toContain('hamas')
   })
 })
 
