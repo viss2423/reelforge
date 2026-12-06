@@ -636,13 +636,14 @@ export class TrendsService {
     )
     const live = new Map<string, LiveSignal[]>()
     for (const scope of scopes) {
-      const { signals } = extracted.get(scope)!
+      const { signals, filtered } = extracted.get(scope)!
       for (const s of signals) if (s.kind === 'sound' && meta.has(s.text)) s.meta = meta.get(s.text)
       const result = applyLifecycle(
         signals,
         store.history(scope, t - 3 * 24 * HOUR),
         store.seen(scope, t - 14 * 24 * HOUR),
         t,
+        new Set(filtered.map((f) => `topic:${f.text}`)),
       )
       live.set(scope, result)
       store.markSeen(scope, t, perKind(signals, 60))
@@ -656,6 +657,10 @@ export class TrendsService {
     store.prune(t)
 
     const signals = live.get('ALL')!
+    // Ideas are made once a day; one whose topic the reel filter now drops (an obituary or a
+    // crime the bare title hid) goes at the next re-rank instead of staying up all day.
+    const condemned = new Set(all.filtered.map((f) => normalize(f.text)))
+    this.#state.ideas = this.#state.ideas.filter((i) => !condemned.has(normalize(i.topic)))
     const base = this.#o.packs.base
     const scores = rankItems(
       base.manifests.filter((m) => m.id !== LIVE_PACK),

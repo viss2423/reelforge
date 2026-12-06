@@ -120,6 +120,35 @@ describe('reel filter and niches', () => {
       meta: { link: 'https://open.spotify.com/track/x' },
     })
   })
+
+  it('a topic one source condemns is dropped from every source', () => {
+    const { signals, filtered } = extractDetailed(
+      [
+        {
+          source: 'wikipedia',
+          items: [
+            {
+              kind: 'topic',
+              title: 'michael caine',
+              text: 'English actor; died recently',
+              weight: 1,
+            },
+            { kind: 'topic', title: 'samantha morton', text: 'British actress', weight: 0.8 },
+          ],
+        },
+        { source: 'google-trends', items: [{ kind: 'topic', title: 'michael caine', weight: 1 }] },
+      ],
+      new Date('2026-12-06T12:00:00Z'),
+    )
+    const topics = signals.filter((s) => s.kind === 'topic').map((s) => s.text)
+    expect(topics).toContain('samantha morton')
+    expect(topics).not.toContain('michael caine')
+    expect(filtered).toContainEqual({
+      text: 'michael caine',
+      reason: 'tragedy',
+      source: 'google-trends',
+    })
+  })
 })
 
 describe('lifecycle', () => {
@@ -183,6 +212,15 @@ describe('lifecycle', () => {
     expect(gone).toMatchObject({ lifecycle: 'fading', decaying: true })
     expect(gone!.weight).toBeLessThan(0.5)
     expect(out.some((s) => s.text === 'gone last week')).toBe(false) // below the floor
+    // A topic the reel filter drops this run is not carried as "fading" either.
+    const blocked = applyLifecycle(
+      [sig('steady one', 1)],
+      history,
+      seen,
+      now,
+      new Set(['topic:gone yesterday']),
+    )
+    expect(blocked.some((s) => s.text === 'gone yesterday')).toBe(false)
   })
 })
 

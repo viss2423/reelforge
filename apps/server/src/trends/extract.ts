@@ -297,6 +297,16 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     for (const a of lexiconHits(AESTHETICS, moment)) add('aesthetic', a, 0.5, 'calendar')
   }
 
+  // One source's context condemns the topic everywhere: Wikipedia's description says why
+  // "michael caine" is read today (an obituary), Google Trends only has the bare name.
+  // Sports is a down-weight, not a block, so it never lands in `filtered`.
+  for (const f of filtered) {
+    const a = acc.get(`topic:${f.text}`)
+    if (!a) continue
+    acc.delete(`topic:${f.text}`)
+    for (const s of a.sources) filtered.push({ text: f.text, reason: f.reason, source: s })
+  }
+
   // A topic that is a charting artist ("duran duran" on Wikipedia) is music.
   const artists = new Set(
     [...acc.values()]
