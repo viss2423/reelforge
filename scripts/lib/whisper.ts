@@ -15,6 +15,7 @@ import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/pro
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { download, fetchJson } from './download.ts'
+import { windowsStartHint } from './checks.ts'
 
 const run = promisify(execFile)
 
@@ -279,10 +280,7 @@ export const installWhisper = async (
     if (typeof e.code !== 'number' || !/usage/i.test(e.stderr ?? '')) {
       await rm(staging, { recursive: true, force: true })
       throw new Error(
-        `whisper-cli failed to start (${String(e.code)}).` +
-          (process.platform === 'win32'
-            ? ' Install the VC++ runtime: winget install Microsoft.VCRedist.2015+.x64'
-            : ''),
+        `whisper-cli failed to start (${String(e.code)}).${windowsStartHint(e.code)}`,
         { cause: err },
       )
     }

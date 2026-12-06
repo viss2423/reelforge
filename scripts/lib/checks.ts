@@ -157,3 +157,19 @@ export const checkFfmpeg = async (
   })
   return results
 }
+
+/** Windows NTSTATUS a blocked or broken native binary exits with, as a signed or unsigned int. */
+const status = (code: unknown): number | undefined =>
+  typeof code === 'number' ? code >>> 0 : undefined
+
+/**
+ * What to tell the owner when a downloaded native tool (whisper-cli, llama-server) will not
+ * start on Windows. 0xC0E90002 is a code-integrity block (Smart App Control or an App Control
+ * policy refuses unsigned binaries); a missing VC++ runtime is 0xC0000135 / 0xC000007B.
+ */
+export const windowsStartHint = (code: unknown, platform = process.platform): string => {
+  if (platform !== 'win32') return ''
+  if (status(code) === 0xc0e90002)
+    return ' Windows blocked it (Smart App Control / App Control policy: the binary is not signed). Turn Smart App Control off in Windows Security → App & browser control, then re-run `pnpm bootstrap`.'
+  return ' Install the VC++ runtime: winget install Microsoft.VCRedist.2015+.x64'
+}

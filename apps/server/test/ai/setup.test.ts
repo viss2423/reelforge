@@ -16,6 +16,7 @@ import {
   checkNode,
   parseCapabilityList,
   parseFfmpegVersion,
+  windowsStartHint,
 } from '../../../../scripts/lib/checks.ts'
 import { ChecksumError, download, verifyExisting } from '../../../../scripts/lib/download.ts'
 import {
@@ -414,5 +415,15 @@ describe('llm bootstrap manifest', () => {
       model: 'Qwen3.5-2B-Q4_K_M.gguf',
     })
     t.cleanup()
+  })
+})
+
+describe('native tool start failures on Windows', () => {
+  it('names a code-integrity block instead of blaming the VC++ runtime', () => {
+    // 0xC0E90002 as execFile reports it, unsigned and signed.
+    for (const code of [3236495362, -1058471934])
+      expect(windowsStartHint(code, 'win32')).toMatch(/Smart App Control/)
+    expect(windowsStartHint(0xc0000135, 'win32')).toMatch(/VC\+\+ runtime/)
+    expect(windowsStartHint(0xc0e90002, 'linux')).toBe('')
   })
 })
