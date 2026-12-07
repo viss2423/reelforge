@@ -40,6 +40,7 @@ export interface LlmDeps {
   /** Test seams. */
   spawnServer?: LlamaServerOptions['spawnServer']
   killServer?: LlamaServerOptions['killServer']
+  pickDevice?: LlamaServerOptions['pickDevice']
   fetchImpl?: typeof fetch
 }
 
@@ -162,7 +163,7 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
   let serverFor: string | undefined
 
   const getServer = (install: LlmInstall): LlamaServer => {
-    const key = `${install.server}|${install.model}|${install.device}`
+    const key = `${install.server}|${install.model}|${install.device}|${install.gpuDevice ?? ''}`
     if (!server || serverFor !== key) {
       void server?.stop()
       server = new LlamaServer({
@@ -176,6 +177,7 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
         ...(deps.log ? { log: deps.log } : {}),
         ...(deps.spawnServer ? { spawnServer: deps.spawnServer } : {}),
         ...(deps.killServer ? { killServer: deps.killServer } : {}),
+        ...(deps.pickDevice ? { pickDevice: deps.pickDevice } : {}),
         fetchImpl,
       })
       serverFor = key

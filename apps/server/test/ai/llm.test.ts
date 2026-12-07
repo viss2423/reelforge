@@ -145,6 +145,29 @@ describe('runtime', () => {
     expect(cpu).toContain('--device none')
     expect(generationThreads(16)).toBe(8)
     expect(generationThreads(1)).toBe(1)
+    // A chosen GPU is named; without a choice llama.cpp picks (no --device).
+    expect(llamaServerArgs({ ...base, gpu: true, device: 'Vulkan1' }).join(' ')).toContain(
+      '--device Vulkan1',
+    )
+    expect(gpu).not.toContain('--device')
+  })
+
+  it('reads REELFORGE_LLM_DEVICE: cpu, gpu or a pinned device name', () => {
+    const root = path.join(tmp.dir, 'dev-env')
+    const paths = { bin: path.join(root, 'bin'), models: path.join(root, 'models') }
+    mkdirSync(path.join(paths.bin, 'llm'), { recursive: true })
+    writeFileSync(path.join(paths.bin, 'llm', LLAMA_SERVER_EXE), '')
+    mkdirSync(path.join(paths.models, 'llm'), { recursive: true })
+    writeFileSync(path.join(paths.models, 'llm', 'Qwen3.5-4B-Q4_K_M.gguf'), '')
+    expect(findLlmInstall(paths, {})).toMatchObject({ device: 'auto' })
+    expect(findLlmInstall(paths, {})?.gpuDevice).toBeUndefined()
+    expect(findLlmInstall(paths, { REELFORGE_LLM_DEVICE: 'cpu' })?.device).toBe('cpu')
+    expect(findLlmInstall(paths, { REELFORGE_LLM_DEVICE: 'gpu' })?.device).toBe('gpu')
+    expect(findLlmInstall(paths, { REELFORGE_LLM_DEVICE: 'Vulkan1' })).toMatchObject({
+      device: 'gpu',
+      gpuDevice: 'Vulkan1',
+    })
+    expect(findLlmInstall(paths, { REELFORGE_LLM_DEVICE: 'bogus' })?.device).toBe('auto')
   })
 
   it('tunes the GPU instance: flash attention on, q8_0 KV, prompt cache, MTP when asked', () => {
@@ -378,6 +401,55 @@ describe('createLlm', () => {
     expect(log.warn).toHaveBeenCalled()
     expect((await llm.info())?.backend).toBe('cpu')
     await llm.unload()
+  })
+
+  it('offloads to the device the host pick names (iGPU-only AMD host)', async () => {
+    const rt = fakeRuntime()
+    const picks: string[] = []
+    const llm = createLlm({
+      paths: llmPaths(),
+      install,
+      ...rt,
+      pickDevice: async (i) => {
+        picks.push(i.model)
+        return { device: 'Vulkan0', backend: 'gpu', reason: 'integrated GPU (shared memory)' }
+      },
+    })
+    await llm.complete({ prompt: 'x' })
+    expect(picks).toEqual(['m.gguf'])
+    const args = rt.spawned[0]!.join(' ')
+    expect(args).toContain('--n-gpu-layers 999')
+    expect(args).toContain('--device Vulkan0')
+    await llm.unload()
+  })
+
+  it('starts on the CPU when no GPU can hold the model, and from an iGPU failure', async () => {
+    const cpu = fakeRuntime()
+    const llm = createLlm({
+      paths: llmPaths(),
+      install,
+      ...cpu,
+      pickDevice: async () => ({ device: 'none', backend: 'cpu', reason: 'no GPU found' }),
+    })
+    await llm.complete({ prompt: 'x' })
+    expect(cpu.spawned).toHaveLength(1)
+    expect(cpu.spawned[0]!.join(' ')).toContain('--n-gpu-layers 0 --device none')
+    expect((await llm.info())?.backend).toBe('cpu')
+    await llm.unload()
+
+    // The iGPU was chosen but its instance dies (driver, memory): CPU, as before.
+    const failing = fakeRuntime({ failGpu: true })
+    const llm2 = createLlm({
+      paths: llmPaths(),
+      install,
+      ...failing,
+      pickDevice: async () => ({ device: 'Vulkan1', backend: 'gpu', reason: 'integrated GPU' }),
+    })
+    await llm2.complete({ prompt: 'x' })
+    expect(failing.spawned).toHaveLength(2)
+    expect(failing.spawned[0]!.join(' ')).toContain('--device Vulkan1')
+    expect(failing.spawned[1]!.join(' ')).toContain('--device none')
+    await llm2.unload()
   })
 
   it('unloads after the idle timeout and reloads on the next request', async () => {

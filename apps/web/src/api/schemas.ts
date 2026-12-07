@@ -53,6 +53,20 @@ const Encoders = z.looseObject({
   av1: z.string().optional(),
 })
 
+/** `host` of `GET /api/system`: per area, what the server chose on this machine and why. */
+const HostProfile = z.looseObject({
+  ram: z.looseObject({ total: z.number(), nominalGb: z.number() }).optional(),
+  choices: z.array(
+    z.looseObject({
+      area: z.string(),
+      choice: z.string(),
+      why: z.string(),
+      warn: z.boolean().optional(),
+    }),
+  ),
+  setupAt: z.string().nullish(),
+})
+
 /** `GET /api/system`. Every field optional except version: the UI shows "—" for gaps. */
 export const SystemInfo = z.looseObject({
   version: z.string(),
@@ -83,6 +97,8 @@ export const SystemInfo = z.looseObject({
   tailscale: z
     .looseObject({ ip: z.string().optional(), hostname: z.string().optional() })
     .optional(),
+  /** What runs where on the host, and why (Diagnostics → Host profile). */
+  host: HostProfile.optional(),
 })
 export type SystemInfo = z.infer<typeof SystemInfo>
 
@@ -94,6 +110,8 @@ export const SystemWire = z.looseObject({
   cpu: z.looseObject({ model: z.string(), threads: z.number() }).optional(),
   memory: z.looseObject({ total: z.number(), free: z.number() }).optional(),
   disk: z.looseObject({ free: z.number(), total: z.number() }).nullish(),
+  gpu: z.string().nullish(),
+  host: HostProfile.nullish(),
   toolchain: z
     .looseObject({
       ffmpegVersion: z.string().optional(),

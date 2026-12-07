@@ -19,6 +19,8 @@ export const toSystemInfo = (w: SystemWire): SystemInfo => {
     ...(w.cpu && { cpu: w.cpu }),
     ...(w.memory && { memory: w.memory }),
     ...(w.disk && { disk: w.disk }),
+    ...(w.gpu && { gpu: w.gpu }),
+    ...(w.host && { host: w.host }),
     ...(t?.ffmpegVersion !== undefined && { ffmpegVersion: t.ffmpegVersion }),
     ...(t?.hwEncoders && { hwEncoders: t.hwEncoders }),
     ...(t?.swEncoders && { swEncoders: t.swEncoders }),

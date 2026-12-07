@@ -12,7 +12,9 @@
  *   models/matte/*.onnx                  subject matting (AI background removal)
  *   bin/llm-<tag>/llama-server(.exe)     llama.cpp (Vulkan) for the local AI assistant
  *   models/asr/parakeet-tdt-0.6b-v3-int8/ Parakeet-TDT speech recognition (CPU, 25 languages)
- *   models/llm/*.gguf                    instruction model (--llm-model)
+ *   models/llm/*.gguf                    instruction model (--llm-model; auto: by RAM/GPU)
+ *   host-profile.json                    RAM, GPUs and why each build/model was chosen
+ *                                        (Settings → Diagnostics → Host profile)
  *
  * Idempotent and resumable: re-running skips verified files and resumes partial downloads.
  * Every download is SHA-256 verified.
@@ -31,8 +33,19 @@ import {
   WHISPER_MODELS,
 } from './lib/manifest.ts'
 import { MATTE_MODELS } from './lib/matte.ts'
+import { readFile, writeFile } from 'node:fs/promises'
 import { formatBytes, formatTable } from './lib/progress.ts'
-import { DEFAULT_LLM_MODEL, installLlamaCpp, LLM_MODELS, setActiveModel } from './lib/llm.ts'
+import { HOST_PROFILE_FILE, nominalRamGb, probeLlamaDevices } from './lib/hardware.ts'
+import {
+  chooseLlmModel,
+  DEFAULT_LLM_MODEL,
+  installLlamaCpp,
+  LLAMA_SERVER,
+  llamaBinDir,
+  LLM_MODELS,
+  readActiveModel,
+  setActiveModel,
+} from './lib/llm.ts'
 import { installWhisper } from './lib/whisper.ts'
 
 const HELP = `Usage: pnpm bootstrap [-- options]
@@ -41,7 +54,10 @@ Options:
   --models <list>        Comma-separated whisper models (default: ${DEFAULT_WHISPER_MODELS.join(',')})
                          Available: ${WHISPER_MODELS.map((m) => m.id).join(', ')}
   --skip-models          Do not download any models
-  --llm-model <id>       AI assistant model (default: ${DEFAULT_LLM_MODEL}), or "none" to skip
+  --llm-model <id>       AI assistant model, "auto" (default) or "none" to skip. auto keeps
+                         the installed model, else picks by RAM/GPU: ${DEFAULT_LLM_MODEL} on
+                         16 GB (shared-memory iGPU) hosts, qwen3.5-9b with a >= 8 GB
+                         discrete GPU or >= 32 GB RAM, qwen3.5-2b on <= 8 GB
                          Available: ${LLM_MODELS.map((m) => m.id).join(', ')}
   --force                Re-download everything, ignoring verified local copies
   --cpu-only             Never pick a GPU build of whisper.cpp
@@ -97,15 +113,31 @@ if (unknown.length) {
   process.exit(2)
 }
 
-const llmModelId = args['llm-model'] ?? DEFAULT_LLM_MODEL
-const llmModel = LLM_MODELS.find((m) => m.id === llmModelId)
-if (llmModelId !== 'none' && !llmModel) {
+const llmModelId = args['llm-model'] ?? 'auto'
+if (
+  llmModelId !== 'none' &&
+  llmModelId !== 'auto' &&
+  !LLM_MODELS.some((m) => m.id === llmModelId)
+) {
   process.stderr.write(
     `Unknown --llm-model ${llmModelId}
-Available: ${LLM_MODELS.map((m) => m.id).join(', ')}, none
+Available: ${LLM_MODELS.map((m) => m.id).join(', ')}, auto, none
 `,
   )
   process.exit(2)
+}
+
+/** What this run found and chose, written to <data>/host-profile.json for Diagnostics. */
+const cpus = os.cpus()
+const profile = {
+  updatedAt: new Date().toISOString(),
+  platform: process.platform,
+  arch: process.arch,
+  cpu: cpus[0]?.model.trim() ?? 'unknown',
+  cpuThreads: os.availableParallelism(),
+  ramBytes: os.totalmem(),
+  ramGb: nominalRamGb(os.totalmem()),
+  gpus: null,
 }
 
 /** @type {Array<{ item: string, status: string, detail: string, ok: boolean, required: boolean }>} */
@@ -168,15 +200,20 @@ const fetchPinned = (file) => async () => {
 
 try {
   // 2. whisper.cpp
-  await step('whisper.cpp', true, () =>
-    installWhisper({
+  await step('whisper.cpp', true, async () => {
+    const r = await installWhisper({
       dataDir,
       cpuOnly: args['cpu-only'],
       force: args.force,
       signal: controller.signal,
       ...(args['whisper-build'] ? { build: args['whisper-build'] } : {}),
-    }),
-  )
+    })
+    if (r.build && r.reason) {
+      profile.whisper = { build: r.build, reason: r.reason }
+      log(`whisper.cpp: ${r.reason}`)
+    }
+    return r
+  })
 
   // 3. Models
   if (args['skip-models']) {
@@ -199,19 +236,58 @@ try {
   }
 
   // 4. Local AI assistant (optional: features fall back or explain what is missing).
-  if (llmModel && !args['skip-models']) {
+  if (llmModelId !== 'none' && !args['skip-models']) {
     await step('llama.cpp', false, () =>
       installLlamaCpp({ dataDir, force: args.force, signal: controller.signal }),
     )
-    await step(`AI model ${llmModel.id}`, false, async () => {
-      const r = await fetchPinned(llmModel)()
-      await setActiveModel(dataDir, llmModel)
+    // The GPUs as the LLM runtime sees them (memory, integrated or discrete) pick the model.
+    const gpus = await probeLlamaDevices(path.join(llamaBinDir(dataDir), LLAMA_SERVER))
+    profile.gpus = gpus ?? null
+    log(
+      `Host: ${profile.ramGb} GB RAM · ${
+        gpus === undefined
+          ? 'GPUs unknown (llama-server did not run)'
+          : gpus.length
+            ? gpus
+                .map(
+                  (g) =>
+                    `${g.name} (${g.integrated ? 'integrated' : 'discrete'}, ${(g.totalMiB / 1024).toFixed(1)} GB)`,
+                )
+                .join(', ')
+            : 'no GPU'
+      }`,
+    )
+    const choice = chooseLlmModel({
+      requested: llmModelId === 'auto' ? undefined : llmModelId,
+      active: await readActiveModel(dataDir),
+      host: { totalRamBytes: os.totalmem(), gpus: gpus ?? [] },
+    })
+    log(`AI model: ${choice.model.id} — ${choice.reason}`)
+    await step(`AI model ${choice.model.id}`, false, async () => {
+      const r = await fetchPinned(choice.model)()
+      await setActiveModel(dataDir, choice.model)
+      profile.llm = {
+        model: choice.model.id,
+        file: path.basename(choice.model.dest),
+        recommended: choice.recommended.id,
+        reason: choice.reason,
+      }
       return r
     })
   }
 } catch (err) {
   log(`\nAborted: ${err instanceof Error ? err.message : String(err)}`)
   process.exitCode = 130
+}
+
+try {
+  // A partial run (--skip-models, --llm-model none) keeps what an earlier run recorded.
+  const file = path.join(dataDir, HOST_PROFILE_FILE)
+  const before = await readFile(file, 'utf8').then(JSON.parse, () => ({}))
+  const now = Object.fromEntries(Object.entries(profile).filter(([, v]) => v != null))
+  await writeFile(file, `${JSON.stringify({ ...before, ...now }, null, 2)}\n`)
+} catch {
+  // Diagnostics only; the data dir may not exist when everything failed.
 }
 
 log(

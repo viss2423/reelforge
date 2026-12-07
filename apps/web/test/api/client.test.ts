@@ -181,6 +181,13 @@ describe('endpoints', () => {
       hostname: 'laptop',
       cpu: { model: 'Ryzen 7', threads: 16 },
       disk: null,
+      gpu: 'AMD Radeon 780M Graphics (integrated, shared memory)',
+      host: {
+        ram: { total: 14.7e9, nominalGb: 16 },
+        gpus: [],
+        choices: [{ area: 'AI model', choice: 'Qwen3.5-4B-MTP-Q4_K_M', why: '16 GB RAM' }],
+        setupAt: null,
+      },
       toolchain: {
         ffmpeg: 'C:/ffmpeg.exe',
         ffmpegVersion: '9.0.2',
@@ -198,6 +205,13 @@ describe('endpoints', () => {
       version: '0.1.0',
       hostname: 'laptop',
       cpu: { model: 'Ryzen 7', threads: 16 },
+      gpu: 'AMD Radeon 780M Graphics (integrated, shared memory)',
+      host: {
+        ram: { total: 14.7e9, nominalGb: 16 },
+        gpus: [],
+        choices: [{ area: 'AI model', choice: 'Qwen3.5-4B-MTP-Q4_K_M', why: '16 GB RAM' }],
+        setupAt: null,
+      },
       ffmpegVersion: '9.0.2',
       hwEncoders: { h264: 'h264_amf', hevc: 'hevc_amf' },
       swEncoders: { h264: 'libx264', hevc: 'libx265', av1: 'libaom-av1' },
@@ -206,12 +220,20 @@ describe('endpoints', () => {
       tailscale: { hostname: 'laptop.ts.net', ip: '100.1.2.3' },
     })
     // No whisper, Tailscale not running.
-    const bare = { ...wire, toolchain: { whisper: null }, tailscale: { running: false, ips: [] } }
+    const bare = {
+      ...wire,
+      gpu: null,
+      host: null,
+      toolchain: { whisper: null },
+      tailscale: { running: false, ips: [] },
+    }
     const { client: c2 } = setup(() => json(200, bare))
     const info = await c2.system()
     expect(info.whisper).toEqual({ installed: false, models: [] })
     expect(info.hwEncoders).toBeUndefined()
     expect(info.tailscale).toBeUndefined()
+    expect(info.gpu).toBeUndefined()
+    expect(info.host).toBeUndefined()
   })
 })
 

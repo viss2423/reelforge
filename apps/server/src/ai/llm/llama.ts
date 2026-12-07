@@ -16,6 +16,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Logger } from '../../contracts.ts'
 import { killTree } from '../../media/kill.ts'
+import { llmDeviceFor, type LlmDevicePick } from './devices.ts'
 import { llamaServerArgs, type LlmInstall, type LlmTuning } from './runtime.ts'
 
 const execFileP = promisify(execFile)
@@ -77,6 +78,11 @@ export interface LlamaServerOptions {
   idleMs?: number
   /** Slots, prompt cache, KV type, MTP draft length (defaults: `DEFAULT_TUNING`). */
   tuning?: Partial<LlmTuning>
+  /**
+   * Chooses the offload device (default: devices.ts `llmDeviceFor`, probing the real binary;
+   * with an injected `spawnServer` the choice is left to llama.cpp unless this is given).
+   */
+  pickDevice?: (install: LlmInstall) => Promise<LlmDevicePick>
   log?: Logger
   /** Injected for tests. */
   spawnServer?: (exe: string, args: string[]) => ChildProcess
@@ -93,6 +99,8 @@ export interface LlamaEndpoint {
   loadMs: number
   /** MTP speculative decoding is active. */
   mtp: boolean
+  /** `--device` it was started with (undefined: llama.cpp's choice). */
+  device?: string
 }
 
 export class LlamaServer {
@@ -191,9 +199,17 @@ export class LlamaServer {
       this.orphanChecked = true
       await killOrphan(this.pidFile)
     }
-    const wantGpu = this.o.install.device !== 'cpu' && !this.gpuFailed
+    let wantGpu = this.o.install.device !== 'cpu' && !this.gpuFailed
+    let device: string | undefined
+    if (wantGpu) {
+      const pick = await this.choose()
+      if (pick.backend === 'cpu') {
+        wantGpu = false
+        this.o.log?.info({ reason: pick.reason }, 'LLM runs on the CPU')
+      } else device = pick.device
+    }
     try {
-      return await this.launchSpec(wantGpu, signal)
+      return await this.launchSpec(wantGpu, signal, device)
     } catch (err) {
       if (!wantGpu || this.o.install.device === 'gpu' || signal?.aborted) throw err
       this.o.log?.warn({ err }, 'llama-server failed on the GPU; falling back to the CPU')
@@ -202,20 +218,42 @@ export class LlamaServer {
     }
   }
 
+  /** The device decision of the last start (Diagnostics). */
+  devicePick: LlmDevicePick | undefined
+
+  private async choose(): Promise<LlmDevicePick> {
+    const pick = this.o.pickDevice
+      ? await this.o.pickDevice(this.o.install)
+      : this.o.spawnServer
+        ? { device: undefined, backend: 'default' as const, reason: 'test runtime' }
+        : await llmDeviceFor(this.o.install)
+    this.devicePick = pick
+    return pick
+  }
+
   /** Launches with MTP when the model has a head; if that instance fails, once without. */
-  private async launchSpec(gpu: boolean, signal?: AbortSignal): Promise<LlamaEndpoint> {
+  private async launchSpec(
+    gpu: boolean,
+    signal?: AbortSignal,
+    device?: string,
+  ): Promise<LlamaEndpoint> {
     const wantMtp = this.o.install.mtp === true && !this.mtpFailed
     try {
-      return await this.launch(gpu, wantMtp, signal)
+      return await this.launch(gpu, wantMtp, signal, device)
     } catch (err) {
       if (!wantMtp || signal?.aborted) throw err
       this.o.log?.warn({ err }, 'llama-server failed with MTP; retrying without speculation')
       this.mtpFailed = true
-      return this.launch(gpu, false, signal)
+      return this.launch(gpu, false, signal, device)
     }
   }
 
-  private async launch(gpu: boolean, mtp: boolean, signal?: AbortSignal): Promise<LlamaEndpoint> {
+  private async launch(
+    gpu: boolean,
+    mtp: boolean,
+    signal?: AbortSignal,
+    device?: string,
+  ): Promise<LlamaEndpoint> {
     const port = await freePort()
     const apiKey = randomBytes(18).toString('base64url')
     const args = llamaServerArgs({
@@ -223,6 +261,7 @@ export class LlamaServer {
       port,
       apiKey,
       gpu,
+      device: gpu ? device : undefined,
       threads: this.o.threads,
       ctx: this.o.ctx ?? 8192,
       mtp,
@@ -295,12 +334,14 @@ export class LlamaServer {
       backend: gpu ? 'vulkan' : 'cpu',
       loadMs: Math.round(performance.now() - started),
       mtp,
+      ...(gpu && device ? { device } : {}),
     }
     this.endpoint = endpoint
     this.o.log?.info(
       {
         model: path.basename(this.o.install.model),
         backend: endpoint.backend,
+        device: endpoint.device,
         mtp,
         ms: endpoint.loadMs,
       },
