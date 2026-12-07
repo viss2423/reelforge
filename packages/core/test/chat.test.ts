@@ -437,6 +437,22 @@ describe('clip-level style ops', () => {
     valid(p)
   })
 
+  it('slower shots: music cut from late in the song starts earlier to cover the reel', () => {
+    // A library track cut from its best section near the song's end, then slower shots
+    // ("calmer", "more cinematic"): the tail has no more song, so the music stopped early.
+    const { p, assets } = reel()
+    const song = asset({ kind: 'audio', duration: 30 * SEC })
+    assets[song.id] = song
+    const reelEnd = projectDuration(p)
+    insertMusicClip(p, { asset: song, sourceStart: 30 * SEC - reelEnd })
+    retimeShots(p, 1.5, assets)
+    const music = p.tracks.find((t) => t.kind === 'audio')!.clips[0]!
+    expect(music.start).toBe(0)
+    expect(music.duration).toBe(projectDuration(p))
+    expect(music.type === 'audio' && music.in + music.duration).toBe(30 * SEC)
+    valid(p)
+  })
+
   it('brighter / darker', () => {
     const { p } = reel()
     adjustBrightness(p, 1)

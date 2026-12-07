@@ -7,7 +7,7 @@
  */
 import { deflateSync, crc32 } from 'node:zlib'
 import type { Page, TestInfo } from '@playwright/test'
-import type { Clip, Project } from '@reelforge/core'
+import { reelLength, type Clip, type Project } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
 import { dockTool } from './dock.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
@@ -58,8 +58,8 @@ const saved = async (page: Page, id: string): Promise<Project> => {
 const clipsOf = (p: Project, kind: string): Clip[] =>
   p.tracks.filter((t) => t.kind === kind).flatMap((t) => t.clips)
 const texts = (p: Project) => clipsOf(p, 'text').filter((c) => c.type === 'text')
-const pictureEnd = (p: Project) => clipsOf(p, 'main').reduce((n, c) => n + c.duration, 0)
-
+/** Where the picture ends (transitions overlap the shots). */
+const pictureEnd = (p: Project) => reelLength(p)
 /** What goes wrong when chat edits pile up; [] when the reel is clean. */
 const problems = (p: Project): string[] => {
   const out: string[] = []
@@ -147,7 +147,8 @@ test.describe('chat sessions on a phone', () => {
       await upload(page, {
         name: `photo-${i + 1}-${tag(info)}.png`,
         mimeType: 'image/png',
-        buffer: png(64, 112, c),
+        // Bytes differ per device and retry: the library reuses an identical upload.
+        buffer: png(64, 112 + ((tag(info).length * 7 + info.retry) % 97), c),
       })
     let p = await saved(page, id)
     expect(clipsOf(p, 'main').map((c) => c.type)).toEqual(['image', 'image', 'image', 'image'])
