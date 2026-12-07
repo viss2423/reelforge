@@ -14,13 +14,54 @@ export interface TailscaleStatus {
   dnsName?: string
   ips: string[]
   tailnet?: string
+  /** Other nodes of the tailnet (present when `status` listed any). */
+  peers?: TailscalePeer[]
+}
+
+/** A tailnet peer as `tailscale status --json` describes it (the fields we use). */
+export interface TailscalePeer {
+  hostName?: string
+  os?: string
+  ips: string[]
+  online: boolean
+  /** Traffic in the last few minutes. */
+  active: boolean
+  /** Peer-to-peer endpoint ("ip:port") while the path is direct; absent when relayed/idle. */
+  curAddr?: string
+  /** Home DERP region code (e.g. "fra"): the relay used when there is no direct path. */
+  relay?: string
+  /** Peer relay endpoint, when Tailscale relays through another node of the tailnet. */
+  peerRelay?: string
+}
+
+interface PeerJson {
+  HostName?: string
+  OS?: string
+  TailscaleIPs?: string[]
+  Online?: boolean
+  Active?: boolean
+  CurAddr?: string
+  Relay?: string
+  PeerRelay?: string
 }
 
 interface StatusJson {
   BackendState?: string
   Self?: { DNSName?: string; TailscaleIPs?: string[]; Online?: boolean }
   CurrentTailnet?: { Name?: string } | null
+  Peer?: Record<string, PeerJson> | null
 }
+
+const parsePeer = (p: PeerJson): TailscalePeer => ({
+  ...(p.HostName ? { hostName: p.HostName } : {}),
+  ...(p.OS ? { os: p.OS } : {}),
+  ips: p.TailscaleIPs ?? [],
+  online: p.Online === true,
+  active: p.Active === true,
+  ...(p.CurAddr ? { curAddr: p.CurAddr } : {}),
+  ...(p.Relay ? { relay: p.Relay } : {}),
+  ...(p.PeerRelay ? { peerRelay: p.PeerRelay } : {}),
+})
 
 /** Parses `tailscale status --json`. Pure. */
 export const parseTailscaleStatus = (text: string): TailscaleStatus => {
@@ -33,6 +74,8 @@ export const parseTailscaleStatus = (text: string): TailscaleStatus => {
   const dns = json.Self?.DNSName?.replace(/\.$/, '')
   if (dns) status.dnsName = dns.toLowerCase()
   if (json.CurrentTailnet?.Name) status.tailnet = json.CurrentTailnet.Name
+  if (json.Peer && typeof json.Peer === 'object')
+    status.peers = Object.values(json.Peer).map(parsePeer)
   return status
 }
 

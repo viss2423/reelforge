@@ -25,7 +25,9 @@ const makeApi = () => {
   const api = {
     authHeaders: () => ({ authorization: 'Bearer t' }),
     chunkUrl: (id: string, i: number) => `/api/uploads/${id}/chunks/${i}`,
-    initUpload: vi.fn<() => Promise<{ uploadId: string; chunkSize: number }>>(async () => ({
+    initUpload: vi.fn<
+      (input: Record<string, unknown>) => Promise<{ uploadId: string; chunkSize: number }>
+    >(async () => ({
       uploadId: `u${++n}`,
       chunkSize: CHUNK,
     })),
@@ -194,6 +196,104 @@ describe('Uploader', () => {
     )
     await expect(uploader.upload(makeFile(5))).rejects.toMatchObject({ status: 500 })
     expect(send).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps going through a 2-minute loss of connection (a retry count gave up after ~20 s)', async () => {
+    let clock = 0
+    const outage = (api: { failed: number }) => async (req: ChunkRequest) => {
+      // Each attempt costs 10 s of wall time; the link is back after 120 s.
+      clock += 10_000
+      if (clock < 120_000) {
+        api.failed++
+        throw new ApiError(0, 'network error during chunk upload')
+      }
+      req.onProgress(req.blob.size)
+    }
+    const counter = { failed: 0 }
+    const api = makeApi()
+    const uploader = new Uploader({
+      api: api as unknown as ApiClient,
+      sendChunk: outage(counter),
+      resume: new MemoryResume(),
+      retryBaseMs: 1,
+      parallel: 1,
+      now: () => clock,
+    })
+    await expect(uploader.upload(makeFile(25))).resolves.toMatchObject({ id: 'asset-u1' })
+    expect(counter.failed).toBe(11) // well past the 6 retries that used to be the limit
+
+    // Past the grace period it still fails, and says why.
+    clock = 0
+    const strict = new Uploader({
+      api: makeApi() as unknown as ApiClient,
+      sendChunk: outage({ failed: 0 }),
+      resume: new MemoryResume(),
+      retryBaseMs: 1,
+      parallel: 1,
+      networkGraceMs: 30_000,
+      now: () => clock,
+    })
+    await expect(strict.upload(makeFile(25))).rejects.toMatchObject({ status: 0 })
+  })
+
+  it('asks for chunks sized to the learned link speed and learns from each upload', async () => {
+    let clock = 0
+    const recorded: Array<[number, number]> = []
+    const api = makeApi()
+    const uploader = new Uploader({
+      api: api as unknown as ApiClient,
+      sendChunk: async (req) => {
+        clock += 1_000
+        req.onProgress(req.blob.size)
+      },
+      resume: new MemoryResume(),
+      retryBaseMs: 1,
+      now: () => clock,
+      // ~2 Mb/s relayed link.
+      link: { estimate: () => 250_000, record: (b, ms) => void recorded.push([b, ms]) },
+    })
+    await uploader.upload(makeFile(25))
+    expect(api.initUpload.mock.calls[0]).toEqual([
+      expect.objectContaining({ chunkSize: 1024 * 1024 }),
+    ])
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0]![0]).toBe(25)
+
+    // Unknown link: the host's default.
+    const api2 = makeApi()
+    await new Uploader({
+      api: api2 as unknown as ApiClient,
+      sendChunk: async (req) => req.onProgress(req.blob.size),
+      resume: new MemoryResume(),
+      link: { estimate: () => undefined, record: () => undefined },
+    }).upload(makeFile(5))
+    expect(api2.initUpload.mock.calls[0]![0]).not.toHaveProperty('chunkSize')
+  })
+
+  it('retries the moment the browser is back online instead of waiting out the backoff', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    let first = true
+    const api = makeApi()
+    const uploader = new Uploader({
+      api: api as unknown as ApiClient,
+      sendChunk: async (req) => {
+        if (first) {
+          first = false
+          setTimeout(() => {
+            onLine.mockReturnValue(true)
+            window.dispatchEvent(new Event('online'))
+          }, 20)
+          throw new ApiError(0, 'offline')
+        }
+        req.onProgress(req.blob.size)
+      },
+      resume: new MemoryResume(),
+      retryBaseMs: 60_000, // a minute of backoff, unless "online" cuts it short
+      parallel: 1,
+    })
+    const started = Date.now()
+    await uploader.upload(makeFile(5))
+    expect(Date.now() - started).toBeLessThan(5_000)
   })
 
   it('resumes a known upload, sending only missing chunks', async () => {

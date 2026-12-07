@@ -25,6 +25,13 @@ export const routes: RouteObject[] = [
         lazy: async () => ({ Component: (await import('@/screens/PairScreen.tsx')).PairScreen }),
       },
       {
+        // Works unpaired too: it tells an unpaired or unreachable device what is wrong.
+        path: '/connection',
+        lazy: async () => ({
+          Component: (await import('@/screens/ConnectionScreen.tsx')).ConnectionScreen,
+        }),
+      },
+      {
         element: <RequireAuth />,
         children: [
           {

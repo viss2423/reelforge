@@ -3,8 +3,12 @@
  * devices on every request, and revokes devices.
  *
  * Token lookups hit an in-memory cache (hash → device) so the hot path — every API request,
- * media range request and WebSocket — costs one SHA-256 and a Map lookup. `last_seen_at` is
- * written at most once a minute per device.
+ * media range request and WebSocket — costs one SHA-256 and a Map lookup.
+ *
+ * Presence: every authenticated request and every WebSocket heartbeat marks the device as
+ * seen (in memory, exact), with its client address and web build. The database row
+ * (`last_seen_at`, `last_address`, `client_build`) is written at most once a minute per
+ * device, or at once when the address or build changed.
  */
 import { newId } from '@reelforge/core'
 import type { DeviceRecord, SqliteStore } from '../db/store.ts'
@@ -16,6 +20,27 @@ export * from './tokens.ts'
 
 const TOUCH_INTERVAL_MS = 60_000
 const CACHE_LIMIT = 1_000
+const BUILD_RE = /^[0-9A-Za-z._-]{1,40}$/
+
+/** What a request tells about the client, recorded with the device's presence. */
+export interface ClientSeen {
+  address?: string | undefined
+  /** Relayed by a proxy on this machine (e.g. `tailscale serve`). */
+  proxied?: boolean | undefined
+  /** Web build the client runs (`x-reelforge-build`); ignored unless it looks like one. */
+  build?: string | undefined
+}
+
+/** In-memory presence of a device (since this server started). */
+export interface Presence {
+  /** Last authenticated request or WebSocket message (ms). */
+  seenAt: number
+  address?: string
+  proxied: boolean
+  build?: string
+  /** Open event sockets right now. */
+  sockets: number
+}
 
 export interface IssuedToken {
   token: string
@@ -30,6 +55,7 @@ export class AuthService {
   /** base64 hash → device (or null for a known-bad token, to absorb repeated bad requests). */
   readonly #cache = new Map<string, DeviceRecord | null>()
   readonly #touched = new Map<string, number>()
+  readonly #presence = new Map<string, Presence>()
   readonly #revokeListeners = new Set<(deviceId: string) => void>()
 
   constructor(store: SqliteStore, opts: PairingOptions = {}) {
@@ -64,8 +90,8 @@ export class AuthService {
     return this.issue(deviceName, userAgent)
   }
 
-  /** Resolves a token to its device (undefined if unknown or revoked). */
-  authenticate(token: string | undefined): DeviceRecord | undefined {
+  /** Resolves a token to its device (undefined if unknown or revoked) and marks it seen. */
+  authenticate(token: string | undefined, client?: ClientSeen): DeviceRecord | undefined {
     if (!token || !isTokenShaped(token)) return undefined
     const hash = hashToken(token)
     const key = hash.toString('base64')
@@ -76,13 +102,60 @@ export class AuthService {
       this.#cache.set(key, device)
     }
     if (!device) return undefined
-    const now = this.#now()
-    if (now - (this.#touched.get(device.id) ?? 0) >= TOUCH_INTERVAL_MS) {
-      this.#touched.set(device.id, now)
-      device.lastSeenAt = new Date(now).toISOString()
-      this.#store.touchDevice(device.id, device.lastSeenAt)
-    }
+    this.seen(device, client)
     return device
+  }
+
+  /**
+   * Marks `device` as active now (requests, WebSocket heartbeats). Cheap: a Map update, and
+   * a database write at most once a minute unless the address or build changed.
+   */
+  seen(device: DeviceRecord, client: ClientSeen = {}): void {
+    const now = this.#now()
+    const build = client.build && BUILD_RE.test(client.build) ? client.build : undefined
+    const prev = this.#presence.get(device.id)
+    const presence: Presence = {
+      seenAt: now,
+      proxied: client.address ? client.proxied === true : (prev?.proxied ?? false),
+      sockets: prev?.sockets ?? 0,
+    }
+    const address = client.address ?? prev?.address
+    if (address) presence.address = address
+    const b = build ?? prev?.build
+    if (b) presence.build = b
+    this.#presence.set(device.id, presence)
+    const changed =
+      (client.address !== undefined && client.address !== device.lastAddress) ||
+      (build !== undefined && build !== device.clientBuild)
+    if (!changed && now - (this.#touched.get(device.id) ?? 0) < TOUCH_INTERVAL_MS) return
+    this.#touched.set(device.id, now)
+    device.lastSeenAt = new Date(now).toISOString()
+    if (client.address) device.lastAddress = client.address
+    if (build) device.clientBuild = build
+    this.#store.touchDevice(device.id, device.lastSeenAt, {
+      ...(client.address ? { address: client.address } : {}),
+      ...(build ? { build } : {}),
+    })
+  }
+
+  /** Counts an open event socket for the device; call the returned function on close. */
+  socketOpened(device: DeviceRecord, client?: ClientSeen): () => void {
+    this.seen(device, client)
+    const p = this.#presence.get(device.id)!
+    p.sockets++
+    let open = true
+    return () => {
+      if (!open) return
+      open = false
+      const now = this.#presence.get(device.id)
+      if (now) now.sockets = Math.max(0, now.sockets - 1)
+    }
+  }
+
+  /** Presence since this server started (undefined: not seen since). */
+  presence(deviceId: string): Presence | undefined {
+    const p = this.#presence.get(deviceId)
+    return p ? { ...p } : undefined
   }
 
   listDevices(): DeviceRecord[] {
@@ -95,6 +168,7 @@ export class AuthService {
     if (!removed) return false
     this.#cache.clear()
     this.#touched.delete(deviceId)
+    this.#presence.delete(deviceId)
     for (const listener of this.#revokeListeners) listener(deviceId)
     return true
   }

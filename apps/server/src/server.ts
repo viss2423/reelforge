@@ -241,6 +241,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     ]
     const build = detectServerBuild(REPO_ROOT)
     log.info({ build }, 'build')
+    let landingPort: number | undefined
     const app = await buildApp({
       version: config.version,
       build,
@@ -267,6 +268,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       log,
       urls,
       tailscale: () => detectTailscale(),
+      httpPort: () => landingPort,
       https: { key: tls.key, cert: tls.cert },
       http2: config.http2,
     })
@@ -287,6 +289,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     })
     cleanup.push(() => landing.close())
     const httpPort = await listen(landing, config.httpPort, config.host)
+    landingPort = httpPort
 
     if (config.mdns) {
       const mdns = startMdns({ log })

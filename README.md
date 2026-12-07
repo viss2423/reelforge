@@ -116,11 +116,19 @@ reference host. On other systems install the same tools with your package manage
      _Certificate Trust Settings_ → turn on **ReelForge Local CA**.
    - **Android**: _Download certificate_ → Settings → Security & privacy → More security
      settings → Encryption & credentials → _Install a certificate_ → _CA certificate_ →
-     Install anyway → pick `reelforge-ca.crt`.
+     Install anyway → pick `reelforge-ca.crt` (or search Settings for "CA certificate"; it
+     must be a _CA_ certificate, not "VPN & app user").
    - **Another computer**: Windows: open the file → Install Certificate → Local Machine →
      _Trusted Root Certification Authorities_. macOS: Keychain Access → Always Trust.
+
+   Don't tap "Proceed" past a "Your connection is not private" warning instead: the app
+   then only half works (no uploads, live updates or install). The pairing page checks the
+   certificate live and turns green once it is trusted.
+
 3. Tap **Open ReelForge** and enter the 6-digit code shown on the computer (QR links pair
    automatically). Paired devices are listed, and can be revoked, in Settings.
+   Something not working? Settings → **Connection check** on the phone says what and how
+   to fix it ([docs/remote.md](docs/remote.md#when-a-phone-doesnt-work-properly)).
 4. **Install the app**: Android Chrome → menu → _Install app_ (or the install banner);
    iPhone Safari → Share → _Add to Home Screen_. Installed, it opens full screen and (on
    Android) appears in the share sheet, so videos go straight from the gallery to a project.

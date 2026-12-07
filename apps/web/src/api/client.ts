@@ -25,7 +25,7 @@ import {
 } from '@reelforge/core'
 import { z, type ZodType } from 'zod'
 import { auth } from './auth.ts'
-import type { RemoteAccess, RemotePair, UpdatesInfo } from './host.ts'
+import type { Diagnostics, RemoteAccess, RemotePair, UpdatesInfo } from './host.ts'
 import {
   AssistLogEntry,
   type AssistLogInput,
@@ -103,6 +103,15 @@ export interface ApiClientOptions {
   onUnauthorized?: () => void
 }
 
+/** Tells the host which web build this device runs (Settings → Devices on the host). */
+export const BUILD_HEADER = 'x-reelforge-build'
+
+/** A timed transfer of the Connection check. */
+export interface Transfer {
+  bytes: number
+  ms: number
+}
+
 export interface JobFilter {
   active?: boolean
   projectId?: string
@@ -130,6 +139,8 @@ export class ApiClient {
   private readonly fetchImpl: () => typeof fetch
   private readonly getToken: () => string | null
   onUnauthorized: (() => void) | undefined
+  /** Every request's transport outcome: false = no answer at all (status 0), true = any reply. */
+  onNetwork: ((ok: boolean) => void) | undefined
 
   constructor(opts: ApiClientOptions = {}) {
     this.baseUrl = opts.baseUrl ?? ''
@@ -150,7 +161,11 @@ export class ApiClient {
   }
 
   async request<T>(method: string, path: string, opts: RequestOptions<T> = {}): Promise<T> {
-    const headers: Record<string, string> = { accept: 'application/json', ...this.authHeaders() }
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      [BUILD_HEADER]: __APP_BUILD__,
+      ...this.authHeaders(),
+    }
     let body: BodyInit | undefined = opts.rawBody
     if (opts.body !== undefined) {
       headers['content-type'] = 'application/json'
@@ -168,8 +183,10 @@ export class ApiClient {
       })
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err
+      this.onNetwork?.(false)
       throw new ApiError(0, err instanceof Error ? err.message : 'Network error')
     }
+    this.onNetwork?.(true)
     const text = res.status === 204 ? '' : await res.text()
     let data: unknown = undefined
     if (text) {
@@ -356,6 +373,8 @@ export class ApiClient {
     size: number
     mime: string
     fingerprint?: string
+    /** Preferred chunk size (the host clamps it). */
+    chunkSize?: number
   }): Promise<UploadInit | UploadDuplicate> {
     return this.request('POST', '/api/uploads', {
       body: file,
@@ -573,6 +592,43 @@ export class ApiClient {
     return this.request('POST', '/api/updates/check')
   }
 
+  /* ---------------------------------------------------------------- connection check */
+
+  /** How this device reaches the host, as the host sees it. */
+  diagnostics(signal?: AbortSignal): Promise<Diagnostics> {
+    return this.request('GET', '/api/diagnostics', { signal })
+  }
+  /** Times sending `bytes` to the host (discarded there). */
+  async probeUpload(bytes: number, signal?: AbortSignal): Promise<Transfer> {
+    const body = new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' })
+    const started = performance.now()
+    const res = await this.request<{ bytes: number }>('POST', '/api/diagnostics/upload', {
+      rawBody: body,
+      headers: { 'content-type': 'application/octet-stream' },
+      signal,
+    })
+    return { bytes: res.bytes, ms: performance.now() - started }
+  }
+  /** Times receiving `bytes` of incompressible data from the host. */
+  async probeDownload(bytes: number, signal?: AbortSignal): Promise<Transfer> {
+    const started = performance.now()
+    let res: Response
+    try {
+      res = await this.fetchImpl()(this.url(`/api/diagnostics/download?bytes=${bytes}`), {
+        headers: this.authHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+        signal: signal ?? null,
+      })
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err
+      throw new ApiError(0, err instanceof Error ? err.message : 'Network error')
+    }
+    if (!res.ok) throw new ApiError(res.status, `download test failed (${res.status})`)
+    const got = (await res.arrayBuffer()).byteLength
+    return { bytes: got, ms: performance.now() - started }
+  }
+
   /* ---------------------------------------------------------------- URLs for media elements */
 
   mediaUrl(assetId: string, variant: 'proxy' | 'original'): string {
@@ -620,6 +676,7 @@ export class ApiClient {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     const token = this.getToken()
     if (token) url.searchParams.set('token', token)
+    url.searchParams.set('build', __APP_BUILD__)
     return url.toString()
   }
 }

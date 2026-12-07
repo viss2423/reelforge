@@ -83,19 +83,30 @@ export const eventRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.get('/api/events', { websocket: true }, (socket, req) => {
     // The auth hook already rejected unauthenticated upgrades.
-    const deviceId = req.device?.id ?? ''
+    const device = req.device
+    const deviceId = device?.id ?? ''
     const client: Client = { socket, deviceId, alive: true }
     clients.add(client)
+    // Presence: an open socket means the device is here; its heartbeats keep "last seen"
+    // current while the app sits idle (no other requests).
+    const closed = device ? deps.auth.socketOpened(device) : () => undefined
+    const gone = () => {
+      clients.delete(client)
+      closed()
+    }
     socket.on('pong', () => {
       client.alive = true
     })
-    socket.on('close', () => clients.delete(client))
-    socket.on('error', () => clients.delete(client))
+    socket.on('close', gone)
+    socket.on('error', gone)
     // Clients only listen, apart from an application-level heartbeat (`{"type":"ping"}`):
     // browsers cannot send protocol pings, so they detect dead sockets this way.
     socket.on('message', (data, isBinary) => {
       client.alive = true
-      if (!isBinary && Buffer.isBuffer(data) && data.equals(PING)) socket.send(PONG)
+      if (!isBinary && Buffer.isBuffer(data) && data.equals(PING)) {
+        socket.send(PONG)
+        if (device) deps.auth.seen(device)
+      }
     })
     // build/webBuild let the PWA notice a deploy and offer "Update available".
     const web = deps.webBuild?.()

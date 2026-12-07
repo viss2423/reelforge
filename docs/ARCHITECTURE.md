@@ -183,11 +183,14 @@ without a code.
 
 | Method | Path                                                                             | Body → Response                                                                                          |
 | ------ | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/health`                                                                    | → `{ ok, version }`                                                                                      |
+| GET    | `/api/health`                                                                    | → `{ ok, version, build?, web?, httpPort? }`                                                             |
+| GET    | `/api/cert-check`                                                                | public, CORS → 204 (the HTTP pairing page's "is the certificate trusted yet" probe)                      |
+| GET    | `/api/diagnostics`                                                               | → `{ device, connection: { kind, address, tailscale? }, url, urls, server }` (Connection check)          |
+| POST   | `/api/diagnostics/upload` · GET `/api/diagnostics/download?bytes=`               | raw bytes ≤ 4 MiB, discarded → `{ bytes, ms }` · random bytes (timed throughput probes)                  |
 | GET    | `/api/pair/info`                                                                 | loopback only → `{ code, expiresAt, urls[], qrSvg }`                                                     |
 | POST   | `/api/pair`                                                                      | `{ code, deviceName }` → `{ token, deviceId }` + cookie (rate limited)                                   |
 | POST   | `/api/pair/local`                                                                | loopback only → `{ token, deviceId }` + cookie                                                           |
-| GET    | `/api/devices` / DELETE `/api/devices/:id`                                       | list / revoke paired devices                                                                             |
+| GET    | `/api/devices` / DELETE `/api/devices/:id`                                       | list (last seen, `online`, `clientBuild`, `connection`) / revoke paired devices                          |
 | GET    | `/api/system`                                                                    | `{ version, cpu, memory, disk, toolchain: { ffmpegVersion, hwEncoders, whisper… }, urls, tailscale }`    |
 | GET    | `/api/projects`                                                                  | → summaries                                                                                              |
 | POST   | `/api/projects`                                                                  | `{ name, templateRef?, assetIds? }` → Project                                                            |
@@ -195,7 +198,7 @@ without a code.
 | PUT    | `/api/projects/:id`                                                              | `{ project, expectedRevision, deviceId }` → `{ revision }` · 409 `{ project }`                           |
 | DELETE | `/api/projects/:id`                                                              |                                                                                                          |
 | POST   | `/api/projects/:id/duplicate`                                                    | → Project                                                                                                |
-| POST   | `/api/uploads`                                                                   | `{ name, size, mime }` → `{ uploadId, chunkSize }`                                                       |
+| POST   | `/api/uploads`                                                                   | `{ name, size, mime, fingerprint?, chunkSize? }` → `{ uploadId, chunkSize }` (chunk 1–8 MiB)             |
 | PUT    | `/api/uploads/:id/chunks/:index`                                                 | raw bytes → `{ received }` (idempotent)                                                                  |
 | GET    | `/api/uploads/:id`                                                               | → `{ received: number[] }` (resume)                                                                      |
 | POST   | `/api/uploads/:id/complete`                                                      | → Asset (enqueues probe→proxy/thumbnails/waveform)                                                       |

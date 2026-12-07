@@ -17,6 +17,8 @@ import { assetDir, assetFile } from '../paths.ts'
 import { fileFingerprint, findDuplicate, indexedDuplicate } from './fingerprint.ts'
 
 export const CHUNK_SIZE = 8 * 1024 * 1024
+/** Smallest chunk a client may ask for. */
+export const MIN_CLIENT_CHUNK = 1024 * 1024
 /** Coalesce socket reads into ~1 MiB writes to keep syscalls (and threadpool hops) low. */
 const WRITE_BATCH = 1024 * 1024
 /** Free space we always leave on the disk. */
@@ -134,9 +136,18 @@ export class Uploads {
     return u
   }
 
+  /**
+   * Chunk size for a new upload: the client's preference (smaller chunks on a slow link, so
+   * a dropped connection loses less) clamped to [1 MiB, the configured size].
+   */
+  chunkSizeFor(requested: number | undefined): number {
+    if (requested === undefined || !Number.isSafeInteger(requested)) return this.#chunkSize
+    return Math.min(this.#chunkSize, Math.max(MIN_CLIENT_CHUNK, requested))
+  }
+
   /** Validates and registers an upload; preallocates its temp file. */
   async create(
-    input: { name: string; size: number; mime: string },
+    input: { name: string; size: number; mime: string; chunkSize?: number | undefined },
     deviceId?: string,
   ): Promise<UploadStatus> {
     const name = sanitizeName(input.name)
@@ -164,6 +175,7 @@ export class Uploads {
         'not enough free disk space for this upload',
       )
 
+    const chunkSize = this.chunkSizeFor(input.chunkSize)
     const id = newId('u')
     const fh = await open(uploadTempFile(this.#deps.paths, id), 'w')
     try {
@@ -176,8 +188,8 @@ export class Uploads {
       name,
       mime: input.mime.toLowerCase(),
       size: input.size,
-      chunkSize: this.#chunkSize,
-      chunks: Math.ceil(input.size / this.#chunkSize),
+      chunkSize,
+      chunks: Math.ceil(input.size / chunkSize),
       ...(deviceId ? { deviceId } : {}),
       createdAt: new Date().toISOString(),
     })

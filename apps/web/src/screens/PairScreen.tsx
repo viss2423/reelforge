@@ -1,8 +1,11 @@
 import { ChevronDown, Monitor, ShieldAlert } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ApiError } from '@/api/client.ts'
+import { useHealth } from '@/api/queries.ts'
+import { isCertificateError, useServiceWorkerError } from '@/app/serviceWorker.ts'
 import { pairWithCode, tryLocalPair, useToken } from '@/app/session.ts'
+import { certificateFix, pairPageUrl, platformOf } from '@/lib/connectionCheck.ts'
 import { Button } from '@/components/Button.tsx'
 import { cn } from '@/lib/cn.ts'
 import { Logo } from './Logo.tsx'
@@ -41,6 +44,8 @@ export function PairScreen() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const autoTried = useRef(false)
+  const swError = useServiceWorkerError()
+  const health = useHealth()
 
   const submit = async (value: string) => {
     if (value.length !== CODE_LENGTH || busy) return
@@ -73,6 +78,13 @@ export function PairScreen() {
   }
 
   const insecure = typeof window !== 'undefined' && !window.isSecureContext
+  // Chrome lets a user click past "Your connection is not private" for the page, but then
+  // refuses the service worker: the sure sign that the certificate step was skipped.
+  const untrusted = !insecure && isCertificateError(swError)
+  const certSteps = certificateFix(
+    platformOf(navigator.userAgent),
+    pairPageUrl(location.hostname, health.data?.httpPort),
+  )
 
   return (
     <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-5 pt-safe pb-safe">
@@ -175,6 +187,45 @@ export function PairScreen() {
             </li>
           ))}
         </ol>
+
+        {untrusted && (
+          <div
+            role="status"
+            data-testid="pair-cert-warning"
+            className="flex flex-col gap-2 rounded-xl border-2 border-danger bg-surface p-4 text-small"
+          >
+            <p className="flex items-center gap-2 font-medium text-fg">
+              <ShieldAlert size={18} className="shrink-0 text-danger" aria-hidden />
+              This device doesn't trust ReelForge yet
+            </p>
+            <p className="text-muted">
+              The page opened, but without the certificate uploads, live updates and installing the
+              app will fail. Install it first:
+            </p>
+            <ol className="flex list-decimal flex-col gap-1 pl-5 text-muted">
+              {certSteps.steps.map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ol>
+            {certSteps.link && (
+              <a
+                href={certSteps.link.href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center font-medium text-accent-text underline"
+              >
+                {certSteps.link.label}
+              </a>
+            )}
+          </div>
+        )}
+
+        <p className="text-center text-small text-muted">
+          Trouble connecting?{' '}
+          <Link to="/connection" className="font-medium text-accent-text underline">
+            Run a connection check
+          </Link>
+        </p>
 
         {insecure && (
           <details className="group rounded-xl border border-line bg-surface text-small">
