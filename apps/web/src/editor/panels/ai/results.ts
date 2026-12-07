@@ -86,6 +86,8 @@ export interface HighlightMoment {
   end: Us
   role: 'hook' | 'value' | 'payoff'
   reason: string
+  /** Ranker score (higher = stronger), when the host gave one. */
+  score?: number
 }
 
 export interface HighlightVariant {
@@ -121,6 +123,7 @@ export const readHighlights = (result: unknown): Highlights => {
             ? (m.role as HighlightMoment['role'])
             : 'value',
         reason: typeof m.reason === 'string' ? m.reason : '',
+        ...(typeof m.score === 'number' && Number.isFinite(m.score) ? { score: m.score } : {}),
       })
     }
     if (!moments.length) continue
@@ -139,6 +142,10 @@ export interface Copy {
   hooks: string[]
   caption: string
   hashtags: string[]
+  /** Short on-screen lines for across the reel (Auto edit kickers). */
+  lines?: string[]
+  /** Closing on-screen line / call to action. */
+  ending?: string
 }
 
 const strings = (v: unknown): string[] =>
@@ -149,10 +156,14 @@ export const readCopy = (result: unknown): Copy => {
   if (!isObj(result)) throw bad('copywriter')
   const hooks = strings(result.hooks)
   if (!hooks.length) throw bad('copywriter')
+  const lines = strings(result.lines).map((l) => l.trim())
+  const ending = typeof result.ending === 'string' ? result.ending.trim() : ''
   return {
     hooks,
     caption: typeof result.caption === 'string' ? result.caption : '',
     hashtags: strings(result.hashtags),
+    ...(lines.length ? { lines } : {}),
+    ...(ending ? { ending } : {}),
   }
 }
 

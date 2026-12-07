@@ -17,7 +17,7 @@ import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { catalog } from '../model/catalog.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
-import { addText } from '../model/edits.ts'
+import { addHookText } from '../model/edits.ts'
 import {
   analyze,
   distinct,
@@ -191,9 +191,8 @@ export const insertHookText = (
   store: EditorStoreApi = editorStore,
 ): void => {
   store.getState().dispatch('Add hook text', (d: Project) => {
-    const clip = addText(d, 0, hookPreset(packs))
-    clip.text = text
-    clip.transform.y.value = 480
+    // Replaces an earlier hook: never two texts on screen at the start.
+    addHookText(d, text, hookPreset(packs))
   })
 }
 

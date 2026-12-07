@@ -221,7 +221,7 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
         const clips = mains(r.p)
         expect(clips[1]?.transitionIn).toBeUndefined()
         expect(rep.transitions).toBeLessThanOrEqual(editStyle(style).transitions.max)
-        if (clips.length > 2) expect(rep.transitionRatio).toBeLessThan(0.5)
+        expect(clips.length <= 2 || rep.transitionRatio < 0.5).toBe(true)
         // Transition midpoints still land on the beat.
         expect(varietyReport(r.p, { beats: timelineBeats(r) }).onBeat).toBe(1)
       }
@@ -273,7 +273,7 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
       }
       expect(of(42)).toEqual(of(42))
       const shapes = new Set([1, 2, 3, 4, 5, 6].map((s) => JSON.stringify(of(s))))
-      expect(shapes.size, style).toBeGreaterThan(1)
+      expect(shapes.size).toBeGreaterThan(1)
     }
   })
 
