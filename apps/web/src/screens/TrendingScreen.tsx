@@ -351,12 +351,12 @@ function TrendingContent({
                 >
                   {i + 1}
                 </span>
+                {/* The name gets its own line: with the vote and Make buttons a phone-width
+                    row had no room left for it beside the lifecycle badge. */}
                 <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{displayTitle(s.text)}</span>
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium">{displayTitle(s.text)}</span>
                     <LifecycleBadge item={s} />
-                  </span>
-                  <span className="flex min-w-0 items-center gap-2">
                     <PlatformBadge item={s} />
                     <SourceDots ids={s.sources} />
                   </span>
@@ -372,9 +372,9 @@ function TrendingContent({
                 aria-label={`Make a reel about ${s.text}`}
                 title="Make this reel"
                 onClick={() => make(s.text)}
-                className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
+                className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3 sm:px-2.5"
               >
-                Make
+                <span className="hidden sm:inline">Make</span>
                 <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden className="text-muted" />
               </button>
             </li>
