@@ -481,6 +481,9 @@ describe('trend routes', () => {
       for (const payload of [
         { topic: 'snow day', vote: 'meh' },
         { topic: 'x', vote: 'up' },
+        // Nothing left once normalised (punctuation, emoji): not a topic.
+        { topic: '!!', vote: 'up' },
+        { topic: '\u{1F525}\u{1F525}', vote: 'down' },
         { vote: 'up' },
       ]) {
         const bad = await app.inject({

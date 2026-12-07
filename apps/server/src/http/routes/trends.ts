@@ -8,13 +8,21 @@
 import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
+import { normalize } from '../../trends/extract.ts'
 import { analyzeSoundBeats } from '../../trends/sound-beats.ts'
 import { NICHES } from '../../trends/types.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError } from '../errors.ts'
 
-const IdeaBody = z.object({ topic: z.string().trim().min(2).max(80) })
-const FeedbackBody = IdeaBody.extend({ vote: z.enum(['up', 'down', 'clear']) })
+/** A topic: something must be left once normalised ("!!" or emoji alone is no topic). */
+const Topic = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .refine((t) => normalize(t).length > 0, 'a topic needs letters or digits')
+const IdeaBody = z.object({ topic: Topic })
+const FeedbackBody = z.object({ topic: Topic, vote: z.enum(['up', 'down', 'clear']) })
 const SettingsBody = z
   .object({
     autoPublish: z.boolean(),
