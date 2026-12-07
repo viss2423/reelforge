@@ -145,6 +145,10 @@ function Find-Node {
 function Invoke-Checked([string]$Exe, [string[]]$Arguments, [string]$Cwd) {
   Push-Location $Cwd
   try {
+    # Windows PowerShell 5.1 turns each stderr line of a native command into an error record
+    # under 'Stop' ("Cloning into bare repository..." aborted every deploy); the exit code
+    # is what tells success here.
+    $ErrorActionPreference = 'Continue'
     & $Exe @Arguments 2>&1 | ForEach-Object { Write-Verbose "$_" }
     if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
   } finally { Pop-Location }
@@ -171,7 +175,7 @@ function Copy-Database([string]$From, [string]$To) {
   # scripts go through files: Windows PowerShell 5.1 mangles quotes in native arguments
   $script = Join-Path $Releases 'copy-db.cjs'
   Set-Content -Path $script -Value $CopyDbJs -Encoding ASCII
-  & (Find-Node) $script $From $To 2>&1 | ForEach-Object { Write-Verbose "$_" }
+  & { $ErrorActionPreference = 'Continue'; & (Find-Node) $script $From $To 2>&1 | ForEach-Object { Write-Verbose "$_" } }
   if ($LASTEXITCODE -ne 0) { throw "database copy failed ($From -> $To)" }
   return $true
 }
@@ -333,7 +337,7 @@ function Remove-OldReleases {
   foreach ($d in $dirs) {
     if ($keep -contains $d.FullName -or ($current -and ($d.FullName -eq $current))) { continue }
     Write-Log 'prune-release' @{ dir = $d.Name }
-    & git -C $bare worktree remove --force $d.FullName 2>&1 | Out-Null
+    & { $ErrorActionPreference = 'Continue'; & git -C $bare worktree remove --force $d.FullName 2>&1 | Out-Null }
     if (Test-Path $d.FullName) { Remove-Item -Recurse -Force $d.FullName -ErrorAction SilentlyContinue }
   }
   Get-ChildItem $Backups -Filter 'pre-*.sqlite' | Sort-Object LastWriteTime -Descending |
