@@ -122,13 +122,13 @@ describe('GPU listing (llama-bench --list-devices)', () => {
       'Intel(R) UHD Graphics 770',
       'Intel(R) Arc(TM) Graphics',
     ])
-      expect(looksIntegrated(n), n).toBe(true)
+      expect([n, looksIntegrated(n)]).toEqual([n, true])
     for (const n of [
       'Intel(R) Arc(TM) A770 Graphics',
       'AMD Radeon RX 6600M',
       'AMD Radeon PRO W7600',
     ])
-      expect(looksIntegrated(n), n).toBe(false)
+      expect([n, looksIntegrated(n)]).toEqual([n, false])
     expect(
       parseLlamaDevices('Available devices:\n  MTL0: Apple M3 (16384 MiB, 16000 MiB free)\n'),
     ).toMatchObject([{ id: 'MTL0', vendor: 'apple', integrated: true }])
