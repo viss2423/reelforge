@@ -1,13 +1,15 @@
 /**
- * The result line after Auto edit: "Change something?" opens the reel chat, "Make another"
- * starts a new reel from the same media. Shown under the top bar until dismissed.
+ * The result line after Auto edit: the style it used, "Try another" (same style, new seed),
+ * "Change something?" opens the reel chat, "Make another" starts a new reel from the same
+ * media. Shown under the top bar until dismissed.
  */
-import { MessagesSquare, CircleCheck, Copy, X } from 'lucide-react'
+import { MessagesSquare, CircleCheck, Copy, Shuffle, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { useActivePanel, useEditor } from '@/state/selectors.ts'
-import { useAutoEditSession } from '../panels/ai/autoedit/session.ts'
+import { tryAnother, useAutoEditSession } from '../panels/ai/autoedit/session.ts'
+import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { openReelChat } from './chat.ts'
 import { RemakeSheet } from './RemakeSheet.tsx'
@@ -67,8 +69,19 @@ export function AutoEditResultBar() {
     >
       <CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />
       <span className="min-w-0 flex-1 truncate text-small font-medium">
-        <span className="max-sm:sr-only">Your reel is ready</span>
+        <span data-testid="autoedit-style">{vibeById(session.result.style).label}</span>
+        <span className="max-sm:sr-only"> edit is ready</span>
       </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<Shuffle size={16} />}
+        onClick={() => tryAnother()}
+        aria-label="Try another edit in this style"
+        data-testid="autoedit-another-bar"
+      >
+        <span className="max-sm:sr-only">Try another</span>
+      </Button>
       <AutoEditFollowUps compact />
       <IconButton
         size="sm"

@@ -4,7 +4,7 @@ import {
   fitOverlaysToReel,
   insertTextClip,
   keepToPicture,
-  placeText,
+  putText,
   placeTexts,
   scaleTexts,
   sec,
@@ -30,7 +30,7 @@ describe('texts by request', () => {
     insertTextClip(p, { at: 0, duration: 1_500_000, text: 'quiet luxury edit' })
     insertTextClip(p, { at: 0, duration: sec(3), text: 'watch till the end' })
     expect(onScreenTogether(p)).toHaveLength(1)
-    const r = placeText(p, { text: 'Lisbon', at: 'start' })
+    const r = putText(p, { text: 'Lisbon', at: 'start' })
     expect(r.replaced).toEqual(['quiet luxury edit', 'watch till the end'])
     expect(textClips(p).map((c) => c.text)).toEqual(['Lisbon'])
     expect(p.tracks.filter((t) => t.kind === 'text')).toHaveLength(1)
@@ -40,10 +40,10 @@ describe('texts by request', () => {
   it('a text at the end goes in the free slot; a second one replaces it', () => {
     const { p } = projectWithMain([sec(2), sec(2), sec(2), sec(2)])
     insertTextClip(p, { at: 0, duration: sec(2), text: 'Hook' })
-    const a = placeText(p, { text: 'Thanks for watching', at: 'end' })
+    const a = putText(p, { text: 'Thanks for watching', at: 'end' })
     expect(a.clip).toMatchObject({ start: sec(5), duration: sec(3) })
     expect(a.replaced).toEqual([])
-    placeText(p, { text: 'Follow for more', at: 'end' })
+    putText(p, { text: 'Follow for more', at: 'end' })
     expect(textClips(p).map((c) => c.text)).toEqual(['Hook', 'Follow for more'])
     expect(onScreenTogether(p)).toEqual([])
     expect(p.tracks.filter((t) => t.kind === 'text')).toHaveLength(1)
@@ -62,7 +62,7 @@ describe('texts by request', () => {
   it('an end card follows the end when the picture gets shorter; other texts are trimmed', () => {
     const { p, clips, assets } = projectWithMain([sec(2), sec(2), sec(2), sec(2)])
     insertTextClip(p, { at: sec(3), duration: sec(2), text: 'middle' })
-    placeText(p, { text: 'The end', at: 'end' })
+    putText(p, { text: 'The end', at: 'end' })
     keepToPicture(p, assets, () => deleteClips(p, [clips[3]!.id, clips[2]!.id]))
     // The end card keeps its 3 s at the new end; the text it lands on keeps what is before it.
     expect(textClips(p).map((c) => [c.text, c.start, c.duration])).toEqual([
@@ -74,16 +74,16 @@ describe('texts by request', () => {
 
   it('an end card squeezes in after the opening text rather than covering it', () => {
     const { p, clips, assets } = projectWithMain([sec(3), sec(3), sec(3)])
-    placeText(p, { text: 'Day 1', at: 'start' })
-    placeText(p, { text: 'Subscribe', at: 'end' })
+    putText(p, { text: 'Day 1', at: 'start' })
+    putText(p, { text: 'Subscribe', at: 'end' })
     keepToPicture(p, assets, () => deleteClips(p, [clips[2]!.id, clips[1]!.id]))
     // 3 s left: no room after a 3 s title, so the card takes the end and the title keeps
     // what is before it.
     expect(textClips(p).map((c) => c.text)).toEqual(['Subscribe'])
 
     const b = projectWithMain([sec(4), sec(4), sec(4)])
-    placeText(b.p, { text: 'Day 1', at: 'start' })
-    placeText(b.p, { text: 'Subscribe', at: 'end' })
+    putText(b.p, { text: 'Day 1', at: 'start' })
+    putText(b.p, { text: 'Subscribe', at: 'end' })
     keepToPicture(b.p, b.assets, () => deleteClips(b.p, [b.clips[2]!.id]))
     // 8 s → the card keeps its 3 s at the new end; 4.5 s → it shrinks to fit after the title.
     expect(textClips(b.p).map((c) => [c.text, c.start, c.duration])).toEqual([

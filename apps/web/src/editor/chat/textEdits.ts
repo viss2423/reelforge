@@ -7,7 +7,7 @@ import {
   describePlaced,
   moveTextInTime,
   OpError,
-  placeText,
+  putText,
   placeTexts,
   reelLength,
   textClips,
@@ -81,7 +81,7 @@ export const addTextRecipe = (
   packs: Packs | undefined,
 ): string => {
   const where = at ?? freeSlot(d)
-  const placed = placeText(d, {
+  const placed = putText(d, {
     text,
     at: where,
     y: where === 'start' ? TEXT_Y.top : TEXT_Y.middle,

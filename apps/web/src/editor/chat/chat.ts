@@ -24,7 +24,7 @@ import {
   chatClarify,
   chatNeedsModel,
   chatSuggestions,
-  removeTexts,
+  deleteTexts,
   scaleTexts,
   textsMatching,
   intentToRaw,
@@ -575,7 +575,7 @@ const applyIntents = async (
         recipes.push((d, ch) => ch.push(...moveTexts(d, i)))
         break
       case 'removeText':
-        recipes.push((d, ch) => ch.push(...removeTexts(d, textsMatching(d, i.query))))
+        recipes.push((d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
         break
       case 'captionStyle':
         recipes.push((d, ch) => ch.push(nextCaptionStyle(d, o.packs)))

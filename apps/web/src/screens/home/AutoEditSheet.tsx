@@ -1,5 +1,5 @@
 /**
- * Home → "Auto edit" as a two-step wizard: 1 pick clips → 2 length + vibe →
+ * Home → "Auto edit" as a two-step wizard: 1 pick clips → 2 length + style →
  * Go. ReelForge creates the project, uploads in the background and the editor runs Auto
  * edit as soon as the clips have landed. Opened with `?autoedit=1&topic=…&vibe=…` from the
  * trends screen.
@@ -167,14 +167,17 @@ export function AutoEditSheet({
               />
             </fieldset>
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-overline text-muted">Vibe</legend>
+              <legend className="mb-2 text-overline text-muted">Style</legend>
               <TileGroup
-                label="Vibe"
-                className="grid-cols-2 sm:grid-cols-3"
+                label="Style"
+                className="grid-cols-2"
                 options={VIBES.map((v) => ({ value: v.id, label: v.label }))}
                 value={vibe}
                 onChange={setVibe}
               />
+              <p className="text-small text-muted" data-testid="autoedit-style-blurb">
+                {vibeById(vibe).blurb}
+              </p>
             </fieldset>
 
             <div className="rounded-xl border border-line">

@@ -8,6 +8,7 @@ import {
   addTrack,
   insertStickerClip,
   insertTextClip,
+  placeHookText,
   moveClip,
   newId,
   normalizeMainTrack,
@@ -488,6 +489,26 @@ export const addText = (
     ...(preset ? { style: { ...preset.item.style }, presetRef: preset.ref } : {}),
   })
   if (preset) assignAnimations(clip, preset.item)
+  return clip
+}
+
+/**
+ * Puts a hook line over the opening: replaces an earlier hook instead of stacking a second
+ * text on screen (core `placeHookText`), styled from the preset, in the upper third.
+ */
+export const addHookText = (
+  d: Project,
+  text: string,
+  preset?: { item: TextPreset; ref: string },
+): TextClip => {
+  const clip = placeHookText(d, {
+    at: 0,
+    duration: DEFAULT_OVERLAY_DURATION,
+    text,
+    ...(preset ? { style: { ...preset.item.style }, presetRef: preset.ref } : {}),
+  })
+  if (preset) assignAnimations(clip, preset.item)
+  clip.transform.y.value = 480
   return clip
 }
 
