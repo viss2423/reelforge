@@ -1,11 +1,14 @@
 /**
  * Small Trending pieces driven by the trend engine's freshness data: the region switch and
- * niche filter, lifecycle badges (New / Rising / Peaking / Fading) with velocity, and the
- * source credits some sources' terms require (kworb, Last.fm, the GetSongBPM backlink).
+ * niche filter, lifecycle badges (New / Rising / Peaking / Fading) with velocity, thumbs
+ * up/down on topics and ideas, and the source credits some sources' terms require (kworb,
+ * Last.fm, the GetSongBPM backlink).
  * Semantic colour tokens only, so the screen's restyle carries over.
  */
-import { ArrowDownRight, ArrowUpRight, Flame, Star } from 'lucide-react'
-import type { Trends, TrendLifecycle } from '@/api/schemas.ts'
+import { ArrowDownRight, ArrowUpRight, Flame, Star, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { displayTitle } from '@reelforge/core'
+import type { Trends, TrendLifecycle, TrendVote } from '@/api/schemas.ts'
+import { IconButton } from '@/components/IconButton.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { cn } from '@/lib/cn.ts'
 import {
@@ -202,4 +205,43 @@ export const agoText = (iso: string, now = Date.now()): string => {
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
   if (s < 86_400) return `${Math.floor(s / 3600)}h ago`
   return `${Math.floor(s / 86_400)}d ago`
+}
+
+/**
+ * Thumbs up/down on a topic or its reel idea. Toggles: pressing the active one again clears
+ * it. Up favours the topic's niches in "For you"; down hides the topic (and its idea) until
+ * undone.
+ */
+export function VoteButtons({
+  topic,
+  vote,
+  onVote,
+  className,
+}: {
+  topic: string
+  vote: TrendVote | undefined
+  onVote: (vote: TrendVote | 'clear') => void
+  className?: string
+}) {
+  const name = displayTitle(topic)
+  return (
+    <div role="group" aria-label={`Feedback on ${name}`} className={cn('flex shrink-0', className)}>
+      <IconButton
+        size="sm"
+        label={`More like ${name}`}
+        pressed={vote === 'up'}
+        className={vote === 'up' ? undefined : 'text-muted hover:text-fg'}
+        icon={<ThumbsUp size={16} strokeWidth={1.75} aria-hidden />}
+        onClick={() => onVote(vote === 'up' ? 'clear' : 'up')}
+      />
+      <IconButton
+        size="sm"
+        label={`Not interested in ${name}`}
+        pressed={vote === 'down'}
+        className={vote === 'down' ? undefined : 'text-muted hover:text-fg'}
+        icon={<ThumbsDown size={16} strokeWidth={1.75} aria-hidden />}
+        onClick={() => onVote(vote === 'down' ? 'clear' : 'down')}
+      />
+    </div>
+  )
 }

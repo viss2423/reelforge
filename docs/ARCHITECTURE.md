@@ -216,7 +216,7 @@ without a code.
 | GET    | `/api/projects/:id/ass`                                                          | generated `.ass` for the preview (JASSUB)                                                                |
 | GET    | `/api/music/sources` · `/search` · `/tracks/:id` · `/tracks/:id/preview`         | royalty-free music library, 10 s chorus previews (see `apps/server/src/music/README.md`)                 |
 | POST   | `/api/music/suggest` · `/api/music/import`                                       | ranked suggestions (job `music.suggest`, trend-matched by default) · import a pick as an audio asset     |
-| GET    | `/api/trends` · POST `/api/trends/refresh` · `/ideas` · PUT `/settings`          | trend engine (see `apps/server/src/trends/README.md`)                                                    |
+| GET    | `/api/trends` · POST `/refresh` · `/ideas` · `/feedback` · PUT `/settings`       | trend engine; `/feedback` = thumbs up/down on topics/ideas (see `apps/server/src/trends/README.md`)      |
 | GET    | `/api/trends/sounds/preview-info` · `/preview` · POST `/beats`                   | trending-sound beat grid; synced Deezer preview only with `TRENDS_SOUND_PREVIEW=1` (terms: music README) |
 | GET    | `/api/assets/:id/matte?v=`                                                       | subject-matte proxy for the preview                                                                      |
 | GET    | `/api/packs`                                                                     | → `{ index, manifests }`                                                                                 |
