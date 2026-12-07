@@ -30,7 +30,11 @@ export type ChatIntent =
   /** A new royalty-free track (optionally in a mood). */
   | { kind: 'music'; mood?: MusicMood }
   | { kind: 'bestFirst' }
-  | { kind: 'captionSize'; amount: number }
+  /**
+   * Text size. `target`: "titles" when the request named a title / heading / hook, "captions"
+   * when it named the captions; none ("bigger text") = whichever the reel has.
+   */
+  | { kind: 'captionSize'; amount: number; target?: 'titles' | 'captions' }
   /** 1-based clip number, -1 = the last clip. */
   | { kind: 'removeClip'; index: number }
   | { kind: 'keepOnly'; query?: string; media?: 'image' | 'video' }
@@ -47,6 +51,20 @@ export type ChatIntent =
   | { kind: 'clipMove'; index: number; to: 'start' | 'end' }
   /** One of the Ask-to-edit operations (captions, silences, length in seconds…). */
   | { kind: 'edit'; action: EditAction }
+  /**
+   * A text on the reel at the start or the end (it replaces a text already there). Empty
+   * `text`: the creator did not say what it should say yet (the editor asks).
+   */
+  | { kind: 'addText'; text: string; at?: 'start' | 'end' }
+  /**
+   * Texts (titles, hooks) moved on screen or in time; `query`: the words of one text.
+   * `captions`: the captions instead (on screen only).
+   */
+  | { kind: 'textMove'; to: TextPlace; query?: string; captions?: boolean; all?: boolean }
+  /** Texts (titles, hooks) removed; `query`: the words of one text. */
+  | { kind: 'removeText'; query?: string; all?: boolean }
+  /** The next caption style of the gallery (a different look for the captions). */
+  | { kind: 'captionStyle' }
   /** Conversation control. */
   | { kind: 'more' }
   | { kind: 'less' }
@@ -54,6 +72,10 @@ export type ChatIntent =
   | { kind: 'revert' }
 
 export type ChatIntentKind = ChatIntent['kind']
+
+/** Where a text can be moved: on screen (top / middle / bottom) or in time (start / end). */
+export const TEXT_PLACES = ['top', 'middle', 'bottom', 'start', 'end'] as const
+export type TextPlace = (typeof TEXT_PLACES)[number]
 
 /** Flat intent names the model may emit (grammar enum) and the parser produces. */
 export const CHAT_INTENT_NAMES = [
@@ -75,6 +97,10 @@ export const CHAT_INTENT_NAMES = [
   'clip_mute',
   'clip_to_start',
   'clip_to_end',
+  'add_text',
+  'move_text',
+  'remove_text',
+  'caption_style',
   'more',
   'less',
   'undo',
@@ -127,6 +153,17 @@ const clipPosition = (n: number): number | undefined =>
       : clamp(Math.round(n), 1, 500)
     : undefined
 
+/** A text place from a word ("top", "centre", "beginning"…), or undefined. */
+const textPlaceOf = (word: string): TextPlace | undefined => {
+  const w = word.toLowerCase().trim()
+  if (/^(top|upper|up|higher)$/.test(w)) return 'top'
+  if (/^(middle|center|centre)$/.test(w)) return 'middle'
+  if (/^(bottom|lower|down)$/.test(w)) return 'bottom'
+  if (/^(start|beginning|front|opening|intro)$/.test(w)) return 'start'
+  if (/^(end|ending|outro|finish)$/.test(w)) return 'end'
+  return undefined
+}
+
 /** A stable key: one intent per key per turn (the first wins). */
 const keyOf = (i: ChatIntent): string =>
   i.kind === 'look'
@@ -154,6 +191,9 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
     const num = typeof o.number === 'number' ? o.number : Number(o.number ?? Number.NaN)
     const text = typeof o.text === 'string' ? o.text.trim().slice(0, 60) : ''
     const clip = clipPosition(typeof o.clip === 'number' ? o.clip : Number(o.clip ?? Number.NaN))
+    // The words of one text a text intent is about (from the keyword parser).
+    const query =
+      typeof o.query === 'string' && o.query.trim() ? o.query.trim().slice(0, 60) : undefined
     let i: ChatIntent | undefined
     if (isLook(name)) i = { kind: 'look', look: name, amount: steps(num) }
     else
@@ -177,11 +217,12 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
           i = { kind: 'bestFirst' }
           break
         case 'bigger_captions':
-          i = { kind: 'captionSize', amount: Math.abs(steps(num)) }
+        case 'smaller_captions': {
+          const amount = Math.abs(steps(num)) * (name === 'bigger_captions' ? 1 : -1)
+          const target = text === 'titles' || text === 'captions' ? text : undefined
+          i = { kind: 'captionSize', amount, ...(target ? { target } : {}) }
           break
-        case 'smaller_captions':
-          i = { kind: 'captionSize', amount: -Math.abs(steps(num)) }
-          break
+        }
         case 'remove_clip': {
           const index = clip ?? clipPosition(num)
           if (index !== undefined) i = { kind: 'removeClip', index }
@@ -243,6 +284,35 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
             i = { kind: 'keepOnly', ...(query ? { query } : {}), ...(media ? { media } : {}) }
           break
         }
+        case 'add_text': {
+          // number: 1 = at the end, -1 = at the start, else the first free of the two.
+          const at = num === 1 ? 'end' : num === -1 ? 'start' : undefined
+          i = { kind: 'addText', text, ...(at ? { at } : {}) }
+          break
+        }
+        case 'move_text': {
+          const to = textPlaceOf(text)
+          const captions = o.captions === true && to !== 'start' && to !== 'end'
+          if (to)
+            i = {
+              kind: 'textMove',
+              to,
+              ...(query && !captions ? { query } : {}),
+              ...(captions ? { captions } : {}),
+              ...(o.all === true && !captions ? { all: true } : {}),
+            }
+          break
+        }
+        case 'remove_text':
+          i = {
+            kind: 'removeText',
+            ...((query ?? text) ? { query: query ?? text } : {}),
+            ...(o.all === true ? { all: true } : {}),
+          }
+          break
+        case 'caption_style':
+          i = { kind: 'captionStyle' }
+          break
         case 'more':
         case 'less':
         case 'undo':
@@ -586,7 +656,12 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
     raw.push({ intent: less ? 'brighter' : 'darker', number: much })
     eat(darkWords)
   }
-  const captions = /\b(captions?|subtitles?|subs|text)\b/
+  const captions = /\b(captions?|subtitles?|subs|text|titles?|headings?|headlines?)\b/
+  // A title / heading named alone means the titles; captions named alone the captions.
+  const titleWord = /\b(titles?|headings?|headlines?|hook text)\b/.test(q)
+  const captionWord = /\b(captions?|subtitles?|subs)\b/.test(q)
+  const sizeTarget =
+    titleWord && !captionWord ? 'titles' : captionWord && !titleWord ? 'captions' : ''
   // Complaints name the problem, not the fix: "too big" means smaller, "too small" bigger.
   const tooBig = /\btoo (big|large|huge|massive)\b|\b(cover|block)s? (the|my) (face|video)\b/
   const tooSmall = /\btoo (small|tiny)\b|\b(hard|difficult|impossible) to read\b|\bcan'?t read\b/
@@ -595,17 +670,17 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
     !tooBig.test(q) &&
     (tooSmall.test(q) || /\b(bigger|larger|huge|increase|bolder|readable)\b/.test(q))
   ) {
-    raw.push({ intent: 'bigger_captions', number: much })
+    raw.push({ intent: 'bigger_captions', number: much, text: sizeTarget })
     eat(
-      /\b(bigger|larger|huge|increase|bolder|readable|too (small|tiny)|(hard|difficult|impossible) to read|can'?t read|captions?|subtitles?|subs|text)\b/,
+      /\b(bigger|larger|huge|increase|bolder|readable|too (small|tiny)|(hard|difficult|impossible) to read|can'?t read|captions?|subtitles?|subs|text|titles?|headings?|headlines?)\b/,
     )
   } else if (
     captions.test(q) &&
     (tooBig.test(q) || /\b(smaller|tiny|decrease|less big|shrink)\b/.test(q))
   ) {
-    raw.push({ intent: 'smaller_captions', number: much })
+    raw.push({ intent: 'smaller_captions', number: much, text: sizeTarget })
     eat(
-      /\b(smaller|tiny|decrease|shrink|too (big|large|huge|massive)|captions?|subtitles?|subs|text)\b/,
+      /\b(smaller|tiny|decrease|shrink|too (big|large|huge|massive)|captions?|subtitles?|subs|text|titles?|headings?|headlines?)\b/,
     )
   }
   if (
@@ -647,19 +722,159 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
   return { raw, rest }
 }
 
+/** Words that name a text on the reel (not the captions). */
+const TEXT_NOUN = String.raw`(?:text|title|heading|headline|hook text|line|words|end card|outro text|intro text|caption)`
+/** The words to show, in quotes. */
+const QUOTED = /["“”«»]([^"“”«»]{1,80})["“”«»]|(?<=^|\s)[‘']([^‘’']{1,80})[’'](?=$|\s|[.,!?])/
+/** A place for a text: at the start / end of the reel, at the top / bottom of the screen. */
+const PLACE =
+  /\s*\b(?:at|to|in|on|for|near)\s+the\s+(?:very\s+)?(start|beginning|front|opening|intro|end|ending|outro|finish|top|bottom|middle|center|centre)(?:\s+of\s+the\s+(?:reel|video|screen))?\b/i
+const ADD_VERB = String.raw`(?:add|write|insert|type|put|place|stick|show|display|include|have|want|need)`
+const MOVE_VERB = /\b(move|put|place|shift|bring|drag|position|push|raise|lower)\b/
+const REMOVE_TEXT_VERB = /\b(remove|delete|drop|get rid of|take out|take off|lose|hide|clear)\b/
+
+/**
+ * Asks about text on the reel, read on the request as typed: add a text ("add text
+ * “Thanks for watching” at the end", "add a title saying Summer in Lisbon", "end with
+ * “follow for more”", "add a title" → asks what), move a text ("move the title to the top",
+ * "put the captions lower"), remove one ("remove the title", "delete the text “sale”"), and
+ * a new caption style ("change the caption style"). Returns the raw intents and the request
+ * left for the other parsers.
+ */
+const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  const t = text.trim().replace(/\s+/g, ' ')
+  const lower = t.toLowerCase().replace(/[’]/g, "'")
+  const quoted = QUOTED.exec(t)
+  const words = quoted ? (quoted[1] ?? quoted[2] ?? '').trim() : undefined
+  const place = PLACE.exec(t)
+  const where = place ? textPlaceOf(place[1]!) : undefined
+  const addAt = where === 'end' ? 1 : where === 'start' ? -1 : 0
+  const outside = quoted
+    ? `${t.slice(0, quoted.index)} ${t.slice(quoted.index + quoted[0].length)}`
+    : t
+  const outsideLower = outside.toLowerCase()
+  // "all the text", "both titles": every text, no question which one.
+  const all = /\b(all|every|both|each)\b/.test(outsideLower)
+
+  // New caption style: "change the caption style", "different subtitle font", "next caption
+  // look". A named one ("…font to comic sans", "…something bold") is not the next style.
+  if (
+    !/\b(captions?|subtitles?|subs) ?(style|look|font|design|theme|preset)s? (to|into|that|which|like|with)\b|\bsomething\b/.test(
+      lower,
+    ) &&
+    /\b(change|switch|swap|different|another|new|other|next|try|cycle)\b[^.]*\b(captions?|subtitles?|subs) ?(style|look|font|design|theme|preset)s?\b|\b(captions?|subtitles?) (style|look|font|design)\b[^.]*\b(change|switch|different|another|new|other|next)\b|\b(restyle|re-style) (the )?(captions?|subtitles?)\b/.test(
+      lower,
+    )
+  )
+    return { raw: [{ intent: 'caption_style' }], rest: '' }
+
+  // Remove a text.
+  if (
+    REMOVE_TEXT_VERB.test(outsideLower) &&
+    (new RegExp(
+      String.raw`\b(the |that |this |all (the )?|my )?(${TEXT_NOUN}s?|the hook|hook)\b`,
+    ).test(outsideLower.replace(/\bcaptions?\b/g, ' ')) ||
+      words !== undefined) &&
+    !/\b(captions?|subtitles?|subs)\b/.test(outsideLower.replace(/\bcaption\b(?!s)/, ' ')) &&
+    !/\b(silen\w*|pauses?|ums?|fillers?|clip|shot|photo|video|music|song)\b/.test(outsideLower)
+  )
+    return {
+      raw: [{ intent: 'remove_text', ...(words ? { query: words } : {}), ...(all ? { all } : {}) }],
+      rest: '',
+    }
+
+  // Move a text: on screen or in time.
+  const noun = new RegExp(String.raw`\b(${TEXT_NOUN}s?|hook|captions|subtitles|subs)\b`).exec(
+    outsideLower,
+  )
+  const updown = /\b(higher|lower|up|down)\b/.exec(outsideLower)
+  // "Put"/"place" with quoted words is a new text; "move"/"shift"… always a move.
+  const moving =
+    /\b(move|shift|bring|drag|position|push|raise|lower)\b/.test(outsideLower) ||
+    (MOVE_VERB.test(outsideLower) && words === undefined) ||
+    /^(the )?(title|text|heading|captions|subtitles) (at|to|on) the\b/.test(outsideLower)
+  if (
+    noun &&
+    (where || updown) &&
+    moving &&
+    !/\b(add|write|insert|type|new|another)\b/.test(outsideLower)
+  ) {
+    const to = where ?? (/^(higher|up)$/.test(updown![1]!) ? 'top' : 'bottom')
+    const captions = /^(captions|subtitles|subs|caption)$/.test(noun[1]!) && words === undefined
+    if (!captions || (to !== 'start' && to !== 'end'))
+      return {
+        raw: [
+          {
+            intent: 'move_text',
+            text: to,
+            ...(words ? { query: words } : {}),
+            ...(captions ? { captions: true } : {}),
+            ...(all && !captions ? { all } : {}),
+          },
+        ],
+        rest: '',
+      }
+  }
+
+  // Add a text.
+  const ends = /\b(end|finish|close) (it |the reel |the video )?with\b/.test(outsideLower)
+  const starts = /\b(start|open|begin) (it |the reel |the video )?with\b/.test(outsideLower)
+  const addRe = new RegExp(
+    String.raw`\b${ADD_VERB}\b(?:\s+(?:a|an|the|some|my|this|one|new))?(?:\s+(?:big|small|short|bold|little))?\s+(${TEXT_NOUN})\b(?!s)`,
+    'i',
+  )
+  const add = addRe.exec(t)
+  const addQuoted =
+    words !== undefined && new RegExp(String.raw`\b${ADD_VERB}\b`, 'i').test(outside)
+  if (!add && !addQuoted && !((ends || starts) && words !== undefined))
+    return { raw: [], rest: text }
+  // "Add a hook" (no words) is the hook tool's: the model or the hook op writes one.
+  let say = words
+  if (say === undefined && add) {
+    say = t
+      .slice(add.index + add[0].length)
+      .replace(PLACE, ' ')
+      .replace(
+        /^\s*(?:saying|that says|which says|reading|that reads|with the words|with|of|:|-|=)\s*/i,
+        '',
+      )
+      .replace(/\s*(?:please|pls|plz|thanks|thank you)?[.!?\s]*$/i, '')
+      .trim()
+    // "add a title to the second clip": a place we cannot put a text yet; keep the words out.
+    if (/^(to|on|in|for|over) /i.test(say)) say = ''
+  }
+  const at = ends ? 1 : starts ? -1 : addAt === 1 || addAt === -1 ? addAt : 0
+  const raw = [{ intent: 'add_text', text: (say ?? '').slice(0, 60), number: at }]
+  // Quoted words: the rest of the request (outside the add clause) is read as usual.
+  const rest =
+    words !== undefined
+      ? outside
+          .replace(addRe, ' ')
+          .replace(new RegExp(String.raw`\b${ADD_VERB}\b`, 'i'), ' ')
+          .replace(PLACE, ' ')
+          .replace(/\b(end|finish|close|start|open|begin) (it |the reel |the video )?with\b/i, ' ')
+          .replace(/^[\s,;.]*(and|then|also|plus)?\b/i, ' ')
+          .trim()
+      : ''
+  return { raw, rest }
+}
+
 /**
  * Keyword parser for chat: style and mood requests, clip-level asks, conversation control
  * ("more", "undo that") and every Ask-to-edit operation. Returns [] when nothing fits (the
  * model gets the request then).
  */
 export function parseChatRequest(text: string): ChatIntent[] {
-  const q = normalizeRequest(text)
-  if (!q) return []
-  const control = controlOf(q)
+  // Text asks first, on the request as typed: the words to show keep their case and may
+  // hold words the other parsers act on ("add text “more cinematic soon” at the end").
+  const texts = textAsks(text)
+  const q = normalizeRequest(texts.rest)
+  if (!q) return normalizeIntents(texts.raw)
+  const control = texts.raw.length ? undefined : controlOf(q)
   if (control) return [control]
   const clips = clipAsks(` ${q} `)
   const style = clips.rest.trim() ? styleIntents(` ${clips.rest.trim()} `) : { raw: [], rest: '' }
-  const raw = [...clips.raw, ...style.raw]
+  const raw = [...texts.raw, ...clips.raw, ...style.raw]
   const rest = style.rest
   const edits = rest.trim() ? parseEditRequest(rest) : []
   const looks = new Set(raw.map((r) => r.intent))
@@ -861,7 +1076,30 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
       return {
         intent: i.amount > 0 ? 'bigger_captions' : 'smaller_captions',
         number: Math.abs(i.amount),
+        ...(i.target ? { text: i.target } : {}),
       }
+    case 'addText':
+      return {
+        intent: 'add_text',
+        text: i.text,
+        number: i.at === 'end' ? 1 : i.at === 'start' ? -1 : 0,
+      }
+    case 'textMove':
+      return {
+        intent: 'move_text',
+        text: i.to,
+        ...(i.query ? { query: i.query } : {}),
+        ...(i.captions ? { captions: true } : {}),
+        ...(i.all ? { all: true } : {}),
+      }
+    case 'removeText':
+      return {
+        intent: 'remove_text',
+        ...(i.query ? { query: i.query } : {}),
+        ...(i.all ? { all: true } : {}),
+      }
+    case 'captionStyle':
+      return { intent: 'caption_style' }
     case 'removeClip':
       return { intent: 'remove_clip', number: i.index, clip: i.index }
     case 'clipTrim':
@@ -958,8 +1196,18 @@ export function describeIntent(i: ChatIntent): string {
       return i.mood ? `New ${i.mood} music` : 'Different music'
     case 'bestFirst':
       return 'Best shot first'
-    case 'captionSize':
-      return i.amount > 0 ? 'Bigger captions' : 'Smaller captions'
+    case 'captionSize': {
+      const what = i.target === 'captions' ? 'captions' : i.target === 'titles' ? 'title' : 'text'
+      return `${i.amount > 0 ? 'Bigger' : 'Smaller'} ${what}`
+    }
+    case 'addText':
+      return i.text ? `Text “${i.text}”${i.at ? ` at the ${i.at}` : ''}` : 'Add a text'
+    case 'textMove':
+      return `Move the ${i.captions ? 'captions' : i.query ? `text “${i.query}”` : 'text'} to the ${i.to}`
+    case 'removeText':
+      return i.query ? `Remove the text “${i.query}”` : 'Remove the text'
+    case 'captionStyle':
+      return 'New caption style'
     case 'removeClip':
       return i.index < 0 ? 'Remove the last clip' : `Remove clip ${i.index}`
     case 'clipTrim':
@@ -1006,6 +1254,14 @@ export const CHAT_SUGGESTIONS = [
 
 export const ChatIntentWire = z.record(z.string(), z.unknown())
 
+/** A suggestion chip: tap to send `send` (or the label), or to put `fill` in the input. */
+export const ChatChip = z.object({
+  label: z.string().min(1).max(80),
+  send: z.string().max(300).optional(),
+  fill: z.string().max(300).optional(),
+})
+export type ChatChip = z.infer<typeof ChatChip>
+
 export const ChatMessage = z.object({
   id: z.string().min(1).max(64),
   role: z.enum(['user', 'assistant']),
@@ -1032,6 +1288,12 @@ export const ChatMessage = z.object({
   error: z.boolean().optional(),
   /** `undo` entries for turns that a revert/undo turn reverted. */
   reverts: z.array(z.string().max(64)).max(200).optional(),
+  /**
+   * One-tap answers offered under the reply (a clarification, or asks that would work when
+   * nothing was done): `send` is sent as the next message, `fill` goes into the input to
+   * finish typing; neither = the label is sent.
+   */
+  chips: z.array(ChatChip).max(6).optional(),
 })
 export type ChatMessage = z.infer<typeof ChatMessage>
 

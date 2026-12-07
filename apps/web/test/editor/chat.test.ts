@@ -131,12 +131,18 @@ describe('reel chat', () => {
     expect(p.settings.letterbox).toBeUndefined()
   })
 
-  it('clip asks: remove the 2nd clip, bigger captions without captions explains', async () => {
+  it('clip asks: remove the 2nd clip; bigger captions without captions resizes the title, without any text explains', async () => {
     await sendChat('remove the 2nd clip', { llm: false }, deps)
     expect(main(store.getState().project).map((c) => c.id)).toEqual(['v1'])
+    // The reel's only text is a title: "captions" means it.
+    await sendChat('make captions bigger', { llm: false }, deps)
+    expect(last().changes).toEqual(['Text “Hello” bigger (72 → 86 px)'])
+    store.getState().dispatch('No text', (d) => {
+      d.tracks = d.tracks.filter((t) => t.kind !== 'text')
+    })
     await sendChat('make captions bigger', { llm: false }, deps)
     expect(last()).toMatchObject({ error: true })
-    expect(last().text).toMatch(/no captions/i)
+    expect(last().text).toMatch(/no text or captions/i)
   })
 
   it('one clip: trim, slow motion, mute and move, each as one undo step', async () => {
