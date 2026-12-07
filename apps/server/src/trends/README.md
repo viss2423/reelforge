@@ -141,6 +141,18 @@ item_key, rank, value, fetched_at)`, hourly signal ranks per scope and first/las
 - **Niches**: fitness, food, travel, fashion, tech, comedy, beauty, gaming, music, lifestyle,
   from keyword lexicons and source categories (a topic that is a charting artist is music).
   Settings → Trends → My niches boosts those topics 1.6× ("For you"); `?niche=` filters.
+- **Thumbs up/down** (`feedback.ts`): on a topic row or its reel idea. Votes live in the
+  trend state (`state.feedback`, one per topic, newest 200, saved through the same serialised
+  `#save`). A thumbs-down hides the topic and its idea from the summary (every region), from
+  the daily run's prefetched ideas and from micro-runs until it is cleared, and lowers its
+  niches a little (−0.4 per vote); a thumbs-up raises them (+1). Each vote loses half its
+  weight every 30 days (ups older than 200 days are dropped; downs stay until cleared). Per
+  niche, affinity = tanh(Σ / 2) ∈ (−1, 1) — one fresh thumbs-up ≈ 0.46 — and a topic's
+  ranking factor is 1 + 0.35 × its best niche's affinity (×0.65 … ×1.35), on top of the 1.6×
+  for Settings niches. It reorders "For you" (topics and hashtags, no niche filter), marks
+  topics with affinity ≥ 0.3 `forYou`, and picks which of the shown top 20 topics get ideas
+  written ahead by the daily run (`PREFETCH_IDEAS`, same order). Bounded and decaying, so one
+  tap nudges the feed rather than taking it over.
 - **Lifecycle** (`lifecycle.ts`): New (first seen < 24 h, < 2 sources), Rising (rank up ≥ 5 in
   ~24 h and not falling, or a source reports ≥ +10 %/day or a ≥ 5-place climb), Peaking (top
   10, ≥ 24 h, flat), Fading (down ≥ 5, falling 3 snapshots, or ≤ −10 %/day), else Steady.
@@ -168,9 +180,10 @@ never compound and unmatched items only cool off by 10 %. Scores are applied as 
   (`catalogue.ts`: shipped fonts, catalogue refs, slots in beats, transitions by name) that
   are compiled to schema-valid items; unknown fonts/refs snap to safe defaults; invalid
   items are skipped individually. JSON Schemas are passed for constrained decoding.
-- **Reel ideas** for the top topics: LLM-written (hooks, shot list, caption, hashtags,
-  suggested template) or, without an LLM, hook formulas + the best-matching template.
-  `POST /api/trends/ideas` answers any other topic on demand (cached).
+- **Reel ideas** for the top topics ("For you" order, hidden topics skipped): LLM-written
+  (hooks, shot list, caption, hashtags, suggested template) or, without an LLM, hook formulas
+  plus the best-matching template. `POST /api/trends/ideas` answers any other topic on demand
+  (cached).
 
 The LLM port (`llm-port.ts`) is implemented by `src/ai/llm`; `startServer({ llm })` wires
 it. Until then the engine runs ranking + remixes + fallback ideas.
@@ -245,12 +258,16 @@ never touched, ref updates are fast-forward only (`force: false`).
 ## HTTP API
 
 - `GET /api/trends?region=IE&niche=food` → topics / formats / aesthetics / hashtags (each with
-  `lifecycle`, `velocity`, `rankDelta`, `growth`, `niches`, `forYou`), `rising`, sounds (name,
-  artist, BPM, key, tags, lifecycle, velocity, link to the real song), generated items, ideas,
-  per-source status (regions, next fetch, off/opt-in, credit), `credits`, `regions`, `niches`,
-  `llmBudget`, settings. `region` defaults to the blend of all regions.
+  `lifecycle`, `velocity`, `rankDelta`, `growth`, `niches`, `forYou`, `vote`), `rising`, sounds
+  (name, artist, BPM, key, tags, lifecycle, velocity, link to the real song), generated items,
+  ideas, `feedback` (`votes: [{ topic, vote, at }]`, `affinity: { niche: -1..1 }`), per-source
+  status (regions, next fetch, off/opt-in, credit), `credits`, `regions`, `niches`,
+  `llmBudget`, settings. `region` defaults to the blend of all regions; topics hidden with a
+  thumbs-down and their ideas are left out.
 - `POST /api/trends/refresh` → `202 { jobId }` (joins a running refresh).
 - `POST /api/trends/ideas { topic }` → reel idea (written on demand, cached).
+- `POST /api/trends/feedback { topic, vote: 'up' | 'down' | 'clear' }` → `{ votes, affinity }`
+  (thumbs up/down on a topic or its idea; `clear` takes it back).
 - `PUT /api/trends/settings { autoPublish?, niches?, disabledSources?, enabledOptIn? }`
   (partial).
 

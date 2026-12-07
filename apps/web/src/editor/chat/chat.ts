@@ -12,10 +12,15 @@ import {
   clone,
   describeIntent,
   insertMusicClip,
+  isClipIntent,
   keepOnly,
   LOOKS,
+  mainClipAt,
+  moveShot,
   moveToFront,
+  muteShot,
   newId,
+  chatNeedsModel,
   intentToRaw,
   normalizeIntents,
   OpError,
@@ -24,6 +29,8 @@ import {
   resolveFollowUp,
   retimeShots,
   scaleCaptions,
+  shotSpeed,
+  trimShot,
   validateProject,
   type Asset,
   type ChatIntent,
@@ -32,6 +39,7 @@ import {
   type MediaClip,
   type MusicMood,
   type Project,
+  type StyleResult,
   type Us,
 } from '@reelforge/core'
 import { applyPatches, type Patch } from 'immer'
@@ -48,10 +56,12 @@ import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
 import { bestMatch } from '../panels/ai/autoedit/style.ts'
+import { MAGIC_TOOL_LABELS, routeAsk } from '../panels/ai/ask.ts'
 import { musicClips, projectOf, type FlowContext } from '../panels/ai/flows.ts'
 import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
+import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
 
 const SEC = 1_000_000
 /** Maximum size of a stored undo step, including the values it expects. */
@@ -295,6 +305,28 @@ export const sendChat = async (
   void persist(deps, projectId, [user, reply])
 }
 
+/**
+ * The reply when no intent fits: points at the AI tool that does it when there is one
+ * ("remove the background noise" → Clean audio), else says what chat can change.
+ */
+export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
+  const route = routeAsk(request)
+  const tool =
+    route.kind === 'tool'
+      ? `the “${MAGIC_TOOL_LABELS[route.id]}” tool in the AI panel`
+      : route.kind === 'music'
+        ? 'the Audio panel'
+        : route.kind === 'autoedit'
+          ? 'Auto Edit in the AI panel'
+          : undefined
+  const examples =
+    'Try “more cinematic”, “brighter”, “put the best shot first”, “change the music to something chill”, “slow motion on the 2nd clip”, “trim the 3rd clip to 2 s” or “cut it to 20 s”.'
+  const text = tool
+    ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
+    : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. ${examples}`
+  return message('assistant', text, { error: true })
+}
+
 /** Stops the turn in progress (nothing is applied). */
 export const cancelChat = (): void => controller?.abort(new DOMException('Cancelled', 'AbortError'))
 
@@ -306,8 +338,12 @@ const runTurn = async (
 ): Promise<ChatMessage> => {
   const store = deps.store
   const p = projectOf(store)
-  let intents = parseChatRequest(request)
-  if (!intents.length && o.llm) {
+  const keywords = parseChatRequest(request)
+  let intents = keywords
+  let ranker: Ranker = 'keywords'
+  // Plain asks run from the keywords on the device; anything the parser cannot read with
+  // confidence (negations, a clip ask it cannot read, complaints) goes to the host model.
+  if (o.llm && (!keywords.length || chatNeedsModel(request, keywords))) {
     ctx.report(0.05, 'Thinking')
     const history = chatStore.getState().messages.filter((m) => m.role === 'user')
     const previous = history.at(-2)?.text
@@ -332,20 +368,23 @@ const runTurn = async (
       ],
       { signal: ctx.signal, onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking') },
     )
-    const r = job!.result as { intents?: unknown } | undefined
-    // Re-validated here too: the editor only runs known intents.
-    intents = normalizeIntents(
+    const r = job!.result as { intents?: unknown; ranker?: unknown } | undefined
+    if (r?.ranker === 'llm') ranker = 'llm'
+    // Re-validated here too: the editor only runs known intents. When the model read the
+    // request and found nothing it can do, that stands (the keyword reading was doubtful:
+    // "make the first clip longer" must not lengthen the whole reel); the keywords stay
+    // the fallback only when no model answered.
+    const fromModel = normalizeIntents(
       (Array.isArray(r?.intents) ? r.intents : []).map((i: unknown) =>
         intentToRaw(i as ChatIntent),
       ),
     )
+    intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
   }
-  if (!intents.length)
-    return message(
-      'assistant',
-      'I did not catch that. Try “more cinematic”, “brighter”, “put the best shot first”, “change the music” or “remove the 3rd clip”.',
-      { error: true },
-    )
+  if (!intents.length) {
+    learnRequest({ surface: 'chat', request, intents: [], outcome: 'not_understood', ranker })
+    return notUnderstood(request, o.llm)
+  }
 
   const first = intents[0]!
   if (first.kind === 'undo' || first.kind === 'revert') return undoTurns(first.kind, deps)
@@ -360,7 +399,7 @@ const runTurn = async (
         },
       )
   }
-  return applyIntents(request, intents, o, deps, ctx)
+  return rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
 }
 
 const applyIntents = async (
@@ -377,6 +416,16 @@ const applyIntents = async (
   const notes: string[] = []
   const assets = (): Readonly<Record<string, Asset>> => store.getState().assets
   const hasSpeech = !!p.captions?.words.length
+
+  // One-clip intents name clips by their position in the reel as the creator sees it now.
+  // Resolved before anything changes, so a removal earlier in the turn shifts nothing, and
+  // a clip number the reel does not have is answered before any host work.
+  const clipIds = new Map<ChatIntent, string>()
+  for (const i of intents) if (isClipIntent(i)) clipIds.set(i, mainClipAt(p, i.index).id)
+  const clipRecipe =
+    (i: ChatIntent, op: (d: Project, id: string) => StyleResult): Recipe =>
+    (d, ch) =>
+      ch.push(...op(d, clipIds.get(i)!).changes)
 
   // 1. Host work first (nothing is applied until everything is ready).
   const actions: EditAction[] = []
@@ -478,7 +527,25 @@ const applyIntents = async (
         recipes.push((d, ch) => ch.push(...scaleCaptions(d, i.amount).changes))
         break
       case 'removeClip':
-        recipes.push((d, ch) => ch.push(...removeMainClip(d, i.index).changes))
+        recipes.push(
+          clipRecipe(i, (d, id) => {
+            const at = mainMediaClips(d).findIndex((c) => c.id === id)
+            if (at < 0) throw new OpError('no_clip', 'That clip is not in the reel any more')
+            return removeMainClip(d, at + 1)
+          }),
+        )
+        break
+      case 'clipTrim':
+        recipes.push(clipRecipe(i, (d, id) => trimShot(d, id, i.seconds, assets())))
+        break
+      case 'clipSpeed':
+        recipes.push(clipRecipe(i, (d, id) => shotSpeed(d, id, i.factor, assets())))
+        break
+      case 'clipMute':
+        recipes.push(clipRecipe(i, muteShot))
+        break
+      case 'clipMove':
+        recipes.push(clipRecipe(i, (d, id) => moveShot(d, id, i.to)))
         break
       case 'keepOnly':
         recipes.push((d, ch) =>
@@ -554,9 +621,14 @@ const applyIntents = async (
     ...new Set([...changes, ...notes.filter((n) => n.startsWith('Ask:')).map((n) => n.slice(5))]),
   ]
   if (!inverse.length)
-    return message('assistant', ['Nothing needed changing.', ...notes].join(' '), {
-      intents: intents as unknown as Record<string, unknown>[],
-    })
+    return message(
+      'assistant',
+      // Ops that found nothing to do say why ("Clip 1 is already muted").
+      ['Nothing needed changing.', ...new Set(changes.map((l) => `${l}.`)), ...notes].join(' '),
+      {
+        intents: intents as unknown as Record<string, unknown>[],
+      },
+    )
   if (track && musicMood) markLookMusic(intents, musicMood)
   const undoExpected = undoExpectations(store.getState().project!, inverse)
   const undo = JSON.stringify({ inverse, undoExpected }).length <= MAX_UNDO_BYTES
@@ -598,6 +670,7 @@ const undoTurns = (kind: 'undo' | 'revert', deps: ChatDeps): ChatMessage => {
   if (!pick.length)
     return message('assistant', 'There is nothing to undo from this chat.', { error: true })
   revertTurns(pick, deps)
+  learnUndone(pick, chatStore.getState().messages, 1)
   return message(
     'assistant',
     kind === 'undo'
@@ -649,6 +722,7 @@ export const undoTurn = (id: string, deps: ChatDeps = defaultDeps()): void => {
   if (!turn?.undo?.length || turn.undone) return
   try {
     revertTurns([turn], deps)
+    learnUndone([turn], chatStore.getState().messages, 0)
     toast('Change undone', { tone: 'success' })
   } catch (err) {
     toast.error('Could not undo', describeError(err))

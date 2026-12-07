@@ -27,6 +27,8 @@ import { z, type ZodType } from 'zod'
 import { auth } from './auth.ts'
 import type { RemoteAccess, RemotePair, UpdatesInfo } from './host.ts'
 import {
+  AssistLogEntry,
+  type AssistLogInput,
   ConflictBody,
   Device,
   Health,
@@ -39,7 +41,9 @@ import {
   SoundPreviewInfo,
   SystemWire,
   Trends,
+  TrendFeedback,
   type TrendSettings,
+  type TrendVote,
   type SystemInfo,
   UploadDuplicate,
   UploadInit,
@@ -318,6 +322,23 @@ export class ApiClient {
   clearChat(projectId: string): Promise<void> {
     return this.request('DELETE', `/api/projects/${enc(projectId)}/chat`)
   }
+
+  /* ---------------------------------------------------------------- learning log */
+
+  /** Records a request the chat or Ask bar could not do (host learning log). */
+  logAssist(entry: AssistLogInput): Promise<AssistLogEntry> {
+    return this.request('POST', '/api/assist/log', { body: entry })
+  }
+  /** Logged requests, newest first. */
+  assistLog(signal?: AbortSignal): Promise<{ entries: AssistLogEntry[] }> {
+    return this.request('GET', '/api/assist/log', {
+      schema: import.meta.env.DEV && z.object({ entries: z.array(AssistLogEntry) }),
+      signal,
+    })
+  }
+  clearAssistLog(): Promise<void> {
+    return this.request('DELETE', '/api/assist/log')
+  }
   duplicateProject(id: string): Promise<Project> {
     return this.request('POST', `/api/projects/${enc(id)}/duplicate`, {
       schema: import.meta.env.DEV && Project,
@@ -492,6 +513,13 @@ export class ApiClient {
     return this.request('POST', '/api/trends/ideas', {
       body: { topic },
       schema: import.meta.env.DEV && ReelIdea,
+    })
+  }
+  /** Thumbs up/down on a topic or its idea ('clear' takes the vote back). */
+  trendFeedback(topic: string, vote: TrendVote | 'clear'): Promise<TrendFeedback> {
+    return this.request('POST', '/api/trends/feedback', {
+      body: { topic, vote },
+      schema: import.meta.env.DEV && TrendFeedback,
     })
   }
   /** Whether a trending sound has an official 30 s preview (Deezer / Apple). */

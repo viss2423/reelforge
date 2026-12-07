@@ -108,6 +108,14 @@ busy), so absolute numbers are noisy; A/B pairs were run back to back.
 - Dense alternatives (Qwen3-4B-2507, Granite 4.2 3B) generate ~45 % faster but were not
   switched to: Qwen3.5-4B's multilingual JSON/copy quality is what the eval set was tuned
   on; both are documented as candidates for a later quality A/B.
+- **CUDA vs Vulkan on an NVIDIA dGPU** (Dec 2026; i9-13900H, RTX 4070 Laptop 8 GB, driver
+  616.92, b12830 official `win-vulkan-x64` vs `win-cuda-12.4-x64` + cudart; Qwen3.5-9B
+  Q4_K_M, `llama-bench -ngl 999 -fa 1 -p 512 -n 128 -r 5`, 4 alternating rounds each, only
+  started with no other GPU process running): Vulkan (`-dev Vulkan0`, also what the default
+  device selection picks) pp512 1512–1603, tg128 26.6–28.2 tok/s; CUDA pp512 1742–1759,
+  tg128 29.2–29.8 tok/s. CUDA generates only ~8 % faster (+5…+12 % round to round) and
+  processes prompts ~12 % faster, while its download is ~760 MB (build + cudart) against
+  39 MB, so bootstrap keeps the Vulkan build on NVIDIA hosts too (`scripts/lib/llm.ts`).
 
 ## Jobs
 
@@ -171,6 +179,14 @@ into that folder works: set `REELFORGE_LLM_MODEL` to its file name (or an absolu
 
 Benchmark: `node apps/server/bench/llm.ts` (env: SERVER, MODEL, MTP, CACHE, KV, UB, TASKS,
 REPS, VERBOSE).
+
+Chat understanding: `node apps/server/bench/chat-eval.ts` scores `planChat` on the shared
+corpus (`packages/core/test/chat-corpus.ts`). The editor keeps a private learning log on
+the host (`<data>/assist/requests.jsonl`, `/api/assist/log`, Settings → Advanced →
+"Requests the AI couldn't do"): chat and Ask-to-edit requests that were not understood or
+were undone right after they ran (request text, intent names, outcome and reader only; the
+newest 500). `LOG=1` (or `LOG=only`) also runs those requests through `planChat` and prints
+what the model would do now, plus corpus lines to label and add.
 
 ## Tests
 

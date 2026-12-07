@@ -5,6 +5,10 @@
  * where a word starts after a pause: the provisional start is the previous word's end. The
  * level envelope can — speech onsets are sharp. Measured on SAPI speech with known word
  * times: start MAE drops from 220 ms (raw DTW) to ≈45 ms.
+ *
+ * Parakeet's starts are acoustic already (token emission frame, ±80 ms), so for it only
+ * leading silence is skipped (`onset: 'leading-silence'`): searching for the last pause
+ * inside the word moved fricative/stop words 200–600 ms late (onset MAE 88 → 67 ms).
  */
 import { FRAME_US, speechLevel } from '../silence.ts'
 import type { RawWord } from './whisper-json.ts'
@@ -27,6 +31,16 @@ export interface RefineOptions {
   thresholdDb?: number
   /** Drop words whose interval is completely silent and whose confidence is below this. */
   hallucinationConfidence?: number
+  /**
+   * What a word's start means, i.e. how far its onset may be searched:
+   * - `last-pause` (default, whisper DTW): the start is only the previous word's end, so it
+   *   moves to the first loud frame after the LAST pause inside the word interval.
+   * - `leading-silence` (Parakeet): the start is the engine's own acoustic estimate (token
+   *   emission frame), so it only skips silence at the very start. A quiet stretch inside
+   *   the word (the frication of "f"/"s", a stop closure) is not a pause before it — with
+   *   `last-pause` such words started 200–600 ms late ("fox", "sold", "optimized").
+   */
+  onset?: 'last-pause' | 'leading-silence'
 }
 
 /**
@@ -44,13 +58,15 @@ export const refineWithLevels = <W extends RawWord>(
   const loud = (us: number): boolean => (levels[Math.floor(us / FRAME_US)] ?? -120) >= thr
   const minGapFrames = MIN_GAP_US / FRAME_US
   const dropBelow = opts.hallucinationConfidence ?? 0.5
+  const leadingOnly = opts.onset === 'leading-silence'
   const kept: W[] = []
   for (const w of words) {
     let start = w.start
     let end = Math.max(w.end, start + MIN_WORD_US)
     const latestStart = end - MIN_WORD_US
 
-    // Onset: the first loud frame after the last pause inside [start, end - MIN].
+    // Onset: the first loud frame after the last pause inside [start, end - MIN] (or only
+    // after leading silence).
     let run = 0
     let anyLoud = false
     for (let t = start; t < latestStart; t += FRAME_US) {
@@ -58,6 +74,7 @@ export const refineWithLevels = <W extends RawWord>(
         if (run >= minGapFrames || !anyLoud) start = t
         anyLoud = true
         run = 0
+        if (leadingOnly) break
       } else {
         run++
       }

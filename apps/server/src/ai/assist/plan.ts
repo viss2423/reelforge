@@ -6,6 +6,7 @@
  */
 import {
   EDIT_OPS,
+  editNeedsModel,
   LANGUAGES,
   MAX_EDIT_ACTIONS,
   normalizeActions,
@@ -42,7 +43,15 @@ export const PLAN_SYSTEM = [
   '- beats: cut clips on the music beat.',
   `- translate: translate captions; text = language code (${Object.keys(LANGUAGES).join(', ')}).`,
   '- speed: playback speed; number = factor such as 1.25 or 0.75.',
+  'Rules: a complaint names the problem, return the fix ("too many pauses" → silences); respect negations; the request may be in any language.',
+  'If the request is about something these operations cannot do (caption size or colour, one clip only, volume), return none rather than a guess.',
   `Use only the operations the request asks for, never extra ones. Return 1 to ${MAX_EDIT_ACTIONS} operations. If nothing fits, return none.`,
+  'Examples:',
+  '"it drags, too many awkward gaps" → silences "tight"',
+  '"make the start grab attention" → hook',
+  '"keep it under half a minute and put subtitles" → length 30, captions',
+  '"quita los ehh y los mmm" → fillers',
+  '"the captions are too big" → none',
 ].join('\n')
 
 export const planPrompt = (request: string, c: EditContext): string =>
@@ -91,7 +100,8 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
   // model tends to add steps nobody asked for). The model handles everything else, such as
   // other languages and free phrasing.
   const keywords = parseEditRequest(i.request)
-  if (keywords.length) return { actions: keywords, ranker: 'keywords', ms: ms() }
+  if (keywords.length && !editNeedsModel(i.request, keywords))
+    return { actions: keywords, ranker: 'keywords', ms: ms() }
   if (i.llm && (await i.llm.available())) {
     const r = await i.llm.complete({
       system: PLAN_SYSTEM,
@@ -104,7 +114,9 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
     const raw = (r.json as { actions?: unknown } | undefined)?.actions
     const actions = normalizeActions(raw)
     const info = await i.llm.info?.()
-    if (actions.length)
+    // "Nothing I can do" from the model is respected (the keyword reading was doubtful);
+    // the keywords stay the fallback only for a broken answer.
+    if (actions.length || Array.isArray(raw))
       return {
         actions,
         ranker: 'llm',
@@ -113,5 +125,5 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
         ms: ms(),
       }
   }
-  return { actions: [], ranker: 'keywords', ms: ms() }
+  return { actions: keywords, ranker: 'keywords', ms: ms() }
 }

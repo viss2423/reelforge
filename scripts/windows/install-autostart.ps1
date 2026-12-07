@@ -34,7 +34,8 @@ param(
   [ValidateRange(1, 65535)][int]$HttpPort = 8080,
   [ValidateRange(1, 65535)][int]$HttpsPort = 8443,
   [string]$NodePath,
-  [string]$RepoRoot = $(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
+  # Resolved below: Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults.
+  [string]$RepoRoot,
   [switch]$Mdns,
   [switch]$StartNow,
   [switch]$AtStartup,
@@ -48,6 +49,10 @@ $ErrorActionPreference = 'Stop'
 $TaskName = 'ReelForge'
 $RuleGroup = 'ReelForge'
 $MinNodeMajor = 26
+if (-not $RepoRoot) {
+  $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+  $RepoRoot = (Resolve-Path (Join-Path $here '..\..')).Path
+}
 
 function Test-Administrator {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

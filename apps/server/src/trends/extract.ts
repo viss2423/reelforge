@@ -4,7 +4,7 @@
  * cues). Pure and deterministic; the lexicons below are the engine's vocabulary and the
  * same words pack items are tagged with, which is what makes ranking work without an LLM.
  */
-import { classifyTopic, nichesOf } from './classify.ts'
+import { blockReason, classifyTopic, nichesOf } from './classify.ts'
 import { platformsOf } from './sources/platforms.ts'
 import {
   NICHES,
@@ -182,7 +182,12 @@ interface Acc {
   growth?: number
   climb?: number
   stage?: 'rising' | 'fading'
+  /** Topics: the context of its strongest item that had one. */
+  context?: { text: string; weight: number }
 }
+
+/** Longest topic context kept (a description or a headline, not a whole article). */
+const CONTEXT_CHARS = 200
 
 /** A song title without "(feat. …)" / " - Remix" noise, for cross-chart matching. */
 export const soundKey = (title: string): string =>
@@ -223,6 +228,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
       growth?: number | undefined
       climb?: number | undefined
       stage?: 'rising' | 'fading' | undefined
+      context?: string | undefined
     } = {},
   ): void => {
     if (!text || weight <= 0) return
@@ -245,6 +251,9 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     a.growth = maxOf(a.growth, extra.growth)
     a.climb = maxOf(a.climb, extra.climb)
     if (extra.stage && a.stage !== 'rising') a.stage = extra.stage
+    const context = extra.context?.replace(/\s+/g, ' ').trim()
+    if (context && weight > (a.context?.weight ?? 0))
+      a.context = { text: context.slice(0, CONTEXT_CHARS), weight }
   }
 
   for (const { source, items, factor = 1 } of bySource) {
@@ -283,10 +292,13 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
         add('topic', normalize(item.title), w * verdict.factor, source, {
           niches: verdict.niches,
           ...velocity,
+          context: item.text,
         })
       }
+      // Hashtags pass the same filter as topics ("#hamas" is not a reel hashtag).
       for (const tag of hashtags(raw))
-        add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
+        if (!blockReason(tag))
+          add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
       for (const f of lexiconHits(FORMATS, text)) add('format', f, w, source, { stage: item.stage })
       for (const f of lexiconHits(AESTHETICS, text)) add('aesthetic', f, w, source)
       for (const f of lexiconHits(CAPTION_CUES, text)) add('caption', f, w * 0.8, source)
@@ -295,6 +307,16 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
   for (const moment of SEASONAL[now.getMonth()] ?? []) {
     add('topic', moment, SOURCE_WEIGHT.calendar ?? 0.5, 'calendar', { niches: nichesOf(moment) })
     for (const a of lexiconHits(AESTHETICS, moment)) add('aesthetic', a, 0.5, 'calendar')
+  }
+
+  // One source's context condemns the topic everywhere: Wikipedia's description says why
+  // "michael caine" is read today (an obituary), Google Trends only has the bare name.
+  // Sports is a down-weight, not a block, so it never lands in `filtered`.
+  for (const f of filtered) {
+    const a = acc.get(`topic:${f.text}`)
+    if (!a) continue
+    acc.delete(`topic:${f.text}`)
+    for (const s of a.sources) filtered.push({ text: f.text, reason: f.reason, source: s })
   }
 
   // A topic that is a charting artist ("duran duran" on Wikipedia) is music.
@@ -320,6 +342,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
       if (a.growth !== undefined) s.growth = a.growth
       if (a.climb !== undefined) s.climb = a.climb
       if (a.stage) s.stage = a.stage
+      if (a.context) s.context = a.context.text
       const platforms = platformsOf(a.sources)
       if (platforms.length) s.platforms = platforms
       return s

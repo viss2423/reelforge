@@ -209,6 +209,7 @@ without a code.
 | GET    | `/api/exports/:jobId/file`                                                       | MP4, Range, `?download=1` sets Content-Disposition                                                       |
 | GET    | `/api/projects/:id/cover.jpg?size=thumb&download=1`                              | rendered reel cover (job `cover`); `GET /api/projects` summaries carry `coverAt`                         |
 | GET    | `/api/projects/:id/chat` · POST · PATCH `/chat/:messageId` · DELETE              | reel chat history (messages, change lists, undo patches); deleted with the project                       |
+| GET    | `/api/assist/log?limit=` · POST · DELETE                                         | learning log: chat / Ask requests not understood or undone right away (`<data>/assist/requests.jsonl`)   |
 | POST   | `/api/projects/:id/remake`                                                       | "make another reel from these": new project from the same photos/videos (no upload)                      |
 | DELETE | `/api/projects/:id?media=unused`                                                 | also deletes media no other project uses (default keeps all media)                                       |
 | GET    | `/api/assets/usage`                                                              | asset id → projects using it; `DELETE /api/assets/:id` answers 409 `in_use` unless `?force=1`            |
@@ -216,7 +217,7 @@ without a code.
 | GET    | `/api/projects/:id/ass`                                                          | generated `.ass` for the preview (JASSUB)                                                                |
 | GET    | `/api/music/sources` · `/search` · `/tracks/:id` · `/tracks/:id/preview`         | royalty-free music library, 10 s chorus previews (see `apps/server/src/music/README.md`)                 |
 | POST   | `/api/music/suggest` · `/api/music/import`                                       | ranked suggestions (job `music.suggest`, trend-matched by default) · import a pick as an audio asset     |
-| GET    | `/api/trends` · POST `/api/trends/refresh` · `/ideas` · PUT `/settings`          | trend engine (see `apps/server/src/trends/README.md`)                                                    |
+| GET    | `/api/trends` · POST `/refresh` · `/ideas` · `/feedback` · PUT `/settings`       | trend engine; `/feedback` = thumbs up/down on topics/ideas (see `apps/server/src/trends/README.md`)      |
 | GET    | `/api/trends/sounds/preview-info` · `/preview` · POST `/beats`                   | trending-sound beat grid; synced Deezer preview only with `TRENDS_SOUND_PREVIEW=1` (terms: music README) |
 | GET    | `/api/assets/:id/matte?v=`                                                       | subject-matte proxy for the preview                                                                      |
 | GET    | `/api/packs`                                                                     | → `{ index, manifests }`                                                                                 |

@@ -1,13 +1,15 @@
 /**
  * Trending: a "Today" feed of what the host's trend engine found — the top five topics as
- * a ranked list (tap for a reel idea, or the arrow to make the reel straight away), more
- * topics as chips, trending sounds as a rail, copyable hashtags and the templates
- * generated today. Pull down (or tap refresh) to ask the host for a fresh run.
+ * a ranked list (tap for a reel idea, or the arrow to make the reel straight away; thumbs
+ * up/down to tune the feed), more topics as chips, trending sounds as a rail, copyable
+ * hashtags and the templates generated today. Pull down (or tap refresh) to ask the host for
+ * a fresh run.
  */
 import {
   ArrowUpRight,
   Copy,
   ExternalLink,
+  Eye,
   Hash,
   Lightbulb,
   Music2,
@@ -22,8 +24,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent }
 import { useNavigate } from 'react-router'
 import { displayTitle } from '@reelforge/core'
 import { api } from '@/api/index.ts'
-import { usePacks, useRefreshTrends, useTrendIdea, useTrends } from '@/api/queries.ts'
-import type { ReelIdea, Trends } from '@/api/schemas.ts'
+import {
+  usePacks,
+  useRefreshTrends,
+  useTrendFeedback,
+  useTrendIdea,
+  useTrends,
+} from '@/api/queries.ts'
+import type { ReelIdea, Trends, TrendVote } from '@/api/schemas.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
@@ -33,7 +41,7 @@ import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { latestMatchingTemplate, listTemplates, type TemplateEntry } from '@/lib/packs.ts'
-import { autoEditUrl, postText, sourceLabel } from '@/lib/trends.ts'
+import { autoEditUrl, hiddenTopics, postText, sourceLabel, voteOf } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
 import { TemplateRail, TemplateSheet } from './home/Templates.tsx'
 import {
@@ -42,6 +50,7 @@ import {
   TrendCredits,
   TrendFilters,
   TrendFreshness,
+  VoteButtons,
 } from './trending/TrendBits.tsx'
 
 const PULL_THRESHOLD = 70
@@ -84,6 +93,30 @@ function usePullToRefresh(onRefresh: () => void) {
   }
 }
 
+type OnVote = (topic: string, vote: TrendVote | 'clear') => void
+
+/**
+ * Thumbs up/down with optimistic UI: the cached feed changes at once (a thumbs-down hides the
+ * topic, with an Undo) and goes back with an error toast if the host refuses.
+ */
+function useVote(): OnVote {
+  const { mutate } = useTrendFeedback()
+  return (topic, vote) => {
+    const name = displayTitle(topic)
+    mutate(
+      { topic, vote },
+      {
+        onError: (e) => toast.error('Couldn’t save your feedback', e.message),
+      },
+    )
+    if (vote === 'down')
+      toast(`Hidden “${name}”`, {
+        description: 'You’ll see fewer topics like it.',
+        action: { label: 'Undo', onClick: () => mutate({ topic, vote: 'clear' }) },
+      })
+  }
+}
+
 const copy = async (text: string, what: string) => {
   try {
     await navigator.clipboard.writeText(text)
@@ -122,6 +155,7 @@ export function TrendingScreen() {
   const refresh = useRefreshTrends()
   const [topic, setTopic] = useState<string | null>(null)
   const [legend, setLegend] = useState(false)
+  const onVote = useVote()
 
   const doRefresh = () =>
     refresh.mutate(undefined, {
@@ -213,12 +247,14 @@ export function TrendingScreen() {
               onRegion={setRegion}
               onNiche={setNiche}
             />
-            <TrendingContent trends={t} onTopic={setTopic} />
+            <TrendingContent trends={t} onTopic={setTopic} onVote={onVote} />
             <TrendCredits trends={t} />
           </>
         )}
       </div>
-      {topic && <IdeaSheet topic={topic} trends={t} onClose={() => setTopic(null)} />}
+      {topic && (
+        <IdeaSheet topic={topic} trends={t} onVote={onVote} onClose={() => setTopic(null)} />
+      )}
     </AppFrame>
   )
 }
@@ -259,15 +295,19 @@ function SourceDots({ ids }: { ids: readonly string[] }) {
 function TrendingContent({
   trends,
   onTopic,
+  onVote,
 }: {
   trends: Trends
   onTopic: (topic: string) => void
+  onVote: OnVote
 }) {
   const packs = usePacks()
   const navigate = useNavigate()
   const [chosen, setChosen] = useState<TemplateEntry | null>(null)
   const [allChips, setAllChips] = useState(false)
   const [allTags, setAllTags] = useState(false)
+  const [showHidden, setShowHidden] = useState(false)
+  const hidden = hiddenTopics(trends)
   const generated = useMemo(
     () => listTemplates(packs.data, trends).filter((e) => e.packId === 'trending-live'),
     [packs.data, trends],
@@ -311,25 +351,30 @@ function TrendingContent({
                 >
                   {i + 1}
                 </span>
+                {/* The name gets its own line: with the vote and Make buttons a phone-width
+                    row had no room left for it beside the lifecycle badge. */}
                 <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{displayTitle(s.text)}</span>
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium">{displayTitle(s.text)}</span>
                     <LifecycleBadge item={s} />
-                  </span>
-                  <span className="flex min-w-0 items-center gap-2">
                     <PlatformBadge item={s} />
                     <SourceDots ids={s.sources} />
                   </span>
                 </span>
               </button>
+              <VoteButtons
+                topic={s.text}
+                vote={s.vote ?? voteOf(trends, s.text)}
+                onVote={(v) => onVote(s.text, v)}
+              />
               <button
                 type="button"
                 aria-label={`Make a reel about ${s.text}`}
                 title="Make this reel"
                 onClick={() => make(s.text)}
-                className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
+                className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3 sm:px-2.5"
               >
-                Make
+                <span className="hidden sm:inline">Make</span>
                 <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden className="text-muted" />
               </button>
             </li>
@@ -434,6 +479,46 @@ function TrendingContent({
         <section className="min-w-0 lg:order-5 lg:col-span-2">
           <SectionTitle>New today</SectionTitle>
           <TemplateRail entries={generated} onPick={setChosen} testId="trend-templates" />
+        </section>
+      )}
+      {hidden.length > 0 && (
+        <section className="min-w-0 lg:order-6 lg:col-span-2">
+          <SectionTitle
+            action={
+              <button
+                type="button"
+                aria-expanded={showHidden}
+                aria-controls="trend-hidden-topics"
+                onClick={() => setShowHidden((v) => !v)}
+                className="-mr-2 h-8 rounded-md px-2 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
+              >
+                {showHidden ? 'Less' : `Show (${hidden.length})`}
+              </button>
+            }
+          >
+            Hidden topics
+          </SectionTitle>
+          {showHidden && (
+            <ul
+              id="trend-hidden-topics"
+              className="flex flex-wrap gap-2"
+              data-testid="trend-hidden-topics"
+            >
+              {hidden.map((h) => (
+                <li key={h}>
+                  <button
+                    type="button"
+                    aria-label={`Show ${displayTitle(h)} again`}
+                    onClick={() => onVote(h, 'clear')}
+                    className="flex h-9 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3 text-left text-small font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
+                  >
+                    <Eye size={14} aria-hidden className="shrink-0" />
+                    <span className="truncate">{displayTitle(h)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
       {chosen && <TemplateSheet entry={chosen} onClose={() => setChosen(null)} />}
@@ -591,10 +676,12 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
 function IdeaSheet({
   topic,
   trends,
+  onVote,
   onClose,
 }: {
   topic: string
   trends: Trends | undefined
+  onVote: OnVote
   onClose: () => void
 }) {
   const cached = trends?.ideas.find((i) => i.topic.toLowerCase() === topic.toLowerCase())
@@ -607,7 +694,17 @@ function IdeaSheet({
   return (
     <AdaptiveModal open onClose={onClose} title={idea?.title || topic}>
       {idea ? (
-        <IdeaBody idea={idea} onDone={onClose} />
+        <IdeaBody
+          idea={idea}
+          vote={voteOf(trends, topic)}
+          onVote={(v) => {
+            // A thumbs-down hides the topic and its idea: close first, so the sheet does not
+            // ask the host for the idea again.
+            if (v === 'down') onClose()
+            onVote(topic, v)
+          }}
+          onDone={onClose}
+        />
       ) : ask.isError ? (
         <p className="text-small text-danger">{ask.error.message}</p>
       ) : (
@@ -639,7 +736,17 @@ function IdeaSection({
   )
 }
 
-function IdeaBody({ idea, onDone }: { idea: ReelIdea; onDone: () => void }) {
+function IdeaBody({
+  idea,
+  vote,
+  onVote,
+  onDone,
+}: {
+  idea: ReelIdea
+  vote: TrendVote | undefined
+  onVote: (vote: TrendVote | 'clear') => void
+  onDone: () => void
+}) {
   const packs = usePacks()
   const trends = useTrends()
   const navigate = useNavigate()
@@ -702,6 +809,10 @@ function IdeaBody({ idea, onDone }: { idea: ReelIdea; onDone: () => void }) {
           {template.template.musicHint ? ` · Sound: ${template.template.musicHint.title}` : ''}
         </p>
       )}
+      <div className="flex items-center justify-between gap-3 text-small text-muted">
+        <span>{vote === 'up' ? 'Thanks — more like this' : 'Good idea?'}</span>
+        <VoteButtons topic={idea.topic} vote={vote} onVote={onVote} />
+      </div>
       <Button variant="primary" size="lg" block onClick={make}>
         Make this reel
       </Button>
