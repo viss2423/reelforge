@@ -5,12 +5,23 @@ import { PacksService } from '../../src/packs/service.ts'
 import { classifyTopic, nichesOf } from '../../src/trends/classify.ts'
 import { describeForFilter } from '../../src/trends/sources/wikipedia.ts'
 import { extractDetailed } from '../../src/trends/extract.ts'
+import {
+  AFFINITY_BOOST,
+  FOR_YOU_AFFINITY,
+  MAX_VOTES,
+  affinityFactor,
+  affinityOf,
+  castVote,
+  hiddenTopics,
+  nicheAffinity,
+  type TopicVote,
+} from '../../src/trends/feedback.ts'
 import { PoliteHttp } from '../../src/trends/http.ts'
 import { applyLifecycle, lifecycleOf } from '../../src/trends/lifecycle.ts'
 import { noLlm, type LlmPort } from '../../src/trends/llm-port.ts'
 import { MICRO_PER_DAY, TrendsService, trendsJob } from '../../src/trends/service.ts'
 import { SnapshotStore, itemKey } from '../../src/trends/snapshots.ts'
-import type { TrendSignal } from '../../src/trends/types.ts'
+import type { Niche, TrendSignal } from '../../src/trends/types.ts'
 import { log, makeQueue } from '../helpers.ts'
 import { BUNDLED, fakeLlm, fixtureFetch } from './helpers.ts'
 
@@ -518,6 +529,131 @@ describe('freshness loop', () => {
       expect(q.store.getJob(job.id)?.status).toBe('done')
     } finally {
       await q.cleanup()
+      await t.cleanup()
+    }
+  })
+})
+
+describe('idea feedback', () => {
+  const D = 24 * H
+  const vote = (topic: string, v: 'up' | 'down', at: Date, niches: Niche[] = ['food']) =>
+    ({ topic, vote: v, at: at.toISOString(), niches }) satisfies TopicVote
+
+  it('affinity: bounded, decaying, thumbs-down lighter than thumbs-up', () => {
+    const now = new Date('2026-12-01T12:00:00Z')
+    const one = nicheAffinity([vote('a', 'up', now)], now).food!
+    expect(one).toBeGreaterThan(FOR_YOU_AFFINITY)
+    expect(one).toBeLessThan(0.6)
+    // Many taps saturate below 1: the ranking factor never passes 1 + AFFINITY_BOOST.
+    const many = Array.from({ length: 50 }, (_, i) => vote(`t${i}`, 'up', now))
+    const max = nicheAffinity(many, now).food!
+    expect(max).toBeLessThanOrEqual(1)
+    expect(affinityFactor(max)).toBeLessThanOrEqual(1 + AFFINITY_BOOST)
+    // A month-old vote counts half; old enough, it no longer marks the niche "For you".
+    const month = nicheAffinity([vote('a', 'up', new Date(now.getTime() - 30 * D))], now).food!
+    expect(month).toBeLessThan(one)
+    expect(month).toBeCloseTo(Math.tanh(0.25), 2)
+    expect(month).toBeLessThan(FOR_YOU_AFFINITY)
+    // Thumbs-down lowers the niche, but less than a thumbs-up raises it.
+    const down = nicheAffinity([vote('a', 'down', now)], now).food!
+    expect(down).toBeLessThan(0)
+    expect(Math.abs(down)).toBeLessThan(one / 2)
+    // Its best niche counts; unknown niches are neutral.
+    expect(affinityOf(['food', 'travel'], { food: 0.4, travel: -0.2 })).toBe(0.4)
+    expect(affinityOf(['travel'], { food: 0.4, travel: -0.2 })).toBe(-0.2)
+    expect(affinityOf(undefined, { food: 0.4 })).toBe(0)
+  })
+
+  it('votes: one per topic, clear removes it, old ups forgotten, downs kept, capped', () => {
+    const now = new Date('2026-12-01T12:00:00Z')
+    let votes = castVote([], { topic: 'a', vote: 'up', niches: ['food'], now })
+    votes = castVote(votes, { topic: 'a', vote: 'down', niches: ['food'], now })
+    expect(votes.map((v) => [v.topic, v.vote])).toEqual([['a', 'down']])
+    expect(hiddenTopics(votes)).toEqual(new Set(['a']))
+    votes = castVote(votes, { topic: 'b', vote: 'up', niches: [], now })
+    expect(
+      castVote(votes, { topic: 'a', vote: 'clear', niches: [], now }).map((v) => v.topic),
+    ).toEqual(['b'])
+    const later = new Date(now.getTime() + 365 * D)
+    expect(
+      castVote(votes, { topic: 'c', vote: 'up', niches: [], now: later }).map((v) => v.topic),
+    ).toEqual(['a', 'c'])
+    let lots: TopicVote[] = []
+    for (let i = 0; i < MAX_VOTES + 20; i++)
+      lots = castVote(lots, { topic: `t${i}`, vote: 'up', niches: [], now })
+    expect(lots).toHaveLength(MAX_VOTES)
+    expect(lots.at(-1)!.topic).toBe(`t${MAX_VOTES + 19}`)
+  })
+
+  it('thumbs-down hides a topic and its idea, thumbs-up lifts its niche; prefetch follows', async () => {
+    const t = await engine({ llm: noLlm })
+    try {
+      await t.service.refresh()
+      const before = t.service.summary()
+      const top = before.topics[0]!.text
+      expect(before.ideas.some((i) => i.topic === top)).toBe(true)
+      expect(before.feedback).toEqual({ votes: [], affinity: {} })
+
+      // Thumbs-down: gone from topics, rising and ideas; kept in the raw state (back on clear).
+      const fb = await t.service.vote(top.toUpperCase(), 'down')
+      expect(fb.votes).toEqual([{ topic: top, vote: 'down', at: t.clock.now.toISOString() }])
+      const hidden = t.service.summary()
+      expect(hidden.topics.map((x) => x.text)).not.toContain(top)
+      expect(hidden.rising.map((x) => x.text)).not.toContain(top)
+      expect(hidden.ideas.map((i) => i.topic)).not.toContain(top)
+      expect(t.service.summary({ region: 'IE' }).topics.map((x) => x.text)).not.toContain(top)
+      expect(hidden.feedback.votes).toHaveLength(1)
+      // The next daily run writes ideas for other topics only; micro-runs skip it too.
+      t.clock.now = new Date(t.clock.now.getTime() + 25 * H)
+      await t.service.refresh()
+      const ideas = t.service.state.ideas
+      expect(ideas.filter((i) => i.topic === top).length).toBeLessThanOrEqual(1)
+      expect(ideas.slice(-3).map((i) => i.topic)).not.toContain(top)
+      for (const s of t.service.state.byRegion!.IE!) if (s.text === top) s.lifecycle = 'rising'
+      t.service.state.micro = undefined
+      expect(t.service.nextMicroTrend()?.text).not.toBe(top)
+
+      await t.service.vote(top, 'clear')
+      expect(t.service.summary().topics.map((x) => x.text)).toContain(top)
+
+      // Thumbs-up on a topic further down: its niche gains affinity, its topics move up and say
+      // "For you", and the daily run writes its idea ahead.
+      const plain = t.service.summary()
+      const liked = plain.topics.find((x, i) => i >= 3 && x.niches.length === 1)!
+      const niche = liked.niches[0]!
+      await t.service.vote(liked.text, 'up')
+      const after = t.service.summary()
+      expect(after.feedback.affinity[niche]).toBeGreaterThan(FOR_YOU_AFFINITY)
+      const at = (s: typeof plain) => s.topics.findIndex((x) => x.text === liked.text)
+      expect(at(after)).toBeLessThan(at(plain))
+      expect(after.topics.find((x) => x.text === liked.text)).toMatchObject({
+        vote: 'up',
+        forYou: true,
+      })
+      // Bounded: one tap does not take the whole feed over.
+      expect(after.topics.slice(0, 5).some((x) => !x.niches.includes(niche))).toBe(true)
+      await t.service.vote(liked.text, 'clear')
+
+      // The daily run writes ideas ahead in the same "For you" order: a niche from Settings
+      // alone does not lift Strictly (music) into the top three, a thumbs-up on it does.
+      const prefetch = async () => {
+        t.clock.now = new Date(t.clock.now.getTime() + 25 * H)
+        await t.service.refresh()
+        const ideas = t.service.state.ideas.slice(-3).map((i) => i.topic)
+        expect(ideas).toEqual(
+          t.service
+            .summary()
+            .topics.slice(0, 3)
+            .map((x) => x.text),
+        )
+        return ideas
+      }
+      const strictly = 'strictly come dancing week 10'
+      t.service.setSettings({ niches: ['music'] })
+      expect(await prefetch()).not.toContain(strictly)
+      await t.service.vote(strictly, 'up')
+      expect(await prefetch()).toContain(strictly)
+    } finally {
       await t.cleanup()
     }
   })
