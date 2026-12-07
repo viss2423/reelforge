@@ -38,7 +38,7 @@ import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { learnRequest } from '../../chat/learn.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
-import { addText } from '../model/edits.ts'
+import { addHookText } from '../model/edits.ts'
 import {
   analyze,
   applyBeats,
@@ -664,11 +664,8 @@ export const prepareSteps = async (
         title ??= firstLine(timelineWords(simulate(), await speech(i), o.packs))
         const preset = hookPreset(o.packs)
         recipes.push((d) => {
-          if (title) {
-            const clip = addText(d, 0, preset)
-            clip.text = title
-            clip.transform.y.value = 480
-          }
+          // Replaces an earlier hook instead of stacking a second text over it.
+          if (title) addHookText(d, title, preset)
           if (!hasZoom) hookPunch(d)
         })
         break
