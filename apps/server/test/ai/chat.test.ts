@@ -82,6 +82,52 @@ describe('planChat', () => {
     expect(CHAT_SCHEMA.properties.intents.items.required).toContain('clip')
   })
 
+  it('keeps the plain asks of a ramble the model dropped; never against a negation', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent: 'brighter', clip: 0, number: 1, text: '' }],
+    }))
+    const long = await planChat({
+      request:
+        'ok so honestly its kinda long, cut out the pauses and the ums, oh and make it a little brighter too',
+      context,
+      llm,
+    })
+    expect(calls).toHaveLength(1)
+    expect(long.ranker).toBe('llm')
+    expect(long.intents.map((i) => (i.kind === 'edit' ? i.action.op : i.kind))).toEqual([
+      'brightness',
+      'silences',
+      'fillers',
+    ])
+    for (const request of [
+      "brighter but don't remove the pauses and the ums",
+      'the pauses are fine, the ums are my style, just brighter please',
+      'brighter, and cut the pauses in the 2nd clip',
+    ])
+      expect((await planChat({ request, context, llm })).intents).toEqual([
+        { kind: 'brightness', amount: 1 },
+      ])
+    // Nothing from the model stays nothing.
+    const none = fakeLlm(() => ({ intents: [] }))
+    const cannot = await planChat({
+      request: "add a cat sticker and cut the pauses, but don't touch the music",
+      context,
+      llm: none.llm,
+    })
+    expect(cannot.intents).toEqual([])
+  })
+
+  it('typos, shorthand and emoji are read by the keywords without the model', async () => {
+    const { llm, calls } = fakeLlm(() => ({ intents: [] }))
+    for (const [request, kind] of [
+      ['mak it brigther pls', 'brightness'],
+      ['remvoe the silnces', 'edit'],
+      ['🎬🎬 more', 'look'],
+    ] as const)
+      expect((await planChat({ request, context, llm })).intents[0]?.kind).toBe(kind)
+    expect(calls).toHaveLength(0)
+  })
+
   it('returns nothing without a model for unknown phrasing', async () => {
     const { llm } = fakeLlm(() => ({}), false)
     expect((await planChat({ request: 'dale un rollo de peli', context, llm })).intents).toEqual([])
