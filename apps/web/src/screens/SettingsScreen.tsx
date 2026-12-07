@@ -35,6 +35,7 @@ import { deviceLabels } from '@/lib/devices.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { nicheLabel, platformLabel, sourceLabel, sourceStatusText } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
+import { AssistLog } from './settings/AssistLog.tsx'
 import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
 import { Card, Row, Switch } from './settings/kit.tsx'
 
@@ -86,6 +87,7 @@ export function SettingsScreen() {
             </div>
             <div className="min-w-0">
               <Diagnostics />
+              <AssistLog />
             </div>
           </div>
         )}

@@ -36,6 +36,7 @@ import { createStore } from 'zustand/vanilla'
 import { api } from '@/api/index.ts'
 import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
+import { learnRequest } from '../../chat/learn.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
 import { addText } from '../model/edits.ts'
 import {
@@ -449,6 +450,7 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
     // keywords cannot read with confidence ("captions are too big", "the first clip…").
     const keywords: EditAction[] = parseEditRequest(o.request)
     let actions = keywords
+    let ranker: 'llm' | 'keywords' = 'keywords'
     if (o.llm && (!keywords.length || editNeedsModel(o.request, keywords))) {
       ctx.report(0.02, 'Reading your request')
       const music = musicClips(p).length > 0
@@ -476,13 +478,22 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
       )
       // The model's "nothing I can do" stands; keywords only when no model answered.
       const planned = readPlan(job!.result)
+      ranker = planned.ranker
       actions = planned.actions.length || planned.ranker === 'llm' ? planned.actions : keywords
     }
-    if (!actions.length)
+    if (!actions.length) {
+      learnRequest({
+        surface: 'ask',
+        request: o.request,
+        intents: [],
+        outcome: 'not_understood',
+        ranker,
+      })
       throw new OpError(
         'not_understood',
         'Try "make it 15 s", "add captions", "remove silences" or "zoom on key words"',
       )
+    }
     actions = orderActions(actions)
     const steps = await prepareSteps(ctx, actions, o)
     return {

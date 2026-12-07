@@ -17,6 +17,7 @@ import { jobRoutes } from './routes/jobs.ts'
 import { mediaRoutes } from './routes/media.ts'
 import { musicRoutes } from './routes/music.ts'
 import { packRoutes } from './routes/packs.ts'
+import { assistRoutes } from './routes/assist.ts'
 import { chatRoutes } from './routes/chat.ts'
 import { projectRoutes } from './routes/projects.ts'
 import { remoteRoutes } from './routes/remote.ts'
@@ -123,6 +124,7 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   systemRoutes(app, deps)
   projectRoutes(app, deps)
   chatRoutes(app, deps)
+  assistRoutes(app, deps)
   mediaRoutes(app, deps)
   jobRoutes(app, deps)
   packRoutes(app, deps)
