@@ -12,9 +12,13 @@ import {
   clone,
   describeIntent,
   insertMusicClip,
+  isClipIntent,
   keepOnly,
   LOOKS,
+  mainClipAt,
+  moveShot,
   moveToFront,
+  muteShot,
   newId,
   chatNeedsModel,
   intentToRaw,
@@ -25,6 +29,8 @@ import {
   resolveFollowUp,
   retimeShots,
   scaleCaptions,
+  shotSpeed,
+  trimShot,
   validateProject,
   type Asset,
   type ChatIntent,
@@ -33,6 +39,7 @@ import {
   type MediaClip,
   type MusicMood,
   type Project,
+  type StyleResult,
   type Us,
 } from '@reelforge/core'
 import { applyPatches, type Patch } from 'immer'
@@ -312,7 +319,7 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
           ? 'Auto Edit in the AI panel'
           : undefined
   const examples =
-    'Try “more cinematic”, “brighter”, “put the best shot first”, “change the music to something chill”, “remove the 3rd clip” or “cut it to 20 s”.'
+    'Try “more cinematic”, “brighter”, “put the best shot first”, “change the music to something chill”, “slow motion on the 2nd clip”, “trim the 3rd clip to 2 s” or “cut it to 20 s”.'
   const text = tool
     ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
     : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. ${examples}`
@@ -333,7 +340,7 @@ const runTurn = async (
   const keywords = parseChatRequest(request)
   let intents = keywords
   // Plain asks run from the keywords on the device; anything the parser cannot read with
-  // confidence (negations, one clip singled out, complaints) goes to the host model.
+  // confidence (negations, a clip ask it cannot read, complaints) goes to the host model.
   if (o.llm && (!keywords.length || chatNeedsModel(request, keywords))) {
     ctx.report(0.05, 'Thinking')
     const history = chatStore.getState().messages.filter((m) => m.role === 'user')
@@ -362,7 +369,7 @@ const runTurn = async (
     const r = job!.result as { intents?: unknown; ranker?: unknown } | undefined
     // Re-validated here too: the editor only runs known intents. When the model read the
     // request and found nothing it can do, that stands (the keyword reading was doubtful:
-    // "make the first clip shorter" must not shorten the whole reel); the keywords stay
+    // "make the first clip longer" must not lengthen the whole reel); the keywords stay
     // the fallback only when no model answered.
     const fromModel = normalizeIntents(
       (Array.isArray(r?.intents) ? r.intents : []).map((i: unknown) =>
@@ -403,6 +410,16 @@ const applyIntents = async (
   const notes: string[] = []
   const assets = (): Readonly<Record<string, Asset>> => store.getState().assets
   const hasSpeech = !!p.captions?.words.length
+
+  // One-clip intents name clips by their position in the reel as the creator sees it now.
+  // Resolved before anything changes, so a removal earlier in the turn shifts nothing, and
+  // a clip number the reel does not have is answered before any host work.
+  const clipIds = new Map<ChatIntent, string>()
+  for (const i of intents) if (isClipIntent(i)) clipIds.set(i, mainClipAt(p, i.index).id)
+  const clipRecipe =
+    (i: ChatIntent, op: (d: Project, id: string) => StyleResult): Recipe =>
+    (d, ch) =>
+      ch.push(...op(d, clipIds.get(i)!).changes)
 
   // 1. Host work first (nothing is applied until everything is ready).
   const actions: EditAction[] = []
@@ -504,7 +521,25 @@ const applyIntents = async (
         recipes.push((d, ch) => ch.push(...scaleCaptions(d, i.amount).changes))
         break
       case 'removeClip':
-        recipes.push((d, ch) => ch.push(...removeMainClip(d, i.index).changes))
+        recipes.push(
+          clipRecipe(i, (d, id) => {
+            const at = mainMediaClips(d).findIndex((c) => c.id === id)
+            if (at < 0) throw new OpError('no_clip', 'That clip is not in the reel any more')
+            return removeMainClip(d, at + 1)
+          }),
+        )
+        break
+      case 'clipTrim':
+        recipes.push(clipRecipe(i, (d, id) => trimShot(d, id, i.seconds, assets())))
+        break
+      case 'clipSpeed':
+        recipes.push(clipRecipe(i, (d, id) => shotSpeed(d, id, i.factor, assets())))
+        break
+      case 'clipMute':
+        recipes.push(clipRecipe(i, muteShot))
+        break
+      case 'clipMove':
+        recipes.push(clipRecipe(i, (d, id) => moveShot(d, id, i.to)))
         break
       case 'keepOnly':
         recipes.push((d, ch) =>
@@ -580,9 +615,14 @@ const applyIntents = async (
     ...new Set([...changes, ...notes.filter((n) => n.startsWith('Ask:')).map((n) => n.slice(5))]),
   ]
   if (!inverse.length)
-    return message('assistant', ['Nothing needed changing.', ...notes].join(' '), {
-      intents: intents as unknown as Record<string, unknown>[],
-    })
+    return message(
+      'assistant',
+      // Ops that found nothing to do say why ("Clip 1 is already muted").
+      ['Nothing needed changing.', ...new Set(changes.map((l) => `${l}.`)), ...notes].join(' '),
+      {
+        intents: intents as unknown as Record<string, unknown>[],
+      },
+    )
   if (track && musicMood) markLookMusic(intents, musicMood)
   const undoExpected = undoExpectations(store.getState().project!, inverse)
   const undo = JSON.stringify({ inverse, undoExpected }).length <= MAX_UNDO_BYTES

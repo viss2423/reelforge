@@ -32,6 +32,13 @@ export type ChatIntent =
   /** 1-based clip number, -1 = the last clip. */
   | { kind: 'removeClip'; index: number }
   | { kind: 'keepOnly'; query?: string; media?: 'image' | 'video' }
+  /** One clip (`index` as in removeClip) cut to `seconds`, or to about 70 % without one. */
+  | { kind: 'clipTrim'; index: number; seconds?: number }
+  /** One clip played at `factor` (0.5 = slow motion, 2 = double speed). */
+  | { kind: 'clipSpeed'; index: number; factor: number }
+  | { kind: 'clipMute'; index: number }
+  /** One clip moved to the start or the end of the reel. */
+  | { kind: 'clipMove'; index: number; to: 'start' | 'end' }
   /** One of the Ask-to-edit operations (captions, silences, length in seconds…). */
   | { kind: 'edit'; action: EditAction }
   /** Conversation control. */
@@ -55,6 +62,11 @@ export const CHAT_INTENT_NAMES = [
   'smaller_captions',
   'remove_clip',
   'keep_only',
+  'clip_trim',
+  'clip_speed',
+  'clip_mute',
+  'clip_to_start',
+  'clip_to_end',
   'more',
   'less',
   'undo',
@@ -75,14 +87,40 @@ const MOODS = MusicMood.options
 const steps = (n: number): number =>
   Number.isFinite(n) && n !== 0 ? clamp(Math.round(n), -3, 3) || Math.sign(n) : 1
 
+/** Intents that act on one clip of the main track (`index`: 1-based, -1 = the last). */
+export type ClipIntent = Extract<ChatIntent, { index: number }>
+const CLIP_KINDS: ReadonlySet<ChatIntentKind> = new Set([
+  'removeClip',
+  'clipTrim',
+  'clipSpeed',
+  'clipMute',
+  'clipMove',
+])
+export const isClipIntent = (i: ChatIntent): i is ClipIntent => CLIP_KINDS.has(i.kind)
+
+/** A clip position from a raw number: 1-based, any negative = the last clip, else undefined. */
+const clipPosition = (n: number): number | undefined =>
+  Number.isFinite(n) && Math.round(n) !== 0
+    ? Math.round(n) < 0
+      ? -1
+      : clamp(Math.round(n), 1, 500)
+    : undefined
+
 /** A stable key: one intent per key per turn (the first wins). */
 const keyOf = (i: ChatIntent): string =>
-  i.kind === 'look' ? `look:${i.look}` : i.kind === 'edit' ? `edit:${i.action.op}` : i.kind
+  i.kind === 'look'
+    ? `look:${i.look}`
+    : i.kind === 'edit'
+      ? `edit:${i.action.op}`
+      : isClipIntent(i)
+        ? `${i.kind}:${i.index}`
+        : i.kind
 
 /**
- * Validates raw intents `{ intent, number, text }` (from the model or the parser): unknown
- * names drop, values are clamped, duplicates keep the first, at most MAX_CHAT_INTENTS.
- * Control intents (more/less/undo/revert) are only kept alone.
+ * Validates raw intents `{ intent, number, text, clip }` (from the model or the parser):
+ * unknown names drop, values are clamped, duplicates keep the first, at most
+ * MAX_CHAT_INTENTS. `clip` is the clip position of the clip intents (remove_clip also takes
+ * it from `number`). Control intents (more/less/undo/revert) are only kept alone.
  */
 export function normalizeIntents(raw: unknown): ChatIntent[] {
   if (!Array.isArray(raw)) return []
@@ -94,6 +132,7 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
     const name = typeof o.intent === 'string' ? o.intent : ''
     const num = typeof o.number === 'number' ? o.number : Number(o.number ?? Number.NaN)
     const text = typeof o.text === 'string' ? o.text.trim().slice(0, 60) : ''
+    const clip = clipPosition(typeof o.clip === 'number' ? o.clip : Number(o.clip ?? Number.NaN))
     let i: ChatIntent | undefined
     if (isLook(name)) i = { kind: 'look', look: name, amount: steps(num) }
     else
@@ -122,12 +161,37 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
         case 'smaller_captions':
           i = { kind: 'captionSize', amount: -Math.abs(steps(num)) }
           break
-        case 'remove_clip':
-          if (Number.isFinite(num) && Math.round(num) !== 0)
+        case 'remove_clip': {
+          const index = clip ?? clipPosition(num)
+          if (index !== undefined) i = { kind: 'removeClip', index }
+          break
+        }
+        case 'clip_trim':
+          if (clip !== undefined)
+            i =
+              Number.isFinite(num) && num > 0
+                ? {
+                    kind: 'clipTrim',
+                    index: clip,
+                    seconds: clamp(Math.round(num * 10) / 10, 0.5, 600),
+                  }
+                : { kind: 'clipTrim', index: clip }
+          break
+        case 'clip_speed':
+          if (clip !== undefined && Number.isFinite(num) && num > 0)
             i = {
-              kind: 'removeClip',
-              index: Math.round(num) < 0 ? -1 : clamp(Math.round(num), 1, 500),
+              kind: 'clipSpeed',
+              index: clip,
+              factor: clamp(Math.round(num * 100) / 100, 0.25, 4),
             }
+          break
+        case 'clip_mute':
+          if (clip !== undefined) i = { kind: 'clipMute', index: clip }
+          break
+        case 'clip_to_start':
+        case 'clip_to_end':
+          if (clip !== undefined)
+            i = { kind: 'clipMove', index: clip, to: name === 'clip_to_start' ? 'start' : 'end' }
           break
         case 'keep_only': {
           const t = text.toLowerCase()
@@ -186,6 +250,154 @@ const ORDINALS: Record<string, number> = {
   tenth: 10,
   last: -1,
   final: -1,
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+}
+
+/** Any mention of one clip or part of the reel, numbered or not ("this shot", "the middle"). */
+const CLIP_MENTION =
+  /\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final|\d+(st|nd|rd|th)|this|that|middle|opening|ending)\b ?(clip|shot|photo|picture|video|scene|part|bit|one)\b|\b(clip|shot|scene|video|photo) (#|number )?\d+\b|\bthe \d+(st|nd|rd|th)\b|\bin the (middle|end)\b/
+
+/** Where one ask ends and the next begins. */
+const CLAUSES = /,|;|\.\s|\bthen\b|\band\b|\balso\b|\bplus\b/
+
+/** A numbered clip: "the second clip", "the 3rd shot", "the last one", "clip 2", "shot #3". */
+const CLIP_REF = new RegExp(
+  `\\b(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) (?:clip|shot|video|photo|picture|pic|image|scene|one)\\b` +
+    `|\\b(?:clip|shot|scene|video|photo|picture) (?:number |#)?(\\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})\\b`,
+)
+
+/** The clip a clause names (1-based, -1 = the last) and the clause without the reference. */
+const clipRefOf = (t: string): { index: number; rest: string } | undefined => {
+  const m = CLIP_REF.exec(t)
+  if (!m) return undefined
+  const index = m[1]
+    ? ORDINALS[m[1]]
+    : m[2]
+      ? Number(m[2])
+      : (NUMBER_WORDS[m[3] ?? ''] ?? Number(m[3]))
+  if (!index || !Number.isFinite(index)) return undefined
+  return {
+    index,
+    rest: `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\s+/g, ' '),
+  }
+}
+
+/** The clip a "remove the 3rd clip" / "delete clip 2" / "drop the last one" asks to remove. */
+const removedClip = (q: string): number | undefined => {
+  const m =
+    /\b(?:remove|delete|drop|cut|lose|get rid of|take out)\b(?: the)? (?:(\d+)(st|nd|rd|th)?|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final))\b ?(clip|shot|photo|picture|video|image|one|scene)?/.exec(
+      q,
+    )
+  if (m && (m[4] || m[3] || m[2])) {
+    const n = m[1] ? Number(m[1]) : (ORDINALS[m[3] ?? ''] ?? 0)
+    if (n) return n
+  }
+  const ref =
+    /\b(?:remove|delete|drop|cut|lose|get rid of|take out) (?:clip|shot|scene|video|photo|picture) (?:number |#)?(\d{1,3})\b/.exec(
+      q,
+    )
+  return ref ? Number(ref[1]) || undefined : undefined
+}
+
+/** Speed factor a clause asks for ("slow mo" 0.5, "speed up" 1.5, "2x"), or undefined. */
+const speedOf = (t: string): number | undefined => {
+  const x = /\b(\d+(?:\.\d+)?) ?x\b|\bx ?(\d+(?:\.\d+)?)\b/.exec(t)
+  if (x) return Number(x[1] ?? x[2])
+  if (/\bslo(w)?[- ]?mo(tion)?\b|\bslow(ed)?[- ]motion\b|\bhalf (the )?speed\b/.test(t)) return 0.5
+  if (/\bdouble (the )?speed\b|\btwice as fast\b/.test(t)) return 2
+  if (/\b(normal|regular|real[- ]time|original) speed\b/.test(t)) return 1
+  if (/\bslow (it |this |that )?down\b|\bslower\b/.test(t)) return 0.75
+  if (/\b(speed (it |this |that )?up|sped up|faster|fast[- ]forward)\b/.test(t)) return 1.5
+  return undefined
+}
+
+/** What a clause asks of one clip (`t` is the clause without the clip reference). */
+const clipActions = (t: string): Array<Record<string, unknown>> => {
+  // A part of the clip ("the first 2 seconds of clip 3") is an edit inside it, and "2 seconds
+  // off" is a cut by an amount, not a new length: the model's call.
+  if (/\b(first|last|final|opening|middle|end|start|beginning)\b[^,]*\bof\b/.test(t)) return []
+  const byAmount = /\b(off|from)\b/.test(t)
+  const out: Array<Record<string, unknown>> = []
+  if (
+    /\bmute\b|\b(turn|switch) (off|down) the (sound|audio|volume)\b|\b(remove|kill|cut|take out|get rid of|lose|drop) (the |its )?(sound|audio)\b|\bno (sound|audio)\b|\bsilent\b/.test(
+      t,
+    )
+  )
+    out.push({ intent: 'clip_mute' })
+  const factor = speedOf(t)
+  if (factor) out.push({ intent: 'clip_speed', number: factor })
+  const secs = /\b(\d+(?:\.\d+)?) ?(?:s|secs?|seconds?)\b/.exec(t)
+  if (byAmount && secs) return []
+  if (
+    secs &&
+    !/\d ?x\b/.test(t) &&
+    /\b(trim|shorten|shorter|cut|make|set|keep|only|just|long|length|longer|extend|lengthen|last|lasts|be|to)\b/.test(
+      t,
+    )
+  )
+    out.push({ intent: 'clip_trim', number: Number(secs[1]) })
+  else if (
+    /\b(trim|shorten|shorter|tighten|tighter|too long|cut (it |this |that )?(down|short))\b/.test(t)
+  )
+    out.push({ intent: 'clip_trim', number: 0 })
+  const placed = /\b(move|put|place|bring|shift|make|have|set|show|play|use|come|go)\b/.test(t)
+  if (
+    /\b(to|at|in) the (start|beginning|front|top)\b|\b(open|start|begin)s? (the (reel|video) )?with\b/.test(
+      t,
+    ) ||
+    (placed && /\bfirst\b/.test(t))
+  )
+    out.push({ intent: 'clip_to_start' })
+  else if (
+    /\b(to|at) the (very )?(end|back|bottom)\b|\b(end|finish|close)s? (the (reel|video) )?with\b/.test(
+      t,
+    ) ||
+    (placed && /\blast\b/.test(t))
+  )
+    out.push({ intent: 'clip_to_end' })
+  return out
+}
+
+/**
+ * Asks about one numbered clip ("slow mo the 2nd clip", "trim the third clip to 2 seconds",
+ * "mute clip 2", "move the last clip to the start"), clause by clause. A clause with a clip
+ * action but no clip of its own ("take the second clip and slow it down") uses the clip
+ * named alone just before it. Returns the raw intents and the text left for the whole-reel
+ * parser (unchanged when no clip ask was found).
+ */
+const clipAsks = (
+  q: string,
+): { raw: Array<Record<string, unknown>>; rest: string; unread: boolean } => {
+  const raw: Array<Record<string, unknown>> = []
+  const left: string[] = []
+  // A clip named alone ("take the second clip"), for a following "…and slow it down".
+  let named: number | undefined
+  for (const clause of q.split(CLAUSES)) {
+    const ref = clipRefOf(clause)
+    const inherit = !ref && named !== undefined && /\b(it|this one|that one)\b/.test(clause)
+    const index = ref?.index ?? (inherit ? named : undefined)
+    const actions = index !== undefined ? clipActions(ref?.rest ?? clause) : []
+    if (actions.length) {
+      for (const a of actions) raw.push({ ...a, clip: index })
+      if (inherit) left.pop()
+    } else left.push(clause)
+    named = ref && !actions.length && !removedClip(clause) ? ref.index : undefined
+  }
+  // Clauses that still single out a clip were not understood ("make the first clip longer").
+  const unread = left.some((c) => CLIP_MENTION.test(c) && !removedClip(c))
+  return { raw, rest: raw.length ? left.join(', ') : q, unread }
 }
 
 /** Words that turn "cinematic" into "less cinematic". */
@@ -313,16 +525,10 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
     raw.push({ intent: 'best_first' })
     rest = ''
   }
-  const remove =
-    /\b(?:remove|delete|drop|cut|lose|get rid of|take out)\b(?: the)? (?:(\d+)(st|nd|rd|th)?|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final))\b ?(clip|shot|photo|picture|video|image|one|scene)?/.exec(
-      q,
-    )
-  if (remove && (remove[4] || remove[3] || remove[2])) {
-    const n = remove[1] ? Number(remove[1]) : (ORDINALS[remove[3] ?? ''] ?? 0)
-    if (n) {
-      raw.push({ intent: 'remove_clip', number: n })
-      eat(/\b(remove|delete|drop|cut|lose|get rid of|take out)\b[^,.]*/)
-    }
+  const removed = removedClip(q)
+  if (removed) {
+    raw.push({ intent: 'remove_clip', number: removed })
+    eat(/\b(remove|delete|drop|cut|lose|get rid of|take out)\b[^,.]*/)
   }
   const only =
     /\b(?:use|keep|show|want)\b(?: just)?(?: the)? only(?: the)? ([a-z0-9 ]{0,40}?)\b(photos?|pictures?|pics|images?|videos?|clips?|shots?|footage)\b|\bonly (?:use |keep )?(?:the )?([a-z0-9 ]{0,40}?)\b(photos?|pictures?|pics|images?|videos?|clips?|shots?|footage)\b/.exec(
@@ -335,13 +541,15 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
     })
     rest = ''
   }
+  // A length ask about one clip ("make the first clip longer") is never about the reel.
+  const reelWide = (re: RegExp) => q.split(CLAUSES).some((c) => re.test(c) && !CLIP_MENTION.test(c))
   if (
-    /\b(shorter|shorten|too long|trim it( down)?|tighter|cut it down)\b/.test(q) &&
+    reelWide(/\b(shorter|shorten|too long|trim it( down)?|tighter|cut it down)\b/) &&
     !/\d/.test(q)
   ) {
     raw.push({ intent: 'shorter' })
     eat(/\b(shorter|shorten|too long|trim it( down)?|tighter|cut it down)\b/)
-  } else if (/\b(longer|too short|extend( it)?|lengthen)\b/.test(q) && !/\d/.test(q)) {
+  } else if (reelWide(/\b(longer|too short|extend( it)?|lengthen)\b/) && !/\d/.test(q)) {
     raw.push({ intent: 'longer' })
     eat(/\b(longer|too short|extend( it)?|lengthen)\b/)
   }
@@ -358,7 +566,10 @@ export function parseChatRequest(text: string): ChatIntent[] {
   if (!q) return []
   const control = controlOf(q)
   if (control) return [control]
-  const { raw, rest } = styleIntents(` ${q} `)
+  const clips = clipAsks(` ${q} `)
+  const style = clips.rest.trim() ? styleIntents(` ${clips.rest.trim()} `) : { raw: [], rest: '' }
+  const raw = [...clips.raw, ...style.raw]
+  const rest = style.rest
   const edits = rest.trim() ? parseEditRequest(rest) : []
   const looks = new Set(raw.map((r) => r.intent))
   for (const a of edits) {
@@ -373,7 +584,7 @@ export function parseChatRequest(text: string): ChatIntent[] {
  * Whether the keyword reading of `text` can be trusted on its own. The keyword parser is
  * exact for plain asks ("brighter", "add captions and remove silences") but it only spots
  * words: a negation, a clip-specific qualifier or a complaint can flip or narrow what the
- * creator meant ("make the first clip shorter", "brighter but don't touch the music"), and a
+ * creator meant ("make the first clip longer", "brighter but don't touch the music"), and a
  * long request often holds asks it has no word for. Those go to the model when one is
  * installed; the keyword intents stay the fallback.
  */
@@ -393,11 +604,10 @@ export function chatNeedsModel(text: string, keywordIntents: readonly ChatIntent
     )
   )
     return true
-  // One clip singled out ("the first clip", "clip 2", "the beach shot") for anything other
-  // than removing it.
-  const clipRef =
-    /\b(first|second|third|fourth|fifth|last|final|\d+(st|nd|rd|th)|this|that|middle|opening|ending)\b ?(clip|shot|photo|picture|video|scene|part|bit|one)\b|\b(clip|shot|scene) \d+\b|\bin the (middle|end)\b/
-  if (clipRef.test(q) && !keywordIntents.every((i) => i.kind === 'removeClip')) return true
+  // One clip singled out ("the first clip", "clip 2", "this shot") for anything other than
+  // the clip intents the parser read for it (remove, trim, speed, mute, move).
+  if (CLIP_MENTION.test(q) && (!keywordIntents.every(isClipIntent) || clipAsks(q).unread))
+    return true
   // Complaints ("too loud", "too slow") describe a problem; the fix is the model's call
   // unless the parser already read it as a complaint it knows.
   if (
@@ -450,7 +660,15 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
         number: Math.abs(i.amount),
       }
     case 'removeClip':
-      return { intent: 'remove_clip', number: i.index }
+      return { intent: 'remove_clip', number: i.index, clip: i.index }
+    case 'clipTrim':
+      return { intent: 'clip_trim', number: i.seconds ?? 0, clip: i.index }
+    case 'clipSpeed':
+      return { intent: 'clip_speed', number: i.factor, clip: i.index }
+    case 'clipMute':
+      return { intent: 'clip_mute', clip: i.index }
+    case 'clipMove':
+      return { intent: i.to === 'start' ? 'clip_to_start' : 'clip_to_end', clip: i.index }
     case 'keepOnly':
       return {
         intent: 'keep_only',
@@ -495,9 +713,17 @@ export function resolveFollowUp(
           factor: clamp(sign > 0 ? p.action.factor * 1.15 : p.action.factor / 1.15, 0.25, 4),
         },
       })
+    else if (p.kind === 'clipSpeed' && p.factor !== 1) {
+      // "More" moves further from normal speed (slower slow motion), "less" back towards it.
+      const next = clamp(p.factor * (p.factor > 1 === sign > 0 ? 1.5 : 1 / 1.5), 0.25, 4)
+      const crossed = next > 1 !== p.factor > 1 && next !== 1
+      out.push({ ...p, factor: crossed ? 1 : Math.round(next * 100) / 100 })
+    } else if (p.kind === 'clipTrim' && sign > 0) out.push({ kind: 'clipTrim', index: p.index })
   }
   return out
 }
+
+const clipName = (index: number): string => (index < 0 ? 'the last clip' : `clip ${index}`)
 
 /** One line per intent, for the "Working on it" state and the history. */
 export function describeIntent(i: ChatIntent): string {
@@ -516,6 +742,20 @@ export function describeIntent(i: ChatIntent): string {
       return i.amount > 0 ? 'Bigger captions' : 'Smaller captions'
     case 'removeClip':
       return i.index < 0 ? 'Remove the last clip' : `Remove clip ${i.index}`
+    case 'clipTrim':
+      return i.seconds
+        ? `Trim ${clipName(i.index)} to ${i.seconds} s`
+        : `Shorten ${clipName(i.index)}`
+    case 'clipSpeed':
+      return i.factor === 1
+        ? `Normal speed for ${clipName(i.index)}`
+        : i.factor < 1
+          ? `Slow motion on ${clipName(i.index)} (${i.factor}×)`
+          : `Speed up ${clipName(i.index)} (${i.factor}×)`
+    case 'clipMute':
+      return `Mute ${clipName(i.index)}`
+    case 'clipMove':
+      return `Move ${clipName(i.index)} to the ${i.to}`
     case 'keepOnly':
       return `Only ${[i.query, i.media === 'image' ? 'photos' : i.media === 'video' ? 'videos' : 'clips'].filter(Boolean).join(' ')}`
     case 'edit':

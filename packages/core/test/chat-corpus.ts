@@ -20,7 +20,7 @@ export const CHAT_CORPUS: ChatCase[] = [
   { q: 'Put the best shot first', expect: ['best_first'] },
   { q: 'change the music', expect: ['music'] },
   { q: 'Make captions bigger', expect: ['bigger_captions'] },
-  { q: 'remove the 3rd clip', expect: ['remove_clip'] },
+  { q: 'remove the 3rd clip', expect: ['remove_clip'], forbid: ['clip_trim'] },
   { q: 'add captions and remove silences', expect: ['captions', 'silences'] },
   { q: 'cut it to 15 seconds', expect: ['length'] },
   { q: 'undo that', expect: ['undo'] },
@@ -29,8 +29,47 @@ export const CHAT_CORPUS: ChatCase[] = [
   { q: 'make it darker and more vintage', expect: ['darker', 'vintage'] },
   { q: 'sad song please', expect: ['music'] },
 
+  // One clip: trim, speed, mute, move. Never the whole reel.
+  { q: 'make the first clip shorter', expect: ['clip_trim'], forbid: ['shorter', 'length'] },
+  { q: 'trim the 3rd clip to 2 seconds', expect: ['clip_trim'], forbid: ['length', 'remove_clip'] },
+  { q: 'cut the 3rd clip to 2 seconds', expect: ['clip_trim'], forbid: ['length', 'remove_clip'] },
+  { q: 'the first clip is too long', expect: ['clip_trim'], forbid: ['shorter'] },
+  { q: 'slow motion on the second clip', expect: ['clip_speed'], forbid: ['speed', 'calm'] },
+  { q: 'slow mo the 2nd clip', expect: ['clip_speed'], forbid: ['speed', 'calm'] },
+  { q: 'speed up the last clip', expect: ['clip_speed'], forbid: ['speed', 'energetic'] },
+  { q: 'I want the last clip to play at half speed', expect: ['clip_speed'], forbid: ['speed'] },
+  { q: 'take the second clip and slow it down', expect: ['clip_speed'], forbid: ['speed'] },
+  { q: 'mute clip 2', expect: ['clip_mute'] },
+  { q: 'move the last clip to the start', expect: ['clip_to_start'], forbid: ['best_first'] },
+  { q: 'put the second clip first', expect: ['clip_to_start'], forbid: ['best_first'] },
+  { q: 'move clip 1 to the end', expect: ['clip_to_end'] },
+  {
+    q: 'make the 2nd clip 3 seconds long and the 4th one faster',
+    expect: ['clip_trim', 'clip_speed'],
+    forbid: ['length', 'energetic', 'speed'],
+  },
+  { q: 'mute clip 2 and slow mo clip 3', expect: ['clip_mute', 'clip_speed'] },
+  { q: 'can you make the opening shot play in slow motion', expect: ['clip_speed'], llm: true },
+  {
+    q: 'the third video has annoying sound, turn it off',
+    expect: ['clip_mute'],
+    forbid: ['remove_clip'],
+    llm: true,
+  },
+  {
+    q: 'remove the 2nd clip and slow down the 3rd',
+    expect: ['remove_clip', 'clip_speed'],
+    forbid: ['speed', 'calm'],
+    llm: true,
+  },
+  // …and the reel-wide asks stay reel-wide; what one clip cannot do is not guessed.
+  { q: 'make it shorter', expect: ['shorter'], forbid: ['clip_trim'] },
+  { q: 'speed it up', expect: ['speed'], forbid: ['clip_speed'] },
+  { q: 'slow motion everywhere', expect: ['speed'], forbid: ['clip_speed'], llm: true },
+  { q: 'make the first clip longer', expect: [], forbid: ['longer', 'shorter'], llm: true },
+  { q: 'unmute clip 2', expect: [], forbid: ['clip_mute'], llm: true },
+
   // Qualified or compound asks: one keyword matches, the rest changes the meaning.
-  { q: 'make the first clip shorter', expect: [], forbid: ['shorter'], llm: true },
   {
     q: "make it brighter but don't touch the music",
     expect: ['brighter'],

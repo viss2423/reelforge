@@ -11,8 +11,13 @@ import {
   insertMediaClip,
   keepOnly,
   letterboxBar,
+  mainClipAt,
   mainTrack,
+  moveShot,
   moveToFront,
+  muteShot,
+  shotSpeed,
+  trimShot,
   nameMatches,
   normalizeIntents,
   parseChatRequest,
@@ -67,6 +72,25 @@ describe('parseChatRequest', () => {
     ['start over', [{ kind: 'revert' }]],
     ['add captions', [{ kind: 'edit', action: { op: 'captions' } }]],
     ['make it 15 s', [{ kind: 'edit', action: { op: 'length', seconds: 15 } }]],
+    ['delete clip 2', [{ kind: 'removeClip', index: 2 }]],
+    ['make the first clip shorter', [{ kind: 'clipTrim', index: 1 }]],
+    ['trim the third clip a bit', [{ kind: 'clipTrim', index: 3 }]],
+    ['trim the 3rd clip to 2 seconds', [{ kind: 'clipTrim', index: 3, seconds: 2 }]],
+    ['cut the 3rd clip to 2.5s', [{ kind: 'clipTrim', index: 3, seconds: 2.5 }]],
+    ['cut the 3rd clip short', [{ kind: 'clipTrim', index: 3 }]],
+    ['the first clip is too long', [{ kind: 'clipTrim', index: 1 }]],
+    ['slow motion on the second clip', [{ kind: 'clipSpeed', index: 2, factor: 0.5 }]],
+    ['slow mo the 2nd clip', [{ kind: 'clipSpeed', index: 2, factor: 0.5 }]],
+    ['speed up the last clip', [{ kind: 'clipSpeed', index: -1, factor: 1.5 }]],
+    ['play clip 3 at 2x', [{ kind: 'clipSpeed', index: 3, factor: 2 }]],
+    ['make clip two faster', [{ kind: 'clipSpeed', index: 2, factor: 1.5 }]],
+    ['take the second clip and slow it down', [{ kind: 'clipSpeed', index: 2, factor: 0.75 }]],
+    ['mute clip 2', [{ kind: 'clipMute', index: 2 }]],
+    ['remove the audio from the first clip', [{ kind: 'clipMute', index: 1 }]],
+    ['move the last clip to the start', [{ kind: 'clipMove', index: -1, to: 'start' }]],
+    ['put the second clip first', [{ kind: 'clipMove', index: 2, to: 'start' }]],
+    ['start with the 4th clip', [{ kind: 'clipMove', index: 4, to: 'start' }]],
+    ['move clip 1 to the end', [{ kind: 'clipMove', index: 1, to: 'end' }]],
   ])('%s', (text, expected) => {
     expect(parseChatRequest(text)).toEqual(expected)
   })
@@ -77,6 +101,23 @@ describe('parseChatRequest', () => {
       { kind: 'brightness', amount: 1 },
       { kind: 'edit', action: { op: 'captions' } },
     ])
+  })
+
+  it('reads several clip asks, and keeps reel-wide asks reel-wide', () => {
+    expect(parseChatRequest('mute clip 2 and slow mo clip 3, then make it brighter')).toEqual([
+      { kind: 'clipMute', index: 2 },
+      { kind: 'clipSpeed', index: 3, factor: 0.5 },
+      { kind: 'brightness', amount: 1 },
+    ])
+    expect(parseChatRequest('remove the second clip and make it shorter')).toEqual([
+      { kind: 'removeClip', index: 2 },
+      { kind: 'length', direction: 'shorter' },
+    ])
+    // A length the clip parser cannot read is never applied to the whole reel.
+    expect(parseChatRequest('make the first clip longer')).toEqual([])
+    // A part of a clip or a cut by an amount is the model's call.
+    expect(parseChatRequest('trim the first 2 seconds of clip 3')).toEqual([])
+    expect(parseChatRequest('trim 2 seconds off the 3rd clip')).toEqual([])
   })
 
   it('does not double "faster" as a speed change', () => {
@@ -110,6 +151,36 @@ describe('normalizeIntents', () => {
     expect(normalizeIntents('nope')).toEqual([])
   })
 
+  it('validates clip intents: a clip position is required, values are clamped', () => {
+    expect(
+      normalizeIntents([
+        { intent: 'clip_trim', number: 2, text: '', clip: 3 },
+        { intent: 'clip_trim', number: 0, text: '', clip: 1 },
+        { intent: 'clip_speed', number: 0.5, text: '', clip: 2 },
+        { intent: 'clip_speed', number: 9, text: '', clip: 4 },
+        { intent: 'clip_speed', number: 0, text: '', clip: 5 },
+        { intent: 'clip_mute', number: 0, text: '', clip: 0 },
+        { intent: 'clip_to_start', number: 0, text: '', clip: -3 },
+      ]),
+    ).toEqual([
+      { kind: 'clipTrim', index: 3, seconds: 2 },
+      { kind: 'clipTrim', index: 1 },
+      { kind: 'clipSpeed', index: 2, factor: 0.5 },
+      { kind: 'clipSpeed', index: 4, factor: 4 },
+      { kind: 'clipMove', index: -1, to: 'start' },
+    ])
+    // remove_clip takes the position from `clip` or (older answers) from `number`.
+    expect(
+      normalizeIntents([
+        { intent: 'remove_clip', number: 0, text: '', clip: 2 },
+        { intent: 'remove_clip', number: 3, text: '', clip: 0 },
+      ]),
+    ).toEqual([
+      { kind: 'removeClip', index: 2 },
+      { kind: 'removeClip', index: 3 },
+    ])
+  })
+
   it('keeps a control intent alone', () => {
     expect(
       normalizeIntents([
@@ -140,6 +211,17 @@ describe('resolveFollowUp', () => {
     ])
     expect(resolveFollowUp('more', [{ kind: 'bestFirst' }])).toEqual([])
   })
+  it('one clip: "more" slow motion is slower, "less" goes back towards normal speed', () => {
+    const slow = { kind: 'clipSpeed', index: 2, factor: 0.5 } as const
+    expect(resolveFollowUp('more', [slow])).toEqual([{ ...slow, factor: 0.33 }])
+    expect(resolveFollowUp('less', [slow])).toEqual([{ ...slow, factor: 0.75 }])
+    expect(resolveFollowUp('less', [{ ...slow, factor: 0.75 }])).toEqual([{ ...slow, factor: 1 }])
+    expect(resolveFollowUp('more', [{ ...slow, factor: 1.5 }])).toEqual([{ ...slow, factor: 2.25 }])
+    expect(resolveFollowUp('more', [{ kind: 'clipTrim', index: 1, seconds: 3 }])).toEqual([
+      { kind: 'clipTrim', index: 1 },
+    ])
+    expect(resolveFollowUp('more', [{ kind: 'clipMute', index: 1 }])).toEqual([])
+  })
   it('intentToRaw round-trips through normalizeIntents', () => {
     const all = [
       'much more cinematic',
@@ -151,6 +233,12 @@ describe('resolveFollowUp', () => {
       'remove the last clip',
       'use only the beach photos',
       'make it 15 s',
+      'trim the 3rd clip to 2 seconds',
+      'make the first clip shorter',
+      'slow mo the 2nd clip',
+      'mute clip 2',
+      'move the last clip to the start',
+      'move clip 1 to the end',
       'undo',
     ].flatMap((t) => parseChatRequest(t))
     expect(normalizeIntents(all.map(intentToRaw)).length).toBeGreaterThan(0)
@@ -158,7 +246,16 @@ describe('resolveFollowUp', () => {
   })
 
   it('describes every intent', () => {
-    for (const t of ['more cinematic', 'change the music', 'remove the 2nd clip', 'undo'])
+    for (const t of [
+      'more cinematic',
+      'change the music',
+      'remove the 2nd clip',
+      'trim the 3rd clip to 2 seconds',
+      'slow mo the 2nd clip',
+      'mute the last clip',
+      'put the second clip first',
+      'undo',
+    ])
       for (const i of parseChatRequest(t)) expect(describeIntent(i).length).toBeGreaterThan(3)
   })
 })
@@ -319,6 +416,73 @@ describe('clip-level style ops', () => {
     expect(moveToFront(p, clips[2]!.id).changes[0]).toMatch(/shot 3/)
     expect(main(p)[0]!.id).toBe(clips[2]!.id)
     expect(main(p)[0]!.transitionIn).toBeUndefined()
+    valid(p)
+  })
+
+  it('finds the n-th clip, with a clear message when there is none', () => {
+    const { p, clips } = reel()
+    expect(mainClipAt(p, 2).id).toBe(clips[1]!.id)
+    expect(mainClipAt(p, -1).id).toBe(clips[3]!.id)
+    expect(() => mainClipAt(p, 7)).toThrow('There is no clip 7 (the reel has 4 clips)')
+  })
+
+  it('trims one clip to a length, or by about a third; the music follows', () => {
+    const { p, clips, assets } = reel()
+    const song = asset({ kind: 'audio', duration: 60 * SEC })
+    assets[song.id] = song
+    insertMusicClip(p, { asset: song })
+    expect(trimShot(p, clips[2]!.id, 2, assets).changes).toEqual(['Clip 3: 4 s → 2 s'])
+    expect(main(p).map((c) => c.duration)).toEqual([4 * SEC, 4 * SEC, 2 * SEC, 3 * SEC])
+    trimShot(p, clips[0]!.id, undefined, assets)
+    expect(main(p)[0]!.duration).toBe(2.8 * SEC)
+    // Longer within the footage (10 s sources), and a photo just takes the length.
+    expect(trimShot(p, clips[1]!.id, 30, assets).changes[0]).toMatch(/10 s \(all of its footage\)/)
+    trimShot(p, clips[3]!.id, 5, assets)
+    expect(main(p)[3]!.duration).toBe(5 * SEC)
+    const music = p.tracks.find((t) => t.kind === 'audio')!.clips[0]!
+    expect(music.duration).toBe(projectDuration(p))
+    valid(p)
+  })
+
+  it('refuses to shorten a clip that is already very short', () => {
+    const { p, clips, assets } = reel()
+    trimShot(p, clips[0]!.id, 0.5, assets)
+    expect(() => trimShot(p, clips[0]!.id, undefined, assets)).toThrow(/already very short/)
+  })
+
+  it('slow motion / speed on one clip; photos have no speed', () => {
+    const { p, clips, assets } = reel()
+    expect(shotSpeed(p, clips[1]!.id, 0.5, assets).changes[0]).toBe(
+      'Clip 2 in slow motion (0.5×, 4 s → 8 s)',
+    )
+    expect(main(p)[1]!.speed).toBe(0.5)
+    expect(main(p)[1]!.duration).toBe(8 * SEC)
+    shotSpeed(p, clips[0]!.id, 2, assets)
+    expect(main(p)[0]!.duration).toBe(2 * SEC)
+    expect(() => shotSpeed(p, clips[3]!.id, 0.5, assets)).toThrow(/photo/)
+    valid(p)
+  })
+
+  it('mutes one clip', () => {
+    const { p, clips } = reel()
+    expect(muteShot(p, clips[0]!.id).changes).toEqual(['Muted clip 1'])
+    expect(main(p).map((c) => c.type === 'video' && c.audio.muted)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ])
+    expect(muteShot(p, clips[0]!.id).changes[0]).toMatch(/already muted/)
+    expect(() => muteShot(p, clips[3]!.id)).toThrow(/no sound/)
+  })
+
+  it('moves one clip to the start or the end', () => {
+    const { p, clips } = reel()
+    expect(moveShot(p, clips[3]!.id, 'start').changes).toEqual(['Moved clip 4 to the start'])
+    expect(main(p).map((c) => c.id)).toEqual([3, 0, 1, 2].map((i) => clips[i]!.id))
+    moveShot(p, clips[3]!.id, 'end')
+    expect(main(p).map((c) => c.id)).toEqual(clips.map((c) => c.id))
+    expect(moveShot(p, clips[3]!.id, 'end').changes[0]).toMatch(/already at the end/)
     valid(p)
   })
 
