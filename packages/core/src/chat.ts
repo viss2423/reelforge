@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import {
   EDIT_OPS,
+  MAX_EDIT_ACTIONS,
   normalizeActions,
   parseEditRequest,
   describeAction,
@@ -16,6 +17,7 @@ import {
 } from './assist.ts'
 import { MusicMood } from './music.ts'
 import { LOOK_IDS, type LookId } from './ops/style.ts'
+import { normalizeRequest } from './spelling.ts'
 
 /* ------------------------------------------------------------------ intents */
 
@@ -330,9 +332,9 @@ const speedOf = (t: string): number | undefined => {
 /** What a clause asks of one clip (`t` is the clause without the clip reference). */
 const clipActions = (t: string): Array<Record<string, unknown>> => {
   // A part of the clip ("the first 2 seconds of clip 3") is an edit inside it, and "2 seconds
-  // off" is a cut by an amount, not a new length: the model's call.
+  // off" / "by 2 seconds" is a change by an amount, not a new length: the model's call.
   if (/\b(first|last|final|opening|middle|end|start|beginning)\b[^,]*\bof\b/.test(t)) return []
-  const byAmount = /\b(off|from)\b/.test(t)
+  const byAmount = /\b(off|from|by)\b/.test(t)
   const out: Array<Record<string, unknown>> = []
   if (
     /\bmute\b|\b(turn|switch) (off|down) the (sound|audio|volume)\b|\b(remove|kill|cut|take out|get rid of|lose|drop) (the |its )?(sound|audio)\b|\bno (sound|audio)\b|\bsilent\b/.test(
@@ -418,9 +420,21 @@ const LOOK_WORDS: ReadonlyArray<[LookId, RegExp]> = [
   ['vintage', /\b(vintage|retro|old[- ]school|nostalgic|analog(ue)?|90s|80s|70s|film grain)\b/],
 ]
 
+/** A nod or praise opening a reply ("ok", "that's deadly,", "love it!"). */
+const ACK =
+  /^((ok|okay|yes|yeah|yep|wow|hmm+|love (it|that|this))[,!.]? )*(((that|this|it)'?s |(that|this|it) is |so |very |really )*(deadly|great|sick|fire|perfect|nice|class|brilliant|amazing|awesome|lit|dope|good|cool|lovely|gorgeous|beautiful|better)[,!.] ?)?/
+
 /** A short reply of the control kind, or undefined. */
 const controlOf = (q: string): ChatIntent | undefined => {
-  const t = q.replace(/[.!?]+$/g, '').trim()
+  // Praise or a nod before the ask ("that's deadly, do it again", "ok undo") and a please
+  // after it change nothing.
+  const t = q
+    .replace(/[.!?]+$/g, '')
+    .trim()
+    .replace(ACK, '')
+    .replace(/( (please|thanks|thank you|lol|haha|x+))+$/, '')
+    .replace(/[.!?,]+$/g, '')
+    .trim()
   if (
     /^(start over|reset( (it|everything))?|undo (it )?all|undo everything|(go )?back to (the )?(original|start|beginning)|revert (it )?all|revert everything)$/.test(
       t,
@@ -447,6 +461,12 @@ const controlOf = (q: string): ChatIntent | undefined => {
     return { kind: 'less' }
   return undefined
 }
+
+/** A complaint about `words` ("too dark", "it's so dark", "why is it so dim"), not an ask. */
+const complaint = (words: string): RegExp =>
+  new RegExp(
+    String.raw`\btoo (${words})\b|(?<!\bmake )(?<!\bmake it )\b(is|it|it'?s|its|looks?|seems?|feels?|was|getting) (still |so |really |very |super |way |a bit |a little |kinda |pretty |quite )+(${words})\b`,
+  )
 
 /** Raw intents the keyword parser finds, and the text left for the edit-op parser. */
 const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
@@ -492,12 +512,22 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
       raw.push({ intent: look, number: (less ? -1 : 1) * much })
       eat(re)
     }
-  if (/\b(bright(er|en)?|lighter|more light|too dark|lift the shadows)\b/.test(q)) {
-    raw.push({ intent: /\btoo dark\b/.test(q) || !less ? 'brighter' : 'darker', number: much })
-    eat(/\b(bright(er|en)?|lighter|more light|too dark)\b/)
-  } else if (/\b(dark(er|en)?|moodier|dimmer|too bright)\b/.test(q)) {
-    raw.push({ intent: /\btoo bright\b/.test(q) || !less ? 'darker' : 'brighter', number: much })
-    eat(/\b(dark(er|en)?|moodier|dimmer|too bright)\b/)
+  // A complaint names the problem: "why is it so dark" wants it brighter.
+  const tooDark = complaint('dark|dim|gloomy')
+  const tooBright = complaint('bright|washed out|overexposed')
+  const brightWords = /\b(bright(er|en)?|lighter|more light|lift the shadows)\b/
+  const darkWords = /\b(dark(er|en)?|moodier|dimmer)\b/
+  if (tooDark.test(q) || tooBright.test(q)) {
+    raw.push({ intent: tooDark.test(q) ? 'brighter' : 'darker', number: much })
+    eat(tooDark.test(q) ? tooDark : tooBright)
+    eat(brightWords)
+    eat(darkWords)
+  } else if (brightWords.test(q)) {
+    raw.push({ intent: less ? 'darker' : 'brighter', number: much })
+    eat(brightWords)
+  } else if (darkWords.test(q)) {
+    raw.push({ intent: less ? 'brighter' : 'darker', number: much })
+    eat(darkWords)
   }
   const captions = /\b(captions?|subtitles?|subs|text)\b/
   // Complaints name the problem, not the fix: "too big" means smaller, "too small" bigger.
@@ -566,7 +596,7 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
  * model gets the request then).
  */
 export function parseChatRequest(text: string): ChatIntent[] {
-  const q = text.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim()
+  const q = normalizeRequest(text)
   if (!q) return []
   const control = controlOf(q)
   if (control) return [control]
@@ -585,6 +615,21 @@ export function parseChatRequest(text: string): ChatIntent[] {
 }
 
 /**
+ * Everyday words of other languages typed in Latin letters (Hinglish, Spanglish, French,
+ * German, Portuguese) that are not English words: the request mixes languages.
+ */
+const FOREIGN =
+  /\b(karo|kardo|kar do|karna|hai|hain|hata|hatao|isko|isme|thoda|thodi|bahut|bohot|nahi|nahin|yaar|accha|acha|kya|mein|wala|wali|zyada|jyada|ekdum|bilkul|chhota|chota|bada|bade|badi|lamba|el|los|las|del|muy|porfa|ponle|ponlo|quita|quitale|hazlo|algo|pero|que|por favor|mas|avec|sans|rends|mets|enleve|mach|und|nicht|bitte|mehr|ohne|deixa|mais|coloca|tira|nao|uma)\b/
+
+/** Negations and exceptions ("not so dramatic" is the parser's own "less"). */
+const NEGATION =
+  /\b(don'?t|do not|never|without|except|but keep|leave|keep the)\b|\bnot (?!so\b|as\b|that\b|too\b)/
+
+/** How "add captions" is asked (or captions named alone: "subs", "captions please"). */
+const CAPTION_ASK =
+  /\b(add|adding|put|turn on|switch on|enable|generate|need|want|give|with|include|burn|create|auto|get|do|show|transcribe)\b|^ ?(the |some )?(captions?|subtitles?|subs)( (please|on|now|too|thanks))*[.!?]* ?$/
+
+/**
  * Whether the keyword reading of `text` can be trusted on its own. The keyword parser is
  * exact for plain asks ("brighter", "add captions and remove silences") but it only spots
  * words: a negation, a clip-specific qualifier or a complaint can flip or narrow what the
@@ -593,37 +638,134 @@ export function parseChatRequest(text: string): ChatIntent[] {
  * installed; the keyword intents stay the fallback.
  */
 export function chatNeedsModel(text: string, keywordIntents: readonly ChatIntent[]): boolean {
-  const q = ` ${text.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim()} `
-  if (!q.trim()) return false
-  if (!keywordIntents.length) return true
+  return chatModelReason(text, keywordIntents) !== undefined
+}
+
+/**
+ * Why the keyword reading of `text` is not trusted alone (see `chatNeedsModel`), or
+ * undefined when it is. `mention`: pauses, ums or the intro named but not asked about;
+ * `long`: nothing doubtful but many words for few intents (asks the keywords missed).
+ */
+export type ChatModelReason =
+  'unread' | 'language' | 'captions' | 'negation' | 'clip' | 'complaint' | 'mention' | 'long'
+
+export function chatModelReason(
+  text: string,
+  keywordIntents: readonly ChatIntent[],
+): ChatModelReason | undefined {
+  // Read as the parser read it: shorthand spelled out, typos fixed, emoji dropped.
+  const q = ` ${normalizeRequest(text)} `
+  if (!q.trim()) return text.trim() ? 'unread' : undefined
+  if (!keywordIntents.length) return 'unread'
   // Conversation control ("undo that", "more") is always exact.
-  if (controlOf(q.trim())) return false
-  // Not English (accents/other scripts): keyword hits there are accidental.
-  if (/[^\p{ASCII}]/u.test(q.replace(/[“”‘’…–—]/g, ''))) return true
+  if (controlOf(q.trim())) return undefined
+  // Not English (accents/other scripts, or common words of other languages typed in Latin
+  // letters: Hinglish, Spanglish…): keyword hits there are accidental or partial.
+  if (/[^\p{ASCII}]/u.test(q.replace(/[…–—]/g, '')) || FOREIGN.test(q)) return 'language'
+  // "Captions" named for something other than adding them ("make the captions yellow",
+  // "write me a caption for insta"): the parser only knows "add captions".
+  if (
+    keywordIntents.some((i) => i.kind === 'edit' && i.action.op === 'captions') &&
+    (!CAPTION_ASK.test(q) || /\b(write|caption (for|about|idea))\b/.test(q))
+  )
+    return 'captions'
   // Negation and exceptions narrow the request in ways the parser cannot express.
   // ("not so dramatic" is the parser's own "less"; "doesn't fit" is a complaint it reads.)
+  if (NEGATION.test(q)) return 'negation'
+  // Pauses or ums named but nobody asked to cut them ("the pauses are fine, just brighter").
   if (
-    /\b(don'?t|do not|never|without|except|but keep|leave|keep the)\b|\bnot (?!so\b|as\b|that\b|too\b)/.test(
-      q,
-    )
+    keywordIntents.some(
+      (i) => i.kind === 'edit' && (i.action.op === 'silences' || i.action.op === 'fillers'),
+    ) &&
+    q.trim().split(' ').length > 3 &&
+    !REMOVE_VERB.test(q) &&
+    !/\b(less|fewer|tight\w*|shorter|faster|speed up)\b/.test(q)
   )
-    return true
+    return 'mention'
+  // The opening named, but not as a hook ("add a sticker on the intro").
+  if (
+    keywordIntents.some((i) => i.kind === 'edit' && i.action.op === 'hook') &&
+    !/\b(hook|grab|attention|strong\w*|better|punch\w*|boring|catchy|weak|scroll\w*)\b/.test(q)
+  )
+    return 'mention'
   // One clip singled out ("the first clip", "clip 2", "this shot") for anything other than
   // the clip intents the parser read for it (remove, trim, speed, mute, move).
   if (CLIP_MENTION.test(q) && (!keywordIntents.every(isClipIntent) || clipAsks(q).unread))
-    return true
+    return 'clip'
   // Complaints ("too loud", "too slow") describe a problem; the fix is the model's call
   // unless the parser already read it as a complaint it knows.
   if (
     /\btoo (\w+)\b/.test(q) &&
     !/\btoo (dark|bright|long|short|big|large|huge|massive|small|tiny|much)\b/.test(q)
   )
-    return true
+    return 'complaint'
   // Many words, few intents: likely asks the keywords did not catch.
   const words = q.trim().split(' ').length
   const clauses = q.split(/,|;|\band\b|\balso\b|\bthen\b|\bplus\b/).filter((s) => s.trim()).length
-  if (words > 9 && keywordIntents.length < clauses) return true
-  return false
+  if (words > 9 && keywordIntents.length < clauses) return 'long'
+  return undefined
+}
+
+/**
+ * Ask-to-edit operations the keyword parser reads literally in a plain clause ("cut out the
+ * pauses", "the ums", "add captions", "translate it to French").
+ */
+const LITERAL_OPS: ReadonlySet<EditOp> = new Set(['captions', 'silences', 'fillers', 'translate'])
+
+/**
+ * The literal asks of `text`, clause by clause, from the clauses with nothing in them that
+ * could narrow or flip the ask: no negation, complaint, clip or part of the reel, and in
+ * English. "…boring in the middle, cut out the pauses and the ums, and add captions
+ * without sound…" → silences, fillers (the captions clause holds a "without").
+ */
+const literalAsks = (text: string): ChatIntent[] => {
+  const q = normalizeRequest(text)
+  if (/[^\p{ASCII}]/u.test(q.replace(/[…–—]/g, '')) || FOREIGN.test(` ${q} `)) return []
+  const out: ChatIntent[] = []
+  // A removal verb carries over to a clause that is only a noun: "cut the pauses and the ums".
+  let removing = false
+  for (const clause of q.split(CLAUSES)) {
+    const c = ` ${clause.trim()} `
+    if (NEGATION.test(c) || /\bno\b/.test(c) || CLIP_MENTION.test(c) || /\btoo \w+\b/.test(c)) {
+      removing = false
+      continue
+    }
+    removing =
+      REMOVE_VERB.test(c) || (removing && /^ (the |all the |those |any )?([a-z]+ ){1,3}$/.test(c))
+    for (const action of parseEditRequest(c)) {
+      const asked =
+        action.op === 'captions'
+          ? CAPTION_ASK.test(c) && !/\b(write|caption (for|about|idea))\b/.test(c)
+          : action.op === 'translate'
+            ? true
+            : removing
+      if (LITERAL_OPS.has(action.op) && asked) out.push({ kind: 'edit', action })
+    }
+  }
+  return out
+}
+
+/** Asking to take something out ("cut out the pauses", "get rid of the ums"). */
+const REMOVE_VERB =
+  /\b(cut|remove|delete|drop|lose|kill|get rid of|take out|trim|strip|clean( up)?|skip|ditch|nuke)\b/
+
+/**
+ * The model's reading of a request plus the literal asks it dropped (`literalAsks`). A small
+ * model tends to drop some of the many asks of a long ramble ("…cut out the pauses and the
+ * ums, add captions…"). A model answer of nothing is respected (the request may be one the
+ * app cannot do), and so is an undo.
+ */
+export function addMissedAsks(model: readonly ChatIntent[], text: string): ChatIntent[] {
+  if (!model.length || model.some((i) => i.kind === 'undo' || i.kind === 'revert'))
+    return [...model]
+  const out = [...model]
+  const has = new Set(model.map(keyOf))
+  for (const k of literalAsks(text))
+    if (!has.has(keyOf(k)) && out.length < MAX_CHAT_INTENTS) {
+      out.push(k)
+      has.add(keyOf(k))
+    }
+  return out
 }
 
 /** An EditAction back to the flat `{ number, text }` form. */
@@ -844,3 +986,12 @@ export const editNeedsModel = (text: string, keywordActions: readonly EditAction
     text,
     keywordActions.map((action) => ({ kind: 'edit', action })),
   )
+
+/** `addMissedAsks` for Ask-to-edit: at most MAX_EDIT_ACTIONS. */
+export const addMissedActions = (model: readonly EditAction[], text: string): EditAction[] =>
+  addMissedAsks(
+    model.map((action) => ({ kind: 'edit', action })),
+    text,
+  )
+    .slice(0, MAX_EDIT_ACTIONS)
+    .flatMap((i) => (i.kind === 'edit' ? [i.action] : []))

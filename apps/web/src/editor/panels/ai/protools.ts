@@ -57,6 +57,7 @@ import {
   type BeatTimes,
   type FlowContext,
 } from './flows.ts'
+import { manualTool } from './ask.ts'
 import { runJobs } from './jobs.ts'
 import { captionStyleFor } from './launch.ts'
 import { hookPreset, planBestMoments } from './llmtools.ts'
@@ -489,9 +490,12 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
         outcome: 'not_understood',
         ranker,
       })
+      const manual = manualTool(o.request)
       throw new OpError(
         'not_understood',
-        'Try "make it 15 s", "add captions", "remove silences" or "zoom on key words"',
+        manual
+          ? `Asking can’t ${manual.what} yet; ${manual.how}`
+          : 'Try "make it 15 s", "add captions", "remove silences" or "zoom on key words"',
       )
     }
     actions = orderActions(actions)

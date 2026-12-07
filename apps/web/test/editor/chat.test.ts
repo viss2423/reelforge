@@ -214,7 +214,7 @@ describe('reel chat', () => {
 
   describe('routing between the keywords and the model', () => {
     /** Host whose assistant job answers `intents`; records the requests it saw. */
-    const modelHost = (intents: unknown[]) => {
+    const modelHost = (intents: unknown[], ranker?: 'llm') => {
       const asked: string[] = []
       const jobs: ChatDeps['jobs'] = {
         api: {
@@ -225,7 +225,7 @@ describe('reel chat', () => {
               kind: input.kind,
               status: 'done',
               progress: 1,
-              result: { intents },
+              result: { intents, ...(ranker ? { ranker } : {}) },
             })
           },
           job: async (id: string) => makeJob({ id, status: 'running' }),
@@ -275,6 +275,17 @@ describe('reel chat', () => {
       expect(m.asked).toHaveLength(1)
       expect(main(store.getState().project)[0]!.audio.muted).toBe(true)
       expect(last().changes).toEqual(['Muted clip 1'])
+    })
+
+    it('says where an ask chat cannot do is done, and changes nothing', async () => {
+      const m = modelHost([], 'llm')
+      const before = store.getState().project
+      await sendChat('make the captions yellow', { llm: true }, { ...deps, jobs: m.jobs })
+      // Not read as "add captions": the model decides, and finds nothing it can do.
+      expect(m.asked).toEqual(['make the captions yellow'])
+      expect(store.getState().project).toBe(before)
+      expect(last()).toMatchObject({ error: true })
+      expect(last().text).toMatch(/can’t change fonts or text colours yet; the Captions panel/)
     })
 
     it('points at the AI tool when chat cannot do it', async () => {

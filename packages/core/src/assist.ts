@@ -3,6 +3,7 @@
  * normaliser for model output, and the keyword parser used when no language model is
  * installed (it runs anywhere, offline). The editor executes the actions as ONE undo step.
  */
+import { normalizeRequest } from './spelling.ts'
 
 export type EditAction =
   /** Cut the reel down to about `seconds` (best moments). */
@@ -157,7 +158,7 @@ const secondsIn = (q: string): number | undefined => {
  * one sentence ("add captions and remove silences").
  */
 export function parseEditRequest(text: string): EditAction[] {
-  const q = ` ${text.toLowerCase().replace(/\s+/g, ' ').trim()} `
+  const q = ` ${normalizeRequest(text)} `
   const raw: Array<Record<string, unknown>> = []
   const translate =
     /\b(translate|translation|in (\w+) captions|captions in (\w+)|subtitles in (\w+))\b/.exec(q)
@@ -192,7 +193,10 @@ export function parseEditRequest(text: string): EditAction[] {
       q,
     )
   const secs = speed ? undefined : secondsIn(q)
-  if (secs !== undefined && (lengthAsk || / s(ec\w*)?\b| min/.test(q)))
+  // A bare duration ("15s", "30 sec max") is a length too.
+  const bare =
+    /^ (under |max |only |just )?\d+(\.\d+)? ?(s|secs?|seconds?|mins?|minutes?)( (max|only|long|please))* $/
+  if (secs !== undefined && (lengthAsk || / s(ec\w*)?\b| min/.test(q) || bare.test(q)))
     raw.push({ op: 'length', number: secs })
   else if (/\b(shorter|shorten|tighter|best (bits|parts|moments)|highlights?)\b/.test(q))
     raw.push({ op: 'length', number: 30 })
