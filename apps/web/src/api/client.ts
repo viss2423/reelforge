@@ -41,7 +41,9 @@ import {
   SoundPreviewInfo,
   SystemWire,
   Trends,
+  TrendFeedback,
   type TrendSettings,
+  type TrendVote,
   type SystemInfo,
   UploadDuplicate,
   UploadInit,
@@ -511,6 +513,13 @@ export class ApiClient {
     return this.request('POST', '/api/trends/ideas', {
       body: { topic },
       schema: import.meta.env.DEV && ReelIdea,
+    })
+  }
+  /** Thumbs up/down on a topic or its idea ('clear' takes the vote back). */
+  trendFeedback(topic: string, vote: TrendVote | 'clear'): Promise<TrendFeedback> {
+    return this.request('POST', '/api/trends/feedback', {
+      body: { topic, vote },
+      schema: import.meta.env.DEV && TrendFeedback,
     })
   }
   /** Whether a trending sound has an official 30 s preview (Deezer / Apple). */
