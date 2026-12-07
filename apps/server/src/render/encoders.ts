@@ -103,7 +103,9 @@ function amf(video: string, t: EncodeTarget): EncoderPick {
   // unsupported); pre-analysis improves rate allocation at a small cost.
   if (t.codec !== 'hevc' && !t.preview) args.push('-bf', '3')
   if (!t.preview && (t.quality === 'high' || t.quality === 'max')) {
-    args.push('-preanalysis', '1', '-vbaq', '1')
+    // Variance-based AQ is `-vbaq` on H.264/HEVC; the AV1 encoder only has `-aq_mode caq`
+    // (an unknown option fails the whole export, which then falls back to the CPU).
+    args.push('-preanalysis', '1', ...(t.codec === 'av1' ? ['-aq_mode', 'caq'] : ['-vbaq', '1']))
   }
   return { video, args, pixFmt: 'nv12', hardware: true }
 }
@@ -133,7 +135,7 @@ function nvenc(video: string, t: EncodeTarget): EncoderPick {
       String(gop(t)),
       '-bf',
       t.preview ? '0' : '3',
-      '-spatial_aq',
+      '-spatial-aq',
       '1',
     ],
     pixFmt: 'nv12',

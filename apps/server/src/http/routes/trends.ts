@@ -1,7 +1,7 @@
 /**
  * Trend engine: Trending Now data (per region, per niche), on-demand refresh, reel ideas,
- * settings (niches, source toggles, auto-publish), and trending
- * sounds: a beat grid for "Match cuts" (always: the chart BPM) and — only when the host
+ * thumbs up/down on topics and ideas, settings (niches, source toggles, auto-publish), and
+ * trending sounds: a beat grid for "Match cuts" (always: the chart BPM) and — only when the host
  * opts in with TRENDS_SOUND_PREVIEW=1 — Deezer's official 30 s preview, streamed through
  * for playback only (never stored, never an asset, never exported) and analysed for beats.
  */
@@ -14,6 +14,7 @@ import { type AppDeps, parse } from '../deps.ts'
 import { HttpError } from '../errors.ts'
 
 const IdeaBody = z.object({ topic: z.string().trim().min(2).max(80) })
+const FeedbackBody = IdeaBody.extend({ vote: z.enum(['up', 'down', 'clear']) })
 const SettingsBody = z
   .object({
     autoPublish: z.boolean(),
@@ -66,6 +67,12 @@ export const trendRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   app.post('/api/trends/ideas', async (req) => {
     const { topic } = parse(IdeaBody, req.body)
     return trends().ideaFor(topic, AbortSignal.timeout(120_000))
+  })
+
+  /** Thumbs up/down on a topic or its idea ('clear' takes it back) → votes and affinity. */
+  app.post('/api/trends/feedback', async (req) => {
+    const { topic, vote } = parse(FeedbackBody, req.body)
+    return trends().vote(topic, vote)
   })
 
   app.put('/api/trends/settings', async (req) =>

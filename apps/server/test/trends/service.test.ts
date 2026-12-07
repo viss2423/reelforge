@@ -217,6 +217,48 @@ describe('TrendsService', () => {
     }
   })
 
+  it('keeps the last good copy when a source suddenly answers with no items', async () => {
+    const t = await setup()
+    try {
+      await t.service.refresh()
+      const deezer = () => t.service.state.sources.find((s) => s.id === 'deezer')!
+      expect(deezer().items).toBeGreaterThan(0)
+      // Deezer's chart now answers `{"data":[]}`; everything else is unchanged.
+      const base = fixtureFetch()
+      const emptyChart = (async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input)
+        return /deezer\.com\/chart/.test(url) ? Response.json({ data: [], total: 0 }) : base(input)
+      }) as typeof fetch
+      const later = new TrendsService({
+        dataRoot: t.paths.root,
+        packs: t.packs,
+        config: CONFIG,
+        llm: noLlm,
+        log,
+        ffmpeg: 'ffmpeg',
+        userAgent: 'test',
+        settings: { get: () => undefined, set: () => {} },
+        fetch: emptyChart,
+        http: new PoliteHttp({
+          cacheDir: `${t.paths.root}/empty-chart-cache`,
+          userAgent: 'test',
+          fetch: emptyChart,
+          hostGapMs: 0,
+        }),
+        clock: () => new Date(t.clock.now.getTime() + 13 * 3_600_000),
+        skipThumbs: true,
+      })
+      await later.init()
+      await later.fetchDue(new AbortController().signal, true)
+      const status = later.state.sources.find((s) => s.id === 'deezer')!
+      expect(status.items).toBeGreaterThan(0)
+      expect(status.error).toMatch(/no items/)
+      await later.close()
+    } finally {
+      await t.cleanup()
+    }
+  })
+
   it('scheduling: stale at startup, daily at the quiet hour, never while busy', async () => {
     const t = await setup()
     try {
@@ -411,6 +453,59 @@ describe('trend routes', () => {
         headers: h.headers,
       })
       expect(byRegion.json()).toMatchObject({ niche: 'food' })
+      // Thumbs up/down on a topic or its idea: stored with the trend state, shown in the summary.
+      const down = await app.inject({
+        method: 'POST',
+        url: '/api/trends/feedback',
+        headers: h.headers,
+        payload: { topic: 'Snow Day', vote: 'down' },
+      })
+      expect(down.statusCode).toBe(200)
+      expect(down.json()).toMatchObject({ votes: [{ topic: 'snow day', vote: 'down' }] })
+      const up = await app.inject({
+        method: 'POST',
+        url: '/api/trends/feedback',
+        headers: h.headers,
+        payload: { topic: 'christmas cookie recipe', vote: 'up' },
+      })
+      expect(up.json().affinity.food).toBeGreaterThan(0)
+      const sum = (
+        await app.inject({ method: 'GET', url: '/api/trends', headers: h.headers })
+      ).json()
+      expect(sum.feedback.votes.map((v: { topic: string }) => v.topic)).toEqual([
+        'snow day',
+        'christmas cookie recipe',
+      ])
+      // The idea written for "snow day" above is hidden with its topic.
+      expect(sum.ideas.some((i: { topic: string }) => i.topic === 'snow day')).toBe(false)
+      for (const payload of [
+        { topic: 'snow day', vote: 'meh' },
+        { topic: 'x', vote: 'up' },
+        { vote: 'up' },
+      ]) {
+        const bad = await app.inject({
+          method: 'POST',
+          url: '/api/trends/feedback',
+          headers: h.headers,
+          payload,
+        })
+        expect(bad.statusCode).toBe(400)
+      }
+      // Persisted: a restarted engine still hides the topic.
+      await t.service.idle()
+      const again = t.make()
+      await again.init()
+      expect(again.feedback().votes.map((v) => [v.topic, v.vote])).toEqual([
+        ['snow day', 'down'],
+        ['christmas cookie recipe', 'up'],
+      ])
+      const cleared = await app.inject({
+        method: 'POST',
+        url: '/api/trends/feedback',
+        headers: h.headers,
+        payload: { topic: 'snow day', vote: 'clear' },
+      })
+      expect(cleared.json().votes).toHaveLength(1)
       // Synced trending-sound previews are opt-in (TRENDS_SOUND_PREVIEW=1).
       const info = await app.inject({
         method: 'GET',

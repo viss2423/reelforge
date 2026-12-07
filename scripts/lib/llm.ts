@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs'
 import { cp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
+import { windowsStartHint } from './checks.ts'
 import { promisify } from 'node:util'
 import { download } from './download.ts'
 import type { PinnedFile } from './manifest.ts'
@@ -218,7 +219,7 @@ export const installLlamaCpp = async (
   } catch (err) {
     await rm(staging, { recursive: true, force: true })
     throw new Error(
-      `llama-server failed to start${process.platform === 'win32' ? ' — install the VC++ runtime: winget install Microsoft.VCRedist.2015+.x64' : ''}`,
+      `llama-server failed to start.${windowsStartHint((err as { code?: unknown }).code)}`,
       { cause: err },
     )
   }

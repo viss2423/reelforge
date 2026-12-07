@@ -105,6 +105,8 @@ export const applyLifecycle = (
   history: ReadonlyMap<string, readonly HistoryPoint[]>,
   seen: ReadonlyMap<string, SeenRow>,
   now: number,
+  /** `kind:text` keys the reel filter dropped this run: never carried, even if recently seen. */
+  blocked: ReadonlySet<string> = new Set(),
 ): LiveSignal[] => {
   const ranks = new Map<SignalKind, number>()
   const present = new Set<string>()
@@ -124,7 +126,7 @@ export const applyLifecycle = (
     }
   })
   for (const [key, row] of seen) {
-    if (present.has(key) || row.kind === 'caption') continue
+    if (present.has(key) || row.kind === 'caption' || blocked.has(key)) continue
     const decayed = row.lastWeight * 0.5 ** ((now - row.lastSeen) / HALF_LIFE_MS[row.kind])
     if (decayed < DECAY_FLOOR) continue
     out.push({

@@ -14,7 +14,8 @@ import {
 import { ApiError, type CreateProjectInput } from './client.ts'
 import { onServedBuild } from '@/app/updates.ts'
 import { api } from './index.ts'
-import type { TrendSettings } from './schemas.ts'
+import { withVote } from '@/lib/trends.ts'
+import type { Trends, TrendSettings, TrendVote } from './schemas.ts'
 
 export const qk = {
   health: ['health'] as const,
@@ -29,6 +30,7 @@ export const qk = {
   devices: ['devices'] as const,
   remote: ['remote'] as const,
   updates: ['updates'] as const,
+  assistLog: ['assistLog'] as const,
 }
 
 export const createQueryClient = (): QueryClient =>
@@ -268,11 +270,50 @@ export const useRefreshTrends = () => {
 export const useTrendIdea = () =>
   useMutation({ mutationFn: (topic: string) => api.trendIdea(topic) })
 
+/**
+ * Thumbs up/down on a topic or its idea. Optimistic: every cached Trending view shows the vote
+ * (a thumbs-down hides the topic) at once and goes back if the host refuses; the host's
+ * re-rank follows.
+ */
+export const useTrendFeedback = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ topic, vote }: { topic: string; vote: TrendVote | 'clear' }) =>
+      api.trendFeedback(topic, vote),
+    onMutate: async ({ topic, vote }) => {
+      await qc.cancelQueries({ queryKey: qk.trends })
+      const previous = qc.getQueriesData<Trends>({ queryKey: qk.trends })
+      qc.setQueriesData<Trends>({ queryKey: qk.trends }, (t) => t && withVote(t, topic, vote))
+      return { previous }
+    },
+    onError: (_err, _vars, ctx) => {
+      for (const [key, data] of ctx?.previous ?? []) qc.setQueryData(key, data)
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.trends }),
+  })
+}
+
 export const useTrendSettings = () => {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (s: Partial<TrendSettings>) => api.setTrendSettings(s),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.trends }),
+  })
+}
+
+/** Requests the chat / Ask bar could not do (Settings → Advanced → AI assistant). */
+export const useAssistLog = () =>
+  useQuery({
+    queryKey: qk.assistLog,
+    queryFn: ({ signal }) => api.assistLog(signal),
+    staleTime: 0,
+  })
+
+export const useClearAssistLog = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.clearAssistLog(),
+    onSuccess: () => qc.setQueryData(qk.assistLog, { entries: [] }),
   })
 }
 

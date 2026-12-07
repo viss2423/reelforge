@@ -342,9 +342,12 @@ const finish = (
     elapsed: number
   },
 ): TranscribeResult => {
+  // Parakeet's starts are acoustic (token emission frame); whisper's DTW starts are only the
+  // previous word's end (refine.ts).
   const refined = refineWithLevels(
     raw.filter((w) => w.start < durationUs),
     levels,
+    meta.backend === 'parakeet' ? { onset: 'leading-silence' } : {},
   )
   const words = sanitizeTimings(refined.map(toWord), durationUs)
   markFillers(words, { language: lang, ...(opts.fillers ? { extra: opts.fillers } : {}) })

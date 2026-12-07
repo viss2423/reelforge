@@ -231,6 +231,69 @@ describe('reel ideas', () => {
     expect(templates.map((t) => t.ref)).toContain(ideas[1]!.template)
   })
 
+  it('gives the model each topic’s context; drops blank hooks; marks model ideas', async () => {
+    const { manifests, signals } = await setup()
+    const templates = manifests.flatMap((m) =>
+      m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })),
+    )
+    const prompts: string[] = []
+    const idea = (hooks: string[]) => ({
+      items: [
+        {
+          topic: 'x',
+          title: 'Wexford weekend',
+          hooks,
+          shots: ['one', 'two'],
+          caption: 'c',
+          hashtags: ['#wexford'],
+          template: '',
+        },
+      ],
+    })
+    const llm = {
+      ...fakeLlm(),
+      complete: async (req: { prompt: string }) => {
+        prompts.push(req.prompt)
+        const blank = req.prompt.includes('- blankhooks')
+        const json = blank ? idea(['', ' ']) : idea(['A weekend in Wexford', ''])
+        return { text: JSON.stringify(json), json, tokensPerSecond: 50 }
+      },
+    } as unknown as Parameters<typeof reelIdeas>[0]['llm']
+    const { ideas } = await reelIdeas({
+      llm,
+      topics: ['wexford', 'blankhooks'],
+      templates,
+      signals: [
+        ...signals,
+        {
+          kind: 'topic',
+          text: 'wexford',
+          weight: 1,
+          sources: ['wikipedia'],
+          context: 'County in Ireland',
+        },
+      ],
+      signal: new AbortController().signal,
+    })
+    expect(prompts.find((p) => p.includes('- wexford'))).toContain('context: County in Ireland')
+    expect(prompts[0]).toContain('Never invent facts')
+    expect(ideas[0]).toMatchObject({ ai: true, hooks: ['A weekend in Wexford'] })
+    expect(ideas[0]!.hashtags).toEqual(['wexford'])
+    // Nothing but blank hooks: the template-based idea instead.
+    expect(ideas[1]!.ai).toBeUndefined()
+    expect(ideas[1]!.hooks).toHaveLength(3)
+  })
+
+  it('template-based ideas use the template rhythm, never its sample text', async () => {
+    const { manifests, signals } = await setup()
+    const templates = manifests.flatMap((m) =>
+      m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })),
+    )
+    const idea = fallbackIdea('samantha morton', templates, signals)
+    for (const shot of idea.shots) expect(shot).toMatch(/samantha morton|Payoff/)
+    expect(idea.shots.join(' ')).not.toMatch(/“/)
+  })
+
   it('fallback idea is deterministic', async () => {
     const { manifests, signals } = await setup()
     const templates = manifests.flatMap((m) =>

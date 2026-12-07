@@ -1,5 +1,5 @@
 /** Reel chat controller: intents → one undo step per turn, per-turn undo, follow-ups, music. */
-import { sec, type ChatMessage, type MediaClip, type Project } from '@reelforge/core'
+import { duplicateClip, sec, type ChatMessage, type MediaClip, type Project } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activeTurns,
@@ -14,8 +14,9 @@ import {
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
+import type { JobInput } from '@/editor/panels/ai/jobs.ts'
 import { makeAsset } from '../fixtures.ts'
-import { richStore } from './panels/helpers.ts'
+import { makeJob, richStore } from './panels/helpers.ts'
 
 const memoryHost = () => {
   const saved: ChatMessage[] = []
@@ -138,6 +139,56 @@ describe('reel chat', () => {
     expect(last().text).toMatch(/no captions/i)
   })
 
+  it('one clip: trim, slow motion, mute and move, each as one undo step', async () => {
+    await sendChat('trim the 2nd clip to 1 second', { llm: false }, deps)
+    expect(main(store.getState().project).map((c) => c.duration)).toEqual([sec(2), sec(1)])
+    expect(store.getState().history.undoLabel).toBe('Chat: trim the 2nd clip to 1 second')
+    expect(last().changes).toEqual(['Clip 2: 3 s → 1 s'])
+
+    await sendChat('slow motion on the first clip', { llm: false }, deps)
+    let clips = main(store.getState().project)
+    expect(clips[0]).toMatchObject({ id: 'v1', speed: 0.5, duration: sec(4) })
+    expect(last().text).toMatch(/slow motion on clip 1/i)
+
+    await sendChat('mute the last clip', { llm: false }, deps)
+    expect(main(store.getState().project)[1]!.audio.muted).toBe(true)
+    expect(main(store.getState().project)[0]!.audio.muted).toBe(false)
+
+    await sendChat('move the last clip to the start', { llm: false }, deps)
+    clips = main(store.getState().project)
+    expect(clips.map((c) => c.id)).toEqual(['v2', 'v1'])
+    expect(last().undo!.length).toBeGreaterThan(0)
+
+    // Each turn undoes on its own.
+    await sendChat('undo that', { llm: false }, deps)
+    expect(main(store.getState().project).map((c) => c.id)).toEqual(['v1', 'v2'])
+    expect(main(store.getState().project)[1]!.audio.muted).toBe(true)
+  })
+
+  it('clip numbers are read against the reel before the turn changes it', async () => {
+    store.getState().dispatch('Third clip', (d) => {
+      duplicateClip(d, 'v2').id = 'v3'
+    })
+    await sendChat('remove the first clip and mute clip 2', { llm: false }, deps)
+    const clips = main(store.getState().project)
+    expect(clips.map((c) => c.id)).toEqual(['v2', 'v3'])
+    expect(clips.map((c) => c.audio.muted)).toEqual([true, false])
+    expect(last().error).toBeFalsy()
+  })
+
+  it('a clip number the reel does not have gets a friendly answer and changes nothing', async () => {
+    const before = store.getState().project
+    await sendChat('slow mo the 5th clip', { llm: false }, deps)
+    expect(store.getState().project).toBe(before)
+    expect(last()).toMatchObject({ error: true, text: 'There is no clip 5 (the reel has 2 clips)' })
+  })
+
+  it('an already muted clip: nothing changes, and the reply says why', async () => {
+    await sendChat('mute clip 1', { llm: false }, deps)
+    await sendChat('mute clip 1', { llm: false }, deps)
+    expect(last().text).toBe('Nothing needed changing. Clip 1 is already muted.')
+  })
+
   it('"change the music" imports a royalty-free, trend-matched track', async () => {
     const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
     const suggest = vi.fn<MusicPort['suggest']>(async () => [
@@ -159,6 +210,79 @@ describe('reel chat', () => {
     await sendChat('what do you reckon', { llm: false }, deps)
     expect(store.getState().project).toBe(before)
     expect(last()).toMatchObject({ error: true })
+  })
+
+  describe('routing between the keywords and the model', () => {
+    /** Host whose assistant job answers `intents`; records the requests it saw. */
+    const modelHost = (intents: unknown[]) => {
+      const asked: string[] = []
+      const jobs: ChatDeps['jobs'] = {
+        api: {
+          createJob: async (input: JobInput) => {
+            asked.push(String((input.payload as { request?: unknown }).request))
+            return makeJob({
+              id: 'j1',
+              kind: input.kind,
+              status: 'done',
+              progress: 1,
+              result: { intents },
+            })
+          },
+          job: async (id: string) => makeJob({ id, status: 'running' }),
+          cancelJob: async () => undefined,
+        },
+        events: { on: () => () => undefined },
+        pollMs: 60_000,
+      } as never
+      return { asked, jobs }
+    }
+
+    it('plain asks never wait for the model', async () => {
+      const m = modelHost([{ kind: 'brightness', amount: -1 }])
+      await sendChat('brighter', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toEqual([])
+      expect(last().changes!.join(' ')).toMatch(/bright/i)
+    })
+
+    it('a negation sends the request to the model, whose reading wins', async () => {
+      const m = modelHost([{ kind: 'brightness', amount: 1 }])
+      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toEqual(["brighter but don't touch the music"])
+      expect(suggestNoMusic).not.toHaveBeenCalled()
+      expect(last().error).toBeFalsy()
+    })
+
+    it('falls back to the keyword reading when the model finds nothing', async () => {
+      const m = modelHost([])
+      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toHaveLength(1)
+      expect(last().error).toBeFalsy()
+      expect(last().changes!.join(' ')).toMatch(/bright/i)
+    })
+
+    it('plain clip asks run from the keywords; free phrasing gets clip intents from the model', async () => {
+      const plain = modelHost([])
+      await sendChat('slow mo the 2nd clip', { llm: true }, { ...deps, jobs: plain.jobs })
+      expect(plain.asked).toEqual([])
+      expect(main(store.getState().project)[1]!.speed).toBe(0.5)
+
+      const m = modelHost([{ kind: 'clipMute', index: 1 }])
+      await sendChat(
+        'the opening shot has awful sound, turn it off',
+        { llm: true },
+        { ...deps, jobs: m.jobs },
+      )
+      expect(m.asked).toHaveLength(1)
+      expect(main(store.getState().project)[0]!.audio.muted).toBe(true)
+      expect(last().changes).toEqual(['Muted clip 1'])
+    })
+
+    it('points at the AI tool when chat cannot do it', async () => {
+      const m = modelHost([])
+      await sendChat('remove the background noise', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(last()).toMatchObject({ error: true })
+      expect(last().text).toMatch(/Clean audio/)
+    })
   })
 
   it('loads the stored conversation of a project', async () => {

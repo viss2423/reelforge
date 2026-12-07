@@ -175,10 +175,12 @@ const TrendSignalWire = z.looseObject({
   /** Source-reported growth per day (0.12 = +12 %). */
   growth: z.number().optional(),
   niches: z.array(z.string()).optional(),
-  /** In one of the owner's niches (Settings → Trends). */
+  /** In one of the owner's niches (Settings → Trends) or a niche they liked (thumbs-up). */
   forYou: z.boolean().optional(),
   /** Social platforms whose sources report it ("Trending on TikTok"). */
   platforms: z.array(z.string()).optional(),
+  /** The owner's vote on it (thumbs-down topics are hidden by the host). */
+  vote: z.enum(['up', 'down']).optional(),
 })
 
 /** `PUT /api/trends/settings` (partial) and its echo. */
@@ -202,6 +204,18 @@ export const ReelIdea = z.looseObject({
   template: z.string(),
 })
 export type ReelIdea = z.infer<typeof ReelIdea>
+
+export const TrendVote = z.enum(['up', 'down'])
+export type TrendVote = z.infer<typeof TrendVote>
+
+/** `POST /api/trends/feedback` answer and `GET /api/trends` `feedback`: votes + niche affinity. */
+export const TrendFeedback = z.looseObject({
+  /** Newest last; topics are the host's normalised topic text. */
+  votes: z.array(z.looseObject({ topic: z.string(), vote: TrendVote, at: z.string() })),
+  /** Niche → -1..1 learnt from the votes (decays over weeks). */
+  affinity: z.record(z.string(), z.number()),
+})
+export type TrendFeedback = z.infer<typeof TrendFeedback>
 
 /** `GET /api/trends`: the trend engine's latest results (Trending Now, Settings → Trends). */
 export const Trends = z.looseObject({
@@ -281,6 +295,8 @@ export const Trends = z.looseObject({
     }),
   ),
   ideas: z.array(ReelIdea),
+  /** Thumbs up/down on topics and ideas (older hosts do not send it). */
+  feedback: TrendFeedback.optional(),
   llm: z.looseObject({ used: z.boolean() }),
   settings: TrendSettings,
   publishAvailable: z.boolean(),
@@ -310,3 +326,19 @@ export const SoundBeats = z.looseObject({
   engine: z.string(),
 })
 export type SoundBeats = z.infer<typeof SoundBeats>
+
+/**
+ * One entry of the host's learning log (`/api/assist/log`): a chat or Ask-to-edit request
+ * the assistant could not do. Request text, intent names, outcome and reader only.
+ */
+export const AssistLogInput = z.object({
+  surface: z.enum(['chat', 'ask']),
+  request: z.string(),
+  intents: z.array(z.string()),
+  outcome: z.enum(['not_understood', 'undone']),
+  ranker: z.enum(['llm', 'keywords']),
+})
+/** What the editor sends; the host stamps `at`. */
+export type AssistLogInput = z.infer<typeof AssistLogInput>
+export const AssistLogEntry = z.looseObject({ ...AssistLogInput.shape, at: z.string() })
+export type AssistLogEntry = z.infer<typeof AssistLogEntry>

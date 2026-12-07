@@ -3,13 +3,25 @@ import { describe, expect, it } from 'vitest'
 import { EventBus } from '../../src/jobs/events.ts'
 import { PacksService } from '../../src/packs/service.ts'
 import { classifyTopic, nichesOf } from '../../src/trends/classify.ts'
+import { describeForFilter } from '../../src/trends/sources/wikipedia.ts'
 import { extractDetailed } from '../../src/trends/extract.ts'
+import {
+  AFFINITY_BOOST,
+  FOR_YOU_AFFINITY,
+  MAX_VOTES,
+  affinityFactor,
+  affinityOf,
+  castVote,
+  hiddenTopics,
+  nicheAffinity,
+  type TopicVote,
+} from '../../src/trends/feedback.ts'
 import { PoliteHttp } from '../../src/trends/http.ts'
 import { applyLifecycle, lifecycleOf } from '../../src/trends/lifecycle.ts'
 import { noLlm, type LlmPort } from '../../src/trends/llm-port.ts'
 import { MICRO_PER_DAY, TrendsService, trendsJob } from '../../src/trends/service.ts'
 import { SnapshotStore, itemKey } from '../../src/trends/snapshots.ts'
-import type { TrendSignal } from '../../src/trends/types.ts'
+import type { Niche, TrendSignal } from '../../src/trends/types.ts'
 import { log, makeQueue } from '../helpers.ts'
 import { BUNDLED, fakeLlm, fixtureFetch } from './helpers.ts'
 
@@ -22,6 +34,7 @@ describe('reel filter and niches', () => {
       ['victoria votes in state election', 'politics'],
       ['israeli strike hits gaza clinic', 'conflict'],
       ['man arrested after shooting in dublin', 'crime'],
+      ['woman admits false allegation to detective', 'crime'],
       ['star striker ruled out with acl injury', 'injury'],
       ['black friday deals on tvs', 'deals'],
       ['30% off winter coats', 'deals'],
@@ -43,6 +56,24 @@ describe('reel filter and niches', () => {
       false,
     )
     expect(classifyTopic('bird photography', '', 'politics').reelable).toBe(false)
+    // Wikipedia's one-line description gives a bare most-read name its context (Dec 2026:
+    // these three topped the US/GB lists and became "Rating every … take" reel ideas).
+    const now = new Date('2026-12-06T12:00:00Z')
+    const wiki = (title: string, d: string) => classifyTopic(title, describeForFilter(d, now))
+    expect(
+      wiki('nidal hasan', 'American mass murderer and former Army officer (1970–2026)'),
+    ).toMatchObject({ reelable: false, reason: 'crime' })
+    expect(wiki('michael caine', 'English actor (1933–2026)')).toMatchObject({
+      reelable: false,
+      reason: 'tragedy',
+    })
+    expect(wiki('samantha morton', 'British actress (born 1977)').reelable).toBe(true)
+    expect(wiki('jonathan anderson', 'Irish fashion designer (born 1984)')).toMatchObject({
+      reelable: true,
+      niches: expect.arrayContaining(['fashion']),
+    })
+    // A long-dead figure is history, not an obituary spike.
+    expect(wiki('napoleon', 'French emperor (1769–1821)').reelable).toBe(true)
     // Sports fixtures stay but count less.
     expect(classifyTopic('wales vs japan')).toMatchObject({
       reelable: true,
@@ -100,6 +131,64 @@ describe('reel filter and niches', () => {
       niches: ['music'],
       meta: { link: 'https://open.spotify.com/track/x' },
     })
+  })
+
+  it('a topic one source condemns is dropped from every source', () => {
+    const { signals, filtered } = extractDetailed(
+      [
+        {
+          source: 'wikipedia',
+          items: [
+            {
+              kind: 'topic',
+              title: 'michael caine',
+              text: 'English actor; died recently',
+              weight: 1,
+            },
+            { kind: 'topic', title: 'samantha morton', text: 'British actress', weight: 0.8 },
+          ],
+        },
+        { source: 'google-trends', items: [{ kind: 'topic', title: 'michael caine', weight: 1 }] },
+      ],
+      new Date('2026-12-06T12:00:00Z'),
+    )
+    const topics = signals.filter((s) => s.kind === 'topic').map((s) => s.text)
+    expect(topics).toContain('samantha morton')
+    expect(topics).not.toContain('michael caine')
+    expect(filtered).toContainEqual({
+      text: 'michael caine',
+      reason: 'tragedy',
+      source: 'google-trends',
+    })
+  })
+
+  it('topics keep their strongest context; hashtags pass the reel filter', () => {
+    const { signals } = extractDetailed(
+      [
+        {
+          source: 'wikipedia',
+          items: [{ kind: 'topic', title: 'wexford', text: 'County in Ireland', weight: 1 }],
+        },
+        {
+          source: 'google-news',
+          items: [{ kind: 'topic', title: 'wexford', text: 'Wexford win again', weight: 0.2 }],
+        },
+        {
+          source: 'mastodon',
+          items: [
+            { kind: 'post', title: '#hamas #caturday', weight: 1 },
+            { kind: 'post', title: '#christmasvibes', weight: 0.5 },
+          ],
+        },
+      ],
+      new Date('2026-12-06T12:00:00Z'),
+    )
+    expect(signals.find((s) => s.kind === 'topic' && s.text === 'wexford')?.context).toBe(
+      'County in Ireland',
+    )
+    const tags = signals.filter((s) => s.kind === 'hashtag').map((s) => s.text)
+    expect(tags).toEqual(expect.arrayContaining(['caturday', 'christmasvibes']))
+    expect(tags).not.toContain('hamas')
   })
 })
 
@@ -164,6 +253,15 @@ describe('lifecycle', () => {
     expect(gone).toMatchObject({ lifecycle: 'fading', decaying: true })
     expect(gone!.weight).toBeLessThan(0.5)
     expect(out.some((s) => s.text === 'gone last week')).toBe(false) // below the floor
+    // A topic the reel filter drops this run is not carried as "fading" either.
+    const blocked = applyLifecycle(
+      [sig('steady one', 1)],
+      history,
+      seen,
+      now,
+      new Set(['topic:gone yesterday']),
+    )
+    expect(blocked.some((s) => s.text === 'gone yesterday')).toBe(false)
   })
 })
 
@@ -431,6 +529,131 @@ describe('freshness loop', () => {
       expect(q.store.getJob(job.id)?.status).toBe('done')
     } finally {
       await q.cleanup()
+      await t.cleanup()
+    }
+  })
+})
+
+describe('idea feedback', () => {
+  const D = 24 * H
+  const vote = (topic: string, v: 'up' | 'down', at: Date, niches: Niche[] = ['food']) =>
+    ({ topic, vote: v, at: at.toISOString(), niches }) satisfies TopicVote
+
+  it('affinity: bounded, decaying, thumbs-down lighter than thumbs-up', () => {
+    const now = new Date('2026-12-01T12:00:00Z')
+    const one = nicheAffinity([vote('a', 'up', now)], now).food!
+    expect(one).toBeGreaterThan(FOR_YOU_AFFINITY)
+    expect(one).toBeLessThan(0.6)
+    // Many taps saturate below 1: the ranking factor never passes 1 + AFFINITY_BOOST.
+    const many = Array.from({ length: 50 }, (_, i) => vote(`t${i}`, 'up', now))
+    const max = nicheAffinity(many, now).food!
+    expect(max).toBeLessThanOrEqual(1)
+    expect(affinityFactor(max)).toBeLessThanOrEqual(1 + AFFINITY_BOOST)
+    // A month-old vote counts half; old enough, it no longer marks the niche "For you".
+    const month = nicheAffinity([vote('a', 'up', new Date(now.getTime() - 30 * D))], now).food!
+    expect(month).toBeLessThan(one)
+    expect(month).toBeCloseTo(Math.tanh(0.25), 2)
+    expect(month).toBeLessThan(FOR_YOU_AFFINITY)
+    // Thumbs-down lowers the niche, but less than a thumbs-up raises it.
+    const down = nicheAffinity([vote('a', 'down', now)], now).food!
+    expect(down).toBeLessThan(0)
+    expect(Math.abs(down)).toBeLessThan(one / 2)
+    // Its best niche counts; unknown niches are neutral.
+    expect(affinityOf(['food', 'travel'], { food: 0.4, travel: -0.2 })).toBe(0.4)
+    expect(affinityOf(['travel'], { food: 0.4, travel: -0.2 })).toBe(-0.2)
+    expect(affinityOf(undefined, { food: 0.4 })).toBe(0)
+  })
+
+  it('votes: one per topic, clear removes it, old ups forgotten, downs kept, capped', () => {
+    const now = new Date('2026-12-01T12:00:00Z')
+    let votes = castVote([], { topic: 'a', vote: 'up', niches: ['food'], now })
+    votes = castVote(votes, { topic: 'a', vote: 'down', niches: ['food'], now })
+    expect(votes.map((v) => [v.topic, v.vote])).toEqual([['a', 'down']])
+    expect(hiddenTopics(votes)).toEqual(new Set(['a']))
+    votes = castVote(votes, { topic: 'b', vote: 'up', niches: [], now })
+    expect(
+      castVote(votes, { topic: 'a', vote: 'clear', niches: [], now }).map((v) => v.topic),
+    ).toEqual(['b'])
+    const later = new Date(now.getTime() + 365 * D)
+    expect(
+      castVote(votes, { topic: 'c', vote: 'up', niches: [], now: later }).map((v) => v.topic),
+    ).toEqual(['a', 'c'])
+    let lots: TopicVote[] = []
+    for (let i = 0; i < MAX_VOTES + 20; i++)
+      lots = castVote(lots, { topic: `t${i}`, vote: 'up', niches: [], now })
+    expect(lots).toHaveLength(MAX_VOTES)
+    expect(lots.at(-1)!.topic).toBe(`t${MAX_VOTES + 19}`)
+  })
+
+  it('thumbs-down hides a topic and its idea, thumbs-up lifts its niche; prefetch follows', async () => {
+    const t = await engine({ llm: noLlm })
+    try {
+      await t.service.refresh()
+      const before = t.service.summary()
+      const top = before.topics[0]!.text
+      expect(before.ideas.some((i) => i.topic === top)).toBe(true)
+      expect(before.feedback).toEqual({ votes: [], affinity: {} })
+
+      // Thumbs-down: gone from topics, rising and ideas; kept in the raw state (back on clear).
+      const fb = await t.service.vote(top.toUpperCase(), 'down')
+      expect(fb.votes).toEqual([{ topic: top, vote: 'down', at: t.clock.now.toISOString() }])
+      const hidden = t.service.summary()
+      expect(hidden.topics.map((x) => x.text)).not.toContain(top)
+      expect(hidden.rising.map((x) => x.text)).not.toContain(top)
+      expect(hidden.ideas.map((i) => i.topic)).not.toContain(top)
+      expect(t.service.summary({ region: 'IE' }).topics.map((x) => x.text)).not.toContain(top)
+      expect(hidden.feedback.votes).toHaveLength(1)
+      // The next daily run writes ideas for other topics only; micro-runs skip it too.
+      t.clock.now = new Date(t.clock.now.getTime() + 25 * H)
+      await t.service.refresh()
+      const ideas = t.service.state.ideas
+      expect(ideas.filter((i) => i.topic === top).length).toBeLessThanOrEqual(1)
+      expect(ideas.slice(-3).map((i) => i.topic)).not.toContain(top)
+      for (const s of t.service.state.byRegion!.IE!) if (s.text === top) s.lifecycle = 'rising'
+      t.service.state.micro = undefined
+      expect(t.service.nextMicroTrend()?.text).not.toBe(top)
+
+      await t.service.vote(top, 'clear')
+      expect(t.service.summary().topics.map((x) => x.text)).toContain(top)
+
+      // Thumbs-up on a topic further down: its niche gains affinity, its topics move up and say
+      // "For you", and the daily run writes its idea ahead.
+      const plain = t.service.summary()
+      const liked = plain.topics.find((x, i) => i >= 3 && x.niches.length === 1)!
+      const niche = liked.niches[0]!
+      await t.service.vote(liked.text, 'up')
+      const after = t.service.summary()
+      expect(after.feedback.affinity[niche]).toBeGreaterThan(FOR_YOU_AFFINITY)
+      const at = (s: typeof plain) => s.topics.findIndex((x) => x.text === liked.text)
+      expect(at(after)).toBeLessThan(at(plain))
+      expect(after.topics.find((x) => x.text === liked.text)).toMatchObject({
+        vote: 'up',
+        forYou: true,
+      })
+      // Bounded: one tap does not take the whole feed over.
+      expect(after.topics.slice(0, 5).some((x) => !x.niches.includes(niche))).toBe(true)
+      await t.service.vote(liked.text, 'clear')
+
+      // The daily run writes ideas ahead in the same "For you" order: a niche from Settings
+      // alone does not lift Strictly (music) into the top three, a thumbs-up on it does.
+      const prefetch = async () => {
+        t.clock.now = new Date(t.clock.now.getTime() + 25 * H)
+        await t.service.refresh()
+        const ideas = t.service.state.ideas.slice(-3).map((i) => i.topic)
+        expect(ideas).toEqual(
+          t.service
+            .summary()
+            .topics.slice(0, 3)
+            .map((x) => x.text),
+        )
+        return ideas
+      }
+      const strictly = 'strictly come dancing week 10'
+      t.service.setSettings({ niches: ['music'] })
+      expect(await prefetch()).not.toContain(strictly)
+      await t.service.vote(strictly, 'up')
+      expect(await prefetch()).toContain(strictly)
+    } finally {
       await t.cleanup()
     }
   })

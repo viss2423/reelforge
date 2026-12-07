@@ -5,7 +5,7 @@
  * that honours `Retry-After` on 429/5xx. A stale cached copy is returned when the network
  * fails, so one flaky source never empties the signals.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -101,8 +101,10 @@ export class PoliteHttp {
   async #writeCache(entry: CacheEntry): Promise<void> {
     await mkdir(this.#o.cacheDir, { recursive: true })
     const file = this.#cacheFile(entry.url)
-    await writeFile(`${file}.tmp`, JSON.stringify(entry))
-    await rename(`${file}.tmp`, file)
+    // Unique temporary name: two fetches of one URL can finish together.
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
+    await writeFile(tmp, JSON.stringify(entry))
+    await rename(tmp, file)
   }
 
   async #spaceHost(url: string, signal: AbortSignal): Promise<void> {
