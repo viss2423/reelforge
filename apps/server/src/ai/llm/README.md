@@ -172,6 +172,14 @@ into that folder works: set `REELFORGE_LLM_MODEL` to its file name (or an absolu
 Benchmark: `node apps/server/bench/llm.ts` (env: SERVER, MODEL, MTP, CACHE, KV, UB, TASKS,
 REPS, VERBOSE).
 
+Chat understanding: `node apps/server/bench/chat-eval.ts` scores `planChat` on the shared
+corpus (`packages/core/test/chat-corpus.ts`). The editor keeps a private learning log on
+the host (`<data>/assist/requests.jsonl`, `/api/assist/log`, Settings → Advanced →
+"Requests the AI couldn't do"): chat and Ask-to-edit requests that were not understood or
+were undone right after they ran (request text, intent names, outcome and reader only; the
+newest 500). `LOG=1` (or `LOG=only`) also runs those requests through `planChat` and prints
+what the model would do now, plus corpus lines to label and add.
+
 ## Tests
 
 `test/ai/llm.test.ts` (unit: runtime discovery/argv, lifecycle with a fake child process —
