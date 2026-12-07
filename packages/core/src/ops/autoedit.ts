@@ -3,13 +3,18 @@
  * into a finished timeline, in place, so the caller can wrap it in ONE undoable dispatch:
  *
  *   main track = the moments in order (each clip keeps the look of the user's existing clip
- *   of that asset), look filter + transitions from the style → music at 0 (inserted when
- *   given as an asset), its cut points synced to the beat, faded out, ducked under speech →
- *   captions mapped through the new cuts → hook text over the opening moment.
+ *   of that asset), one look filter → music at 0 (inserted when given as an asset) → timing
+ *   → music trimmed to end exactly with the picture → captions mapped through the new cuts →
+ *   photo motion, effects → hook text over the opening (replacing an earlier hook), plus
+ *   kicker lines and an ending line, never two texts on screen at once.
+ *
+ * Timing: without `creative` the cut points are synced to the beat (legacy behaviour).
+ * With `creative` (an edit style + seed) the shots are planned on the music: cuts on beats,
+ * shot lengths following the music's energy, a hero hold, punch-in double cuts, a few
+ * purposeful transitions at phrase boundaries / energy changes, and an ending on a phrase.
+ * The same seed gives the same edit; another seed reshuffles within the style.
  *
  * Analysis (transcripts, beats, ranking) is the caller's job; this is pure data in → data out.
- * A music ASSET is placed with `insertMusicClip` (chorus entry, fades, beat/bar markers, one
- * music bed); cuts land on bars when the track has a clear downbeat grid.
  */
 import type {
   Asset,
@@ -19,18 +24,26 @@ import type {
   MediaClip,
   Project,
   TextAnimation,
+  TextClip,
   TextStyle,
   TransitionType,
   Us,
   Word,
 } from '../schema.ts'
+import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
+import { editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
 import { clone, OpError } from './errors.ts'
-import { insertMediaClip, insertTextClip } from './insert.ts'
+import { insertMediaClip } from './insert.ts'
+import { movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
 import { insertMusicClip } from './music.ts'
 import { normalizeMainTrack } from './main.ts'
 import { mainTrack, mainTrackLayout, minClipDuration, projectDuration } from './project.ts'
+import { musicGrid, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
+import { hashSeed, seededRng, type Rng } from './seed.ts'
+import { fitMusicToReel } from './style.ts'
+import { placeHookText, placeText, readableTextStyle, removeTexts } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
 
 export interface AutoEditMoment {
@@ -39,13 +52,38 @@ export interface AutoEditMoment {
   start: Us
   end: Us
   role?: 'hook' | 'value' | 'payoff'
+  /** Ranker score (higher = stronger); the strongest later moment gets the hero hold. */
+  score?: number
+}
+
+/** Style-driven, seeded editing decisions (see the module docs). */
+export interface AutoEditCreative {
+  style: EditStyleId
+  seed: number
+  /** Wanted reel length (default 30 s); the ending snaps to a phrase near it. */
+  target?: Us
+  /** Energy 0..1 per entry of `music.beats` (e.g. from the waveform), else a typical arc. */
+  energy?: readonly number[]
+  /** Subject point per asset (0..1 of the frame), from face / saliency analysis. */
+  focus?: Readonly<Record<string, Focus>>
+  /** Hook lines to choose from (the seed picks one); overrides `hookText.text`. */
+  hooks?: readonly string[]
+  /** Short lines shown on the beat across the reel (only without captions). */
+  lines?: readonly string[]
+  /** Closing line; `false` for none; default: one of the style's. */
+  ending?: string | false
+  /** Pack effect refs for the hits (flash + shake on the drop, glow on the hero). */
+  effects?: { flash?: string; shake?: string; glow?: string }
 }
 
 export interface AutoEditPlan {
   moments: readonly AutoEditMoment[]
   /** Look applied to every clip. */
   filter?: FilterRef
-  /** Transition into every `every`-th clip after the hook (default every clip). */
+  /**
+   * Legacy: transition into every `every`-th clip after the hook (default every clip).
+   * With `creative`, only its type is used, as the style's preferred transition.
+   */
   transition?: { type: TransitionType; duration: Us; every?: number }
   music?: {
     /** Existing audio clip to use … */
@@ -82,6 +120,7 @@ export interface AutoEditPlan {
     /** Default: the opening moment's length, 1.5–4 s. */
     duration?: Us
   }
+  creative?: AutoEditCreative
 }
 
 export interface AutoEditStats {
@@ -93,11 +132,24 @@ export interface AutoEditStats {
   musicClipId?: string
   /** Grid the cuts were synced to. */
   beatUnit?: 'beat' | 'bar'
+  /** Creative edits: the style and seed used, and where the ending landed. */
+  style?: EditStyleId
+  seed?: number
+  ending?: 'phrase' | 'bar' | 'beat'
+  transitions?: number
+  /** Kicker lines + ending line added. */
+  lines?: number
 }
 
 const MUSIC_FADE_OUT: Us = 1_200_000
 const HOOK_TEXT_MIN: Us = 1_500_000
 const HOOK_TEXT_MAX: Us = 4_000_000
+const SEC = 1_000_000
+/** Text clips Auto edit adds are named with this prefix (a re-run replaces them). */
+export const AUTO_TEXT_PREFIX = 'Auto edit'
+const HOOK_Y = 480
+const LINE_Y = 1240
+const SPEECH_END_Y = 640
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -146,6 +198,28 @@ const carryOver = (from: MediaClip, to: MediaClip): void => {
   if (!animated) to.transform = clone(t)
 }
 
+/**
+ * Music clips never outlast the picture: the bed starting at 0 is fitted to the reel, other
+ * music clips past the end are trimmed or dropped (a fade-out keeps the trimmed end soft).
+ */
+export function fitMusicToPicture(p: Project, assets: Readonly<Record<string, Asset>>): void {
+  const end = mainTrackLayout(p).at(-1)?.end ?? 0
+  if (end <= 0) return
+  fitMusicToReel(p, assets)
+  for (const t of p.tracks) {
+    if (t.kind !== 'audio' || t.locked) continue
+    t.clips = t.clips.filter((c) => !(c.type === 'audio' && c.role === 'music' && c.start >= end))
+    for (const c of t.clips) {
+      if (c.type !== 'audio' || c.role !== 'music' || c.start + c.duration <= end) continue
+      c.duration = end - c.start
+      c.audio.fadeOut = Math.max(
+        c.audio.fadeOut,
+        Math.min(MUSIC_FADE_OUT, Math.floor(c.duration / 2)),
+      )
+    }
+  }
+}
+
 /** Builds the timeline from `plan`. Throws OpError when no moment can be placed. */
 export function assembleAutoEdit(
   p: Project,
@@ -155,6 +229,9 @@ export function assembleAutoEdit(
   const main = mainTrack(p)
   if (main.locked) throw new OpError('locked', 'The main track is locked')
   const min = minClipDuration(p.settings.fps)
+  const creative = plan.creative
+  const style = creative ? editStyle(creative.style) : undefined
+  const rng = creative ? seededRng((creative.seed ^ hashSeed(creative.style)) >>> 0) : undefined
   const templates = new Map<string, MediaClip>()
   for (const c of main.clips)
     if ((c.type === 'video' || c.type === 'image') && !templates.has(c.assetId))
@@ -162,6 +239,7 @@ export function assembleAutoEdit(
 
   // 1. Main track: the moments, in order.
   main.clips = []
+  const momentOf = new Map<MediaClip, AutoEditMoment>()
   for (const m of plan.moments) {
     const asset = assets[m.assetId]
     if (!asset || asset.kind === 'audio') continue
@@ -181,6 +259,7 @@ export function assembleAutoEdit(
       clip.in = start
       const tpl = templates.get(asset.id)
       if (tpl?.type === 'video') carryOver(tpl, clip)
+      momentOf.set(clip, m)
     } else {
       const clip = insertMediaClip(p, {
         trackId: main.id,
@@ -190,24 +269,33 @@ export function assembleAutoEdit(
       })
       const tpl = templates.get(asset.id)
       if (tpl) carryOver(tpl, clip)
-      clip.autoMotion = tpl?.autoMotion !== 'none' && tpl ? tpl.autoMotion : 'zoomIn'
+      // Creative edits move photos with keyframes chosen per shot (below).
+      clip.autoMotion = creative
+        ? 'none'
+        : tpl?.autoMotion !== 'none' && tpl
+          ? tpl.autoMotion
+          : 'zoomIn'
+      momentOf.set(clip, m)
     }
   }
   if (!main.clips.length) throw new OpError('empty', 'None of the chosen moments could be placed')
 
-  // 2. Look: filter + transitions.
-  main.clips.forEach((c, i) => {
-    if (c.type !== 'video' && c.type !== 'image') return
-    if (plan.filter) c.filter = clone(plan.filter)
+  // 2. Look: one grade for the whole reel (+ legacy transitions).
+  const mediaMain = (): MediaClip[] =>
+    main.clips.filter((c): c is MediaClip => c.type === 'video' || c.type === 'image')
+  const grade = plan.filter ?? (creative ? mediaMain().find((c) => c.filter)?.filter : undefined)
+  mediaMain().forEach((c, i) => {
+    if (grade) c.filter = clone(grade)
+    else if (creative) delete c.filter
     delete c.transitionIn
     const t = plan.transition
     // The hook → first moment cut stays hard: it is the beat the viewer is hooked on.
-    if (t && i >= 2 && (i - 1) % Math.max(1, t.every ?? 1) === 0)
+    if (!creative && t && i >= 2 && (i - 1) % Math.max(1, t.every ?? 1) === 0)
       c.transitionIn = { type: t.type, duration: t.duration }
   })
   normalizeMainTrack(p)
 
-  // 3. Music at 0, cuts on the beat.
+  // 3. Music at 0.
   let musicClip: AudioClip | undefined
   let beatSynced = false
   const music = plan.music
@@ -217,21 +305,36 @@ export function assembleAutoEdit(
         for (const c of t.clips) if (c.id === music.clipId && c.type === 'audio') musicClip = c
       if (!musicClip) throw new OpError('no_music', 'The music clip was removed')
     } else if (music.asset) {
+      const total = music.asset.duration ?? 0
+      const from = music.in ?? music.asset.music?.section?.start ?? 0
       musicClip = insertMusicClip(p, {
         asset: music.asset,
         ...(music.in !== undefined ? { sourceStart: music.in } : {}),
+        // Creative timing needs the music that follows (the picture is fitted to it later).
+        ...(creative && total > 0
+          ? {
+              length: Math.max(
+                total - Math.min(from, total),
+                Math.min(total, creative.target ?? 30 * SEC),
+              ),
+            }
+          : {}),
         duck: music.duck ?? false,
         ...(music.beats ? { beats: music.beats } : {}),
         ...(music.downbeats ? { downbeats: music.downbeats } : {}),
       })
     }
   }
+  const speech =
+    !!plan.captions &&
+    Object.values(plan.captions.transcripts).some((w) => w.some((x) => !x.filler))
   let beatUnit: AutoEditStats['beatUnit']
+  let timeline: { beats: Us[]; downbeats: Us[]; energy?: number[]; end?: Us } | undefined
   if (musicClip && music) {
     if (music.clipId) {
       const assetDur = assets[musicClip.assetId]?.duration ?? musicClip.in + musicClip.duration
-      const full = Math.round(Math.max(0, assetDur - (music.in ?? musicClip.in)) / musicClip.speed)
       if (music.in !== undefined) musicClip.in = Math.max(0, Math.min(music.in, assetDur - min))
+      const full = Math.round(Math.max(0, assetDur - musicClip.in) / musicClip.speed)
       musicClip.start = 0
       musicClip.duration = Math.max(min, Math.min(full || musicClip.duration, assetDur))
     }
@@ -242,25 +345,92 @@ export function assembleAutoEdit(
     if (owner)
       owner.clips = owner.clips.filter((c) => c === musicClip || c.start >= musicClip!.duration)
     if (music.beats?.length) {
-      const toTimeline = (src: readonly Us[]): Us[] =>
+      const mc = musicClip
+      const toTimeline = (src: readonly Us[]): Array<{ t: Us; i: number }> =>
         src
-          .map((b) => sourceToTimeline(musicClip!, b))
-          .filter((t): t is Us => t !== undefined && t > 0)
-          .map(Math.round)
-      const beats = toTimeline(music.beats)
-      if (beats.length) {
-        const opts = musicSyncOptions(music.every ?? 1, beats, toTimeline(music.downbeats ?? []))
+          .map((b, i) => ({ t: sourceToTimeline(mc, b), i }))
+          .filter((x): x is { t: Us; i: number } => x.t !== undefined && x.t > 0)
+          .map((x) => ({ t: Math.round(x.t), i: x.i }))
+      const mapped = toTimeline(music.beats)
+      const downs = toTimeline(music.downbeats ?? []).map((x) => x.t)
+      const energy = creative?.energy
+      timeline = {
+        beats: mapped.map((x) => x.t),
+        downbeats: downs,
+        ...(energy?.length === music.beats.length
+          ? { energy: mapped.map((x) => energy[x.i] ?? 0.5) }
+          : {}),
+        end: musicClip.duration,
+      }
+      const beats = timeline.beats
+      // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
+      if (beats.length && (!creative || speech)) {
+        const opts = musicSyncOptions(music.every ?? 1, beats, downs)
         syncToBeats(p, beats, opts)
         beatSynced = true
         beatUnit = opts.unit ?? 'beat'
       }
-    }
-    const total = mainTrackLayout(p).at(-1)?.end ?? 0
-    if (musicClip.duration > total) musicClip.duration = Math.max(min, total)
-    musicClip.audio.fadeOut = Math.min(MUSIC_FADE_OUT, Math.floor(musicClip.duration / 2))
+    } else timeline = { beats: [], downbeats: [], end: musicClip.duration }
   }
 
-  // 4. Captions through the final cuts.
+  // 4. Creative timing: shots planned on the music (or a virtual grid at the style's tempo).
+  let ending: AutoEditStats['ending']
+  let transitions = 0
+  let grid: MusicGrid | undefined
+  const punched = new Set<MediaClip>()
+  let hero: MediaClip | undefined
+  let drop: MediaClip | undefined
+  if (creative && style && rng) {
+    const target = creative.target ?? 30 * SEC
+    const clips = mediaMain()
+    const length = clips.reduce((n, c) => n + c.duration, 0)
+    grid = musicGrid(
+      {
+        ...(timeline?.beats.length ? { beats: timeline.beats } : {}),
+        ...(timeline?.downbeats.length && timeline.beats.length
+          ? hasClearDownbeats(timeline.beats, timeline.downbeats)
+            ? { downbeats: timeline.downbeats }
+            : {}
+          : {}),
+        ...(timeline?.energy ? { energy: timeline.energy } : {}),
+        ...(timeline?.end !== undefined ? { end: timeline.end } : {}),
+        length: speech ? length : Math.min(target, Math.max(length, target * 0.5)),
+      },
+      style,
+    )
+    if (!speech) {
+      const r = planCreative(p, clips, grid, style, rng, assets, momentOf, target)
+      ending = r.ending
+      beatSynced = !grid.synthetic
+      beatUnit = 'beat'
+      for (const c of r.punched) punched.add(c)
+      hero = r.hero
+      drop = r.drop
+    } else {
+      ending = endOnBar(p, grid)
+    }
+    transitions = placeTransitions(
+      p,
+      grid,
+      style,
+      rng,
+      plan.transition?.type,
+      punched,
+      speech,
+      assets,
+    )
+  }
+
+  // 5. The music ends exactly with the picture (never longer), fading out.
+  if (musicClip) {
+    const total = mainTrackLayout(p).at(-1)?.end ?? 0
+    if (musicClip.duration > total) musicClip.duration = Math.max(min, total)
+    const fade = creative && grid ? Math.min(MUSIC_FADE_OUT, grid.beat * 3) : MUSIC_FADE_OUT
+    musicClip.audio.fadeOut = Math.min(fade, Math.floor(musicClip.duration / 2))
+  }
+  fitMusicToPicture(p, assets)
+
+  // 6. Captions through the final cuts.
   let captionWords = 0
   if (plan.captions) {
     const words = Object.values(plan.captions.transcripts).reduce((n, w) => n + w.length, 0)
@@ -273,39 +443,80 @@ export function assembleAutoEdit(
     }
   }
 
-  // 5. Hook text over the opening moment.
+  // 7. Motion and effects.
+  if (creative && style && rng && grid) {
+    moveShots(p, grid, style, rng, assets, creative.focus ?? {}, punched, hero, drop)
+    addHits(p, style, creative.effects ?? {}, hero, drop)
+  }
+
+  // 8. Text: hook over the opening (replacing an earlier hook), lines, ending.
+  removeTexts(p, (c) => c.name?.startsWith(AUTO_TEXT_PREFIX) ?? false)
   let hookText = false
+  let lines = 0
   const h = plan.hookText
-  if (h && h.text.trim()) {
-    const first = mainTrackLayout(p)[0]
-    const opening = first ? first.end - first.start : HOOK_TEXT_MAX
-    const duration = Math.max(
-      min,
-      Math.min(
-        h.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(HOOK_TEXT_MAX, opening)),
-        projectDuration(p),
-      ),
-    )
-    const clip = insertTextClip(p, {
-      at: 0,
-      duration,
-      text: h.text.trim(),
-      ...(h.style ? { style: h.style } : {}),
-      ...(h.presetRef !== undefined ? { presetRef: h.presetRef } : {}),
+  const hooks = (creative?.hooks ?? []).map((s) => s.trim()).filter(Boolean)
+  const hookLine = hooks.length ? hooks[(creative?.seed ?? 0) % hooks.length]! : h?.text.trim()
+  const layout = mainTrackLayout(p)
+  const cutAt = (i: number): Us => {
+    const e = layout[i]
+    return e ? e.start + e.overlap / 2 : (layout.at(-1)?.end ?? 0)
+  }
+  const reelEnd = layout.at(-1)?.end ?? projectDuration(p)
+  const textStyle = (scale: number): Partial<TextStyle> => {
+    const base = h?.style ?? {}
+    return readableTextStyle({
+      ...base,
+      ...(scale !== 1 ? { fontSize: Math.round((base.fontSize ?? 72) * scale) } : {}),
     })
-    // Upper third: captions sit lower, faces usually in the middle.
-    clip.transform.y.value = 480
-    if (h.animationIn)
+  }
+  const animate = (clip: TextClip): void => {
+    if (h?.animationIn)
       clip.animationIn = {
         ...h.animationIn,
-        duration: Math.min(h.animationIn.duration, Math.floor(duration / 2)),
+        duration: Math.min(h.animationIn.duration, Math.floor(clip.duration / 2)),
       }
-    if (h.animationOut)
+    if (h?.animationOut)
       clip.animationOut = {
         ...h.animationOut,
-        duration: Math.min(h.animationOut.duration, Math.floor(duration / 2)),
+        duration: Math.min(h.animationOut.duration, Math.floor(clip.duration / 2)),
       }
+  }
+  if (hookLine) {
+    const opening = layout.length > 1 ? cutAt(1) : HOOK_TEXT_MAX
+    const max = creative && style ? style.hookMax : HOOK_TEXT_MAX
+    const duration = Math.max(
+      min,
+      Math.min(h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening)), reelEnd),
+    )
+    const clip = placeHookText(p, {
+      at: 0,
+      duration,
+      text: hookLine,
+      style: creative ? textStyle(1) : (h?.style ?? {}),
+      ...(h?.presetRef !== undefined ? { presetRef: h.presetRef } : {}),
+    })
+    clip.name = `${AUTO_TEXT_PREFIX} · hook`
+    // Upper third: captions sit lower, faces usually in the middle.
+    clip.transform.y.value = HOOK_Y
+    animate(clip)
     hookText = true
+  }
+  if (creative && style && rng && grid) {
+    lines = placeLines(p, {
+      style,
+      rng,
+      grid,
+      cutAt,
+      layout: layout.length,
+      reelEnd,
+      speech,
+      lines: (creative.lines ?? []).filter((l) => l.trim() && l.trim() !== hookLine),
+      ending:
+        creative.ending === false ? undefined : creative.ending?.trim() || rng.pick(style.endings),
+      textStyle,
+      animate,
+      presetRef: h?.presetRef,
+    })
   }
 
   return {
@@ -316,5 +527,459 @@ export function assembleAutoEdit(
     hookText,
     ...(musicClip ? { musicClipId: musicClip.id } : {}),
     ...(beatUnit ? { beatUnit } : {}),
+    ...(creative ? { style: creative.style, seed: creative.seed, transitions, lines } : {}),
+    ...(ending ? { ending } : {}),
   }
+}
+
+/* ------------------------------------------------------------------ creative timing */
+
+/** Seconds a video moment can still play from its in-point. */
+const sourceLeft = (c: MediaClip, assets: Readonly<Record<string, Asset>>): Us | undefined => {
+  if (c.type !== 'video') return undefined
+  const total = assets[c.assetId]?.duration
+  if (!total) return c.duration
+  return Math.max(0, Math.floor((total - c.in) / c.speed))
+}
+
+/** The strongest later moment (by score; else ~60 % through the reel). */
+const heroIndex = (
+  clips: readonly MediaClip[],
+  momentOf: Map<MediaClip, AutoEditMoment>,
+): number => {
+  if (clips.length < 3) return -1
+  let best = -1
+  let bestScore = -Infinity
+  clips.forEach((c, i) => {
+    const s = momentOf.get(c)?.score
+    if (i > 0 && s !== undefined && s > bestScore) {
+      best = i
+      bestScore = s
+    }
+  })
+  return best >= 0 ? best : Math.max(1, Math.round((clips.length - 1) * 0.6))
+}
+
+function planCreative(
+  p: Project,
+  clips: MediaClip[],
+  grid: MusicGrid,
+  style: EditStyle,
+  rng: Rng,
+  assets: Readonly<Record<string, Asset>>,
+  momentOf: Map<MediaClip, AutoEditMoment>,
+  target: Us,
+): {
+  ending: 'phrase' | 'bar' | 'beat'
+  punched: MediaClip[]
+  hero: MediaClip | undefined
+  drop: MediaClip | undefined
+} {
+  const main = mainTrack(p)
+  const heroAt = heroIndex(clips, momentOf)
+  const requests: ShotRequest[] = clips.map((c, i) => {
+    const left = sourceLeft(c, assets)
+    return {
+      ...(left !== undefined ? { maxLen: left } : {}),
+      hero: i === heroAt,
+      canPunch: true,
+    }
+  })
+  const photos = clips.filter((c) => c.type === 'image').length
+  // Few photos: hold each long enough to feel like a reel, not a flicker.
+  const minTotal = Math.min(target, photos * ((style.minShot + style.maxShot) / 2) * 0.8)
+  const plan = planShots(requests, grid, style, rng, { target, minTotal })
+  const min = minClipDuration(p.settings.fps)
+  const out: MediaClip[] = []
+  const punched: MediaClip[] = []
+  let drop: MediaClip | undefined
+  let dropRise = 0.15
+  let prevEnergy: number | undefined
+  for (const shot of plan.shots) {
+    const c = clips[shot.index]!
+    const pieces: Array<[Us, Us]> =
+      shot.split !== undefined
+        ? [
+            [shot.start, shot.split],
+            [shot.split, shot.end],
+          ]
+        : [[shot.start, shot.end]]
+    pieces.forEach(([a, b], k) => {
+      const piece = k === 0 ? c : { ...clone(c), id: newId('c_') }
+      piece.duration = Math.max(min, b - a)
+      if (k > 0) {
+        if (piece.type === 'video') piece.in = c.in + Math.round((a - shot.start) * c.speed)
+        punched.push(piece)
+      }
+      out.push(piece)
+    })
+    // The drop: the biggest rise in energy at a cut.
+    if (prevEnergy !== undefined && shot.energy - prevEnergy > dropRise) {
+      dropRise = shot.energy - prevEnergy
+      drop = c
+    }
+    prevEnergy = shot.energy
+  }
+  if (!drop && style.dropHit) {
+    // No measured rise: hit the first phrase after the hook.
+    const at = plan.shots.find((s, i) => i > 0 && grid.phrases.has(s.from))
+    if (at) drop = clips[at.index]
+  }
+  main.clips = out
+  normalizeMainTrack(p)
+  return {
+    ending: plan.ending,
+    punched,
+    hero: heroAt >= 0 && plan.shots.some((s) => s.index === heroAt) ? clips[heroAt] : undefined,
+    drop,
+  }
+}
+
+/** Talking footage: trims the last clip back to a bar so the music ends on one. */
+function endOnBar(p: Project, grid: MusicGrid): 'bar' | 'beat' {
+  const layout = mainTrackLayout(p)
+  const last = layout.at(-1)
+  if (!last) return 'beat'
+  const min = minClipDuration(p.settings.fps)
+  const bars = [...grid.bars].map((i) => grid.times[i]!).toSorted((a, b) => b - a)
+  const bar = bars.find((t) => t <= last.end && t - last.start >= Math.max(min, 600_000))
+  if (bar === undefined || last.end - bar > 2 * grid.beat * 4) return 'beat'
+  if (bar < last.end) last.clip.duration = bar - last.start
+  normalizeMainTrack(p)
+  return 'bar'
+}
+
+const TRANSITION_MIN: Us = 100_000
+
+/**
+ * A few purposeful transitions: only at phrase boundaries, bars where the energy changes,
+ * and the hero's entrance; never on the hook cut or a punch-in; at most one per
+ * `style.transitions.every` cuts. Transition midpoints land on the cut (the beat).
+ */
+function placeTransitions(
+  p: Project,
+  grid: MusicGrid,
+  style: EditStyle,
+  rng: Rng,
+  preferred: TransitionType | undefined,
+  punched: ReadonlySet<MediaClip>,
+  speech: boolean,
+  assets: Readonly<Record<string, Asset>>,
+): number {
+  const layout = mainTrackLayout(p)
+  if (layout.length < 3) return 0
+  const T = grid.times
+  const indexOf = (t: Us): number => {
+    let best = -1
+    for (let i = 0; i < T.length; i++)
+      if (Math.abs(T[i]! - t) <= 30_000) {
+        best = i
+        break
+      }
+    return best
+  }
+  const cand: Array<{ k: number; score: number; rise: number }> = []
+  for (let k = 2; k < layout.length; k++) {
+    const e = layout[k]!
+    if (punched.has(e.clip)) continue
+    const gi = indexOf(e.start)
+    let score = 0
+    let rise = 0
+    if (gi >= 0) {
+      if (grid.phrases.has(gi)) score += 3
+      else if (grid.bars.has(gi)) score += 1
+      const before = grid.energy.slice(Math.max(0, gi - 4), gi)
+      const after = grid.energy.slice(gi, gi + 4)
+      const mean = (xs: number[]): number =>
+        xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0.5
+      rise = mean(after) - mean(before)
+      if (Math.abs(rise) >= 0.2) score += 2
+    } else if (speech) score += 1
+    if (score >= 2 || (speech && score >= 1))
+      cand.push({ k, score: score + rng.next() * 0.5, rise })
+  }
+  const max = Math.min(
+    style.transitions.max,
+    Math.floor((layout.length - 1) / style.transitions.every),
+    speech ? 1 : Infinity,
+  )
+  const chosen: typeof cand = []
+  for (const c of cand.toSorted((a, b) => b.score - a.score)) {
+    if (chosen.length >= max) break
+    if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
+    chosen.push(c)
+  }
+  if (!chosen.length) return 0
+  const palette = [
+    ...new Set([
+      ...(preferred && style.transitions.types.length && styleAccepts(style, preferred)
+        ? [preferred]
+        : []),
+      ...style.transitions.types,
+    ]),
+  ]
+  let prevType: TransitionType | undefined
+  const types = new Map<number, TransitionType>()
+  for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
+    // Energetic rises get the punchiest move; otherwise vary, never the same twice running.
+    let type: TransitionType =
+      c.rise >= 0.2 && style.id === 'energetic'
+        ? (palette.find((t) => t === 'zoomin' || t === 'flash') ?? palette[0]!)
+        : rng.pick(palette.slice(0, 3))
+    if (type === prevType && palette.length > 1) type = palette.find((t) => t !== prevType)!
+    types.set(c.k, type)
+    prevType = type
+  }
+  // Cuts (visible) stay where they are: each transition is centred on its cut.
+  const cuts = layout.map((e, i) => (i === 0 ? 0 : e.start + e.overlap / 2))
+  const end = layout.at(-1)!.end
+  const shots = cuts.map((c, i) => (cuts[i + 1] ?? end) - c)
+  const ov = layout.map((_, k) => {
+    const type = types.get(k)
+    if (!type) return 0
+    const d = Math.min(
+      style.transitions.duration,
+      0.45 * shots[k - 1]!,
+      0.45 * shots[k]!,
+      grid.beat * 2,
+    )
+    return d >= TRANSITION_MIN ? Math.round(d / 2) * 2 : 0
+  })
+  // A video only stretches as far as its source allows: else that cut stays hard.
+  layout.forEach((e, k) => {
+    const c = e.clip
+    const total = c.type === 'video' ? assets[c.assetId]?.duration : undefined
+    if (total === undefined) return
+    const fits = (): boolean =>
+      c.in + (shots[k]! + ov[k]! / 2 + (ov[k + 1] ?? 0) / 2) * c.speed <= total
+    if (!fits() && ov[k + 1]) ov[k + 1] = 0
+    if (!fits()) ov[k] = 0
+  })
+  let n = 0
+  layout.forEach((e, k) => {
+    const c = e.clip
+    c.duration = Math.round(shots[k]! + ov[k]! / 2 + (ov[k + 1] ?? 0) / 2)
+    if (ov[k]) {
+      c.transitionIn = { type: types.get(k)!, duration: ov[k]! }
+      n++
+    } else delete c.transitionIn
+  })
+  normalizeMainTrack(p)
+  return n
+}
+
+/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
+const styleAccepts = (style: EditStyle, t: TransitionType): boolean => {
+  const fast: TransitionType[] = ['whip', 'flash', 'glitch', 'spin', 'zoomin']
+  const soft: TransitionType[] = [
+    'fade',
+    'fadeblack',
+    'fadewhite',
+    'dissolve',
+    'hblur',
+    'smoothup',
+    'smoothleft',
+    'smoothright',
+    'smoothdown',
+  ]
+  return style.id === 'energetic' ? fast.includes(t) : soft.includes(t)
+}
+
+/* ------------------------------------------------------------------ motion + effects */
+
+function moveShots(
+  p: Project,
+  grid: MusicGrid,
+  style: EditStyle,
+  rng: Rng,
+  assets: Readonly<Record<string, Asset>>,
+  focus: Readonly<Record<string, Focus>>,
+  punched: ReadonlySet<MediaClip>,
+  hero: MediaClip | undefined,
+  drop: MediaClip | undefined,
+): void {
+  const layout = mainTrackLayout(p)
+  let prev: PhotoMove | undefined
+  let prev2: PhotoMove | undefined
+  const bars = [...grid.bars].map((i) => grid.times[i]!)
+  for (const e of layout) {
+    const c = e.clip
+    const secs = c.duration / SEC
+    const zoom = Math.max(
+      style.motion.zoomMin,
+      Math.min(style.motion.zoomMax, style.motion.zoomRate * secs),
+    )
+    const travel = Math.min(320, style.motion.panRate * secs)
+    // A downbeat inside the shot (not at its edges) for an occasional punch-in.
+    const inner = bars.filter(
+      (t) => t - e.start > c.duration * 0.3 && e.end - t > c.duration * 0.25,
+    )
+    const punchAt =
+      inner.length && (c === drop || rng.chance(style.motion.punch))
+        ? inner[0]! - e.start
+        : undefined
+    if (c.type === 'video') {
+      // Videos keep their own motion; energetic edits punch in on a downbeat.
+      const t = c.transform
+      if (punchAt !== undefined && !t.scale.keyframes.length && !t.x.keyframes.length) {
+        const s = t.scale.value
+        t.scale.keyframes = [
+          { t: 0, value: s, easing: 'linear' },
+          { t: Math.round(punchAt), value: s, easing: 'hold' },
+          {
+            t: Math.round(punchAt) + 90_000,
+            value: Math.round(s * 1.08 * 1000) / 1000,
+            easing: 'easeOut',
+          },
+        ]
+        c.autoZoom = { intensity: 0.25 }
+      }
+      prev2 = prev
+      prev = undefined
+      continue
+    }
+    const asset = assets[c.assetId]
+    const f = focus[c.assetId]
+    let move: PhotoMove
+    if (punched.has(c)) move = 'still'
+    else {
+      const fitting = movesFor(asset?.width, asset?.height, f)
+      const order: PhotoMove[] = c === hero ? ['in', ...fitting] : fitting
+      const fresh = [...new Set(order)].filter((m) => m !== prev && m !== prev2)
+      const allowed = fresh.length ? fresh : order.filter((m) => m !== prev)
+      // Seeded, weighted toward the move that suits the photo best.
+      const weights = [0.5, 0.3, 0.15, 0.05]
+      let x = rng.next() * allowed.reduce((a, _, k) => a + (weights[k] ?? 0.05), 0)
+      move = allowed.find((_, k) => (x -= weights[k] ?? 0.05) < 0) ?? allowed[0] ?? 'still'
+    }
+    const motion = photoMotion({
+      move,
+      duration: c.duration,
+      ...(asset?.width ? { width: asset.width } : {}),
+      ...(asset?.height ? { height: asset.height } : {}),
+      ...(f ? { focus: f } : {}),
+      zoom: c === hero ? zoom * 0.8 : zoom,
+      travel,
+      easing: style.motion.easing,
+      // The second half of a punch-in double cut starts tighter.
+      ...(punched.has(c) ? { base: 1 + Math.max(0.12, zoom) } : {}),
+      ...(punchAt !== undefined && move !== 'still' && c.fit === 'cover' ? { punchAt } : {}),
+    })
+    if (c.fit !== 'cover') {
+      // Contain/fill frames show their edges anyway: zoom only, centred.
+      c.transform.scale.keyframes = motion.scale
+    } else {
+      c.transform.scale.keyframes = motion.scale
+      c.transform.x.keyframes = motion.x
+      c.transform.y.keyframes = motion.y
+      c.transform.x.value = 540
+      c.transform.y.value = 960
+    }
+    c.transform.scale.value = motion.scale[0]!.value
+    c.autoMotion = 'none'
+    prev2 = prev
+    prev = move
+  }
+}
+
+function addHits(
+  p: Project,
+  style: EditStyle,
+  refs: NonNullable<AutoEditCreative['effects']>,
+  hero: MediaClip | undefined,
+  drop: MediaClip | undefined,
+): void {
+  const layout = mainTrackLayout(p)
+  const fx = (c: MediaClip, ref: string, start: Us, duration: Us | undefined, intensity: number) =>
+    c.effects.push({
+      id: newId('e_'),
+      ref,
+      start,
+      ...(duration !== undefined ? { duration: Math.min(duration, c.duration - start) } : {}),
+      intensity,
+    })
+  if (style.dropHit && drop) {
+    const e = layout.find((x) => x.clip === drop)
+    if (e) {
+      const at = Math.round(e.overlap / 2)
+      if (refs.flash) fx(drop, refs.flash, at, 220_000, 0.8)
+      if (refs.shake) fx(drop, refs.shake, at, 450_000, 0.6)
+    }
+  }
+  if (style.heroGlow && hero && refs.glow) fx(hero, refs.glow, 0, undefined, 0.45)
+}
+
+/* ------------------------------------------------------------------ text */
+
+function placeLines(
+  p: Project,
+  o: {
+    style: EditStyle
+    rng: Rng
+    grid: MusicGrid
+    cutAt: (i: number) => Us
+    layout: number
+    reelEnd: Us
+    speech: boolean
+    lines: readonly string[]
+    ending: string | undefined
+    textStyle: (scale: number) => Partial<TextStyle>
+    animate: (c: TextClip) => void
+    presetRef: string | undefined
+  },
+): number {
+  let n = 0
+  const add = (text: string, at: Us, end: Us, y: number, scale: number, name: string): void => {
+    const clip = placeText(
+      p,
+      {
+        at,
+        duration: end - at,
+        text,
+        style: o.textStyle(scale),
+        ...(o.presetRef !== undefined ? { presetRef: o.presetRef } : {}),
+      },
+      { mode: 'avoid', minDuration: Math.min(800_000, end - at), latest: end },
+    )
+    if (!clip) return
+    clip.name = `${AUTO_TEXT_PREFIX} · ${name}`
+    clip.transform.y.value = y
+    o.animate(clip)
+    n++
+  }
+  // Kickers: on phrase / bar cuts after the hook, never on the closing shot; captions win.
+  if (!o.speech && o.lines.length && o.style.kickers > 0) {
+    const T = o.grid.times
+    const onGrid = (t: Us, set: ReadonlySet<number>): boolean =>
+      [...set].some((i) => Math.abs(T[i]! - t) <= 30_000)
+    const slots: number[] = []
+    // Leave a shot of breathing room before the ending line and between lines.
+    for (let i = 2; i < o.layout - 2; i++) {
+      const t = o.cutAt(i)
+      const len = o.cutAt(i + 1) - t
+      if (len < 700_000) continue
+      if (onGrid(t, o.grid.phrases) || onGrid(t, o.grid.bars)) slots.push(i)
+    }
+    const picks: number[] = []
+    for (const i of o.rng.shuffle(slots)) {
+      if (picks.length >= Math.min(o.style.kickers, o.lines.length)) break
+      if (picks.every((j) => Math.abs(i - j) >= 2)) picks.push(i)
+    }
+    picks.sort((a, b) => a - b)
+    picks.forEach((i, k) => {
+      const at = o.cutAt(i)
+      const end = Math.min(o.cutAt(i + 1), at + 2_400_000)
+      add(o.lines[k]!.trim(), at, end, LINE_Y, 0.72, 'line')
+    })
+  }
+  // Ending line over the closing shot (from its start, or a beat in on long holds).
+  if (o.ending && o.layout >= 2) {
+    const start = o.cutAt(o.layout - 1)
+    const len = o.reelEnd - start
+    if (len >= 900_000) {
+      const at = len > 2_000_000 ? start + Math.min(o.grid.beat, 600_000) : start
+      add(o.ending, at, o.reelEnd, o.speech ? SPEECH_END_Y : LINE_Y, 0.82, 'end')
+    }
+  }
+  return n
 }
