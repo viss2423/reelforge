@@ -723,7 +723,7 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
 }
 
 /** Words that name a text on the reel (not the captions). */
-const TEXT_NOUN = String.raw`(?:text|title|heading|headline|hook text|line|words|end card|outro text|intro text|caption)`
+const TEXT_NOUN = String.raw`(?:text|title|heading|headline|hook text|line|words|end card|outro text|intro text|caption|writing|wording|lettering)`
 /** The words to show, in quotes. */
 const QUOTED = /["“”«»]([^"“”«»]{1,80})["“”«»]|(?<=^|\s)[‘']([^‘’']{1,80})[’'](?=$|\s|[.,!?])/
 /** A place for a text: at the start / end of the reel, at the top / bottom of the screen. */
@@ -731,7 +731,8 @@ const PLACE =
   /\s*\b(?:at|to|in|on|for|near)\s+the\s+(?:very\s+)?(start|beginning|front|opening|intro|end|ending|outro|finish|top|bottom|middle|center|centre)(?:\s+of\s+the\s+(?:reel|video|screen))?\b/i
 const ADD_VERB = String.raw`(?:add|write|insert|type|put|place|stick|show|display|include|have|want|need)`
 const MOVE_VERB = /\b(move|put|place|shift|bring|drag|position|push|raise|lower)\b/
-const REMOVE_TEXT_VERB = /\b(remove|delete|drop|get rid of|take out|take off|lose|hide|clear)\b/
+const REMOVE_TEXT_VERB =
+  /\b(remove|delete|drop|get rid of|take out|take off|take (\w+ ){0,3}away|take away|lose|hide|clear|^(please )?(no|without)|(do ?n'?t|do not) (want|need|like))\b/
 
 /**
  * Asks about text on the reel, read on the request as typed: add a text ("add text
