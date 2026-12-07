@@ -7,18 +7,27 @@ import { llmStatus, warmLlm } from '../../ai/llm/index.ts'
 import { findDfnModel } from '../../ai/denoise/infer.ts'
 import { findShotModel } from '../../ai/shots/transnet.ts'
 import { findParakeet, warmParakeet } from '../../ai/transcribe/parakeet.ts'
+import { buildHostProfile, describeGpu } from '../../host.ts'
 import { activeHwDecode, hwDecodeDisabled } from '../../media/hwdecode.ts'
 import type { AppDeps } from '../deps.ts'
 
 export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   app.get('/api/system', async () => {
     const { tools, paths, queue, packs } = deps
-    const [disk, tailscale] = await Promise.all([
+    const [disk, tailscale, host] = await Promise.all([
       statfs(paths.root).then(
         (s) => ({ free: s.bavail * s.bsize, total: s.blocks * s.bsize }),
         () => null,
       ),
       deps.tailscale?.() ?? Promise.resolve(null),
+      buildHostProfile({
+        paths,
+        tools,
+        gpuEncodeConcurrency: queue.stats()['gpu-encode'].limit,
+      }).catch((err: unknown) => {
+        deps.log.warn({ err }, 'host profile failed')
+        return null
+      }),
     ])
     const cpus = os.cpus()
     return {
@@ -32,6 +41,9 @@ export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       uptime: Math.round(process.uptime()),
       cpu: { model: cpus[0]?.model.trim() ?? 'unknown', threads: tools.cpuThreads },
       memory: { total: os.totalmem(), free: os.freemem(), rss: process.memoryUsage.rss() },
+      gpu: host?.gpus?.length ? host.gpus.map(describeGpu).join(' · ') : null,
+      // What runs where on this machine, and why (Settings → Diagnostics → Host profile).
+      host,
       disk,
       toolchain: {
         ffmpeg: tools.ffmpeg,

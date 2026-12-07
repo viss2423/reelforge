@@ -71,6 +71,32 @@ export const buildCandidates = (host: HostInfo, forced?: WhisperBuild): BuildCan
   return forced ? list.filter((c) => c.build === forced) : list
 }
 
+/**
+ * Why `build` was installed on `host`, for the setup summary and Settings → Diagnostics.
+ * On an AMD or Intel GPU there is no CUDA, and upstream publishes no Windows Vulkan
+ * whisper-cli, so the CPU build is the right one: GPU speech recognition still happens
+ * through FFmpeg's whisper filter (Vulkan) and Parakeet runs on the CPU.
+ */
+export const whisperBuildReason = (
+  host: HostInfo,
+  build: WhisperBuild,
+  forced?: WhisperBuild,
+): string => {
+  if (forced) return `--whisper-build ${forced}`
+  if (build === 'cuda') return 'NVIDIA GPU found (nvidia-smi): CUDA build'
+  if (build === 'vulkan') return 'Vulkan runtime found: Vulkan build'
+  if (host.cpuOnly) return '--cpu-only: CPU build'
+  const why =
+    host.platform !== 'win32'
+      ? `upstream publishes CPU builds only for ${host.platform}`
+      : host.hasNvidia
+        ? 'no CUDA build in the release'
+        : host.hasVulkan
+          ? 'no NVIDIA GPU (no CUDA) and upstream publishes no Windows Vulkan build'
+          : 'no NVIDIA GPU and no Vulkan runtime'
+  return `${why}: ${build === 'blas' ? 'OpenBLAS' : 'CPU (AVX2/AVX-512)'} build — GPU speech runs through FFmpeg's whisper filter, Parakeet on the CPU`
+}
+
 /** Nightly tag referenced by a stable release body ("**Nightly build:** [b5454](…)"). */
 export const nightlyTagFromBody = (body: string | null | undefined): string | undefined =>
   /Nightly build:\**\s*\[(b\d+)\]/i.exec(body ?? '')?.[1]
@@ -200,6 +226,9 @@ export interface InstallWhisperResult {
   status: 'installed' | 'cached' | 'kept-offline' | 'unsupported'
   detail: string
   path?: string
+  build?: WhisperBuild
+  /** Why this build (`whisperBuildReason`). */
+  reason?: string
 }
 
 /** Install or update whisper.cpp into `<data>/bin/whisper`. */
@@ -233,6 +262,8 @@ export const installWhisper = async (
         status: 'kept-offline',
         detail: `${installed.version} ${installed.build} (release check failed: ${(err as Error).message})`,
         path: path.join(binDir, WHISPER_EXE),
+        build: installed.build,
+        reason: whisperBuildReason(host, installed.build, opts.build),
       }
     }
     throw err
@@ -250,6 +281,8 @@ export const installWhisper = async (
       status: 'cached',
       detail: `${installed.version} (${installed.build})`,
       path: path.join(binDir, WHISPER_EXE),
+      build: installed.build,
+      reason: whisperBuildReason(host, installed.build, opts.build),
     }
   }
 
@@ -313,5 +346,7 @@ export const installWhisper = async (
     status: 'installed',
     detail: `${resolved.version} (${resolved.build}, ${resolved.asset.name})`,
     path: path.join(binDir, WHISPER_EXE),
+    build: resolved.build,
+    reason: whisperBuildReason(host, resolved.build, opts.build),
   }
 }

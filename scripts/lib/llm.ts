@@ -18,6 +18,7 @@ import { execFile } from 'node:child_process'
 import { windowsStartHint } from './checks.ts'
 import { promisify } from 'node:util'
 import { download } from './download.ts'
+import { recommendLlmModel, type GpuDevice } from './hardware.ts'
 import type { PinnedFile } from './manifest.ts'
 
 const run = promisify(execFile)
@@ -146,7 +147,64 @@ export const LLM_MODELS: readonly LlmModel[] = [
   },
 ]
 
+/** The model of the 16 GB shared-memory host the defaults were tuned on (and the fallback). */
 export const DEFAULT_LLM_MODEL = 'qwen3.5-4b-mtp'
+
+export interface LlmModelChoice {
+  model: LlmModel
+  /** What this host would get with nothing installed (`recommendLlmModel`). */
+  recommended: LlmModel
+  reason: string
+}
+
+const byId = (id: string): LlmModel | undefined => LLM_MODELS.find((m) => m.id === id)
+
+/**
+ * The model `pnpm bootstrap` installs: `--llm-model` when given; else the model already
+ * active in default.json (a re-run never swaps a model the owner has, it only says what it
+ * would recommend); else the recommendation for this host's RAM and GPUs.
+ */
+export const chooseLlmModel = (o: {
+  requested?: string | undefined
+  /** File name from `<data>/models/llm/default.json` when that file is installed. */
+  active?: string | undefined
+  host: { totalRamBytes: number; gpus: readonly GpuDevice[] }
+}): LlmModelChoice => {
+  const rec = recommendLlmModel(o.host)
+  const recommended = byId(rec.id) ?? byId(DEFAULT_LLM_MODEL)!
+  const requested = o.requested ? byId(o.requested) : undefined
+  if (requested)
+    return {
+      model: requested,
+      recommended,
+      reason:
+        requested.id === recommended.id
+          ? `--llm-model (also the recommendation: ${rec.reason})`
+          : `--llm-model (recommended for this host: ${recommended.id} — ${rec.reason})`,
+    }
+  const active = o.active ? LLM_MODELS.find((m) => path.basename(m.dest) === o.active) : undefined
+  if (active && active.id !== recommended.id)
+    return {
+      model: active,
+      recommended,
+      reason: `already installed and active; recommended for this host: ${recommended.id} (${rec.reason}) — pass --llm-model ${recommended.id} to switch`,
+    }
+  return { model: recommended, recommended, reason: rec.reason }
+}
+
+/** The active model file from default.json, when it names a file that exists. */
+export const readActiveModel = async (dataDir: string): Promise<string | undefined> => {
+  const dir = path.join(dataDir, 'models', 'llm')
+  try {
+    const { readFile } = await import('node:fs/promises')
+    const j = JSON.parse(await readFile(path.join(dir, 'default.json'), 'utf8')) as {
+      model?: unknown
+    }
+    return typeof j.model === 'string' && existsSync(path.join(dir, j.model)) ? j.model : undefined
+  } catch {
+    return undefined
+  }
+}
 
 export const LLAMA_SERVER = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
 
