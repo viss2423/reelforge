@@ -543,7 +543,12 @@ const applyIntents = async (
         recipes.push(clipRecipe(i, (d, id) => trimShot(d, id, i.seconds, assets())))
         break
       case 'clipSpeed':
-        recipes.push(clipRecipe(i, (d, id) => shotSpeed(d, id, i.factor, assets())))
+        // "Slower" / "faster" multiply the clip's speed as it is when the turn applies.
+        recipes.push(
+          clipRecipe(i, (d, id) =>
+            shotSpeed(d, id, i.factor, assets(), { relative: i.relative === true }),
+          ),
+        )
         break
       case 'clipMute':
         recipes.push(clipRecipe(i, muteShot))

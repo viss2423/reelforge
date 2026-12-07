@@ -16,7 +16,7 @@ import {
   type EditOp,
 } from './assist.ts'
 import { MusicMood } from './music.ts'
-import { LOOK_IDS, type LookId } from './ops/style.ts'
+import { CLIP_SPEED_MAX, CLIP_SPEED_MIN, LOOK_IDS, type LookId } from './ops/style.ts'
 import { normalizeRequest } from './spelling.ts'
 
 /* ------------------------------------------------------------------ intents */
@@ -36,8 +36,12 @@ export type ChatIntent =
   | { kind: 'keepOnly'; query?: string; media?: 'image' | 'video' }
   /** One clip (`index` as in removeClip) cut to `seconds`, or to about 70 % without one. */
   | { kind: 'clipTrim'; index: number; seconds?: number }
-  /** One clip played at `factor` (0.5 = slow motion, 2 = double speed). */
-  | { kind: 'clipSpeed'; index: number; factor: number }
+  /**
+   * One clip played at `factor` (0.5 = slow motion, 2 = double speed). `relative`: `factor`
+   * multiplies the clip's current speed instead ("slower" 0.67, "speed up" 1.5), so the
+   * change always goes the asked way. Stored intents without it are absolute.
+   */
+  | { kind: 'clipSpeed'; index: number; factor: number; relative?: boolean }
   | { kind: 'clipMute'; index: number }
   /** One clip moved to the start or the end of the reel. */
   | { kind: 'clipMove'; index: number; to: 'start' | 'end' }
@@ -66,6 +70,8 @@ export const CHAT_INTENT_NAMES = [
   'keep_only',
   'clip_trim',
   'clip_speed',
+  'clip_faster',
+  'clip_slower',
   'clip_mute',
   'clip_to_start',
   'clip_to_end',
@@ -88,6 +94,19 @@ const MOODS = MusicMood.options
 /** Step count from a raw number: 0/NaN → 1, sign kept, at most 3 steps. */
 const steps = (n: number): number =>
   Number.isFinite(n) && n !== 0 ? clamp(Math.round(n), -3, 3) || Math.sign(n) : 1
+
+/** How much "faster" / "slower" changes a clip's speed when no amount is named. */
+const SPEED_STEP = 1.5
+
+/**
+ * The multiplier of clip_faster / clip_slower from a raw "times" number (2 = twice as
+ * fast / slow; a fraction is read as its inverse; 0, 1 or none = one SPEED_STEP).
+ */
+const speedChange = (n: number, slower: boolean): number => {
+  const times = !Number.isFinite(n) || n <= 0 || n === 1 ? SPEED_STEP : n > 1 ? n : 1 / n
+  const m = clamp(times, 1.1, CLIP_SPEED_MAX / CLIP_SPEED_MIN)
+  return Math.round((slower ? 1 / m : m) * 1000) / 1000
+}
 
 /** Intents that act on one clip of the main track (`index`: 1-based, -1 = the last). */
 export type ClipIntent = Extract<ChatIntent, { index: number }>
@@ -184,7 +203,17 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
             i = {
               kind: 'clipSpeed',
               index: clip,
-              factor: clamp(Math.round(num * 100) / 100, 0.25, 4),
+              factor: clamp(Math.round(num * 100) / 100, CLIP_SPEED_MIN, CLIP_SPEED_MAX),
+            }
+          break
+        case 'clip_faster':
+        case 'clip_slower':
+          if (clip !== undefined)
+            i = {
+              kind: 'clipSpeed',
+              index: clip,
+              factor: speedChange(num, name === 'clip_slower'),
+              relative: true,
             }
           break
         case 'clip_mute':
@@ -323,15 +352,37 @@ const removedClip = (q: string): number | undefined => {
   return ref ? Number(ref[1]) || undefined : undefined
 }
 
-/** Speed factor a clause asks for ("slow mo" 0.5, "speed up" 1.5, "2x"), or undefined. */
-const speedOf = (t: string): number | undefined => {
+const SLOW_MO = /\bslo(w)?[- ]?mo(tion)?\b|\bslow(ed)?[- ]motion\b/
+
+/**
+ * The speed change a clause asks of one clip: a speed to set (`clip_speed`: "2x", "half
+ * speed", "normal speed", "slow mo" 0.5) or a change of its current speed ("slower", "speed
+ * it up", "a bit faster", "even more slow mo", "twice as fast"), or undefined.
+ */
+const speedOf = (t: string): Record<string, unknown> | undefined => {
   const x = /\b(\d+(?:\.\d+)?) ?x\b|\bx ?(\d+(?:\.\d+)?)\b/.exec(t)
-  if (x) return Number(x[1] ?? x[2])
-  if (/\bslo(w)?[- ]?mo(tion)?\b|\bslow(ed)?[- ]motion\b|\bhalf (the )?speed\b/.test(t)) return 0.5
-  if (/\bdouble (the )?speed\b|\btwice as fast\b/.test(t)) return 2
-  if (/\b(normal|regular|real[- ]time|original) speed\b/.test(t)) return 1
-  if (/\bslow (it |this |that )?down\b|\bslower\b/.test(t)) return 0.75
-  if (/\b(speed (it |this |that )?up|sped up|faster|fast[- ]forward)\b/.test(t)) return 1.5
+  if (x) return { intent: 'clip_speed', number: Number(x[1] ?? x[2]) }
+  if (/\bhalf (the )?speed\b/.test(t)) return { intent: 'clip_speed', number: 0.5 }
+  if (/\b(normal|regular|real[- ]time|original|usual) speed\b/.test(t))
+    return { intent: 'clip_speed', number: 1 }
+  if (/\b(twice|two times) as slow\b|\bhalf as fast\b/.test(t))
+    return { intent: 'clip_slower', number: 2 }
+  if (/\bdouble (the )?speed\b|\b(twice|two times) as fast\b/.test(t))
+    return { intent: 'clip_faster', number: 2 }
+  // A named amount: "a bit slower" is a small step, "way faster" a big one.
+  const times = /\b(a (bit|little|touch|tad)|slightly)\b/.test(t)
+    ? 1.25
+    : /\b(much|way|a lot)\b/.test(t)
+      ? 2
+      : 0
+  if (
+    /\bslow (it |this |that |them )?down\b|\bslower\b/.test(t) ||
+    (SLOW_MO.test(t) && /\b(more|even|extra)\b/.test(t))
+  )
+    return { intent: 'clip_slower', number: times }
+  if (/\b(speed (it |this |that )?up|sped up|faster|fast[- ]forward)\b/.test(t))
+    return { intent: 'clip_faster', number: times }
+  if (SLOW_MO.test(t)) return { intent: 'clip_speed', number: 0.5 }
   return undefined
 }
 
@@ -348,8 +399,8 @@ const clipActions = (t: string): Array<Record<string, unknown>> => {
     )
   )
     out.push({ intent: 'clip_mute' })
-  const factor = speedOf(t)
-  if (factor) out.push({ intent: 'clip_speed', number: factor })
+  const speed = speedOf(t)
+  if (speed) out.push(speed)
   const secs = /\b(\d+(?:\.\d+)?) ?(?:s|secs?|seconds?)\b/.exec(t)
   if (byAmount && secs) return []
   if (
@@ -816,7 +867,13 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
     case 'clipTrim':
       return { intent: 'clip_trim', number: i.seconds ?? 0, clip: i.index }
     case 'clipSpeed':
-      return { intent: 'clip_speed', number: i.factor, clip: i.index }
+      return i.relative
+        ? {
+            intent: i.factor < 1 ? 'clip_slower' : 'clip_faster',
+            number: Math.round((i.factor < 1 ? 1 / i.factor : i.factor) * 1000) / 1000,
+            clip: i.index,
+          }
+        : { intent: 'clip_speed', number: i.factor, clip: i.index }
     case 'clipMute':
       return { intent: 'clip_mute', clip: i.index }
     case 'clipMove':
@@ -865,9 +922,20 @@ export function resolveFollowUp(
           factor: clamp(sign > 0 ? p.action.factor * 1.15 : p.action.factor / 1.15, 0.25, 4),
         },
       })
+    else if (p.kind === 'clipSpeed' && p.relative && p.factor !== 1)
+      // "Slower" again, or back half of the way ("less" after "slow it down").
+      out.push({
+        ...p,
+        factor: sign > 0 ? p.factor : Math.round(Math.sqrt(1 / p.factor) * 1000) / 1000,
+      })
     else if (p.kind === 'clipSpeed' && p.factor !== 1) {
-      // "More" moves further from normal speed (slower slow motion), "less" back towards it.
-      const next = clamp(p.factor * (p.factor > 1 === sign > 0 ? 1.5 : 1 / 1.5), 0.25, 4)
+      // The speed the previous turn set: "more" moves further from normal speed (slower slow
+      // motion), "less" back towards it, never past it.
+      const next = clamp(
+        p.factor * (p.factor > 1 === sign > 0 ? 1.5 : 1 / 1.5),
+        CLIP_SPEED_MIN,
+        CLIP_SPEED_MAX,
+      )
       const crossed = next > 1 !== p.factor > 1 && next !== 1
       out.push({ ...p, factor: crossed ? 1 : Math.round(next * 100) / 100 })
     } else if (p.kind === 'clipTrim' && sign > 0) out.push({ kind: 'clipTrim', index: p.index })
@@ -899,6 +967,7 @@ export function describeIntent(i: ChatIntent): string {
         ? `Trim ${clipName(i.index)} to ${i.seconds} s`
         : `Shorten ${clipName(i.index)}`
     case 'clipSpeed':
+      if (i.relative) return `${i.factor < 1 ? 'Slow down' : 'Speed up'} ${clipName(i.index)}`
       return i.factor === 1
         ? `Normal speed for ${clipName(i.index)}`
         : i.factor < 1

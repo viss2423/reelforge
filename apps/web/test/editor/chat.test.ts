@@ -206,6 +206,31 @@ describe('reel chat', () => {
     ])
   })
 
+  it('"slower" / "speed up" change the clip speed as it is, one undo step each', async () => {
+    const speeds = () => main(store.getState().project).map((c) => c.speed)
+    await sendChat('slow mo the 1st clip', { llm: false }, deps)
+    expect(speeds()).toEqual([0.5, 1])
+    // Already slow: slower still (an absolute 0.75x would have sped it up).
+    await sendChat('slow clip 1 down even more', { llm: false }, deps)
+    expect(speeds()).toEqual([0.33, 1])
+    expect(store.getState().history.undoLabel).toBe('Chat: slow clip 1 down even more')
+    expect(last().intents).toEqual([{ kind: 'clipSpeed', index: 1, factor: 0.667, relative: true }])
+    // "More" continues the same way (down to the slowest speed); "less" backs off a little.
+    await sendChat('more', { llm: false }, deps)
+    expect(speeds()).toEqual([0.25, 1])
+    await sendChat('less', { llm: false }, deps)
+    expect(speeds()[0]).toBeGreaterThan(0.25)
+    expect(speeds()[0]).toBeLessThan(0.33)
+
+    await sendChat('play clip 2 at 2x', { llm: false }, deps)
+    await sendChat('speed up clip 2', { llm: false }, deps)
+    expect(speeds()[1]).toBe(3)
+    await sendChat('undo that', { llm: false }, deps)
+    expect(speeds()[1]).toBe(2)
+    await sendChat('clip 2 back to normal speed', { llm: false }, deps)
+    expect(speeds()[1]).toBe(1)
+  })
+
   it('a clip number the reel does not have gets a friendly answer and changes nothing', async () => {
     const before = store.getState().project
     await sendChat('slow mo the 5th clip', { llm: false }, deps)

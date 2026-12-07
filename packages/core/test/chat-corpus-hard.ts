@@ -46,6 +46,7 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: 'translte the captions to french', expect: ['translate'] },
     { q: 'slow mo the secnd clip', expect: ['clip_speed'], forbid: ['speed', 'calm'] },
     { q: 'delte the last clip', expect: ['remove_clip'] },
+    { q: 'make clip 3 a lil fastr', expect: ['clip_faster'], forbid: ['clip_speed', 'speed'] },
     { q: 'more vintge', expect: ['vintage'] },
     { q: 'sync it to the beet', expect: ['beats'] },
   ]),
@@ -164,6 +165,11 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: 'can you make it brighter?', expect: ['brighter'] },
     { q: 'how do i make the music more chill?', expect: ['music'], forbid: ['calm'] },
     { q: 'can we put the last clip first?', expect: ['clip_to_start'], forbid: ['best_first'] },
+    {
+      q: 'can u slow the 2nd clip down even more?',
+      expect: ['clip_slower'],
+      forbid: ['clip_speed', 'speed'],
+    },
     { q: 'why is it so dark?', expect: ['brighter'], forbid: ['darker'] },
   ]),
   ...c('polite', [
