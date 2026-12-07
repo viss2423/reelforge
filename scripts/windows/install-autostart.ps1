@@ -40,7 +40,14 @@ param(
   [switch]$StartNow,
   [switch]$AtStartup,
   [switch]$WithUpdater,
-  [string]$NtfyTopic
+  [string]$NtfyTopic,
+  # Account the tasks run as (DOMAIN\user). Default: the current user. Needed when a standard
+  # user's install is elevated with another account's credentials (the elevated shell then runs
+  # as that administrator, not as the user whose data dir this is).
+  [string]$User,
+  # Leave the firewall rules alone (they need administrator rights): a standard user can then
+  # install the logon task, updater and backups for their own account without elevation.
+  [switch]$SkipFirewall
 )
 
 Set-StrictMode -Version Latest
@@ -76,7 +83,7 @@ function Get-LanAddresses {
 }
 
 # --- Preconditions --------------------------------------------------------------------------
-if (-not $WhatIfPreference -and -not (Test-Administrator)) {
+if (-not $WhatIfPreference -and -not $SkipFirewall -and -not (Test-Administrator)) {
   throw 'Run this script from an elevated PowerShell (Run as administrator): firewall rules need it.'
 }
 
@@ -141,7 +148,7 @@ if ($PSCmdlet.ShouldProcess($launcher, 'Write launcher')) {
 }
 
 # --- Scheduled Task -------------------------------------------------------------------------
-$user = "$env:USERDOMAIN\$env:USERNAME"
+$user = if ($User) { $User } else { "$env:USERDOMAIN\$env:USERNAME" }
 $action = New-ScheduledTaskAction -Execute $conhost `
   -Argument "--headless `"$cmdExe`" /d /c `"$launcher`"" -WorkingDirectory $serverDir
 if ($AtStartup) {
@@ -164,7 +171,9 @@ $when = if ($AtStartup) { 'at startup, logged on or not' } else { 'at logon' }
 if ($PSCmdlet.ShouldProcess($TaskName, "Register scheduled task ($when, hidden)")) {
   $task = New-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
     -Description 'ReelForge video editor server (installed by scripts\windows\install-autostart.ps1).'
-  Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force | Out-Null
+  # -ErrorAction Stop: CIM errors are not terminating by default, and an "Access is denied"
+  # (a managed device's policy) used to scroll past while the summary said "installed".
+  Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force -ErrorAction Stop | Out-Null
 }
 
 # --- Updater, watchdog and backups ----------------------------------------------------------
@@ -194,7 +203,7 @@ if ($WithUpdater) {
       $act = New-ScheduledTaskAction -Execute $powershell `
         -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"$($j.Cmd)`""
       $t = New-ScheduledTask -Action $act -Trigger $j.Trigger -Principal $bgPrincipal -Settings $bgSettings -Description $j.Description
-      Register-ScheduledTask -TaskName $j.Name -InputObject $t -Force | Out-Null
+      Register-ScheduledTask -TaskName $j.Name -InputObject $t -Force -ErrorAction Stop | Out-Null
     }
   }
 }
@@ -206,7 +215,7 @@ $rules = @(
 )
 if ($Mdns) { $rules += @{ Name = 'ReelForge-mDNS'; Display = 'ReelForge mDNS (5353)'; Protocol = 'UDP'; Port = 5353 } }
 
-if ($PSCmdlet.ShouldProcess("firewall group $RuleGroup", 'Replace inbound rules (Private profile)')) {
+if (-not $SkipFirewall -and $PSCmdlet.ShouldProcess("firewall group $RuleGroup", 'Replace inbound rules (Private profile)')) {
   Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   foreach ($r in $rules) {
     New-NetFirewallRule -Name $r.Name -DisplayName $r.Display -Group $RuleGroup `
@@ -216,7 +225,7 @@ if ($PSCmdlet.ShouldProcess("firewall group $RuleGroup", 'Replace inbound rules 
 }
 
 if ($StartNow -and $PSCmdlet.ShouldProcess($TaskName, 'Start now')) {
-  Start-ScheduledTask -TaskName $TaskName
+  Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
 }
 
 # --- Summary --------------------------------------------------------------------------------
