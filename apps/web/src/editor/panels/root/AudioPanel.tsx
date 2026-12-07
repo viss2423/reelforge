@@ -4,7 +4,14 @@
  * device). New audio lands at the playhead; a voiceover lands where recording started, so it
  * lines up with the picture that was playing while it was spoken.
  */
-import { insertAudioClip, type Asset, type AudioClip, type Us } from '@reelforge/core'
+import {
+  insertAudioClip,
+  minClipDuration,
+  reelLength,
+  type Asset,
+  type AudioClip,
+  type Us,
+} from '@reelforge/core'
 import { Mic, Music, Square, Upload, X } from 'lucide-react'
 import { Tabs } from '@/components/Tabs.tsx'
 import { cn } from '@/lib/cn.ts'
@@ -26,9 +33,19 @@ import { canRecord, startRecording, type ActiveRecording } from './recorder.ts'
 
 /** Inserts an audio asset at `at` with `role` and selects it. Returns the new clip id. */
 export const addAudio = (asset: Asset, at: Us, role: AudioClip['role']): string | undefined => {
-  const clip = edit(role === 'voiceover' ? 'Add voiceover' : 'Add music', (d) =>
-    insertAudioClip(d, { asset, at, role }),
-  )
+  const clip = edit(role === 'voiceover' ? 'Add voiceover' : 'Add music', (d) => {
+    const c = insertAudioClip(d, { asset, at, role })
+    // A song longer than the picture would run on over black frames in the export: the
+    // music ends with the last shot (drag its edge to change that).
+    const end = reelLength(d)
+    if (
+      role === 'music' &&
+      end - c.start >= minClipDuration(d.settings.fps) &&
+      c.start + c.duration > end
+    )
+      c.duration = end - c.start
+    return c
+  })
   if (clip) editorStore.getState().select([clip.id])
   return clip?.id
 }
