@@ -22,6 +22,7 @@ import {
   normalizeIntents,
   parseChatRequest,
   projectDuration,
+  reelLength,
   removeMainClip,
   resolveFollowUp,
   retimeShots,
@@ -407,11 +408,27 @@ describe('clip-level style ops', () => {
 
   it('removes the n-th / last clip', () => {
     const { p, clips } = reel()
-    removeMainClip(p, 3)
+    removeMainClip(p, 3, {})
     expect(main(p).map((c) => c.id)).toEqual([clips[0]!.id, clips[1]!.id, clips[3]!.id])
-    removeMainClip(p, -1)
+    removeMainClip(p, -1, {})
     expect(main(p)).toHaveLength(2)
-    expect(() => removeMainClip(p, 9)).toThrow(/no clip 9/)
+    expect(() => removeMainClip(p, 9, {})).toThrow(/no clip 9/)
+    valid(p)
+  })
+
+  it('removing clips refits the music bed (no silent black tail in the export)', () => {
+    const { p, assets } = reel()
+    const song = asset({ kind: 'audio', duration: 60 * SEC })
+    assets[song.id] = song
+    insertMusicClip(p, { asset: song })
+    const music = () => p.tracks.find((t) => t.kind === 'audio')!.clips[0]!
+    expect(music().duration).toBe(projectDuration(p))
+    removeMainClip(p, 2, assets)
+    expect(music().duration).toBe(reelLength(p))
+    expect(projectDuration(p)).toBe(reelLength(p))
+    keepOnly(p, assets, { media: 'video' })
+    expect(music().duration).toBe(reelLength(p))
+    expect(projectDuration(p)).toBe(reelLength(p))
     valid(p)
   })
 

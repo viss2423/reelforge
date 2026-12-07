@@ -501,13 +501,15 @@ export function mainClipAt(p: Project, index: number): MediaClip {
   return clip
 }
 
-/** Removes the `index`-th main clip (1-based; -1 = the last one). */
-export function removeMainClip(p: Project, index: number): StyleResult {
+/** Removes the `index`-th main clip (1-based; -1 = the last one). The music bed is refitted. */
+export function removeMainClip(p: Project, index: number, assets: StyleAssets): StyleResult {
   const clip = mainClipAt(p, index)
   const clips = mainClips(p)
   if (clips.length === 1) throw new OpError('last_clip', 'That is the only clip in the reel')
   const i = clips.indexOf(clip)
   deleteClips(p, [clip.id])
+  // Else the bed runs on past the last clip: the export would end on black frames.
+  fitMusicToReel(p, assets)
   return { changes: [`Removed clip ${i + 1}${clip.name ? ` (${clip.name})` : ''}`] }
 }
 
@@ -621,7 +623,7 @@ export const nameMatches = (name: string, query: string): boolean => {
 
 /**
  * Keeps only the main clips whose media matches: by kind (photos / videos) and/or by a word
- * in the file name ("beach"). Throws when nothing would be left.
+ * in the file name ("beach"). Throws when nothing would be left. The music bed is refitted.
  */
 export function keepOnly(
   p: Project,
@@ -646,5 +648,6 @@ export function keepOnly(
     p,
     clips.filter((c) => !ids.has(c.id)).map((c) => c.id),
   )
+  fitMusicToReel(p, assets)
   return { changes: [`Kept only the ${what} (${keep.length} of ${clips.length} clips)`] }
 }
