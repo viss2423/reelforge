@@ -417,7 +417,10 @@ export const ReelIdea = z.object({
   hashtags: z.array(z.string().max(40)).max(8),
   template: z.string(),
 })
-/** A stored idea: `ai` marks one the model wrote (template-based ones are redone when it can). */
+/**
+ * A stored idea: `ai` is true for one the model wrote and false for a template-based one
+ * (redone when the model can); missing on ideas stored before the flag existed (unknown, kept).
+ */
 export type ReelIdea = z.infer<typeof ReelIdea> & { ai?: boolean }
 
 const HOOKS = [
@@ -467,6 +470,7 @@ export const fallbackIdea = (
       .filter(Boolean)
       .slice(0, 6),
     template: pick?.ref ?? '',
+    ai: false,
   }
 }
 
