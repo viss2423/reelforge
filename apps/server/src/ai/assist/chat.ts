@@ -10,6 +10,7 @@
 import {
   CHAT_INTENT_NAMES,
   MAX_CHAT_INTENTS,
+  addMissedAsks,
   chatNeedsModel,
   normalizeIntents,
   parseChatRequest,
@@ -58,11 +59,14 @@ export const CHAT_SYSTEM = [
   '- more | less: repeat the previous change stronger / weaker.',
   '- undo: revert the last change. revert: go back to the original.',
   'Rules:',
-  '- A complaint names the problem; return the fix ("too big" → smaller, "too dark" → brighter, "drags" / "boring" → tighten or energise).',
+  '- A complaint names the problem; return the fix ("too big" → smaller, "too dark" / "so dim" → brighter, "drags" / "boring" → tighten or energise).',
   '- Respect negations: never return an intent for something the creator says to leave alone.',
-  '- The request may be in any language; answer with the same intents.',
-  '- About one clip, use only the clip intents; whole-reel intents change every clip.',
-  '- If the request is about something these intents cannot do (one clip longer, unmuting, volume, colours of one shot, stickers…), return none rather than a guess.',
+  '- The request may be in any language or a mix (Hinglish, Spanglish), typed fast on a phone: read typos, texting slang and emoji as meant.',
+  '- Questions and polite wishes ("can u…?", "it would be nice if…") are requests.',
+  '- Asking for something the reel already has (captions, music) is still a request: return it.',
+  '- About one clip, use only the clip intents (whole-reel intents change every clip); with no clip named, never a clip intent.',
+  '- A long request may hold several asks: return one intent for each.',
+  '- If the request is about something these intents cannot do (one clip longer, unmuting, volume, fonts or caption colours, stickers, logos, transitions, fades, reversing, cropping, blurring, posting, writing a post caption…), return none rather than a guess.',
   `Use only what the request asks for. Return 1 to ${MAX_CHAT_INTENTS} intents, or none if nothing fits.`,
   'Examples:',
   '"the captions are way too big" → smaller_captions number 2',
@@ -81,12 +85,17 @@ export const CHAT_SYSTEM = [
   '"the sound on video 4 is awful, kill it" → clip_mute clip 4',
   '"open with the last clip" → clip_to_start clip -1',
   '"make the first clip longer" → none',
+  '"everything at half speed" → speed number 0.5',
+  '"mak it mor chil pls 😌" → calm number 1',
+  '"subtitulos porfa" → captions',
+  '"lose the gaps, sync the cuts to the beat, subtitles on and give it a 90s feel" → silences text "tight", beats, captions, vintage number 1',
+  '"change the caption font to something bold" → none',
 ].join('\n')
 
 export const chatPrompt = (request: string, c: ChatContext): string =>
   [
     `Reel: ${(c.duration / 1e6).toFixed(1)} s, ${c.clips} clips, ` +
-      `${c.hasCaptions ? 'captions' : 'no captions'}, ${c.hasMusic ? 'music' : 'no music'}.`,
+      `${c.hasCaptions ? 'has captions' : 'no captions'}, ${c.hasMusic ? 'has music' : 'no music'}.`,
     ...(c.previous ? [`Previous request: ${c.previous.slice(0, 200)}`] : []),
     `Request: ${request.slice(0, 300)}`,
   ].join('\n')
@@ -124,8 +133,8 @@ export interface ChatPlanInput {
 
 /**
  * Keyword parser for plain asks; the model for anything the parser does not read with
- * confidence (negations, one clip singled out, complaints, long requests). The keyword
- * reading stays the fallback when the model finds nothing.
+ * confidence (negations, one clip singled out, complaints, other languages, long requests).
+ * The keyword reading stays the fallback when the model finds nothing.
  */
 export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
   const started = performance.now()
@@ -143,7 +152,9 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
       ...(i.signal ? { signal: i.signal } : {}),
     })
     const raw = (r.json as { intents?: unknown } | undefined)?.intents
-    const intents = normalizeIntents(raw)
+    const read = normalizeIntents(raw)
+    // Long rambles: the plain literal asks the model dropped ("…and the ums") are kept.
+    const intents = addMissedAsks(read, i.request)
     const info = await i.llm.info?.()
     // An answer of "nothing I can do" is respected: these requests reached the model
     // because the keyword reading is doubtful ("make the first clip longer" must not

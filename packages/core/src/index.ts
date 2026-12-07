@@ -11,6 +11,7 @@ export * from './ass.ts'
 export * from './text.ts'
 export * from './assist.ts'
 export * from './chat.ts'
+export * from './spelling.ts'
 /** Text block measurement shared by the ASS generator and on-canvas editing (hit boxes). */
 export { fontSpec, measureText, wrapText, type FontSpec } from './ass/layout.ts'
 export * from './compile/index.ts'
