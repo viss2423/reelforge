@@ -3,14 +3,16 @@
  *
  * Designed for multi-GB 4K phone videos: the file is never read into memory — each chunk is
  * a `Blob.slice()` view streamed by the browser. Chunks (size dictated by the server,
- * normally 8 MB) are sent `parallel` at a time, each retried with exponential backoff on
- * network errors / 5xx / 408 / 429. Upload ids are remembered per file fingerprint in
+ * normally 8 MB) are sent `parallel` at a time, each retried with exponential backoff: a
+ * lost connection for up to 5 minutes (resuming the moment the browser is back online),
+ * 5xx / 408 / 429 replies a few times. Upload ids are remembered per file fingerprint in
  * IndexedDB so an interrupted upload (tab closed, network lost) resumes from the chunks the
  * server already has (`GET /api/uploads/:id`).
  */
 import { fingerprintPlan, type Asset } from '@reelforge/core'
 import { backoffDelay, isAbortError, sleep } from '@/lib/backoff.ts'
 import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
+import { chunkSizeFor, recordUplink, uplinkEstimate } from '@/lib/uplink.ts'
 import { ApiError, type ApiClient } from './client.ts'
 
 export interface UploadProgress {
@@ -88,10 +90,55 @@ export interface UploaderOptions {
   resume?: ResumeStore
   /** Concurrent chunk requests per file. */
   parallel?: number
-  /** Retries per chunk before giving up. */
+  /** Retries per chunk before giving up on server errors (5xx, 408, 429). */
   maxRetries?: number
+  /**
+   * How long a chunk keeps retrying through a lost connection (no answer at all) before the
+   * upload fails. Phones drop out for tens of seconds when switching networks, entering a
+   * lift or when Tailscale re-routes; a retry count ran out after ~20 s.
+   */
+  networkGraceMs?: number
   /** Base delay for backoff (ms). */
   retryBaseMs?: number
+  /** Clock (tests). */
+  now?: () => number
+  /** Learned link throughput (lib/uplink.ts by default). */
+  link?: LinkEstimate
+}
+
+export interface LinkEstimate {
+  /** Bytes per second, if known. */
+  estimate(): number | undefined
+  record(bytes: number, ms: number): void
+}
+
+/** Longest pause between retries while the connection is down: recovery is noticed fast. */
+const NETWORK_RETRY_MAX_MS = 10_000
+
+/** No answer at all (as opposed to an error reply from the host). */
+const isNetworkError = (err: unknown): boolean =>
+  err instanceof ApiError ? err.status === 0 : true
+
+/**
+ * Sleeps `ms`, but wakes as soon as the browser reports it is back online (when it is
+ * offline now), so an upload resumes the moment the phone reconnects.
+ */
+const pauseForNetwork = (ms: number, signal: AbortSignal | undefined): Promise<void> => {
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+  if (!offline || typeof window === 'undefined') return sleep(ms, signal)
+  const ctrl = new AbortController()
+  const onAbort = () => ctrl.abort(signal?.reason)
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const online = () => ctrl.abort(new DOMException('online', 'AbortError'))
+  window.addEventListener('online', online, { once: true })
+  return sleep(ms, ctrl.signal)
+    .catch((err: unknown) => {
+      if (signal?.aborted) throw err
+    })
+    .finally(() => {
+      window.removeEventListener('online', online)
+      signal?.removeEventListener('abort', onAbort)
+    })
 }
 
 export interface UploadFileOptions {
@@ -148,15 +195,21 @@ export class Uploader {
   private readonly resume: ResumeStore
   private readonly parallel: number
   private readonly maxRetries: number
+  private readonly networkGraceMs: number
   private readonly retryBaseMs: number
+  private readonly now: () => number
+  private readonly link: LinkEstimate
 
   constructor(opts: UploaderOptions) {
+    this.link = opts.link ?? { estimate: uplinkEstimate, record: recordUplink }
     this.api = opts.api
     this.sendChunk = opts.sendChunk ?? xhrChunkSender
     this.resume = opts.resume ?? idbResumeStore
     this.parallel = Math.max(1, opts.parallel ?? 3)
     this.maxRetries = opts.maxRetries ?? 6
+    this.networkGraceMs = opts.networkGraceMs ?? 5 * 60_000
     this.retryBaseMs = opts.retryBaseMs ?? 500
+    this.now = opts.now ?? Date.now
   }
 
   /** Uploads `file` and resolves with the created Asset. Rejects with AbortError on cancel. */
@@ -211,6 +264,8 @@ export class Uploader {
     signal?.addEventListener('abort', onOuterAbort, { once: true })
     const headers = this.api.authHeaders()
     let next = 0
+    let sent = 0
+    const started = this.now()
     const worker = async () => {
       while (next < pending.length) {
         const index = pending[next++]!
@@ -229,6 +284,7 @@ export class Uploader {
         )
         inflight.delete(index)
         done += sizeOf(index)
+        sent += sizeOf(index)
         report()
       }
     }
@@ -247,6 +303,8 @@ export class Uploader {
       signal?.removeEventListener('abort', onOuterAbort)
     }
     signal?.throwIfAborted()
+    // What the link really carried (outages included): sizes the next upload's chunks.
+    this.link.record(sent, this.now() - started)
     const asset = await this.api.completeUpload(uploadId, signal)
     await this.resume.delete(fp)
     return asset
@@ -273,6 +331,8 @@ export class Uploader {
     }
     const fingerprint = await contentFingerprint(file, signal)
     signal?.throwIfAborted()
+    // Smaller chunks on a slow link: a dropped connection then loses less work.
+    const preferred = chunkSizeFor(this.link.estimate(), this.parallel)
     const init = await this.retrying(
       () =>
         this.api.initUpload({
@@ -280,6 +340,7 @@ export class Uploader {
           size: file.size,
           mime: file.type || 'application/octet-stream',
           ...(fingerprint ? { fingerprint } : {}),
+          ...(preferred ? { chunkSize: preferred } : {}),
         }),
       signal,
     )
@@ -303,21 +364,37 @@ export class Uploader {
     )
   }
 
-  /** Runs `fn`, retrying retryable failures with backoff. */
+  /**
+   * Runs `fn`, retrying retryable failures with backoff: error replies from the host up to
+   * `maxRetries` times, a lost connection for up to `networkGraceMs` (waking early when the
+   * browser comes back online).
+   */
   private async retrying<T>(
     fn: () => Promise<T>,
     signal: AbortSignal | undefined,
     onError?: (err: unknown) => void,
   ): Promise<T> {
+    let serverFailures = 0
+    let downSince: number | undefined
     for (let attempt = 0; ; attempt++) {
       try {
         return await fn()
       } catch (err) {
         if (isAbortError(err) || signal?.aborted) throw err
         onError?.(err)
-        const retryable = !(err instanceof ApiError) || err.retryable
-        if (!retryable || attempt >= this.maxRetries) throw err
-        await sleep(backoffDelay(attempt, { base: this.retryBaseMs, max: 30_000 }), signal)
+        if (err instanceof ApiError && !err.retryable) throw err
+        if (isNetworkError(err)) {
+          downSince ??= this.now()
+          if (this.now() - downSince >= this.networkGraceMs) throw err
+          await pauseForNetwork(
+            backoffDelay(attempt, { base: this.retryBaseMs, max: NETWORK_RETRY_MAX_MS }),
+            signal,
+          )
+        } else {
+          downSince = undefined
+          if (++serverFailures > this.maxRetries) throw err
+          await sleep(backoffDelay(attempt, { base: this.retryBaseMs, max: 30_000 }), signal)
+        }
       }
     }
   }

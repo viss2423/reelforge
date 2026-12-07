@@ -22,6 +22,8 @@ const CreateUpload = z.object({
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
+  /** Preferred chunk size (slow links ask for smaller chunks); clamped by the host. */
+  chunkSize: z.number().int().positive().optional(),
 })
 const DeleteQuery = z.object({ force: z.enum(['0', '1', 'true', 'false']).optional() })
 
