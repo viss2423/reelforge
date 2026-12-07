@@ -100,13 +100,62 @@ export {
   type InsertMusicArgs,
 } from './music.ts'
 export {
+  AUTO_TEXT_PREFIX,
   assembleAutoEdit,
+  fitMusicToPicture,
   hasClearDownbeats,
   musicSyncOptions,
+  type AutoEditCreative,
   type AutoEditMoment,
   type AutoEditPlan,
   type AutoEditStats,
 } from './autoedit.ts'
+export {
+  EDIT_STYLES,
+  EDIT_STYLE_IDS,
+  editStyle,
+  type EditStyle,
+  type EditStyleId,
+} from './editstyle.ts'
+export {
+  beatEnergy,
+  musicGrid,
+  planShots,
+  type GridInput,
+  type MusicGrid,
+  type Shot,
+  type ShotPlan,
+  type ShotRequest,
+} from './rhythm.ts'
+export {
+  DEFAULT_FOCUS,
+  classifyMove,
+  coverSize,
+  movesFor,
+  photoMotion,
+  type Focus,
+  type PhotoMotion,
+  type PhotoMotionInput,
+  type PhotoMove,
+} from './kenburns.ts'
+export {
+  HOOK_MIN,
+  HOOK_WINDOW,
+  clearTextWindow,
+  contrastRatio,
+  freeTextWindows,
+  luminance,
+  placeHookText,
+  placeText,
+  readableTextStyle,
+  removeTexts,
+  textOverlaps,
+  textSpans,
+  textsIn,
+  type TextSpan,
+} from './textlayout.ts'
+export { hashSeed, seededRng, type Rng } from './seed.ts'
+export { varietyReport, type VarietyReport } from './variety.ts'
 export { applyCaptionEmphasis, type CaptionMark } from './emphasis.ts'
 export {
   ZOOM_ATTACK,

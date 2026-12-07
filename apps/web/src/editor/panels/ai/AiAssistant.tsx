@@ -3,7 +3,7 @@
  * trending sound to add when posting) and the copywriter's result. Tools that need the
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
-import { ClipboardCopy, Clapperboard, Info, Plus } from 'lucide-react'
+import { ClipboardCopy, Clapperboard, Info, Plus, Shuffle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useSystem } from '@/api/queries.ts'
@@ -14,8 +14,8 @@ import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { Chips } from '../ui.tsx'
 import { TARGETS, type TargetSeconds } from './autoedit/flow.ts'
-import { startAutoEdit, switchVariant, useAutoEditSession } from './autoedit/session.ts'
-import { VIBES } from './autoedit/style.ts'
+import { startAutoEdit, switchVariant, tryAnother, useAutoEditSession } from './autoedit/session.ts'
+import { VIBES, vibeById } from './autoedit/style.ts'
 import { insertHookText, useCopyResult } from './llmtools.ts'
 import { useAiTask } from './tasks.ts'
 import { AutoEditFollowUps } from '../../chat/AutoEditResult.tsx'
@@ -56,20 +56,33 @@ export function NeedsModel({ text = 'Needs the local AI model.' }: { text?: stri
   )
 }
 
-/** Switch between the alternatives the last Auto edit produced. */
+/** Switch between the alternatives the last Auto edit produced, or reshuffle the style. */
 function Variants() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
-  if (!session || session.result.variants.length < 2) return null
+  if (!session) return null
   return (
     <div className="flex flex-col gap-1.5" data-testid="autoedit-variants">
-      <span className="text-overline text-muted">Try another version</span>
-      <Chips
-        label="Auto edit version"
-        options={session.result.variants.map((v, i) => ({ value: String(i), label: v.label }))}
-        value={String(session.active)}
-        onChange={(v) => switchVariant(Number(v))}
-      />
+      <span className="text-overline text-muted">
+        {vibeById(session.result.style).label} edit · try another version
+      </span>
+      {session.result.variants.length > 1 && (
+        <Chips
+          label="Auto edit version"
+          options={session.result.variants.map((v, i) => ({ value: String(i), label: v.label }))}
+          value={String(session.active)}
+          onChange={(v) => switchVariant(Number(v))}
+        />
+      )}
+      <Button
+        size="sm"
+        variant="secondary"
+        icon={<Shuffle size={16} />}
+        onClick={() => tryAnother()}
+        data-testid="autoedit-another"
+      >
+        Try another
+      </Button>
     </div>
   )
 }
@@ -134,7 +147,7 @@ export function AutoEditHero() {
         value={target}
         onChange={setTarget}
       />
-      <Chips label="Vibe" options={VIBE_OPTIONS} value={vibe} onChange={setVibe} />
+      <Chips label="Style" options={VIBE_OPTIONS} value={vibe} onChange={setVibe} />
       <Button
         variant="primary"
         size="lg"

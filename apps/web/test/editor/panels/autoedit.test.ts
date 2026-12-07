@@ -18,6 +18,7 @@ import { parseTracks, parseTrends, type MusicPort } from '@/editor/panels/ai/aut
 import {
   autoEditSessions,
   switchVariant,
+  tryAnother,
   uploadsLanded,
 } from '@/editor/panels/ai/autoedit/session.ts'
 import { pickStyle, trendBoosts, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
@@ -336,6 +337,52 @@ describe('Auto edit flow', () => {
     expect(fallbackHookText(undefined, {}, ' Lisbon ')).toBe('Lisbon')
   })
 
+  it('"Try another" re-applies the same style with a new seed, still one undo step', async () => {
+    const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
+    const { startAutoEdit } = await import('@/editor/panels/ai/autoedit/session.ts')
+    startAutoEdit(
+      { target: 30, vibe: 'energetic', language: 'en', llm: true, packs: packsFixture() },
+      {},
+      tasks,
+    )
+    await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull())
+    const before = autoEditSessions.getState().session!
+    expect(before.result.style).toBe('energetic')
+    const jobs = host.inputs.length
+    expect(tryAnother(store)).toBe(true)
+    // No new host work: the plan is re-seeded locally.
+    expect(host.inputs.length).toBe(jobs)
+    const after = autoEditSessions.getState().session!
+    const was = before.result.variants[0]!.plan.creative!.seed
+    const now = after.result.variants[0]!.plan.creative!.seed
+    // The next seed that changes the picture (within a few).
+    expect(now - was).toBeGreaterThanOrEqual(1)
+    expect(now - was).toBeLessThanOrEqual(8)
+    // The copywriter's next hook leads.
+    const hook = allClips(project()).find((c) => c.type === 'text' && c.start === 0)
+    expect(hook?.type === 'text' && hook.text).toBe('B')
+    expect(store.getState().history.undoLabel).toBe('Auto edit')
+    store.getState().undo()
+    expect(mainOf(project()).map((c) => c.id)).toEqual(['v1', 'v2'])
+  })
+
+  it('reads the music loudness from its waveform for the rhythm', async () => {
+    const waveform = vi.fn<NonNullable<AutoEditDeps['waveform']>>(async () => ({
+      bucketUs: 10_000,
+      peaks: Array.from({ length: 6000 }, (_, k) => (k < 3000 ? 5 : 90) * (k % 2 ? 1 : -1)),
+    }))
+    const r = await planAutoEdit(
+      ctx(),
+      { target: 15, vibe: 'chill', language: 'en', llm: false, seed: 9 },
+      { waveform },
+    )
+    expect(waveform).toHaveBeenCalledWith('music', expect.anything())
+    const c = r.variants[0]!.plan.creative!
+    expect(c).toMatchObject({ style: 'chill', seed: 9, target: sec(15) })
+    expect(c.energy).toHaveLength(60)
+    expect(c.energy![0]).toBeLessThan(c.energy![59]!)
+  })
+
   it('knows when Home uploads have landed', () => {
     expect(uploadsLanded('p1', project())).toBe(true)
     expect(uploadsLanded('other', project())).toBe(false)
@@ -385,6 +432,9 @@ describe('Auto edit flow', () => {
 describe('vibe styles and trends', () => {
   it('maps vibes to pack items and lets the newest trend template win', () => {
     const packs = packsFixture()
+    // Old vibe ids still work (trend links): talking → Story, aesthetic → Chill.
+    expect(vibeById('talking').id).toBe('story')
+    expect(vibeById('aesthetic').id).toBe('chill')
     const talking = pickStyle(packs, vibeById('talking'))
     expect(talking.transition).toBeUndefined()
     expect(talking.filter).toBeUndefined()
@@ -500,6 +550,10 @@ describe('LLM tools', () => {
       (c) => c.type === 'text' && c.text === 'Nobody tells you this',
     )
     expect(t).toMatchObject({ start: 0 })
+    // A second hook replaces the first instead of stacking on another text track.
+    insertHookText('watch till the end', packsFixture(), store)
+    const atStart = allClips(project()).filter((c) => c.type === 'text' && c.start < 500_000)
+    expect(atStart.map((c) => c.type === 'text' && c.text)).toEqual(['watch till the end'])
   })
 
   it('improve captions: needs captions, then applies emphasis and chapters', async () => {

@@ -237,5 +237,16 @@ test.describe('Auto edit', () => {
     await expect
       .poll(() => mainClips(lastSave(mock)).map((c) => (c.type === 'video' ? c.assetId : '')))
       .toEqual(['a1', 'a2'])
+    // "Try another": same version and style, re-shuffled locally (no new host jobs).
+    const jobs = mock.jobKinds.length
+    const saves = mock.saves.length
+    await versions.getByTestId('autoedit-another').click()
+    await expect.poll(() => mock.saves.length).toBeGreaterThan(saves)
+    // Same moments in the same order (a punch-in may split one into a double cut).
+    const order = mainClips(lastSave(mock))
+      .map((c) => (c.type === 'video' ? c.assetId : ''))
+      .filter((id, i, all) => id !== all[i - 1])
+    expect(order).toEqual(['a1', 'a2'])
+    expect(mock.jobKinds.length).toBe(jobs)
   })
 })
