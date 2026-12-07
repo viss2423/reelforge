@@ -843,7 +843,9 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
     // "add a title to the second clip": a place we cannot put a text yet; keep the words out.
     if (/^(to|on|in|for|over) /i.test(say)) say = ''
   }
-  const at = ends ? 1 : starts ? -1 : addAt === 1 || addAt === -1 ? addAt : 0
+  // A title / heading with no place named opens the reel (it replaces the opening text).
+  const title = !!add && /^(title|heading|headline)$/i.test(add[1]!)
+  const at = ends ? 1 : starts ? -1 : addAt === 1 || addAt === -1 ? addAt : title ? -1 : 0
   const raw = [{ intent: 'add_text', text: (say ?? '').slice(0, 60), number: at }]
   // Quoted words: the rest of the request (outside the add clause) is read as usual.
   const rest =

@@ -18,6 +18,8 @@ import { fitMusicToReel, type StyleAssets } from './style.ts'
 const SEC = 1_000_000
 /** Length of a text added by request. */
 export const REQUEST_TEXT_DURATION: Us = 3 * SEC
+/** Shortest an end card is squeezed to so it fits after the other texts. */
+const MIN_CARD: Us = SEC
 /** A text starting this close to 0 is the opening text (the hook). */
 const OPENING: Us = 500_000
 /** Vertical positions on the 1920 px canvas. */
@@ -180,21 +182,33 @@ export function fitOverlaysToReel(p: Project, before: Us): number {
   for (const t of p.tracks) {
     if ((t.kind !== 'text' && t.kind !== 'overlay') || t.locked) continue
     const moved = new Set<string>()
+    const cards: typeof t.clips = []
     for (const c of t.clips) {
       if (c.type !== 'text' && c.type !== 'sticker') continue
       const end = c.start + c.duration
       if (end <= length) continue
       const anchored = Math.abs(end - before) < min * 2 || c.start >= length - min
-      if (anchored) {
-        c.duration = Math.min(c.duration, length)
-        c.start = length - c.duration
-        moved.add(c.id)
-      } else c.duration = length - c.start
+      if (anchored) cards.push(c)
+      else c.duration = length - c.start
       n++
     }
+    for (const c of cards) {
+      // The end card fits in the room after the other clips when it can (shortened to at
+      // least MIN_CARD), else it takes its full length at the end.
+      const free = Math.max(
+        0,
+        ...t.clips
+          .filter((o) => o !== c && !moved.has(o.id) && o.start < length)
+          .map((o) => o.start + o.duration),
+      )
+      const room = length - free
+      c.duration = Math.min(c.duration, room >= MIN_CARD ? room : length)
+      c.start = length - c.duration
+      moved.add(c.id)
+    }
     if (!moved.size) continue
-    // A moved end card may land on a clip already there: the end card wins, the other
-    // clip keeps the part before it (or goes when nothing is left).
+    // A moved end card may still land on a clip already there: the end card wins, the
+    // other clip keeps the part before it (or goes when nothing is left).
     for (const card of t.clips.filter((c) => moved.has(c.id))) {
       const from = card.start
       t.clips = t.clips.filter((c) => {

@@ -9,6 +9,7 @@ import {
   scaleTexts,
   sec,
   textClips,
+  trimClip,
   validateProject,
 } from '../src/index.ts'
 import { projectWithMain } from './helpers.ts'
@@ -69,6 +70,32 @@ describe('texts by request', () => {
     ])
     expect(validateProject(p)).toEqual([])
     for (const c of textClips(p)) expect(c.start + c.duration).toBeLessThanOrEqual(sec(4))
+  })
+
+  it('an end card squeezes in after the opening text rather than covering it', () => {
+    const { p, clips, assets } = projectWithMain([sec(3), sec(3), sec(3)])
+    placeText(p, { text: 'Day 1', at: 'start' })
+    placeText(p, { text: 'Subscribe', at: 'end' })
+    keepToPicture(p, assets, () => deleteClips(p, [clips[2]!.id, clips[1]!.id]))
+    // 3 s left: no room after a 3 s title, so the card takes the end and the title keeps
+    // what is before it.
+    expect(textClips(p).map((c) => c.text)).toEqual(['Subscribe'])
+
+    const b = projectWithMain([sec(4), sec(4), sec(4)])
+    placeText(b.p, { text: 'Day 1', at: 'start' })
+    placeText(b.p, { text: 'Subscribe', at: 'end' })
+    keepToPicture(b.p, b.assets, () => deleteClips(b.p, [b.clips[2]!.id]))
+    // 8 s → the card keeps its 3 s at the new end; 4.5 s → it shrinks to fit after the title.
+    expect(textClips(b.p).map((c) => [c.text, c.start, c.duration])).toEqual([
+      ['Day 1', 0, sec(3)],
+      ['Subscribe', sec(5), sec(3)],
+    ])
+    keepToPicture(b.p, b.assets, () => trimClip(b.p, b.clips[1]!.id, { end: sec(4) + 500_000 }))
+    expect(textClips(b.p).map((c) => [c.text, c.start, c.duration])).toEqual([
+      ['Day 1', 0, sec(3)],
+      ['Subscribe', sec(3), 1_500_000],
+    ])
+    expect(validateProject(b.p)).toEqual([])
   })
 
   it('fitOverlaysToReel leaves clips inside the reel alone', () => {
