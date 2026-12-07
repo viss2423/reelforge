@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { routeAsk } from '@/editor/panels/ai/ask.ts'
+import { manualTool, routeAsk } from '@/editor/panels/ai/ask.ts'
 
 describe('"Find a tool" routing', () => {
   it.each([
@@ -29,5 +29,35 @@ describe('"Find a tool" routing', () => {
     expect(routeAsk('')).toEqual({ kind: 'unknown' })
     expect(routeAsk('   ')).toEqual({ kind: 'unknown' })
     expect(routeAsk('what is the weather')).toEqual({ kind: 'unknown' })
+  })
+})
+
+describe('asks for a manual tool', () => {
+  it('reads typos like the keyword parsers', () => {
+    expect(routeAsk('remvoe the silnces')).toEqual({ kind: 'tool', id: 'silence' })
+    expect(routeAsk('add captiosn pls')).toEqual({ kind: 'tool', id: 'captions' })
+  })
+
+  it.each([
+    ['add a sticker of a cat', /Stickers/],
+    ['make the captions yellow', /Captions panel/],
+    ['change the font to comic sans', /Captions panel/],
+    ['make the music louder', /Volume/],
+    ['unmute clip 2', /Volume/],
+    ['add a transition between the clips', /Transition/],
+    ['add a fade out at the end', /Fade/],
+    ['reverse the 2nd clip', /Reverse/],
+    ['crop it a bit', /Transform/],
+    ['extend the 3rd clip by 2 seconds', /timeline/],
+    ['post it to tiktok', /export/],
+  ])('%s → %s', (q, where) => {
+    const m = manualTool(q)
+    expect(m).toBeDefined()
+    expect(m!.how).toMatch(where)
+  })
+
+  it('leaves the rest to the AI tools and the chat', () => {
+    for (const q of ['write me a caption for instagram', 'brighter', 'add captions', 'what now'])
+      expect([q, manualTool(q)]).toEqual([q, undefined])
   })
 })
