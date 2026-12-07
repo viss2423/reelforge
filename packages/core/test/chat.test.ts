@@ -31,6 +31,7 @@ import {
   validateProject,
   insertMusicClip,
   intentToRaw,
+  type ChatIntent,
   type MediaClip,
 } from '../src/index.ts'
 import { asset, captionStyle, project, projectWithMain, words } from './helpers.ts'
@@ -82,10 +83,26 @@ describe('parseChatRequest', () => {
     ['the first clip is too long', [{ kind: 'clipTrim', index: 1 }]],
     ['slow motion on the second clip', [{ kind: 'clipSpeed', index: 2, factor: 0.5 }]],
     ['slow mo the 2nd clip', [{ kind: 'clipSpeed', index: 2, factor: 0.5 }]],
-    ['speed up the last clip', [{ kind: 'clipSpeed', index: -1, factor: 1.5 }]],
+    ['speed up the last clip', [{ kind: 'clipSpeed', index: -1, factor: 1.5, relative: true }]],
     ['play clip 3 at 2x', [{ kind: 'clipSpeed', index: 3, factor: 2 }]],
-    ['make clip two faster', [{ kind: 'clipSpeed', index: 2, factor: 1.5 }]],
-    ['take the second clip and slow it down', [{ kind: 'clipSpeed', index: 2, factor: 0.75 }]],
+    ['make clip two faster', [{ kind: 'clipSpeed', index: 2, factor: 1.5, relative: true }]],
+    [
+      'take the second clip and slow it down',
+      [{ kind: 'clipSpeed', index: 2, factor: 0.667, relative: true }],
+    ],
+    // Relative asks change the clip's current speed; a named speed or preset sets it.
+    [
+      'slow clip 2 down even more',
+      [{ kind: 'clipSpeed', index: 2, factor: 0.667, relative: true }],
+    ],
+    ['make clip 3 a bit faster', [{ kind: 'clipSpeed', index: 3, factor: 1.25, relative: true }]],
+    [
+      'even more slow mo on clip 2',
+      [{ kind: 'clipSpeed', index: 2, factor: 0.667, relative: true }],
+    ],
+    ['make clip 2 twice as fast', [{ kind: 'clipSpeed', index: 2, factor: 2, relative: true }]],
+    ['clip 2 at half speed', [{ kind: 'clipSpeed', index: 2, factor: 0.5 }]],
+    ['clip 2 back to normal speed', [{ kind: 'clipSpeed', index: 2, factor: 1 }]],
     ['mute clip 2', [{ kind: 'clipMute', index: 2 }]],
     ['remove the audio from the first clip', [{ kind: 'clipMute', index: 1 }]],
     ['move the last clip to the start', [{ kind: 'clipMove', index: -1, to: 'start' }]],
@@ -115,7 +132,7 @@ describe('parseChatRequest', () => {
       { kind: 'length', direction: 'shorter' },
     ])
     expect(parseChatRequest('remove the 2nd clip and slow down the 3rd')).toEqual([
-      { kind: 'clipSpeed', index: 3, factor: 0.75 },
+      { kind: 'clipSpeed', index: 3, factor: 0.667, relative: true },
       { kind: 'removeClip', index: 2 },
     ])
     // A length the clip parser cannot read is never applied to the whole reel.
@@ -174,6 +191,21 @@ describe('normalizeIntents', () => {
       { kind: 'clipSpeed', index: 4, factor: 4 },
       { kind: 'clipMove', index: -1, to: 'start' },
     ])
+    // Relative: `number` is "how many times" (0 = one step, a fraction is its inverse).
+    expect(
+      normalizeIntents([
+        { intent: 'clip_slower', number: 0, text: '', clip: 2 },
+        { intent: 'clip_faster', number: 2, text: '', clip: 3 },
+        { intent: 'clip_slower', number: 0.5, text: '', clip: 4 },
+        { intent: 'clip_faster', number: 99, text: '', clip: 5 },
+        { intent: 'clip_faster', number: 2, text: '', clip: 0 },
+      ]),
+    ).toEqual([
+      { kind: 'clipSpeed', index: 2, factor: 0.667, relative: true },
+      { kind: 'clipSpeed', index: 3, factor: 2, relative: true },
+      { kind: 'clipSpeed', index: 4, factor: 0.5, relative: true },
+      { kind: 'clipSpeed', index: 5, factor: 16, relative: true },
+    ])
     // remove_clip takes the position from `clip` or (older answers) from `number`.
     expect(
       normalizeIntents([
@@ -227,6 +259,18 @@ describe('resolveFollowUp', () => {
     ])
     expect(resolveFollowUp('more', [{ kind: 'clipMute', index: 1 }])).toEqual([])
   })
+  it('one clip, relative: "more" repeats the change, "less" takes back half of it', () => {
+    const slower = { kind: 'clipSpeed', index: 2, factor: 0.667, relative: true } as const
+    expect(resolveFollowUp('more', [slower])).toEqual([slower])
+    const [back] = resolveFollowUp('less', [slower])
+    expect(back).toMatchObject({ kind: 'clipSpeed', index: 2, relative: true })
+    expect((back as { factor: number }).factor).toBeGreaterThan(1)
+    expect((back as { factor: number }).factor).toBeLessThan(1 / 0.667)
+    // Stored intents from before `relative` existed stay absolute.
+    expect(resolveFollowUp('less', [{ kind: 'clipSpeed', index: 2, factor: 0.5 }])).toEqual([
+      { kind: 'clipSpeed', index: 2, factor: 0.75 },
+    ])
+  })
   it('intentToRaw round-trips through normalizeIntents', () => {
     const all = [
       'much more cinematic',
@@ -241,6 +285,9 @@ describe('resolveFollowUp', () => {
       'trim the 3rd clip to 2 seconds',
       'make the first clip shorter',
       'slow mo the 2nd clip',
+      'slow down the 3rd clip',
+      'make clip 4 a bit faster',
+      'make clip 5 twice as fast',
       'mute clip 2',
       'move the last clip to the start',
       'move clip 1 to the end',
@@ -469,6 +516,55 @@ describe('clip-level style ops', () => {
     const { p, clips, assets } = reel()
     trimShot(p, clips[0]!.id, 0.5, assets)
     expect(() => trimShot(p, clips[0]!.id, undefined, assets)).toThrow(/already very short/)
+  })
+
+  it('relative speed asks go the asked way from the clip speed as it is', () => {
+    const { p, clips, assets } = reel()
+    const song = asset({ kind: 'audio', duration: 120 * SEC })
+    assets[song.id] = song
+    insertMusicClip(p, { asset: song })
+    // Applies one turn's clip speed intents as the editor does.
+    const apply = (intents: readonly ChatIntent[]) => {
+      for (const i of intents)
+        if (i.kind === 'clipSpeed')
+          shotSpeed(p, clips[i.index - 1]!.id, i.factor, assets, { relative: i.relative === true })
+      return intents
+    }
+    const speed = (n: number) => main(p)[n - 1]!.speed
+    const music = () => p.tracks.find((t) => t.kind === 'audio')!.clips[0]!.duration
+
+    // Already slow: "slow it down more" is slower still, never back up to 0.75×.
+    apply(parseChatRequest('slow mo clip 2'))
+    expect(speed(2)).toBe(0.5)
+    apply(parseChatRequest('slow clip 2 down more'))
+    expect(speed(2)).toBeCloseTo(0.33, 2)
+    expect(music()).toBe(projectDuration(p))
+
+    // "Less" after slow motion moves back towards 1×.
+    const slowMo = apply(parseChatRequest('slow motion on the second clip'))
+    expect(speed(2)).toBe(0.5)
+    apply(resolveFollowUp('less', slowMo))
+    expect(speed(2)).toBe(0.75)
+
+    // A 2× clip sped up goes faster, not back to 1.5×; "more" keeps going the same way.
+    apply(parseChatRequest('play clip 1 at 2x'))
+    const up = apply(parseChatRequest('speed up clip 1'))
+    expect(speed(1)).toBe(3)
+    apply(resolveFollowUp('more', up))
+    expect(speed(1)).toBe(4)
+    expect(shotSpeed(p, clips[0]!.id, 1.5, assets, { relative: true }).changes[0]).toMatch(
+      /already as fast as it goes/,
+    )
+    // "Less" after "speed up" slows it a little.
+    apply(resolveFollowUp('less', up))
+    expect(speed(1)).toBeGreaterThan(3)
+    expect(speed(1)).toBeLessThan(4)
+
+    // An absolute "normal speed" resets.
+    apply(parseChatRequest('clip 1 at normal speed'))
+    expect(speed(1)).toBe(1)
+    expect(music()).toBe(projectDuration(p))
+    valid(p)
   })
 
   it('slow motion / speed on one clip; photos have no speed', () => {

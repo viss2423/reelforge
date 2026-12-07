@@ -552,17 +552,39 @@ export function trimShot(
   return { changes: [`Clip ${n}: ${secs(before)} → ${secs(after)}${note}`] }
 }
 
-/** Plays one main video clip at `factor` (0.5 = slow motion); its length follows. */
+/** Slowest and fastest speed a chat or Ask request sets on a clip. */
+export const CLIP_SPEED_MIN = 0.25
+export const CLIP_SPEED_MAX = 4
+
+/**
+ * Plays one main video clip at `speed` (0.5 = slow motion); its length follows. With
+ * `relative`, `speed` multiplies the clip's current speed ("slower" on a 0.5× clip goes
+ * slower still) and the result stays within CLIP_SPEED_MIN..CLIP_SPEED_MAX, never moving
+ * the other way.
+ */
 export function shotSpeed(
   p: Project,
   clipId: string,
-  factor: number,
+  speed: number,
   assets: StyleAssets,
+  o: { relative?: boolean } = {},
 ): StyleResult {
   const { clip, n } = shot(p, clipId)
   if (clip.type !== 'video')
     throw new OpError('not_timed', `Clip ${n} is a photo, so it has no speed to change`)
   const before = clip.duration
+  let factor = speed
+  if (o.relative) {
+    const slower = speed <= 1
+    const raw = Math.round(clip.speed * speed * 100) / 100
+    factor = slower ? Math.max(raw, CLIP_SPEED_MIN) : Math.min(raw, CLIP_SPEED_MAX)
+    if (slower ? factor >= clip.speed : factor <= clip.speed)
+      return {
+        changes: [
+          `Clip ${n} is already as ${slower ? 'slow' : 'fast'} as it goes (${clip.speed}×)`,
+        ],
+      }
+  }
   if (clip.speed === factor) return { changes: [`Clip ${n} already plays at ${factor}×`] }
   setClipSpeed(p, clipId, factor)
   fitMusicToReel(p, assets)
