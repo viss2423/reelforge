@@ -17,6 +17,8 @@ export const Health = z.looseObject({
   build: Build.optional(),
   /** Build of the web app the server serves. */
   web: Build.optional(),
+  /** Port of the plain-HTTP pairing page (certificate download). */
+  httpPort: z.number().optional(),
 })
 export type Health = z.infer<typeof Health>
 
@@ -32,6 +34,25 @@ export const Device = z.looseObject({
   userAgent: z.string().optional(),
   /** True for the device making the request. */
   current: z.boolean().optional(),
+  /** An event socket is open right now. */
+  online: z.boolean().optional(),
+  /** Web build the device last ran. */
+  clientBuild: z.string().optional(),
+  /** How it last reached the host (see host.ts DeviceConnection). */
+  connection: z
+    .looseObject({
+      kind: z.enum(['this-computer', 'lan', 'tailscale', 'internet', 'unknown']),
+      address: z.string(),
+      proxied: z.literal(true).optional(),
+      tailscale: z
+        .looseObject({
+          state: z.enum(['direct', 'relayed', 'idle']),
+          via: z.string().optional(),
+          peer: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 })
 export type Device = z.infer<typeof Device>
 

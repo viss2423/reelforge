@@ -1,4 +1,5 @@
 import {
+  Activity,
   ChevronDown,
   Download,
   LogOut,
@@ -31,7 +32,7 @@ import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
-import { deviceLabels } from '@/lib/devices.ts'
+import { connectionLabel, deviceLabels, notBackSincePairing } from '@/lib/devices.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { nicheLabel, platformLabel, sourceLabel, sourceStatusText } from '@/lib/trends.ts'
 import { AppFrame, SectionTitle } from './AppFrame.tsx'
@@ -181,6 +182,7 @@ function Devices() {
   const navigate = useNavigate()
   const me = deviceId()
   const labels = deviceLabels(devices.data ?? [])
+  const webBuild = useHealth().data?.web?.sha
   const signOut = () => {
     auth.clear()
     void navigate('/pair', { replace: true })
@@ -211,14 +213,28 @@ function Devices() {
                   <p className="truncate" data-testid="device-name">
                     {name}
                   </p>
-                  <p className="truncate text-small text-muted">
+                  <p className="text-small break-words text-muted" data-testid="device-status">
                     {[
                       current && 'This device',
-                      d.lastSeenAt && `Active ${formatRelative(d.lastSeenAt)}`,
+                      d.online
+                        ? 'Online now'
+                        : d.lastSeenAt && `Active ${formatRelative(d.lastSeenAt)}`,
+                      connectionLabel(d.connection),
+                      d.clientBuild &&
+                        webBuild &&
+                        d.clientBuild !== webBuild &&
+                        `older app (${d.clientBuild.slice(0, 7)})`,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
+                  {!current && notBackSincePairing(d) && (
+                    <p className="text-small text-warning" data-testid="device-not-back">
+                      Not seen since pairing{d.createdAt ? ` ${formatRelative(d.createdAt)}` : ''}.
+                      On that device, install the certificate from the pairing page and open the app
+                      from the address in Remote access, then run Settings → Connection check there.
+                    </p>
+                  )}
                 </div>
                 {!current && (
                   <Button
@@ -240,6 +256,21 @@ function Devices() {
             )
           })
         )}
+      </Card>
+      <Card className="mt-3">
+        <Row
+          label="Connection check"
+          hint="Tests this device's connection to your computer and explains any fix"
+        >
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Activity size={15} />}
+            onClick={() => void navigate('/connection')}
+          >
+            Run
+          </Button>
+        </Row>
       </Card>
       <Card className="mt-3">
         <button

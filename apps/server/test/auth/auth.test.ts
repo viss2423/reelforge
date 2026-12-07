@@ -215,6 +215,35 @@ describe('AuthService', () => {
     expect(store.listDevices().find((d) => d.id === deviceId)!.lastSeenAt).not.toBe(first)
   })
 
+  it('keeps exact presence in memory and persists address/build changes at once', () => {
+    const c = clock()
+    const auth = new AuthService(store, { now: c.now })
+    const { token, deviceId, device } = auth.issue('Phone')
+    const row = () => store.listDevices().find((d) => d.id === deviceId)!
+    auth.authenticate(token, { address: '100.101.1.9', build: 'abc1234' })
+    expect(row()).toMatchObject({ lastAddress: '100.101.1.9', clientBuild: 'abc1234' })
+    c.advance(10_000)
+    auth.authenticate(token, { address: '100.101.1.9', build: 'abc1234' })
+    // Throttled in the database, exact in memory.
+    expect(row().lastSeenAt).toBe(new Date(c.now() - 10_000).toISOString())
+    expect(auth.presence(deviceId)).toMatchObject({ seenAt: c.now(), address: '100.101.1.9' })
+    // A new address is written immediately; junk builds are ignored.
+    c.advance(1_000)
+    auth.authenticate(token, { address: '192.168.1.40', build: '<script>' })
+    expect(row()).toMatchObject({ lastAddress: '192.168.1.40', clientBuild: 'abc1234' })
+    // WebSocket presence: counted while open, heartbeats keep last-seen fresh.
+    const close = auth.socketOpened(device)
+    expect(auth.presence(deviceId)?.sockets).toBe(1)
+    c.advance(120_000)
+    auth.seen(device)
+    expect(row().lastSeenAt).toBe(new Date(c.now()).toISOString())
+    close()
+    close()
+    expect(auth.presence(deviceId)?.sockets).toBe(0)
+    auth.revoke(deviceId)
+    expect(auth.presence(deviceId)).toBeUndefined()
+  })
+
   it('a token issued after a cached miss works (negative cache is invalidated)', () => {
     const auth = new AuthService(store)
     const token = generateToken()

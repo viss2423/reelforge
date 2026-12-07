@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
+import { ConnectionWatch } from './connectionWatch.ts'
 import { Realtime } from './Realtime.tsx'
 import { Splash } from './Splash.tsx'
 import { tryLocalPair, useToken } from './session.ts'
@@ -29,6 +30,7 @@ export function RequireAuth() {
     return (
       <>
         <Realtime />
+        <ConnectionWatch />
         <Outlet />
       </>
     )
