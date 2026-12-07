@@ -113,6 +113,10 @@ describe('parseChatRequest', () => {
       { kind: 'removeClip', index: 2 },
       { kind: 'length', direction: 'shorter' },
     ])
+    expect(parseChatRequest('remove the 2nd clip and slow down the 3rd')).toEqual([
+      { kind: 'clipSpeed', index: 3, factor: 0.75 },
+      { kind: 'removeClip', index: 2 },
+    ])
     // A length the clip parser cannot read is never applied to the whole reel.
     expect(parseChatRequest('make the first clip longer')).toEqual([])
     // A part of a clip or a cut by an amount is the model's call.

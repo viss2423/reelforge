@@ -60,7 +60,6 @@ export const CHAT_CORPUS: ChatCase[] = [
     q: 'remove the 2nd clip and slow down the 3rd',
     expect: ['remove_clip', 'clip_speed'],
     forbid: ['speed', 'calm'],
-    llm: true,
   },
   // …and the reel-wide asks stay reel-wide; what one clip cannot do is not guessed.
   { q: 'make it shorter', expect: ['shorter'], forbid: ['clip_trim'] },
