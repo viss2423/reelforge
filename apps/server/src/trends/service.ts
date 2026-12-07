@@ -28,6 +28,7 @@ import {
   affinityFactor,
   affinityOf,
   castVote,
+  clampVotes,
   hiddenTopics,
   nicheAffinity,
   type TopicVote,
@@ -176,6 +177,8 @@ export interface TrendsServiceOptions {
   skipThumbs?: boolean
   /** SQLite file for snapshots (tests: ':memory:'). */
   snapshotsFile?: string
+  /** Unit tests: the rename that replaces state.json (default `fs.rename`). */
+  rename?: (from: string, to: string) => Promise<void>
 }
 
 const HOUR = 3_600_000
@@ -193,6 +196,9 @@ const NICHE_BOOST = 1.6
 const TOPICS_SHOWN = 20
 /** How long a source's last batch keeps counting when the source stops answering. */
 const BATCH_MAX_AGE = 7 * 24 * HOUR
+
+/** state.json renames refused for a moment (Windows: antivirus, indexer) are retried. */
+const RENAME_RETRIES = 4
 
 const emptyState = (): TrendsState => ({
   sources: [],
@@ -316,6 +322,7 @@ export class TrendsService {
     } catch {
       this.#state = emptyState()
     }
+    if (this.#state.feedback) this.#state.feedback = clampVotes(this.#state.feedback, this.#now())
     const dir = await activeLocalDir(localPacksRoot(this.#o.dataRoot))
     const manifest = dir ? await readLocalPack(dir, LIVE_PACK, this.#o.log) : undefined
     this.#o.packs.setOverlay(
@@ -331,13 +338,29 @@ export class TrendsService {
   /** Saves queue one behind another: the re-rank timer and a refresh job can both save. */
   #saving: Promise<void> = Promise.resolve()
 
+  /** Windows can refuse a rename for a moment (an open handle, antivirus): retry briefly. */
+  async #rename(from: string, to: string): Promise<void> {
+    const mv = this.#o.rename ?? rename
+    for (let i = 0; ; i++) {
+      try {
+        return await mv(from, to)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (i >= RENAME_RETRIES || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY'))
+          throw err
+        // oxlint-disable-next-line no-await-in-loop
+        await new Promise((r) => setTimeout(r, 20 * (i + 1)))
+      }
+    }
+  }
+
   #save(): Promise<void> {
     const run = this.#saving.then(async () => {
       await mkdir(this.#dir, { recursive: true })
       const file = path.join(this.#dir, 'state.json')
       // Serialised when it runs, so it writes the latest state.
       await writeFile(`${file}.tmp`, JSON.stringify(this.#state))
-      await rename(`${file}.tmp`, file)
+      await this.#rename(`${file}.tmp`, file)
     })
     this.#saving = run.catch(() => undefined)
     return run
@@ -1056,9 +1079,10 @@ export class TrendsService {
         ].slice(0, 30),
         ideas: [
           // Template-based ideas from runs without the model go once it writes again (their
-          // cards are rewritten by it when opened).
+          // cards are rewritten by it when opened). Ideas stored before the `ai` flag (unknown)
+          // stay until they age out.
           ...this.#state.ideas.filter(
-            (i) => !keep.has(normalize(i.topic)) && (i.ai || !ideas.usedLlm),
+            (i) => !keep.has(normalize(i.topic)) && (i.ai !== false || !ideas.usedLlm),
           ),
           ...ideas.ideas,
         ].slice(-MAX_IDEAS),
@@ -1121,7 +1145,8 @@ export class TrendsService {
     const cached = this.#state.ideas.find((i) => normalize(i.topic) === key)
     const llmOk = await this.#o.llm.available().catch(() => false)
     // A template-based idea is rewritten by the model once it can (written while it was off).
-    if (cached && (cached.ai || !llmOk)) return cached
+    // One stored before the `ai` flag may be the model's: it is kept, never silently redone.
+    if (cached && (cached.ai !== false || !llmOk)) return cached
     const snap = this.#o.packs.snapshot
     const templates = snap.manifests
       .flatMap((m) => m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })))
