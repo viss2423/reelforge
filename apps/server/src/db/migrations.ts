@@ -99,6 +99,15 @@ export const MIGRATIONS: readonly Migration[] = [
       UPDATE assets SET fingerprint = json_extract(data, '$.fingerprint');
     `,
   },
+  {
+    version: 3,
+    name: 'device connection details',
+    // Nullable additions only: an older build (after a rollback) keeps working on this schema.
+    sql: /* sql */ `
+      ALTER TABLE devices ADD COLUMN last_address TEXT;
+      ALTER TABLE devices ADD COLUMN client_build TEXT;
+    `,
+  },
 ]
 
 /** Applies pending migrations; returns the versions that were applied. */

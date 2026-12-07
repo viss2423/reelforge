@@ -1,5 +1,65 @@
 import { describe, expect, it } from 'vitest'
-import { deviceLabels } from '@/lib/devices.ts'
+import {
+  connectionLabel,
+  deviceLabels,
+  NOT_BACK_AFTER_MS,
+  notBackSincePairing,
+} from '@/lib/devices.ts'
+
+describe('device presence helpers', () => {
+  it('describes how a device connects, claiming no Tailscale path it was not told', () => {
+    expect(connectionLabel(undefined)).toBeUndefined()
+    expect(connectionLabel({ kind: 'lan', address: '192.168.1.4' })).toBe('Home network')
+    expect(connectionLabel({ kind: 'tailscale', address: '100.88.0.1' })).toBe('Tailscale')
+    expect(
+      connectionLabel({ kind: 'tailscale', address: '100.88.0.1', tailscale: { state: 'idle' } }),
+    ).toBe('Tailscale')
+    expect(
+      connectionLabel({
+        kind: 'tailscale',
+        address: '100.88.0.1',
+        tailscale: { state: 'relayed', via: 'fra' },
+      }),
+    ).toBe('Tailscale, relayed (fra)')
+    expect(
+      connectionLabel({
+        kind: 'tailscale',
+        address: '100.88.0.1',
+        proxied: true,
+        tailscale: { state: 'direct' },
+      }),
+    ).toBe('Tailscale, direct via tailscale serve')
+    expect(connectionLabel({ kind: 'this-computer', address: '::1' })).toBe('This computer')
+  })
+
+  it('spots devices that paired and never came back', () => {
+    const created = '2026-12-07T10:00:00.000Z'
+    const t0 = Date.parse(created)
+    const later = t0 + NOT_BACK_AFTER_MS + 1
+    // The incident: last seen stuck at pairing time.
+    expect(notBackSincePairing({ createdAt: created, lastSeenAt: created }, later)).toBe(true)
+    expect(
+      notBackSincePairing(
+        { createdAt: created, lastSeenAt: new Date(t0 + 1_000).toISOString() },
+        later,
+      ),
+    ).toBe(true)
+    // Too early to tell, used after pairing, or connected right now.
+    expect(notBackSincePairing({ createdAt: created, lastSeenAt: created }, t0 + 60_000)).toBe(
+      false,
+    )
+    expect(
+      notBackSincePairing(
+        { createdAt: created, lastSeenAt: new Date(t0 + 5 * 60_000).toISOString() },
+        later,
+      ),
+    ).toBe(false)
+    expect(
+      notBackSincePairing({ createdAt: created, lastSeenAt: created, online: true }, later),
+    ).toBe(false)
+    expect(notBackSincePairing({}, later)).toBe(false)
+  })
+})
 
 const WIN_CHROME =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'

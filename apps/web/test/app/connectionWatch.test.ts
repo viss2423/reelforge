@@ -1,0 +1,51 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  API_FAILURES,
+  FailureWatch,
+  OFFER_INTERVAL_MS,
+  SOCKET_FAILURES,
+} from '@/app/connectionWatch.ts'
+
+describe('FailureWatch', () => {
+  it('offers the check after consecutive unanswered requests, at most every few minutes', () => {
+    let now = 0
+    const offer = vi.fn<(reason: 'api' | 'socket') => void>()
+    const w = new FailureWatch(offer, () => now)
+    for (let i = 0; i < API_FAILURES - 1; i++) w.api(false)
+    w.api(true) // any answer resets the streak
+    for (let i = 0; i < API_FAILURES - 1; i++) w.api(false)
+    expect(offer).not.toHaveBeenCalled()
+    w.api(false)
+    expect(offer).toHaveBeenCalledWith('api')
+    for (let i = 0; i < API_FAILURES * 3; i++) w.api(false)
+    expect(offer).toHaveBeenCalledTimes(1)
+    now += OFFER_INTERVAL_MS
+    for (let i = 0; i < API_FAILURES; i++) w.api(false)
+    expect(offer).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts socket connects that never opened, not drops of open sockets', () => {
+    const offer = vi.fn<(reason: 'api' | 'socket') => void>()
+    const w = new FailureWatch(offer, () => 0)
+    // Open, then dropped (server restart): not a failure.
+    w.socket('connecting')
+    w.socket('open')
+    w.socket('closed')
+    for (let i = 0; i < SOCKET_FAILURES - 1; i++) {
+      w.socket('connecting')
+      w.socket('closed')
+    }
+    expect(offer).not.toHaveBeenCalled()
+    w.socket('connecting')
+    w.socket('closed')
+    expect(offer).toHaveBeenCalledWith('socket')
+  })
+
+  it('stays quiet while the device is offline', () => {
+    const offer = vi.fn<(reason: 'api' | 'socket') => void>()
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const w = new FailureWatch(offer, () => 0)
+    for (let i = 0; i < API_FAILURES * 2; i++) w.api(false)
+    expect(offer).not.toHaveBeenCalled()
+  })
+})

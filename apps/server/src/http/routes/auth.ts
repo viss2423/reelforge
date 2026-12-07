@@ -33,6 +33,8 @@ export const authRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       version: deps.version,
       ...(deps.build ? { build: deps.build } : {}),
       ...(deps.webBuild?.() ? { web: deps.webBuild() } : {}),
+      // The plain-HTTP pairing page (certificate download) for phones that don't trust us yet.
+      ...(deps.httpPort?.() ? { httpPort: deps.httpPort() } : {}),
     }
   })
 
@@ -64,10 +66,7 @@ export const authRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     return { token: issued.token, deviceId: issued.deviceId }
   })
 
-  app.get('/api/devices', async (req) => {
-    const me = deviceOf(req)
-    return deps.auth.listDevices().map((d) => ({ ...d, current: d.id === me.id }))
-  })
+  // GET /api/devices (with presence and connection details) lives in diagnostics.ts.
 
   app.delete('/api/devices/:id', async (req, reply) => {
     const { id } = parse(IdParams, req.params)

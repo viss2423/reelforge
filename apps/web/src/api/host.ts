@@ -45,3 +45,29 @@ export interface UpdatesInfo {
   build: BuildInfo | null
   webBuild: BuildInfo | null
 }
+
+/** How a device reaches the host, as the host observes it (`/api/devices`, `/api/diagnostics`). */
+export interface DeviceConnection {
+  kind: 'this-computer' | 'lan' | 'tailscale' | 'internet' | 'unknown'
+  address: string
+  /** Came through a proxy on the host (e.g. `tailscale serve`). */
+  proxied?: true
+  /** What the host's Tailscale reports right now; absent when it can't tell. */
+  tailscale?: {
+    state: 'direct' | 'relayed' | 'idle'
+    /** DERP region (e.g. "fra") or peer relay when relayed. */
+    via?: string
+    peer?: string
+  }
+}
+
+/** `GET /api/diagnostics` */
+export interface Diagnostics {
+  device: { id: string; name: string }
+  connection: DeviceConnection | null
+  /** The address to install the app from (MagicDNS when Tailscale runs). */
+  url: string | null
+  urls: string[]
+  server: { version: string; build: BuildInfo | null; webBuild: BuildInfo | null }
+  time: string
+}

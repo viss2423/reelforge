@@ -1,4 +1,51 @@
 import { describeDevice } from '@/api/auth.ts'
+import type { DeviceConnection } from '@/api/host.ts'
+
+/** How the host last saw a device connect, in words ("Tailscale, relayed (fra)"). */
+export const connectionLabel = (c: DeviceConnection | undefined): string | undefined => {
+  if (!c) return undefined
+  const proxy = c.proxied ? ' via tailscale serve' : ''
+  switch (c.kind) {
+    case 'this-computer':
+      return 'This computer'
+    case 'lan':
+      return 'Home network'
+    case 'tailscale': {
+      const t = c.tailscale
+      if (t?.state === 'direct') return `Tailscale, direct${proxy}`
+      if (t?.state === 'relayed') return `Tailscale, relayed${t.via ? ` (${t.via})` : ''}${proxy}`
+      return `Tailscale${proxy}`
+    }
+    case 'internet':
+      return `Internet${proxy}`
+    default:
+      return undefined
+  }
+}
+
+/** Grace period after pairing before "never came back" is worth pointing out. */
+export const NOT_BACK_AFTER_MS = 10 * 60_000
+/** Activity this close to pairing still counts as the pairing visit itself. */
+const PAIRING_VISIT_MS = 2 * 60_000
+
+/**
+ * A device that paired but was never seen again: the classic sign of a phone that skipped
+ * the certificate step, or of an installed app pointing at another address.
+ */
+export const notBackSincePairing = (
+  d: {
+    createdAt?: string | undefined
+    lastSeenAt?: string | undefined
+    online?: boolean | undefined
+  },
+  now = Date.now(),
+): boolean => {
+  if (d.online || !d.createdAt) return false
+  const created = Date.parse(d.createdAt)
+  const seen = d.lastSeenAt ? Date.parse(d.lastSeenAt) : created
+  if (Number.isNaN(created) || Number.isNaN(seen)) return false
+  return seen - created < PAIRING_VISIT_MS && now - created > NOT_BACK_AFTER_MS
+}
 
 /** Names the host gives devices that paired without telling it what they are. */
 const GENERIC = new Set(['this computer', 'device', ''])

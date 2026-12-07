@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { api, auth, describeDevice } from '@/api/index.ts'
+import { markPaired } from './connectionWatch.ts'
 
 const subscribe = (listener: () => void) => auth.subscribe(listener)
 
@@ -34,6 +35,8 @@ export const tryLocalPair = (): Promise<boolean> => {
 /** Pairs with a 6-digit code (from the host screen or the QR link). */
 export const pairWithCode = async (code: string): Promise<void> => {
   const s = await api.pair(code.replace(/\D/g, ''), describeDevice())
+  // The first launch after pairing checks the connection quietly (certificate, address).
+  markPaired()
   auth.setSession(s)
 }
 

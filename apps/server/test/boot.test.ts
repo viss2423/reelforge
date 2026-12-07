@@ -62,6 +62,8 @@ describe.skipIf(!tools)('boot smoke test', () => {
       ok: true,
       version: server.config.version,
       build: server.build,
+      // The plain-HTTP pairing page, for phones that don't trust the certificate yet.
+      httpPort: server.httpPort,
     })
     expect(web === undefined || typeof (web as { sha?: unknown }).sha === 'string').toBe(true)
     expect(server.build.sha).toMatch(/^([0-9a-f]{12}|dev)$/)
