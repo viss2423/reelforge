@@ -73,11 +73,27 @@ reference host. On other systems install the same tools with your package manage
    the data directory (`%USERPROFILE%\.reelforge`, or `REELFORGE_DATA`): the fastest
    whisper.cpp build for your machine, the `large-v3-turbo-q5_0` and `base` speech models
    (~700 MB), the YuNet face model, the RNNoise voice model, the neural beat, person-detection,
-   saliency and MODNet matting models (~80 MB) and llama.cpp with the Qwen3.5 4B language
-   model (~2.7 GB; `--llm-model qwen3.5-2b|9b|none`) — about **3.5 GB** in total. Every
+   saliency and MODNet matting models (~80 MB) and llama.cpp with a Qwen3.5 language model
+   chosen for the host's RAM and GPU (below) — about **3.5 GB** in total with the 4B. Every
    model, its source and licence is listed in [MODELS.md](MODELS.md). Every file is SHA-256
-   verified; re-running resumes and skips what is already there. `pnpm bootstrap -- --help`
-   lists the options (other models, CPU-only, custom data dir).
+   verified; re-running resumes and skips what is already there (and keeps the installed
+   language model). `pnpm bootstrap -- --help` lists the options (another language model
+   with `--llm-model`, CPU-only, custom data dir).
+
+   **What a host gets** (printed by `pnpm bootstrap`, shown in Settings → Diagnostics →
+   Host profile with the reason for each choice):
+
+   | Host                                                    | Language model            | LLM runs on                                 | whisper.cpp              | Export encoder    |
+   | ------------------------------------------------------- | ------------------------- | ------------------------------------------- | ------------------------ | ----------------- |
+   | 16 GB, AMD iGPU only (e.g. Ryzen 7 8840U + Radeon 780M) | Qwen3.5 4B + MTP (2.8 GB) | the iGPU (Vulkan, all layers)               | CPU build                | AMD AMF           |
+   | ≥ 8 GB discrete GPU, or ≥ 32 GB RAM                     | Qwen3.5 9B (5.7 GB)       | the discrete GPU (never the iGPU beside it) | CUDA on NVIDIA, else CPU | NVENC / AMF / QSV |
+   | ≤ 8 GB RAM                                              | Qwen3.5 2B (1.3 GB)       | iGPU if it can map the model, else CPU      | CPU build                | as verified       |
+
+   On the AMD iGPU profile speech recognition runs on the CPU (Parakeet; whisper.cpp
+   publishes no Windows Vulkan build and there is no CUDA) or, for other languages, through
+   FFmpeg's whisper filter on the iGPU; matting and shot detection use DirectML on the
+   Radeon. The iGPU and its shared memory are handed to one heavy model at a time: the LLM
+   unloads after 5 minutes idle and before matting or whisper on the GPU.
 
 3. **Start it**:
 
@@ -149,6 +165,7 @@ Environment variables (all optional):
 | `MDNS`                                                   | off                       | Answer `reelforge.local` on the LAN                                                   |
 | `MAX_UPLOAD_SIZE`                                        | `20GB`                    | Largest single upload                                                                 |
 | `GPU_ENCODE_CONCURRENCY`                                 | `1`                       | Parallel GPU encodes                                                                  |
+| `REELFORGE_LLM_DEVICE`                                   | auto                      | Where the language model runs: `cpu`, `gpu`, or a device such as `Vulkan1`            |
 | `EXPORT_RETENTION` / `JOB_RETENTION`                     | `30d` / `7d`              | Pruning of finished exports / jobs                                                    |
 | `REELFORGE_PACKS_SYNC` / `PACKS_SYNC_INTERVAL`           | on / `6h`                 | Trend-pack updates from GitHub (`off` serves `./packs`)                               |
 | `LOG_LEVEL` / `LOG_PRETTY`                               | `info` / on in a terminal | Logging                                                                               |
@@ -184,7 +201,7 @@ Details per subsystem: [AI backends](apps/server/src/ai/README.md),
 | Pairing code rejected                                      | Codes rotate every 5 minutes and are rate limited; use the current one from the terminal or Settings on the computer.                                                                                    |
 | Auto captions say whisper is not installed                 | Run `pnpm bootstrap` (with the same `REELFORGE_DATA` as the server) and restart ReelForge.                                                                                                               |
 | Server log: `hardware decode unavailable`                  | No usable D3D11 device in this session (VM, Remote Desktop, a service in session 0): decoding runs in software, slower for 4K/HEVC. Start ReelForge in the desktop session to use the GPU.               |
-| Export uses the CPU                                        | Settings → Host lists the GPU encoders the startup test encode verified. Update the GPU driver; check the server log for `GPU encode failed; using CPU`.                                                 |
+| Export uses the CPU                                        | Settings → Diagnostics → Host profile lists the encoders the startup test encode verified. Update the GPU driver; check the server log for `GPU encode failed; using CPU`.                               |
 | "Port already in use"                                      | Another ReelForge (e.g. the autostart task) is running: `Stop-ScheduledTask ReelForge`, or set `REELFORGE_HTTPS_PORT` / `REELFORGE_HTTP_PORT`.                                                           |
 | Preview shows "Preview unavailable"                        | The browser lacks WebGL2 or WebCodecs; update it. Editing and exporting still work.                                                                                                                      |
 | Where are the logs?                                        | The terminal, or `<data>\logs\server.log` with the autostart task.                                                                                                                                       |

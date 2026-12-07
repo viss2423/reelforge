@@ -29,6 +29,22 @@ actually downloaded (audited 2026-11).
 | TransNetV2 ONNX export (`transnetv2.onnx`)                                                   | Shot-boundary detection (cuts, dissolves, fades) | huggingface.co/elya5/transnetv2 (rev e1cfcb7)                                           | MIT (soCzech/TransNetV2, Copyright (c) 2020 Tomáš Souček)                                                                           | 31 MB    | Commercial use allowed.                                                                             |
 | DeepFilterNet3 official ONNX export (`DeepFilterNet3_onnx.tar.gz`)                           | Clean voice (speech enhancement)                 | github.com/Rikorose/DeepFilterNet (commit d375b2d), models/                             | MIT OR Apache-2.0 (dual)                                                                                                            | 8 MB     | Commercial use allowed.                                                                             |
 
+## Which models a host gets
+
+`pnpm bootstrap` picks by the host's RAM and the GPUs llama.cpp reports
+(`scripts/lib/hardware.ts`), keeps a language model that is already installed, and records
+its reasons in `<data>/host-profile.json` (Settings → Diagnostics → Host profile):
+
+- **Language model**: Qwen3.5-9B only with a discrete GPU of ≥ 8 GB or ≥ 32 GB RAM;
+  Qwen3.5-2B on ≤ 8 GB hosts; otherwise Qwen3.5-4B-MTP. `--llm-model` overrides.
+- **AMD iGPU profile** (e.g. ThinkPad T14 Gen 5 AMD: Ryzen 7 PRO 8840U, Radeon 780M, 16 GB
+  shared, no discrete GPU): Qwen3.5-4B-MTP fully offloaded to the 780M through Vulkan;
+  whisper.cpp CPU build (no CUDA, and upstream publishes no Windows Vulkan binary) with
+  Parakeet on the CPU as the default recogniser and whisper `large-v3-turbo` on the iGPU
+  through FFmpeg's whisper filter for other languages; MODNet and TransNetV2 on DirectML;
+  YuNet and D-FINE on the CPU; exports on AMD AMF. Nothing extra is downloaded for AMD.
+- On hosts with both kinds of GPU the language model goes to the discrete card.
+
 ## Verdicts
 
 All entries are OK or OK-WITH-ATTRIBUTION. Nothing is non-commercial, share-alike or gated.
