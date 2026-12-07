@@ -6,7 +6,7 @@
  * fails, so one flaky source never empties the signals.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 export class HttpError extends Error {
@@ -98,13 +98,22 @@ export class PoliteHttp {
     }
   }
 
+  /**
+   * Best effort: a cache that cannot be written (Windows refusing a rename onto a file
+   * another fetch is replacing, a full disk) must not fail a fetch that succeeded, and its
+   * uniquely named temporary file must not stay behind.
+   */
   async #writeCache(entry: CacheEntry): Promise<void> {
-    await mkdir(this.#o.cacheDir, { recursive: true })
     const file = this.#cacheFile(entry.url)
     // Unique temporary name: two fetches of one URL can finish together.
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
-    await writeFile(tmp, JSON.stringify(entry))
-    await rename(tmp, file)
+    try {
+      await mkdir(this.#o.cacheDir, { recursive: true })
+      await writeFile(tmp, JSON.stringify(entry))
+      await rename(tmp, file)
+    } catch {
+      await rm(tmp, { force: true }).catch(() => undefined)
+    }
   }
 
   async #spaceHost(url: string, signal: AbortSignal): Promise<void> {

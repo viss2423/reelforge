@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readdir } from 'node:fs/promises'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { HttpError, PoliteHttp, retryAfterMs } from '../../src/trends/http.ts'
 import { tempDir } from '../helpers.ts'
@@ -26,7 +29,7 @@ const setup = async (fetchImpl: typeof fetch, now = { t: 1_000_000 }) => {
     },
     clock: () => now.t,
   })
-  return { http, sleeps, now, cleanup }
+  return { http, sleeps, now, dir, cleanup }
 }
 
 describe('PoliteHttp', () => {
@@ -49,6 +52,20 @@ describe('PoliteHttp', () => {
       expect(http.requests).toBe(2)
       expect((seen[1]!.headers as Record<string, string>)['if-none-match']).toBe('"a"')
       expect((seen[0]!.headers as Record<string, string>)['user-agent']).toBe('ReelForge test')
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('a cache file it cannot write never fails the fetch or leaves temp files', async () => {
+    const { http, dir, cleanup } = await setup(scripted([() => new Response('fresh')]))
+    try {
+      // The cache entry's path is taken by a directory: the rename onto it fails.
+      const url = 'https://x.test/blocked'
+      const name = `${createHash('sha256').update(url).digest('hex').slice(0, 32)}.json`
+      await mkdir(path.join(dir, name, 'inside'), { recursive: true })
+      expect(await http.get(url, { signal, ttlMs: 60_000 })).toBe('fresh')
+      expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([])
     } finally {
       await cleanup()
     }
