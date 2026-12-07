@@ -44,6 +44,22 @@ describe('text asks', () => {
     expect(read('remove the title')).toEqual([{ kind: 'removeText' }])
     expect(read('delete the text "sale"')).toEqual([{ kind: 'removeText', query: 'sale' }])
     expect(read('get rid of the hook text')).toEqual([{ kind: 'removeText' }])
+    // The user's second hook: "take that text away" went to the model, which planned a
+    // hook step that ADDED a text at 0 s. Read as a removal here, without the model.
+    for (const q of [
+      'take that text away',
+      'take the title away',
+      'get rid of the writing',
+      'no text please',
+      'lose the words at the start',
+    ]) {
+      expect(read(q)).toEqual([{ kind: 'removeText' }])
+      expect(chatNeedsModel(q, read(q))).toBe(false)
+    }
+    // A negation still asks the model, with this reading as the fallback.
+    expect(read('I dont want the text')).toEqual([{ kind: 'removeText' }])
+    expect(read('the title has no shadow')).toEqual([])
+    expect(read('take the 2nd clip away').map((i) => i.kind)).not.toContain('removeText')
     expect(read('remove the 2nd clip')).toEqual([{ kind: 'removeClip', index: 2 }])
     expect(read('remove the silences').map((i) => i.kind)).toEqual(['edit'])
   })

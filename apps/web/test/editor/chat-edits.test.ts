@@ -146,6 +146,16 @@ describe('chat edits do not stack', () => {
     expect(overlapping(p)).toEqual([])
   })
 
+  it('"take that text away" removes the hook; it never adds another (the user’s second hook)', async () => {
+    const store = photoStore()
+    const { jobs, kinds } = fakeJobs({ copywriter: { hooks: ['watch till the end'] } })
+    deps = withStore(store, jobs)
+    await sendChat('take that text away', { llm: true }, deps)
+    expect(last().error).toBeFalsy()
+    expect(texts(store.getState().project)).toEqual([])
+    expect(kinds).toEqual([])
+  })
+
   it('whole-reel speed keeps the music as long as the picture', async () => {
     const store = richStore()
     deps = withStore(store)
