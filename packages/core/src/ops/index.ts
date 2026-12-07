@@ -143,6 +143,8 @@ export {
 } from './captionTracks.ts'
 export {
   BRIGHTNESS_STEP,
+  CLIP_SPEED_MAX,
+  CLIP_SPEED_MIN,
   LETTERBOX_TALL,
   LETTERBOX_WIDE,
   LOOKS,

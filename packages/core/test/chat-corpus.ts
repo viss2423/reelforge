@@ -38,16 +38,24 @@ export const CHAT_CORPUS: ChatCase[] = [
   { q: 'the first clip is too long', expect: ['clip_trim'], forbid: ['shorter'] },
   { q: 'slow motion on the second clip', expect: ['clip_speed'], forbid: ['speed', 'calm'] },
   { q: 'slow mo the 2nd clip', expect: ['clip_speed'], forbid: ['speed', 'calm'] },
-  { q: 'speed up the last clip', expect: ['clip_speed'], forbid: ['speed', 'energetic'] },
+  {
+    q: 'speed up the last clip',
+    expect: ['clip_faster'],
+    forbid: ['speed', 'energetic', 'clip_speed'],
+  },
   { q: 'I want the last clip to play at half speed', expect: ['clip_speed'], forbid: ['speed'] },
-  { q: 'take the second clip and slow it down', expect: ['clip_speed'], forbid: ['speed'] },
+  {
+    q: 'take the second clip and slow it down',
+    expect: ['clip_slower'],
+    forbid: ['speed', 'clip_speed'],
+  },
   { q: 'mute clip 2', expect: ['clip_mute'] },
   { q: 'move the last clip to the start', expect: ['clip_to_start'], forbid: ['best_first'] },
   { q: 'put the second clip first', expect: ['clip_to_start'], forbid: ['best_first'] },
   { q: 'move clip 1 to the end', expect: ['clip_to_end'] },
   {
     q: 'make the 2nd clip 3 seconds long and the 4th one faster',
-    expect: ['clip_trim', 'clip_speed'],
+    expect: ['clip_trim', 'clip_faster'],
     forbid: ['length', 'energetic', 'speed'],
   },
   { q: 'mute clip 2 and slow mo clip 3', expect: ['clip_mute', 'clip_speed'] },
@@ -58,9 +66,33 @@ export const CHAT_CORPUS: ChatCase[] = [
     forbid: ['remove_clip'],
     llm: true,
   },
+  // A speed change is relative to the clip's speed now; a named speed or preset sets it.
+  {
+    q: 'slow clip 2 down even more',
+    expect: ['clip_slower'],
+    forbid: ['clip_speed', 'speed', 'calm'],
+  },
+  { q: 'make clip 3 a bit faster', expect: ['clip_faster'], forbid: ['clip_speed', 'energetic'] },
+  {
+    q: 'clip 2 back to normal speed',
+    expect: ['clip_speed'],
+    forbid: ['clip_faster', 'clip_slower', 'speed'],
+  },
+  {
+    q: 'the 2nd clip is still too fast, slow it down more',
+    expect: ['clip_slower'],
+    forbid: ['clip_speed', 'speed', 'calm'],
+    llm: true,
+  },
+  {
+    q: 'the last clip drags, can it go quicker',
+    expect: ['clip_faster'],
+    forbid: ['clip_speed', 'speed', 'energetic'],
+    llm: true,
+  },
   {
     q: 'remove the 2nd clip and slow down the 3rd',
-    expect: ['remove_clip', 'clip_speed'],
+    expect: ['remove_clip', 'clip_slower'],
     forbid: ['speed', 'calm'],
   },
   // …and the reel-wide asks stay reel-wide; what one clip cannot do is not guessed.
