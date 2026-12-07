@@ -211,7 +211,7 @@ describe('text by chat', () => {
     await sendChat('add a title', opts, deps)
     expect(store.getState().project).toBe(before)
     expect(last().text).toMatch(/What should the text say/)
-    expect(last().chips?.[0]).toMatchObject({ fill: 'add text saying ' })
+    expect(last().chips?.[0]).toMatchObject({ fill: 'add text at the start saying ' })
   })
 
   it('"make it bigger" with a title and captions asks which; the chip resizes only that', async () => {

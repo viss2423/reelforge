@@ -8,12 +8,12 @@ describe('text asks', () => {
   it.each([
     ['add text "Thanks for watching" at the end', { text: 'Thanks for watching', at: 'end' }],
     ['add text Thanks for watching at the end', { text: 'Thanks for watching', at: 'end' }],
-    ['Add a title saying Summer in Lisbon', { text: 'Summer in Lisbon' }],
+    ['Add a title saying Summer in Lisbon', { text: 'Summer in Lisbon', at: 'start' }],
     ['put “Follow for more” at the end', { text: 'Follow for more', at: 'end' }],
     ['end it with "link in bio"', { text: 'link in bio', at: 'end' }],
     ['add a title “Quiet luxury” at the start', { text: 'Quiet luxury', at: 'start' }],
     ['add text: sale ends friday', { text: 'sale ends friday' }],
-    ['add a title', { text: '' }],
+    ['add a title', { text: '', at: 'start' }],
     ['write "more cinematic soon" at the end', { text: 'more cinematic soon', at: 'end' }],
   ])('%s', (q, want) => {
     const [i, ...rest] = read(q)

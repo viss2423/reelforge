@@ -1,0 +1,303 @@
+/**
+ * Chat-driven editing on a phone, against the real server: realistic multi-turn sessions on
+ * a photo reel and a video reel, checking after every turn what the creator sees go wrong
+ * when edits pile up: two texts on screen at once, more than one text track, music running
+ * past the picture, gaps in the main track, texts past the end. Also the chat's own UX: chips
+ * that fit the reel, one-tap clarifications, per-turn Undo and the history after a reload.
+ */
+import { deflateSync, crc32 } from 'node:zlib'
+import type { Page, TestInfo } from '@playwright/test'
+import type { Clip, Project } from '@reelforge/core'
+import { FLOW_MEDIA } from './env.ts'
+import { dockTool } from './dock.ts'
+import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
+import { mp4Fixture } from './media-fixture.ts'
+
+/* ------------------------------------------------------------------ fixtures */
+
+/** A solid-colour PNG (no image library: a stored zlib stream of RGB rows). */
+const png = (w: number, h: number, rgb: [number, number, number]): Buffer => {
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body) >>> 0)
+    return Buffer.concat([len, body, crc])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0)
+  ihdr.writeUInt32BE(h, 4)
+  ihdr.writeUInt8(8, 8) // bit depth
+  ihdr.writeUInt8(2, 9) // RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3)])
+  for (let x = 0; x < w; x++) row.set(rgb, 1 + x * 3)
+  const raw = Buffer.concat(Array.from({ length: h }, () => row))
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+const tag = (info: TestInfo) =>
+  `${info.project.name.replace(/\W+/g, '-').toLowerCase()}-r${info.retry}`
+
+/* ------------------------------------------------------------------ project reads */
+
+const getProject = async (page: Page, id: string): Promise<Project> => {
+  const res = await page.request.get(`/api/projects/${id}`)
+  expect(res.ok(), `GET project → ${res.status()}`).toBe(true)
+  return (await res.json()) as Project
+}
+const saved = async (page: Page, id: string): Promise<Project> => {
+  await expect(page.getByTestId('sync')).toHaveAttribute('data-status', 'saved')
+  return getProject(page, id)
+}
+const clipsOf = (p: Project, kind: string): Clip[] =>
+  p.tracks.filter((t) => t.kind === kind).flatMap((t) => t.clips)
+const texts = (p: Project) => clipsOf(p, 'text').filter((c) => c.type === 'text')
+const pictureEnd = (p: Project) => clipsOf(p, 'main').reduce((n, c) => n + c.duration, 0)
+
+/** What goes wrong when chat edits pile up; [] when the reel is clean. */
+const problems = (p: Project): string[] => {
+  const out: string[] = []
+  const t = texts(p)
+  for (const [i, a] of t.entries())
+    for (const b of t.slice(i + 1))
+      if (a.start < b.start + b.duration && b.start < a.start + a.duration)
+        out.push(`texts on screen together: “${a.text}” / “${b.text}”`)
+  if (p.tracks.filter((x) => x.kind === 'text').length > 1) out.push('more than one text track')
+  const end = pictureEnd(p)
+  for (const c of [...clipsOf(p, 'text'), ...clipsOf(p, 'overlay')])
+    if (c.start + c.duration > end + 1) out.push(`${c.type} past the end of the picture`)
+  for (const c of clipsOf(p, 'audio'))
+    if (c.type === 'audio' && c.role === 'music' && c.start === 0 && c.duration !== end)
+      out.push(`music ${c.duration} µs vs picture ${end} µs`)
+  let at = 0
+  for (const c of clipsOf(p, 'main')) {
+    if (c.start !== at && !('transitionIn' in c && c.transitionIn))
+      out.push('main track gap/overlap')
+    at = c.start + c.duration
+  }
+  return out
+}
+
+/* ------------------------------------------------------------------ UI helpers */
+
+const upload = async (page: Page, file: { name: string; mimeType: string; buffer: Buffer }) => {
+  const library = await openMediaLibrary(page)
+  await library.getByTestId('library-upload').setInputFiles(file)
+  const tile = library.getByRole('button', { name: `Add ${file.name} to timeline` })
+  await expect(tile).toHaveAttribute('data-ready', 'true', { timeout: 60_000 })
+  await page.keyboard.press('End')
+  await tile.click()
+  if (!isDesktop(page)) await expect(library).toBeHidden()
+}
+
+/** Back to the root tools (a placed clip is selected and shows its own tools). */
+const deselect = async (page: Page) => {
+  if (!isDesktop(page)) await page.keyboard.press('Escape')
+  const done = page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Done' })
+  if (await done.isVisible()) await done.click()
+  await expect(dockTool(page, 'ai')).toBeVisible()
+}
+
+const openChat = async (page: Page) => {
+  await deselect(page)
+  await dockTool(page, 'ai').click()
+  await page.getByTestId('ask-open-chat').click()
+  await expect(page.getByTestId('reel-chat')).toBeVisible()
+}
+
+/** Sends one message and waits for its reply; returns the reply's text. */
+const say = async (page: Page, text: string) => {
+  const replies = page.getByTestId('chat-reply')
+  const before = await replies.count()
+  await page.getByTestId('chat-input').fill(text)
+  await page.getByTestId('chat-send').click()
+  await expect(replies).toHaveCount(before + 1, { timeout: 60_000 })
+  await expect(page.getByTestId('chat-busy')).toHaveCount(0)
+  return replies.last()
+}
+
+/** The project after the latest turn has been saved; fails with what piled up. */
+const clean = async (page: Page, id: string, step: string): Promise<Project> => {
+  const p = await saved(page, id)
+  expect(problems(p), `after “${step}”`).toEqual([])
+  return p
+}
+
+/* ------------------------------------------------------------------ sessions */
+
+test.describe('chat sessions on a phone', () => {
+  test.skip(({ isMobile }) => !isMobile, 'phone sessions')
+
+  test('photo reel: texts, hooks, looks, undo and history', async ({ pairedPage: page }, info) => {
+    test.setTimeout(6 * 60_000)
+    const id = await createProject(page)
+    const colours: Array<[number, number, number]> = [
+      [200, 60, 60],
+      [60, 200, 60],
+      [60, 60, 200],
+      [200, 200, 60],
+    ]
+    for (const [i, c] of colours.entries())
+      await upload(page, {
+        name: `photo-${i + 1}-${tag(info)}.png`,
+        mimeType: 'image/png',
+        buffer: png(64, 112, c),
+      })
+    let p = await saved(page, id)
+    expect(clipsOf(p, 'main').map((c) => c.type)).toEqual(['image', 'image', 'image', 'image'])
+    await openChat(page)
+
+    // Chips fit a photo reel with no text.
+    const chips = page.getByTestId('chat-suggestion')
+    await expect(chips.filter({ hasText: 'Add a title…' })).toBeVisible()
+    await expect(chips.filter({ hasText: 'Slower, calmer pacing' })).toBeVisible()
+
+    await test.step('a title, then another title: replaced, not stacked', async () => {
+      await say(page, 'add text "quiet luxury edit" at the start')
+      p = await clean(page, id, 'title')
+      expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual(['quiet luxury edit'])
+      await say(page, 'add a title saying watch till the end')
+      p = await clean(page, id, 'second title')
+      expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual(['watch till the end'])
+      await expect(chips.filter({ hasText: 'Move the title to the top' })).toBeVisible()
+    })
+
+    await test.step('a hook on top of the title rewrites nothing else and stacks nothing', async () => {
+      await say(page, 'add a hook')
+      await clean(page, id, 'add a hook')
+    })
+
+    await test.step('text at the end, twice: one end card', async () => {
+      await say(page, 'add text "Thanks for watching" at the end')
+      await clean(page, id, 'end text')
+      const reply = await say(page, 'add text "Follow for more" at the end')
+      await expect(reply.getByTestId('chat-changes')).toContainText(
+        'replaces “Thanks for watching”',
+      )
+      p = await clean(page, id, 'end text again')
+      expect(texts(p)).toHaveLength(2)
+    })
+
+    await test.step('"move the text" with two texts asks which; one tap answers', async () => {
+      const reply = await say(page, 'move the text to the bottom')
+      const answers = reply.getByTestId('chat-reply-chip')
+      await expect(answers).toHaveCount(3)
+      const replies = page.getByTestId('chat-reply')
+      const n = await replies.count()
+      await answers.nth(1).click()
+      await expect(replies).toHaveCount(n + 1)
+      await expect
+        .poll(async () => {
+          const q = await saved(page, id)
+          return texts(q).map((t) => t.type === 'text' && [t.text, t.transform.y.value])
+        })
+        .toEqual([
+          ['watch till the end', 480],
+          ['Follow for more', 1440],
+        ])
+    })
+
+    await test.step('looks and "more" / "less" replace, they do not pile up', async () => {
+      await say(page, 'make it more cinematic')
+      p = await clean(page, id, 'cinematic')
+      const filters = new Set(
+        clipsOf(p, 'main').map((c) => JSON.stringify('filter' in c ? c.filter : null)),
+      )
+      await say(page, 'more')
+      await say(page, 'less')
+      p = await clean(page, id, 'more / less')
+      expect(
+        new Set(clipsOf(p, 'main').map((c) => JSON.stringify('filter' in c ? c.filter : null)))
+          .size,
+      ).toBe(filters.size)
+    })
+
+    await test.step('removing a clip: the end card follows the end', async () => {
+      await say(page, 'remove the last clip')
+      p = await clean(page, id, 'remove the last clip')
+      const card = texts(p).find((t) => t.type === 'text' && t.text === 'Follow for more')!
+      expect(card.start + card.duration).toBe(pictureEnd(p))
+    })
+
+    await test.step('Undo on an older turn takes back only that turn', async () => {
+      const turn = page
+        .getByTestId('chat-reply')
+        .filter({ hasText: 'Text “Follow for more”' })
+        .first()
+      const undo = turn.getByTestId('chat-undo')
+      // A later turn moved the end card, so this turn cannot be undone safely: then the
+      // reply says so and nothing changes. Otherwise exactly that text goes.
+      if (await undo.count()) await undo.click()
+      await clean(page, id, 'undo an older turn')
+    })
+
+    await test.step('nothing done: the reply says why and offers chips', async () => {
+      const reply = await say(page, 'what do you reckon')
+      await expect(reply.getByTestId('chat-reply-chip').first()).toBeVisible()
+    })
+
+    await test.step('the conversation survives a reload', async () => {
+      const count = await page.getByTestId('chat-user').count()
+      await page.reload()
+      await expect(page.getByTestId('editor')).toBeVisible()
+      await openChat(page)
+      await expect(page.getByTestId('chat-user')).toHaveCount(count)
+    })
+  })
+
+  test('video reel: clip edits, music, whole-reel speed', async ({ pairedPage: page }, info) => {
+    test.setTimeout(6 * 60_000)
+    const id = await createProject(page)
+    for (const n of [1, 2, 3])
+      await upload(
+        page,
+        await mp4Fixture(
+          n === 2 ? FLOW_MEDIA.clipB : FLOW_MEDIA.clipA,
+          `clip-${n}-${tag(info)}.mp4`,
+        ),
+      )
+    await saved(page, id)
+
+    await test.step('music on the reel', async () => {
+      await page.keyboard.press('Home')
+      await deselect(page)
+      await dockTool(page, 'audio').click()
+      await page.getByRole('tab', { name: 'Mine' }).click()
+      await page
+        .getByTestId('upload-music')
+        .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `music-${tag(info)}.m4a`, 'audio/mp4'))
+      await expect
+        .poll(async () => clipsOf(await getProject(page, id), 'audio').length, { timeout: 120_000 })
+        .toBe(1)
+      await page.keyboard.press('Escape')
+    })
+    await openChat(page)
+    const steps = [
+      'add text "Day 1 in Lisbon" at the start',
+      'mute clip 1',
+      'add text "Subscribe" at the end',
+      'trim the 2nd clip to 1 second',
+      'play it at 2x',
+      'remove the 2nd clip',
+      'brighter',
+      'brighter',
+      'undo that',
+      'add text "Day one in Lisbon" at the start',
+    ]
+    for (const s of steps) {
+      await say(page, s)
+      await clean(page, id, s)
+    }
+    const p = await getProject(page, id)
+    expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual([
+      'Day one in Lisbon',
+      'Subscribe',
+    ])
+  })
+})

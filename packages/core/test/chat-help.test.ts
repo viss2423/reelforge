@@ -108,7 +108,7 @@ describe('chatClarify', () => {
   it('a text with no words asks what it should say', () => {
     const c = ask('add a title', photos)!
     expect(c.text).toMatch(/What should the text say/)
-    expect(c.chips[0]).toEqual({ label: 'Type the words…', fill: 'add text saying ' })
+    expect(c.chips[0]).toEqual({ label: 'Type the words…', fill: 'add text at the start saying ' })
     expect(ask('add text "hi"', photos)).toBeUndefined()
   })
 })
