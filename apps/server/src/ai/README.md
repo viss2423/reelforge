@@ -27,6 +27,13 @@ Tools and models come from `pnpm bootstrap` (`scripts/setup.mjs`) and live in th
 The `matte` job (AI background removal, text behind subject) is documented, with its
 benchmark, in [matte/README.md](matte/README.md).
 
+**Where each model runs** is reported per host in Settings → Diagnostics → Host profile
+(`src/host.ts`). DirectML (MODNet, TransNetV2) is vendor-neutral DirectX 12 and uses the
+default adapter (onnxruntime's `deviceId` 0, the first DXGI adapter): on an AMD-only laptop
+that is the Radeon iGPU. On the RTX 4070 + Iris Xe dev host adapter 0 was measured to be
+the fast one (MODNet 512², Dec 2026, CPU busy with other work: default/`deviceId` 0 41–45
+ms per frame, `deviceId` 1 316 ms, CPU 1390 ms), so no adapter override is needed there.
+
 ## Backend choices and benchmarks
 
 Measured on the reference host: ThinkPad T15, Ryzen 7 PRO 8840U (8C/16T), Radeon 780M,
