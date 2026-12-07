@@ -55,6 +55,33 @@ describe('planChat', () => {
     expect(calls[0]!.prompt).toContain('5 clips')
   })
 
+  it('one-clip asks: plain forms by keywords, free phrasing as clip intents from the model', async () => {
+    const plain = fakeLlm(() => ({ intents: [] }))
+    const r = await planChat({ request: 'slow mo the 2nd clip', context, llm: plain.llm })
+    expect(r).toMatchObject({
+      ranker: 'keywords',
+      intents: [{ kind: 'clipSpeed', index: 2, factor: 0.5 }],
+    })
+    expect(plain.calls).toHaveLength(0)
+
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [
+        { intent: 'clip_speed', clip: 1, number: 0.5, text: '' },
+        { intent: 'clip_mute', clip: 0, number: 0, text: '' },
+      ],
+    }))
+    const free = await planChat({
+      request: 'can you make the opening shot play in slow motion',
+      context,
+      llm,
+    })
+    expect(free.ranker).toBe('llm')
+    // A clip intent without a clip position is dropped.
+    expect(free.intents).toEqual([{ kind: 'clipSpeed', index: 1, factor: 0.5 }])
+    expect(calls[0]!.system).toMatch(/clip_trim/)
+    expect(CHAT_SCHEMA.properties.intents.items.required).toContain('clip')
+  })
+
   it('returns nothing without a model for unknown phrasing', async () => {
     const { llm } = fakeLlm(() => ({}), false)
     expect((await planChat({ request: 'dale un rollo de peli', context, llm })).intents).toEqual([])

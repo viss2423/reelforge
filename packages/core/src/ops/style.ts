@@ -21,7 +21,7 @@ import type {
   Us,
 } from '../schema.ts'
 import { OpError, clamp } from './errors.ts'
-import { deleteClips, extendClip, moveClip } from './edit.ts'
+import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edit.ts'
 import { editMain } from './main.ts'
 import { reelLength } from './music.ts'
 import { isMediaClip, mainTrack, mainTrackLayout, minClipDuration } from './project.ts'
@@ -484,19 +484,108 @@ export function scaleCaptions(p: Project, amount: number): StyleResult {
   return { changes: [`Captions ${size > before ? 'bigger' : 'smaller'} (${before} → ${size} px)`] }
 }
 
-/** Removes the `index`-th main clip (1-based; -1 = the last one). */
-export function removeMainClip(p: Project, index: number): StyleResult {
+/**
+ * The `index`-th main clip (1-based; negative counts from the end, -1 = the last one).
+ * Throws a message for the creator when the reel has no such clip.
+ */
+export function mainClipAt(p: Project, index: number): MediaClip {
   const clips = mainClips(p)
-  const i = index < 0 ? clips.length + index : index - 1
-  const clip = clips[i]
+  const clip = clips[index < 0 ? clips.length + index : index - 1]
   if (!clip)
     throw new OpError(
       'no_clip',
-      `There is no clip ${index < 0 ? 'to remove' : index} (the reel has ${clips.length})`,
+      clips.length
+        ? `There is no clip ${index < 0 ? 'there' : index} (the reel has ${clips.length} clip${clips.length === 1 ? '' : 's'})`
+        : 'The reel has no clips yet',
     )
+  return clip
+}
+
+/** Removes the `index`-th main clip (1-based; -1 = the last one). */
+export function removeMainClip(p: Project, index: number): StyleResult {
+  const clip = mainClipAt(p, index)
+  const clips = mainClips(p)
   if (clips.length === 1) throw new OpError('last_clip', 'That is the only clip in the reel')
+  const i = clips.indexOf(clip)
   deleteClips(p, [clip.id])
   return { changes: [`Removed clip ${i + 1}${clip.name ? ` (${clip.name})` : ''}`] }
+}
+
+/** A main clip by id and its 1-based position; throws when it left the reel. */
+const shot = (p: Project, clipId: string): { clip: MediaClip; n: number } => {
+  const i = mainClips(p).findIndex((c) => c.id === clipId)
+  if (i < 0) throw new OpError('no_clip', 'That clip is not in the reel any more')
+  return { clip: mainClips(p)[i]!, n: i + 1 }
+}
+
+const secs = (us: Us): string => `${Math.round(us / 100_000) / 10} s`
+
+/**
+ * Sets one main clip to `seconds` long (its tail is trimmed, or extended within the
+ * available footage), or without `seconds` cuts it to about 70 %. The music bed is refitted.
+ */
+export function trimShot(
+  p: Project,
+  clipId: string,
+  seconds: number | undefined,
+  assets: StyleAssets,
+): StyleResult {
+  const { clip, n } = shot(p, clipId)
+  const before = clip.duration
+  const min = Math.max(MIN_SHOT, minClipDuration(p.settings.fps))
+  const target =
+    seconds !== undefined && seconds > 0
+      ? Math.max(minClipDuration(p.settings.fps), Math.round(seconds * SEC))
+      : Math.max(min, Math.round(before * 0.7))
+  if (target === before) return { changes: [`Clip ${n} is already ${secs(before)}`] }
+  if (seconds === undefined && target >= before)
+    throw new OpError('too_short', `Clip ${n} is already very short (${secs(before)})`)
+  const start = mainTrackLayout(p).find((e) => e.clip.id === clipId)!.start
+  trimClip(p, clipId, { end: start + target }, { asset: assets[clip.assetId] })
+  const after = shot(p, clipId).clip.duration
+  if (after === before)
+    return { changes: [`Clip ${n} stays ${secs(before)}: there is no more footage to add`] }
+  fitMusicToReel(p, assets)
+  const note = after < target ? ' (all of its footage)' : ''
+  return { changes: [`Clip ${n}: ${secs(before)} → ${secs(after)}${note}`] }
+}
+
+/** Plays one main video clip at `factor` (0.5 = slow motion); its length follows. */
+export function shotSpeed(
+  p: Project,
+  clipId: string,
+  factor: number,
+  assets: StyleAssets,
+): StyleResult {
+  const { clip, n } = shot(p, clipId)
+  if (clip.type !== 'video')
+    throw new OpError('not_timed', `Clip ${n} is a photo, so it has no speed to change`)
+  const before = clip.duration
+  if (clip.speed === factor) return { changes: [`Clip ${n} already plays at ${factor}×`] }
+  setClipSpeed(p, clipId, factor)
+  fitMusicToReel(p, assets)
+  const after = shot(p, clipId).clip.duration
+  const what = factor < 1 ? 'in slow motion' : factor > 1 ? 'sped up' : 'at normal speed'
+  return { changes: [`Clip ${n} ${what} (${factor}×, ${secs(before)} → ${secs(after)})`] }
+}
+
+/** Mutes the sound of one main video clip. */
+export function muteShot(p: Project, clipId: string): StyleResult {
+  const { clip, n } = shot(p, clipId)
+  if (clip.type !== 'video') throw new OpError('no_audio', `Clip ${n} is a photo; it has no sound`)
+  if (clip.audio.muted) return { changes: [`Clip ${n} is already muted`] }
+  clip.audio.muted = true
+  return { changes: [`Muted clip ${n}`] }
+}
+
+/** Moves one main clip to the start or the end of the reel. */
+export function moveShot(p: Project, clipId: string, to: 'start' | 'end'): StyleResult {
+  const { n } = shot(p, clipId)
+  const count = mainClips(p).length
+  if ((to === 'start' && n === 1) || (to === 'end' && n === count))
+    return { changes: [`Clip ${n} is already at the ${to}`] }
+  moveClip(p, clipId, { index: to === 'start' ? 0 : count - 1 })
+  return { changes: [`Moved clip ${n} to the ${to}`] }
 }
 
 /** Moves `clipId` to the start of the main track. */
