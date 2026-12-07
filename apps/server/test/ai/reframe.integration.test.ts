@@ -189,8 +189,15 @@ describe.skipIf(skipBecause(skipReason))('reframe (FFmpeg → YuNet → camera)'
       file,
     ])
     const ac = new AbortController()
-    const p = analyzeReframe({ ffmpeg: FFMPEG_BIN, file, model: MODEL, signal: ac.signal })
-    setTimeout(() => ac.abort(), 200)
+    // Abort once analysis is under way: a fixed timer raced fast CI machines, which finished
+    // the whole 20 s clip (about 635 analysed frames/s) before it fired.
+    const p = analyzeReframe({
+      ffmpeg: FFMPEG_BIN,
+      file,
+      model: MODEL,
+      signal: ac.signal,
+      onTime: () => ac.abort(),
+    })
     await expect(p).rejects.toThrow(/cancel/i)
   })
 })
