@@ -56,7 +56,7 @@ import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
 import { bestMatch } from '../panels/ai/autoedit/style.ts'
-import { MAGIC_TOOL_LABELS, routeAsk } from '../panels/ai/ask.ts'
+import { MAGIC_TOOL_LABELS, manualTool, routeAsk } from '../panels/ai/ask.ts'
 import { musicClips, projectOf, type FlowContext } from '../panels/ai/flows.ts'
 import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
@@ -306,10 +306,12 @@ export const sendChat = async (
 }
 
 /**
- * The reply when no intent fits: points at the AI tool that does it when there is one
- * ("remove the background noise" → Clean audio), else says what chat can change.
+ * The reply when no intent fits: says where it is done when chat can't do it ("add a
+ * sticker" → Stickers; "remove the background noise" → Clean audio), else what chat can
+ * change, with examples.
  */
 export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
+  const manual = manualTool(request)
   const route = routeAsk(request)
   const tool =
     route.kind === 'tool'
@@ -321,9 +323,11 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
           : undefined
   const examples =
     'Try “more cinematic”, “brighter”, “put the best shot first”, “change the music to something chill”, “slow motion on the 2nd clip”, “trim the 3rd clip to 2 s” or “cut it to 20 s”.'
-  const text = tool
-    ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
-    : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. ${examples}`
+  const text = manual
+    ? `Chat can’t ${manual.what} yet; ${manual.how}. Chat can change the look, music, captions, length and single clips. ${examples}`
+    : tool
+      ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
+      : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. One short ask at a time works best. ${examples}`
   return message('assistant', text, { error: true })
 }
 
