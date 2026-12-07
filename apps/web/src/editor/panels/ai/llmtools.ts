@@ -7,7 +7,10 @@ import {
   applyCaptionEmphasis,
   assembleAutoEdit,
   OpError,
+  placeText,
+  TEXT_Y,
   type Project,
+  type TextPlaced,
   type TextPreset,
   type Us,
 } from '@reelforge/core'
@@ -17,7 +20,7 @@ import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { catalog } from '../model/catalog.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
-import { addText } from '../model/edits.ts'
+import { applyTextPreset } from '../model/edits.ts'
 import {
   analyze,
   distinct,
@@ -184,17 +187,24 @@ export const hookPreset = (
   return hook ? { item: hook.item, ref: hook.ref } : undefined
 }
 
+/**
+ * Puts a hook line over the opening: the text already there is rewritten (keeping its look),
+ * else a new text in the pack's hook style goes in. Never a second text on top of the first.
+ */
+export const putHookText = (d: Project, text: string, packs: Packs | undefined): TextPlaced => {
+  const preset = hookPreset(packs)
+  const placed = placeText(d, { text, at: 'start', y: TEXT_Y.top })
+  if (!placed.replaced.length && preset) applyTextPreset(d, placed.clip.id, preset.item, preset.ref)
+  return placed
+}
+
 /** Inserts a hook line as a text clip over the first seconds (one undo step). */
 export const insertHookText = (
   text: string,
   packs: Packs | undefined,
   store: EditorStoreApi = editorStore,
 ): void => {
-  store.getState().dispatch('Add hook text', (d: Project) => {
-    const clip = addText(d, 0, hookPreset(packs))
-    clip.text = text
-    clip.transform.y.value = 480
-  })
+  store.getState().dispatch('Add hook text', (d: Project) => void putHookText(d, text, packs))
 }
 
 /* ------------------------------------------------------------------ captions */

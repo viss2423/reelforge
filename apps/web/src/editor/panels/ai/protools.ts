@@ -13,6 +13,7 @@ import {
   clone,
   describeAction,
   insertMediaClip,
+  keepToPicture,
   LANGUAGES,
   normalizeActions,
   OpError,
@@ -38,7 +39,6 @@ import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { learnRequest } from '../../chat/learn.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
-import { addText } from '../model/edits.ts'
 import {
   analyze,
   applyBeats,
@@ -60,7 +60,7 @@ import {
 import { manualTool } from './ask.ts'
 import { runJobs } from './jobs.ts'
 import { captionStyleFor } from './launch.ts'
-import { hookPreset, planBestMoments } from './llmtools.ts'
+import { planBestMoments, putHookText } from './llmtools.ts'
 import { readCopy, readEmphasis, readScenes } from './results.ts'
 import { aiTasks, type AiTasks } from './tasks.ts'
 
@@ -507,7 +507,10 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
       apply: () => {
         ensureSameProject(ctx, p.id, () =>
           ctx.store.getState().dispatch(`Ask: ${o.request.slice(0, 40)}`, (d) => {
-            for (const s of steps) s(d)
+            // The music and the texts keep to the picture when a step changed its length.
+            keepToPicture(d, ctx.store.getState().assets, () => {
+              for (const s of steps) s(d)
+            })
           }),
         )
         return `Done: ${actions.map((a) => describeAction(a).toLowerCase()).join(', ')}`
@@ -662,13 +665,9 @@ export const prepareSteps = async (
           title = readCopy(job!.result).hooks[0]
         }
         title ??= firstLine(timelineWords(simulate(), await speech(i), o.packs))
-        const preset = hookPreset(o.packs)
         recipes.push((d) => {
-          if (title) {
-            const clip = addText(d, 0, preset)
-            clip.text = title
-            clip.transform.y.value = 480
-          }
+          // A hook rewrites the opening text instead of stacking a second one on it.
+          if (title) putHookText(d, title, o.packs)
           if (!hasZoom) hookPunch(d)
         })
         break

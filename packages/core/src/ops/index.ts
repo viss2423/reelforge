@@ -180,3 +180,20 @@ export {
   type StyleAssets,
   type StyleResult,
 } from './style.ts'
+export {
+  REQUEST_TEXT_DURATION,
+  TEXT_Y,
+  describePlaced,
+  fitOverlaysToReel,
+  keepToPicture,
+  moveTextInTime,
+  placeText,
+  placeTexts,
+  removeTexts,
+  scaleTexts,
+  textClips,
+  textsMatching,
+  type TextArgs,
+  type TextPlaced,
+  type TextSpot,
+} from './texts.ts'

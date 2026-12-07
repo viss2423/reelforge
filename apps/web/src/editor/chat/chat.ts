@@ -14,6 +14,7 @@ import {
   insertMusicClip,
   isClipIntent,
   keepOnly,
+  keepToPicture,
   LOOKS,
   mainClipAt,
   moveShot,
@@ -621,7 +622,10 @@ const applyIntents = async (
   })
   try {
     store.getState().dispatch(label, (d) => {
-      for (const r of recipes) r(d as Project, changes)
+      // Music, texts and stickers keep to the picture when the turn changed its length.
+      keepToPicture(d as Project, assets(), () => {
+        for (const r of recipes) r(d as Project, changes)
+      })
     })
   } finally {
     off()
