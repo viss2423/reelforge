@@ -14,7 +14,7 @@ import {
 import { ApiError, type CreateProjectInput } from './client.ts'
 import { onServedBuild } from '@/app/updates.ts'
 import { api } from './index.ts'
-import { withVote } from '@/lib/trends.ts'
+import { undoVote, withVote } from '@/lib/trends.ts'
 import type { Trends, TrendSettings, TrendVote } from './schemas.ts'
 
 export const qk = {
@@ -270,14 +270,19 @@ export const useRefreshTrends = () => {
 export const useTrendIdea = () =>
   useMutation({ mutationFn: (topic: string) => api.trendIdea(topic) })
 
+const trendFeedbackKey = ['trendFeedback'] as const
+
 /**
  * Thumbs up/down on a topic or its idea. Optimistic: every cached Trending view shows the vote
  * (a thumbs-down hides the topic) at once and goes back if the host refuses; the host's
- * re-rank follows.
+ * re-rank follows. Votes can overlap (quick taps): a refused one takes back only its own topic,
+ * and the feed is fetched again once the last of them is answered, so a refetch never wipes a
+ * vote still on its way.
  */
 export const useTrendFeedback = () => {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: trendFeedbackKey,
     mutationFn: ({ topic, vote }: { topic: string; vote: TrendVote | 'clear' }) =>
       api.trendFeedback(topic, vote),
     onMutate: async ({ topic, vote }) => {
@@ -286,10 +291,15 @@ export const useTrendFeedback = () => {
       qc.setQueriesData<Trends>({ queryKey: qk.trends }, (t) => t && withVote(t, topic, vote))
       return { previous }
     },
-    onError: (_err, _vars, ctx) => {
-      for (const [key, data] of ctx?.previous ?? []) qc.setQueryData(key, data)
+    onError: (_err, { topic, vote }, ctx) => {
+      for (const [key, before] of ctx?.previous ?? [])
+        if (before) qc.setQueryData<Trends>(key, (t) => t && undoVote(t, before, topic, vote))
     },
-    onSettled: () => void qc.invalidateQueries({ queryKey: qk.trends }),
+    onSettled: () => {
+      // This vote still counts as pending here.
+      if (qc.isMutating({ mutationKey: trendFeedbackKey }) <= 1)
+        void qc.invalidateQueries({ queryKey: qk.trends })
+    },
   })
 }
 

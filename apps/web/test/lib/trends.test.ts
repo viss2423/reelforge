@@ -14,6 +14,7 @@ import {
   sourceStatusText,
   topicKey,
   trendsIntegration,
+  undoVote,
   vibeForIdea,
   voteOf,
   withVote,
@@ -172,6 +173,26 @@ describe('idea feedback', () => {
     expect(cleared.topics[1]).not.toHaveProperty('vote')
     expect(cleared.feedback?.votes).toEqual([])
     expect(cleared.feedback?.affinity).toEqual({ food: 0.46 })
+  })
+
+  it('undoVote takes back one refused vote, keeping later votes on other topics', () => {
+    const down = withVote(trends, 'snow day', 'down', now)
+    const both = withVote(down, 'photo dump', 'up', now)
+    const undone = undoVote(both, trends, 'snow day', 'down')
+    expect(undone.topics.map((x) => x.text)).toEqual(['snow day', 'café culture'])
+    expect(undone.rising?.map((x) => x.text)).toEqual(['snow day'])
+    expect(undone.ideas.map((i) => i.topic)).toEqual(['snow day', 'photo dump'])
+    expect(undone.formats[0]).toMatchObject({ text: 'photo dump', vote: 'up' })
+    expect(undone.feedback?.votes.map((v) => [v.topic, v.vote])).toEqual([
+      ['cafe culture', 'up'],
+      ['photo dump', 'up'],
+    ])
+    // Voted on again since: the newer vote stands.
+    const again = withVote(down, 'snow day', 'clear', now)
+    expect(undoVote(again, trends, 'snow day', 'down')).toBe(again)
+    // A refused clear puts the old thumbs-up back.
+    const clear = withVote(trends, 'café culture', 'clear', now)
+    expect(voteOf(undoVote(clear, trends, 'café culture', 'clear'), 'café culture')).toBe('up')
   })
 })
 

@@ -97,12 +97,14 @@ type OnVote = (topic: string, vote: TrendVote | 'clear') => void
 
 /**
  * Thumbs up/down with optimistic UI: the cached feed changes at once (a thumbs-down hides the
- * topic, with an Undo) and goes back with an error toast if the host refuses.
+ * topic, with an Undo that puts back the vote it replaced) and goes back with an error toast if
+ * the host refuses.
  */
-function useVote(): OnVote {
+function useVote(trends: Trends | undefined): OnVote {
   const { mutate } = useTrendFeedback()
   return (topic, vote) => {
     const name = displayTitle(topic)
+    const before = voteOf(trends, topic)
     mutate(
       { topic, vote },
       {
@@ -112,7 +114,7 @@ function useVote(): OnVote {
     if (vote === 'down')
       toast(`Hidden “${name}”`, {
         description: 'You’ll see fewer topics like it.',
-        action: { label: 'Undo', onClick: () => mutate({ topic, vote: 'clear' }) },
+        action: { label: 'Undo', onClick: () => mutate({ topic, vote: before ?? 'clear' }) },
       })
   }
 }
@@ -155,7 +157,7 @@ export function TrendingScreen() {
   const refresh = useRefreshTrends()
   const [topic, setTopic] = useState<string | null>(null)
   const [legend, setLegend] = useState(false)
-  const onVote = useVote()
+  const onVote = useVote(trends.data)
 
   const doRefresh = () =>
     refresh.mutate(undefined, {
