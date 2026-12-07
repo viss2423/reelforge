@@ -531,7 +531,7 @@ const applyIntents = async (
           clipRecipe(i, (d, id) => {
             const at = mainMediaClips(d).findIndex((c) => c.id === id)
             if (at < 0) throw new OpError('no_clip', 'That clip is not in the reel any more')
-            return removeMainClip(d, at + 1)
+            return removeMainClip(d, at + 1, assets())
           }),
         )
         break
