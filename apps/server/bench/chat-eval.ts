@@ -5,6 +5,8 @@
  * keyword matched, the model only for the rest) on the same model, for comparison.
  *
  *   node apps/server/bench/chat-eval.ts
+ *   CORPUS=hard node apps/server/bench/chat-eval.ts   (typos, slang, emoji, other languages…)
+ *   CORPUS=all node apps/server/bench/chat-eval.ts
  *   LOG=1 node apps/server/bench/chat-eval.ts      (also the host's learning log)
  *   LOG=only node apps/server/bench/chat-eval.ts   (the learning log alone)
  *
@@ -13,8 +15,12 @@
  * do now and a corpus line to paste into packages/core/test/chat-corpus.ts once the right
  * `expect` / `forbid` is filled in.
  *
- * Env: DATA (default ~/.reelforge), SERVER + MODEL (override discovery), REPS (default 1),
- * LOG (1 | only).
+ * The hard corpus (packages/core/test/chat-corpus-hard.ts) also prints a score per category
+ * and the keyword parser's own score where it answers alone (a wrong keyword answer is a
+ * wrong edit the model never got to see).
+ *
+ * Env: DATA (default ~/.reelforge), SERVER + MODEL (override discovery), CORPUS (plain |
+ * hard | all, default plain), ONLY (substring filter on the request), LOG (1 | only).
  */
 import { existsSync } from 'node:fs'
 import os from 'node:os'
@@ -24,7 +30,8 @@ import { planChat, type ChatContext } from '../src/ai/assist/chat.ts'
 import { AssistLog, assistLogFile } from '../src/ai/assist/log.ts'
 import { createLlm } from '../src/ai/llm/port.ts'
 import { findLlmInstall, hasMtpHead, type LlmInstall } from '../src/ai/llm/runtime.ts'
-import { CHAT_CORPUS, type ChatCase } from '../../../packages/core/test/chat-corpus.ts'
+import { CHAT_CORPUS, chatCaseCorrect } from '../../../packages/core/test/chat-corpus.ts'
+import { CHAT_CORPUS_HARD } from '../../../packages/core/test/chat-corpus-hard.ts'
 
 const env = process.env
 const data = env.DATA ?? path.join(os.homedir(), '.reelforge')
@@ -46,15 +53,25 @@ const llm = createLlm({
 
 const context: ChatContext = { duration: 32e6, clips: 6, hasCaptions: true, hasMusic: true }
 const names = (intents: readonly ChatIntent[]) => intents.map((i) => String(intentToRaw(i).intent))
-const correct = (c: ChatCase, got: string[]) =>
-  c.expect.every((e) => got.includes(e)) &&
-  !(c.forbid ?? []).some((f) => got.includes(f)) &&
-  (c.expect.length > 0 || got.length === 0 || (c.forbid ?? []).length > 0)
+const correct = chatCaseCorrect
 
 let ok = 0
 let okOld = 0
 const ms: number[] = []
-const corpus = env.LOG === 'only' ? [] : CHAT_CORPUS
+const which = env.CORPUS ?? 'plain'
+const plain = CHAT_CORPUS.map((c) => ({ ...c, category: 'plain' }))
+const corpus = (
+  env.LOG === 'only'
+    ? []
+    : which === 'hard'
+      ? CHAT_CORPUS_HARD
+      : which === 'all'
+        ? [...plain, ...CHAT_CORPUS_HARD]
+        : plain
+).filter((c) => !env.ONLY || c.q.includes(env.ONLY))
+const categories = new Map<string, { ok: number; n: number }>()
+let keywordAlone = 0
+let keywordAloneBad = 0
 for (const c of corpus) {
   // oxlint-disable-next-line no-await-in-loop
   const r = await planChat({ request: c.q, context, llm })
@@ -66,9 +83,15 @@ for (const c of corpus) {
   const passOld = correct(c, old)
   ok += Number(pass)
   okOld += Number(passOld)
+  const cat = categories.get(c.category) ?? { ok: 0, n: 0 }
+  categories.set(c.category, { ok: cat.ok + Number(pass), n: cat.n + 1 })
+  if (r.ranker === 'keywords' && keywords.length) {
+    keywordAlone++
+    keywordAloneBad += Number(!pass)
+  }
   if (r.ranker === 'llm') ms.push(r.ms)
   console.log(
-    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${r.ranker.padEnd(8)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
+    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${r.ranker.padEnd(8)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
   )
 }
 ms.sort((a, b) => a - b)
@@ -76,10 +99,15 @@ if (corpus.length)
   console.log(
     JSON.stringify({
       model: path.basename(model),
+      corpus: which,
       correct: `${ok}/${corpus.length}`,
       oldRouting: `${okOld}/${corpus.length}`,
+      keywordsAlone: `${keywordAlone - keywordAloneBad}/${keywordAlone} right`,
       modelCalls: ms.length,
       medianMs: ms[Math.floor(ms.length / 2)] ?? 0,
+      ...(categories.size > 1
+        ? { byCategory: Object.fromEntries([...categories].map(([k, v]) => [k, `${v.ok}/${v.n}`])) }
+        : {}),
     }),
   )
 
