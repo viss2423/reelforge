@@ -144,6 +144,7 @@ export const CHAT_CORPUS: ChatCase[] = [
   { q: 'end it with "follow for more"', expect: ['add_text'] },
   { q: 'move the title to the top', expect: ['move_text'], forbid: ['clip_to_start'] },
   { q: 'remove the title', expect: ['remove_text'], forbid: ['remove_clip'] },
+  { q: 'take that text away', expect: ['remove_text'], forbid: ['hook', 'add_text'] },
   { q: 'change the caption style', expect: ['caption_style'], forbid: ['captions'] },
   { q: 'bigger title', expect: ['bigger_captions'] },
   { q: 'make it pop', expect: ['energetic'], llm: true },
