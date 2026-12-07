@@ -12,7 +12,8 @@
  * sibling is installed, the sibling is used (same weights plus the draft head).
  *
  * Env: `REELFORGE_LLM_MODEL` (file name or absolute path) overrides the active model,
- * `REELFORGE_LLM_DEVICE=cpu` forces CPU inference, `REELFORGE_LLM_SERVER` (absolute path)
+ * `REELFORGE_LLM_DEVICE=cpu` forces CPU inference (`gpu` forces offload, `Vulkan1` pins a
+ * device; the automatic choice is devices.ts), `REELFORGE_LLM_SERVER` (absolute path)
  * overrides the runtime, `REELFORGE_LLM_SPEC=off` disables speculative decoding,
  * `REELFORGE_LLM_SMALL=on` sends caption emphasis to an installed Qwen3.5-2B (opt-in: its
  * A/B against the 4B did not show a clear win on this host, and it drifts languages).
@@ -44,6 +45,8 @@ export interface LlmInstall {
   server: string
   model: string
   device: LlmDevice
+  /** `REELFORGE_LLM_DEVICE=Vulkan1`: offload to exactly this device (llama.cpp name). */
+  gpuDevice?: string
   /** Speculative decoding with the model's own MTP head (on when the model has one). */
   mtp?: boolean
 }
@@ -143,15 +146,16 @@ export const findLlmInstall = (
 ): LlmInstall | undefined => {
   const server = findLlamaServer(paths, env)
   if (!server) return undefined
-  const device: LlmDevice =
-    env.REELFORGE_LLM_DEVICE === 'cpu' || env.REELFORGE_LLM_DEVICE === 'gpu'
-      ? env.REELFORGE_LLM_DEVICE
-      : 'auto'
+  const want = env.REELFORGE_LLM_DEVICE?.trim()
+  // A device name (`Vulkan1`) pins that GPU; see devices.ts for the automatic choice.
+  const gpuDevice = want && /^[a-z]+\d+$/i.test(want) ? want : undefined
+  const device: LlmDevice = want === 'cpu' || want === 'gpu' ? want : gpuDevice ? 'gpu' : 'auto'
   const specOff = env.REELFORGE_LLM_SPEC === 'off'
   const withModel = (model: string): LlmInstall => ({
     server,
     model,
     device,
+    ...(gpuDevice ? { gpuDevice } : {}),
     mtp: !specOff && hasMtpHead(model),
   })
   const override = env.REELFORGE_LLM_MODEL
@@ -225,6 +229,8 @@ export interface ServerArgsOptions {
   port: number
   apiKey: string
   gpu: boolean
+  /** GPU to offload to (`Vulkan0`); undefined leaves the choice to llama.cpp. */
+  device?: string | undefined
   threads: number
   /** Total context (split across `parallel` slots). */
   ctx: number
@@ -267,8 +273,16 @@ export const llamaServerArgs = (o: ServerArgsOptions): string[] => {
     kv,
     '--cache-type-v',
     kv,
+    // Every layer on the GPU, also on an iGPU: its memory is the same RAM, so a partial
+    // offload saves nothing and the CPU layers would only slow generation down.
     ...(o.gpu
-      ? ['--n-gpu-layers', '999', '--flash-attn', 'on']
+      ? [
+          '--n-gpu-layers',
+          '999',
+          '--flash-attn',
+          'on',
+          ...(o.device && o.device !== 'none' ? ['--device', o.device] : []),
+        ]
       : ['--n-gpu-layers', '0', '--device', 'none']),
     ...(mtp ? ['--spec-type', 'draft-mtp', '--spec-draft-n-max', String(t.mtpDraft)] : []),
   ]
