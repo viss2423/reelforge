@@ -193,3 +193,41 @@ export const withVote = (
     },
   }
 }
+
+/**
+ * Takes back one optimistic vote the host refused: only `topic` goes back to how it was in
+ * `before` (its vote, its rows and idea, in their old places); everything else in `current`,
+ * such as another vote still on its way, stays. When the topic has been voted on again since
+ * (its vote is no longer `vote`), that newer vote stands and nothing changes.
+ */
+export const undoVote = (
+  current: Trends,
+  before: Trends,
+  topic: string,
+  vote: TrendVote | 'clear',
+): Trends => {
+  if (voteOf(current, topic) !== (vote === 'clear' ? undefined : vote)) return current
+  const key = topicKey(topic)
+  const same = (text: string) => topicKey(text) === key
+  const restore = <T>(now: readonly T[], old: readonly T[], text: (x: T) => string): T[] => {
+    const out = now.filter((x) => !same(text(x)))
+    old.forEach((x, i) => {
+      if (same(text(x))) out.splice(Math.min(i, out.length), 0, x)
+    })
+    return out
+  }
+  const rows = <T extends { text: string }>(now: readonly T[], old: readonly T[] | undefined) =>
+    restore(now, old ?? [], (x) => x.text)
+  return {
+    ...current,
+    topics: rows(current.topics, before.topics),
+    formats: rows(current.formats, before.formats),
+    aesthetics: rows(current.aesthetics, before.aesthetics),
+    ...(current.rising ? { rising: rows(current.rising, before.rising) } : {}),
+    ideas: restore(current.ideas, before.ideas, (i) => i.topic),
+    feedback: {
+      affinity: current.feedback?.affinity ?? {},
+      votes: restore(current.feedback?.votes ?? [], before.feedback?.votes ?? [], (v) => v.topic),
+    },
+  }
+}

@@ -8,6 +8,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { auth } from '@/api/index.ts'
 import { createQueryClient } from '@/api/queries.ts'
+import { Toaster } from '@/components/Toast.tsx'
 import { TrendingScreen } from '@/screens/TrendingScreen.tsx'
 
 const NOW = '2026-12-07T10:00:00Z'
@@ -40,7 +41,9 @@ const host = () => {
   const posts: unknown[] = []
   const ok = async () =>
     Response.json({ votes, affinity: votes.some((v) => v.vote === 'up') ? { food: 0.46 } : {} })
-  let answer: () => Promise<Response> = ok
+  /** Held answers, in request order (see `hold`). */
+  const held: Array<() => Promise<Response>> = []
+  const answer = () => held.shift()?.() ?? ok()
   const summary = () => {
     const hidden = new Set(votes.filter((v) => v.vote === 'down').map((v) => v.topic))
     const up = new Set(votes.filter((v) => v.vote === 'up').map((v) => v.topic))
@@ -103,13 +106,13 @@ const host = () => {
       fetchMock.mock.calls.map(
         ([u, i]) => `${i?.method ?? 'GET'} ${new URL(urlOf(u), 'https://host').pathname}`,
       ),
-    /** The next feedback answer waits for `release` (to see the optimistic state). */
+    /**
+     * The next feedback answer (or the one after an earlier held one) waits for `release`
+     * (to see the optimistic state).
+     */
     hold: () => {
       let release!: (r: Response) => void
-      answer = () => {
-        answer = ok
-        return new Promise<Response>((r) => (release = r))
-      }
+      held.push(() => new Promise<Response>((r) => (release = r)))
       return (r: Response) => release(r)
     },
   }
@@ -122,6 +125,7 @@ const renderTrending = () => {
   render(
     <QueryClientProvider client={createQueryClient()}>
       <RouterProvider router={router} />
+      <Toaster />
     </QueryClientProvider>,
   )
 }
@@ -197,5 +201,81 @@ describe('Trending feedback', () => {
     expect(h.posts).toEqual([{ topic: 'snow day', vote: 'down' }])
     // Closing first: the sheet does not ask the host for the (now hidden) topic's idea.
     expect(h.requests()).not.toContain('POST /api/trends/ideas')
+  })
+
+  it('a refused vote rolls back only its own topic, not a vote made meanwhile', async () => {
+    const h = host()
+    renderTrending()
+    const list = await topRows()
+    const releaseDown = h.hold()
+    const releaseUp = h.hold()
+    fireEvent.click(within(list).getByRole('button', { name: 'Not interested in Snow Day' }))
+    await waitFor(() => expect(within(list).queryByText('Snow Day')).toBeNull())
+    const like = within(list).getByRole('button', { name: 'More like Christmas Cookies' })
+    fireEvent.click(like)
+    await waitFor(() => expect(like.getAttribute('aria-pressed')).toBe('true'))
+    await waitFor(() => expect(h.posts).toHaveLength(2))
+
+    releaseDown(Response.json({ message: 'trend engine is not running' }, { status: 503 }))
+    await waitFor(() => expect(within(list).getByText('Snow Day')).toBeTruthy())
+    // The thumbs-up still waiting for the host keeps its optimistic state.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(
+      within(list)
+        .getByRole('button', { name: 'More like Christmas Cookies' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true')
+
+    releaseUp(
+      Response.json({ votes: [{ topic: 'christmas cookies', vote: 'up', at: NOW }], affinity: {} }),
+    )
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getByRole('button', { name: 'More like Christmas Cookies' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+    expect(within(list).getByText('Snow Day')).toBeTruthy()
+  })
+
+  it('Undo after thumbs-down restores the thumbs-up it replaced', async () => {
+    const h = host()
+    renderTrending()
+    const list = await topRows()
+    fireEvent.click(within(list).getByRole('button', { name: 'More like Christmas Cookies' }))
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getByRole('button', { name: 'More like Christmas Cookies' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+    fireEvent.click(
+      within(list).getByRole('button', { name: 'Not interested in Christmas Cookies' }),
+    )
+    await waitFor(() => expect(within(list).queryByText('Christmas Cookies')).toBeNull())
+    // Toasts from earlier tests may still be up: the newest is last.
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Undo' })).at(-1)!)
+    await waitFor(() => expect(h.posts.at(-1)).toEqual({ topic: 'christmas cookies', vote: 'up' }))
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getByRole('button', { name: 'More like Christmas Cookies' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+  })
+
+  it('Undo after thumbs-down on an unvoted topic clears the vote', async () => {
+    const h = host()
+    renderTrending()
+    const list = await topRows()
+    fireEvent.click(within(list).getByRole('button', { name: 'Not interested in Ugly Jumpers' }))
+    await waitFor(() => expect(within(list).queryByText('Ugly Jumpers')).toBeNull())
+    // Toasts from earlier tests may still be up: the newest is last.
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Undo' })).at(-1)!)
+    await waitFor(() => expect(h.posts.at(-1)).toEqual({ topic: 'ugly jumpers', vote: 'clear' }))
+    await waitFor(() => expect(within(list).getByText('Ugly Jumpers')).toBeTruthy())
   })
 })

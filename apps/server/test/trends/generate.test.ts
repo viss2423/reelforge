@@ -280,7 +280,7 @@ describe('reel ideas', () => {
     expect(ideas[0]).toMatchObject({ ai: true, hooks: ['A weekend in Wexford'] })
     expect(ideas[0]!.hashtags).toEqual(['wexford'])
     // Nothing but blank hooks: the template-based idea instead.
-    expect(ideas[1]!.ai).toBeUndefined()
+    expect(ideas[1]!.ai).toBe(false)
     expect(ideas[1]!.hooks).toHaveLength(3)
   })
 
