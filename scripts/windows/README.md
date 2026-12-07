@@ -35,6 +35,17 @@ Options:
 | `-WithUpdater`     | off                                                 | Tasks ReelForge-Update (5 min: watchdog + updates), ReelForge-Backup (03:30) |
 | `-NtfyTopic <t>`   |                                                     | Push deploy / rollback / outage notices to ntfy.sh/<t>                       |
 | `-WhatIf`          |                                                     | Show what would change; works without elevation                              |
+| `-User <dom\user>` | current user                                        | Account the tasks run as (when elevating with another admin's credentials)   |
+| `-SkipFirewall`    | off                                                 | No firewall rules, so no elevation needed: logon task, updater and backups   |
+
+**Standard user on a managed PC** (school or work laptop): if elevating asks for another
+account's password, the elevated shell runs as that account, and device policy may refuse
+the at-boot (S4U) task ("Access is denied"). Install for your own account without elevation
+instead; the app then starts at logon, with the updater and nightly backups:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-autostart.ps1 -SkipFirewall -WithUpdater -StartNow
+```
 
 Logs go to `<data>\logs\server.log` (JSON lines; the previous 10 MB are kept in
 `server.log.1`). Manage the task with `Start-ScheduledTask ReelForge` /
