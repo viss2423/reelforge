@@ -10,6 +10,7 @@ import type { Asset } from '@reelforge/core'
 import { createStore } from 'zustand/vanilla'
 import { useStore } from 'zustand'
 import { api } from '@/api/index.ts'
+import { ApiError } from '@/api/client.ts'
 import { Uploader } from '@/api/uploader.ts'
 import { isAbortError } from '@/lib/backoff.ts'
 
@@ -31,6 +32,8 @@ export interface UploadTask {
   addToTimeline: boolean
   /** Set by the editor once the asset was placed on the timeline. */
   inserted: boolean
+  /** A failed upload that may work later (lost connection, host busy): retried when back online. */
+  retryable?: boolean
 }
 
 interface UploadsState {
@@ -93,7 +96,12 @@ const run = async (id: string): Promise<void> => {
   } catch (err) {
     cancelAnimationFrame(raf)
     if (isAbortError(err)) patch(id, { status: 'cancelled' })
-    else patch(id, { status: 'error', error: err instanceof Error ? err.message : String(err) })
+    else
+      patch(id, {
+        status: 'error',
+        error: err instanceof Error ? err.message : String(err),
+        retryable: !(err instanceof ApiError) || err.retryable,
+      })
   } finally {
     controllers.delete(id)
   }
@@ -163,6 +171,19 @@ export const retryUpload = (id: string): void => {
   patch(id, { status: 'queued', error: undefined })
   pump()
 }
+
+/**
+ * Requeues uploads that failed for a reason that may have passed (connection lost for
+ * longer than the uploader waits). They resume from the chunks the host already has.
+ */
+export const retryFailedUploads = (): void => {
+  for (const t of uploadsStore.getState().tasks)
+    if (t.status === 'error' && t.retryable && files.has(t.id))
+      patch(t.id, { status: 'queued', error: undefined })
+  pump()
+}
+
+if (typeof window !== 'undefined') window.addEventListener('online', retryFailedUploads)
 
 /** Removes finished/cancelled/failed tasks from the list. */
 export const dismissUpload = (id: string): void => {

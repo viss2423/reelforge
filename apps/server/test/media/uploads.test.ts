@@ -58,6 +58,25 @@ describe('Uploads', () => {
     expect((await stat(uploadTempFile(paths, s.uploadId))).size).toBe(CHUNK * 2 + 10)
   })
 
+  it('honours a smaller chunk size asked for by a slow client, within bounds', async () => {
+    const MiB = 1024 * 1024
+    const big = service({ chunkSize: 8 * MiB, maxUploadBytes: 100 * MiB })
+    expect(big.chunkSizeFor(undefined)).toBe(8 * MiB)
+    expect(big.chunkSizeFor(2 * MiB)).toBe(2 * MiB)
+    expect(big.chunkSizeFor(1000)).toBe(MiB)
+    expect(big.chunkSizeFor(64 * MiB)).toBe(8 * MiB)
+    expect(big.chunkSizeFor(1.5)).toBe(8 * MiB)
+    const s = await big.create({
+      name: 'a.mp4',
+      size: 5 * MiB,
+      mime: 'video/mp4',
+      chunkSize: 2 * MiB,
+    })
+    expect(s).toMatchObject({ chunkSize: 2 * MiB, chunks: 3 })
+    // Resuming reports the layout the upload was created with.
+    expect(big.status(s.uploadId)).toMatchObject({ chunkSize: 2 * MiB, chunks: 3 })
+  })
+
   it('accepts out-of-order, parallel chunks and assembles the exact bytes', async () => {
     const data = randomBytes(CHUNK * 4 + 1234)
     const s = await uploads.create({

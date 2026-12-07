@@ -1,5 +1,6 @@
 import type { Asset } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client.ts'
 import type { Uploader, UploadFileOptions } from '@/api/uploader.ts'
 import {
   MAX_CONCURRENT_FILES,
@@ -95,6 +96,21 @@ describe('upload queue', () => {
     retryUpload(id!)
     expect(tasks()[0]?.status).toBe('uploading')
     expect(up.calls).toHaveLength(2)
+  })
+
+  it('resumes uploads that lost the connection when the device is back online', async () => {
+    enqueueUploads([file('net'), file('big')])
+    up.calls[0]?.reject(new ApiError(0, 'network error during chunk upload'))
+    up.calls[1]?.reject(new ApiError(413, 'too large'))
+    await tick()
+    expect(tasks().map((t) => [t.status, t.retryable])).toEqual([
+      ['error', true],
+      ['error', false],
+    ])
+    window.dispatchEvent(new Event('online'))
+    expect(tasks().map((t) => t.status)).toEqual(['uploading', 'error'])
+    expect(up.calls).toHaveLength(3)
+    expect(up.calls[2]?.file.name).toBe('net')
   })
 
   it('cancels running and queued uploads', async () => {
