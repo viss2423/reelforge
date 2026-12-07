@@ -61,6 +61,7 @@ import { musicClips, projectOf, type FlowContext } from '../panels/ai/flows.ts'
 import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
+import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
 
 const SEC = 1_000_000
 /** Maximum size of a stored undo step, including the values it expects. */
@@ -339,6 +340,7 @@ const runTurn = async (
   const p = projectOf(store)
   const keywords = parseChatRequest(request)
   let intents = keywords
+  let ranker: Ranker = 'keywords'
   // Plain asks run from the keywords on the device; anything the parser cannot read with
   // confidence (negations, a clip ask it cannot read, complaints) goes to the host model.
   if (o.llm && (!keywords.length || chatNeedsModel(request, keywords))) {
@@ -367,6 +369,7 @@ const runTurn = async (
       { signal: ctx.signal, onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking') },
     )
     const r = job!.result as { intents?: unknown; ranker?: unknown } | undefined
+    if (r?.ranker === 'llm') ranker = 'llm'
     // Re-validated here too: the editor only runs known intents. When the model read the
     // request and found nothing it can do, that stands (the keyword reading was doubtful:
     // "make the first clip longer" must not lengthen the whole reel); the keywords stay
@@ -378,7 +381,10 @@ const runTurn = async (
     )
     intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
   }
-  if (!intents.length) return notUnderstood(request, o.llm)
+  if (!intents.length) {
+    learnRequest({ surface: 'chat', request, intents: [], outcome: 'not_understood', ranker })
+    return notUnderstood(request, o.llm)
+  }
 
   const first = intents[0]!
   if (first.kind === 'undo' || first.kind === 'revert') return undoTurns(first.kind, deps)
@@ -393,7 +399,7 @@ const runTurn = async (
         },
       )
   }
-  return applyIntents(request, intents, o, deps, ctx)
+  return rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
 }
 
 const applyIntents = async (
@@ -664,6 +670,7 @@ const undoTurns = (kind: 'undo' | 'revert', deps: ChatDeps): ChatMessage => {
   if (!pick.length)
     return message('assistant', 'There is nothing to undo from this chat.', { error: true })
   revertTurns(pick, deps)
+  learnUndone(pick, chatStore.getState().messages, 1)
   return message(
     'assistant',
     kind === 'undo'
@@ -715,6 +722,7 @@ export const undoTurn = (id: string, deps: ChatDeps = defaultDeps()): void => {
   if (!turn?.undo?.length || turn.undone) return
   try {
     revertTurns([turn], deps)
+    learnUndone([turn], chatStore.getState().messages, 0)
     toast('Change undone', { tone: 'success' })
   } catch (err) {
     toast.error('Could not undo', describeError(err))

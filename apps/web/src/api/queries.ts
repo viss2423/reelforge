@@ -29,6 +29,7 @@ export const qk = {
   devices: ['devices'] as const,
   remote: ['remote'] as const,
   updates: ['updates'] as const,
+  assistLog: ['assistLog'] as const,
 }
 
 export const createQueryClient = (): QueryClient =>
@@ -273,6 +274,22 @@ export const useTrendSettings = () => {
   return useMutation({
     mutationFn: (s: Partial<TrendSettings>) => api.setTrendSettings(s),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.trends }),
+  })
+}
+
+/** Requests the chat / Ask bar could not do (Settings → Advanced → AI assistant). */
+export const useAssistLog = () =>
+  useQuery({
+    queryKey: qk.assistLog,
+    queryFn: ({ signal }) => api.assistLog(signal),
+    staleTime: 0,
+  })
+
+export const useClearAssistLog = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.clearAssistLog(),
+    onSuccess: () => qc.setQueryData(qk.assistLog, { entries: [] }),
   })
 }
 
