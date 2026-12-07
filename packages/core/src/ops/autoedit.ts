@@ -66,7 +66,7 @@ export interface AutoEditCreative {
   energy?: readonly number[]
   /** Subject point per asset (0..1 of the frame), from face / saliency analysis. */
   focus?: Readonly<Record<string, Focus>>
-  /** Hook lines to choose from (the seed picks one); overrides `hookText.text`. */
+  /** Hook lines, best first: the first is shown (overrides `hookText.text`); callers rotate it for another take. */
   hooks?: readonly string[]
   /** Short lines shown on the beat across the reel (only without captions). */
   lines?: readonly string[]
@@ -455,7 +455,7 @@ export function assembleAutoEdit(
   let lines = 0
   const h = plan.hookText
   const hooks = (creative?.hooks ?? []).map((s) => s.trim()).filter(Boolean)
-  const hookLine = hooks.length ? hooks[(creative?.seed ?? 0) % hooks.length]! : h?.text.trim()
+  const hookLine = hooks[0] ?? h?.text.trim()
   const layout = mainTrackLayout(p)
   const cutAt = (i: number): Us => {
     const e = layout[i]

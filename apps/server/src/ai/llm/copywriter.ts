@@ -1,7 +1,8 @@
 /**
- * Copywriter: three on-screen hook texts, a post caption and 5–10 hashtags, written in the
- * video's language from its transcript (or, for footage without speech, from the topic,
- * vibe and file names).
+ * Copywriter: three on-screen hook texts, a post caption and 5–10 hashtags, plus two or
+ * three short on-screen lines for across the reel and a closing line (Auto edit's kickers and
+ * ending), written in the video's language from its transcript (or, for footage without
+ * speech, from the topic, vibe and file names).
  */
 import { z } from 'zod'
 import type { LlmPort } from './types.ts'
@@ -11,6 +12,10 @@ export interface CopyResult {
   hooks: string[]
   caption: string
   hashtags: string[]
+  /** Short on-screen lines (2–4 words) for across the reel. */
+  lines?: string[]
+  /** Closing on-screen line (soft call to action). */
+  ending?: string
   model?: string
   tokensPerSecond?: number
   ms: number
@@ -57,7 +62,9 @@ export const COPY_SYSTEM =
   'You write viral short-form video copy (Reels, TikTok, Shorts). ' +
   'Hooks are on-screen text for the first seconds: max 8 words, punchy, curiosity or benefit driven, no hashtags, no quotes, no emojis. ' +
   'The caption is 1–3 short sentences with at most 2 emojis that make people watch and comment. ' +
-  'Hashtags: 5–10 relevant ones, a mix of broad and niche, lower case, no spaces.'
+  'Hashtags: 5–10 relevant ones, a mix of broad and niche, lower case, no spaces. ' +
+  'Lines are 2–3 short on-screen phrases (2–4 words, lower case, no emojis) that carry the story or mood between the hook and the end; they must differ from the hooks. ' +
+  'The ending is one short closing line (max 6 words): a soft call to action or a payoff, no hashtags, no emojis.'
 
 export interface CopyPromptInput {
   transcript?: string
@@ -96,8 +103,15 @@ export const COPY_SCHEMA = {
       maxItems: 10,
       items: { type: 'string', pattern: '^#?[^\\s#]{2,30}$' },
     },
+    lines: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 3,
+      items: { type: 'string', minLength: 3, maxLength: 32 },
+    },
+    ending: { type: 'string', minLength: 3, maxLength: 40 },
   },
-  required: ['hooks', 'caption', 'hashtags'],
+  required: ['hooks', 'caption', 'hashtags', 'lines', 'ending'],
   additionalProperties: false,
 } as const
 
@@ -105,6 +119,8 @@ const Answer = z.object({
   hooks: z.array(z.string()),
   caption: z.string(),
   hashtags: z.array(z.string()),
+  lines: z.array(z.string()).optional(),
+  ending: z.string().optional(),
 })
 
 /** `Travel Tips` / `#travel` / `travel,` → `#traveltips` style tags, unique, 5–10. */
@@ -157,14 +173,21 @@ export const cleanHook = (s: string): string =>
 export const parseCopy = (
   json: unknown,
   ctx: { topic?: string | undefined; vibe?: string | undefined } = {},
-): Pick<CopyResult, 'hooks' | 'caption' | 'hashtags'> => {
+): Pick<CopyResult, 'hooks' | 'caption' | 'hashtags' | 'lines' | 'ending'> => {
   const a = Answer.parse(json)
   const hooks = [...new Set(a.hooks.map(cleanHook).filter((h) => h.length >= 3))]
   if (!hooks.length) throw new Error('The AI wrote no usable hook text')
+  const lower = new Set(hooks.map((h) => h.toLowerCase()))
+  const lines = [...new Set((a.lines ?? []).map(cleanHook))]
+    .filter((l) => l.length >= 3 && l.length <= 40 && !lower.has(l.toLowerCase()))
+    .slice(0, 3)
+  const ending = cleanHook(a.ending ?? '')
   return {
     hooks,
     caption: a.caption.trim(),
     hashtags: topUpHashtags(cleanHashtags(a.hashtags), ctx),
+    ...(lines.length ? { lines } : {}),
+    ...(ending.length >= 3 && ending.length <= 48 ? { ending } : {}),
   }
 }
 
@@ -179,7 +202,7 @@ export const writeCopy = async (i: CopyInput): Promise<CopyResult> => {
     system: COPY_SYSTEM,
     prompt: copyPrompt(i),
     schema: COPY_SCHEMA,
-    maxTokens: 420,
+    maxTokens: 520,
     temperature: 0.7,
     ...(i.signal ? { signal: i.signal } : {}),
   })

@@ -855,6 +855,17 @@ describe('copywriter', () => {
       // Topped up to the minimum with broad tags.
       hashtags: ['#x1', '#y2', '#reels', '#reelsinstagram', '#explore'],
     })
+    // Lines across the reel and the closing line: cleaned, never a repeat of a hook.
+    expect(
+      parseCopy({
+        hooks: ['Slow mornings'],
+        caption: 'c',
+        hashtags: ['a1', 'b2', 'c3', 'd4', 'e5'],
+        lines: ['"golden light"', 'slow mornings', 'coffee first #cafe', 'x'],
+        ending: ' save this for later ',
+      }),
+    ).toMatchObject({ lines: ['golden light', 'coffee first'], ending: 'save this for later' })
+    expect(COPY_SCHEMA.required).toContain('lines')
     expect(() => parseCopy({ hooks: ['', '#'], caption: 'c', hashtags: [] })).toThrow(
       /no usable hook/,
     )

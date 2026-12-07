@@ -18,6 +18,7 @@ import {
   applyAutoEdit,
   AUTO_EDIT_LABEL,
   autoEdit,
+  reseed,
   type AutoEditDeps,
   type AutoEditOptions,
   type AutoEditResult,
@@ -60,6 +61,28 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
   return true
 }
 
+/**
+ * "Try another": the same moments, music and style with a new creative seed (other shot
+ * lengths, moves, transitions, lines), in place of the Auto edit step like `switchVariant`.
+ */
+export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
+  const s = autoEditSessions.getState().session
+  const { project, history } = store.getState()
+  const variant = s?.result.variants[s.active]
+  if (!s || !variant || !project || s.projectId !== project.id) return false
+  if (history.undoLabel !== AUTO_EDIT_LABEL) {
+    toast.error('You edited after Auto edit', 'Undo your changes first, or run Auto edit again.')
+    return false
+  }
+  const seed = ((variant.plan.creative?.seed ?? s.result.seed) + 1) >>> 0
+  const next = reseed(variant, seed)
+  store.getState().undo()
+  applyAutoEdit(store, s.result, next)
+  const variants = s.result.variants.map((v, i) => (i === s.active ? next : v))
+  autoEditSessions.setState({ session: { ...s, result: { ...s.result, variants } } })
+  return true
+}
+
 /* ------------------------------------------------------------------ task */
 
 /** Polls the host until an imported asset is probed. */
@@ -72,10 +95,27 @@ export const waitForProbe = async (asset: Asset, signal: AbortSignal): Promise<A
   throw new Error('The music took too long to process')
 }
 
+/** The music's waveform peaks (tries for a short while: a fresh import may still be drawing it). */
+export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (assetId, signal) => {
+  for (let i = 0; ; i++) {
+    try {
+      return await api.request<{ bucketUs: number; peaks: number[] }>(
+        'GET',
+        `/api/assets/${encodeURIComponent(assetId)}/waveform.json`,
+        { signal },
+      )
+    } catch (err) {
+      if (signal.aborted || i >= 5) throw err
+      await sleep(1000, signal)
+    }
+  }
+}
+
 const defaultDeps: AutoEditDeps = {
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,
+  waveform: fetchWaveform,
 }
 
 const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
