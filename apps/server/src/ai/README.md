@@ -65,6 +65,28 @@ Speech is a 59 s SAPI TTS sample whose ground-truth word onsets are known.
 - `backend: 'cli'` (or requesting the small model directly) runs a single whisper-cli pass.
 - On short clips (≈10 s) the RTF rises to 0.5–0.9 because model load dominates.
 
+**dGPU host** (i9-13900H, RTX 4070 Laptop 8 GB, whisper.cpp v1.9.6 CUDA 12.4 build, FFmpeg
+9.0 Gyan full build; English SAPI speech, 67 s and 102 s; two runs each, ranges are run to
+run; a background job kept ~2 cores busy; WER mostly number formatting). Onset MAE is
+deterministic per backend:
+
+| backend (`transcribe` job)                   | 67 s: wall / RTF    | 102 s: wall / RTF       | onset MAE (15 / 67 / 102 s) | WER 67 / 102 s |
+| -------------------------------------------- | ------------------- | ----------------------- | --------------------------- | -------------- |
+| **parakeet** (auto, CPU)                     | 25–28 s / 0.36–0.40 | 23–30 s / 0.22–0.29     | 67 / 69 / 70 ms             | 7.9 / 5.5 %    |
+| parakeet before the `leading-silence` fix    |                     |                         | 88 / — / 89 ms              |                |
+| hybrid (GPU turbo text + CUDA `base` DTW)    | 14–17 s / 0.21–0.24 | 8.5–24 s / 0.08–0.23 \* | 71 / 69 / 67 ms             | 8.6 / 4.6 %    |
+| whisper-cli `base`, DTW, CUDA                | 11 s / 0.16         | 9–18 s / 0.09–0.17      | 71 / 92 / 75 ms             | 7.2 / 5.1 %    |
+| whisper-cli `large-v3-turbo-q5_0`, DTW, CUDA | 12–15 s / 0.17–0.22 | 11–15 s / 0.11–0.14     | 84 / 69 / 66 ms             | 7.2 / 4.6 %    |
+
+\* one outlier run of 23.9 s; the other three took 8.5–12.3 s. The first Parakeet run of a process
+adds ~17 s of session creation (cached afterwards, `POST /api/ai/warm`).
+
+With CUDA, whisper is 1.5–2.5× faster than Parakeet on the CPU, but once Parakeet's starts
+are refined correctly (below) its timing is as good (67–70 ms against 66–71 ms), and its WER
+is within a point. Routing therefore stays as it is: Parakeet keeps the GPU free for the LLM,
+while whisper on the GPU needs it exclusively (`ai/gpu.ts` unloads the LLM, ~5 GB of VRAM
+for the 9B, which then has to load again for the next assistant request).
+
 ### Parakeet-TDT (default for European languages, CPU)
 
 `transcribe/parakeet.ts` runs NVIDIA Parakeet-TDT-0.6B-v3 (int8 ONNX, CC-BY-4.0, credited in
@@ -73,6 +95,13 @@ punctuation and word timings (token frame + predicted duration, 80 ms frames), s
 no second timing model, and the iGPU stays free — the LLM can load or run at the same time
 (the whisper GPU path holds the iGPU alone, ai/gpu.ts). Audio is cut into ≤ 75 s windows at
 the quietest 20 ms near each limit.
+
+Its word starts are acoustic (the frame a word's first token is emitted at) and nearly
+unbiased raw (mean +8…+17 ms on SAPI speech), unlike whisper's DTW starts, which are only
+the previous word's end. `refine.ts` therefore only skips leading silence for Parakeet
+(`onset: 'leading-silence'`): searching for the last pause inside the word, as for whisper,
+mistook frication and stop closures for pauses and moved "fox", "sold", "optimized" 290–660 ms
+later (onset MAE 88–89 ms → 67–70 ms, see the dGPU table above).
 
 Routing (`wantsParakeet`): used when installed and the language is one of its 25 (bg, hr,
 cs, da, nl, en, et, fi, fr, de, el, hu, it, lv, lt, mt, pl, pt, ro, sk, sl, es, sv, ru, uk)
