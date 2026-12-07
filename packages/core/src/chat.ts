@@ -275,17 +275,21 @@ const CLAUSES = /,|;|\.\s|\bthen\b|\band\b|\balso\b|\bplus\b/
 /** A numbered clip: "the second clip", "the 3rd shot", "the last one", "clip 2", "shot #3". */
 const CLIP_REF = new RegExp(
   `\\b(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) (?:clip|shot|video|photo|picture|pic|image|scene|one)\\b` +
-    `|\\b(?:clip|shot|scene|video|photo|picture) (?:number |#)?(\\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})\\b`,
+    `|\\b(?:clip|shot|scene|video|photo|picture) (?:number |#)?(\\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})\\b` +
+    // A bare ordinal closing a clause ("remove the 2nd clip and slow down the 3rd").
+    `|\\bthe (?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) *$`,
 )
 
 /** The clip a clause names (1-based, -1 = the last) and the clause without the reference. */
 const clipRefOf = (t: string): { index: number; rest: string } | undefined => {
   const m = CLIP_REF.exec(t)
   if (!m) return undefined
-  const index = m[1]
-    ? ORDINALS[m[1]]
-    : m[2]
-      ? Number(m[2])
+  const word = m[1] ?? m[4]
+  const digits = m[2] ?? m[5]
+  const index = word
+    ? ORDINALS[word]
+    : digits
+      ? Number(digits)
       : (NUMBER_WORDS[m[3] ?? ''] ?? Number(m[3]))
   if (!index || !Number.isFinite(index)) return undefined
   return {
