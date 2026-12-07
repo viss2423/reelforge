@@ -45,7 +45,22 @@ describe('ApiClient.request', () => {
       authorization: 'Bearer tok',
       'content-type': 'application/json',
       accept: 'application/json',
+      'x-reelforge-build': 'test00000000',
     })
+  })
+
+  it('reports every request to onNetwork: false without an answer, true with any', async () => {
+    let fail = true
+    const { client } = setup(() => {
+      if (fail) throw new TypeError('Failed to fetch')
+      return json(500, { message: 'boom' })
+    })
+    const seen: boolean[] = []
+    client.onNetwork = (ok) => seen.push(ok)
+    await expect(client.health()).rejects.toMatchObject({ status: 0 })
+    fail = false
+    await expect(client.health()).rejects.toMatchObject({ status: 500 })
+    expect(seen).toEqual([false, true])
   })
 
   it('omits the Authorization header without a token', async () => {
@@ -235,12 +250,12 @@ describe('URLs', () => {
     )
   })
 
-  it('events URL switches to ws(s) and carries the token', () => {
+  it('events URL switches to ws(s) and carries the token and app build', () => {
     expect(client.eventsUrl({ protocol: 'https:', host: 'box.local:8443' })).toBe(
-      'wss://box.local:8443/api/events?token=se+cret',
+      'wss://box.local:8443/api/events?token=se+cret&build=test00000000',
     )
     expect(client.eventsUrl({ protocol: 'http:', host: 'localhost:5173' })).toBe(
-      'ws://localhost:5173/api/events?token=se+cret',
+      'ws://localhost:5173/api/events?token=se+cret&build=test00000000',
     )
   })
 })

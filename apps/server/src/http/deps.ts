@@ -42,6 +42,8 @@ export interface AppDeps {
   /** Reachable base URLs of the HTTPS server (LAN first). */
   urls: () => string[]
   tailscale?: () => Promise<TailscaleStatus>
+  /** Port of the plain-HTTP pairing page (once it listens). */
+  httpPort?: () => number | undefined
   /** TLS material; omitted → plain HTTP (tests). */
   https?: { key: string; cert: string }
   /** Serve HTTP/2 (with HTTP/1.1 fallback) over TLS; default on. */

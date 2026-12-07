@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import '@/app/install.ts'
 import { App } from '@/app/App.tsx'
+import { recordServiceWorkerError } from '@/app/serviceWorker.ts'
 import { applyTheme, watchSystemTheme } from '@/app/theme.ts'
 import { setUpdateChecker, UPDATE_CHECK_MS } from '@/app/updates.ts'
 import { toast } from '@/components/Toast.tsx'
@@ -24,6 +25,9 @@ createRoot(root).render(
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   let prompted = false
   const update = registerSW({
+    // Typically an untrusted certificate (see app/serviceWorker.ts); the Connection check
+    // explains it.
+    onRegisterError: recordServiceWorkerError,
     onNeedRefresh() {
       if (prompted) return
       prompted = true

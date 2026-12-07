@@ -8,6 +8,7 @@ import compress from '@fastify/compress'
 import websocket from '@fastify/websocket'
 import Fastify, { LogController, type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import { tokenFromRequest } from '../auth/index.ts'
+import { clientAddress } from '../net/connection.ts'
 import type { AppDeps } from './deps.ts'
 import { errorHandler } from './errors.ts'
 import { adminRoutes } from './routes/admin.ts'
@@ -19,6 +20,7 @@ import { musicRoutes } from './routes/music.ts'
 import { packRoutes } from './routes/packs.ts'
 import { assistRoutes } from './routes/assist.ts'
 import { chatRoutes } from './routes/chat.ts'
+import { diagnosticsRoutes } from './routes/diagnostics.ts'
 import { projectRoutes } from './routes/projects.ts'
 import { remoteRoutes } from './routes/remote.ts'
 import { systemRoutes } from './routes/system.ts'
@@ -30,10 +32,17 @@ export type { AppDeps } from './deps.ts'
 
 const EVENTS_ROUTE = '/api/events'
 
-const queryToken = (query: unknown): string | undefined =>
-  typeof query === 'object' && query !== null && 'token' in query && typeof query.token === 'string'
-    ? query.token
-    : undefined
+/** Request header carrying the web build the client runs (Settings → Devices shows it). */
+export const BUILD_HEADER = 'x-reelforge-build'
+
+const queryParam = (query: unknown, name: string): string | undefined => {
+  if (typeof query !== 'object' || query === null) return undefined
+  const value = (query as Record<string, unknown>)[name]
+  return typeof value === 'string' ? value : undefined
+}
+
+const header = (value: string | string[] | undefined): string | undefined =>
+  Array.isArray(value) ? value[0] : value
 
 /** Compress text-like responses only; media is already compressed and served with ranges. */
 const COMPRESSIBLE =
@@ -86,8 +95,16 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
     if (route === undefined || !route.startsWith('/api/') || req.routeOptions.config.public) return
     // Browsers cannot set headers on a WebSocket, so the event socket also takes ?token=.
     // Only there: tokens in other URLs would end up in history and proxy logs.
+    const events = route === EVENTS_ROUTE
     const device = deps.auth.authenticate(
-      tokenFromRequest(req.headers) ?? (route === EVENTS_ROUTE ? queryToken(req.query) : undefined),
+      tokenFromRequest(req.headers) ?? (events ? queryParam(req.query, 'token') : undefined),
+      {
+        // (No socket on injected WebSocket upgrades in tests.)
+        ...clientAddress((req.socket as typeof req.socket | undefined)?.remoteAddress, req.headers),
+        build:
+          header(req.headers[BUILD_HEADER]) ??
+          (events ? queryParam(req.query, 'build') : undefined),
+      },
     )
     if (!device)
       return reply
@@ -121,6 +138,7 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   authRoutes(app, deps)
   adminRoutes(app, deps)
   remoteRoutes(app, deps)
+  diagnosticsRoutes(app, deps)
   systemRoutes(app, deps)
   projectRoutes(app, deps)
   chatRoutes(app, deps)

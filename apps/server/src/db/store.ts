@@ -24,6 +24,10 @@ export interface DeviceRecord {
   userAgent?: string
   createdAt: string
   lastSeenAt: string
+  /** Client address of its most recent request (persisted at most once a minute). */
+  lastAddress?: string
+  /** Web build the device last ran (`x-reelforge-build`). */
+  clientBuild?: string
 }
 
 export interface UploadRecord {
@@ -158,13 +162,15 @@ export class SqliteStore implements Store {
         'INSERT INTO devices (id, name, token_hash, user_agent, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)',
       ),
       deviceByHash: p(
-        'SELECT id, name, user_agent, created_at, last_seen_at FROM devices WHERE token_hash = ?',
+        'SELECT id, name, user_agent, created_at, last_seen_at, last_address, client_build FROM devices WHERE token_hash = ?',
       ),
       listDevices: p(
-        'SELECT id, name, user_agent, created_at, last_seen_at FROM devices ORDER BY last_seen_at DESC',
+        'SELECT id, name, user_agent, created_at, last_seen_at, last_address, client_build FROM devices ORDER BY last_seen_at DESC',
       ),
       deleteDevice: p('DELETE FROM devices WHERE id = ?'),
-      touchDevice: p('UPDATE devices SET last_seen_at = ? WHERE id = ?'),
+      touchDevice: p(
+        'UPDATE devices SET last_seen_at = ?, last_address = coalesce(?, last_address), client_build = coalesce(?, client_build) WHERE id = ?',
+      ),
       insertUpload:
         p(`INSERT INTO uploads (id, name, mime, size, chunk_size, chunks, received, device_id, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -509,6 +515,8 @@ export class SqliteStore implements Store {
       ...(ua ? { userAgent: ua } : {}),
       createdAt: String(r.created_at),
       lastSeenAt: String(r.last_seen_at),
+      ...(str(r.last_address) ? { lastAddress: str(r.last_address)! } : {}),
+      ...(str(r.client_build) ? { clientBuild: str(r.client_build)! } : {}),
     }
   }
 
@@ -525,8 +533,8 @@ export class SqliteStore implements Store {
     return Number(this.#stmt('deleteDevice').run(id).changes) > 0
   }
 
-  touchDevice(id: string, at: string): void {
-    this.#stmt('touchDevice').run(at, id)
+  touchDevice(id: string, at: string, seen: { address?: string; build?: string } = {}): void {
+    this.#stmt('touchDevice').run(at, seen.address ?? null, seen.build ?? null, id)
   }
 
   /* ------------------------------------------------------------ uploads */

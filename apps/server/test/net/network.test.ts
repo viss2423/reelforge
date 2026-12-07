@@ -9,7 +9,19 @@ import {
   isTailscaleIp,
   primaryLanAddress,
 } from '../../src/net/interfaces.ts'
-import { buildLandingApp, landingPage } from '../../src/net/landing.ts'
+import {
+  classifyAddress,
+  clientAddress,
+  normalizeAddress,
+  tailscalePath,
+} from '../../src/net/connection.ts'
+import {
+  buildLandingApp,
+  landingCsp,
+  landingPage,
+  landingPlatform,
+  LANDING_SCRIPT,
+} from '../../src/net/landing.ts'
 import {
   answerAddresses,
   lanInterfaceAddresses,
@@ -87,6 +99,48 @@ describe('tailscale status', () => {
     })
   })
 
+  it('parses peers with their current path', () => {
+    const status = parseTailscaleStatus(
+      JSON.stringify({
+        BackendState: 'Running',
+        Self: { TailscaleIPs: ['100.101.1.2'] },
+        Peer: {
+          'nodekey:a': {
+            HostName: 'pixel',
+            OS: 'android',
+            TailscaleIPs: ['100.88.7.6', 'fd7a:115c:a1e0::6'],
+            Online: true,
+            Active: true,
+            CurAddr: '',
+            Relay: 'fra',
+          },
+          'nodekey:b': {
+            HostName: 'tablet',
+            TailscaleIPs: ['100.88.7.7'],
+            CurAddr: '1.2.3.4:41641',
+          },
+        },
+      }),
+    )
+    expect(status.peers).toEqual([
+      {
+        hostName: 'pixel',
+        os: 'android',
+        ips: ['100.88.7.6', 'fd7a:115c:a1e0::6'],
+        online: true,
+        active: true,
+        relay: 'fra',
+      },
+      {
+        hostName: 'tablet',
+        ips: ['100.88.7.7'],
+        online: false,
+        active: false,
+        curAddr: '1.2.3.4:41641',
+      },
+    ])
+  })
+
   it('parses a stopped node and rejects non-JSON', () => {
     expect(parseTailscaleStatus('{"BackendState":"Stopped","CurrentTailnet":null}')).toEqual({
       installed: true,
@@ -94,6 +148,50 @@ describe('tailscale status', () => {
       ips: [],
     })
     expect(() => parseTailscaleStatus('not json')).toThrow(SyntaxError)
+  })
+})
+
+describe('connection type', () => {
+  it('classifies client addresses', () => {
+    expect(classifyAddress('::ffff:192.168.1.40')).toBe('lan')
+    expect(classifyAddress('10.0.0.3')).toBe('lan')
+    expect(classifyAddress('172.20.1.1')).toBe('lan')
+    expect(classifyAddress('172.32.1.1')).toBe('internet')
+    expect(classifyAddress('100.88.7.6')).toBe('tailscale')
+    expect(classifyAddress('100.200.7.6')).toBe('internet')
+    expect(classifyAddress('fd7a:115c:a1e0::6')).toBe('tailscale')
+    expect(classifyAddress('fd00::5')).toBe('lan')
+    expect(classifyAddress('fe80::1%12')).toBe('lan')
+    expect(classifyAddress('127.0.0.1')).toBe('this-computer')
+    expect(classifyAddress('::1')).toBe('this-computer')
+    expect(classifyAddress('8.8.8.8')).toBe('internet')
+    expect(classifyAddress(undefined)).toBe('unknown')
+    expect(classifyAddress('nope')).toBe('unknown')
+    expect(normalizeAddress('::ffff:10.1.2.3')).toBe('10.1.2.3')
+  })
+
+  it('trusts X-Forwarded-For only from a local proxy', () => {
+    const xff = { 'x-forwarded-for': '100.88.7.6, 127.0.0.1' }
+    expect(clientAddress('127.0.0.1', xff)).toEqual({ address: '100.88.7.6', proxied: true })
+    expect(clientAddress('192.168.1.40', xff)).toEqual({ address: '192.168.1.40', proxied: false })
+    expect(clientAddress('::1', {})).toEqual({ address: '::1', proxied: false })
+  })
+
+  it('reports the Tailscale path only as the daemon knows it', () => {
+    const peers = [
+      { hostName: 'a', ips: ['100.88.0.1'], online: true, active: true, curAddr: '1.2.3.4:41641' },
+      { hostName: 'b', ips: ['100.88.0.2'], online: true, active: true, relay: 'fra' },
+      { hostName: 'c', ips: ['100.88.0.3'], online: true, active: false, relay: 'fra' },
+      { hostName: 'd', ips: ['100.88.0.4'], online: true, active: true, peerRelay: '100.88.0.9:7' },
+    ]
+    const ts = { installed: true, running: true, ips: [], peers }
+    expect(tailscalePath(ts, '100.88.0.1')).toEqual({ state: 'direct', peer: 'a' })
+    expect(tailscalePath(ts, '100.88.0.2')).toEqual({ state: 'relayed', via: 'fra', peer: 'b' })
+    // No recent traffic: no path to report, so no claim either way.
+    expect(tailscalePath(ts, '100.88.0.3')).toEqual({ state: 'idle', peer: 'c' })
+    expect(tailscalePath(ts, '100.88.0.4')).toMatchObject({ state: 'relayed', via: '100.88.0.9:7' })
+    expect(tailscalePath(ts, '100.88.0.99')).toBeUndefined()
+    expect(tailscalePath(undefined, '100.88.0.1')).toBeUndefined()
   })
 })
 
@@ -117,6 +215,38 @@ describe('landing app (plain HTTP)', () => {
     expect(res.body).toContain('href="https://laptop.local:8443/pair?code=123456"')
     expect(res.body).toContain('<svg')
     expect(res.body).toContain('/ca.crt')
+  })
+
+  it('puts the Android certificate steps first and open, with a live trust check', async () => {
+    const android =
+      'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36'
+    expect(landingPlatform(android)).toBe('android')
+    expect(landingPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')).toBe('ios')
+    expect(landingPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('other')
+    const res = await app.inject({
+      url: '/',
+      headers: { host: '100.104.125.57:8080', 'user-agent': android },
+    })
+    const body = res.body
+    expect(body.indexOf('data-platform="android"')).toBeLessThan(
+      body.indexOf('data-platform="ios"'),
+    )
+    expect(body).toContain('<details open data-platform="android">')
+    expect(body).not.toContain('<details open data-platform="ios">')
+    expect(body).toContain('CA certificate')
+    expect(body).toContain('data-check="https://100.104.125.57:8443/api/cert-check"')
+    expect(body).toContain('<script src="/landing.js"></script>')
+    // The CSP lets the page reach the HTTPS origin, and nothing else new.
+    expect(res.headers['content-security-policy']).toBe(landingCsp('https://100.104.125.57:8443'))
+    expect(res.headers['content-security-policy']).toContain("script-src 'self'")
+    const js = await app.inject({ url: '/landing.js' })
+    expect(js.statusCode).toBe(200)
+    expect(js.headers['content-type']).toContain('text/javascript')
+    expect(js.body).toBe(LANDING_SCRIPT)
+    // Desktop: steps collapsed.
+    const desktop = landingPage({ appUrl: 'https://x/', qrSvg: '' })
+    expect(desktop).not.toContain('<details open')
+    expect(desktop).not.toContain('landing.js')
   })
 
   it('ignores malformed codes and falls back on hostile Host headers', async () => {
