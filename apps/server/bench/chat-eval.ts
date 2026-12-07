@@ -19,14 +19,26 @@
  * and the keyword parser's own score where it answers alone (a wrong keyword answer is a
  * wrong edit the model never got to see).
  *
+ * SURFACE=ask scores the Ask bar's `planEdit` instead, on the cases about its operations
+ * and the asks nothing can do.
+ *
  * Env: DATA (default ~/.reelforge), SERVER + MODEL (override discovery), CORPUS (plain |
- * hard | all, default plain), ONLY (substring filter on the request), LOG (1 | only).
+ * hard | all, default plain), SURFACE (chat | ask), ONLY (substring filter on the request),
+ * LOG (1 | only).
  */
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { intentToRaw, parseChatRequest, type ChatIntent } from '@reelforge/core'
+import {
+  EDIT_OPS,
+  chatModelReason,
+  intentToRaw,
+  parseChatRequest,
+  parseEditRequest,
+  type ChatIntent,
+} from '@reelforge/core'
 import { planChat, type ChatContext } from '../src/ai/assist/chat.ts'
+import { planEdit } from '../src/ai/assist/plan.ts'
 import { AssistLog, assistLogFile } from '../src/ai/assist/log.ts'
 import { createLlm } from '../src/ai/llm/port.ts'
 import { findLlmInstall, hasMtpHead, type LlmInstall } from '../src/ai/llm/runtime.ts'
@@ -59,6 +71,8 @@ let ok = 0
 let okOld = 0
 const ms: number[] = []
 const which = env.CORPUS ?? 'plain'
+const ask = env.SURFACE === 'ask'
+const isOp = (n: string) => (EDIT_OPS as readonly string[]).includes(n)
 const plain = CHAT_CORPUS.map((c) => ({ ...c, category: 'plain' }))
 const corpus = (
   env.LOG === 'only'
@@ -68,15 +82,28 @@ const corpus = (
       : which === 'all'
         ? [...plain, ...CHAT_CORPUS_HARD]
         : plain
-).filter((c) => !env.ONLY || c.q.includes(env.ONLY))
+)
+  .filter((c) => !env.ONLY || c.q.includes(env.ONLY))
+  // The Ask bar only has the edit operations: the cases about those, and the impossible ones.
+  .filter(
+    (c) =>
+      !ask ||
+      (c.expect.length || c.oneOf?.length
+        ? [...c.expect, ...(c.oneOf ?? [])].every((n) => isOp(n))
+        : !c.forbid?.length),
+  )
 const categories = new Map<string, { ok: number; n: number }>()
 let keywordAlone = 0
 let keywordAloneBad = 0
 for (const c of corpus) {
   // oxlint-disable-next-line no-await-in-loop
-  const r = await planChat({ request: c.q, context, llm })
-  const got = names(r.intents)
-  const keywords = parseChatRequest(c.q)
+  const r = ask
+    ? await planEdit({ request: c.q, context, llm }).then((p) => ({ ...p, intents: [] }))
+    : await planChat({ request: c.q, context, llm })
+  const got = ask && 'actions' in r ? r.actions.map((a) => a.op) : names(r.intents)
+  const keywords = ask
+    ? parseEditRequest(c.q).map((action): ChatIntent => ({ kind: 'edit', action }))
+    : parseChatRequest(c.q)
   // Old routing: any keyword hit answered alone.
   const old = keywords.length ? names(keywords) : got
   const pass = correct(c, got)
@@ -91,7 +118,7 @@ for (const c of corpus) {
   }
   if (r.ranker === 'llm') ms.push(r.ms)
   console.log(
-    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${r.ranker.padEnd(8)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
+    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${(r.ranker === 'llm' ? `llm:${chatModelReason(c.q, keywords) ?? ''}` : r.ranker).padEnd(14)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
   )
 }
 ms.sort((a, b) => a - b)
@@ -100,6 +127,7 @@ if (corpus.length)
     JSON.stringify({
       model: path.basename(model),
       corpus: which,
+      surface: ask ? 'ask' : 'chat',
       correct: `${ok}/${corpus.length}`,
       oldRouting: `${okOld}/${corpus.length}`,
       keywordsAlone: `${keywordAlone - keywordAloneBad}/${keywordAlone} right`,

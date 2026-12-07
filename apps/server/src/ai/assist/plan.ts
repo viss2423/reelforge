@@ -6,6 +6,7 @@
  */
 import {
   EDIT_OPS,
+  addMissedActions,
   editNeedsModel,
   LANGUAGES,
   MAX_EDIT_ACTIONS,
@@ -43,14 +44,15 @@ export const PLAN_SYSTEM = [
   '- beats: cut clips on the music beat.',
   `- translate: translate captions; text = language code (${Object.keys(LANGUAGES).join(', ')}).`,
   '- speed: playback speed; number = factor such as 1.25 or 0.75.',
-  'Rules: a complaint names the problem, return the fix ("too many pauses" → silences); respect negations; the request may be in any language.',
-  'If the request is about something these operations cannot do (caption size or colour, one clip only, volume), return none rather than a guess.',
+  'Rules: a complaint names the problem, return the fix ("too many pauses" → silences); respect negations; the request may be in any language or a mix, typed fast on a phone: read typos, texting slang and emoji as meant; questions and polite wishes are requests.',
+  'If the request is about something these operations cannot do (caption size, font or colour, one clip only, volume, stickers, transitions, posting, writing a post caption), return none rather than a guess.',
   `Use only the operations the request asks for, never extra ones. Return 1 to ${MAX_EDIT_ACTIONS} operations. If nothing fits, return none.`,
   'Examples:',
   '"it drags, too many awkward gaps" → silences "tight"',
   '"make the start grab attention" → hook',
   '"keep it under half a minute and put subtitles" → length 30, captions',
   '"quita los ehh y los mmm" → fillers',
+  '"cn u put subtitels on pls" → captions',
   '"the captions are too big" → none',
 ].join('\n')
 
@@ -112,7 +114,9 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
       ...(i.signal ? { signal: i.signal } : {}),
     })
     const raw = (r.json as { actions?: unknown } | undefined)?.actions
-    const actions = normalizeActions(raw)
+    const read = normalizeActions(raw)
+    // As in chat: the plain literal steps the model dropped are kept.
+    const actions = addMissedActions(read, i.request)
     const info = await i.llm.info?.()
     // "Nothing I can do" from the model is respected (the keyword reading was doubtful);
     // the keywords stay the fallback only for a broken answer.
