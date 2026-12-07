@@ -12,7 +12,7 @@ import {
 import { buildLabel } from '@/app/updates.ts'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { auth, deviceId } from '@/api/index.ts'
+import { auth, deviceId, type SystemInfo } from '@/api/index.ts'
 import {
   useDevices,
   useHealth,
@@ -582,6 +582,27 @@ function Diagnostics() {
             ))}
           </Row>
         ) : null}
+      </Card>
+      {s?.host?.choices.length ? <HostProfile host={s.host} /> : null}
+    </>
+  )
+}
+
+/** What runs where on the host computer, and why (chosen from its RAM and GPUs). */
+function HostProfile({ host }: { host: NonNullable<SystemInfo['host']> }) {
+  return (
+    <>
+      <SectionTitle>Host profile</SectionTitle>
+      <Card>
+        {host.choices.map((c) => (
+          <Row
+            key={c.area}
+            label={c.area}
+            hint={<span className={cn(c.warn && 'text-warning')}>{c.why}</span>}
+          >
+            {c.choice}
+          </Row>
+        ))}
       </Card>
     </>
   )

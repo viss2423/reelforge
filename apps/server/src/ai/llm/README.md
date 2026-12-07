@@ -37,6 +37,21 @@ Other modules take an `LlmPort` and tests pass a fake.
 --spec-draft-n-max 2`). If default.json names the plain `Qwen3.5-4B-Q4_K_M.gguf` and the
   MTP file is installed, the MTP file is used. If an MTP instance fails to start it retries
   without speculation on the same device (then GPU → CPU as before).
+- **Device** (`devices.ts`, policy in `scripts/lib/hardware.ts`): the installed build is
+  asked once for its GPUs (`llama-bench --list-devices`: name, memory, `uma` =
+  integrated) and the server starts with an explicit `--device`: the discrete GPU with the
+  most memory that holds the model plus 1 GB; else an integrated GPU with fp16 (measured
+  against the larger of its reported memory and half the system RAM, since an iGPU may
+  report only its firmware carve-out); else the CPU (`--device none`). All layers go to the
+  chosen GPU (`-ngl 999`) also on an iGPU: the weights sit in the same RAM either way.
+  `REELFORGE_LLM_DEVICE=cpu|gpu|Vulkan1` overrides. A GPU that fails to load still falls
+  back to the CPU. On the T14 Gen 5 AMD (780M only) this is `--device Vulkan0`; on the
+  RTX 4070 + Iris Xe dev host it is the RTX (`Vulkan0`) — the same device llama.cpp's own
+  default picks there (verified: without `--device` it loads all 34 layers on Vulkan0 and
+  leaves the Iris Xe unused), now named so Diagnostics can show it.
+- **Model per host** (`pnpm bootstrap`, `chooseLlmModel` in `scripts/lib/llm.ts`): 9B only
+  with a ≥ 8 GB discrete GPU or ≥ 32 GB RAM, 2B on ≤ 8 GB, else the 4B-MTP; an installed
+  model is kept on re-runs (the recommendation is printed).
 - **Tuning** (`DEFAULT_TUNING` in `runtime.ts`): `--flash-attn on`, q8_0 KV cache,
   `--cache-ram 1024` (host-RAM prompt cache: consecutive calls with the same system prompt
   skip re-processing it), one slot.
@@ -116,6 +131,14 @@ busy), so absolute numbers are noisy; A/B pairs were run back to back.
   tg128 29.2–29.8 tok/s. CUDA generates only ~8 % faster (+5…+12 % round to round) and
   processes prompts ~12 % faster, while its download is ~760 MB (build + cudart) against
   39 MB, so bootstrap keeps the Vulkan build on NVIDIA hosts too (`scripts/lib/llm.ts`).
+
+- **iGPU vs CPU, approximation on the dev host** (Dec 2026; i9-13900H, Iris Xe as a stand-in
+  for an iGPU-only machine, Qwen3.5-4B-MTP Q4_K_M, `llama-bench -fa 1 -p 512 -n 128`; the
+  CPU was 47–98 % busy with other work, so the CPU rows are pessimistic): Iris Xe
+  (`-dev Vulkan1`) pp512 99.9, tg128 5.5 tok/s; CPU (`-dev none -ngl 0`, 6–12 threads)
+  pp512 14–20, tg128 0.7–2.8; RTX 4070 (`Vulkan0`) pp512 2673, tg128 33. Even a weaker
+  iGPU than the 780M processes prompts several times faster than the CPU, which is why an
+  iGPU with fp16 is preferred over the CPU when there is no discrete card.
 
 ## Jobs
 
