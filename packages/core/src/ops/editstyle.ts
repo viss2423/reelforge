@@ -95,7 +95,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     label: 'Cinematic',
     blurb: 'Long holds, slow camera moves, dips on the phrase',
     bpm: 88,
-    beats: { low: [8, 6, 8], mid: [4, 8, 6], high: [4, 4, 8] },
+    beats: { low: [8, 8, 4], mid: [4, 8], high: [4, 4, 8] },
     minShot: 1.4 * SEC,
     maxShot: 5 * SEC,
     hookMin: 2 * SEC,

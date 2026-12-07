@@ -695,8 +695,9 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
-    if (score >= 2 || (speech && score >= 1))
-      cand.push({ k, score: score + rng.next() * 0.5, rise })
+    // Energetic edits only soften phrase changes and drops; calm styles may dissolve on a bar.
+    const needed = speech || style.id !== 'energetic' ? 1 : 2
+    if (score >= needed) cand.push({ k, score: score + rng.next() * 0.5, rise })
   }
   const max = Math.min(
     style.transitions.max,
