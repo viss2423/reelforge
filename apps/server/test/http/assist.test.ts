@@ -69,6 +69,18 @@ describe('AssistLog', () => {
     expect(list.map((e) => e.request)).toEqual(['r39', 'r38', 'r37', 'r36', 'r35'])
   })
 
+  it('a line torn by a crash (no newline at the end) does not swallow the next entry', async () => {
+    const dir = await tmp()
+    const file = assistLogFile(dir)
+    await mkdir(path.dirname(file), { recursive: true })
+    const ok = JSON.stringify({ ...entry('ok'), at: '2026-12-01T00:00:00Z' })
+    await writeFile(file, `${ok}\n${ok.slice(0, 25)}`)
+    const log = new AssistLog(file)
+    await log.append(entry('after the crash'))
+    await log.append(entry('later'))
+    expect((await log.list()).map((e) => e.request)).toEqual(['later', 'after the crash', 'ok'])
+  })
+
   it('skips torn or foreign lines', async () => {
     const dir = await tmp()
     const file = assistLogFile(dir)
