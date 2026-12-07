@@ -304,7 +304,13 @@ const removedClip = (q: string): number | undefined => {
     /\b(?:remove|delete|drop|cut|lose|get rid of|take out)\b(?: the)? (?:(\d+)(st|nd|rd|th)?|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final))\b ?(clip|shot|photo|picture|video|image|one|scene)?/.exec(
       q,
     )
-  if (m && (m[4] || m[3] || m[2])) {
+  // "remove 2 clips", "remove the last 2 clips": a count of clips, not clip 2 / the last one.
+  const several =
+    m &&
+    /^(s\b|\s?(\d+|two|three|four|five|six|seven|eight|nine|ten|few|couple)\b)/.test(
+      q.slice(m.index + m[0].length),
+    )
+  if (m && !several && (m[4] || m[3] || m[2])) {
     const n = m[1] ? Number(m[1]) : (ORDINALS[m[3] ?? ''] ?? 0)
     if (n) return n
   }
