@@ -35,13 +35,22 @@ export const AFFINITY_BOOST = 0.35
 /** Affinity from which a topic counts as "For you" (a fresh thumbs-up gives ~0.46). */
 export const FOR_YOU_AFFINITY = 0.3
 
+/**
+ * Votes stamped after `now` (a clock that ran ahead) are moved back to `now`, so they decay
+ * from today instead of keeping full weight until real time catches up.
+ */
+export const clampVotes = (votes: readonly TopicVote[], now: Date): TopicVote[] => {
+  const t = now.getTime()
+  return votes.map((x) => (Date.parse(x.at) > t ? { ...x, at: now.toISOString() } : x))
+}
+
 /** Records (or clears, with 'clear') the owner's vote on a topic; returns the new list. */
 export const castVote = (
   votes: readonly TopicVote[],
   v: { topic: string; vote: Vote | 'clear'; niches: readonly Niche[]; now: Date },
 ): TopicVote[] => {
   const t = v.now.getTime()
-  const rest = votes.filter((x) => x.topic !== v.topic)
+  const rest = clampVotes(votes, v.now).filter((x) => x.topic !== v.topic)
   const next =
     v.vote === 'clear'
       ? rest
