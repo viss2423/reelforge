@@ -176,6 +176,36 @@ describe('reel chat', () => {
     expect(last().error).toBeFalsy()
   })
 
+  it('"more" after a turn that renumbered the clips acts on the same clip', async () => {
+    store.getState().dispatch('Third clip', (d) => {
+      duplicateClip(d, 'v2').id = 'v3'
+    })
+    await sendChat('remove the first clip and slow mo clip 2', { llm: false }, deps)
+    expect(main(store.getState().project).map((c) => [c.id, c.speed])).toEqual([
+      ['v2', 0.5],
+      ['v3', 1],
+    ])
+    // Clip 2 of that request is clip 1 now.
+    await sendChat('more', { llm: false }, deps)
+    expect(last().error).toBeFalsy()
+    expect(main(store.getState().project).map((c) => [c.id, c.speed])).toEqual([
+      ['v2', 0.33],
+      ['v3', 1],
+    ])
+    expect(store.getState().history.undoLabel).toBe('Chat: more')
+
+    await sendChat('move clip 2 to the start and slow mo clip 2', { llm: false }, deps)
+    expect(main(store.getState().project).map((c) => [c.id, c.speed])).toEqual([
+      ['v3', 0.5],
+      ['v2', 0.33],
+    ])
+    await sendChat('less', { llm: false }, deps)
+    expect(main(store.getState().project).map((c) => [c.id, c.speed])).toEqual([
+      ['v3', 0.75],
+      ['v2', 0.33],
+    ])
+  })
+
   it('a clip number the reel does not have gets a friendly answer and changes nothing', async () => {
     const before = store.getState().project
     await sendChat('slow mo the 5th clip', { llm: false }, deps)

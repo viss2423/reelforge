@@ -535,7 +535,7 @@ const applyIntents = async (
           clipRecipe(i, (d, id) => {
             const at = mainMediaClips(d).findIndex((c) => c.id === id)
             if (at < 0) throw new OpError('no_clip', 'That clip is not in the reel any more')
-            return removeMainClip(d, at + 1)
+            return removeMainClip(d, at + 1, assets())
           }),
         )
         break
@@ -624,13 +624,21 @@ const applyIntents = async (
   const lines = [
     ...new Set([...changes, ...notes.filter((n) => n.startsWith('Ask:')).map((n) => n.slice(5))]),
   ]
+  // The turn is stored for "more" / "less" with each clip at its position after the turn: a
+  // removal or a move in it renumbered the clips, and the follow-up means the same clip.
+  const after = mainMediaClips(store.getState().project!)
+  const stored = intents.map((i) => {
+    if (!isClipIntent(i) || i.kind === 'removeClip') return i
+    const at = after.findIndex((c) => c.id === clipIds.get(i))
+    return at < 0 ? i : { ...i, index: at + 1 }
+  }) as unknown as Record<string, unknown>[]
   if (!inverse.length)
     return message(
       'assistant',
       // Ops that found nothing to do say why ("Clip 1 is already muted").
       ['Nothing needed changing.', ...new Set(changes.map((l) => `${l}.`)), ...notes].join(' '),
       {
-        intents: intents as unknown as Record<string, unknown>[],
+        intents: stored,
       },
     )
   if (track && musicMood) markLookMusic(intents, musicMood)
@@ -641,7 +649,7 @@ const applyIntents = async (
   const text = misses.length ? `${summary(intents)} ${misses.join('. ')}.` : summary(intents)
   return message('assistant', text, {
     changes: lines.slice(0, 40),
-    intents: intents as unknown as Record<string, unknown>[],
+    intents: stored,
     label,
     ...(undo ? { undo: clone(inverse), undoExpected } : {}),
   })

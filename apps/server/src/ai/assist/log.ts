@@ -114,8 +114,18 @@ export class AssistLog {
     const entry = AssistLogEntry.parse({ ...AssistLogInput.parse(input), at: now.toISOString() })
     return this.#serial(async () => {
       await mkdir(path.dirname(this.file), { recursive: true })
-      this.#lines ??= (await this.#read()).length
-      await appendFile(this.file, `${JSON.stringify(entry)}\n`)
+      // First use: count the lines, and end a line torn by a crash mid-append (no newline
+      // at the end), else this entry would be glued onto it and lost with it.
+      let lead = ''
+      if (this.#lines === undefined) {
+        const text = await readFile(this.file, 'utf8').catch((err: unknown) => {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''
+          throw err
+        })
+        this.#lines = parseLines(text).length
+        if (text && !text.endsWith('\n')) lead = '\n'
+      }
+      await appendFile(this.file, `${lead}${JSON.stringify(entry)}\n`)
       this.#lines++
       // Slack keeps compaction rare: at most limit + 20 % lines on disk.
       if (this.#lines > this.limit + Math.ceil(this.limit / 5)) await this.#compact()

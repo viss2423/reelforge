@@ -36,6 +36,10 @@ const topArticles = (json: string, limit: number) =>
     .filter((a) => (a.project ?? 'en.wikipedia') === 'en.wikipedia' && !NOISE.test(a.article))
     .slice(0, limit)
 
+/** Descriptions of things with a run rather than a life (a year range there is no death). */
+const NOT_A_LIFE =
+  /\b(series|season|show|sitcom|soap opera|drama|films?|programme|program|podcast|franchise|band|group|duo|trio|company|brand|magazine|newspaper|tournament|league|competition|championship|cup|games?|festival|event|club|team|organi[sz]ation|channel|network|website|app|airline|chain|restaurant|store)\b/
+
 /** How many of the top articles get their one-line description (cached for a week). */
 const DESCRIBE_TOP = 25
 
@@ -49,7 +53,10 @@ export const describeForFilter = (description: string, now: Date): string => {
   const d = description.trim()
   const died = /\(\s*(?:c\.\s*)?\d{3,4}\s*[–-]\s*(\d{4})\s*\)\s*$/.exec(d)
   const year = now.getUTCFullYear()
-  const recent = died && Number(died[1]) >= year - 1 && Number(died[1]) <= year
+  // The same "(2016–2025)" closes the run of a show, a band, a season or a company: those
+  // ended, nobody died ("American television series (2016–2025)" is a finale, not a funeral).
+  const run = NOT_A_LIFE.test(d.toLowerCase())
+  const recent = !run && died && Number(died[1]) >= year - 1 && Number(died[1]) <= year
   return recent ? `${d}; died recently` : d
 }
 
