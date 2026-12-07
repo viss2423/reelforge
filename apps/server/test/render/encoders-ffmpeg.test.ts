@@ -52,7 +52,9 @@ describe.skipIf(!ffmpegAvailable())('hardware encoder args vs. the real FFmpeg',
 
   it.each(ENCODERS)('%s: every option exists', (encoder) => {
     const text = help(`encoder=${encoder}`)
-    if (!text || /Unknown encoder/i.test(text)) return // not in this build
+    // Not in this build: "Unknown encoder" (FFmpeg 7+) or "Codec … is not recognized" (6.x)
+    // instead of the encoder's own "Encoder h264_amf [...]" header.
+    if (!new RegExp(`^Encoder ${encoder} \\[`, 'm').test(text)) return
     const allowed = new Set([...generic, ...optionNames(text)])
     for (const t of TARGETS) {
       const pick = hardwareEncoder(encoder, { ...t, codec: encoder.split('_')[0] as never })
