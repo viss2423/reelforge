@@ -105,6 +105,18 @@ if ([int]($nodeVersion.TrimStart('v').Split('.')[0]) -lt $MinNodeMajor) {
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
 
+# Installing for another account (-User, e.g. from an admin's elevated shell): the default data
+# folder is that account's profile, not the profile of whoever runs the script.
+if ($User -and -not $PSBoundParameters.ContainsKey('DataDir') -and -not $env:REELFORGE_DATA) {
+  $profilePath = $null
+  try {
+    $sid = ([System.Security.Principal.NTAccount]$User).Translate([System.Security.Principal.SecurityIdentifier]).Value
+    $profilePath = (Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction Stop).LocalPath
+  } catch { $profilePath = $null }
+  if (-not $profilePath) { throw "Cannot find the profile folder of $User (has it logged on once?); pass -DataDir." }
+  $DataDir = Join-Path $profilePath '.reelforge'
+}
+
 # --- Launcher -------------------------------------------------------------------------------
 $autostartDir = Join-Path $DataDir 'autostart'
 $logDir = Join-Path $DataDir 'logs'
@@ -216,11 +228,12 @@ $rules = @(
 if ($Mdns) { $rules += @{ Name = 'ReelForge-mDNS'; Display = 'ReelForge mDNS (5353)'; Protocol = 'UDP'; Port = 5353 } }
 
 if (-not $SkipFirewall -and $PSCmdlet.ShouldProcess("firewall group $RuleGroup", 'Replace inbound rules (Private profile)')) {
-  Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  # CIM cmdlets: errors are non-terminating unless asked, so a refused rule would go unnoticed.
+  Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
   foreach ($r in $rules) {
     New-NetFirewallRule -Name $r.Name -DisplayName $r.Display -Group $RuleGroup `
       -Direction Inbound -Action Allow -Protocol $r.Protocol -LocalPort $r.Port `
-      -Profile Private | Out-Null
+      -Profile Private -ErrorAction Stop | Out-Null
   }
 }
 
@@ -249,7 +262,15 @@ if ($addresses.Count -gt 0) {
   Write-Host "  http://$($addresses[0]):$HttpPort   (first time: install the certificate, then pair)"
   foreach ($ip in $addresses) { Write-Host "  https://${ip}:$HttpsPort" }
 } else {
-  Write-Host 'No LAN IPv4 address found; connect to a network and check http://<this-pc-ip>:8080' -ForegroundColor Yellow
+  Write-Host "No LAN IPv4 address found; connect to a network and check http://<this-pc-ip>:$HttpPort" -ForegroundColor Yellow
+}
+if ($SkipFirewall) {
+  $existing = @(Get-NetFirewallRule -Group $RuleGroup -ErrorAction SilentlyContinue)
+  if ($existing.Count -eq 0) {
+    Write-Host ''
+    Write-Host 'No firewall rules were added (-SkipFirewall), so Windows may block phones on Wi-Fi.' -ForegroundColor Yellow
+    Write-Host 'An administrator can add them once by running this script elevated without -SkipFirewall.' -ForegroundColor Yellow
+  }
 }
 
 $public = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
