@@ -2,13 +2,15 @@
  * Realistic chat requests and what a correct reading must (or must not) produce. Shared by
  * the routing tests and `bench/chat-eval.ts` (the live-model evaluation).
  *
- * `expect`: intent names that must all be present. `forbid`: names that must not appear.
+ * `expect`: intent names that must all be present. `oneOf`: at least one must be present.
+ * `forbid`: names that must not appear. None of the three: the reading must be empty.
  * `llm: true` marks requests the keyword parser alone cannot read correctly: the router must
  * hand them to the model (and the keyword result may only be a fallback).
  */
 export interface ChatCase {
   q: string
   expect: string[]
+  oneOf?: string[]
   forbid?: string[]
   llm?: boolean
 }
@@ -108,3 +110,10 @@ export const CHAT_CORPUS: ChatCase[] = [
   { q: 'ponlo más brillante', expect: ['brighter'], llm: true },
   { q: 'rends-le plus cinématographique', expect: ['cinematic'], llm: true },
 ]
+
+/** Whether intent names `got` are a correct reading of case `c`. */
+export const chatCaseCorrect = (c: ChatCase, got: readonly string[]): boolean =>
+  c.expect.every((e) => got.includes(e)) &&
+  (!c.oneOf?.length || c.oneOf.some((o) => got.includes(o))) &&
+  !(c.forbid ?? []).some((f) => got.includes(f)) &&
+  (c.expect.length > 0 || !!c.oneOf?.length || !!c.forbid?.length || got.length === 0)
