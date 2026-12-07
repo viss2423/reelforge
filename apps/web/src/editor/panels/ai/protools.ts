@@ -39,6 +39,7 @@ import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { learnRequest } from '../../chat/learn.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
+import { addHookText } from '../model/edits.ts'
 import {
   analyze,
   applyBeats,
@@ -60,7 +61,7 @@ import {
 import { manualTool } from './ask.ts'
 import { runJobs } from './jobs.ts'
 import { captionStyleFor } from './launch.ts'
-import { planBestMoments, putHookText } from './llmtools.ts'
+import { hookPreset, planBestMoments } from './llmtools.ts'
 import { readCopy, readEmphasis, readScenes } from './results.ts'
 import { aiTasks, type AiTasks } from './tasks.ts'
 
@@ -665,9 +666,10 @@ export const prepareSteps = async (
           title = readCopy(job!.result).hooks[0]
         }
         title ??= firstLine(timelineWords(simulate(), await speech(i), o.packs))
+        const preset = hookPreset(o.packs)
         recipes.push((d) => {
-          // A hook rewrites the opening text instead of stacking a second one on it.
-          if (title) putHookText(d, title, o.packs)
+          // Replaces an earlier hook instead of stacking a second text over it.
+          if (title) addHookText(d, title, preset)
           if (!hasZoom) hookPunch(d)
         })
         break

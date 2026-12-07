@@ -12,7 +12,8 @@ import {
   projectDuration,
 } from './project.ts'
 import { normalizeMainTrack } from './main.ts'
-import { insertAudioClip, insertTextClip, makeMediaClip } from './insert.ts'
+import { insertAudioClip, makeMediaClip } from './insert.ts'
+import { placeText } from './textlayout.ts'
 import { trimClip } from './edit.ts'
 
 /** Pack sections that hold `<packId>/<itemId>`-addressable items. */
@@ -137,12 +138,17 @@ export function applyTemplate(
     if (!entry) continue
     const end = layout[t.clipIndex + 1]?.start ?? entry.end
     const preset = resolvePackItem(packs, 'textPresets', t.preset)
-    const clip = insertTextClip(p, {
-      at: entry.start,
-      duration: Math.max(min, end - entry.start),
-      text: t.text,
-      ...(preset && { style: preset.style, presetRef: t.preset }),
-    })
+    // One text on screen at a time: a slot text replaces whatever it would overlap.
+    const clip = placeText(
+      p,
+      {
+        at: entry.start,
+        duration: Math.max(min, end - entry.start),
+        text: t.text,
+        ...(preset && { style: preset.style, presetRef: t.preset }),
+      },
+      { mode: 'replace' },
+    )!
     const animIn = animation(preset?.animationIn)
     const animOut = animation(preset?.animationOut)
     const animLoop = animation(preset?.animationLoop)

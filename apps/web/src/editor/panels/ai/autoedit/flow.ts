@@ -5,14 +5,20 @@
  *      music beats; add music from the library when the project has none;
  *   2. `highlights` (LLM, or the heuristic ranker) picks the hook and the best moments in
  *      story order, as 2–3 variants; `copywriter` writes the hook text (LLM only);
- *   3. each variant becomes an AutoEditPlan (vibe → trend-pack look, beat grid, captions,
- *      hook text, ducked music) that core's `assembleAutoEdit` applies as ONE undo step.
+ *   3. each variant becomes an AutoEditPlan (style → trend-pack look, the music's beats and
+ *      energy, captions, hook/lines/ending text, ducked music) that core's `assembleAutoEdit`
+ *      applies as ONE undo step. The style + seed decide the creative choices (shot lengths
+ *      on the music, photo moves, transitions, hits); "Try another" re-applies with a new
+ *      seed, without asking the host again.
  *
  * Everything heavy runs on the host; this module only orchestrates jobs and builds data.
  */
 import {
   assembleAutoEdit,
+  beatEnergy,
+  hashSeed,
   OpError,
+  type EditStyleId,
   type Asset,
   type AutoEditPlan,
   type AutoEditStats,
@@ -64,6 +70,8 @@ export interface AutoEditOptions {
   /** Render Clean voice (DeepFilterNet3) for footage with speech and turn it on. */
   cleanVoice?: boolean
   packs?: Packs
+  /** Creative seed (default: from the project id, so a re-run gives the same edit). */
+  seed?: number
 }
 
 export interface AutoEditDeps {
@@ -71,6 +79,11 @@ export interface AutoEditDeps {
   trends?: TrendsPort
   /** Waits until an imported asset is probed (duration known). */
   waitForAsset?: (asset: Asset, signal: AbortSignal) => Promise<Asset>
+  /** The music's waveform peaks (`waveform.json`), for its loudness per beat. */
+  waveform?: (
+    assetId: string,
+    signal: AbortSignal,
+  ) => Promise<{ bucketUs: number; peaks: ArrayLike<number> }>
 }
 
 export interface AutoEditVariant {
@@ -82,6 +95,9 @@ export interface AutoEditVariant {
 }
 
 export interface AutoEditResult {
+  /** Edit style and the seed the variants were planned with. */
+  style: EditStyleId
+  seed: number
   ranker: Highlights['ranker']
   variants: AutoEditVariant[]
   /** Assets the plans reference (includes imported music). */
@@ -132,6 +148,12 @@ export interface PlanInput {
   hasSpeech: boolean
   language: string
   hookText?: string
+  /** Creative choices: seed, wanted length, the copywriter's lines. */
+  seed?: number
+  target?: Us
+  copy?: Pick<Copy, 'hooks' | 'lines' | 'ending'>
+  /** Energy 0..1 per music beat (same order as `music.beats`). */
+  energy?: readonly number[]
   music?: {
     clipId?: string
     asset?: Asset
@@ -144,7 +166,13 @@ export interface PlanInput {
 
 /** One variant's plan (pure; exported for tests). */
 export const buildPlan = (i: PlanInput): AutoEditPlan => ({
-  moments: i.moments.map((m) => ({ assetId: m.assetId, start: m.start, end: m.end, role: m.role })),
+  moments: i.moments.map((m) => ({
+    assetId: m.assetId,
+    start: m.start,
+    end: m.end,
+    role: m.role,
+    ...(m.score !== undefined ? { score: m.score } : {}),
+  })),
   ...(i.style.filter ? { filter: i.style.filter } : {}),
   // Talking footage keeps hard cuts: transitions over speech feel like mistakes.
   ...(i.style.transition && !i.hasSpeech
@@ -196,7 +224,45 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
         },
       }
     : {}),
+  creative: {
+    style: i.vibe.id,
+    seed: i.seed ?? 0,
+    ...(i.target !== undefined ? { target: i.target } : {}),
+    ...(i.energy?.length ? { energy: i.energy } : {}),
+    // The copywriter's alternatives: "Try another" may pick another hook.
+    ...(i.copy?.hooks.length && i.hookText === i.copy.hooks[0] ? { hooks: i.copy.hooks } : {}),
+    ...(i.copy?.lines?.length ? { lines: i.copy.lines } : {}),
+    ...(i.copy?.ending ? { ending: i.copy.ending } : {}),
+    ...(i.style.effects ? { effects: i.style.effects } : {}),
+  },
 })
+
+/** The same variant with another creative seed ("Try another"): the next hook line leads. */
+export const reseed = (variant: AutoEditVariant, seed: number): AutoEditVariant => {
+  const c = variant.plan.creative ?? { style: 'energetic' as const, seed: 0 }
+  const hooks = c.hooks && c.hooks.length > 1 ? [...c.hooks.slice(1), c.hooks[0]!] : c.hooks
+  return {
+    ...variant,
+    plan: { ...variant.plan, creative: { ...c, seed, ...(hooks ? { hooks } : {}) } },
+  }
+}
+
+/** Loudness per beat from the waveform; undefined when it is not available. */
+const musicEnergy = async (
+  deps: AutoEditDeps,
+  assetId: string,
+  beats: readonly Us[],
+  signal: AbortSignal,
+): Promise<number[] | undefined> => {
+  if (!deps.waveform || beats.length < 8) return undefined
+  try {
+    const w = await deps.waveform(assetId, signal)
+    return beatEnergy(w.peaks, w.bucketUs, beats)
+  } catch (err) {
+    if (signal.aborted) throw err
+    return undefined
+  }
+}
 
 /** Analyses the project and returns the variants (does not edit the project). */
 export const planAutoEdit = async (
@@ -380,6 +446,10 @@ export const planAutoEdit = async (
   }
 
   // 4. Plans.
+  const musicAsset = existingMusic?.assetId ?? music?.asset?.id
+  const energy =
+    music && musicAsset ? await musicEnergy(deps, musicAsset, music.beats, ctx.signal) : undefined
+  const seed = o.seed ?? hashSeed(p.id)
   const current = p.captions
     ? { style: p.captions.style, ...(p.captions.styleRef ? { ref: p.captions.styleRef } : {}) }
     : undefined
@@ -399,6 +469,10 @@ export const planAutoEdit = async (
       language: o.language,
       ...(hookText ? { hookText } : {}),
       ...(music ? { music } : {}),
+      seed,
+      target,
+      ...(copy ? { copy } : {}),
+      ...(energy ? { energy } : {}),
     }),
   }))
   ctx.report(0.96, 'Cleaning voices')
@@ -408,6 +482,8 @@ export const planAutoEdit = async (
   ctx.report(0.97, 'Editing')
   return {
     ...(cleaned.length ? { cleanVoice: cleaned } : {}),
+    style: vibe.id,
+    seed,
     ranker: highlights.ranker,
     variants,
     assets,

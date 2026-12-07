@@ -8,63 +8,69 @@
  * past the new end follow it (an end card stays at the end, the rest is trimmed), so the
  * export never runs on past the last shot.
  */
-import type { Project, TextClip, TextStyle, Us } from '../schema.ts'
+import type { Asset, Project, TextClip, TextStyle, Us } from '../schema.ts'
+import { fitMusicToPicture } from './autoedit.ts'
 import { OpError, clamp } from './errors.ts'
-import { insertTextClip } from './insert.ts'
 import { reelLength } from './music.ts'
 import { minClipDuration, pruneEmptyTracks } from './project.ts'
-import { fitMusicToReel, type StyleAssets } from './style.ts'
+
+import {
+  HOOK_WINDOW,
+  placeHookText,
+  placeText,
+  removeTexts,
+  textSpans,
+  textsIn,
+} from './textlayout.ts'
 
 const SEC = 1_000_000
 /** Length of a text added by request. */
 export const REQUEST_TEXT_DURATION: Us = 3 * SEC
 /** Shortest an end card is squeezed to so it fits after the other texts. */
 const MIN_CARD: Us = SEC
-/** A text starting this close to 0 is the opening text (the hook). */
-const OPENING: Us = 500_000
 /** Vertical positions on the 1920 px canvas. */
 export const TEXT_Y = { top: 480, middle: 960, bottom: 1440 } as const
 export type TextSpot = keyof typeof TEXT_Y
 
-/** Text clips (text tracks), in timeline order. */
-export const textClips = (p: Project): TextClip[] =>
-  p.tracks
-    .filter((t) => t.kind === 'text')
-    .flatMap((t) => t.clips.filter((c): c is TextClip => c.type === 'text'))
-    .toSorted((a, b) => a.start - b.start)
+/** Text clips, in timeline order. */
+export const textClips = (p: Project): TextClip[] => textSpans(p).map((s) => s.clip)
+
+/**
+ * Drops text tracks a removal left empty. Leaves the track list untouched when there is none, so
+ * the turn's undo patch stays on the text clips (a per-turn Undo after later turns).
+ */
+const dropEmptyTracks = (p: Project): void => {
+  const probe = { tracks: [...p.tracks] } as Project
+  pruneEmptyTracks(probe)
+  if (probe.tracks.length !== p.tracks.length) p.tracks = probe.tracks
+}
 
 const overlaps = (c: { start: Us; duration: Us }, start: Us, end: Us) =>
   c.start < end && start < c.start + c.duration
 
-const removeClips = (p: Project, ids: ReadonlySet<string>): void => {
-  if (!ids.size) return
-  for (const t of p.tracks) if (t.kind !== 'main') t.clips = t.clips.filter((c) => !ids.has(c.id))
-  pruneEmptyTracks(p)
-}
-
-/** Where a requested text sits, and what it looks like when new. */
-export interface TextArgs {
+/** A text asked for at the start or the end of the reel, and its look when nothing is there. */
+export interface TextRequest {
   text: string
   at: 'start' | 'end'
   duration?: Us
   style?: Partial<TextStyle>
   presetRef?: string
-  /** Vertical position of a new text (canvas px). */
+  /** Vertical position (canvas px). */
   y?: number
 }
 
 export interface TextPlaced {
   clip: TextClip
-  /** Texts of the clips it replaced (the first was rewritten, the rest removed). */
+  /** Texts it replaced; the new text takes the look and place of the first. */
   replaced: string[]
 }
 
 /**
- * Puts `text` at the start or the end of the reel. A text already in that slot is
- * rewritten (keeping its style and timing) and any other text in the slot is removed;
- * otherwise a new text clip goes in the free slot.
+ * Puts `text` at the start or the end of the reel without stacking (textlayout.ts): at the
+ * start it replaces the opening text (the hook), at the end whatever text is on screen
+ * there. The new text keeps the look of the text it replaces, else `style` / `presetRef`.
  */
-export function placeText(p: Project, a: TextArgs): TextPlaced {
+export function putText(p: Project, a: TextRequest): TextPlaced {
   const text = a.text.trim()
   if (!text) throw new OpError('no_text', 'What should the text say?')
   const length = reelLength(p)
@@ -75,28 +81,29 @@ export function placeText(p: Project, a: TextArgs): TextPlaced {
     length,
   )
   const start = a.at === 'start' ? 0 : length - duration
-  const end = start + duration
-  const all = textClips(p)
-  const inSlot =
+  const old = (
     a.at === 'start'
-      ? all.filter((c) => c.start < OPENING || overlaps(c, start, Math.min(end, OPENING * 2)))
-      : all.filter((c) => overlaps(c, start, end))
-  const [keep, ...rest] = inSlot
-  if (keep) {
-    const replaced = inSlot.map((c) => c.text)
-    keep.text = text
-    removeClips(p, new Set(rest.map((c) => c.id)))
-    return { clip: keep, replaced }
-  }
-  const clip = insertTextClip(p, {
+      ? textSpans(p).filter((s) => s.start < HOOK_WINDOW)
+      : textsIn(p, start, start + duration)
+  ).map((s) => s.clip)
+  const like = old[0]
+  const style = like?.style ?? a.style
+  const presetRef = like ? like.presetRef : a.presetRef
+  const args = {
     at: start,
     duration,
     text,
-    ...(a.style ? { style: a.style } : {}),
-    ...(a.presetRef !== undefined ? { presetRef: a.presetRef } : {}),
-  })
-  if (a.y !== undefined) clip.transform.y.value = a.y
-  return { clip, replaced: [] }
+    ...(style ? { style } : {}),
+    ...(presetRef !== undefined ? { presetRef } : {}),
+  }
+  const clip = a.at === 'start' ? placeHookText(p, args) : placeText(p, args, { mode: 'replace' })!
+  const y = like?.transform.y.value ?? a.y
+  if (y !== undefined) clip.transform.y.value = y
+  if (like?.animationIn) clip.animationIn = { ...like.animationIn }
+  if (like?.animationOut) clip.animationOut = { ...like.animationOut }
+  if (like?.animationLoop) clip.animationLoop = { ...like.animationLoop }
+  dropEmptyTracks(p)
+  return { clip, replaced: old.map((c) => c.text) }
 }
 
 /** One line for the change list. */
@@ -146,25 +153,27 @@ export function placeTexts(clips: readonly TextClip[], spot: TextSpot): string[]
 
 /** Moves one text clip in time to the start or the end of the reel (replacing what is there). */
 export function moveTextInTime(p: Project, clip: TextClip, to: 'start' | 'end'): string {
-  const text = clip.text
-  const duration = clip.duration
-  removeClips(p, new Set([clip.id]))
-  const placed = placeText(p, {
+  const { text, duration, style, presetRef } = clip
+  const y = clip.transform.y.value
+  removeTexts(p, (c) => c.id === clip.id)
+  const placed = putText(p, {
     text,
     at: to,
     duration,
-    style: clip.style,
-    ...(clip.presetRef !== undefined ? { presetRef: clip.presetRef } : {}),
-    y: clip.transform.y.value,
+    style,
+    ...(presetRef !== undefined ? { presetRef } : {}),
+    y,
   })
   return placed.replaced.length
     ? `Text “${text}” moved to the ${to}, replacing “${placed.replaced.join('”, “')}”`
     : `Text “${text}” moved to the ${to}`
 }
 
-/** Removes `clips`. */
-export function removeTexts(p: Project, clips: readonly TextClip[]): string[] {
-  removeClips(p, new Set(clips.map((c) => c.id)))
+/** Removes `clips`; one change line each. */
+export function deleteTexts(p: Project, clips: readonly TextClip[]): string[] {
+  const ids = new Set(clips.map((c) => c.id))
+  removeTexts(p, (c) => ids.has(c.id))
+  dropEmptyTracks(p)
   return clips.map((c) => `Removed the text “${c.text}”`)
 }
 
@@ -227,10 +236,14 @@ export function fitOverlaysToReel(p: Project, before: Us): number {
  * Runs `edit`, then keeps the music bed and the texts and stickers to the picture when the
  * edit changed its length (a whole-reel speed, cuts on the beat, removed silences…).
  */
-export function keepToPicture(p: Project, assets: StyleAssets, edit: () => void): void {
+export function keepToPicture(
+  p: Project,
+  assets: Readonly<Record<string, Asset>>,
+  edit: () => void,
+): void {
   const before = reelLength(p)
   edit()
   if (reelLength(p) === before) return
-  fitMusicToReel(p, assets)
+  fitMusicToPicture(p, assets)
   fitOverlaysToReel(p, before)
 }

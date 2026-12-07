@@ -3,13 +3,16 @@
  * style, hook text preset, look filter, transitions), music mood/tempo and cut density.
  * The newest matching item from the trends feed wins over the static packs.
  */
-import type {
-  CaptionStyle,
-  FilterRef,
-  TextPreset,
-  TransitionPreset,
-  TransitionType,
-  Us,
+import {
+  EDIT_STYLES,
+  type CaptionStyle,
+  type EditStyleId,
+  type EffectPreset,
+  type FilterRef,
+  type TextPreset,
+  type TransitionPreset,
+  type TransitionType,
+  type Us,
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import { catalog, type CatalogItem } from '../../model/catalog.ts'
@@ -17,82 +20,85 @@ import { DEFAULT_CAPTION_STYLE } from '../launch.ts'
 import type { Trends } from './ports.ts'
 
 export interface Vibe {
-  id: string
+  /** Also the core edit style (`EditStyleId`): how Auto edit cuts, moves and titles. */
+  id: EditStyleId
   label: string
+  /** One line for pickers. */
+  blurb: string
   /** Pack tags this vibe likes. */
   tags: readonly string[]
   /** Music mood and tempo asked of the music library. */
   mood: string
   bpm: number
-  /** Cut on every beat / half bar / bar. */
+  /** Talking footage: cut on every beat / half bar / bar. */
   every: 1 | 2 | 4
-  /** Use transitions between moments (hard cuts otherwise). */
+  /** Prefer a pack transition for the few transitions the edit uses. */
   transitions: boolean
   /** Look filter strength (0 = no filter). */
   filter: number
 }
 
+const vibe = (id: EditStyleId, v: Omit<Vibe, 'id' | 'label' | 'blurb'>): Vibe => ({
+  id,
+  label: EDIT_STYLES[id].label,
+  blurb: EDIT_STYLES[id].blurb,
+  ...v,
+})
+
 export const VIBES: readonly Vibe[] = [
-  {
-    id: 'energetic',
-    label: 'Energetic',
+  vibe('energetic', {
     tags: ['beat', 'fast', 'energy', 'kinetic', 'bold', 'impact', 'flash', 'zoom', 'whip'],
     mood: 'energetic',
     bpm: 128,
     every: 2,
     transitions: true,
     filter: 0.6,
-  },
-  {
-    id: 'cinematic',
-    label: 'Cinematic',
+  }),
+  vibe('cinematic', {
     tags: ['cinematic', 'smooth', 'film', 'moody', 'serif', 'blur', 'luxury', 'subtle'],
     mood: 'cinematic',
     bpm: 90,
     every: 4,
     transitions: true,
     filter: 0.8,
-  },
-  {
-    id: 'aesthetic',
-    label: 'Aesthetic',
+  }),
+  vibe('chill', {
     tags: ['aesthetic', 'minimal', 'lowercase', 'soft', 'pastel', 'analog', 'film', 'smooth'],
     mood: 'chill',
     bpm: 100,
-    every: 2,
+    every: 4,
     transitions: true,
     filter: 0.7,
-  },
-  {
-    id: 'fun',
-    label: 'Fun',
-    tags: ['pop', 'playful', 'cute', 'meme', 'bouncy', 'comic', 'glitch', 'colorful'],
-    mood: 'happy',
-    bpm: 118,
-    every: 2,
-    transitions: true,
-    filter: 0.5,
-  },
-  {
-    id: 'talking',
-    label: 'Talking head',
-    tags: ['podcast', 'bold', 'highlight', 'box', 'hook', 'impact', 'subtle'],
+  }),
+  vibe('story', {
+    tags: ['podcast', 'bold', 'highlight', 'box', 'hook', 'impact', 'subtle', 'story'],
     mood: 'background',
     bpm: 100,
     every: 4,
     transitions: false,
     filter: 0,
-  },
+  }),
 ]
 
-export const vibeById = (id: string | undefined): Vibe =>
-  VIBES.find((v) => v.id === id) ?? VIBES[0]!
+/** Earlier vibe ids (trend links, saved sessions) → today's styles. */
+const VIBE_ALIASES: Readonly<Record<string, EditStyleId>> = {
+  aesthetic: 'chill',
+  fun: 'energetic',
+  talking: 'story',
+}
+
+export const vibeById = (id: string | undefined): Vibe => {
+  const key = VIBE_ALIASES[id ?? ''] ?? id
+  return VIBES.find((v) => v.id === key) ?? VIBES[0]!
+}
 
 export interface AutoStyle {
   caption: { style: CaptionStyle; ref?: string }
   hookText?: { item: TextPreset; ref: string }
   filter?: FilterRef
   transition?: { type: TransitionType; duration: Us }
+  /** Pack effects for the hits: flash + shake on the drop, glow on the hero. */
+  effects?: { flash?: string; shake?: string; glow?: string }
 }
 
 const overlap = (a: readonly string[], b: readonly string[]): number =>
@@ -164,7 +170,17 @@ export const pickStyle = (
   const transition = vibe.transitions
     ? bestMatch<TransitionPreset>(catalog(packs, 'transitions'), vibe.tags, boost)
     : undefined
+  const effects = catalog(packs, 'effects')
+  const effect = (tag: string, also: readonly string[]): string | undefined =>
+    bestMatch<EffectPreset>(effects, [tag, ...also], boost, (e) => e.tags.includes(tag))?.ref
+  const fx = {
+    flash: effect('flash', ['beat']),
+    shake: effect('shake', ['impact']),
+    glow: effect('glow', ['aesthetic', 'dreamy']),
+  }
+  const hits = Object.fromEntries(Object.entries(fx).filter(([, v]) => v)) as AutoStyle['effects']
   return {
+    ...(hits && Object.keys(hits).length ? { effects: hits } : {}),
     // A project that already has captions keeps its look.
     caption:
       current ??

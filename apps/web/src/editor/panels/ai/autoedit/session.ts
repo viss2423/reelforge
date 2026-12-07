@@ -2,7 +2,13 @@
  * Auto Edit as an AI task, the variant switcher, and the hand-off from Home ("Auto edit"
  * with fresh uploads) to the editor, which starts the edit once every clip has landed.
  */
-import type { Asset, Project } from '@reelforge/core'
+import {
+  assembleAutoEdit,
+  mainTrackLayout,
+  varietyReport,
+  type Asset,
+  type Project,
+} from '@reelforge/core'
 import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -18,6 +24,7 @@ import {
   applyAutoEdit,
   AUTO_EDIT_LABEL,
   autoEdit,
+  reseed,
   type AutoEditDeps,
   type AutoEditOptions,
   type AutoEditResult,
@@ -60,6 +67,54 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
   return true
 }
 
+/** What a viewer sees of an edit: cut lengths, transitions, photo moves and hits. */
+const editLook = (p: Project): string =>
+  JSON.stringify([
+    varietyReport(p).moves,
+    mainTrackLayout(p).map((e) => [
+      e.clip.duration,
+      e.clip.transitionIn?.type,
+      e.clip.effects.map((f) => f.ref),
+    ]),
+  ])
+
+/**
+ * "Try another": the same moments, music and style with a new creative seed (other shot
+ * lengths, moves, transitions, lines), in place of the Auto edit step like `switchVariant`.
+ */
+export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
+  const s = autoEditSessions.getState().session
+  const { project, history } = store.getState()
+  const variant = s?.result.variants[s.active]
+  if (!s || !variant || !project || s.projectId !== project.id) return false
+  if (history.undoLabel !== AUTO_EDIT_LABEL) {
+    toast.error('You edited after Auto edit', 'Undo your changes first, or run Auto edit again.')
+    return false
+  }
+  const shown = editLook(project)
+  store.getState().undo()
+  const base = store.getState().project
+  const assets = { ...s.result.assets, ...store.getState().assets }
+  // The next seed whose picture differs from what is on screen (a few seeds can coincide).
+  const from = variant.plan.creative?.seed ?? s.result.seed
+  let next = reseed(variant, (from + 1) >>> 0)
+  for (let k = 1; base && k <= 8; k++) {
+    const candidate = reseed(variant, (from + k) >>> 0)
+    try {
+      const draft = structuredClone(base)
+      assembleAutoEdit(draft, candidate.plan, assets)
+      next = candidate
+      if (editLook(draft) !== shown) break
+    } catch {
+      break
+    }
+  }
+  applyAutoEdit(store, s.result, next)
+  const variants = s.result.variants.map((v, i) => (i === s.active ? next : v))
+  autoEditSessions.setState({ session: { ...s, result: { ...s.result, variants } } })
+  return true
+}
+
 /* ------------------------------------------------------------------ task */
 
 /** Polls the host until an imported asset is probed. */
@@ -72,10 +127,27 @@ export const waitForProbe = async (asset: Asset, signal: AbortSignal): Promise<A
   throw new Error('The music took too long to process')
 }
 
+/** The music's waveform peaks (tries for a short while: a fresh import may still be drawing it). */
+export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (assetId, signal) => {
+  for (let i = 0; ; i++) {
+    try {
+      return await api.request<{ bucketUs: number; peaks: number[] }>(
+        'GET',
+        `/api/assets/${encodeURIComponent(assetId)}/waveform.json`,
+        { signal },
+      )
+    } catch (err) {
+      if (signal.aborted || i >= 5) throw err
+      await sleep(1000, signal)
+    }
+  }
+}
+
 const defaultDeps: AutoEditDeps = {
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,
+  waveform: fetchWaveform,
 }
 
 const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
