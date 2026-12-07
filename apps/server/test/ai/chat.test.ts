@@ -82,6 +82,20 @@ describe('planChat', () => {
     expect(CHAT_SCHEMA.properties.intents.items.required).toContain('clip')
   })
 
+  it('reads relative speed answers of the model as changes of the current speed', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent: 'clip_slower', clip: 2, number: 0, text: '' }],
+    }))
+    const r = await planChat({
+      request: 'the 2nd clip is still too fast, slow it down more',
+      context,
+      llm,
+    })
+    expect(r.ranker).toBe('llm')
+    expect(r.intents).toEqual([{ kind: 'clipSpeed', index: 2, factor: 0.667, relative: true }])
+    expect(calls[0]!.system).toMatch(/clip_faster \| clip_slower/)
+  })
+
   it('keeps the plain asks of a ramble the model dropped; never against a negation', async () => {
     const { llm, calls } = fakeLlm(() => ({
       intents: [{ intent: 'brighter', clip: 0, number: 1, text: '' }],
