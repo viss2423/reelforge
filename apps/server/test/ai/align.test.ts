@@ -143,6 +143,27 @@ describe('refineWithLevels', () => {
     expect(out[1]!.end).toBe(2_000_000)
   })
 
+  it("with onset 'leading-silence', skips only silence before the word, not quiet stretches inside it", () => {
+    // "sold" starts at 1.0 s; 80 ms inside it fall below the boundary threshold (frication).
+    const l = levels(3, [
+      [0.2, 0.6],
+      [1.0, 1.04],
+      [1.12, 1.6],
+    ])
+    const ws = (): RawWord[] => [word('we', 0, 600_000), word('sold', 1_000_000, 1_600_000)]
+    // whisper (start = previous end): the pause inside counts → the onset moves past the "s".
+    expect(refineWithLevels(ws(), l)[1]!.start).toBe(1_120_000)
+    const pk = refineWithLevels(ws(), l, { onset: 'leading-silence' })
+    // Parakeet (acoustic start): kept where speech already is; leading silence still skipped.
+    expect(pk[1]!.start).toBe(1_000_000)
+    expect(pk[0]!.start).toBe(200_000)
+    // A start inside the pause before the word still snaps onto the onset.
+    const late = refineWithLevels([word('sold', 700_000, 1_600_000)], l, {
+      onset: 'leading-silence',
+    })
+    expect(late[0]!.start).toBe(1_000_000)
+  })
+
   it('trims a word end that runs into silence', () => {
     const out = refineWithLevels([word('hi', 0, 1_500_000)], levels(2, [[0, 0.5]]))
     expect(out[0]!.end).toBe(520_000)
