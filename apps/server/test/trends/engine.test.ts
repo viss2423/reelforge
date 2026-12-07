@@ -74,6 +74,16 @@ describe('reel filter and niches', () => {
     })
     // A long-dead figure is history, not an obituary spike.
     expect(wiki('napoleon', 'French emperor (1769–1821)').reelable).toBe(true)
+    // A show, a band or a company whose run ended lately did not die: its finale is a trend.
+    expect(
+      wiki('stranger things', 'American science fiction horror television series (2016–2025)')
+        .reelable,
+    ).toBe(true)
+    expect(wiki('squid game', 'South Korean survival drama series (2021–2025)').reelable).toBe(true)
+    expect(wiki('one direction', 'English-Irish boy band (2010–2026)').reelable).toBe(true)
+    expect(
+      wiki('2025–26 premier league', 'English football league season (2025–2026)').reelable,
+    ).toBe(true)
     // Sports fixtures stay but count less.
     expect(classifyTopic('wales vs japan')).toMatchObject({
       reelable: true,
