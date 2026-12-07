@@ -2,7 +2,13 @@
  * Auto Edit as an AI task, the variant switcher, and the hand-off from Home ("Auto edit"
  * with fresh uploads) to the editor, which starts the edit once every clip has landed.
  */
-import type { Asset, Project } from '@reelforge/core'
+import {
+  assembleAutoEdit,
+  mainTrackLayout,
+  varietyReport,
+  type Asset,
+  type Project,
+} from '@reelforge/core'
 import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -61,6 +67,17 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
   return true
 }
 
+/** What a viewer sees of an edit: cut lengths, transitions, photo moves and hits. */
+const editLook = (p: Project): string =>
+  JSON.stringify([
+    varietyReport(p).moves,
+    mainTrackLayout(p).map((e) => [
+      e.clip.duration,
+      e.clip.transitionIn?.type,
+      e.clip.effects.map((f) => f.ref),
+    ]),
+  ])
+
 /**
  * "Try another": the same moments, music and style with a new creative seed (other shot
  * lengths, moves, transitions, lines), in place of the Auto edit step like `switchVariant`.
@@ -74,9 +91,24 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
     toast.error('You edited after Auto edit', 'Undo your changes first, or run Auto edit again.')
     return false
   }
-  const seed = ((variant.plan.creative?.seed ?? s.result.seed) + 1) >>> 0
-  const next = reseed(variant, seed)
+  const shown = editLook(project)
   store.getState().undo()
+  const base = store.getState().project
+  const assets = { ...s.result.assets, ...store.getState().assets }
+  // The next seed whose picture differs from what is on screen (a few seeds can coincide).
+  const from = variant.plan.creative?.seed ?? s.result.seed
+  let next = reseed(variant, (from + 1) >>> 0)
+  for (let k = 1; base && k <= 8; k++) {
+    const candidate = reseed(variant, (from + k) >>> 0)
+    try {
+      const draft = structuredClone(base)
+      assembleAutoEdit(draft, candidate.plan, assets)
+      next = candidate
+      if (editLook(draft) !== shown) break
+    } catch {
+      break
+    }
+  }
   applyAutoEdit(store, s.result, next)
   const variants = s.result.variants.map((v, i) => (i === s.active ? next : v))
   autoEditSessions.setState({ session: { ...s, result: { ...s.result, variants } } })

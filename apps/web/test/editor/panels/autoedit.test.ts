@@ -353,9 +353,11 @@ describe('Auto edit flow', () => {
     // No new host work: the plan is re-seeded locally.
     expect(host.inputs.length).toBe(jobs)
     const after = autoEditSessions.getState().session!
-    expect(after.result.variants[0]!.plan.creative?.seed).toBe(
-      (before.result.variants[0]!.plan.creative!.seed + 1) >>> 0,
-    )
+    const was = before.result.variants[0]!.plan.creative!.seed
+    const now = after.result.variants[0]!.plan.creative!.seed
+    // The next seed that changes the picture (within a few).
+    expect(now - was).toBeGreaterThanOrEqual(1)
+    expect(now - was).toBeLessThanOrEqual(8)
     // The copywriter's next hook leads.
     const hook = allClips(project()).find((c) => c.type === 'text' && c.start === 0)
     expect(hook?.type === 'text' && hook.text).toBe('B')
