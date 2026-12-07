@@ -2,17 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import type { Job } from '@reelforge/core'
 import { applyServerEvent, qk } from '@/api/queries.ts'
-import type { Packs } from '@/api/schemas.ts'
+import type { Packs, Trends } from '@/api/schemas.ts'
 import { latestMatchingTemplate, listTemplates } from '@/lib/packs.ts'
 import {
   autoEditUrl,
   freshness,
+  hiddenTopics,
   platformBadgeText,
   postText,
   sourceLabel,
   sourceStatusText,
+  topicKey,
   trendsIntegration,
   vibeForIdea,
+  voteOf,
+  withVote,
 } from '@/lib/trends.ts'
 
 const tpl = (id: string, name: string, trendScore: number, tags: string[] = []) => ({
@@ -105,6 +109,69 @@ describe('trend helpers', () => {
     qc.setQueryData(qk.trends, { generatedAt: null })
     applyServerEvent(qc, { type: 'packs', version: 'v' })
     expect(qc.getQueryState(qk.trends)?.isInvalidated).toBe(true)
+  })
+})
+
+const sig = (text: string, extra: Record<string, unknown> = {}) => ({
+  text,
+  weight: 0.5,
+  sources: ['google-trends'],
+  ...extra,
+})
+const ideaAbout = (topic: string) => ({
+  topic,
+  title: topic,
+  hooks: ['h'],
+  shots: ['a', 'b'],
+  caption: '',
+  hashtags: [],
+  template: '',
+})
+
+describe('idea feedback', () => {
+  const trends = {
+    topics: [sig('snow day'), sig('café culture', { vote: 'up' })],
+    formats: [sig('photo dump')],
+    aesthetics: [],
+    rising: [{ ...sig('snow day'), kind: 'topic' }],
+    ideas: [ideaAbout('snow day'), ideaAbout('photo dump')],
+    feedback: {
+      votes: [{ topic: 'cafe culture', vote: 'up', at: '2026-12-01T00:00:00Z' }],
+      affinity: { food: 0.46 },
+    },
+  } as unknown as Trends
+  const now = new Date('2026-12-07T10:00:00Z')
+
+  it("keys topics the way the host does and finds the owner's vote", () => {
+    expect(topicKey('  Café — Culture!! ')).toBe('cafe culture')
+    expect(voteOf(trends, 'Café Culture')).toBe('up')
+    expect(voteOf(trends, 'snow day')).toBeUndefined()
+    expect(voteOf(undefined, 'snow day')).toBeUndefined()
+  })
+
+  it('down hides the topic everywhere at once (optimistic), up marks it, clear undoes', () => {
+    const down = withVote(trends, 'Snow Day', 'down', now)
+    expect(down.topics.map((x) => x.text)).toEqual(['café culture'])
+    expect(down.rising).toEqual([])
+    expect(down.ideas.map((i) => i.topic)).toEqual(['photo dump'])
+    expect(down.feedback?.votes.at(-1)).toEqual({
+      topic: 'snow day',
+      vote: 'down',
+      at: now.toISOString(),
+    })
+    expect(hiddenTopics(down)).toEqual(['snow day'])
+    // The input is left alone (the cache keeps the previous copy to roll back to).
+    expect(trends.topics).toHaveLength(2)
+
+    const up = withVote(trends, 'photo dump', 'up', now)
+    expect(up.formats[0]).toMatchObject({ text: 'photo dump', vote: 'up' })
+    expect(up.ideas).toHaveLength(2)
+    expect(voteOf(up, 'photo dump')).toBe('up')
+
+    const cleared = withVote(trends, 'café culture', 'clear', now)
+    expect(cleared.topics[1]).not.toHaveProperty('vote')
+    expect(cleared.feedback?.votes).toEqual([])
+    expect(cleared.feedback?.affinity).toEqual({ food: 0.46 })
   })
 })
 

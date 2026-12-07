@@ -1,5 +1,5 @@
 /** Helpers for the trend engine's data (`GET /api/trends`). */
-import type { ReelIdea } from '@/api/schemas.ts'
+import type { ReelIdea, Trends, TrendVote } from '@/api/schemas.ts'
 import { formatRelative } from '@/lib/format.ts'
 
 /**
@@ -124,4 +124,72 @@ export const sourceStatusText = (
       .join(' · ')
   if (s.state === 'error') return `Failed: ${s.error ?? 'unavailable'}`
   return s.error ?? 'Off'
+}
+
+/**
+ * The host's topic key (trends/extract.ts `normalize`): lower case, accents stripped,
+ * punctuation to spaces, whitespace collapsed. Votes are stored under it.
+ */
+export const topicKey = (s: string): string =>
+  s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}#&'\s-]+/gu, ' ')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/** The owner's thumbs up/down on a topic, if any. */
+export const voteOf = (
+  t: Pick<Trends, 'feedback'> | undefined,
+  topic: string,
+): TrendVote | undefined => {
+  const key = topicKey(topic)
+  return t?.feedback?.votes.findLast((v) => v.topic === key)?.vote
+}
+
+/** Topics hidden with thumbs-down, newest first. */
+export const hiddenTopics = (t: Pick<Trends, 'feedback'> | undefined): string[] =>
+  (t?.feedback?.votes ?? [])
+    .filter((v) => v.vote === 'down')
+    .map((v) => v.topic)
+    .toReversed()
+
+/**
+ * Optimistic copy of the Trending data after a vote: the vote is recorded, the topic's items
+ * show it, and a thumbs-down hides the topic and its idea at once (the host's answer re-ranks
+ * the rest).
+ */
+export const withVote = (
+  t: Trends,
+  topic: string,
+  vote: TrendVote | 'clear',
+  now = new Date(),
+): Trends => {
+  const key = topicKey(topic)
+  const same = (text: string) => topicKey(text) === key
+  const mark = <T extends { text: string; vote?: TrendVote | undefined }>(
+    list: readonly T[],
+  ): T[] =>
+    list
+      .filter((x) => vote !== 'down' || !same(x.text))
+      .map((x) => {
+        if (!same(x.text)) return x
+        const { vote: _old, ...rest } = x
+        return (vote === 'clear' ? rest : { ...rest, vote }) as T
+      })
+  const votes = (t.feedback?.votes ?? []).filter((v) => v.topic !== key)
+  return {
+    ...t,
+    topics: mark(t.topics),
+    formats: mark(t.formats),
+    aesthetics: mark(t.aesthetics),
+    ...(t.rising ? { rising: mark(t.rising) } : {}),
+    ideas: vote === 'down' ? t.ideas.filter((i) => !same(i.topic)) : t.ideas,
+    feedback: {
+      affinity: t.feedback?.affinity ?? {},
+      votes: vote === 'clear' ? votes : [...votes, { topic: key, vote, at: now.toISOString() }],
+    },
+  }
 }

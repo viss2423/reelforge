@@ -20,8 +20,19 @@ import type { JobQueue } from '../jobs/queue.ts'
 import { activeLocalDir, localPacksRoot, readLocalPack } from '../packs/local.ts'
 import type { PacksService } from '../packs/service.ts'
 import { LIVE_PACK, buildCatalogue } from './catalogue.ts'
+import { nichesOf } from './classify.ts'
 import { GETSONGBPM_CREDIT, enrichSounds } from './enrich.ts'
 import { extractDetailed, normalize, topOf, type SourceBatch } from './extract.ts'
+import {
+  FOR_YOU_AFFINITY,
+  affinityFactor,
+  affinityOf,
+  castVote,
+  hiddenTopics,
+  nicheAffinity,
+  type TopicVote,
+  type Vote,
+} from './feedback.ts'
 import {
   fallbackIdea,
   llmGenerate,
@@ -127,6 +138,8 @@ export interface TrendsState {
   ms?: Record<string, number>
   publish?: { at: string; status: string; url?: string; error?: string }
   micro?: MicroBudget
+  /** The owner's thumbs up/down on topics and their ideas (see feedback.ts). */
+  feedback?: TopicVote[]
 }
 
 export interface TrendsSettings {
@@ -176,6 +189,8 @@ const MICRO_GAP_MS = 2 * HOUR
 const MICRO_REPEAT_MS = 72 * HOUR
 /** Personalised feed: topics in the owner's niches count this much more. */
 const NICHE_BOOST = 1.6
+/** Topics shown on Trending Now (and the window the daily run picks its ideas from). */
+const TOPICS_SHOWN = 20
 /** How long a source's last batch keeps counting when the source stops answering. */
 const BATCH_MAX_AGE = 7 * 24 * HOUR
 
@@ -722,8 +737,10 @@ export class TrendsService {
     const top = this.regions[0]?.code ?? 'ALL'
     const pool = this.#state.byRegion?.[top] ?? this.#state.signals
     const made = new Set(this.#state.items.map((i) => normalize(i.trend)))
+    const hidden = hiddenTopics(this.#state.feedback ?? [])
     return pool.find((s) => {
       if (s.lifecycle !== 'rising' || s.decaying) return false
+      if (hidden.has(normalize(s.text))) return false
       if (s.kind !== 'topic' && s.kind !== 'sound' && s.kind !== 'format') return false
       const done = budget.done[`${s.kind}:${s.text}`]
       if (done && now.getTime() - Date.parse(done) < MICRO_REPEAT_MS) return false
@@ -992,7 +1009,7 @@ export class TrendsService {
       // templates that exist already. All of it is asked together, so a multi-slot runtime
       // decodes it at once and the presets reach the queue ahead of the ideas.
       const genP = llmOk ? llmGenerate({ llm, cat, signals, taken, signal }) : undefined
-      const topics = topOf(signals, 'topic', PREFETCH_IDEAS).map((s) => s.text)
+      const topics = this.#prefetchTopics(signals, now)
       const ideasP = reelIdeas({
         llm: llmOk ? llm : undefined,
         topics,
@@ -1128,6 +1145,80 @@ export class TrendsService {
     return idea
   }
 
+  /* ------------------------------------------------------------------ feedback */
+
+  /**
+   * The owner's view of the feed: niches from Settings, niche affinity learnt from thumbs
+   * up/down and the topics hidden with thumbs-down. `factor` is a topic's personal ranking factor.
+   */
+  #personal(now: Date) {
+    const votes = this.#state.feedback ?? []
+    const mine = new Set(this.settings().niches)
+    const affinity = nicheAffinity(votes, now)
+    const hidden = hiddenTopics(votes)
+    const factor = (niches: readonly Niche[] | undefined): number =>
+      (niches?.some((n) => mine.has(n)) ? NICHE_BOOST : 1) *
+      affinityFactor(affinityOf(niches, affinity))
+    return {
+      votes,
+      mine,
+      affinity,
+      hidden,
+      factor,
+      /** Whether the boost changes anything (no niches, no votes → plain ranking). */
+      active: mine.size > 0 || Object.keys(affinity).length > 0,
+      forYou: (niches: readonly Niche[] | undefined): boolean =>
+        niches?.some((n) => mine.has(n)) === true ||
+        affinityOf(niches, affinity) >= FOR_YOU_AFFINITY,
+    }
+  }
+
+  /**
+   * Topics the daily run writes ideas for: the shown top topics minus hidden ones, in the
+   * "For you" order (so liked niches get their ideas ready first).
+   */
+  #prefetchTopics(signals: readonly TrendSignal[], now: Date): string[] {
+    const p = this.#personal(now)
+    return topOf(signals, 'topic', TOPICS_SHOWN + p.hidden.size)
+      .filter((s) => !p.hidden.has(normalize(s.text)))
+      .slice(0, TOPICS_SHOWN)
+      .map((s) => ({ s, w: s.weight * p.factor(s.niches) }))
+      .toSorted((a, b) => b.w - a.w)
+      .slice(0, PREFETCH_IDEAS)
+      .map((x) => x.s.text)
+  }
+
+  /** Votes and learnt niche affinity, as the summary sends them. */
+  feedback(now = this.#now()): TrendsFeedback {
+    const p = this.#personal(now)
+    return {
+      votes: p.votes.map(({ topic, vote, at }) => ({ topic, vote, at })),
+      affinity: p.affinity,
+    }
+  }
+
+  /**
+   * Thumbs up/down (or 'clear') on a topic or its idea. A thumbs-down hides the topic and its
+   * idea until cleared and lowers its niches a little; a thumbs-up raises them. Persisted
+   * with the trend state.
+   */
+  async vote(topic: string, vote: Vote | 'clear'): Promise<TrendsFeedback> {
+    const key = normalize(topic)
+    if (!key) throw new Error('empty topic')
+    const now = this.#now()
+    const s = this.#state
+    const sig = [...s.signals, ...Object.values(s.byRegion ?? {}).flat()].find(
+      (x) => x.kind !== 'sound' && normalize(x.text) === key,
+    )
+    const niches = sig?.niches ?? nichesOf(key)
+    this.#state = {
+      ...this.#state,
+      feedback: castVote(this.#state.feedback ?? [], { topic: key, vote, niches, now }),
+    }
+    await this.#save()
+    return this.feedback(now)
+  }
+
   /** Whether synced trending-sound previews are enabled on this host (opt-in). */
   get soundPreview(): boolean {
     return this.#o.config.soundPreview === true
@@ -1149,7 +1240,8 @@ export class TrendsService {
   /**
    * Summary for `GET /api/trends`: `region` picks a scope (default: the blend of all
    * regions), `niche` narrows topics and hashtags to one niche. Without a niche filter, topics
-   * in the owner's niches (Settings) are boosted ("For you").
+   * in the owner's niches (Settings) and in niches they liked (thumbs-up) are boosted ("For you");
+   * topics hidden with thumbs-down and their ideas are left out.
    */
   summary(opts: { region?: string | undefined; niche?: string | undefined } = {}): TrendsSummary {
     const s = this.#state
@@ -1158,19 +1250,23 @@ export class TrendsService {
     const fresh = (iso: string) => now.getTime() - Date.parse(iso) < 36 * HOUR
     const region = opts.region?.toUpperCase()
     const scope = region && s.byRegion?.[region] ? region : 'ALL'
-    const pool: LiveSignal[] = scope === 'ALL' ? s.signals : s.byRegion![scope]!
+    const me = this.#personal(now)
+    const votes = new Map(me.votes.map((v) => [v.topic, v.vote]))
+    const pool: LiveSignal[] = (scope === 'ALL' ? s.signals : s.byRegion![scope]!).filter(
+      (x) => x.kind === 'sound' || !me.hidden.has(normalize(x.text)),
+    )
     const niche = (NICHES as readonly string[]).includes(opts.niche ?? '')
       ? (opts.niche as Niche)
       : undefined
-    const mine = new Set(settings.niches)
     const ranked = (kind: TrendSignal['kind']) => {
       let list = pool.filter((x) => x.kind === kind)
       if (niche) list = list.filter((x) => x.niches?.includes(niche))
-      else if (mine.size && (kind === 'topic' || kind === 'hashtag'))
+      else if (me.active && (kind === 'topic' || kind === 'hashtag'))
         list = list
-          .map((x) =>
-            x.niches?.some((n) => mine.has(n)) ? { ...x, weight: x.weight * NICHE_BOOST } : x,
-          )
+          .map((x) => {
+            const f = me.factor(x.niches)
+            return f === 1 ? x : { ...x, weight: x.weight * f }
+          })
           .sort((a, b) => b.weight - a.weight)
       return list
     }
@@ -1185,7 +1281,8 @@ export class TrendsService {
       niches: x.niches ?? [],
       ...(x.platforms?.length ? { platforms: x.platforms } : {}),
       ...(x.firstSeen ? { firstSeen: x.firstSeen } : {}),
-      ...(x.niches?.some((n) => mine.has(n)) ? { forYou: true } : {}),
+      ...(me.forYou(x.niches) ? { forYou: true } : {}),
+      ...(votes.has(normalize(x.text)) ? { vote: votes.get(normalize(x.text))! } : {}),
     })
     const live = this.#o.packs.overlay.manifest
     const liveIds = new Set(
@@ -1220,7 +1317,7 @@ export class TrendsService {
       niches: [...NICHES],
       sources: s.sources,
       credits: this.credits(),
-      topics: withPlatforms(ranked('topic'), 20).map(wire),
+      topics: withPlatforms(ranked('topic'), TOPICS_SHOWN).map(wire),
       rising: pool
         .filter(
           (x) =>
@@ -1257,7 +1354,8 @@ export class TrendsService {
       items: s.items
         .filter((i) => liveIds.has(i.ref))
         .map((i) => ({ ...i, fresh: fresh(i.createdAt) })),
-      ideas: s.ideas,
+      ideas: s.ideas.filter((i) => !me.hidden.has(normalize(i.topic))),
+      feedback: this.feedback(now),
       llm: s.llm,
       llmBudget: {
         microToday: this.#budget(now).count,
@@ -1298,8 +1396,16 @@ export interface TrendSignalSummary {
   /** Social platforms whose sources report it ("Trending on TikTok"). */
   platforms?: Platform[]
   firstSeen?: string
-  /** In one of the owner's niches. */
+  /** In one of the owner's niches, or in a niche they liked (thumbs-up). */
   forYou?: boolean
+  /** The owner's vote on it (thumbs-down topics are hidden, so in practice 'up'). */
+  vote?: Vote
+}
+
+/** The owner's votes (newest last) and the niche affinity learnt from them, in (-1, 1). */
+export interface TrendsFeedback {
+  votes: Array<{ topic: string; vote: Vote; at: string }>
+  affinity: Partial<Record<Niche, number>>
 }
 
 export interface TrendsSummary {
@@ -1349,6 +1455,7 @@ export interface TrendsSummary {
   }>
   items: Array<GeneratedItemInfo & { fresh: boolean }>
   ideas: ReelIdea[]
+  feedback: TrendsFeedback
   llm: TrendsState['llm']
   llmBudget: { microToday: number; microMax: number }
   filteredCount: number
