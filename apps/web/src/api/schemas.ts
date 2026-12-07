@@ -310,3 +310,19 @@ export const SoundBeats = z.looseObject({
   engine: z.string(),
 })
 export type SoundBeats = z.infer<typeof SoundBeats>
+
+/**
+ * One entry of the host's learning log (`/api/assist/log`): a chat or Ask-to-edit request
+ * the assistant could not do. Request text, intent names, outcome and reader only.
+ */
+export const AssistLogInput = z.object({
+  surface: z.enum(['chat', 'ask']),
+  request: z.string(),
+  intents: z.array(z.string()),
+  outcome: z.enum(['not_understood', 'undone']),
+  ranker: z.enum(['llm', 'keywords']),
+})
+/** What the editor sends; the host stamps `at`. */
+export type AssistLogInput = z.infer<typeof AssistLogInput>
+export const AssistLogEntry = z.looseObject({ ...AssistLogInput.shape, at: z.string() })
+export type AssistLogEntry = z.infer<typeof AssistLogEntry>
