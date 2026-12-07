@@ -30,18 +30,19 @@ describe('chat routing', () => {
     expect(names('the text is hard to read')).toEqual(['bigger_captions'])
   })
 
-  it('never reads a request about several clips as removing one numbered clip', () => {
-    for (const q of [
-      'remove 2 clips',
-      'delete 3 shots',
-      'remove the last 2 clips',
-      'cut the first two clips',
-      'drop the last three photos',
-    ]) {
-      expect(names(q), q).not.toContain('remove_clip')
-      expect(chatNeedsModel(q, parseChatRequest(q)), q).toBe(true)
-    }
-    // One clip still works, with or without a noun.
+  it.each([
+    'remove 2 clips',
+    'delete 3 shots',
+    'remove the last 2 clips',
+    'cut the first two clips',
+    'drop the last three photos',
+  ])('never reads "%s" as removing one numbered clip', (q) => {
+    expect(names(q)).not.toContain('remove_clip')
+    expect(chatNeedsModel(q, parseChatRequest(q))).toBe(true)
+  })
+
+  it('still removes one numbered clip', () => {
+    // With or without a noun.
     expect(parseChatRequest('remove the 2nd clip')).toEqual([{ kind: 'removeClip', index: 2 }])
     expect(parseChatRequest('remove the last one')).toEqual([{ kind: 'removeClip', index: -1 }])
     expect(parseChatRequest('delete clip 3')).toEqual([{ kind: 'removeClip', index: 3 }])
