@@ -229,3 +229,20 @@ export {
   type StyleAssets,
   type StyleResult,
 } from './style.ts'
+export {
+  REQUEST_TEXT_DURATION,
+  TEXT_Y,
+  deleteTexts,
+  describePlaced,
+  fitOverlaysToReel,
+  keepToPicture,
+  moveTextInTime,
+  placeTexts,
+  putText,
+  scaleTexts,
+  textClips,
+  textsMatching,
+  type TextRequest,
+  type TextPlaced,
+  type TextSpot,
+} from './texts.ts'

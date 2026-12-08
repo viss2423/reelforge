@@ -13,6 +13,7 @@ import {
   clone,
   describeAction,
   insertMediaClip,
+  keepToPicture,
   LANGUAGES,
   normalizeActions,
   OpError,
@@ -507,7 +508,10 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
       apply: () => {
         ensureSameProject(ctx, p.id, () =>
           ctx.store.getState().dispatch(`Ask: ${o.request.slice(0, 40)}`, (d) => {
-            for (const s of steps) s(d)
+            // The music and the texts keep to the picture when a step changed its length.
+            keepToPicture(d, ctx.store.getState().assets, () => {
+              for (const s of steps) s(d)
+            })
           }),
         )
         return `Done: ${actions.map((a) => describeAction(a).toLowerCase()).join(', ')}`

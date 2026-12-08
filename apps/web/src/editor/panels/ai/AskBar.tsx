@@ -8,13 +8,13 @@ import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { usePacksData } from '../hooks.ts'
-import { parseEditRequest } from '@reelforge/core'
+import { parseChatRequest, parseEditRequest } from '@reelforge/core'
 import { editorStore } from '@/state/editorStore.ts'
 import { ROOT_PANEL } from '../panelIds.ts'
 import { useLlmInstalled } from './AiAssistant.tsx'
 import { routeAsk, type MagicToolId } from './ask.ts'
 import { startAsk } from './protools.ts'
-import { openReelChat } from '../../chat/chat.ts'
+import { openReelChat, sendChat } from '../../chat/chat.ts'
 import { aiTasks, useAiTask } from './tasks.ts'
 
 export const ASK_SUGGESTIONS = [
@@ -83,6 +83,14 @@ export function AskBar({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') =>
     if (!text) return
     // Requests for tools that are not editing steps (reframe, background, music…) open the tool.
     if (!parseEditRequest(text).length) {
+      // Asks the reel chat does ("add text … at the end", "brighter", "move the title"): the
+      // chat does them, one undo per turn, and keeps the conversation.
+      if (parseChatRequest(text).length) {
+        setQ('')
+        openReelChat()
+        void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
+        return
+      }
       const r = routeAsk(text)
       if (r.kind !== 'unknown') {
         setQ('')
