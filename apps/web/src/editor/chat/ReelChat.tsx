@@ -1,21 +1,78 @@
 /**
  * Reel chat panel: talk to the editor about the reel ("more cinematic", "brighter", "put the
- * best shot first"). Each answer lists what changed with an Undo for that turn; the preview
- * updates as soon as the edit lands. A bottom sheet on phones, the side column on desktop
- * (the panel registry decides).
+ * best shot first", "add text “Thanks for watching” at the end"). Each answer lists what
+ * changed with an Undo for that turn; the preview updates as soon as the edit lands. Under
+ * the input, suggestion chips fit the reel as it is now; a reply that needs an answer (which
+ * text? what should it say?) or did nothing offers one-tap chips of its own. A bottom sheet
+ * on phones, the side column on desktop (the panel registry decides).
  */
-import { CHAT_SUGGESTIONS, type ChatMessage } from '@reelforge/core'
+import type { ChatChip, ChatMessage } from '@reelforge/core'
 import { ArrowUp, Check, RotateCcw, Square } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { cn } from '@/lib/cn.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
 import { usePacksData } from '../panels/hooks.ts'
-import { cancelChat, loadChat, pendingChatText, sendChat, undoTurn, useChat } from './chat.ts'
+import {
+  cancelChat,
+  loadChat,
+  pendingChatText,
+  sendChat,
+  suggestionsFor,
+  undoTurn,
+  useChat,
+} from './chat.ts'
 
-function Turn({ m }: { m: ChatMessage }) {
+const CHIP =
+  'h-8 shrink-0 rounded-md border border-line px-2.5 text-small text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:opacity-50'
+
+function Chips({
+  chips,
+  onChip,
+  disabled,
+  testId,
+  className,
+  label,
+}: {
+  chips: readonly ChatChip[]
+  onChip: (c: ChatChip) => void
+  disabled: boolean
+  testId: string
+  className?: string
+  label: string
+}) {
+  if (!chips.length) return null
+  return (
+    <div className={cn('flex gap-1.5', className)} aria-label={label} role="group">
+      {chips.map((c) => (
+        <button
+          key={c.label}
+          type="button"
+          disabled={disabled}
+          onClick={() => onChip(c)}
+          className={CHIP}
+          data-testid={testId}
+        >
+          {c.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function Turn({
+  m,
+  onChip,
+  busy,
+  latest,
+}: {
+  m: ChatMessage
+  onChip: (c: ChatChip) => void
+  busy: boolean
+  latest: boolean
+}) {
   if (m.role === 'user')
     return (
       <li className="flex justify-end" data-testid="chat-user">
@@ -50,6 +107,17 @@ function Turn({ m }: { m: ChatMessage }) {
             </li>
           ))}
         </ul>
+      )}
+      {/* Answers to a question stay tappable on the latest reply only. */}
+      {latest && m.chips && (
+        <Chips
+          chips={m.chips}
+          onChip={onChip}
+          disabled={busy}
+          testId="chat-reply-chip"
+          className="flex-wrap"
+          label="Answers"
+        />
       )}
       {canUndo ? (
         <Button
@@ -88,7 +156,9 @@ function Busy() {
 }
 
 export function ReelChat() {
-  const projectId = useEditor((s) => s.project?.id)
+  const project = useEditor((s) => s.project)
+  const assets = useEditor((s) => s.assets)
+  const projectId = project?.id
   const messages = useChat((s) => (s.projectId === projectId ? s.messages : []))
   const status = useChat((s) => s.status)
   const busy = useChat((s) => !!s.busy)
@@ -100,6 +170,12 @@ export function ReelChat() {
     return text
   })
   const list = useRef<HTMLUListElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  // Chips for the reel as it is now: they follow every turn (and every manual edit).
+  const suggestions = useMemo(
+    () => (project ? suggestionsFor(project, assets, messages) : []),
+    [project, assets, messages],
+  )
 
   useEffect(() => {
     if (projectId) void loadChat(projectId)
@@ -115,10 +191,21 @@ export function ReelChat() {
     setQ('')
     void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
   }
+  const chip = (c: ChatChip) => {
+    const start = c.fill
+    if (start === undefined) return send(c.send ?? c.label)
+    // The chip starts the request; the creator types the rest.
+    setQ(start)
+    const el = input.current
+    if (!el) return
+    el.focus()
+    requestAnimationFrame(() => el.setSelectionRange(start.length, start.length))
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault()
     send(q)
   }
+  const lastId = messages.at(-1)?.id
 
   return (
     <section
@@ -133,40 +220,33 @@ export function ReelChat() {
       >
         {messages.length === 0 && status !== 'loading' && (
           <li className="py-2 text-small text-muted">
-            Tell me what to change: the look, the pace, the music, a clip. Every change can be
-            undone.
+            Tell me what to change: the look, the pace, the music, a text, a clip. Every change can
+            be undone.
           </li>
         )}
         {messages.map((m) => (
-          <Turn key={m.id} m={m} />
+          <Turn key={m.id} m={m} onChip={chip} busy={busy} latest={m.id === lastId} />
         ))}
         <Busy />
       </ul>
       <div className="flex flex-col gap-2 border-t border-line px-4 pt-2 pb-3">
-        <div
-          className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4"
-          aria-label="Suggestions"
-        >
-          {CHAT_SUGGESTIONS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              disabled={busy}
-              onClick={() => send(s)}
-              className="h-8 shrink-0 rounded-md border border-line px-2.5 text-small text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:opacity-50"
-            >
-              {s}
-            </button>
-          ))}
-        </div>
+        <Chips
+          chips={suggestions}
+          onChip={chip}
+          disabled={busy}
+          testId="chat-suggestion"
+          className="no-scrollbar -mx-4 overflow-x-auto px-4"
+          label="Suggestions"
+        />
         <form
           onSubmit={submit}
           className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent"
         >
           <input
+            ref={input}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="e.g. “make it more cinematic”"
+            placeholder="e.g. add text “Day 1” at the start"
             aria-label="Message"
             data-testid="chat-input"
             enterKeyHint="send"

@@ -59,8 +59,8 @@ describe('parseChatRequest', () => {
     ['use sadder music', [{ kind: 'music', mood: 'emotional' }]],
     ['swap the song for something chill', [{ kind: 'music', mood: 'chill' }]],
     ['put the best shot first', [{ kind: 'bestFirst' }]],
-    ['make captions bigger', [{ kind: 'captionSize', amount: 1 }]],
-    ['smaller subtitles', [{ kind: 'captionSize', amount: -1 }]],
+    ['make captions bigger', [{ kind: 'captionSize', amount: 1, target: 'captions' }]],
+    ['smaller subtitles', [{ kind: 'captionSize', amount: -1, target: 'captions' }]],
     ['remove the 3rd clip', [{ kind: 'removeClip', index: 3 }]],
     ['delete the last shot', [{ kind: 'removeClip', index: -1 }]],
     ['get rid of the second one', [{ kind: 'removeClip', index: 2 }]],
@@ -434,6 +434,22 @@ describe('clip-level style ops', () => {
     expect(music.duration).toBe(projectDuration(p))
     retimeShots(p, 0.5, assets)
     expect(p.tracks.find((t) => t.kind === 'audio')!.clips[0]!.duration).toBe(projectDuration(p))
+    valid(p)
+  })
+
+  it('slower shots: music cut from late in the song starts earlier to cover the reel', () => {
+    // A library track cut from its best section near the song's end, then slower shots
+    // ("calmer", "more cinematic"): the tail has no more song, so the music stopped early.
+    const { p, assets } = reel()
+    const song = asset({ kind: 'audio', duration: 30 * SEC })
+    assets[song.id] = song
+    const reelEnd = projectDuration(p)
+    insertMusicClip(p, { asset: song, sourceStart: 30 * SEC - reelEnd })
+    retimeShots(p, 1.5, assets)
+    const music = p.tracks.find((t) => t.kind === 'audio')!.clips[0]!
+    expect(music.start).toBe(0)
+    expect(music.duration).toBe(projectDuration(p))
+    expect(music.type === 'audio' && music.in + music.duration).toBe(30 * SEC)
     valid(p)
   })
 

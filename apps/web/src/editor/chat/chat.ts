@@ -14,13 +14,19 @@ import {
   insertMusicClip,
   isClipIntent,
   keepOnly,
+  keepToPicture,
   LOOKS,
   mainClipAt,
   moveShot,
   moveToFront,
   muteShot,
   newId,
+  chatClarify,
   chatNeedsModel,
+  chatSuggestions,
+  deleteTexts,
+  scaleTexts,
+  textsMatching,
   intentToRaw,
   normalizeIntents,
   OpError,
@@ -33,6 +39,7 @@ import {
   trimShot,
   validateProject,
   type Asset,
+  type ChatChip,
   type ChatIntent,
   type ChatMessage,
   type EditAction,
@@ -62,6 +69,7 @@ import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
 import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
+import { addTextRecipe, moveTexts, nextCaptionStyle, reelFacts, sizeTarget } from './textEdits.ts'
 
 const SEC = 1_000_000
 /** Maximum size of a stored undo step, including the values it expects. */
@@ -300,10 +308,28 @@ export const sendChat = async (
     chatStore.setState({ busy: null })
     controller = null
   }
-  if (deps.store.getState().project?.id !== projectId) return
+  const now = deps.store.getState().project
+  if (now?.id !== projectId) return
+  // Nothing was done (not understood, not possible, nothing needed): offer asks that work
+  // on this reel, one tap each.
+  if (!reply.undo?.length && !reply.reverts && !reply.chips && !signal.aborted) {
+    const chips = helpChips(now, deps)
+    if (chips.length) reply = { ...reply, chips }
+  }
   push(reply)
   void persist(deps, projectId, [user, reply])
 }
+
+/** Up to three asks that would work on the reel now. */
+const helpChips = (p: Project, deps: ChatDeps): ChatChip[] =>
+  chatSuggestions(reelFacts(p, deps.store.getState().assets), [], 3)
+
+/** Suggestion chips under the chat for the reel as it is now (after the latest turn). */
+export const suggestionsFor = (
+  p: Project,
+  assets: Readonly<Record<string, Asset>>,
+  messages: readonly ChatMessage[],
+): ChatChip[] => chatSuggestions(reelFacts(p, assets), lastIntents(messages))
 
 /**
  * The reply when no intent fits: says where it is done when chat can't do it ("add a
@@ -322,7 +348,7 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
           ? 'Auto Edit in the AI panel'
           : undefined
   const examples =
-    'Try “more cinematic”, “brighter”, “put the best shot first”, “change the music to something chill”, “slow motion on the 2nd clip”, “trim the 3rd clip to 2 s” or “cut it to 20 s”.'
+    'Try “more cinematic”, “brighter”, “add text “Thanks for watching” at the end”, “move the title to the top”, “change the music to something chill”, “slow motion on the 2nd clip” or “cut it to 20 s”.'
   const text = manual
     ? `Chat can’t ${manual.what} yet; ${manual.how}. Chat can change the look, music, captions, length and single clips. ${examples}`
     : tool
@@ -385,6 +411,12 @@ const runTurn = async (
     )
     intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
   }
+  // A request that could mean several things on this reel gets a one-tap question.
+  const control = intents.some((i) => ['undo', 'revert', 'more', 'less'].includes(i.kind))
+  const clarify = control
+    ? undefined
+    : chatClarify(request, intents, reelFacts(p, store.getState().assets))
+  if (clarify) return message('assistant', clarify.text, { chips: clarify.chips })
   if (!intents.length) {
     learnRequest({ surface: 'chat', request, intents: [], outcome: 'not_understood', ranker })
     return notUnderstood(request, o.llm)
@@ -528,7 +560,25 @@ const applyIntents = async (
         recipes.push((d, ch) => ch.push(...adjustBrightness(d, i.amount).changes))
         break
       case 'captionSize':
-        recipes.push((d, ch) => ch.push(...scaleCaptions(d, i.amount).changes))
+        recipes.push((d, ch) =>
+          ch.push(
+            ...(sizeTarget(d, i) === 'titles'
+              ? scaleTexts(textsMatching(d), i.amount)
+              : scaleCaptions(d, i.amount).changes),
+          ),
+        )
+        break
+      case 'addText':
+        recipes.push((d, ch) => ch.push(addTextRecipe(d, i.text, i.at, o.packs)))
+        break
+      case 'textMove':
+        recipes.push((d, ch) => ch.push(...moveTexts(d, i)))
+        break
+      case 'removeText':
+        recipes.push((d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
+        break
+      case 'captionStyle':
+        recipes.push((d, ch) => ch.push(nextCaptionStyle(d, o.packs)))
         break
       case 'removeClip':
         recipes.push(
@@ -621,7 +671,10 @@ const applyIntents = async (
   })
   try {
     store.getState().dispatch(label, (d) => {
-      for (const r of recipes) r(d as Project, changes)
+      // Music, texts and stickers keep to the picture when the turn changed its length.
+      keepToPicture(d as Project, assets(), () => {
+        for (const r of recipes) r(d as Project, changes)
+      })
     })
   } finally {
     off()

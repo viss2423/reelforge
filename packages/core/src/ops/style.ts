@@ -229,8 +229,14 @@ export function fitMusicToReel(p: Project, assets: StyleAssets): void {
     for (const c of t.clips) {
       if (c.type !== 'audio' || c.role !== 'music' || c.start !== 0) continue
       if (c.duration > length) c.duration = length
-      else if (c.duration < length)
+      else if (c.duration < length) {
         extendClip(c, 0, length - c.duration, assets[c.assetId]?.duration)
+        // Cut from late in the song: the rest comes from before its in-point (it stays at 0).
+        if (c.duration < length) {
+          extendClip(c, length - c.duration, 0, assets[c.assetId]?.duration)
+          c.start = 0
+        }
+      }
       c.audio.fadeOut = Math.min(c.audio.fadeOut, Math.floor(c.duration / 4))
       c.audio.fadeIn = Math.min(c.audio.fadeIn, Math.floor(c.duration / 4))
     }
