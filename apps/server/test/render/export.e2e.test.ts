@@ -259,26 +259,31 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     expect(lufs).toBeLessThan(-12.5)
   })
 
-  it('renders every transition type with overlap timing', async () => {
-    const types = TransitionTypeSchema.options as readonly TransitionType[]
-    const specs = types.map((type, i) => ({
-      duration: 600_000,
-      in: (i % 5) * 1_000_000,
-      assetId: i % 2 ? 'port' : 'land',
-      ...(i > 0 ? { transitionIn: { type: types[i - 1]!, duration: 200_000 } } : {}),
-    }))
-    // One more clip so the last type is used too.
-    specs.push({
-      duration: 600_000,
-      in: 0,
-      assetId: 'land',
-      transitionIn: { type: types.at(-1)!, duration: 200_000 },
-    })
-    const project = makeProject([{ kind: 'main', clips: mainClips(specs) }])
-    const { result } = await exportProject(project)
-    const expected = (specs.length * 600_000 - (specs.length - 1) * 200_000) / 1e6
-    expect(result.duration).toBe(expected * 1e6)
-    expectDuration(await probe(result.file), expected)
+  // 28 types in one export made a 29-input graph of 1080p decoders that the CI runner killed
+  // (out of memory) about one run in three; batches of 7 keep every type covered.
+  it('renders every transition type with overlap timing', { timeout: 180_000 }, async () => {
+    const all = TransitionTypeSchema.options as readonly TransitionType[]
+    for (let b = 0; b < all.length; b += 7) {
+      const types = all.slice(b, b + 7)
+      const specs = types.map((type, i) => ({
+        duration: 600_000,
+        in: (i % 5) * 1_000_000,
+        assetId: i % 2 ? 'port' : 'land',
+        ...(i > 0 ? { transitionIn: { type: types[i - 1]!, duration: 200_000 } } : {}),
+      }))
+      // One more clip so the batch's last type is used too.
+      specs.push({
+        duration: 600_000,
+        in: 0,
+        assetId: 'land',
+        transitionIn: { type: types.at(-1)!, duration: 200_000 },
+      })
+      const project = makeProject([{ kind: 'main', clips: mainClips(specs) }])
+      const { result } = await exportProject(project)
+      const expected = (specs.length * 600_000 - (specs.length - 1) * 200_000) / 1e6
+      expect(result.duration).toBe(expected * 1e6)
+      expectDuration(await probe(result.file), expected)
+    }
   })
 
   it('renders a transition that follows hard cuts (concat → xfade time bases)', async () => {
