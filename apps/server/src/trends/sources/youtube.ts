@@ -7,6 +7,7 @@
  * data is refreshed or deleted within 30 days: snapshots are pruned after 30 days.
  */
 import type { SourceItem, TrendSource } from '../types.ts'
+import { OTHER_PLATFORM_TERMS } from './platforms.ts'
 
 interface YtList {
   items?: Array<{
@@ -70,6 +71,8 @@ export const parseYoutubeMusic = (json: string): SourceItem[] => {
 
 export const youtube: TrendSource = {
   id: 'youtube',
+  optIn: true,
+  terms: OTHER_PLATFORM_TERMS,
   name: 'YouTube most popular',
   ttlMs: 6 * 3_600_000,
   regional: true,

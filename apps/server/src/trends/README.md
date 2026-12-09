@@ -25,41 +25,81 @@ sources/*  ──►  extract.ts  ──►  rank.ts ─────────
 
 ## Sources
 
+ReelForge follows what is trending on **Instagram Reels, TikTok and X** only. Generic news
+and search feeds (Google Trends, Google News, Wikipedia most-read, Bluesky, Mastodon) were
+dropped in Dec 2026: what they surfaced was mostly news (deaths, politics, results), which
+is not something to make a reel about. Music charts stay, but only as a signal for which
+sounds are trending (their items never become topics or hashtags). YouTube, Reddit and
+Pinterest are kept as opt-in sources, off by default.
+
 Every source is fetched **per configured region** (`TRENDS_REGIONS`, default `IE,GB,US`
 weighted 0.5/0.3/0.2) when it has regional data, else once ("GLOBAL"), each on its own cadence.
 Every source can be switched off in **Settings → Trends**; opt-in sources start off.
 
-| Source                   | Endpoint                                                                 | Key                           | Gives                                           | Cadence |
-| ------------------------ | ------------------------------------------------------------------------ | ----------------------------- | ----------------------------------------------- | ------- |
-| Google Trends            | `trends.google.com/trending/rss?geo=IE` (public RSS)                     | none                          | rising searches, traffic, headlines             | 1 h     |
-| Google News              | `news.google.com/rss/headlines/section/topic/ENTERTAINMENT?gl=IE…`       | none                          | pop-culture headlines                           | 1 h     |
-| Bluesky trending         | `public.api.bsky.app/xrpc/app.bsky.unspecced.getTrends` (global)         | none                          | topics, post counts, category (politics → drop) | 1 h     |
-| Mastodon                 | `mastodon.social/api/v1/trends/tags` (global)                            | none                          | hashtags with 7-day use history (velocity)      | 3 h     |
-| Reddit creator subs      | `oauth.reddit.com/r/<sub>/top?t=day` (app-only OAuth, global)            | free app id                   | creator chatter: formats, caption cues          | 3 h     |
-| YouTube most popular     | Data API v3 `videos?chart=mostPopular&regionCode=IE` (+ Music category)  | free API key                  | titles, tags, hashtags, formats, songs          | 6 h     |
-| Apple Music              | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links            | 12 h    |
-| Deezer chart             | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known              | 12 h    |
-| kworb Spotify daily      | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day      | 24 h    |
-| Wikipedia most read      | Wikimedia `metrics/pageviews/top-per-country/IE/all-access/…` (CC0 data) | none                          | what the country reads about                    | 24 h    |
-| Last.fm                  | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags          | 24 h    |
-| Pinterest Trends         | `api.pinterest.com/v5/trends/keywords/GB+IE/top/growing`                 | `PINTEREST_TOKEN`             | growing aesthetics/recipes/outfits + growth     | 24 h    |
-| Instagram Reels roundup  | SocialPilot weekly post via WordPress REST `/wp-json/wp/v2/posts?slug=…` | none                          | Reels audio (link, stage, mood, count), formats | 24 h    |
-| Instagram trending audio | Graph API `ig_audio?audio_type=music` (account region) — **opt-in**      | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending       | 3 h     |
-| TikTok songs — opt-in    | `tokchart.com/tiktok-trending-songs/uk` (JSON-LD; US, CA, AU…)           | none                          | top-10 TikTok songs per country (no IE chart)   | 24 h    |
-| TikTok hashtags — opt-in | `tokchart.com/tiktok-trending-hashtags` (JSON-LD, global)                | none                          | trending hashtags (Latin script only)           | 24 h    |
-| Shazam — opt-in          | `shazam.com/services/charts/csv/top-200/ireland`                         | none                          | what people identify (leads streaming charts)   | 24 h    |
-| X trends — opt-in        | `trends24.in/ireland/` (hourly cards → climb)                            | none                          | X topics + hashtags, tweet counts               | 3 h     |
-| X trends (API) — opt-in  | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts               | 3 h     |
-| GetSongBPM (enrichment)  | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                   | 90 d    |
-| Calendar (built in)      | —                                                                        | —                             | seasonal moments (always available)             | —       |
+| Source                    | Platform  | Endpoint                                                                 | Key                           | Gives                                                  | Default | Cadence |
+| ------------------------- | --------- | ------------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------ | ------- | ------- |
+| Instagram Reels roundup   | Instagram | SocialPilot weekly post via WordPress REST `/wp-json/wp/v2/posts?slug=…` | none                          | Reels audio (link, stage, mood, count), formats        | on      | 24 h    |
+| TikTok trends roundup     | TikTok    | SocialPilot weekly post via WordPress REST (`slug=tiktok-trends`)        | none                          | formats/challenges, sounds (link, stage), moments, tags | on      | 24 h    |
+| Instagram trending audio  | Instagram | Graph API `ig_audio?audio_type=music` (account region)                   | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending              | opt-in  | 3 h     |
+| X trends (API)            | X         | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts                      | opt-in  | 3 h     |
+| X trends (trends24)       | X         | `trends24.in/ireland/` (hourly cards → climb)                            | none                          | X topics + hashtags, tweet counts                      | opt-in  | 3 h     |
+| TikTok songs (Tokchart)   | TikTok    | `tokchart.com/tiktok-trending-songs/uk` (JSON-LD; US, CA, AU…)           | none                          | top-10 TikTok songs per country (no IE chart)          | opt-in  | 24 h    |
+| TikTok hashtags (Tokchart)| TikTok    | `tokchart.com/tiktok-trending-hashtags` (JSON-LD, global)                | none                          | trending hashtags (Latin script only)                  | opt-in  | 24 h    |
+| kworb Spotify daily       | sounds    | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day             | on      | 24 h    |
+| Apple Music               | sounds    | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links                   | on      | 12 h    |
+| Deezer chart              | sounds    | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known                     | on      | 12 h    |
+| Last.fm                   | sounds    | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags                 | with key | 24 h   |
+| Shazam                    | sounds    | `shazam.com/services/charts/csv/top-200/ireland`                         | none                          | what people identify (leads streaming charts)          | opt-in  | 24 h    |
+| YouTube most popular      | YouTube   | Data API v3 `videos?chart=mostPopular&regionCode=IE` (+ Music category)  | free API key                  | titles, tags, hashtags, formats, songs                 | opt-in  | 6 h     |
+| Reddit creator subs       | —         | `oauth.reddit.com/r/<sub>/top?t=day` (app-only OAuth, global)            | free app id                   | creator chatter: formats, caption cues                 | opt-in  | 3 h     |
+| Pinterest Trends          | —         | `api.pinterest.com/v5/trends/keywords/GB+IE/top/growing`                 | `PINTEREST_TOKEN`             | growing aesthetics/recipes/outfits + growth            | opt-in  | 24 h    |
+| GetSongBPM (enrichment)   | sounds    | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                          | with key | 90 d   |
+| Calendar (built in)       | —         | —                                                                        | —                             | seasonal moments (always available)                    | on      | —       |
 
 Every source is a `TrendSource` (`types.ts`: `ttlMs`, `regional`, `optIn`, `credit`) and is
-tested against recorded responses in `test/trends/fixtures`: kworb, Google Trends IE,
-Wikipedia IE, Google News, Bluesky and Mastodon are trimmed live recordings (26–28 Nov 2026);
-YouTube, Reddit, Last.fm, GetSongBPM, Pinterest and Instagram are samples in the documented
-response shape because live calls need keys. `RF_LIVE_TRENDS=1 pnpm --filter
-@reelforge/server exec vitest run test/trends/sources.test.ts` runs a live smoke test of every
-keyless source for IE, GB and US.
+tested against recorded responses in `test/trends/fixtures`: kworb and the SocialPilot posts
+are trimmed live recordings (Nov–Dec 2026); YouTube, Reddit, Last.fm, GetSongBPM, Pinterest,
+Instagram and the X API are samples in the documented response shape because live calls need
+keys. `RF_LIVE_TRENDS=1 pnpm --filter @reelforge/server exec vitest run
+test/trends/sources.test.ts` runs a live smoke test of every keyless source for IE, GB and US.
+
+### What could not be accessed legally (and the proxies used)
+
+- **TikTok** has no public trend feed. The Creative Center's data API needs signed requests
+  and TikTok's terms (§4.5) forbid automated extraction; the Research API is for academic
+  researchers. **Proxy, on by default:** SocialPilot's weekly "TikTok Trends" roundup
+  (editors who watch the Creative Center and the in-app charts), labelled "TikTok trends
+  via SocialPilot" in the UI. Tokchart's free charts are opt-in only (its terms forbid
+  scraping).
+- **Instagram** has no public trending feed. The official Graph API audio endpoint works with
+  the owner's own Business/Creator account (opt-in). **Proxy, on by default:** SocialPilot's
+  weekly "Instagram Reels Trends" roundup, labelled as such.
+- **X** has no free trends endpoint. The official API (`X_BEARER_TOKEN`) is billed per
+  request (opt-in). trends24 mirrors X's trends for free but its terms forbid automated
+  retrieval (opt-in, the owner's call). No editors' weekly X roundup exists that is not news;
+  with neither switched on, X contributes nothing.
+- **Threads** (robots.txt: automated collection prohibited without written permission),
+  getdaytrends (terms forbid mass extraction), YouTube Charts, Billboard and Spotify Viral 50
+  are not implemented.
+
+### No news: rules, then the LLM
+
+1. **Rules** (`classify.ts`, every 10-minute re-rank): topics about deaths and obituaries
+   ("x has died", "rip …", tributes), politics and elections, war, disasters, crime and court
+   cases, celebrity gossip (divorces, feuds, scandals), injuries, sports results and fixtures,
+   business news, deals, finance, weather alerts and lotteries are dropped; hashtags are
+   searched inside the word (`#ripmatthewperry`, `#electionnight`, `#prayforjapan`).
+   X is news-heavy, so a topic or hashtag from X counts only when it names creator content
+   (a challenge, dance, meme, sound, aesthetic, format…); a bare trending name there is
+   almost always a story. Curated creator roundups are judged by their title alone.
+2. **LLM screen** (`screen.ts`, daily run, when a model is installed): the top 40 topics and
+   hashtags the rules let through are sent to the local model in short structured calls
+   (closed list of reasons: `creator`, `death`, `politics`, `disaster`, `crime`,
+   `celebrity-news`, `sports-result`, `business-news`, `other-news`). Verdicts are cached in
+   the trend state for 30 days, so the 10-minute re-ranks apply them without the model, and
+   the ideas, presets and templates of the same run are written from the screened feed.
+
+Dropped items are listed in `state.filtered` with the reason (`llm:<why>` for the model's).
 
 ### Terms of service and politeness
 
@@ -75,10 +115,12 @@ keyless source for IE, GB and US.
   §4.5 forbids automated extraction), Threads (robots.txt: automated collection prohibited
   without written permission), getdaytrends (terms forbid mass extraction; trends24 covers
   X), YouTube Charts, Billboard and Spotify Viral 50. Spotify chart data comes from kworb.
-- **Instagram Reels roundup** (SocialPilot): robots.txt allows the blog and the WordPress
-  API and its terms have no clause against automated reading. One request a day, credited;
-  a roundup older than three weeks is ignored. Its "Stage: Rising" label makes the sound
-  Rising; mood words become the sound's tags.
+- **Instagram Reels and TikTok roundups** (SocialPilot): robots.txt allows the blog and the
+  WordPress API (it disallows only `/wp-admin/` and search; re-checked 9 Dec 2026) and the
+  terms have no clause against automated reading. One request a day each, credited; a
+  roundup older than three weeks is ignored. Their "Stage: Rising" / "Momentum: Rising"
+  labels make an item Rising; mood words become the sound's tags. Only names, short
+  descriptions, hashtags and on-platform links are kept, never the articles.
 - **X API** is billed per request, with a separate request for each configured country.
 - **kworb**: unofficial (numbers are Spotify's). robots.txt is `Allow: /` and the FAQ says
   "feel free to use the data". One page per country per day, names and ranks only, credited
@@ -92,8 +134,6 @@ keyless source for IE, GB and US.
 - **GetSongBPM** requires a visible backlink: the Trending screen credits it (with a link to
   getsongbpm.com) whenever the key is set, and this README links it:
   [GetSongBPM](https://getsongbpm.com).
-- **Google News** is a public feed for personal readers: headlines with links only, at most
-  hourly per region, filtered to reel-worthy topics.
 - **YouTube** policies: attribution (credited), and stored API data is deleted after 30 days
   (the snapshot store prunes everything older than 30 days).
 - **Instagram trending audio** (owner decision, off by default): needs your own Business or
@@ -134,10 +174,9 @@ every 10 min ── fetchDue ── sources whose cadence is up (per region) ─
   source/region so a restart re-ranks offline), per-item chart history `(source, region,
 item_key, rank, value, fetched_at)`, hourly signal ranks per scope and first/last-seen —
   all pruned after 30 days.
-- **Reel filter** (`classify.ts`): topics about politics, conflict, crime, deaths/disasters,
-  injuries, shopping deals, finance, weather alerts and lotteries are dropped (Bluesky's own
-  `politics` category too); sports fixtures stay at 0.6× weight. Dropped topics are listed in
-  `state.filtered` for debugging.
+- **Reel filter** (`classify.ts` rules, plus the LLM's cached verdicts from `screen.ts`): no
+  news, see "No news: rules, then the LLM" above. A sports _format_ (a skills challenge)
+  stays at 0.6× weight. Dropped topics are listed in `state.filtered` for debugging.
 - **Niches**: fitness, food, travel, fashion, tech, comedy, beauty, gaming, music, lifestyle,
   from keyword lexicons and source categories (a topic that is a charting artist is music).
   Settings → Trends → My niches boosts those topics 1.6× ("For you"); `?niche=` filters.

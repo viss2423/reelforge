@@ -20,17 +20,8 @@ export const bundledPacks = async () => {
 
 /** URL → recorded body. Unknown URLs fail like a 404. */
 export const FIXTURE_URLS: Array<[RegExp, string]> = [
-  [/trends\.google\.com\/trending\/rss\?geo=IE/, 'google-trends-ie.xml'],
-  [/trends\.google\.com\/trending\/rss/, 'google-trends-us.xml'],
-  [
-    /wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top-per-country/,
-    'wikipedia-top-per-country-ie.json',
-  ],
-  [/wikimedia\.org\/api\/rest_v1\/metrics\/pageviews\/top\//, 'wikipedia-top.json'],
+  [/socialpilot\.co\/wp-json\/wp\/v2\/posts\?slug=tiktok-trends/, 'socialpilot-tiktok.json'],
   [/kworb\.net\/spotify\/country\/[a-z]{2}_daily\.html/, 'kworb-ie-daily.html'],
-  [/news\.google\.com\/rss/, 'google-news-ie.xml'],
-  [/public\.api\.bsky\.app\/xrpc\/app\.bsky\.unspecced\.getTrends/, 'bluesky-trends.json'],
-  [/mastodon\.social\/api\/v1\/trends\/tags/, 'mastodon-tags.json'],
   [/audioscrobbler\.com\/2\.0\/\?method=geo\.gettoptracks/, 'lastfm-geo-ie.json'],
   [/audioscrobbler\.com\/2\.0\/\?method=track\.gettoptags/, 'lastfm-toptags.json'],
   [/api\.getsong\.co\/search/, 'getsongbpm-search.json'],

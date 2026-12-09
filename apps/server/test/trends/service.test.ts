@@ -90,28 +90,24 @@ describe('TrendsService', () => {
     try {
       const state = await t.service.refresh()
       expect(state.sources.map((s) => [s.id, s.state])).toEqual([
-        ['google-trends', 'ok'],
-        ['wikipedia', 'ok'],
-        ['google-news', 'ok'],
-        ['kworb', 'ok'],
-        ['apple-music', 'ok'],
-        ['lastfm', 'disabled'],
-        ['deezer', 'ok'],
-        ['youtube', 'ok'],
-        ['bluesky', 'ok'],
-        ['mastodon', 'ok'],
-        ['pinterest', 'disabled'],
-        ['reddit', 'ok'],
-        ['instagram-roundup', 'ok'],
-        ['instagram', 'disabled'],
-        ['tiktok-songs', 'disabled'],
-        ['tiktok-hashtags', 'disabled'],
-        ['shazam', 'disabled'],
-        ['x-trends', 'disabled'],
-        ['x-api', 'disabled'],
+        ['instagram-roundup','ok'],
+        ['tiktok-roundup','ok'],
+        ['instagram','disabled'],
+        ['tiktok-songs','disabled'],
+        ['tiktok-hashtags','disabled'],
+        ['x-api','disabled'],
+        ['x-trends','disabled'],
+        ['kworb','ok'],
+        ['apple-music','ok'],
+        ['deezer','ok'],
+        ['lastfm','disabled'],
+        ['shazam','disabled'],
+        ['youtube','disabled'],
+        ['reddit','disabled'],
+        ['pinterest','disabled'],
       ])
       // Sources whose terms forbid automated reading are opt-in: off, with the terms shown.
-      for (const id of ['tiktok-songs', 'tiktok-hashtags', 'shazam', 'x-trends'])
+      for (const id of ['tiktok-songs', 'tiktok-hashtags', 'shazam', 'x-trends', 'youtube', 'reddit'])
         expect(state.sources.find((s) => s.id === id)).toMatchObject({
           off: true,
           optIn: true,
@@ -433,12 +429,12 @@ describe('trend routes', () => {
         method: 'PUT',
         url: '/api/trends/settings',
         headers: h.headers,
-        payload: { niches: ['food', 'travel'], disabledSources: ['bluesky'] },
+        payload: { niches: ['food', 'travel'], disabledSources: ['deezer'] },
       })
       expect(niches.json()).toMatchObject({
         autoPublish: true,
         niches: ['food', 'travel'],
-        disabledSources: ['bluesky'],
+        disabledSources: ['deezer'],
       })
       const badNiche = await app.inject({
         method: 'PUT',
