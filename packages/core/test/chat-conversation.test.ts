@@ -21,6 +21,7 @@ import {
   respectEditNegations,
   respectNegations,
   sec,
+  speedOfNoClip,
   validateProject,
   type ChatIntent,
 } from '../src/index.ts'
@@ -281,5 +282,16 @@ describe('chat ops: the ends of the reel and the music level', () => {
     expect(bed.audio.volume).toBeCloseTo(1 / 1.4, 2)
     musicLevel(p, 2)
     expect(bed.audio.volume).toBeCloseTo(1.4, 1)
+  })
+})
+
+describe('chat: a clip speed with no clip named', () => {
+  it('is the whole reel’s speed ("slo mo"), but stays on a clip that is named', () => {
+    const model: ChatIntent[] = [{ kind: 'clipSpeed', index: 1, factor: 0.5 }]
+    expect(speedOfNoClip(model, 'slo mo')).toEqual([
+      { kind: 'edit', action: { op: 'speed', factor: 0.5 } },
+    ])
+    expect(speedOfNoClip(model, 'slo mo on the first clip')).toEqual(model)
+    expect(speedOfNoClip(model, 'slow mo the 2nd pic')).toEqual(model)
   })
 })

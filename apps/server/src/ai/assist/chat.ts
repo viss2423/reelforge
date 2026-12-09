@@ -16,6 +16,7 @@ import {
   normalizeIntents,
   parseChatRequest,
   respectNegations,
+  speedOfNoClip,
   type ChatIntent,
 } from '@reelforge/core'
 import type { LlmPort } from '../llm/types.ts'
@@ -180,11 +181,14 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
     // Long rambles: the plain literal asks the model dropped ("…and the ums") are kept;
     // what the request rules out ("don't change the song") is dropped; a "faster" is a
     // change of the speed now, whatever factor the model gave.
-    const intents = respectNegations(addMissedAsks(read, i.request), i.request).map(
-      (x): ChatIntent =>
-        x.kind === 'edit' && x.action.op === 'speed'
-          ? { kind: 'edit', action: fixSpeedReading([x.action], i.request)[0]! }
-          : x,
+    // A one-clip speed with no clip named is the whole reel's ("slo mo").
+    const intents = speedOfNoClip(
+      respectNegations(addMissedAsks(read, i.request), i.request),
+      i.request,
+    ).map((x): ChatIntent =>
+      x.kind === 'edit' && x.action.op === 'speed'
+        ? { kind: 'edit', action: fixSpeedReading([x.action], i.request)[0]! }
+        : x,
     )
     const info = await i.llm.info?.()
     // An answer of "nothing I can do" is respected: these requests reached the model
