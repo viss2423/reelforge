@@ -133,6 +133,7 @@ export {
   coverSize,
   movesFor,
   photoMotion,
+  subjectFocus,
   type Focus,
   type PhotoMotion,
   type PhotoMotionInput,
@@ -154,6 +155,20 @@ export {
   textsIn,
   type TextSpan,
 } from './textlayout.ts'
+export {
+  SAFE_TEXT_WIDTH,
+  SAFE_ZONE,
+  TEXT_ROLES,
+  chooseTextY,
+  fitText,
+  focusOfAsset,
+  subjectRect,
+  subjectRects,
+  textBlock,
+  textRect,
+  type Rect,
+  type TextRole,
+} from './textfit.ts'
 export { hashSeed, seededRng, type Rng } from './seed.ts'
 export { varietyReport, type VarietyReport } from './variety.ts'
 export { applyCaptionEmphasis, type CaptionMark } from './emphasis.ts'
