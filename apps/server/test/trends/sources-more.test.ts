@@ -6,13 +6,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { enrichSounds, parseGetSongBpm } from '../../src/trends/enrich.ts'
-import { bluesky, parseBluesky } from '../../src/trends/sources/bluesky.ts'
-import { googleNews, parseGoogleNews } from '../../src/trends/sources/google-news.ts'
-import { googleTrends } from '../../src/trends/sources/google-trends.ts'
 import { instagram } from '../../src/trends/sources/instagram.ts'
 import { kworb, parseKworb } from '../../src/trends/sources/kworb.ts'
 import { lastfm, parseLastfmGeo, parseLastfmTags } from '../../src/trends/sources/lastfm.ts'
-import { mastodon } from '../../src/trends/sources/mastodon.ts'
 import { pinterest } from '../../src/trends/sources/pinterest.ts'
 import {
   DEFAULT_REGIONS,
@@ -67,46 +63,6 @@ describe('new trend sources (fixtures)', () => {
     // A layout change yields nothing rather than garbage.
     expect(parseKworb('<html><body>moved</body></html>')).toEqual([])
     expect(kworb.credit?.url).toBe('https://kworb.net/')
-  })
-
-  it('Google Trends per region (hourly)', async () => {
-    const items = await googleTrends.fetch(fixtureCtx({ region: 'IE' }))
-    expect(items.map((i) => i.title)).toContain('wales vs japan')
-    expect(googleTrends.ttlMs).toBe(3_600_000)
-    expect(googleTrends.regional).toBe(true)
-  })
-
-  it('Google News: entertainment headlines without the publisher suffix', async () => {
-    const urls: string[] = []
-    const ctx = fixtureCtx({ region: 'IE' })
-    const get = ctx.get.bind(ctx)
-    const items = await googleNews.fetch({ ...ctx, get: (u, o) => (urls.push(u), get(u, o)) })
-    expect(urls[0]).toContain('topic/ENTERTAINMENT?hl=en-IE&gl=IE&ceid=IE:en')
-    expect(items.length).toBeGreaterThan(5)
-    expect(items[0]!.title).toBe(
-      'jennifer carroll macneill: the high-flying minister hoping to avoid a fall',
-    )
-    expect(items.every((i) => !i.title.endsWith(' - the irish times'))).toBe(true)
-    expect(parseGoogleNews('<rss></rss>')).toEqual([])
-    expect(googleNews.supports?.('JP')).toBe(false)
-  })
-
-  it('Bluesky: trending topics with post counts and categories (politics flagged)', async () => {
-    const items = await bluesky.fetch(fixtureCtx())
-    expect(items).toHaveLength(25)
-    expect(items[0]).toMatchObject({
-      title: 'israeli strike hits gaza clinic',
-      category: 'politics',
-      value: 1982,
-    })
-    expect(items.find((i) => i.title === 'grand theft auto vi')?.category).toBe('entertainment')
-    expect(parseBluesky('{}')).toEqual([])
-  })
-
-  it('Mastodon: trending tags with velocity from 7 days of uses', async () => {
-    const items = await mastodon.fetch(fixtureCtx())
-    expect(items[0]).toMatchObject({ title: '#BooksForTurtles', value: 243, growth: 1 })
-    expect(items.every((i) => i.title.startsWith('#'))).toBe(true)
   })
 
   it('Last.fm: needs a free key; top tracks per country and cleaned tags', async () => {

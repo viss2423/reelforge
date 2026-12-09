@@ -2,8 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { EventBus } from '../../src/jobs/events.ts'
 import { PacksService } from '../../src/packs/service.ts'
-import { classifyTopic, nichesOf } from '../../src/trends/classify.ts'
-import { describeForFilter } from '../../src/trends/sources/wikipedia.ts'
+import { blockReason, classifyTopic, nichesOf } from '../../src/trends/classify.ts'
 import { extractDetailed } from '../../src/trends/extract.ts'
 import {
   AFFINITY_BOOST,
@@ -21,26 +20,36 @@ import { applyLifecycle, lifecycleOf } from '../../src/trends/lifecycle.ts'
 import { noLlm, type LlmPort } from '../../src/trends/llm-port.ts'
 import { MICRO_PER_DAY, TrendsService, trendsJob } from '../../src/trends/service.ts'
 import { SnapshotStore, itemKey } from '../../src/trends/snapshots.ts'
-import type { Niche, TrendSignal } from '../../src/trends/types.ts'
+import { ALL_SOURCES } from '../../src/trends/sources/index.ts'
+import type { Niche, TrendSignal, TrendSource } from '../../src/trends/types.ts'
 import { log, makeQueue } from '../helpers.ts'
 import { BUNDLED, fakeLlm, fixtureFetch } from './helpers.ts'
 
 const H = 3_600_000
 
 describe('reel filter and niches', () => {
-  it('drops politics, crime, injuries, deals, finance; keeps reel material', () => {
+  it('drops news (deaths, politics, crime, disasters, results, gossip, deals); keeps reel material', () => {
     const drop = [
       ['jennifer carroll macneill appointed minister', 'politics'],
       ['victoria votes in state election', 'politics'],
+      ['election results 2026', 'politics'],
       ['israeli strike hits gaza clinic', 'conflict'],
       ['man arrested after shooting in dublin', 'crime'],
       ['woman admits false allegation to detective', 'crime'],
+      ['michael caine has died', 'tragedy'],
+      ['rip matthew perry', 'tragedy'],
+      ['tributes pour in for actor', 'tragedy'],
+      ['earthquake in japan', 'tragedy'],
+      ['pop star files for divorce', 'celebrity-news'],
       ['star striker ruled out with acl injury', 'injury'],
+      ['arsenal 2-1 win over chelsea', 'sports-result'],
       ['black friday deals on tvs', 'deals'],
       ['30% off winter coats', 'deals'],
       ['ftse 100 shares fall', 'finance'],
       ['weather cork', 'weather'],
       ['euromillions results', 'lottery'],
+      ['breaking news', 'news'],
+      ['meta layoffs', 'business-news'],
     ] as const
     for (const [t, reason] of drop)
       expect({ t, ...classifyTopic(t) }).toMatchObject({ t, reelable: false, reason })
@@ -49,47 +58,48 @@ describe('reel filter and niches', () => {
       'christmas nails',
       'strictly come dancing week 10',
       'black friday',
+      'brr basket gifting',
     ])
       expect({ t, ok: classifyTopic(t).reelable }).toEqual({ t, ok: true })
     // A short name is judged with its headlines; a source's own category counts too.
     expect(classifyTopic('ger brennan', 'Ger Brennan named new minister for sport').reelable).toBe(
       false,
     )
-    expect(classifyTopic('bird photography', '', 'politics').reelable).toBe(false)
-    // Wikipedia's one-line description gives a bare most-read name its context (Dec 2026:
-    // these three topped the US/GB lists and became "Rating every … take" reel ideas).
-    const now = new Date('2026-12-06T12:00:00Z')
-    const wiki = (title: string, d: string) => classifyTopic(title, describeForFilter(d, now))
-    expect(
-      wiki('nidal hasan', 'American mass murderer and former Army officer (1970–2026)'),
-    ).toMatchObject({ reelable: false, reason: 'crime' })
-    expect(wiki('michael caine', 'English actor (1933–2026)')).toMatchObject({
+    expect(classifyTopic('michael caine', 'English actor; died recently')).toMatchObject({
       reelable: false,
       reason: 'tragedy',
     })
-    expect(wiki('samantha morton', 'British actress (born 1977)').reelable).toBe(true)
-    expect(wiki('jonathan anderson', 'Irish fashion designer (born 1984)')).toMatchObject({
-      reelable: true,
-      niches: expect.arrayContaining(['fashion']),
-    })
-    // A long-dead figure is history, not an obituary spike.
-    expect(wiki('napoleon', 'French emperor (1769–1821)').reelable).toBe(true)
-    // A show, a band or a company whose run ended lately did not die: its finale is a trend.
-    expect(
-      wiki('stranger things', 'American science fiction horror television series (2016–2025)')
-        .reelable,
-    ).toBe(true)
-    expect(wiki('squid game', 'South Korean survival drama series (2021–2025)').reelable).toBe(true)
-    expect(wiki('one direction', 'English-Irish boy band (2010–2026)').reelable).toBe(true)
-    expect(
-      wiki('2025–26 premier league', 'English football league season (2025–2026)').reelable,
-    ).toBe(true)
-    // Sports fixtures stay but count less.
-    expect(classifyTopic('wales vs japan')).toMatchObject({
+    expect(classifyTopic('bird photography', '', 'politics').reelable).toBe(false)
+    // Match chatter is sports news; a sports format stays, lighter.
+    expect(classifyTopic('wales vs japan')).toMatchObject({ reelable: false, reason: 'sports' })
+    expect(classifyTopic('football skills challenge')).toMatchObject({
       reelable: true,
       reason: 'sports',
       factor: 0.6,
     })
+    // A creator roundup is judged by its title: its tips mention shops, deals and police.
+    expect(
+      classifyTopic(
+        'Holiday-Rush Meme',
+        'Salons can end with order early; deals end tonight; police the comments',
+        'creator-trend',
+      ).reelable,
+    ).toBe(true)
+  })
+
+  it('a news-heavy source (X) needs a creator cue; hashtags are screened inside words', () => {
+    expect(classifyTopic('taylor swift', '', undefined, { requireCue: true })).toMatchObject({
+      reelable: false,
+      reason: 'news-like',
+    })
+    expect(classifyTopic('housewife dance challenge', '', undefined, { requireCue: true })).toEqual(
+      expect.objectContaining({ reelable: true }),
+    )
+    expect(classifyTopic('taylor swift').reelable).toBe(true)
+    for (const tag of ['ripmatthewperry', 'electionnight', 'prayforjapan', 'breakingnews'])
+      expect({ tag, r: blockReason(tag) }).toEqual({ tag, r: expect.any(String) })
+    for (const tag of ['ripped', 'warmup', 'devoted', 'christmasnails', 'inthistown'])
+      expect({ tag, r: blockReason(tag) }).toEqual({ tag, r: undefined })
   })
 
   it('tags niches from words and source categories', () => {
@@ -104,7 +114,7 @@ describe('reel filter and niches', () => {
     const { signals, filtered } = extractDetailed(
       [
         {
-          source: 'google-trends',
+          source: 'tiktok-roundup',
           items: [
             { kind: 'topic', title: 'black friday deals on tvs', weight: 1 },
             { kind: 'topic', title: 'christmas cookie recipe', weight: 0.9 },
@@ -122,16 +132,19 @@ describe('reel filter and niches', () => {
               climb: 6,
               meta: { artist: 'Duran Duran', link: 'https://open.spotify.com/track/x' },
             },
+            // A chart speaks for sounds only.
+            { kind: 'topic', title: 'chart chatter', weight: 1 },
           ],
         },
       ],
       new Date('2026-11-28T12:00:00Z'),
     )
     expect(filtered).toEqual([
-      { text: 'black friday deals on tvs', reason: 'deals', source: 'google-trends' },
+      { text: 'black friday deals on tvs', reason: 'deals', source: 'tiktok-roundup' },
     ])
     const topic = (t: string) => signals.find((s) => s.kind === 'topic' && s.text === t)
     expect(topic('christmas cookie recipe')?.niches).toContain('food')
+    expect(topic('chart chatter')).toBeUndefined()
     // A charting artist's name is music.
     expect(topic('duran duran')?.niches).toContain('music')
     const sound = signals.find((s) => s.kind === 'sound')!
@@ -147,7 +160,7 @@ describe('reel filter and niches', () => {
     const { signals, filtered } = extractDetailed(
       [
         {
-          source: 'wikipedia',
+          source: 'x-trends',
           items: [
             {
               kind: 'topic',
@@ -155,20 +168,23 @@ describe('reel filter and niches', () => {
               text: 'English actor; died recently',
               weight: 1,
             },
-            { kind: 'topic', title: 'samantha morton', text: 'British actress', weight: 0.8 },
+            { kind: 'topic', title: 'christmas outfit challenge', weight: 0.8 },
           ],
         },
-        { source: 'google-trends', items: [{ kind: 'topic', title: 'michael caine', weight: 1 }] },
+        {
+          source: 'tiktok-roundup',
+          items: [{ kind: 'topic', title: 'michael caine', weight: 1 }],
+        },
       ],
       new Date('2026-12-06T12:00:00Z'),
     )
     const topics = signals.filter((s) => s.kind === 'topic').map((s) => s.text)
-    expect(topics).toContain('samantha morton')
+    expect(topics).toContain('christmas outfit challenge')
     expect(topics).not.toContain('michael caine')
     expect(filtered).toContainEqual({
       text: 'michael caine',
       reason: 'tragedy',
-      source: 'google-trends',
+      source: 'tiktok-roundup',
     })
   })
 
@@ -176,31 +192,48 @@ describe('reel filter and niches', () => {
     const { signals } = extractDetailed(
       [
         {
-          source: 'wikipedia',
-          items: [{ kind: 'topic', title: 'wexford', text: 'County in Ireland', weight: 1 }],
+          source: 'tiktok-roundup',
+          items: [
+            {
+              kind: 'topic',
+              title: 'lunch in my city',
+              text: 'Review the first lunch spot',
+              weight: 1,
+              category: 'creator-trend',
+            },
+          ],
         },
         {
-          source: 'google-news',
-          items: [{ kind: 'topic', title: 'wexford', text: 'Wexford win again', weight: 0.2 }],
+          source: 'instagram-roundup',
+          items: [{ kind: 'topic', title: 'lunch in my city', text: 'Food reviews', weight: 0.2 }],
         },
         {
-          source: 'mastodon',
+          source: 'tiktok-roundup',
           items: [
             { kind: 'post', title: '#hamas #caturday', weight: 1 },
             { kind: 'post', title: '#christmasvibes', weight: 0.5 },
           ],
         },
+        {
+          source: 'x-trends',
+          items: [
+            // On X a hashtag needs a creator cue: a bare one is a match or a story.
+            { kind: 'post', title: '#arsmci #grwmchallenge', weight: 1 },
+          ],
+        },
       ],
       new Date('2026-12-06T12:00:00Z'),
     )
-    expect(signals.find((s) => s.kind === 'topic' && s.text === 'wexford')?.context).toBe(
-      'County in Ireland',
+    expect(signals.find((s) => s.kind === 'topic' && s.text === 'lunch in my city')?.context).toBe(
+      'Review the first lunch spot',
     )
     const tags = signals.filter((s) => s.kind === 'hashtag').map((s) => s.text)
-    expect(tags).toEqual(expect.arrayContaining(['caturday', 'christmasvibes']))
+    expect(tags).toEqual(expect.arrayContaining(['caturday', 'christmasvibes', 'grwmchallenge']))
+    expect(tags).not.toContain('arsmci')
     expect(tags).not.toContain('hamas')
   })
 })
+
 
 describe('lifecycle', () => {
   const now = Date.parse('2026-11-28T12:00:00Z')
@@ -321,6 +354,42 @@ describe('snapshot store', () => {
   })
 })
 
+/**
+ * A regional creator-trend feed (the shape an Instagram/TikTok/X source reports), so the
+ * service tests have topics in several niches and per country; plus one news item per
+ * country that must never come through.
+ */
+const CREATOR_TOPICS: TrendSource = {
+  id: 'test-topics',
+  name: 'Creator topics (test)',
+  ttlMs: 24 * H,
+  regional: true,
+  disabledReason: () => undefined,
+  fetch: async (ctx) => {
+    const common = [
+      'christmas nails',
+      'gym transformation challenge',
+      'easy christmas cookie recipe',
+      'grand theft auto vi trailer reaction',
+      'winter outfit transition',
+      'cozy room makeover',
+      'dog costume challenge',
+      'skincare routine',
+      'strictly come dancing week 10',
+    ]
+    const own: Record<string, string[]> = {
+      IE: ['late late toy show outfits', 'minister resigns over scandal'],
+      GB: ['bake off showstopper recipe', 'election results 2026'],
+      US: ['thanksgiving table hack', 'actor has died aged 81'],
+    }
+    return [...(own[ctx.region] ?? []), ...common].map((title, i) => ({
+      kind: 'topic' as const,
+      title,
+      weight: 1 - i / 12,
+    }))
+  },
+}
+
 const engine = async (over: { llm?: LlmPort; now?: Date } = {}) => {
   const q = await makeQueue([])
   const packs = new PacksService({
@@ -351,6 +420,7 @@ const engine = async (over: { llm?: LlmPort; now?: Date } = {}) => {
       publishMode: 'pr',
     },
     llm: over.llm ?? fakeLlm(),
+    sources: [...ALL_SOURCES, CREATOR_TOPICS],
     log,
     ffmpeg: 'ffmpeg',
     userAgent: 'test',
@@ -388,38 +458,46 @@ describe('freshness loop', () => {
     try {
       const signal = new AbortController().signal
       const n = await t.service.fetchDue(signal)
-      expect(n).toBeGreaterThan(10)
+      expect(n).toBeGreaterThan(8)
       // Regional sources once per region, global ones once.
       const kworbs = t.calls.filter((u) => u.includes('kworb.net'))
       expect(kworbs.map((u) => /country\/(\w+)_daily/.exec(u)![1])).toEqual(['ie', 'gb', 'us'])
-      expect(t.calls.filter((u) => u.includes('bsky.app'))).toHaveLength(1)
+      expect(t.calls.filter((u) => u.includes('slug=tiktok-trends'))).toHaveLength(1)
+      expect(t.calls.filter((u) => u.includes('slug=instagram-reels-trends'))).toHaveLength(1)
+      // No generic news or search feeds any more.
+      expect(
+        t.calls.some((u) => /google\.com|wikimedia|bsky\.app|mastodon\.social/.test(u)),
+      ).toBe(false)
       await t.service.rerank(signal)
       expect(calls).toEqual([]) // no LLM
       const state = t.service.state
       expect(state.byRegion?.IE?.length).toBeGreaterThan(5)
-      expect(state.filtered?.some((f) => f.reason === 'politics')).toBe(true)
+      expect(state.filtered?.map((f) => f.reason)).toEqual(
+        expect.arrayContaining(['politics', 'tragedy']),
+      )
+      expect(state.signals.some((s) => /minister|election|died/.test(s.text))).toBe(false)
       expect(state.signals.every((s) => s.lifecycle)).toBe(true)
       // Ten minutes later nothing is due: no requests, no re-rank needed.
       const before = t.calls.length
       t.clock.now = new Date(t.clock.now.getTime() + 10 * 60_000)
       expect(await t.service.fetchDue(signal)).toBe(0)
       expect(t.calls.length).toBe(before)
-      // An hour later only the hourly sources are due (Google Trends/News per region, Bluesky).
+      // An hour later still nothing (no hourly news feeds); after 12 h the 12-hour charts.
       t.clock.now = new Date(t.clock.now.getTime() + 60 * 60_000)
+      expect(await t.service.fetchDue(signal)).toBe(0)
+      t.clock.now = new Date(t.clock.now.getTime() + 11 * 60 * 60_000)
       const n2 = await t.service.fetchDue(signal)
       const ids = t.calls.slice(before).map((u) => new URL(u).host)
-      expect(n2).toBe(7)
-      expect(new Set(ids)).toEqual(
-        new Set(['trends.google.com', 'news.google.com', 'public.api.bsky.app']),
-      )
+      expect(n2).toBe(4)
+      expect(new Set(ids)).toEqual(new Set(['rss.marketingtools.apple.com', 'api.deezer.com']))
       // Switching a source off in Settings stops it.
-      t.service.setSettings({ disabledSources: ['bluesky'] })
-      t.clock.now = new Date(t.clock.now.getTime() + 2 * 60 * 60_000)
+      t.service.setSettings({ disabledSources: ['deezer'] })
+      t.clock.now = new Date(t.clock.now.getTime() + 12 * 60 * 60_000)
       const mark = t.calls.length
       await t.service.fetchDue(signal)
-      expect(t.calls.slice(mark).some((u) => u.includes('bsky.app'))).toBe(false)
+      expect(t.calls.slice(mark).some((u) => u.includes('deezer.com'))).toBe(false)
       await t.service.rerank(signal)
-      expect(t.service.state.sources.find((s) => s.id === 'bluesky')).toMatchObject({ off: true })
+      expect(t.service.state.sources.find((s) => s.id === 'deezer')).toMatchObject({ off: true })
     } finally {
       await t.cleanup()
     }
@@ -455,7 +533,14 @@ describe('freshness loop', () => {
         regions: ['GB', 'US'],
       })
       expect(after.sources.find((s) => s.id === 'x-trends')).toMatchObject({ state: 'ok' })
-      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(true)
+      // The recorded X trends (Irish politics, football, names in the news) are all news:
+      // none of it reaches the feed.
+      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(
+        false,
+      )
+      const fromX = t.service.state.filtered!.filter((f) => f.source === 'x-trends')
+      expect(fromX.map((f) => f.text)).toEqual(expect.arrayContaining(['the minister']))
+      expect(after.topics.some((x) => /minister|arsenal|far right/.test(x.text))).toBe(false)
       expect(after.credits.map((c) => c.url)).toContain('https://tokchart.com/')
     } finally {
       await t.cleanup()
@@ -470,10 +555,11 @@ describe('freshness loop', () => {
       expect(all.region).toBe('ALL')
       expect(all.regions.map((r) => r.code)).toEqual(['ALL', 'IE', 'GB', 'US'])
       expect(all.topics.every((x) => x.lifecycle)).toBe(true)
-      expect(all.topics.some((x) => /minister|election|gaza/.test(x.text))).toBe(false)
+      expect(all.topics.some((x) => /minister|election|gaza|died/.test(x.text))).toBe(false)
       const ie = t.service.summary({ region: 'ie' })
       expect(ie.region).toBe('IE')
-      expect(ie.topics.map((x) => x.text)).toContain('wales vs japan')
+      expect(ie.topics.map((x) => x.text)).toContain('late late toy show outfits')
+      expect(ie.topics.map((x) => x.text)).not.toContain('bake off showstopper recipe')
       expect(t.service.summary({ region: 'zz' }).region).toBe('ALL')
       const gaming = t.service.summary({ niche: 'gaming' })
       expect(gaming.niche).toBe('gaming')
