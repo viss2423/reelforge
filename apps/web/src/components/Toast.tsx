@@ -80,7 +80,7 @@ export function Toaster() {
           <div
             key={t.id}
             role={t.tone === 'error' ? 'alert' : 'status'}
-            className="animate-fade-in pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-xl border border-line bg-surface-3 p-3 shadow-pop"
+            className="animate-rise pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-2xl bg-surface p-3.5 shadow-pop dark:bg-surface-3"
           >
             <Icon
               size={20}

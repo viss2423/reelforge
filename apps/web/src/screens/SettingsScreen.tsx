@@ -35,10 +35,10 @@ import { cn } from '@/lib/cn.ts'
 import { connectionLabel, deviceLabels, notBackSincePairing } from '@/lib/devices.ts'
 import { formatBytes, formatRelative } from '@/lib/format.ts'
 import { nicheLabel, platformLabel, sourceLabel, sourceStatusText } from '@/lib/trends.ts'
-import { AppFrame, SectionTitle } from './AppFrame.tsx'
+import { AppFrame } from './AppFrame.tsx'
 import { AssistLog } from './settings/AssistLog.tsx'
 import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
-import { Card, Row, Switch } from './settings/kit.tsx'
+import { Card, Row, SectionLabel, Switch } from './settings/kit.tsx'
 
 /**
  * Settings, grouped into calm cards: look, this app, devices, your computer and content
@@ -49,7 +49,7 @@ export function SettingsScreen() {
   const [advanced, setAdvanced] = useState(false)
   return (
     <AppFrame title="Settings">
-      <div className="mx-auto grid max-w-5xl grid-cols-1 gap-x-8 lg:grid-cols-2">
+      <div className="mx-auto grid max-w-5xl grid-cols-1 gap-x-10 lg:grid-cols-2">
         <div className="min-w-0">
           <Appearance />
           <Install />
@@ -62,13 +62,13 @@ export function SettingsScreen() {
           <Content />
         </div>
       </div>
-      <div className="mx-auto mt-8 max-w-5xl">
+      <div className="mx-auto mt-10 max-w-5xl">
         <button
           type="button"
           aria-expanded={advanced}
           aria-controls="settings-advanced"
           onClick={() => setAdvanced((v) => !v)}
-          className="flex h-12 w-full items-center justify-between rounded-xl border border-line bg-surface px-4 font-medium hover:bg-surface-2"
+          className="pressable flex h-14 w-full items-center justify-between rounded-card bg-surface px-4 font-medium shadow-card hover:bg-surface-2"
         >
           Advanced
           <ChevronDown
@@ -80,7 +80,7 @@ export function SettingsScreen() {
         {advanced && (
           <div
             id="settings-advanced"
-            className="animate-rise grid grid-cols-1 gap-x-8 lg:grid-cols-2"
+            className="animate-rise grid grid-cols-1 gap-x-10 lg:grid-cols-2"
           >
             <div className="min-w-0">
               <TrendsAdvanced />
@@ -99,57 +99,60 @@ export function SettingsScreen() {
 }
 
 const DASH = '—'
+/** Devices listed before "Show all". */
+const DEVICES_SHOWN = 3
 
 function Appearance() {
   const pref = useThemePref()
   return (
     <>
-      <SectionTitle>Look</SectionTitle>
-      <SegmentedControl<ThemePref>
-        label="Theme"
-        value={pref}
-        onChange={setThemePref}
-        options={[
-          {
-            value: 'dark',
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <Moon size={15} aria-hidden /> Dark
-              </span>
-            ),
-          },
-          {
-            value: 'light',
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <Sun size={15} aria-hidden /> Light
-              </span>
-            ),
-          },
-          {
-            value: 'system',
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <Monitor size={15} aria-hidden /> Auto
-              </span>
-            ),
-          },
-        ]}
-      />
+      <SectionLabel>Appearance</SectionLabel>
+      <Card className="p-1.5">
+        <SegmentedControl<ThemePref>
+          label="Theme"
+          value={pref}
+          onChange={setThemePref}
+          options={[
+            {
+              value: 'dark',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Moon size={15} aria-hidden /> Dark
+                </span>
+              ),
+            },
+            {
+              value: 'light',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Sun size={15} aria-hidden /> Light
+                </span>
+              ),
+            },
+            {
+              value: 'system',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Monitor size={15} aria-hidden /> Auto
+                </span>
+              ),
+            },
+          ]}
+        />
+      </Card>
     </>
   )
 }
 
+/** Install prompt; nothing once the app is installed (About then says so). */
 function Install() {
   const state = useInstallState()
-  if (state === 'unsupported') return null
+  if (state === 'unsupported' || state === 'installed') return null
   return (
     <>
-      <SectionTitle>App</SectionTitle>
+      <SectionLabel>App</SectionLabel>
       <Card>
-        {state === 'installed' ? (
-          <Row label="Installed" hint="ReelForge is on this device" />
-        ) : state === 'available' ? (
+        {state === 'available' ? (
           <Row label="Install the app" hint="Full screen, works like a native app">
             <Button
               size="sm"
@@ -187,9 +190,14 @@ function Devices() {
     auth.clear()
     void navigate('/pair', { replace: true })
   }
+  const [all, setAll] = useState(false)
+  const isMine = (d: { id: string; current?: boolean | undefined }) => d.current ?? d.id === me
+  // This device first, then the rest as the host lists them; long lists fold after a few.
+  const list = (devices.data ?? []).toSorted((a, b) => Number(isMine(b)) - Number(isMine(a)))
+  const shown = all ? list : list.slice(0, DEVICES_SHOWN)
   return (
     <>
-      <SectionTitle>Devices</SectionTitle>
+      <SectionLabel>Devices</SectionLabel>
       <Card>
         {devices.isPending ? (
           <div className="p-4">
@@ -198,17 +206,17 @@ function Devices() {
         ) : devices.isError ? (
           <p className="p-4 text-small text-danger">{devices.error.message}</p>
         ) : (
-          devices.data.map((d) => {
-            const current = d.current ?? d.id === me
+          shown.map((d) => {
+            const current = isMine(d)
             const name = labels.get(d.id) ?? d.name
             return (
-              <div key={d.id} className="flex min-h-12 items-center gap-3 px-4 py-2.5">
-                <Smartphone
-                  size={20}
-                  strokeWidth={1.75}
-                  className="shrink-0 text-muted"
+              <div key={d.id} className="flex min-h-14 items-center gap-3 px-4 py-3">
+                <span
                   aria-hidden
-                />
+                  className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-muted"
+                >
+                  <Smartphone size={18} strokeWidth={1.75} />
+                </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate" data-testid="device-name">
                     {name}
@@ -256,27 +264,38 @@ function Devices() {
             )
           })
         )}
+        {list.length > DEVICES_SHOWN && (
+          <button
+            type="button"
+            aria-expanded={all}
+            onClick={() => setAll((v) => !v)}
+            className="flex min-h-12 items-center gap-2 px-4 text-left text-small font-medium text-accent hover:bg-surface-2"
+          >
+            {all ? 'Show fewer' : `Show all ${list.length} devices`}
+            <ChevronDown
+              size={16}
+              aria-hidden
+              className={cn('transition-transform duration-200', all && 'rotate-180')}
+            />
+          </button>
+        )}
       </Card>
       <Card className="mt-3">
-        <Row
-          label="Connection check"
-          hint="Tests this device's connection to your computer and explains any fix"
-        >
+        <Row label="Connection check" hint="Tests the link to your computer and explains any fix">
           <Button
             size="sm"
             variant="secondary"
+            pill
             icon={<Activity size={15} />}
             onClick={() => void navigate('/connection')}
           >
             Run
           </Button>
         </Row>
-      </Card>
-      <Card className="mt-3">
         <button
           type="button"
           onClick={signOut}
-          className="flex min-h-12 items-center gap-3 px-4 text-left text-danger hover:bg-surface-2"
+          className="flex min-h-14 items-center gap-3 px-4 text-left text-danger hover:bg-surface-2"
         >
           <LogOut size={18} strokeWidth={1.75} aria-hidden />
           Forget this device
@@ -301,7 +320,7 @@ function Host() {
   const encoders = useEncoders()
   return (
     <>
-      <SectionTitle>Your computer</SectionTitle>
+      <SectionLabel>Your computer</SectionLabel>
       <Card>
         {sys.isPending ? (
           <div className="flex flex-col gap-2 p-4">
@@ -336,7 +355,7 @@ function Content() {
   const t = trends.data
   return (
     <>
-      <SectionTitle>Content</SectionTitle>
+      <SectionLabel>Content</SectionLabel>
       <Card>
         <Row
           label="Templates & effects"
@@ -399,7 +418,7 @@ function TrendsAdvanced() {
   const autoPublish = t?.settings.autoPublish ?? false
   return (
     <>
-      <SectionTitle>Trends</SectionTitle>
+      <SectionLabel>Trends</SectionLabel>
       <Card>
         {trends.isPending ? (
           <div className="p-4">
@@ -449,7 +468,7 @@ function TrendsAdvanced() {
                         {sourceStatusText(s)}
                       </span>
                       {s.terms && (s.optIn || s.state !== 'ok') && (
-                        <span className="pl-4 text-small text-subtle">{s.terms}</span>
+                        <span className="pl-4 text-small text-muted">{s.terms}</span>
                       )}
                     </span>
                     <SourceSwitch source={s} settings={t.settings} />
@@ -550,10 +569,8 @@ function NichePicker({
                   )
                 }
                 className={cn(
-                  'h-8 rounded-md border px-3 text-small font-medium transition-colors duration-150',
-                  on
-                    ? 'border-accent bg-accent-soft text-fg'
-                    : 'border-line bg-surface-2 text-muted hover:text-fg',
+                  'pressable h-9 rounded-full px-4 text-small font-medium',
+                  on ? 'bg-fg text-canvas' : 'bg-surface-2 text-muted hover:text-fg',
                 )}
               >
                 {nicheLabel(n)}
@@ -574,7 +591,7 @@ function Diagnostics() {
   const idx = packs.data?.index
   return (
     <>
-      <SectionTitle>Diagnostics</SectionTitle>
+      <SectionLabel>Diagnostics</SectionLabel>
       <Card>
         <Row label="CPU">{s?.cpu ? `${s.cpu.model} · ${s.cpu.threads} threads` : DASH}</Row>
         <Row label="GPU">{s?.gpu ?? DASH}</Row>
@@ -623,7 +640,7 @@ function Diagnostics() {
 function HostProfile({ host }: { host: NonNullable<SystemInfo['host']> }) {
   return (
     <>
-      <SectionTitle>Host profile</SectionTitle>
+      <SectionLabel>Host profile</SectionLabel>
       <Card>
         {host.choices.map((c) => (
           <Row
@@ -657,7 +674,7 @@ function Storage() {
   }, [])
   return (
     <>
-      <SectionTitle>This device</SectionTitle>
+      <SectionLabel>This device</SectionLabel>
       <Card>
         <Row label="App cache" hint="Media and exports stay on your computer">
           {estimate?.usage !== undefined ? formatBytes(estimate.usage) : DASH}
@@ -670,8 +687,9 @@ function Storage() {
 function About() {
   const health = useHealth()
   const server = health.data?.build
+  const installed = useInstallState() === 'installed'
   return (
-    <p className="mt-8 text-center text-small text-muted" data-testid="about-version">
+    <p className="mt-10 text-center text-small text-muted" data-testid="about-version">
       ReelForge {__APP_VERSION__} · {buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
       {health.data?.version && health.data.version !== __APP_VERSION__
         ? ` · server ${health.data.version}`
@@ -680,7 +698,8 @@ function About() {
         ? ` · server ${buildLabel(server.sha, server.date)}`
         : ''}
       <br />
-      Open source and self-hosted: your videos never leave your computer.
+      {installed && 'Installed on this device · '}Open source and self-hosted: your videos never
+      leave your computer.
     </p>
   )
 }
