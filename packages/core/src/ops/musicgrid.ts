@@ -149,7 +149,9 @@ export function pickMusicSection(input: SectionInput): MusicSection {
   const mean = (a: Us, b: Us) => meanOver(g.beats, energy, a, b)
   const phrases = new Set(g.phrases)
   const bars = new Set(g.bars)
-  const candidates = [0, ...g.bars].filter((t, i, a) => a.indexOf(t) === i && t + length <= duration)
+  const candidates = [0, ...g.bars].filter(
+    (t, i, a) => a.indexOf(t) === i && t + length <= duration,
+  )
   let best: MusicSection = { start: 0, end: length, score: -Infinity, on: 'start' }
   for (const t of candidates) {
     const entrance = t > 0 ? Math.max(0, mean(t, t + RISE) - mean(Math.max(0, t - RISE), t)) : 0

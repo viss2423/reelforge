@@ -118,7 +118,9 @@ function timelineGrid(
   const map = (src: readonly Us[]): Us[] =>
     src
       .map((b) =>
-        beyond && b >= clip.in ? clip.start + (b - clip.in) / clip.speed : sourceToTimeline(clip, b),
+        beyond && b >= clip.in
+          ? clip.start + (b - clip.in) / clip.speed
+          : sourceToTimeline(clip, b),
       )
       .filter((t): t is Us => t !== undefined && t >= 0 && (beyond || t < end))
       .map((t) => Math.round(t))
@@ -150,7 +152,9 @@ function bedFades(
   const duration = clip.duration
   const onBeat = beats.some((b) => Math.abs(b - start) <= ON_BEAT)
   const fadeIn =
-    start > 0 ? Math.min(onBeat ? MUSIC_FADE_IN_ON_BEAT : MUSIC_FADE_IN, Math.floor(duration / 4)) : 0
+    start > 0
+      ? Math.min(onBeat ? MUSIC_FADE_IN_ON_BEAT : MUSIC_FADE_IN, Math.floor(duration / 4))
+      : 0
   let fadeOut = Math.min(MUSIC_FADE_OUT_MAX, Math.floor(duration / 4))
   if (downbeats.length >= 2 && beats.length >= 8) {
     const g = timelineGrid(clip, beats, downbeats)
@@ -262,7 +266,8 @@ export function setMusicMix(p: Project, mix: MusicMix): string[] {
       c.audio.volume = v
       c.audio.muted = v === 0
     }
-    if (changed) changes.push(v === 0 ? 'Original sound off' : `Original sound ${Math.round(v * 100)} %`)
+    if (changed)
+      changes.push(v === 0 ? 'Original sound off' : `Original sound ${Math.round(v * 100)} %`)
   }
   return [...new Set(changes)]
 }
@@ -306,7 +311,10 @@ export function startMusicFrom(
   at = Math.round(clamp(at, 0, Math.max(0, total - span)))
   bed.in = at
   // The song may be too short for the reel from here: the bed shrinks to what is left.
-  bed.duration = Math.max(minClipDuration(p.settings.fps), Math.min(bed.duration, Math.floor((total - at) / bed.speed)))
+  bed.duration = Math.max(
+    minClipDuration(p.settings.fps),
+    Math.min(bed.duration, Math.floor((total - at) / bed.speed)),
+  )
   const fades = bedFades(bed, beats, downbeats)
   bed.audio.fadeIn = fades.fadeIn
   bed.audio.fadeOut = fades.fadeOut

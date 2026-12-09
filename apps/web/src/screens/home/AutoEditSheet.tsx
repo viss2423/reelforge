@@ -4,7 +4,7 @@
  * edit as soon as the clips have landed. Opened with `?autoedit=1&topic=…&vibe=…` from the
  * trends screen.
  */
-import type { Asset } from '@reelforge/core'
+import type { Asset, MusicMood } from '@reelforge/core'
 import {
   Check,
   ChevronDown,
@@ -25,6 +25,7 @@ import { toast } from '@/components/Toast.tsx'
 import { TARGETS, type TargetSeconds } from '@/editor/panels/ai/autoedit/flow.ts'
 import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
+import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { enqueueUploads } from '@/state/uploads.ts'
@@ -57,6 +58,9 @@ export function AutoEditSheet({
   const [vibe, setVibe] = useState<string>(vibeById(prefill?.vibe).id)
   const [topic, setTopic] = useState(prefill?.topic ?? '')
   const [extras, setExtras] = useState(false)
+  const [mood, setMood] = useState<string>('')
+  const [startFrom, setStartFrom] = useState<'drop' | 'start'>('drop')
+  const [beatSync, setBeatSync] = useState(true)
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])
@@ -72,6 +76,13 @@ export function AutoEditSheet({
         target: Number(target) as TargetSeconds,
         vibe,
         ...(topic.trim() ? { topic: topic.trim() } : {}),
+        music: {
+          ...(!music && MOOD_OPTIONS.some((m) => m.value === mood)
+            ? { mood: mood as MusicMood }
+            : {}),
+          start: startFrom,
+          beatSync,
+        },
       })
       // Clips first (pick order = main track order), then the song onto the audio track.
       enqueueUploads(music ? [...clips, music] : clips, {
@@ -239,6 +250,46 @@ export function AutoEditSheet({
                       onChange={(e) => setTopic(e.target.value)}
                       className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
                     />
+                  </label>
+                  {!music && (
+                    <label className="flex flex-col gap-1.5 text-small font-medium">
+                      Music mood
+                      <select
+                        data-testid="autoedit-music-mood"
+                        value={mood}
+                        onChange={(e) => setMood(e.target.value)}
+                        className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                      >
+                        <option value="">Match the style</option>
+                        {MOOD_OPTIONS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="flex flex-col gap-1.5 text-small font-medium">
+                    Song starts
+                    <select
+                      data-testid="autoedit-music-start"
+                      value={startFrom}
+                      onChange={(e) => setStartFrom(e.target.value === 'start' ? 'start' : 'drop')}
+                      className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                    >
+                      <option value="drop">At the drop / chorus</option>
+                      <option value="start">From the beginning</option>
+                    </select>
+                  </label>
+                  <label className="flex min-h-11 items-center gap-3 text-small font-medium">
+                    <input
+                      type="checkbox"
+                      data-testid="autoedit-beat-sync"
+                      checked={beatSync}
+                      onChange={(e) => setBeatSync(e.target.checked)}
+                      className="size-5 accent-accent"
+                    />
+                    Cut on the beat
                   </label>
                 </div>
               )}

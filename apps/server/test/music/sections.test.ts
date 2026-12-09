@@ -5,6 +5,7 @@ import {
   EnergyEnvelope,
   findBestSection,
   normalizeEnvelope,
+  phraseStarts,
   trackEnergy,
 } from '../../src/music/sections.ts'
 import { rng } from '../ai/helpers.ts'
@@ -95,6 +96,28 @@ describe('findBestSection', () => {
     const r = findBestSection(env, { length: s(10), candidates: [s(55), s(70)] })
     // No usable candidate → falls back to the free search.
     expect(Math.abs(r.start - s(12))).toBeLessThanOrEqual(s(0.5))
+  })
+})
+
+describe('phraseStarts', () => {
+  it('finds 4-bar phrases aligned to the section changes and prefers them as starts', () => {
+    // 120 BPM: a bar is 2 s, a phrase 8 s. Sections change every 16 s.
+    const layout = [
+      [16, 0.05],
+      [16, 0.25],
+      [16, 0.8],
+      [16, 0.25],
+      [16, 0.8],
+    ] as const
+    const env = envelopeOf(song(layout, 3))
+    const beats = Array.from({ length: 160 }, (_, i) => s(i * 0.5))
+    const downbeats = beats.filter((_, i) => i % 4 === 0)
+    const phrases = phraseStarts(env, beats, downbeats)
+    expect(phrases).toContain(s(16))
+    expect(phrases).toContain(s(32))
+    expect(phrases).not.toContain(s(2))
+    const r = findBestSection(env, { length: s(12), candidates: downbeats, phrases })
+    expect(r.start).toBe(s(32))
   })
 })
 
