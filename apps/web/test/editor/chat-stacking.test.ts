@@ -65,7 +65,9 @@ const library = (): MusicPort => ({
   suggest: vi.fn<MusicPort['suggest']>(async () => [
     { id: 'lib-1', title: 'Other song', duration: sec(40) } as never,
   ]),
-  import: async () => ({ asset: { ...song('song2'), music: { source: 'test', trackId: 'lib-1' } } as never }),
+  import: async () => ({
+    asset: { ...song('song2'), music: { source: 'test', trackId: 'lib-1' } } as never,
+  }),
 })
 
 let store: EditorStoreApi
@@ -210,8 +212,10 @@ describe('chat after Auto edit', () => {
     await ask('make it energetic')
     applyAutoEdit(store, { assets: {} }, { id: 'v2', label: 'B', duration: sec(10), plan: plan(8) })
     expect(stacked()).toEqual([])
-    expect(textSpans(project()).filter((s) => s.start < sec(1)).map((s) => s.clip.text)).toEqual([
-      'Goa diaries',
-    ])
+    expect(
+      textSpans(project())
+        .filter((s) => s.start < sec(1))
+        .map((s) => s.clip.text),
+    ).toEqual(['Goa diaries'])
   })
 })
