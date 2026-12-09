@@ -155,7 +155,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     endings: ['wait for part 2', 'follow for more', 'run it back'],
     // Loud and upper-centre, like a thumb-stopping hook.
     text: { size: 1, case: 'upper', hookY: 620, lineY: 1180, endY: 1040 },
-    grade: { contrast: 14, saturation: 6, vibrance: 20 },
+    grade: { contrast: 8, vibrance: 12, highlights: -6 },
   },
   cinematic: {
     id: 'cinematic',
@@ -301,7 +301,8 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     endings: ['run it back', 'turn it up', 'again?'],
     // Huge condensed caps dead-centre, like a hype trailer.
     text: { size: 1.12, case: 'upper', font: 'Anton', hookY: 760, lineY: 960, endY: 900 },
-    grade: { contrast: 22, saturation: 10, vibrance: 18, shadows: -8, sharpen: 20 },
+    // Punchy but clean: contrast from the shadows, highlights held back, no sharpening halos.
+    grade: { contrast: 10, saturation: 2, vibrance: 10, shadows: -6, highlights: -10 },
   },
   beatdrop: {
     id: 'beatdrop',
@@ -347,7 +348,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
       lineY: 1000,
       endY: 900,
     },
-    grade: { contrast: 18, vibrance: 14, shadows: -10, highlights: 6 },
+    grade: { contrast: 10, vibrance: 8, shadows: -8, highlights: -6 },
   },
   travel: {
     id: 'travel',
@@ -454,7 +455,8 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     phraseBars: 4,
     punchCut: 0,
     transitions: {
-      types: ['fadewhite', 'dissolve', 'hblur'],
+      // Soft blends only: a dip to white reads as a blank frame.
+      types: ['dissolve', 'hblur', 'smoothup'],
       duration: 800_000,
       every: 3,
       max: 2,
@@ -500,7 +502,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
   retro: {
     id: 'retro',
     label: 'Retro',
-    blurb: 'Film look: warm faded grade, grain, light-leak flashes, cream type',
+    blurb: 'Film look: warm faded grade, grain, soft dissolves, cream type',
     bpm: 96,
     beats: { low: [8, 4], mid: [4, 4, 8], high: [2, 4] },
     minShot: 1 * SEC,
@@ -510,7 +512,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     phraseBars: 4,
     punchCut: 0,
     transitions: {
-      types: ['fadewhite', 'fadeblack', 'dissolve'],
+      types: ['dissolve', 'fade', 'fadeblack'],
       duration: 450_000,
       every: 3,
       max: 2,
@@ -597,7 +599,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
       lineY: 1320,
       endY: 1320,
     },
-    grade: { contrast: 4, saturation: -6, sharpen: 10 },
+    grade: { contrast: 4, saturation: -6 },
   },
 }
 

@@ -26,7 +26,7 @@ import {
   type Project,
   type TextAnimation,
   type TextClip,
-  type TextStyle,
+  TextStyle,
   type TransitionType,
   type Us,
   type Word,
@@ -40,6 +40,7 @@ import { insertMediaClip } from './insert.ts'
 import { movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
 import {
   TEXT_ROLES,
+  capHeight,
   chooseTextY,
   fitText,
   focusOfAsset,
@@ -160,6 +161,8 @@ export const AUTO_TEXT_PREFIX = 'Auto edit'
 const HOOK_Y = 480
 /** Talking footage: text above the captions. */
 const SPEECH_END_Y = 640
+/** Smallest cap height (canvas px) of kicker / ending lines: reads on a 6.5" phone. */
+const SECONDARY_MIN_CAP = 44
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -489,6 +492,7 @@ export function assembleAutoEdit(
    * Creative text: the preset's font and colours, the style's casing and tracking, sized
    * and line-broken for the role (`fitText`), readable on any photo.
    */
+  let hookCap = 0
   const typeset = (
     text: string,
     role: keyof typeof TEXT_ROLES,
@@ -543,10 +547,16 @@ export function assembleAutoEdit(
         : {}),
     })
     const r = TEXT_ROLES[role]
-    const fit = fitText(shown, readable, {
-      cap: [Math.round(r.cap[0] * t.size), Math.round(r.cap[1] * t.size)],
-      maxLines: r.maxLines,
-    })
+    // Kicker and ending lines stay readable at arm's length on a phone: at least 70 % of
+    // the hook's cap height and `SECONDARY_MIN_CAP`, whatever the style's scale.
+    const k = role === 'hook' ? t.size : Math.max(t.size, 0.85)
+    const lo = Math.round(
+      role === 'hook' ? r.cap[0] * k : Math.max(r.cap[0] * k, hookCap * 0.7, SECONDARY_MIN_CAP),
+    )
+    const hi = Math.max(lo + 8, Math.round(r.cap[1] * k))
+    const fit = fitText(shown, readable, { cap: [lo, hi], maxLines: r.maxLines })
+    if (role === 'hook')
+      hookCap = capHeight({ ...TextStyle.parse(readable), fontSize: fit.fontSize })
     return {
       text: shown,
       style: {
