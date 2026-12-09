@@ -89,7 +89,7 @@ export function ShellMenu({
             'shell-pop absolute z-50 flex min-w-48 flex-col gap-0.5 rounded-2xl p-1.5 shadow-pop',
             tone === 'glass'
               ? 'bg-black/75 text-white ring-1 ring-white/10 backdrop-blur-md'
-              : 'border border-line bg-surface-2 text-fg',
+              : 'bg-surface-2 text-fg ring-1 ring-line',
             side === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2',
             align === 'end' ? 'right-0' : 'left-0',
             panelClassName,

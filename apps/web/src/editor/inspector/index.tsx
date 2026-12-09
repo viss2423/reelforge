@@ -9,6 +9,7 @@ import { formatTimecode, type Clip } from '@reelforge/core'
 import { BrainCircuit, ChevronLeft, MousePointerClick, Captions } from 'lucide-react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
+import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import {
   locateClip,
@@ -133,9 +134,15 @@ export function Inspector() {
   const clip = useSelectedClip()
   if (def) {
     return (
-      <div className="flex min-h-full flex-col">
+      // A panel that fills (the chat) gets exactly the column's height, so its composer
+      // stays in view instead of scrolling away below the fold.
+      <div className={cn('flex flex-col', def.fill ? 'h-full' : 'min-h-full')}>
         <Header title={def.title} onBack={() => closePanel()} />
-        {def.render()}
+        {def.fill ? (
+          <div className="flex min-h-0 flex-1 flex-col">{def.render()}</div>
+        ) : (
+          def.render()
+        )}
       </div>
     )
   }
