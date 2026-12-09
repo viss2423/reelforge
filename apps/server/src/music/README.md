@@ -54,14 +54,14 @@ where a chorus or drop actually begins. The import's section is chosen for the r
 
 ## 3. Music options and the edit (core `ops/music.ts`, `ops/musicgrid.ts`)
 
-| Op                              | What it does                                                                                                                |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `insertMusicClip`               | the bed at 0, replacing any other bed (a bed on a locked track is an error, never a second bed); 30 ms de-click fade-in when it enters on a beat (the drop still hits), 300 ms off the grid; fade-out from the last bar line 0.6–2.5 s before the end |
-| `swapMusic`                     | new song, same edit: replaces the bed, keeps volume / ducking, `retimeToBeats` moves every cut to the nearest new beat (extending shots when the footage allows, so the reel keeps its length) |
-| `startMusicFrom`                | `drop` (best section) / `start` / µs; markers and fades follow                                                               |
-| `setMusicMix`                   | music volume, original-sound balance, ducking                                                                                |
-| `applyMusicSetting`             | the chat's music options (`music_louder`, `music_duck`, `music_from_drop`, `music_remove`, `original_off`, …)                |
-| `musicGrids`, `pickMusicSection`, `musicEndFade` | beat / bar / phrase grids, best section for a length, bar-line fade-out                                     |
+| Op                                               | What it does                                                                                                                                                                                                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `insertMusicClip`                                | the bed at 0, replacing any other bed (a bed on a locked track is an error, never a second bed); 30 ms de-click fade-in when it enters on a beat (the drop still hits), 300 ms off the grid; fade-out from the last bar line 0.6–2.5 s before the end |
+| `swapMusic`                                      | new song, same edit: replaces the bed, keeps volume / ducking, `retimeToBeats` moves every cut to the nearest new beat (extending shots when the footage allows, so the reel keeps its length)                                                        |
+| `startMusicFrom`                                 | `drop` (best section) / `start` / µs; markers and fades follow                                                                                                                                                                                        |
+| `setMusicMix`                                    | music volume, original-sound balance, ducking                                                                                                                                                                                                         |
+| `applyMusicSetting`                              | the chat's music options (`music_louder`, `music_duck`, `music_from_drop`, `music_remove`, `original_off`, …)                                                                                                                                         |
+| `musicGrids`, `pickMusicSection`, `musicEndFade` | beat / bar / phrase grids, best section for a length, bar-line fade-out                                                                                                                                                                               |
 
 Auto edit takes a music mood independent of the visual style, volume, beat sync on/off and
 "song starts at the drop / from the beginning", returns up to 5 `musicChoices`, and "Swap song"
