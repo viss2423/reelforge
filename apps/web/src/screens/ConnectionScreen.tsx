@@ -117,11 +117,11 @@ export function ConnectionScreen() {
 
   return (
     <AppFrame title="Connection check">
-      <div className="mx-auto flex max-w-2xl flex-col gap-4 pb-8">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="mx-auto mt-2 flex max-w-2xl flex-col gap-4 pb-8">
+        <div className="flex flex-col gap-3">
           <p
             className={cn(
-              'min-w-0 flex-1 text-body font-medium',
+              'text-headline',
               !running && (problems ? 'text-danger' : warnings ? 'text-warning' : 'text-success'),
             )}
             role="status"
@@ -129,24 +129,28 @@ export function ConnectionScreen() {
           >
             {headline}
           </p>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<RefreshCw size={15} />}
-            loading={running}
-            onClick={run}
-          >
-            Run again
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<Copy size={15} />}
-            disabled={!report}
-            onClick={() => void copy()}
-          >
-            Copy report
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              pill
+              variant="secondary"
+              icon={<RefreshCw size={15} />}
+              loading={running}
+              onClick={run}
+            >
+              Run again
+            </Button>
+            <Button
+              size="sm"
+              pill
+              variant="secondary"
+              icon={<Copy size={15} />}
+              disabled={!report}
+              onClick={() => void copy()}
+            >
+              Copy report
+            </Button>
+          </div>
         </div>
 
         <Card>
@@ -159,7 +163,7 @@ export function ConnectionScreen() {
         </Card>
 
         {report && (
-          <details className="rounded-xl border border-line bg-surface text-small">
+          <details className="rounded-card bg-surface text-small shadow-card">
             <summary className="flex min-h-12 cursor-pointer items-center px-4 font-medium">
               Show report
             </summary>
@@ -167,7 +171,7 @@ export function ConnectionScreen() {
               readOnly
               aria-label="Connection report"
               value={formatReport(report)}
-              className="block h-64 w-full resize-y border-t border-line bg-surface-2 p-3 font-mono text-xs text-fg"
+              className="block h-64 w-full resize-y bg-surface-2 p-4 font-mono text-xs text-fg"
             />
           </details>
         )}
@@ -188,7 +192,7 @@ function ResultRow({ result: r }: { result: CheckResult }) {
   const Icon = ICON[r.status]
   const showFix = r.fix && (r.status === 'fail' || r.status === 'warn')
   return (
-    <div className="flex gap-3 px-4 py-3" data-testid={`check-${r.id}`} data-status={r.status}>
+    <div className="flex gap-3 px-4 py-3.5" data-testid={`check-${r.id}`} data-status={r.status}>
       <Icon size={20} className={cn('mt-0.5 shrink-0', TONE[r.status])} aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="font-medium">
@@ -197,7 +201,7 @@ function ResultRow({ result: r }: { result: CheckResult }) {
         </p>
         <p className="text-small break-words text-muted">{r.summary}</p>
         {showFix && r.fix && (
-          <div className="mt-2 rounded-lg bg-surface-2 p-3 text-small">
+          <div className="mt-3 rounded-xl bg-surface-2 p-3.5 text-small">
             <p className="mb-1 font-medium">How to fix</p>
             <ol className="flex list-decimal flex-col gap-1 pl-5">
               {r.fix.steps.map((s) => (

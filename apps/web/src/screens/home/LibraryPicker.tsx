@@ -135,7 +135,7 @@ export function LibraryPicker({
       }
     >
       <div className="flex flex-col gap-3" data-testid="library-picker">
-        <label className="flex h-11 items-center gap-2 rounded-md border border-line-strong bg-surface-2 px-3 focus-within:border-accent">
+        <label className="flex h-11 items-center gap-2 rounded-xl border border-transparent bg-surface-2 px-3 focus-within:border-accent">
           <Search size={16} aria-hidden className="shrink-0 text-muted" />
           <input
             value={query}
