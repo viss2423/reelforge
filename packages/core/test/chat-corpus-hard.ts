@@ -33,6 +33,7 @@ export type HardCategory =
   | 'correction'
   | 'undo'
   | 'audio'
+  | 'existing'
 
 export interface HardChatCase extends ChatCase {
   category: HardCategory
@@ -220,7 +221,7 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: 'change the font to comic sans', expect: [] },
     { q: 'post it to tiktok', expect: [] },
     { q: 'make the captions yellow', expect: [] },
-    { q: 'add a transition between the clips', expect: [] },
+    { q: 'add a glitch transition between clip 2 and 3', expect: [] },
     { q: 'put my logo in the corner', expect: [] },
     { q: 'turn the volume down on clip 2', expect: [] },
     { q: 'extend the 3rd clip by 2 seconds', expect: [] },
@@ -348,6 +349,32 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
       q: 'add captions but keep the pauses',
       expect: ['captions'],
       forbid: ['silences'],
+    },
+  ]),
+  ...c('existing', [
+    { q: 'add a transition between the clips', expect: ['transitions'] },
+    { q: 'change the text it added', expect: ['edit_text'], forbid: ['add_text'] },
+    { q: 'change the text to Goa 2026', expect: ['edit_text'], forbid: ['add_text'] },
+    { q: 'chnage the titel to day 1 in goa', expect: ['edit_text'], forbid: ['add_text'] },
+    { q: 'the title should say Weekend in Goa', expect: ['edit_text'], forbid: ['add_text'] },
+    { q: 'the song you picked is bad', expect: ['music'], forbid: ['music_louder'] },
+    { q: 'i hate this song, use another one', expect: ['music'] },
+    { q: 'less transitions', expect: ['transitions'] },
+    { q: 'too many transitions bro', expect: ['transitions'] },
+    { q: 'no transitions, just hard cuts', expect: ['transitions'] },
+    { q: 'add some smooth transitions', expect: ['transitions'] },
+    { q: 'undo the zoom on pic 3', expect: ['remove_zoom'], forbid: ['zoom', 'undo'] },
+    { q: 'remove the zoom', expect: ['remove_zoom'], forbid: ['zoom'] },
+    { q: 'stop zooming on the photos', expect: ['remove_zoom'], forbid: ['zoom'] },
+    { q: 'the zoom is too much, makes me dizzy', expect: ['remove_zoom'], forbid: ['zoom'] },
+    {
+      q: 'remove the transitions and make it brighter',
+      expect: ['transitions', 'brighter'],
+    },
+    {
+      q: 'change the title to Goa diaries and make the music quieter',
+      expect: ['edit_text', 'music_quieter'],
+      forbid: ['music'],
     },
   ]),
 ]
