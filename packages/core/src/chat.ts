@@ -1661,6 +1661,23 @@ export function resolveReferences(text: string, previous: readonly ChatIntent[])
   return text.replace(THAT_CLIP, index! < 0 ? 'the last clip' : `clip ${index}`)
 }
 
+/**
+ * A model's one-clip speed on a request that names no clip ("slo mo", "speed it up") is
+ * the whole reel's speed: with no clip named, a clip intent would pick one at random.
+ */
+export function speedOfNoClip(intents: readonly ChatIntent[], text: string): ChatIntent[] {
+  const q = ` ${normalizeRequest(text)} `
+  if (CLIP_MENTION.test(q) || CLIP_REF.test(q) || THAT_CLIP.test(text)) return [...intents]
+  return intents.map((i) =>
+    i.kind === 'clipSpeed'
+      ? {
+          kind: 'edit',
+          action: { op: 'speed', factor: i.factor, ...(i.relative ? { relative: true } : {}) },
+        }
+      : i,
+  )
+}
+
 /** The intents with "more" / "less" resolved against the previous turn's intents. */
 export function resolveFollowUp(
   intent: 'more' | 'less',
