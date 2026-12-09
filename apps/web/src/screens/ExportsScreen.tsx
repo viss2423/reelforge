@@ -1,5 +1,5 @@
 import type { Job } from '@reelforge/core'
-import { ChevronDown, CircleAlert, Film } from 'lucide-react'
+import { ChevronDown, CircleAlert, CloudOff, Film } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -25,18 +25,22 @@ export function ExportsScreen() {
 
   return (
     <AppFrame title="Exports">
-      <div className="mx-auto mt-2 max-w-3xl">
+      <div className="mx-auto mt-2 max-w-2xl">
         {jobs.isPending ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-20 w-full rounded-xl" />
+              <Skeleton key={i} className="h-[88px] w-full rounded-card" />
             ))}
           </div>
         ) : jobs.isError ? (
           <EmptyState
+            tone="danger"
+            icon={<CloudOff />}
             title="Couldn't load exports"
             description={jobs.error.message}
-            action={<Button onClick={() => void jobs.refetch()}>Retry</Button>}
+            action={<Button pill onClick={() => void jobs.refetch()}>
+                Try again
+              </Button>}
           />
         ) : jobs.data.length === 0 ? (
           <EmptyState
@@ -46,14 +50,14 @@ export function ExportsScreen() {
             action={
               <Link
                 to="/"
-                className="inline-flex h-11 items-center rounded-xl bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
+                className="pressable inline-flex h-11 items-center rounded-full bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
               >
                 New project
               </Link>
             }
           />
         ) : (
-          <ul className="flex flex-col gap-2" data-testid="exports">
+          <ul className="flex flex-col gap-3" data-testid="exports">
             {jobs.data.map((j) => (
               <ExportRow
                 key={j.id}
@@ -90,7 +94,7 @@ const outputInfo = (job: Job): { size?: number; duration?: number } => {
 function Thumb({ project }: { project: ProjectSummary | undefined }) {
   const [failed, setFailed] = useState(false)
   return (
-    <span className="relative block aspect-[9/16] w-10 shrink-0 overflow-hidden rounded-sm bg-surface-2">
+    <span className="relative block aspect-[9/16] w-11 shrink-0 overflow-hidden rounded-md bg-surface-2">
       {project?.thumbAssetId && !failed ? (
         <img
           src={api.posterUrl(project.thumbAssetId)}
@@ -130,8 +134,7 @@ function ExportRow({
   return (
     <li
       className={cn(
-        'overflow-hidden rounded-xl border border-line bg-surface transition-colors duration-150',
-        expanded && 'bg-surface-2',
+        'overflow-hidden rounded-card bg-surface shadow-card',
       )}
       data-status={job.status}
     >
@@ -140,7 +143,7 @@ function ExportRow({
         onClick={onToggle}
         disabled={!done}
         aria-expanded={done ? expanded : undefined}
-        className="flex w-full items-center gap-3 p-3 text-left"
+        className="flex w-full items-center gap-3.5 p-3 pr-4 text-left"
       >
         <Thumb project={project} />
         <span className="min-w-0 flex-1">
@@ -166,7 +169,7 @@ function ExportRow({
         )}
       </button>
       {active && (
-        <div className="px-3 pb-3">
+        <div className="px-4 pb-4">
           <ExportProgress job={job} />
         </div>
       )}
@@ -177,8 +180,8 @@ function ExportRow({
         </p>
       )}
       {done && expanded && (
-        <div className="animate-rise flex flex-col gap-3 px-3 pb-3 sm:flex-row sm:items-end">
-          <ExportPlayer job={job} className="max-h-[60vh] rounded-md sm:w-56" />
+        <div className="animate-rise flex flex-col gap-4 px-3 pb-4 sm:flex-row sm:items-end">
+          <ExportPlayer job={job} className="max-h-[56vh] rounded-xl sm:w-56" />
           <ExportActions job={job} projectName={project?.name} />
         </div>
       )}

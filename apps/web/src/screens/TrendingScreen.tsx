@@ -17,6 +17,7 @@ import {
   Play,
   RefreshCw,
   Clapperboard,
+  CloudOff,
   TriangleAlert,
   TrendingUp,
 } from 'lucide-react'
@@ -182,7 +183,7 @@ export function TrendingScreen() {
               aria-controls="trend-sources-legend"
               onClick={() => setLegend((v) => !v)}
               className={cn(
-                'flex h-8 items-center gap-1.5 rounded-md px-2 text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
+                'pressable flex h-9 items-center gap-1.5 rounded-full px-3 text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
                 t.stale && !busy && 'text-warning',
               )}
             >
@@ -216,16 +217,20 @@ export function TrendingScreen() {
           {pull >= PULL_THRESHOLD ? 'Release to refresh' : pull > 0 ? 'Pull to refresh' : ''}
         </div>
         {trends.isPending ? (
-          <div className="mt-4 flex flex-col gap-3">
+          <div className="mt-6 flex flex-col gap-2">
             {[0, 1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-12 w-full rounded-lg" />
+              <Skeleton key={i} className="h-16 w-full rounded-xl" />
             ))}
           </div>
         ) : trends.isError ? (
           <EmptyState
+            tone="danger"
+            icon={<CloudOff />}
             title="Couldn't load trends"
             description={trends.error.message}
-            action={<Button onClick={() => void trends.refetch()}>Retry</Button>}
+            action={<Button pill onClick={() => void trends.refetch()}>
+                Try again
+              </Button>}
           />
         ) : !t || !updatedAt ? (
           <EmptyState
@@ -268,7 +273,7 @@ function SourcesLegend({ trends }: { trends: Trends }) {
       id="trend-sources-legend"
       data-testid="trend-sources-legend"
       aria-label="Sources"
-      className="animate-rise mt-2 flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3 text-small text-muted"
+      className="animate-rise mt-3 flex flex-wrap gap-x-4 gap-y-2 rounded-card bg-surface px-4 py-3 text-small text-muted shadow-card"
     >
       {trends.sources
         .filter((s) => s.state === 'ok')
@@ -283,11 +288,14 @@ function SourcesLegend({ trends }: { trends: Trends }) {
 }
 
 /** Where a topic was seen, in words ("Google Trends · Reddit +1"), never unexplained dots. */
-function SourceDots({ ids }: { ids: readonly string[] }) {
+function SourceDots({ ids, className }: { ids: readonly string[]; className?: string }) {
   if (ids.length === 0) return null
   const names = ids.map(sourceLabel)
   return (
-    <span className="truncate text-small font-normal text-muted" title={names.join(', ')}>
+    <span
+      className={cn('truncate text-small font-normal text-muted', className)}
+      title={names.join(', ')}
+    >
       {names.slice(0, 2).join(' · ')}
       {names.length > 2 && ` +${names.length - 2}`}
     </span>
@@ -331,25 +339,25 @@ function TrendingContent({
   return (
     <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
       <section className="min-w-0 lg:order-1 lg:row-span-2">
-        <SectionTitle className="mt-4">Top topics</SectionTitle>
+        <SectionTitle className="mt-6">Top topics</SectionTitle>
         <ol
-          className="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface"
+          className="flex flex-col overflow-hidden rounded-card bg-surface shadow-card [&>*+*]:hairline-t"
           data-testid="trend-topics"
         >
           {top.map((s, i) => (
             <li
               key={s.text}
-              className="flex items-center gap-1 pr-2 transition-colors duration-100 hover:bg-surface-2"
+              className="flex items-center gap-0.5 pr-2.5 transition-colors duration-100 hover:bg-surface-2"
             >
               <button
                 type="button"
                 aria-label={`Reel idea for ${s.text}`}
                 onClick={() => onTopic(s.text)}
-                className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pl-3 text-left"
+                className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left"
               >
                 <span
                   aria-hidden
-                  className="w-6 shrink-0 text-center text-small text-muted tabular-nums"
+                  className="w-5 shrink-0 text-small font-medium text-subtle tabular-nums"
                 >
                   {i + 1}
                 </span>
@@ -357,10 +365,10 @@ function TrendingContent({
                     row had no room left for it beside the lifecycle badge. */}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-medium">{displayTitle(s.text)}</span>
-                  <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5 empty:hidden">
                     <LifecycleBadge item={s} />
                     <PlatformBadge item={s} />
-                    <SourceDots ids={s.sources} />
+                    <SourceDots ids={s.sources} className="hidden sm:inline" />
                   </span>
                 </span>
               </button>
@@ -374,10 +382,10 @@ function TrendingContent({
                 aria-label={`Make a reel about ${s.text}`}
                 title="Make this reel"
                 onClick={() => make(s.text)}
-                className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3 sm:px-2.5"
+                className="pressable ml-1 flex h-9 shrink-0 items-center gap-1 rounded-full bg-surface-2 px-2.5 text-small font-medium text-fg hover:bg-surface-3 sm:px-3.5"
               >
                 <span className="hidden sm:inline">Make</span>
-                <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden className="text-muted" />
+                <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden />
               </button>
             </li>
           ))}
@@ -393,13 +401,13 @@ function TrendingContent({
                   type="button"
                   aria-expanded={allChips}
                   onClick={() => setAllChips((v) => !v)}
-                  className="-mr-2 h-8 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
+                  className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-accent hover:bg-surface-2"
                 >
                   {allChips ? 'Show less' : `Show all (${chips.length})`}
                 </button>
               )
             }
-            className="mt-8 lg:mt-4"
+            className="mt-8 lg:mt-6"
           >
             More topics
           </SectionTitle>
@@ -410,7 +418,7 @@ function TrendingContent({
                   type="button"
                   aria-label={`Reel idea for ${s.text}`}
                   onClick={() => onTopic(s.text)}
-                  className="flex h-9 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3 text-left text-small font-medium transition-colors duration-100 hover:bg-surface-3"
+                  className="pressable flex h-10 max-w-full items-center gap-1.5 rounded-full bg-surface px-4 text-left text-small font-medium shadow-card hover:bg-surface-2"
                 >
                   {s.format && (
                     <Clapperboard size={14} aria-hidden className="shrink-0 text-muted" />
@@ -440,7 +448,7 @@ function TrendingContent({
                     type="button"
                     aria-expanded={allTags}
                     onClick={() => setAllTags((v) => !v)}
-                    className="h-8 rounded-md px-2 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
+                    className="pressable flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
                   >
                     {allTags ? 'Less' : `All ${trends.hashtags.length}`}
                   </button>
@@ -450,7 +458,7 @@ function TrendingContent({
                   onClick={() =>
                     void copy(trends.hashtags.map((h) => `#${h}`).join(' '), 'Hashtags')
                   }
-                  className="-mr-2 flex h-8 items-center gap-1.5 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
+                  className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-accent hover:bg-surface-2"
                 >
                   <Copy size={14} aria-hidden /> Copy all
                 </button>
@@ -465,7 +473,7 @@ function TrendingContent({
                 <button
                   type="button"
                   aria-label={`Copy #${h}`}
-                  className="flex h-9 items-center gap-0.5 rounded-md bg-surface-2 px-3 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
+                  className="pressable flex h-10 items-center gap-0.5 rounded-full bg-surface px-4 text-small font-medium text-fg shadow-card hover:bg-surface-2"
                   onClick={() => void copy(`#${h}`, `#${h}`)}
                 >
                   <Hash size={13} aria-hidden className="text-muted" />
@@ -492,7 +500,7 @@ function TrendingContent({
                 aria-expanded={showHidden}
                 aria-controls="trend-hidden-topics"
                 onClick={() => setShowHidden((v) => !v)}
-                className="-mr-2 h-8 rounded-md px-2 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
+                className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
               >
                 {showHidden ? 'Less' : `Show (${hidden.length})`}
               </button>
@@ -512,7 +520,7 @@ function TrendingContent({
                     type="button"
                     aria-label={`Show ${displayTitle(h)} again`}
                     onClick={() => onVote(h, 'clear')}
-                    className="flex h-9 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3 text-left text-small font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
+                    className="pressable flex h-10 max-w-full items-center gap-1.5 rounded-full bg-surface px-4 text-left text-small font-medium shadow-card hover:bg-surface-2 text-muted hover:text-fg"
                   >
                     <Eye size={14} aria-hidden className="shrink-0" />
                     <span className="truncate">{displayTitle(h)}</span>
@@ -590,7 +598,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
   const player = usePreviewPlayer()
   return (
     <ul
-      className="no-scrollbar -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 md:-mx-6 md:scroll-px-6 md:px-6"
+      className="no-scrollbar -mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pb-1 md:-mx-8 md:scroll-px-8 md:px-8"
       data-testid="trend-sounds"
     >
       {sounds.map((s) => {
@@ -599,12 +607,12 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
         return (
           <li
             key={key}
-            className="flex w-60 shrink-0 snap-start flex-col gap-3 rounded-xl border border-line bg-surface p-3"
+            className="flex w-64 shrink-0 snap-start flex-col gap-3 rounded-card bg-surface p-4 shadow-card"
           >
             <div className="flex items-center gap-3">
               <div
                 aria-hidden
-                className="grid size-10 shrink-0 place-items-center rounded-md bg-surface-2 text-muted"
+                className="grid size-11 shrink-0 place-items-center rounded-xl bg-surface-2 text-muted"
               >
                 <Music2 size={20} strokeWidth={1.75} />
               </div>
@@ -634,7 +642,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
               <button
                 type="button"
                 onClick={() => void navigate(`/?autoedit=1&vibe=${vibeForSound(s)}`)}
-                className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-surface-2 text-small font-medium transition-colors duration-100 hover:bg-surface-3"
+                className="pressable flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-surface-2 text-small font-medium hover:bg-surface-3"
               >
                 <Clapperboard size={15} strokeWidth={1.75} aria-hidden className="text-muted" />
                 Use vibe
@@ -645,7 +653,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
                   aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
                   aria-pressed={playing}
                   onClick={() => void player.toggle(key, s)}
-                  className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-2 transition-colors duration-100 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
+                  className="pressable grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
                 >
                   {playing && player.state?.loading ? (
                     <Spinner size={16} />
@@ -662,7 +670,7 @@ function SoundRail({ sounds, previews }: { sounds: readonly Sound[]; previews: b
                 rel="noreferrer noopener"
                 aria-label={`Find ${s.title}`}
                 title="Open"
-                className="grid size-9 place-items-center rounded-lg text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
+                className="pressable grid size-10 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
               >
                 <ExternalLink size={16} />
               </a>
@@ -756,6 +764,10 @@ function IdeaBody({
   const templates = useMemo(() => listTemplates(packs.data, trends.data), [packs.data, trends.data])
   const template =
     templates.find((t) => t.ref === idea.template) ?? latestMatchingTemplate(templates, idea.topic)
+  // Where the topic was seen (the list rows show this only on wider screens).
+  const seenOn = trends.data?.topics
+    .find((x) => x.text.toLowerCase() === idea.topic.toLowerCase())
+    ?.sources.map(sourceLabel)
   const make = () => {
     const url = autoEditUrl(idea, template?.ref)
     if (url) {
@@ -775,7 +787,7 @@ function IdeaBody({
       >
         <ul className="flex flex-col gap-1.5">
           {idea.hooks.map((h) => (
-            <li key={h} className="rounded-lg bg-surface-2 px-3 py-2.5 font-medium">
+            <li key={h} className="rounded-xl bg-surface-2 px-3.5 py-3 font-medium">
               {h}
             </li>
           ))}
@@ -797,7 +809,7 @@ function IdeaBody({
           <button
             type="button"
             onClick={() => void copy(postText(idea), 'Caption')}
-            className="-mr-2 flex h-8 items-center gap-1.5 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
+            className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-accent hover:bg-surface-2"
           >
             <Copy size={14} aria-hidden /> Copy
           </button>
@@ -811,6 +823,9 @@ function IdeaBody({
           {template.template.musicHint ? ` · Sound: ${template.template.musicHint.title}` : ''}
         </p>
       )}
+      {seenOn?.length ? (
+        <p className="text-small text-muted">Seen on {seenOn.join(', ')}</p>
+      ) : null}
       <div className="flex items-center justify-between gap-3 text-small text-muted">
         <span>{vote === 'up' ? 'Thanks — more like this' : 'Good idea?'}</span>
         <VoteButtons topic={idea.topic} vote={vote} onVote={onVote} />

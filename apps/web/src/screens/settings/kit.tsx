@@ -1,17 +1,28 @@
 /**
  * The Settings screen's building blocks, shared by every group (Settings itself and the host
- * cards in HostAccess.tsx): a grouped card of 48 px rows, a row with a label, a muted one-line
- * hint and a value or control on the right, and the on/off switch.
+ * cards in HostAccess.tsx): a small muted label over each group, a grouped card of 56 px rows
+ * separated by hairlines (no outlines), a row with a label, a muted one-line hint and a value
+ * or control on the right, and the on/off switch.
  */
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 
+/** Group label above a Card: small and muted, so the rows carry the weight. */
+export function SectionLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="mt-8 mb-2 flex min-h-8 items-center justify-between gap-3 px-1">
+      <h2 className="text-small font-semibold text-muted">{children}</h2>
+      {action}
+    </div>
+  )
+}
+
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
       className={cn(
-        'flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-card',
+        'flex flex-col overflow-hidden rounded-card bg-surface shadow-card [&>*+*]:hairline-t',
         className,
       )}
     >
@@ -33,10 +44,10 @@ export function Row({
   className?: string
 }) {
   return (
-    <div className={cn('flex min-h-12 items-center justify-between gap-4 px-4 py-2.5', className)}>
+    <div className={cn('flex min-h-14 items-center justify-between gap-4 px-4 py-3', className)}>
       <div className="min-w-0 flex-1">
         <div>{label}</div>
-        {hint && <div className="text-small text-muted">{hint}</div>}
+        {hint && <div className="mt-0.5 text-small text-muted">{hint}</div>}
       </div>
       {children !== undefined && (
         <div className="max-w-[55%] min-w-0 shrink-0 text-right text-small break-words text-muted tabular-nums">

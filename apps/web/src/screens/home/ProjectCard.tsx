@@ -1,4 +1,4 @@
-import { Clapperboard, Copy, EllipsisVertical, CopyPlus, Trash2 } from 'lucide-react'
+import { Clapperboard, Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -6,10 +6,9 @@ import { useDeleteProject, useDuplicateProject } from '@/api/queries.ts'
 import type { ProjectSummary } from '@/api/schemas.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
-import { IconButton } from '@/components/IconButton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { RemakeSheet } from '@/editor/chat/RemakeSheet.tsx'
-import { formatDuration, formatRelative } from '@/lib/format.ts'
+import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
 
 /** 9:16 project tile with poster, duration and an actions menu. */
 export function ProjectCard({ project }: { project: ProjectSummary }) {
@@ -23,8 +22,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
 
   return (
     <div className="group relative" data-testid="project-card">
-      <Link to={`/p/${project.id}`} className="block rounded-md">
-        <div className="relative aspect-[9/16] overflow-hidden rounded-md bg-surface-2 transition-opacity duration-100 group-active:opacity-80">
+      <Link to={`/p/${project.id}`} className="pressable block rounded-xl">
+        <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-surface-2 shadow-card">
           {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
             <img
               src={
@@ -43,21 +42,29 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
               <Clapperboard size={24} strokeWidth={1.75} aria-hidden />
             </div>
           )}
+          {project.duration > 0 && (
+            <span className="scrim absolute bottom-1.5 left-1.5 rounded-md px-1.5 py-0.5 text-label font-medium tabular-nums">
+              {formatDuration(project.duration)}
+            </span>
+          )}
         </div>
-        <div className="pt-1.5 pr-7">
+        <div className="pt-2">
           <p className="truncate text-small font-medium">{project.name}</p>
-          <p className="truncate text-xs text-muted tabular-nums">
-            {project.duration > 0 && `${formatDuration(project.duration)} · `}
-            {formatRelative(project.updatedAt)}
+          <p className="truncate text-xs text-muted tabular-nums" title={formatRelative(project.updatedAt)}>
+            {formatAgo(project.updatedAt)}
           </p>
         </div>
       </Link>
-      <IconButton
-        label={`Options for ${project.name}`}
-        icon={<EllipsisVertical size={18} />}
-        className="absolute -right-3 -bottom-1.5 text-muted"
+      {/* Over the poster's corner so the name below gets the full width. */}
+      <button
+        type="button"
+        aria-label={`Options for ${project.name}`}
+        title={`Options for ${project.name}`}
         onClick={() => setMenu(true)}
-      />
+        className="pressable absolute top-1.5 right-1.5 grid size-8 place-items-center rounded-full bg-black/40 text-white before:absolute before:-inset-1.5 before:content-[''] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+      >
+        <Ellipsis size={18} aria-hidden />
+      </button>
 
       <AdaptiveModal
         open={menu}
@@ -65,7 +72,7 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         title={project.name}
         snapPoints={[0.42]}
       >
-        <div className="flex flex-col gap-2">
+        <div className="-mx-2 flex flex-col gap-0.5">
           <Button
             variant="ghost"
             className="justify-start"

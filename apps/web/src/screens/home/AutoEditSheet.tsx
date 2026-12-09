@@ -116,7 +116,7 @@ export function AutoEditSheet({
               testId="autoedit-clips"
               accept="video/*,image/*"
               onFiles={addClips}
-              className="min-h-32 flex-col gap-2 rounded-xl bg-surface-2 px-6 text-center transition-colors duration-100 hover:bg-surface-3"
+              className="pressable min-h-36 flex-col gap-2 rounded-2xl bg-surface-2 px-6 text-center hover:bg-surface-3"
             >
               <ImagePlus size={28} strokeWidth={1.75} className="text-muted" aria-hidden />
               <span className="font-semibold">
@@ -180,7 +180,7 @@ export function AutoEditSheet({
               </p>
             </fieldset>
 
-            <div className="rounded-xl border border-line">
+            <div className="rounded-xl bg-surface-2">
               <button
                 type="button"
                 aria-expanded={extras}
@@ -210,7 +210,7 @@ export function AutoEditSheet({
                       accept="audio/*"
                       multiple={false}
                       onFiles={(f) => setMusic(f[0] ?? null)}
-                      className="h-11 gap-2 rounded-xl bg-surface-2 px-4 text-small font-medium"
+                      className="pressable h-11 gap-2 rounded-xl bg-surface px-4 text-small font-medium shadow-card dark:bg-surface-3"
                     >
                       <Music size={16} aria-hidden />
                       {music ? 'Change song' : 'Add a song'}
@@ -237,7 +237,7 @@ export function AutoEditSheet({
                       maxLength={80}
                       placeholder="e.g. Lisbon weekend"
                       onChange={(e) => setTopic(e.target.value)}
-                      className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                      className="h-11 rounded-xl border border-transparent bg-surface px-3 text-body font-normal outline-none focus:border-accent dark:bg-surface-3"
                     />
                   </label>
                 </div>

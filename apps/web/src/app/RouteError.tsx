@@ -14,13 +14,16 @@ export function RouteError() {
   return (
     <div className="grid h-full place-items-center pt-safe pb-safe">
       <EmptyState
-        icon={<TriangleAlert size={28} />}
+        tone="danger"
+        icon={<TriangleAlert />}
         title="Something went wrong"
         description={<span className="tabular-nums text-xs break-all">{message}</span>}
         action={
           <div className="flex gap-2">
-            <Button onClick={() => location.reload()}>Reload</Button>
-            <Button variant="primary" onClick={() => location.assign('/')}>
+            <Button pill onClick={() => location.reload()}>
+              Reload
+            </Button>
+            <Button pill variant="primary" onClick={() => location.assign('/')}>
               Go home
             </Button>
           </div>
