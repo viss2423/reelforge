@@ -100,6 +100,15 @@ export {
   type InsertMusicArgs,
 } from './music.ts'
 export {
+  freezeMotion,
+  hasGeneratedMotion,
+  isGenerated,
+  isMoving,
+  newRun,
+  origin,
+  originOf,
+} from './origin.ts'
+export {
   AUTO_TEXT_PREFIX,
   assembleAutoEdit,
   fitMusicToPicture,
@@ -202,6 +211,7 @@ export {
   adjustBrightness,
   applyLook,
   cutReelEdge,
+  dropLook,
   fitMusicToReel,
   gentleZoom,
   keepOnly,
@@ -211,6 +221,7 @@ export {
   mostlyLandscape,
   moveShot,
   musicLevel,
+  removeMotion,
   muteShot,
   moveToFront,
   nameMatches,
@@ -221,6 +232,7 @@ export {
   retimeShots,
   scaleCaptions,
   setTransitions,
+  stepTransitions,
   shotSpeed,
   shiftAdjustments,
   stepFilter,
@@ -237,6 +249,7 @@ export {
   TEXT_Y,
   deleteTexts,
   describePlaced,
+  editText,
   fitOverlaysToReel,
   keepToPicture,
   moveTextInTime,

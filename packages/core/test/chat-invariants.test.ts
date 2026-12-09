@@ -1,10 +1,14 @@
 /**
- * Property test: any sequence of the edits a chat turn can make (texts added, moved and
+ * Property test: any sequence of Auto edit runs and of the edits a chat turn can make (texts added, moved and
  * removed, a hook, clips removed / trimmed / sped up / moved, a whole-reel speed, silences
  * cut, cuts on the beat, a new music bed, looks, captions…) keeps the reel sound. After
  * every turn: the project validates, no two texts are on screen at once, no text, sticker
  * or overlay runs past the last shot, the music bed never plays past the picture, and the
- * main track has one clip per position.
+ * main track has one clip per position. And nothing stacks: one music bed at a time, the
+ * texts of one Auto edit run at most, no photo with auto motion on top of keyframed motion,
+ * no doubled effect. A second test checks that absolute requests ("make it cinematic",
+ * "no transitions", "change the text to …", an Auto edit with the same seed) are
+ * idempotent: twice is the same as once.
  *
  * Each turn runs like the editor runs it: on an Immer draft, inside `keepToPicture`, and a
  * refusal (OpError) leaves the reel as it was.
@@ -17,7 +21,13 @@ import {
   OpError,
   adjustBrightness,
   applyLook,
+  assembleAutoEdit,
   buildCaptions,
+  editText,
+  originOf,
+  removeMotion,
+  stepTransitions,
+  textSpans,
   cutReelEdge,
   deleteTexts,
   insertMediaClip,
@@ -46,6 +56,8 @@ import {
   trimShot,
   validateProject,
   type Asset,
+  type EditStyleId,
+  type MediaClip,
   type Project,
 } from '../src/index.ts'
 import { asset, captionStyle, project, words } from './helpers.ts'
@@ -87,7 +99,69 @@ type Turn = (d: Project, w: World) => void
 const idx = fc.nat(1000)
 const SPOTS = ['top', 'middle', 'bottom'] as const
 
+/** Auto edit (the creative assembler) over the world's footage, as the editor runs it. */
+const autoEditTurn =
+  (style: EditStyleId, seed: number, n: number): Turn =>
+  (d, w) => {
+    const media = w.pool.slice(0, 3)
+    const beats = Array.from({ length: 80 }, (_, i) => i * 420_000)
+    assembleAutoEdit(
+      d,
+      {
+        moments: Array.from({ length: n }, (_, i) => {
+          const a = media[i % 3]!
+          const from = a.kind === 'video' ? (i * 700_000) % SEC : 0
+          return {
+            assetId: a.id,
+            start: from,
+            end: from + (1 + (i % 2)) * SEC,
+            role: i === 0 ? ('hook' as const) : ('value' as const),
+            score: 0.5,
+          }
+        }),
+        music: { asset: w.pool[3]!, in: 0, beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
+        hookText: { text: 'auto hook' },
+        creative: {
+          style,
+          seed,
+          target: 8 * SEC,
+          lines: ['line one', 'line two'],
+          effects: { flash: 'fx/flash', shake: 'fx/shake', glow: 'fx/glow' },
+        },
+      },
+      w.assets,
+    )
+  }
+const autoEdits = fc
+  .record({
+    style: fc.constantFrom<EditStyleId>('energetic', 'story', 'cinematic', 'chill'),
+    seed: fc.nat(20),
+    n: fc.integer({ min: 1, max: 6 }),
+  })
+  .map(({ style, seed, n }) => autoEditTurn(style, seed, n))
+
 const turns: fc.Arbitrary<Turn>[] = [
+  // Auto edit / Try another
+  autoEdits,
+  // edit_text ("change the text to …", "change “sale” to …")
+  fc.record({ n: fc.nat(9), q: fc.boolean() }).map(({ n, q }) => (d: Project) => {
+    const t = textClips(d)[0]
+    editText(d, `New ${n}`, q && t ? t.text : undefined)
+  }),
+  // transitions (fewer / none / more), remove_zoom (whole reel / one clip)
+  fc.constantFrom(-2, -1, 1).map((a) => (d: Project) => void stepTransitions(d, a)),
+  fc.option(idx).map((k) => (d: Project) => {
+    const c = k === null ? undefined : pick(mainClips(d), k)
+    removeMotion(d, c?.id)
+  }),
+  // a look named without "more" ("make it cinematic")
+  fc.constantFrom(...LOOK_IDS).map((look) => (d: Project, w: World) => {
+    applyLook(d, look, 1, {
+      assets: w.assets,
+      filter: { ref: `p/${look}`, intensity: 0.5 },
+      set: true,
+    })
+  }),
   // add_text at the start / the end
   fc.record({ end: fc.boolean(), n: fc.nat(9) }).map(
     ({ end, n }) =>
@@ -238,6 +312,32 @@ const problems = (p: Project, assets: Readonly<Record<string, Asset>>): string[]
   const starts = mainTrackLayout(p).map((e) => e.start)
   if (new Set(starts).size !== starts.length)
     out.push(`main clips share a position: ${starts.join(', ')}`)
+  // Nothing stacked: one music bed at a time, one Auto edit run's texts, one motion per shot.
+  const beds = p.tracks
+    .flatMap((t) => t.clips)
+    .filter((c) => c.type === 'audio' && c.role === 'music')
+  for (const [i, a] of beds.entries())
+    for (const b of beds.slice(i + 1))
+      if (a.start < b.start + b.duration && b.start < a.start + a.duration)
+        out.push(`music beds ${a.id} and ${b.id} play at once`)
+  const runs = new Set(
+    textSpans(p)
+      .map((s) => s.clip)
+      .filter((c) => originOf(c) === 'autoedit')
+      .map((c) => c.origin?.run ?? 'legacy'),
+  )
+  if (runs.size > 1) out.push(`texts of ${runs.size} Auto edit runs`)
+  for (const c of mainTrack(p).clips as MediaClip[]) {
+    const t = c.transform
+    if (
+      c.type === 'image' &&
+      c.autoMotion !== 'none' &&
+      [t.x, t.y, t.scale].some((a) => a.keyframes.length)
+    )
+      out.push(`clip ${c.id}: auto motion on top of keyframed motion`)
+    const fx = c.effects.map((e) => `${e.ref}@${e.start}`)
+    if (new Set(fx).size !== fx.length) out.push(`clip ${c.id}: a doubled effect`)
+  }
   return out
 }
 
@@ -271,5 +371,54 @@ describe('chat turns keep the reel sound', () => {
       ),
       { numRuns: RUNS },
     )
-  })
+  }, 600_000)
+})
+
+/** Ids and run ids out: two edits that did the same thing compare equal. */
+const strip = (p: Project): unknown =>
+  JSON.parse(
+    JSON.stringify(p, (k, v: unknown) => (k === 'id' || k === 'run' ? undefined : v)),
+  ) as unknown
+
+/** Requests that say what to have, not a step: asking twice is asking once. */
+const absolute: fc.Arbitrary<Turn>[] = [
+  autoEdits,
+  fc.constantFrom(...LOOK_IDS).map((look) => (d: Project, w: World) => {
+    applyLook(d, look, 1, {
+      assets: w.assets,
+      filter: { ref: `p/${look}`, intensity: 0.5 },
+      set: true,
+    })
+  }),
+  fc.constant((d: Project) => void stepTransitions(d, -2)),
+  fc.constant((d: Project) => void removeMotion(d)),
+  fc.nat(9).map((n) => (d: Project) => void editText(d, `Title ${n}`)),
+  fc.nat(9).map((n) => (d: Project) => void putText(d, { text: `Hi ${n}`, at: 'start' })),
+  fc.constant((d: Project, w: World) => {
+    buildCaptions(d, { [w.pool[0]!.id]: words(20), [w.pool[1]!.id]: words(6) }, captionStyle())
+  }),
+  fc.constantFrom(0.5, 1, 2).map((f) => (d: Project) => {
+    for (const c of mainClips(d)) if (c.type === 'video') setClipSpeed(d, c.id, f)
+  }),
+]
+
+describe('absolute requests are idempotent', () => {
+  it('the same request twice equals once, after any history', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5 }),
+        fc.array(fc.oneof(...turns), { maxLength: 8 }),
+        fc.oneof(...absolute),
+        (clips, history, ask) => {
+          const w = world(clips)
+          let state = w.p
+          for (const t of history) state = turn(state, w, t)
+          const once = turn(state, w, ask)
+          const twice = turn(once, w, ask)
+          expect(strip(twice)).toEqual(strip(once))
+        },
+      ),
+      { numRuns: Math.ceil(RUNS / 2) },
+    )
+  }, 600_000)
 })

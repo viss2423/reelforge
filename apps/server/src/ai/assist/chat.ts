@@ -52,6 +52,9 @@ export const CHAT_SYSTEM = [
   '- add_text: put words on the reel; text = the exact words to show; number = 1 at the end, -1 at the start, 0 not said.',
   '- move_text: move the title / text; text = top | middle | bottom | start | end.',
   '- remove_text: remove the title / text (not the captions).',
+  '- edit_text: new words for a text already on the reel ("change the text it added to…"); text = the new words, "" when not said.',
+  '- transitions: the transitions between shots; number = -1 fewer, -2 none (hard cuts), 1 more.',
+  '- remove_zoom: take the zoom / photo motion off; clip = the clip, 0 for the whole reel.',
   '- caption_style: a different caption style (look of the captions).',
   '- keep_only: keep only some clips; text = what to keep, e.g. "beach photos" or "videos".',
   "- captions, silences (text natural|tight|fast), fillers, zoom (number 10..100), hook, beats (cut the clips on the music's beat), speed (number factor, whole reel), translate (text language code).",
@@ -77,7 +80,7 @@ export const CHAT_SYSTEM = [
   '- About one clip, use only the clip intents (whole-reel intents change every clip); with no clip named, never a clip intent.',
   '- A long request may hold several asks: return one intent for each.',
   '- "Cuts" can mean the edit points: "sync the cuts to the beat" is beats, never silences.',
-  "- If the request is about something these intents cannot do (one clip longer, unmuting, one clip's volume, fonts or caption colours, stickers, logos, transitions, fades, reversing, cropping, blurring, posting, writing a post caption…), return none rather than a guess.",
+  "- If the request is about something these intents cannot do (one clip longer, unmuting, one clip's volume, fonts or caption colours, stickers, logos, one transition's type, fades, reversing, cropping, blurring, posting, writing a post caption…), return none rather than a guess.",
   `Use only what the request asks for. Return 1 to ${MAX_CHAT_INTENTS} intents, or none if nothing fits.`,
   'Examples:',
   '"the captions are way too big" → smaller_captions number 2',
@@ -107,6 +110,10 @@ export const CHAT_SYSTEM = [
   '"cut the first 2 secs and add a title saying Hi" → cut_start number 2, add_text text "Hi" number -1',
   '"no I meant the third one" → correct clip 3',
   '"redo that" → redo',
+  '"change the text you added to Goa 2026" → edit_text text "Goa 2026"',
+  '"too many transitions" → transitions number -1',
+  '"undo the zoom on pic 3" → remove_zoom clip 3',
+  '"the song you picked is bad" → music',
 ].join('\n')
 
 export const chatPrompt = (request: string, c: ChatContext): string =>
