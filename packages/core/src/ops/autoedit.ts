@@ -525,7 +525,12 @@ export function assembleAutoEdit(
     }
     const merged: Partial<TextStyle> = { ...base, ...own }
     // A style with its own type sets it on the photo, not in the preset's box.
-    if (!t.box && (t.font || t.shadowOnly)) delete merged.backgroundColor
+    // A style with its own type sets it on the photo, not in the preset's box: light text
+    // (the preset's dark box text would otherwise come back boxed).
+    if (!t.box && (t.font || t.shadowOnly) && base.backgroundColor) {
+      delete merged.backgroundColor
+      merged.color = t.color ?? '#FFFFFF'
+    }
     const readable = readableTextStyle({
       ...merged,
       ...(t.case === 'upper'

@@ -12,6 +12,7 @@ import {
   assembleAutoEdit,
   capHeight,
   chooseTextY,
+  contrastRatio,
   coverSize,
   createProject,
   editStyle,
@@ -37,6 +38,7 @@ import {
   type Project,
   type Rect,
   type TextClip,
+  type TextStyle,
 } from '../src/index.ts'
 import { asset } from './helpers.ts'
 
@@ -270,9 +272,11 @@ const planFor = (r: ReturnType<typeof reel>, style: EditStyleId, seed: number): 
   },
 })
 
-const build = (style: EditStyleId, seed = 1) => {
+const build = (style: EditStyleId, seed = 1, hookStyle?: Partial<TextStyle>) => {
   const r = reel()
-  const stats = assembleAutoEdit(r.p, planFor(r, style, seed), r.assets)
+  const plan = planFor(r, style, seed)
+  if (hookStyle) plan.hookText = { ...plan.hookText!, style: hookStyle }
+  const stats = assembleAutoEdit(r.p, plan, r.assets)
   return { ...r, stats }
 }
 
@@ -412,6 +416,13 @@ describe('edit styles are clearly different', () => {
 
   it('text and grade carry the style', () => {
     expect(all.vlog.hook.backgroundColor).toBeDefined()
+    // Styles with their own typography set it on the photo, even over a boxed pack preset.
+    for (const id of ['aesthetic', 'minimal', 'travel', 'retro'] as const) {
+      const boxed = build(id, 1, { color: '#111111', backgroundColor: '#FFFFFF' })
+      const hook = textSpans(boxed.p).find((s) => s.start === 0)!.clip as TextClip
+      expect(hook.style.backgroundColor, `${id} box`).toBeUndefined()
+      expect(contrastRatio(hook.style.color, '#000000'), `${id} light`).toBeGreaterThan(7)
+    }
     expect(all.hype.hook.fontFamily).toBe('Anton')
     expect(all.hype.hook.uppercase).toBe(true)
     expect(all.aesthetic.hook.italic).toBe(true)
