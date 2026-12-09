@@ -113,7 +113,7 @@ const NICHE_WORDS: Record<Niche, RegExp> = {
     /\b(vlog|day in (my|the) life|routines?|home|decor|cozy|cosy|christmas|holidays?|wedding|dating|relationships?|self ?care|morning|productivity|pets?|dogs?|cats?|puppy|family|baby|thanksgiving|halloween|new year|advent|aesthetic|reset|clean(ing)? with me)\b/,
 }
 
-/** Bluesky/other source categories → niche. */
+/** Source source categories → niche. */
 const CATEGORY_NICHE: Record<string, Niche> = {
   'video-games': 'gaming',
   gaming: 'gaming',

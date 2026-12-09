@@ -90,24 +90,31 @@ describe('TrendsService', () => {
     try {
       const state = await t.service.refresh()
       expect(state.sources.map((s) => [s.id, s.state])).toEqual([
-        ['instagram-roundup','ok'],
-        ['tiktok-roundup','ok'],
-        ['instagram','disabled'],
-        ['tiktok-songs','disabled'],
-        ['tiktok-hashtags','disabled'],
-        ['x-api','disabled'],
-        ['x-trends','disabled'],
-        ['kworb','ok'],
-        ['apple-music','ok'],
-        ['deezer','ok'],
-        ['lastfm','disabled'],
-        ['shazam','disabled'],
-        ['youtube','disabled'],
-        ['reddit','disabled'],
-        ['pinterest','disabled'],
+        ['instagram-roundup', 'ok'],
+        ['tiktok-roundup', 'ok'],
+        ['instagram', 'disabled'],
+        ['tiktok-songs', 'disabled'],
+        ['tiktok-hashtags', 'disabled'],
+        ['x-api', 'disabled'],
+        ['x-trends', 'disabled'],
+        ['kworb', 'ok'],
+        ['apple-music', 'ok'],
+        ['deezer', 'ok'],
+        ['lastfm', 'disabled'],
+        ['shazam', 'disabled'],
+        ['youtube', 'disabled'],
+        ['reddit', 'disabled'],
+        ['pinterest', 'disabled'],
       ])
       // Sources whose terms forbid automated reading are opt-in: off, with the terms shown.
-      for (const id of ['tiktok-songs', 'tiktok-hashtags', 'shazam', 'x-trends', 'youtube', 'reddit'])
+      for (const id of [
+        'tiktok-songs',
+        'tiktok-hashtags',
+        'shazam',
+        'x-trends',
+        'youtube',
+        'reddit',
+      ])
         expect(state.sources.find((s) => s.id === id)).toMatchObject({
           off: true,
           optIn: true,
