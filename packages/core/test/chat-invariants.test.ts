@@ -18,6 +18,7 @@ import {
   adjustBrightness,
   applyLook,
   buildCaptions,
+  cutReelEdge,
   deleteTexts,
   insertMediaClip,
   insertMusicClip,
@@ -27,6 +28,7 @@ import {
   mainTrackLayout,
   moveShot,
   moveTextInTime,
+  musicLevel,
   muteShot,
   placeHookText,
   placeTexts,
@@ -87,9 +89,11 @@ const SPOTS = ['top', 'middle', 'bottom'] as const
 
 const turns: fc.Arbitrary<Turn>[] = [
   // add_text at the start / the end
-  fc
-    .record({ end: fc.boolean(), n: fc.nat(9) })
-    .map(({ end, n }) => (d: Project) => void putText(d, { text: `Text ${n}`, at: end ? 'end' : 'start' })),
+  fc.record({ end: fc.boolean(), n: fc.nat(9) }).map(
+    ({ end, n }) =>
+      (d: Project) =>
+        void putText(d, { text: `Text ${n}`, at: end ? 'end' : 'start' }),
+  ),
   // hook (the hook tool and "make the intro grab attention")
   fc.nat(9).map((n) => (d: Project) => {
     placeHookText(d, { at: 0, duration: 3 * SEC, text: `Hook ${n}` }).transform.y.value = 480
@@ -145,6 +149,14 @@ const turns: fc.Arbitrary<Turn>[] = [
   fc.constantFrom(0.75, 1.3).map((f) => (d: Project, w: World) => {
     retimeShots(d, f, w.assets, { videos: true })
   }),
+  // cut_start / cut_end
+  fc
+    .record({ end: fc.boolean(), s: fc.double({ min: 0.1, max: 9, noNaN: true }) })
+    .map(({ end, s }) => (d: Project, w: World) => {
+      cutReelEdge(d, end ? 'end' : 'start', s, w.assets)
+    }),
+  // music_louder / music_quieter
+  fc.integer({ min: -3, max: 3 }).map((a) => (d: Project) => void musicLevel(d, a)),
   // speed (the whole reel)
   fc.constantFrom(0.5, 0.8, 1.25, 2).map((f) => (d: Project) => {
     for (const c of mainClips(d))
@@ -172,9 +184,11 @@ const turns: fc.Arbitrary<Turn>[] = [
     .array(fc.nat(12 * SEC), { minLength: 1, maxLength: 16 })
     .map((beats) => (d: Project) => syncToBeats(d, beats, { every: 1 })),
   // music
-  fc.record({ long: fc.boolean(), at: fc.nat(15 * SEC) }).map(({ long, at }) => (d: Project, w: World) => {
-    insertMusicClip(d, { asset: w.pool[long ? 3 : 4]!, sourceStart: at })
-  }),
+  fc
+    .record({ long: fc.boolean(), at: fc.nat(15 * SEC) })
+    .map(({ long, at }) => (d: Project, w: World) => {
+      insertMusicClip(d, { asset: w.pool[long ? 3 : 4]!, sourceStart: at })
+    }),
   // looks, brightness
   fc
     .record({ look: fc.constantFrom(...LOOK_IDS), a: fc.constantFrom(-1, 1, 2) })
@@ -197,7 +211,8 @@ const turns: fc.Arbitrary<Turn>[] = [
   }),
   fc.nat(6 * SEC).map((at) => (d: Project) => {
     const len = reelLength(d)
-    if (len > 400_000) insertStickerClip(d, { at: at % (len - 200_000), duration: 200_000, ref: 'p/s' })
+    if (len > 400_000)
+      insertStickerClip(d, { at: at % (len - 200_000), duration: 200_000, ref: 'p/s' })
   }),
 ]
 
@@ -211,14 +226,18 @@ const problems = (p: Project, assets: Readonly<Record<string, Asset>>): string[]
     if (t.kind === 'main') continue
     for (const c of t.clips) {
       if (!hasMain) continue
-      if ((c.type === 'text' || c.type === 'sticker' || t.kind === 'overlay') && c.start + c.duration > end)
+      if (
+        (c.type === 'text' || c.type === 'sticker' || t.kind === 'overlay') &&
+        c.start + c.duration > end
+      )
         out.push(`${c.type} ${c.id} ends at ${c.start + c.duration}, past the reel (${end})`)
       if (c.type === 'audio' && c.role === 'music' && c.start + c.duration > end)
         out.push(`music ${c.id} ends at ${c.start + c.duration}, past the picture (${end})`)
     }
   }
   const starts = mainTrackLayout(p).map((e) => e.start)
-  if (new Set(starts).size !== starts.length) out.push(`main clips share a position: ${starts.join(', ')}`)
+  if (new Set(starts).size !== starts.length)
+    out.push(`main clips share a position: ${starts.join(', ')}`)
   return out
 }
 

@@ -8,10 +8,12 @@ import {
   EDIT_OPS,
   addMissedActions,
   editNeedsModel,
+  fixSpeedReading,
   LANGUAGES,
   MAX_EDIT_ACTIONS,
   normalizeActions,
   parseEditRequest,
+  respectEditNegations,
   type EditAction,
 } from '@reelforge/core'
 import type { LlmPort } from '../llm/types.ts'
@@ -43,7 +45,7 @@ export const PLAN_SYSTEM = [
   '- hook: make the opening stronger (hook title + punch-in).',
   '- beats: cut clips on the music beat.',
   `- translate: translate captions; text = language code (${Object.keys(LANGUAGES).join(', ')}).`,
-  '- speed: playback speed; number = factor such as 1.25 or 0.75.',
+  '- speed: playback speed of the whole video; number = factor such as 2 (2x) or 0.5 (half speed); text = "relative" when the request asks for faster / slower than now (number = how many times: 1.25 faster, 0.8 slower).',
   'Rules: a complaint names the problem, return the fix ("too many pauses" → silences); respect negations; the request may be in any language or a mix, typed fast on a phone: read typos, texting slang and emoji as meant; questions and polite wishes are requests.',
   'If the request is about something these operations cannot do (caption size, font or colour, one clip only, volume, stickers, transitions, posting, writing a post caption), return none rather than a guess.',
   `Use only the operations the request asks for, never extra ones. Return 1 to ${MAX_EDIT_ACTIONS} operations. If nothing fits, return none.`,
@@ -54,6 +56,8 @@ export const PLAN_SYSTEM = [
   '"quita los ehh y los mmm" → fillers',
   '"cn u put subtitels on pls" → captions',
   '"the captions are too big" → none',
+  '"sync the cuts to the beat, don\'t change the song" → beats',
+  '"a bit faster" → speed 1.1 "relative"',
 ].join('\n')
 
 export const planPrompt = (request: string, c: EditContext): string =>
@@ -115,8 +119,12 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
     })
     const raw = (r.json as { actions?: unknown } | undefined)?.actions
     const read = normalizeActions(raw)
-    // As in chat: the plain literal steps the model dropped are kept.
-    const actions = addMissedActions(read, i.request)
+    // As in chat: the plain literal steps the model dropped are kept, what the request
+    // rules out is dropped, and "faster" changes the speed now.
+    const actions = fixSpeedReading(
+      respectEditNegations(addMissedActions(read, i.request), i.request),
+      i.request,
+    )
     const info = await i.llm.info?.()
     // "Nothing I can do" from the model is respected (the keyword reading was doubtful);
     // the keywords stay the fallback only for a broken answer.
@@ -129,5 +137,5 @@ export const planEdit = async (i: PlanInput): Promise<EditPlanResult> => {
         ms: ms(),
       }
   }
-  return { actions: keywords, ranker: 'keywords', ms: ms() }
+  return { actions: respectEditNegations(keywords, i.request), ranker: 'keywords', ms: ms() }
 }

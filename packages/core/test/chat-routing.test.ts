@@ -7,7 +7,7 @@ import {
   parseChatRequest,
   parseEditRequest,
 } from '../src/index.ts'
-import { CHAT_CORPUS, chatCaseCorrect } from './chat-corpus.ts'
+import { CHAT_CORPUS, chatCaseCorrect, chatRequestFor } from './chat-corpus.ts'
 import { CHAT_CORPUS_HARD } from './chat-corpus-hard.ts'
 
 const names = (q: string) => parseChatRequest(q).map((i) => String(intentToRaw(i).intent))
@@ -65,11 +65,12 @@ describe('chat routing', () => {
   // the model never sees it. The rest goes to the model (scored by bench/chat-eval.ts).
   it.each(
     CHAT_CORPUS_HARD.filter((c) => {
-      const k = parseChatRequest(c.q)
-      return k.length > 0 && !chatNeedsModel(c.q, k)
+      const q = chatRequestFor(c)
+      const k = parseChatRequest(q)
+      return k.length > 0 && !chatNeedsModel(q, k)
     }),
   )('hard: keywords alone read "$q" right', (c) => {
-    expect(chatCaseCorrect(c, names(c.q))).toBe(true)
+    expect(chatCaseCorrect(c, names(chatRequestFor(c)))).toBe(true)
   })
 
   it('the keywords answer most typos, emoji and short asks alone', () => {

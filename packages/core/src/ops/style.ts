@@ -13,6 +13,7 @@ import type { MusicMood } from '../music.ts'
 import type {
   Adjustments,
   Asset,
+  AudioClip,
   FilterRef,
   Keyframe,
   MediaClip,
@@ -678,4 +679,76 @@ export function keepOnly(
   )
   fitMusicToReel(p, assets)
   return { changes: [`Kept only the ${what} (${keep.length} of ${clips.length} clips)`] }
+}
+
+/** One step of "louder" / "quieter" on the music bed: ×1.4, about 3 dB. */
+export const MUSIC_LEVEL_STEP = 1.4
+
+/**
+ * The music bed louder (`amount` > 0) or quieter, `amount` steps, kept within 0.05..4 (the
+ * music is never silenced this way). Throws when the reel has no music.
+ */
+export function musicLevel(p: Project, amount: number): StyleResult {
+  const music = p.tracks
+    .filter((t) => t.kind === 'audio' && !t.locked)
+    .flatMap((t) => t.clips)
+    .filter((c): c is AudioClip => c.type === 'audio' && c.role === 'music')
+  if (!music.length)
+    throw new OpError('no_music', 'There is no music yet. Try “add some upbeat music”')
+  let changed = false
+  for (const c of music) {
+    const before = c.audio.volume
+    const next = clamp(Math.round(before * MUSIC_LEVEL_STEP ** amount * 100) / 100, 0.05, 4)
+    if (next !== before) changed = true
+    c.audio.volume = next
+  }
+  const pct = Math.round(music[0]!.audio.volume * 100)
+  if (!changed)
+    return {
+      changes: [`The music is already as ${amount > 0 ? 'loud' : 'quiet'} as it goes (${pct} %)`],
+    }
+  return { changes: [`Music ${amount > 0 ? 'louder' : 'quieter'} (${pct} %)`] }
+}
+
+/**
+ * Cuts `seconds` off the start or the end of the reel: whole shots that fall inside go,
+ * the shot at the cut is trimmed (its head at the start, its tail at the end). At least
+ * one shot of at least MIN_SHOT is always left. The music bed is refitted.
+ */
+export function cutReelEdge(
+  p: Project,
+  edge: 'start' | 'end',
+  seconds: number,
+  assets: StyleAssets,
+): StyleResult {
+  const total = reelLength(p)
+  const cut = Math.round(seconds * SEC)
+  const min = Math.max(MIN_SHOT, minClipDuration(p.settings.fps))
+  if (!mainClips(p).length) throw new OpError('no_clips', 'The reel has no clips yet')
+  if (!(cut > 0)) return { changes: [] }
+  if (total - cut < min)
+    throw new OpError('too_long', `The reel is only ${secs(total)} long, so ${secs(cut)} can’t go`)
+  const target = total - cut
+  // Each pass removes or trims the shot at the edge; a transition can make a pass fall
+  // short by its overlap, hence the loop (bounded by the shot count).
+  for (let guard = mainClips(p).length + 2; guard > 0 && reelLength(p) > target; guard--) {
+    const layout = mainTrackLayout(p)
+    const e = edge === 'start' ? layout[0]! : layout.at(-1)!
+    const need = reelLength(p) - target
+    const len = e.end - e.start
+    if (len - need < min && layout.length > 1) {
+      deleteClips(p, [e.clip.id])
+      continue
+    }
+    const keep = Math.max(min, len - need)
+    if (keep >= len) break
+    trimClip(p, e.clip.id, edge === 'start' ? { start: e.end - keep } : { end: e.start + keep }, {
+      asset: assets[e.clip.assetId],
+    })
+  }
+  fitMusicToReel(p, assets)
+  const after = reelLength(p)
+  return {
+    changes: [`Cut ${secs(total - after)} off the ${edge} (${secs(total)} → ${secs(after)})`],
+  }
 }

@@ -400,6 +400,10 @@ const ORDER: readonly EditAction['op'][] = [
 export const orderActions = (actions: readonly EditAction[]): EditAction[] =>
   actions.toSorted((a, b) => ORDER.indexOf(a.op) - ORDER.indexOf(b.op))
 
+/** A clip's speed after a relative whole-reel change: `now` × `factor`, within 0.25..4. */
+export const wholeReelSpeed = (now: number, factor: number): number =>
+  Math.min(4, Math.max(0.25, Math.round(now * factor * 1000) / 1000))
+
 const PACE_SILENCE: Record<'natural' | 'tight' | 'fast', Us> = {
   natural: 700_000,
   tight: 400_000,
@@ -581,7 +585,11 @@ export const prepareSteps = async (
       }
       case 'speed':
         recipes.push((d) => {
-          for (const c of mainMediaClips(d)) if (isVideo(c)) setClipSpeed(d, c.id, a.factor)
+          // "Faster" / "a bit slower" change each clip's speed as it is now (a 2x clip made
+          // "faster" never drops to 1.25x); "2x" / "normal speed" set it.
+          for (const c of mainMediaClips(d))
+            if (isVideo(c))
+              setClipSpeed(d, c.id, a.relative ? wholeReelSpeed(c.speed, a.factor) : a.factor)
         })
         break
       case 'beats': {
