@@ -1,11 +1,16 @@
 @import 'tailwindcss';
 
 /*
- * ReelForge design system v2: calm neutral chrome so the footage is the colour, one accent
+ * ReelForge design system v3: calm neutral chrome so the footage is the colour, one accent
  * (Marigold) for the primary action and selection, and AI tools that look like any other tool.
  *
  * Components only use the semantic Tailwind names below (bg-surface, text-fg, text-muted,
  * border-line, bg-accent, text-accent …); the raw values switch with [data-theme].
+ *
+ * v3 (minimal refresh): groups are separated by surface tone rather than borders (cards are
+ * bg-surface on the canvas, no outline), radii are softer (12 controls · 16 cards · 24
+ * sheets), spacing sticks to the 4/8 grid, headings are tighter, and everything tappable
+ * presses in slightly (`pressable`, off under prefers-reduced-motion).
  *
  * Rules (enforced by test/design/guard.test.ts):
  * - No gradients on chrome (buttons, cards, icons, text, borders, badges, backgrounds). Only
@@ -132,14 +137,15 @@
   /* Type scale: display / title / headline / body / small / label / overline. */
   --text-display: 28px;
   --text-display--line-height: 34px;
-  --text-display--letter-spacing: -0.02em;
+  --text-display--letter-spacing: -0.025em;
   --text-display--font-weight: 600;
   --text-title: 20px;
   --text-title--line-height: 26px;
-  --text-title--letter-spacing: -0.01em;
+  --text-title--letter-spacing: -0.018em;
   --text-title--font-weight: 600;
   --text-headline: 17px;
   --text-headline--line-height: 22px;
+  --text-headline--letter-spacing: -0.01em;
   --text-headline--font-weight: 600;
   --text-body: 15px;
   --text-body--line-height: 20px;
@@ -152,19 +158,24 @@
   --text-overline--line-height: 16px;
   --text-overline--font-weight: 600;
 
-  /* Radii: 4 clips/thumbs · 6 chips/inputs · 10 buttons/tiles/cards · 14 sheets/dialogs. */
+  /*
+   * Radii: 4 clips/thumbs · 8 chips/inputs · 12 buttons/tiles · 16 cards/groups ·
+   * 24 sheets/dialogs (rounded-sheet). Fully rounded pills use rounded-full.
+   */
   --radius-xs: 2px;
   --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
-  --radius-2xl: 14px;
-  --radius-3xl: 16px;
-  --radius-card: 10px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 20px;
+  --radius-card: 16px;
+  --radius-sheet: 24px;
 
   /* Motion: 100 press · 160 fade/toggle · 220 panel in · 180 out. */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --animate-fade-in: fade-in 160ms var(--ease-standard);
   --animate-slide-up: slide-up 260ms var(--ease-spring);
   --animate-shimmer: shimmer 1.4s linear infinite;
@@ -200,15 +211,15 @@
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
-  --rf-canvas: #0e0e10;
-  --rf-surface: #17171a;
-  --rf-surface-2: #1f1f23;
-  --rf-surface-3: #2a2a2f;
-  --rf-line: #2c2c31;
-  --rf-line-strong: #3a3a40;
-  --rf-fg: #f2f2f3;
-  --rf-muted: #a0a0a8;
-  --rf-subtle: #71717a;
+  --rf-canvas: #0b0b0d;
+  --rf-surface: #161618;
+  --rf-surface-2: #1f1f22;
+  --rf-surface-3: #29292d;
+  --rf-line: #26262a;
+  --rf-line-strong: #38383e;
+  --rf-fg: #f4f4f5;
+  --rf-muted: #a1a1aa;
+  --rf-subtle: #76767f;
   --rf-accent: #ffb224;
   --rf-accent-hover: #ffc34d;
   --rf-accent-fg: #1a1200;
@@ -222,7 +233,7 @@
   --rf-info: #6cb6ff;
   --rf-scrim: rgb(0 0 0 / 0.6);
   --rf-hairline: rgb(255 255 255 / 0.06);
-  --rf-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.5);
+  --rf-shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.55);
   --rf-shadow-sheet: 0 -1px 0 rgb(255 255 255 / 0.06);
   --rf-shadow-card: none;
   --rf-track-video: #2a2a2f;
@@ -236,15 +247,15 @@
 
 [data-theme='light'] {
   color-scheme: light;
-  --rf-canvas: #f7f7f8;
+  --rf-canvas: #f4f4f6;
   --rf-surface: #ffffff;
-  --rf-surface-2: #f0f0f2;
-  --rf-surface-3: #e6e6e9;
-  --rf-line: #e2e2e6;
-  --rf-line-strong: #cfcfd5;
-  --rf-fg: #111113;
-  --rf-muted: #5c5c66;
-  --rf-subtle: #8b8b94;
+  --rf-surface-2: #ececf0;
+  --rf-surface-3: #e2e2e7;
+  --rf-line: #e6e6eb;
+  --rf-line-strong: #d0d0d7;
+  --rf-fg: #0d0d10;
+  --rf-muted: #5a5a64;
+  --rf-subtle: #85858f;
   --rf-accent: #ffb224;
   --rf-accent-hover: #f5a50f;
   --rf-accent-fg: #1a1200;
@@ -259,9 +270,9 @@
   --rf-info: #0a66c2;
   --rf-scrim: rgb(0 0 0 / 0.4);
   --rf-hairline: rgb(16 16 20 / 0.08);
-  --rf-shadow-pop: 0 8px 24px rgb(16 16 20 / 0.12);
+  --rf-shadow-pop: 0 0 0 1px rgb(16 16 20 / 0.04), 0 12px 32px rgb(16 16 20 / 0.12);
   --rf-shadow-sheet: 0 -1px 0 rgb(16 16 20 / 0.06), 0 -8px 24px rgb(16 16 20 / 0.08);
-  --rf-shadow-card: 0 1px 2px rgb(16 16 20 / 0.06);
+  --rf-shadow-card: 0 1px 2px rgb(16 16 20 / 0.04), 0 0 0 1px rgb(16 16 20 / 0.02);
   --rf-track-video: #d9d9de;
   --rf-track-audio: #bfe3d5;
   --rf-track-wave: #1d8a63;
@@ -306,6 +317,25 @@
 @utility touch-target {
   min-width: 44px;
   min-height: 44px;
+}
+/*
+ * Press feedback for anything tappable: a quick 2-3 % shrink while held. Transform only
+ * (compositor), and none at all under prefers-reduced-motion. Combine with the element's own
+ * colour transition; `pressable` adds `transform` to it.
+ */
+@utility pressable {
+  transition-property: transform, background-color, color, box-shadow, opacity, filter;
+  transition-duration: 120ms;
+  transition-timing-function: var(--ease-standard);
+  @media (prefers-reduced-motion: no-preference) {
+    &:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+  }
+}
+/* A bottom border that appears only when the content has scrolled under a bar. */
+@utility hairline-b {
+  box-shadow: inset 0 -1px 0 var(--rf-hairline);
 }
 /* A sheet or bar's top edge in the dark theme: a hairline, not a shadow. */
 @utility hairline-t {
