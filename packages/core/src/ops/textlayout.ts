@@ -5,7 +5,7 @@
  */
 import type { Project, TextClip, TextStyle, Track, Us } from '../schema.ts'
 import { insertTextClip } from './insert.ts'
-import { minClipDuration } from './project.ts'
+import { mainTrackLayout, minClipDuration } from './project.ts'
 
 export interface TextSpan {
   clip: TextClip
@@ -140,6 +140,9 @@ export function placeHookText(p: Project, args: TextArgs & { duration: Us }): Te
   const at = Math.max(0, args.at)
   removeTexts(p, (c) => c.start - at < HOOK_WINDOW && c.start + c.duration > at)
   let duration = args.duration
+  // Never past the last shot (a 3 s hook on a 1 s reel).
+  const end = mainTrackLayout(p).at(-1)?.end ?? 0
+  if (end > at) duration = Math.max(minClipDuration(p.settings.fps), Math.min(duration, end - at))
   const next = textsIn(p, at, at + duration)[0]
   if (next && next.start - at >= HOOK_MIN) duration = next.start - at
   return placeText(p, { ...args, at, duration }, { mode: 'replace' })!
