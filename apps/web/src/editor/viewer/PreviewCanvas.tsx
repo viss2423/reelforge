@@ -1,4 +1,4 @@
-import { Clapperboard, MonitorOff, Plus } from 'lucide-react'
+import { MonitorOff, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useQueryClient } from '@tanstack/react-query'
@@ -148,10 +148,9 @@ function EmptyStage() {
           s().setActiveTool('ai')
         }}
         aria-label="Or try Auto edit"
-        className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-small font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
+        className="inline-flex h-11 items-center rounded-full px-4 text-small font-medium whitespace-nowrap text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
       >
-        <Clapperboard size={18} strokeWidth={1.75} aria-hidden />
-        or Auto edit your clips
+        or try Auto edit
       </button>
     </div>
   )
