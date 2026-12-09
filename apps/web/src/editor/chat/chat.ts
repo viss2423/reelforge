@@ -10,8 +10,8 @@ import {
   applyLook,
   adjustBrightness,
   clone,
+  applyMusicSetting,
   describeIntent,
-  insertMusicClip,
   isClipIntent,
   keepOnly,
   keepToPicture,
@@ -36,6 +36,7 @@ import {
   retimeShots,
   scaleCaptions,
   shotSpeed,
+  swapMusic,
   trimShot,
   validateProject,
   type Asset,
@@ -636,6 +637,16 @@ const applyIntents = async (
               )
           })
         break
+      case 'musicSet':
+        recipes.push((d, ch) => {
+          try {
+            ch.push(...applyMusicSetting(d, assets(), i.setting))
+          } catch (err) {
+            if (!(err instanceof OpError) || err.code !== 'no_music') throw err
+            notes.push('The reel has no music yet: ask for some music first')
+          }
+        })
+        break
       case 'edit':
       case 'music':
         break
@@ -646,15 +657,21 @@ const applyIntents = async (
     recipesNote(actions, notes)
   if (track?.asset.duration) {
     const t = track
+    // A reel cut on the old song's beats stays on the beat: its cuts move to the new song's.
+    const onBeat = p.markers.some((m) => m.kind === 'beat') && musicClips(p).length > 0
     recipes.push((d, ch) => {
-      insertMusicClip(d, {
+      // Replaces the bed (never stacks) and keeps its volume; speech always ducks it.
+      const { cuts } = swapMusic(d, {
         asset: t.asset,
+        assets: assets(),
         ...(t.start !== undefined ? { sourceStart: t.start } : {}),
-        duck: hasSpeech,
+        ...(hasSpeech ? { duck: true } : {}),
         ...(t.beats ? { beats: t.beats } : {}),
         ...(t.downbeats ? { downbeats: t.downbeats } : {}),
+        retime: onBeat && !hasSpeech,
       })
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
+      if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
     })
   }
 

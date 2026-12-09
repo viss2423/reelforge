@@ -90,6 +90,8 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: '15s', expect: ['length'] },
     { q: 'retro', expect: ['vintage'] },
     { q: 'moodier', expect: ['darker'] },
+    { q: 'music louder', expect: ['music_louder'] },
+    { q: 'start from the drop', expect: ['music_from_drop'] },
   ]),
   ...c('long', [
     {
@@ -187,7 +189,7 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
   ...c('cannot', [
     { q: 'add a sticker of a cat', expect: [] },
     { q: 'change the font to comic sans', expect: [] },
-    { q: 'make the music louder', expect: [] },
+    { q: 'add an echo to the music', expect: [] },
     { q: 'post it to tiktok', expect: [] },
     { q: 'make the captions yellow', expect: [] },
     { q: 'add a transition between the clips', expect: [] },

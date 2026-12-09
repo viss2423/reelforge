@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MUSIC_FADE_IN,
+  MUSIC_FADE_IN_ON_BEAT,
   MUSIC_FADE_OUT_MAX,
   OpError,
   createProject,
@@ -53,8 +54,10 @@ describe('insertMusicClip', () => {
       duckUnderVoice: true,
       name: 'Night Drive',
     })
-    expect(clip.audio.fadeIn).toBe(MUSIC_FADE_IN)
-    expect(clip.audio.fadeOut).toBe(MUSIC_FADE_OUT_MAX)
+    // Enters on a bar (the chorus): a de-click fade so the downbeat still hits.
+    expect(clip.audio.fadeIn).toBe(MUSIC_FADE_IN_ON_BEAT)
+    // Bars every 2 s on the timeline: the fade-out starts on the 14 s bar line.
+    expect(clip.audio.fadeOut).toBe(sec(1))
     const markers = p.markers.filter((m) => m.kind === 'beat')
     expect(markers).toHaveLength(30)
     expect(markers[0]).toMatchObject({ t: 0, label: 'bar' })
@@ -73,6 +76,8 @@ describe('insertMusicClip', () => {
     const clip = insertMusicClip(p, { asset: a })
     expect(clip.in).toBe(sec(10))
     expect(clip.duration).toBe(sec(20))
+    // No beat grid known: a soft fade-in hides the mid-song entry.
+    expect(clip.audio.fadeIn).toBe(MUSIC_FADE_IN)
   })
 
   it('uses the whole track (no fade-in) when it is shorter than the reel', () => {

@@ -71,7 +71,13 @@ export {
   silenceToKeepRanges,
 } from './ranges.ts'
 export { buildCaptions, isKeyword } from './captions.ts'
-export { beatGrid, syncToBeats, type BeatSyncOptions } from './beats.ts'
+export {
+  beatGrid,
+  retimeToBeats,
+  syncToBeats,
+  type BeatSyncOptions,
+  type RetimeOptions,
+} from './beats.ts'
 export {
   applyTemplate,
   parseRef,
@@ -92,13 +98,33 @@ export {
 export {
   MUSIC_DEFAULT_LENGTH,
   MUSIC_FADE_IN,
+  MUSIC_FADE_IN_ON_BEAT,
   MUSIC_FADE_OUT_MAX,
+  applyMusicSetting,
   insertMusicClip,
+  musicBed,
+  musicClips,
   musicCredits,
+  removeMusic,
   reelLength,
+  setMusicMix,
+  startMusicFrom,
+  swapMusic,
   withoutMusic,
   type InsertMusicArgs,
+  type MusicMix,
+  type MusicStartArgs,
+  type SwapMusicArgs,
 } from './music.ts'
+export {
+  barGrid,
+  musicEndFade,
+  musicGrids,
+  pickMusicSection,
+  type MusicGrids,
+  type MusicSection,
+  type SectionInput,
+} from './musicgrid.ts'
 export {
   AUTO_TEXT_PREFIX,
   assembleAutoEdit,

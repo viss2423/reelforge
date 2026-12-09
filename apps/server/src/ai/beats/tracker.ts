@@ -285,14 +285,24 @@ export const dpBeats = (env: Float32Array, period: number, tightness = 100): num
   const beats: number[] = []
   for (let t = last; t >= 0; t = back[t] ?? -1) beats.push(t)
   beats.reverse()
-  // Trim weak leading/trailing beats (silence before/after the music).
+  // Trim weak leading/trailing beats (silence before/after the music). A quiet intro is not
+  // silence: a beat whose onset still stands clearly above the off-beat level around it (a
+  // soft but periodic pulse) is kept, so the grid covers the whole song, intro included.
   let rms = 0
   for (const b of beats) rms += (local[b] ?? 0) ** 2
   rms = Math.sqrt(rms / Math.max(1, beats.length))
+  const offset = Math.max(1, Math.round(period / 2))
+  const weak = (b: number): boolean => {
+    const on = local[b] ?? 0
+    if (on >= 0.5 * rms) return false
+    if (on < 0.04 * rms) return true
+    const off = Math.max(local[b - offset] ?? 0, local[b + offset] ?? 0)
+    return on < 4 * off
+  }
   let s = 0
   let e = beats.length
-  while (s < e && (local[beats[s] ?? 0] ?? 0) < 0.5 * rms) s++
-  while (e > s && (local[beats[e - 1] ?? 0] ?? 0) < 0.5 * rms) e--
+  while (s < e && weak(beats[s] ?? 0)) s++
+  while (e > s && weak(beats[e - 1] ?? 0)) e--
   return beats.slice(s, e)
 }
 

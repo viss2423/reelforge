@@ -45,6 +45,8 @@ export const CHAT_SYSTEM = [
   '- shorter | longer: the length of the whole reel (no exact time); never for one clip.',
   '- length: cut the whole reel to an exact length; number = seconds.',
   '- music: a different royalty-free track; text = mood (upbeat, energetic, chill, emotional, cinematic, dark, romantic, funny, inspiring, lofi) or "".',
+  '- music_louder | music_quieter: the music volume. music_duck: lower the music while someone talks (music_no_duck: keep it level). music_from_drop: start the song at its chorus / drop / hook. music_from_start: play the song from its beginning. music_remove: no music.',
+  "- original_louder | original_quieter | original_off: the clips' own sound (voices, ambience) for the whole reel.",
   '- best_first: move the best shot to the start.',
   '- bigger_captions | smaller_captions: text size; text = "titles" for a title or heading, "captions" for the captions, else "".',
   '- add_text: put words on the reel; text = the exact words to show; number = 1 at the end, -1 at the start, 0 not said.',
@@ -71,7 +73,7 @@ export const CHAT_SYSTEM = [
   '- Asking for something the reel already has (captions, music) is still a request: return it.',
   '- About one clip, use only the clip intents (whole-reel intents change every clip); with no clip named, never a clip intent.',
   '- A long request may hold several asks: return one intent for each.',
-  '- If the request is about something these intents cannot do (one clip longer, unmuting, volume, fonts or caption colours, stickers, logos, transitions, fades, reversing, cropping, blurring, posting, writing a post caption…), return none rather than a guess.',
+  '- If the request is about something these intents cannot do (one clip longer, unmuting, the volume of one clip, fonts or caption colours, stickers, logos, transitions, fades, reversing, cropping, blurring, posting, writing a post caption…), return none rather than a guess.',
   `Use only what the request asks for. Return 1 to ${MAX_CHAT_INTENTS} intents, or none if nothing fits.`,
   'Examples:',
   '"the captions are way too big" → smaller_captions number 2',
@@ -96,6 +98,8 @@ export const CHAT_SYSTEM = [
   '"subtitulos porfa" → captions',
   '"lose the gaps, sync the cuts to the beat, subtitles on and give it a 90s feel" → silences text "tight", beats, captions, vintage number 1',
   '"change the caption font to something bold" → none',
+  '"lower the music when i talk and start it at the chorus" → music_duck, music_from_drop',
+  '"the song is way too loud" → music_quieter',
 ].join('\n')
 
 export const chatPrompt = (request: string, c: ChatContext): string =>
