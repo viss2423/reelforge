@@ -125,7 +125,7 @@ export function CoverPanel() {
           maxLength={120}
           placeholder="Add a cover title"
           onChange={(e) => set({ title: e.target.value })}
-          className="h-11 rounded-lg border border-line bg-surface px-3 text-base text-fg outline-none placeholder:text-muted focus:border-accent"
+          className="h-11 rounded-lg bg-surface-2 px-3 text-base text-fg outline-none placeholder:text-muted focus:ring-2 focus:ring-accent-line"
         />
       </label>
       <Chips

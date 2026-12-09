@@ -187,7 +187,7 @@ function CoverRow({ onClose }: { onClose: () => void }) {
           href={api.coverUrl(projectId, { download: true, v: render.version })}
           download
           data-testid="share-cover-download"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg border border-line hover:bg-surface-3"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg bg-surface-2 hover:bg-surface-3"
         >
           <Download size={16} />
           Download cover
@@ -239,7 +239,7 @@ function FileActions({ job, projectName }: { job: Job; projectName: string }) {
         data-testid="export-download"
         className={cn(
           'inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl font-semibold',
-          share || save ? 'bg-surface-2 text-fg border border-line' : 'bg-accent text-accent-fg',
+          share || save ? 'bg-surface-2 text-fg' : 'bg-accent text-accent-fg',
         )}
       >
         <Download size={20} />
