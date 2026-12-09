@@ -10,6 +10,10 @@
  *
  * `expect`: all must be present. `oneOf`: at least one must be present (asks with more than
  * one fair reading). `forbid`: must not appear. No expect, oneOf or forbid = nothing at all.
+ *
+ * Also the conversation: vague references back to the previous turn ("mute that one too",
+ * with `previous`), several steps in one message, corrections ("no I meant the second
+ * one"), undo / redo in all their phrasings, and the music level.
  */
 import type { ChatCase } from './chat-corpus.ts'
 
@@ -24,6 +28,11 @@ export type HardCategory =
   | 'question'
   | 'polite'
   | 'cannot'
+  | 'vague'
+  | 'multi'
+  | 'correction'
+  | 'undo'
+  | 'audio'
 
 export interface HardChatCase extends ChatCase {
   category: HardCategory
@@ -49,6 +58,12 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: 'make clip 3 a lil fastr', expect: ['clip_faster'], forbid: ['clip_speed', 'speed'] },
     { q: 'more vintge', expect: ['vintage'] },
     { q: 'sync it to the beet', expect: ['beats'] },
+    { q: 'cut the frist 2 secs', expect: ['cut_start'], forbid: ['length', 'clip_trim'] },
+    { q: 'mak the musci quieter', expect: ['music_quieter'], forbid: ['music'] },
+    { q: 'remvoe the last pic', expect: ['remove_clip'] },
+    { q: 'speeed it up a bit', expect: ['speed'], forbid: ['clip_speed', 'clip_faster'] },
+    { q: 'undo taht', expect: ['undo'] },
+    { q: 'add a titel saying Goa Diaries', expect: ['add_text'], forbid: ['captions'] },
   ]),
   ...c('slang', [
     { q: 'pls make it pop fr', expect: ['energetic'], forbid: ['calm'] },
@@ -67,6 +82,12 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: 'yeet the last clip', expect: ['remove_clip'] },
     { q: 'gimme that film look', expect: ['cinematic'] },
     { q: 'ts way too long', expect: [], oneOf: ['shorter', 'length'], forbid: ['longer'] },
+    { q: 'yeet the first 3 secs', expect: ['cut_start'], forbid: ['length', 'remove_clip'] },
+    { q: 'music lowkey too loud ngl', expect: ['music_quieter'], forbid: ['music'] },
+    { q: 'bro the song is mad quiet, crank it', expect: ['music_louder'], forbid: ['music'] },
+    { q: 'no cap redo that', expect: ['redo'] },
+    { q: 'bruh undo', expect: ['undo'] },
+    { q: 'slow it down a lil', expect: ['speed'], forbid: ['clip_speed', 'calm'] },
   ]),
   ...c('emoji', [
     { q: '☀️ brighter ☀️', expect: ['brighter'] },
@@ -136,6 +157,16 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
       forbid: ['energetic'],
     },
     { q: 'make it más oscuro', expect: ['darker'], forbid: ['brighter'] },
+    { q: 'pehle 2 second kaat do', expect: ['cut_start'], forbid: ['length', 'remove_clip'] },
+    { q: 'gaane ki awaaz thodi kam karo', expect: ['music_quieter'], forbid: ['music'] },
+    { q: 'last wala clip hata do', expect: ['remove_clip'] },
+    { q: 'undo kar do yaar', expect: ['undo'] },
+    {
+      q: 'title daalo "Goa Trip" aur music ka volume kam karo',
+      expect: ['add_text', 'music_quieter'],
+      forbid: ['music'],
+    },
+    { q: 'second wala clip slow mo mein karo', expect: ['clip_speed'], forbid: ['speed'] },
   ]),
   ...c('language', [
     { q: 'quita las pausas', expect: ['silences'] },
@@ -187,7 +218,6 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
   ...c('cannot', [
     { q: 'add a sticker of a cat', expect: [] },
     { q: 'change the font to comic sans', expect: [] },
-    { q: 'make the music louder', expect: [] },
     { q: 'post it to tiktok', expect: [] },
     { q: 'make the captions yellow', expect: [] },
     { q: 'add a transition between the clips', expect: [] },
@@ -199,5 +229,125 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: 'add a fade out at the end', expect: [] },
     { q: 'crop it to a square', expect: [] },
     { q: 'blur the face in clip 3', expect: [] },
+    { q: 'turn the audio down on clip 2', expect: [] },
+  ]),
+  ...c('vague', [
+    { previous: 'slow down the 2nd clip', q: 'mute that one too', expect: ['clip_mute'] },
+    {
+      previous: 'speed up the last clip',
+      q: 'and move that clip to the start',
+      expect: ['clip_to_start'],
+      forbid: ['best_first'],
+    },
+    {
+      previous: 'mute clip 3',
+      q: 'slow that one down too',
+      expect: ['clip_slower'],
+      forbid: ['speed', 'calm'],
+    },
+    { q: 'delete the last pic', expect: ['remove_clip'], forbid: ['remove_text'] },
+    { q: 'remove the text', expect: ['remove_text'], forbid: ['captions', 'remove_clip'] },
+    { q: 'make the text a bit smaller', expect: ['smaller_captions'] },
+    { q: 'move the text up', expect: ['move_text'] },
+    {
+      q: 'get rid of that text at the end',
+      expect: ['remove_text'],
+      forbid: ['remove_clip', 'cut_end'],
+    },
+    { q: 'the first pic is too long', expect: ['clip_trim'], forbid: ['shorter'] },
+    { q: 'swap the music for something lofi', expect: ['music'] },
+  ]),
+  ...c('multi', [
+    {
+      q: 'cut the first 2 secs then add a title saying Summer Vibes and make the music quieter',
+      expect: ['cut_start', 'add_text', 'music_quieter'],
+      forbid: ['length', 'music'],
+    },
+    {
+      q: 'add captions, remove the ums and make it brighter',
+      expect: ['captions', 'fillers', 'brighter'],
+    },
+    {
+      q: 'trim the last 3 seconds and sync it to the beat',
+      expect: ['cut_end', 'beats'],
+      forbid: ['length'],
+    },
+    {
+      q: 'mute clip 2, speed up clip 4 and put the best shot first',
+      expect: ['clip_mute', 'clip_faster', 'best_first'],
+    },
+    {
+      q: 'make it more cinematic then add text "the end" at the end',
+      expect: ['cinematic', 'add_text'],
+    },
+    {
+      q: 'remove the 3rd clip then make the music louder',
+      expect: ['remove_clip', 'music_louder'],
+      forbid: ['music'],
+    },
+    {
+      q: 'first cut out the pauses, then translate the captions to hindi',
+      expect: ['silences', 'translate'],
+    },
+    {
+      q: 'add a title saying Day 1 in Goa and then cut the last second',
+      expect: ['add_text', 'cut_end'],
+      forbid: ['length'],
+    },
+    {
+      q: 'make it 30 seconds, add subs and swap the song for something upbeat',
+      expect: ['length', 'captions', 'music'],
+    },
+    {
+      q: 'speed up the whole thing and add captions',
+      expect: ['speed', 'captions'],
+      forbid: ['clip_speed', 'clip_faster'],
+    },
+  ]),
+  ...c('correction', [
+    { q: 'no I meant the second one', expect: ['correct'] },
+    { q: 'nope, the 3rd clip', expect: ['correct'] },
+    { q: 'not that one, the last one', expect: ['correct'] },
+    { q: 'oops i meant brighter', expect: ['correct', 'brighter'], forbid: ['darker'] },
+    { q: 'i meant clip 4', expect: ['correct'] },
+    { q: 'wrong clip, the first one', expect: ['correct'] },
+    {
+      q: 'sorry i meant slow down clip 2, not clip 3',
+      expect: ['correct', 'clip_slower'],
+      forbid: ['clip_faster'],
+    },
+    { q: 'i meant to say make it shorter', expect: ['shorter'], forbid: ['correct'] },
+    { q: 'no, make it darker', expect: ['darker'], forbid: ['correct', 'brighter'] },
+  ]),
+  ...c('undo', [
+    { q: 'ctrl z', expect: ['undo'] },
+    { q: 'nvm', expect: ['undo'] },
+    { q: 'put it back how it was', expect: ['undo'] },
+    { q: 'undo the last 2 changes', expect: ['undo'] },
+    { q: 'that looks worse, go back', expect: ['undo'] },
+    { q: 'redo', expect: ['redo'] },
+    { q: 'bring it back', expect: ['redo'] },
+    { q: 'undo undo', expect: ['redo'] },
+    { q: 'actually i liked it, redo', expect: ['redo'] },
+    { q: 'start from scratch', expect: ['revert'] },
+    { q: 'go back to the original version', expect: ['revert'] },
+  ]),
+  ...c('audio', [
+    { q: 'make the music louder', expect: ['music_louder'], forbid: ['music'] },
+    { q: 'the music is way too loud', expect: ['music_quieter'], forbid: ['music'] },
+    { q: 'turn the bgm down a bit', expect: ['music_quieter'], forbid: ['music'] },
+    { q: "can't hear the song at all", expect: ['music_louder'], forbid: ['music'] },
+    {
+      q: "sync cuts to the beat, don't change the song",
+      expect: ['beats'],
+      forbid: ['music', 'silences'],
+    },
+    { q: 'make it cinematic but keep the song', expect: ['cinematic'], forbid: ['music'] },
+    { q: 'lower the music under my voice', expect: ['music_quieter'], forbid: ['music'] },
+    {
+      q: 'add captions but keep the pauses',
+      expect: ['captions'],
+      forbid: ['silences'],
+    },
   ]),
 ]
