@@ -439,6 +439,32 @@ describe('edit styles are clearly different', () => {
     }
   })
 
+  it('kicker and ending lines read on a phone: >= 70 % of the hook, never tiny', () => {
+    for (const id of EDIT_STYLE_IDS)
+      for (const seed of [1, 2]) {
+        const texts = textSpans(build(id, seed).p).map((x) => x.clip as TextClip)
+        const cap = (c: TextClip) =>
+          capHeight({ fontFamily: c.style.fontFamily, fontSize: c.style.fontSize })
+        const hook = texts.find((c) => c.name?.endsWith('hook'))!
+        for (const c of texts.filter((x) => x !== hook)) {
+          expect(cap(c), `${id}/${seed} "${c.text}"`).toBeGreaterThanOrEqual(43)
+          expect(cap(c), `${id}/${seed} "${c.text}" vs hook`).toBeGreaterThanOrEqual(
+            cap(hook) * 0.7 - 2,
+          )
+        }
+      }
+  })
+
+  it('grades stay clean and no transition dips to a blank white frame', () => {
+    for (const id of EDIT_STYLE_IDS) {
+      const s = editStyle(id)
+      expect(s.transitions.types, `${id} types`).not.toContain('fadewhite')
+      expect(s.grade.sharpen ?? 0, `${id} sharpen`).toBeLessThanOrEqual(10)
+      expect(s.grade.contrast ?? 0, `${id} contrast`).toBeLessThanOrEqual(12)
+      expect(s.grade.saturation ?? 0, `${id} saturation`).toBeLessThanOrEqual(6)
+    }
+  })
+
   it('"Try another" (a new seed) gives a different edit in the same style', () => {
     for (const id of EDIT_STYLE_IDS) {
       const sig = (seed: number) => {
