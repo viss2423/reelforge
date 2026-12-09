@@ -88,17 +88,17 @@ export function PairScreen() {
 
   return (
     <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-5 pt-safe pb-safe">
-      <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-7 py-10">
+      <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-8 py-12">
         <div className="flex flex-col items-center gap-4 text-center">
-          <Logo className="size-12" />
+          <Logo className="size-14" />
           <div className="flex flex-col gap-1">
-            <h1 className="text-title">Connect to your ReelForge</h1>
+            <h1 className="text-display">Connect to your ReelForge</h1>
             <p className="text-muted">Enter the 6-digit code shown on your computer</p>
           </div>
         </div>
 
         {token ? (
-          <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 text-center">
+          <div className="flex flex-col gap-4 rounded-card bg-surface p-5 text-center shadow-card">
             <p>This device is already paired.</p>
             <Button
               variant="primary"
@@ -133,7 +133,7 @@ export function PairScreen() {
                   if (v.length === CODE_LENGTH) void submit(v)
                 }}
                 className={cn(
-                  'h-16 w-full rounded-xl border border-line-strong bg-surface pl-[0.5em] text-center text-display tracking-[0.5em] tabular-nums outline-none transition-colors duration-150 placeholder:text-subtle focus:border-accent',
+                  'h-16 w-full rounded-2xl border-2 border-transparent bg-surface pl-[0.5em] text-center text-display tracking-[0.5em] tabular-nums shadow-card outline-none transition-colors duration-150 placeholder:text-subtle focus:border-accent',
                   error && 'border-danger',
                 )}
               />
@@ -168,7 +168,10 @@ export function PairScreen() {
           </form>
         )}
 
-        <ol id="pair-help" className="flex flex-col gap-2 text-small text-muted">
+        <ol
+          id="pair-help"
+          className="flex flex-col gap-3 rounded-card bg-surface p-4 text-small text-muted shadow-card"
+        >
           {[
             <>Open ReelForge on your computer</>,
             <>
@@ -177,7 +180,7 @@ export function PairScreen() {
             <>Type the code here, or scan its QR code with this phone</>,
           ].map((step, i) => (
             <li key={i} className="flex items-center gap-3">
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-medium text-fg tabular-nums">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-semibold text-fg tabular-nums">
                 {i + 1}
               </span>
               <span className="flex items-center gap-1.5">
@@ -192,7 +195,7 @@ export function PairScreen() {
           <div
             role="status"
             data-testid="pair-cert-warning"
-            className="flex flex-col gap-2 rounded-xl border-2 border-danger bg-surface p-4 text-small"
+            className="flex flex-col gap-2 rounded-card bg-surface p-4 text-small shadow-card ring-2 ring-danger"
           >
             <p className="flex items-center gap-2 font-medium text-fg">
               <ShieldAlert size={18} className="shrink-0 text-danger" aria-hidden />
@@ -228,7 +231,7 @@ export function PairScreen() {
         </p>
 
         {insecure && (
-          <details className="group rounded-xl border border-line bg-surface text-small">
+          <details className="group rounded-card bg-surface text-small shadow-card">
             <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 font-medium">
               <ShieldAlert size={18} className="shrink-0 text-warning" aria-hidden />
               <span className="flex-1">Secure connection needed to install</span>

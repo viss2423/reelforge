@@ -36,7 +36,7 @@ export function TrendFilters({
   const niches = trends.niches ?? []
   if (regions.length < 2 && niches.length === 0) return null
   return (
-    <div className="mt-3 flex flex-col gap-2" data-testid="trend-filters">
+    <div className="mt-4 flex flex-col gap-3" data-testid="trend-filters">
       {regions.length > 1 && (
         <SegmentedControl
           label="Region"
@@ -50,7 +50,7 @@ export function TrendFilters({
       {niches.length > 0 && (
         <ul
           aria-label="Niche"
-          className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 md:-mx-6 md:px-6"
+          className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 py-1 md:-mx-8 md:px-8"
         >
           {['', ...niches].map((n) => (
             <li key={n || 'all'}>
@@ -59,15 +59,15 @@ export function TrendFilters({
                 aria-pressed={niche === n}
                 onClick={() => onNiche(n)}
                 className={cn(
-                  'flex h-8 shrink-0 items-center gap-1 rounded-md border px-3 text-small font-medium whitespace-nowrap transition-colors duration-150',
+                  'pressable flex h-9 shrink-0 items-center gap-1 rounded-full px-4 text-small font-medium whitespace-nowrap',
                   niche === n
-                    ? 'border-accent bg-accent-soft text-fg'
-                    : 'border-line bg-surface-2 text-muted hover:text-fg',
+                    ? 'bg-fg text-canvas'
+                    : 'bg-surface text-muted shadow-card hover:text-fg',
                 )}
               >
                 {n ? nicheLabel(n) : 'All niches'}
                 {n && trends.settings.niches?.includes(n) ? (
-                  <Star size={12} aria-label="(my niche)" className="text-accent" />
+                  <Star size={12} aria-label="(my niche)" className="fill-current" />
                 ) : null}
               </button>
             </li>
@@ -79,10 +79,11 @@ export function TrendFilters({
 }
 
 const LIFECYCLE: Partial<Record<TrendLifecycle, { label: string; cls: string }>> = {
-  new: { label: 'New', cls: 'bg-accent-soft text-accent' },
-  rising: { label: 'Rising', cls: 'bg-success/15 text-success' },
-  peaking: { label: 'Peaking', cls: 'bg-warning/15 text-warning' },
-  fading: { label: 'Fading', cls: 'bg-surface-3 text-muted' },
+  // Coloured text, no pill: a row already has a name, votes and an action.
+  new: { label: 'New', cls: 'text-accent' },
+  rising: { label: 'Rising', cls: 'text-success' },
+  peaking: { label: 'Peaking', cls: 'text-warning' },
+  fading: { label: 'Fading', cls: 'text-muted' },
 }
 
 /** "+13%/day" from source growth, else "▲5" from rank change. */
@@ -128,7 +129,7 @@ export function LifecycleBadge({
       data-testid="trend-lifecycle"
       data-lifecycle={item.lifecycle}
       className={cn(
-        'inline-flex h-5 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-label font-medium tabular-nums',
+        'inline-flex h-5 shrink-0 items-center gap-0.5 text-label font-semibold tabular-nums',
         l.cls,
         className,
       )}
@@ -145,7 +146,7 @@ export function TrendCredits({ trends }: { trends: Trends }) {
   const credits = trends.credits ?? []
   if (!credits.length) return null
   return (
-    <p className="mt-8 text-small leading-relaxed text-subtle" data-testid="trend-credits">
+    <p className="mt-8 text-small leading-relaxed text-muted" data-testid="trend-credits">
       {credits.map((c, i) => (
         <span key={c.url}>
           {i > 0 && ' · '}
@@ -175,12 +176,12 @@ export function PlatformBadge({
       data-platform={item.platforms![0]}
       title={all.length > 1 ? `On ${all.join(', ')}` : undefined}
       className={cn(
-        'inline-flex h-5 shrink-0 items-center rounded-sm border border-line px-1.5 text-label font-medium whitespace-nowrap text-fg',
+        'inline-flex h-5 shrink-0 items-center text-label font-medium whitespace-nowrap text-muted',
         className,
       )}
     >
       {text}
-      {all.length > 1 && <span className="ml-1 text-muted">+{all.length - 1}</span>}
+      {all.length > 1 && <span className="ml-1">+{all.length - 1}</span>}
     </span>
   )
 }
@@ -190,10 +191,10 @@ export function TrendFreshness({ trends, now }: { trends: Trends; now?: number }
   const f = freshness(trends)
   if (!f) return null
   return (
-    <p className="mt-3 text-small text-muted tabular-nums" data-testid="trends-freshness">
+    <span data-testid="trends-freshness">
       Last updated <time dateTime={f.at}>{agoText(f.at, now)}</time> · {f.sources}{' '}
       {f.sources === 1 ? 'source' : 'sources'}
-    </p>
+    </span>
   )
 }
 
