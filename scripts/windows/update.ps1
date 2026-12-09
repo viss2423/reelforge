@@ -397,10 +397,13 @@ try {
   # wait for idle (deferred runs come back every 5 minutes)
   $status = Invoke-Local GET '/api/admin/status'
   $state = Get-State
-  $since = if ($state.PSObject.Properties['deferredSince'] -and $state.deferredSince) { [datetime]$state.deferredSince } else { $null }
+  # The 6 h count is for THIS commit: a deferral left over from an earlier one (since
+  # deployed, rolled back or replaced by a newer commit) must not force a restart mid-job.
+  $sameSha = $state.PSObject.Properties['deferredSha'] -and $state.deferredSha -eq $short
+  $since = if ($sameSha -and $state.PSObject.Properties['deferredSince'] -and $state.deferredSince) { [datetime]$state.deferredSince } else { $null }
   $force = $since -and ((Get-Date) - $since).TotalHours -ge 6 -and (Get-Date).Hour -ge 3 -and (Get-Date).Hour -lt 5
   if (-not $status.idle -and -not $force) {
-    if (-not $since) { Save-State @{ deferredSince = (Get-Date).ToString('o') } }
+    if (-not $since) { Save-State @{ deferredSince = (Get-Date).ToString('o'); deferredSha = $short } }
     Save-State @{ result = 'deferred'; message = "waiting: $($status.jobs) job(s), $($status.uploads) upload(s) running" }
     Write-Log 'deferred' @{ jobs = $status.jobs; uploads = $status.uploads }
     exit 0
@@ -447,7 +450,7 @@ try {
       Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
       Write-Log 'db-restored' @{ from = $backup }
     }
-    Save-State @{ result = 'rolled-back'; currentSha = $current; message = "$short did not come up healthy; back on $current" }
+    Save-State @{ result = 'rolled-back'; currentSha = $current; deferredSince = $null; message = "$short did not come up healthy; back on $current" }
     Send-Notice "ReelForge update to $short failed and was rolled back."
   }
   Remove-OldReleases
