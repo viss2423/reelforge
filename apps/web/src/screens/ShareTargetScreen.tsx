@@ -81,10 +81,7 @@ export function ShareTargetScreen() {
           </SectionTitle>
           <ul className="flex flex-col overflow-hidden rounded-card bg-surface shadow-card [&>*+*]:hairline-t">
             {load.batch.files.map((f, i) => (
-              <li
-                key={`${f.name}-${i}`}
-                className="flex min-h-14 items-center gap-3 px-4 py-3"
-              >
+              <li key={`${f.name}-${i}`} className="flex min-h-14 items-center gap-3 px-4 py-3">
                 <FileVideo size={20} aria-hidden className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{f.name}</span>
                 <span className="text-xs text-muted tabular-nums">{formatBytes(f.size)}</span>

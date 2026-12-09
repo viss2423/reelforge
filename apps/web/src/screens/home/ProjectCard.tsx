@@ -50,7 +50,10 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         </div>
         <div className="pt-2">
           <p className="truncate text-small font-medium">{project.name}</p>
-          <p className="truncate text-xs text-muted tabular-nums" title={formatRelative(project.updatedAt)}>
+          <p
+            className="truncate text-xs text-muted tabular-nums"
+            title={formatRelative(project.updatedAt)}
+          >
             {formatAgo(project.updatedAt)}
           </p>
         </div>

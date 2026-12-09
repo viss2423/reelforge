@@ -8,7 +8,6 @@ import {
   Plus,
   ScanFace,
   Upload,
-
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
@@ -69,7 +68,7 @@ export function HomeScreen() {
           aria-label="New project"
           disabled={pending}
           onClick={() => void start()}
-          className="pressable flex h-28 flex-col justify-between rounded-card bg-accent p-4 text-left text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          className="pressable flex min-h-28 flex-col justify-between gap-3 rounded-card bg-accent p-4 text-left text-accent-fg hover:bg-accent-hover disabled:opacity-60"
         >
           <span aria-hidden className="grid size-9 place-items-center rounded-full bg-accent-fg/10">
             <Plus size={20} strokeWidth={2.25} />
@@ -80,14 +79,14 @@ export function HomeScreen() {
           type="button"
           data-testid="auto-edit"
           onClick={openAutoEdit}
-          className="pressable flex h-28 flex-col justify-between rounded-card bg-surface p-4 text-left shadow-card hover:bg-surface-2"
+          className="pressable flex min-h-28 flex-col justify-between gap-3 rounded-card bg-surface p-4 text-left shadow-card hover:bg-surface-2"
         >
           <span aria-hidden className="grid size-9 place-items-center rounded-full bg-surface-2">
             <Clapperboard size={18} strokeWidth={1.85} />
           </span>
           <span className="flex min-w-0 flex-col">
             <span className="text-headline">Auto edit</span>
-            <span className="truncate text-small text-muted">Clips to a beat-cut reel</span>
+            <span className="line-clamp-2 text-small text-muted">Clips to a beat-cut reel</span>
           </span>
         </button>
       </div>

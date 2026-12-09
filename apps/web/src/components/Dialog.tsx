@@ -80,9 +80,7 @@ export function Dialog({
           <div className={cn('min-h-0 flex-1 overflow-y-auto px-6', footer ? 'pb-4' : 'pb-6')}>
             {children}
           </div>
-          {footer && (
-            <footer className="flex gap-2 px-6 pt-2 pb-6">{footer}</footer>
-          )}
+          {footer && <footer className="flex gap-2 px-6 pt-2 pb-6">{footer}</footer>}
         </div>
       )}
     </dialog>
@@ -113,9 +111,7 @@ export function AdaptiveModal(
         {children}
       </div>
       {footer && (
-        <div className="sticky bottom-0 flex gap-2 bg-surface px-5 pt-2 pb-4">
-          {footer}
-        </div>
+        <div className="sticky bottom-0 flex gap-2 bg-surface px-5 pt-2 pb-4">{footer}</div>
       )}
     </Sheet>
   )

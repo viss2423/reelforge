@@ -11,7 +11,7 @@ import { haptic } from '@/lib/haptics.ts'
 /** Group label above a Card: small and muted, so the rows carry the weight. */
 export function SectionLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mt-8 mb-2 flex min-h-8 items-center justify-between gap-3 px-1">
+    <div className="mt-8 mb-2 flex min-h-8 items-center justify-between gap-3 px-1 first:mt-2">
       <h2 className="text-small font-semibold text-muted">{children}</h2>
       {action}
     </div>

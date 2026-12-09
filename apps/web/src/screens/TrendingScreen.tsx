@@ -174,38 +174,13 @@ export function TrendingScreen() {
     <AppFrame
       title="Trending"
       actions={
-        <>
-          {t && updatedAt && (
-            <button
-              type="button"
-              data-testid="trends-updated"
-              aria-expanded={legend}
-              aria-controls="trend-sources-legend"
-              onClick={() => setLegend((v) => !v)}
-              className={cn(
-                'pressable flex h-9 items-center gap-1.5 rounded-full px-3 text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
-                t.stale && !busy && 'text-warning',
-              )}
-            >
-              {t.stale && !busy && <TriangleAlert size={14} aria-hidden />}
-              {busy ? (
-                'Refreshing…'
-              ) : (
-                <>
-                  <span className="sr-only sm:not-sr-only">Updated </span>
-                  {shortAgo(updatedAt)}
-                </>
-              )}
-              {t.stale && !busy ? <span className="sr-only"> (out of date)</span> : null}
-            </button>
-          )}
-          <IconButton
-            label="Refresh trends"
-            onClick={doRefresh}
-            disabled={busy}
-            icon={busy ? <Spinner size={18} /> : <RefreshCw size={20} strokeWidth={1.75} />}
-          />
-        </>
+        <IconButton
+          label="Refresh trends"
+          onClick={doRefresh}
+          disabled={busy}
+          shape="circle"
+          icon={busy ? <Spinner size={18} /> : <RefreshCw size={20} strokeWidth={1.75} />}
+        />
       }
     >
       <div {...handlers} data-testid="trending">
@@ -228,9 +203,11 @@ export function TrendingScreen() {
             icon={<CloudOff />}
             title="Couldn't load trends"
             description={trends.error.message}
-            action={<Button pill onClick={() => void trends.refetch()}>
+            action={
+              <Button pill onClick={() => void trends.refetch()}>
                 Try again
-              </Button>}
+              </Button>
+            }
           />
         ) : !t || !updatedAt ? (
           <EmptyState
@@ -245,7 +222,22 @@ export function TrendingScreen() {
           />
         ) : (
           <>
-            <TrendFreshness trends={t} />
+            {/* One quiet status line under the title; tapping it lists the sources. */}
+            <button
+              type="button"
+              data-testid="trends-updated"
+              aria-expanded={legend}
+              aria-controls="trend-sources-legend"
+              onClick={() => setLegend((v) => !v)}
+              className={cn(
+                'pressable -ml-2 flex min-h-9 items-center gap-1.5 rounded-full px-2 text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
+                t.stale && !busy && 'text-warning',
+              )}
+            >
+              {t.stale && !busy && <TriangleAlert size={14} aria-hidden />}
+              {busy ? 'Refreshing…' : <TrendFreshness trends={t} />}
+              {t.stale && !busy ? <span className="sr-only"> (out of date)</span> : null}
+            </button>
             {legend && <SourcesLegend trends={t} />}
             <TrendFilters
               trends={t}
@@ -823,9 +815,7 @@ function IdeaBody({
           {template.template.musicHint ? ` · Sound: ${template.template.musicHint.title}` : ''}
         </p>
       )}
-      {seenOn?.length ? (
-        <p className="text-small text-muted">Seen on {seenOn.join(', ')}</p>
-      ) : null}
+      {seenOn?.length ? <p className="text-small text-muted">Seen on {seenOn.join(', ')}</p> : null}
       <div className="flex items-center justify-between gap-3 text-small text-muted">
         <span>{vote === 'up' ? 'Thanks — more like this' : 'Good idea?'}</span>
         <VoteButtons topic={idea.topic} vote={vote} onVote={onVote} />

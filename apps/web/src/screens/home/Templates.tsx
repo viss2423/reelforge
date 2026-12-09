@@ -78,10 +78,7 @@ export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick
       className="pressable group block w-full rounded-xl text-left"
       aria-label={`Use template ${template.name}`}
     >
-      <TemplatePoster
-        entry={entry}
-        className="shadow-card"
-      >
+      <TemplatePoster entry={entry} className="shadow-card">
         {entry.fresh ? (
           <span className="scrim absolute top-1.5 left-1.5 rounded-md px-1.5 py-0.5 text-label font-medium">
             New today

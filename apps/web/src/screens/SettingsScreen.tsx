@@ -109,35 +109,35 @@ function Appearance() {
       <SectionLabel>Appearance</SectionLabel>
       <Card className="p-1.5">
         <SegmentedControl<ThemePref>
-        label="Theme"
-        value={pref}
-        onChange={setThemePref}
-        options={[
-          {
-            value: 'dark',
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <Moon size={15} aria-hidden /> Dark
-              </span>
-            ),
-          },
-          {
-            value: 'light',
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <Sun size={15} aria-hidden /> Light
-              </span>
-            ),
-          },
-          {
-            value: 'system',
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <Monitor size={15} aria-hidden /> Auto
-              </span>
-            ),
-          },
-        ]}
+          label="Theme"
+          value={pref}
+          onChange={setThemePref}
+          options={[
+            {
+              value: 'dark',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Moon size={15} aria-hidden /> Dark
+                </span>
+              ),
+            },
+            {
+              value: 'light',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Sun size={15} aria-hidden /> Light
+                </span>
+              ),
+            },
+            {
+              value: 'system',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Monitor size={15} aria-hidden /> Auto
+                </span>
+              ),
+            },
+          ]}
         />
       </Card>
     </>
@@ -281,10 +281,7 @@ function Devices() {
         )}
       </Card>
       <Card className="mt-3">
-        <Row
-          label="Connection check"
-          hint="Tests the link to your computer and explains any fix"
-        >
+        <Row label="Connection check" hint="Tests the link to your computer and explains any fix">
           <Button
             size="sm"
             variant="secondary"
@@ -573,9 +570,7 @@ function NichePicker({
                 }
                 className={cn(
                   'pressable h-9 rounded-full px-4 text-small font-medium',
-                  on
-                    ? 'bg-fg text-canvas'
-                    : 'bg-surface-2 text-muted hover:text-fg',
+                  on ? 'bg-fg text-canvas' : 'bg-surface-2 text-muted hover:text-fg',
                 )}
               >
                 {nicheLabel(n)}
@@ -703,8 +698,8 @@ function About() {
         ? ` · server ${buildLabel(server.sha, server.date)}`
         : ''}
       <br />
-      {installed && 'Installed on this device · '}Open source and self-hosted: your videos never leave your
-      computer.
+      {installed && 'Installed on this device · '}Open source and self-hosted: your videos never
+      leave your computer.
     </p>
   )
 }
