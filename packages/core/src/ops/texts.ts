@@ -8,11 +8,12 @@
  * past the new end follow it (an end card stays at the end, the rest is trimmed), so the
  * export never runs on past the last shot.
  */
-import type { Asset, Project, TextClip, TextStyle, Us } from '../schema.ts'
+import type { Asset, Clip, Project, TextClip, TextStyle, Us } from '../schema.ts'
 import { fitMusicToPicture } from './autoedit.ts'
 import { OpError, clamp } from './errors.ts'
 import { reelLength } from './music.ts'
-import { minClipDuration, pruneEmptyTracks } from './project.ts'
+import { mainTrackLayout, minClipDuration, pruneEmptyTracks } from './project.ts'
+import { sliceInPlace } from './slice.ts'
 
 import {
   HOOK_WINDOW,
@@ -201,20 +202,30 @@ export function fitOverlaysToReel(p: Project, before: Us): number {
       else c.duration = length - c.start
       n++
     }
-    for (const c of cards) {
+    // Several end cards on one track (two stickers that ended at the old end) are stacked
+    // back from the end, the latest first, so they never land on each other.
+    let cursor = length
+    const gone = new Set<string>()
+    for (const c of cards.toSorted((a, b) => b.start - a.start)) {
       // The end card fits in the room after the other clips when it can (shortened to at
       // least MIN_CARD), else it takes its full length at the end.
       const free = Math.max(
         0,
         ...t.clips
-          .filter((o) => o !== c && !moved.has(o.id) && o.start < length)
+          .filter((o) => !cards.includes(o) && o.start < length)
           .map((o) => o.start + o.duration),
       )
-      const room = length - free
-      c.duration = Math.min(c.duration, room >= MIN_CARD ? room : length)
-      c.start = length - c.duration
+      const room = cursor - free
+      c.duration = Math.min(c.duration, room >= MIN_CARD ? room : cursor)
+      if (c.duration < min) {
+        gone.add(c.id)
+        continue
+      }
+      c.start = cursor - c.duration
+      cursor = c.start
       moved.add(c.id)
     }
+    if (gone.size) t.clips = t.clips.filter((c) => !gone.has(c.id))
     if (!moved.size) continue
     // A moved end card may still land on a clip already there: the end card wins, the
     // other clip keeps the part before it (or goes when nothing is left).
@@ -243,7 +254,42 @@ export function keepToPicture(
 ): void {
   const before = reelLength(p)
   edit()
-  if (reelLength(p) === before) return
-  fitMusicToPicture(p, assets)
-  fitOverlaysToReel(p, before)
+  if (reelLength(p) !== before) {
+    fitMusicToPicture(p, assets)
+    fitOverlaysToReel(p, before)
+  }
+  trimToPicture(p)
+}
+
+/**
+ * Nothing plays past the last shot: texts, stickers, overlay clips and the music bed that
+ * end after the picture are trimmed to it (dropped when less than a frame would be left).
+ * Voice-overs and sound effects are left alone. No-op without a main track. Returns how
+ * many clips changed.
+ */
+export function trimToPicture(p: Project): number {
+  const end = mainTrackLayout(p).at(-1)?.end ?? 0
+  if (end <= 0) return 0
+  const min = minClipDuration(p.settings.fps)
+  let n = 0
+  for (const t of p.tracks) {
+    if (t.kind === 'main' || t.locked) continue
+    const past = (c: Clip) =>
+      (c.type === 'text' ||
+        c.type === 'sticker' ||
+        t.kind === 'overlay' ||
+        (c.type === 'audio' && c.role === 'music')) &&
+      c.start + c.duration > end
+    if (!t.clips.some(past)) continue
+    t.clips = t.clips.filter((c) => {
+      if (!past(c)) return true
+      n++
+      if (end - c.start < min) return false
+      // A tail trim: keyframes, ramps, effect windows and fades stay inside the clip.
+      sliceInPlace(c, 0, end - c.start, true, true)
+      return true
+    })
+  }
+  if (n) dropEmptyTracks(p)
+  return n
 }

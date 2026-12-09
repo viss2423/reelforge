@@ -242,6 +242,7 @@ export {
   scaleTexts,
   textClips,
   textsMatching,
+  trimToPicture,
   type TextRequest,
   type TextPlaced,
   type TextSpot,
