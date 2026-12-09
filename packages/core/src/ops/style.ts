@@ -526,8 +526,7 @@ export function applyLook(p: Project, look: LookId, amount: number, o: LookOptio
     const n = target > 0 ? gentleZoom(p) : removeGentleZoom(p)
     if (n > 0) changes.push(target > 0 ? 'Gentle push-in on each shot' : 'Removed the slow zooms')
   } else if (preset.zoom === 'punch') {
-    const n =
-      target > 0 ? punchZoom(p, clamp(0.35 + 0.15 * target, 0.2, 0.9)) : removeGentleZoom(p)
+    const n = target > 0 ? punchZoom(p, clamp(0.35 + 0.15 * target, 0.2, 0.9)) : removeGentleZoom(p)
     if (n > 0) changes.push(target > 0 ? 'Punch-in zooms on key moments' : 'Removed the zooms')
   }
 

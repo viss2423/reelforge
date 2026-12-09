@@ -1095,7 +1095,11 @@ const editTextAsk = (
     }
   const m = EDIT_TEXT.exec(t) ?? SAY_TEXT.exec(t)
   if (!m) return undefined
-  if (/\b(style|font|colou?r|size|look|position|place|animation)s?\b/i.test(m[0].replace(m.groups?.say ?? '', '')))
+  if (
+    /\b(style|font|colou?r|size|look|position|place|animation)s?\b/i.test(
+      m[0].replace(m.groups?.say ?? '', ''),
+    )
+  )
     return undefined
   let say = (m.groups?.say ?? '').trim()
   let after = ''
@@ -1180,14 +1184,7 @@ export function parseChatRequest(text: string): ChatIntent[] {
   const motion = motionAsks(` ${volume.rest.trim()} `)
   const clips = clipAsks(` ${motion.rest.trim()} `)
   const style = clips.rest.trim() ? styleIntents(` ${clips.rest.trim()} `) : { raw: [], rest: '' }
-  const raw = [
-    ...texts.raw,
-    ...edges.raw,
-    ...volume.raw,
-    ...motion.raw,
-    ...clips.raw,
-    ...style.raw,
-  ]
+  const raw = [...texts.raw, ...edges.raw, ...volume.raw, ...motion.raw, ...clips.raw, ...style.raw]
   const rest = style.rest
   const edits = rest.trim() ? parseEditRequest(rest) : []
   const looks = new Set(raw.map((r) => r.intent))
@@ -1760,7 +1757,11 @@ export function describeIntent(i: ChatIntent): string {
     case 'captionStyle':
       return 'New caption style'
     case 'transitions':
-      return i.amount > 0 ? 'More transitions' : i.amount < -1 ? 'No transitions' : 'Fewer transitions'
+      return i.amount > 0
+        ? 'More transitions'
+        : i.amount < -1
+          ? 'No transitions'
+          : 'Fewer transitions'
     case 'noZoom':
       return i.index !== undefined ? `No zoom on ${clipName(i.index)}` : 'No zoom'
     case 'musicVolume':
