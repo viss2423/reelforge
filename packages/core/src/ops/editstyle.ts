@@ -2,7 +2,7 @@
  * Edit styles for Auto edit: how a style cuts (shot lengths per music energy), moves photos,
  * uses transitions, effects and text. Pure data; `autoedit.ts` applies it with a seed.
  */
-import type { Easing, TransitionType, Us } from '../schema.ts'
+import type { Adjustments, Easing, TransitionType, Us } from '../schema.ts'
 
 export type EditStyleId = 'energetic' | 'cinematic' | 'chill' | 'story'
 
@@ -54,6 +54,21 @@ export interface EditStyle {
   kickers: number
   /** Ending lines used when the language model wrote none. */
   endings: readonly string[]
+  /** How the style sets its text (on top of the pack preset's font and colours). */
+  text: {
+    /** Multiplier on the role size ranges (`TEXT_ROLES`). */
+    size: number
+    /** Forced casing: `upper` sets uppercase, `lower` lowercases; absent keeps the preset's. */
+    case?: 'upper' | 'lower'
+    /** Extra tracking (px), for airy title cards. */
+    letterSpacing?: number
+    /** Preferred centre heights (canvas px) of the hook, kicker lines and the ending. */
+    hookY: number
+    lineY: number
+    endY: number
+  }
+  /** Light grade on top of the look filter (clips the user already graded keep theirs). */
+  grade: Partial<Adjustments>
 }
 
 const SEC = 1_000_000
@@ -89,6 +104,9 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     heroGlow: false,
     kickers: 2,
     endings: ['wait for part 2', 'follow for more', 'run it back'],
+    // Loud and upper-centre, like a thumb-stopping hook.
+    text: { size: 1, case: 'upper', hookY: 620, lineY: 1180, endY: 1040 },
+    grade: { contrast: 14, saturation: 6, vibrance: 20 },
   },
   cinematic: {
     id: 'cinematic',
@@ -120,6 +138,9 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     heroGlow: false,
     kickers: 1,
     endings: ['save this one', 'some places stay with you', 'keep this for later'],
+    // A quiet, tracked-out title card in the lower third.
+    text: { size: 0.8, letterSpacing: 3, hookY: 1180, lineY: 1240, endY: 980 },
+    grade: { contrast: 10, saturation: -12, highlights: -12, vignette: 30 },
   },
   chill: {
     id: 'chill',
@@ -146,6 +167,9 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     heroGlow: true,
     kickers: 2,
     endings: ['save for a slow day', 'little moments', 'more of this soon'],
+    // Soft lowercase lines, mid-frame.
+    text: { size: 0.86, case: 'lower', hookY: 780, lineY: 1200, endY: 960 },
+    grade: { brightness: 4, contrast: -10, saturation: -8, temperature: 8, shadows: 10 },
   },
   story: {
     id: 'story',
@@ -172,6 +196,9 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     heroGlow: false,
     kickers: 1,
     endings: ['follow for part 2', 'the end (for now)', 'more soon'],
+    // Plain and legible, the hook high like a title.
+    text: { size: 0.92, hookY: 560, lineY: 1220, endY: 1100 },
+    grade: { contrast: 4, vibrance: 8 },
   },
 }
 
