@@ -7,27 +7,42 @@ export interface EmptyStateProps {
   description?: ReactNode
   action?: ReactNode
   className?: string
+  /** `danger` tints the icon for error states (couldn't load, something went wrong). */
+  tone?: 'neutral' | 'danger'
 }
 
-/** Friendly placeholder for empty lists and unavailable features. */
-export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
+/** Friendly placeholder for empty lists, errors and unavailable features. */
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+  className,
+  tone = 'neutral',
+}: EmptyStateProps) {
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center gap-3 px-6 py-10 text-center',
+        'animate-rise flex flex-col items-center justify-center gap-4 px-6 py-12 text-center',
         className,
       )}
     >
       {icon && (
-        <div className="grid size-12 place-items-center rounded-xl bg-surface-2 text-muted">
+        <div
+          aria-hidden
+          className={cn(
+            'grid size-14 place-items-center rounded-full bg-surface-2 [&_svg]:size-6',
+            tone === 'danger' ? 'text-danger' : 'text-muted',
+          )}
+        >
           {icon}
         </div>
       )}
-      <div>
+      <div className="flex max-w-xs flex-col gap-1.5">
         <p className="text-headline">{title}</p>
-        {description && <div className="mt-1 max-w-sm text-small text-muted">{description}</div>}
+        {description && <div className="text-small text-muted">{description}</div>}
       </div>
-      {action}
+      {action && <div className="mt-1">{action}</div>}
     </div>
   )
 }

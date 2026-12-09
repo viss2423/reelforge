@@ -52,3 +52,14 @@ export const formatRelative = (iso: string, now = Date.now()): string => {
   }
   return ''
 }
+
+/** ISO date → compact age for tight spots (cards, chips): "just now", "4m ago", "3h ago", "2d ago". */
+export const formatAgo = (iso: string, now = Date.now()): string => {
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return ''
+  const s = Math.max(0, (now - t) / 1000)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86_400)}d ago`
+}

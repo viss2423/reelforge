@@ -79,13 +79,13 @@ export function ShareTargetScreen() {
           <SectionTitle>
             {load.batch.files.length} file{load.batch.files.length === 1 ? '' : 's'}
           </SectionTitle>
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col overflow-hidden rounded-card bg-surface shadow-card [&>*+*]:hairline-t">
             {load.batch.files.map((f, i) => (
               <li
                 key={`${f.name}-${i}`}
-                className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5"
+                className="flex min-h-14 items-center gap-3 px-4 py-3"
               >
-                <FileVideo size={20} className="shrink-0 text-muted" />
+                <FileVideo size={20} aria-hidden className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{f.name}</span>
                 <span className="text-xs text-muted tabular-nums">{formatBytes(f.size)}</span>
               </li>
@@ -105,7 +105,7 @@ export function ShareTargetScreen() {
           {projects.data && projects.data.length > 0 && (
             <>
               <SectionTitle>Or add to a project</SectionTitle>
-              <ul className="flex flex-col gap-2">
+              <ul className="flex flex-col overflow-hidden rounded-card bg-surface shadow-card [&>*+*]:hairline-t">
                 {projects.data
                   .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
                   .slice(0, 8)
@@ -114,7 +114,7 @@ export function ShareTargetScreen() {
                       <button
                         type="button"
                         onClick={() => void importInto(p.id)}
-                        className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2 text-left transition-colors duration-100 hover:bg-surface-2"
+                        className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-100 hover:bg-surface-2"
                       >
                         <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
                         <span className="text-xs text-muted">{formatRelative(p.updatedAt)}</span>

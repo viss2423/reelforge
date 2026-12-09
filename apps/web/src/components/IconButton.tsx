@@ -9,6 +9,8 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   /** Pressed state for toggles (rendered as aria-pressed). */
   pressed?: boolean
   size?: 'sm' | 'md'
+  /** `circle` for free-standing buttons in headers and over media; default rounded square. */
+  shape?: 'rounded' | 'circle'
   ref?: Ref<HTMLButtonElement>
 }
 
@@ -19,6 +21,7 @@ export function IconButton({
   variant = 'ghost',
   pressed,
   size = 'md',
+  shape = 'rounded',
   className,
   type = 'button',
   ...rest
@@ -31,8 +34,9 @@ export function IconButton({
       aria-pressed={pressed}
       className={cn(
         // No base `position`: callers may pass `absolute` etc. (cn does not merge conflicts).
-        'inline-flex shrink-0 select-none items-center justify-center rounded-xl transition-colors duration-100 disabled:opacity-40',
-        size === 'md' ? 'size-11' : 'size-8 rounded-md',
+        'pressable inline-flex shrink-0 select-none items-center justify-center disabled:opacity-40',
+        size === 'md' ? 'size-11' : 'size-8',
+        shape === 'circle' ? 'rounded-full' : size === 'md' ? 'rounded-xl' : 'rounded-lg',
         // Invisible hit-area extension keeps small buttons at 44 px for touch.
         size === 'sm' && 'relative before:absolute before:-inset-1.5 before:content-[""]',
         variant === 'ghost' && 'text-fg hover:bg-surface-2',

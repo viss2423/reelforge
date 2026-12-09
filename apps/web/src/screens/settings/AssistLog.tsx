@@ -10,8 +10,7 @@ import { Button } from '@/components/Button.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { formatRelative } from '@/lib/format.ts'
-import { SectionTitle } from '../AppFrame.tsx'
-import { Card } from './kit.tsx'
+import { Card, SectionLabel } from './kit.tsx'
 
 /** Entries shown (the host keeps up to 500). */
 const SHOWN = 50
@@ -37,7 +36,7 @@ export function AssistLog() {
   const missing = log.error instanceof ApiError && log.error.status === 404
   return (
     <>
-      <SectionTitle
+      <SectionLabel
         action={
           entries.length ? (
             <Button
@@ -57,7 +56,7 @@ export function AssistLog() {
         }
       >
         Requests the AI couldn’t do
-      </SectionTitle>
+      </SectionLabel>
       <Card>
         {log.isPending ? (
           <div className="p-4">
@@ -73,7 +72,7 @@ export function AssistLog() {
             right away, show up here so the assistant can be improved. They stay on your computer.
           </p>
         ) : (
-          <ul data-testid="assist-log" className="flex flex-col divide-y divide-line">
+          <ul data-testid="assist-log" className="flex flex-col [&>*+*]:hairline-t">
             {entries.slice(0, SHOWN).map((e) => (
               <li key={`${e.at}-${e.request}`} className="px-4 py-2.5">
                 <p className="break-words">“{e.request}”</p>
