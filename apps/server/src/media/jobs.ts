@@ -5,7 +5,7 @@
 import { mkdir } from 'node:fs/promises'
 import type { Asset } from '@reelforge/core'
 import { z } from 'zod'
-import { analyzeSubject, faceModel } from '../ai/subject.ts'
+import { analyzeSubject, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { makeProxy } from './proxy.ts'
@@ -130,6 +130,7 @@ const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
       ffmpeg: ctx.tools.ffmpeg,
       file: assetFile(ctx.paths, asset, 'original'),
       faceModel: faceModel(ctx.paths),
+      saliencyModel: saliencyModel(ctx.paths),
       signal: ctx.signal,
     })
     update(ctx, asset.id, { subject })

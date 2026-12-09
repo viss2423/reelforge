@@ -142,7 +142,7 @@ export function fitText(
   style: Partial<TextStyle>,
   role: TextRole,
   maxWidth: number = SAFE_TEXT_WIDTH,
-): { fontSize: number; maxWidth: number; lines: number } {
+): { fontSize: number; maxWidth: number; lines: number; lineHeight: number } {
   const base = full(style)
   const m = metricsOf(base.fontFamily)
   const k = widthRatio(base, text)
@@ -166,9 +166,24 @@ export function fitText(
   pick ??= sized(role.cap[0])
   const w = room(pick)
   const n = linesAt(text, pick, w)
+  // Line spacing from the cap height, not the font's em: tall-em families (Anton, Bebas)
+  // otherwise leave a gap as tall as a line between lines. Only ever tightened; boxed text
+  // keeps its own spacing so the boxes do not overlap.
+  const upper = base.uppercase || text === text.toUpperCase()
+  const lineHeight = base.backgroundColor
+    ? base.lineHeight
+    : Math.max(
+        0.6,
+        Math.min(base.lineHeight, Math.round(m.cap * (upper ? 1.45 : 1.85) * 100) / 100),
+      )
   if (n <= 1) {
     const width = Math.ceil(measureText(shown(text, pick), fontSpec(pick)) + pick.fontSize * 0.1)
-    return { fontSize: pick.fontSize, maxWidth: Math.round(Math.max(100, Math.min(w, width))), lines: 1 }
+    return {
+      fontSize: pick.fontSize,
+      maxWidth: Math.round(Math.max(100, Math.min(w, width))),
+      lines: 1,
+      lineHeight,
+    }
   }
   // Balanced lines: the narrowest box (to 4 px) that still wraps into n lines.
   let lo = Math.max(100, w * 0.4)
@@ -180,7 +195,12 @@ export function fitText(
   }
   // A little slack so the line count survives rounding of the estimate.
   const width = Math.min(w, Math.ceil(hi + pick.fontSize * 0.15))
-  return { fontSize: pick.fontSize, maxWidth: Math.round(Math.max(100, width)), lines: n }
+  return {
+    fontSize: pick.fontSize,
+    maxWidth: Math.round(Math.max(100, width)),
+    lines: n,
+    lineHeight,
+  }
 }
 
 /* ------------------------------------------------------------------ subject on canvas */
@@ -230,6 +250,22 @@ export function subjectRect(
 }
 
 /**
+ * The part of a subject text must never cover: the face (a face subject's box is head and
+ * shoulders around it) or the middle of a salient object, around the focus point.
+ */
+export const coreFocus = (f: Focus): Focus | undefined => {
+  const b = f.box
+  if (!b) return undefined
+  const hw = b.w * 0.28
+  const hh = b.h * 0.24
+  const x0 = Math.max(b.x, f.x - hw)
+  const y0 = Math.max(b.y, f.y - hh)
+  const x1 = Math.min(b.x + b.w, f.x + hw)
+  const y1 = Math.min(b.y + b.h, f.y + hh)
+  return { ...f, box: { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) } }
+}
+
+/**
  * Subject boxes on the canvas under [start, end): each main-track clip in the window,
  * sampled at the window's start, middle and end within the clip.
  */
@@ -247,9 +283,13 @@ export function subjectRects(
     if (b <= a) continue
     const asset = assets[e.clip.assetId]
     const focus = focusOfAsset(asset, overrides)
+    const core = focus ? coreFocus(focus) : undefined
     for (const t of [a, (a + b) / 2, b - 1]) {
       const r = subjectRect(e.clip, asset, t - e.start, focus)
       if (r) out.push(r)
+      // The core counts twice more: text may cross a body, never a face.
+      const c = core && subjectRect(e.clip, asset, t - e.start, core)
+      if (c) out.push(c, c)
     }
   }
   return out
@@ -277,9 +317,13 @@ export function chooseTextY(
   const hi = SAFE_ZONE.bottom - half
   if (hi <= lo) return Math.round((SAFE_ZONE.top + SAFE_ZONE.bottom) / 2)
   const area = Math.max(1, width * height)
-  let best = Math.min(hi, Math.max(lo, prefer))
+  const start = Math.min(hi, Math.max(lo, prefer))
+  let best = start
   let bestCost = Infinity
-  for (let y = lo; y <= hi; y += 8) {
+  // The preferred height first (ties keep it), then every 8 px of the safe zone.
+  const ys = [start]
+  for (let y = lo; y <= hi; y += 8) ys.push(y)
+  for (const y of ys) {
     const r = { x0: x - width / 2, x1: x + width / 2, y0: y - half, y1: y + half }
     const cover = avoid.length
       ? avoid.reduce((n, s) => n + overlapArea(r, s), 0) / avoid.length / area
@@ -295,12 +339,7 @@ export function chooseTextY(
 }
 
 /** The text block's rect on the canvas (scale 1) for a centre (`x`, `y`). */
-export const textRect = (
-  text: string,
-  style: Partial<TextStyle>,
-  x: number,
-  y: number,
-): Rect => {
+export const textRect = (text: string, style: Partial<TextStyle>, x: number, y: number): Rect => {
   const b = textBlock(text, style)
   return { x0: x - b.width / 2, x1: x + b.width / 2, y0: y - b.height / 2, y1: y + b.height / 2 }
 }

@@ -159,6 +159,7 @@ export {
   SAFE_TEXT_WIDTH,
   SAFE_ZONE,
   TEXT_ROLES,
+  capHeight,
   chooseTextY,
   fitText,
   focusOfAsset,
@@ -166,6 +167,7 @@ export {
   subjectRects,
   textBlock,
   textRect,
+  widthRatio,
   type Rect,
   type TextRole,
 } from './textfit.ts'
