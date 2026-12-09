@@ -12,6 +12,8 @@ import {
   clone,
   cutReelEdge,
   describeIntent,
+  editText,
+  lookIsSet,
   insertMusicClip,
   isClipIntent,
   keepOnly,
@@ -23,6 +25,8 @@ import {
   moveToFront,
   musicLevel,
   muteShot,
+  removeMotion,
+  stepTransitions,
   newId,
   resolveReferences,
   chatClarify,
@@ -468,7 +472,9 @@ const applyIntents = async (
   // Resolved before anything changes, so a removal earlier in the turn shifts nothing, and
   // a clip number the reel does not have is answered before any host work.
   const clipIds = new Map<ChatIntent, string>()
-  for (const i of intents) if (isClipIntent(i)) clipIds.set(i, mainClipAt(p, i.index).id)
+  for (const i of intents)
+    if (isClipIntent(i) || (i.kind === 'noZoom' && i.index !== undefined))
+      clipIds.set(i, mainClipAt(p, i.index!).id)
   const clipRecipe =
     (i: ChatIntent, op: (d: Project, id: string) => StyleResult): Recipe =>
     (d, ch) =>
@@ -561,9 +567,12 @@ const applyIntents = async (
     switch (i.kind) {
       case 'look':
         recipes.push((d, ch) => {
+          // "Make it cinematic" twice is once; "more cinematic" is a step further. Another
+          // look on the reel comes off first: looks replace each other, never compound.
           const r = applyLook(d, i.look, i.amount, {
             assets: assets(),
             filter: lookFilter(o.packs, i.look),
+            set: lookIsSet(request),
           })
           ch.push(...r.changes)
         })
@@ -588,6 +597,15 @@ const applyIntents = async (
         break
       case 'removeText':
         recipes.push((d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
+        break
+      case 'editText':
+        recipes.push((d, ch) => ch.push(editText(d, i.text, i.query)))
+        break
+      case 'transitions':
+        recipes.push((d, ch) => ch.push(...stepTransitions(d, i.amount).changes))
+        break
+      case 'noZoom':
+        recipes.push((d, ch) => ch.push(...removeMotion(d, clipIds.get(i)).changes))
         break
       case 'captionStyle':
         recipes.push((d, ch) => ch.push(nextCaptionStyle(d, o.packs)))

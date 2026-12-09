@@ -25,6 +25,7 @@ import { OpError, clamp } from './errors.ts'
 import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edit.ts'
 import { editMain } from './main.ts'
 import { reelLength } from './music.ts'
+import { freezeMotion, isMoving, origin } from './origin.ts'
 import { isMediaClip, mainTrack, mainTrackLayout, minClipDuration } from './project.ts'
 import { sliceInPlace } from './slice.ts'
 import { applyAutoZoom, zoomMoments } from './zoom.ts'
@@ -281,7 +282,11 @@ export function retimeShots(
   return changed
 }
 
-/** Puts `t` on every `every`-th cut of the main track (talking reels: at most every 3rd). */
+/**
+ * Puts `t` on every `every`-th cut of the main track (talking reels: at most every 3rd)
+ * and takes every other transition off: a look's transitions replace the ones already
+ * there (Auto edit's, an earlier look's), they never mix with them.
+ */
 export function setTransitions(
   p: Project,
   t: { type: TransitionType; duration: Us; every: number },
@@ -291,14 +296,52 @@ export function setTransitions(
   let n = 0
   editMain(p, () => {
     mainClips(p).forEach((c, i) => {
-      if (i === 0) return
-      if (i % every === 0) {
+      if (i > 0 && i % every === 0) {
         c.transitionIn = { type: t.type, duration: t.duration }
         n++
-      }
+      } else delete c.transitionIn
     })
   })
   return n
+}
+
+/**
+ * Fewer (`amount` -1: every other one goes), none (-2) or more (+1: every cut without one
+ * gets the reel's transition type, else a dissolve) transitions. Returns what changed.
+ */
+export function stepTransitions(p: Project, amount: number): StyleResult {
+  const clips = mainClips(p)
+  if (clips.length < 2) throw new OpError('no_cuts', 'The reel needs two clips for a transition')
+  const now = clips.filter((c) => c.transitionIn)
+  if (amount < 0) {
+    if (!now.length) return { changes: ['There are no transitions: every cut is already hard'] }
+    const drop = amount <= -2 || now.length === 1 ? now : now.filter((_, i) => i % 2 === 1)
+    for (const c of drop) delete c.transitionIn
+    return {
+      changes: [
+        drop.length === now.length
+          ? 'No transitions: hard cuts everywhere'
+          : `Fewer transitions (${now.length} → ${now.length - drop.length})`,
+      ],
+    }
+  }
+  const counts = new Map<TransitionType, number>()
+  for (const c of now) counts.set(c.transitionIn!.type, (counts.get(c.transitionIn!.type) ?? 0) + 1)
+  const type =
+    [...counts].toSorted((a, b) => b[1] - a[1])[0]?.[0] ??
+    (p.look ? LOOKS[p.look.id].transition.type : 'dissolve')
+  const duration = p.look ? LOOKS[p.look.id].transition.duration : 500_000
+  let n = 0
+  editMain(p, () => {
+    clips.forEach((c, i) => {
+      if (i === 0 || c.transitionIn) return
+      c.transitionIn = { type, duration }
+      n++
+    })
+  })
+  const after = mainClips(p).filter((c) => c.transitionIn).length
+  if (!n || after === now.length) return { changes: ['Every cut already has a transition'] }
+  return { changes: [`More transitions (${now.length} → ${after})`] }
 }
 
 /** Removes transitions of `type` (all when undefined). */
@@ -312,13 +355,18 @@ export function removeTransitions(p: Project, type?: TransitionType): number {
   return n
 }
 
-/** Slow push-in: stills zoom in; videos without their own scale animation get +6 %. */
+/**
+ * Slow push-in: stills zoom in; videos without their own scale animation get +6 %. A clip
+ * that already moves (Auto edit's Ken Burns, a punch-in) keeps its motion: a second one on
+ * top would compound.
+ */
 export function gentleZoom(p: Project): number {
   let n = 0
   for (const c of mainClips(p)) {
     if (c.type === 'image') {
-      if (c.autoMotion === 'none') {
+      if (!isMoving(c)) {
         c.autoMotion = 'zoomIn'
+        c.motionOrigin = origin('chat')
         n++
       }
       continue
@@ -344,16 +392,35 @@ export function gentleZoom(p: Project): number {
 export function removeGentleZoom(p: Project): number {
   let n = 0
   for (const c of mainClips(p)) {
-    if (c.type === 'image' && c.autoMotion === 'zoomIn') {
+    if (c.type === 'image' && c.autoMotion === 'zoomIn' && c.motionOrigin?.by !== 'autoedit') {
       c.autoMotion = 'none'
+      delete c.motionOrigin
       n++
     } else if (c.autoZoom) {
       c.transform.scale.keyframes = []
       delete c.autoZoom
+      delete c.motionOrigin
       n++
     }
   }
   return n
+}
+
+/**
+ * "Remove the zoom" / "undo the zoom on pic 3": the clips (all main clips, or `clipId`)
+ * stop moving: punch-ins, push-ins, Ken Burns moves and photo auto motion come off, each
+ * clip held at the frame its motion started from. Returns what changed.
+ */
+export function removeMotion(p: Project, clipId?: string): StyleResult {
+  const all = mainClips(p)
+  const clips = clipId ? all.filter((c) => c.id === clipId) : all
+  if (!clips.length) throw new OpError('no_clip', 'That clip is not in the reel any more')
+  let n = 0
+  for (const c of clips) if (freezeMotion(c)) n++
+  const which = clipId ? `clip ${all.findIndex((c) => c.id === clipId) + 1}` : 'the reel'
+  return {
+    changes: [n ? `No more zoom on ${which}` : `There is no zoom on ${which}`],
+  }
 }
 
 /** Punch-ins on key words / bars, else at each shot's start. */
@@ -397,48 +464,102 @@ export interface LookOptions {
   assets: StyleAssets
   /** The pack filter to use for this look (resolved by the caller from `filterTags`). */
   filter?: FilterRef | null
+  /**
+   * The request names the look without "more" ("make it cinematic"): the reel ends up with
+   * at least `amount` steps of it, so asking twice is the same as asking once. Without it
+   * each request is a step ("more cinematic" strengthens it).
+   */
+  set?: boolean
 }
 
 /**
- * Applies a look `amount` steps (+1 "more cinematic", -1 "less cinematic"). Returns what
- * changed, plus the music mood to fetch for positive steps.
+ * Applies a look `amount` steps (+1 "more cinematic", -1 "less cinematic"). The reel holds
+ * one look (`p.look`): another look comes off first (its colour, filter, bars, pacing,
+ * transitions and motion), so looks replace each other instead of compounding. Returns
+ * what changed, plus the music mood to fetch for positive steps.
  */
 export function applyLook(p: Project, look: LookId, amount: number, o: LookOptions): StyleResult {
   const preset = LOOKS[look]
   const a = clamp(Math.round(amount) || 1, -3, 3)
-  const up = a > 0
   const changes: string[] = []
   if (!mainClips(p).length) throw new OpError('no_clips', 'Add some clips first')
 
-  if (shiftAdjustments(p, preset.adjust, a) > 0) {
-    const words = describeAdjust(preset.adjust, a)
+  if (a > 0 && p.look && p.look.id !== look) changes.push(...dropLook(p, o.assets))
+  const now = p.look?.id === look ? p.look.level : 0
+  // "Less cinematic" on a reel without the look still steps away from it (untracked).
+  const target = now === 0 && a < 0 ? a : clamp(o.set && a > 0 ? Math.max(now, a) : now + a, 0, 3)
+  const step = target - now
+  if (step === 0) {
+    changes.push(
+      a > 0
+        ? `The reel is already ${now >= 3 ? `as ${preset.label} as it goes` : preset.label}`
+        : `The reel is not ${preset.label}`,
+    )
+    return { changes }
+  }
+  const up = step > 0
+
+  if (shiftAdjustments(p, preset.adjust, step) > 0) {
+    const words = describeAdjust(preset.adjust, step)
     if (words) changes.push(words)
   }
-  const f = stepFilter(p, up ? o.filter : null, a)
+  const f = stepFilter(p, up ? o.filter : null, step)
   if (f > 0)
     changes.push(up ? `${capital(preset.label)} colour filter` : 'Toned the colour filter down')
   if (preset.letterbox) {
-    const bars = stepLetterbox(p, o.assets, a)
+    const bars = stepLetterbox(p, o.assets, step)
     if (bars) changes.push(bars)
   }
+  let paced = 1
   if (preset.pace !== 1) {
-    const factor = preset.pace ** a
-    const n = retimeShots(p, factor, o.assets)
-    if (n > 0)
+    const factor = preset.pace ** step
+    if (retimeShots(p, factor, o.assets) > 0) {
+      paced = factor
       changes.push(factor > 1 ? 'Longer shots, slower pacing' : 'Shorter shots, quicker pacing')
+    }
   }
-  if (up) {
+  if (target > 0) {
     const n = setTransitions(p, preset.transition)
-    if (n > 0) changes.push(`${transitionName(preset.transition.type)} between shots`)
+    if (n > 0 && now === 0) changes.push(`${transitionName(preset.transition.type)} between shots`)
   } else if (removeTransitions(p, preset.transition.type) > 0) changes.push('Back to hard cuts')
   if (preset.zoom === 'gentle') {
-    const n = up ? gentleZoom(p) : removeGentleZoom(p)
-    if (n > 0) changes.push(up ? 'Gentle push-in on each shot' : 'Removed the slow zooms')
+    const n = target > 0 ? gentleZoom(p) : removeGentleZoom(p)
+    if (n > 0) changes.push(target > 0 ? 'Gentle push-in on each shot' : 'Removed the slow zooms')
   } else if (preset.zoom === 'punch') {
-    const n = up ? punchZoom(p, clamp(0.35 + 0.15 * a, 0.2, 0.9)) : removeGentleZoom(p)
-    if (n > 0) changes.push(up ? 'Punch-in zooms on key moments' : 'Removed the zooms')
+    const n =
+      target > 0 ? punchZoom(p, clamp(0.35 + 0.15 * target, 0.2, 0.9)) : removeGentleZoom(p)
+    if (n > 0) changes.push(target > 0 ? 'Punch-in zooms on key moments' : 'Removed the zooms')
   }
+
+  if (target > 0) {
+    const pace = (p.look?.id === look ? (p.look.pace ?? 1) : 1) * paced
+    const filter = up ? o.filter?.ref : p.look?.filter
+    p.look = {
+      id: look,
+      level: target,
+      ...(filter ? { filter } : {}),
+      ...(Math.abs(pace - 1) > 0.001 ? { pace: Math.round(pace * 1000) / 1000 } : {}),
+    }
+  } else if (p.look?.id === look) delete p.look
   return { changes, ...(up ? { musicMood: preset.music } : {}) }
+}
+
+/**
+ * Takes the reel's look off (`p.look`): its colour steps back, its filter, bars, pacing,
+ * transitions and push-ins go. Returns what changed.
+ */
+export function dropLook(p: Project, assets: StyleAssets): string[] {
+  const cur = p.look
+  if (!cur) return []
+  const preset = LOOKS[cur.id]
+  shiftAdjustments(p, preset.adjust, -cur.level)
+  for (const c of mediaClips(p)) if (cur.filter && c.filter?.ref === cur.filter) delete c.filter
+  if (preset.letterbox) stepLetterbox(p, assets, -cur.level)
+  if (cur.pace) retimeShots(p, 1 / cur.pace, assets)
+  removeTransitions(p)
+  removeGentleZoom(p)
+  delete p.look
+  return [`The ${preset.label} look comes off first`]
 }
 
 const transitionName = (t: TransitionType): string =>

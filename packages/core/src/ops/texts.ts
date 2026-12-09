@@ -12,6 +12,7 @@ import type { Asset, Clip, Project, TextClip, TextStyle, Us } from '../schema.ts
 import { fitMusicToPicture } from './autoedit.ts'
 import { OpError, clamp } from './errors.ts'
 import { reelLength } from './music.ts'
+import { AUTO_TEXT_PREFIX, origin } from './origin.ts'
 import { mainTrackLayout, minClipDuration, pruneEmptyTracks } from './project.ts'
 import { sliceInPlace } from './slice.ts'
 
@@ -125,6 +126,28 @@ export function textsMatching(p: Project, query?: string): TextClip[] {
   const hits = all.filter((c) => c.text.toLowerCase().includes(q))
   if (!hits.length) throw new OpError('no_text', `No text says “${query}”`)
   return hits
+}
+
+/**
+ * New words for a text already on the reel, in place: its time, place and look stay. The
+ * text meant is the one whose words contain `query`, else the opening text (the hook or
+ * title), else the first one. A reel without text gets a new one at the start. The text
+ * becomes the creator's: a later Auto edit no longer counts it as its own.
+ */
+export function editText(p: Project, text: string, query?: string): string {
+  const words = text.trim()
+  if (!words) throw new OpError('no_text', 'What should the text say?')
+  const all = textClips(p)
+  if (!all.length) return describePlaced(putText(p, { text: words, at: 'start' }), 'start')
+  const target = query
+    ? textsMatching(p, query)[0]!
+    : (all.find((c) => c.start < HOOK_WINDOW) ?? all[0]!)
+  const before = target.text
+  if (before === words) return `The text already says “${words}”`
+  target.text = words
+  if (target.name?.startsWith(AUTO_TEXT_PREFIX)) delete target.name
+  target.origin = origin('chat')
+  return `Text “${before}” now says “${words}”`
 }
 
 /** Text size ×1.2 per step (bigger) or ÷1.2 (smaller), on `clips`. */
