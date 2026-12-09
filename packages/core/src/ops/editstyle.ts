@@ -3,10 +3,41 @@
  * uses transitions, effects and text. Pure data; `autoedit.ts` applies it with a seed.
  */
 import type { Adjustments, Easing, TransitionType, Us } from '../schema.ts'
+import type { PhotoMove } from './kenburns.ts'
 
-export type EditStyleId = 'energetic' | 'cinematic' | 'chill' | 'story'
+export type EditStyleId =
+  | 'energetic'
+  | 'hype'
+  | 'beatdrop'
+  | 'cinematic'
+  | 'travel'
+  | 'vlog'
+  | 'aesthetic'
+  | 'chill'
+  | 'retro'
+  | 'minimal'
+  | 'story'
 
-export const EDIT_STYLE_IDS: readonly EditStyleId[] = ['energetic', 'cinematic', 'chill', 'story']
+/** Picker order: the two classics first, then loud to calm, then the plain ones. */
+export const EDIT_STYLE_IDS: readonly EditStyleId[] = [
+  'energetic',
+  'cinematic',
+  'hype',
+  'beatdrop',
+  'travel',
+  'vlog',
+  'aesthetic',
+  'chill',
+  'retro',
+  'minimal',
+  'story',
+]
+
+/**
+ * Transition families. `fast`: whips, flashes, glitches (only on phrase changes and drops);
+ * `soft`: fades and dissolves; `slide`: directional pushes from place to place.
+ */
+export type TransitionFeel = 'fast' | 'soft' | 'slide'
 
 export interface EditStyle {
   id: EditStyleId
@@ -34,6 +65,10 @@ export interface EditStyle {
     /** At most one transition per this many cuts. */
     every: number
     max: number
+    /** The family: a pack's preferred transition is used only when it belongs to it. */
+    feel: TransitionFeel
+    /** Only phrase changes and energy jumps earn a transition (a bar alone does not). */
+    phrasesOnly: boolean
   }
   motion: {
     /** Zoom change per second of shot (speed tied to shot length). */
@@ -45,6 +80,8 @@ export interface EditStyle {
     easing: Easing
     /** Chance of a punch-in on a downbeat inside a shot. */
     punch: number
+    /** The style's move vocabulary (moves that suit the photo, limited to these). */
+    moves?: readonly PhotoMove[]
   }
   /** Flash + shake on the drop. */
   dropHit: boolean
@@ -62,6 +99,16 @@ export interface EditStyle {
     case?: 'upper' | 'lower'
     /** Extra tracking (px), for airy title cards. */
     letterSpacing?: number
+    /** Typeface the style is known by (a bundled family); absent keeps the preset's. */
+    font?: string
+    fontWeight?: number
+    italic?: boolean
+    /** Text colour override (e.g. a warm film cream). */
+    color?: string
+    /** A solid box behind the text (the platform-native "classic" text look). */
+    box?: { color: string; text: string }
+    /** Clean shadow instead of an outline. */
+    shadowOnly?: boolean
     /** Preferred centre heights (canvas px) of the hook, kicker lines and the ending. */
     hookY: number
     lineY: number
@@ -91,6 +138,8 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
       duration: 260_000,
       every: 4,
       max: 3,
+      feel: 'fast',
+      phrasesOnly: true,
     },
     motion: {
       zoomRate: 0.07,
@@ -125,6 +174,8 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
       duration: 700_000,
       every: 3,
       max: 2,
+      feel: 'soft',
+      phrasesOnly: false,
     },
     motion: {
       zoomRate: 0.035,
@@ -154,7 +205,14 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     hookMax: 3.2 * SEC,
     phraseBars: 4,
     punchCut: 0,
-    transitions: { types: ['dissolve', 'fade', 'smoothup'], duration: 500_000, every: 3, max: 2 },
+    transitions: {
+      types: ['dissolve', 'fade', 'smoothup'],
+      duration: 500_000,
+      every: 3,
+      max: 2,
+      feel: 'soft',
+      phrasesOnly: false,
+    },
     motion: {
       zoomRate: 0.03,
       zoomMin: 0.05,
@@ -183,7 +241,14 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     hookMax: 3.4 * SEC,
     phraseBars: 4,
     punchCut: 0,
-    transitions: { types: ['fade', 'smoothleft'], duration: 400_000, every: 4, max: 1 },
+    transitions: {
+      types: ['fade', 'smoothleft'],
+      duration: 400_000,
+      every: 4,
+      max: 1,
+      feel: 'soft',
+      phrasesOnly: false,
+    },
     motion: {
       zoomRate: 0.035,
       zoomMin: 0.05,
@@ -200,13 +265,354 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     text: { size: 0.92, hookY: 560, lineY: 1220, endY: 1100 },
     grade: { contrast: 4, vibrance: 8 },
   },
+  hype: {
+    id: 'hype',
+    label: 'Hype',
+    blurb: 'Rapid-fire cuts on every beat, punch-ins and glitch hits',
+    bpm: 140,
+    // One- and two-beat shots when the track is loud: the fastest pacing of any style.
+    beats: { low: [4, 2, 4], mid: [2, 2, 1], high: [1, 1, 2] },
+    minShot: 280_000,
+    maxShot: 1.8 * SEC,
+    hookMin: 1.2 * SEC,
+    hookMax: 2 * SEC,
+    phraseBars: 4,
+    punchCut: 0.6,
+    transitions: {
+      types: ['glitch', 'whip', 'flash', 'zoomin'],
+      duration: 200_000,
+      every: 5,
+      max: 3,
+      feel: 'fast',
+      phrasesOnly: true,
+    },
+    motion: {
+      zoomRate: 0.11,
+      zoomMin: 0.08,
+      zoomMax: 0.2,
+      panRate: 170,
+      easing: 'easeOut',
+      punch: 0.5,
+      moves: ['in', 'out', 'left', 'right'],
+    },
+    dropHit: true,
+    heroGlow: false,
+    kickers: 3,
+    endings: ['run it back', 'turn it up', 'again?'],
+    // Huge condensed caps dead-centre, like a hype trailer.
+    text: { size: 1.12, case: 'upper', font: 'Anton', hookY: 760, lineY: 960, endY: 900 },
+    grade: { contrast: 22, saturation: 10, vibrance: 18, shadows: -8, sharpen: 20 },
+  },
+  beatdrop: {
+    id: 'beatdrop',
+    label: 'Beat drop',
+    blurb: 'Long holds while it builds, then a burst of cuts and a flash on the drop',
+    bpm: 128,
+    // The widest gap between calm and loud: 8-beat holds, then 1–2 beat cuts.
+    beats: { low: [8, 8, 4], mid: [4, 4, 2], high: [1, 2, 1, 2] },
+    minShot: 300_000,
+    maxShot: 4.2 * SEC,
+    hookMin: 2 * SEC,
+    hookMax: 3.6 * SEC,
+    phraseBars: 4,
+    punchCut: 0.5,
+    transitions: {
+      types: ['flash', 'zoomin', 'spin'],
+      duration: 240_000,
+      every: 4,
+      max: 2,
+      feel: 'fast',
+      phrasesOnly: true,
+    },
+    motion: {
+      zoomRate: 0.05,
+      zoomMin: 0.06,
+      zoomMax: 0.2,
+      panRate: 70,
+      easing: 'easeIn',
+      punch: 0.45,
+      moves: ['in', 'left', 'right', 'out'],
+    },
+    dropHit: true,
+    heroGlow: false,
+    kickers: 1,
+    endings: ['wait for it', 'drop count: 1', 'volume up'],
+    // Tall tracked caps, mid-frame where the drop lands.
+    text: {
+      size: 1.06,
+      case: 'upper',
+      font: 'Bebas Neue',
+      letterSpacing: 3,
+      hookY: 880,
+      lineY: 1000,
+      endY: 900,
+    },
+    grade: { contrast: 18, vibrance: 14, shadows: -10, highlights: 6 },
+  },
+  travel: {
+    id: 'travel',
+    label: 'Travel',
+    blurb: 'Sweeping pans, whips from place to place, bold tracked titles',
+    bpm: 118,
+    beats: { low: [4, 8], mid: [4, 2, 4], high: [2, 4, 2] },
+    minShot: 700_000,
+    maxShot: 3.2 * SEC,
+    hookMin: 1.8 * SEC,
+    hookMax: 3.2 * SEC,
+    phraseBars: 4,
+    punchCut: 0.15,
+    transitions: {
+      types: ['whip', 'smoothleft', 'smoothright', 'zoomin'],
+      duration: 320_000,
+      every: 3,
+      max: 3,
+      feel: 'slide',
+      phrasesOnly: false,
+    },
+    motion: {
+      zoomRate: 0.045,
+      zoomMin: 0.05,
+      zoomMax: 0.14,
+      panRate: 140,
+      easing: 'easeInOut',
+      punch: 0.1,
+      // Mostly camera travel: pans first, a slow push now and then.
+      moves: ['left', 'right', 'up', 'down', 'in'],
+    },
+    dropHit: false,
+    heroGlow: false,
+    kickers: 2,
+    endings: ['save this for your next trip', 'where to next?', 'take me back'],
+    // The classic travel title: wide-tracked condensed caps in the upper third.
+    text: {
+      size: 1.04,
+      case: 'upper',
+      font: 'Bebas Neue',
+      letterSpacing: 8,
+      hookY: 600,
+      lineY: 1200,
+      endY: 960,
+    },
+    grade: { vibrance: 26, saturation: 6, contrast: 10, temperature: 6, highlights: -8 },
+  },
+  vlog: {
+    id: 'vlog',
+    label: 'Vlog',
+    blurb: 'Day-in-my-life: steady cuts, quick slides, boxed native-style text',
+    bpm: 110,
+    beats: { low: [4, 8], mid: [4, 4, 2], high: [2, 4] },
+    minShot: 800_000,
+    maxShot: 3 * SEC,
+    hookMin: 1.6 * SEC,
+    hookMax: 3 * SEC,
+    phraseBars: 4,
+    punchCut: 0.15,
+    transitions: {
+      types: ['slideleft', 'smoothleft', 'whip'],
+      duration: 300_000,
+      every: 4,
+      max: 2,
+      feel: 'slide',
+      phrasesOnly: false,
+    },
+    motion: {
+      zoomRate: 0.04,
+      zoomMin: 0.04,
+      zoomMax: 0.1,
+      panRate: 60,
+      easing: 'easeOut',
+      punch: 0.15,
+      moves: ['in', 'left', 'right', 'out'],
+    },
+    dropHit: false,
+    heroGlow: false,
+    // Little time-stamp style notes across the day.
+    kickers: 3,
+    endings: ['that was my day', 'see you tomorrow', 'come along next time'],
+    // White box, dark sentence-case text: the platform's own "classic" text.
+    text: {
+      size: 0.72,
+      font: 'Inter',
+      fontWeight: 700,
+      box: { color: '#FFFFFF', text: '#111111' },
+      hookY: 700,
+      lineY: 1180,
+      endY: 1000,
+    },
+    grade: { temperature: 8, vibrance: 12, contrast: 6, shadows: 6 },
+  },
+  aesthetic: {
+    id: 'aesthetic',
+    label: 'Aesthetic',
+    blurb: 'Airy and soft: slow drifts, white dissolves, small italic serif',
+    bpm: 84,
+    beats: { low: [8, 8], mid: [8, 4], high: [4, 4, 8] },
+    minShot: 1.6 * SEC,
+    maxShot: 4.5 * SEC,
+    hookMin: 2.2 * SEC,
+    hookMax: 3.8 * SEC,
+    phraseBars: 4,
+    punchCut: 0,
+    transitions: {
+      types: ['fadewhite', 'dissolve', 'hblur'],
+      duration: 800_000,
+      every: 3,
+      max: 2,
+      feel: 'soft',
+      phrasesOnly: false,
+    },
+    motion: {
+      zoomRate: 0.025,
+      zoomMin: 0.04,
+      zoomMax: 0.1,
+      panRate: 30,
+      easing: 'easeInOut',
+      punch: 0,
+      moves: ['in', 'up', 'out', 'down'],
+    },
+    dropHit: false,
+    heroGlow: true,
+    kickers: 1,
+    endings: ['soft days', 'romanticise the little things', 'slow living'],
+    text: {
+      size: 0.8,
+      case: 'lower',
+      font: 'Playfair Display',
+      italic: true,
+      letterSpacing: 1,
+      shadowOnly: true,
+      hookY: 860,
+      lineY: 1240,
+      endY: 960,
+    },
+    // Bright, low-contrast, a touch pink: the pastel "aesthetic" look.
+    grade: {
+      brightness: 8,
+      exposure: 4,
+      contrast: -14,
+      saturation: -14,
+      highlights: -10,
+      shadows: 18,
+      temperature: -4,
+      tint: 4,
+    },
+  },
+  retro: {
+    id: 'retro',
+    label: 'Retro',
+    blurb: 'Film look: warm faded grade, grain, light-leak flashes, cream type',
+    bpm: 96,
+    beats: { low: [8, 4], mid: [4, 4, 8], high: [2, 4] },
+    minShot: 1 * SEC,
+    maxShot: 3.6 * SEC,
+    hookMin: 1.8 * SEC,
+    hookMax: 3.2 * SEC,
+    phraseBars: 4,
+    punchCut: 0,
+    transitions: {
+      types: ['fadewhite', 'fadeblack', 'dissolve'],
+      duration: 450_000,
+      every: 3,
+      max: 2,
+      feel: 'soft',
+      phrasesOnly: false,
+    },
+    motion: {
+      zoomRate: 0.03,
+      zoomMin: 0.05,
+      zoomMax: 0.12,
+      panRate: 35,
+      easing: 'linear',
+      punch: 0,
+      moves: ['in', 'out', 'left', 'right'],
+    },
+    dropHit: false,
+    heroGlow: true,
+    kickers: 1,
+    endings: ['shot on memories', 'the good old days', 'rewind'],
+    // A film title in the lower third: cream, condensed, tracked.
+    text: {
+      size: 0.86,
+      case: 'upper',
+      font: 'Oswald',
+      letterSpacing: 4,
+      color: '#FFE6B8',
+      hookY: 1280,
+      lineY: 1260,
+      endY: 1000,
+    },
+    // Faded blacks, warm cast, muted colour, grain and a vignette.
+    grade: {
+      contrast: -8,
+      saturation: -20,
+      temperature: 14,
+      tint: 3,
+      highlights: -18,
+      shadows: 20,
+      grain: 40,
+      vignette: 35,
+    },
+  },
+  minimal: {
+    id: 'minimal',
+    label: 'Minimal',
+    blurb: 'Clean hard cuts on the bar, barely-there motion, small neat type',
+    bpm: 100,
+    beats: { low: [8], mid: [4, 8], high: [4] },
+    minShot: 1.4 * SEC,
+    maxShot: 4 * SEC,
+    hookMin: 2 * SEC,
+    hookMax: 3.4 * SEC,
+    phraseBars: 4,
+    punchCut: 0,
+    // Hard cuts only.
+    transitions: {
+      types: [],
+      duration: 0,
+      every: 4,
+      max: 0,
+      feel: 'soft',
+      phrasesOnly: true,
+    },
+    motion: {
+      zoomRate: 0.015,
+      zoomMin: 0.03,
+      zoomMax: 0.06,
+      panRate: 20,
+      easing: 'easeInOut',
+      punch: 0,
+      moves: ['in', 'out'],
+    },
+    dropHit: false,
+    heroGlow: false,
+    kickers: 0,
+    endings: ['less, but better', 'quiet', 'that is all'],
+    text: {
+      size: 0.6,
+      case: 'lower',
+      font: 'Inter',
+      fontWeight: 600,
+      shadowOnly: true,
+      hookY: 1320,
+      lineY: 1320,
+      endY: 1320,
+    },
+    grade: { contrast: 4, saturation: -6, sharpen: 10 },
+  },
 }
 
 /** Old vibe ids (trends links, saved prefs) → edit style. */
 const ALIASES: Readonly<Record<string, EditStyleId>> = {
-  aesthetic: 'chill',
   fun: 'energetic',
   talking: 'story',
+  fast: 'hype',
+  drop: 'beatdrop',
+  'beat-drop': 'beatdrop',
+  film: 'retro',
+  vintage: 'retro',
+  clean: 'minimal',
+  soft: 'aesthetic',
+  'day-in-my-life': 'vlog',
 }
 
 export function editStyle(id: string | undefined): EditStyle {

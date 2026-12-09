@@ -496,20 +496,61 @@ export function assembleAutoEdit(
     const t = style!.text
     const base = h?.style ?? {}
     const shown = t.case === 'lower' ? text.toLowerCase() : text
+    // The style's own typography wins over the pack preset's where it has one.
+    const own: Partial<TextStyle> = {
+      ...(t.font ? { fontFamily: t.font } : {}),
+      ...(t.fontWeight ? { fontWeight: t.fontWeight } : {}),
+      ...(t.italic !== undefined ? { italic: t.italic } : {}),
+      ...(t.color ? { color: t.color } : {}),
+      ...(t.box
+        ? {
+            color: t.box.text,
+            backgroundColor: t.box.color,
+            backgroundPadding: 18,
+            backgroundRadius: 14,
+            strokeWidth: 0,
+            shadowColor: '#00000000',
+            shadowBlur: 0,
+            shadowY: 0,
+          }
+        : t.shadowOnly
+          ? {
+              strokeWidth: 0,
+              shadowColor: '#000000B3',
+              shadowBlur: 14,
+              shadowX: 0,
+              shadowY: 2,
+            }
+          : {}),
+    }
+    const merged: Partial<TextStyle> = { ...base, ...own }
+    // A style with its own type sets it on the photo, not in the preset's box.
+    if (!t.box && (t.font || t.shadowOnly)) delete merged.backgroundColor
     const readable = readableTextStyle({
-      ...base,
-      ...(t.case === 'upper' ? { uppercase: true } : t.case === 'lower' ? { uppercase: false } : {}),
+      ...merged,
+      ...(t.case === 'upper'
+        ? { uppercase: true }
+        : t.case === 'lower'
+          ? { uppercase: false }
+          : {}),
       ...(t.letterSpacing !== undefined
         ? { letterSpacing: Math.max(base.letterSpacing ?? 0, t.letterSpacing) }
         : {}),
     })
     const r = TEXT_ROLES[role]
     const fit = fitText(shown, readable, {
-      min: Math.round(r.min * t.size),
-      max: Math.round(r.max * t.size),
+      cap: [Math.round(r.cap[0] * t.size), Math.round(r.cap[1] * t.size)],
       maxLines: r.maxLines,
     })
-    return { text: shown, style: { ...readable, fontSize: fit.fontSize, maxWidth: fit.maxWidth } }
+    return {
+      text: shown,
+      style: {
+        ...readable,
+        fontSize: fit.fontSize,
+        maxWidth: fit.maxWidth,
+        lineHeight: fit.lineHeight,
+      },
+    }
   }
   // Captions own their band: creative text stays clear of it.
   const captionBand: Rect[] = p.captions
@@ -755,8 +796,8 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
-    // Energetic edits only soften phrase changes and drops; calm styles may dissolve on a bar.
-    const needed = speech || style.id !== 'energetic' ? 1 : 2
+    // Fast styles only mark phrase changes and drops; calm styles may dissolve on a bar.
+    const needed = speech || !style.transitions.phrasesOnly ? 1 : 2
     if (score >= needed) cand.push({ k, score: score + rng.next() * 0.5, rise })
   }
   const max = Math.min(
@@ -770,7 +811,7 @@ function placeTransitions(
     if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
     chosen.push(c)
   }
-  if (!chosen.length) return 0
+  if (!chosen.length || !style.transitions.types.length) return 0
   const palette = [
     ...new Set([
       ...(preferred && style.transitions.types.length && styleAccepts(style, preferred)
@@ -782,9 +823,9 @@ function placeTransitions(
   let prevType: TransitionType | undefined
   const types = new Map<number, TransitionType>()
   for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
-    // Energetic rises get the punchiest move; otherwise vary, never the same twice running.
+    // Fast styles meet a rise with the punchiest move; otherwise vary, never twice running.
     let type: TransitionType =
-      c.rise >= 0.2 && style.id === 'energetic'
+      c.rise >= 0.2 && style.transitions.feel === 'fast'
         ? (palette.find((t) => t === 'zoomin' || t === 'flash') ?? palette[0]!)
         : rng.pick(palette.slice(0, 3))
     if (type === prevType && palette.length > 1) type = palette.find((t) => t !== prevType)!
@@ -829,10 +870,9 @@ function placeTransitions(
   return n
 }
 
-/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
-const styleAccepts = (style: EditStyle, t: TransitionType): boolean => {
-  const fast: TransitionType[] = ['whip', 'flash', 'glitch', 'spin', 'zoomin']
-  const soft: TransitionType[] = [
+const FEELS: Readonly<Record<EditStyle['transitions']['feel'], readonly TransitionType[]>> = {
+  fast: ['whip', 'flash', 'glitch', 'spin', 'zoomin'],
+  soft: [
     'fade',
     'fadeblack',
     'fadewhite',
@@ -842,9 +882,13 @@ const styleAccepts = (style: EditStyle, t: TransitionType): boolean => {
     'smoothleft',
     'smoothright',
     'smoothdown',
-  ]
-  return style.id === 'energetic' ? fast.includes(t) : soft.includes(t)
+  ],
+  slide: ['whip', 'slideleft', 'slideright', 'smoothleft', 'smoothright', 'wipeleft', 'wiperight'],
 }
+
+/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
+const styleAccepts = (style: EditStyle, t: TransitionType): boolean =>
+  style.transitions.types.includes(t) || FEELS[style.transitions.feel].includes(t)
 
 /* ------------------------------------------------------------------ motion + effects */
 
@@ -905,7 +949,11 @@ function moveShots(
     let move: PhotoMove
     if (punched.has(c)) move = 'still'
     else {
-      const fitting = movesFor(asset?.width, asset?.height, f)
+      // The moves that suit the photo, in the style's vocabulary.
+      const suits = movesFor(asset?.width, asset?.height, f)
+      const vocab = style.motion.moves
+      const fitting = vocab ? vocab.filter((m) => suits.includes(m)) : suits
+      if (!fitting.length) fitting.push(...suits)
       const order: PhotoMove[] = c === hero ? ['in', ...fitting] : fitting
       const fresh = [...new Set(order)].filter((m) => m !== prev && m !== prev2)
       const allowed = fresh.length ? fresh : order.filter((m) => m !== prev)

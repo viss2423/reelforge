@@ -302,6 +302,8 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
     expect(asset.duration).toBeUndefined()
     const index = JSON.parse(await readFile(assetFile(paths, asset, 'thumbsIndex'), 'utf8'))
     expect(index).toMatchObject({ count: 1, tileWidth: 96, tileHeight: 72 })
+    // Where the subject is, for Auto edit's framing (no face model here: saliency).
+    expect(asset.subject).toMatchObject({ source: 'saliency', faces: 0 })
   })
 
   it('marks every derived state failed when the file cannot be probed', async () => {

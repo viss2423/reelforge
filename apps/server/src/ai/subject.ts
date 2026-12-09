@@ -2,10 +2,10 @@
  * Photo subject analysis for Auto edit: where the subject of a photo is, so pan/zoom and the
  * 9:16 crop frame it (not the geometric centre) and text stays off it.
  *
- * CPU only and cheap (≈ 0.2 s per 12 MP photo, almost all of it FFmpeg decoding the JPEG):
- * FFmpeg decodes ONE frame at 640 px on the long side; faces come from YuNet (75 k
- * parameters, a few ms, already installed for reframe) when its model is present; otherwise —
- * and for photos without people — a saliency map on a ≤ 128 px thumbnail combines
+ * CPU only and cheap: FFmpeg decodes ONE frame at 640 px on the long side (most of the
+ * cost); faces come from YuNet (75 k parameters, a few ms, already installed for reframe)
+ * when its model is present; otherwise — and for photos without people — a saliency map on
+ * a ≤ 128 px thumbnail combines
  *
  *   - centre-surround colour contrast (Lab, small blur vs large blur: what differs from its
  *     surroundings),
@@ -13,7 +13,10 @@
  *   - edge density (subjects are in focus; bokeh backgrounds are smooth),
  *   - skin tone (YCbCr rule; ignored when most of the frame is skin-coloured, e.g. sunsets),
  *
- * under a mild centre prior. The box is the mass-weighted centre ± 1.6 σ of the most salient
+ * under a mild centre prior. When U²-Netp (4.5 MB, installed for reframe) is present, its
+ * salient-object map (a few hundred ms on two CPU threads at 320²) is blended in at 70 %: it
+ * isolates the object a person would call the subject where the hand-made cues also pick up
+ * busy surroundings. The box is the mass-weighted centre ± 1.6 σ of the most salient
  * pixels; the focus point leans toward the peak. Results are cached on the asset
  * (`Asset.subject`) by the thumbnails job of every photo (media/jobs.ts); photos uploaded
  * before this existed are queued again at startup (`backfillSubjects`).
@@ -21,15 +24,24 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { AssetSubject } from '@reelforge/core'
+import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../contracts.ts'
 import { FFMPEG_BASE, run } from '../media/ffmpeg.ts'
+import { withSession } from './onnx.ts'
 import { YunetDetector } from './reframe/detector.ts'
 import { PpmStreamParser, type RgbFrame } from './reframe/frames.ts'
+import { preprocessSaliency, SALIENCY_SIZE } from './reframe/saliency.ts'
 import type { Face } from './reframe/yunet.ts'
 
 /** The YuNet model `pnpm bootstrap` installs (shared with reframe). */
-export const faceModel = (paths: DataPaths): string =>
-  path.join(paths.models, 'face', 'yunet.onnx')
+export const faceModel = (paths: DataPaths): string => path.join(paths.models, 'face', 'yunet.onnx')
+
+/** The U²-Netp salient-object model (shared with reframe; optional). */
+export const saliencyModel = (paths: DataPaths): string =>
+  path.join(paths.models, 'saliency', 'u2netp.onnx')
+
+/** Share of the learned map in the blended saliency (the rest: the hand-made cues). */
+export const MODEL_WEIGHT = 0.7
 
 /** Long side of the decoded frame (face detection). */
 export const DECODE_SIDE = 640
@@ -114,10 +126,13 @@ const toLab = (r: number, g: number, b: number): [number, number, number] => {
   return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)]
 }
 
-/** Divides by the `q` quantile and clamps to 0..1 (robust normalisation). */
-const normalise = (m: Float32Array, q = 0.99): void => {
+/**
+ * Divides by the `q` quantile and clamps to 0..1 (robust normalisation). `floor`: the
+ * smallest reference, so a flat map (rounding noise) stays near 0 instead of being blown up.
+ */
+const normalise = (m: Float32Array, q = 0.99, floor = 1e-6): void => {
   const sorted = Float32Array.from(m).sort()
-  const ref = sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]! || 1
+  const ref = Math.max(floor, sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!)
   for (let i = 0; i < m.length; i++) m[i] = Math.min(1, m[i]! / ref)
 }
 
@@ -186,9 +201,10 @@ export const saliencyMap = (rgb: Float32Array, w: number, h: number): Float32Arr
     cs[i] = Math.hypot(0.5 * (sL[i]! - lL[i]!), sA[i]! - lA[i]!, sB[i]! - lB[i]!)
     glob[i] = Math.hypot(0.5 * (sL[i]! - mL), sA[i]! - mA, sB[i]! - mB)
   }
-  normalise(cs)
-  normalise(glob)
-  normalise(edge)
+  // Floors: a few ΔE of colour difference, a soft luminance edge (Lab L units).
+  normalise(cs, 0.99, 6)
+  normalise(glob, 0.99, 6)
+  normalise(edge, 0.99, 10)
   smooth(skin, w, h, Math.max(1, Math.round(side / 64)))
   let skinArea = 0
   for (let i = 0; i < n; i++) skinArea += skin[i]! > 0.5 ? 1 : 0
@@ -204,7 +220,7 @@ export const saliencyMap = (rgb: Float32Array, w: number, h: number): Float32Arr
       const s = 0.4 * cs[i]! + 0.2 * glob[i]! + 0.25 * edge[i]! + skinWeight * skin[i]!
       out[i] = s * (0.6 + 0.4 * prior)
     }
-  normalise(out, 0.995)
+  normalise(out, 0.995, 0.08)
   return out
 }
 
@@ -242,7 +258,17 @@ export const subjectFromSaliency = (map: Float32Array, w: number, h: number): As
       }
     }
   if (mass <= 0) {
-    return { x: 0.25, y: 0.2, w: 0.5, h: 0.5, fx: 0.5, fy: 0.42, source: 'saliency', faces: 0, confidence: 0 }
+    return {
+      x: 0.25,
+      y: 0.2,
+      w: 0.5,
+      h: 0.5,
+      fx: 0.5,
+      fy: 0.42,
+      source: 'saliency',
+      faces: 0,
+      confidence: 0,
+    }
   }
   const mx = sx / mass
   const my = sy / mass
@@ -378,10 +404,61 @@ export const decodeFrame = async (
   return frame
 }
 
-/** Subject of a decoded frame: faces first (when a detector is given), else saliency. */
+/**
+ * Blends a learned square map (`size`², stretched over the frame) into the hand-made map
+ * of `w`×`h`, in place. Pure (unit-tested).
+ */
+export const blendModelMap = (
+  map: Float32Array,
+  w: number,
+  h: number,
+  model: Float32Array,
+  size: number,
+  weight = MODEL_WEIGHT,
+): void => {
+  for (let y = 0; y < h; y++) {
+    const my = Math.min(size - 1, Math.floor(((y + 0.5) * size) / h))
+    for (let x = 0; x < w; x++) {
+      const mx = Math.min(size - 1, Math.floor(((x + 0.5) * size) / w))
+      const i = y * w + x
+      map[i] = (1 - weight) * map[i]! + weight * (model[my * size + mx] ?? 0)
+    }
+  }
+}
+
+/** A learned saliency map (`SALIENCY_SIZE`², 0..1) of a frame, or undefined. */
+export type SaliencyModel = (frame: RgbFrame) => Promise<Float32Array | undefined>
+
+/** U²-Netp through the shared session cache (CPU, two threads). */
+export const u2netp =
+  (model: string): SaliencyModel =>
+  (frame) =>
+    withSession(model, { provider: 'cpu', threads: 2 }, async (s) => {
+      const input = new Float32Array(3 * SALIENCY_SIZE * SALIENCY_SIZE)
+      preprocessSaliency(frame.data, frame.width, frame.height, input)
+      const out = await s.run({
+        [s.inputNames[0] ?? 'input']: new ort.Tensor('float32', input, [
+          1,
+          3,
+          SALIENCY_SIZE,
+          SALIENCY_SIZE,
+        ]),
+      })
+      const first = out[s.outputNames[0] ?? '']
+      const data = first?.data
+      return data instanceof Float32Array && data.length === SALIENCY_SIZE * SALIENCY_SIZE
+        ? data
+        : undefined
+    })
+
+/**
+ * Subject of a decoded frame: faces first (when a detector is given), else saliency (with
+ * the learned map blended in when a model is given).
+ */
 export const subjectOfFrame = async (
   frame: RgbFrame,
   detector?: Pick<YunetDetector, 'detect'>,
+  model?: SaliencyModel,
 ): Promise<AssetSubject> => {
   if (detector) {
     const faces = await detector.detect(frame.data, frame.width, frame.height)
@@ -389,11 +466,12 @@ export const subjectOfFrame = async (
     if (s) return s
   }
   const small = downscaleRgb(frame, SALIENCY_SIDE)
-  return subjectFromSaliency(
-    saliencyMap(small.rgb, small.width, small.height),
-    small.width,
-    small.height,
-  )
+  const map = saliencyMap(small.rgb, small.width, small.height)
+  if (model) {
+    const learned = await model(frame).catch(() => undefined)
+    if (learned) blendModelMap(map, small.width, small.height, learned, SALIENCY_SIZE)
+  }
+  return subjectFromSaliency(map, small.width, small.height)
 }
 
 /** Decode + analyse a photo (or a video's opening frame). */
@@ -402,6 +480,8 @@ export const analyzeSubject = async (o: {
   file: string
   /** YuNet model path (faces); absent → saliency only. */
   faceModel?: string
+  /** U²-Netp model path (learned saliency); absent → the hand-made cues only. */
+  saliencyModel?: string
   /** Seconds into a video. */
   seek?: number
   signal?: AbortSignal
@@ -421,6 +501,6 @@ export const analyzeSubject = async (o: {
       // A broken model install must not cost the photo its framing: saliency still works.
     }
   }
-  return subjectOfFrame(frame, detector)
+  const model = o.saliencyModel && existsSync(o.saliencyModel) ? u2netp(o.saliencyModel) : undefined
+  return subjectOfFrame(frame, detector, model)
 }
-

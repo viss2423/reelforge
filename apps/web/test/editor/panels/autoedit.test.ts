@@ -432,9 +432,9 @@ describe('Auto edit flow', () => {
 describe('vibe styles and trends', () => {
   it('maps vibes to pack items and lets the newest trend template win', () => {
     const packs = packsFixture()
-    // Old vibe ids still work (trend links): talking → Story, aesthetic → Chill.
+    // Old vibe ids still work (trend links): talking → Story; aesthetic is a style now.
     expect(vibeById('talking').id).toBe('story')
-    expect(vibeById('aesthetic').id).toBe('chill')
+    expect(vibeById('aesthetic').id).toBe('aesthetic')
     const talking = pickStyle(packs, vibeById('talking'))
     expect(talking.transition).toBeUndefined()
     expect(talking.filter).toBeUndefined()

@@ -95,6 +95,11 @@ describe('trend helpers', () => {
     )
     expect(vibeForIdea({ ...idea, hooks: ['3 tips for budgeting'], shots: [] })).toBe('talking')
     expect(vibeForIdea({ ...idea, topic: 'x', title: 'y', hooks: [], shots: [] })).toBe('energetic')
+    const about = (topic: string) =>
+      vibeForIdea({ ...idea, topic, title: topic, hooks: [], shots: [] })
+    expect(about('weekend road trip to the coast')).toBe('travel')
+    expect(about('a day in my life as a nurse')).toBe('vlog')
+    expect(about('90s throwback photos')).toBe('retro')
     const saved = trendsIntegration.autoEditPath
     delete trendsIntegration.autoEditPath
     expect(autoEditUrl(idea, 'p/t')).toBeUndefined()
