@@ -254,8 +254,18 @@ describe('ask to edit (keyword parser)', () => {
     ['zoom on key words', [{ op: 'zoom', intensity: 0.5 }]],
     ['subtle zoom', [{ op: 'zoom', intensity: 0.25 }]],
     ['translate the captions to Spanish', [{ op: 'translate', language: 'es' }]],
-    ['speed it up', [{ op: 'speed', factor: 1.25 }]],
+    // Comparatives change the speed it has now; a named speed sets it.
+    ['speed it up', [{ op: 'speed', factor: 1.25, relative: true }]],
+    ['make it faster', [{ op: 'speed', factor: 1.25, relative: true }]],
+    ['a bit slower', [{ op: 'speed', factor: 0.909, relative: true }]],
+    ['slow it down a lot', [{ op: 'speed', factor: 0.667, relative: true }]],
+    ['twice as fast', [{ op: 'speed', factor: 2, relative: true }]],
     ['play at 2x', [{ op: 'speed', factor: 2 }]],
+    ['half speed', [{ op: 'speed', factor: 0.5 }]],
+    ['back to normal speed', [{ op: 'speed', factor: 1 }]],
+    // The first / last seconds are a cut at one end, never a 3 s (→ 5 s) reel.
+    ['cut the first 3 seconds', []],
+    ['remove 4 seconds from the end', []],
     ['sync to the beat', [{ op: 'beats' }]],
     ['add captions and remove silences', [{ op: 'silences', pace: 'tight' }, { op: 'captions' }]],
     ['hello there', []],
@@ -283,6 +293,11 @@ describe('ask to edit (keyword parser)', () => {
       { op: 'silences', pace: 'tight' },
     ])
     expect(normalizeActions('nope')).toEqual([])
+    // A relative speed needs a direction; the model says "relative" in `text`.
+    expect(normalizeActions([{ op: 'speed', number: 0.8, text: 'relative' }])).toEqual([
+      { op: 'speed', factor: 0.8, relative: true },
+    ])
+    expect(normalizeActions([{ op: 'speed', number: 1, relative: true }])).toEqual([])
     expect(describeAction({ op: 'translate', language: 'es' })).toBe(
       'Translate captions to Spanish',
     )

@@ -17,8 +17,12 @@ export type EditAction =
   | { op: 'hook' }
   | { op: 'beats' }
   | { op: 'translate'; language: string }
-  /** Playback speed of the whole main track. */
-  | { op: 'speed'; factor: number }
+  /**
+   * Playback speed of the whole main track. `relative`: `factor` multiplies each clip's
+   * speed now ("faster" 1.25, "a bit slower" 0.909), so the change always goes the asked
+   * way; without it `factor` is the speed to set ("2x", "half speed", "normal speed").
+   */
+  | { op: 'speed'; factor: number; relative?: boolean }
 
 export type EditOp = EditAction['op']
 
@@ -110,9 +114,17 @@ export function normalizeActions(raw: unknown): EditAction[] {
         if (code) a = { op: 'translate', language: code }
         break
       }
-      case 'speed':
-        if (Number.isFinite(num) && num > 0) a = { op: 'speed', factor: clamp(num, 0.25, 4) }
+      case 'speed': {
+        // A relative change needs a direction (1 is no change); a speed to set needs a value.
+        const relative = o.relative === true || text === 'relative'
+        if (Number.isFinite(num) && num > 0 && !(relative && num === 1))
+          a = {
+            op: 'speed',
+            factor: Math.round(clamp(num, 0.25, 4) * 1000) / 1000,
+            ...(relative ? { relative } : {}),
+          }
         break
+      }
       case 'captions':
       case 'fillers':
       case 'hook':
@@ -153,6 +165,57 @@ const secondsIn = (q: string): number | undefined => {
   return undefined
 }
 
+/** Seconds at one end of the reel ("the first 2 secs", "3 seconds off the end"). */
+export const EDGE_SECONDS =
+  /\b(first|last|final|opening|beginning|end|start)\b[^,.]*?\b\d+(\.\d+)? ?(s|secs?|seconds?)\b|\b\d+(\.\d+)? ?(s|secs?|seconds?) (off|from) (the )?(very )?(start|beginning|end|front|back|top)\b/
+
+/** Comparative speed words: the change is relative to the speed now. */
+const FASTER =
+  /\b(speed (it |this |that |everything |things |the (video|reel|whole thing) )?up|sped up|faster|quicker|fast[- ]forward)\b/
+const SLOWER =
+  /\b(slow (it |this |that |everything |things |the (video|reel|whole thing) )?down|slowed down|slower)\b/
+
+/**
+ * The whole-reel speed a request asks for, or undefined: a speed to set ("2x", "half
+ * speed", "normal speed") or a change of the speed now ("faster", "a bit slower", "twice
+ * as fast"), sized by the words around it ("a bit" a small step, "way" a big one).
+ */
+export const speedAsk = (q: string): { number: number; relative?: true } | undefined => {
+  const x = /\b(\d+(?:\.\d+)?) ?x\b|\bx ?(\d+(?:\.\d+)?)\b/.exec(q)
+  if (x) return { number: Number(x[1] ?? x[2]) }
+  if (/\bhalf (the )?speed\b/.test(q)) return { number: 0.5 }
+  if (/\b(normal|regular|real[- ]time|original|usual) speed\b/.test(q)) return { number: 1 }
+  if (/\b(twice|two times) as slow\b|\bhalf as fast\b/.test(q))
+    return { number: 0.5, relative: true }
+  if (/\bdouble (the )?speed\b|\b(twice|two times) as fast\b/.test(q))
+    return { number: 2, relative: true }
+  const faster = FASTER.test(q)
+  if (faster === SLOWER.test(q)) return undefined
+  const step = /\b(a (bit|little|touch|tad|smidge)|slightly|little bit|tiny bit)\b/.test(q)
+    ? 1.1
+    : /\b(much|way|a lot|lots|loads|super|really)\b/.test(q)
+      ? 1.5
+      : 1.25
+  return { number: Math.round((faster ? step : 1 / step) * 1000) / 1000, relative: true }
+}
+
+/**
+ * A model's whole-reel speed made to follow the request: the model has no way to say
+ * "relative", so a comparative ask ("a bit faster", "slow it down") becomes a relative
+ * change in the asked direction (the model's factor kept when it goes that way, else the
+ * keyword step). A speed to set ("2x") stays as the model read it.
+ */
+export const fixSpeedReading = (actions: readonly EditAction[], text: string): EditAction[] => {
+  const s = speedAsk(` ${normalizeRequest(text)} `)
+  if (!s?.relative) return [...actions]
+  return actions.map((a) => {
+    if (a.op !== 'speed') return a
+    const up = s.number > 1
+    const factor = a.factor !== 1 && a.factor > 1 === up ? a.factor : s.number
+    return { op: 'speed', factor, relative: true }
+  })
+}
+
 /**
  * Keyword parser: maps a short request to actions without a model. Handles several asks in
  * one sentence ("add captions and remove silences").
@@ -183,16 +246,15 @@ export function parseEditRequest(text: string): EditAction[] {
   if (!translate && /\b(captions?|subtitles?|subs|transcri\w*)\b/.test(q))
     raw.push({ op: 'captions' })
   if (/\b(beats?|rhythm|on the beat|music sync)\b/.test(q)) raw.push({ op: 'beats' })
-  const speed = /\b(speed (it )?up|faster|slow (it )?down|slower|(\d(?:\.\d+)?)\s*x\b)/.exec(q)
-  if (speed) {
-    const x = /(\d(?:\.\d+)?)\s*x\b/.exec(q)
-    raw.push({ op: 'speed', number: x ? Number(x[1]) : /slow/.test(speed[0]) ? 0.75 : 1.25 })
-  }
+  const speed = speedAsk(q)
+  if (speed) raw.push({ op: 'speed', ...speed })
   const lengthAsk =
     /\b(make it|cut (it )?to|shorten( it)? to|trim( it)? to|under|max|only|keep)\b|\blong\b|\bshort(er)?\b/.test(
       q,
     )
-  const secs = speed ? undefined : secondsIn(q)
+  // "Cut the first 3 seconds" is a cut at one end of the reel, not a 3 s reel.
+  const edge = EDGE_SECONDS.test(q)
+  const secs = speed || edge ? undefined : secondsIn(q)
   // A bare duration ("15s", "30 sec max") is a length too.
   const bare =
     /^ (under |max |only |just )?\d+(\.\d+)? ?(s|secs?|seconds?|mins?|minutes?)( (max|only|long|please))* $/
@@ -223,6 +285,8 @@ export function describeAction(a: EditAction): string {
     case 'translate':
       return `Translate captions to ${LANGUAGES[a.language] ?? a.language}`
     case 'speed':
-      return `Set speed to ${a.factor}×`
+      return a.relative
+        ? `${a.factor < 1 ? 'Slower' : 'Faster'} playback (×${a.factor})`
+        : `Set speed to ${a.factor}×`
   }
 }

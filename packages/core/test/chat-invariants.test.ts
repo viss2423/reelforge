@@ -18,6 +18,7 @@ import {
   adjustBrightness,
   applyLook,
   buildCaptions,
+  cutReelEdge,
   deleteTexts,
   insertMediaClip,
   insertMusicClip,
@@ -27,6 +28,7 @@ import {
   mainTrackLayout,
   moveShot,
   moveTextInTime,
+  musicLevel,
   muteShot,
   placeHookText,
   placeTexts,
@@ -145,6 +147,14 @@ const turns: fc.Arbitrary<Turn>[] = [
   fc.constantFrom(0.75, 1.3).map((f) => (d: Project, w: World) => {
     retimeShots(d, f, w.assets, { videos: true })
   }),
+  // cut_start / cut_end
+  fc
+    .record({ end: fc.boolean(), s: fc.double({ min: 0.1, max: 9, noNaN: true }) })
+    .map(({ end, s }) => (d: Project, w: World) => {
+      cutReelEdge(d, end ? 'end' : 'start', s, w.assets)
+    }),
+  // music_louder / music_quieter
+  fc.integer({ min: -3, max: 3 }).map((a) => (d: Project) => void musicLevel(d, a)),
   // speed (the whole reel)
   fc.constantFrom(0.5, 0.8, 1.25, 2).map((f) => (d: Project) => {
     for (const c of mainClips(d))
