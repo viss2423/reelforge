@@ -286,7 +286,11 @@ export function subjectRects(
     const core = focus ? coreFocus(focus) : undefined
     for (const t of [a, (a + b) / 2, b - 1]) {
       const r = subjectRect(e.clip, asset, t - e.start, focus)
-      if (r) out.push(r)
+      // A margin, mostly on top: saliency boxes (±1.6 σ of the mass) tend to clip a head.
+      if (r) {
+        const h = r.y1 - r.y0
+        out.push({ x0: r.x0 - 24, x1: r.x1 + 24, y0: r.y0 - Math.max(24, h * 0.12), y1: r.y1 + 24 })
+      }
       // The core counts twice more: text may cross a body, never a face.
       const c = core && subjectRect(e.clip, asset, t - e.start, core)
       if (c) out.push(c, c)
