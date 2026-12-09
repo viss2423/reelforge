@@ -52,7 +52,9 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
                 className={({ isActive }) =>
                   cn(
                     'pressable flex h-10 items-center gap-2 rounded-full px-4 text-small font-medium',
-                    isActive ? 'bg-surface text-fg shadow-card dark:bg-surface-2' : 'text-muted hover:text-fg',
+                    isActive
+                      ? 'bg-surface text-fg shadow-card dark:bg-surface-2'
+                      : 'text-muted hover:text-fg',
                   )
                 }
               >
@@ -61,7 +63,9 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
               </NavLink>
             ))}
           </nav>
-          {actions && <div className="-mr-2 flex shrink-0 items-center gap-1 md:ml-2">{actions}</div>}
+          {actions && (
+            <div className="-mr-2 flex shrink-0 items-center gap-1 md:ml-2">{actions}</div>
+          )}
         </div>
       </header>
       <main

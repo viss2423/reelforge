@@ -118,10 +118,10 @@ export function ConnectionScreen() {
   return (
     <AppFrame title="Connection check">
       <div className="mx-auto mt-2 flex max-w-2xl flex-col gap-4 pb-8">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col gap-3">
           <p
             className={cn(
-              'min-w-0 flex-1 text-headline',
+              'text-headline',
               !running && (problems ? 'text-danger' : warnings ? 'text-warning' : 'text-success'),
             )}
             role="status"
@@ -129,26 +129,28 @@ export function ConnectionScreen() {
           >
             {headline}
           </p>
-          <Button
-            size="sm"
-            pill
-            variant="secondary"
-            icon={<RefreshCw size={15} />}
-            loading={running}
-            onClick={run}
-          >
-            Run again
-          </Button>
-          <Button
-            size="sm"
-            pill
-            variant="primary"
-            icon={<Copy size={15} />}
-            disabled={!report}
-            onClick={() => void copy()}
-          >
-            Copy report
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              pill
+              variant="secondary"
+              icon={<RefreshCw size={15} />}
+              loading={running}
+              onClick={run}
+            >
+              Run again
+            </Button>
+            <Button
+              size="sm"
+              pill
+              variant="secondary"
+              icon={<Copy size={15} />}
+              disabled={!report}
+              onClick={() => void copy()}
+            >
+              Copy report
+            </Button>
+          </div>
         </div>
 
         <Card>

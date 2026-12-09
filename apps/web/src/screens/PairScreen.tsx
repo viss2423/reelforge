@@ -168,7 +168,10 @@ export function PairScreen() {
           </form>
         )}
 
-        <ol id="pair-help" className="flex flex-col gap-3 rounded-card bg-surface p-4 text-small text-muted shadow-card">
+        <ol
+          id="pair-help"
+          className="flex flex-col gap-3 rounded-card bg-surface p-4 text-small text-muted shadow-card"
+        >
           {[
             <>Open ReelForge on your computer</>,
             <>

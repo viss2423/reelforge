@@ -38,9 +38,11 @@ export function ExportsScreen() {
             icon={<CloudOff />}
             title="Couldn't load exports"
             description={jobs.error.message}
-            action={<Button pill onClick={() => void jobs.refetch()}>
+            action={
+              <Button pill onClick={() => void jobs.refetch()}>
                 Try again
-              </Button>}
+              </Button>
+            }
           />
         ) : jobs.data.length === 0 ? (
           <EmptyState
@@ -133,9 +135,7 @@ function ExportRow({
   ].filter(Boolean)
   return (
     <li
-      className={cn(
-        'overflow-hidden rounded-card bg-surface shadow-card',
-      )}
+      className={cn('overflow-hidden rounded-card bg-surface shadow-card')}
       data-status={job.status}
     >
       <button

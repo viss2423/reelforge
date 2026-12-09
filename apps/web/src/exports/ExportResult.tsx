@@ -72,7 +72,9 @@ export function ExportActions({
         data-testid="export-download"
         className={cn(
           'pressable inline-flex h-11 items-center gap-2 rounded-xl px-4 font-semibold',
-          share ? 'bg-surface-2 hover:bg-surface-3' : 'bg-accent text-accent-fg hover:bg-accent-hover',
+          share
+            ? 'bg-surface-2 hover:bg-surface-3'
+            : 'bg-accent text-accent-fg hover:bg-accent-hover',
         )}
       >
         <Download size={18} />
