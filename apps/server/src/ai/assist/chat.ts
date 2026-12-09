@@ -27,6 +27,13 @@ export interface ChatContext {
   hasMusic: boolean
   /** The previous turn's request, for "make it more like that". */
   previous?: string
+  /**
+   * The words of the texts already on the reel, so "change the title" edits one of them
+   * instead of adding another.
+   */
+  texts?: readonly string[]
+  /** Main-track position (1 = first) of the clip selected in the timeline: "this clip". */
+  selected?: number
 }
 
 export interface ChatPlanResult {
@@ -102,6 +109,19 @@ export const chatPrompt = (request: string, c: ChatContext): string =>
   [
     `Reel: ${(c.duration / 1e6).toFixed(1)} s, ${c.clips} clips, ` +
       `${c.hasCaptions ? 'has captions' : 'no captions'}, ${c.hasMusic ? 'has music' : 'no music'}.`,
+    ...(c.texts?.length
+      ? [
+          `Texts on the reel: ${c.texts
+            .slice(0, 5)
+            .map((t) => JSON.stringify(t.slice(0, 60)))
+            .join(
+              ', ',
+            )} (asks about "the title" / "the text" mean these; add_text only for new words).`,
+        ]
+      : []),
+    ...(c.selected
+      ? [`Selected clip: ${c.selected} ("this clip" / "this one" means clip ${c.selected}).`]
+      : []),
     ...(c.previous ? [`Previous request: ${c.previous.slice(0, 200)}`] : []),
     `Request: ${request.slice(0, 300)}`,
   ].join('\n')

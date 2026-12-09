@@ -12,7 +12,7 @@ import { LlamaServer, type LlamaServerOptions } from './llama.ts'
 import {
   DEFAULT_TUNING,
   findLlmInstall,
-  generationThreads,
+  llmThreads,
   type LlmInstall,
   type LlmTuning,
 } from './runtime.ts'
@@ -169,7 +169,7 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
       server = new LlamaServer({
         install,
         runDir: path.join(deps.paths.tmp, 'llm'),
-        threads: generationThreads(os.availableParallelism()),
+        threads: llmThreads(os.availableParallelism()),
         tuning,
         ...(deps.name ? { name: deps.name } : {}),
         ...(deps.ctx ? { ctx: deps.ctx } : {}),

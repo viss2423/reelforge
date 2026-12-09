@@ -168,6 +168,11 @@ export const chooseLlmModel = (o: {
   requested?: string | undefined
   /** File name from `<data>/models/llm/default.json` when that file is installed. */
   active?: string | undefined
+  /**
+   * The active model was an earlier automatic pick (`activeModelWasAuto`): when the
+   * recommendation for this host has changed since (a better default), it is replaced.
+   */
+  activeAuto?: boolean
   host: { totalRamBytes: number; gpus: readonly GpuDevice[] }
 }): LlmModelChoice => {
   const rec = recommendLlmModel(o.host)
@@ -183,6 +188,12 @@ export const chooseLlmModel = (o: {
           : `--llm-model (recommended for this host: ${recommended.id} — ${rec.reason})`,
     }
   const active = o.active ? LLM_MODELS.find((m) => path.basename(m.dest) === o.active) : undefined
+  if (active && active.id !== recommended.id && o.activeAuto)
+    return {
+      model: recommended,
+      recommended,
+      reason: `${rec.reason} (replaces ${active.id}, the earlier automatic choice)`,
+    }
   if (active && active.id !== recommended.id)
     return {
       model: active,
