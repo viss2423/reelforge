@@ -198,8 +198,8 @@ const keyOf = (i: ChatIntent): string =>
       : i.kind === 'musicSet'
         ? `musicSet:${i.setting}`
         : isClipIntent(i)
-        ? `${i.kind}:${i.index}`
-        : i.kind
+          ? `${i.kind}:${i.index}`
+          : i.kind
 
 /**
  * Validates raw intents `{ intent, number, text, clip }` (from the model or the parser):

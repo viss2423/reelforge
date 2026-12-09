@@ -186,7 +186,9 @@ describe('replace, never stack', () => {
     assets[next.id] = next
     swapMusic(p, { asset: next, assets })
     expect(musicClips(p).map((c) => c.assetId)).toEqual([next.id])
-    const roles = p.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === 'audio' ? [c.role] : [])))
+    const roles = p.tracks.flatMap((t) =>
+      t.clips.flatMap((c) => (c.type === 'audio' ? [c.role] : [])),
+    )
     expect(roles.toSorted()).toEqual(['music', 'voiceover'])
     expect(validateProject(p, assets)).toEqual([])
   })
@@ -276,7 +278,8 @@ describe('music options', () => {
     ])
     expect(musicBed(p)!.audio.volume).toBe(0.4)
     expect(musicBed(p)!.duckUnderVoice).toBe(true)
-    for (const e of mainTrackLayout(p)) expect(e.clip.type === 'video' && e.clip.audio.muted).toBe(true)
+    for (const e of mainTrackLayout(p))
+      expect(e.clip.type === 'video' && e.clip.audio.muted).toBe(true)
     expect(setMusicMix(p, { volume: 0.4 })).toEqual([])
     expect(setMusicMix(p, { original: 1 })).toEqual(['Original sound 100 %'])
     expect(validateProject(p, assets)).toEqual([])

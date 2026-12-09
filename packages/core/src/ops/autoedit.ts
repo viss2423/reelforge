@@ -368,8 +368,7 @@ export function assembleAutoEdit(
           : {}),
         end: musicClip.duration,
       }
-      if (music.beatSync === false)
-        timeline = { beats: [], downbeats: [], end: musicClip.duration }
+      if (music.beatSync === false) timeline = { beats: [], downbeats: [], end: musicClip.duration }
       const beats = timeline.beats
       // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
       if (beats.length && (!creative || speech)) {

@@ -46,7 +46,9 @@ describe('chat: music requests', () => {
   })
 
   it('"sync to the beat" is the beat-sync edit', () => {
-    expect(parseChatRequest('sync to the beat')).toEqual([{ kind: 'edit', action: { op: 'beats' } }])
+    expect(parseChatRequest('sync to the beat')).toEqual([
+      { kind: 'edit', action: { op: 'beats' } },
+    ])
   })
 
   it('does not read unrelated words as music options', () => {
