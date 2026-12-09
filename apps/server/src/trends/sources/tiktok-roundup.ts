@@ -35,11 +35,7 @@ interface WpPost {
   content?: { rendered?: string }
 }
 
-const unquote = (s: string): string =>
-  s
-    .replace(/["“”]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+const unquote = (s: string): string => s.replace(/["“”]/g, '').replace(/\s+/g, ' ').trim()
 
 const weightOf = (i: number, n: number): number =>
   Math.round((1 - i / Math.max(1, n)) * 1000) / 1000
@@ -132,7 +128,9 @@ export const parseTiktokRoundup = (json: string, now: Date): SourceItem[] => {
   // Hashtags table: "#inthistown | what it is for | Rising".
   const tagSection = sections.find((s) => /hashtag/i.test(s.title))
   const rows = [...(tagSection?.body ?? '').matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)]
-    .map((m) => [...(m[1] ?? '').matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => text(c[1] ?? '')))
+    .map((m) =>
+      [...(m[1] ?? '').matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => text(c[1] ?? '')),
+    )
     .filter((cells) => /^#[\p{L}\p{N}_]{2,40}$/u.test(cells[0] ?? ''))
   for (const [i, cells] of rows.entries()) {
     const stage = stageOf(cells[2])

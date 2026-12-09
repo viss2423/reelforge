@@ -96,7 +96,7 @@ describe.skipIf(!process.env.RF_LIVE_TRENDS)('live smoke (RF_LIVE_TRENDS=1)', ()
           failures.push(`${src.id}@${region}: ${(err as Error).message}`)
         }
       }
-    // Public feeds rate-limit now and then (Google News answers 429 to bursts): allow one.
+    // Public feeds rate-limit now and then (some answer 429 to bursts): allow one.
     expect(failures).toHaveLength(Math.min(failures.length, 1))
   })
 })

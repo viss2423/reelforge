@@ -36,25 +36,25 @@ Every source is fetched **per configured region** (`TRENDS_REGIONS`, default `IE
 weighted 0.5/0.3/0.2) when it has regional data, else once ("GLOBAL"), each on its own cadence.
 Every source can be switched off in **Settings → Trends**; opt-in sources start off.
 
-| Source                    | Platform  | Endpoint                                                                 | Key                           | Gives                                                  | Default | Cadence |
-| ------------------------- | --------- | ------------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------ | ------- | ------- |
-| Instagram Reels roundup   | Instagram | SocialPilot weekly post via WordPress REST `/wp-json/wp/v2/posts?slug=…` | none                          | Reels audio (link, stage, mood, count), formats        | on      | 24 h    |
-| TikTok trends roundup     | TikTok    | SocialPilot weekly post via WordPress REST (`slug=tiktok-trends`)        | none                          | formats/challenges, sounds (link, stage), moments, tags | on      | 24 h    |
-| Instagram trending audio  | Instagram | Graph API `ig_audio?audio_type=music` (account region)                   | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending              | opt-in  | 3 h     |
-| X trends (API)            | X         | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts                      | opt-in  | 3 h     |
-| X trends (trends24)       | X         | `trends24.in/ireland/` (hourly cards → climb)                            | none                          | X topics + hashtags, tweet counts                      | opt-in  | 3 h     |
-| TikTok songs (Tokchart)   | TikTok    | `tokchart.com/tiktok-trending-songs/uk` (JSON-LD; US, CA, AU…)           | none                          | top-10 TikTok songs per country (no IE chart)          | opt-in  | 24 h    |
-| TikTok hashtags (Tokchart)| TikTok    | `tokchart.com/tiktok-trending-hashtags` (JSON-LD, global)                | none                          | trending hashtags (Latin script only)                  | opt-in  | 24 h    |
-| kworb Spotify daily       | sounds    | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day             | on      | 24 h    |
-| Apple Music               | sounds    | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links                   | on      | 12 h    |
-| Deezer chart              | sounds    | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known                     | on      | 12 h    |
-| Last.fm                   | sounds    | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags                 | with key | 24 h   |
-| Shazam                    | sounds    | `shazam.com/services/charts/csv/top-200/ireland`                         | none                          | what people identify (leads streaming charts)          | opt-in  | 24 h    |
-| YouTube most popular      | YouTube   | Data API v3 `videos?chart=mostPopular&regionCode=IE` (+ Music category)  | free API key                  | titles, tags, hashtags, formats, songs                 | opt-in  | 6 h     |
-| Reddit creator subs       | —         | `oauth.reddit.com/r/<sub>/top?t=day` (app-only OAuth, global)            | free app id                   | creator chatter: formats, caption cues                 | opt-in  | 3 h     |
-| Pinterest Trends          | —         | `api.pinterest.com/v5/trends/keywords/GB+IE/top/growing`                 | `PINTEREST_TOKEN`             | growing aesthetics/recipes/outfits + growth            | opt-in  | 24 h    |
-| GetSongBPM (enrichment)   | sounds    | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                          | with key | 90 d   |
-| Calendar (built in)       | —         | —                                                                        | —                             | seasonal moments (always available)                    | on      | —       |
+| Source                     | Platform  | Endpoint                                                                 | Key                           | Gives                                                   | Default  | Cadence |
+| -------------------------- | --------- | ------------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------- | -------- | ------- |
+| Instagram Reels roundup    | Instagram | SocialPilot weekly post via WordPress REST `/wp-json/wp/v2/posts?slug=…` | none                          | Reels audio (link, stage, mood, count), formats         | on       | 24 h    |
+| TikTok trends roundup      | TikTok    | SocialPilot weekly post via WordPress REST (`slug=tiktok-trends`)        | none                          | formats/challenges, sounds (link, stage), moments, tags | on       | 24 h    |
+| Instagram trending audio   | Instagram | Graph API `ig_audio?audio_type=music` (account region)                   | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending               | opt-in   | 3 h     |
+| X trends (API)             | X         | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts                       | opt-in   | 3 h     |
+| X trends (trends24)        | X         | `trends24.in/ireland/` (hourly cards → climb)                            | none                          | X topics + hashtags, tweet counts                       | opt-in   | 3 h     |
+| TikTok songs (Tokchart)    | TikTok    | `tokchart.com/tiktok-trending-songs/uk` (JSON-LD; US, CA, AU…)           | none                          | top-10 TikTok songs per country (no IE chart)           | opt-in   | 24 h    |
+| TikTok hashtags (Tokchart) | TikTok    | `tokchart.com/tiktok-trending-hashtags` (JSON-LD, global)                | none                          | trending hashtags (Latin script only)                   | opt-in   | 24 h    |
+| kworb Spotify daily        | sounds    | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day              | on       | 24 h    |
+| Apple Music                | sounds    | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links                    | on       | 12 h    |
+| Deezer chart               | sounds    | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known                      | on       | 12 h    |
+| Last.fm                    | sounds    | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags                  | with key | 24 h    |
+| Shazam                     | sounds    | `shazam.com/services/charts/csv/top-200/ireland`                         | none                          | what people identify (leads streaming charts)           | opt-in   | 24 h    |
+| YouTube most popular       | YouTube   | Data API v3 `videos?chart=mostPopular&regionCode=IE` (+ Music category)  | free API key                  | titles, tags, hashtags, formats, songs                  | opt-in   | 6 h     |
+| Reddit creator subs        | —         | `oauth.reddit.com/r/<sub>/top?t=day` (app-only OAuth, global)            | free app id                   | creator chatter: formats, caption cues                  | opt-in   | 3 h     |
+| Pinterest Trends           | —         | `api.pinterest.com/v5/trends/keywords/GB+IE/top/growing`                 | `PINTEREST_TOKEN`             | growing aesthetics/recipes/outfits + growth             | opt-in   | 24 h    |
+| GetSongBPM (enrichment)    | sounds    | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                           | with key | 90 d    |
+| Calendar (built in)        | —         | —                                                                        | —                             | seasonal moments (always available)                     | on       | —       |
 
 Every source is a `TrendSource` (`types.ts`: `ttlMs`, `regional`, `optIn`, `credit`) and is
 tested against recorded responses in `test/trends/fixtures`: kworb and the SocialPilot posts
@@ -246,7 +246,8 @@ The export pipeline resolves `trending-live/…` refs through the same pointer.
   HTTP requests at most, then milliseconds of ranking). No model is touched.
 - **Daily full run** (`trends` job, `ai` resource class, priority 200, preemptible): at
   startup (after 90 s) when the last run is older than 24 h, and daily at `TRENDS_HOUR`
-  (default 04:00), only when no export or AI job is queued or running. Remixes + structured
+  (default 04:00), only when no export or AI job is queued or running. First **one screening call** (the top 120 topics and hashtags, cached 30 days)
+  drops news the rules missed, then remixes + structured
   LLM calls: caption styles ∥ hook presets ∥ hashtags, then **one call per template** (3,
   each built for a different top format/aesthetic/topic; they wait for the new hook and
   caption refs), plus **one reel-idea call per top topic** (3; it used to write 8). The

@@ -213,7 +213,10 @@ describe('platforms', () => {
         },
         { source: 'kworb', items: [{ kind: 'sound', title: 'Other Song', weight: 1 }] },
         { source: 'tiktok-hashtags', items: [{ kind: 'post', title: '#photodump', weight: 1 }] },
-        { source: 'x-trends', items: [{ kind: 'topic', title: 'toy show outfit challenge', weight: 1 }] },
+        {
+          source: 'x-trends',
+          items: [{ kind: 'topic', title: 'toy show outfit challenge', weight: 1 }],
+        },
       ],
       NOW,
     )

@@ -1,6 +1,6 @@
 /**
- * The sources added for per-country freshness and sound velocity. kworb, Google Trends IE,
- * Wikipedia IE, Google News, Bluesky and Mastodon fixtures are recorded live responses
+ * The sources added for per-country freshness and sound velocity. The kworb fixture is a
+ * recorded live response
  * (26-28 Nov 2026, trimmed); Last.fm, GetSongBPM, Pinterest and Instagram need keys, so their
  * fixtures are samples in the documented response shape.
  */

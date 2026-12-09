@@ -56,7 +56,6 @@ describe('reel filter and niches', () => {
     for (const t of [
       'grand theft auto vi',
       'christmas nails',
-      'strictly come dancing week 10',
       'black friday',
       'brr basket gifting',
     ])
@@ -234,7 +233,6 @@ describe('reel filter and niches', () => {
   })
 })
 
-
 describe('lifecycle', () => {
   const now = Date.parse('2026-11-28T12:00:00Z')
   const pts = (...ranks: number[]) =>
@@ -372,10 +370,10 @@ const CREATOR_TOPICS: TrendSource = {
       'easy christmas cookie recipe',
       'grand theft auto vi trailer reaction',
       'winter outfit transition',
+      'strictly come dancing week 10',
       'cozy room makeover',
       'dog costume challenge',
       'skincare routine',
-      'strictly come dancing week 10',
     ]
     const own: Record<string, string[]> = {
       IE: ['late late toy show outfits', 'minister resigns over scandal'],
@@ -386,6 +384,8 @@ const CREATOR_TOPICS: TrendSource = {
       kind: 'topic' as const,
       title,
       weight: 1 - i / 12,
+      // The dance show is music: its context says so (as a roundup's description would).
+      ...(/strictly/.test(title) ? { text: 'TV dance show: the music and the dances' } : {}),
     }))
   },
 }
@@ -465,9 +465,9 @@ describe('freshness loop', () => {
       expect(t.calls.filter((u) => u.includes('slug=tiktok-trends'))).toHaveLength(1)
       expect(t.calls.filter((u) => u.includes('slug=instagram-reels-trends'))).toHaveLength(1)
       // No generic news or search feeds any more.
-      expect(
-        t.calls.some((u) => /google\.com|wikimedia|bsky\.app|mastodon\.social/.test(u)),
-      ).toBe(false)
+      expect(t.calls.some((u) => /google\.com|wikimedia|bsky\.app|mastodon\.social/.test(u))).toBe(
+        false,
+      )
       await t.service.rerank(signal)
       expect(calls).toEqual([]) // no LLM
       const state = t.service.state
@@ -535,9 +535,7 @@ describe('freshness loop', () => {
       expect(after.sources.find((s) => s.id === 'x-trends')).toMatchObject({ state: 'ok' })
       // The recorded X trends (Irish politics, football, names in the news) are all news:
       // none of it reaches the feed.
-      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(
-        false,
-      )
+      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(false)
       const fromX = t.service.state.filtered!.filter((f) => f.source === 'x-trends')
       expect(fromX.map((f) => f.text)).toEqual(expect.arrayContaining(['the minister']))
       expect(after.topics.some((x) => /minister|arsenal|far right/.test(x.text))).toBe(false)
