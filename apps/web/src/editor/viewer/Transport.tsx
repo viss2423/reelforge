@@ -55,7 +55,7 @@ function Quiet({
       aria-label={label}
       title={label}
       className={cn(
-        'grid size-11 shrink-0 place-items-center rounded-lg text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:text-subtle disabled:opacity-60 disabled:hover:bg-transparent',
+        'grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:text-subtle disabled:opacity-60 disabled:hover:bg-transparent',
         className,
       )}
       {...rest}
@@ -128,12 +128,13 @@ function PlayButton({ onHold }: { onHold: () => void }) {
         }
         editorStore.getState().togglePlaying()
       }}
-      className="grid size-11 shrink-0 place-items-center rounded-lg text-fg transition-[background-color,transform] duration-100 select-none [-webkit-touch-callout:none] hover:bg-surface-2 active:scale-95"
+      // The one solid control under the video: playback is always obvious.
+      className="grid size-11 shrink-0 place-items-center rounded-full bg-fg text-canvas transition-[opacity,transform] duration-100 select-none [-webkit-touch-callout:none] hover:opacity-90 active:scale-95"
     >
       {playing ? (
-        <Pause size={28} strokeWidth={1.5} fill="currentColor" />
+        <Pause size={20} strokeWidth={1.5} fill="currentColor" />
       ) : (
-        <Play size={28} strokeWidth={1.5} fill="currentColor" className="translate-x-0.5" />
+        <Play size={20} strokeWidth={1.5} fill="currentColor" className="translate-x-px" />
       )}
     </button>
   )
@@ -150,10 +151,10 @@ export interface TransportProps {
 }
 
 /**
- * Undo · redo on the left, a big centred play button with "0:02 / 0:11" beside it, and
+ * "0:02 / 0:11" on the left, a solid round play button in the centre, and undo · redo ·
  * full screen on the right. On phones frame stepping is behind a long press on play (and the
- * arrow keys); it floats beside play for a few seconds. Desktop keeps quiet start / step /
- * end buttons around play.
+ * arrow keys); the steps flank play for a few seconds. Desktop keeps quiet start / step / end
+ * buttons around play.
  */
 export function Transport({
   fullscreen,
@@ -192,23 +193,18 @@ export function Transport({
       onClick={() => step(1)}
     />
   )
-  // Phones: while revealed, the stepper takes undo/redo's place (the timecode stays in view).
-  const phoneStepper = !desktop && stepper
-  const pop = 'shell-pop bg-surface-2 text-fg'
+  // Phones: while revealed, the frame steps flank the play button.
+  const steps = desktop || stepper
+  const pop = desktop ? undefined : 'shell-pop bg-surface-2 text-fg rounded-full'
   return (
-    <div className={cn('flex h-12 shrink-0 items-center gap-1 px-1', className)}>
+    <div className={cn('flex h-14 shrink-0 items-center gap-1 px-2', className)}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
-        {phoneStepper ? (
-          <>
-            {prev(pop)}
-            {next(pop)}
-          </>
-        ) : (
-          !fullscreen && <History />
-        )}
+        <span className="min-w-0 overflow-hidden pl-2">
+          <Timecode />
+        </span>
         {leading}
       </div>
-      <div className="flex items-center gap-0.5">
+      <div className="flex items-center gap-1">
         {desktop && (
           <Quiet
             label="Go to start"
@@ -216,9 +212,9 @@ export function Transport({
             onClick={() => s().setPlayhead(0)}
           />
         )}
-        {desktop && prev()}
+        {steps && prev(pop)}
         <PlayButton onHold={showStepper} />
-        {desktop && next()}
+        {steps && next(pop)}
         {desktop && (
           <Quiet
             label="Go to end"
@@ -227,10 +223,9 @@ export function Transport({
           />
         )}
       </div>
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
-        <span className="mr-auto min-w-0 overflow-hidden pl-2">
-          <Timecode />
-        </span>
+      <div className="flex min-w-0 flex-1 items-center justify-end">
+        {/* A narrow phone has no room for both: the revealed steps take undo/redo's place. */}
+        {!fullscreen && !(stepper && !desktop) && <History />}
         {trailing}
         <Quiet
           label={fullscreen ? 'Exit full screen' : 'Full screen'}

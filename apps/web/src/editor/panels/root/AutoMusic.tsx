@@ -359,7 +359,7 @@ export function MusicLibrarySection() {
 
   return (
     <Section title="Royalty-free library">
-      <div className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent">
+      <div className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 focus-within:ring-2 focus-within:ring-accent-line">
         <Search size={16} className="shrink-0 text-muted" />
         <input
           type="search"

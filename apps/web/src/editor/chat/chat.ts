@@ -347,13 +347,14 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
         : route.kind === 'autoedit'
           ? 'Auto Edit in the AI panel'
           : undefined
-  const examples =
-    'Try “more cinematic”, “brighter”, “add text “Thanks for watching” at the end”, “move the title to the top”, “change the music to something chill”, “slow motion on the 2nd clip” or “cut it to 20 s”.'
+  // Short: the reply offers one-tap asks that work on this reel (and the tool, when one
+  // does it), so a list of examples would only push them out of view on a phone.
+  const examples = 'Try “more cinematic”, “brighter” or “slow motion on the 2nd clip”.'
   const text = manual
-    ? `Chat can’t ${manual.what} yet; ${manual.how}. Chat can change the look, music, captions, length and single clips. ${examples}`
+    ? `Chat can’t ${manual.what} yet; ${manual.how}.`
     : tool
-      ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
-      : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. One short ask at a time works best. ${examples}`
+      ? `Chat can’t do that directly yet; ${tool} does.`
+      : `I couldn’t work out what to change${llm ? '' : ' (without the AI model on the computer, only simple asks work)'}. One short ask at a time works best. ${examples}`
   return message('assistant', text, { error: true })
 }
 

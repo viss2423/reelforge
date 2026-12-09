@@ -34,6 +34,8 @@ export interface PanelDef {
   title: string
   /** Sheet snap points on phones (fractions of the viewport). */
   snap: readonly number[]
+  /** The panel fills the height it is given and scrolls itself (the chat). */
+  fill?: boolean
   render: () => ReactNode
 }
 
@@ -158,7 +160,12 @@ const DEFS: Readonly<Record<PanelId, PanelDef>> = {
     ),
   },
   [ROOT_PANEL.cover]: { title: 'Cover', snap: TALL, render: () => <CoverPanel /> },
-  [ROOT_PANEL.chat]: { title: 'Reel chat', snap: [0.6, 0.92], render: () => <ReelChat /> },
+  [ROOT_PANEL.chat]: {
+    title: 'Reel chat',
+    snap: [0.52, 0.72],
+    fill: true,
+    render: () => <ReelChat />,
+  },
   [ROOT_PANEL.transcript]: {
     title: 'Transcript',
     snap: TALL,
