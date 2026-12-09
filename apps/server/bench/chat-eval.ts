@@ -69,6 +69,17 @@ const llm = createLlm({
   idleMs: 600_000,
   name: `chat-eval-${process.pid}`,
 })
+// Per call: prompt tokens actually processed (the cached system prompt excluded) and
+// generated tokens, so the latency on another GPU follows from its pp / tg speeds.
+const tokens: { prompt: number; out: number; ms: number }[] = []
+{
+  const inner = llm.complete.bind(llm)
+  llm.complete = async (req) => {
+    const r = await inner(req)
+    tokens.push({ prompt: r.promptTokens ?? 0, out: r.completionTokens ?? 0, ms: r.ms ?? 0 })
+    return r
+  }
+}
 
 const context: ChatContext = { duration: 32e6, clips: 6, hasCaptions: true, hasMusic: true }
 const names = (intents: readonly ChatIntent[]) => intents.map((i) => String(intentToRaw(i).intent))
@@ -129,6 +140,10 @@ for (const c of corpus) {
   )
 }
 ms.sort((a, b) => a - b)
+const mid = (xs: number[], q = 0.5): number => {
+  const s = xs.toSorted((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.floor(s.length * q))] ?? 0
+}
 if (corpus.length)
   console.log(
     JSON.stringify({
@@ -140,6 +155,10 @@ if (corpus.length)
       keywordsAlone: `${keywordAlone - keywordAloneBad}/${keywordAlone} right`,
       modelCalls: ms.length,
       medianMs: ms[Math.floor(ms.length / 2)] ?? 0,
+      // Warm calls only (the first one loads the model and fills the prompt cache).
+      medianPromptTokens: mid(tokens.slice(1).map((t) => t.prompt)),
+      medianOutTokens: mid(tokens.slice(1).map((t) => t.out)),
+      p90OutTokens: mid(tokens.slice(1).map((t) => t.out), 0.9),
       ...(categories.size > 1
         ? { byCategory: Object.fromEntries([...categories].map(([k, v]) => [k, `${v.ok}/${v.n}`])) }
         : {}),
