@@ -15,7 +15,7 @@
  * `REELFORGE_LLM_DEVICE=cpu` forces CPU inference (`gpu` forces offload, `Vulkan1` pins a
  * device; the automatic choice is devices.ts), `REELFORGE_LLM_SERVER` (absolute path)
  * overrides the runtime, `REELFORGE_LLM_SPEC=off` disables speculative decoding,
- * `REELFORGE_LLM_SMALL=on` sends caption emphasis to an installed Qwen3.5-2B (opt-in: its
+ * `REELFORGE_LLM_THREADS` sets the CPU threads, `REELFORGE_LLM_SMALL=on` sends caption emphasis to an installed Qwen3.5-2B (opt-in: its
  * A/B against the 4B did not show a clear win on this host, and it drifts languages).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -197,6 +197,12 @@ export const findSmallLlmInstall = (
 
 /** Physical cores (generation is memory bound; SMT siblings only add contention). */
 export const generationThreads = (logical: number): number => Math.max(1, Math.floor(logical / 2))
+
+/** Generation threads: `REELFORGE_LLM_THREADS` when set (benchmarks emulate a smaller CPU). */
+export const llmThreads = (logical: number, env: NodeJS.ProcessEnv = process.env): number => {
+  const n = Math.floor(Number(env.REELFORGE_LLM_THREADS))
+  return n >= 1 ? n : generationThreads(logical)
+}
 
 /**
  * Server tuning (measured on the reference host, see README.md "Tuning").

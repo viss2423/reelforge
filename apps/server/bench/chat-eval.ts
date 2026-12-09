@@ -54,7 +54,14 @@ if (!server || !model || !existsSync(server) || !existsSync(model)) {
   console.error('no runtime/model (set DATA or SERVER + MODEL)')
   process.exit(1)
 }
-const install: LlmInstall = { server, model, device: 'auto', mtp: hasMtpHead(model) }
+// REELFORGE_LLM_DEVICE (cpu / gpu / Vulkan1) and REELFORGE_LLM_THREADS emulate another host.
+const install: LlmInstall = {
+  device: 'auto',
+  ...found,
+  server,
+  model,
+  mtp: env.REELFORGE_LLM_SPEC !== 'off' && hasMtpHead(model),
+}
 const tmp = path.join(os.tmpdir(), `rf-chat-eval-${process.pid}`)
 const llm = createLlm({
   paths: { bin: tmp, models: tmp, tmp },

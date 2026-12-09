@@ -109,7 +109,31 @@ export interface SetupHostProfile {
   /** null: the device list could not be read (llama.cpp not installed or not runnable). */
   gpus: GpuDevice[] | null
   whisper?: { build: string; reason: string }
-  llm?: { model: string; file: string; recommended: string; reason: string }
+  llm?: {
+    model: string
+    file: string
+    recommended: string
+    reason: string
+    /**
+     * Picked automatically (no `--llm-model`): an update that changes the recommendation for
+     * this host replaces it (`chooseLlmModel`'s `activeAuto`). Absent in older profiles.
+     */
+    auto?: boolean
+  }
+}
+
+/**
+ * Whether the active model file was bootstrap's own pick rather than the owner's: the
+ * profile says so (`auto`), or (older profiles) recorded it with the host's recommendation
+ * as the reason. "--llm-model …" and "already installed …" (kept as found) are the owner's.
+ */
+export const activeModelWasAuto = (
+  llm: SetupHostProfile['llm'] | undefined,
+  activeFile: string | undefined,
+): boolean => {
+  if (!llm || !activeFile || llm.file !== activeFile) return false
+  if (llm.auto !== undefined) return llm.auto
+  return llm.model === llm.recommended && !/^(--llm-model|already installed)/.test(llm.reason)
 }
 
 /** Marketed RAM sizes: `os.totalmem()` reports what is left after firmware/iGPU reservations. */
