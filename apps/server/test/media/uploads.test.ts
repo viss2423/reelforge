@@ -209,6 +209,24 @@ describe('Uploads', () => {
     )
   })
 
+  it('a completion that fails part-way can be retried (the bytes are not lost)', async () => {
+    const data = randomBytes(CHUNK + 5)
+    const s = await uploads.create({ name: 'clip.mp4', size: data.length, mime: 'video/mp4' })
+    await uploads.writeChunk(s.uploadId, 0, body(chunkOf(data, 0)))
+    await uploads.writeChunk(s.uploadId, 1, body(chunkOf(data, 1)))
+    const put = store.putAsset.bind(store)
+    let fail = true
+    store.putAsset = (a) => {
+      if (fail) throw new Error('disk I/O error')
+      put(a)
+    }
+    await expect(uploads.complete(s.uploadId)).rejects.toThrow('disk I/O error')
+    expect(existsSync(uploadTempFile(paths, s.uploadId))).toBe(true)
+    fail = false
+    const asset = await uploads.complete(s.uploadId)
+    expect(await readFile(assetFile(paths, asset, 'original'))).toEqual(data)
+  })
+
   it('abort removes the upload and its temp file', async () => {
     const s = await uploads.create({ name: 'a.png', size: 10, mime: 'image/png' })
     await uploads.abort(s.uploadId)

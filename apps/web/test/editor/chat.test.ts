@@ -307,15 +307,15 @@ describe('reel chat', () => {
 
     it('a negation sends the request to the model, whose reading wins', async () => {
       const m = modelHost([{ kind: 'brightness', amount: 1 }])
-      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
-      expect(m.asked).toEqual(["brighter but don't touch the music"])
+      await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toEqual(["brighter but don't add captions"])
       expect(suggestNoMusic).not.toHaveBeenCalled()
       expect(last().error).toBeFalsy()
     })
 
     it('falls back to the keyword reading when the model finds nothing', async () => {
       const m = modelHost([])
-      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
+      await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
       expect(m.asked).toHaveLength(1)
       expect(last().error).toBeFalsy()
       expect(last().changes!.join(' ')).toMatch(/bright/i)

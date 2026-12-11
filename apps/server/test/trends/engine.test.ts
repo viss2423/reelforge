@@ -697,5 +697,11 @@ describe('trending formats in the pack', () => {
     )
     expect(before).toBe(rescore(recap.trendScore, 0))
     expect(after).toBe(Math.round(before! * EXPIRED))
+    // Expiry follows the local calendar day: 00:30 on the day after `expiresAt` is past it.
+    const [y, m, d] = recap.expiresAt!.split('-').map(Number)
+    const nextMorning = new Date(y!, m! - 1, d! + 1, 0, 30)
+    expect(rankItems([pack], [], nextMorning).get('trending-2026-11/year-recap-months')).toBe(
+      Math.round(before! * EXPIRED),
+    )
   })
 })

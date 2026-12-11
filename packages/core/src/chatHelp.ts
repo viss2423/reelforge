@@ -81,7 +81,8 @@ const BARE_SIZE =
  * - a size ask that names no text ("bigger", "bigger text") on a reel with a title and
  *   captions;
  * - a move or removal of "the text" on a reel with several texts;
- * - a text to add with no words ("add a title").
+ * - a text to add with no words ("add a title");
+ * - a text to change with no new words ("change the text it added").
  */
 export function chatClarify(
   request: string,
@@ -117,6 +118,18 @@ export function chatClarify(
         return { text: `There are ${f.texts.length} texts. Which one?`, chips: chips.slice(0, 6) }
       }
     }
+  const edit = intents.find((i) => i.kind === 'editText')
+  if (edit && !edit.text.trim()) {
+    if (!f.texts.length)
+      return {
+        text: 'There is no text on the reel yet. What should it say?',
+        chips: [fill('Type the words…', 'add text at the start saying ')],
+      }
+    return {
+      text: `What should it say instead of “${short(f.texts[0]!, 40)}”? Type the new words.`,
+      chips: [fill('Type the words…', 'change the text to ')],
+    }
+  }
   const add = intents.find((i) => i.kind === 'addText')
   if (add && !add.text.trim()) {
     const at = add.at ? ` at the ${add.at}` : ''
