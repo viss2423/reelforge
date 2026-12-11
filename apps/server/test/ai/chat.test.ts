@@ -147,11 +147,11 @@ describe('planChat', () => {
     expect(explicit.intents).toEqual([{ kind: 'musicVolume', amount: -1 }])
   })
 
-  it('drops a contradictory pacing change when the model also understood the requested direction', async () => {
+  it.each([1, -1])('drops an unsolicited second pacing look with amount %s', async (amount) => {
     const { llm, calls } = fakeLlm(() => ({
       intents: [
         { intent: 'energetic', clip: 0, number: 1, text: '' },
-        { intent: 'calm', clip: 0, number: 1, text: '' },
+        { intent: 'calm', clip: 0, number: amount, text: '' },
         { intent: 'shorter', clip: 0, number: 0, text: '' },
       ],
     }))
@@ -226,7 +226,7 @@ describe('planChat', () => {
 
   it('retains an explicit correction when the model only returns its action', async () => {
     const { llm, calls } = fakeLlm(() => ({
-      intents: [{ intent: 'clip_slower', clip: 2, number: 0, text: '' }],
+      intents: [{ intent: 'clip_speed', clip: 3, number: 0.5, text: '' }],
     }))
     const result = await planChat({
       request: 'sorry i meant slow down clip 2, not clip 3',
