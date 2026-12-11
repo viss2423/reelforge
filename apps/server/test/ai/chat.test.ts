@@ -132,6 +132,21 @@ describe('planChat', () => {
     expect(cannot.intents).toEqual([])
   })
 
+  it('leaves a praised soundtrack alone even if the model requests a volume change', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent: 'music_louder', clip: 0, number: 1, text: '' }],
+    }))
+    const r = await planChat({ request: 'no cap the music slaps keep it', context, llm })
+    expect(calls).toHaveLength(1)
+    expect(r.intents).toEqual([])
+    const explicit = await planChat({
+      request: 'keep the song, but make the music quieter',
+      context,
+      llm,
+    })
+    expect(explicit.intents).toEqual([{ kind: 'musicVolume', amount: -1 }])
+  })
+
   it('typos, shorthand and emoji are read by the keywords without the model', async () => {
     const { llm, calls } = fakeLlm(() => ({ intents: [] }))
     for (const [request, kind] of [

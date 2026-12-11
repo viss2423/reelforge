@@ -1281,7 +1281,13 @@ const NEGATED: ReadonlyArray<[RegExp, readonly string[]]> = [
 export function respectNegations(intents: readonly ChatIntent[], text: string): ChatIntent[] {
   const q = ` ${normalizeRequest(text)} `
   const out = new Set<string>()
-  if (keepsMusic(text) || keepsMusic(q)) out.add('music')
+  if (keepsMusic(text) || keepsMusic(q)) {
+    out.add('music')
+    // Keeping a track also keeps its level unless the request explicitly names a level change.
+    const volume = musicVolumeAsks(q).raw
+    for (const name of ['music_louder', 'music_quieter'])
+      if (!volume.some((ask) => ask.intent === name)) out.add(name)
+  }
   for (const [re, names] of NEGATED) if (re.test(q)) for (const n of names) out.add(n)
   if (!out.size) return [...intents]
   return intents.filter((i) => !out.has(String(intentToRaw(i).intent)))
