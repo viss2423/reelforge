@@ -352,24 +352,34 @@ export class Uploads {
         thumbnails: 'pending',
         waveform: 'pending',
       }
-      await mkdir(assetDir(this.#deps.paths, asset.id), { recursive: true })
-      const file = assetFile(this.#deps.paths, asset, 'original')
-      await rename(uploadTempFile(this.#deps.paths, id), file)
-      const fingerprint = await fileFingerprint(file, u.size).catch(() => undefined)
       const { store, paths } = this.#deps
-      if (fingerprint) {
-        asset.fingerprint = fingerprint
-        await findDuplicate(store, paths, fingerprint, u.size)
+      await mkdir(assetDir(paths, asset.id), { recursive: true })
+      const file = assetFile(paths, asset, 'original')
+      const temp = uploadTempFile(paths, id)
+      await rename(temp, file)
+      let existing: Asset | undefined
+      try {
+        const fingerprint = await fileFingerprint(file, u.size).catch(() => undefined)
+        if (fingerprint) {
+          asset.fingerprint = fingerprint
+          await findDuplicate(store, paths, fingerprint, u.size)
+        }
+        existing = store.transaction(() => {
+          // Another upload may have registered these bytes while we checked legacy assets.
+          const already = fingerprint
+            ? indexedDuplicate(store, paths, fingerprint, u.size)
+            : undefined
+          if (!already) store.putAsset(asset)
+          store.deleteUpload(id)
+          return already
+        })
+      } catch (err) {
+        // Nothing was registered: the bytes go back where the upload expects them, so a
+        // retried "complete" works instead of failing forever on a missing temp file.
+        await rename(file, temp).catch(() => undefined)
+        await rm(assetDir(paths, asset.id), { recursive: true, force: true })
+        throw err
       }
-      const existing = store.transaction(() => {
-        // Another upload may have registered these bytes while we checked legacy assets.
-        const already = fingerprint
-          ? indexedDuplicate(store, paths, fingerprint, u.size)
-          : undefined
-        if (!already) store.putAsset(asset)
-        store.deleteUpload(id)
-        return already
-      })
       if (existing) {
         await rm(assetDir(paths, asset.id), { recursive: true, force: true })
         return { asset: existing, duplicate: true }

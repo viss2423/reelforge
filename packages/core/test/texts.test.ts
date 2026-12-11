@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest'
 import {
   deleteClips,
   fitOverlaysToReel,
+  insertStickerClip,
   insertTextClip,
   keepToPicture,
+  placeHookText,
   putText,
   placeTexts,
   scaleTexts,
   sec,
   textClips,
   trimClip,
+  trimShot,
+  trimToPicture,
   validateProject,
 } from '../src/index.ts'
 import { projectWithMain } from './helpers.ts'
@@ -102,5 +106,30 @@ describe('texts by request', () => {
     const { p } = projectWithMain([sec(4)])
     insertTextClip(p, { at: 0, duration: sec(1), text: 'a' })
     expect(fitOverlaysToReel(p, sec(4))).toBe(0)
+  })
+
+  it('a hook never runs past a reel shorter than the hook', () => {
+    const { p } = projectWithMain([sec(1)])
+    const hook = placeHookText(p, { at: 0, duration: sec(3), text: 'wait for it' })
+    expect(hook.start + hook.duration).toBe(sec(1))
+    expect(validateProject(p)).toEqual([])
+  })
+
+  it('keepToPicture trims texts, stickers and music that run past the reel even when its length did not change', () => {
+    const { p, assets } = projectWithMain([sec(2)])
+    insertTextClip(p, { at: sec(1), duration: sec(3), text: 'too long' })
+    keepToPicture(p, assets, () => undefined)
+    expect(textClips(p).map((c) => [c.start, c.duration])).toEqual([[sec(1), sec(1)]])
+    expect(trimToPicture(p)).toBe(0)
+  })
+
+  it('two stickers that ended at the old end never land on each other', () => {
+    const { p, clips, assets } = projectWithMain([sec(2), sec(2)])
+    insertStickerClip(p, { at: sec(3), duration: sec(1), ref: 'p/a' })
+    insertStickerClip(p, { at: 3_800_000, duration: 200_000, ref: 'p/b' })
+    keepToPicture(p, assets, () => trimShot(p, clips[1]!.id, 0.5, assets))
+    expect(validateProject(p)).toEqual([])
+    const stickers = p.tracks.flatMap((t) => t.clips).filter((c) => c.type === 'sticker')
+    for (const s of stickers) expect(s.start + s.duration).toBeLessThanOrEqual(2_500_000)
   })
 })

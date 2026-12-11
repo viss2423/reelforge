@@ -7,6 +7,7 @@ import {
   describePlaced,
   moveTextInTime,
   OpError,
+  origin,
   putText,
   placeTexts,
   reelLength,
@@ -86,6 +87,8 @@ export const addTextRecipe = (
     at: where,
     y: where === 'start' ? TEXT_Y.top : TEXT_Y.middle,
   })
+  // Asked for in the chat: a later Auto edit replaces only its own texts, never this one.
+  placed.clip.origin = origin('chat')
   if (!placed.replaced.length) {
     const presets = catalog(packs, 'textPresets')
     const title =

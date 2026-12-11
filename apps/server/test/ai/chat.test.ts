@@ -121,10 +121,11 @@ describe('planChat', () => {
       expect((await planChat({ request, context, llm })).intents).toEqual([
         { kind: 'brightness', amount: 1 },
       ])
-    // Nothing from the model stays nothing.
+    // Nothing from the model stays nothing. ("…but don't touch the music" no longer needs
+    // the model: what to leave alone is read by the keywords, see chat-conversation.test.)
     const none = fakeLlm(() => ({ intents: [] }))
     const cannot = await planChat({
-      request: "add a cat sticker and cut the pauses, but don't touch the music",
+      request: 'add a cat sticker and cut the pauses, but not the ones in the intro',
       context,
       llm: none.llm,
     })
