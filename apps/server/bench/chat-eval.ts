@@ -42,7 +42,11 @@ import { planEdit } from '../src/ai/assist/plan.ts'
 import { AssistLog, assistLogFile } from '../src/ai/assist/log.ts'
 import { createLlm } from '../src/ai/llm/port.ts'
 import { findLlmInstall, hasMtpHead, type LlmInstall } from '../src/ai/llm/runtime.ts'
-import { CHAT_CORPUS, chatCaseCorrect } from '../../../packages/core/test/chat-corpus.ts'
+import {
+  CHAT_CORPUS,
+  chatCaseCorrect,
+  chatRequestFor,
+} from '../../../packages/core/test/chat-corpus.ts'
 import { CHAT_CORPUS_HARD } from '../../../packages/core/test/chat-corpus-hard.ts'
 
 const env = process.env
@@ -97,13 +101,16 @@ let keywordAlone = 0
 let keywordAloneBad = 0
 for (const c of corpus) {
   // oxlint-disable-next-line no-await-in-loop
+  // "That one" is resolved against the previous request, as the editor does.
+  const q = chatRequestFor(c)
+  const turn = c.previous ? { ...context, previous: c.previous } : context
   const r = ask
-    ? await planEdit({ request: c.q, context, llm }).then((p) => ({ ...p, intents: [] }))
-    : await planChat({ request: c.q, context, llm })
+    ? await planEdit({ request: q, context, llm }).then((p) => ({ ...p, intents: [] }))
+    : await planChat({ request: q, context: turn, llm })
   const got = ask && 'actions' in r ? r.actions.map((a) => a.op) : names(r.intents)
   const keywords = ask
-    ? parseEditRequest(c.q).map((action): ChatIntent => ({ kind: 'edit', action }))
-    : parseChatRequest(c.q)
+    ? parseEditRequest(q).map((action): ChatIntent => ({ kind: 'edit', action }))
+    : parseChatRequest(q)
   // Old routing: any keyword hit answered alone.
   const old = keywords.length ? names(keywords) : got
   const pass = correct(c, got)
@@ -118,7 +125,7 @@ for (const c of corpus) {
   }
   if (r.ranker === 'llm') ms.push(r.ms)
   console.log(
-    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${(r.ranker === 'llm' ? `llm:${chatModelReason(c.q, keywords) ?? ''}` : r.ranker).padEnd(14)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
+    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${(r.ranker === 'llm' ? `llm:${chatModelReason(q, keywords) ?? ''}` : r.ranker).padEnd(14)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
   )
 }
 ms.sort((a, b) => a - b)

@@ -287,6 +287,18 @@ export type CaptionStyle = z.infer<typeof CaptionStyle>
 
 /* ------------------------------------------------------------------ clips */
 
+/**
+ * Who generated an element: an Auto edit run, or a chat / Ask request. Absent = placed by
+ * hand. A later run of the same kind replaces what the earlier one generated instead of
+ * adding a second layer on top (two hooks, two music beds, motion on motion). `run` names
+ * the run (one Auto edit, one chat turn) that made it.
+ */
+export const Origin = z.object({
+  by: z.enum(['autoedit', 'chat']),
+  run: z.string().max(40).optional(),
+})
+export type Origin = z.infer<typeof Origin>
+
 const ClipBase = z.object({
   id: Id,
   /** Position on the timeline. */
@@ -295,6 +307,8 @@ const ClipBase = z.object({
   duration: Us.min(1),
   /** Optional user label */
   name: z.string().max(200).optional(),
+  /** Set when the clip was generated (a hook, a line, an end card, a music bed). */
+  origin: Origin.optional(),
 })
 
 /** Video or still image placed on a visual track. */
@@ -333,6 +347,13 @@ export const MediaClip = ClipBase.extend({
    * touched. `intensity` 0..1 is the strength it was made with.
    */
   autoZoom: z.object({ intensity: z.number().min(0).max(1) }).optional(),
+  /**
+   * Set when the clip's motion (its transform keyframes, or `autoMotion`) was generated:
+   * Auto edit's Ken Burns moves and punch-ins, a look's push-in. A later look or "no zoom"
+   * replaces it rather than stacking a second motion on top; a hand-made animation (no
+   * flag) is never touched.
+   */
+  motionOrigin: Origin.optional(),
 })
 export type MediaClip = z.infer<typeof MediaClip>
 
@@ -486,6 +507,21 @@ export const Project = z.object({
   markers: z.array(Marker).default([]),
   /** Template this project was created from (`<packId>/<templateId>`). */
   templateRef: z.string().optional(),
+  /**
+   * The look a chat / Ask request gave the reel and how many steps of it ("more cinematic"
+   * = 2). A different look replaces it (its colour, bars, pacing, transitions and motion
+   * come off first) instead of compounding; asking for the same look again keeps it.
+   * `filter`: the pack filter it put on the clips; `pace`: the shot-length factor it
+   * applied since the shots were last cut (Auto edit re-cuts them and clears it).
+   */
+  look: z
+    .object({
+      id: z.enum(['cinematic', 'energetic', 'calm', 'vintage']),
+      level: z.number().int().min(1).max(3),
+      filter: z.string().max(200).optional(),
+      pace: z.number().positive().optional(),
+    })
+    .optional(),
 })
 export type Project = z.infer<typeof Project>
 

@@ -10,17 +10,25 @@ import {
   applyLook,
   adjustBrightness,
   clone,
+  cutReelEdge,
   describeIntent,
+  editText,
+  lookIsSet,
   insertMusicClip,
   isClipIntent,
   keepOnly,
+  keepsMusic,
   keepToPicture,
   LOOKS,
   mainClipAt,
   moveShot,
   moveToFront,
+  musicLevel,
   muteShot,
+  removeMotion,
+  stepTransitions,
   newId,
+  resolveReferences,
   chatClarify,
   chatNeedsModel,
   chatSuggestions,
@@ -362,13 +370,15 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
 export const cancelChat = (): void => controller?.abort(new DOMException('Cancelled', 'AbortError'))
 
 const runTurn = async (
-  request: string,
+  typed: string,
   o: SendOptions,
   deps: ChatDeps,
   ctx: FlowContext,
 ): Promise<ChatMessage> => {
   const store = deps.store
   const p = projectOf(store)
+  // "Mute that one too": the clip the previous turn acted on, named.
+  const request = resolveReferences(typed, lastIntents(chatStore.getState().messages))
   const keywords = parseChatRequest(request)
   let intents = keywords
   let ranker: Ranker = 'keywords'
@@ -413,7 +423,9 @@ const runTurn = async (
     intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
   }
   // A request that could mean several things on this reel gets a one-tap question.
-  const control = intents.some((i) => ['undo', 'revert', 'more', 'less'].includes(i.kind))
+  const control = intents.some((i) =>
+    ['undo', 'redo', 'revert', 'more', 'less', 'correct'].includes(i.kind),
+  )
   const clarify = control
     ? undefined
     : chatClarify(request, intents, reelFacts(p, store.getState().assets))
@@ -424,7 +436,10 @@ const runTurn = async (
   }
 
   const first = intents[0]!
-  if (first.kind === 'undo' || first.kind === 'revert') return undoTurns(first.kind, deps)
+  if (first.kind === 'undo') return undoTurns(first.count ?? 1, deps)
+  if (first.kind === 'revert') return undoTurns('all', deps)
+  if (first.kind === 'redo') return redoTurn(o, deps, ctx)
+  if (first.kind === 'correct') return correctTurn(request, first, intents.slice(1), o, deps, ctx)
   if (first.kind === 'more' || first.kind === 'less') {
     intents = resolveFollowUp(first.kind, lastIntents(chatStore.getState().messages))
     if (!intents.length)
@@ -458,7 +473,9 @@ const applyIntents = async (
   // Resolved before anything changes, so a removal earlier in the turn shifts nothing, and
   // a clip number the reel does not have is answered before any host work.
   const clipIds = new Map<ChatIntent, string>()
-  for (const i of intents) if (isClipIntent(i)) clipIds.set(i, mainClipAt(p, i.index).id)
+  for (const i of intents)
+    if (isClipIntent(i) || (i.kind === 'noZoom' && i.index !== undefined))
+      clipIds.set(i, mainClipAt(p, i.index!).id)
   const clipRecipe =
     (i: ChatIntent, op: (d: Project, id: string) => StyleResult): Recipe =>
     (d, ch) =>
@@ -479,7 +496,8 @@ const applyIntents = async (
       // there is none): the creator's own song is never swapped without asking.
       const current = musicClips(p)[0]
       const own = current && !assets()[current.assetId]?.music
-      if (!own && !lookMusicDone(i.look)) {
+      // …nor one the creator said to keep ("more cinematic but keep the song").
+      if (!own && !lookMusicDone(i.look) && !keepsMusic(request)) {
         wantMusic = true
         musicMood ??= LOOKS[i.look].music
       }
@@ -550,9 +568,12 @@ const applyIntents = async (
     switch (i.kind) {
       case 'look':
         recipes.push((d, ch) => {
+          // "Make it cinematic" twice is once; "more cinematic" is a step further. Another
+          // look on the reel comes off first: looks replace each other, never compound.
           const r = applyLook(d, i.look, i.amount, {
             assets: assets(),
             filter: lookFilter(o.packs, i.look),
+            set: lookIsSet(request),
           })
           ch.push(...r.changes)
         })
@@ -577,6 +598,15 @@ const applyIntents = async (
         break
       case 'removeText':
         recipes.push((d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
+        break
+      case 'editText':
+        recipes.push((d, ch) => ch.push(editText(d, i.text, i.query)))
+        break
+      case 'transitions':
+        recipes.push((d, ch) => ch.push(...stepTransitions(d, i.amount).changes))
+        break
+      case 'noZoom':
+        recipes.push((d, ch) => ch.push(...removeMotion(d, clipIds.get(i)).changes))
         break
       case 'captionStyle':
         recipes.push((d, ch) => ch.push(nextCaptionStyle(d, o.packs)))
@@ -637,8 +667,18 @@ const applyIntents = async (
               )
           })
         break
+      case 'cutEdge':
+        recipes.push((d, ch) => ch.push(...cutReelEdge(d, i.edge, i.seconds, assets()).changes))
+        break
       case 'edit':
       case 'music':
+      case 'musicVolume':
+      case 'correct':
+      case 'more':
+      case 'less':
+      case 'undo':
+      case 'redo':
+      case 'revert':
         break
     }
   }
@@ -658,6 +698,10 @@ const applyIntents = async (
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
     })
   }
+  // The level after a new track, so "new song, a bit quieter" sets the new one.
+  for (const i of intents)
+    if (i.kind === 'musicVolume')
+      recipes.push((d, ch) => ch.push(...musicLevel(d, i.amount).changes))
 
   if (!recipes.length)
     return message('assistant', notes.join('. ') || 'Nothing to change.', { error: true })
@@ -734,21 +778,94 @@ const markLookMusic = (intents: readonly ChatIntent[], mood: MusicMood) => {
     lookMusic.set(chatStore.getState().projectId ?? '', mood)
 }
 
-/** Undo the latest active turn, or every one of them ("start over"). */
-const undoTurns = (kind: 'undo' | 'revert', deps: ChatDeps): ChatMessage => {
+/** Undo the latest `count` active turns, or every one of them ("start over"). */
+const undoTurns = (count: number | 'all', deps: ChatDeps): ChatMessage => {
   const turns = activeTurns(chatStore.getState().messages)
-  const pick = kind === 'undo' ? turns.slice(-1) : turns
+  const pick = count === 'all' ? turns : turns.slice(-Math.max(1, count))
   if (!pick.length)
     return message('assistant', 'There is nothing to undo from this chat.', { error: true })
   revertTurns(pick, deps)
   learnUndone(pick, chatStore.getState().messages, 1)
+  const n = `${pick.length} change${pick.length === 1 ? '' : 's'}`
   return message(
     'assistant',
-    kind === 'undo'
-      ? `Undid “${pick[0]!.label?.replace(/^Chat: /, '') ?? 'the last change'}”.`
-      : `Back to how it was before the chat (${pick.length} change${pick.length === 1 ? '' : 's'} undone).`,
+    count === 'all'
+      ? `Back to how it was before the chat (${n} undone).`
+      : pick.length === 1
+        ? `Undid “${pick[0]!.label?.replace(/^Chat: /, '') ?? 'the last change'}”.`
+        : `Undid the last ${n}.`,
     { reverts: pick.map((m) => m.id) },
   )
+}
+
+/**
+ * The turn "redo" brings back: the latest undone turn, unless a newer change was made
+ * since (as in any editor, a new edit ends the redo).
+ */
+export const redoTarget = (messages: readonly ChatMessage[]): ChatMessage | undefined => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.role !== 'assistant' || m.error || !m.undo?.length) continue
+    return m.undone && m.intents?.length ? m : undefined
+  }
+  return undefined
+}
+
+/** Redo: the latest undone turn's intents, applied again as a new turn. */
+const redoTurn = async (o: SendOptions, deps: ChatDeps, ctx: FlowContext): Promise<ChatMessage> => {
+  const messages = chatStore.getState().messages
+  const turn = redoTarget(messages)
+  if (!turn) return message('assistant', 'There is nothing to redo.', { error: true })
+  const intents = normalizeIntents(
+    (turn.intents as unknown as ChatIntent[]).map((i) => intentToRaw(i)),
+  )
+  const asked = turn.label?.replace(/^Chat: /, '') ?? 'the last change'
+  return applyIntents(asked, intents, o, deps, ctx)
+}
+
+/**
+ * "No, I meant…": the latest turn is undone, then the corrected ask runs: the intents that
+ * came with the correction, or (with only a clip named) the latest turn's one-clip asks on
+ * that clip ("slow down clip 3" → "no, the second one" slows down clip 2).
+ */
+const correctTurn = async (
+  request: string,
+  correction: Extract<ChatIntent, { kind: 'correct' }>,
+  asked: ChatIntent[],
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<ChatMessage> => {
+  const messages = chatStore.getState().messages
+  const last = activeTurns(messages).at(-1)
+  let next = asked
+  if (!next.length && correction.index !== undefined) {
+    const before = (last?.intents ?? []) as unknown as ChatIntent[]
+    next = before.filter(isClipIntent).map((i) => ({ ...i, index: correction.index! }))
+    if (!next.length)
+      return message(
+        'assistant',
+        last
+          ? 'The last change was not about one clip. Say what to do with it, e.g. “slow down clip 2”.'
+          : 'There is no change to correct yet. Say what to do, e.g. “slow down clip 2”.',
+        { error: true },
+      )
+  }
+  if (!last) return applyIntents(request, next, o, deps, ctx)
+  // The wrong reading was a miss: the learning log keeps it.
+  learnUndone([last], messages, 1)
+  revertTurns([last], deps)
+  try {
+    const reply = await applyIntents(request, next, o, deps, ctx)
+    return { ...reply, reverts: [last.id] }
+  } catch (err) {
+    if (ctx.signal.aborted) throw err
+    return message(
+      'assistant',
+      `Undid “${last.label?.replace(/^Chat: /, '') ?? 'the last change'}”, but: ${describeError(err)}`,
+      { error: true, reverts: [last.id] },
+    )
+  }
 }
 
 /**

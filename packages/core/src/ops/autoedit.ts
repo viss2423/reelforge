@@ -22,6 +22,7 @@ import type {
   CaptionStyle,
   FilterRef,
   MediaClip,
+  Origin,
   Project,
   TextAnimation,
   TextClip,
@@ -37,13 +38,22 @@ import { editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
 import { clone, OpError } from './errors.ts'
 import { insertMediaClip } from './insert.ts'
 import { movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
-import { insertMusicClip } from './music.ts'
+import { insertMusicClip, reelLength } from './music.ts'
 import { normalizeMainTrack } from './main.ts'
+import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
 import { mainTrack, mainTrackLayout, minClipDuration, projectDuration } from './project.ts'
 import { musicGrid, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
-import { placeHookText, placeText, readableTextStyle, removeTexts } from './textlayout.ts'
+import { fitOverlaysToReel, trimToPicture } from './texts.ts'
+import {
+  HOOK_WINDOW,
+  placeHookText,
+  placeText,
+  readableTextStyle,
+  removeTexts,
+  textSpans,
+} from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
 
 export interface AutoEditMoment {
@@ -139,6 +149,8 @@ export interface AutoEditStats {
   transitions?: number
   /** Kicker lines + ending line added. */
   lines?: number
+  /** This run's id: the `origin.run` of everything it generated. */
+  run: string
 }
 
 const MUSIC_FADE_OUT: Us = 1_200_000
@@ -146,7 +158,7 @@ const HOOK_TEXT_MIN: Us = 1_500_000
 const HOOK_TEXT_MAX: Us = 4_000_000
 const SEC = 1_000_000
 /** Text clips Auto edit adds are named with this prefix (a re-run replaces them). */
-export const AUTO_TEXT_PREFIX = 'Auto edit'
+export { AUTO_TEXT_PREFIX }
 const HOOK_Y = 480
 const LINE_Y = 1240
 const SPEECH_END_Y = 640
@@ -228,6 +240,13 @@ export function assembleAutoEdit(
 ): AutoEditStats {
   const main = mainTrack(p)
   if (main.locked) throw new OpError('locked', 'The main track is locked')
+  // Everything this run generates carries its origin, so the next run (Try another, a
+  // second Auto edit) replaces it instead of adding a second layer.
+  const run = newRun()
+  const generated = origin('autoedit', run)
+  // The shots are cut anew: a look's pacing is no longer in them (its colour is).
+  if (p.look) delete p.look.pace
+  const lengthBefore = reelLength(p)
   const min = minClipDuration(p.settings.fps)
   const creative = plan.creative
   const style = creative ? editStyle(creative.style) : undefined
@@ -275,6 +294,9 @@ export function assembleAutoEdit(
         : tpl?.autoMotion !== 'none' && tpl
           ? tpl.autoMotion
           : 'zoomIn'
+      // The creator's own photo motion stays theirs; one Auto edit picked is generated.
+      const own = tpl && tpl.autoMotion !== 'none' && !tpl.motionOrigin
+      if (!creative && !own) clip.motionOrigin = clone(generated)
       momentOf.set(clip, m)
     }
   }
@@ -323,6 +345,7 @@ export function assembleAutoEdit(
         ...(music.beats ? { beats: music.beats } : {}),
         ...(music.downbeats ? { downbeats: music.downbeats } : {}),
       })
+      musicClip.origin = clone(generated)
     }
   }
   const speech =
@@ -445,17 +468,22 @@ export function assembleAutoEdit(
 
   // 7. Motion and effects.
   if (creative && style && rng && grid) {
-    moveShots(p, grid, style, rng, assets, creative.focus ?? {}, punched, hero, drop)
+    moveShots(p, grid, style, rng, assets, creative.focus ?? {}, punched, hero, drop, generated)
     addHits(p, style, creative.effects ?? {}, hero, drop)
   }
 
-  // 8. Text: hook over the opening (replacing an earlier hook), lines, ending.
-  removeTexts(p, (c) => c.name?.startsWith(AUTO_TEXT_PREFIX) ?? false)
+  // 8. Text: hook over the opening (replacing an earlier hook), lines, ending. What the
+  // previous run generated goes; the creator's own texts stay, kept to the new length.
+  removeTexts(p, (c) => isGenerated(c, 'autoedit'))
+  fitOverlaysToReel(p, lengthBefore)
+  trimToPicture(p)
   let hookText = false
   let lines = 0
   const h = plan.hookText
   const hooks = (creative?.hooks ?? []).map((s) => s.trim()).filter(Boolean)
-  const hookLine = hooks[0] ?? h?.text.trim()
+  // A title the creator asked for in the chat keeps its words (Auto edit only places it).
+  const asked = textSpans(p).find((s) => s.start < HOOK_WINDOW && isGenerated(s.clip, 'chat'))
+  const hookLine = asked?.clip.text.trim() || hooks[0] || h?.text.trim()
   const layout = mainTrackLayout(p)
   const cutAt = (i: number): Us => {
     const e = layout[i]
@@ -496,6 +524,8 @@ export function assembleAutoEdit(
       ...(h?.presetRef !== undefined ? { presetRef: h.presetRef } : {}),
     })
     clip.name = `${AUTO_TEXT_PREFIX} · hook`
+    clip.origin = asked ? origin('chat') : clone(generated)
+    if (asked) delete clip.name
     // Upper third: captions sit lower, faces usually in the middle.
     clip.transform.y.value = HOOK_Y
     animate(clip)
@@ -516,6 +546,7 @@ export function assembleAutoEdit(
       textStyle,
       animate,
       presetRef: h?.presetRef,
+      origin: generated,
     })
   }
 
@@ -529,6 +560,7 @@ export function assembleAutoEdit(
     ...(beatUnit ? { beatUnit } : {}),
     ...(creative ? { style: creative.style, seed: creative.seed, transitions, lines } : {}),
     ...(ending ? { ending } : {}),
+    run,
   }
 }
 
@@ -798,6 +830,7 @@ function moveShots(
   punched: ReadonlySet<MediaClip>,
   hero: MediaClip | undefined,
   drop: MediaClip | undefined,
+  generated: Origin,
 ): void {
   const layout = mainTrackLayout(p)
   let prev: PhotoMove | undefined
@@ -834,6 +867,7 @@ function moveShots(
           },
         ]
         c.autoZoom = { intensity: 0.25 }
+        c.motionOrigin = clone(generated)
       }
       prev2 = prev
       prev = undefined
@@ -878,6 +912,7 @@ function moveShots(
     }
     c.transform.scale.value = motion.scale[0]!.value
     c.autoMotion = 'none'
+    c.motionOrigin = clone(generated)
     prev2 = prev
     prev = move
   }
@@ -927,6 +962,7 @@ function placeLines(
     textStyle: (scale: number) => Partial<TextStyle>
     animate: (c: TextClip) => void
     presetRef: string | undefined
+    origin: Origin
   },
 ): number {
   let n = 0
@@ -944,6 +980,7 @@ function placeLines(
     )
     if (!clip) return
     clip.name = `${AUTO_TEXT_PREFIX} · ${name}`
+    clip.origin = clone(o.origin)
     clip.transform.y.value = y
     o.animate(clip)
     n++
