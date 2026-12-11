@@ -238,50 +238,61 @@ describe('Auto edit flow', () => {
     })
   })
 
-  it('"Swap song" replaces the bed with another choice, still one Auto edit step', async () => {
-    store = createEditorStore()
-    store.getState().load(
-      makeProject({
-        tracks: [
-          { id: 'main', kind: 'main', clips: [videoClip(0, sec(4), { assetId: 'a1' })] },
-          { id: 'audio', kind: 'audio', clips: [] },
-        ],
-      }),
-      [makeAsset({ id: 'a1', duration: sec(10), hasAudio: false })],
-    )
-    host = fakeHost({ ...baseResults(), highlights: () => highlightResult('a1', 'a1') })
-    const songs: Record<string, Asset> = {
-      t1: makeAsset({ id: 'song1', kind: 'audio', duration: sec(60), hasVideo: false }),
-      t2: makeAsset({ id: 'song2', kind: 'audio', duration: sec(60), hasVideo: false }),
-    }
-    const beats = Array.from({ length: 100 }, (_, i) => i * 500_000)
-    const deps: AutoEditDeps = {
-      music: {
-        suggest: async () => [
-          { id: 't1', title: 'Hype', bpm: 120 },
-          { id: 't2', title: 'Calm', bpm: 90 },
-        ],
-        import: async (t) => ({
-          asset: songs[t.id]!,
-          beats,
-          section: { start: sec(6), end: sec(21) },
+  it.each(['drop', 'start'] as const)(
+    '"Swap song" keeps the %s setting and replaces the bed across variants in one undo step',
+    async (start) => {
+      store = createEditorStore()
+      store.getState().load(
+        makeProject({
+          tracks: [
+            { id: 'main', kind: 'main', clips: [videoClip(0, sec(4), { assetId: 'a1' })] },
+            { id: 'audio', kind: 'audio', clips: [] },
+          ],
         }),
-      },
-    }
-    const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
-    const { startAutoEdit, swapSong } = await import('@/editor/panels/ai/autoedit/session.ts')
-    startAutoEdit({ target: 15, vibe: 'energetic', language: 'en', llm: false }, deps, tasks)
-    await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull())
-    const s = autoEditSessions.getState().session!
-    expect(s.result.musicChoices?.map((t) => t.id)).toEqual(['t1', 't2'])
-    swapSong(s.result.musicChoices![1]!, store, deps, tasks)
-    await vi.waitFor(() => expect(autoEditSessions.getState().session?.result.music?.id).toBe('t2'))
-    const beds = allClips(project()).filter((c) => c.type === 'audio' && c.role === 'music')
-    expect(beds.map((c) => c.type === 'audio' && c.assetId)).toEqual(['song2'])
-    expect(store.getState().history.undoLabel).toBe('Auto edit')
-    store.getState().undo()
-    expect(allClips(project()).filter((c) => c.type === 'audio')).toEqual([])
-  })
+        [makeAsset({ id: 'a1', duration: sec(10), hasAudio: false })],
+      )
+      host = fakeHost({ ...baseResults(), highlights: () => highlightResult('a1', 'a1') })
+      const songs: Record<string, Asset> = {
+        t1: makeAsset({ id: 'song1', kind: 'audio', duration: sec(60), hasVideo: false }),
+        t2: makeAsset({ id: 'song2', kind: 'audio', duration: sec(60), hasVideo: false }),
+      }
+      const beats = Array.from({ length: 100 }, (_, i) => i * 500_000)
+      const deps: AutoEditDeps = {
+        music: {
+          suggest: async () => [
+            { id: 't1', title: 'Hype', bpm: 120 },
+            { id: 't2', title: 'Calm', bpm: 90 },
+          ],
+          import: async (t) => ({
+            asset: songs[t.id]!,
+            beats,
+            section: t.id === 't1' ? { start: 0, end: sec(15) } : { start: sec(6), end: sec(21) },
+          }),
+        },
+      }
+      const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
+      const { startAutoEdit, swapSong } = await import('@/editor/panels/ai/autoedit/session.ts')
+      startAutoEdit(
+        { target: 15, vibe: 'energetic', language: 'en', llm: false, music: { start } },
+        deps,
+        tasks,
+      )
+      await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull())
+      const s = autoEditSessions.getState().session!
+      expect(s.result.musicChoices?.map((t) => t.id)).toEqual(['t1', 't2'])
+      swapSong(s.result.musicChoices![1]!, store, deps, tasks)
+      await vi.waitFor(() =>
+        expect(autoEditSessions.getState().session?.result.music?.id).toBe('t2'),
+      )
+      const beds = () => allClips(project()).filter((c) => c.type === 'audio' && c.role === 'music')
+      expect(beds()).toMatchObject([{ assetId: 'song2', in: start === 'drop' ? sec(6) : 0 }])
+      expect(switchVariant(1, store)).toBe(true)
+      expect(beds()).toMatchObject([{ assetId: 'song2', in: start === 'drop' ? sec(6) : 0 }])
+      expect(store.getState().history.undoLabel).toBe('Auto edit')
+      store.getState().undo()
+      expect(allClips(project()).filter((c) => c.type === 'audio')).toEqual([])
+    },
+  )
 
   it('asks for trend-matched music and reports the trending sound for posting', async () => {
     store = createEditorStore()

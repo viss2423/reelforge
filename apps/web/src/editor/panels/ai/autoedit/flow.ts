@@ -129,6 +129,8 @@ export interface AutoEditResult {
   }
   /** Other good matches for "Swap song" (best first, the used one included). */
   musicChoices?: MusicTrack[]
+  /** Keep the selected entry mode when changing songs. */
+  musicStart?: AutoEditMusicOptions['start']
   /** Today's trending sound to add when posting (never bundled or generated). */
   trendingSound?: TrendingSound
   /** Non-fatal problems ("no music library", "hook text unavailable"). */
@@ -456,9 +458,11 @@ export const planAutoEdit = async (
         },
         ctx.signal,
       )
-      musicChoices = tracks.slice(0, 5)
       const track = mo.track ?? tracks[0]
-      if (track && !musicChoices.some((t) => t.id === track.id)) musicChoices.unshift(track)
+      musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
+        0,
+        5,
+      )
       if (track) {
         // The host picks the song's best section (hook / chorus / drop) for this length.
         const imported = await deps.music.import(track, ctx.signal, target)
@@ -546,6 +550,7 @@ export const planAutoEdit = async (
     ...(copy ? { copy } : {}),
     ...(musicInfo ? { music: musicInfo } : {}),
     ...(musicChoices?.length ? { musicChoices } : {}),
+    ...(mo.start ? { musicStart: mo.start } : {}),
     ...(trendingSound ? { trendingSound } : {}),
     notes,
   }
