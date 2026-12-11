@@ -1216,7 +1216,7 @@ const DONT = String.raw`(?:don[’']?t|dont|do not|never|pls don[’']?t|please 
 
 /** Asks to leave the music as it is ("don't change the song", "keep the music"). */
 const KEEP_MUSIC = new RegExp(
-  String.raw`(?:\b(?:but|and|also|just|please|pls|plz)\s+)*(?:\b${DONT}\s+(?:touch|change|changing|swap|swapping|replace|replacing|mess with|switch|switching|alter|edit|ruin|lose)\s+(?:up\s+)?(?:the\s+|my\s+|this\s+|that\s+|our\s+)?${MUSIC_NOUN}\b|\b(?:keep|leave)\s+(?:the\s+|my\s+|this\s+|that\s+|our\s+)?(?:same\s+)?${MUSIC_NOUN}\b|\b(?:same|my own)\s+${MUSIC_NOUN}\b|\b${MUSIC_NOUN}\b[^,;.!?]*?\b(?:${DONT}\s+(?:touch|change|swap|replace)\s+(?:it|that)|keep\s+(?:it|that))\b)[^,;.!?]*?(?=$|[,;.!?]|\s(?:but|and|then|also)\s)`,
+  String.raw`(?:\b(?:but|and|also|just|please|pls|plz)\s+)*(?:\b${DONT}\s+(?:touch|change|changing|swap|swapping|replace|replacing|mess with|switch|switching|alter|edit|ruin|lose|remove|delete|drop|cut|take out)\s+(?:up\s+)?(?:the\s+|my\s+|this\s+|that\s+|our\s+)?${MUSIC_NOUN}\b|\b(?:keep|leave)\s+(?:the\s+|my\s+|this\s+|that\s+|our\s+)?(?:same\s+)?${MUSIC_NOUN}\b|\b(?:same|my own)\s+${MUSIC_NOUN}\b|\b${MUSIC_NOUN}\b[^,;.!?]*?\b(?:${DONT}\s+(?:touch|change|swap|replace|remove|delete|drop|cut|take out)\s+(?:it|that)|keep\s+(?:it|that))\b)[^,;.!?]*?(?=$|[,;.!?]|\s(?:but|and|then|also)\s)`,
   'gi',
 )
 
@@ -1268,6 +1268,12 @@ const NEGATED: ReadonlyArray<[RegExp, readonly string[]]> = [
       String.raw`\b${DONT}\s+(?:add|put|want|need)\s+(?:any\s+|a\s+)?(?:text|title|hook|words)\b|\bno (?:text|title)\b`,
     ),
     ['add_text', 'hook'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:remove|undo|delete|drop|take (?:out|off)|turn off|disable)\s+(?:(?:any|all|the|my|this|that)\s+)*(?:zooms?|zooming|zoom ins?|punch ins?|ken burns|(?:photo|camera) (?:motion|movement))\b`,
+    ),
+    ['remove_zoom', 'zoom'],
   ],
   [new RegExp(String.raw`\b${DONT}\s+make it\s+(?:any\s+)?(?:darker|too dark)\b`), ['darker']],
   [
