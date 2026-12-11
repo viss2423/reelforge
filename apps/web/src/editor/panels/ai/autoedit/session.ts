@@ -4,7 +4,9 @@
  */
 import {
   assembleAutoEdit,
+  beatEnergy,
   mainTrackLayout,
+  OpError,
   varietyReport,
   type Asset,
   type Project,
@@ -28,9 +30,10 @@ import {
   type AutoEditDeps,
   type AutoEditOptions,
   type AutoEditResult,
+  type AutoEditMusicOptions,
   type TargetSeconds,
 } from './flow.ts'
-import { httpMusic, httpTrends } from './ports.ts'
+import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
 
 /* ------------------------------------------------------------------ variants */
 
@@ -115,6 +118,95 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
   return true
 }
 
+/**
+ * "Swap song": another of the suggested tracks replaces the music bed (never a second bed)
+ * and the variants are re-planned on its beats. The active one replaces the Auto edit step.
+ */
+export const swapSong = (
+  track: MusicTrack,
+  store: EditorStoreApi = editorStore,
+  deps: AutoEditDeps = defaultDeps,
+  tasks: AiTasks = aiTasks,
+): void =>
+  tasks.start('autoedit', 'Swap song', async (ctx) => {
+    const s = autoEditSessions.getState().session
+    const variant = s?.result.variants[s.active]
+    const plan = variant?.plan
+    if (!s || !variant || !plan?.music || plan.music.clipId || !deps.music)
+      throw new OpError('no_music', 'This edit has no library music to swap')
+    const ensureCurrentEdit = () => {
+      ctx.signal.throwIfAborted()
+      const { project, history, transaction } = store.getState()
+      if (
+        !project ||
+        project.id !== s.projectId ||
+        history.undoLabel !== AUTO_EDIT_LABEL ||
+        transaction
+      )
+        throw new OpError('edited', 'You edited after Auto edit: undo your changes first')
+      if (autoEditSessions.getState().session !== s)
+        throw new OpError(
+          'edited',
+          'The edit changed while the song was loading. Try swapping again.',
+        )
+    }
+    ensureCurrentEdit()
+    const length = plan.creative?.target ?? variant.duration
+    const imported = await deps.music.import(track, ctx.signal, length)
+    let asset = imported.asset
+    if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, ctx.signal)
+    const beats = imported.beats ?? asset.beats ?? []
+    let energy: number[] | undefined
+    if (deps.waveform && beats.length >= 8) {
+      try {
+        const w = await deps.waveform(asset.id, ctx.signal)
+        energy = beatEnergy(w.peaks, w.bucketUs, beats)
+      } catch (err) {
+        if (ctx.signal.aborted) throw err
+      }
+    }
+    ensureCurrentEdit()
+    const start = s.result.musicStart === 'start' ? 0 : (imported.section?.start ?? track.startAt)
+    const variants = s.result.variants.map((v) => {
+      if (!v.plan.music) return v
+      const music = { ...v.plan.music, asset, beats }
+      if (imported.downbeats?.length) music.downbeats = imported.downbeats
+      else delete music.downbeats
+      if (start !== undefined) music.in = start
+      else delete music.in
+      const creative = v.plan.creative ? { ...v.plan.creative } : undefined
+      if (creative) {
+        if (energy) creative.energy = energy
+        else delete creative.energy
+      }
+      return { ...v, plan: { ...v.plan, music, ...(creative ? { creative } : {}) } }
+    })
+    const result: AutoEditResult = {
+      ...s.result,
+      assets: { ...s.result.assets, [asset.id]: asset },
+      music: {
+        title: track.title,
+        id: track.id,
+        imported: true,
+        ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
+      },
+      variants,
+    }
+    store.getState().undo()
+    let stats
+    try {
+      stats = applyAutoEdit(store, result, variants[s.active]!)
+    } catch (err) {
+      store.getState().redo()
+      throw err
+    }
+    autoEditSessions.setState({ session: { ...s, result } })
+    return {
+      kind: 'done',
+      message: `Music: ${track.title}${stats.beatSynced ? ' · cuts on its beat' : ''}`,
+    }
+  })
+
 /* ------------------------------------------------------------------ task */
 
 /** Polls the host until an imported asset is probed. */
@@ -178,6 +270,8 @@ export interface PendingAutoEdit {
   target: TargetSeconds
   vibe: string
   topic?: string
+  /** Music mood, where the song starts, beat sync (Home sheet "Song & topic"). */
+  music?: AutoEditMusicOptions
 }
 
 const pending = new Map<string, PendingAutoEdit>()

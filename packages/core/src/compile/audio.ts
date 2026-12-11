@@ -40,6 +40,9 @@ export const VOICE_ENHANCE = [
 ] as const
 
 /** Side-chain ducking: music drops ~10 dB within 15 ms of speech, recovers over 350 ms. */
+/** De-click fade at hard clip edges (µs). */
+export const DECLICK = 6_000
+
 export const DUCKING = 'sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350'
 
 export interface AudioEnv {
@@ -219,6 +222,14 @@ function clipChain(env: AudioEnv, item: AudioItem, windowStart: number): string 
     a.fadeOut > 0 ? fade('out', D - a.fadeOut, D, headUs, 'tri') : undefined,
     item.xIn > 0 ? fade('in', 0, (item.xIn * 1e6) / fps, headUs, 'qsin') : undefined,
     item.xOut > 0 ? fade('out', D - (item.xOut * 1e6) / fps, D, headUs, 'qsin') : undefined,
+    // De-click: a hard cut starts / stops the waveform mid-cycle (an audible tick on every
+    // beat-synced cut). A few ms of fade at edges with no other fade removes it inaudibly.
+    a.fadeIn <= 0 && item.xIn <= 0 && win.head === 0 && D > 4 * DECLICK
+      ? fade('in', 0, DECLICK, headUs, 'tri')
+      : undefined,
+    a.fadeOut <= 0 && item.xOut <= 0 && win.head + win.frames >= item.frames && D > 4 * DECLICK
+      ? fade('out', D - DECLICK, D, headUs, 'tri')
+      : undefined,
     offset > 0 ? `adelay=delays=${offset}S:all=1` : undefined,
   ])
 }

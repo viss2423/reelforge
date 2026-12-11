@@ -23,6 +23,7 @@ import {
   type AutoEditPlan,
   type AutoEditStats,
   type MediaClip,
+  type MusicMood,
   type Project,
   type Us,
   type Word,
@@ -67,11 +68,27 @@ export interface AutoEditOptions {
   llm: boolean
   /** Add music from the library when the project has none. */
   autoMusic?: boolean
+  /** Music choices; everything optional (defaults follow the style). */
+  music?: AutoEditMusicOptions
   /** Render Clean voice (DeepFilterNet3) for footage with speech and turn it on. */
   cleanVoice?: boolean
   packs?: Packs
   /** Creative seed (default: from the project id, so a re-run gives the same edit). */
   seed?: number
+}
+
+/** The music options Auto edit offers next to the style ("energetic", "chill"…). */
+export interface AutoEditMusicOptions {
+  /** Music mood, independent of the visual style (default: the style's). */
+  mood?: MusicMood
+  /** Music volume 0..1 (default 1, 0.6 under speech). */
+  volume?: number
+  /** Cut on the music's beats (default true). */
+  beatSync?: boolean
+  /** Where the song enters: its hook / chorus / drop (default) or its beginning. */
+  start?: 'drop' | 'start'
+  /** A specific suggestion ("Swap song"); default the best match. */
+  track?: MusicTrack
 }
 
 export interface AutoEditDeps {
@@ -103,7 +120,17 @@ export interface AutoEditResult {
   /** Assets the plans reference (includes imported music). */
   assets: Record<string, Asset>
   copy?: Copy
-  music?: { title: string; imported: boolean; trendMatch?: { title: string; artist?: string } }
+  music?: {
+    title: string
+    imported: boolean
+    trendMatch?: { title: string; artist?: string }
+    /** Library id of the imported track. */
+    id?: string
+  }
+  /** Other good matches for "Swap song" (best first, the used one included). */
+  musicChoices?: MusicTrack[]
+  /** Keep the selected entry mode when changing songs. */
+  musicStart?: AutoEditMusicOptions['start']
   /** Today's trending sound to add when posting (never bundled or generated). */
   trendingSound?: TrendingSound
   /** Non-fatal problems ("no music library", "hook text unavailable"). */
@@ -161,6 +188,10 @@ export interface PlanInput {
     beats: readonly Us[]
     /** Bar starts (source time): with a clear grid, bar-length cuts land on real bars. */
     downbeats?: readonly Us[]
+    /** Music volume (default 1, 0.6 under speech). */
+    volume?: number
+    /** Cut on the beat (default true). */
+    beatSync?: boolean
   }
 }
 
@@ -191,7 +222,12 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
           // Speech sets the pace: cut on bars so sentences are not chopped.
           every: i.hasSpeech ? 4 : i.vibe.every,
           duck: i.hasSpeech,
-          ...(i.hasSpeech ? { volume: 0.6 } : {}),
+          ...(i.music.volume !== undefined
+            ? { volume: i.music.volume }
+            : i.hasSpeech
+              ? { volume: 0.6 }
+              : {}),
+          ...(i.music.beatSync === false ? { beatSync: false } : {}),
         },
       }
     : {}),
@@ -388,26 +424,48 @@ export const planAutoEdit = async (
   // 3. Music: the user's track, else one from the library matched to the vibe.
   let music: PlanInput['music']
   let musicInfo: AutoEditResult['music']
+  let musicChoices: MusicTrack[] | undefined
+  const mo = o.music ?? {}
+  const musicOpts = {
+    ...(mo.volume !== undefined ? { volume: Math.min(1, Math.max(0, mo.volume)) } : {}),
+    ...(mo.beatSync === false ? { beatSync: false } : {}),
+  }
   if (existingMusic) {
     const times = beats?.results[existingMusic.assetId]
     music = {
       clipId: existingMusic.id,
+      ...(mo.start === 'start' ? { in: 0 } : {}),
       beats: times?.beats ?? [],
       ...(times?.downbeats.length ? { downbeats: times.downbeats } : {}),
+      ...musicOpts,
     }
     musicInfo = { title: existingMusic.name ?? 'Your music', imported: false }
   } else if (o.autoMusic !== false && deps.music) {
     ctx.report(0.84, 'Finding music')
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds (host default
-      // `order: 'trend'`); the vibe's mood breaks ties. Never generated, never the chart song.
+      // `order: 'trend'`) and fit to the mood (the style's unless the creator picked one), the
+      // reel's length and speech. Never generated, never the chart song. A few good matches
+      // come back so the creator can swap the song.
       const tracks: MusicTrack[] = await deps.music.suggest(
-        { mood: vibe.mood, order: 'trend', duration: target, hasSpeech },
+        {
+          mood: mo.mood ?? vibe.mood,
+          order: 'trend',
+          duration: target,
+          hasSpeech,
+          limit: 5,
+          analyze: 2,
+        },
         ctx.signal,
       )
-      const track = tracks[0]
+      const track = mo.track ?? tracks[0]
+      musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
+        0,
+        5,
+      )
       if (track) {
-        const imported = await deps.music.import(track, ctx.signal)
+        // The host picks the song's best section (hook / chorus / drop) for this length.
+        const imported = await deps.music.import(track, ctx.signal, target)
         let asset = imported.asset
         if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, ctx.signal)
         assets[asset.id] = asset
@@ -426,15 +484,17 @@ export const planAutoEdit = async (
           )
           times = b.results[asset.id]
         }
-        const start = imported.section?.start ?? track.startAt
+        const start = mo.start === 'start' ? 0 : (imported.section?.start ?? track.startAt)
         music = {
           asset,
           ...(start !== undefined ? { in: start } : {}),
           beats: times?.beats ?? [],
           ...(times?.downbeats.length ? { downbeats: times.downbeats } : {}),
+          ...musicOpts,
         }
         musicInfo = {
           title: track.title,
+          id: track.id,
           imported: true,
           ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
         }
@@ -489,6 +549,8 @@ export const planAutoEdit = async (
     assets,
     ...(copy ? { copy } : {}),
     ...(musicInfo ? { music: musicInfo } : {}),
+    ...(musicChoices?.length ? { musicChoices } : {}),
+    ...(mo.start ? { musicStart: mo.start } : {}),
     ...(trendingSound ? { trendingSound } : {}),
     notes,
   }

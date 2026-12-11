@@ -9,6 +9,7 @@ import {
   type EditStyleId,
   type EffectPreset,
   type FilterRef,
+  type MusicMood,
   type TextPreset,
   type TransitionPreset,
   type TransitionType,
@@ -28,7 +29,7 @@ export interface Vibe {
   /** Pack tags this vibe likes. */
   tags: readonly string[]
   /** Music mood and tempo asked of the music library. */
-  mood: string
+  mood: MusicMood
   bpm: number
   /** Talking footage: cut on every beat / half bar / bar. */
   every: 1 | 2 | 4
@@ -129,7 +130,8 @@ export const VIBES: readonly Vibe[] = [
   }),
   vibe('story', {
     tags: ['podcast', 'bold', 'highlight', 'box', 'hook', 'impact', 'subtle', 'story'],
-    mood: 'background',
+    // A valid library mood (the host rejects unknown ones, which left Story reels without music).
+    mood: 'inspiring',
     bpm: 100,
     every: 4,
     transitions: false,

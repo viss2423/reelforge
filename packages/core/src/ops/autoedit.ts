@@ -50,6 +50,7 @@ import {
   type Rect,
 } from './textfit.ts'
 import { insertMusicClip, reelLength } from './music.ts'
+import { musicEndFade } from './musicgrid.ts'
 import { normalizeMainTrack } from './main.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
 import { mainTrack, mainTrackLayout, minClipDuration, projectDuration } from './project.ts'
@@ -125,6 +126,11 @@ export interface AutoEditPlan {
     volume?: number
     /** Lower the music under speech. */
     duck?: boolean
+    /**
+     * Cut on the music (default true). `false`: the music is only a bed; cuts follow the
+     * footage (or the style's own pace), never the song's beats.
+     */
+    beatSync?: boolean
   }
   captions?: {
     transcripts: Readonly<Record<string, readonly Word[]>>
@@ -411,6 +417,7 @@ export function assembleAutoEdit(
           : {}),
         end: musicClip.duration,
       }
+      if (music.beatSync === false) timeline = { beats: [], downbeats: [], end: musicClip.duration }
       const beats = timeline.beats
       // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
       if (beats.length && (!creative || speech)) {
@@ -474,7 +481,14 @@ export function assembleAutoEdit(
   if (musicClip) {
     const total = mainTrackLayout(p).at(-1)?.end ?? 0
     if (musicClip.duration > total) musicClip.duration = Math.max(min, total)
-    const fade = creative && grid ? Math.min(MUSIC_FADE_OUT, grid.beat * 3) : MUSIC_FADE_OUT
+    // The fade starts on the last bar line before the end (the music's phrasing), else 3 beats.
+    const bars = grid && !grid.synthetic ? [...grid.bars].map((i) => grid!.times[i]!) : []
+    const fade =
+      grid && bars.length
+        ? musicEndFade(bars, musicClip.duration, grid.beat)
+        : creative && grid
+          ? Math.min(MUSIC_FADE_OUT, grid.beat * 3)
+          : MUSIC_FADE_OUT
     musicClip.audio.fadeOut = Math.min(fade, Math.floor(musicClip.duration / 2))
   }
   fitMusicToPicture(p, assets)

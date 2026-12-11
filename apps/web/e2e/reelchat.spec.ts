@@ -8,7 +8,7 @@
  *  - a project card's "Make another reel from these".
  */
 import { expect, test, type Page } from '@playwright/test'
-import { Asset, Project, sec, type ChatMessage } from '@reelforge/core'
+import { Asset, Project, sec, textSpans, type ChatMessage } from '@reelforge/core'
 import { dockTool } from './dock.ts'
 
 const PROJECT_ID = 'chat-e2e'
@@ -293,6 +293,29 @@ test.describe('Reel chat', () => {
     await expect(bar).toBeVisible({ timeout: 30_000 })
     await bar.getByTestId('autoedit-chat').click()
     await expect(page.getByTestId('reel-chat')).toBeVisible()
+
+    const opening = () => {
+      const saved = lastSave(mock)
+      return saved
+        ? textSpans(saved)
+            .filter(({ start }) => start < sec(1))
+            .map(({ clip }) => clip)
+        : []
+    }
+    const ask = async (request: string) => {
+      await page.getByTestId('chat-input').fill(request)
+      await page.getByTestId('chat-send').click()
+    }
+    await ask('add a title saying Goa diaries')
+    await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Goa diaries'])
+    const title = opening()[0]!
+
+    await ask('change the text to Day 1 in Goa')
+    await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Day 1 in Goa'])
+    expect(opening()[0]?.id).toBe(title.id)
+
+    await page.getByTestId('chat-reply').last().getByTestId('chat-undo').click()
+    await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Goa diaries'])
   })
 })
 

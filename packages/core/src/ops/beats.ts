@@ -8,6 +8,7 @@ import {
   mainTrackLayout,
   minClipDuration,
 } from './project.ts'
+import { extendClip } from './edit.ts'
 import { editMain } from './main.ts'
 import { sliceInPlace } from './slice.ts'
 
@@ -147,4 +148,73 @@ function syncFree(track: Track, grid: readonly Us[], min: Us): void {
     c.duration = Math.min(c.duration, limit - start)
     prevEnd = start + c.duration
   })
+}
+
+/** Options for {@link retimeToBeats}. */
+export interface RetimeOptions extends Omit<BeatSyncOptions, 'trackId'> {
+  /** Asset durations bound how far a video clip may be extended. */
+  assets: Readonly<Record<string, { duration?: Us | undefined } | undefined>>
+  /** Largest move of one cut (default 60 % of the grid step). */
+  maxShift?: Us
+}
+
+/**
+ * Re-time the main track's cuts to a NEW beat grid (swap the song, keep the edit): every cut
+ * — or transition midpoint — moves to the nearest grid point within `maxShift`, later or
+ * earlier. A later point extends the outgoing clip when its source has room (stills always
+ * can), else the cut falls back to the latest earlier point. Unlike {@link syncToBeats}
+ * (which only shortens) the reel keeps about its length, so swapping songs repeatedly does
+ * not shrink it. The reel's end snaps too. Returns how many cuts landed on the grid.
+ */
+export function retimeToBeats(p: Project, beats: readonly Us[], opts: RetimeOptions): number {
+  const grid = beatGrid(beats, opts)
+  if (grid.length === 0) return 0
+  const track = mainTrack(p)
+  assertUnlocked(track)
+  const min = minClipDuration(p.settings.fps)
+  const steps = grid.slice(1).map((t, i) => t - grid[i]!)
+  const step = steps.length ? steps.toSorted((a, b) => a - b)[steps.length >> 1]! : 500_000
+  const maxShift = opts.maxShift ?? Math.round(step * 0.6)
+  let landed = 0
+  editMain(p, () => {
+    for (let k = 0; k < track.clips.length; k++) {
+      const layout = mainTrackLayout(p)
+      const e = layout[k]
+      if (!e) break
+      const next = layout[k + 1]
+      const half = next ? next.overlap / 2 : 0
+      const cut = e.end - half
+      const lo = e.start + Math.max(min, e.overlap) + half
+      const near = nearestBeat(
+        grid.filter((g) => g >= lo),
+        cut,
+      )
+      const candidates: Us[] = []
+      if (near !== undefined && Math.abs(near - cut) <= maxShift) candidates.push(near)
+      const earlier = latestBeat(grid, lo, cut)
+      if (earlier !== undefined && !candidates.includes(earlier)) candidates.push(earlier)
+      const c = e.clip
+      const before = c.duration
+      for (const beat of candidates) {
+        // Duration that puts the cut (or the next transition's midpoint) on the beat.
+        let want = Math.round(beat - e.start + half)
+        if (next?.clip.transitionIn) {
+          const ov = effectiveOverlap(next.clip.transitionIn, want, next.clip.duration)
+          want = Math.round(beat - e.start + ov / 2)
+        }
+        if (want < min) continue
+        if (want > before) {
+          extendClip(c, 0, want - before, opts.assets[c.assetId]?.duration)
+          if (c.duration !== want) {
+            // Not enough source: undo the partial extension, try the earlier beat.
+            if (c.duration > before) sliceInPlace(c, 0, before)
+            continue
+          }
+        } else if (want < before) sliceInPlace(c, 0, want)
+        landed++
+        break
+      }
+    }
+  })
+  return landed
 }

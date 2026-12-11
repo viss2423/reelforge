@@ -48,6 +48,8 @@ export const CHAT_SYSTEM = [
   '- shorter | longer: the length of the whole reel (no exact time); never for one clip.',
   '- length: cut the whole reel to an exact length; number = seconds.',
   '- music: a different royalty-free track; text = mood (upbeat, energetic, chill, emotional, cinematic, dark, romantic, funny, inspiring, lofi) or "".',
+  '- music_duck: lower the music while someone talks (music_no_duck: keep it level). music_from_drop: start the song at its chorus / drop / hook. music_from_start: play the song from its beginning. music_remove: no music.',
+  "- original_louder | original_quieter | original_off: the clips' own sound (voices, ambience) for the whole reel.",
   '- best_first: move the best shot to the start.',
   '- bigger_captions | smaller_captions: text size; text = "titles" for a title or heading, "captions" for the captions, else "".',
   '- add_text: put words on the reel; text = the exact words to show; number = 1 at the end, -1 at the start, 0 not said.',
@@ -115,6 +117,7 @@ export const CHAT_SYSTEM = [
   '"too many transitions" → transitions number -1',
   '"undo the zoom on pic 3" → remove_zoom clip 3',
   '"the song you picked is bad" → music',
+  '"lower the music when i talk and start it at the chorus" → music_duck, music_from_drop',
 ].join('\n')
 
 export const chatPrompt = (request: string, c: ChatContext): string =>
