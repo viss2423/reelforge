@@ -149,10 +149,16 @@ describe('planChat', () => {
 
   it.each([
     ['do not remove the music', 'music'],
+    ['do not remove the music', 'music_remove'],
+    ['no cap the music slaps keep it', 'music_from_start'],
+    ['no cap the music slaps keep it', 'music_from_drop'],
+    ['no cap the music slaps keep it', 'music_duck'],
+    ['no cap the music slaps keep it', 'music_no_duck'],
     ['do not remove the zoom', 'remove_zoom'],
-  ] as const)('keeps existing edits when asked to %s', async (request, intent) => {
-    const { llm } = fakeLlm(() => ({ intents: [{ intent, clip: 0, number: 0, text: '' }] }))
+  ] as const)('keeps existing edits for %s when the model proposes %s', async (request, intent) => {
+    const { llm, calls } = fakeLlm(() => ({ intents: [{ intent, clip: 0, number: 0, text: '' }] }))
     expect((await planChat({ request, context, llm })).intents).toEqual([])
+    expect(calls).toHaveLength(1)
   })
 
   it.each([1, -1])('drops an unsolicited second pacing look with amount %s', async (amount) => {

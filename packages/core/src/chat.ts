@@ -1320,7 +1320,7 @@ const DONT = String.raw`(?:don[’']?t|dont|do not|never|pls don[’']?t|please 
 
 /** Asks to leave the music as it is ("don't change the song", "keep the music"). */
 const KEEP_MUSIC = new RegExp(
-  String.raw`(?:\b(?:but|and|also|just|please|pls|plz)\s+)*(?:\b${DONT}\s+(?:touch|change|changing|swap|swapping|replace|replacing|mess with|switch|switching|alter|edit|ruin|lose|remove|delete|drop|cut|take out)\s+(?:up\s+)?(?:the\s+|my\s+|this\s+|that\s+|our\s+)?${MUSIC_NOUN}\b|\b(?:keep|leave)\s+(?:the\s+|my\s+|this\s+|that\s+|our\s+)?(?:same\s+)?${MUSIC_NOUN}\b|\b(?:same|my own)\s+${MUSIC_NOUN}\b|\b${MUSIC_NOUN}\b[^,;.!?]*?\b(?:${DONT}\s+(?:touch|change|swap|replace|remove|delete|drop|cut|take out)\s+(?:it|that)|keep\s+(?:it|that))\b)[^,;.!?]*?(?=$|[,;.!?]|\s(?:but|and|then|also)\s)`,
+  String.raw`(?:\b(?:but|and|also|just|please|pls|plz)\s+)*(?:\b${DONT}\s+(?:touch|change|changing|swap|swapping|replace|replacing|mess with|switch|switching|alter|edit|ruin|lose|remove|delete|drop|cut|mute|kill|turn off|switch off|take out|take off|get rid of)\s+(?:up\s+)?(?:the\s+|my\s+|this\s+|that\s+|our\s+)?${MUSIC_NOUN}\b|\b(?:keep|leave)\s+(?:the\s+|my\s+|this\s+|that\s+|our\s+)?(?:same\s+)?${MUSIC_NOUN}\b|\b(?:same|my own)\s+${MUSIC_NOUN}\b|\b${MUSIC_NOUN}\b[^,;.!?]*?\b(?:${DONT}\s+(?:touch|change|swap|replace|remove|delete|drop|cut|mute|kill|turn off|switch off|take out|take off|get rid of)\s+(?:it|that)|keep\s+(?:it|that))\b)[^,;.!?]*?(?=$|[,;.!?]|\s(?:but|and|then|also)\s)`,
   'gi',
 )
 
@@ -1396,10 +1396,14 @@ export function respectNegations(intents: readonly ChatIntent[], text: string): 
   const out = new Set<string>()
   if (keepsMusic(text) || keepsMusic(q)) {
     out.add('music')
-    // Keeping a track also keeps its level unless the request explicitly names a level change.
-    const volume = musicVolumeAsks(q).raw
-    for (const name of ['music_louder', 'music_quieter'])
-      if (!volume.some((ask) => ask.intent === name)) out.add(name)
+    out.add(MUSIC_SETTINGS.remove)
+    // A retained soundtrack keeps its timing and mix unless the creator asks to change them.
+    const playback = musicAsks(withoutKept(q))
+    const asked = [...playback.raw, ...musicVolumeAsks(playback.rest).raw]
+    for (const setting of ['louder', 'quieter', 'duck', 'noDuck', 'drop', 'start'] as const) {
+      const name = MUSIC_SETTINGS[setting]
+      if (!asked.some((ask) => ask.intent === name)) out.add(name)
+    }
   }
   for (const [re, names] of NEGATED) if (re.test(q)) for (const n of names) out.add(n)
   // Extending and changing the volume of one clip are unsupported by Chat. Protect that
