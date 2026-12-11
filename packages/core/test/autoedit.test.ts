@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   OpError,
   assembleAutoEdit,
+  findClip,
+  insertMusicClip,
   hasClearDownbeats,
   insertAudioClip,
   musicSyncOptions,
@@ -159,6 +161,50 @@ describe('assembleAutoEdit', () => {
     expect(m.duration).toBe(projectDuration(p))
     expect(m.type === 'audio' && m.audio.fadeOut).toBeGreaterThan(0)
     expect(validateProject(p, assets)).toEqual([])
+  })
+
+  it.each([false, true])('keeps voice audio when refitting music (overlap: %s)', (overlap) => {
+    const { p, assets, a, music } = setup()
+    const bed = insertMusicClip(p, { asset: music, length: SEC })
+    const voice = asset({ kind: 'audio', duration: SEC, hasVideo: false })
+    assets[voice.id] = voice
+    const originalTrack = findClip(p, bed.id)!.track
+    const voiceClip = insertAudioClip(p, {
+      trackId: originalTrack.id,
+      asset: voice,
+      at: 2 * SEC,
+      role: 'voiceover',
+    })
+    const duration = (overlap ? 3 : 2) * SEC
+
+    assembleAutoEdit(
+      p,
+      { moments: [{ assetId: a, start: 0, end: duration }], music: { clipId: bed.id } },
+      assets,
+    )
+
+    expect(findClip(p, voiceClip.id)?.track.id).toBe(originalTrack.id)
+    expect(findClip(p, voiceClip.id)?.clip).toMatchObject({ start: 2 * SEC, duration: SEC })
+    const fitted = findClip(p, bed.id)
+    expect(fitted?.clip).toMatchObject({ start: 0, duration })
+    expect(fitted?.track.id === originalTrack.id).toBe(!overlap)
+    expect(validateProject(p, assets)).toEqual([])
+  })
+
+  it('leaves the project intact when the selected music track is locked', () => {
+    const { p, assets, a, music } = setup()
+    const bed = insertMusicClip(p, { asset: music, length: SEC })
+    findClip(p, bed.id)!.track.locked = true
+    const before = structuredClone(p)
+
+    expect(() =>
+      assembleAutoEdit(
+        p,
+        { moments: [{ assetId: a, start: 0, end: 2 * SEC }], music: { clipId: bed.id } },
+        assets,
+      ),
+    ).toThrow(/locked/)
+    expect(p).toEqual(before)
   })
 
   it('cuts on real bar starts when the music has a clear downbeat grid', () => {

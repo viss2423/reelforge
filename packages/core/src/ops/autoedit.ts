@@ -53,7 +53,17 @@ import { insertMusicClip, reelLength } from './music.ts'
 import { musicEndFade } from './musicgrid.ts'
 import { normalizeMainTrack } from './main.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
-import { mainTrack, mainTrackLayout, minClipDuration, projectDuration } from './project.ts'
+import {
+  assertUnlocked,
+  findClip,
+  isFree,
+  mainTrack,
+  mainTrackLayout,
+  minClipDuration,
+  placeClip,
+  projectDuration,
+  sortTrack,
+} from './project.ts'
 import { musicGrid, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
@@ -271,6 +281,13 @@ export function assembleAutoEdit(
 ): AutoEditStats {
   const main = mainTrack(p)
   if (main.locked) throw new OpError('locked', 'The main track is locked')
+  const music = plan.music
+  const existingMusic = music?.clipId ? findClip(p, music.clipId) : undefined
+  if (music?.clipId) {
+    if (existingMusic?.clip.type !== 'audio')
+      throw new OpError('no_music', 'The music clip was removed')
+    assertUnlocked(existingMusic.track)
+  }
   // Everything this run generates carries its origin, so the next run (Try another, a
   // second Auto edit) replaces it instead of adding a second layer.
   const run = newRun()
@@ -353,12 +370,9 @@ export function assembleAutoEdit(
   // 3. Music at 0.
   let musicClip: AudioClip | undefined
   let beatSynced = false
-  const music = plan.music
   if (music) {
-    if (music.clipId) {
-      for (const t of p.tracks)
-        for (const c of t.clips) if (c.id === music.clipId && c.type === 'audio') musicClip = c
-      if (!musicClip) throw new OpError('no_music', 'The music clip was removed')
+    if (existingMusic?.clip.type === 'audio') {
+      musicClip = existingMusic.clip
     } else if (music.asset) {
       const total = music.asset.duration ?? 0
       const from = music.in ?? music.asset.music?.section?.start ?? 0
@@ -396,10 +410,7 @@ export function assembleAutoEdit(
     }
     if (music.volume !== undefined) musicClip.audio.volume = music.volume
     if (music.duck !== undefined) musicClip.duckUnderVoice = music.duck
-    // Other clips on the music's track must not overlap it.
-    const owner = p.tracks.find((t) => t.clips.includes(musicClip!))
-    if (owner)
-      owner.clips = owner.clips.filter((c) => c === musicClip || c.start >= musicClip!.duration)
+    // The bed may temporarily span other clips while its full beat grid is mapped.
     if (music.beats?.length) {
       const mc = musicClip
       const toTimeline = (src: readonly Us[]): Array<{ t: Us; i: number }> =>
@@ -493,6 +504,16 @@ export function assembleAutoEdit(
     musicClip.audio.fadeOut = Math.min(fade, Math.floor(musicClip.duration / 2))
   }
   fitMusicToPicture(p, assets)
+  if (musicClip) {
+    const { id, start, duration } = musicClip
+    const owner = findClip(p, id)?.track
+    if (owner && !isFree(owner, start, start + duration, id)) {
+      owner.clips = owner.clips.filter((clip) => clip.id !== id)
+      placeClip(p, owner, musicClip)
+    } else if (owner && existingMusic) {
+      sortTrack(owner)
+    }
+  }
 
   // 6. Captions through the final cuts.
   let captionWords = 0
