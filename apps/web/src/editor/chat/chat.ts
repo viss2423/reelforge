@@ -15,7 +15,6 @@ import {
   describeIntent,
   editText,
   lookIsSet,
-  insertMusicClip,
   isClipIntent,
   keepOnly,
   keepsMusic,
