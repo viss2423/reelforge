@@ -413,6 +413,13 @@ describe('llm bootstrap manifest', () => {
       JSON.parse(readFileSync(path.join(t.dir, 'models', 'llm', 'default.json'), 'utf8')),
     ).toEqual({ model: 'Qwen3.5-2B-Q4_K_M.gguf', auto: false })
     expect(await readActiveModel(t.dir)).toEqual({ model: 'Qwen3.5-2B-Q4_K_M.gguf', auto: false })
+    const successor = LLM_MODELS.find((m) => m.id === DEFAULT_LLM_MODEL)!
+    writeFileSync(path.join(t.dir, successor.dest), '')
+    await setActiveModel(t.dir, successor, true)
+    expect(await readActiveModel(t.dir)).toEqual({
+      model: path.basename(successor.dest),
+      auto: true,
+    })
     t.cleanup()
   })
 })
