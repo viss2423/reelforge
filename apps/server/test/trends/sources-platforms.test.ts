@@ -171,17 +171,13 @@ describe('Instagram weekly roundup (SocialPilot, WordPress REST)', () => {
 })
 
 describe('platforms', () => {
-  it('every source with a platform is in the extractor table, and vice versa', () => {
+  it('every active source with a platform is in the extractor table', () => {
     for (const s of ALL_SOURCES) expect(SOURCE_PLATFORM[s.id]).toBe(s.platform)
-    const ids = new Set(ALL_SOURCES.map((s) => s.id))
-    for (const id of Object.keys(SOURCE_PLATFORM)) expect(ids.has(id)).toBe(true)
   })
 
-  it('terms: sources whose terms forbid automated reading start off and say why', () => {
+  it('omits feeds whose terms prohibit automated reading', () => {
     for (const id of ['tiktok-songs', 'tiktok-hashtags', 'x-trends', 'shazam']) {
-      const s = ALL_SOURCES.find((x) => x.id === id)!
-      expect(s.optIn).toBe(true)
-      expect(s.terms).toMatch(/Off by default/)
+      expect(ALL_SOURCES.find((x) => x.id === id)).toBeUndefined()
     }
     expect(ALL_SOURCES.find((x) => x.id === 'instagram-roundup')!.optIn).toBeUndefined()
   })

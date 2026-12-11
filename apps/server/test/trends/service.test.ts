@@ -1,9 +1,13 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { trendsConfig } from '../../src/config.ts'
 import { EventBus } from '../../src/jobs/events.ts'
 import { PacksService } from '../../src/packs/service.ts'
 import { noLlm, type LlmPort } from '../../src/trends/llm-port.ts'
 import { PoliteHttp } from '../../src/trends/http.ts'
+import { SnapshotStore } from '../../src/trends/snapshots.ts'
+import type { LiveSignal } from '../../src/trends/lifecycle.ts'
 import {
   TrendsService,
   trendsJob,
@@ -85,6 +89,53 @@ const setup = async (
 }
 
 describe('TrendsService', () => {
+  it('omits legacy feeds and screened hashtags at startup and on subsequent ranking', async () => {
+    const t = await setup()
+    try {
+      const dir = path.join(t.paths.root, 'trends')
+      await mkdir(dir, { recursive: true })
+      const now = t.clock.now
+      const makeSignal = (text: string, kind: 'topic' | 'hashtag', source: string): LiveSignal => ({
+        text,
+        kind,
+        sources: [source],
+        weight: 1,
+        lifecycle: 'steady',
+        velocity: 0,
+        firstSeen: now.toISOString(),
+      })
+      const signals = [
+        makeSignal('old topic', 'topic', 'youtube'),
+        makeSignal('headline', 'hashtag', 'tiktok-roundup'),
+        makeSignal('creator trend', 'topic', 'instagram-roundup'),
+      ]
+      await writeFile(
+        path.join(dir, 'state.json'),
+        JSON.stringify({
+          signals,
+          hashtags: ['headline'],
+          ideas: [{ topic: 'old topic' }],
+          screened: {
+            'hashtag:headline': { why: 'other-news', keep: false, at: now.toISOString() },
+          },
+        }),
+      )
+      const snapshots = new SnapshotStore(path.join(dir, 'snapshots.sqlite'))
+      snapshots.markSeen('ALL', now.getTime(), signals)
+      snapshots.close()
+      const restarted = t.make()
+      await restarted.init()
+      expect(restarted.summary().topics.map((s) => s.text)).toEqual(['creator trend'])
+      expect(restarted.summary().hashtags).toEqual([])
+      expect(restarted.summary().ideas).toEqual([])
+      const reranked = await restarted.rerank()
+      expect(reranked.some((s) => ['old topic', 'headline'].includes(s.text))).toBe(false)
+      expect(reranked.some((s) => s.text === 'creator trend' && s.decaying)).toBe(true)
+    } finally {
+      await t.cleanup()
+    }
+  })
+
   it('refresh: signals → ranked packs → live pack overlay → ideas, persisted', async () => {
     const t = await setup()
     try {
@@ -93,34 +144,13 @@ describe('TrendsService', () => {
         ['instagram-roundup', 'ok'],
         ['tiktok-roundup', 'ok'],
         ['instagram', 'disabled'],
-        ['tiktok-songs', 'disabled'],
-        ['tiktok-hashtags', 'disabled'],
         ['x-api', 'disabled'],
-        ['x-trends', 'disabled'],
         ['kworb', 'ok'],
         ['apple-music', 'ok'],
         ['deezer', 'ok'],
         ['lastfm', 'disabled'],
-        ['shazam', 'disabled'],
-        ['youtube', 'disabled'],
-        ['reddit', 'disabled'],
-        ['pinterest', 'disabled'],
       ])
-      // Sources whose terms forbid automated reading are opt-in: off, with the terms shown.
-      for (const id of [
-        'tiktok-songs',
-        'tiktok-hashtags',
-        'shazam',
-        'x-trends',
-        'youtube',
-        'reddit',
-      ])
-        expect(state.sources.find((s) => s.id === id)).toMatchObject({
-          off: true,
-          optIn: true,
-          terms: expect.stringMatching(/Off by default/),
-        })
-      expect(state.sources.find((s) => s.id === 'tiktok-songs')!.platform).toBe('tiktok')
+      expect(state.sources.find((s) => s.id === 'tiktok-roundup')!.platform).toBe('tiktok')
       // Opt-in source: off until switched on, with the reason shown.
       expect(state.sources.find((s) => s.id === 'instagram')).toMatchObject({
         off: true,
