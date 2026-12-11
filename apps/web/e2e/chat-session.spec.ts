@@ -136,6 +136,8 @@ test.describe('chat sessions on a phone', () => {
 
   test('photo reel: texts, hooks, looks, undo and history', async ({ pairedPage: page }, info) => {
     test.setTimeout(6 * 60_000)
+    // Look changes may suggest a song. This test exercises the edit and stored chat.
+    await page.route('**/api/music/suggest', (route) => route.fulfill({ json: { tracks: [] } }))
     const id = await createProject(page)
     const colours: Array<[number, number, number]> = [
       [200, 60, 60],

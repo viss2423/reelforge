@@ -82,6 +82,7 @@ import { modelReelState } from './reelState.ts'
 import { addTextRecipe, moveTexts, nextCaptionStyle, reelFacts, sizeTarget } from './textEdits.ts'
 
 const SEC = 1_000_000
+const LOOK_MUSIC_TIMEOUT_MS = 8_000
 /** Maximum size of a stored undo step, including the values it expects. */
 const MAX_UNDO_BYTES = 2 * 1024 * 1024
 
@@ -535,6 +536,11 @@ const applyIntents = async (
 
   let track: { asset: Asset; start?: Us; beats?: Us[]; downbeats?: Us[]; title: string } | undefined
   if (wantMusic) {
+    const explicitMusic = intents.some((i) => i.kind === 'music')
+    // A style change still works if the optional soundtrack search or import is slow.
+    const signal = explicitMusic
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(LOOK_MUSIC_TIMEOUT_MS)])
     ctx.report(0.6, 'Finding music')
     const reel = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
     const current = musicClips(p)[0]
@@ -542,12 +548,12 @@ const applyIntents = async (
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
       const list = await deps.music.suggest(
         { mood: musicMood ?? 'upbeat', order: 'trend', duration: reel, hasSpeech },
-        ctx.signal,
+        signal,
       )
       const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
       const pick = list.find((t) => t.id !== currentTrack)
       if (pick) {
-        const imported = await deps.music.import(pick, ctx.signal)
+        const imported = await deps.music.import(pick, signal)
         track = {
           asset: imported.asset,
           title: pick.title,

@@ -75,6 +75,38 @@ describe('reel chat', () => {
     await vi.waitFor(() => expect(saved.map((m) => m.role)).toEqual(['user', 'assistant']))
   })
 
+  it('applies the look when optional soundtrack discovery times out', async () => {
+    store.getState().dispatch('Remove soundtrack', (d) => {
+      d.tracks = d.tracks.filter((t) => t.kind !== 'audio')
+    })
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const suggest = vi.fn<MusicPort['suggest']>(async (_request, signal) => {
+      if (!signal) throw new Error('Expected a cancellation signal')
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    try {
+      const pending = sendChat(
+        'make it more cinematic',
+        { llm: false },
+        {
+          ...deps,
+          music: { ...noMusic, suggest },
+        },
+      )
+      await vi.waitFor(() => expect(suggest).toHaveBeenCalledOnce())
+      deadline.abort(new DOMException('Soundtrack lookup timed out', 'TimeoutError'))
+      await pending
+      expect(main(store.getState().project)[0]!.adjustments.contrast).toBe(10)
+      expect(last().text).toContain('The music stays')
+      expect(last().undo?.length).toBeGreaterThan(0)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it('Undo on a turn reverts exactly that turn, even after later edits', async () => {
     const original = store.getState().project!
     await sendChat('brighter', { llm: false }, deps)
