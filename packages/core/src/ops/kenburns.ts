@@ -6,7 +6,7 @@
  * both cover the canvas, and every keyframe track shares one easing, so each frame in
  * between is a convex mix of the two and covers it too.
  */
-import type { Easing, Keyframe, Us } from '../schema.ts'
+import type { AssetSubject, Easing, Keyframe, Us } from '../schema.ts'
 const CANVAS_W = 1080
 const CANVAS_H = 1920
 
@@ -16,7 +16,25 @@ export type PhotoMove = 'in' | 'out' | 'left' | 'right' | 'up' | 'down' | 'still
 export interface Focus {
   x: number
   y: number
+  /**
+   * The subject's box (0..1, top-left + size). Every framing keeps as much of it on screen
+   * as the canvas allows, and zoom-ins stop before cropping into it.
+   */
+  box?: { x: number; y: number; w: number; h: number }
 }
+
+/** A focus from an asset's subject analysis (weak saliency results lean to the centre). */
+export function subjectFocus(s: AssetSubject | undefined): Focus | undefined {
+  if (!s) return undefined
+  if (s.source === 'saliency' && s.confidence < 0.25) {
+    // Nothing clearly stands out: only nudge toward it.
+    return { x: (s.fx + DEFAULT_FOCUS.x) / 2, y: (s.fy + DEFAULT_FOCUS.y) / 2 }
+  }
+  return { x: s.fx, y: s.fy, box: { x: s.x, y: s.y, w: s.w, h: s.h } }
+}
+
+/** Margin (canvas px) kept between the subject box and the canvas edge where possible. */
+const SUBJECT_MARGIN = 40
 
 export interface PhotoMotionInput {
   move: PhotoMove
@@ -88,22 +106,57 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
   const slackY = (s: number): number => Math.max(0, (h * s - CANVAS_H) / 2)
   const clampX = (dx: number, s: number): number => Math.max(-slackX(s), Math.min(slackX(s), dx))
   const clampY = (dy: number, s: number): number => Math.max(-slackY(s), Math.min(slackY(s), dy))
-  /** Framing at scale `s` that brings the focus toward the centre (by `amount` 0..1). */
-  const onFocus = (s: number, amount = 1): Frame => ({
-    s,
-    dx: clampX(-(f.x - 0.5) * w * s * amount, s),
-    dy: clampY(-(f.y - 0.5) * h * s * amount, s),
-  })
+  const box = f.box
+  /**
+   * Offset `d` moved just enough that the box [u0, u1] (0..1 of `size`) sits on the canvas
+   * with a margin; a box larger than the canvas is centred on the focus (`centred`).
+   */
+  const keep = (
+    d: number,
+    s: number,
+    size: number,
+    canvas: number,
+    u0: number,
+    u1: number,
+    centred: number,
+  ): number => {
+    const span = (u1 - u0) * size * s
+    if (span > canvas) return centred
+    const m = Math.min(SUBJECT_MARGIN, (canvas - span) / 2)
+    const lo = m - canvas / 2 - (u0 - 0.5) * size * s
+    const hi = canvas / 2 - m - (u1 - 0.5) * size * s
+    return Math.min(hi, Math.max(lo, d))
+  }
+  /**
+   * Framing at scale `s` that brings the focus toward the centre (by `amount` 0..1) while
+   * keeping the subject box on screen, never past the photo's edges.
+   */
+  const onFocus = (s: number, amount = 1): Frame => {
+    const cx = -(f.x - 0.5) * w * s
+    const cy = -(f.y - 0.5) * h * s
+    let dx = cx * amount
+    let dy = cy * amount
+    if (box) {
+      dx = keep(dx, s, w, CANVAS_W, box.x, box.x + box.w, cx)
+      dy = keep(dy, s, h, CANVAS_H, box.y, box.y + box.h, cy)
+    }
+    return { s, dx: clampX(dx, s), dy: clampY(dy, s) }
+  }
   const zoom = Math.max(0, i.zoom)
+  // A zoom-in stops before it crops into the subject (a small push always remains).
+  const fits = box
+    ? Math.min(CANVAS_W / Math.max(1, box.w * w), CANVAS_H / Math.max(1, box.h * h))
+    : Infinity
+  const tight = Math.max(base * (1 + Math.min(zoom, 0.04)), Math.min(base * (1 + zoom), fits))
   let a: Frame
   let b: Frame
   switch (i.move) {
     case 'in':
       a = onFocus(base, 0.35)
-      b = onFocus(base * (1 + zoom))
+      b = onFocus(tight)
       break
     case 'out':
-      a = onFocus(base * (1 + zoom))
+      a = onFocus(tight)
       b = onFocus(base, 0.35)
       break
     case 'left':
