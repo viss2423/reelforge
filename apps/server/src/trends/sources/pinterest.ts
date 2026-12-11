@@ -5,6 +5,7 @@
  * trial access is free), so it is off without one. Regions are grouped (`GB+IE`).
  */
 import type { SourceItem, TrendSource } from '../types.ts'
+import { OTHER_PLATFORM_TERMS } from './platforms.ts'
 import { pinterestRegion } from './regions.ts'
 
 interface PinTrends {
@@ -31,6 +32,8 @@ export const parsePinterest = (json: string): SourceItem[] => {
 
 export const pinterest: TrendSource = {
   id: 'pinterest',
+  optIn: true,
+  terms: OTHER_PLATFORM_TERMS,
   name: 'Pinterest Trends',
   ttlMs: 24 * 3_600_000,
   regional: true,

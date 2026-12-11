@@ -1,14 +1,16 @@
 /**
  * The trend engine, in three loops (see README "Freshness"):
  *
- * 1. **Fetch** (every 10-minute tick): each source on its own cadence (1 h for Google
- *    Trends/News and Bluesky … 24 h for charts), per configured region, into the SQLite
- *    snapshot store. No LLM, a few small HTTP requests at most.
+ * 1. **Fetch** (every 10-minute tick): each source on its own cadence (3 h for X and
+ *    Instagram's API … 24 h for the weekly roundups and charts), per configured region, into
+ *    the SQLite snapshot store. No LLM, a few small HTTP requests at most.
  * 2. **Re-rank** (every tick that brought new data): signals per region and blended,
- *    reel filter, niches, velocity and New / Rising / Peaking / Fading labels, decay of items
- *    that left the charts, pack scores (overlay). No LLM; milliseconds.
+ *    reel filter (rules, plus the LLM's cached verdicts), niches, velocity and New / Rising /
+ *    Peaking / Fading labels, decay of items that left the charts, pack scores (overlay).
+ *    No LLM call; milliseconds.
  * 3. **Generate** (jobs, low priority, AI resource class): the daily full run at the quiet
- *    hour (remixes + four LLM calls + ideas for the top 3 topics) and up to three
+ *    hour (LLM news screen of the top topics, remixes + four LLM calls + ideas for the top 3
+ *    topics) and up to three
  *    single-call micro-runs a day for items that just turned Rising. Hooks for any other
  *    topic are written lazily when its card opens (`ideaFor`).
  */
@@ -52,6 +54,7 @@ import { buildLivePack, type LiveCollection, type NewItems } from './livepack.ts
 import { publishLivePack, type Exec, type PublishResult } from './publish.ts'
 import { withPlatforms } from './platform-mix.ts'
 import { rankItems } from './rank.ts'
+import { applyScreen, pruneScreen, screenSignals, type ScreenCache } from './screen.ts'
 import { SnapshotStore } from './snapshots.ts'
 import { ALL_SOURCES } from './sources/index.ts'
 import { DEFAULT_REGIONS, type RegionWeight } from './sources/regions.ts'
@@ -128,6 +131,8 @@ export interface TrendsState {
   byRegion?: Record<string, LiveSignal[]>
   /** Topics dropped as not reel material (latest re-rank). */
   filtered?: Array<{ text: string; reason: string; source: string }>
+  /** The LLM's news screen of top topics/hashtags (`kind:text` → verdict, 30 days). */
+  screened?: ScreenCache
   scores: Array<[string, number]>
   items: GeneratedItemInfo[]
   /** Hashtags the LLM suggested in the last daily run. */
@@ -663,8 +668,13 @@ export class TrendsService {
           t - b.at <= BATCH_MAX_AGE,
       )
     const scopes = ['ALL', ...this.regions.map((r) => r.code)]
+    // The rules first (classify.ts), then what the model already judged to be news.
+    const screened = pruneScreen(this.#state.screened, now)
     const extracted = new Map(
-      scopes.map((s) => [s, extractDetailed(this.#batchesFor(s, batches), now)]),
+      scopes.map((s) => [
+        s,
+        applyScreen(extractDetailed(this.#batchesFor(s, batches), now), screened),
+      ]),
     )
     // Tempo/key/tags for the blended top sounds (cached for weeks), copied to every scope.
     const all = extracted.get('ALL')!
@@ -1015,7 +1025,25 @@ export class TrendsService {
       t = lap('sources', t)
 
       progress(0.15, 'Ranking packs')
-      const signals = await this.rerank(signal)
+      let signals = await this.rerank(signal)
+      const llmOk = await llmOkP
+      if (llmOk) {
+        // The model's second opinion on the top topics and hashtags: news the keyword
+        // rules missed (a bare name trending because someone died) leaves the feed and the
+        // ideas below. Cached, so the 10-minute re-ranks apply it without the model.
+        progress(0.2, 'Screening out news')
+        const screen = await screenSignals({
+          llm,
+          signals: signals.slice(0, 120),
+          cache: this.#state.screened,
+          now,
+          signal,
+        })
+        this.#state = { ...this.#state, screened: screen.cache }
+        if (screen.error) this.#o.log.warn({ err: screen.error }, 'trend news screen failed')
+        if (screen.rejected > 0) signals = await this.rerank(signal)
+        else await this.#save()
+      }
       t = lap('rank', t)
 
       const base = this.#o.packs.base
@@ -1026,7 +1054,6 @@ export class TrendsService {
       progress(0.3, 'Writing new presets')
       let llmUsed = false
       let gen = undefined as Awaited<ReturnType<typeof llmGenerate>> | undefined
-      const llmOk = await llmOkP
       // Presets first (the templates wait for the new hook and caption refs), then the ideas
       // for the top topics (others are written when their card opens): they only need the
       // templates that exist already. All of it is asked together, so a multi-slot runtime
