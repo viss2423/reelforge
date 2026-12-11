@@ -282,7 +282,7 @@ test.describe('Reel chat', () => {
   })
 
   test('Auto edit result → "Change something?" opens the chat', async ({ page }) => {
-    await mockApi(page, {
+    const mock = await mockApi(page, {
       projects: { [PROJECT_ID]: project(PROJECT_ID, ['a1', 'a2']) },
       assets: [video('a1'), video('a2')],
     })
