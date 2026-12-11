@@ -243,6 +243,13 @@ The integrated Ask-to-edit corpus passed 51/51 with Qwen3.5-4B-MTP on the eight-
 CPU run. All 26 model calls parsed, with a 3.7 s median including the initial request.
 The other 25 requests ran directly through the rule parser.
 
+On the expanded 256-request Chat corpus, the initial integration scored 246/256. All
+78 model calls parsed, with a 9.1 s median, and all 178 rule-only requests passed.
+Follow-up guards keep explicitly preserved effects, reject unsupported clip operations,
+and maintain the requested clip and direction. The real-model replay of the ten initial
+misses passed 10/10 after the fixes. Seven of those commands used the model and three
+ran through the parser.
+
 ## Switching models
 
 ```
