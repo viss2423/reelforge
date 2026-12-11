@@ -311,7 +311,9 @@ try {
 try {
   // A partial run (--skip-models, --llm-model none) keeps what an earlier run recorded.
   const file = path.join(dataDir, HOST_PROFILE_FILE)
-  const before = await readFile(file, 'utf8').then(JSON.parse, () => ({}))
+  const before = await readFile(file, 'utf8')
+    .then(JSON.parse)
+    .catch(() => ({}))
   const now = Object.fromEntries(Object.entries(profile).filter(([, v]) => v != null))
   await writeFile(file, `${JSON.stringify({ ...before, ...now }, null, 2)}\n`)
 } catch {
