@@ -250,6 +250,12 @@ and maintain the requested clip and direction. The real-model replay of the ten 
 misses passed 10/10 after the fixes. Seven of those commands used the model and three
 ran through the parser.
 
+The subsequent complete replay scored 255/256. All 74 model requests completed and
+parsed, with a 3.8 s median, and all 182 rule-only requests passed. The remaining miss,
+`undo taht`, now routes to Undo without loading the model and passed its targeted
+replay. Windows restarted during the next full run, so these measurements retain the
+255/256 result from the completed run.
+
 ## Switching models
 
 ```
