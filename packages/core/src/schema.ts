@@ -555,6 +555,30 @@ export const AssetMatte = z.object({
   version: z.number().int().nonnegative().default(0),
 })
 export type AssetMatte = z.infer<typeof AssetMatte>
+
+const Unit = z.number().min(0).max(1)
+/**
+ * Where the subject of a photo is (from the host's `subject` analysis: faces when the face
+ * model is installed, else a saliency map of edge density, colour contrast and skin tone).
+ * All values are 0..1 of the displayed (rotated) frame. Auto edit frames its pan/zoom and
+ * 9:16 crop on `fx, fy` and keeps text off the box.
+ */
+export const AssetSubject = z.object({
+  /** Subject box (top-left, size). */
+  x: Unit,
+  y: Unit,
+  w: Unit,
+  h: Unit,
+  /** Point to frame on: the face centre, else the saliency peak. */
+  fx: Unit,
+  fy: Unit,
+  source: z.enum(['face', 'saliency']),
+  /** Faces found (0 for saliency). */
+  faces: z.number().int().nonnegative().default(0),
+  /** How clearly something stands out (0 = flat / busy everywhere). */
+  confidence: Unit.default(0.5),
+})
+export type AssetSubject = z.infer<typeof AssetSubject>
 /**
  * Where a music asset came from and how it may be used (set when a track is imported from
  * the royalty-free library or generated on the host). `attribution` is the credit line to
@@ -623,6 +647,8 @@ export const Asset = z.object({
   matte: AssetMatte.optional(),
   /** Clean-voice rendering from the `denoise` job (file `voice-clean.flac` next to it). */
   cleanVoice: AssetCleanVoice.optional(),
+  /** Photo subject (faces / salient region) from the `subject` analysis. */
+  subject: AssetSubject.optional(),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
   /**

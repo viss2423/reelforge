@@ -16,28 +16,39 @@
  *
  * Analysis (transcripts, beats, ranking) is the caller's job; this is pure data in → data out.
  */
-import type {
-  Asset,
-  AudioClip,
-  CaptionStyle,
-  FilterRef,
-  MediaClip,
-  Origin,
-  Project,
-  TextAnimation,
-  TextClip,
+import {
+  Adjustments,
+  type Asset,
+  type AudioClip,
+  type CaptionStyle,
+  type FilterRef,
+  type MediaClip,
+  type Origin,
+  type Project,
+  type TextAnimation,
+  type TextClip,
   TextStyle,
-  TransitionType,
-  Us,
-  Word,
+  type TransitionType,
+  type Us,
+  type Word,
 } from '../schema.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
-import { editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
+import { EDIT_STYLES, editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
 import { clone, OpError } from './errors.ts'
 import { insertMediaClip } from './insert.ts'
 import { movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
+import {
+  TEXT_ROLES,
+  capHeight,
+  chooseTextY,
+  fitText,
+  focusOfAsset,
+  subjectRects,
+  textBlock,
+  type Rect,
+} from './textfit.ts'
 import { insertMusicClip, reelLength } from './music.ts'
 import { normalizeMainTrack } from './main.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
@@ -160,8 +171,10 @@ const SEC = 1_000_000
 /** Text clips Auto edit adds are named with this prefix (a re-run replaces them). */
 export { AUTO_TEXT_PREFIX }
 const HOOK_Y = 480
-const LINE_Y = 1240
+/** Talking footage: text above the captions. */
 const SPEECH_END_Y = 640
+/** Smallest cap height (canvas px) of kicker / ending lines: reads on a 6.5" phone. */
+const SECONDARY_MIN_CAP = 44
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -192,6 +205,17 @@ export function musicSyncOptions(
 ): Omit<BeatSyncOptions, 'trackId'> {
   if (!hasClearDownbeats(beats, downbeats)) return { every }
   return every === 4 ? { unit: 'bar', every: 1, downbeats } : { unit: 'beat', every, downbeats }
+}
+
+const NEUTRAL: Adjustments = Adjustments.parse({})
+
+/** Neutral, or exactly one style's grade (a previous Auto edit's, which a re-run replaces). */
+const isAutoGrade = (a: Adjustments): boolean => {
+  const same = (g: Partial<Adjustments>): boolean =>
+    (Object.keys(NEUTRAL) as Array<keyof Adjustments>).every(
+      (k) => (a[k] ?? 0) === (g[k] ?? NEUTRAL[k]),
+    )
+  return same({}) || Object.values(EDIT_STYLES).some((s) => same(s.grade))
 }
 
 /** Clip properties that carry over from the user's clip of the same asset. */
@@ -309,6 +333,8 @@ export function assembleAutoEdit(
   mediaMain().forEach((c, i) => {
     if (grade) c.filter = clone(grade)
     else if (creative) delete c.filter
+    // The style's light grade, unless the user graded the clip themselves.
+    if (style && isAutoGrade(c.adjustments)) c.adjustments = { ...NEUTRAL, ...style.grade }
     delete c.transitionIn
     const t = plan.transition
     // The hook → first moment cut stays hard: it is the beat the viewer is hooked on.
@@ -490,12 +516,98 @@ export function assembleAutoEdit(
     return e ? e.start + e.overlap / 2 : (layout.at(-1)?.end ?? 0)
   }
   const reelEnd = layout.at(-1)?.end ?? projectDuration(p)
-  const textStyle = (scale: number): Partial<TextStyle> => {
+  /**
+   * Creative text: the preset's font and colours, the style's casing and tracking, sized
+   * and line-broken for the role (`fitText`), readable on any photo.
+   */
+  let hookCap = 0
+  const typeset = (
+    text: string,
+    role: keyof typeof TEXT_ROLES,
+  ): { text: string; style: Partial<TextStyle> } => {
+    const t = style!.text
     const base = h?.style ?? {}
-    return readableTextStyle({
-      ...base,
-      ...(scale !== 1 ? { fontSize: Math.round((base.fontSize ?? 72) * scale) } : {}),
+    const shown = t.case === 'lower' ? text.toLowerCase() : text
+    // The style's own typography wins over the pack preset's where it has one.
+    const own: Partial<TextStyle> = {
+      ...(t.font ? { fontFamily: t.font } : {}),
+      ...(t.fontWeight ? { fontWeight: t.fontWeight } : {}),
+      ...(t.italic !== undefined ? { italic: t.italic } : {}),
+      ...(t.color ? { color: t.color } : {}),
+      ...(t.box
+        ? {
+            color: t.box.text,
+            backgroundColor: t.box.color,
+            backgroundPadding: 18,
+            backgroundRadius: 14,
+            strokeWidth: 0,
+            shadowColor: '#00000000',
+            shadowBlur: 0,
+            shadowY: 0,
+          }
+        : t.shadowOnly
+          ? {
+              strokeWidth: 0,
+              shadowColor: '#000000B3',
+              shadowBlur: 14,
+              shadowX: 0,
+              shadowY: 2,
+            }
+          : {}),
+    }
+    const merged: Partial<TextStyle> = { ...base, ...own }
+    // A style with its own type sets it on the photo, not in the preset's box.
+    // A style with its own type sets it on the photo, not in the preset's box: light text
+    // (the preset's dark box text would otherwise come back boxed).
+    if (!t.box && (t.font || t.shadowOnly) && base.backgroundColor) {
+      delete merged.backgroundColor
+      merged.color = t.color ?? '#FFFFFF'
+    }
+    const readable = readableTextStyle({
+      ...merged,
+      ...(t.case === 'upper'
+        ? { uppercase: true }
+        : t.case === 'lower'
+          ? { uppercase: false }
+          : {}),
+      ...(t.letterSpacing !== undefined
+        ? { letterSpacing: Math.max(base.letterSpacing ?? 0, t.letterSpacing) }
+        : {}),
     })
+    const r = TEXT_ROLES[role]
+    // Kicker and ending lines stay readable at arm's length on a phone: at least 70 % of
+    // the hook's cap height and `SECONDARY_MIN_CAP`, whatever the style's scale.
+    const k = role === 'hook' ? t.size : Math.max(t.size, 0.85)
+    const lo = Math.round(
+      role === 'hook' ? r.cap[0] * k : Math.max(r.cap[0] * k, hookCap * 0.7, SECONDARY_MIN_CAP),
+    )
+    const hi = Math.max(lo + 8, Math.round(r.cap[1] * k))
+    const fit = fitText(shown, readable, { cap: [lo, hi], maxLines: r.maxLines })
+    if (role === 'hook')
+      hookCap = capHeight({ ...TextStyle.parse(readable), fontSize: fit.fontSize })
+    return {
+      text: shown,
+      style: {
+        ...readable,
+        fontSize: fit.fontSize,
+        maxWidth: fit.maxWidth,
+        lineHeight: fit.lineHeight,
+      },
+    }
+  }
+  // Captions own their band: creative text stays clear of it.
+  const captionBand: Rect[] = p.captions
+    ? (() => {
+        const c = p.captions.style
+        const half = c.base.fontSize * c.base.lineHeight * c.maxLines * 0.5 + 30
+        return [{ x0: 0, x1: 1080, y0: c.y - half, y1: c.y + half }]
+      })()
+    : []
+  /** Moves a placed text to the height nearest `prefer` that keeps it off the subject. */
+  const placeY = (clip: TextClip, prefer: number): void => {
+    const b = textBlock(clip.text, clip.style)
+    const avoid = subjectRects(p, assets, clip.start, clip.start + clip.duration, creative?.focus)
+    clip.transform.y.value = chooseTextY(b.width, b.height, avoid, prefer, captionBand)
   }
   const animate = (clip: TextClip): void => {
     if (h?.animationIn)
@@ -516,18 +628,21 @@ export function assembleAutoEdit(
       min,
       Math.min(h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening)), reelEnd),
     )
+    const set = style ? typeset(hookLine, 'hook') : { text: hookLine, style: h?.style ?? {} }
     const clip = placeHookText(p, {
       at: 0,
       duration,
-      text: hookLine,
-      style: creative ? textStyle(1) : (h?.style ?? {}),
+      text: set.text,
+      style: set.style,
       ...(h?.presetRef !== undefined ? { presetRef: h.presetRef } : {}),
     })
     clip.name = `${AUTO_TEXT_PREFIX} · hook`
     clip.origin = asked ? origin('chat') : clone(generated)
     if (asked) delete clip.name
-    // Upper third: captions sit lower, faces usually in the middle.
-    clip.transform.y.value = HOOK_Y
+    // Legacy: the upper third (captions sit lower, faces usually in the middle). Creative:
+    // the style's height, moved off the subject of the opening shot.
+    if (style) placeY(clip, speech ? Math.min(style.text.hookY, SPEECH_END_Y) : style.text.hookY)
+    else clip.transform.y.value = HOOK_Y
     animate(clip)
     hookText = true
   }
@@ -543,7 +658,8 @@ export function assembleAutoEdit(
       lines: (creative.lines ?? []).filter((l) => l.trim() && l.trim() !== hookLine),
       ending:
         creative.ending === false ? undefined : creative.ending?.trim() || rng.pick(style.endings),
-      textStyle,
+      typeset,
+      placeY,
       animate,
       presetRef: h?.presetRef,
       origin: generated,
@@ -727,8 +843,8 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
-    // Energetic edits only soften phrase changes and drops; calm styles may dissolve on a bar.
-    const needed = speech || style.id !== 'energetic' ? 1 : 2
+    // Fast styles only mark phrase changes and drops; calm styles may dissolve on a bar.
+    const needed = speech || !style.transitions.phrasesOnly ? 1 : 2
     if (score >= needed) cand.push({ k, score: score + rng.next() * 0.5, rise })
   }
   const max = Math.min(
@@ -742,7 +858,7 @@ function placeTransitions(
     if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
     chosen.push(c)
   }
-  if (!chosen.length) return 0
+  if (!chosen.length || !style.transitions.types.length) return 0
   const palette = [
     ...new Set([
       ...(preferred && style.transitions.types.length && styleAccepts(style, preferred)
@@ -754,9 +870,9 @@ function placeTransitions(
   let prevType: TransitionType | undefined
   const types = new Map<number, TransitionType>()
   for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
-    // Energetic rises get the punchiest move; otherwise vary, never the same twice running.
+    // Fast styles meet a rise with the punchiest move; otherwise vary, never twice running.
     let type: TransitionType =
-      c.rise >= 0.2 && style.id === 'energetic'
+      c.rise >= 0.2 && style.transitions.feel === 'fast'
         ? (palette.find((t) => t === 'zoomin' || t === 'flash') ?? palette[0]!)
         : rng.pick(palette.slice(0, 3))
     if (type === prevType && palette.length > 1) type = palette.find((t) => t !== prevType)!
@@ -801,10 +917,9 @@ function placeTransitions(
   return n
 }
 
-/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
-const styleAccepts = (style: EditStyle, t: TransitionType): boolean => {
-  const fast: TransitionType[] = ['whip', 'flash', 'glitch', 'spin', 'zoomin']
-  const soft: TransitionType[] = [
+const FEELS: Readonly<Record<EditStyle['transitions']['feel'], readonly TransitionType[]>> = {
+  fast: ['whip', 'flash', 'glitch', 'spin', 'zoomin'],
+  soft: [
     'fade',
     'fadeblack',
     'fadewhite',
@@ -814,9 +929,13 @@ const styleAccepts = (style: EditStyle, t: TransitionType): boolean => {
     'smoothleft',
     'smoothright',
     'smoothdown',
-  ]
-  return style.id === 'energetic' ? fast.includes(t) : soft.includes(t)
+  ],
+  slide: ['whip', 'slideleft', 'slideright', 'smoothleft', 'smoothright', 'wipeleft', 'wiperight'],
 }
+
+/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
+const styleAccepts = (style: EditStyle, t: TransitionType): boolean =>
+  style.transitions.types.includes(t) || FEELS[style.transitions.feel].includes(t)
 
 /* ------------------------------------------------------------------ motion + effects */
 
@@ -874,11 +993,16 @@ function moveShots(
       continue
     }
     const asset = assets[c.assetId]
-    const f = focus[c.assetId]
+    // The subject from the host's analysis (or the caller's override) frames every move.
+    const f = focusOfAsset(asset, focus)
     let move: PhotoMove
     if (punched.has(c)) move = 'still'
     else {
-      const fitting = movesFor(asset?.width, asset?.height, f)
+      // The moves that suit the photo, in the style's vocabulary.
+      const suits = movesFor(asset?.width, asset?.height, f)
+      const vocab = style.motion.moves
+      const fitting = vocab ? vocab.filter((m) => suits.includes(m)) : suits
+      if (!fitting.length) fitting.push(...suits)
       const order: PhotoMove[] = c === hero ? ['in', ...fitting] : fitting
       const fresh = [...new Set(order)].filter((m) => m !== prev && m !== prev2)
       const allowed = fresh.length ? fresh : order.filter((m) => m !== prev)
@@ -959,29 +1083,31 @@ function placeLines(
     speech: boolean
     lines: readonly string[]
     ending: string | undefined
-    textStyle: (scale: number) => Partial<TextStyle>
+    typeset: (text: string, role: 'line' | 'end') => { text: string; style: Partial<TextStyle> }
+    placeY: (clip: TextClip, prefer: number) => void
     animate: (c: TextClip) => void
     presetRef: string | undefined
     origin: Origin
   },
 ): number {
   let n = 0
-  const add = (text: string, at: Us, end: Us, y: number, scale: number, name: string): void => {
+  const add = (text: string, at: Us, end: Us, y: number, role: 'line' | 'end'): void => {
+    const set = o.typeset(text, role)
     const clip = placeText(
       p,
       {
         at,
         duration: end - at,
-        text,
-        style: o.textStyle(scale),
+        text: set.text,
+        style: set.style,
         ...(o.presetRef !== undefined ? { presetRef: o.presetRef } : {}),
       },
       { mode: 'avoid', minDuration: Math.min(800_000, end - at), latest: end },
     )
     if (!clip) return
-    clip.name = `${AUTO_TEXT_PREFIX} · ${name}`
+    clip.name = `${AUTO_TEXT_PREFIX} · ${role}`
     clip.origin = clone(o.origin)
-    clip.transform.y.value = y
+    o.placeY(clip, y)
     o.animate(clip)
     n++
   }
@@ -1007,7 +1133,7 @@ function placeLines(
     picks.forEach((i, k) => {
       const at = o.cutAt(i)
       const end = Math.min(o.cutAt(i + 1), at + 2_400_000)
-      add(o.lines[k]!.trim(), at, end, LINE_Y, 0.72, 'line')
+      add(o.lines[k]!.trim(), at, end, o.style.text.lineY, 'line')
     })
   }
   // Ending line over the closing shot (from its start, or a beat in on long holds).
@@ -1016,7 +1142,7 @@ function placeLines(
     const len = o.reelEnd - start
     if (len >= 900_000) {
       const at = len > 2_000_000 ? start + Math.min(o.grid.beat, 600_000) : start
-      add(o.ending, at, o.reelEnd, o.speech ? SPEECH_END_Y : LINE_Y, 0.82, 'end')
+      add(o.ending, at, o.reelEnd, o.speech ? SPEECH_END_Y : o.style.text.endY, 'end')
     }
   }
   return n
