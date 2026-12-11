@@ -26,7 +26,9 @@
       the launcher starts the new release at once, no fixed sleep).
    8. Verify /api/health reports the new commit within 90 s, else roll back: junction back,
       database restored when its schema changed, the commit added to bad.txt.
-   9. Log (logs\update.log, one JSON object per line), state (releases\state.json, shown in
+   9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
+      llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
+  10. Log (logs\update.log, one JSON object per line), state (releases\state.json, shown in
       Settings), prune to 3 releases and 14 backups, optional ntfy notification.
 
   Nothing here needs administrator rights. It never touches the development checkout.
@@ -437,6 +439,16 @@ try {
     Save-State @{ result = 'deployed'; currentSha = $short; deployedAt = (Get-Date).ToUniversalTime().ToString('o'); deferredSince = $null; message = "restart took $downtime s" }
     Write-Log 'deployed' @{ sha = $short; seconds = $downtime }
     Send-Notice "ReelForge updated to $short ($downtime s restart)."
+    # The AI model: a release that changes the recommended model (or the llama.cpp pin)
+    # downloads it now; a model the owner picked with --llm-model is kept. Verified and
+    # resumable; the server loads it on its next AI request. A failure only gets logged.
+    try {
+      Write-Log 'llm-check' @{ sha = $short }
+      Invoke-Checked (Find-Node) @('scripts\setup.mjs', '--llm-only', '--data', $DataDir) $dir
+      Write-Log 'llm-ok' @{ sha = $short }
+    } catch {
+      Write-Log 'llm-failed' @{ sha = $short; error = "$_" }
+    }
   } else {
     Write-Log 'rollback' @{ sha = $short }
     Add-Content -Path $BadFile -Value $short

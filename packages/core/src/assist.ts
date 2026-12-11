@@ -216,11 +216,18 @@ export const fixSpeedReading = (actions: readonly EditAction[], text: string): E
   })
 }
 
+/** Standalone localized subtitle commands. Extra instructions still need the full planner. */
+export const isLocalizedCaptionCommand = (text: string): boolean =>
+  /^(?:f(?:ü|ue|u)ge untertitel hinzu|untertitel hinzuf(?:ü|ue|u)gen|(?:coloca|coloque|adiciona|adicione) (?:as )?legendas|(?:ajoute|ajoutez) (?:des )?sous[- ]titres|(?:pon|ponle|añade|agrega) subt[íi]tulos)(?: por favor| bitte)?[.!?]*$/u.test(
+    text.trim().toLowerCase(),
+  )
+
 /**
  * Keyword parser: maps a short request to actions without a model. Handles several asks in
  * one sentence ("add captions and remove silences").
  */
 export function parseEditRequest(text: string): EditAction[] {
+  if (isLocalizedCaptionCommand(text)) return [{ op: 'captions' }]
   const q = ` ${normalizeRequest(text)} `
   const raw: Array<Record<string, unknown>> = []
   const translate =

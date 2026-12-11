@@ -78,6 +78,7 @@ import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
 import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
+import { modelReelState } from './reelState.ts'
 import { addTextRecipe, moveTexts, nextCaptionStyle, reelFacts, sizeTarget } from './textEdits.ts'
 
 const SEC = 1_000_000
@@ -404,6 +405,7 @@ const runTurn = async (
               hasCaptions: !!p.captions?.words.length,
               hasMusic: musicClips(p).length > 0,
               ...(previous ? { previous } : {}),
+              ...modelReelState(p, store.getState().selection.clipIds),
             },
           },
         },

@@ -30,6 +30,13 @@ export interface ChatContext {
   hasMusic: boolean
   /** The previous turn's request, for "make it more like that". */
   previous?: string
+  /**
+   * The words of the texts already on the reel, so "change the title" edits one of them
+   * instead of adding another.
+   */
+  texts?: readonly string[]
+  /** Main-track position (1 = first) of the clip selected in the timeline: "this clip". */
+  selected?: number
 }
 
 export interface ChatPlanResult {
@@ -124,6 +131,19 @@ export const chatPrompt = (request: string, c: ChatContext): string =>
   [
     `Reel: ${(c.duration / 1e6).toFixed(1)} s, ${c.clips} clips, ` +
       `${c.hasCaptions ? 'has captions' : 'no captions'}, ${c.hasMusic ? 'has music' : 'no music'}.`,
+    ...(c.texts?.length
+      ? [
+          `Texts on the reel: ${c.texts
+            .slice(0, 5)
+            .map((t) => JSON.stringify(t.slice(0, 60)))
+            .join(
+              ', ',
+            )} (asks about "the title" / "the text" mean these; add_text only for new words).`,
+        ]
+      : []),
+    ...(c.selected
+      ? [`Selected clip: ${c.selected} ("this clip" / "this one" means clip ${c.selected}).`]
+      : []),
     ...(c.previous ? [`Previous request: ${c.previous.slice(0, 200)}`] : []),
     `Request: ${request.slice(0, 300)}`,
   ].join('\n')
@@ -159,6 +179,11 @@ export interface ChatPlanInput {
   signal?: AbortSignal
 }
 
+const pacingLook = (intent: ChatIntent): 'energetic' | 'calm' | undefined =>
+  intent.kind === 'look' && (intent.look === 'energetic' || intent.look === 'calm')
+    ? intent.look
+    : undefined
+
 /**
  * Keyword parser for plain asks; the model for anything the parser does not read with
  * confidence (negations, one clip singled out, complaints, other languages, long requests).
@@ -181,30 +206,66 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
     })
     const raw = (r.json as { intents?: unknown } | undefined)?.intents
     const read = normalizeIntents(raw)
+    const correction = keywords[0]?.kind === 'correct' ? keywords[0] : undefined
+    const volume = keywords.find((intent) => intent.kind === 'musicVolume')
+    const clipSpeeds = keywords.filter((intent) => intent.kind === 'clipSpeed')
+    const explicitClip =
+      clipSpeeds.length === 1 &&
+      !keywords.some((intent) => intent.kind === 'edit' && intent.action.op === 'speed')
+        ? clipSpeeds[0]
+        : undefined
     // Long rambles: the plain literal asks the model dropped ("…and the ums") are kept;
     // what the request rules out ("don't change the song") is dropped; a "faster" is a
     // change of the speed now, whatever factor the model gave.
     // A one-clip speed with no clip named is the whole reel's ("slo mo").
-    const intents = speedOfNoClip(
+    const planned = speedOfNoClip(
       respectNegations(addMissedAsks(read, i.request), i.request),
       i.request,
-    ).map((x): ChatIntent =>
-      x.kind === 'edit' && x.action.op === 'speed'
-        ? { kind: 'edit', action: fixSpeedReading([x.action], i.request)[0]! }
-        : x,
-    )
+    ).flatMap((x): ChatIntent[] => {
+      if (x.kind === 'musicVolume' && volume && Math.sign(x.amount) !== Math.sign(volume.amount))
+        return [volume]
+      if (x.kind === 'clipSpeed' && correction && explicitClip) return [explicitClip]
+      if (x.kind === 'edit' && x.action.op === 'speed') {
+        if (explicitClip)
+          return read.some(
+            (intent) => intent.kind === 'clipSpeed' && intent.index === explicitClip.index,
+          )
+            ? []
+            : [explicitClip]
+        return [{ kind: 'edit', action: fixSpeedReading([x.action], i.request)[0]! }]
+      }
+      return [x]
+    })
+    // If the rule reader and model agree on a single pacing look, do not also apply the
+    // other look. Applying a second preset changes more than the requested pacing.
+    const pace = new Set(keywords.map(pacingLook).filter((look) => look !== undefined))
+    const [requestedPace] = pace
+    const intents =
+      pace.size === 1 && planned.some((intent) => pacingLook(intent) === requestedPace)
+        ? planned.filter((intent) => {
+            const look = pacingLook(intent)
+            return look === undefined || look === requestedPace
+          })
+        : planned
     const info = await i.llm.info?.()
     // An answer of "nothing I can do" is respected: these requests reached the model
     // because the keyword reading is doubtful ("make the first clip longer" must not
     // lengthen the whole reel). The keywords stay the fallback only for a broken answer.
-    if (intents.length || Array.isArray(raw))
+    if (intents.length || Array.isArray(raw)) {
+      // An explicit correction replaces the preceding turn even when the model only
+      // returned the corrected action and omitted the conversation instruction.
+      const corrected =
+        correction && intents.length && !intents.some((intent) => intent.kind === 'correct')
+          ? [correction, ...intents].slice(0, MAX_CHAT_INTENTS)
+          : intents
       return {
-        intents,
+        intents: corrected,
         ranker: 'llm',
         tokensPerSecond: r.tokensPerSecond,
         ...(info ? { model: info.model } : {}),
         ms: ms(),
       }
+    }
   }
   return { intents: keywords, ranker: 'keywords', ms: ms() }
 }

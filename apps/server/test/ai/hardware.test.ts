@@ -19,6 +19,7 @@ import {
   parseLlamaDevices,
   pickLlmDevice,
   recommendLlmModel,
+  activeModelWasAuto,
   vendorOf,
   type GpuDevice,
 } from '../../../../scripts/lib/hardware.ts'
@@ -216,6 +217,40 @@ describe('LLM model recommendation', () => {
     expect(forced.reason).toMatch(/recommended for this host: qwen3\.5-4b-mtp/)
     // An unknown active file (a hand-dropped GGUF) falls back to the recommendation.
     expect(chooseLlmModel({ host: t14, active: 'mine.gguf' }).model.id).toBe('qwen3.5-4b-mtp')
+  })
+
+  it('an earlier automatic pick follows a changed recommendation; an owner pick stays', () => {
+    const t14 = host(T14_RAM, amd780m(8192))
+    const rec = chooseLlmModel({ host: t14 }).recommended
+    const old = 'Qwen3.5-2B-Q4_K_M.gguf'
+    const auto = (reason: string, extra: { auto?: boolean } = {}) => ({
+      model: 'qwen3.5-2b',
+      file: old,
+      recommended: 'qwen3.5-2b',
+      reason,
+      ...extra,
+    })
+    // Older profiles: the recommendation as the reason means bootstrap picked it.
+    expect(activeModelWasAuto(auto('16 GB RAM: the 2B model…'), old)).toBe(true)
+    expect(activeModelWasAuto(auto('--llm-model (also the recommendation: …)'), old)).toBe(false)
+    expect(activeModelWasAuto(auto('already installed and active; …'), old)).toBe(false)
+    // Newer profiles say so; a different active file than the recorded one is the owner's.
+    expect(activeModelWasAuto(auto('…', { auto: false }), old)).toBe(false)
+    expect(activeModelWasAuto(auto('…', { auto: true }), old)).toBe(true)
+    expect(activeModelWasAuto(auto('…', { auto: true }), 'mine.gguf')).toBe(false)
+    expect(activeModelWasAuto(undefined, old)).toBe(false)
+
+    const upgraded = chooseLlmModel({ host: t14, active: old, activeAuto: true })
+    expect(upgraded.model.id).toBe(rec.id)
+    expect(upgraded.reason).toMatch(/replaces qwen3\.5-2b, the earlier automatic choice/)
+    expect(chooseLlmModel({ host: t14, active: old, activeAuto: false }).model.id).toBe(
+      'qwen3.5-2b',
+    )
+    // --llm-model still wins over everything.
+    expect(
+      chooseLlmModel({ host: t14, active: old, activeAuto: true, requested: 'qwen3.5-2b' }).model
+        .id,
+    ).toBe('qwen3.5-2b')
   })
 })
 

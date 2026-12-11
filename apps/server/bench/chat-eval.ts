@@ -24,7 +24,7 @@
  *
  * Env: DATA (default ~/.reelforge), SERVER + MODEL (override discovery), CORPUS (plain |
  * hard | all, default plain), SURFACE (chat | ask), ONLY (substring filter on the request),
- * LOG (1 | only).
+ * ONLY_REGEX (regular expression filter on the request), LOG (1 | only).
  */
 import { existsSync } from 'node:fs'
 import os from 'node:os'
@@ -58,7 +58,14 @@ if (!server || !model || !existsSync(server) || !existsSync(model)) {
   console.error('no runtime/model (set DATA or SERVER + MODEL)')
   process.exit(1)
 }
-const install: LlmInstall = { server, model, device: 'auto', mtp: hasMtpHead(model) }
+// REELFORGE_LLM_DEVICE (cpu / gpu / Vulkan1) and REELFORGE_LLM_THREADS emulate another host.
+const install: LlmInstall = {
+  device: 'auto',
+  ...found,
+  server,
+  model,
+  mtp: env.REELFORGE_LLM_SPEC !== 'off' && hasMtpHead(model),
+}
 const tmp = path.join(os.tmpdir(), `rf-chat-eval-${process.pid}`)
 const llm = createLlm({
   paths: { bin: tmp, models: tmp, tmp },
@@ -66,6 +73,23 @@ const llm = createLlm({
   idleMs: 600_000,
   name: `chat-eval-${process.pid}`,
 })
+// Per call: prompt tokens actually processed (the cached system prompt excluded) and
+// generated tokens, so the latency on another GPU follows from its pp / tg speeds.
+const tokens: { prompt: number; out: number }[] = []
+let modelRequests = 0
+{
+  const inner = llm.complete.bind(llm)
+  llm.complete = async (req) => {
+    modelRequests++
+    const timeout = AbortSignal.timeout(180_000)
+    const r = await inner({
+      ...req,
+      signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout,
+    })
+    tokens.push({ prompt: r.promptTokens ?? 0, out: r.completionTokens ?? 0 })
+    return r
+  }
+}
 
 const context: ChatContext = { duration: 32e6, clips: 6, hasCaptions: true, hasMusic: true }
 const names = (intents: readonly ChatIntent[]) => intents.map((i) => String(intentToRaw(i).intent))
@@ -76,6 +100,7 @@ let okOld = 0
 const ms: number[] = []
 const which = env.CORPUS ?? 'plain'
 const ask = env.SURFACE === 'ask'
+const selection = env.ONLY_REGEX ? new RegExp(env.ONLY_REGEX, 'u') : undefined
 const isOp = (n: string) => (EDIT_OPS as readonly string[]).includes(n)
 const plain = CHAT_CORPUS.map((c) => ({ ...c, category: 'plain' }))
 const corpus = (
@@ -88,6 +113,7 @@ const corpus = (
         : plain
 )
   .filter((c) => !env.ONLY || c.q.includes(env.ONLY))
+  .filter((c) => !selection || selection.test(c.q))
   // The Ask bar only has the edit operations: the cases about those, and the impossible ones.
   .filter(
     (c) =>
@@ -100,35 +126,46 @@ const categories = new Map<string, { ok: number; n: number }>()
 let keywordAlone = 0
 let keywordAloneBad = 0
 for (const c of corpus) {
-  // oxlint-disable-next-line no-await-in-loop
   // "That one" is resolved against the previous request, as the editor does.
   const q = chatRequestFor(c)
   const turn = c.previous ? { ...context, previous: c.previous } : context
-  const r = ask
-    ? await planEdit({ request: q, context, llm }).then((p) => ({ ...p, intents: [] }))
-    : await planChat({ request: q, context: turn, llm })
-  const got = ask && 'actions' in r ? r.actions.map((a) => a.op) : names(r.intents)
+  // oxlint-disable-next-line no-await-in-loop
+  const r = await (
+    ask
+      ? planEdit({ request: q, context, llm }).then((p) => ({ ...p, intents: [] }))
+      : planChat({ request: q, context: turn, llm })
+  ).catch((err: unknown) => {
+    console.error(`Model error for ${JSON.stringify(c.q)}: ${String(err)}`)
+    return undefined
+  })
+  const got = r ? ('actions' in r ? r.actions.map((a) => a.op) : names(r.intents)) : []
   const keywords = ask
     ? parseEditRequest(q).map((action): ChatIntent => ({ kind: 'edit', action }))
     : parseChatRequest(q)
   // Old routing: any keyword hit answered alone.
   const old = keywords.length ? names(keywords) : got
-  const pass = correct(c, got)
-  const passOld = correct(c, old)
+  const pass = r !== undefined && correct(c, got)
+  const passOld = (r !== undefined || keywords.length > 0) && correct(c, old)
   ok += Number(pass)
   okOld += Number(passOld)
   const cat = categories.get(c.category) ?? { ok: 0, n: 0 }
   categories.set(c.category, { ok: cat.ok + Number(pass), n: cat.n + 1 })
-  if (r.ranker === 'keywords' && keywords.length) {
+  if (r?.ranker === 'keywords' && keywords.length) {
     keywordAlone++
     keywordAloneBad += Number(!pass)
   }
-  if (r.ranker === 'llm') ms.push(r.ms)
+  if (r?.ranker === 'llm') ms.push(r.ms)
+  const ranker =
+    r?.ranker === 'llm' ? `llm:${chatModelReason(q, keywords) ?? ''}` : (r?.ranker ?? 'error')
   console.log(
-    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${(r.ranker === 'llm' ? `llm:${chatModelReason(q, keywords) ?? ''}` : r.ranker).padEnd(14)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
+    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${ranker.padEnd(14)} ${String(r?.ms ?? '-').padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
   )
 }
 ms.sort((a, b) => a - b)
+const mid = (xs: number[], q = 0.5): number => {
+  const s = xs.toSorted((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.floor(s.length * q))] ?? 0
+}
 if (corpus.length)
   console.log(
     JSON.stringify({
@@ -139,7 +176,16 @@ if (corpus.length)
       oldRouting: `${okOld}/${corpus.length}`,
       keywordsAlone: `${keywordAlone - keywordAloneBad}/${keywordAlone} right`,
       modelCalls: ms.length,
+      modelRequests,
+      completedModelRequests: tokens.length,
       medianMs: ms[Math.floor(ms.length / 2)] ?? 0,
+      // Warm calls only (the first one loads the model and fills the prompt cache).
+      medianPromptTokens: mid(tokens.slice(1).map((t) => t.prompt)),
+      medianOutTokens: mid(tokens.slice(1).map((t) => t.out)),
+      p90OutTokens: mid(
+        tokens.slice(1).map((t) => t.out),
+        0.9,
+      ),
       ...(categories.size > 1
         ? { byCategory: Object.fromEntries([...categories].map(([k, v]) => [k, `${v.ok}/${v.n}`])) }
         : {}),

@@ -132,6 +132,129 @@ describe('planChat', () => {
     expect(cannot.intents).toEqual([])
   })
 
+  it('leaves a praised soundtrack alone even if the model requests a volume change', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent: 'music_louder', clip: 0, number: 1, text: '' }],
+    }))
+    const r = await planChat({ request: 'no cap the music slaps keep it', context, llm })
+    expect(calls).toHaveLength(1)
+    expect(r.intents).toEqual([])
+    const explicit = await planChat({
+      request: 'keep the song, but make the music quieter',
+      context,
+      llm,
+    })
+    expect(explicit.intents).toEqual([{ kind: 'musicVolume', amount: -1 }])
+  })
+
+  it.each([
+    ['do not remove the music', 'music'],
+    ['do not remove the zoom', 'remove_zoom'],
+  ] as const)('keeps existing edits when asked to %s', async (request, intent) => {
+    const { llm } = fakeLlm(() => ({ intents: [{ intent, clip: 0, number: 0, text: '' }] }))
+    expect((await planChat({ request, context, llm })).intents).toEqual([])
+  })
+
+  it.each([1, -1])('drops an unsolicited second pacing look with amount %s', async (amount) => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [
+        { intent: 'energetic', clip: 0, number: 1, text: '' },
+        { intent: 'calm', clip: 0, number: amount, text: '' },
+        { intent: 'shorter', clip: 0, number: 0, text: '' },
+      ],
+    }))
+    const result = await planChat({
+      request:
+        "idk what's wrong with it, it just feels flat, like there's no energy and it goes on forever, can u fix it",
+      context,
+      llm,
+    })
+    expect(calls).toHaveLength(1)
+    expect(result.intents).toEqual([
+      { kind: 'look', look: 'energetic', amount: 1 },
+      { kind: 'length', direction: 'shorter' },
+    ])
+  })
+
+  it('handles an explicit Hinglish undo and protects the requested soundtrack direction', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [
+        { intent: 'add_text', clip: 0, number: 0, text: 'Goa Trip' },
+        { intent: 'music_louder', clip: 0, number: 1, text: '' },
+      ],
+    }))
+    const undo = await planChat({ request: 'undo kar do yaar', context, llm })
+    expect(undo.intents).toEqual([{ kind: 'undo' }])
+    expect(calls).toHaveLength(0)
+    const result = await planChat({
+      request: 'title daalo "Goa Trip" aur music ka volume kam karo',
+      context,
+      llm,
+    })
+    expect(calls).toHaveLength(1)
+    expect(result.intents).toEqual([
+      { kind: 'addText', text: 'Goa Trip' },
+      { kind: 'musicVolume', amount: -1 },
+    ])
+  })
+
+  it('recognizes an explicit undo with a transposed “that” without loading the model', async () => {
+    const { llm, calls } = fakeLlm(() => ({ intents: [] }))
+    const result = await planChat({ request: 'undo taht', context, llm })
+    expect(result.intents).toEqual([{ kind: 'undo' }])
+    expect(calls).toHaveLength(0)
+  })
+
+  it('keeps a named Hinglish clip speed change scoped to that clip', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent: 'speed', clip: 0, number: 0.5, text: '' }],
+    }))
+    const result = await planChat({
+      request: 'second wala clip slow mo mein karo',
+      context,
+      llm,
+    })
+    expect(calls).toHaveLength(1)
+    expect(result.intents).toEqual([{ kind: 'clipSpeed', index: 2, factor: 0.5 }])
+  })
+
+  it.each(['füge Untertitel hinzu', 'coloca legendas'])(
+    'supports the standalone caption command %s even without a model',
+    async (request) => {
+      const { llm, calls } = fakeLlm(() => ({ intents: [] }))
+      const result = await planChat({ request, context, llm })
+      expect(calls).toHaveLength(0)
+      expect(result.intents).toEqual([{ kind: 'edit', action: { op: 'captions' } }])
+    },
+  )
+
+  it.each([
+    ['extend the 3rd clip by 2 seconds', 'clip_trim', 3],
+    ['turn the audio down on clip 2', 'clip_mute', 2],
+  ] as const)('does not replace %s with an unsupported guess', async (request, intent, clip) => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent, clip, number: 2, text: '' }],
+    }))
+    expect((await planChat({ request, context, llm })).intents).toEqual([])
+    expect(calls).toHaveLength(1)
+  })
+
+  it('retains an explicit correction when the model only returns its action', async () => {
+    const { llm, calls } = fakeLlm(() => ({
+      intents: [{ intent: 'clip_speed', clip: 3, number: 0.5, text: '' }],
+    }))
+    const result = await planChat({
+      request: 'sorry i meant slow down clip 2, not clip 3',
+      context,
+      llm,
+    })
+    expect(calls).toHaveLength(1)
+    expect(result.intents).toEqual([
+      { kind: 'correct' },
+      { kind: 'clipSpeed', index: 2, factor: 0.667, relative: true },
+    ])
+  })
+
   it('typos, shorthand and emoji are read by the keywords without the model', async () => {
     const { llm, calls } = fakeLlm(() => ({ intents: [] }))
     for (const [request, kind] of [
