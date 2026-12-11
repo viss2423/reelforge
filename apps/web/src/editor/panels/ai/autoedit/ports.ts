@@ -17,6 +17,8 @@ export interface MusicTrack {
   license?: string
   /** The trending sound this free track resembles (trend-matched ordering). */
   trendMatch?: { title: string; artist?: string }
+  /** Short reasons for the pick ("128 BPM", "instrumental"). */
+  reasons?: string[]
 }
 
 /** A library track turned into a project asset, with the host's analysis. */
@@ -48,13 +50,19 @@ export interface MusicSuggestRequest {
   /** Reel length the music must cover (µs). */
   duration: Us
   hasSpeech: boolean
+  /** How many suggestions (host default 6) and how many of them to analyse (default 2). */
+  limit?: number
+  analyze?: number
 }
 
 export interface MusicPort {
   /** Ranked suggestions, best first (empty when the library is unavailable). */
   suggest(req: MusicSuggestRequest, signal?: AbortSignal): Promise<MusicTrack[]>
-  /** Turns a suggestion into a project asset. */
-  import(track: MusicTrack, signal?: AbortSignal): Promise<ImportedMusic>
+  /**
+   * Turns a suggestion into a project asset. `length` (µs): the reel length its best section
+   * (hook / chorus / drop) is chosen for (host default 30 s).
+   */
+  import(track: MusicTrack, signal?: AbortSignal, length?: Us): Promise<ImportedMusic>
 }
 
 /** A trend-feed item that maps to a pack-style ref, newest first. */
@@ -125,6 +133,7 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
     const tm = isObj(t.trendMatch) ? t.trendMatch : undefined
     const tmTitle = tm ? str(tm.title) : undefined
     const tmArtist = tm ? str(tm.artist) : undefined
+    const reasons = tags(t.reasons).slice(0, 4)
     out.push({
       id,
       title: str(t.title) ?? str(t.name) ?? 'Track',
@@ -135,6 +144,7 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
       ...(tmTitle
         ? { trendMatch: { title: tmTitle, ...(tmArtist ? { artist: tmArtist } : {}) } }
         : {}),
+      ...(reasons.length ? { reasons } : {}),
     })
   }
   return out
@@ -219,9 +229,9 @@ export const httpMusic: MusicPort = {
       throw err
     }
   },
-  async import(track, signal) {
+  async import(track, signal, length) {
     const data = await api.request<unknown>('POST', '/api/music/import', {
-      body: { trackId: track.id },
+      body: { trackId: track.id, ...(length ? { length: Math.round(length) } : {}) },
       ...(signal ? { signal } : {}),
     })
     const asset = isObj(data) && isObj(data.asset) ? data.asset : data

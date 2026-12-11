@@ -25,7 +25,13 @@ import { BEAT_SAMPLE_RATE } from '../ai/beats/tracker.ts'
 import { FF_BASE } from '../ai/media.ts'
 import { runChecked } from '../ai/proc.ts'
 import { assertPublicHttps, type FetchLike, USER_AGENT } from './net.ts'
-import { EnergyEnvelope, findBestSection, type Section, trackEnergy } from './sections.ts'
+import {
+  EnergyEnvelope,
+  findBestSection,
+  phraseStarts,
+  type Section,
+  trackEnergy,
+} from './sections.ts'
 import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
@@ -389,7 +395,9 @@ export class MusicLibrary {
   /** Best `length` µs section (chorus), starting on a bar when bars are known. */
   static section(a: TrackAnalysis, length: number): Section {
     const candidates = a.downbeats.length >= 4 ? a.downbeats : a.beats
-    return findBestSection(Float32Array.from(a.envelope), { length, candidates })
+    const env = Float32Array.from(a.envelope)
+    const phrases = phraseStarts(env, a.beats, a.downbeats)
+    return findBestSection(env, { length, candidates, phrases })
   }
 
   /* ------------------------------------------------------------------ preview */

@@ -47,6 +47,30 @@ it over 1 s and scores every bar start by mean energy over the reel length, the 
 first 8 s (the hook has to land immediately) and the energy rise into it (a chorus enters with
 a jump). Earliest best wins ties. Tested on synthetic songs (intro / chorus / verse / outro).
 
+Phrases: `phraseStarts` groups the bars into 4-bar phrases, phase chosen where the per-beat
+loudness rises most (core `musicGrids`); a phrase start gets a small bonus, so the bed enters
+where a chorus or drop actually begins. The import's section is chosen for the reel's length
+(`length`), and core `pickMusicSection` does the same on the client from waveform energy.
+
+## 3. Music options and the edit (core `ops/music.ts`, `ops/musicgrid.ts`)
+
+| Op                                               | What it does                                                                                                                                                                                                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `insertMusicClip`                                | the bed at 0, replacing any other bed (a bed on a locked track is an error, never a second bed); 30 ms de-click fade-in when it enters on a beat (the drop still hits), 300 ms off the grid; fade-out from the last bar line 0.6–2.5 s before the end |
+| `swapMusic`                                      | new song, same edit: replaces the bed, keeps volume / ducking, `retimeToBeats` moves every cut to the nearest new beat (extending shots when the footage allows, so the reel keeps its length)                                                        |
+| `startMusicFrom`                                 | `drop` (best section) / `start` / µs; markers and fades follow                                                                                                                                                                                        |
+| `setMusicMix`                                    | music volume, original-sound balance, ducking                                                                                                                                                                                                         |
+| `applyMusicSetting`                              | the chat's music options (`music_louder`, `music_duck`, `music_from_drop`, `music_remove`, `original_off`, …)                                                                                                                                         |
+| `musicGrids`, `pickMusicSection`, `musicEndFade` | beat / bar / phrase grids, best section for a length, bar-line fade-out                                                                                                                                                                               |
+
+Auto edit takes a music mood independent of the visual style, volume, beat sync on/off and
+"song starts at the drop / from the beginning", returns up to 5 `musicChoices`, and "Swap song"
+re-plans the edit on another choice's beats in place of the Auto edit step.
+
+Mix: hard clip edges get a 6 ms de-click fade (compile `DECLICK`); loudness is normalised
+two-pass (`loudnorm` measured, then linear) to the export target (−14 LUFS, true peak −1.5
+dBTP). `test/render/music.e2e.test.ts` renders a reel and measures it.
+
 ## Trending sounds (trend-matched, never generated, never embedded)
 
 Owner rule: **no AI-generated music anywhere**; music follows what is trending today.
@@ -96,7 +120,7 @@ looped every 30 s in place of the music bed — never written to disk, never an 
 an export — and "Match cuts" analyses the stream with the beat tracker (Beat This!, else
 DSP). Sounds without a preview say so and offer the closest free match.
 
-## 3. AI music generation: evaluated, not adopted
+## 4. AI music generation: evaluated, not adopted
 
 Candidates (late 2026) and why none is the default:
 

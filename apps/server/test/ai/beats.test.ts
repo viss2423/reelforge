@@ -110,6 +110,82 @@ describe('BeatAnalyzer on synthetic click tracks', () => {
   })
 })
 
+/**
+ * Accented 4/4 clicks whose tempo glides from `bpm0` to `bpm1` (live drummers, DJ edits), with
+ * an optional quiet intro (`quietGain` until `quietUntil` s). Returns samples + true beats (s).
+ */
+const glide = (o: {
+  bpm0: number
+  bpm1: number
+  seconds: number
+  quietUntil?: number
+  quietGain?: number
+  noise?: number
+}): { samples: Float32Array; beats: number[] } => {
+  const n = Math.round(o.seconds * SR)
+  const out = new Float32Array(n)
+  const rand = rng(11)
+  if (o.noise) for (let i = 0; i < n; i++) out[i] = (rand() * 2 - 1) * o.noise
+  const beats: number[] = []
+  for (let t = 0.5, k = 0; t < o.seconds - 0.1; k++) {
+    beats.push(t)
+    const accent = k % 4 === 0
+    const gain = t < (o.quietUntil ?? 0) ? (o.quietGain ?? 1) : 1
+    const start = Math.round(t * SR)
+    for (let i = 0; i < 660 && start + i < n; i++)
+      out[start + i]! +=
+        (accent ? 0.9 : 0.5) *
+        gain *
+        Math.exp(-i / (0.006 * SR)) *
+        Math.sin((2 * Math.PI * (accent ? 600 : 1500) * i) / SR)
+    t += 60 / (o.bpm0 + ((o.bpm1 - o.bpm0) * t) / o.seconds)
+  }
+  return { samples: out, beats }
+}
+
+/** Share of true beats found within ±70 ms (MIREX-style F-measure tolerance), and precision. */
+const recall = (detected: readonly number[], truth: readonly number[]) => {
+  const hit = truth.filter((t) => detected.some((d) => Math.abs(d / 1e6 - t) <= 0.07)).length
+  const good = detected.filter((d) => truth.some((t) => Math.abs(d / 1e6 - t) <= 0.07)).length
+  return { recall: hit / truth.length, precision: good / Math.max(1, detected.length) }
+}
+
+describe('BeatAnalyzer: tempo drift and quiet intros', () => {
+  for (const [bpm0, bpm1] of [
+    [115, 125],
+    [110, 130],
+  ] as const)
+    it(`follows a tempo glide ${bpm0} → ${bpm1} BPM with every beat and bar`, () => {
+      const { samples, beats: truth } = glide({ bpm0, bpm1, seconds: 60 })
+      const r = analyse(samples)
+      const m = recall(r.beats, truth)
+      expect(m.recall).toBeGreaterThanOrEqual(0.98)
+      expect(m.precision).toBeGreaterThanOrEqual(0.98)
+      const bars = truth.filter((_, i) => i % 4 === 0)
+      const onBar = r.downbeats.filter((d) => bars.some((t) => Math.abs(d / 1e6 - t) <= 0.07))
+      expect(onBar.length / r.downbeats.length).toBeGreaterThanOrEqual(0.95)
+    })
+
+  for (const [gain, noise] of [
+    [0.1, 0],
+    [0.03, 0.01],
+  ] as const)
+    it(`keeps the beats of a quiet intro (${Math.round(20 * Math.log10(gain))} dB${noise ? ', noise' : ''})`, () => {
+      const { samples, beats: truth } = glide({
+        bpm0: 124,
+        bpm1: 124,
+        seconds: 40,
+        quietUntil: 8,
+        quietGain: gain,
+        noise,
+      })
+      const r = analyse(samples)
+      // Before the fix the first 8 s (16 beats) were trimmed as "silence".
+      expect(r.beats[0]! / 1e6).toBeLessThan(1)
+      expect(recall(r.beats, truth).recall).toBeGreaterThanOrEqual(0.98)
+    })
+})
+
 describe('tempo helpers', () => {
   it('estimateTempo picks the prior-favoured octave of a periodic envelope', () => {
     const fps = SR / 512

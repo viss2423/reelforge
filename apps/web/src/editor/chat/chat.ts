@@ -10,6 +10,7 @@ import {
   applyLook,
   adjustBrightness,
   clone,
+  applyMusicSetting,
   cutReelEdge,
   describeIntent,
   editText,
@@ -44,6 +45,7 @@ import {
   retimeShots,
   scaleCaptions,
   shotSpeed,
+  swapMusic,
   trimShot,
   validateProject,
   type Asset,
@@ -672,6 +674,7 @@ const applyIntents = async (
         break
       case 'edit':
       case 'music':
+      case 'musicSet':
       case 'musicVolume':
       case 'correct':
       case 'more':
@@ -687,21 +690,36 @@ const applyIntents = async (
     recipesNote(actions, notes)
   if (track?.asset.duration) {
     const t = track
+    // A reel cut on the old song's beats stays on the beat: its cuts move to the new song's.
+    const onBeat = p.markers.some((m) => m.kind === 'beat') && musicClips(p).length > 0
     recipes.push((d, ch) => {
-      insertMusicClip(d, {
+      // Replaces the bed (never stacks) and keeps its volume; speech always ducks it.
+      const { cuts } = swapMusic(d, {
         asset: t.asset,
+        assets: assets(),
         ...(t.start !== undefined ? { sourceStart: t.start } : {}),
-        duck: hasSpeech,
+        ...(hasSpeech ? { duck: true } : {}),
         ...(t.beats ? { beats: t.beats } : {}),
         ...(t.downbeats ? { downbeats: t.downbeats } : {}),
+        retime: onBeat && !hasSpeech,
       })
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
+      if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
     })
   }
-  // The level after a new track, so "new song, a bit quieter" sets the new one.
-  for (const i of intents)
-    if (i.kind === 'musicVolume')
-      recipes.push((d, ch) => ch.push(...musicLevel(d, i.amount).changes))
+  // Apply playback settings to the new bed when this turn also picked a track.
+  for (const i of intents) {
+    if (i.kind !== 'musicVolume' && i.kind !== 'musicSet') continue
+    recipes.push((d, ch) => {
+      try {
+        if (i.kind === 'musicVolume') ch.push(...musicLevel(d, i.amount).changes)
+        else ch.push(...applyMusicSetting(d, assets(), i.setting))
+      } catch (err) {
+        if (!(err instanceof OpError) || err.code !== 'no_music') throw err
+        notes.push('The reel has no music yet: ask for some music first')
+      }
+    })
+  }
 
   if (!recipes.length)
     return message('assistant', notes.join('. ') || 'Nothing to change.', { error: true })

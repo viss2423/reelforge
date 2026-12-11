@@ -29,6 +29,8 @@ export type ChatIntent =
   | { kind: 'length'; direction: 'shorter' | 'longer' }
   /** A new royalty-free track (optionally in a mood). */
   | { kind: 'music'; mood?: MusicMood }
+  /** A music option on the current bed (volume, ducking, where the song starts…). */
+  | { kind: 'musicSet'; setting: MusicSetting }
   | { kind: 'bestFirst' }
   /**
    * Text size. `target`: "titles" when the request named a title / heading / hook, "captions"
@@ -96,6 +98,28 @@ export type ChatIntent =
 
 export type ChatIntentKind = ChatIntent['kind']
 
+/**
+ * Music options the chat understands, with their intent names: the bed louder / quieter,
+ * ducked under speech (or not), started at its chorus / drop or its beginning, removed, and
+ * the footage's own sound louder / quieter / off.
+ */
+export const MUSIC_SETTINGS = {
+  louder: 'music_louder',
+  quieter: 'music_quieter',
+  duck: 'music_duck',
+  noDuck: 'music_no_duck',
+  drop: 'music_from_drop',
+  start: 'music_from_start',
+  remove: 'music_remove',
+  originalLouder: 'original_louder',
+  originalQuieter: 'original_quieter',
+  originalOff: 'original_off',
+} as const
+export type MusicSetting = keyof typeof MUSIC_SETTINGS
+const MUSIC_SETTING_OF: Readonly<Record<string, MusicSetting>> = Object.fromEntries(
+  Object.entries(MUSIC_SETTINGS).map(([k, v]) => [v, k as MusicSetting]),
+)
+
 /** Where a text can be moved: on screen (top / middle / bottom) or in time (start / end). */
 export const TEXT_PLACES = ['top', 'middle', 'bottom', 'start', 'end'] as const
 export type TextPlace = (typeof TEXT_PLACES)[number]
@@ -108,6 +132,7 @@ export const CHAT_INTENT_NAMES = [
   'shorter',
   'longer',
   'music',
+  ...Object.values(MUSIC_SETTINGS),
   'best_first',
   'bigger_captions',
   'smaller_captions',
@@ -127,8 +152,6 @@ export const CHAT_INTENT_NAMES = [
   'caption_style',
   'transitions',
   'remove_zoom',
-  'music_louder',
-  'music_quieter',
   'cut_start',
   'cut_end',
   'correct',
@@ -202,11 +225,13 @@ const keyOf = (i: ChatIntent): string =>
     ? `look:${i.look}`
     : i.kind === 'edit'
       ? `edit:${i.action.op}`
-      : isClipIntent(i)
-        ? `${i.kind}:${i.index}`
-        : i.kind === 'cutEdge'
-          ? `cutEdge:${i.edge}`
-          : i.kind
+      : i.kind === 'musicSet'
+        ? `musicSet:${i.setting}`
+        : isClipIntent(i)
+          ? `${i.kind}:${i.index}`
+          : i.kind === 'cutEdge'
+            ? `cutEdge:${i.edge}`
+            : i.kind
 
 /**
  * Validates raw intents `{ intent, number, text, clip }` (from the model or the parser):
@@ -229,7 +254,9 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
     const query =
       typeof o.query === 'string' && o.query.trim() ? o.query.trim().slice(0, 60) : undefined
     let i: ChatIntent | undefined
-    if (isLook(name)) i = { kind: 'look', look: name, amount: steps(num) }
+    const setting = Object.hasOwn(MUSIC_SETTING_OF, name) ? MUSIC_SETTING_OF[name] : undefined
+    if (setting && setting !== 'louder' && setting !== 'quieter') i = { kind: 'musicSet', setting }
+    else if (isLook(name)) i = { kind: 'look', look: name, amount: steps(num) }
     else
       switch (name) {
         case 'brighter':
@@ -1152,6 +1179,77 @@ const motionAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: str
   return raw.length ? { raw, rest: left.join(', ') } : { raw, rest: q }
 }
 
+const SONG = String.raw`(?:music|song|track|soundtrack|bgm|tune)`
+const SONG_RE = new RegExp(String.raw`\b${SONG}\b`)
+const OWN_SOUND = String.raw`(?:(?:original|own|clips?'?|videos?'?|natural|real|camera|my|our)\s+(?:sound|audio|voices?)|(?:sound|audio) (?:of|from|in) (?:the |my )?(?:clips?|videos?|footage))`
+const MUSIC_ASKS: ReadonlyArray<[MusicSetting, RegExp]> = [
+  [
+    'noDuck',
+    /\b(no|stop|without|don'?t|do not|turn off|disable|never)\b[^.]*\bduck|\b(keep|leave) (the )?(music|song|track) (level|steady|the same)\b/,
+  ],
+  [
+    'duck',
+    new RegExp(
+      String.raw`\bduck(ing|ed|s)?\b|\b(lower|quieter|softer|turn down|reduce|dip|fade|drop|quiet)\b[^.]*\b${SONG}\b[^.]*\b(when|while|whenever|under|during|so|behind|over)\b[^.]*\b(i|me|someone|they|he|she|people|we|talk\w*|speak\w*|voice|speech|dialogue|words|hear)\b|\b${SONG}\b[^.]*\b(drowns|covers|over|louder than|on top of)\b[^.]*\b(voice|talking|speech|me|words)\b`,
+    ),
+  ],
+  [
+    'drop',
+    /\b(from|at|on|to|with|into) (the |its |a )?(chorus|drop|beat drop|hook|best part|good part|catchy part|climax|refrain|hype part|loud part)\b|\bskip\b[^.]*\bintro\b/,
+  ],
+  [
+    'start',
+    /\b(from|at) (the )?(very )?(beginning|start|top|first second)\b|\bfrom (0|zero)\b|\b(full|whole) (song|track)\b/,
+  ],
+  [
+    'remove',
+    new RegExp(
+      String.raw`\b(remove|delete|kill|drop|lose|get rid of|take out|take off|turn off|switch off|mute|cut|no|without)\b( the| that| this| all| any)? ${SONG}\b|\b${SONG}\b[^.]*\b(off|gone)\b`,
+    ),
+  ],
+]
+const VOLUME_UP =
+  /\b(louder|raise|boost|increase|higher|too (quiet|soft|low)|can'?t hear)\b|\b(turn|crank|pump)\b[^.]*\bup\b/
+const VOLUME_DOWN =
+  /\b(quieter|softer|lower|reduce|decrease|too loud|less loud)\b|\b(turn|tone|bring)\b[^.]*\bdown\b/
+
+/**
+ * Music options in a request ("lower the music when I talk", "start from the chorus", "turn
+ * the music down", "original sound off"). Clauses that hold one are consumed so the style
+ * parser does not read "lower" or "drop" as something else.
+ */
+const musicAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  const raw: Array<Record<string, unknown>> = []
+  const kept: string[] = []
+  for (const clause of q.split(CLAUSES)) {
+    // "start the song at the drop and lower it when I talk": "it" is the music.
+    const c = ` ${raw.length ? clause.trim().replace(/\bit\b/, 'music') : clause.trim()} `
+    let setting: MusicSetting | undefined
+    const song = SONG_RE.test(c)
+    const own = new RegExp(OWN_SOUND).test(c)
+    for (const [s, re] of MUSIC_ASKS) {
+      if (!re.test(c)) continue
+      // Where the song starts / whether it plays only matters with the music named (or a
+      // drop / chorus, which only songs have).
+      if ((s === 'start' || s === 'remove') && !song) continue
+      if (s === 'drop' && !song && !/\b(start|begin|open|jump|skip|kick)\w*\b/.test(c)) continue
+      setting = s
+      break
+    }
+    if (!setting && own)
+      setting = /\b(mute|remove|kill|turn off|switch off|no|lose|without|cut)\b|\boff\b/.test(c)
+        ? 'originalOff'
+        : VOLUME_UP.test(c)
+          ? 'originalLouder'
+          : VOLUME_DOWN.test(c)
+            ? 'originalQuieter'
+            : undefined
+    if (setting) raw.push({ intent: MUSIC_SETTINGS[setting] })
+    else kept.push(clause)
+  }
+  return { raw, rest: raw.length ? kept.join(' , ') : q }
+}
+
 /**
  * Keyword parser for chat: style and mood requests, clip-level asks, conversation control
  * ("more", "undo that") and every Ask-to-edit operation. Returns [] when nothing fits (the
@@ -1175,16 +1273,21 @@ export function parseChatRequest(text: string): ChatIntent[] {
   if (!q) return respectNegations(normalizeIntents(texts.raw), text)
   const control = texts.raw.length ? undefined : controlOf(q)
   if (control) return [control]
-  // The ends of the reel ("cut the first 2 secs") and the music volume ("make the music
-  // quieter") before the rest: their seconds and music words mean nothing else there.
   const edges = edgeAsks(` ${q} `)
-  const volume = musicVolumeAsks(edges.rest)
-  // Transitions and zoom taken off before the clip asks: "undo the zoom on pic 3" is no
-  // zoom on clip 3, never a zoom.
-  const motion = motionAsks(` ${volume.rest.trim()} `)
+  const motion = motionAsks(` ${edges.rest.trim()} `)
   const clips = clipAsks(` ${motion.rest.trim()} `)
-  const style = clips.rest.trim() ? styleIntents(` ${clips.rest.trim()} `) : { raw: [], rest: '' }
-  const raw = [...texts.raw, ...edges.raw, ...volume.raw, ...motion.raw, ...clips.raw, ...style.raw]
+  const music = musicAsks(clips.rest.trim())
+  const volume = musicVolumeAsks(music.rest)
+  const style = volume.rest.trim() ? styleIntents(` ${volume.rest.trim()} `) : { raw: [], rest: '' }
+  const raw = [
+    ...texts.raw,
+    ...edges.raw,
+    ...motion.raw,
+    ...clips.raw,
+    ...music.raw,
+    ...volume.raw,
+    ...style.raw,
+  ]
   const rest = style.rest
   const edits = rest.trim() ? parseEditRequest(rest) : []
   const looks = new Set(raw.map((r) => r.intent))
@@ -1560,6 +1663,8 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
       return { intent: i.direction }
     case 'music':
       return { intent: 'music', text: i.mood ?? '' }
+    case 'musicSet':
+      return { intent: MUSIC_SETTINGS[i.setting] }
     case 'bestFirst':
       return { intent: 'best_first' }
     case 'captionSize':
@@ -1746,6 +1851,19 @@ export function resolveFollowUp(
 
 const clipName = (index: number): string => (index < 0 ? 'the last clip' : `clip ${index}`)
 
+const MUSIC_SETTING_LABELS: Readonly<Record<MusicSetting, string>> = {
+  louder: 'Music louder',
+  quieter: 'Music quieter',
+  duck: 'Lower the music when someone talks',
+  noDuck: 'Keep the music level',
+  drop: 'Start the music at the drop',
+  start: 'Play the song from the start',
+  remove: 'Remove the music',
+  originalLouder: 'Original sound louder',
+  originalQuieter: 'Original sound quieter',
+  originalOff: 'Original sound off',
+}
+
 /** One line per intent, for the "Working on it" state and the history. */
 export function describeIntent(i: ChatIntent): string {
   switch (i.kind) {
@@ -1757,6 +1875,8 @@ export function describeIntent(i: ChatIntent): string {
       return i.direction === 'shorter' ? 'Shorter' : 'Longer'
     case 'music':
       return i.mood ? `New ${i.mood} music` : 'Different music'
+    case 'musicSet':
+      return MUSIC_SETTING_LABELS[i.setting]
     case 'bestFirst':
       return 'Best shot first'
     case 'captionSize': {

@@ -112,6 +112,8 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
     { q: '15s', expect: ['length'] },
     { q: 'retro', expect: ['vintage'] },
     { q: 'moodier', expect: ['darker'] },
+    { q: 'music louder', expect: ['music_louder'] },
+    { q: 'start from the drop', expect: ['music_from_drop'] },
   ]),
   ...c('long', [
     {
@@ -219,6 +221,7 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
   ...c('cannot', [
     { q: 'add a sticker of a cat', expect: [] },
     { q: 'change the font to comic sans', expect: [] },
+    { q: 'add an echo to the music', expect: [] },
     { q: 'post it to tiktok', expect: [] },
     { q: 'make the captions yellow', expect: [] },
     { q: 'add a glitch transition between clip 2 and 3', expect: [] },
@@ -344,7 +347,7 @@ export const CHAT_CORPUS_HARD: HardChatCase[] = [
       forbid: ['music', 'silences'],
     },
     { q: 'make it cinematic but keep the song', expect: ['cinematic'], forbid: ['music'] },
-    { q: 'lower the music under my voice', expect: ['music_quieter'], forbid: ['music'] },
+    { q: 'lower the music under my voice', expect: ['music_duck'], forbid: ['music'] },
     {
       q: 'add captions but keep the pauses',
       expect: ['captions'],
