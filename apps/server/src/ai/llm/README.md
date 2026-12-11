@@ -239,6 +239,10 @@ to the English request, and Ministral added a music change. The cached request a
 darken the reel in Spanish. A cold CPU prompt can take substantially longer than a
 cached request, so the production planner keeps the rule path for common requests.
 
+The integrated Ask-to-edit corpus passed 51/51 with Qwen3.5-4B-MTP on the eight-thread
+CPU run. All 26 model calls parsed, with a 3.7 s median including the initial request.
+The other 25 requests ran directly through the rule parser.
+
 ## Switching models
 
 ```

@@ -237,6 +237,11 @@ describe('runtime', () => {
     const off = findLlmInstall(paths, { REELFORGE_LLM_SPEC: 'off' })!
     expect(path.basename(off.model)).toBe('Qwen3.5-4B-Q4_K_M.gguf')
     expect(off.mtp).toBe(false)
+    writeFileSync(
+      path.join(dir, 'default.json'),
+      JSON.stringify({ model: 'Qwen3.5-4B-Q4_K_M.gguf', auto: false }),
+    )
+    expect(findLlmInstall(paths, {})).toMatchObject({ model: off.model, mtp: false })
     // The small model is a separate, opt-in install.
     expect(findSmallLlmInstall(paths, {})).toBeUndefined()
     const small = findSmallLlmInstall(paths, { REELFORGE_LLM_SMALL: 'on' })!
