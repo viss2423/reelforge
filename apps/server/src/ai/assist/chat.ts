@@ -176,6 +176,14 @@ export interface ChatPlanInput {
   signal?: AbortSignal
 }
 
+/** A positive direction makes the whole reel more energetic, a negative one more relaxed. */
+const paceDirection = (intent: ChatIntent): number => {
+  if (intent.kind !== 'look') return 0
+  if (intent.look === 'energetic') return Math.sign(intent.amount)
+  if (intent.look === 'calm') return -Math.sign(intent.amount)
+  return 0
+}
+
 /**
  * Keyword parser for plain asks; the model for anything the parser does not read with
  * confidence (negations, one clip singled out, complaints, other languages, long requests).
@@ -198,30 +206,61 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
     })
     const raw = (r.json as { intents?: unknown } | undefined)?.intents
     const read = normalizeIntents(raw)
+    const volume = keywords.find((intent) => intent.kind === 'musicVolume')
+    const clipSpeeds = keywords.filter((intent) => intent.kind === 'clipSpeed')
+    const explicitClip =
+      clipSpeeds.length === 1 &&
+      !keywords.some((intent) => intent.kind === 'edit' && intent.action.op === 'speed')
+        ? clipSpeeds[0]
+        : undefined
     // Long rambles: the plain literal asks the model dropped ("…and the ums") are kept;
     // what the request rules out ("don't change the song") is dropped; a "faster" is a
     // change of the speed now, whatever factor the model gave.
     // A one-clip speed with no clip named is the whole reel's ("slo mo").
-    const intents = speedOfNoClip(
+    const planned = speedOfNoClip(
       respectNegations(addMissedAsks(read, i.request), i.request),
       i.request,
-    ).map((x): ChatIntent =>
-      x.kind === 'edit' && x.action.op === 'speed'
-        ? { kind: 'edit', action: fixSpeedReading([x.action], i.request)[0]! }
-        : x,
-    )
+    ).flatMap((x): ChatIntent[] => {
+      if (x.kind === 'musicVolume' && volume && Math.sign(x.amount) !== Math.sign(volume.amount))
+        return [volume]
+      if (x.kind === 'edit' && x.action.op === 'speed') {
+        if (explicitClip)
+          return read.some(
+            (intent) => intent.kind === 'clipSpeed' && intent.index === explicitClip.index,
+          )
+            ? []
+            : [explicitClip]
+        return [{ kind: 'edit', action: fixSpeedReading([x.action], i.request)[0]! }]
+      }
+      return [x]
+    })
+    // If the rule reader and model agree on a clear direction, drop any opposing pacing
+    // the model added to that same request. The rest of the planned edits still apply.
+    const pace = new Set(keywords.map(paceDirection).filter(Boolean))
+    const intents =
+      pace.size === 1 && planned.some((intent) => pace.has(paceDirection(intent)))
+        ? planned.filter((intent) => !paceDirection(intent) || pace.has(paceDirection(intent)))
+        : planned
     const info = await i.llm.info?.()
     // An answer of "nothing I can do" is respected: these requests reached the model
     // because the keyword reading is doubtful ("make the first clip longer" must not
     // lengthen the whole reel). The keywords stay the fallback only for a broken answer.
-    if (intents.length || Array.isArray(raw))
+    if (intents.length || Array.isArray(raw)) {
+      // An explicit correction replaces the preceding turn even when the model only
+      // returned the corrected action and omitted the conversation instruction.
+      const correction = keywords[0]?.kind === 'correct' ? keywords[0] : undefined
+      const corrected =
+        correction && intents.length && !intents.some((intent) => intent.kind === 'correct')
+          ? [correction, ...intents].slice(0, MAX_CHAT_INTENTS)
+          : intents
       return {
-        intents,
+        intents: corrected,
         ranker: 'llm',
         tokensPerSecond: r.tokensPerSecond,
         ...(info ? { model: info.model } : {}),
         ms: ms(),
       }
+    }
   }
   return { intents: keywords, ranker: 'keywords', ms: ms() }
 }

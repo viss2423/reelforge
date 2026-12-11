@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import {
   EDIT_OPS,
+  isLocalizedCaptionCommand,
   MAX_EDIT_ACTIONS,
   normalizeActions,
   parseEditRequest,
@@ -456,7 +457,7 @@ const CLAUSES = /,|;|\.\s|\bthen\b|\band\b|\balso\b|\bplus\b/
 
 /** A numbered clip: "the second clip", "the 3rd shot", "the last one", "clip 2", "shot #3". */
 const CLIP_REF = new RegExp(
-  `\\b(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) (?:clip|shot|video|photo|picture|pic|image|scene|one)\\b` +
+  `\\b(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) (?:wal[ai] )?(?:clip|shot|video|photo|picture|pic|image|scene|one)\\b` +
     `|\\b(?:clip|shot|scene|video|photo|picture|pic|image) (?:number |#)?(\\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})\\b` +
     // A bare ordinal closing a clause ("remove the 2nd clip and slow down the 3rd").
     `|\\bthe (?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) *$`,
@@ -641,6 +642,7 @@ const controlOf = (q: string): ChatIntent | undefined => {
     .trim()
     .replace(ACK, '')
     .replace(/( (please|thanks|thank you|lol|haha|x+))+$/, '')
+    .replace(/^(undo|redo|revert) (?:kar\s*do|karo)(?: yaar)?$/, '$1')
     .replace(/[.!?,]+$/g, '')
     .trim()
   // A verdict before an undo ("that looks worse, go back") or a redo ("actually I liked
@@ -1158,6 +1160,7 @@ const motionAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: str
  * model gets the request then).
  */
 export function parseChatRequest(text: string): ChatIntent[] {
+  if (isLocalizedCaptionCommand(text)) return [{ kind: 'edit', action: { op: 'captions' } }]
   // "No, I meant the 2nd one" / "oops I meant brighter": the previous turn is undone first.
   const correction = correctionOf(text)
   if (correction) {
@@ -1289,8 +1292,28 @@ export function respectNegations(intents: readonly ChatIntent[], text: string): 
       if (!volume.some((ask) => ask.intent === name)) out.add(name)
   }
   for (const [re, names] of NEGATED) if (re.test(q)) for (const n of names) out.add(n)
-  if (!out.size) return [...intents]
-  return intents.filter((i) => !out.has(String(intentToRaw(i).intent)))
+  // Extending and changing the volume of one clip are unsupported by Chat. Protect that
+  // clip from an opposite trim or a mute guessed by the model.
+  const unsupported = new Set<string>()
+  for (const clause of q.split(CLAUSES)) {
+    const ref = clipRefOf(clause)
+    if (!ref) continue
+    if (/\b(?:extend|lengthen|make .*longer)\b/.test(ref.rest))
+      unsupported.add(`clipTrim:${ref.index}`)
+    if (
+      /\b(?:turn|dial|bring) (?:the |its )?(?:audio|volume|sound) (?:up|down)\b|\b(?:raise|lower|reduce|increase) (?:the |its )?(?:audio|volume|sound)\b/.test(
+        ref.rest,
+      )
+    )
+      unsupported.add(`clipMute:${ref.index}`)
+  }
+  if (!out.size && !unsupported.size) return [...intents]
+  return intents.filter(
+    (i) =>
+      !out.has(String(intentToRaw(i).intent)) &&
+      (!(i.kind === 'clipTrim' || i.kind === 'clipMute') ||
+        !unsupported.has(`${i.kind}:${i.index}`)),
+  )
 }
 
 /** `respectNegations` for Ask-to-edit actions. */
@@ -1356,11 +1379,16 @@ const musicVolumeAsks = (q: string): { raw: Array<Record<string, unknown>>; rest
   const louder = new RegExp(
     String.raw`\b(?:turn|bring|put|crank|pump)(?: the)? ${MUSIC_NOUN} up\b|\b(?:turn|crank|pump) up (?:the )?${MUSIC_NOUN}\b|\b(?:raise|boost|increase)(?: the)?(?: volume of the| level of the)? ${MUSIC_NOUN}(?: volume| level)?\b|\b${MUSIC_NOUN}(?: volume| level)?\b.*?\b(?:louder|(?:is|so|too|mad|super|kinda|way|really|bit) (?:quiet|soft|low)|crank it|pump it up)\b|\b(?:louder) ${MUSIC_NOUN}\b|\bcan'?t (?:really )?hear (?:the )?${MUSIC_NOUN}\b`,
   )
+  const hindiLevel = String.raw`\b(?:music|song|track|gaane|gane|gaana|gana) (?:ka|ki) (?:volume|awaaz|awaz) (?:thod[ai] |bahut )?`
+  const hindiQuieter = new RegExp(String.raw`${hindiLevel}(?:kam|kum) (?:kar\s*do|karo)\b`)
+  const hindiLouder = new RegExp(
+    String.raw`${hindiLevel}(?:tez|zyada|jyaada|badha) (?:kar\s*do|karo)\b`,
+  )
   const raw: Array<Record<string, unknown>> = []
   const left: string[] = []
   for (const clause of q.split(CLAUSES)) {
-    const down = quieter.test(clause)
-    const up = louder.test(clause)
+    const down = quieter.test(clause) || hindiQuieter.test(clause)
+    const up = louder.test(clause) || hindiLouder.test(clause)
     if (down !== up) {
       const amount = /\b(a (bit|little|touch|tad)|slightly)\b/.test(clause)
         ? 1
@@ -1424,7 +1452,7 @@ export function chatModelReason(
   if (!q.trim()) return text.trim() ? 'unread' : undefined
   if (!keywordIntents.length) return 'unread'
   // Conversation control ("undo that", "more") is always exact.
-  if (controlOf(q.trim())) return undefined
+  if (controlOf(q.trim()) || isLocalizedCaptionCommand(text)) return undefined
   // Not English (accents/other scripts, or common words of other languages typed in Latin
   // letters: Hinglish, Spanglish…): keyword hits there are accidental or partial.
   if (/[^\p{ASCII}]/u.test(q.replace(/[…–—]/g, '')) || FOREIGN.test(q)) return 'language'
