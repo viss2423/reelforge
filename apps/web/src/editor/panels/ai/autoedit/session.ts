@@ -120,8 +120,7 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
 
 /**
  * "Swap song": another of the suggested tracks replaces the music bed (never a second bed)
- * and the active edit is re-planned on its beats, in place of the Auto edit step. The moments,
- * style and seed stay; only the music and the timing that follows it change.
+ * and the variants are re-planned on its beats. The active one replaces the Auto edit step.
  */
 export const swapSong = (
   track: MusicTrack,
@@ -135,6 +134,23 @@ export const swapSong = (
     const plan = variant?.plan
     if (!s || !variant || !plan?.music || plan.music.clipId || !deps.music)
       throw new OpError('no_music', 'This edit has no library music to swap')
+    const ensureCurrentEdit = () => {
+      ctx.signal.throwIfAborted()
+      const { project, history, transaction } = store.getState()
+      if (
+        !project ||
+        project.id !== s.projectId ||
+        history.undoLabel !== AUTO_EDIT_LABEL ||
+        transaction
+      )
+        throw new OpError('edited', 'You edited after Auto edit: undo your changes first')
+      if (autoEditSessions.getState().session !== s)
+        throw new OpError(
+          'edited',
+          'The edit changed while the song was loading. Try swapping again.',
+        )
+    }
+    ensureCurrentEdit()
     const length = plan.creative?.target ?? variant.duration
     const imported = await deps.music.import(track, ctx.signal, length)
     let asset = imported.asset
@@ -149,39 +165,41 @@ export const swapSong = (
         if (ctx.signal.aborted) throw err
       }
     }
-    const { project, history } = store.getState()
-    if (!project || project.id !== s.projectId || history.undoLabel !== AUTO_EDIT_LABEL)
-      throw new OpError('edited', 'You edited after Auto edit: undo your changes first')
-    const start = imported.section?.start ?? track.startAt
-    const music = {
-      ...plan.music,
-      asset,
-      beats,
-      ...(imported.downbeats?.length ? { downbeats: imported.downbeats } : {}),
-    }
-    if (!imported.downbeats?.length) delete music.downbeats
-    // "From the beginning" stays; otherwise the new song enters on its own drop.
-    if (plan.music.in !== 0) {
+    ensureCurrentEdit()
+    const start = s.result.musicStart === 'start' ? 0 : (imported.section?.start ?? track.startAt)
+    const variants = s.result.variants.map((v) => {
+      if (!v.plan.music) return v
+      const music = { ...v.plan.music, asset, beats }
+      if (imported.downbeats?.length) music.downbeats = imported.downbeats
+      else delete music.downbeats
       if (start !== undefined) music.in = start
       else delete music.in
-    }
-    const creative = plan.creative ? { ...plan.creative } : undefined
-    if (creative) {
-      if (energy) creative.energy = energy
-      else delete creative.energy
-    }
-    const next = {
-      ...variant,
-      plan: { ...plan, music, ...(creative ? { creative } : {}) },
-    }
-    store.getState().undo()
+      const creative = v.plan.creative ? { ...v.plan.creative } : undefined
+      if (creative) {
+        if (energy) creative.energy = energy
+        else delete creative.energy
+      }
+      return { ...v, plan: { ...v.plan, music, ...(creative ? { creative } : {}) } }
+    })
     const result: AutoEditResult = {
       ...s.result,
       assets: { ...s.result.assets, [asset.id]: asset },
-      music: { title: track.title, id: track.id, imported: true },
-      variants: s.result.variants.map((v, i) => (i === s.active ? next : v)),
+      music: {
+        title: track.title,
+        id: track.id,
+        imported: true,
+        ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
+      },
+      variants,
     }
-    const stats = applyAutoEdit(store, result, next)
+    store.getState().undo()
+    let stats
+    try {
+      stats = applyAutoEdit(store, result, variants[s.active]!)
+    } catch (err) {
+      store.getState().redo()
+      throw err
+    }
     autoEditSessions.setState({ session: { ...s, result } })
     return {
       kind: 'done',
