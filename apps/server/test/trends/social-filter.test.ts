@@ -58,11 +58,18 @@ const NEWS = [
 const texts = (items: ReturnType<typeof extractDetailed>['signals']) => items.map((s) => s.text)
 
 describe('social-only sources', () => {
-  it('Instagram, TikTok and X lead; generic news sources are gone; other platforms opt in', () => {
+  it('registers only the supported social sources and sound charts', () => {
     const ids = ALL_SOURCES.map((s) => s.id)
-    for (const gone of ['google-trends', 'google-news', 'wikipedia', 'bluesky', 'mastodon'])
-      expect(ids).not.toContain(gone)
-    expect(ids.slice(0, 2)).toEqual(['instagram-roundup', 'tiktok-roundup'])
+    expect(ids).toEqual([
+      'instagram-roundup',
+      'tiktok-roundup',
+      'instagram',
+      'x-api',
+      'kworb',
+      'apple-music',
+      'deezer',
+      'lastfm',
+    ])
     // On by default without keys: the two roundups and the music charts (sounds only).
     const onByDefault = ALL_SOURCES.filter((s) => !s.optIn && !s.disabledReason({ keys: {} }))
     expect(onByDefault.map((s) => s.id)).toEqual([
@@ -72,11 +79,6 @@ describe('social-only sources', () => {
       'apple-music',
       'deezer',
     ])
-    for (const id of ['youtube', 'reddit', 'pinterest'])
-      expect(ALL_SOURCES.find((s) => s.id === id)).toMatchObject({
-        optIn: true,
-        terms: expect.stringMatching(/Instagram, TikTok and X/),
-      })
   })
 
   it('TikTok roundup: formats, sounds, moments and hashtags from the weekly post', async () => {

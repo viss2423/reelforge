@@ -416,6 +416,7 @@ const engine = async (over: { llm?: LlmPort; now?: Date } = {}) => {
         { code: 'US', weight: 0.2 },
       ],
       hour: 4,
+      xBearerToken: 'test-token',
       publish: undefined,
       publishMode: 'pr',
     },
@@ -508,7 +509,7 @@ describe('freshness loop', () => {
     try {
       const signal = new AbortController().signal
       await t.service.tick(signal)
-      // Off by default: nothing is requested from sources whose terms forbid automated reading.
+      // Nothing is requested from sources whose terms forbid automated reading.
       expect(t.calls.some((u) => /tokchart|trends24|shazam/.test(u))).toBe(false)
       const before = t.service.summary()
       // The Instagram roundup is on by default and tags its sounds.
@@ -518,28 +519,20 @@ describe('freshness loop', () => {
       expect(roundup.items).toBeGreaterThan(10)
       expect(Date.parse(roundup.checkedAt!)).toBe(t.clock.now.getTime())
 
-      t.service.setSettings({ enabledOptIn: ['tiktok-songs', 'x-trends'] })
+      t.service.setSettings({ enabledOptIn: ['tokchart', 'x-trends', 'youtube', 'x-api'] })
       await t.service.tick(signal)
-      // TikTok songs for the countries Tokchart charts (GB, US; no Irish chart).
-      expect(
-        t.calls.filter((u) => u.includes('tokchart.com')).map((u) => u.split('/').at(-1)),
-      ).toEqual(['uk', 'united-states'])
-      expect(t.calls.filter((u) => u.includes('trends24.in'))).toHaveLength(3)
+      expect(t.calls.some((u) => /tokchart|trends24|shazam|googleapis/.test(u))).toBe(false)
+      expect(t.calls.filter((u) => u.includes('api.x.com'))).toHaveLength(3)
       const after = t.service.summary()
-      const babydoll = after.sounds.find((s) => s.title.toLowerCase() === 'babydoll')
-      expect(babydoll?.platforms).toContain('tiktok')
-      expect(after.sources.find((s) => s.id === 'tiktok-songs')).toMatchObject({
+      expect(after.settings.enabledOptIn).toEqual(['x-api'])
+      expect(after.sources.find((s) => s.id === 'x-api')).toMatchObject({
         state: 'ok',
-        regions: ['GB', 'US'],
+        regions: ['IE', 'GB', 'US'],
       })
-      expect(after.sources.find((s) => s.id === 'x-trends')).toMatchObject({ state: 'ok' })
-      // The recorded X trends (Irish politics, football, names in the news) are all news:
-      // none of it reaches the feed.
-      expect([...after.topics, ...after.rising].some((x) => x.platforms?.includes('x'))).toBe(false)
-      const fromX = t.service.state.filtered!.filter((f) => f.source === 'x-trends')
-      expect(fromX.map((f) => f.text)).toEqual(expect.arrayContaining(['the minister']))
-      expect(after.topics.some((x) => /minister|arsenal|far right/.test(x.text))).toBe(false)
-      expect(after.credits.map((c) => c.url)).toContain('https://tokchart.com/')
+      expect(t.service.state.signals.find((s) => s.text === 'grwm')?.platforms).toContain('x')
+      expect(
+        t.service.state.filtered?.some((f) => f.source === 'x-api' && f.text === 'hozier'),
+      ).toBe(true)
     } finally {
       await t.cleanup()
     }
