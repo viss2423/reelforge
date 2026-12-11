@@ -30,9 +30,11 @@ describe('chat prompt reel state', () => {
       context: { texts: ['Hi'], selected: 2 },
     })
     expect(ok.context).toMatchObject({ texts: ['Hi'], selected: 2 })
-    expect(() => AssistantPayloadSchema.parse({ request: 'x', context: { selected: 0 } })).toThrow()
+    expect(() => AssistantPayloadSchema.parse({ request: 'x', context: { selected: 0 } })).toThrow(
+      /selected/,
+    )
     expect(() =>
       AssistantPayloadSchema.parse({ request: 'x', context: { texts: Array(21).fill('a') } }),
-    ).toThrow()
+    ).toThrow(/texts/)
   })
 })
