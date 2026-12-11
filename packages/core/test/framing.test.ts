@@ -426,6 +426,8 @@ describe('edit styles are clearly different', () => {
     expect(all.hype.hook.fontFamily).toBe('Anton')
     expect(all.hype.hook.uppercase).toBe(true)
     expect(all.aesthetic.hook.italic).toBe(true)
+    expect(all.aesthetic.hook.strokeColor).toBe('#000000')
+    expect(all.aesthetic.hook.strokeWidth).toBeGreaterThan(0)
     expect(all.minimal.hook.fontSize).toBeLessThan(all.hype.hook.fontSize)
     expect(all.retro.grade.grain).toBeGreaterThan(0)
     expect(all.retro.grade.temperature).toBeGreaterThan(0)
@@ -462,6 +464,34 @@ describe('edit styles are clearly different', () => {
       expect(s.grade.sharpen ?? 0, `${id} sharpen`).toBeLessThanOrEqual(10)
       expect(s.grade.contrast ?? 0, `${id} contrast`).toBeLessThanOrEqual(12)
       expect(s.grade.saturation ?? 0, `${id} saturation`).toBeLessThanOrEqual(6)
+    }
+  })
+
+  it('keeps white dips out of Aesthetic even when a trending pack recommends one', () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const r = reel()
+      const plan = planFor(r, 'aesthetic', seed)
+      plan.transition = { type: 'fadewhite', duration: 400_000, every: 1 }
+      const stats = assembleAutoEdit(r.p, plan, r.assets)
+      expect(stats.transitions).toBeGreaterThan(0)
+      for (const { clip } of mainTrackLayout(r.p))
+        expect(clip.transitionIn?.type, `seed ${seed}`).not.toBe('fadewhite')
+    }
+  })
+
+  it('fades secondary lines without inheriting the hook’s scale animations', () => {
+    const r = reel()
+    const plan = planFor(r, 'hype', 1)
+    const animationIn = { ref: 'trending-2026-11/slam', duration: 400_000 }
+    const animationOut = { ref: 'trending-2026-11/zoom-blast-out', duration: 300_000 }
+    plan.hookText = { ...plan.hookText!, animationIn, animationOut }
+    assembleAutoEdit(r.p, plan, r.assets)
+    const texts = textSpans(r.p).map((span) => span.clip)
+    expect(texts.length).toBeGreaterThan(1)
+    expect(texts[0]).toMatchObject({ animationIn, animationOut })
+    for (const clip of texts.slice(1)) {
+      expect(clip.animationIn).toEqual({ ref: 'essentials/fade-in', duration: 160_000 })
+      expect(clip.animationOut).toEqual({ ref: 'essentials/fade-out', duration: 160_000 })
     }
   })
 

@@ -289,7 +289,7 @@ export function subjectRects(
       // A margin, mostly on top: saliency boxes (±1.6 σ of the mass) tend to clip a head.
       if (r) {
         const h = r.y1 - r.y0
-        out.push({ x0: r.x0 - 24, x1: r.x1 + 24, y0: r.y0 - Math.max(40, h * 0.18), y1: r.y1 + 24 })
+        out.push({ x0: r.x0 - 24, x1: r.x1 + 24, y0: r.y0 - Math.max(50, h * 0.23), y1: r.y1 + 24 })
       }
       // The core counts twice more: text may cross a body, never a face.
       const c = core && subjectRect(e.clip, asset, t - e.start, core)

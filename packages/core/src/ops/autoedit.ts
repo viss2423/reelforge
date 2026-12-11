@@ -181,6 +181,7 @@ const HOOK_Y = 480
 const SPEECH_END_Y = 640
 /** Smallest cap height (canvas px) of kicker / ending lines: reads on a 6.5" phone. */
 const SECONDARY_MIN_CAP = 44
+const SECONDARY_FADE = 160_000
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -559,9 +560,10 @@ export function assembleAutoEdit(
             shadowBlur: 0,
             shadowY: 0,
           }
-        : t.shadowOnly
+        : t.softShadow
           ? {
-              strokeWidth: 0,
+              strokeColor: '#000000',
+              strokeWidth: 3,
               shadowColor: '#000000B3',
               shadowBlur: 14,
               shadowX: 0,
@@ -570,10 +572,9 @@ export function assembleAutoEdit(
           : {}),
     }
     const merged: Partial<TextStyle> = { ...base, ...own }
-    // A style with its own type sets it on the photo, not in the preset's box.
     // A style with its own type sets it on the photo, not in the preset's box: light text
     // (the preset's dark box text would otherwise come back boxed).
-    if (!t.box && (t.font || t.shadowOnly) && base.backgroundColor) {
+    if (!t.box && (t.font || t.softShadow) && base.backgroundColor) {
       delete merged.backgroundColor
       merged.color = t.color ?? '#FFFFFF'
     }
@@ -623,16 +624,18 @@ export function assembleAutoEdit(
     const avoid = subjectRects(p, assets, clip.start, clip.start + clip.duration, creative?.focus)
     clip.transform.y.value = chooseTextY(b.width, b.height, avoid, prefer, captionBand)
   }
-  const animate = (clip: TextClip): void => {
+  const animate = (clip: TextClip, secondary = false): void => {
+    // Keep the hook's entrance, but leave short secondary lines at their readable size.
+    const limit = Math.min(Math.floor(clip.duration / 2), secondary ? SECONDARY_FADE : Infinity)
     if (h?.animationIn)
       clip.animationIn = {
-        ...h.animationIn,
-        duration: Math.min(h.animationIn.duration, Math.floor(clip.duration / 2)),
+        ref: secondary ? 'essentials/fade-in' : h.animationIn.ref,
+        duration: Math.min(h.animationIn.duration, limit),
       }
     if (h?.animationOut)
       clip.animationOut = {
-        ...h.animationOut,
-        duration: Math.min(h.animationOut.duration, Math.floor(clip.duration / 2)),
+        ref: secondary ? 'essentials/fade-out' : h.animationOut.ref,
+        duration: Math.min(h.animationOut.duration, limit),
       }
   }
   if (hookLine) {
@@ -674,7 +677,7 @@ export function assembleAutoEdit(
         creative.ending === false ? undefined : creative.ending?.trim() || rng.pick(style.endings),
       typeset,
       placeY,
-      animate,
+      animate: (clip) => animate(clip, true),
       presetRef: h?.presetRef,
       origin: generated,
     })
@@ -936,7 +939,6 @@ const FEELS: Readonly<Record<EditStyle['transitions']['feel'], readonly Transiti
   soft: [
     'fade',
     'fadeblack',
-    'fadewhite',
     'dissolve',
     'hblur',
     'smoothup',
