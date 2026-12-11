@@ -54,6 +54,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   pinterest: 'Pinterest',
   instagram: 'Instagram audio',
   'instagram-roundup': 'Instagram Reels roundup',
+  'tiktok-roundup': 'TikTok trends roundup',
   'tiktok-songs': 'TikTok songs',
   'tiktok-hashtags': 'TikTok hashtags',
   shazam: 'Shazam',

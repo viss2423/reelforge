@@ -213,7 +213,10 @@ describe('platforms', () => {
         },
         { source: 'kworb', items: [{ kind: 'sound', title: 'Other Song', weight: 1 }] },
         { source: 'tiktok-hashtags', items: [{ kind: 'post', title: '#photodump', weight: 1 }] },
-        { source: 'x-trends', items: [{ kind: 'topic', title: 'late late toy show', weight: 1 }] },
+        {
+          source: 'x-trends',
+          items: [{ kind: 'topic', title: 'toy show outfit challenge', weight: 1 }],
+        },
       ],
       NOW,
     )
@@ -225,7 +228,7 @@ describe('platforms', () => {
     })
     expect(by('sound', 'other song')!.platforms).toBeUndefined()
     expect(by('hashtag', 'photodump')!.platforms).toEqual(['tiktok'])
-    expect(by('topic', 'late late toy show')!.platforms).toEqual(['x'])
+    expect(by('topic', 'toy show outfit challenge')!.platforms).toEqual(['x'])
     expect(by('format', 'outfit transition')).toMatchObject({ platforms: ['instagram'] })
   })
 

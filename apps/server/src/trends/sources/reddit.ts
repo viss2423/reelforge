@@ -5,6 +5,7 @@
  * REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET (free tier 100 requests/min; we make ~6 a day).
  */
 import type { SourceItem, TrendSource } from '../types.ts'
+import { OTHER_PLATFORM_TERMS } from './platforms.ts'
 
 export const SUBREDDITS = [
   'NewTubers',
@@ -33,6 +34,8 @@ export const parseRedditListing = (json: string): SourceItem[] => {
 
 export const reddit: TrendSource = {
   id: 'reddit',
+  optIn: true,
+  terms: OTHER_PLATFORM_TERMS,
   name: 'Reddit creator communities',
   ttlMs: 3 * 3_600_000,
   regional: false,
