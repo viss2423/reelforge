@@ -224,6 +224,21 @@ running, throughput was 10.2 prompt / 1.5 generation tokens/s for Qwen, 20.7 / 3
 Granite 3B and 16.9 / 2.6 for Ministral 8B. That run did not use MTP speculation. It
 measures the CPU fallback under load. The Radeon 780M remains the recommended device.
 
+Streaming the production Chat schema on the eight-thread Dell CPU gave these times
+in seconds. Each model first processed the full instruction prompt, then reused it
+when answering the second request. Model load completed before the first request.
+
+| GGUF           | Model load | Initial first token / total | Cached first token / total | Parsed JSON |
+| -------------- | ---------- | --------------------------- | -------------------------- | ----------- |
+| Qwen3.5-4B-MTP | 3.2        | 23.1 / 25.5                 | 1.1 / 3.5                  | 2/2         |
+| Granite 4.2 3B | 3.0        | 22.3 / 29.4                 | 0.5 / 2.9                  | 2/2         |
+| Ministral 3 8B | 7.4        | 53.5 / 61.5                 | 1.0 / 6.1                  | 2/2         |
+
+Qwen returned only the requested intent in both samples. Granite added a shortening step
+to the English request, and Ministral added a music change. The cached request asked to
+darken the reel in Spanish. A cold CPU prompt can take substantially longer than a
+cached request, so the production planner keeps the rule path for common requests.
+
 ## Switching models
 
 ```

@@ -75,12 +75,18 @@ const llm = createLlm({
 })
 // Per call: prompt tokens actually processed (the cached system prompt excluded) and
 // generated tokens, so the latency on another GPU follows from its pp / tg speeds.
-const tokens: { prompt: number; out: number; ms: number }[] = []
+const tokens: { prompt: number; out: number }[] = []
+let modelRequests = 0
 {
   const inner = llm.complete.bind(llm)
   llm.complete = async (req) => {
-    const r = await inner(req)
-    tokens.push({ prompt: r.promptTokens ?? 0, out: r.completionTokens ?? 0, ms: r.ms ?? 0 })
+    modelRequests++
+    const timeout = AbortSignal.timeout(180_000)
+    const r = await inner({
+      ...req,
+      signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout,
+    })
+    tokens.push({ prompt: r.promptTokens ?? 0, out: r.completionTokens ?? 0 })
     return r
   }
 }
@@ -118,32 +124,39 @@ const categories = new Map<string, { ok: number; n: number }>()
 let keywordAlone = 0
 let keywordAloneBad = 0
 for (const c of corpus) {
-  // oxlint-disable-next-line no-await-in-loop
   // "That one" is resolved against the previous request, as the editor does.
   const q = chatRequestFor(c)
   const turn = c.previous ? { ...context, previous: c.previous } : context
-  const r = ask
-    ? await planEdit({ request: q, context, llm }).then((p) => ({ ...p, intents: [] }))
-    : await planChat({ request: q, context: turn, llm })
-  const got = ask && 'actions' in r ? r.actions.map((a) => a.op) : names(r.intents)
+  // oxlint-disable-next-line no-await-in-loop
+  const r = await (
+    ask
+      ? planEdit({ request: q, context, llm }).then((p) => ({ ...p, intents: [] }))
+      : planChat({ request: q, context: turn, llm })
+  ).catch((err: unknown) => {
+    console.error(`Model error for ${JSON.stringify(c.q)}: ${String(err)}`)
+    return undefined
+  })
+  const got = r ? ('actions' in r ? r.actions.map((a) => a.op) : names(r.intents)) : []
   const keywords = ask
     ? parseEditRequest(q).map((action): ChatIntent => ({ kind: 'edit', action }))
     : parseChatRequest(q)
   // Old routing: any keyword hit answered alone.
   const old = keywords.length ? names(keywords) : got
-  const pass = correct(c, got)
-  const passOld = correct(c, old)
+  const pass = r !== undefined && correct(c, got)
+  const passOld = (r !== undefined || keywords.length > 0) && correct(c, old)
   ok += Number(pass)
   okOld += Number(passOld)
   const cat = categories.get(c.category) ?? { ok: 0, n: 0 }
   categories.set(c.category, { ok: cat.ok + Number(pass), n: cat.n + 1 })
-  if (r.ranker === 'keywords' && keywords.length) {
+  if (r?.ranker === 'keywords' && keywords.length) {
     keywordAlone++
     keywordAloneBad += Number(!pass)
   }
-  if (r.ranker === 'llm') ms.push(r.ms)
+  if (r?.ranker === 'llm') ms.push(r.ms)
+  const ranker =
+    r?.ranker === 'llm' ? `llm:${chatModelReason(q, keywords) ?? ''}` : (r?.ranker ?? 'error')
   console.log(
-    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${(r.ranker === 'llm' ? `llm:${chatModelReason(q, keywords) ?? ''}` : r.ranker).padEnd(14)} ${String(r.ms).padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
+    `${pass ? 'ok ' : 'BAD'} ${passOld ? 'ok ' : 'BAD'} ${c.category.padEnd(8)} ${ranker.padEnd(14)} ${String(r?.ms ?? '-').padStart(5)} ms  ${JSON.stringify(c.q).padEnd(50)} → ${got.join(', ') || '(none)'}`,
   )
 }
 ms.sort((a, b) => a - b)
@@ -161,11 +174,16 @@ if (corpus.length)
       oldRouting: `${okOld}/${corpus.length}`,
       keywordsAlone: `${keywordAlone - keywordAloneBad}/${keywordAlone} right`,
       modelCalls: ms.length,
+      modelRequests,
+      completedModelRequests: tokens.length,
       medianMs: ms[Math.floor(ms.length / 2)] ?? 0,
       // Warm calls only (the first one loads the model and fills the prompt cache).
       medianPromptTokens: mid(tokens.slice(1).map((t) => t.prompt)),
       medianOutTokens: mid(tokens.slice(1).map((t) => t.out)),
-      p90OutTokens: mid(tokens.slice(1).map((t) => t.out), 0.9),
+      p90OutTokens: mid(
+        tokens.slice(1).map((t) => t.out),
+        0.9,
+      ),
       ...(categories.size > 1
         ? { byCategory: Object.fromEntries([...categories].map(([k, v]) => [k, `${v.ok}/${v.n}`])) }
         : {}),
