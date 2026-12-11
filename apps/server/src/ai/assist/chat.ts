@@ -176,13 +176,10 @@ export interface ChatPlanInput {
   signal?: AbortSignal
 }
 
-/** A positive direction makes the whole reel more energetic, a negative one more relaxed. */
-const paceDirection = (intent: ChatIntent): number => {
-  if (intent.kind !== 'look') return 0
-  if (intent.look === 'energetic') return Math.sign(intent.amount)
-  if (intent.look === 'calm') return -Math.sign(intent.amount)
-  return 0
-}
+const pacingLook = (intent: ChatIntent): 'energetic' | 'calm' | undefined =>
+  intent.kind === 'look' && (intent.look === 'energetic' || intent.look === 'calm')
+    ? intent.look
+    : undefined
 
 /**
  * Keyword parser for plain asks; the model for anything the parser does not read with
@@ -206,6 +203,7 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
     })
     const raw = (r.json as { intents?: unknown } | undefined)?.intents
     const read = normalizeIntents(raw)
+    const correction = keywords[0]?.kind === 'correct' ? keywords[0] : undefined
     const volume = keywords.find((intent) => intent.kind === 'musicVolume')
     const clipSpeeds = keywords.filter((intent) => intent.kind === 'clipSpeed')
     const explicitClip =
@@ -223,6 +221,7 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
     ).flatMap((x): ChatIntent[] => {
       if (x.kind === 'musicVolume' && volume && Math.sign(x.amount) !== Math.sign(volume.amount))
         return [volume]
+      if (x.kind === 'clipSpeed' && correction && explicitClip) return [explicitClip]
       if (x.kind === 'edit' && x.action.op === 'speed') {
         if (explicitClip)
           return read.some(
@@ -234,12 +233,16 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
       }
       return [x]
     })
-    // If the rule reader and model agree on a clear direction, drop any opposing pacing
-    // the model added to that same request. The rest of the planned edits still apply.
-    const pace = new Set(keywords.map(paceDirection).filter(Boolean))
+    // If the rule reader and model agree on a single pacing look, do not also apply the
+    // other look. Applying a second preset changes more than the requested pacing.
+    const pace = new Set(keywords.map(pacingLook).filter((look) => look !== undefined))
+    const [requestedPace] = pace
     const intents =
-      pace.size === 1 && planned.some((intent) => pace.has(paceDirection(intent)))
-        ? planned.filter((intent) => !paceDirection(intent) || pace.has(paceDirection(intent)))
+      pace.size === 1 && planned.some((intent) => pacingLook(intent) === requestedPace)
+        ? planned.filter((intent) => {
+            const look = pacingLook(intent)
+            return look === undefined || look === requestedPace
+          })
         : planned
     const info = await i.llm.info?.()
     // An answer of "nothing I can do" is respected: these requests reached the model
@@ -248,7 +251,6 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
     if (intents.length || Array.isArray(raw)) {
       // An explicit correction replaces the preceding turn even when the model only
       // returned the corrected action and omitted the conversation instruction.
-      const correction = keywords[0]?.kind === 'correct' ? keywords[0] : undefined
       const corrected =
         correction && intents.length && !intents.some((intent) => intent.kind === 'correct')
           ? [correction, ...intents].slice(0, MAX_CHAT_INTENTS)
