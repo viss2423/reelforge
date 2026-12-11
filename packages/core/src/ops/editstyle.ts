@@ -107,8 +107,8 @@ export interface EditStyle {
     color?: string
     /** A solid box behind the text (the platform-native "classic" text look). */
     box?: { color: string; text: string }
-    /** Clean shadow instead of an outline. */
-    shadowOnly?: boolean
+    /** Soft shadow with a thin outline for contrast on bright footage. */
+    softShadow?: boolean
     /** Preferred centre heights (canvas px) of the hook, kicker lines and the ending. */
     hookY: number
     lineY: number
@@ -482,7 +482,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
       font: 'Playfair Display',
       italic: true,
       letterSpacing: 1,
-      shadowOnly: true,
+      softShadow: true,
       hookY: 860,
       lineY: 1240,
       endY: 960,
@@ -594,7 +594,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
       case: 'lower',
       font: 'Inter',
       fontWeight: 600,
-      shadowOnly: true,
+      softShadow: true,
       hookY: 1320,
       lineY: 1320,
       endY: 1320,
