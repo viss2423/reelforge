@@ -147,6 +147,14 @@ describe('planChat', () => {
     expect(explicit.intents).toEqual([{ kind: 'musicVolume', amount: -1 }])
   })
 
+  it.each([
+    ['do not remove the music', 'music'],
+    ['do not remove the zoom', 'remove_zoom'],
+  ] as const)('keeps existing edits when asked to %s', async (request, intent) => {
+    const { llm } = fakeLlm(() => ({ intents: [{ intent, clip: 0, number: 0, text: '' }] }))
+    expect((await planChat({ request, context, llm })).intents).toEqual([])
+  })
+
   it.each([1, -1])('drops an unsolicited second pacing look with amount %s', async (amount) => {
     const { llm, calls } = fakeLlm(() => ({
       intents: [
