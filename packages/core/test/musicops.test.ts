@@ -236,6 +236,22 @@ describe('retimeToBeats / swapMusic keep the edit on the new song', () => {
     expect(musicClips(p)).toHaveLength(1)
   })
 
+  it('clears the old beat grid when the new song has no beat analysis', () => {
+    const { p, assets } = projectWithMain([sec(3), sec(3)])
+    const previous = song(120)
+    const next = song(97)
+    delete next.beats
+    assets[previous.id] = previous
+    assets[next.id] = next
+    insertMusicClip(p, { asset: previous })
+    p.markers.push({ id: 'manual', kind: 'user', t: sec(1) })
+    expect(p.markers.some((m) => m.kind === 'beat')).toBe(true)
+
+    swapMusic(p, { asset: next, assets })
+
+    expect(p.markers.map((m) => m.id)).toEqual(['manual'])
+  })
+
   it('swapMusic keeps volume and ducking and puts cuts on the new beats (timeline)', () => {
     const { p, assets } = projectWithMain([sec(2.7), sec(3.3), sec(2.2)])
     const a = song(120)

@@ -194,7 +194,7 @@ export function insertMusicClip(p: Project, args: InsertMusicArgs): AudioClipT {
   start = Math.round(start)
   const duration = Math.round(Math.min(wanted, total - start))
 
-  if (args.replaceExisting ?? true) removeMusic(p)
+  if (args.replaceExisting ?? true) removeMusic(p, { markers: args.markers ?? true })
 
   const beats = args.beats ?? asset.beats ?? []
   const downbeats = args.downbeats ?? asset.music?.downbeats ?? []
