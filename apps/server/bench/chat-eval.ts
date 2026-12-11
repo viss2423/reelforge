@@ -24,7 +24,7 @@
  *
  * Env: DATA (default ~/.reelforge), SERVER + MODEL (override discovery), CORPUS (plain |
  * hard | all, default plain), SURFACE (chat | ask), ONLY (substring filter on the request),
- * LOG (1 | only).
+ * ONLY_REGEX (regular expression filter on the request), LOG (1 | only).
  */
 import { existsSync } from 'node:fs'
 import os from 'node:os'
@@ -100,6 +100,7 @@ let okOld = 0
 const ms: number[] = []
 const which = env.CORPUS ?? 'plain'
 const ask = env.SURFACE === 'ask'
+const selection = env.ONLY_REGEX ? new RegExp(env.ONLY_REGEX, 'u') : undefined
 const isOp = (n: string) => (EDIT_OPS as readonly string[]).includes(n)
 const plain = CHAT_CORPUS.map((c) => ({ ...c, category: 'plain' }))
 const corpus = (
@@ -112,6 +113,7 @@ const corpus = (
         : plain
 )
   .filter((c) => !env.ONLY || c.q.includes(env.ONLY))
+  .filter((c) => !selection || selection.test(c.q))
   // The Ask bar only has the edit operations: the cases about those, and the impossible ones.
   .filter(
     (c) =>
