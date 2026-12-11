@@ -284,7 +284,19 @@ test.describe('Reel chat', () => {
   test('Auto edit result → "Change something?" opens the chat', async ({ page }) => {
     const mock = await mockApi(page, {
       projects: { [PROJECT_ID]: project(PROJECT_ID, ['a1', 'a2']) },
-      assets: [video('a1'), video('a2')],
+      assets: [
+        video('a1'),
+        Asset.parse({
+          ...video('a2'),
+          hasAudio: true,
+          transcript: ['Winter', 'in', 'Goa'].map((text, index) => ({
+            text,
+            start: sec(2.1 + index * 0.2),
+            end: sec(2.25 + index * 0.2),
+            confidence: 1,
+          })),
+        }),
+      ],
     })
     await page.goto(`/p/${PROJECT_ID}`)
     await dockTool(page, 'ai').click()
@@ -306,6 +318,7 @@ test.describe('Reel chat', () => {
       await page.getByTestId('chat-input').fill(request)
       await page.getByTestId('chat-send').click()
     }
+    await expect.poll(() => opening()[0]?.text).toMatch(/winter\s+in\s+goa/i)
     await ask('add a title saying Goa diaries')
     await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Goa diaries'])
     const title = opening()[0]!
