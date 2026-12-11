@@ -47,6 +47,7 @@ export const PLAN_SYSTEM = [
   `- translate: translate captions; text = language code (${Object.keys(LANGUAGES).join(', ')}).`,
   '- speed: playback speed of the whole video; number = factor such as 2 (2x) or 0.5 (half speed); text = "relative" when the request asks for faster / slower than now (number = how many times: 1.25 faster, 0.8 slower).',
   'Rules: a complaint names the problem, return the fix ("too many pauses" → silences); respect negations; the request may be in any language or a mix, typed fast on a phone: read typos, texting slang and emoji as meant; questions and polite wishes are requests.',
+  'Praise or a request to leave something as it is does not ask for an edit. "The music sounds amazing, leave it as is" asks for no operation. Use beats only if the creator asks to cut or sync to the music.',
   'If the request is about something these operations cannot do (caption size, font or colour, one clip only, volume, stickers, transitions, posting, writing a post caption), return none rather than a guess.',
   `Use only the operations the request asks for, never extra ones. Return 1 to ${MAX_EDIT_ACTIONS} operations. If nothing fits, return none.`,
   'Examples:',

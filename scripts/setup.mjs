@@ -35,7 +35,12 @@ import {
 import { MATTE_MODELS } from './lib/matte.ts'
 import { readFile, writeFile } from 'node:fs/promises'
 import { formatBytes, formatTable } from './lib/progress.ts'
-import { HOST_PROFILE_FILE, nominalRamGb, probeLlamaDevices } from './lib/hardware.ts'
+import {
+  activeModelWasAuto,
+  HOST_PROFILE_FILE,
+  nominalRamGb,
+  probeLlamaDevices,
+} from './lib/hardware.ts'
 import {
   chooseLlmModel,
   DEFAULT_LLM_MODEL,
@@ -59,6 +64,10 @@ Options:
                          16 GB (shared-memory iGPU) hosts, qwen3.5-9b with a >= 8 GB
                          discrete GPU or >= 32 GB RAM, qwen3.5-2b on <= 8 GB
                          Available: ${LLM_MODELS.map((m) => m.id).join(', ')}
+                         An automatic pick follows a changed recommendation on re-runs; a
+                         model chosen with --llm-model (or found installed) is kept.
+  --llm-only             Only the llama.cpp runtime and the AI model (the updater runs this
+                         after each deploy, so a new default model is downloaded)
   --force                Re-download everything, ignoring verified local copies
   --cpu-only             Never pick a GPU build of whisper.cpp
   --whisper-build <b>    Force a whisper.cpp build: cpu | blas | cuda | vulkan
@@ -74,6 +83,7 @@ const { values: args } = parseArgs({
     'cpu-only': { type: 'boolean', default: false },
     'whisper-build': { type: 'string' },
     'llm-model': { type: 'string' },
+    'llm-only': { type: 'boolean', default: false },
     data: { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
   },
@@ -149,9 +159,11 @@ const log = (msg) => process.stderr.write(`${msg}\n`)
 
 log(`ReelForge setup → ${dataDir}\n`)
 
+const llmOnly = args['llm-only']
+
 // 1. Prerequisites
 const node = checkNode()
-const ffmpegChecks = await checkFfmpeg()
+const ffmpegChecks = llmOnly ? [] : await checkFfmpeg()
 for (const c of [node, ...ffmpegChecks]) {
   summary.push({
     item: c.name,
@@ -200,23 +212,26 @@ const fetchPinned = (file) => async () => {
 
 try {
   // 2. whisper.cpp
-  await step('whisper.cpp', true, async () => {
-    const r = await installWhisper({
-      dataDir,
-      cpuOnly: args['cpu-only'],
-      force: args.force,
-      signal: controller.signal,
-      ...(args['whisper-build'] ? { build: args['whisper-build'] } : {}),
+  if (!llmOnly)
+    await step('whisper.cpp', true, async () => {
+      const r = await installWhisper({
+        dataDir,
+        cpuOnly: args['cpu-only'],
+        force: args.force,
+        signal: controller.signal,
+        ...(args['whisper-build'] ? { build: args['whisper-build'] } : {}),
+      })
+      if (r.build && r.reason) {
+        profile.whisper = { build: r.build, reason: r.reason }
+        log(`whisper.cpp: ${r.reason}`)
+      }
+      return r
     })
-    if (r.build && r.reason) {
-      profile.whisper = { build: r.build, reason: r.reason }
-      log(`whisper.cpp: ${r.reason}`)
-    }
-    return r
-  })
 
   // 3. Models
-  if (args['skip-models']) {
+  if (llmOnly) {
+    // The updater's run: only the assistant below.
+  } else if (args['skip-models']) {
     summary.push({
       item: 'models',
       status: 'skipped',
@@ -237,7 +252,7 @@ try {
 
   // 4. Local AI assistant (optional: features fall back or explain what is missing).
   if (llmModelId !== 'none' && !args['skip-models']) {
-    await step('llama.cpp', false, () =>
+    await step('llama.cpp', llmOnly, () =>
       installLlamaCpp({ dataDir, force: args.force, signal: controller.signal }),
     )
     // The GPUs as the LLM runtime sees them (memory, integrated or discrete) pick the model.
@@ -257,23 +272,36 @@ try {
             : 'no GPU'
       }`,
     )
+    const current = await readActiveModel(dataDir)
+    const active = current?.model
+    const recorded = await readFile(path.join(dataDir, HOST_PROFILE_FILE), 'utf8')
+      .then((t) => JSON.parse(t)?.llm)
+      .catch(() => undefined)
+    const requested = llmModelId === 'auto' ? undefined : llmModelId
+    const auto = !requested && (!active || (current?.auto ?? activeModelWasAuto(recorded, active)))
     const choice = chooseLlmModel({
-      requested: llmModelId === 'auto' ? undefined : llmModelId,
-      active: await readActiveModel(dataDir),
+      requested,
+      active,
+      activeAuto: auto,
       host: { totalRamBytes: os.totalmem(), gpus: gpus ?? [] },
     })
-    log(`AI model: ${choice.model.id} — ${choice.reason}`)
-    await step(`AI model ${choice.model.id}`, false, async () => {
-      const r = await fetchPinned(choice.model)()
-      await setActiveModel(dataDir, choice.model)
-      profile.llm = {
-        model: choice.model.id,
-        file: path.basename(choice.model.dest),
-        recommended: choice.recommended.id,
-        reason: choice.reason,
-      }
-      return r
-    })
+    if (active && !requested && !LLM_MODELS.some((m) => path.basename(m.dest) === active)) {
+      log(`AI model: keeping the custom model ${active} (recommended: ${choice.recommended.id})`)
+    } else {
+      log(`AI model: ${choice.model.id} — ${choice.reason}`)
+      await step(`AI model ${choice.model.id}`, llmOnly, async () => {
+        const r = await fetchPinned(choice.model)()
+        await setActiveModel(dataDir, choice.model, auto)
+        profile.llm = {
+          model: choice.model.id,
+          file: path.basename(choice.model.dest),
+          recommended: choice.recommended.id,
+          reason: choice.reason,
+          auto,
+        }
+        return r
+      })
+    }
   }
 } catch (err) {
   log(`\nAborted: ${err instanceof Error ? err.message : String(err)}`)
@@ -283,7 +311,9 @@ try {
 try {
   // A partial run (--skip-models, --llm-model none) keeps what an earlier run recorded.
   const file = path.join(dataDir, HOST_PROFILE_FILE)
-  const before = await readFile(file, 'utf8').then(JSON.parse, () => ({}))
+  const before = await readFile(file, 'utf8')
+    .then(JSON.parse)
+    .catch(() => ({}))
   const now = Object.fromEntries(Object.entries(profile).filter(([, v]) => v != null))
   await writeFile(file, `${JSON.stringify({ ...before, ...now }, null, 2)}\n`)
 } catch {

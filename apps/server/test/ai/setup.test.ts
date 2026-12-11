@@ -39,6 +39,7 @@ import {
   LLAMA_CPP_TAG,
   llamaBinDir,
   llamaBuildFor,
+  readActiveModel,
   setActiveModel,
 } from '../../../../scripts/lib/llm.ts'
 import { DATA_DIR, makeTempDir, NO_FFMPEG, skipBecause } from './helpers.ts'
@@ -405,14 +406,19 @@ describe('llm bootstrap manifest', () => {
 
   it('records the chosen model for the server', async () => {
     const t = makeTempDir('llm-active')
-    await setActiveModel(
-      t.dir,
-      LLM_MODELS.find((m) => m.id === 'qwen3.5-2b')!,
-    )
+    const model = LLM_MODELS.find((m) => m.id === 'qwen3.5-2b')!
+    await setActiveModel(t.dir, model, false)
+    writeFileSync(path.join(t.dir, model.dest), '')
     expect(
       JSON.parse(readFileSync(path.join(t.dir, 'models', 'llm', 'default.json'), 'utf8')),
-    ).toEqual({
-      model: 'Qwen3.5-2B-Q4_K_M.gguf',
+    ).toEqual({ model: 'Qwen3.5-2B-Q4_K_M.gguf', auto: false })
+    expect(await readActiveModel(t.dir)).toEqual({ model: 'Qwen3.5-2B-Q4_K_M.gguf', auto: false })
+    const successor = LLM_MODELS.find((m) => m.id === DEFAULT_LLM_MODEL)!
+    writeFileSync(path.join(t.dir, successor.dest), '')
+    await setActiveModel(t.dir, successor, true)
+    expect(await readActiveModel(t.dir)).toEqual({
+      model: path.basename(successor.dest),
+      auto: true,
     })
     t.cleanup()
   })

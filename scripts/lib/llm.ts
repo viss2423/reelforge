@@ -13,6 +13,7 @@
  */
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { windowsStartHint } from './checks.ts'
@@ -168,6 +169,11 @@ export const chooseLlmModel = (o: {
   requested?: string | undefined
   /** File name from `<data>/models/llm/default.json` when that file is installed. */
   active?: string | undefined
+  /**
+   * The active model was an earlier automatic pick (`activeModelWasAuto`): when the
+   * recommendation for this host has changed since (a better default), it is replaced.
+   */
+  activeAuto?: boolean
   host: { totalRamBytes: number; gpus: readonly GpuDevice[] }
 }): LlmModelChoice => {
   const rec = recommendLlmModel(o.host)
@@ -183,6 +189,12 @@ export const chooseLlmModel = (o: {
           : `--llm-model (recommended for this host: ${recommended.id} — ${rec.reason})`,
     }
   const active = o.active ? LLM_MODELS.find((m) => path.basename(m.dest) === o.active) : undefined
+  if (active && active.id !== recommended.id && o.activeAuto)
+    return {
+      model: recommended,
+      recommended,
+      reason: `${rec.reason} (replaces ${active.id}, the earlier automatic choice)`,
+    }
   if (active && active.id !== recommended.id)
     return {
       model: active,
@@ -192,15 +204,19 @@ export const chooseLlmModel = (o: {
   return { model: recommended, recommended, reason: rec.reason }
 }
 
-/** The active model file from default.json, when it names a file that exists. */
-export const readActiveModel = async (dataDir: string): Promise<string | undefined> => {
+/** The active model and its provenance, when default.json names an installed file. */
+export const readActiveModel = async (
+  dataDir: string,
+): Promise<{ model: string; auto?: boolean } | undefined> => {
   const dir = path.join(dataDir, 'models', 'llm')
   try {
     const { readFile } = await import('node:fs/promises')
     const j = JSON.parse(await readFile(path.join(dir, 'default.json'), 'utf8')) as {
       model?: unknown
+      auto?: unknown
     }
-    return typeof j.model === 'string' && existsSync(path.join(dir, j.model)) ? j.model : undefined
+    if (typeof j.model !== 'string' || !existsSync(path.join(dir, j.model))) return undefined
+    return { model: j.model, ...(typeof j.auto === 'boolean' ? { auto: j.auto } : {}) }
   } catch {
     return undefined
   }
@@ -302,11 +318,21 @@ export const installLlamaCpp = async (
 }
 
 /** Marks `model` as the active one (read by the server, apps/server/src/ai/llm/runtime.ts). */
-export const setActiveModel = async (dataDir: string, model: LlmModel): Promise<void> => {
+export const setActiveModel = async (
+  dataDir: string,
+  model: LlmModel,
+  auto?: boolean,
+): Promise<void> => {
   const dir = path.join(dataDir, 'models', 'llm')
   await mkdir(dir, { recursive: true })
-  await writeFile(
-    path.join(dir, 'default.json'),
-    `${JSON.stringify({ model: path.basename(model.dest) }, null, 2)}\n`,
-  )
+  const temporary = path.join(dir, `.default-${randomUUID()}.json`)
+  try {
+    await writeFile(
+      temporary,
+      `${JSON.stringify({ model: path.basename(model.dest), auto }, null, 2)}\n`,
+    )
+    await rename(temporary, path.join(dir, 'default.json'))
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }

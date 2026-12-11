@@ -89,9 +89,11 @@ describe('chat routing', () => {
     }
   })
 
-  it('mixed and other languages go to the model', () => {
-    for (const c of CHAT_CORPUS_HARD.filter((x) => x.category === 'mixed'))
-      expect([c.q, chatNeedsModel(c.q, parseChatRequest(c.q))]).toEqual([c.q, true])
+  it('mixed-language requests use the model unless a control command is explicit', () => {
+    for (const c of CHAT_CORPUS_HARD.filter((x) => x.category === 'mixed')) {
+      const control = c.expect.some((name) => name === 'undo' || name === 'redo')
+      expect([c.q, chatNeedsModel(c.q, parseChatRequest(c.q))]).toEqual([c.q, !control])
+    }
   })
 
   it('reads a complaint about light as the fix', () => {
