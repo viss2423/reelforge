@@ -642,6 +642,7 @@ const controlOf = (q: string): ChatIntent | undefined => {
     .trim()
     .replace(ACK, '')
     .replace(/( (please|thanks|thank you|lol|haha|x+))+$/, '')
+    .replace(/^(undo|redo|revert) (?:taht|thta)$/, '$1 that')
     .replace(/^(undo|redo|revert) (?:kar\s*do|karo)(?: yaar)?$/, '$1')
     .replace(/[.!?,]+$/g, '')
     .trim()

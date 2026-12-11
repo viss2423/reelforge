@@ -198,6 +198,13 @@ describe('planChat', () => {
     ])
   })
 
+  it('recognizes an explicit undo with a transposed “that” without loading the model', async () => {
+    const { llm, calls } = fakeLlm(() => ({ intents: [] }))
+    const result = await planChat({ request: 'undo taht', context, llm })
+    expect(result.intents).toEqual([{ kind: 'undo' }])
+    expect(calls).toHaveLength(0)
+  })
+
   it('keeps a named Hinglish clip speed change scoped to that clip', async () => {
     const { llm, calls } = fakeLlm(() => ({
       intents: [{ intent: 'speed', clip: 0, number: 0.5, text: '' }],
