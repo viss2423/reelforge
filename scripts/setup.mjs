@@ -68,7 +68,7 @@ Options:
                          model chosen with --llm-model (or found installed) is kept.
   --llm-only             Only the llama.cpp runtime and the AI model (the updater runs this
                          after each deploy, so a new default model is downloaded)
-  --force               Re-download everything, ignoring verified local copies
+  --force                Re-download everything, ignoring verified local copies
   --cpu-only             Never pick a GPU build of whisper.cpp
   --whisper-build <b>    Force a whisper.cpp build: cpu | blas | cuda | vulkan
   --data <dir>           Data directory (default: $REELFORGE_DATA or ~/.reelforge)
@@ -252,7 +252,7 @@ try {
 
   // 4. Local AI assistant (optional: features fall back or explain what is missing).
   if (llmModelId !== 'none' && !args['skip-models']) {
-    await step('llama.cpp', false, () =>
+    await step('llama.cpp', llmOnly, () =>
       installLlamaCpp({ dataDir, force: args.force, signal: controller.signal }),
     )
     // The GPUs as the LLM runtime sees them (memory, integrated or discrete) pick the model.
@@ -272,31 +272,36 @@ try {
             : 'no GPU'
       }`,
     )
-    const active = await readActiveModel(dataDir)
-    const recorded = await readFile(path.join(dataDir, HOST_PROFILE_FILE), 'utf8').then(
-      (t) => JSON.parse(t).llm,
-      () => undefined,
-    )
+    const current = await readActiveModel(dataDir)
+    const active = current?.model
+    const recorded = await readFile(path.join(dataDir, HOST_PROFILE_FILE), 'utf8')
+      .then((t) => JSON.parse(t)?.llm)
+      .catch(() => undefined)
     const requested = llmModelId === 'auto' ? undefined : llmModelId
+    const auto = !requested && (!active || (current?.auto ?? activeModelWasAuto(recorded, active)))
     const choice = chooseLlmModel({
       requested,
       active,
-      activeAuto: activeModelWasAuto(recorded, active),
+      activeAuto: auto,
       host: { totalRamBytes: os.totalmem(), gpus: gpus ?? [] },
     })
-    log(`AI model: ${choice.model.id} — ${choice.reason}`)
-    await step(`AI model ${choice.model.id}`, false, async () => {
-      const r = await fetchPinned(choice.model)()
-      await setActiveModel(dataDir, choice.model)
-      profile.llm = {
-        model: choice.model.id,
-        file: path.basename(choice.model.dest),
-        recommended: choice.recommended.id,
-        reason: choice.reason,
-        auto: !requested && choice.model.id === choice.recommended.id,
-      }
-      return r
-    })
+    if (active && !requested && !LLM_MODELS.some((m) => path.basename(m.dest) === active)) {
+      log(`AI model: keeping the custom model ${active} (recommended: ${choice.recommended.id})`)
+    } else {
+      log(`AI model: ${choice.model.id} — ${choice.reason}`)
+      await step(`AI model ${choice.model.id}`, llmOnly, async () => {
+        const r = await fetchPinned(choice.model)()
+        await setActiveModel(dataDir, choice.model, auto)
+        profile.llm = {
+          model: choice.model.id,
+          file: path.basename(choice.model.dest),
+          recommended: choice.recommended.id,
+          reason: choice.reason,
+          auto,
+        }
+        return r
+      })
+    }
   }
 } catch (err) {
   log(`\nAborted: ${err instanceof Error ? err.message : String(err)}`)

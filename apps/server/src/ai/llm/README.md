@@ -50,8 +50,9 @@ Other modules take an `LlmPort` and tests pass a fake.
   default picks there (verified: without `--device` it loads all 34 layers on Vulkan0 and
   leaves the Iris Xe unused), now named so Diagnostics can show it.
 - **Model per host** (`pnpm bootstrap`, `chooseLlmModel` in `scripts/lib/llm.ts`): 9B only
-  with a ≥ 8 GB discrete GPU or ≥ 32 GB RAM, 2B on ≤ 8 GB, else the 4B-MTP; an installed
-  model is kept on re-runs (the recommendation is printed).
+  with a ≥ 8 GB discrete GPU or ≥ 32 GB RAM, 2B on ≤ 8 GB, else the 4B-MTP. The Windows
+  updater checks the recommendation after a successful deployment. It may replace a previous
+  automatic choice. A model selected explicitly at setup or installed by hand is kept.
 - **Tuning** (`DEFAULT_TUNING` in `runtime.ts`): `--flash-attn on`, q8_0 KV cache,
   `--cache-ram 1024` (host-RAM prompt cache: consecutive calls with the same system prompt
   skip re-processing it), one slot.
