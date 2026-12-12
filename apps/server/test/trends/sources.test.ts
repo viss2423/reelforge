@@ -1,47 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { appleMusic, parseAppleMusic } from '../../src/trends/sources/apple-music.ts'
 import { deezer, saneBpm } from '../../src/trends/sources/deezer.ts'
-import { googleTrends, parseGoogleTrends } from '../../src/trends/sources/google-trends.ts'
 import { ALL_SOURCES } from '../../src/trends/sources/index.ts'
 import { reddit } from '../../src/trends/sources/reddit.ts'
-import { parseWikipediaTop, wikipedia } from '../../src/trends/sources/wikipedia.ts'
 import { decodeXml } from '../../src/trends/sources/xml.ts'
 import { youtube } from '../../src/trends/sources/youtube.ts'
 import { fixture, fixtureCtx } from './helpers.ts'
 
 describe('trend sources (recorded fixtures)', () => {
-  it('Google Trends RSS: topics with traffic-weighted ranks and headlines', async () => {
-    const items = await googleTrends.fetch(fixtureCtx())
-    expect(items.length).toBeGreaterThan(5)
-    expect(items[0]).toMatchObject({ kind: 'topic', title: 'oklahoma state basketball' })
-    expect(items[0]!.text).toContain('Oklahoma State')
-    for (const i of items) {
-      expect(i.weight).toBeGreaterThan(0)
-      expect(i.weight).toBeLessThanOrEqual(1)
-      expect(i.title).toBe(i.title.toLowerCase())
-    }
-    expect(parseGoogleTrends('<rss><channel></channel></rss>')).toEqual([])
-  })
-
   it('decodes XML entities and CDATA', () => {
     expect(decodeXml('Men&apos;s &amp; <![CDATA[a<b]]> &#233;&#x41;')).toBe("Men's & a<b éA")
-  })
-
-  it('Wikipedia: per-country most read, evergreen/meta pages and other editions dropped', async () => {
-    const urls: string[] = []
-    const ctx = fixtureCtx({ region: 'IE' })
-    const get = ctx.get.bind(ctx)
-    const items = await wikipedia.fetch({ ...ctx, get: (u, o) => (urls.push(u), get(u, o)) })
-    expect(urls[0]).toContain('/top-per-country/IE/all-access/2026/11/19')
-    const titles = items.map((i) => i.title)
-    expect(titles[0]).toBe('andy taylor (guitarist)')
-    expect(items[0]!.value).toBe(5900)
-    expect(titles).not.toContain('main page')
-    expect(titles.some((t) => /special:|wikipédia:|wikipedia:|メインページ/.test(t))).toBe(false)
-    // The global en.wikipedia shape still parses.
-    const global = parseWikipediaTop(fixture('wikipedia-top.json'))
-    expect(global[0]!.title).toBe('grand theft auto vi')
-    expect(parseWikipediaTop('{}')).toEqual([])
   })
 
   it('Apple Music: songs with artist and genre', async () => {
@@ -97,7 +65,7 @@ describe('trend sources (recorded fixtures)', () => {
   it('every source has a unique id', () => {
     const ids = ALL_SOURCES.map((s) => s.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(fixture('google-trends-us.xml')).toContain('<rss')
+    expect(fixture('socialpilot-tiktok.json')).toContain('tiktok')
   })
 })
 
@@ -128,7 +96,7 @@ describe.skipIf(!process.env.RF_LIVE_TRENDS)('live smoke (RF_LIVE_TRENDS=1)', ()
           failures.push(`${src.id}@${region}: ${(err as Error).message}`)
         }
       }
-    // Public feeds rate-limit now and then (Google News answers 429 to bursts): allow one.
+    // Public feeds rate-limit now and then (some answer 429 to bursts): allow one.
     expect(failures).toHaveLength(Math.min(failures.length, 1))
   })
 })

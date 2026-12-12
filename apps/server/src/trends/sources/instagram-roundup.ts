@@ -17,7 +17,7 @@ import { decodeXml } from './xml.ts'
 export const ROUNDUP_URL =
   'https://www.socialpilot.co/wp-json/wp/v2/posts?slug=instagram-reels-trends&_fields=id,modified_gmt,link,content'
 
-const STALE_MS = 21 * 86_400_000
+export const STALE_MS = 21 * 86_400_000
 
 interface WpPost {
   modified_gmt?: string
@@ -25,7 +25,7 @@ interface WpPost {
   content?: { rendered?: string }
 }
 
-const text = (html: string): string =>
+export const text = (html: string): string =>
   decodeXml(html.replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
@@ -40,21 +40,21 @@ export const countOf = (s: string): number | undefined => {
   return Math.round(n * mult)
 }
 
-interface Entry {
+export interface Entry {
   head: string
   body: string
 }
 
 /** Splits a section into `<h3>` entries ("1. Title — Artist" + the block under it). */
-const entries = (section: string): Entry[] =>
+export const entries = (section: string): Entry[] =>
   [...section.matchAll(/<h3[^>]*>([\s\S]*?)<\/h3>([\s\S]*?)(?=<h3|$)/g)].map((m) => ({
     head: text(m[1] ?? ''),
     body: m[2] ?? '',
   }))
 
 /** `<strong>Label:</strong> value` in an entry. */
-const field = (body: string, label: string): string | undefined => {
-  const re = new RegExp(`<strong>\\s*${label}\\s*:?\\s*</strong>\\s*:?([\\s\\S]*?)</p>`, 'i')
+export const field = (body: string, label: string): string | undefined => {
+  const re = new RegExp(`<strong>\\s*${label}\\s*:?\\s*</strong>\\s*:?([\\s\\S]*?)</(?:p|li)>`, 'i')
   const m = re.exec(body)
   return m ? text(m[1] ?? '') || undefined : undefined
 }
@@ -62,7 +62,7 @@ const field = (body: string, label: string): string | undefined => {
 const linkOf = (body: string): string | undefined =>
   /href="(https:\/\/www\.instagram\.com\/reels\/audio\/\d+\/?)"/.exec(body)?.[1]
 
-const stageOf = (s: string | undefined): SourceItem['stage'] =>
+export const stageOf = (s: string | undefined): SourceItem['stage'] =>
   !s
     ? undefined
     : /ris|emerg|early|new/i.test(s)
@@ -72,7 +72,7 @@ const stageOf = (s: string | undefined): SourceItem['stage'] =>
         : undefined
 
 /** "1. Deck The Halls (Jazz) — Global Genius" → title + artist. */
-const splitHead = (head: string): { title: string; artist?: string } => {
+export const splitHead = (head: string): { title: string; artist?: string } => {
   const h = head.replace(/^\s*#?\d+[.)]?\s*/, '')
   const parts = h.split(/\s+[—–]\s+|\s+-\s+/)
   const title = (parts[0] ?? '').trim()

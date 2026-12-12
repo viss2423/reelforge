@@ -230,9 +230,10 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     const ps = job.progress.map((x) => x.p)
     expect(ps.every((x, i) => i === 0 || x >= ps[i - 1]!)).toBe(true)
     expect(ps.at(-1)).toBe(1)
-    expect(job.progress.some((x) => /^Encoding · [\d.]+x · \d+ fps$/.test(x.message ?? ''))).toBe(
-      true,
-    )
+    // Fast encodes can finish before FFmpeg has a non-zero FPS measurement.
+    expect(
+      job.progress.some((x) => /^Encoding · \d+(?:\.\d+)?x(?: · \d+ fps)?$/.test(x.message ?? '')),
+    ).toBe(true)
   })
 
   it('normalises loudness to the target with a measured second pass', async () => {

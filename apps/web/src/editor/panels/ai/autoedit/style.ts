@@ -9,6 +9,7 @@ import {
   type EditStyleId,
   type EffectPreset,
   type FilterRef,
+  type MusicMood,
   type TextPreset,
   type TransitionPreset,
   type TransitionType,
@@ -28,7 +29,7 @@ export interface Vibe {
   /** Pack tags this vibe likes. */
   tags: readonly string[]
   /** Music mood and tempo asked of the music library. */
-  mood: string
+  mood: MusicMood
   bpm: number
   /** Talking footage: cut on every beat / half bar / bar. */
   every: 1 | 2 | 4
@@ -45,6 +46,7 @@ const vibe = (id: EditStyleId, v: Omit<Vibe, 'id' | 'label' | 'blurb'>): Vibe =>
   ...v,
 })
 
+/** Picker order: index 0 / 1 (energetic / cinematic) are the defaults some sheets open on. */
 export const VIBES: readonly Vibe[] = [
   vibe('energetic', {
     tags: ['beat', 'fast', 'energy', 'kinetic', 'bold', 'impact', 'flash', 'zoom', 'whip'],
@@ -62,6 +64,46 @@ export const VIBES: readonly Vibe[] = [
     transitions: true,
     filter: 0.8,
   }),
+  vibe('hype', {
+    tags: ['hype', 'fast', 'beat', 'bold', 'impact', 'glitch', 'energy', 'kinetic', 'vibrant'],
+    mood: 'energetic',
+    bpm: 140,
+    every: 1,
+    transitions: true,
+    filter: 0.45,
+  }),
+  vibe('beatdrop', {
+    tags: ['beat', 'drop', 'impact', 'zoom', 'bold', 'energy', 'vibrant'],
+    mood: 'energetic',
+    bpm: 128,
+    every: 2,
+    transitions: true,
+    filter: 0.45,
+  }),
+  vibe('travel', {
+    tags: ['travel', 'cinematic', 'smooth', 'whip', 'bold', 'vibrant', 'adventure'],
+    mood: 'inspiring',
+    bpm: 118,
+    every: 2,
+    transitions: true,
+    filter: 0.6,
+  }),
+  vibe('vlog', {
+    tags: ['vlog', 'box', 'native', 'clean', 'story', 'warm', 'subtle'],
+    mood: 'upbeat',
+    bpm: 110,
+    every: 2,
+    transitions: true,
+    filter: 0.4,
+  }),
+  vibe('aesthetic', {
+    tags: ['aesthetic', 'soft', 'pastel', 'serif', 'dreamy', 'lowercase', 'minimal', 'smooth'],
+    mood: 'chill',
+    bpm: 86,
+    every: 4,
+    transitions: true,
+    filter: 0.6,
+  }),
   vibe('chill', {
     tags: ['aesthetic', 'minimal', 'lowercase', 'soft', 'pastel', 'analog', 'film', 'smooth'],
     mood: 'chill',
@@ -70,9 +112,26 @@ export const VIBES: readonly Vibe[] = [
     transitions: true,
     filter: 0.7,
   }),
+  vibe('retro', {
+    tags: ['retro', 'vintage', 'film', 'analog', 'grain', 'warm', 'serif'],
+    mood: 'lofi',
+    bpm: 96,
+    every: 4,
+    transitions: true,
+    filter: 0.8,
+  }),
+  vibe('minimal', {
+    tags: ['minimal', 'clean', 'subtle', 'lowercase', 'simple'],
+    mood: 'chill',
+    bpm: 100,
+    every: 4,
+    transitions: false,
+    filter: 0.3,
+  }),
   vibe('story', {
     tags: ['podcast', 'bold', 'highlight', 'box', 'hook', 'impact', 'subtle', 'story'],
-    mood: 'background',
+    // A valid library mood (the host rejects unknown ones, which left Story reels without music).
+    mood: 'inspiring',
     bpm: 100,
     every: 4,
     transitions: false,
@@ -82,7 +141,6 @@ export const VIBES: readonly Vibe[] = [
 
 /** Earlier vibe ids (trend links, saved sessions) → today's styles. */
 const VIBE_ALIASES: Readonly<Record<string, EditStyleId>> = {
-  aesthetic: 'chill',
   fun: 'energetic',
   talking: 'story',
 }

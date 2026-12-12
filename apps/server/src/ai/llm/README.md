@@ -34,8 +34,9 @@ Other modules take an `LlmPort` and tests pass a fake.
   to the legacy `<data>/bin/llm/`, so an update never swaps DLLs under a running server.
 - **Model**: `Qwen3.5-4B-MTP-Q4_K_M.gguf` — Qwen3.5 4B plus its multi-token-prediction
   head, run with **MTP speculative decoding** (`--spec-type draft-mtp
---spec-draft-n-max 2`). If default.json names the plain `Qwen3.5-4B-Q4_K_M.gguf` and the
-  MTP file is installed, the MTP file is used. If an MTP instance fails to start it retries
+--spec-draft-n-max 2`). Automatic selections and older `default.json` files can use an
+  installed MTP sibling. A newly recorded explicit selection uses the exact GGUF chosen at
+  setup. If an MTP instance fails to start it retries
   without speculation on the same device (then GPU → CPU as before).
 - **Device** (`devices.ts`, policy in `scripts/lib/hardware.ts`): the installed build is
   asked once for its GPUs (`llama-bench --list-devices`: name, memory, `uma` =
@@ -50,8 +51,9 @@ Other modules take an `LlmPort` and tests pass a fake.
   default picks there (verified: without `--device` it loads all 34 layers on Vulkan0 and
   leaves the Iris Xe unused), now named so Diagnostics can show it.
 - **Model per host** (`pnpm bootstrap`, `chooseLlmModel` in `scripts/lib/llm.ts`): 9B only
-  with a ≥ 8 GB discrete GPU or ≥ 32 GB RAM, 2B on ≤ 8 GB, else the 4B-MTP; an installed
-  model is kept on re-runs (the recommendation is printed).
+  with a ≥ 8 GB discrete GPU or ≥ 32 GB RAM, 2B on ≤ 8 GB, else the 4B-MTP. The Windows
+  updater checks the recommendation after a successful deployment. It may replace a previous
+  automatic choice. A model selected explicitly at setup or installed by hand is kept.
 - **Tuning** (`DEFAULT_TUNING` in `runtime.ts`): `--flash-attn on`, q8_0 KV cache,
   `--cache-ram 1024` (host-RAM prompt cache: consecutive calls with the same system prompt
   skip re-processing it), one slot.
@@ -188,6 +190,72 @@ languages and writes weaker copy; the 9B and Gemma 4 E4B (about 5 GB on disk, 5.
 too verbose for tight token budgets) do not fit the 16 GB shared-memory budget comfortably.
 Gemma 4's mmproj/MTP drafter and Qwen3.6 (only 27B/35B so far) were not options.
 
+### December 2026 candidate comparison
+
+The 16 GB ThinkPad T14 Gen 5 AMD has 14.7 GB available to Windows and shares it with the
+Radeon 780M. Leave about 5–6 GB for the editor, FFmpeg and other ReelForge jobs. The XDNA1
+NPU in this Ryzen 8840U has no supported path in the llama.cpp runtime shipped here.
+
+ReelForge evaluated five GGUF files with llama.cpp b12830 on the Dell development laptop's
+Iris Xe iGPU. The Chat score is intent accuracy across the 173-case corpus used for that
+run. Copy and emphasis use four fixed multilingual fixtures. The memory columns are
+separate sampled Windows counters. Their peaks may occur at different times, and they
+should be compared separately. The result times include requests on a busy Dell, so use
+the earlier 780M measurements for ThinkPad timing.
+
+| GGUF                           | Chat             | Median model call | Copy | Emphasis | Peak private MiB | Peak GPU shared MiB |
+| ------------------------------ | ---------------- | ----------------- | ---- | -------- | ---------------- | ------------------- |
+| Qwen3.5-4B-MTP Q4_K_M          | 169/173          | 8.1 s             | 4/4  | 4/4      | 5,611            | 3,323               |
+| Ministral 3 8B Instruct Q4_K_M | 169/173          | 7.7 s             | 4/4  | 4/4      | 6,155            | 5,499               |
+| Granite 4.2 8B Q4_K_M          | 160/173          | 9.0 s             | 3/4  | 4/4      | 6,392            | 5,817               |
+| Granite 4.2 3B Q4_K_M          | output truncated | —                 | 3/4  | 4/4      | 2,974            | 2,514               |
+| Gemma 4 E4B QAT Q4_0           | output truncated | —                 | 3/4  | 1/4      | 6,338            | 3,090               |
+
+All 102 requests routed directly to the rule parser in these completed Chat runs passed.
+The remaining requests used the model. Qwen and Ministral tied on quality. Qwen's lower
+memory use and the earlier end-to-end 780M measurements favor keeping Qwen3.5-4B-MTP as
+the ThinkPad default. Granite 3B was smaller but could not complete the Chat suite within
+the production token budget. Use the larger models only after measuring the actual host's
+available memory alongside the editor and exports.
+
+A separate serial CPU-only run on the same Dell capped llama.cpp at eight threads
+(`llama-bench --device none -ngl 0 -t 8 -p 128 -n 64 -r 2`). With other development tasks
+running, throughput was 10.2 prompt / 1.5 generation tokens/s for Qwen, 20.7 / 3.2 for
+Granite 3B and 16.9 / 2.6 for Ministral 8B. That run did not use MTP speculation. It
+measures the CPU fallback under load. The Radeon 780M remains the recommended device.
+
+Streaming the production Chat schema on the eight-thread Dell CPU gave these times
+in seconds. Each model first processed the full instruction prompt, then reused it
+when answering the second request. Model load completed before the first request.
+
+| GGUF           | Model load | Initial first token / total | Cached first token / total | Parsed JSON |
+| -------------- | ---------- | --------------------------- | -------------------------- | ----------- |
+| Qwen3.5-4B-MTP | 3.2        | 23.1 / 25.5                 | 1.1 / 3.5                  | 2/2         |
+| Granite 4.2 3B | 3.0        | 22.3 / 29.4                 | 0.5 / 2.9                  | 2/2         |
+| Ministral 3 8B | 7.4        | 53.5 / 61.5                 | 1.0 / 6.1                  | 2/2         |
+
+Qwen returned only the requested intent in both samples. Granite added a shortening step
+to the English request, and Ministral added a music change. The cached request asked to
+darken the reel in Spanish. A cold CPU prompt can take substantially longer than a
+cached request, so the production planner keeps the rule path for common requests.
+
+The integrated Ask-to-edit corpus passed 51/51 with Qwen3.5-4B-MTP on the eight-thread
+CPU run. All 26 model calls parsed, with a 3.7 s median including the initial request.
+The other 25 requests ran directly through the rule parser.
+
+On the expanded 256-request Chat corpus, the initial integration scored 246/256. All
+78 model calls parsed, with a 9.1 s median, and all 178 rule-only requests passed.
+Follow-up guards keep explicitly preserved effects, reject unsupported clip operations,
+and maintain the requested clip and direction. The real-model replay of the ten initial
+misses passed 10/10 after the fixes. Seven of those commands used the model and three
+ran through the parser.
+
+The subsequent complete replay scored 255/256. All 74 model requests completed and
+parsed, with a 3.8 s median, and all 182 rule-only requests passed. The remaining miss,
+`undo taht`, now routes to Undo without loading the model and passed its targeted
+replay. Windows restarted during the next full run, so these measurements retain the
+255/256 result from the completed run.
+
 ## Switching models
 
 ```
@@ -201,7 +269,8 @@ into that folder works: set `REELFORGE_LLM_MODEL` to its file name (or an absolu
 `REELFORGE_LLM_SERVER` points at another llama-server.
 
 Benchmark: `node apps/server/bench/llm.ts` (env: SERVER, MODEL, MTP, CACHE, KV, UB, TASKS,
-REPS, VERBOSE).
+REPS, VERBOSE). Set `REELFORGE_LLM_DEVICE=cpu` and `REELFORGE_LLM_THREADS=8` to reproduce
+the limited-thread CPU fallback.
 
 Chat understanding: `node apps/server/bench/chat-eval.ts` scores `planChat` on the shared
 corpus (`packages/core/test/chat-corpus.ts`). The editor keeps a private learning log on

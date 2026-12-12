@@ -194,7 +194,7 @@ export function AutoMusicSection() {
   return (
     <section
       aria-label="Auto music"
-      className="flex flex-col gap-3 rounded-xl border border-line p-3"
+      className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-3"
       data-testid="auto-music-card"
     >
       <div className="flex items-center gap-3">
@@ -268,7 +268,7 @@ export function AutoMusicSection() {
           maxLength={200}
           placeholder="Describe it: summer road trip, gym…"
           aria-label="Describe the vibe"
-          className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 outline-none focus:border-accent"
+          className="h-11 rounded-lg bg-surface-2 px-3 outline-none focus:ring-2 focus:ring-accent-line"
         />
         <Toggle
           label="Duck under speech"
@@ -359,7 +359,7 @@ export function MusicLibrarySection() {
 
   return (
     <Section title="Royalty-free library">
-      <div className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent">
+      <div className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 focus-within:ring-2 focus-within:ring-accent-line">
         <Search size={16} className="shrink-0 text-muted" />
         <input
           type="search"

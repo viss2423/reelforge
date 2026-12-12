@@ -15,6 +15,7 @@ import {
 } from '../../src/compile/index.ts'
 import type { Project } from '../../src/schema.ts'
 import { hwaccelFor } from '../../src/compile/types.ts'
+import { DECLICK } from '../../src/compile/audio.ts'
 import {
   allFilters,
   argAfter,
@@ -914,11 +915,31 @@ describe('audio', () => {
       ]),
     ).filterGraph
     const fades = filtersNamed(g, 'afade')
-    expect(fades.map((f) => [f.options.t, f.options.curve])).toEqual([
+    expect(
+      fades.filter((f) => f.options.curve === 'qsin').map((f) => [f.options.t, f.options.curve]),
+    ).toEqual([
       ['out', 'qsin'],
       ['in', 'qsin'],
     ])
+    // The outer (hard) edges get a de-click fade; the crossfaded ones do not.
+    expect(fades.filter((f) => f.options.curve !== 'qsin').map((f) => f.options.t)).toEqual([
+      'in',
+      'out',
+    ])
     expect(filtersNamed(g, 'adelay')[0]!.options).toMatchObject({ delays: '28800S', all: '1' })
+  })
+
+  it('de-clicks hard cuts with a few ms of fade at each clip edge', () => {
+    const g = compile(
+      project([main([{ duration: 1_000_000 }, { duration: 1_000_000 }])]),
+    ).filterGraph
+    const fades = filtersNamed(g, 'afade')
+    expect(fades.map((f) => [f.options.t, f.options.d])).toEqual([
+      ['in', String(DECLICK / 1e6)],
+      ['out', String(DECLICK / 1e6)],
+      ['in', String(DECLICK / 1e6)],
+      ['out', String(DECLICK / 1e6)],
+    ])
   })
 
   it('ducks music under voice with a sidechain compressor and mixes with normalize=0', () => {

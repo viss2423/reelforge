@@ -15,7 +15,7 @@
  * `REELFORGE_LLM_DEVICE=cpu` forces CPU inference (`gpu` forces offload, `Vulkan1` pins a
  * device; the automatic choice is devices.ts), `REELFORGE_LLM_SERVER` (absolute path)
  * overrides the runtime, `REELFORGE_LLM_SPEC=off` disables speculative decoding,
- * `REELFORGE_LLM_SMALL=on` sends caption emphasis to an installed Qwen3.5-2B (opt-in: its
+ * `REELFORGE_LLM_THREADS` sets the CPU threads, `REELFORGE_LLM_SMALL=on` sends caption emphasis to an installed Qwen3.5-2B (opt-in: its
  * A/B against the 4B did not show a clear win on this host, and it drifts languages).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -128,12 +128,15 @@ export const pickModel = (
   return ggufs.toSorted()[0]
 }
 
-const readConfigured = (dir: string): string | undefined => {
+const readConfigured = (dir: string): { model: string; auto?: boolean } | undefined => {
   try {
     const j = JSON.parse(readFileSync(path.join(dir, 'default.json'), 'utf8')) as {
       model?: unknown
+      auto?: unknown
     }
-    return typeof j.model === 'string' ? j.model : undefined
+    return typeof j.model === 'string'
+      ? { model: j.model, ...(typeof j.auto === 'boolean' ? { auto: j.auto } : {}) }
+      : undefined
   } catch {
     return undefined
   }
@@ -164,11 +167,14 @@ export const findLlmInstall = (
   if (!existsSync(dir)) return undefined
   const files = readdirSync(dir)
   const configured = readConfigured(dir)
-  // With speculative decoding off the plain file is enough: don't swap to the MTP sibling.
+  // Keep an explicitly selected file or the plain file when speculation is disabled.
   const file =
-    specOff && !override && configured && files.includes(configured)
-      ? configured
-      : pickModel(files, configured, override)
+    (specOff || configured?.auto === false) &&
+    !override &&
+    configured &&
+    files.includes(configured.model)
+      ? configured.model
+      : pickModel(files, configured?.model, override)
   return file ? withModel(path.join(dir, file)) : undefined
 }
 
@@ -197,6 +203,12 @@ export const findSmallLlmInstall = (
 
 /** Physical cores (generation is memory bound; SMT siblings only add contention). */
 export const generationThreads = (logical: number): number => Math.max(1, Math.floor(logical / 2))
+
+/** Generation threads: `REELFORGE_LLM_THREADS` when set (benchmarks emulate a smaller CPU). */
+export const llmThreads = (logical: number, env: NodeJS.ProcessEnv = process.env): number => {
+  const n = Math.floor(Number(env.REELFORGE_LLM_THREADS))
+  return Number.isSafeInteger(n) && n >= 1 ? Math.min(n, logical) : generationThreads(logical)
+}
 
 /**
  * Server tuning (measured on the reference host, see README.md "Tuning").

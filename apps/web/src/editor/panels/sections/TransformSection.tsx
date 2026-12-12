@@ -210,7 +210,7 @@ export function TransformSection({ clip, onOverlay }: { clip: VisualClip; onOver
           <label className="flex items-center justify-between gap-3">
             Blend mode
             <select
-              className="h-10 rounded-lg border border-line bg-surface-2 px-2 text-sm capitalize"
+              className="h-10 rounded-lg bg-surface-2 px-2 text-sm capitalize"
               value={media.blendMode}
               onChange={(e) =>
                 edit('Blend mode', (d) =>

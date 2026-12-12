@@ -41,10 +41,7 @@ function WordEditor({ index, word, last }: { index: number; word: Word; last: bo
       coalesce: `nudge:${index}:${edge}`,
     })
   return (
-    <div
-      className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2 p-3"
-      aria-label="Edit word"
-    >
+    <div className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3" aria-label="Edit word">
       <input
         aria-label="Word"
         value={text}
@@ -53,7 +50,7 @@ function WordEditor({ index, word, last }: { index: number; word: Word; last: bo
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur()
         }}
-        className="h-10 rounded-lg border border-line bg-surface px-3 text-base outline-none focus:border-accent"
+        className="h-10 rounded-lg bg-surface px-3 text-base outline-none focus:ring-2 focus:ring-accent-line"
       />
       <div className="flex flex-wrap items-center gap-1">
         <IconButton

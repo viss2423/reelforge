@@ -364,7 +364,7 @@ export function TextContent({ clip }: { clip: TextClip }) {
             coalesce: `text:${clip.id}`,
           })
         }
-        className="w-full resize-none rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-base outline-none focus:border-accent"
+        className="w-full resize-none rounded-2xl bg-surface-2 px-3.5 py-3 text-base outline-none focus:ring-2 focus:ring-accent-line"
         style={{ fontFamily: `"${clip.style.fontFamily}", system-ui, sans-serif` }}
       />
       <SecondsSlider

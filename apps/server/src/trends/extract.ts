@@ -4,7 +4,7 @@
  * cues). Pure and deterministic; the lexicons below are the engine's vocabulary and the
  * same words pack items are tagged with, which is what makes ranking work without an LLM.
  */
-import { blockReason, classifyTopic, nichesOf } from './classify.ts'
+import { blockReason, classifyTopic, hasCreatorCue, nichesOf } from './classify.ts'
 import { platformsOf } from './sources/platforms.ts'
 import {
   NICHES,
@@ -106,31 +106,50 @@ const SEASONAL: Record<number, string[]> = {
   11: ['holiday', 'christmas', 'winter', 'recap', 'new year'],
 }
 
-/** How much a source's items count (search demand and creator chatter weigh most). */
+/**
+ * How much a source's items count. Instagram, TikTok and X are what ReelForge follows; music
+ * charts only confirm which sounds are trending.
+ */
 export const SOURCE_WEIGHT: Record<string, number> = {
-  'google-trends': 1,
-  wikipedia: 0.6,
-  youtube: 1,
-  reddit: 0.8,
-  'apple-music': 1,
-  deezer: 1,
-  calendar: 0.5,
-  kworb: 1.1,
-  lastfm: 0.7,
-  'google-news': 0.5,
-  bluesky: 0.5,
-  mastodon: 0.4,
-  pinterest: 0.8,
+  // Platform charts and editors' roundups: what short-form video is actually using.
   instagram: 1.3,
-  // Platform charts: what short-form video is actually using.
+  'instagram-roundup': 1.2,
+  'tiktok-roundup': 1.3,
   'tiktok-songs': 1.3,
   'tiktok-hashtags': 1,
-  'instagram-roundup': 1.2,
-  shazam: 0.9,
-  // X trends are mostly news/sport chatter: useful confirmation, light weight.
+  // X trends are mostly news and sport chatter (filtered hard): light confirmation weight.
   'x-trends': 0.6,
   'x-api': 0.6,
+  // Music charts: sound signals only (they confirm a sound that is trending on the apps).
+  kworb: 1.1,
+  'apple-music': 1,
+  deezer: 1,
+  lastfm: 0.7,
+  shazam: 0.9,
+  // Off by default (not Instagram, TikTok or X): opt-in only.
+  youtube: 0.8,
+  reddit: 0.6,
+  pinterest: 0.6,
+  calendar: 0.5,
 }
+
+/**
+ * Sources whose topics are mostly news (X trends): a topic from them must name creator
+ * content (a format, challenge, sound…) to count; their hashtags pass the usual news filter.
+ */
+export const NEWS_PRONE_SOURCES: ReadonlySet<string> = new Set(['x-trends', 'x-api'])
+
+/**
+ * Sources that only speak for sounds (music charts): anything else they report is ignored,
+ * so a chart never brings a topic or a hashtag of its own.
+ */
+export const SOUND_ONLY_SOURCES: ReadonlySet<string> = new Set([
+  'kworb',
+  'apple-music',
+  'deezer',
+  'lastfm',
+  'shazam',
+])
 
 /** Lower-case, accents stripped, punctuation → spaces, whitespace collapsed. */
 export const normalize = (s: string): string =>
@@ -277,10 +296,14 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
         })
         continue
       }
+      // A music chart speaks for sounds only (its "videos" are not creator trends).
+      if (SOUND_ONLY_SOURCES.has(source)) continue
       const raw = `${item.title} ${item.text ?? ''} ${(item.meta?.tags ?? []).map((t) => `#${t.replace(/\s+/g, '')}`).join(' ')}`
       const text = normalize(raw)
       if (item.kind === 'topic') {
-        const verdict = classifyTopic(item.title, item.text ?? '', item.category)
+        const verdict = classifyTopic(item.title, item.text ?? '', item.category, {
+          requireCue: NEWS_PRONE_SOURCES.has(source),
+        })
         if (!verdict.reelable) {
           filtered.push({
             text: normalize(item.title),
@@ -296,9 +319,14 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
         })
       }
       // Hashtags pass the same filter as topics ("#hamas" is not a reel hashtag).
-      for (const tag of hashtags(raw))
-        if (!blockReason(tag))
-          add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
+      for (const tag of hashtags(raw)) {
+        // On X a hashtag is mostly a match (#ARSMCI) or a story: it needs a creator cue too.
+        const blocked =
+          blockReason(tag) ??
+          (NEWS_PRONE_SOURCES.has(source) && !hasCreatorCue(tag) ? 'news-like' : undefined)
+        if (blocked) filtered.push({ text: tag, reason: blocked, source })
+        else add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
+      }
       for (const f of lexiconHits(FORMATS, text)) add('format', f, w, source, { stage: item.stage })
       for (const f of lexiconHits(AESTHETICS, text)) add('aesthetic', f, w, source)
       for (const f of lexiconHits(CAPTION_CUES, text)) add('caption', f, w * 0.8, source)
@@ -309,8 +337,8 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     for (const a of lexiconHits(AESTHETICS, moment)) add('aesthetic', a, 0.5, 'calendar')
   }
 
-  // One source's context condemns the topic everywhere: Wikipedia's description says why
-  // "michael caine" is read today (an obituary), Google Trends only has the bare name.
+  // One source's context condemns the topic everywhere: a roundup's description or an X
+  // trend's context says why a bare name is talked about today (an obituary).
   // Sports is a down-weight, not a block, so it never lands in `filtered`.
   for (const f of filtered) {
     const a = acc.get(`topic:${f.text}`)
@@ -319,7 +347,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     for (const s of a.sources) filtered.push({ text: f.text, reason: f.reason, source: s })
   }
 
-  // A topic that is a charting artist ("duran duran" on Wikipedia) is music.
+  // A topic that is a charting artist ("duran duran" on X) is music.
   const artists = new Set(
     [...acc.values()]
       .filter((a) => a.kind === 'sound' && a.meta.artist)

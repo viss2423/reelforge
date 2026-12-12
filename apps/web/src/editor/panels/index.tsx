@@ -1,22 +1,22 @@
 /**
- * Tool panels slot (see ../README.md): the context-aware tool dock and, on phones, the
- * non-modal bottom sheets for each panel. On desktop the dock is a compact strip above the
- * timeline and the panels open in the inspector column.
+ * Tool panels slot (see ../README.md): the context-aware tool rail and, on phones, the open
+ * panel docked above it (in the timeline's place, so the preview shrinks instead of being
+ * covered). On desktop the rail is a compact strip above the timeline and the panels open in
+ * the inspector column.
  *
- * Phones show every tool in one horizontally scrolling row of bare icons with labels (the
+ * Phones show every tool in one horizontally scrolling rail of icons with labels (the
  * project tools, or the selected clip's tools with "‹" pinned at the left); the pressed tool
  * is the one whose panel is open. Desktop has room for every tool: primary ones first, the
- * rest after a hairline, quieter.
+ * rest after a hairline.
  */
 import { Check, ChevronLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { IconButton } from '@/components/IconButton.tsx'
-import { Sheet } from '@/components/Sheet.tsx'
 import { cn } from '@/lib/cn.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { locateClip, useActivePanel, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { useAnyAiRunning } from './ai/tasks.ts'
-import { isClipPanel } from './panelIds.ts'
+import { DockPanel } from './DockPanel.tsx'
+import { isClipPanel, ROOT_PANEL } from './panelIds.ts'
 import { SheetHeaderSlot } from './ui.tsx'
 import { clipPanelApplies, panelDef } from './registry.tsx'
 import { activateTool, dockFor, toolsFor, type Dock, type ToolDef } from './tools.tsx'
@@ -68,18 +68,38 @@ function ToolButton({
   compact,
   active,
   busy,
-  quiet,
 }: {
   tool: ToolDef
   compact: boolean
   active: boolean
   busy: boolean
-  /** Desktop secondary tools: muted until hovered. */
-  quiet?: boolean
 }) {
   const clip = useSelectedClip()
   const pressed = active || (clip && tool.pressed ? tool.pressed(clip) : false)
   const Icon = tool.icon
+  if (compact)
+    return (
+      <button
+        type="button"
+        onClick={() => activateTool(tool)}
+        aria-pressed={tool.panel || tool.pressed ? pressed : undefined}
+        data-tool={tool.id}
+        className={cn(
+          'relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-small font-medium transition-colors duration-150',
+          pressed ? 'bg-accent-soft text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+        )}
+      >
+        <Icon size={16} strokeWidth={1.75} aria-hidden />
+        <span>{tool.label}</span>
+        {busy && (
+          <span
+            className="absolute top-1 right-1 size-1.5 rounded-full bg-accent"
+            aria-label="Working"
+          />
+        )}
+      </button>
+    )
+  // Phones: an icon over its label (CapCut). The pressed tool's icon sits on a soft pill.
   return (
     <button
       type="button"
@@ -87,30 +107,23 @@ function ToolButton({
       aria-pressed={tool.panel || tool.pressed ? pressed : undefined}
       data-tool={tool.id}
       className={cn(
-        'relative flex shrink-0 items-center justify-center transition-colors duration-150',
-        compact
-          ? 'h-9 gap-1.5 rounded-lg px-2.5 text-small font-medium'
-          : 'h-16 w-16 flex-col gap-1 px-0.5 text-label font-medium',
-        pressed
-          ? compact
-            ? 'bg-surface-3 text-fg'
-            : 'text-fg'
-          : quiet
-            ? 'text-muted hover:text-fg'
-            : 'text-muted hover:text-fg',
+        'group relative flex h-16 w-[4.25rem] shrink-0 flex-col items-center justify-center gap-1 px-0.5 text-label font-medium transition-colors duration-150',
+        pressed ? 'text-fg' : 'text-muted hover:text-fg',
       )}
     >
-      <Icon size={compact ? 16 : 24} strokeWidth={1.75} aria-hidden />
-      <span className={cn(!compact && 'max-w-full truncate')}>{tool.label}</span>
-      {pressed && !compact && (
-        <span aria-hidden className="absolute bottom-1 h-0.5 w-4 rounded-full bg-accent" />
-      )}
+      <span
+        aria-hidden
+        className={cn(
+          'grid h-8 w-12 place-items-center rounded-full transition-colors duration-150',
+          pressed ? 'bg-accent-soft text-fg' : 'group-active:bg-surface-2',
+        )}
+      >
+        <Icon size={22} strokeWidth={1.75} />
+      </span>
+      <span className="max-w-full truncate">{tool.label}</span>
       {busy && (
         <span
-          className={cn(
-            'absolute size-1.5 rounded-full bg-accent',
-            compact ? 'top-1 right-1' : 'top-2.5 right-4',
-          )}
+          className="absolute top-2 right-3 size-2 rounded-full bg-accent ring-2 ring-surface"
           aria-label="Working"
         />
       )}
@@ -133,11 +146,17 @@ function DoneButton({ compact }: { compact: boolean }) {
         if (isClipPanel(editorStore.getState().activePanel)) closePanel()
       }}
       className={cn(
-        'grid shrink-0 place-items-center text-fg transition-colors duration-100 hover:bg-surface-2',
-        compact ? 'size-9 rounded-lg' : 'h-16 w-12',
+        'group grid shrink-0 place-items-center text-fg transition-colors duration-100',
+        compact ? 'size-9 rounded-lg hover:bg-surface-2' : 'h-16 w-14',
       )}
     >
-      <ChevronLeft size={compact ? 18 : 24} strokeWidth={1.75} />
+      {compact ? (
+        <ChevronLeft size={18} strokeWidth={1.75} />
+      ) : (
+        <span className="grid size-10 place-items-center rounded-full bg-surface-2 transition-colors duration-100 group-hover:bg-surface-3">
+          <ChevronLeft size={22} strokeWidth={2} />
+        </span>
+      )}
     </button>
   )
 }
@@ -147,14 +166,13 @@ function ToolBar({ compact }: { compact: boolean }) {
   const panel = useActivePanel()
   const aiBusy = useAnyAiRunning()
   const hasSelection = useEditor((s) => s.selection.clipIds.length > 0)
-  const button = (t: ToolDef, quiet?: boolean) => (
+  const button = (t: ToolDef) => (
     <ToolButton
       key={t.id}
       tool={t}
       compact={compact}
       active={!!t.panel && t.panel === panel}
       busy={t.id === 'ai' && aiBusy}
-      quiet={quiet}
     />
   )
   const rest = dock.more.flatMap((g) => g.tools)
@@ -162,28 +180,23 @@ function ToolBar({ compact }: { compact: boolean }) {
   if (compact) {
     return (
       <div
-        className="flex h-11 items-center gap-0.5 overflow-x-auto px-2"
+        className="no-scrollbar flex h-11 items-center gap-0.5 overflow-x-auto px-2"
         role="toolbar"
         aria-label="Tools"
       >
         {hasSelection && <DoneButton compact />}
         {dock.primary.map((t) => button(t))}
         {rest.length > 0 && <Divider />}
-        {rest.map((t) => button(t, true))}
+        {rest.map((t) => button(t))}
       </div>
     )
   }
 
-  // Phones: one horizontally scrolling row of every tool; a selected clip swaps in its own
+  // Phones: one horizontally scrolling rail of every tool; a selected clip swaps in its own
   // tools with "‹" (Done) pinned at the left.
   return (
     <div className="flex h-16 items-stretch" role="toolbar" aria-label="Tools">
-      {hasSelection && (
-        <>
-          <DoneButton compact={false} />
-          <span aria-hidden className="my-4 w-px shrink-0 bg-line" />
-        </>
-      )}
+      {hasSelection && <DoneButton compact={false} />}
       <div className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto px-1">
         {dock.primary.map((t) => button(t))}
         {dock.more.map((g) => (
@@ -197,49 +210,78 @@ function ToolBar({ compact }: { compact: boolean }) {
   )
 }
 
-function PanelSheets() {
-  const panel = useActivePanel()
-  const open = panelDef(panel) !== undefined
-  // Keep rendering the last panel while its sheet animates closed.
-  const [shown, setShown] = useState(panel)
-  if (open && panel !== shown) setShown(panel)
-  const def = panelDef(open ? panel : shown)
+const EDITABLE =
+  'textarea, [contenteditable=""], [contenteditable="true"], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=color]):not([type=file])'
+
+/**
+ * True while the on-screen keyboard is up (phones): a text field has focus and the viewport
+ * shrank (the app asks for `interactive-widget=resizes-content`). Focus alone is not
+ * enough: Android's back gesture hides the keyboard but leaves the field focused.
+ */
+export const useKeyboardOpen = (): boolean => {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let tallest = window.innerHeight
+    let width = window.innerWidth
+    const check = () => {
+      if (window.innerWidth !== width) {
+        // Rotation or a new window size: start over.
+        width = window.innerWidth
+        tallest = window.innerHeight
+      }
+      tallest = Math.max(tallest, window.innerHeight)
+      const el = document.activeElement
+      const typing = el instanceof Element && el.matches(EDITABLE)
+      setOpen(typing && window.innerHeight < tallest * 0.8)
+    }
+    window.addEventListener('resize', check)
+    document.addEventListener('focusin', check)
+    document.addEventListener('focusout', check)
+    return () => {
+      window.removeEventListener('resize', check)
+      document.removeEventListener('focusin', check)
+      document.removeEventListener('focusout', check)
+    }
+  }, [])
+  return open
+}
+
+/** The open panel, docked between the preview and the tool rail (phones). */
+function DockedPanel({ panel }: { panel: string }) {
+  const def = panelDef(panel)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   if (!def) return null
+  const chat = panel === ROOT_PANEL.chat
   return (
-    <Sheet
-      key={shown ?? ''}
-      open={open}
-      onClose={() => closePanel()}
+    <DockPanel
       title={def.title}
-      modal={false}
       snapPoints={def.snap}
-      fit
-      headerAction={
-        <>
-          <div ref={setSlot} data-testid="sheet-header-action" className="contents" />
-          {/* CapCut-style confirm: changes are live, so the check just closes the panel. */}
-          <IconButton
-            label="Close panel"
-            icon={<Check size={22} strokeWidth={2} />}
-            onClick={() => closePanel()}
-            data-testid="sheet-done"
-          />
-        </>
-      }
+      fit={!def.fill}
+      fill={def.fill}
+      onClose={() => closePanel()}
+      closeLabel={chat ? 'Close chat' : 'Close panel'}
+      // CapCut-style confirm: changes are live, so the check just closes the panel.
+      closeIcon={chat ? undefined : <Check size={22} strokeWidth={2} />}
+      headerAction={<div ref={setSlot} data-testid="sheet-header-action" className="contents" />}
     >
       <SheetHeaderSlot.Provider value={slot}>{def.render()}</SheetHeaderSlot.Provider>
-    </Sheet>
+    </DockPanel>
   )
 }
 
 export function ToolPanels({ variant }: ToolPanelsProps) {
   useEffect(() => watchPanelSelection(), [])
-  const compact = variant === 'desktop'
+  const panel = useActivePanel()
+  const keyboard = useKeyboardOpen()
+  if (variant === 'desktop') return <ToolBar compact />
+  const open = panelDef(panel) !== undefined
+  // The chat brings its own composer, and while typing the keyboard needs the room: the
+  // rail steps aside.
+  const rail = !(open && panel === ROOT_PANEL.chat) && !keyboard
   return (
     <>
-      <ToolBar compact={compact} />
-      {!compact && <PanelSheets />}
+      {open && <DockedPanel key={panel} panel={panel!} />}
+      {rail && <ToolBar compact={false} />}
     </>
   )
 }

@@ -258,7 +258,13 @@ function ClipLabel({
   // The filmstrip speaks for itself: a media clip's file name shows only once selected.
   const showName = !onMedia || selected
   return (
-    <div className="pointer-events-none absolute inset-x-1 top-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-4 font-medium">
+    <div
+      className={cn(
+        'pointer-events-none absolute top-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-4 font-medium',
+        // Clear of the trim handles (12 px) once selected.
+        selected ? 'inset-x-3.5' : 'inset-x-1',
+      )}
+    >
       {showName && (icon || onMedia) && (
         <span
           className={cn(

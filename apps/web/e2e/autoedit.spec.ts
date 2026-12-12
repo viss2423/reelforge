@@ -88,13 +88,14 @@ interface Mock {
   saves: Project[]
   jobKinds: string[]
   llm: boolean
+  musicRequests: unknown[]
 }
 
 const mockApi = async (
   page: Page,
-  opts: { project?: Project; assets: Asset[]; llm?: boolean },
+  opts: { project?: Project; assets: Asset[]; llm?: boolean; music?: boolean },
 ): Promise<Mock> => {
-  const mock: Mock = { saves: [], jobKinds: [], llm: opts.llm ?? false }
+  const mock: Mock = { saves: [], jobKinds: [], llm: opts.llm ?? false, musicRequests: [] }
   let project = opts.project
   const assets = [...opts.assets]
   let revision = 1
@@ -122,6 +123,37 @@ const mockApi = async (
         index: { version: '1', updatedAt: NOW, packs: [], fonts: [] },
         manifests: [],
       })
+    if (opts.music && pathname === '/api/music/suggest') {
+      mock.musicRequests.push(req.postDataJSON())
+      return json({
+        tracks: [
+          { id: 'song-one', title: 'First song', bpm: 120 },
+          { id: 'song-two', title: 'Second song', bpm: 100 },
+        ],
+      })
+    }
+    if (opts.music && pathname === '/api/music/import') {
+      const { trackId } = req.postDataJSON() as { trackId: string }
+      const asset = Asset.parse({
+        id: trackId,
+        kind: 'audio',
+        name: `${trackId}.m4a`,
+        size: 1000,
+        mime: 'audio/mp4',
+        createdAt: NOW,
+        duration: sec(32),
+        hasVideo: false,
+        hasAudio: true,
+      })
+      if (!assets.some((a) => a.id === asset.id)) assets.push(asset)
+      return json({
+        asset,
+        beats: Array.from({ length: 30 }, (_, i) => sec(i)),
+        section: { start: sec(6), end: sec(21) },
+      })
+    }
+    if (opts.music && pathname.endsWith('/waveform.json'))
+      return json({ bucketUs: sec(1), peaks: [] })
     if (pathname === '/api/trends' || pathname.startsWith('/api/music'))
       return json({ error: 'not found' }, 404)
     if (pathname === '/api/projects' && req.method() === 'POST') {
@@ -187,6 +219,32 @@ const tinyMp4 = (name: string) => ({
 })
 
 test.describe('Auto edit', () => {
+  test('Home music options and Swap song keep one bed, from the beginning', async ({ page }) => {
+    const mock = await mockApi(page, { assets: [], music: true })
+    await page.goto('/')
+    await page.getByTestId('auto-edit').click()
+    await page.getByTestId('autoedit-clips').setInputFiles([tinyMp4('one.mp4'), tinyMp4('two.mp4')])
+    const options = page.getByRole('button', { name: 'Song & topic', exact: false })
+    await options.click()
+    await expect(options).toHaveAttribute('aria-expanded', 'true')
+    await page.getByTestId('autoedit-music-mood').selectOption('chill')
+    await page.getByTestId('autoedit-music-start').selectOption('start')
+    await page.getByTestId('autoedit-beat-sync').uncheck()
+    await page.getByTestId('autoedit-start').click()
+
+    const song = page.getByRole('combobox', { name: 'Swap song' })
+    const savedBeds = () =>
+      lastSave(mock)
+        ?.tracks.flatMap((t) => t.clips)
+        .flatMap((c) => (c.type === 'audio' && c.role === 'music' ? [[c.assetId, c.in]] : []))
+    await expect(song).toHaveValue('song-one')
+    expect(mock.musicRequests).toEqual([expect.objectContaining({ mood: 'chill' })])
+    await expect.poll(savedBeds).toEqual([['song-one', 0]])
+    await song.selectOption('song-two')
+    await expect(song).toHaveValue('song-two')
+    await expect.poll(savedBeds).toEqual([['song-two', 0]])
+  })
+
   test('Home → Auto edit → clips upload → the editor cuts the reel on its own', async ({
     page,
   }) => {

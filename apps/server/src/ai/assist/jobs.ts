@@ -37,6 +37,10 @@ export const AssistantPayloadSchema = z.object({
       language: z.string().max(10).optional(),
       clips: z.number().int().nonnegative().max(5000).default(0),
       previous: z.string().max(300).optional(),
+      /** Chat: the words of the texts on the reel (edit the existing one, not add another). */
+      texts: z.array(z.string().max(200)).max(20).optional(),
+      /** Chat: main-track position (1 = first) of the clip selected in the timeline. */
+      selected: z.number().int().min(1).max(5000).optional(),
     })
     .default({ duration: 0, hasCaptions: false, hasMusic: false, clips: 0 }),
   useLlm: z.boolean().optional(),
@@ -79,6 +83,8 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
             hasCaptions: o.context.hasCaptions,
             hasMusic: o.context.hasMusic,
             ...(o.context.previous ? { previous: o.context.previous } : {}),
+            ...(o.context.texts?.length ? { texts: o.context.texts } : {}),
+            ...(o.context.selected ? { selected: o.context.selected } : {}),
           },
           ...(llm ? { llm } : {}),
           signal: ctx.signal,

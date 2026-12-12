@@ -14,6 +14,8 @@
  * 4. Earliest best wins ties (first chorus rather than the last).
  */
 
+import { musicGrids } from '@reelforge/core'
+
 export const ENVELOPE_RATE = 10 // frames per second
 
 /** Streaming loudness envelope (dBFS per 1/ENVELOPE_RATE s frame). */
@@ -92,7 +94,13 @@ export const normalizeEnvelope = (
  */
 export const findBestSection = (
   env: Float32Array,
-  opts: { length: number; candidates?: readonly number[]; rate?: number },
+  opts: {
+    length: number
+    candidates?: readonly number[]
+    /** Phrase starts (µs, a subset of the candidates): a chorus or drop enters on one. */
+    phrases?: readonly number[]
+    rate?: number
+  },
 ): Section => {
   const rate = opts.rate ?? ENVELOPE_RATE
   const n = env.length
@@ -122,14 +130,47 @@ export const findBestSection = (
   }
   starts = [...new Set(starts)].toSorted((a, b) => a - b)
 
+  const phrases = new Set((opts.phrases ?? []).map((t) => Math.round((t / 1_000_000) * rate)))
   let best = { frame: 0, score: -Infinity }
   for (const f of starts) {
     const entrance = f > 0 ? Math.max(0, mean(f, f + rise) - mean(f - rise, f)) : 0
-    const score = 0.5 * mean(f, f + w) + 0.3 * mean(f, f + hook) + 0.4 * entrance
+    const score =
+      0.5 * mean(f, f + w) +
+      0.3 * mean(f, f + hook) +
+      0.4 * entrance +
+      (phrases.has(f) ? PHRASE_BONUS : 0)
     if (score > best.score + 1e-6) best = { frame: f, score }
   }
   const start = Math.round((best.frame / rate) * 1_000_000)
   return { start, end: Math.min(total, start + opts.length), score: best.score }
+}
+
+const PHRASE_BONUS = 0.05
+
+/**
+ * Phrase starts of a song (µs): every 4th bar, phase chosen where the loudness rises most
+ * (core `musicGrids` on the per-beat energy of the envelope).
+ */
+export const phraseStarts = (
+  env: Float32Array,
+  beats: readonly number[],
+  downbeats: readonly number[],
+  rate = ENVELOPE_RATE,
+): number[] => {
+  if (beats.length < 16 || env.length === 0) return []
+  const x = normalizeEnvelope(env, rate)
+  const at = (t: number) => x[Math.min(x.length - 1, Math.max(0, Math.round((t / 1e6) * rate)))]!
+  const energy = beats.map((b, i) => {
+    const end = beats[i + 1] ?? b + 500_000
+    let s = 0
+    let n = 0
+    for (let t = b; t < end; t += 1e6 / rate) {
+      s += at(t)
+      n++
+    }
+    return n ? s / n : at(b)
+  })
+  return musicGrids(beats, downbeats, { energy }).phrases
 }
 
 /**

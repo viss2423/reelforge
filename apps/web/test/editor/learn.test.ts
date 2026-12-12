@@ -119,7 +119,7 @@ describe('chat learning log', () => {
 
   it('logs a turn reverted by "undo that" in the next turn, with the reader that ran it', async () => {
     await sendChat(
-      "brighter but don't touch the music",
+      'make it brighter except the first clip',
       { llm: true },
       { ...deps, jobs: modelJobs({ intents: [{ kind: 'brightness', amount: 1 }], ranker: 'llm' }) },
     )
@@ -129,7 +129,7 @@ describe('chat learning log', () => {
     expect(logged()).toEqual([
       {
         surface: 'chat',
-        request: "brighter but don't touch the music",
+        request: 'make it brighter except the first clip',
         intents: ['brighter'],
         outcome: 'undone',
         ranker: 'llm',

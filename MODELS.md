@@ -32,7 +32,7 @@ actually downloaded (audited 2026-11).
 ## Which models a host gets
 
 `pnpm bootstrap` picks by the host's RAM and the GPUs llama.cpp reports
-(`scripts/lib/hardware.ts`), keeps a language model that is already installed, and records
+(`scripts/lib/hardware.ts`), preserves a language model selected explicitly, and records
 its reasons in `<data>/host-profile.json` (Settings → Diagnostics → Host profile):
 
 - **Language model**: Qwen3.5-9B only with a discrete GPU of ≥ 8 GB or ≥ 32 GB RAM;

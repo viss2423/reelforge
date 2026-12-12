@@ -10,17 +10,25 @@ import {
   applyLook,
   adjustBrightness,
   clone,
+  applyMusicSetting,
+  cutReelEdge,
   describeIntent,
-  insertMusicClip,
+  editText,
+  lookIsSet,
   isClipIntent,
   keepOnly,
+  keepsMusic,
   keepToPicture,
   LOOKS,
   mainClipAt,
   moveShot,
   moveToFront,
+  musicLevel,
   muteShot,
+  removeMotion,
+  stepTransitions,
   newId,
+  resolveReferences,
   chatClarify,
   chatNeedsModel,
   chatSuggestions,
@@ -36,6 +44,7 @@ import {
   retimeShots,
   scaleCaptions,
   shotSpeed,
+  swapMusic,
   trimShot,
   validateProject,
   type Asset,
@@ -69,9 +78,11 @@ import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
 import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
+import { modelReelState } from './reelState.ts'
 import { addTextRecipe, moveTexts, nextCaptionStyle, reelFacts, sizeTarget } from './textEdits.ts'
 
 const SEC = 1_000_000
+const LOOK_MUSIC_TIMEOUT_MS = 8_000
 /** Maximum size of a stored undo step, including the values it expects. */
 const MAX_UNDO_BYTES = 2 * 1024 * 1024
 
@@ -130,6 +141,7 @@ export interface ChatBusy {
   text: string
   progress: number
   message: string
+  saving?: boolean
 }
 
 export interface ChatState {
@@ -223,7 +235,7 @@ const message = (role: ChatMessage['role'], text: string, extra: Partial<ChatMes
 
 const persist = (deps: ChatDeps, projectId: string, msgs: ChatMessage[]) =>
   deps.host.append(projectId, msgs).catch(() => {
-    toast.error('Chat not saved', 'The change is made, but the conversation could not be stored.')
+    toast.error('Chat not saved', 'The conversation could not be stored on the host.')
   })
 
 /** Turns that edited and are not undone yet, oldest first. */
@@ -290,34 +302,45 @@ export const sendChat = async (
     chatStore.setState({ projectId, messages: [], status: 'ready' })
   const user = message('user', request)
   push(user)
-  controller = new AbortController()
-  const signal = controller.signal
-  const report = (progress: number, msg: string) =>
-    chatStore.setState((s) => (s.busy ? { busy: { ...s.busy, progress, message: msg } } : {}))
+  const turn = new AbortController()
+  controller = turn
+  const signal = turn.signal
+  const isCurrent = () => controller === turn && chatStore.getState().projectId === projectId
+  const report = (progress: number, msg: string) => {
+    if (isCurrent())
+      chatStore.setState((s) => (s.busy ? { busy: { ...s.busy, progress, message: msg } } : {}))
+  }
   chatStore.setState({ busy: { text: request, progress: 0, message: 'Reading your request' } })
   const ctx: FlowContext = { store: deps.store, jobs: deps.jobs, signal, report }
-  let reply: ChatMessage
   try {
-    reply = await runTurn(request, o, deps, ctx)
-  } catch (err) {
-    reply =
-      isAbortError(err) || signal.aborted
-        ? message('assistant', 'Stopped. Nothing was changed.', { error: true })
-        : message('assistant', describeError(err), { error: true })
+    let reply: ChatMessage
+    try {
+      reply = await runTurn(request, o, deps, ctx)
+    } catch (err) {
+      reply =
+        isAbortError(err) || signal.aborted
+          ? message('assistant', 'Stopped. Nothing was changed.', { error: true })
+          : message('assistant', describeError(err), { error: true })
+    }
+    const now = deps.store.getState().project
+    if (now?.id !== projectId || !isCurrent()) return
+    // Nothing was done: offer one-tap requests that work on this reel.
+    if (!reply.undo?.length && !reply.reverts && !reply.chips && !signal.aborted) {
+      const chips = helpChips(now, deps)
+      if (chips.length) reply = { ...reply, chips }
+    }
+    chatStore.setState({
+      busy: { text: request, progress: 0, message: 'Saving conversation', saving: true },
+    })
+    // A reload after the visible reply must be able to read this turn from the host.
+    await persist(deps, projectId, [user, reply])
+    if (isCurrent() && deps.store.getState().project?.id === projectId) push(reply)
   } finally {
-    chatStore.setState({ busy: null })
-    controller = null
+    if (controller === turn) {
+      controller = null
+      if (chatStore.getState().projectId === projectId) chatStore.setState({ busy: null })
+    }
   }
-  const now = deps.store.getState().project
-  if (now?.id !== projectId) return
-  // Nothing was done (not understood, not possible, nothing needed): offer asks that work
-  // on this reel, one tap each.
-  if (!reply.undo?.length && !reply.reverts && !reply.chips && !signal.aborted) {
-    const chips = helpChips(now, deps)
-    if (chips.length) reply = { ...reply, chips }
-  }
-  push(reply)
-  void persist(deps, projectId, [user, reply])
 }
 
 /** Up to three asks that would work on the reel now. */
@@ -347,13 +370,14 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
         : route.kind === 'autoedit'
           ? 'Auto Edit in the AI panel'
           : undefined
-  const examples =
-    'Try “more cinematic”, “brighter”, “add text “Thanks for watching” at the end”, “move the title to the top”, “change the music to something chill”, “slow motion on the 2nd clip” or “cut it to 20 s”.'
+  // Short: the reply offers one-tap asks that work on this reel (and the tool, when one
+  // does it), so a list of examples would only push them out of view on a phone.
+  const examples = 'Try “more cinematic”, “brighter” or “slow motion on the 2nd clip”.'
   const text = manual
-    ? `Chat can’t ${manual.what} yet; ${manual.how}. Chat can change the look, music, captions, length and single clips. ${examples}`
+    ? `Chat can’t ${manual.what} yet; ${manual.how}.`
     : tool
-      ? `Chat can’t do that directly yet; ${tool} does. ${examples}`
-      : `I couldn’t work out what to change${llm ? '' : ' (the AI model isn’t installed on the computer, so only simple requests work)'}. One short ask at a time works best. ${examples}`
+      ? `Chat can’t do that directly yet; ${tool} does.`
+      : `I couldn’t work out what to change${llm ? '' : ' (without the AI model on the computer, only simple asks work)'}. One short ask at a time works best. ${examples}`
   return message('assistant', text, { error: true })
 }
 
@@ -361,13 +385,15 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
 export const cancelChat = (): void => controller?.abort(new DOMException('Cancelled', 'AbortError'))
 
 const runTurn = async (
-  request: string,
+  typed: string,
   o: SendOptions,
   deps: ChatDeps,
   ctx: FlowContext,
 ): Promise<ChatMessage> => {
   const store = deps.store
   const p = projectOf(store)
+  // "Mute that one too": the clip the previous turn acted on, named.
+  const request = resolveReferences(typed, lastIntents(chatStore.getState().messages))
   const keywords = parseChatRequest(request)
   let intents = keywords
   let ranker: Ranker = 'keywords'
@@ -392,6 +418,7 @@ const runTurn = async (
               hasCaptions: !!p.captions?.words.length,
               hasMusic: musicClips(p).length > 0,
               ...(previous ? { previous } : {}),
+              ...modelReelState(p, store.getState().selection.clipIds),
             },
           },
         },
@@ -412,7 +439,9 @@ const runTurn = async (
     intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
   }
   // A request that could mean several things on this reel gets a one-tap question.
-  const control = intents.some((i) => ['undo', 'revert', 'more', 'less'].includes(i.kind))
+  const control = intents.some((i) =>
+    ['undo', 'redo', 'revert', 'more', 'less', 'correct'].includes(i.kind),
+  )
   const clarify = control
     ? undefined
     : chatClarify(request, intents, reelFacts(p, store.getState().assets))
@@ -423,7 +452,10 @@ const runTurn = async (
   }
 
   const first = intents[0]!
-  if (first.kind === 'undo' || first.kind === 'revert') return undoTurns(first.kind, deps)
+  if (first.kind === 'undo') return undoTurns(first.count ?? 1, deps)
+  if (first.kind === 'revert') return undoTurns('all', deps)
+  if (first.kind === 'redo') return redoTurn(o, deps, ctx)
+  if (first.kind === 'correct') return correctTurn(request, first, intents.slice(1), o, deps, ctx)
   if (first.kind === 'more' || first.kind === 'less') {
     intents = resolveFollowUp(first.kind, lastIntents(chatStore.getState().messages))
     if (!intents.length)
@@ -457,7 +489,9 @@ const applyIntents = async (
   // Resolved before anything changes, so a removal earlier in the turn shifts nothing, and
   // a clip number the reel does not have is answered before any host work.
   const clipIds = new Map<ChatIntent, string>()
-  for (const i of intents) if (isClipIntent(i)) clipIds.set(i, mainClipAt(p, i.index).id)
+  for (const i of intents)
+    if (isClipIntent(i) || (i.kind === 'noZoom' && i.index !== undefined))
+      clipIds.set(i, mainClipAt(p, i.index!).id)
   const clipRecipe =
     (i: ChatIntent, op: (d: Project, id: string) => StyleResult): Recipe =>
     (d, ch) =>
@@ -478,7 +512,8 @@ const applyIntents = async (
       // there is none): the creator's own song is never swapped without asking.
       const current = musicClips(p)[0]
       const own = current && !assets()[current.assetId]?.music
-      if (!own && !lookMusicDone(i.look)) {
+      // …nor one the creator said to keep ("more cinematic but keep the song").
+      if (!own && !lookMusicDone(i.look) && !keepsMusic(request)) {
         wantMusic = true
         musicMood ??= LOOKS[i.look].music
       }
@@ -513,6 +548,11 @@ const applyIntents = async (
 
   let track: { asset: Asset; start?: Us; beats?: Us[]; downbeats?: Us[]; title: string } | undefined
   if (wantMusic) {
+    const explicitMusic = intents.some((i) => i.kind === 'music')
+    // A style change still works if the optional soundtrack search or import is slow.
+    const signal = explicitMusic
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(LOOK_MUSIC_TIMEOUT_MS)])
     ctx.report(0.6, 'Finding music')
     const reel = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
     const current = musicClips(p)[0]
@@ -520,12 +560,12 @@ const applyIntents = async (
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
       const list = await deps.music.suggest(
         { mood: musicMood ?? 'upbeat', order: 'trend', duration: reel, hasSpeech },
-        ctx.signal,
+        signal,
       )
       const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
       const pick = list.find((t) => t.id !== currentTrack)
       if (pick) {
-        const imported = await deps.music.import(pick, ctx.signal)
+        const imported = await deps.music.import(pick, signal)
         track = {
           asset: imported.asset,
           title: pick.title,
@@ -549,9 +589,12 @@ const applyIntents = async (
     switch (i.kind) {
       case 'look':
         recipes.push((d, ch) => {
+          // "Make it cinematic" twice is once; "more cinematic" is a step further. Another
+          // look on the reel comes off first: looks replace each other, never compound.
           const r = applyLook(d, i.look, i.amount, {
             assets: assets(),
             filter: lookFilter(o.packs, i.look),
+            set: lookIsSet(request),
           })
           ch.push(...r.changes)
         })
@@ -576,6 +619,15 @@ const applyIntents = async (
         break
       case 'removeText':
         recipes.push((d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
+        break
+      case 'editText':
+        recipes.push((d, ch) => ch.push(editText(d, i.text, i.query)))
+        break
+      case 'transitions':
+        recipes.push((d, ch) => ch.push(...stepTransitions(d, i.amount).changes))
+        break
+      case 'noZoom':
+        recipes.push((d, ch) => ch.push(...removeMotion(d, clipIds.get(i)).changes))
         break
       case 'captionStyle':
         recipes.push((d, ch) => ch.push(nextCaptionStyle(d, o.packs)))
@@ -636,8 +688,19 @@ const applyIntents = async (
               )
           })
         break
+      case 'cutEdge':
+        recipes.push((d, ch) => ch.push(...cutReelEdge(d, i.edge, i.seconds, assets()).changes))
+        break
       case 'edit':
       case 'music':
+      case 'musicSet':
+      case 'musicVolume':
+      case 'correct':
+      case 'more':
+      case 'less':
+      case 'undo':
+      case 'redo':
+      case 'revert':
         break
     }
   }
@@ -646,15 +709,34 @@ const applyIntents = async (
     recipesNote(actions, notes)
   if (track?.asset.duration) {
     const t = track
+    // A reel cut on the old song's beats stays on the beat: its cuts move to the new song's.
+    const onBeat = p.markers.some((m) => m.kind === 'beat') && musicClips(p).length > 0
     recipes.push((d, ch) => {
-      insertMusicClip(d, {
+      // Replaces the bed (never stacks) and keeps its volume; speech always ducks it.
+      const { cuts } = swapMusic(d, {
         asset: t.asset,
+        assets: assets(),
         ...(t.start !== undefined ? { sourceStart: t.start } : {}),
-        duck: hasSpeech,
+        ...(hasSpeech ? { duck: true } : {}),
         ...(t.beats ? { beats: t.beats } : {}),
         ...(t.downbeats ? { downbeats: t.downbeats } : {}),
+        retime: onBeat && !hasSpeech,
       })
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
+      if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
+    })
+  }
+  // Apply playback settings to the new bed when this turn also picked a track.
+  for (const i of intents) {
+    if (i.kind !== 'musicVolume' && i.kind !== 'musicSet') continue
+    recipes.push((d, ch) => {
+      try {
+        if (i.kind === 'musicVolume') ch.push(...musicLevel(d, i.amount).changes)
+        else ch.push(...applyMusicSetting(d, assets(), i.setting))
+      } catch (err) {
+        if (!(err instanceof OpError) || err.code !== 'no_music') throw err
+        notes.push('The reel has no music yet: ask for some music first')
+      }
     })
   }
 
@@ -733,21 +815,94 @@ const markLookMusic = (intents: readonly ChatIntent[], mood: MusicMood) => {
     lookMusic.set(chatStore.getState().projectId ?? '', mood)
 }
 
-/** Undo the latest active turn, or every one of them ("start over"). */
-const undoTurns = (kind: 'undo' | 'revert', deps: ChatDeps): ChatMessage => {
+/** Undo the latest `count` active turns, or every one of them ("start over"). */
+const undoTurns = (count: number | 'all', deps: ChatDeps): ChatMessage => {
   const turns = activeTurns(chatStore.getState().messages)
-  const pick = kind === 'undo' ? turns.slice(-1) : turns
+  const pick = count === 'all' ? turns : turns.slice(-Math.max(1, count))
   if (!pick.length)
     return message('assistant', 'There is nothing to undo from this chat.', { error: true })
   revertTurns(pick, deps)
   learnUndone(pick, chatStore.getState().messages, 1)
+  const n = `${pick.length} change${pick.length === 1 ? '' : 's'}`
   return message(
     'assistant',
-    kind === 'undo'
-      ? `Undid “${pick[0]!.label?.replace(/^Chat: /, '') ?? 'the last change'}”.`
-      : `Back to how it was before the chat (${pick.length} change${pick.length === 1 ? '' : 's'} undone).`,
+    count === 'all'
+      ? `Back to how it was before the chat (${n} undone).`
+      : pick.length === 1
+        ? `Undid “${pick[0]!.label?.replace(/^Chat: /, '') ?? 'the last change'}”.`
+        : `Undid the last ${n}.`,
     { reverts: pick.map((m) => m.id) },
   )
+}
+
+/**
+ * The turn "redo" brings back: the latest undone turn, unless a newer change was made
+ * since (as in any editor, a new edit ends the redo).
+ */
+export const redoTarget = (messages: readonly ChatMessage[]): ChatMessage | undefined => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.role !== 'assistant' || m.error || !m.undo?.length) continue
+    return m.undone && m.intents?.length ? m : undefined
+  }
+  return undefined
+}
+
+/** Redo: the latest undone turn's intents, applied again as a new turn. */
+const redoTurn = async (o: SendOptions, deps: ChatDeps, ctx: FlowContext): Promise<ChatMessage> => {
+  const messages = chatStore.getState().messages
+  const turn = redoTarget(messages)
+  if (!turn) return message('assistant', 'There is nothing to redo.', { error: true })
+  const intents = normalizeIntents(
+    (turn.intents as unknown as ChatIntent[]).map((i) => intentToRaw(i)),
+  )
+  const asked = turn.label?.replace(/^Chat: /, '') ?? 'the last change'
+  return applyIntents(asked, intents, o, deps, ctx)
+}
+
+/**
+ * "No, I meant…": the latest turn is undone, then the corrected ask runs: the intents that
+ * came with the correction, or (with only a clip named) the latest turn's one-clip asks on
+ * that clip ("slow down clip 3" → "no, the second one" slows down clip 2).
+ */
+const correctTurn = async (
+  request: string,
+  correction: Extract<ChatIntent, { kind: 'correct' }>,
+  asked: ChatIntent[],
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<ChatMessage> => {
+  const messages = chatStore.getState().messages
+  const last = activeTurns(messages).at(-1)
+  let next = asked
+  if (!next.length && correction.index !== undefined) {
+    const before = (last?.intents ?? []) as unknown as ChatIntent[]
+    next = before.filter(isClipIntent).map((i) => ({ ...i, index: correction.index! }))
+    if (!next.length)
+      return message(
+        'assistant',
+        last
+          ? 'The last change was not about one clip. Say what to do with it, e.g. “slow down clip 2”.'
+          : 'There is no change to correct yet. Say what to do, e.g. “slow down clip 2”.',
+        { error: true },
+      )
+  }
+  if (!last) return applyIntents(request, next, o, deps, ctx)
+  // The wrong reading was a miss: the learning log keeps it.
+  learnUndone([last], messages, 1)
+  revertTurns([last], deps)
+  try {
+    const reply = await applyIntents(request, next, o, deps, ctx)
+    return { ...reply, reverts: [last.id] }
+  } catch (err) {
+    if (ctx.signal.aborted) throw err
+    return message(
+      'assistant',
+      `Undid “${last.label?.replace(/^Chat: /, '') ?? 'the last change'}”, but: ${describeError(err)}`,
+      { error: true, reverts: [last.id] },
+    )
+  }
 }
 
 /**
