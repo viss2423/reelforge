@@ -251,6 +251,7 @@ export function ReelChat() {
   const messages = useChat((s) => (s.projectId === projectId ? s.messages : []))
   const status = useChat((s) => s.status)
   const busy = useChat((s) => !!s.busy)
+  const saving = useChat((s) => s.busy?.saving === true)
   const llm = useLlmInstalled()
   const packs = usePacksData()
   const [q, setQ] = useState(() => {
@@ -368,7 +369,7 @@ export function ReelChat() {
             maxLength={300}
             className="h-11 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-fg outline-none transition-shadow duration-100 placeholder:text-subtle focus:ring-2 focus:ring-accent-line"
           />
-          {busy ? (
+          {busy && !saving ? (
             <button
               type="button"
               onClick={cancelChat}
@@ -384,7 +385,7 @@ export function ReelChat() {
               type="submit"
               aria-label="Send"
               title="Send"
-              disabled={q.trim() === ''}
+              disabled={busy || q.trim() === ''}
               data-testid="chat-send"
               className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
             >

@@ -56,6 +56,29 @@ const main = (p: Project | null): MediaClip[] =>
 const last = () => chatStore.getState().messages.at(-1)!
 
 describe('reel chat', () => {
+  it('shows the completed reply only after the host saves the whole turn', async () => {
+    const save = Promise.withResolvers<void>()
+    const append = vi.fn<ChatHost['append']>().mockReturnValue(save.promise)
+    const pending = sendChat(
+      'what do you reckon',
+      { llm: false },
+      {
+        ...deps,
+        host: { ...deps.host, append },
+      },
+    )
+
+    await vi.waitFor(() => expect(append).toHaveBeenCalledOnce())
+    expect(append.mock.calls[0]![1].map((entry) => entry.role)).toEqual(['user', 'assistant'])
+    expect(chatStore.getState().messages.map((entry) => entry.role)).toEqual(['user'])
+    expect(chatStore.getState().busy?.saving).toBe(true)
+
+    save.resolve()
+    await pending
+    expect(chatStore.getState().messages.map((entry) => entry.role)).toEqual(['user', 'assistant'])
+    expect(chatStore.getState().busy).toBeNull()
+  })
+
   it('"make it more cinematic" applies a look as ONE undo step and lists the changes', async () => {
     const before = store.getState().project
     await sendChat('make it more cinematic', { llm: false }, deps)
