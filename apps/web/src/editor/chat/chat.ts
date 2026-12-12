@@ -141,6 +141,7 @@ export interface ChatBusy {
   text: string
   progress: number
   message: string
+  saving?: boolean
 }
 
 export interface ChatState {
@@ -234,7 +235,7 @@ const message = (role: ChatMessage['role'], text: string, extra: Partial<ChatMes
 
 const persist = (deps: ChatDeps, projectId: string, msgs: ChatMessage[]) =>
   deps.host.append(projectId, msgs).catch(() => {
-    toast.error('Chat not saved', 'The change is made, but the conversation could not be stored.')
+    toast.error('Chat not saved', 'The conversation could not be stored on the host.')
   })
 
 /** Turns that edited and are not undone yet, oldest first. */
@@ -301,34 +302,45 @@ export const sendChat = async (
     chatStore.setState({ projectId, messages: [], status: 'ready' })
   const user = message('user', request)
   push(user)
-  controller = new AbortController()
-  const signal = controller.signal
-  const report = (progress: number, msg: string) =>
-    chatStore.setState((s) => (s.busy ? { busy: { ...s.busy, progress, message: msg } } : {}))
+  const turn = new AbortController()
+  controller = turn
+  const signal = turn.signal
+  const isCurrent = () => controller === turn && chatStore.getState().projectId === projectId
+  const report = (progress: number, msg: string) => {
+    if (isCurrent())
+      chatStore.setState((s) => (s.busy ? { busy: { ...s.busy, progress, message: msg } } : {}))
+  }
   chatStore.setState({ busy: { text: request, progress: 0, message: 'Reading your request' } })
   const ctx: FlowContext = { store: deps.store, jobs: deps.jobs, signal, report }
-  let reply: ChatMessage
   try {
-    reply = await runTurn(request, o, deps, ctx)
-  } catch (err) {
-    reply =
-      isAbortError(err) || signal.aborted
-        ? message('assistant', 'Stopped. Nothing was changed.', { error: true })
-        : message('assistant', describeError(err), { error: true })
+    let reply: ChatMessage
+    try {
+      reply = await runTurn(request, o, deps, ctx)
+    } catch (err) {
+      reply =
+        isAbortError(err) || signal.aborted
+          ? message('assistant', 'Stopped. Nothing was changed.', { error: true })
+          : message('assistant', describeError(err), { error: true })
+    }
+    const now = deps.store.getState().project
+    if (now?.id !== projectId || !isCurrent()) return
+    // Nothing was done: offer one-tap requests that work on this reel.
+    if (!reply.undo?.length && !reply.reverts && !reply.chips && !signal.aborted) {
+      const chips = helpChips(now, deps)
+      if (chips.length) reply = { ...reply, chips }
+    }
+    chatStore.setState({
+      busy: { text: request, progress: 0, message: 'Saving conversation', saving: true },
+    })
+    // A reload after the visible reply must be able to read this turn from the host.
+    await persist(deps, projectId, [user, reply])
+    if (isCurrent() && deps.store.getState().project?.id === projectId) push(reply)
   } finally {
-    chatStore.setState({ busy: null })
-    controller = null
+    if (controller === turn) {
+      controller = null
+      if (chatStore.getState().projectId === projectId) chatStore.setState({ busy: null })
+    }
   }
-  const now = deps.store.getState().project
-  if (now?.id !== projectId) return
-  // Nothing was done (not understood, not possible, nothing needed): offer asks that work
-  // on this reel, one tap each.
-  if (!reply.undo?.length && !reply.reverts && !reply.chips && !signal.aborted) {
-    const chips = helpChips(now, deps)
-    if (chips.length) reply = { ...reply, chips }
-  }
-  push(reply)
-  void persist(deps, projectId, [user, reply])
 }
 
 /** Up to three asks that would work on the reel now. */

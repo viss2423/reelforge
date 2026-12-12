@@ -325,7 +325,10 @@ export class ApiClient {
     projectId: string,
     messages: ChatMessageInput[],
   ): Promise<{ messages: ChatMessage[] }> {
-    return this.request('POST', `/api/projects/${enc(projectId)}/chat`, { body: { messages } })
+    return this.request('POST', `/api/projects/${enc(projectId)}/chat`, {
+      body: { messages },
+      signal: AbortSignal.timeout(30_000),
+    })
   }
   patchChat(
     projectId: string,
