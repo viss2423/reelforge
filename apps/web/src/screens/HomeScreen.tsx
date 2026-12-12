@@ -2,6 +2,7 @@ import {
   AudioWaveform,
   Captions,
   Clapperboard,
+  CloudOff,
   FolderOpen,
   Mic,
   Plus,
@@ -17,33 +18,32 @@ import { FileButton } from '@/components/FileButton.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
 
 import type { QuickToolId } from '@/editor/panels/ai/pendingTool.ts'
-import { AppFrame, SectionTitle } from './AppFrame.tsx'
+import { AppFrame, SectionAction, SectionTitle } from './AppFrame.tsx'
 import { AutoEditSheet } from './home/AutoEditSheet.tsx'
 import { LibraryPicker } from './home/LibraryPicker.tsx'
 import { ProjectCard } from './home/ProjectCard.tsx'
 import { TemplateCarousel } from './home/Templates.tsx'
 import { useStartProject } from './home/useImport.ts'
 
-/** Projects shown before "Show all" (two rows on phones, one on wide screens). */
+/** Projects shown before "See all" (two rows on phones, one on wide screens). */
 const PREVIEW = 6
-const GRID = 'grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-4 lg:grid-cols-6'
+const GRID = 'grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 lg:grid-cols-6'
+
+const ICON = { size: 18, strokeWidth: 1.85 } as const
 
 /** One-tap tools: pick clips, then the editor opens on that tool. */
 const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string; icon: ReactNode }> = [
-  { tool: 'captions', label: 'Auto captions', icon: <Captions size={20} strokeWidth={1.75} /> },
-  {
-    tool: 'silence',
-    label: 'Remove silences',
-    icon: <AudioWaveform size={20} strokeWidth={1.75} />,
-  },
-  { tool: 'reframe', label: 'Reframe', icon: <ScanFace size={20} strokeWidth={1.75} /> },
-  { tool: 'voice', label: 'Clean audio', icon: <Mic size={20} strokeWidth={1.75} /> },
+  { tool: 'captions', label: 'Auto captions', icon: <Captions {...ICON} /> },
+  { tool: 'silence', label: 'Remove silences', icon: <AudioWaveform {...ICON} /> },
+  { tool: 'reframe', label: 'Reframe', icon: <ScanFace {...ICON} /> },
+  { tool: 'voice', label: 'Clean audio', icon: <Mic {...ICON} /> },
 ]
 
-const QUICK_TILE =
-  'flex h-11 shrink-0 items-center gap-2 rounded-xl bg-surface-2 px-3.5 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3'
+/** A pill on the canvas: white card in the light theme, raised surface in the dark one. */
+const CHIP =
+  'pressable flex h-10 shrink-0 items-center gap-2 rounded-full bg-surface pr-4 pl-3.5 text-small font-medium text-fg shadow-card hover:bg-surface-2'
 
-/** Home: two plain starts, quick tools, your projects, trending templates. */
+/** Home: one obvious start, Auto edit beside it, quick tools, recent projects, templates. */
 export function HomeScreen() {
   const projects = useProjects()
   const { start, pending } = useStartProject()
@@ -62,42 +62,46 @@ export function HomeScreen() {
 
   return (
     <AppFrame title="Projects" logo>
-      <div className="mt-1 grid grid-cols-2 gap-2 md:mt-6 md:max-w-xl">
+      <div className="mt-2 grid grid-cols-2 gap-3 md:max-w-xl">
         <button
           type="button"
           aria-label="New project"
           disabled={pending}
           onClick={() => void start()}
-          className="flex h-24 flex-col justify-between rounded-xl bg-accent p-3 text-left text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:opacity-60"
+          className="pressable flex min-h-28 flex-col justify-between gap-3 rounded-card bg-accent p-4 text-left text-accent-fg hover:bg-accent-hover disabled:opacity-60"
         >
-          <Plus size={22} strokeWidth={2} aria-hidden />
-          <span className="font-semibold">New project</span>
+          <span aria-hidden className="grid size-9 place-items-center rounded-full bg-accent-fg/10">
+            <Plus size={20} strokeWidth={2.25} />
+          </span>
+          <span className="text-headline">New project</span>
         </button>
         <button
           type="button"
           data-testid="auto-edit"
           onClick={openAutoEdit}
-          className="flex h-24 flex-col justify-between rounded-xl bg-surface-2 p-3 text-left transition-colors duration-100 hover:bg-surface-3"
+          className="pressable flex min-h-28 flex-col justify-between gap-3 rounded-card bg-surface p-4 text-left shadow-card hover:bg-surface-2"
         >
-          <Clapperboard size={22} strokeWidth={1.75} aria-hidden />
+          <span aria-hidden className="grid size-9 place-items-center rounded-full bg-surface-2">
+            <Clapperboard size={18} strokeWidth={1.85} />
+          </span>
           <span className="flex min-w-0 flex-col">
-            <span className="font-semibold">Auto edit</span>
-            <span className="truncate text-small text-muted">Clips to a beat-cut reel</span>
+            <span className="text-headline">Auto edit</span>
+            <span className="line-clamp-2 text-small text-muted">Clips to a beat-cut reel</span>
           </span>
         </button>
       </div>
       <div
         role="group"
         aria-label="Quick tools"
-        className="no-scrollbar -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 md:mx-0 md:px-0"
+        className="no-scrollbar -mx-5 mt-3 flex gap-2 overflow-x-auto px-5 py-1 md:mx-0 md:flex-wrap md:px-0"
       >
         <FileButton
           testId="import-media"
           onFiles={(files) => void start(files)}
           disabled={pending}
-          className={QUICK_TILE}
+          className={CHIP}
         >
-          <Upload size={20} strokeWidth={1.75} aria-hidden />
+          <Upload {...ICON} aria-hidden className="text-muted" />
           Import
         </FileButton>
         <button
@@ -105,9 +109,9 @@ export function HomeScreen() {
           data-testid="home-library"
           disabled={pending}
           onClick={() => setLibrary(true)}
-          className={QUICK_TILE}
+          className={CHIP}
         >
-          <FolderOpen size={20} strokeWidth={1.75} aria-hidden />
+          <FolderOpen {...ICON} aria-hidden className="text-muted" />
           From library
         </button>
         {QUICK.map((q) => (
@@ -117,7 +121,7 @@ export function HomeScreen() {
             label={q.label}
             onFiles={(files) => void start(files, q.tool)}
             disabled={pending}
-            className={QUICK_TILE}
+            className={CHIP}
           >
             <span aria-hidden className="text-muted">
               {q.icon}
@@ -146,33 +150,36 @@ export function HomeScreen() {
       <SectionTitle
         action={
           sorted.length > PREVIEW && (
-            <button
-              type="button"
-              onClick={() => setShowAll((v) => !v)}
-              aria-expanded={showAll}
-              className="-mr-2 h-8 rounded-md px-2 text-small font-medium text-accent hover:bg-surface-2"
-            >
+            <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
               {showAll ? 'Show less' : `Show all (${sorted.length})`}
-            </button>
+            </SectionAction>
           )
         }
       >
-        Your projects
+        Recent
       </SectionTitle>
       {projects.isPending ? (
-        <ul className={GRID}>
+        <ul className={GRID} aria-label="Loading projects">
           {[0, 1, 2].map((i) => (
             <li key={i}>
-              <Skeleton className="aspect-[9/16] w-full rounded-md" />
-              <Skeleton className="mt-2 h-4 w-3/4" />
+              <Skeleton className="aspect-[9/16] w-full rounded-xl" />
+              <Skeleton className="mt-2 h-4 w-3/4 rounded-md" />
+              <Skeleton className="mt-1.5 h-3 w-1/3 rounded-md" />
             </li>
           ))}
         </ul>
       ) : projects.isError ? (
         <EmptyState
+          tone="danger"
+          icon={<CloudOff />}
           title="Couldn't load projects"
           description={projects.error.message}
-          action={<Button onClick={() => void projects.refetch()}>Retry</Button>}
+          action={
+            <Button pill onClick={() => void projects.refetch()}>
+              Try again
+            </Button>
+          }
+          className="rounded-card bg-surface py-10 shadow-card"
         />
       ) : sorted.length === 0 ? (
         <EmptyProjects />
@@ -191,19 +198,21 @@ export function HomeScreen() {
   )
 }
 
-/** A quiet nudge when there's nothing yet. */
+/** A quiet nudge when there's nothing yet (the start buttons are right above). */
 function EmptyProjects() {
   return (
-    <div className="flex items-center gap-4 rounded-xl border border-line px-4 py-5">
+    <div className="flex items-center gap-4 rounded-card bg-surface p-4 shadow-card">
       <div
         aria-hidden
-        className="grid h-16 w-9 shrink-0 place-items-center rounded-sm bg-surface-2 text-muted"
+        className="grid h-16 w-10 shrink-0 place-items-center rounded-md bg-surface-2 text-muted"
       >
-        <Clapperboard size={16} strokeWidth={1.75} />
+        <Clapperboard size={18} strokeWidth={1.75} />
       </div>
       <div className="min-w-0">
         <p className="font-medium">No reels yet</p>
-        <p className="text-small text-muted">Start a new project or let Auto edit cut one.</p>
+        <p className="mt-0.5 text-small text-muted">
+          Start a new project, or let Auto edit cut one from your clips.
+        </p>
       </div>
     </div>
   )

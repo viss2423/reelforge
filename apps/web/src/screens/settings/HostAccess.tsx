@@ -6,18 +6,18 @@
  * - Updates: automatic deploys of new versions, last check, "Check for updates now".
  * Semantic tokens only (bg-surface, text-muted, accent), so the design system restyles them.
  */
-import { Check, Copy, QrCode, RefreshCw } from 'lucide-react'
+import { Check, Copy, QrCode, RefreshCw, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '@/api/index.ts'
 import type { RemotePair } from '@/api/host.ts'
 import { useCheckUpdates, useRemoteAccess, useSetUpdates, useUpdates } from '@/api/queries.ts'
 import { buildLabel } from '@/app/updates.ts'
 import { Button } from '@/components/Button.tsx'
+import { IconButton } from '@/components/IconButton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatRelative } from '@/lib/format.ts'
-import { SectionTitle } from '../AppFrame.tsx'
-import { Card, Row, Switch } from './kit.tsx'
+import { Card, Row, SectionLabel, Switch } from './kit.tsx'
 
 const svgSrc = (svg: string): string =>
   `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
@@ -27,6 +27,7 @@ export function RemoteAccess() {
   const remote = useRemoteAccess()
   const [copied, setCopied] = useState(false)
   const [pair, setPair] = useState<RemotePair | null>(null)
+  const [qr, setQr] = useState(false)
   const r = remote.data
   const copy = async (text: string) => {
     try {
@@ -46,14 +47,14 @@ export function RemoteAccess() {
   }
   return (
     <>
-      <SectionTitle>Remote access</SectionTitle>
+      <SectionLabel>Remote access</SectionLabel>
       <Card>
         {remote.isError ? (
           <p className="p-4 text-small text-danger">{remote.error.message}</p>
         ) : !r ? (
           <p className="p-4 text-small text-muted">Loading…</p>
         ) : (
-          <div data-testid="remote-access" className="flex flex-col divide-y divide-line">
+          <div data-testid="remote-access" className="flex flex-col [&>*+*]:hairline-t">
             <Row
               label={r.remote ? 'Use this address everywhere' : 'Address'}
               hint={
@@ -65,42 +66,59 @@ export function RemoteAccess() {
               }
             />
             {r.url && (
-              <div className="flex flex-col items-center gap-3 px-4 py-4">
-                {r.qrSvg && (
-                  <img
-                    src={svgSrc(r.qrSvg)}
-                    alt={`QR code for ${r.url}`}
-                    className="size-40 rounded-lg bg-white p-2"
-                  />
-                )}
+              <div className="flex flex-col gap-3 px-4 py-4">
                 <div className="flex w-full items-center gap-2">
                   <code
-                    className="min-w-0 flex-1 truncate rounded-md bg-surface-2 px-3 py-2 text-small"
+                    className="min-w-0 flex-1 truncate rounded-xl bg-surface-2 px-3.5 py-3 text-small"
                     data-testid="remote-url"
                   >
                     {r.url}
                   </code>
-                  <Button
-                    variant="secondary"
-
-                    aria-label="Copy address"
+                  <IconButton
+                    variant="solid"
+                    label="Copy address"
+                    icon={copied ? <Check size={18} /> : <Copy size={18} />}
                     onClick={() => void copy(r.url!)}
+                  />
+                </div>
+                {/* The QR codes are big: shown on request only. */}
+                <div className="flex flex-wrap gap-2">
+                  {r.qrSvg && (
+                    <Button
+                      size="sm"
+                      pill
+                      aria-expanded={qr}
+                      icon={<QrCode size={15} aria-hidden />}
+                      onClick={() => setQr((v) => !v)}
+                    >
+                      {qr ? 'Hide QR code' : 'Show QR code'}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    pill
+                    icon={<Smartphone size={15} aria-hidden />}
+                    onClick={() => void showPair()}
                   >
-                    {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+                    Pair another device
                   </Button>
                 </div>
-                <Button variant="secondary" onClick={() => void showPair()}>
-                  <QrCode size={16} aria-hidden /> Pair another device
-                </Button>
+                {qr && r.qrSvg && (
+                  <img
+                    src={svgSrc(r.qrSvg)}
+                    alt={`QR code for ${r.url}`}
+                    className="animate-rise size-44 self-center rounded-xl bg-white p-2"
+                  />
+                )}
                 {pair && pair.qrSvg && (
-                  <div className="flex flex-col items-center gap-1 text-center">
+                  <div className="animate-rise flex flex-col items-center gap-1 text-center">
                     <img
                       src={svgSrc(pair.qrSvg)}
                       alt="Pairing QR code"
-                      className="size-40 rounded-lg bg-white p-2"
+                      className="size-44 rounded-xl bg-white p-2"
                     />
-                    <span className="text-small">
-                      Code <span className="font-mono font-semibold">{pair.code}</span>
+                    <span className="mt-1 text-small">
+                      Code <span className="font-semibold tabular-nums">{pair.code}</span>
                     </span>
                     <span className="text-small text-muted">
                       Scan with the new phone · expires {formatRelative(pair.expiresAt)}
@@ -139,9 +157,9 @@ export function Updates() {
   const server = u.build
   return (
     <>
-      <SectionTitle>Updates</SectionTitle>
+      <SectionLabel>Updates</SectionLabel>
       <Card>
-        <div data-testid="updates" className="flex flex-col divide-y divide-line">
+        <div data-testid="updates" className="flex flex-col [&>*+*]:hairline-t">
           <Row
             label="Update automatically"
             hint={
@@ -179,6 +197,8 @@ export function Updates() {
           <div className="px-4 py-3">
             <Button
               variant="secondary"
+              size="sm"
+              pill
 
               disabled={!u.available || check.isPending}
               onClick={() =>

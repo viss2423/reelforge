@@ -1,7 +1,7 @@
 /**
  * Velocity and lifecycle (pure). Each re-rank compares a scope's signals with their history
  * (hourly ranks in SQLite) and the velocity the sources report themselves (kworb Δstreams and
- * position change, Mastodon daily uses, Pinterest growth):
+ * position change, roundup stages, Pinterest growth):
  *
  * | label   | rule                                                                          |
  * | ------- | ----------------------------------------------------------------------------- |

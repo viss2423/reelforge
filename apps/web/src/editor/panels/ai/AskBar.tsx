@@ -6,7 +6,7 @@
 import { ArrowUp, Check, MessagesSquare, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button.tsx'
-import { IconButton } from '@/components/IconButton.tsx'
+import { Spinner } from '@/components/Spinner.tsx'
 import { usePacksData } from '../hooks.ts'
 import { parseChatRequest, parseEditRequest } from '@reelforge/core'
 import { editorStore } from '@/state/editorStore.ts'
@@ -40,10 +40,7 @@ function AskPlan() {
     )
   const steps = t.review?.detail?.split('\n') ?? []
   return (
-    <div
-      className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-3"
-      data-testid="ask-plan"
-    >
+    <div className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3" data-testid="ask-plan">
       <span className="text-small font-semibold text-fg">This will:</span>
       <ol className="flex flex-col gap-1 text-small text-fg">
         {steps.map((s) => (
@@ -110,7 +107,7 @@ export function AskBar({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') =>
     <section aria-label="Ask to edit" className="flex flex-col gap-2" data-testid="ask-bar">
       <form
         onSubmit={submit}
-        className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent"
+        className="flex h-12 items-center gap-1 rounded-full bg-surface-2 pr-1 pl-4 focus-within:ring-2 focus-within:ring-accent-line"
       >
         <input
           value={q}
@@ -122,31 +119,38 @@ export function AskBar({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') =>
           maxLength={300}
           className="h-full min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-subtle"
         />
-        <IconButton
-          size="sm"
-          label="Open reel chat"
-          icon={<MessagesSquare size={18} />}
+        <button
+          type="button"
+          aria-label="Open reel chat"
+          title="Open reel chat"
           onClick={() => openReelChat(q)}
           data-testid="ask-open-chat"
-        />
-        <Button
+          className="grid size-10 shrink-0 place-items-center rounded-full text-fg transition-colors duration-100 hover:bg-surface-3"
+        >
+          <MessagesSquare size={19} strokeWidth={1.75} aria-hidden />
+        </button>
+        <button
           type="submit"
-          size="sm"
-          variant="primary"
           aria-label="Ask"
-          loading={running}
-          disabled={q.trim() === ''}
-          icon={<ArrowUp size={18} />}
+          title="Ask"
+          aria-busy={running || undefined}
+          disabled={running || q.trim() === ''}
           data-testid="ask-submit"
-        />
+          className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
+        >
+          {running ? <Spinner size={16} /> : <ArrowUp size={19} strokeWidth={2.25} aria-hidden />}
+        </button>
       </form>
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5" aria-label="Suggestions">
+      <div
+        className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5"
+        aria-label="Suggestions"
+      >
         {ASK_SUGGESTIONS.map((s) => (
           <button
             key={s}
             type="button"
             onClick={() => ask(s)}
-            className="h-8 shrink-0 rounded-md border border-line px-2.5 text-small text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
+            className="inline-flex h-9 shrink-0 items-center rounded-full bg-surface-2 px-3.5 text-small text-fg transition-colors duration-100 hover:bg-surface-3"
           >
             {s}
           </button>

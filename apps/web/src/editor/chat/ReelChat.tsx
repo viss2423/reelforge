@@ -1,20 +1,36 @@
 /**
  * Reel chat panel: talk to the editor about the reel ("more cinematic", "brighter", "put the
  * best shot first", "add text “Thanks for watching” at the end"). Each answer lists what
- * changed with an Undo for that turn; the preview updates as soon as the edit lands. Under
- * the input, suggestion chips fit the reel as it is now; a reply that needs an answer (which
- * text? what should it say?) or did nothing offers one-tap chips of its own. A bottom sheet
- * on phones, the side column on desktop (the panel registry decides).
+ * changed with an Undo for that turn; the preview updates as soon as the edit lands.
+ *
+ * The composer is always at the bottom, with suggestion chips above it: asks about the
+ * selected clip or text first, then asks that fit the reel as it is now. A reply that needs
+ * an answer (which text? what should it say?) or did nothing offers one-tap chips of its
+ * own, and the tool that does the job when chat can't ("Open Stickers").
+ *
+ * On phones the panel docks under the preview (the preview stays in view, see
+ * panels/DockPanel.tsx); on desktop it fills the inspector column.
  */
 import type { ChatChip, ChatMessage } from '@reelforge/core'
-import { ArrowUp, Check, RotateCcw, Square } from 'lucide-react'
+import {
+  ArrowUp,
+  Check,
+  CornerDownRight,
+  Info,
+  MessagesSquare,
+  RotateCcw,
+  Square,
+} from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button } from '@/components/Button.tsx'
-import { IconButton } from '@/components/IconButton.tsx'
+import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
-import { useEditor } from '@/state/selectors.ts'
+import { editorStore } from '@/state/editorStore.ts'
+import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
+import { requestAiTool } from '../panels/ai/pendingTool.ts'
 import { usePacksData } from '../panels/hooks.ts'
+import { isClipPanel } from '../panels/panelIds.ts'
+import { clipPanelApplies } from '../panels/registry.tsx'
 import {
   cancelChat,
   loadChat,
@@ -24,9 +40,10 @@ import {
   undoTurn,
   useChat,
 } from './chat.ts'
+import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
 const CHIP =
-  'h-8 shrink-0 rounded-md border border-line px-2.5 text-small text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:opacity-50'
+  'inline-flex h-9 shrink-0 items-center rounded-full bg-surface-2 px-3.5 text-small text-fg transition-colors duration-100 hover:bg-surface-3 disabled:opacity-50'
 
 function Chips({
   chips,
@@ -45,7 +62,7 @@ function Chips({
 }) {
   if (!chips.length) return null
   return (
-    <div className={cn('flex gap-1.5', className)} aria-label={label} role="group">
+    <div className={cn('flex gap-2', className)} aria-label={label} role="group">
       {chips.map((c) => (
         <button
           key={c.label}
@@ -62,95 +79,163 @@ function Chips({
   )
 }
 
+/** "What changed" under a turn that edited: one line per change, and its Undo. */
+function Changes({ m }: { m: ChatMessage }) {
+  const changes = m.changes ?? []
+  const canUndo = !!m.undo?.length && !m.undone
+  if (!changes.length && !canUndo && !m.undone) return null
+  return (
+    <div
+      className={cn('flex flex-col gap-2 rounded-2xl bg-surface-2 p-3', m.undone && 'opacity-70')}
+    >
+      <div className="flex min-h-8 items-center gap-2">
+        <span className="flex-1 text-overline text-muted">
+          {changes.length === 1 ? '1 change' : `${changes.length} changes`}
+        </span>
+        {canUndo ? (
+          <button
+            type="button"
+            onClick={() => undoTurn(m.id)}
+            data-testid="chat-undo"
+            className="relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-small font-medium text-fg transition-colors duration-100 before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-3"
+          >
+            <RotateCcw size={14} aria-hidden />
+            Undo
+          </button>
+        ) : m.undone ? (
+          <span
+            className="inline-flex h-8 items-center rounded-full px-3 text-small text-muted"
+            data-testid="chat-undone"
+          >
+            Undone
+          </span>
+        ) : null}
+      </div>
+      {changes.length > 0 && (
+        <ul
+          className="flex flex-col gap-1.5 text-small text-fg"
+          aria-label="What changed"
+          data-testid="chat-changes"
+        >
+          {changes.map((c) => (
+            <li key={c} className="flex items-start gap-2">
+              <Check
+                size={14}
+                strokeWidth={2.5}
+                aria-hidden
+                className={cn('mt-0.5 shrink-0', m.undone ? 'text-subtle' : 'text-accent-text')}
+              />
+              <span className={cn(m.undone && 'text-muted line-through')}>{c}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function Turn({
   m,
   onChip,
   busy,
   latest,
+  alternative,
+  onAlternative,
 }: {
   m: ChatMessage
   onChip: (c: ChatChip) => void
   busy: boolean
   latest: boolean
+  /** The tool that does what this reply couldn't (latest reply only). */
+  alternative?: Alternative
+  onAlternative: (a: Alternative) => void
 }) {
   if (m.role === 'user')
     return (
       <li className="flex justify-end" data-testid="chat-user">
-        <p className="max-w-[85%] rounded-xl rounded-br-sm bg-accent px-3 py-2 text-small text-accent-fg">
+        <p className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-3 px-3.5 py-2 text-fg [overflow-wrap:anywhere]">
           {m.text}
         </p>
       </li>
     )
-  const canUndo = !!m.undo?.length && !m.undone
+  const offers = latest && ((m.chips?.length ?? 0) > 0 || alternative)
   return (
     <li
-      className="flex max-w-[92%] flex-col gap-1.5 rounded-xl rounded-bl-sm bg-surface-2 px-3 py-2"
+      className="flex flex-col gap-2.5 pr-6"
       data-testid="chat-reply"
       data-error={m.error ? 'true' : undefined}
       data-undone={m.undone ? 'true' : undefined}
     >
-      <p
-        className={cn('text-small', m.error ? 'text-muted' : 'text-fg', m.undone && 'line-through')}
-      >
-        {m.text}
+      <p className={cn('flex items-start gap-2', m.error ? 'text-muted' : 'text-fg')}>
+        {m.error && <Info size={18} aria-hidden className="mt-px shrink-0 text-muted" />}
+        <span className="min-w-0 [overflow-wrap:anywhere]">{m.text}</span>
       </p>
-      {m.changes && m.changes.length > 0 && (
-        <ul
-          className={cn('flex flex-col gap-0.5 text-xs text-muted', m.undone && 'opacity-60')}
-          aria-label="What changed"
-          data-testid="chat-changes"
-        >
-          {m.changes.map((c) => (
-            <li key={c} className="flex items-start gap-1.5">
-              <Check size={12} aria-hidden className="mt-0.5 shrink-0 text-accent" />
-              <span>{c}</span>
-            </li>
-          ))}
-        </ul>
+      <Changes m={m} />
+      {/* Answers and alternatives stay tappable on the latest reply only. */}
+      {offers && (
+        <div className="flex flex-wrap gap-2">
+          {alternative && (
+            <button
+              type="button"
+              onClick={() => onAlternative(alternative)}
+              data-testid="chat-alternative"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-3.5 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
+            >
+              <CornerDownRight size={15} aria-hidden />
+              {alternative.label}
+            </button>
+          )}
+          {m.chips && (
+            <Chips
+              chips={m.chips}
+              onChip={onChip}
+              disabled={busy}
+              testId="chat-reply-chip"
+              className="contents"
+              label="Answers"
+            />
+          )}
+        </div>
       )}
-      {/* Answers to a question stay tappable on the latest reply only. */}
-      {latest && m.chips && (
-        <Chips
-          chips={m.chips}
-          onChip={onChip}
-          disabled={busy}
-          testId="chat-reply-chip"
-          className="flex-wrap"
-          label="Answers"
-        />
-      )}
-      {canUndo ? (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="self-start"
-          icon={<RotateCcw size={14} />}
-          onClick={() => undoTurn(m.id)}
-          data-testid="chat-undo"
-        >
-          Undo
-        </Button>
-      ) : m.undone ? (
-        <span className="text-xs text-subtle" data-testid="chat-undone">
-          Undone
-        </span>
-      ) : null}
     </li>
   )
 }
 
+/** The turn in progress: what it is doing, how far along, and Stop. */
 function Busy() {
   const busy = useChat((s) => s.busy)
   if (!busy) return null
   return (
-    <li
-      className="flex items-center gap-2 rounded-xl bg-surface-2 py-1.5 pr-1 pl-3"
-      data-testid="chat-busy"
-    >
-      <span className="min-w-0 flex-1 truncate text-small text-muted" role="status">
-        {busy.message}…
+    <li className="flex flex-col gap-2 pr-6" data-testid="chat-busy">
+      <span className="flex items-center gap-2.5 text-muted">
+        <Spinner size={16} className="shrink-0 text-accent-text" />
+        <span className="min-w-0 truncate" role="status">
+          {busy.message}…
+        </span>
       </span>
-      <IconButton size="sm" label="Stop" icon={<Square size={14} />} onClick={cancelChat} />
+      {busy.progress > 0 && (
+        <span aria-hidden className="h-1 w-40 overflow-hidden rounded-full bg-surface-3">
+          <span
+            className="block h-full rounded-full bg-accent transition-[width] duration-300"
+            style={{ width: `${Math.round(Math.min(1, busy.progress) * 100)}%` }}
+          />
+        </span>
+      )}
+    </li>
+  )
+}
+
+function Intro() {
+  return (
+    <li className="flex flex-col items-start gap-2 py-2">
+      <span className="grid size-10 place-items-center rounded-full bg-surface-2 text-muted">
+        <MessagesSquare size={20} strokeWidth={1.75} aria-hidden />
+      </span>
+      <p className="text-headline">What should change?</p>
+      <p className="text-small text-muted">
+        The look, the pace, the music, a text or one clip. Select a clip first to ask about it.
+        Every change can be undone.
+      </p>
     </li>
   )
 }
@@ -158,10 +243,15 @@ function Busy() {
 export function ReelChat() {
   const project = useEditor((s) => s.project)
   const assets = useEditor((s) => s.assets)
+  const selected = useSelectedClip()
+  const trackKind = useEditor((s) =>
+    selected ? locateClip(s.project, selected.id)?.track.kind : undefined,
+  )
   const projectId = project?.id
   const messages = useChat((s) => (s.projectId === projectId ? s.messages : []))
   const status = useChat((s) => s.status)
   const busy = useChat((s) => !!s.busy)
+  const saving = useChat((s) => s.busy?.saving === true)
   const llm = useLlmInstalled()
   const packs = usePacksData()
   const [q, setQ] = useState(() => {
@@ -171,11 +261,25 @@ export function ReelChat() {
   })
   const list = useRef<HTMLUListElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  // Chips for the reel as it is now: they follow every turn (and every manual edit).
+  // Asks about the selection first, then chips for the reel as it is now (they follow every
+  // turn and every manual edit).
   const suggestions = useMemo(
-    () => (project ? suggestionsFor(project, assets, messages) : []),
-    [project, assets, messages],
+    () =>
+      project
+        ? mergeChips(selectionChips(project, selected), suggestionsFor(project, assets, messages))
+        : [],
+    [project, assets, messages, selected],
   )
+  const last = messages.at(-1)
+  // When the latest reply did nothing, the tool that does it (one tap).
+  const alternative = useMemo(() => {
+    if (!last || last.role !== 'assistant' || !last.error || last.undo?.length) return undefined
+    const request = messages.findLast((m) => m.role === 'user')?.text
+    const alt = request ? alternativeFor(request, selected) : undefined
+    if (alt?.panel && isClipPanel(alt.panel) && !clipPanelApplies(alt.panel, selected, trackKind))
+      return undefined
+    return alt
+  }, [last, messages, selected, trackKind])
 
   useEffect(() => {
     if (projectId) void loadChat(projectId)
@@ -201,68 +305,93 @@ export function ReelChat() {
     el.focus()
     requestAnimationFrame(() => el.setSelectionRange(start.length, start.length))
   }
+  const openAlternative = (a: Alternative) => {
+    const s = editorStore.getState()
+    if (a.aiTool) requestAiTool(a.aiTool)
+    else if (a.panel) s.setActivePanel(a.panel)
+    s.setActiveTool(null)
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault()
     send(q)
   }
-  const lastId = messages.at(-1)?.id
 
   return (
     <section
       aria-label="Reel chat"
-      className="flex h-[min(70dvh,640px)] min-h-72 flex-col lg:h-full"
+      className="flex min-h-0 flex-1 flex-col"
       data-testid="reel-chat"
     >
       <ul
         ref={list}
-        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3"
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pt-1 pb-4"
         aria-live="polite"
       >
-        {messages.length === 0 && status !== 'loading' && (
-          <li className="py-2 text-small text-muted">
-            Tell me what to change: the look, the pace, the music, a text, a clip. Every change can
-            be undone.
-          </li>
-        )}
+        {messages.length === 0 && status !== 'loading' && <Intro />}
         {messages.map((m) => (
-          <Turn key={m.id} m={m} onChip={chip} busy={busy} latest={m.id === lastId} />
+          <Turn
+            key={m.id}
+            m={m}
+            onChip={chip}
+            busy={busy}
+            latest={m.id === last?.id}
+            alternative={m.id === last?.id ? alternative : undefined}
+            onAlternative={openAlternative}
+          />
         ))}
         <Busy />
       </ul>
-      <div className="flex flex-col gap-2 border-t border-line px-4 pt-2 pb-3">
+      <div className="flex shrink-0 flex-col gap-2 pt-2 pb-3 hairline-t">
         <Chips
           chips={suggestions}
           onChip={chip}
           disabled={busy}
           testId="chat-suggestion"
-          className="no-scrollbar -mx-4 overflow-x-auto px-4"
+          className="no-scrollbar overflow-x-auto px-3"
           label="Suggestions"
         />
-        <form
-          onSubmit={submit}
-          className="flex h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface-2 pr-1 pl-3 focus-within:border-accent"
-        >
+        <form onSubmit={submit} className="flex items-center gap-2 px-3">
           <input
             ref={input}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="e.g. add text “Day 1” at the start"
+            placeholder={
+              selected?.type === 'text'
+                ? 'Ask about this text…'
+                : selected
+                  ? 'Ask about this clip, or the reel…'
+                  : 'Ask for a change, e.g. “brighter”'
+            }
             aria-label="Message"
             data-testid="chat-input"
             enterKeyHint="send"
+            autoComplete="off"
             maxLength={300}
-            className="h-full min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-subtle"
+            className="h-11 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-fg outline-none transition-shadow duration-100 placeholder:text-subtle focus:ring-2 focus:ring-accent-line"
           />
-          <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            aria-label="Send"
-            loading={busy}
-            disabled={q.trim() === ''}
-            icon={<ArrowUp size={18} />}
-            data-testid="chat-send"
-          />
+          {busy && !saving ? (
+            <button
+              type="button"
+              onClick={cancelChat}
+              aria-label="Stop"
+              title="Stop"
+              data-testid="chat-stop"
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-3 text-fg transition-colors duration-100 hover:bg-line-strong"
+            >
+              <Square size={14} fill="currentColor" aria-hidden />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="Send"
+              title="Send"
+              disabled={busy || q.trim() === ''}
+              data-testid="chat-send"
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
+            >
+              <ArrowUp size={20} strokeWidth={2.25} aria-hidden />
+            </button>
+          )}
         </form>
       </div>
     </section>

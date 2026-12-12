@@ -4,7 +4,7 @@
  * edit as soon as the clips have landed. Opened with `?autoedit=1&topic=…&vibe=…` from the
  * trends screen.
  */
-import type { Asset } from '@reelforge/core'
+import type { Asset, MusicMood } from '@reelforge/core'
 import {
   Check,
   ChevronDown,
@@ -25,6 +25,7 @@ import { toast } from '@/components/Toast.tsx'
 import { TARGETS, type TargetSeconds } from '@/editor/panels/ai/autoedit/flow.ts'
 import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
+import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { enqueueUploads } from '@/state/uploads.ts'
@@ -57,6 +58,9 @@ export function AutoEditSheet({
   const [vibe, setVibe] = useState<string>(vibeById(prefill?.vibe).id)
   const [topic, setTopic] = useState(prefill?.topic ?? '')
   const [extras, setExtras] = useState(false)
+  const [mood, setMood] = useState<string>('')
+  const [startFrom, setStartFrom] = useState<'drop' | 'start'>('drop')
+  const [beatSync, setBeatSync] = useState(true)
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])
@@ -72,6 +76,13 @@ export function AutoEditSheet({
         target: Number(target) as TargetSeconds,
         vibe,
         ...(topic.trim() ? { topic: topic.trim() } : {}),
+        music: {
+          ...(!music && MOOD_OPTIONS.some((m) => m.value === mood)
+            ? { mood: mood as MusicMood }
+            : {}),
+          start: startFrom,
+          beatSync,
+        },
       })
       // Clips first (pick order = main track order), then the song onto the audio track.
       enqueueUploads(music ? [...clips, music] : clips, {
@@ -116,7 +127,7 @@ export function AutoEditSheet({
               testId="autoedit-clips"
               accept="video/*,image/*"
               onFiles={addClips}
-              className="min-h-32 flex-col gap-2 rounded-xl bg-surface-2 px-6 text-center transition-colors duration-100 hover:bg-surface-3"
+              className="pressable min-h-36 flex-col gap-2 rounded-2xl bg-surface-2 px-6 text-center hover:bg-surface-3"
             >
               <ImagePlus size={28} strokeWidth={1.75} className="text-muted" aria-hidden />
               <span className="font-semibold">
@@ -180,7 +191,7 @@ export function AutoEditSheet({
               </p>
             </fieldset>
 
-            <div className="rounded-xl border border-line">
+            <div className="rounded-xl bg-surface-2">
               <button
                 type="button"
                 aria-expanded={extras}
@@ -210,7 +221,7 @@ export function AutoEditSheet({
                       accept="audio/*"
                       multiple={false}
                       onFiles={(f) => setMusic(f[0] ?? null)}
-                      className="h-11 gap-2 rounded-xl bg-surface-2 px-4 text-small font-medium"
+                      className="pressable h-11 gap-2 rounded-xl bg-surface px-4 text-small font-medium shadow-card dark:bg-surface-3"
                     >
                       <Music size={16} aria-hidden />
                       {music ? 'Change song' : 'Add a song'}
@@ -237,8 +248,48 @@ export function AutoEditSheet({
                       maxLength={80}
                       placeholder="e.g. Lisbon weekend"
                       onChange={(e) => setTopic(e.target.value)}
-                      className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                      className="h-11 rounded-xl border border-transparent bg-surface px-3 text-body font-normal outline-none focus:border-accent dark:bg-surface-3"
                     />
+                  </label>
+                  {!music && (
+                    <label className="flex flex-col gap-1.5 text-small font-medium">
+                      Music mood
+                      <select
+                        data-testid="autoedit-music-mood"
+                        value={mood}
+                        onChange={(e) => setMood(e.target.value)}
+                        className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                      >
+                        <option value="">Match the style</option>
+                        {MOOD_OPTIONS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label className="flex flex-col gap-1.5 text-small font-medium">
+                    Song starts
+                    <select
+                      data-testid="autoedit-music-start"
+                      value={startFrom}
+                      onChange={(e) => setStartFrom(e.target.value === 'start' ? 'start' : 'drop')}
+                      className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                    >
+                      <option value="drop">At the drop / chorus</option>
+                      <option value="start">From the beginning</option>
+                    </select>
+                  </label>
+                  <label className="flex min-h-11 items-center gap-3 text-small font-medium">
+                    <input
+                      type="checkbox"
+                      data-testid="autoedit-beat-sync"
+                      checked={beatSync}
+                      onChange={(e) => setBeatSync(e.target.checked)}
+                      className="size-5 accent-accent"
+                    />
+                    Cut on the beat
                   </label>
                 </div>
               )}

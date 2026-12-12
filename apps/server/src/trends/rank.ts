@@ -72,7 +72,9 @@ export const rankItems = (
   now: Date = new Date(),
 ): Map<string, number> => {
   const useful = signals.filter((s) => s.weight >= 0.05)
-  const today = now.toISOString().slice(0, 10)
+  // The creator's calendar day (expiry dates are days), not UTC's: in India a format that
+  // expired yesterday would otherwise stay hot until 05:30.
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const out = new Map<string, number>()
   for (const m of manifests)
     for (const c of COLLECTIONS)

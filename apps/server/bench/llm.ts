@@ -47,7 +47,14 @@ const tuning: Partial<LlmTuning> = {
   ...(env.KV === 'f16' || env.KV === 'q8_0' ? { kvType: env.KV } : {}),
   ...(env.UB !== undefined ? { ubatch: Number(env.UB) } : {}),
 }
-const install: LlmInstall = { server, model, device: 'auto', mtp: hasMtpHead(model) }
+// REELFORGE_LLM_DEVICE (cpu / gpu / Vulkan1) and REELFORGE_LLM_THREADS emulate another host.
+const install: LlmInstall = {
+  device: 'auto',
+  ...found,
+  server,
+  model,
+  mtp: env.REELFORGE_LLM_SPEC !== 'off' && hasMtpHead(model),
+}
 const tasks = new Set((env.TASKS ?? 'highlights,copy,emphasis').split(','))
 const reps = Number(env.REPS ?? 2)
 const tmp = path.join(os.tmpdir(), `rf-llm-bench-${process.pid}`)

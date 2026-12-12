@@ -21,6 +21,7 @@ import { Button } from '@/components/Button.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
 import { Sheet } from '@/components/Sheet.tsx'
 import { Splash } from '@/app/Splash.tsx'
+import { cn } from '@/lib/cn.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useActivePanel } from '@/state/selectors.ts'
@@ -34,6 +35,7 @@ import {
 } from './layout.ts'
 import { MediaLibrary } from './media/MediaLibrary.tsx'
 import { ToolPanels } from './panels/index.tsx'
+import { panelDef } from './panels/registry.tsx'
 import { useProjectSession } from './session.ts'
 import { useEditorShortcuts } from './shortcuts.ts'
 import { Timeline } from './timeline/index.tsx'
@@ -107,18 +109,24 @@ function MobileLayout() {
   const closeMedia = () => {
     if (s().activePanel === MEDIA_PANEL) s().setActivePanel(null)
   }
+  // An open tool panel docks in the timeline's place (the timeline stays mounted, hidden, so
+  // its zoom and scroll survive), and the preview keeps the rest of the screen.
+  const docked = panelDef(panel) !== undefined
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* "Add media" lives in the timeline (the "+" on the main track) and the empty stage. */}
       <PreviewArea className="min-h-0 flex-1" />
       <div
-        className="shrink-0 overflow-hidden border-t border-line bg-surface"
+        className={cn('shrink-0 overflow-hidden bg-surface', docked && 'hidden')}
         style={{ height: `${MOBILE_TIMELINE_VH * 100}dvh` }}
         data-slot="timeline"
       >
         <Timeline />
       </div>
-      <div className="shrink-0 border-t border-line bg-surface pb-safe" data-slot="tools">
+      <div
+        className={cn('relative shrink-0 bg-surface pb-safe', !docked && 'hairline-t')}
+        data-slot="tools"
+      >
         <ToolPanels variant="mobile" />
       </div>
       <Sheet

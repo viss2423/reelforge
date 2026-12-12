@@ -1,41 +1,28 @@
-/** Every built-in trend source, in fetch order. */
+/**
+ * Every built-in trend source, in fetch order. ReelForge follows what is trending on
+ * Instagram Reels, TikTok and X only; music charts stay as a signal for trending sounds.
+ * Generic news and search feeds (Google Trends/News, Wikipedia most-read, Bluesky, Mastodon)
+ * were dropped in Dec 2026: their topics were mostly news (deaths, politics, results).
+ */
 import type { TrendSource } from '../types.ts'
 import { appleMusic } from './apple-music.ts'
-import { bluesky } from './bluesky.ts'
 import { deezer } from './deezer.ts'
-import { googleNews } from './google-news.ts'
-import { googleTrends } from './google-trends.ts'
 import { instagram } from './instagram.ts'
 import { instagramRoundup } from './instagram-roundup.ts'
 import { kworb } from './kworb.ts'
 import { lastfm } from './lastfm.ts'
-import { mastodon } from './mastodon.ts'
-import { pinterest } from './pinterest.ts'
-import { reddit } from './reddit.ts'
-import { shazam } from './shazam.ts'
-import { tiktokHashtags, tiktokSongs } from './tiktok.ts'
-import { wikipedia } from './wikipedia.ts'
-import { xApi, xTrends } from './x.ts'
-import { youtube } from './youtube.ts'
+import { tiktokRoundup } from './tiktok-roundup.ts'
+import { xApi } from './x.ts'
 
 export const ALL_SOURCES: readonly TrendSource[] = [
-  googleTrends,
-  wikipedia,
-  googleNews,
+  // Instagram, TikTok, X.
+  instagramRoundup,
+  tiktokRoundup,
+  instagram,
+  xApi,
+  // Trending sounds (music charts: sound signals only).
   kworb,
   appleMusic,
-  lastfm,
   deezer,
-  youtube,
-  bluesky,
-  mastodon,
-  pinterest,
-  reddit,
-  instagramRoundup,
-  instagram,
-  tiktokSongs,
-  tiktokHashtags,
-  shazam,
-  xTrends,
-  xApi,
+  lastfm,
 ]

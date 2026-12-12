@@ -5,14 +5,22 @@
  * `expect`: intent names that must all be present. `oneOf`: at least one must be present.
  * `forbid`: names that must not appear. None of the three: the reading must be empty.
  * `llm: true` marks requests the keyword parser alone cannot read correctly: the router must
- * hand them to the model (and the keyword result may only be a fallback).
+ * hand them to the model (and the keyword result may only be a fallback). `previous`: the
+ * request before (see `chatRequestFor`).
  */
+import { parseChatRequest, resolveReferences } from '../src/index.ts'
+
 export interface ChatCase {
   q: string
   expect: string[]
   oneOf?: string[]
   forbid?: string[]
   llm?: boolean
+  /**
+   * The previous request of the conversation, for asks that refer back to it ("mute that
+   * one too"): "that one" is the clip the previous turn acted on.
+   */
+  previous?: string
 }
 
 export const CHAT_CORPUS: ChatCase[] = [
@@ -103,12 +111,8 @@ export const CHAT_CORPUS: ChatCase[] = [
   { q: 'unmute clip 2', expect: [], forbid: ['clip_mute'], llm: true },
 
   // Qualified or compound asks: one keyword matches, the rest changes the meaning.
-  {
-    q: "make it brighter but don't touch the music",
-    expect: ['brighter'],
-    forbid: ['music'],
-    llm: true,
-  },
+  // What to leave alone is read exactly ("don't change the song" never swaps it).
+  { q: "make it brighter but don't touch the music", expect: ['brighter'], forbid: ['music'] },
   { q: 'the captions are way too big', expect: ['smaller_captions'] },
   { q: 'the text is hard to read', expect: ['bigger_captions'] },
   {
@@ -158,3 +162,10 @@ export const chatCaseCorrect = (c: ChatCase, got: readonly string[]): boolean =>
   (!c.oneOf?.length || c.oneOf.some((o) => got.includes(o))) &&
   !(c.forbid ?? []).some((f) => got.includes(f)) &&
   (c.expect.length > 0 || !!c.oneOf?.length || !!c.forbid?.length || got.length === 0)
+
+/**
+ * The request as the chat reads it: "that one" / "this clip" resolved against the clip the
+ * previous request acted on (as the editor does with the previous turn).
+ */
+export const chatRequestFor = (c: ChatCase): string =>
+  c.previous ? resolveReferences(c.q, parseChatRequest(c.previous)) : c.q

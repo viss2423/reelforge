@@ -95,7 +95,7 @@ function TrendingSoundCard() {
   const label = sound.artist ? `${sound.name} — ${sound.artist}` : sound.name
   return (
     <div
-      className="flex items-center gap-2 rounded-lg border border-line py-1.5 pr-1.5 pl-3"
+      className="flex items-center gap-2 rounded-xl bg-surface-2 py-1.5 pr-1.5 pl-3"
       data-testid="trending-sound"
     >
       <span className="flex min-w-0 flex-1 flex-col">
@@ -129,10 +129,7 @@ export function AutoEditHero() {
   const [vibe, setVibe] = useState<string>(VIBES[0]!.id)
   const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
-    <section
-      aria-label="Auto edit"
-      className="flex flex-col gap-3 rounded-xl border border-line p-3"
-    >
+    <section aria-label="Auto edit" className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-3">
       <div className="flex items-center gap-3">
         <Clapperboard size={20} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
         <div className="flex min-w-0 flex-col">

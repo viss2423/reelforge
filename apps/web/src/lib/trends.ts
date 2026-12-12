@@ -11,8 +11,11 @@ export const trendsIntegration: { autoEditPath?: string } = { autoEditPath: '/' 
 
 const VIBE_WORDS: ReadonlyArray<readonly [string, RegExp]> = [
   ['talking', /\b(tips?|how to|story|explain|lesson|advice|review|rant|podcast|talk)\b/i],
-  ['cinematic', /\b(cinematic|travel|film|epic|drone|sunset|landscape|trailer)\b/i],
-  ['aesthetic', /\b(aesthetic|vlog|grwm|routine|outfit|photo ?dump|cozy|soft)\b/i],
+  ['travel', /\b(travel|trip|vacation|holiday|road ?trip|drone|beach|city guide)\b/i],
+  ['vlog', /\b(vlog|day in (my|the) life|grwm|routine|morning|week in)\b/i],
+  ['retro', /\b(retro|vintage|y2k|film camera|throwback|90s|80s)\b/i],
+  ['cinematic', /\b(cinematic|film|epic|sunset|landscape|trailer)\b/i],
+  ['aesthetic', /\b(aesthetic|outfit|photo ?dump|cozy|soft)\b/i],
   ['fun', /\b(funny|meme|prank|fail|challenge|pov|reaction|comedy|dance)\b/i],
 ]
 
@@ -51,6 +54,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   pinterest: 'Pinterest',
   instagram: 'Instagram audio',
   'instagram-roundup': 'Instagram Reels roundup',
+  'tiktok-roundup': 'TikTok trends roundup',
   'tiktok-songs': 'TikTok songs',
   'tiktok-hashtags': 'TikTok hashtags',
   shazam: 'Shazam',

@@ -287,6 +287,18 @@ export type CaptionStyle = z.infer<typeof CaptionStyle>
 
 /* ------------------------------------------------------------------ clips */
 
+/**
+ * Who generated an element: an Auto edit run, or a chat / Ask request. Absent = placed by
+ * hand. A later run of the same kind replaces what the earlier one generated instead of
+ * adding a second layer on top (two hooks, two music beds, motion on motion). `run` names
+ * the run (one Auto edit, one chat turn) that made it.
+ */
+export const Origin = z.object({
+  by: z.enum(['autoedit', 'chat']),
+  run: z.string().max(40).optional(),
+})
+export type Origin = z.infer<typeof Origin>
+
 const ClipBase = z.object({
   id: Id,
   /** Position on the timeline. */
@@ -295,6 +307,8 @@ const ClipBase = z.object({
   duration: Us.min(1),
   /** Optional user label */
   name: z.string().max(200).optional(),
+  /** Set when the clip was generated (a hook, a line, an end card, a music bed). */
+  origin: Origin.optional(),
 })
 
 /** Video or still image placed on a visual track. */
@@ -333,6 +347,13 @@ export const MediaClip = ClipBase.extend({
    * touched. `intensity` 0..1 is the strength it was made with.
    */
   autoZoom: z.object({ intensity: z.number().min(0).max(1) }).optional(),
+  /**
+   * Set when the clip's motion (its transform keyframes, or `autoMotion`) was generated:
+   * Auto edit's Ken Burns moves and punch-ins, a look's push-in. A later look or "no zoom"
+   * replaces it rather than stacking a second motion on top; a hand-made animation (no
+   * flag) is never touched.
+   */
+  motionOrigin: Origin.optional(),
 })
 export type MediaClip = z.infer<typeof MediaClip>
 
@@ -486,6 +507,21 @@ export const Project = z.object({
   markers: z.array(Marker).default([]),
   /** Template this project was created from (`<packId>/<templateId>`). */
   templateRef: z.string().optional(),
+  /**
+   * The look a chat / Ask request gave the reel and how many steps of it ("more cinematic"
+   * = 2). A different look replaces it (its colour, bars, pacing, transitions and motion
+   * come off first) instead of compounding; asking for the same look again keeps it.
+   * `filter`: the pack filter it put on the clips; `pace`: the shot-length factor it
+   * applied since the shots were last cut (Auto edit re-cuts them and clears it).
+   */
+  look: z
+    .object({
+      id: z.enum(['cinematic', 'energetic', 'calm', 'vintage']),
+      level: z.number().int().min(1).max(3),
+      filter: z.string().max(200).optional(),
+      pace: z.number().positive().optional(),
+    })
+    .optional(),
 })
 export type Project = z.infer<typeof Project>
 
@@ -519,6 +555,30 @@ export const AssetMatte = z.object({
   version: z.number().int().nonnegative().default(0),
 })
 export type AssetMatte = z.infer<typeof AssetMatte>
+
+const Unit = z.number().min(0).max(1)
+/**
+ * Where the subject of a photo is (from the host's `subject` analysis: faces when the face
+ * model is installed, else a saliency map of edge density, colour contrast and skin tone).
+ * All values are 0..1 of the displayed (rotated) frame. Auto edit frames its pan/zoom and
+ * 9:16 crop on `fx, fy` and keeps text off the box.
+ */
+export const AssetSubject = z.object({
+  /** Subject box (top-left, size). */
+  x: Unit,
+  y: Unit,
+  w: Unit,
+  h: Unit,
+  /** Point to frame on: the face centre, else the saliency peak. */
+  fx: Unit,
+  fy: Unit,
+  source: z.enum(['face', 'saliency']),
+  /** Faces found (0 for saliency). */
+  faces: z.number().int().nonnegative().default(0),
+  /** How clearly something stands out (0 = flat / busy everywhere). */
+  confidence: Unit.default(0.5),
+})
+export type AssetSubject = z.infer<typeof AssetSubject>
 /**
  * Where a music asset came from and how it may be used (set when a track is imported from
  * the royalty-free library or generated on the host). `attribution` is the credit line to
@@ -587,6 +647,8 @@ export const Asset = z.object({
   matte: AssetMatte.optional(),
   /** Clean-voice rendering from the `denoise` job (file `voice-clean.flac` next to it). */
   cleanVoice: AssetCleanVoice.optional(),
+  /** Photo subject (faces / salient region) from the `subject` analysis. */
+  subject: AssetSubject.optional(),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
   /**

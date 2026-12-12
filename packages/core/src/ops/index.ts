@@ -71,7 +71,13 @@ export {
   silenceToKeepRanges,
 } from './ranges.ts'
 export { buildCaptions, isKeyword } from './captions.ts'
-export { beatGrid, syncToBeats, type BeatSyncOptions } from './beats.ts'
+export {
+  beatGrid,
+  retimeToBeats,
+  syncToBeats,
+  type BeatSyncOptions,
+  type RetimeOptions,
+} from './beats.ts'
 export {
   applyTemplate,
   parseRef,
@@ -92,13 +98,42 @@ export {
 export {
   MUSIC_DEFAULT_LENGTH,
   MUSIC_FADE_IN,
+  MUSIC_FADE_IN_ON_BEAT,
   MUSIC_FADE_OUT_MAX,
+  applyMusicSetting,
   insertMusicClip,
+  musicBed,
+  musicClips,
   musicCredits,
+  removeMusic,
   reelLength,
+  setMusicMix,
+  startMusicFrom,
+  swapMusic,
   withoutMusic,
   type InsertMusicArgs,
+  type MusicMix,
+  type MusicStartArgs,
+  type SwapMusicArgs,
 } from './music.ts'
+export {
+  freezeMotion,
+  hasGeneratedMotion,
+  isGenerated,
+  isMoving,
+  newRun,
+  origin,
+  originOf,
+} from './origin.ts'
+export {
+  barGrid,
+  musicEndFade,
+  musicGrids,
+  pickMusicSection,
+  type MusicGrids,
+  type MusicSection,
+  type SectionInput,
+} from './musicgrid.ts'
 export {
   AUTO_TEXT_PREFIX,
   assembleAutoEdit,
@@ -133,6 +168,7 @@ export {
   coverSize,
   movesFor,
   photoMotion,
+  subjectFocus,
   type Focus,
   type PhotoMotion,
   type PhotoMotionInput,
@@ -154,6 +190,22 @@ export {
   textsIn,
   type TextSpan,
 } from './textlayout.ts'
+export {
+  SAFE_TEXT_WIDTH,
+  SAFE_ZONE,
+  TEXT_ROLES,
+  capHeight,
+  chooseTextY,
+  fitText,
+  focusOfAsset,
+  subjectRect,
+  subjectRects,
+  textBlock,
+  textRect,
+  widthRatio,
+  type Rect,
+  type TextRole,
+} from './textfit.ts'
 export { hashSeed, seededRng, type Rng } from './seed.ts'
 export { varietyReport, type VarietyReport } from './variety.ts'
 export { applyCaptionEmphasis, type CaptionMark } from './emphasis.ts'
@@ -198,8 +250,11 @@ export {
   LETTERBOX_WIDE,
   LOOKS,
   LOOK_IDS,
+  MUSIC_LEVEL_STEP,
   adjustBrightness,
   applyLook,
+  cutReelEdge,
+  dropLook,
   fitMusicToReel,
   gentleZoom,
   keepOnly,
@@ -208,6 +263,8 @@ export {
   mediaClips,
   mostlyLandscape,
   moveShot,
+  musicLevel,
+  removeMotion,
   muteShot,
   moveToFront,
   nameMatches,
@@ -218,6 +275,7 @@ export {
   retimeShots,
   scaleCaptions,
   setTransitions,
+  stepTransitions,
   shotSpeed,
   shiftAdjustments,
   stepFilter,
@@ -234,6 +292,7 @@ export {
   TEXT_Y,
   deleteTexts,
   describePlaced,
+  editText,
   fitOverlaysToReel,
   keepToPicture,
   moveTextInTime,
@@ -242,6 +301,7 @@ export {
   scaleTexts,
   textClips,
   textsMatching,
+  trimToPicture,
   type TextRequest,
   type TextPlaced,
   type TextSpot,

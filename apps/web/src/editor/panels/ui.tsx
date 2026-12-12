@@ -357,10 +357,8 @@ export function Chips<T extends string>({
             onChange(o.value)
           }}
           className={cn(
-            'h-9 shrink-0 rounded-md border px-3 text-small font-medium whitespace-nowrap transition-colors duration-150',
-            o.value === value
-              ? 'border-accent bg-accent-soft text-fg'
-              : 'border-line bg-surface-2 text-muted hover:text-fg',
+            'h-9 shrink-0 rounded-full px-3.5 text-small font-medium whitespace-nowrap transition-colors duration-150',
+            o.value === value ? 'bg-accent-soft text-fg' : 'bg-surface-2 text-muted hover:text-fg',
           )}
         >
           {o.label}

@@ -1,14 +1,16 @@
 /**
  * The trend engine, in three loops (see README "Freshness"):
  *
- * 1. **Fetch** (every 10-minute tick): each source on its own cadence (1 h for Google
- *    Trends/News and Bluesky … 24 h for charts), per configured region, into the SQLite
- *    snapshot store. No LLM, a few small HTTP requests at most.
+ * 1. **Fetch** (every 10-minute tick): each source on its own cadence (3 h for X and
+ *    Instagram's API … 24 h for the weekly roundups and charts), per configured region, into
+ *    the SQLite snapshot store. No LLM, a few small HTTP requests at most.
  * 2. **Re-rank** (every tick that brought new data): signals per region and blended,
- *    reel filter, niches, velocity and New / Rising / Peaking / Fading labels, decay of items
- *    that left the charts, pack scores (overlay). No LLM; milliseconds.
+ *    reel filter (rules, plus the LLM's cached verdicts), niches, velocity and New / Rising /
+ *    Peaking / Fading labels, decay of items that left the charts, pack scores (overlay).
+ *    No LLM call; milliseconds.
  * 3. **Generate** (jobs, low priority, AI resource class): the daily full run at the quiet
- *    hour (remixes + four LLM calls + ideas for the top 3 topics) and up to three
+ *    hour (LLM news screen of the top topics, remixes + four LLM calls + ideas for the top 3
+ *    topics) and up to three
  *    single-call micro-runs a day for items that just turned Rising. Hooks for any other
  *    topic are written lazily when its card opens (`ideaFor`).
  */
@@ -20,7 +22,7 @@ import type { JobQueue } from '../jobs/queue.ts'
 import { activeLocalDir, localPacksRoot, readLocalPack } from '../packs/local.ts'
 import type { PacksService } from '../packs/service.ts'
 import { LIVE_PACK, buildCatalogue } from './catalogue.ts'
-import { nichesOf } from './classify.ts'
+import { blockReason, nichesOf } from './classify.ts'
 import { GETSONGBPM_CREDIT, enrichSounds } from './enrich.ts'
 import { extractDetailed, normalize, topOf, type SourceBatch } from './extract.ts'
 import {
@@ -52,6 +54,7 @@ import { buildLivePack, type LiveCollection, type NewItems } from './livepack.ts
 import { publishLivePack, type Exec, type PublishResult } from './publish.ts'
 import { withPlatforms } from './platform-mix.ts'
 import { rankItems } from './rank.ts'
+import { applyScreen, pruneScreen, screenSignals, type ScreenCache } from './screen.ts'
 import { SnapshotStore } from './snapshots.ts'
 import { ALL_SOURCES } from './sources/index.ts'
 import { DEFAULT_REGIONS, type RegionWeight } from './sources/regions.ts'
@@ -128,6 +131,8 @@ export interface TrendsState {
   byRegion?: Record<string, LiveSignal[]>
   /** Topics dropped as not reel material (latest re-rank). */
   filtered?: Array<{ text: string; reason: string; source: string }>
+  /** The LLM's news screen of top topics/hashtags (`kind:text` → verdict, 30 days). */
+  screened?: ScreenCache
   scores: Array<[string, number]>
   items: GeneratedItemInfo[]
   /** Hashtags the LLM suggested in the last daily run. */
@@ -291,11 +296,12 @@ export class TrendsService {
 
   settings(): Required<TrendsSettings> {
     const s = this.#o.settings.get()
+    const sourceIds = new Set(this.#sources.map((src) => src.id))
     return {
       autoPublish: s?.autoPublish ?? this.#o.config.publish === 'github',
       niches: (s?.niches ?? []).filter((n) => (NICHES as readonly string[]).includes(n)),
-      disabledSources: s?.disabledSources ?? [],
-      enabledOptIn: s?.enabledOptIn ?? [],
+      disabledSources: (s?.disabledSources ?? []).filter((id) => sourceIds.has(id)),
+      enabledOptIn: (s?.enabledOptIn ?? []).filter((id) => sourceIds.has(id)),
     }
   }
 
@@ -321,6 +327,29 @@ export class TrendsService {
       }
     } catch {
       this.#state = emptyState()
+    }
+    // Installed hosts can have persisted signals and generated copy from retired feeds.
+    const sourceIds = new Set(this.#sources.map((s) => s.id))
+    const screened = pruneScreen(this.#state.screened, this.#now())
+    const rejected = new Set<string>()
+    const keepSignal = (s: LiveSignal): boolean => {
+      const supported = s.sources.every((id) => id === 'calendar' || sourceIds.has(id))
+      const news =
+        (s.kind === 'topic' || s.kind === 'hashtag') &&
+        (blockReason(s.text) || screened[`${s.kind}:${s.text}`]?.keep === false)
+      if (!supported || news) rejected.add(normalize(s.text))
+      return supported && !news
+    }
+    this.#state.signals = this.#state.signals.filter(keepSignal)
+    for (const [region, signals] of Object.entries(this.#state.byRegion ?? {}))
+      this.#state.byRegion![region] = signals.filter(keepSignal)
+    if (this.#state.sources.some((s) => !sourceIds.has(s.id)) || rejected.size) {
+      this.#state.sources = this.#state.sources.filter((s) => sourceIds.has(s.id))
+      this.#state.items = this.#state.items.filter((s) => !rejected.has(normalize(s.trend)))
+      this.#state.ideas = this.#state.ideas.filter((s) => !rejected.has(normalize(s.topic)))
+      this.#state.hashtags = topOf(this.#state.signals, 'hashtag', 20).map((s) => s.text)
+      delete this.#state.llmHashtags
+      delete this.#state.rerankedAt
     }
     if (this.#state.feedback) this.#state.feedback = clampVotes(this.#state.feedback, this.#now())
     const dir = await activeLocalDir(localPacksRoot(this.#o.dataRoot))
@@ -663,8 +692,13 @@ export class TrendsService {
           t - b.at <= BATCH_MAX_AGE,
       )
     const scopes = ['ALL', ...this.regions.map((r) => r.code)]
+    // The rules first (classify.ts), then what the model already judged to be news.
+    const screened = pruneScreen(this.#state.screened, now)
     const extracted = new Map(
-      scopes.map((s) => [s, extractDetailed(this.#batchesFor(s, batches), now)]),
+      scopes.map((s) => [
+        s,
+        applyScreen(extractDetailed(this.#batchesFor(s, batches), now), screened),
+      ]),
     )
     // Tempo/key/tags for the blended top sounds (cached for weeks), copied to every scope.
     const all = extracted.get('ALL')!
@@ -684,13 +718,18 @@ export class TrendsService {
     for (const scope of scopes) {
       const { signals, filtered } = extracted.get(scope)!
       for (const s of signals) if (s.kind === 'sound' && meta.has(s.text)) s.meta = meta.get(s.text)
-      const result = applyLifecycle(
-        signals,
-        store.history(scope, t - 3 * 24 * HOUR),
-        store.seen(scope, t - 14 * 24 * HOUR),
-        t,
-        new Set(filtered.map((f) => `topic:${f.text}`)),
-      )
+      const rejected = new Set(filtered.map((f) => f.text))
+      const seen = store.seen(scope, t - 14 * 24 * HOUR)
+      for (const [key, row] of seen) {
+        const s = row.signal
+        if (
+          s.sources.some((id) => id !== 'calendar' && !on.has(id)) ||
+          ((s.kind === 'topic' || s.kind === 'hashtag') &&
+            (rejected.has(s.text) || blockReason(s.text) || screened[key]?.keep === false))
+        )
+          seen.delete(key)
+      }
+      const result = applyLifecycle(signals, store.history(scope, t - 3 * 24 * HOUR), seen, t)
       live.set(scope, result)
       store.markSeen(scope, t, perKind(signals, 60))
       if (t - store.lastHistoryAt(scope) >= 55 * 60_000)
@@ -707,6 +746,7 @@ export class TrendsService {
     // crime the bare title hid) goes at the next re-rank instead of staying up all day.
     const condemned = new Set(all.filtered.map((f) => normalize(f.text)))
     this.#state.ideas = this.#state.ideas.filter((i) => !condemned.has(normalize(i.topic)))
+    this.#state.items = this.#state.items.filter((i) => !condemned.has(normalize(i.trend)))
     const base = this.#o.packs.base
     const scores = rankItems(
       base.manifests.filter((m) => m.id !== LIVE_PACK),
@@ -1007,15 +1047,37 @@ export class TrendsService {
           })
       })
       await this.fetchDue(signal, force)
+      const active = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.id))
       const anyData = this.#snapshots()
         .latestBatches()
-        .some((b) => b.items.length > 0 && now.getTime() - b.at <= BATCH_MAX_AGE)
+        .some(
+          (b) =>
+            active.has(b.source) && b.items.length > 0 && now.getTime() - b.at <= BATCH_MAX_AGE,
+        )
       if (!anyData && this.#state.sources.some((s) => s.state === 'error'))
         throw new Error('no trend source could be reached')
       t = lap('sources', t)
 
       progress(0.15, 'Ranking packs')
-      const signals = await this.rerank(signal)
+      let signals = await this.rerank(signal)
+      const llmOk = await llmOkP
+      if (llmOk) {
+        // The model's second opinion on the top topics and hashtags: news the keyword
+        // rules missed (a bare name trending because someone died) leaves the feed and the
+        // ideas below. Cached, so the 10-minute re-ranks apply it without the model.
+        progress(0.2, 'Screening out news')
+        const screen = await screenSignals({
+          llm,
+          signals: signals.slice(0, 120),
+          cache: this.#state.screened,
+          now,
+          signal,
+        })
+        this.#state = { ...this.#state, screened: screen.cache }
+        if (screen.error) this.#o.log.warn({ err: screen.error }, 'trend news screen failed')
+        if (screen.rejected > 0) signals = await this.rerank(signal)
+        else await this.#save()
+      }
       t = lap('rank', t)
 
       const base = this.#o.packs.base
@@ -1026,7 +1088,6 @@ export class TrendsService {
       progress(0.3, 'Writing new presets')
       let llmUsed = false
       let gen = undefined as Awaited<ReturnType<typeof llmGenerate>> | undefined
-      const llmOk = await llmOkP
       // Presets first (the templates wait for the new hook and caption refs), then the ideas
       // for the top topics (others are written when their card opens): they only need the
       // templates that exist already. All of it is asked together, so a multi-slot runtime

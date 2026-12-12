@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import {
   EDIT_OPS,
+  isLocalizedCaptionCommand,
   MAX_EDIT_ACTIONS,
   normalizeActions,
   parseEditRequest,
@@ -29,6 +30,8 @@ export type ChatIntent =
   | { kind: 'length'; direction: 'shorter' | 'longer' }
   /** A new royalty-free track (optionally in a mood). */
   | { kind: 'music'; mood?: MusicMood }
+  /** A music option on the current bed (volume, ducking, where the song starts…). */
+  | { kind: 'musicSet'; setting: MusicSetting }
   | { kind: 'bestFirst' }
   /**
    * Text size. `target`: "titles" when the request named a title / heading / hook, "captions"
@@ -63,15 +66,60 @@ export type ChatIntent =
   | { kind: 'textMove'; to: TextPlace; query?: string; captions?: boolean; all?: boolean }
   /** Texts (titles, hooks) removed; `query`: the words of one text. */
   | { kind: 'removeText'; query?: string; all?: boolean }
+  /**
+   * The words of a text already on the reel changed in place ("change the text to Goa",
+   * "the title should say Day 1"): it keeps its time, place and look. `query`: the words
+   * of the text meant; empty `text`: the creator has not said the new words yet.
+   */
+  | { kind: 'editText'; text: string; query?: string }
   /** The next caption style of the gallery (a different look for the captions). */
   | { kind: 'captionStyle' }
+  /** Fewer (-1), no (-2) or more (+1) transitions between the shots. */
+  | { kind: 'transitions'; amount: number }
+  /** The zoom / motion taken off the reel, or off one clip (`index`, 1-based, -1 the last). */
+  | { kind: 'noZoom'; index?: number }
+  /** The music bed louder (+) or quieter (-), `amount` steps. */
+  | { kind: 'musicVolume'; amount: number }
+  /** `seconds` cut off the start or the end of the reel ("cut the first 2 secs"). */
+  | { kind: 'cutEdge'; edge: 'start' | 'end'; seconds: number }
+  /**
+   * "No, I meant…": the previous turn is undone first. `index`: the clip the creator meant,
+   * for the previous turn's one-clip asks ("no, the second one"); the other intents of the
+   * turn are the corrected ask ("I meant brighter").
+   */
+  | { kind: 'correct'; index?: number }
   /** Conversation control. */
   | { kind: 'more' }
   | { kind: 'less' }
-  | { kind: 'undo' }
+  /** The latest `count` (default 1) turns undone. */
+  | { kind: 'undo'; count?: number }
+  /** The latest undone turn done again. */
+  | { kind: 'redo' }
   | { kind: 'revert' }
 
 export type ChatIntentKind = ChatIntent['kind']
+
+/**
+ * Music options the chat understands, with their intent names: the bed louder / quieter,
+ * ducked under speech (or not), started at its chorus / drop or its beginning, removed, and
+ * the footage's own sound louder / quieter / off.
+ */
+export const MUSIC_SETTINGS = {
+  louder: 'music_louder',
+  quieter: 'music_quieter',
+  duck: 'music_duck',
+  noDuck: 'music_no_duck',
+  drop: 'music_from_drop',
+  start: 'music_from_start',
+  remove: 'music_remove',
+  originalLouder: 'original_louder',
+  originalQuieter: 'original_quieter',
+  originalOff: 'original_off',
+} as const
+export type MusicSetting = keyof typeof MUSIC_SETTINGS
+const MUSIC_SETTING_OF: Readonly<Record<string, MusicSetting>> = Object.fromEntries(
+  Object.entries(MUSIC_SETTINGS).map(([k, v]) => [v, k as MusicSetting]),
+)
 
 /** Where a text can be moved: on screen (top / middle / bottom) or in time (start / end). */
 export const TEXT_PLACES = ['top', 'middle', 'bottom', 'start', 'end'] as const
@@ -85,6 +133,7 @@ export const CHAT_INTENT_NAMES = [
   'shorter',
   'longer',
   'music',
+  ...Object.values(MUSIC_SETTINGS),
   'best_first',
   'bigger_captions',
   'smaller_captions',
@@ -100,10 +149,17 @@ export const CHAT_INTENT_NAMES = [
   'add_text',
   'move_text',
   'remove_text',
+  'edit_text',
   'caption_style',
+  'transitions',
+  'remove_zoom',
+  'cut_start',
+  'cut_end',
+  'correct',
   'more',
   'less',
   'undo',
+  'redo',
   'revert',
   ...EDIT_OPS,
 ] as const
@@ -170,9 +226,13 @@ const keyOf = (i: ChatIntent): string =>
     ? `look:${i.look}`
     : i.kind === 'edit'
       ? `edit:${i.action.op}`
-      : isClipIntent(i)
-        ? `${i.kind}:${i.index}`
-        : i.kind
+      : i.kind === 'musicSet'
+        ? `musicSet:${i.setting}`
+        : isClipIntent(i)
+          ? `${i.kind}:${i.index}`
+          : i.kind === 'cutEdge'
+            ? `cutEdge:${i.edge}`
+            : i.kind
 
 /**
  * Validates raw intents `{ intent, number, text, clip }` (from the model or the parser):
@@ -195,7 +255,9 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
     const query =
       typeof o.query === 'string' && o.query.trim() ? o.query.trim().slice(0, 60) : undefined
     let i: ChatIntent | undefined
-    if (isLook(name)) i = { kind: 'look', look: name, amount: steps(num) }
+    const setting = Object.hasOwn(MUSIC_SETTING_OF, name) ? MUSIC_SETTING_OF[name] : undefined
+    if (setting && setting !== 'louder' && setting !== 'quieter') i = { kind: 'musicSet', setting }
+    else if (isLook(name)) i = { kind: 'look', look: name, amount: steps(num) }
     else
       switch (name) {
         case 'brighter':
@@ -310,18 +372,53 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
             ...(o.all === true ? { all: true } : {}),
           }
           break
+        case 'edit_text':
+          i = { kind: 'editText', text, ...(query ? { query } : {}) }
+          break
         case 'caption_style':
           i = { kind: 'captionStyle' }
           break
+        case 'transitions':
+          i = { kind: 'transitions', amount: num <= -2 ? -2 : num < 0 ? -1 : 1 }
+          break
+        case 'remove_zoom':
+          i = { kind: 'noZoom', ...(clip !== undefined ? { index: clip } : {}) }
+          break
+        case 'music_louder':
+        case 'music_quieter':
+          i = {
+            kind: 'musicVolume',
+            amount: Math.abs(steps(num)) * (name === 'music_louder' ? 1 : -1),
+          }
+          break
+        case 'cut_start':
+        case 'cut_end':
+          if (Number.isFinite(num) && num > 0)
+            i = {
+              kind: 'cutEdge',
+              edge: name === 'cut_start' ? 'start' : 'end',
+              seconds: clamp(Math.round(num * 10) / 10, 0.1, 600),
+            }
+          break
+        case 'correct':
+          i = { kind: 'correct', ...(clip !== undefined ? { index: clip } : {}) }
+          break
+        case 'undo': {
+          const count = Number.isFinite(num) && num > 1 ? clamp(Math.round(num), 2, 10) : 0
+          i = { kind: 'undo', ...(count ? { count } : {}) }
+          break
+        }
         case 'more':
         case 'less':
-        case 'undo':
+        case 'redo':
         case 'revert':
           i = { kind: name }
           break
         default:
           if (isEditOp(name)) {
-            const [action] = normalizeActions([{ op: name, number: num, text }])
+            const [action] = normalizeActions([
+              { op: name, number: num, text, ...(o.relative === true ? { relative: true } : {}) },
+            ])
             if (action) i = { kind: 'edit', action }
           }
       }
@@ -330,11 +427,23 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
     out.push(i)
     if (out.length >= MAX_CHAT_INTENTS) break
   }
-  const control = out.find(
-    (i) => i.kind === 'undo' || i.kind === 'revert' || i.kind === 'more' || i.kind === 'less',
-  )
-  return control ? [control] : out
+  const control = out.find(isControl)
+  if (control) return [control]
+  // A correction undoes the previous turn before anything else of this one.
+  const correct = out.find((i) => i.kind === 'correct')
+  if (!correct) return out
+  // A correction that says neither the clip nor the new ask is nothing to act on.
+  if (out.length === 1 && correct.kind === 'correct' && correct.index === undefined) return []
+  return [correct, ...out.filter((i) => i !== correct)]
 }
+
+/** Conversation control: answered alone, never mixed with edits. */
+const isControl = (i: ChatIntent): boolean =>
+  i.kind === 'undo' ||
+  i.kind === 'redo' ||
+  i.kind === 'revert' ||
+  i.kind === 'more' ||
+  i.kind === 'less'
 
 /* ------------------------------------------------------------------ keyword parser */
 
@@ -368,15 +477,15 @@ const NUMBER_WORDS: Record<string, number> = {
 
 /** Any mention of one clip or part of the reel, numbered or not ("this shot", "the middle"). */
 const CLIP_MENTION =
-  /\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final|\d+(st|nd|rd|th)|this|that|middle|opening|ending)\b ?(clip|shot|photo|picture|video|scene|part|bit|one)\b|\b(clip|shot|scene|video|photo) (#|number )?\d+\b|\bthe \d+(st|nd|rd|th)\b|\bin the (middle|end)\b/
+  /\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final|\d+(st|nd|rd|th)|this|that|middle|opening|ending)\b ?(clip|shot|photo|picture|pic|video|scene|part|bit|one)\b|\b(clip|shot|scene|video|photo|pic) (#|number )?\d+\b|\bthe \d+(st|nd|rd|th)\b|\bin the (middle|end)\b/
 
 /** Where one ask ends and the next begins. */
 const CLAUSES = /,|;|\.\s|\bthen\b|\band\b|\balso\b|\bplus\b/
 
 /** A numbered clip: "the second clip", "the 3rd shot", "the last one", "clip 2", "shot #3". */
 const CLIP_REF = new RegExp(
-  `\\b(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) (?:clip|shot|video|photo|picture|pic|image|scene|one)\\b` +
-    `|\\b(?:clip|shot|scene|video|photo|picture) (?:number |#)?(\\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})\\b` +
+  `\\b(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) (?:wal[ai] )?(?:clip|shot|video|photo|picture|pic|image|scene|one)\\b` +
+    `|\\b(?:clip|shot|scene|video|photo|picture|pic|image) (?:number |#)?(\\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})\\b` +
     // A bare ordinal closing a clause ("remove the 2nd clip and slow down the 3rd").
     `|\\bthe (?:(${Object.keys(ORDINALS).join('|')})|(\\d{1,3})(?:st|nd|rd|th)) *$`,
 )
@@ -402,7 +511,7 @@ const clipRefOf = (t: string): { index: number; rest: string } | undefined => {
 /** The clip a "remove the 3rd clip" / "delete clip 2" / "drop the last one" asks to remove. */
 const removedClip = (q: string): number | undefined => {
   const m =
-    /\b(?:remove|delete|drop|cut|lose|get rid of|take out)\b(?: the)? (?:(\d+)(st|nd|rd|th)?|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final))\b ?(clip|shot|photo|picture|video|image|one|scene)?/.exec(
+    /\b(?:remove|delete|drop|cut|lose|get rid of|take out)\b(?: the)? (?:(\d+)(st|nd|rd|th)?|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final))\b ?(clip|shot|photo|picture|pic|video|image|one|scene)?/.exec(
       q,
     )
   // "remove 2 clips", "remove the last 2 clips": a count of clips, not clip 2 / the last one.
@@ -416,7 +525,7 @@ const removedClip = (q: string): number | undefined => {
     if (n) return n
   }
   const ref =
-    /\b(?:remove|delete|drop|cut|lose|get rid of|take out) (?:clip|shot|scene|video|photo|picture) (?:number |#)?(\d{1,3})\b/.exec(
+    /\b(?:remove|delete|drop|cut|lose|get rid of|take out) (?:clip|shot|scene|video|photo|picture|pic) (?:number |#)?(\d{1,3})\b/.exec(
       q,
     )
   return ref ? Number(ref[1]) || undefined : undefined
@@ -549,7 +658,7 @@ const LOOK_WORDS: ReadonlyArray<[LookId, RegExp]> = [
 
 /** A nod or praise opening a reply ("ok", "that's deadly,", "love it!"). */
 const ACK =
-  /^((ok|okay|yes|yeah|yep|wow|hmm+|love (it|that|this))[,!.]? )*(((that|this|it)'?s |(that|this|it) is |so |very |really )*(deadly|great|sick|fire|perfect|nice|class|brilliant|amazing|awesome|lit|dope|good|cool|lovely|gorgeous|beautiful|better)[,!.] ?)?/
+  /^((ok|okay|yes|yeah|yep|wow|hmm+|bruh|bro|no cap|ngl|fr|lol|love (it|that|this))[,!.]? )*(((that|this|it)'?s |(that|this|it) is |so |very |really )*(deadly|great|sick|fire|perfect|nice|class|brilliant|amazing|awesome|lit|dope|good|cool|lovely|gorgeous|beautiful|better)[,!.] ?)?/
 
 /** A short reply of the control kind, or undefined. */
 const controlOf = (q: string): ChatIntent | undefined => {
@@ -560,16 +669,45 @@ const controlOf = (q: string): ChatIntent | undefined => {
     .trim()
     .replace(ACK, '')
     .replace(/( (please|thanks|thank you|lol|haha|x+))+$/, '')
+    .replace(/^(undo|redo|revert) (?:taht|thta)$/, '$1 that')
+    .replace(/^(undo|redo|revert) (?:kar\s*do|karo)(?: yaar)?$/, '$1')
     .replace(/[.!?,]+$/g, '')
     .trim()
+  // A verdict before an undo ("that looks worse, go back") or a redo ("actually I liked
+  // it, redo") is the reason, not another ask.
+  const verdict =
+    /^((that|this|it) ?('?s|is|looks|was|looked) (worse|bad|awful|terrible|weird|off|wrong|ugly)|(actually |wait |oh )?i (liked|loved|preferred) (it|that)( better)?)[,.!]? (?=\S)/.exec(
+      t,
+    )
+  if (verdict) {
+    const after = controlOf(t.slice(verdict[0].length))
+    const liked = /\bi (liked|loved|preferred)\b/.test(verdict[0])
+    if (after && (liked ? after.kind === 'redo' : after.kind === 'undo')) return after
+  }
   if (
-    /^(start over|reset( (it|everything))?|undo (it )?all|undo everything|(go )?back to (the )?(original|start|beginning)|revert (it )?all|revert everything)$/.test(
+    /^(start (over|again|from scratch)|reset( (it|everything|all))?|undo (it )?all( (the|my) (changes|edits))?|undo all of (it|that|them)|undo everything|(go )?back to (the )?(original|start|beginning)( (version|one|video))?|restore (the )?original( version)?|revert (it )?all|revert everything)$/.test(
       t,
     )
   )
     return { kind: 'revert' }
+  // "Undo the last 2 changes", "undo twice".
+  const several =
+    /^(?:(?:no+|nope|nah+),? )?undo (?:the )?(?:last )?(\d|two|three|four|five) (?:changes|edits|things|steps|turns)$|^undo (twice|two times|thrice|three times)$/.exec(
+      t,
+    )
+  if (several) {
+    const w = several[1] ?? several[2] ?? ''
+    const count = Number(w) || NUMBER_WORDS[w] || (/^(twice|two)/.test(w) ? 2 : 3)
+    return count > 1 ? { kind: 'undo', count: Math.min(count, 10) } : { kind: 'undo' }
+  }
   if (
-    /^((please )?undo( that| it| this| the last (one|change))?|revert( that| it)?|take (that|it) back|(no,? )?go back( to before)?|back to before|i liked it before|that'?s worse|nope,? undo)$/.test(
+    /^(redo( (that|it|this|the (last )?(one|change|edit)))?|re-do( that| it)?|undo (the|that|my) undo|undo undo|bring (it|that) back|put (it|that) back( in| on)?|i want (it|that) back|(actually|wait|no wait),? (bring it back|i liked (it|that)|keep (it|that)|redo( it| that)?)|ctrl ?\+? ?y|ctrl ?\+? ?shift ?\+? ?z)$/.test(
+      t,
+    )
+  )
+    return { kind: 'redo' }
+  if (
+    /^((please )?undo( that| it| this| the last (one|change|edit|thing|step))?|revert( that| it| the last (one|change|edit))?|take (that|it) back|(no+,? |nope,? |nah+,? )?go back( to before| one( step)?| a step)?|back to before|back to how it was|(put|change|set) it back( (how|the way|like) it was)?|make it like before|i (liked|preferred) it (better )?before|(it )?was better before|that was better|(that'?s|that is|it'?s|this is|it looks) worse|(no+|nope|nah+),? (undo|revert)( (it|that))?|scrap that|forget (it|that)|never ?mind|nvm|ctrl ?\+? ?z|cmd ?\+? ?z)$/.test(
       t,
     )
   )
@@ -589,11 +727,67 @@ const controlOf = (q: string): ChatIntent | undefined => {
   return undefined
 }
 
+/** Words that open a correction ("no", "oops", "my bad", "actually"). */
+const LEAD_WORD = String.raw`(?:no+|nope|nah+|oops|sorry|wait|hmm+|ugh|my bad|actually|ah|oh)\b[\s,.!-]*`
+const CORRECTION_LEAD = `(?:${LEAD_WORD})*`
+// "I mean" / "I wanted" alone are often fillers ("I mean, it's fine"): only after "no",
+// "oops"… And "I meant to ask" is no correction.
+const CORRECTION_MEANT = new RegExp(
+  String.raw`^\s*(?:${CORRECTION_LEAD}(?:i meant|meant|i said|i was talking about)|(?:${LEAD_WORD})+(?:i mean|i wanted))\b(?! to\b)[\s,:-]*`,
+  'i',
+)
+const CORRECTION_WRONG = new RegExp(
+  String.raw`^\s*${CORRECTION_LEAD}(?:not (?:that|this)(?: one| clip| shot)?|wrong (?:one|clip|shot|video|pic|photo))\b[\s,.!-]*`,
+  'i',
+)
+const CORRECTION_NO = /^\s*(?:no+|nope|nah+)\b[\s,.!-]+/i
+
+/** A reference to one clip and nothing else ("the second one", "clip 3", "the last"). */
+const loneClip = (text: string): number | undefined => {
+  const t = normalizeRequest(text)
+    .replace(/[.!?]+$/, '')
+    .replace(/\b(please|thanks|lol)\b/g, '')
+    // "the second one, not the first", "the 2nd one not this one"
+    .replace(/[,;]?\s*\bnot (the|that|this) ?[a-z0-9]*( one| clip| shot)?\s*$/, '')
+    .replace(/^(it'?s |its |on |in |for |do it (on|to) |do (the|that) )/, '')
+    .trim()
+  const m = new RegExp(
+    String.raw`^(?:the )?(?:(${Object.keys(ORDINALS).join('|')})|(\d{1,3})(?:st|nd|rd|th))(?: (?:one|clip|shot|video|photo|picture|pic|image|scene))?$|^(?:clip|shot|video|photo|pic|picture|scene) (?:number |#)?(\d{1,3}|${Object.keys(NUMBER_WORDS).join('|')})$`,
+  ).exec(t)
+  if (!m) return undefined
+  const n = m[1] ? ORDINALS[m[1]] : Number(m[2] ?? m[3]) || NUMBER_WORDS[m[3] ?? '']
+  return n || undefined
+}
+
+/**
+ * A correction of the previous turn ("no I meant the second one", "not that one, the last
+ * one", "oops I meant brighter"): the clip the creator meant when that is all they said,
+ * and the request after the correction words (as typed). Undefined when it is no correction.
+ */
+export const correctionOf = (text: string): { index?: number; rest: string } | undefined => {
+  const m = CORRECTION_MEANT.exec(text) ?? CORRECTION_WRONG.exec(text)
+  if (m) {
+    const rest = text.slice(m[0].length).trim()
+    const index = loneClip(rest)
+    return index !== undefined ? { index, rest: '' } : rest ? { rest } : undefined
+  }
+  // "No, the 2nd one": a bare "no" corrects only with a clip and nothing else.
+  const no = CORRECTION_NO.exec(text)
+  const index = no ? loneClip(text.slice(no[0].length)) : undefined
+  return index !== undefined ? { index, rest: '' } : undefined
+}
+
 /** A complaint about `words` ("too dark", "it's so dark", "why is it so dim"), not an ask. */
 const complaint = (words: string): RegExp =>
   new RegExp(
     String.raw`\btoo (${words})\b|(?<!\bmake )(?<!\bmake it )\b(is|it|it'?s|its|looks?|seems?|feels?|was|getting) (still |so |really |very |super |way |a bit |a little |kinda |pretty |quite )+(${words})\b`,
   )
+
+/** A word for the music track. */
+const MUSIC_WORD = /\b(music|song|track|soundtrack|tune|bgm|audio track)\b/
+/** A clause that is an ask of its own (an editing verb), not a description of something. */
+const OWN_ASK =
+  /\b(make|add|put|cut|remove|trim|sync|turn|speed|slow|mute|move|translate|zoom|get rid|take|use|give|brighten|darken|delete|drop|shorten|caption|subtitle)\b/
 
 /** Raw intents the keyword parser finds, and the text left for the edit-op parser. */
 const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
@@ -629,8 +823,15 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
     const mood = moodWord ?? synonym
     if (plainMusic || mood) {
       raw.push({ intent: 'music', text: mood ?? '' })
-      rest = ''
-      return { raw, rest }
+      // Other asks of their own ("make it 30 seconds, add subs and swap the song") are read
+      // as usual; a clause that only describes the track ("…something more chill") is not.
+      const others = q
+        .split(CLAUSES)
+        .filter((c) => !MUSIC_WORD.test(c) && OWN_ASK.test(c))
+        .join(', ')
+      if (!others.trim()) return { raw, rest: '' }
+      const more = styleIntents(` ${others.trim()} `)
+      return { raw: [...raw, ...more.raw.filter((r) => r.intent !== 'music')], rest: more.rest }
     }
   }
 
@@ -735,6 +936,13 @@ const REMOVE_TEXT_VERB =
   /\b(remove|delete|drop|get rid of|take out|take off|take (\w+ ){0,3}away|take away|lose|hide|clear|^(please )?(no|without)|(do ?n'?t|do not) (want|need|like))\b/
 
 /**
+ * Where the unquoted words of a text end and the next ask begins: "and" / "then" / a comma
+ * followed by an editing verb ("…saying Summer vibes and make the music quieter").
+ */
+const NEXT_ASK =
+  /\s*(?:,\s*(?:(?:and then|and also|then|and|also|plus)\s+)?|\s(?:and then|and also|then|and|also|plus)\s+)(?=(?:make|add|change|remove|cut|put|move|mute|unmute|speed|slow|turn|use|delete|trim|sync|switch|swap|give|play|lower|raise|drop|get rid|take|bring|zoom|translate|fix|brighten|darken|lose|shorten|chop|skip)\b)/i
+
+/**
  * Asks about text on the reel, read on the request as typed: add a text ("add text
  * “Thanks for watching” at the end", "add a title saying Summer in Lisbon", "end with
  * “follow for more”", "add a title" → asks what), move a text ("move the title to the top",
@@ -817,6 +1025,10 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
       }
   }
 
+  // Change the words of a text already there ("change the text it added to Goa").
+  const edit = editTextAsk(t, words)
+  if (edit) return edit
+
   // Add a text.
   const ends = /\b(end|finish|close) (it |the reel |the video )?with\b/.test(outsideLower)
   const starts = /\b(start|open|begin) (it |the reel |the video )?with\b/.test(outsideLower)
@@ -831,9 +1043,23 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
     return { raw: [], rest: text }
   // "Add a hook" (no words) is the hook tool's: the model or the hook op writes one.
   let say = words
+  // Unquoted words end where the next ask starts ("…saying Summer vibes and make the music
+  // quieter"); that ask and whatever came before the add clause are read as usual.
+  let before = ''
+  let after = ''
+  let placeAt = addAt
   if (say === undefined && add) {
-    say = t
-      .slice(add.index + add[0].length)
+    let tail = t.slice(add.index + add[0].length)
+    const next = NEXT_ASK.exec(tail)
+    if (next) {
+      after = tail.slice(next.index + next[0].length)
+      tail = tail.slice(0, next.index)
+    }
+    before = t.slice(0, add.index)
+    const own = PLACE.exec(tail)
+    const ownPlace = own ? textPlaceOf(own[1]!) : undefined
+    placeAt = ownPlace === 'end' ? 1 : ownPlace === 'start' ? -1 : next || before.trim() ? 0 : addAt
+    say = tail
       .replace(PLACE, ' ')
       .replace(
         /^\s*(?:saying|that says|which says|reading|that reads|with the words|with|of|:|-|=)\s*/i,
@@ -846,7 +1072,7 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
   }
   // A title / heading with no place named opens the reel (it replaces the opening text).
   const title = !!add && /^(title|heading|headline)$/i.test(add[1]!)
-  const at = ends ? 1 : starts ? -1 : addAt === 1 || addAt === -1 ? addAt : title ? -1 : 0
+  const at = ends ? 1 : starts ? -1 : placeAt === 1 || placeAt === -1 ? placeAt : title ? -1 : 0
   const raw = [{ intent: 'add_text', text: (say ?? '').slice(0, 60), number: at }]
   // Quoted words: the rest of the request (outside the add clause) is read as usual.
   const rest =
@@ -858,8 +1084,173 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
           .replace(/\b(end|finish|close|start|open|begin) (it |the reel |the video )?with\b/i, ' ')
           .replace(/^[\s,;.]*(and|then|also|plus)?\b/i, ' ')
           .trim()
-      : ''
+      : `${before.replace(/[\s,;.]*\b(and then|and|then|also|plus)?[\s,;.]*$/i, ' ')} ${after}`.trim()
   return { raw, rest }
+}
+
+const EDIT_TEXT_VERB = String.raw`(?:change|edit|update|rewrite|re-?word|replace|fix|swap|switch|redo)`
+/** "the text", "the title it added", "the hook at the start", "ur text". */
+const TEXT_REF = String.raw`(?:the |that |this |its |your |ur |my )?(?:${TEXT_NOUN}|hook)\b(?: (?:it|you|u|ai|the ai) (?:just )?(?:added|put|wrote|made|picked|chose|used|gave))?(?: (?:at|on|in) the (?:start|beginning|end|top|bottom|opening|intro|middle))?`
+const EDIT_TEXT = new RegExp(
+  String.raw`\b${EDIT_TEXT_VERB} ${TEXT_REF}(?:\s+(?:to say|to read|so it says|so it reads|to|into|with|for|saying|that says|says|say)\s+(?<say>.+?))?[\s.!?]*$`,
+  'i',
+)
+const SAY_TEXT = new RegExp(
+  String.raw`\b(?:make |have |let )?${TEXT_REF}\s+(?:should |must |needs to |has to |to |)(?:say|read|says|reads)\s+(?<say>.+?)[\s.!?]*$`,
+  'i',
+)
+/** New words that are a look, not words ("change the text to bold", "…to a bigger font"). */
+const NOT_WORDS =
+  /^(?:a |an |the |something )?(?:bold|bolder|bigger|smaller|big|small|larger|red|blue|white|black|yellow|green|pink|purple|orange|gold|neon|italic|caps|uppercase|lowercase|colou?rs?|fonts?|size|style|different (?:font|colou?r|style|size)|another (?:font|colou?r|style)|[a-z]+ font)\b/i
+
+/**
+ * "Change the text to Goa 2026", "the title should say Day 1", "change the text it added"
+ * (no words yet: the editor asks for them): the words of a text already on the reel.
+ * Unquoted words end where the next ask begins. Undefined for anything else, a font or a
+ * colour ("change the text to bold") included.
+ */
+const editTextAsk = (
+  t: string,
+  quoted: string | undefined,
+): { raw: Array<Record<string, unknown>>; rest: string } | undefined => {
+  // Words the creator quoted that name the old text ("change “sale” to “SALE 50%”").
+  const swap =
+    /\b(?:change|replace|swap|switch|edit|fix)\s+(?:the (?:text |title |words )?)?["“”«»]([^"“”«»]{1,80})["“”«»]\s+(?:to|into|with|for)\s+["“”«»]([^"“”«»]{1,80})["“”«»]/i.exec(
+      t,
+    )
+  if (swap)
+    return {
+      raw: [{ intent: 'edit_text', text: swap[2]!.trim(), query: swap[1]!.trim() }],
+      rest: `${t.slice(0, swap.index)} ${t.slice(swap.index + swap[0].length)}`.trim(),
+    }
+  const m = EDIT_TEXT.exec(t) ?? SAY_TEXT.exec(t)
+  if (!m) return undefined
+  if (
+    /\b(style|font|colou?r|size|look|position|place|animation)s?\b/i.test(
+      m[0].replace(m.groups?.say ?? '', ''),
+    )
+  )
+    return undefined
+  let say = (m.groups?.say ?? '').trim()
+  let after = ''
+  if (quoted === undefined && say) {
+    const next = NEXT_ASK.exec(say)
+    if (next) {
+      after = say.slice(next.index + next[0].length)
+      say = say.slice(0, next.index)
+    }
+    say = say.replace(/\s*(?:please|pls|plz|thanks|thank you)?[.!?\s]*$/i, '').trim()
+  }
+  const words = quoted ?? say
+  if (quoted === undefined && (NOT_WORDS.test(words) || textPlaceOf(words.replace(/^the /i, ''))))
+    return undefined
+  return {
+    raw: [{ intent: 'edit_text', text: words.slice(0, 60) }],
+    rest: `${t.slice(0, m.index)} ${after}`.trim(),
+  }
+}
+
+/** Transitions: none (-2), fewer (-1) or more (+1); and zoom taken off (the reel or a clip). */
+const TRANS_FEWER =
+  /\b(?:less|fewer|lesser|reduce(?: the)?|tone down(?: the)?|cut down(?: on)?(?: the)?|not so many|not as many|too many|too much|some of the)(?: \w+)? transitions?\b|\btransitions? (?:are |is )?(?:too much|too many|annoying|distracting|overkill|a lot|too often|everywhere)\b|\b(?:remove|drop|lose|delete) some(?: of the)? transitions?\b/
+const TRANS_NONE =
+  /\b(?:no|remove|delete|drop|lose|kill|get rid of|take out|take off|ditch|without|stop|cut|undo|nuke)(?: all| the| any| those| these| of the| that| this)*(?: \w+)? transitions?\b|\b(?:just|only) (?:hard )?cuts\b|\bhard cuts?\b/
+const TRANS_MORE =
+  /\b(?:more|add|put|use|some|smooth|smoother|need|want)(?: some| the| a few| more| nice| cool)*(?: \w+)? transitions?\b/
+const ZOOM_OFF =
+  /\b(?:no|remove|undo|delete|drop|lose|kill|get rid of|take out|take off|turn off|ditch|without|stop|cancel|reverse|don'?t want)(?: all| the| any| that| this| those| these)*(?: \w+)? (?:zooms?|zooming|zoom ?ins?|punch ?ins?|ken burns|camera (?:movement|motion)|motion|movement)\b|\bstop (?:the )?(?:zooming|moving)\b|\b(?:zoom|zooming|zooms)\b[^,.]*\b(?:too much|annoying|dizzy|is bad|sucks|is weird)\b|\btoo much (?:zoom|zooming|movement|motion)\b/
+
+const motionAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  const raw: Array<Record<string, unknown>> = []
+  const left: string[] = []
+  for (const clause of q.split(CLAUSES)) {
+    const c = ` ${clause.trim()} `
+    if (/\btransitions?\b|\bhard cuts?\b|\b(?:just|only) cuts\b/.test(c)) {
+      const amount = TRANS_FEWER.test(c) ? -1 : TRANS_NONE.test(c) ? -2 : TRANS_MORE.test(c) ? 1 : 0
+      if (amount) {
+        raw.push({ intent: 'transitions', number: amount })
+        continue
+      }
+    }
+    if (ZOOM_OFF.test(c)) {
+      const ref = clipRefOf(c)
+      raw.push({ intent: 'remove_zoom', ...(ref ? { clip: ref.index } : {}) })
+      continue
+    }
+    left.push(clause)
+  }
+  return raw.length ? { raw, rest: left.join(', ') } : { raw, rest: q }
+}
+
+const SONG = String.raw`(?:music|song|track|soundtrack|bgm|tune)`
+const SONG_RE = new RegExp(String.raw`\b${SONG}\b`)
+const OWN_SOUND = String.raw`(?:(?:original|own|clips?'?|videos?'?|natural|real|camera|my|our)\s+(?:sound|audio|voices?)|(?:sound|audio) (?:of|from|in) (?:the |my )?(?:clips?|videos?|footage))`
+const MUSIC_ASKS: ReadonlyArray<[MusicSetting, RegExp]> = [
+  [
+    'noDuck',
+    /\b(no|stop|without|don'?t|do not|turn off|disable|never)\b[^.]*\bduck|\b(keep|leave) (the )?(music|song|track) (level|steady|the same)\b/,
+  ],
+  [
+    'duck',
+    new RegExp(
+      String.raw`\bduck(ing|ed|s)?\b|\b(lower|quieter|softer|turn down|reduce|dip|fade|drop|quiet)\b[^.]*\b${SONG}\b[^.]*\b(when|while|whenever|under|during|so|behind|over)\b[^.]*\b(i|me|someone|they|he|she|people|we|talk\w*|speak\w*|voice|speech|dialogue|words|hear)\b|\b${SONG}\b[^.]*\b(drowns|covers|over|louder than|on top of)\b[^.]*\b(voice|talking|speech|me|words)\b`,
+    ),
+  ],
+  [
+    'drop',
+    /\b(from|at|on|to|with|into) (the |its |a )?(chorus|drop|beat drop|hook|best part|good part|catchy part|climax|refrain|hype part|loud part)\b|\bskip\b[^.]*\bintro\b/,
+  ],
+  [
+    'start',
+    /\b(from|at) (the )?(very )?(beginning|start|top|first second)\b|\bfrom (0|zero)\b|\b(full|whole) (song|track)\b/,
+  ],
+  [
+    'remove',
+    new RegExp(
+      String.raw`\b(remove|delete|kill|drop|lose|get rid of|take out|take off|turn off|switch off|mute|cut|no|without)\b( the| that| this| all| any)? ${SONG}\b|\b${SONG}\b[^.]*\b(off|gone)\b`,
+    ),
+  ],
+]
+const VOLUME_UP =
+  /\b(louder|raise|boost|increase|higher|too (quiet|soft|low)|can'?t hear)\b|\b(turn|crank|pump)\b[^.]*\bup\b/
+const VOLUME_DOWN =
+  /\b(quieter|softer|lower|reduce|decrease|too loud|less loud)\b|\b(turn|tone|bring)\b[^.]*\bdown\b/
+
+/**
+ * Music options in a request ("lower the music when I talk", "start from the chorus", "turn
+ * the music down", "original sound off"). Clauses that hold one are consumed so the style
+ * parser does not read "lower" or "drop" as something else.
+ */
+const musicAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  const raw: Array<Record<string, unknown>> = []
+  const kept: string[] = []
+  for (const clause of q.split(CLAUSES)) {
+    // "start the song at the drop and lower it when I talk": "it" is the music.
+    const c = ` ${raw.length ? clause.trim().replace(/\bit\b/, 'music') : clause.trim()} `
+    let setting: MusicSetting | undefined
+    const song = SONG_RE.test(c)
+    const own = new RegExp(OWN_SOUND).test(c)
+    for (const [s, re] of MUSIC_ASKS) {
+      if (!re.test(c)) continue
+      // Where the song starts / whether it plays only matters with the music named (or a
+      // drop / chorus, which only songs have).
+      if ((s === 'start' || s === 'remove') && !song) continue
+      if (s === 'drop' && !song && !/\b(start|begin|open|jump|skip|kick)\w*\b/.test(c)) continue
+      setting = s
+      break
+    }
+    if (!setting && own)
+      setting = /\b(mute|remove|kill|turn off|switch off|no|lose|without|cut)\b|\boff\b/.test(c)
+        ? 'originalOff'
+        : VOLUME_UP.test(c)
+          ? 'originalLouder'
+          : VOLUME_DOWN.test(c)
+            ? 'originalQuieter'
+            : undefined
+    if (setting) raw.push({ intent: MUSIC_SETTINGS[setting] })
+    else kept.push(clause)
+  }
+  return { raw, rest: raw.length ? kept.join(' , ') : q }
 }
 
 /**
@@ -868,16 +1259,39 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
  * model gets the request then).
  */
 export function parseChatRequest(text: string): ChatIntent[] {
+  if (isLocalizedCaptionCommand(text)) return [{ kind: 'edit', action: { op: 'captions' } }]
+  // "No, I meant the 2nd one" / "oops I meant brighter": the previous turn is undone first.
+  const correction = correctionOf(text)
+  if (correction) {
+    if (correction.index !== undefined) return [{ kind: 'correct', index: correction.index }]
+    const rest = parseChatRequest(correction.rest).filter((i) => i.kind !== 'correct')
+    if (!rest.length || rest.some(isControl)) return rest
+    return [{ kind: 'correct' } as ChatIntent, ...rest].slice(0, MAX_CHAT_INTENTS)
+  }
+  // What the creator said to leave alone ("don't change the song") is no ask.
+  const asked = withoutKept(text)
   // Text asks first, on the request as typed: the words to show keep their case and may
   // hold words the other parsers act on ("add text “more cinematic soon” at the end").
-  const texts = textAsks(text)
+  const texts = textAsks(asked)
   const q = normalizeRequest(texts.rest)
-  if (!q) return normalizeIntents(texts.raw)
+  if (!q) return respectNegations(normalizeIntents(texts.raw), text)
   const control = texts.raw.length ? undefined : controlOf(q)
   if (control) return [control]
-  const clips = clipAsks(` ${q} `)
-  const style = clips.rest.trim() ? styleIntents(` ${clips.rest.trim()} `) : { raw: [], rest: '' }
-  const raw = [...texts.raw, ...clips.raw, ...style.raw]
+  const edges = edgeAsks(` ${q} `)
+  const motion = motionAsks(` ${edges.rest.trim()} `)
+  const clips = clipAsks(` ${motion.rest.trim()} `)
+  const music = musicAsks(clips.rest.trim())
+  const volume = musicVolumeAsks(music.rest)
+  const style = volume.rest.trim() ? styleIntents(` ${volume.rest.trim()} `) : { raw: [], rest: '' }
+  const raw = [
+    ...texts.raw,
+    ...edges.raw,
+    ...motion.raw,
+    ...clips.raw,
+    ...music.raw,
+    ...volume.raw,
+    ...style.raw,
+  ]
   const rest = style.rest
   const edits = rest.trim() ? parseEditRequest(rest) : []
   const looks = new Set(raw.map((r) => r.intent))
@@ -886,7 +1300,219 @@ export function parseChatRequest(text: string): ChatIntent[] {
     if (a.op === 'speed' && (looks.has('energetic') || looks.has('calm'))) continue
     raw.push({ intent: a.op, ...actionArgs(a) })
   }
-  return normalizeIntents(raw)
+  return respectNegations(normalizeIntents(raw), text)
+}
+
+/**
+ * Whether a look request names the look to have ("make it cinematic", "cinematic vibes
+ * pls") rather than a step of it ("more cinematic", "a bit more vintage", "less calm"):
+ * asking for the look the reel already has then changes nothing.
+ */
+export const lookIsSet = (text: string): boolean =>
+  !/\b(more|less|extra|even|further|bit|little|lot|way|super|much|very|really|too|again|stronger|harder|max|maximum|crank|push|dial|tone|not so|not as)\b/.test(
+    ` ${normalizeRequest(text)} `,
+  )
+
+/* ------------------------------------------------------------------ what to leave alone */
+
+const MUSIC_NOUN = String.raw`(?:music|song|track|soundtrack|bgm|background music|tune)`
+const DONT = String.raw`(?:don[’']?t|dont|do not|never|pls don[’']?t|please don[’']?t|no need to)`
+
+/** Asks to leave the music as it is ("don't change the song", "keep the music"). */
+const KEEP_MUSIC = new RegExp(
+  String.raw`(?:\b(?:but|and|also|just|please|pls|plz)\s+)*(?:\b${DONT}\s+(?:touch|change|changing|swap|swapping|replace|replacing|mess with|switch|switching|alter|edit|ruin|lose|remove|delete|drop|cut|mute|kill|turn off|switch off|take out|take off|get rid of)\s+(?:up\s+)?(?:the\s+|my\s+|this\s+|that\s+|our\s+)?${MUSIC_NOUN}\b|\b(?:keep|leave)\s+(?:the\s+|my\s+|this\s+|that\s+|our\s+)?(?:same\s+)?${MUSIC_NOUN}\b|\b(?:same|my own)\s+${MUSIC_NOUN}\b|\b${MUSIC_NOUN}\b[^,;.!?]*?\b(?:${DONT}\s+(?:touch|change|swap|replace|remove|delete|drop|cut|mute|kill|turn off|switch off|take out|take off|get rid of)\s+(?:it|that)|keep\s+(?:it|that))\b)[^,;.!?]*?(?=$|[,;.!?]|\s(?:but|and|then|also)\s)`,
+  'gi',
+)
+
+/** `text` without the asks to leave the music alone. */
+const withoutKept = (text: string): string => text.replace(KEEP_MUSIC, ' ').replace(/\s+/g, ' ')
+
+/** Whether the request asks to leave the music as it is ("…but don't change the song"). */
+export const keepsMusic = (text: string): boolean => {
+  KEEP_MUSIC.lastIndex = 0
+  const hit = KEEP_MUSIC.test(text)
+  KEEP_MUSIC.lastIndex = 0
+  return hit
+}
+
+/** Things a request says not to do, and the intent names they rule out. */
+const NEGATED: ReadonlyArray<[RegExp, readonly string[]]> = [
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:add|put|want|need|generate|include|burn)\s+(?:any\s+|the\s+)?(?:captions?|subtitles?|subs)\b|\bno (?:captions?|subtitles?|subs)\b|\bwithout (?:captions?|subtitles?|subs)\b`,
+    ),
+    ['captions', 'translate'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:remove|cut|delete|touch|lose|take out|trim)\s+(?:the\s+|my\s+|any\s+|out\s+the\s+)?(?:pauses?|silences?|gaps?|breaths?|breaks)\b|\b(?:keep|leave)\s+(?:the\s+|my\s+|all\s+the\s+)?(?:pauses?|silences?|breaths?)\b`,
+    ),
+    ['silences'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:remove|cut|delete|touch|lose|take out)\s+(?:the\s+|my\s+|any\s+)?(?:ums?|uhs?|fillers?|filler words)\b|\b(?:keep|leave)\s+(?:the\s+|my\s+)?(?:ums?|fillers?)\b`,
+    ),
+    ['fillers'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:make it|cut it|trim it)\s+(?:any\s+)?shorter\b|\b${DONT}\s+(?:shorten|cut down|trim down)\b|\bkeep (?:the|its) length\b|\bkeep it (?:the same|as) long\b`,
+    ),
+    ['shorter', 'length', 'cut_start', 'cut_end'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:remove|delete|drop|cut|lose)\s+(?:any\s+)?(?:of\s+)?(?:the\s+)?(?:clips|shots|photos|videos|pics)\b|\bkeep (?:all|every)(?: of)?(?: the)? (?:clips|shots|photos|videos|pics)\b`,
+    ),
+    ['remove_clip', 'keep_only'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:add|put|want|need)\s+(?:any\s+|a\s+)?(?:text|title|hook|words)\b|\bno (?:text|title)\b`,
+    ),
+    ['add_text', 'hook'],
+  ],
+  [
+    new RegExp(
+      String.raw`\b${DONT}\s+(?:remove|undo|delete|drop|take (?:out|off)|turn off|disable)\s+(?:(?:any|all|the|my|this|that)\s+)*(?:zooms?|zooming|zoom ins?|punch ins?|ken burns|(?:photo|camera) (?:motion|movement))\b`,
+    ),
+    ['remove_zoom', 'zoom'],
+  ],
+  [new RegExp(String.raw`\b${DONT}\s+make it\s+(?:any\s+)?(?:darker|too dark)\b`), ['darker']],
+  [
+    new RegExp(String.raw`\b${DONT}\s+make it\s+(?:any\s+)?(?:brighter|too bright)\b`),
+    ['brighter'],
+  ],
+]
+
+/**
+ * The intents without the ones the request rules out ("brighter but don't change the
+ * song" never swaps the music, "add captions but keep the pauses" never cuts them),
+ * whoever read it: the keyword parser or the model.
+ */
+export function respectNegations(intents: readonly ChatIntent[], text: string): ChatIntent[] {
+  const q = ` ${normalizeRequest(text)} `
+  const out = new Set<string>()
+  if (keepsMusic(text) || keepsMusic(q)) {
+    out.add('music')
+    out.add(MUSIC_SETTINGS.remove)
+    // A retained soundtrack keeps its timing and mix unless the creator asks to change them.
+    const playback = musicAsks(withoutKept(q))
+    const asked = [...playback.raw, ...musicVolumeAsks(playback.rest).raw]
+    for (const setting of ['louder', 'quieter', 'duck', 'noDuck', 'drop', 'start'] as const) {
+      const name = MUSIC_SETTINGS[setting]
+      if (!asked.some((ask) => ask.intent === name)) out.add(name)
+    }
+  }
+  for (const [re, names] of NEGATED) if (re.test(q)) for (const n of names) out.add(n)
+  // Extending and changing the volume of one clip are unsupported by Chat. Protect that
+  // clip from an opposite trim or a mute guessed by the model.
+  const unsupported = new Set<string>()
+  for (const clause of q.split(CLAUSES)) {
+    const ref = clipRefOf(clause)
+    if (!ref) continue
+    if (/\b(?:extend|lengthen|make .*longer)\b/.test(ref.rest))
+      unsupported.add(`clipTrim:${ref.index}`)
+    if (
+      /\b(?:turn|dial|bring) (?:the |its )?(?:audio|volume|sound) (?:up|down)\b|\b(?:raise|lower|reduce|increase) (?:the |its )?(?:audio|volume|sound)\b/.test(
+        ref.rest,
+      )
+    )
+      unsupported.add(`clipMute:${ref.index}`)
+  }
+  if (!out.size && !unsupported.size) return [...intents]
+  return intents.filter(
+    (i) =>
+      !out.has(String(intentToRaw(i).intent)) &&
+      (!(i.kind === 'clipTrim' || i.kind === 'clipMute') ||
+        !unsupported.has(`${i.kind}:${i.index}`)),
+  )
+}
+
+/** `respectNegations` for Ask-to-edit actions. */
+export const respectEditNegations = (actions: readonly EditAction[], text: string): EditAction[] =>
+  respectNegations(
+    actions.map((action) => ({ kind: 'edit', action })),
+    text,
+  ).flatMap((i) => (i.kind === 'edit' ? [i.action] : []))
+
+/* ------------------------------------------------------------------ ends of the reel, music volume */
+
+const SECONDS_WORD: Readonly<Record<string, number>> = {
+  a: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  'half a': 0.5,
+  'a half': 0.5,
+}
+const AMOUNT = String.raw`(?<n>\d+(?:\.\d+)?|half a|a half|a|one|two|three|four|five|six|seven|eight|nine|ten)`
+const UNIT = String.raw`(?:s|secs?|seconds?)`
+const CUT_VERB = String.raw`(?:cut|trim|remove|delete|drop|chop|lose|get rid of|skip|take|shave|snip|clip|yeet|nuke|ditch|axe)(?: off| out| away)?`
+/** "cut the first 2 secs", "trim the last second", "remove the opening 3 seconds". */
+const EDGE_THE = new RegExp(
+  String.raw`\b${CUT_VERB} (?:the )?(?:very )?(?<where>first|opening|beginning|starting|last|final|end|ending|closing)(?: ${AMOUNT} ?| )${UNIT}\b(?! of (?:the )?(?:\w+ )?(?:clip|shot|photo|pic|picture|scene)\b| of (?:clip|shot) )(?: of (?:it|the (?:video|reel|vid|whole thing)))?`,
+)
+/** "cut 2 seconds off the start", "take a second off the end". */
+const EDGE_OFF = new RegExp(
+  String.raw`\b${CUT_VERB} ${AMOUNT} ?${UNIT} (?:off|from|at) (?:the )?(?:very )?(?<where>start|beginning|front|top|end|back)(?: of (?:it|the (?:video|reel|vid)))?\b`,
+)
+
+/** Asks to cut seconds off one end of the reel, and the text left for the other parsers. */
+const edgeAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  const raw: Array<Record<string, unknown>> = []
+  let rest = q
+  for (const re of [EDGE_THE, EDGE_OFF]) {
+    for (;;) {
+      const m = re.exec(rest)
+      if (!m) break
+      const where = m.groups!.where!
+      const amount = m.groups!.n
+      const seconds = amount === undefined ? 1 : Number(amount) || SECONDS_WORD[amount] || 0
+      const start = /^(first|opening|beginning|starting|start|front|top)$/.test(where)
+      if (seconds > 0) raw.push({ intent: start ? 'cut_start' : 'cut_end', number: seconds })
+      rest = `${rest.slice(0, m.index)} ${rest.slice(m.index + m[0].length)}`
+    }
+  }
+  return { raw, rest }
+}
+
+/** Asks to make the music quieter or louder, clause by clause. */
+const musicVolumeAsks = (q: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  const quieter = new RegExp(
+    String.raw`\b(?:turn|bring|put|dial|take)(?: the)? ${MUSIC_NOUN} down\b|\b(?:turn|bring|dial) down (?:the )?${MUSIC_NOUN}\b|\b(?:lower|reduce|soften|duck|quieten)(?: the)?(?: volume of the| level of the)? ${MUSIC_NOUN}(?: volume| level)?\b|\b${MUSIC_NOUN}(?: volume| level)?\b.*?\b(?:quieter|softer|lower|less loud|too loud|so loud|really loud|way loud|is loud|drowns?|drowning|overpowering|overpowers|louder than)\b|\b(?:quieter|softer|lower) ${MUSIC_NOUN}\b`,
+  )
+  const louder = new RegExp(
+    String.raw`\b(?:turn|bring|put|crank|pump)(?: the)? ${MUSIC_NOUN} up\b|\b(?:turn|crank|pump) up (?:the )?${MUSIC_NOUN}\b|\b(?:raise|boost|increase)(?: the)?(?: volume of the| level of the)? ${MUSIC_NOUN}(?: volume| level)?\b|\b${MUSIC_NOUN}(?: volume| level)?\b.*?\b(?:louder|(?:is|so|too|mad|super|kinda|way|really|bit) (?:quiet|soft|low)|crank it|pump it up)\b|\b(?:louder) ${MUSIC_NOUN}\b|\bcan'?t (?:really )?hear (?:the )?${MUSIC_NOUN}\b`,
+  )
+  const hindiLevel = String.raw`\b(?:music|song|track|gaane|gane|gaana|gana) (?:ka|ki) (?:volume|awaaz|awaz) (?:thod[ai] |bahut )?`
+  const hindiQuieter = new RegExp(String.raw`${hindiLevel}(?:kam|kum) (?:kar\s*do|karo)\b`)
+  const hindiLouder = new RegExp(
+    String.raw`${hindiLevel}(?:tez|zyada|jyaada|badha) (?:kar\s*do|karo)\b`,
+  )
+  const raw: Array<Record<string, unknown>> = []
+  const left: string[] = []
+  for (const clause of q.split(CLAUSES)) {
+    const down = quieter.test(clause) || hindiQuieter.test(clause)
+    const up = louder.test(clause) || hindiLouder.test(clause)
+    if (down !== up) {
+      const amount = /\b(a (bit|little|touch|tad)|slightly)\b/.test(clause)
+        ? 1
+        : /\b(much|way|a lot|really|super|loads)\b/.test(clause)
+          ? 2
+          : 1
+      raw.push({ intent: down ? 'music_quieter' : 'music_louder', number: amount })
+    } else left.push(clause)
+  }
+  return { raw, rest: raw.length ? left.join(', ') : q }
 }
 
 /**
@@ -928,12 +1554,19 @@ export function chatModelReason(
   text: string,
   keywordIntents: readonly ChatIntent[],
 ): ChatModelReason | undefined {
-  // Read as the parser read it: shorthand spelled out, typos fixed, emoji dropped.
-  const q = ` ${normalizeRequest(text)} `
+  // A correction ("no I meant the 2nd one") is as exact as what it says after "I meant".
+  const correction = correctionOf(text)
+  if (correction && keywordIntents[0]?.kind === 'correct')
+    return correction.index !== undefined
+      ? undefined
+      : chatModelReason(correction.rest, keywordIntents.slice(1))
+  // Read as the parser read it: shorthand spelled out, typos fixed, emoji dropped, and
+  // without what the creator said to leave alone ("…but don't change the song").
+  const q = ` ${normalizeRequest(withoutKept(text))} `
   if (!q.trim()) return text.trim() ? 'unread' : undefined
   if (!keywordIntents.length) return 'unread'
   // Conversation control ("undo that", "more") is always exact.
-  if (controlOf(q.trim())) return undefined
+  if (controlOf(q.trim()) || isLocalizedCaptionCommand(text)) return undefined
   // Not English (accents/other scripts, or common words of other languages typed in Latin
   // letters: Hinglish, Spanglish…): keyword hits there are accidental or partial.
   if (/[^\p{ASCII}]/u.test(q.replace(/[…–—]/g, '')) || FOREIGN.test(q)) return 'language'
@@ -965,13 +1598,16 @@ export function chatModelReason(
     return 'mention'
   // One clip singled out ("the first clip", "clip 2", "this shot") for anything other than
   // the clip intents the parser read for it (remove, trim, speed, mute, move).
-  if (CLIP_MENTION.test(q) && (!keywordIntents.every(isClipIntent) || clipAsks(q).unread))
-    return 'clip'
+  // (Every clause that names a clip was read as a clip ask, or it is unread.)
+  if (CLIP_MENTION.test(q) && clipAsks(` ${motionAsks(q).rest.trim()} `).unread) return 'clip'
   // Complaints ("too loud", "too slow") describe a problem; the fix is the model's call
   // unless the parser already read it as a complaint it knows.
+  const volume = keywordIntents.some((i) => i.kind === 'musicVolume')
   if (
     /\btoo (\w+)\b/.test(q) &&
-    !/\btoo (dark|bright|long|short|big|large|huge|massive|small|tiny|much)\b/.test(q)
+    !/\btoo (dark|bright|long|short|big|large|huge|massive|small|tiny|much)\b/.test(q) &&
+    !(volume && /\btoo (loud|quiet|soft|low)\b/.test(q)) &&
+    !(keywordIntents.some((i) => i.kind === 'transitions') && /\btoo many transitions\b/.test(q))
   )
     return 'complaint'
   // Many words, few intents: likely asks the keywords did not catch.
@@ -1031,8 +1667,7 @@ const REMOVE_VERB =
  * app cannot do), and so is an undo.
  */
 export function addMissedAsks(model: readonly ChatIntent[], text: string): ChatIntent[] {
-  if (!model.length || model.some((i) => i.kind === 'undo' || i.kind === 'revert'))
-    return [...model]
+  if (!model.length || model.some(isControl)) return [...model]
   const out = [...model]
   const has = new Set(model.map(keyOf))
   for (const k of literalAsks(text))
@@ -1044,7 +1679,7 @@ export function addMissedAsks(model: readonly ChatIntent[], text: string): ChatI
 }
 
 /** An EditAction back to the flat `{ number, text }` form. */
-const actionArgs = (a: EditAction): { number?: number; text?: string } => {
+const actionArgs = (a: EditAction): { number?: number; text?: string; relative?: true } => {
   switch (a.op) {
     case 'length':
       return { number: a.seconds }
@@ -1055,7 +1690,7 @@ const actionArgs = (a: EditAction): { number?: number; text?: string } => {
     case 'translate':
       return { text: a.language }
     case 'speed':
-      return { number: a.factor }
+      return { number: a.factor, ...(a.relative ? { relative: true } : {}) }
     default:
       return {}
   }
@@ -1073,6 +1708,8 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
       return { intent: i.direction }
     case 'music':
       return { intent: 'music', text: i.mood ?? '' }
+    case 'musicSet':
+      return { intent: MUSIC_SETTINGS[i.setting] }
     case 'bestFirst':
       return { intent: 'best_first' }
     case 'captionSize':
@@ -1101,8 +1738,25 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
         ...(i.query ? { query: i.query } : {}),
         ...(i.all ? { all: true } : {}),
       }
+    case 'editText':
+      return { intent: 'edit_text', text: i.text, ...(i.query ? { query: i.query } : {}) }
     case 'captionStyle':
       return { intent: 'caption_style' }
+    case 'transitions':
+      return { intent: 'transitions', number: i.amount }
+    case 'noZoom':
+      return { intent: 'remove_zoom', ...(i.index !== undefined ? { clip: i.index } : {}) }
+    case 'musicVolume':
+      return {
+        intent: i.amount > 0 ? 'music_louder' : 'music_quieter',
+        number: Math.abs(i.amount),
+      }
+    case 'cutEdge':
+      return { intent: i.edge === 'start' ? 'cut_start' : 'cut_end', number: i.seconds }
+    case 'correct':
+      return { intent: 'correct', ...(i.index !== undefined ? { clip: i.index } : {}) }
+    case 'undo':
+      return { intent: 'undo', ...(i.count ? { number: i.count } : {}) }
     case 'removeClip':
       return { intent: 'remove_clip', number: i.index, clip: i.index }
     case 'clipTrim':
@@ -1135,6 +1789,45 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
   }
 }
 
+/** "That one", "this clip", "the same shot": a clip named by the conversation, not the request. */
+const THAT_CLIP =
+  /\b(?:that|this|the same|same) (?:one|clip|shot|video|photo|pic|picture|scene)\b|\bthe (?:one|clip|shot) (?:you|we) (?:just )?(?:changed|did|edited|sped up|slowed( down)?|trimmed|muted|moved)\b/i
+
+/**
+ * `text` with "that one" / "this clip" / "the same shot" replaced by the clip the previous
+ * turn acted on, when it acted on exactly one clip (still in the reel): "mute that one too"
+ * after "slow down the 2nd clip" is "mute clip 2 too". Unchanged otherwise.
+ */
+export function resolveReferences(text: string, previous: readonly ChatIntent[]): string {
+  const clips = new Set(
+    previous
+      .filter((i) => isClipIntent(i) && i.kind !== 'removeClip')
+      .map((i) => (i as ClipIntent).index),
+  )
+  if (clips.size !== 1 || !THAT_CLIP.test(text)) return text
+  // A request that names its own clip keeps it ("not that one, the 3rd").
+  if (CLIP_REF.test(normalizeRequest(text)) || correctionOf(text)) return text
+  const [index] = clips
+  return text.replace(THAT_CLIP, index! < 0 ? 'the last clip' : `clip ${index}`)
+}
+
+/**
+ * A model's one-clip speed on a request that names no clip ("slo mo", "speed it up") is
+ * the whole reel's speed: with no clip named, a clip intent would pick one at random.
+ */
+export function speedOfNoClip(intents: readonly ChatIntent[], text: string): ChatIntent[] {
+  const q = ` ${normalizeRequest(text)} `
+  if (CLIP_MENTION.test(q) || CLIP_REF.test(q) || THAT_CLIP.test(text)) return [...intents]
+  return intents.map((i) =>
+    i.kind === 'clipSpeed'
+      ? {
+          kind: 'edit',
+          action: { op: 'speed', factor: i.factor, ...(i.relative ? { relative: true } : {}) },
+        }
+      : i,
+  )
+}
+
 /** The intents with "more" / "less" resolved against the previous turn's intents. */
 export function resolveFollowUp(
   intent: 'more' | 'less',
@@ -1143,8 +1836,14 @@ export function resolveFollowUp(
   const sign = intent === 'more' ? 1 : -1
   const out: ChatIntent[] = []
   for (const p of previous) {
-    if (p.kind === 'look' || p.kind === 'brightness' || p.kind === 'captionSize')
+    if (
+      p.kind === 'look' ||
+      p.kind === 'brightness' ||
+      p.kind === 'captionSize' ||
+      p.kind === 'musicVolume'
+    )
       out.push({ ...p, amount: Math.sign(p.amount || 1) * sign })
+    else if (p.kind === 'cutEdge' && sign > 0) out.push(p)
     else if (p.kind === 'length')
       out.push({
         kind: 'length',
@@ -1154,6 +1853,17 @@ export function resolveFollowUp(
       out.push({
         kind: 'edit',
         action: { op: 'zoom', intensity: clamp(p.action.intensity + 0.25 * sign, 0.1, 1) },
+      })
+    else if (p.kind === 'edit' && p.action.op === 'speed' && p.action.relative)
+      // "Faster" again, or back half of the way ("less" after "speed it up").
+      out.push({
+        kind: 'edit',
+        action: {
+          op: 'speed',
+          relative: true,
+          factor:
+            sign > 0 ? p.action.factor : Math.round(Math.sqrt(1 / p.action.factor) * 1000) / 1000,
+        },
       })
     else if (p.kind === 'edit' && p.action.op === 'speed')
       out.push({
@@ -1186,6 +1896,19 @@ export function resolveFollowUp(
 
 const clipName = (index: number): string => (index < 0 ? 'the last clip' : `clip ${index}`)
 
+const MUSIC_SETTING_LABELS: Readonly<Record<MusicSetting, string>> = {
+  louder: 'Music louder',
+  quieter: 'Music quieter',
+  duck: 'Lower the music when someone talks',
+  noDuck: 'Keep the music level',
+  drop: 'Start the music at the drop',
+  start: 'Play the song from the start',
+  remove: 'Remove the music',
+  originalLouder: 'Original sound louder',
+  originalQuieter: 'Original sound quieter',
+  originalOff: 'Original sound off',
+}
+
 /** One line per intent, for the "Working on it" state and the history. */
 export function describeIntent(i: ChatIntent): string {
   switch (i.kind) {
@@ -1197,6 +1920,8 @@ export function describeIntent(i: ChatIntent): string {
       return i.direction === 'shorter' ? 'Shorter' : 'Longer'
     case 'music':
       return i.mood ? `New ${i.mood} music` : 'Different music'
+    case 'musicSet':
+      return MUSIC_SETTING_LABELS[i.setting]
     case 'bestFirst':
       return 'Best shot first'
     case 'captionSize': {
@@ -1209,8 +1934,26 @@ export function describeIntent(i: ChatIntent): string {
       return `Move the ${i.captions ? 'captions' : i.query ? `text “${i.query}”` : 'text'} to the ${i.to}`
     case 'removeText':
       return i.query ? `Remove the text “${i.query}”` : 'Remove the text'
+    case 'editText':
+      return i.text ? `Change the text to “${i.text}”` : 'Change the text'
     case 'captionStyle':
       return 'New caption style'
+    case 'transitions':
+      return i.amount > 0
+        ? 'More transitions'
+        : i.amount < -1
+          ? 'No transitions'
+          : 'Fewer transitions'
+    case 'noZoom':
+      return i.index !== undefined ? `No zoom on ${clipName(i.index)}` : 'No zoom'
+    case 'musicVolume':
+      return i.amount > 0 ? 'Music louder' : 'Music quieter'
+    case 'cutEdge':
+      return `Cut ${i.seconds} s off the ${i.edge}`
+    case 'correct':
+      return i.index !== undefined
+        ? `Redo the last change on ${clipName(i.index)}`
+        : 'Undo the last change first'
     case 'removeClip':
       return i.index < 0 ? 'Remove the last clip' : `Remove clip ${i.index}`
     case 'clipTrim':
@@ -1237,7 +1980,9 @@ export function describeIntent(i: ChatIntent): string {
     case 'less':
       return 'Less of that'
     case 'undo':
-      return 'Undo the last change'
+      return i.count ? `Undo the last ${i.count} changes` : 'Undo the last change'
+    case 'redo':
+      return 'Redo the change'
     case 'revert':
       return 'Back to the original'
   }

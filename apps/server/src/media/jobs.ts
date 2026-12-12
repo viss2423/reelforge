@@ -5,6 +5,7 @@
 import { mkdir } from 'node:fs/promises'
 import type { Asset } from '@reelforge/core'
 import { z } from 'zod'
+import { analyzeSubject, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { makeProxy } from './proxy.ts'
@@ -119,13 +120,33 @@ const proxy = define<{ assetId: string }>({
   },
 })
 
+/**
+ * Photos: where the subject is (faces / saliency, ai/subject.ts), so Auto edit frames its
+ * moves and keeps text off it. Best effort: a failure leaves the photo without a subject.
+ */
+const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
+  try {
+    const subject = await analyzeSubject({
+      ffmpeg: ctx.tools.ffmpeg,
+      file: assetFile(ctx.paths, asset, 'original'),
+      faceModel: faceModel(ctx.paths),
+      saliencyModel: saliencyModel(ctx.paths),
+      signal: ctx.signal,
+    })
+    update(ctx, asset.id, { subject })
+  } catch (err) {
+    if (ctx.signal.aborted) throw err
+    ctx.log.warn({ err, assetId: asset.id }, 'subject analysis failed')
+  }
+}
+
 const thumbnails = define<{ assetId: string }>({
   kind: 'thumbnails',
   resource: 'cpu',
   defaultPriority: PRIORITY.thumbnails,
   handler: async (ctx) => {
     const asset = loadAsset(ctx)
-    return tracked(ctx, asset, 'thumbnails', (info) =>
+    const layout = await tracked(ctx, asset, 'thumbnails', (info) =>
       makeThumbnails({
         tools: ctx.tools,
         info,
@@ -138,8 +159,27 @@ const thumbnails = define<{ assetId: string }>({
         onPoster: () => void update(ctx, asset.id, {}),
       }),
     )
+    if (asset.kind === 'image') await analysePhoto(ctx, asset)
+    return layout
   },
 })
+
+/**
+ * Photos uploaded before subject analysis existed: their thumbnails job runs again (cheap
+ * for a photo) in the background, which adds `Asset.subject`. Returns how many were queued.
+ */
+export const backfillSubjects = (
+  assets: readonly Asset[],
+  enqueue: (kind: 'thumbnails', payload: { assetId: string }, opts: object) => unknown,
+): number => {
+  let n = 0
+  for (const a of assets) {
+    if (a.kind !== 'image' || a.subject || a.thumbnails !== 'ready') continue
+    enqueue('thumbnails', { assetId: a.id }, { assetId: a.id, priority: 60 })
+    n++
+  }
+  return n
+}
 
 const waveform = define<{ assetId: string }>({
   kind: 'waveform',

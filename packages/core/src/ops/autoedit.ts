@@ -16,34 +16,66 @@
  *
  * Analysis (transcripts, beats, ranking) is the caller's job; this is pure data in → data out.
  */
-import type {
-  Asset,
-  AudioClip,
-  CaptionStyle,
-  FilterRef,
-  MediaClip,
-  Project,
-  TextAnimation,
-  TextClip,
+import {
+  Adjustments,
+  type Asset,
+  type AudioClip,
+  type CaptionStyle,
+  type FilterRef,
+  type MediaClip,
+  type Origin,
+  type Project,
+  type TextAnimation,
+  type TextClip,
   TextStyle,
-  TransitionType,
-  Us,
-  Word,
+  type TransitionType,
+  type Us,
+  type Word,
 } from '../schema.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
-import { editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
+import { EDIT_STYLES, editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
 import { clone, OpError } from './errors.ts'
 import { insertMediaClip } from './insert.ts'
 import { movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
-import { insertMusicClip } from './music.ts'
+import {
+  TEXT_ROLES,
+  capHeight,
+  chooseTextY,
+  fitText,
+  focusOfAsset,
+  subjectRects,
+  textBlock,
+  type Rect,
+} from './textfit.ts'
+import { insertMusicClip, reelLength } from './music.ts'
+import { musicEndFade } from './musicgrid.ts'
 import { normalizeMainTrack } from './main.ts'
-import { mainTrack, mainTrackLayout, minClipDuration, projectDuration } from './project.ts'
+import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
+import {
+  assertUnlocked,
+  findClip,
+  isFree,
+  mainTrack,
+  mainTrackLayout,
+  minClipDuration,
+  placeClip,
+  projectDuration,
+  sortTrack,
+} from './project.ts'
 import { musicGrid, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
-import { placeHookText, placeText, readableTextStyle, removeTexts } from './textlayout.ts'
+import { fitOverlaysToReel, trimToPicture } from './texts.ts'
+import {
+  HOOK_WINDOW,
+  placeHookText,
+  placeText,
+  readableTextStyle,
+  removeTexts,
+  textSpans,
+} from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
 
 export interface AutoEditMoment {
@@ -104,6 +136,11 @@ export interface AutoEditPlan {
     volume?: number
     /** Lower the music under speech. */
     duck?: boolean
+    /**
+     * Cut on the music (default true). `false`: the music is only a bed; cuts follow the
+     * footage (or the style's own pace), never the song's beats.
+     */
+    beatSync?: boolean
   }
   captions?: {
     transcripts: Readonly<Record<string, readonly Word[]>>
@@ -139,6 +176,8 @@ export interface AutoEditStats {
   transitions?: number
   /** Kicker lines + ending line added. */
   lines?: number
+  /** This run's id: the `origin.run` of everything it generated. */
+  run: string
 }
 
 const MUSIC_FADE_OUT: Us = 1_200_000
@@ -146,10 +185,13 @@ const HOOK_TEXT_MIN: Us = 1_500_000
 const HOOK_TEXT_MAX: Us = 4_000_000
 const SEC = 1_000_000
 /** Text clips Auto edit adds are named with this prefix (a re-run replaces them). */
-export const AUTO_TEXT_PREFIX = 'Auto edit'
+export { AUTO_TEXT_PREFIX }
 const HOOK_Y = 480
-const LINE_Y = 1240
+/** Talking footage: text above the captions. */
 const SPEECH_END_Y = 640
+/** Smallest cap height (canvas px) of kicker / ending lines: reads on a 6.5" phone. */
+const SECONDARY_MIN_CAP = 44
+const SECONDARY_FADE = 160_000
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -180,6 +222,17 @@ export function musicSyncOptions(
 ): Omit<BeatSyncOptions, 'trackId'> {
   if (!hasClearDownbeats(beats, downbeats)) return { every }
   return every === 4 ? { unit: 'bar', every: 1, downbeats } : { unit: 'beat', every, downbeats }
+}
+
+const NEUTRAL: Adjustments = Adjustments.parse({})
+
+/** Neutral, or exactly one style's grade (a previous Auto edit's, which a re-run replaces). */
+const isAutoGrade = (a: Adjustments): boolean => {
+  const same = (g: Partial<Adjustments>): boolean =>
+    (Object.keys(NEUTRAL) as Array<keyof Adjustments>).every(
+      (k) => (a[k] ?? 0) === (g[k] ?? NEUTRAL[k]),
+    )
+  return same({}) || Object.values(EDIT_STYLES).some((s) => same(s.grade))
 }
 
 /** Clip properties that carry over from the user's clip of the same asset. */
@@ -228,6 +281,20 @@ export function assembleAutoEdit(
 ): AutoEditStats {
   const main = mainTrack(p)
   if (main.locked) throw new OpError('locked', 'The main track is locked')
+  const music = plan.music
+  const existingMusic = music?.clipId ? findClip(p, music.clipId) : undefined
+  if (music?.clipId) {
+    if (existingMusic?.clip.type !== 'audio')
+      throw new OpError('no_music', 'The music clip was removed')
+    assertUnlocked(existingMusic.track)
+  }
+  // Everything this run generates carries its origin, so the next run (Try another, a
+  // second Auto edit) replaces it instead of adding a second layer.
+  const run = newRun()
+  const generated = origin('autoedit', run)
+  // The shots are cut anew: a look's pacing is no longer in them (its colour is).
+  if (p.look) delete p.look.pace
+  const lengthBefore = reelLength(p)
   const min = minClipDuration(p.settings.fps)
   const creative = plan.creative
   const style = creative ? editStyle(creative.style) : undefined
@@ -275,6 +342,9 @@ export function assembleAutoEdit(
         : tpl?.autoMotion !== 'none' && tpl
           ? tpl.autoMotion
           : 'zoomIn'
+      // The creator's own photo motion stays theirs; one Auto edit picked is generated.
+      const own = tpl && tpl.autoMotion !== 'none' && !tpl.motionOrigin
+      if (!creative && !own) clip.motionOrigin = clone(generated)
       momentOf.set(clip, m)
     }
   }
@@ -287,6 +357,8 @@ export function assembleAutoEdit(
   mediaMain().forEach((c, i) => {
     if (grade) c.filter = clone(grade)
     else if (creative) delete c.filter
+    // The style's light grade, unless the user graded the clip themselves.
+    if (style && isAutoGrade(c.adjustments)) c.adjustments = { ...NEUTRAL, ...style.grade }
     delete c.transitionIn
     const t = plan.transition
     // The hook → first moment cut stays hard: it is the beat the viewer is hooked on.
@@ -298,12 +370,9 @@ export function assembleAutoEdit(
   // 3. Music at 0.
   let musicClip: AudioClip | undefined
   let beatSynced = false
-  const music = plan.music
   if (music) {
-    if (music.clipId) {
-      for (const t of p.tracks)
-        for (const c of t.clips) if (c.id === music.clipId && c.type === 'audio') musicClip = c
-      if (!musicClip) throw new OpError('no_music', 'The music clip was removed')
+    if (existingMusic?.clip.type === 'audio') {
+      musicClip = existingMusic.clip
     } else if (music.asset) {
       const total = music.asset.duration ?? 0
       const from = music.in ?? music.asset.music?.section?.start ?? 0
@@ -323,6 +392,7 @@ export function assembleAutoEdit(
         ...(music.beats ? { beats: music.beats } : {}),
         ...(music.downbeats ? { downbeats: music.downbeats } : {}),
       })
+      musicClip.origin = clone(generated)
     }
   }
   const speech =
@@ -340,10 +410,7 @@ export function assembleAutoEdit(
     }
     if (music.volume !== undefined) musicClip.audio.volume = music.volume
     if (music.duck !== undefined) musicClip.duckUnderVoice = music.duck
-    // Other clips on the music's track must not overlap it.
-    const owner = p.tracks.find((t) => t.clips.includes(musicClip!))
-    if (owner)
-      owner.clips = owner.clips.filter((c) => c === musicClip || c.start >= musicClip!.duration)
+    // The bed may temporarily span other clips while its full beat grid is mapped.
     if (music.beats?.length) {
       const mc = musicClip
       const toTimeline = (src: readonly Us[]): Array<{ t: Us; i: number }> =>
@@ -362,6 +429,7 @@ export function assembleAutoEdit(
           : {}),
         end: musicClip.duration,
       }
+      if (music.beatSync === false) timeline = { beats: [], downbeats: [], end: musicClip.duration }
       const beats = timeline.beats
       // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
       if (beats.length && (!creative || speech)) {
@@ -425,10 +493,27 @@ export function assembleAutoEdit(
   if (musicClip) {
     const total = mainTrackLayout(p).at(-1)?.end ?? 0
     if (musicClip.duration > total) musicClip.duration = Math.max(min, total)
-    const fade = creative && grid ? Math.min(MUSIC_FADE_OUT, grid.beat * 3) : MUSIC_FADE_OUT
+    // The fade starts on the last bar line before the end (the music's phrasing), else 3 beats.
+    const bars = grid && !grid.synthetic ? [...grid.bars].map((i) => grid!.times[i]!) : []
+    const fade =
+      grid && bars.length
+        ? musicEndFade(bars, musicClip.duration, grid.beat)
+        : creative && grid
+          ? Math.min(MUSIC_FADE_OUT, grid.beat * 3)
+          : MUSIC_FADE_OUT
     musicClip.audio.fadeOut = Math.min(fade, Math.floor(musicClip.duration / 2))
   }
   fitMusicToPicture(p, assets)
+  if (musicClip) {
+    const { id, start, duration } = musicClip
+    const owner = findClip(p, id)?.track
+    if (owner && !isFree(owner, start, start + duration, id)) {
+      owner.clips = owner.clips.filter((clip) => clip.id !== id)
+      placeClip(p, owner, musicClip)
+    } else if (owner && existingMusic) {
+      sortTrack(owner)
+    }
+  }
 
   // 6. Captions through the final cuts.
   let captionWords = 0
@@ -445,40 +530,133 @@ export function assembleAutoEdit(
 
   // 7. Motion and effects.
   if (creative && style && rng && grid) {
-    moveShots(p, grid, style, rng, assets, creative.focus ?? {}, punched, hero, drop)
+    moveShots(p, grid, style, rng, assets, creative.focus ?? {}, punched, hero, drop, generated)
     addHits(p, style, creative.effects ?? {}, hero, drop)
   }
 
-  // 8. Text: hook over the opening (replacing an earlier hook), lines, ending.
-  removeTexts(p, (c) => c.name?.startsWith(AUTO_TEXT_PREFIX) ?? false)
+  // 8. Text: hook over the opening (replacing an earlier hook), lines, ending. What the
+  // previous run generated goes; the creator's own texts stay, kept to the new length.
+  removeTexts(p, (c) => isGenerated(c, 'autoedit'))
+  fitOverlaysToReel(p, lengthBefore)
+  trimToPicture(p)
   let hookText = false
   let lines = 0
   const h = plan.hookText
   const hooks = (creative?.hooks ?? []).map((s) => s.trim()).filter(Boolean)
-  const hookLine = hooks[0] ?? h?.text.trim()
+  // A title the creator asked for in the chat keeps its words (Auto edit only places it).
+  const asked = textSpans(p).find((s) => s.start < HOOK_WINDOW && isGenerated(s.clip, 'chat'))
+  const hookLine = asked?.clip.text.trim() || hooks[0] || h?.text.trim()
   const layout = mainTrackLayout(p)
   const cutAt = (i: number): Us => {
     const e = layout[i]
     return e ? e.start + e.overlap / 2 : (layout.at(-1)?.end ?? 0)
   }
   const reelEnd = layout.at(-1)?.end ?? projectDuration(p)
-  const textStyle = (scale: number): Partial<TextStyle> => {
+  /**
+   * Creative text: the preset's font and colours, the style's casing and tracking, sized
+   * and line-broken for the role (`fitText`), readable on any photo.
+   */
+  let hookCap = 0
+  const typeset = (
+    text: string,
+    role: keyof typeof TEXT_ROLES,
+  ): { text: string; style: Partial<TextStyle> } => {
+    const t = style!.text
     const base = h?.style ?? {}
-    return readableTextStyle({
-      ...base,
-      ...(scale !== 1 ? { fontSize: Math.round((base.fontSize ?? 72) * scale) } : {}),
+    const shown = t.case === 'lower' ? text.toLowerCase() : text
+    // The style's own typography wins over the pack preset's where it has one.
+    const own: Partial<TextStyle> = {
+      ...(t.font ? { fontFamily: t.font } : {}),
+      ...(t.fontWeight ? { fontWeight: t.fontWeight } : {}),
+      ...(t.italic !== undefined ? { italic: t.italic } : {}),
+      ...(t.color ? { color: t.color } : {}),
+      ...(t.box
+        ? {
+            color: t.box.text,
+            backgroundColor: t.box.color,
+            backgroundPadding: 18,
+            backgroundRadius: 14,
+            strokeWidth: 0,
+            shadowColor: '#00000000',
+            shadowBlur: 0,
+            shadowY: 0,
+          }
+        : t.softShadow
+          ? {
+              strokeColor: '#000000',
+              strokeWidth: 3,
+              shadowColor: '#000000B3',
+              shadowBlur: 14,
+              shadowX: 0,
+              shadowY: 2,
+            }
+          : {}),
+    }
+    const merged: Partial<TextStyle> = { ...base, ...own }
+    // A style with its own type sets it on the photo, not in the preset's box: light text
+    // (the preset's dark box text would otherwise come back boxed).
+    if (!t.box && (t.font || t.softShadow) && base.backgroundColor) {
+      delete merged.backgroundColor
+      merged.color = t.color ?? '#FFFFFF'
+    }
+    const readable = readableTextStyle({
+      ...merged,
+      ...(t.case === 'upper'
+        ? { uppercase: true }
+        : t.case === 'lower'
+          ? { uppercase: false }
+          : {}),
+      ...(t.letterSpacing !== undefined
+        ? { letterSpacing: Math.max(base.letterSpacing ?? 0, t.letterSpacing) }
+        : {}),
     })
+    const r = TEXT_ROLES[role]
+    // Kicker and ending lines stay readable at arm's length on a phone: at least 70 % of
+    // the hook's cap height and `SECONDARY_MIN_CAP`, whatever the style's scale.
+    const k = role === 'hook' ? t.size : Math.max(t.size, 0.85)
+    const lo = Math.round(
+      role === 'hook' ? r.cap[0] * k : Math.max(r.cap[0] * k, hookCap * 0.7, SECONDARY_MIN_CAP),
+    )
+    const hi = Math.max(lo + 8, Math.round(r.cap[1] * k))
+    const fit = fitText(shown, readable, { cap: [lo, hi], maxLines: r.maxLines })
+    if (role === 'hook')
+      hookCap = capHeight({ ...TextStyle.parse(readable), fontSize: fit.fontSize })
+    return {
+      text: shown,
+      style: {
+        ...readable,
+        fontSize: fit.fontSize,
+        maxWidth: fit.maxWidth,
+        lineHeight: fit.lineHeight,
+      },
+    }
   }
-  const animate = (clip: TextClip): void => {
+  // Captions own their band: creative text stays clear of it.
+  const captionBand: Rect[] = p.captions
+    ? (() => {
+        const c = p.captions.style
+        const half = c.base.fontSize * c.base.lineHeight * c.maxLines * 0.5 + 30
+        return [{ x0: 0, x1: 1080, y0: c.y - half, y1: c.y + half }]
+      })()
+    : []
+  /** Moves a placed text to the height nearest `prefer` that keeps it off the subject. */
+  const placeY = (clip: TextClip, prefer: number): void => {
+    const b = textBlock(clip.text, clip.style)
+    const avoid = subjectRects(p, assets, clip.start, clip.start + clip.duration, creative?.focus)
+    clip.transform.y.value = chooseTextY(b.width, b.height, avoid, prefer, captionBand)
+  }
+  const animate = (clip: TextClip, secondary = false): void => {
+    // Keep the hook's entrance, but leave short secondary lines at their readable size.
+    const limit = Math.min(Math.floor(clip.duration / 2), secondary ? SECONDARY_FADE : Infinity)
     if (h?.animationIn)
       clip.animationIn = {
-        ...h.animationIn,
-        duration: Math.min(h.animationIn.duration, Math.floor(clip.duration / 2)),
+        ref: secondary ? 'essentials/fade-in' : h.animationIn.ref,
+        duration: Math.min(h.animationIn.duration, limit),
       }
     if (h?.animationOut)
       clip.animationOut = {
-        ...h.animationOut,
-        duration: Math.min(h.animationOut.duration, Math.floor(clip.duration / 2)),
+        ref: secondary ? 'essentials/fade-out' : h.animationOut.ref,
+        duration: Math.min(h.animationOut.duration, limit),
       }
   }
   if (hookLine) {
@@ -488,16 +666,21 @@ export function assembleAutoEdit(
       min,
       Math.min(h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening)), reelEnd),
     )
+    const set = style ? typeset(hookLine, 'hook') : { text: hookLine, style: h?.style ?? {} }
     const clip = placeHookText(p, {
       at: 0,
       duration,
-      text: hookLine,
-      style: creative ? textStyle(1) : (h?.style ?? {}),
+      text: set.text,
+      style: set.style,
       ...(h?.presetRef !== undefined ? { presetRef: h.presetRef } : {}),
     })
     clip.name = `${AUTO_TEXT_PREFIX} · hook`
-    // Upper third: captions sit lower, faces usually in the middle.
-    clip.transform.y.value = HOOK_Y
+    clip.origin = asked ? origin('chat') : clone(generated)
+    if (asked) delete clip.name
+    // Legacy: the upper third (captions sit lower, faces usually in the middle). Creative:
+    // the style's height, moved off the subject of the opening shot.
+    if (style) placeY(clip, speech ? Math.min(style.text.hookY, SPEECH_END_Y) : style.text.hookY)
+    else clip.transform.y.value = HOOK_Y
     animate(clip)
     hookText = true
   }
@@ -513,9 +696,11 @@ export function assembleAutoEdit(
       lines: (creative.lines ?? []).filter((l) => l.trim() && l.trim() !== hookLine),
       ending:
         creative.ending === false ? undefined : creative.ending?.trim() || rng.pick(style.endings),
-      textStyle,
-      animate,
+      typeset,
+      placeY,
+      animate: (clip) => animate(clip, true),
       presetRef: h?.presetRef,
+      origin: generated,
     })
   }
 
@@ -529,6 +714,7 @@ export function assembleAutoEdit(
     ...(beatUnit ? { beatUnit } : {}),
     ...(creative ? { style: creative.style, seed: creative.seed, transitions, lines } : {}),
     ...(ending ? { ending } : {}),
+    run,
   }
 }
 
@@ -695,8 +881,8 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
-    // Energetic edits only soften phrase changes and drops; calm styles may dissolve on a bar.
-    const needed = speech || style.id !== 'energetic' ? 1 : 2
+    // Fast styles only mark phrase changes and drops; calm styles may dissolve on a bar.
+    const needed = speech || !style.transitions.phrasesOnly ? 1 : 2
     if (score >= needed) cand.push({ k, score: score + rng.next() * 0.5, rise })
   }
   const max = Math.min(
@@ -710,7 +896,7 @@ function placeTransitions(
     if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
     chosen.push(c)
   }
-  if (!chosen.length) return 0
+  if (!chosen.length || !style.transitions.types.length) return 0
   const palette = [
     ...new Set([
       ...(preferred && style.transitions.types.length && styleAccepts(style, preferred)
@@ -722,9 +908,9 @@ function placeTransitions(
   let prevType: TransitionType | undefined
   const types = new Map<number, TransitionType>()
   for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
-    // Energetic rises get the punchiest move; otherwise vary, never the same twice running.
+    // Fast styles meet a rise with the punchiest move; otherwise vary, never twice running.
     let type: TransitionType =
-      c.rise >= 0.2 && style.id === 'energetic'
+      c.rise >= 0.2 && style.transitions.feel === 'fast'
         ? (palette.find((t) => t === 'zoomin' || t === 'flash') ?? palette[0]!)
         : rng.pick(palette.slice(0, 3))
     if (type === prevType && palette.length > 1) type = palette.find((t) => t !== prevType)!
@@ -769,22 +955,24 @@ function placeTransitions(
   return n
 }
 
-/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
-const styleAccepts = (style: EditStyle, t: TransitionType): boolean => {
-  const fast: TransitionType[] = ['whip', 'flash', 'glitch', 'spin', 'zoomin']
-  const soft: TransitionType[] = [
+const FEELS: Readonly<Record<EditStyle['transitions']['feel'], readonly TransitionType[]>> = {
+  fast: ['whip', 'flash', 'glitch', 'spin', 'zoomin'],
+  soft: [
     'fade',
     'fadeblack',
-    'fadewhite',
     'dissolve',
     'hblur',
     'smoothup',
     'smoothleft',
     'smoothright',
     'smoothdown',
-  ]
-  return style.id === 'energetic' ? fast.includes(t) : soft.includes(t)
+  ],
+  slide: ['whip', 'slideleft', 'slideright', 'smoothleft', 'smoothright', 'wipeleft', 'wiperight'],
 }
+
+/** Whether a pack-preferred transition suits the style (keeps chill edits off whips). */
+const styleAccepts = (style: EditStyle, t: TransitionType): boolean =>
+  style.transitions.types.includes(t) || FEELS[style.transitions.feel].includes(t)
 
 /* ------------------------------------------------------------------ motion + effects */
 
@@ -798,6 +986,7 @@ function moveShots(
   punched: ReadonlySet<MediaClip>,
   hero: MediaClip | undefined,
   drop: MediaClip | undefined,
+  generated: Origin,
 ): void {
   const layout = mainTrackLayout(p)
   let prev: PhotoMove | undefined
@@ -834,17 +1023,23 @@ function moveShots(
           },
         ]
         c.autoZoom = { intensity: 0.25 }
+        c.motionOrigin = clone(generated)
       }
       prev2 = prev
       prev = undefined
       continue
     }
     const asset = assets[c.assetId]
-    const f = focus[c.assetId]
+    // The subject from the host's analysis (or the caller's override) frames every move.
+    const f = focusOfAsset(asset, focus)
     let move: PhotoMove
     if (punched.has(c)) move = 'still'
     else {
-      const fitting = movesFor(asset?.width, asset?.height, f)
+      // The moves that suit the photo, in the style's vocabulary.
+      const suits = movesFor(asset?.width, asset?.height, f)
+      const vocab = style.motion.moves
+      const fitting = vocab ? vocab.filter((m) => suits.includes(m)) : suits
+      if (!fitting.length) fitting.push(...suits)
       const order: PhotoMove[] = c === hero ? ['in', ...fitting] : fitting
       const fresh = [...new Set(order)].filter((m) => m !== prev && m !== prev2)
       const allowed = fresh.length ? fresh : order.filter((m) => m !== prev)
@@ -878,6 +1073,7 @@ function moveShots(
     }
     c.transform.scale.value = motion.scale[0]!.value
     c.autoMotion = 'none'
+    c.motionOrigin = clone(generated)
     prev2 = prev
     prev = move
   }
@@ -924,27 +1120,31 @@ function placeLines(
     speech: boolean
     lines: readonly string[]
     ending: string | undefined
-    textStyle: (scale: number) => Partial<TextStyle>
+    typeset: (text: string, role: 'line' | 'end') => { text: string; style: Partial<TextStyle> }
+    placeY: (clip: TextClip, prefer: number) => void
     animate: (c: TextClip) => void
     presetRef: string | undefined
+    origin: Origin
   },
 ): number {
   let n = 0
-  const add = (text: string, at: Us, end: Us, y: number, scale: number, name: string): void => {
+  const add = (text: string, at: Us, end: Us, y: number, role: 'line' | 'end'): void => {
+    const set = o.typeset(text, role)
     const clip = placeText(
       p,
       {
         at,
         duration: end - at,
-        text,
-        style: o.textStyle(scale),
+        text: set.text,
+        style: set.style,
         ...(o.presetRef !== undefined ? { presetRef: o.presetRef } : {}),
       },
       { mode: 'avoid', minDuration: Math.min(800_000, end - at), latest: end },
     )
     if (!clip) return
-    clip.name = `${AUTO_TEXT_PREFIX} · ${name}`
-    clip.transform.y.value = y
+    clip.name = `${AUTO_TEXT_PREFIX} · ${role}`
+    clip.origin = clone(o.origin)
+    o.placeY(clip, y)
     o.animate(clip)
     n++
   }
@@ -970,7 +1170,7 @@ function placeLines(
     picks.forEach((i, k) => {
       const at = o.cutAt(i)
       const end = Math.min(o.cutAt(i + 1), at + 2_400_000)
-      add(o.lines[k]!.trim(), at, end, LINE_Y, 0.72, 'line')
+      add(o.lines[k]!.trim(), at, end, o.style.text.lineY, 'line')
     })
   }
   // Ending line over the closing shot (from its start, or a beat in on long holds).
@@ -979,7 +1179,7 @@ function placeLines(
     const len = o.reelEnd - start
     if (len >= 900_000) {
       const at = len > 2_000_000 ? start + Math.min(o.grid.beat, 600_000) : start
-      add(o.ending, at, o.reelEnd, o.speech ? SPEECH_END_Y : LINE_Y, 0.82, 'end')
+      add(o.ending, at, o.reelEnd, o.speech ? SPEECH_END_Y : o.style.text.endY, 'end')
     }
   }
   return n

@@ -18,6 +18,7 @@ import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import type { AppLogger } from './logger.ts'
+import { backfillSubjects } from './media/jobs.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
 import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/interfaces.ts'
@@ -176,6 +177,10 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
     queue.start()
+    const backfill = backfillSubjects(store.listAssets(), (kind, payload, o) =>
+      queue.enqueue(kind, payload, o),
+    )
+    if (backfill) log.info({ photos: backfill }, 'finding the subject of earlier photos')
     // Reverse order: the queue stops (aborting LLM jobs) before the model process is killed.
     cleanup.push(() => shutdownLlms())
     cleanup.push(() => queue.stop())

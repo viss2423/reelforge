@@ -1,4 +1,4 @@
-import { Clapperboard, MonitorOff, Plus } from 'lucide-react'
+import { MonitorOff, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useQueryClient } from '@tanstack/react-query'
@@ -93,7 +93,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     <div ref={boxRef} className={cn('relative grid min-h-0 min-w-0 place-items-center', className)}>
       {/* The overlay sits outside the clipped box so handles stay grabbable past the edges. */}
       <div className="relative" style={{ width: css.width, height: css.height }}>
-        <div className="relative size-full overflow-hidden rounded-sm bg-preview">
+        <div className="relative size-full overflow-hidden rounded-xl bg-preview">
           <canvas
             ref={canvasRef}
             width={backing.width || 1}
@@ -129,14 +129,14 @@ function EmptyStage() {
   const s = editorStore.getState
   return (
     <div
-      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 overflow-hidden rounded-lg bg-surface p-4 text-center"
+      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 overflow-hidden rounded-xl bg-surface-2 p-4 text-center"
       data-testid="empty-stage"
     >
       <button
         type="button"
         onClick={() => s().setActivePanel(MEDIA_PANEL)}
         data-testid="add-media"
-        className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-5 font-semibold text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
+        className="inline-flex h-12 items-center gap-2 rounded-full bg-accent px-6 font-semibold text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
       >
         <Plus size={20} strokeWidth={2} aria-hidden />
         Add clips
@@ -148,10 +148,9 @@ function EmptyStage() {
           s().setActiveTool('ai')
         }}
         aria-label="Or try Auto edit"
-        className="inline-flex h-11 items-center gap-2 rounded-xl px-3 text-small font-medium text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
+        className="inline-flex h-11 items-center rounded-full px-4 text-small font-medium whitespace-nowrap text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
       >
-        <Clapperboard size={18} strokeWidth={1.75} aria-hidden />
-        or Auto edit your clips
+        or try Auto edit
       </button>
     </div>
   )

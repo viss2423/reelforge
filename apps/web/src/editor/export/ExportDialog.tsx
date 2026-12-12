@@ -44,7 +44,7 @@ function Poster() {
   })
   const [failed, setFailed] = useState(false)
   return (
-    <span className="relative block aspect-[9/16] w-16 shrink-0 overflow-hidden rounded-sm bg-surface-2">
+    <span className="relative block aspect-[9/16] w-14 shrink-0 overflow-hidden rounded-lg bg-surface-2">
       {assetId && !failed ? (
         <img
           src={api.posterUrl(assetId)}
@@ -145,9 +145,11 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             onClick={() => void run()}
             data-testid="export-start"
           >
-            Export
-            <span className="font-medium tabular-nums">
-              · {RESOLUTION_LABEL[settings.resolution]} · ~{formatBytes(estimate)}
+            <span>
+              Export{' '}
+              <span className="font-medium tabular-nums">
+                · {RESOLUTION_LABEL[settings.resolution]} · ~{formatBytes(estimate)}
+              </span>
             </span>
           </Button>
         ) : job.status === 'done' || job.status === 'failed' ? (

@@ -56,6 +56,29 @@ const main = (p: Project | null): MediaClip[] =>
 const last = () => chatStore.getState().messages.at(-1)!
 
 describe('reel chat', () => {
+  it('shows the completed reply only after the host saves the whole turn', async () => {
+    const save = Promise.withResolvers<void>()
+    const append = vi.fn<ChatHost['append']>().mockReturnValue(save.promise)
+    const pending = sendChat(
+      'what do you reckon',
+      { llm: false },
+      {
+        ...deps,
+        host: { ...deps.host, append },
+      },
+    )
+
+    await vi.waitFor(() => expect(append).toHaveBeenCalledOnce())
+    expect(append.mock.calls[0]![1].map((entry) => entry.role)).toEqual(['user', 'assistant'])
+    expect(chatStore.getState().messages.map((entry) => entry.role)).toEqual(['user'])
+    expect(chatStore.getState().busy?.saving).toBe(true)
+
+    save.resolve()
+    await pending
+    expect(chatStore.getState().messages.map((entry) => entry.role)).toEqual(['user', 'assistant'])
+    expect(chatStore.getState().busy).toBeNull()
+  })
+
   it('"make it more cinematic" applies a look as ONE undo step and lists the changes', async () => {
     const before = store.getState().project
     await sendChat('make it more cinematic', { llm: false }, deps)
@@ -73,6 +96,38 @@ describe('reel chat', () => {
     expect(suggestNoMusic).not.toHaveBeenCalled()
     // Both messages are stored on the host.
     await vi.waitFor(() => expect(saved.map((m) => m.role)).toEqual(['user', 'assistant']))
+  })
+
+  it('applies the look when optional soundtrack discovery times out', async () => {
+    store.getState().dispatch('Remove soundtrack', (d) => {
+      d.tracks = d.tracks.filter((t) => t.kind !== 'audio')
+    })
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const suggest = vi.fn<MusicPort['suggest']>(async (_request, signal) => {
+      if (!signal) throw new Error('Expected a cancellation signal')
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    try {
+      const pending = sendChat(
+        'make it more cinematic',
+        { llm: false },
+        {
+          ...deps,
+          music: { ...noMusic, suggest },
+        },
+      )
+      await vi.waitFor(() => expect(suggest).toHaveBeenCalledOnce())
+      deadline.abort(new DOMException('Soundtrack lookup timed out', 'TimeoutError'))
+      await pending
+      expect(main(store.getState().project)[0]!.adjustments.contrast).toBe(10)
+      expect(last().text).toContain('The music stays')
+      expect(last().undo?.length).toBeGreaterThan(0)
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('Undo on a turn reverts exactly that turn, even after later edits', async () => {
@@ -307,15 +362,15 @@ describe('reel chat', () => {
 
     it('a negation sends the request to the model, whose reading wins', async () => {
       const m = modelHost([{ kind: 'brightness', amount: 1 }])
-      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
-      expect(m.asked).toEqual(["brighter but don't touch the music"])
+      await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(m.asked).toEqual(["brighter but don't add captions"])
       expect(suggestNoMusic).not.toHaveBeenCalled()
       expect(last().error).toBeFalsy()
     })
 
     it('falls back to the keyword reading when the model finds nothing', async () => {
       const m = modelHost([])
-      await sendChat("brighter but don't touch the music", { llm: true }, { ...deps, jobs: m.jobs })
+      await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
       expect(m.asked).toHaveLength(1)
       expect(last().error).toBeFalsy()
       expect(last().changes!.join(' ')).toMatch(/bright/i)
