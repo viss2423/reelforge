@@ -137,11 +137,12 @@ test('Auto Edit saves and exports a seven-photo reel against the real host', asy
   test.setTimeout(300_000)
   await page.route('**/api/music/suggest', (route) => route.fulfill({ json: { tracks: [] } }))
   const id = await createProject(page)
+  const fixtureColor = crc32(Buffer.from(tag(info)))
   for (let i = 0; i < 7; i++) {
     await upload(page, {
       name: `auto-seven-${i}-${tag(info)}.png`,
       mimeType: 'image/png',
-      buffer: png(70 + i, 130, [45 + 25 * i, 105, 200]),
+      buffer: png(70 + i, 130, [fixtureColor & 255, (fixtureColor >>> 8) & 255, 35 + 25 * i]),
     })
   }
   const before = await saved(page, id)
