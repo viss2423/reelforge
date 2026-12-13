@@ -346,25 +346,33 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
   if (i.llm && segs.length > 1 && (await i.llm.available())) {
     const shown = promptSegments(segs)
     const maxMoments = Math.min(shown.length - 1, Math.max(3, Math.ceil(i.target / 2_000_000)))
-    const r = await i.llm.complete({
-      system: HIGHLIGHTS_SYSTEM,
-      prompt: highlightsPrompt({
-        segments: shown,
-        target: i.target,
-        ...(i.vibe ? { vibe: i.vibe } : {}),
-        ...(i.topic ? { topic: i.topic } : {}),
-      }),
-      schema: highlightsSchema(
-        shown.map((s) => s.id),
-        Math.max(1, maxMoments),
-      ),
-      maxTokens: 120 + maxMoments * 40,
-      temperature: 0.2,
-      ...(i.signal ? { signal: i.signal } : {}),
-    })
-    rank = parseRanking(r.json, segs)
-    const info = await i.llm.info?.()
-    stats = { tokensPerSecond: r.tokensPerSecond, ...(info ? { model: info.model } : {}) }
+    const deadline = AbortSignal.timeout(8_000)
+    const signal = i.signal ? AbortSignal.any([i.signal, deadline]) : deadline
+    try {
+      const r = await i.llm.complete({
+        system: HIGHLIGHTS_SYSTEM,
+        prompt: highlightsPrompt({
+          segments: shown,
+          target: i.target,
+          ...(i.vibe ? { vibe: i.vibe } : {}),
+          ...(i.topic ? { topic: i.topic } : {}),
+        }),
+        schema: highlightsSchema(
+          shown.map((s) => s.id),
+          Math.max(1, maxMoments),
+        ),
+        maxTokens: 120 + maxMoments * 40,
+        temperature: 0.2,
+        signal,
+        urgent: true,
+      })
+      rank = parseRanking(r.json, segs)
+      const info = await i.llm.info?.()
+      stats = { tokensPerSecond: r.tokensPerSecond, ...(info ? { model: info.model } : {}) }
+    } catch {
+      // The footage can still be ranked when the optional model is busy or returns bad output.
+      i.signal?.throwIfAborted()
+    }
   }
   rank ??= heuristicRanking(segs)
   return {

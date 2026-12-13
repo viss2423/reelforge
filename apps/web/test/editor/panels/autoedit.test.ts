@@ -134,6 +134,42 @@ beforeEach(() => {
 })
 
 describe('Auto edit flow', () => {
+  it('preserves a manual change made while highlights are being prepared', async () => {
+    host = fakeHost({
+      ...baseResults(),
+      highlights: () => {
+        store.getState().dispatch('Manual trim', (draft) => {
+          draft.tracks.find((track) => track.kind === 'main')!.clips[0]!.duration -= sec(0.5)
+        })
+        return highlightResult('a1', 'a2')
+      },
+    })
+    await expect(
+      autoEdit(ctx(), { target: 15, vibe: 'story', language: 'en', llm: false }),
+    ).rejects.toThrow('The timeline changed')
+    expect(mainOf(project())[0]?.duration).toBe(sec(1.5))
+    expect(store.getState().history.undoLabel).toBe('Manual trim')
+    expect(host.inputs.find((job) => job.kind === 'highlights')?.payload).toMatchObject({
+      useLlm: false,
+    })
+  })
+
+  it('applies usable cuts without sending another model request after heuristic fallback', async () => {
+    host = fakeHost({
+      ...baseResults(),
+      highlights: () => ({ ...highlightResult('a1', 'a2'), ranker: 'heuristic' }),
+    })
+    const { result, stats } = await autoEdit(ctx(), {
+      target: 15,
+      vibe: 'story',
+      language: 'en',
+      llm: true,
+    })
+    expect(result.ranker).toBe('heuristic')
+    expect(stats.clips).toBeGreaterThan(0)
+    expect(host.kinds()).not.toContain('copywriter')
+  })
+
   it('analyses the main clips, asks for highlights + copy, and applies one undo step', async () => {
     const before = store.getState().history
     const { result, stats } = await autoEdit(ctx(), {
@@ -220,7 +256,7 @@ describe('Auto edit flow', () => {
         duration: sec(15),
         hasSpeech: false,
         limit: 5,
-        analyze: 2,
+        analyze: 0,
       },
       expect.anything(),
     )
