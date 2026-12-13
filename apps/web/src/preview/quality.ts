@@ -1,8 +1,8 @@
 /**
  * Adaptive render resolution.
  *
- * The compositor renders into a backing store of `renderSize()` pixels and the browser
- * scales it to the canvas' CSS size. 'high' renders at device resolution (capped at the
+ * The compositor renders into a target of `renderSize()` pixels and presents it on the
+ * canvas. 'high' renders at device resolution (capped at the
  * 1080×1920 canvas), 'low' at proxy resolution (540 wide), and 'auto' starts at device
  * resolution and steps down a level whenever the measured GPU+CPU frame cost exceeds the
  * frame budget, stepping back up after a sustained period of headroom (hysteresis prevents
@@ -87,12 +87,17 @@ export class AdaptiveQuality {
    * Backing-store size for a canvas of `cssW`×`cssH` CSS px at device pixel ratio `dpr`.
    * Always 9:16 and even (video-friendly), never larger than the 1080×1920 canvas.
    */
-  renderSize(cssW: number, cssH: number, dpr: number): { width: number; height: number } {
+  renderSize(
+    cssW: number,
+    cssH: number,
+    dpr: number,
+    mode = this.mode,
+  ): { width: number; height: number } {
     // the drawn picture is the largest 9:16 rect inside the element
     const fitW = Math.min(cssW, (cssH * CANVAS_W) / CANVAS_H)
     let w = Math.min(CANVAS_W, Math.max(2, fitW * Math.max(1, dpr)))
-    if (this.mode === 'low') w = Math.min(w, LOW_WIDTH)
-    else if (this.mode === 'auto') w *= LEVELS[this.#level]!
+    if (mode === 'low') w = Math.min(w, LOW_WIDTH)
+    else if (mode === 'auto') w *= LEVELS[this.#level]!
     const width = Math.max(2, Math.round(w / 2) * 2)
     const height = Math.max(2, Math.round((width * CANVAS_H) / CANVAS_W / 2) * 2)
     return { width, height }

@@ -5,13 +5,17 @@
  * past the picture, gaps in the main track, texts past the end. Also the chat's own UX: chips
  * that fit the reel, one-tap clarifications, per-turn Undo and the history after a reload.
  */
+import { writeFile } from 'node:fs/promises'
 import { deflateSync, crc32 } from 'node:zlib'
-import type { Page, TestInfo } from '@playwright/test'
+import type { Locator, Page, TestInfo } from '@playwright/test'
 import { reelLength, type Clip, type Project } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
 import { dockTool } from './dock.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
+import { brightFraction, grayFrameAt, grayPng, integratedLoudness, probe } from './media.ts'
+
+test.use({ serviceWorkers: 'block' })
 
 /* ------------------------------------------------------------------ fixtures */
 
@@ -131,7 +135,22 @@ const clean = async (page: Page, id: string, step: string): Promise<Project> => 
 
 /* ------------------------------------------------------------------ sessions */
 
-test('Auto Edit saves and exports a seven-photo reel against the real host', async ({
+const previewStats = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        globalThis as {
+          __rfPreviewStats?: { time: number; frameExact: boolean; framesComposited: number }
+        }
+      ).__rfPreviewStats,
+  )
+
+const visiblePhoto = async (canvas: Locator, step: string) => {
+  const picture = await grayPng(await canvas.screenshot(), 90, 160)
+  expect(brightFraction(picture, 0.25, 0.75, 60), step).toBeGreaterThan(0.5)
+}
+
+test('Auto Edit and repeated edits preserve picture and sound through reload and export', async ({
   pairedPage: page,
 }, info) => {
   test.setTimeout(300_000)
@@ -142,7 +161,7 @@ test('Auto Edit saves and exports a seven-photo reel against the real host', asy
     await upload(page, {
       name: `auto-seven-${i}-${tag(info)}.png`,
       mimeType: 'image/png',
-      buffer: png(70 + i, 130, [fixtureColor & 255, (fixtureColor >>> 8) & 255, 35 + 25 * i]),
+      buffer: png(70 + i, 130, [160 + (fixtureColor & 31), 190, 35 + 25 * i]),
     })
   }
   const before = await saved(page, id)
@@ -158,13 +177,167 @@ test('Auto Edit saves and exports a seven-photo reel against the real host', asy
   expect(pictureEnd(after)).toBeGreaterThan(5_000_000)
   expect(problems(after)).toEqual([])
 
+  await page.keyboard.press('Home')
+  await deselect(page)
+  await dockTool(page, 'audio').click()
+  await page.getByRole('tab', { name: 'Mine' }).click()
+  await page
+    .getByTestId('upload-music')
+    .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `photo-bed-${tag(info)}.m4a`, 'audio/mp4'))
+  await expect
+    .poll(async () => clipsOf(await getProject(page, id), 'audio').length, { timeout: 60_000 })
+    .toBe(1)
+  await page.keyboard.press('Escape')
+  await openChat(page)
+  await expect(await say(page, 'add text "Day out" at the start')).toContainText(/Day out/i)
+  await expect(await say(page, 'brighter')).toContainText(/bright/i)
+  const edited = await clean(page, id, 'title and brightness')
+  const pictures = clipsOf(edited, 'main')
+  expect(pictures.map((clip) => clip.id)).toEqual(clipsOf(after, 'main').map((clip) => clip.id))
+  expect(clipsOf(edited, 'audio')).toHaveLength(1)
+  const next = pictures[1]!
+  if (!('assetId' in next)) throw new Error('Expected a second photo')
+  let releasePhoto!: () => void
+  const gate = new Promise<void>((resolve) => (releasePhoto = resolve))
+  await page.route(`**/api/assets/${next.assetId}/original*`, async (route) => {
+    await gate
+    await route.continue()
+  })
+  try {
+    await page.reload()
+    const canvas = page.getByTestId('preview-canvas')
+    const play = page.getByTestId('play-toggle')
+    await expect.poll(() => previewStats(page)).toMatchObject({ frameExact: true, time: 0 })
+    const backingWidth = await canvas.getAttribute('width')
+    const restoreAudioClock = isDesktop(page)
+      ? await page.evaluateHandle(() => {
+          const proto = AudioContext.prototype
+          const currentTime = Object.getOwnPropertyDescriptor(proto, 'currentTime')
+          const outputTimestamp = Object.getOwnPropertyDescriptor(proto, 'getOutputTimestamp')
+          // Simulate a running audio device whose clock has stopped reporting progress.
+          Object.defineProperty(proto, 'currentTime', { configurable: true, get: () => 0 })
+          proto.getOutputTimestamp = () => ({ contextTime: 0, performanceTime: 0 })
+          return () => {
+            if (currentTime) Object.defineProperty(proto, 'currentTime', currentTime)
+            else Reflect.deleteProperty(proto, 'currentTime')
+            if (outputTimestamp) Object.defineProperty(proto, 'getOutputTimestamp', outputTimestamp)
+            else Reflect.deleteProperty(proto, 'getOutputTimestamp')
+          }
+        })
+      : undefined
+    await play.click()
+    if (restoreAudioClock) {
+      await expect.poll(async () => (await previewStats(page))!.time).toBeGreaterThan(300_000)
+      await restoreAudioClock.evaluate((restore) => restore())
+      await restoreAudioClock.dispose()
+    }
+    await expect(page.getByTestId('preview-buffering')).toBeVisible({ timeout: 15_000 })
+    const held = (await previewStats(page))!
+    await visiblePhoto(canvas, 'the held frame while the next photo loads')
+    expect(await canvas.getAttribute('width')).toBe(backingWidth)
+    expect(await previewStats(page)).toMatchObject({
+      time: held.time,
+      framesComposited: held.framesComposited,
+      frameExact: false,
+    })
+    releasePhoto()
+    await expect(page.getByTestId('preview-buffering')).toBeHidden()
+    await expect.poll(async () => (await previewStats(page))!.time).toBeGreaterThan(held.time)
+    if (isDesktop(page)) {
+      const contextLost = await canvas.evaluate((node) => {
+        const gl = (node as HTMLCanvasElement).getContext('webgl2')
+        const ext = gl?.getExtension('WEBGL_lose_context')
+        if (!ext) throw new Error('Cannot exercise WebGL recovery')
+        ext.loseContext()
+        node.addEventListener(
+          'webglcontextlost',
+          () => setTimeout(() => ext.restoreContext(), 900),
+          {
+            once: true,
+          },
+        )
+        return true
+      })
+      expect(contextLost).toBe(true)
+      await expect(page.getByTestId('preview-buffering')).toBeVisible()
+      const lostAt = (await previewStats(page))!.time
+      await page.waitForTimeout(250)
+      expect((await previewStats(page))!.time).toBe(lostAt)
+      await expect(page.getByTestId('preview-buffering')).toBeHidden()
+      await expect.poll(async () => (await previewStats(page))!.time).toBeGreaterThan(lostAt)
+    }
+    await play.click()
+    await page.keyboard.press('End')
+    await expect
+      .poll(() => previewStats(page))
+      .toMatchObject({ frameExact: true, time: pictureEnd(edited) })
+    await visiblePhoto(canvas, 'the final frame after seeking to the reel end')
+  } finally {
+    releasePhoto()
+  }
+  expect(await getProject(page, id)).toMatchObject({ tracks: edited.tracks })
+
   await page.getByTestId('export-open').click()
   await page.getByTestId('export-start').click()
   await expect(page.getByTestId('export-done')).toBeVisible({ timeout: 150_000 })
   const link = page.getByTestId('export-download')
   const response = await page.request.get((await link.getAttribute('href'))!)
   expect(response.ok()).toBe(true)
-  expect((await response.body()).subarray(4, 8).toString('latin1')).toBe('ftyp')
+  const video = info.outputPath('edited-reel.mp4')
+  await writeFile(video, await response.body())
+  const meta = await probe(video)
+  expect(meta.video).toMatchObject({ width: 1080, height: 1920 })
+  expect(meta.audio?.channels).toBeGreaterThan(0)
+  expect(await integratedLoudness(video)).toBeGreaterThan(-50)
+  for (const time of [0.2, pictureEnd(edited) / 2e6, pictureEnd(edited) / 1e6 - 0.3]) {
+    const frame = await grayFrameAt(video, time, 90, 160)
+    expect(brightFraction(frame, 0.25, 0.75, 60)).toBeGreaterThan(0.5)
+  }
+})
+
+test('a slow model-backed edit times out, cancels its job, and leaves the reel intact', async ({
+  pairedPage: page,
+}, info) => {
+  test.skip(!isDesktop(page), 'the job deadline is shared across layouts')
+  const id = await createProject(page)
+  await upload(page, {
+    name: `timeout-${tag(info)}.png`,
+    mimeType: 'image/png',
+    buffer: png(70, 130, [180, 190, 40]),
+  })
+  const before = await saved(page, id)
+  await page.route('**/api/system', async (route) => {
+    const response = await route.fetch()
+    const system = await response.json()
+    await route.fulfill({
+      response,
+      json: { ...system, toolchain: { ...system.toolchain, llm: { installed: true } } },
+    })
+  })
+  const job = {
+    id: 'slow-edit',
+    kind: 'assistant',
+    status: 'running',
+    progress: 0.1,
+    createdAt: new Date().toISOString(),
+  }
+  await page.route('**/api/jobs', (route) =>
+    route.request().method() === 'POST' && route.request().postDataJSON().kind === 'assistant'
+      ? route.fulfill({ json: job })
+      : route.continue(),
+  )
+  await page.route('**/api/jobs/slow-edit', (route) => route.fulfill({ json: job }))
+  await page.route('**/api/jobs/slow-edit/cancel', (route) => route.fulfill({ status: 204 }))
+  await page.reload()
+  await openChat(page)
+  const cancel = page.waitForRequest('**/api/jobs/slow-edit/cancel', { timeout: 20_000 })
+  const started = Date.now()
+  await expect(await say(page, 'Can you make this feel like a memory of childhood?')).toContainText(
+    'The editing assistant is taking too long',
+  )
+  expect(Date.now() - started).toBeLessThan(20_000)
+  expect((await cancel).method()).toBe('POST')
+  expect((await getProject(page, id)).tracks).toEqual(before.tracks)
 })
 
 test.describe('chat sessions on a phone', () => {

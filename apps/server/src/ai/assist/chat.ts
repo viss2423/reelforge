@@ -202,6 +202,7 @@ export const planChat = async (i: ChatPlanInput): Promise<ChatPlanResult> => {
       schema: CHAT_SCHEMA,
       maxTokens: 40 + MAX_CHAT_INTENTS * 32,
       temperature: 0.1,
+      urgent: true,
       ...(i.signal ? { signal: i.signal } : {}),
     })
     const raw = (r.json as { intents?: unknown } | undefined)?.intents
