@@ -500,10 +500,10 @@ export class Compositor {
     return tex
   }
 
-  /** Copy 'acc' to the canvas (whose backing store must be width×height). */
+  /** Copy 'acc' to the display canvas, scaling to its backing size. */
   present(): void {
     const gl = this.gl
-    bindTarget(gl, null, this.#w, this.#h)
+    bindTarget(gl, null, gl.drawingBufferWidth, gl.drawingBufferHeight)
     gl.disable(gl.BLEND)
     gl.useProgram(this.#copy.program)
     gl.bindVertexArray(this.#quad)
