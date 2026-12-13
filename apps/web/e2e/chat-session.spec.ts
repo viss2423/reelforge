@@ -212,13 +212,16 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
     const restoreAudioClock = isDesktop(page)
       ? await page.evaluateHandle(() => {
           const proto = AudioContext.prototype
-          const outputTimestamp = proto.getOutputTimestamp
+          const currentTime = Object.getOwnPropertyDescriptor(proto, 'currentTime')
+          const outputTimestamp = Object.getOwnPropertyDescriptor(proto, 'getOutputTimestamp')
           // Simulate a running audio device whose clock has stopped reporting progress.
           Object.defineProperty(proto, 'currentTime', { configurable: true, get: () => 0 })
           proto.getOutputTimestamp = () => ({ contextTime: 0, performanceTime: 0 })
           return () => {
-            Reflect.deleteProperty(proto, 'currentTime')
-            proto.getOutputTimestamp = outputTimestamp
+            if (currentTime) Object.defineProperty(proto, 'currentTime', currentTime)
+            else Reflect.deleteProperty(proto, 'currentTime')
+            if (outputTimestamp) Object.defineProperty(proto, 'getOutputTimestamp', outputTimestamp)
+            else Reflect.deleteProperty(proto, 'getOutputTimestamp')
           }
         })
       : undefined
