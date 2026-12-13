@@ -128,5 +128,6 @@ export function audioOutputTime(ctx: AudioContext, perfNow: number): number | un
   ) {
     return ts.contextTime + (perfNow - ts.performanceTime) / 1000
   }
-  return ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0)
+  const latency = ctx.outputLatency || ctx.baseLatency || 0
+  return ctx.currentTime - (Number.isFinite(latency) ? Math.max(0, latency) : 0)
 }

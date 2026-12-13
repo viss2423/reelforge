@@ -209,7 +209,25 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
     const play = page.getByTestId('play-toggle')
     await expect.poll(() => previewStats(page)).toMatchObject({ frameExact: true, time: 0 })
     const backingWidth = await canvas.getAttribute('width')
+    const restoreAudioClock = isDesktop(page)
+      ? await page.evaluateHandle(() => {
+          const proto = AudioContext.prototype
+          const outputTimestamp = proto.getOutputTimestamp
+          // Simulate a running audio device whose clock has stopped reporting progress.
+          Object.defineProperty(proto, 'currentTime', { configurable: true, get: () => 0 })
+          proto.getOutputTimestamp = () => ({ contextTime: 0, performanceTime: 0 })
+          return () => {
+            Reflect.deleteProperty(proto, 'currentTime')
+            proto.getOutputTimestamp = outputTimestamp
+          }
+        })
+      : undefined
     await play.click()
+    if (restoreAudioClock) {
+      await expect.poll(async () => (await previewStats(page))!.time).toBeGreaterThan(300_000)
+      await restoreAudioClock.evaluate((restore) => restore())
+      await restoreAudioClock.dispose()
+    }
     await expect(page.getByTestId('preview-buffering')).toBeVisible({ timeout: 15_000 })
     const held = (await previewStats(page))!
     await visiblePhoto(canvas, 'the held frame while the next photo loads')

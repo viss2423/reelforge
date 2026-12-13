@@ -65,6 +65,8 @@ const PAUSE_HORIZON_US = 300_000
 const STALL_FRAMES = 8
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
+/** Running AudioContexts can report a frozen clock when their output device is unavailable. */
+const AUDIO_CLOCK_CHECK_MS = 500
 /** ASS regeneration debounce (ms). */
 const ASS_DEBOUNCE_MS = 50
 
@@ -148,6 +150,9 @@ class Engine implements PreviewEngine {
   #starved = 0
   #raf = 0
   #lastFrameAt = 0
+  #audioClockCheckAt = 0
+  #audioClockTime = 0
+  #audioClockFallback = false
   #complete = false
   #picturePending = false
   #pictureUnavailable = false
@@ -586,7 +591,38 @@ class Engine implements PreviewEngine {
 
   #startClock(t: number): void {
     const anchor = this.#audio?.play(t)
-    this.#clock.start(t, performance.now(), anchor)
+    const now = performance.now()
+    this.#audioClockCheckAt = now + AUDIO_CLOCK_CHECK_MS
+    this.#audioClockTime = this.#audio?.ctx.currentTime ?? 0
+    this.#audioClockFallback = false
+    this.#clock.start(t, now, anchor)
+  }
+
+  #audioMaster(now: number): number | undefined {
+    const audio = this.#audio
+    if (!audio) return
+    const current = audio.ctx.currentTime
+    if (this.#audioClockFallback) {
+      if (now >= this.#audioClockCheckAt && current > this.#audioClockTime)
+        this.#startClock(this.#time)
+      return
+    }
+    const anchor = audio.anchor
+    if (!anchor) return
+    const master = audioOutputTime(audio.ctx, now)
+    if (now < this.#audioClockCheckAt) return master
+    this.#audioClockCheckAt = now + AUDIO_CLOCK_CHECK_MS
+    const stalled =
+      current <= this.#audioClockTime ||
+      (this.#time === anchor.t && (master === undefined || master < anchor.ctxTime))
+    this.#audioClockTime = current
+    if (stalled) {
+      audio.stop()
+      this.#audioClockFallback = true
+      this.#clock.start(this.#time, now)
+      return
+    }
+    return master
   }
 
   get pictureUnavailable(): boolean {
@@ -617,7 +653,7 @@ class Engine implements PreviewEngine {
     const dt = this.#lastFrameAt ? now - this.#lastFrameAt : 0
     this.#lastFrameAt = now
     if (this.#playing && !this.#waiting) {
-      const master = this.#audio?.anchor ? audioOutputTime(this.#audio.ctx, now) : undefined
+      const master = this.#audioMaster(now)
       const t = this.#clock.tick(now, master)
       this.#time = Math.min(t, this.duration)
       this.#emit('time')
