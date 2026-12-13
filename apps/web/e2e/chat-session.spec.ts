@@ -13,7 +13,7 @@ import { FLOW_MEDIA } from './env.ts'
 import { dockTool } from './dock.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
-import { brightFraction, grayFrameAt, grayPng, probe } from './media.ts'
+import { brightFraction, grayFrameAt, grayPng, integratedLoudness, probe } from './media.ts'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -262,6 +262,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   const meta = await probe(video)
   expect(meta.video).toMatchObject({ width: 1080, height: 1920 })
   expect(meta.audio?.channels).toBeGreaterThan(0)
+  expect(await integratedLoudness(video)).toBeGreaterThan(-50)
   for (const time of [0.2, pictureEnd(edited) / 2e6, pictureEnd(edited) / 1e6 - 0.3]) {
     const frame = await grayFrameAt(video, time, 90, 160)
     expect(brightFraction(frame, 0.25, 0.75, 60)).toBeGreaterThan(0.5)
@@ -281,9 +282,10 @@ test('a slow model-backed edit times out, cancels its job, and leaves the reel i
   const before = await saved(page, id)
   await page.route('**/api/system', async (route) => {
     const response = await route.fetch()
+    const system = await response.json()
     await route.fulfill({
       response,
-      json: { ...(await response.json()), llm: { installed: true } },
+      json: { ...system, toolchain: { ...system.toolchain, llm: { installed: true } } },
     })
   })
   const job = {
@@ -309,7 +311,7 @@ test('a slow model-backed edit times out, cancels its job, and leaves the reel i
   )
   expect(Date.now() - started).toBeLessThan(20_000)
   expect((await cancel).method()).toBe('POST')
-  expect((await saved(page, id)).tracks).toEqual(before.tracks)
+  expect((await getProject(page, id)).tracks).toEqual(before.tracks)
 })
 
 test.describe('chat sessions on a phone', () => {

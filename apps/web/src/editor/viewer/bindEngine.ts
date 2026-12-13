@@ -16,6 +16,7 @@ import { previewOverride, subscribePreviewOverride } from './previewOverride.ts'
 export interface BindOptions {
   /** Buffering state changes (spinner overlay). */
   onWaiting?: (waiting: boolean) => void
+  onPictureUnavailable?: (unavailable: boolean) => void
 }
 
 export const bindPreviewEngine = (
@@ -66,6 +67,7 @@ export const bindPreviewEngine = (
       store.getState().setPlaying(false)
     }),
     engine.on('waiting', () => opts.onWaiting?.(true)),
+    engine.on('picture-status', () => opts.onPictureUnavailable?.(engine.pictureUnavailable)),
   ]
 
   return () => {

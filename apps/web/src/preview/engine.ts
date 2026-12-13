@@ -150,6 +150,7 @@ class Engine implements PreviewEngine {
   #lastFrameAt = 0
   #complete = false
   #picturePending = false
+  #pictureUnavailable = false
   #dirty = true
   #lost = false
   #destroyed = false
@@ -167,7 +168,8 @@ class Engine implements PreviewEngine {
       depth: false,
       stencil: false,
       premultipliedAlpha: true,
-      preserveDrawingBuffer: false,
+      // The last frame remains visible when playback waits for a source or an edit.
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
       desynchronized: true,
     })
@@ -527,9 +529,11 @@ class Engine implements PreviewEngine {
     const tt = Math.max(0, Math.min(Math.round(t), this.duration))
     this.#time = tt
     this.#clock.seek(tt, performance.now())
+    this.stats.waiting = false
     if (this.#playing) this.#startWhenReady()
     this.#audio?.prefetch(tt)
     this.#emit('time')
+    if (this.#playing && this.#lost) this.#buffer()
     this.#invalidate()
   }
 
@@ -543,6 +547,7 @@ class Engine implements PreviewEngine {
     this.#playing = true
     this.#startWhenReady()
     this.#emit('play')
+    if (this.#lost) this.#buffer()
     this.#invalidate()
   }
 
@@ -584,6 +589,10 @@ class Engine implements PreviewEngine {
     this.#clock.start(t, performance.now(), anchor)
   }
 
+  get pictureUnavailable(): boolean {
+    return this.#pictureUnavailable
+  }
+
   setQuality(q: QualityMode): void {
     this.#quality.setMode(q)
     this.#invalidate()
@@ -616,7 +625,10 @@ class Engine implements PreviewEngine {
     if (!this.#lost && this.#comp) {
       const t0 = performance.now()
       this.#render(this.#time)
-      if (this.#playing && this.#picturePending) this.#buffer()
+      if (this.#playing && this.#picturePending) {
+        if (this.#pictureUnavailable) this.pause()
+        else this.#buffer()
+      }
       const cost = performance.now() - t0
       this.#updateStats(cost, dt)
     }
@@ -648,9 +660,9 @@ class Engine implements PreviewEngine {
     // A frame waiting for pixels wakes on source progress, with a slow safety re-check.
     clearTimeout(this.#recheckTimer)
     this.#recheckTimer = undefined
-    if ((this.#playing && !this.#waiting) || this.#dirty)
+    if (!this.#raf && ((this.#playing && !this.#waiting) || this.#dirty))
       this.#raf = requestAnimationFrame(this.#frame)
-    else if (!this.#complete)
+    else if (!this.#raf && !this.#complete && !this.#pictureUnavailable)
       this.#recheckTimer = setTimeout(() => this.#invalidate(), PAUSED_RECHECK_MS)
   }
 
@@ -708,20 +720,22 @@ class Engine implements PreviewEngine {
     const frameTime = Math.min(t, Math.max(0, this.duration - 1))
     this.#dirty = false
     this.#complete = true
-    this.#picturePending = false
     this.#drawCount = 0
     const plan = index?.resolve(frameTime, this.#plan)
-    if (index && plan) {
-      this.#updatePool(frameTime, index)
-      // Keep the last presented picture while a main-track photo is still decoding.
-      // This includes both sides of a transition, where presenting one side would flash.
-      this.#picturePending =
-        this.#photoPending(plan.mainA) || (!!plan.transition && this.#photoPending(plan.mainB))
-      if (this.#picturePending) {
-        this.#complete = false
-        this.stats.frameExact = false
-        return
-      }
+    if (index && plan) this.#updatePool(frameTime, index)
+    // Both sides of a transition must be ready before replacing the presented picture.
+    const a = plan ? this.#photoStatus(plan.mainA) : undefined
+    const b = plan?.transition ? this.#photoStatus(plan.mainB) : undefined
+    const unavailable = a === 'unavailable' || b === 'unavailable'
+    if (unavailable !== this.#pictureUnavailable) {
+      this.#pictureUnavailable = unavailable
+      this.#emit('picture-status')
+    }
+    this.#picturePending = !!(a || b)
+    if (this.#picturePending) {
+      this.#complete = false
+      this.stats.frameExact = false
+      return
     }
     const [w, h] = this.#size()
     comp.begin(w, h)
@@ -757,12 +771,14 @@ class Engine implements PreviewEngine {
     if ((s.framesComposited & 255) === 0) comp.sweep()
   }
 
-  #photoPending(slot: Slot): boolean {
+  #photoStatus(slot: Slot): 'loading' | 'unavailable' | undefined {
     const clip = slot.clip
-    const photo =
-      clip?.type === 'image' ||
-      (clip?.type === 'video' && this.#assets[clip.assetId]?.kind === 'image')
-    return photo && !this.#pool.get(clip)?.info
+    if (!clip || clip.type === 'sticker') return
+    const asset = this.#assets[clip.assetId]
+    if (clip.type !== 'image' && asset?.kind !== 'image') return
+    if (this.#pool.get(clip)?.info) return
+    if (asset && this.#photoPreviewOf(asset) !== '' && this.#pool.failed(clip)) return 'unavailable'
+    return 'loading'
   }
 
   /** Background, below-main overlays and one main clip into `target`. */
@@ -940,7 +956,12 @@ class Engine implements PreviewEngine {
   ): Promise<Blob> {
     if (this.#lost || !this.#comp) throw new GlError('WebGL context lost')
     this.#render(this.#time)
-    if (this.#picturePending) throw new GlError('The current picture is still loading')
+    if (this.#picturePending)
+      throw new GlError(
+        this.#pictureUnavailable
+          ? 'Photo preview unavailable'
+          : 'The current picture is still loading',
+      )
     const img = this.#comp.readPixels()
     const out = new OffscreenCanvas(img.width, img.height)
     const ctx = out.getContext('2d')

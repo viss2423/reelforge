@@ -182,6 +182,10 @@ export class SourcePool {
     return this.#entries.get(poolKey(clip))?.source
   }
 
+  failed(clip: VisualClip): boolean {
+    return this.#failed.has(poolKey(clip))
+  }
+
   get size(): number {
     return this.#entries.size
   }

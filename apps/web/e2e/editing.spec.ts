@@ -113,10 +113,12 @@ const mockApi = async (page: Page, project: Project, perf = false): Promise<Mock
 
 test.use({ serviceWorkers: 'block' })
 
-for (const missingPoster of [false, true]) {
-  test(`large mobile photo preview ${missingPoster ? 'falls back to the original' : 'uses the poster'}`, async ({
-    page,
-  }) => {
+for (const [label, missingPoster, missingOriginal] of [
+  ['uses the poster', false, false],
+  ['falls back to the original', true, false],
+  ['reports a failed photo load', true, true],
+] as const) {
+  test(`large mobile photo preview ${label}`, async ({ page }) => {
     test.skip(!isTouch(page), 'touch-device photo preview')
     const photo = Asset.parse({
       ...asset,
@@ -150,10 +152,18 @@ for (const missingPoster of [false, true]) {
     await page.route(/\/api\/assets\/a1\/(original|poster\.jpg)$/, (route) => {
       const original = route.request().url().endsWith('/original')
       if (original) originals++
+      if (original && missingOriginal) return route.fulfill({ status: 404 })
       if (!original && missingPoster) return route.fulfill({ status: 404 })
       return route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64') })
     })
     await page.goto(`/p/${PROJECT_ID}`)
+    if (missingOriginal) {
+      await expect(page.getByText('Photo preview unavailable')).toBeVisible()
+      await page.getByTestId('play-toggle').click()
+      await expect(page.getByTestId('play-toggle')).toHaveAccessibleName('Play')
+      await expect(page.getByTestId('preview-buffering')).toBeHidden()
+      return
+    }
     await expect
       .poll(() =>
         page.evaluate(
