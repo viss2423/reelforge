@@ -13,12 +13,12 @@ import { useEditor } from '@/state/selectors.ts'
 import { MEDIA_PANEL } from '../layout.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { bindPreviewEngine, startFallbackClock } from './bindEngine.ts'
-import { backingSize, fitAspect } from './fit.ts'
+import { fitAspect } from './fit.ts'
 import { TransformOverlay } from './overlay/TransformOverlay.tsx'
 
 /**
  * The 9:16 preview surface. Sizes the canvas to the largest 9:16 box that fits its
- * container (backing store at device pixel ratio, capped at 2×), creates the preview engine
+ * container, creates the preview engine
  * and binds it to the editor store. If the engine can't start (unsupported GPU, or not
  * built yet) it shows a fallback and a plain clock keeps playback/timeline working.
  */
@@ -27,9 +27,9 @@ export function PreviewCanvas({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<PreviewEngine | null>(null)
   const [css, setCss] = useState({ width: 0, height: 0 })
-  const [backing, setBacking] = useState({ width: 0, height: 0 })
   const [failure, setFailure] = useState<string | null>(null)
   const [waiting, setWaiting] = useState(false)
+  const [pictureUnavailable, setPictureUnavailable] = useState(false)
   const qc = useQueryClient()
   const packs = usePacks()
   // Fonts come from packs; wait for that request to settle (success or not) so text renders
@@ -44,8 +44,6 @@ export function PreviewCanvas({ className }: { className?: string }) {
       if (!entry) return
       const fit = fitAspect(entry.contentRect.width, entry.contentRect.height)
       setCss((c) => (c.width === fit.width && c.height === fit.height ? c : fit))
-      const b = backingSize(fit, window.devicePixelRatio)
-      setBacking((c) => (c.width === b.width && c.height === b.height ? c : b))
     })
     ro.observe(box)
     return () => ro.disconnect()
@@ -75,7 +73,10 @@ export function PreviewCanvas({ className }: { className?: string }) {
     setFailure(null)
     engine.setQuality('auto')
     engineRef.current = engine
-    const unbind = bindPreviewEngine(engine, editorStore, { onWaiting: setWaiting })
+    const unbind = bindPreviewEngine(engine, editorStore, {
+      onWaiting: setWaiting,
+      onPictureUnavailable: setPictureUnavailable,
+    })
     return () => {
       unbind()
       engineRef.current = null
@@ -83,11 +84,10 @@ export function PreviewCanvas({ className }: { className?: string }) {
     }
   }, [packsSettled, qc])
 
-  // Resizing the backing store clears it; ask the engine to redraw the current frame.
+  // Resize only when the engine can draw into the new backing store.
   useEffect(() => {
-    const engine = engineRef.current
-    if (engine && !engine.playing) engine.seek(engine.time)
-  }, [backing])
+    engineRef.current?.resize()
+  }, [css])
 
   return (
     <div ref={boxRef} className={cn('relative grid min-h-0 min-w-0 place-items-center', className)}>
@@ -96,8 +96,8 @@ export function PreviewCanvas({ className }: { className?: string }) {
         <div className="relative size-full overflow-hidden rounded-xl bg-preview">
           <canvas
             ref={canvasRef}
-            width={backing.width || 1}
-            height={backing.height || 1}
+            width={1}
+            height={1}
             className="block size-full"
             data-testid="preview-canvas"
           />
@@ -112,9 +112,20 @@ export function PreviewCanvas({ className }: { className?: string }) {
             </div>
           )}
           {waiting && failure === null && (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 text-white">
+            <div
+              className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 text-white"
+              data-testid="preview-buffering"
+            >
               <Spinner size={28} />
             </div>
+          )}
+          {pictureUnavailable && failure === null && (
+            <p
+              role="status"
+              className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/75 p-2 text-center text-xs text-white"
+            >
+              Photo preview unavailable
+            </p>
           )}
         </div>
         <TransformOverlay width={css.width} height={css.height} />

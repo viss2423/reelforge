@@ -40,7 +40,7 @@ export interface PreviewEngineOptions {
   jassub?: { workerUrl?: string; wasmUrl?: string; modernWasmUrl?: string } | undefined
 }
 
-export type PreviewEvent = 'time' | 'play' | 'pause' | 'ended' | 'waiting'
+export type PreviewEvent = 'time' | 'play' | 'pause' | 'ended' | 'waiting' | 'picture-status'
 
 /** Live counters (also published as `window.__rfPreviewStats` for Playwright). */
 export interface PreviewStats {
@@ -75,10 +75,12 @@ export interface PreviewStats {
 export interface PreviewEngine {
   setProject(p: Project, assets: Readonly<Record<string, Asset>>): void
   seek(t: Us): void
+  resize(): void
   play(): void
   pause(): void
   readonly playing: boolean
   readonly time: Us
+  readonly pictureUnavailable: boolean
   on(event: PreviewEvent, cb: (t: Us) => void): () => void
   setQuality(q: 'auto' | 'low' | 'high'): void
   /** Draw the frame at the current time into the canvas (used for thumbnails/snapshots). */

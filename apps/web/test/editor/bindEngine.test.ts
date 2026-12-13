@@ -12,8 +12,10 @@ const fakeEngine = () => {
   const engine = {
     playing: false,
     time: 0,
+    pictureUnavailable: false,
     setProject: vi.fn<PreviewEngine['setProject']>(),
     seek: vi.fn<PreviewEngine['seek']>((t) => void (engine.time = t)),
+    resize: vi.fn<PreviewEngine['resize']>(),
     play: vi.fn<PreviewEngine['play']>(() => void (engine.playing = true)),
     pause: vi.fn<PreviewEngine['pause']>(() => void (engine.playing = false)),
     on: vi.fn<PreviewEngine['on']>((ev, cb) => {
@@ -126,7 +128,7 @@ describe('bindPreviewEngine', () => {
   it('unbinding removes every listener and subscription', () => {
     const e = fakeEngine()
     const unbind = bindPreviewEngine(e, store)
-    expect(e.listenerCount()).toBe(5)
+    expect(e.listenerCount()).toBe(6)
     unbind()
     expect(e.listenerCount()).toBe(0)
     e.setProject.mockClear()
