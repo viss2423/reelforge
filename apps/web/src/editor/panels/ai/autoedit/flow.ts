@@ -56,6 +56,10 @@ import {
 import type { MusicPort, MusicTrack, Trends, TrendingSound, TrendsPort } from './ports.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
+const METADATA_BUDGET_MS = 2_000
+const HOOK_BUDGET_MS = 5_000
+const MUSIC_BUDGET_MS = 8_000
+
 export const TARGETS = [15, 30, 60] as const
 export type TargetSeconds = (typeof TARGETS)[number]
 
@@ -292,7 +296,10 @@ const musicEnergy = async (
 ): Promise<number[] | undefined> => {
   if (!deps.waveform || beats.length < 8) return undefined
   try {
-    const w = await deps.waveform(assetId, signal)
+    const w = await deps.waveform(
+      assetId,
+      AbortSignal.any([signal, AbortSignal.timeout(METADATA_BUDGET_MS)]),
+    )
     return beatEnergy(w.peaks, w.bucketUs, beats)
   } catch (err) {
     if (signal.aborted) throw err
@@ -327,7 +334,8 @@ export const planAutoEdit = async (
     },
   })
   const label = 'Analysing your clips'
-  const trendsP = deps.trends?.get(ctx.signal).catch(() => undefined) ?? Promise.resolve(undefined)
+  const trendSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(METADATA_BUDGET_MS)])
+  const trendsP = deps.trends?.get(trendSignal).catch(() => undefined) ?? Promise.resolve(undefined)
   // Optional, in parallel with the analysis (CPU, cached per asset); never fails the edit.
   const cleanP =
     o.cleanVoice && speechAssets.length
@@ -382,6 +390,7 @@ export const planAutoEdit = async (
           sources: clips.map(sourceOf),
           target,
           vibe: vibe.label.toLowerCase(),
+          useLlm: o.llm,
           ...(o.topic ? { topic: o.topic } : {}),
         },
       },
@@ -394,7 +403,7 @@ export const planAutoEdit = async (
   const highlights = readHighlights(hl!.result)
 
   let copy: Copy | undefined
-  if (o.llm) {
+  if (o.llm && highlights.ranker === 'llm') {
     ctx.report(0.8, 'Writing the hook')
     try {
       const [c] = await runJobs(
@@ -411,7 +420,7 @@ export const planAutoEdit = async (
             },
           },
         ],
-        { signal: ctx.signal },
+        { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(HOOK_BUDGET_MS)]) },
       )
       copy = readCopy(c!.result)
     } catch (err) {
@@ -442,22 +451,27 @@ export const planAutoEdit = async (
     musicInfo = { title: existingMusic.name ?? 'Your music', imported: false }
   } else if (o.autoMusic !== false && deps.music) {
     ctx.report(0.84, 'Finding music')
+    const signal = mo.track
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, AbortSignal.timeout(MUSIC_BUDGET_MS)])
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds (host default
       // `order: 'trend'`) and fit to the mood (the style's unless the creator picked one), the
       // reel's length and speech. Never generated, never the chart song. A few good matches
       // come back so the creator can swap the song.
-      const tracks: MusicTrack[] = await deps.music.suggest(
-        {
-          mood: mo.mood ?? vibe.mood,
-          order: 'trend',
-          duration: target,
-          hasSpeech,
-          limit: 5,
-          analyze: 2,
-        },
-        ctx.signal,
-      )
+      const tracks: MusicTrack[] = mo.track
+        ? []
+        : await deps.music.suggest(
+            {
+              mood: mo.mood ?? vibe.mood,
+              order: 'trend',
+              duration: target,
+              hasSpeech,
+              limit: 5,
+              analyze: 0,
+            },
+            signal,
+          )
       const track = mo.track ?? tracks[0]
       musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
         0,
@@ -465,24 +479,27 @@ export const planAutoEdit = async (
       )
       if (track) {
         // The host picks the song's best section (hook / chorus / drop) for this length.
-        const imported = await deps.music.import(track, ctx.signal, target)
+        const imported = await deps.music.import(track, signal, target)
         let asset = imported.asset
-        if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, ctx.signal)
+        if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
         assets[asset.id] = asset
         let times = imported.beats?.length
           ? { beats: imported.beats, downbeats: imported.downbeats ?? [] }
           : undefined
         if (!times) {
           const b = await analyze(
-            ctx,
+            { ...ctx, signal },
             [asset.id],
             beatsJob(p.id),
             readBeatTimes,
             cachedBeats,
             'Finding the beat',
             [0.86, 0.95],
-          )
-          times = b.results[asset.id]
+          ).catch((err: unknown) => {
+            if (ctx.signal.aborted) throw err
+            return undefined
+          })
+          times = b?.results[asset.id]
         }
         const start = mo.start === 'start' ? 0 : (imported.section?.start ?? track.startAt)
         music = {
@@ -576,16 +593,23 @@ export const applyAutoEdit = (
     return stats
   })
 
-/** Plans then applies the first variant, guarding against project switches. */
+/** Plans then applies the first variant if the timeline used for analysis is still current. */
 export const autoEdit = async (
   ctx: FlowContext,
   o: AutoEditOptions,
   deps: AutoEditDeps = {},
 ): Promise<{ result: AutoEditResult; stats: AutoEditStats }> => {
-  const projectId = projectOf(ctx.store).id
+  const { id: projectId, tracks } = projectOf(ctx.store)
   const result = await planAutoEdit(ctx, o, deps)
   const first = result.variants[0]
   if (!first) throw new OpError('no_moments', 'No usable moments were found')
-  const stats = ensureSameProject(ctx, projectId, () => applyAutoEdit(ctx.store, result, first))
+  const stats = ensureSameProject(ctx, projectId, () => {
+    if (projectOf(ctx.store).tracks !== tracks)
+      throw new OpError(
+        'timeline_changed',
+        'The timeline changed while Auto Edit was running. Run it again to use the latest edit.',
+      )
+    return applyAutoEdit(ctx.store, result, first)
+  })
   return { result, stats }
 }

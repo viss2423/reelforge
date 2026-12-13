@@ -60,9 +60,10 @@ const flushOnce = (store: EditorStoreApi, projectId: string): void => {
     toast.error(`Couldn't read ${t.name}`, 'The file may be corrupt or in an unsupported format.')
   }
   for (const { task, asset } of insert) {
-    // Mark first: a failing insert must not be retried on every store update.
-    markInserted(task.id)
+    store.getState().upsertAsset(asset)
     const r = addAssetToTimeline(store, asset, { position: 'end' })
+    // Auto Edit listens for this flag and must see the clip already on the timeline.
+    markInserted(task.id)
     if (!r.ok) toast.error(`Couldn't add ${task.name}`, r.reason)
   }
 }

@@ -87,6 +87,7 @@ const highlights = {
 interface Mock {
   saves: Project[]
   jobKinds: string[]
+  highlightSources: string[][]
   llm: boolean
   musicRequests: unknown[]
 }
@@ -95,7 +96,13 @@ const mockApi = async (
   page: Page,
   opts: { project?: Project; assets: Asset[]; llm?: boolean; music?: boolean },
 ): Promise<Mock> => {
-  const mock: Mock = { saves: [], jobKinds: [], llm: opts.llm ?? false, musicRequests: [] }
+  const mock: Mock = {
+    saves: [],
+    jobKinds: [],
+    highlightSources: [],
+    llm: opts.llm ?? false,
+    musicRequests: [],
+  }
   let project = opts.project
   const assets = [...opts.assets]
   let revision = 1
@@ -181,8 +188,13 @@ const mockApi = async (
     const asset = /^\/api\/assets\/([^/]+)$/.exec(pathname)
     if (asset) return json(assets.find((a) => a.id === asset[1]) ?? {}, 200)
     if (pathname === '/api/jobs' && req.method() === 'POST') {
-      const body = req.postDataJSON() as { kind: string }
+      const body = req.postDataJSON() as {
+        kind: string
+        payload?: { sources?: { assetId: string }[] }
+      }
       mock.jobKinds.push(body.kind)
+      if (body.kind === 'highlights')
+        mock.highlightSources.push(body.payload?.sources?.map(({ assetId }) => assetId) ?? [])
       const result: Record<string, unknown> = {
         scenes: { scenes: [sec(3)] },
         highlights,
@@ -260,7 +272,10 @@ test.describe('Auto edit', () => {
     await start.click()
     await expect(page).toHaveURL(new RegExp(`/p/${PROJECT_ID}`))
     await expect(page.getByTestId('editor')).toBeVisible()
-    await expect.poll(() => mock.jobKinds).toContain('highlights')
+    await expect
+      .poll(() => mock.highlightSources.map((sources) => sources.toSorted()))
+      .toEqual([['a1', 'a2']])
+    expect(mock.jobKinds).not.toContain('transcribe')
     // Story variant: hook (a2 @2 s) first, then a1, then a2's payoff.
     await expect
       .poll(

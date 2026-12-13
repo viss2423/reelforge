@@ -260,6 +260,7 @@ export const startAutoEdit = (
       seconds(stats.duration),
       stats.beatSynced && 'on the beat',
       stats.captionWords > 0 && 'captioned',
+      result.notes.includes('music library unavailable') && 'song unavailable',
     ].filter(Boolean)
     return { kind: 'done', message: `Auto edit: ${bits.join(' · ')}` }
   })
