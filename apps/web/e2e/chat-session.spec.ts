@@ -7,7 +7,7 @@
  */
 import { writeFile } from 'node:fs/promises'
 import { deflateSync, crc32 } from 'node:zlib'
-import type { Page, TestInfo } from '@playwright/test'
+import type { Locator, Page, TestInfo } from '@playwright/test'
 import { reelLength, type Clip, type Project } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
 import { dockTool } from './dock.ts'
@@ -145,6 +145,11 @@ const previewStats = (page: Page) =>
       ).__rfPreviewStats,
   )
 
+const visiblePhoto = async (canvas: Locator, step: string) => {
+  const picture = await grayPng(await canvas.screenshot(), 90, 160)
+  expect(brightFraction(picture, 0.25, 0.75, 60), step).toBeGreaterThan(0.5)
+}
+
 test('Auto Edit and repeated edits preserve picture and sound through reload and export', async ({
   pairedPage: page,
 }, info) => {
@@ -203,11 +208,12 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
     const canvas = page.getByTestId('preview-canvas')
     const play = page.getByTestId('play-toggle')
     await expect.poll(() => previewStats(page)).toMatchObject({ frameExact: true, time: 0 })
+    const backingWidth = await canvas.getAttribute('width')
     await play.click()
     await expect(page.getByTestId('preview-buffering')).toBeVisible({ timeout: 15_000 })
     const held = (await previewStats(page))!
-    const picture = await grayPng(await canvas.screenshot(), 90, 160)
-    expect(brightFraction(picture, 0.25, 0.75, 60)).toBeGreaterThan(0.5)
+    await visiblePhoto(canvas, 'the held frame while the next photo loads')
+    expect(await canvas.getAttribute('width')).toBe(backingWidth)
     expect(await previewStats(page)).toMatchObject({
       time: held.time,
       framesComposited: held.framesComposited,
@@ -244,8 +250,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
     await expect
       .poll(() => previewStats(page))
       .toMatchObject({ frameExact: true, time: pictureEnd(edited) })
-    const lastPicture = await grayPng(await canvas.screenshot(), 90, 160)
-    expect(brightFraction(lastPicture, 0.25, 0.75, 60)).toBeGreaterThan(0.5)
+    await visiblePhoto(canvas, 'the final frame after seeking to the reel end')
   } finally {
     releasePhoto()
   }

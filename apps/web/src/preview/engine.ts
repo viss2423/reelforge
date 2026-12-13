@@ -685,20 +685,19 @@ class Engine implements PreviewEngine {
     s.time = this.#time
   }
 
-  /** Resize the canvas backing store to the adaptive render size. */
+  /** Keep the display canvas stable while adaptive quality changes the render target. */
   #size(): [number, number] {
     const c = this.#canvas
     const dpr = globalThis.devicePixelRatio || 1
-    const { width, height } = this.#quality.renderSize(
-      c.clientWidth || 540,
-      c.clientHeight || 960,
-      dpr,
-    )
+    const cssWidth = c.clientWidth || 540
+    const cssHeight = c.clientHeight || 960
+    const { width, height } = this.#quality.renderSize(cssWidth, cssHeight, dpr, 'high')
     if (c.width !== width || c.height !== height) {
       c.width = width
       c.height = height
     }
-    return [width, height]
+    const render = this.#quality.renderSize(cssWidth, cssHeight, dpr)
+    return [render.width, render.height]
   }
 
   #nextDraw(): LayerDraw {
