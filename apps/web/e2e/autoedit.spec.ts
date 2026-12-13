@@ -275,6 +275,7 @@ test.describe('Auto edit', () => {
     await expect
       .poll(() => mock.highlightSources.map((sources) => sources.toSorted()))
       .toEqual([['a1', 'a2']])
+    expect(mock.jobKinds).not.toContain('transcribe')
     // Story variant: hook (a2 @2 s) first, then a1, then a2's payoff.
     await expect
       .poll(
