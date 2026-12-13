@@ -29,6 +29,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
   const [css, setCss] = useState({ width: 0, height: 0 })
   const [failure, setFailure] = useState<string | null>(null)
   const [waiting, setWaiting] = useState(false)
+  const [pictureUnavailable, setPictureUnavailable] = useState(false)
   const qc = useQueryClient()
   const packs = usePacks()
   // Fonts come from packs; wait for that request to settle (success or not) so text renders
@@ -72,7 +73,10 @@ export function PreviewCanvas({ className }: { className?: string }) {
     setFailure(null)
     engine.setQuality('auto')
     engineRef.current = engine
-    const unbind = bindPreviewEngine(engine, editorStore, { onWaiting: setWaiting })
+    const unbind = bindPreviewEngine(engine, editorStore, {
+      onWaiting: setWaiting,
+      onPictureUnavailable: setPictureUnavailable,
+    })
     return () => {
       unbind()
       engineRef.current = null
@@ -114,6 +118,14 @@ export function PreviewCanvas({ className }: { className?: string }) {
             >
               <Spinner size={28} />
             </div>
+          )}
+          {pictureUnavailable && failure === null && (
+            <p
+              role="status"
+              className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/75 p-2 text-center text-xs text-white"
+            >
+              Photo preview unavailable
+            </p>
           )}
         </div>
         <TransformOverlay width={css.width} height={css.height} />
