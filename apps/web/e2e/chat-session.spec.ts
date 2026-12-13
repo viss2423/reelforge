@@ -131,6 +131,41 @@ const clean = async (page: Page, id: string, step: string): Promise<Project> => 
 
 /* ------------------------------------------------------------------ sessions */
 
+test('Auto Edit saves and exports a seven-photo reel against the real host', async ({
+  pairedPage: page,
+}, info) => {
+  test.setTimeout(300_000)
+  await page.route('**/api/music/suggest', (route) => route.fulfill({ json: { tracks: [] } }))
+  const id = await createProject(page)
+  for (let i = 0; i < 7; i++) {
+    await upload(page, {
+      name: `auto-seven-${i}-${tag(info)}.png`,
+      mimeType: 'image/png',
+      buffer: png(70 + i, 130, [45 + 25 * i, 105, 200]),
+    })
+  }
+  const before = await saved(page, id)
+  expect(clipsOf(before, 'main')).toHaveLength(7)
+  await deselect(page)
+  await dockTool(page, 'ai').click()
+  await page.getByRole('button', { name: 'Auto edit my clips' }).click()
+  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 40_000 })
+  const after = await saved(page, id)
+  expect(clipsOf(after, 'main').map((clip) => clip.id)).not.toEqual(
+    clipsOf(before, 'main').map((clip) => clip.id),
+  )
+  expect(pictureEnd(after)).toBeGreaterThan(5_000_000)
+  expect(problems(after)).toEqual([])
+
+  await page.getByTestId('export-open').click()
+  await page.getByTestId('export-start').click()
+  await expect(page.getByTestId('export-done')).toBeVisible({ timeout: 150_000 })
+  const link = page.getByTestId('export-download')
+  const response = await page.request.get((await link.getAttribute('href'))!)
+  expect(response.ok()).toBe(true)
+  expect((await response.body()).subarray(4, 8).toString('latin1')).toBe('ftyp')
+})
+
 test.describe('chat sessions on a phone', () => {
   test.skip(({ isMobile }) => !isMobile, 'phone sessions')
 
