@@ -75,6 +75,7 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
       ctx.progress(0.1, 'Reading your request')
       const llm = o.useLlm === false ? undefined : llmOf(ctx)
       if (o.mode === 'chat') {
+        const deadline = AbortSignal.timeout(10_000)
         const chat = await planChat({
           request: o.request,
           context: {
@@ -87,7 +88,13 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
             ...(o.context.selected ? { selected: o.context.selected } : {}),
           },
           ...(llm ? { llm } : {}),
-          signal: ctx.signal,
+          signal: AbortSignal.any([ctx.signal, deadline]),
+        }).catch((err: unknown) => {
+          if (deadline.aborted && !ctx.signal.aborted)
+            throw new Error(
+              'The editing assistant is taking too long. Try a shorter, specific edit.',
+            )
+          throw err
         })
         ctx.progress(1, `${chat.intents.length} changes`)
         return chat

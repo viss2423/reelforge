@@ -75,6 +75,7 @@ export interface PreviewStats {
 export interface PreviewEngine {
   setProject(p: Project, assets: Readonly<Record<string, Asset>>): void
   seek(t: Us): void
+  resize(): void
   play(): void
   pause(): void
   readonly playing: boolean
