@@ -320,7 +320,13 @@ export const sendChat = async (
       reply =
         isAbortError(err) || signal.aborted
           ? message('assistant', 'Stopped. Nothing was changed.', { error: true })
-          : message('assistant', describeError(err), { error: true })
+          : message(
+              'assistant',
+              err instanceof DOMException && err.name === 'TimeoutError'
+                ? 'The editing assistant is taking too long. Try a shorter, specific edit.'
+                : describeError(err),
+              { error: true },
+            )
     }
     const now = deps.store.getState().project
     if (now?.id !== projectId || !isCurrent()) return
@@ -423,7 +429,10 @@ const runTurn = async (
           },
         },
       ],
-      { signal: ctx.signal, onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking') },
+      {
+        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(12_000)]),
+        onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking'),
+      },
     )
     const r = job!.result as { intents?: unknown; ranker?: unknown } | undefined
     if (r?.ranker === 'llm') ranker = 'llm'

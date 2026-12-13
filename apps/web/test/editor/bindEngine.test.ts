@@ -14,6 +14,7 @@ const fakeEngine = () => {
     time: 0,
     setProject: vi.fn<PreviewEngine['setProject']>(),
     seek: vi.fn<PreviewEngine['seek']>((t) => void (engine.time = t)),
+    resize: vi.fn<PreviewEngine['resize']>(),
     play: vi.fn<PreviewEngine['play']>(() => void (engine.playing = true)),
     pause: vi.fn<PreviewEngine['pause']>(() => void (engine.playing = false)),
     on: vi.fn<PreviewEngine['on']>((ev, cb) => {
