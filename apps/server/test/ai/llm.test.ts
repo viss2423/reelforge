@@ -795,6 +795,34 @@ describe('highlights', () => {
     for (const v of variants) expect(v.moments[0]!.role).toBe('hook')
   })
 
+  it('falls back to usable cuts when the model errors or exceeds its budget', async () => {
+    const options = { sources: [src], target: 30 * SEC }
+    const llm: LlmPort = {
+      available: async () => true,
+      complete: async ({ signal }) => {
+        signal?.throwIfAborted()
+        throw new Error('Model unavailable')
+      },
+    }
+    const plain = await computeHighlights(options)
+    expect(await computeHighlights({ ...options, llm })).toMatchObject({
+      ranker: 'heuristic',
+      variants: plain.variants,
+    })
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort())
+    try {
+      expect(await computeHighlights({ ...options, llm })).toMatchObject({
+        ranker: 'heuristic',
+        variants: plain.variants,
+      })
+      expect(timeout).toHaveBeenCalledWith(8_000)
+      const cancelled = { ...options, llm, signal: AbortSignal.abort(new Error('Creator stopped')) }
+      await expect(computeHighlights(cancelled)).rejects.toThrow('Creator stopped')
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it('runs heuristically without an LLM and with one when available', async () => {
     const plain = await computeHighlights({ sources: [src], target: 30 * SEC })
     expect(plain.ranker).toBe('heuristic')

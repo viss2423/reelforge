@@ -139,6 +139,7 @@ export const runJobs = async (
   inputs: readonly JobInput[],
   opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {},
 ): Promise<Job[]> => {
+  opts.signal?.throwIfAborted()
   if (inputs.length === 0) return []
   const progress = new Float64Array(inputs.length)
   const inner = new AbortController()
