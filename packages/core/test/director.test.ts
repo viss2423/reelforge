@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clipTargets,
+  correctedLength,
   describeReel,
   insertMediaClip,
   insertTextClip,
@@ -188,6 +189,39 @@ describe('slips of the model', () => {
         'start with the last photo and end on the first, total 9 sec',
       ),
     ).toEqual([{ do: 'reverse_order' }, { length: 9 }])
+    expect(
+      steps(
+        [
+          { do: 'cut_start', value: 3.6 },
+          { do: 'cut_end', value: 3.6 },
+          { do: 'length', value: 9 },
+        ],
+        'put the first one last, total 9 sec',
+      ),
+    ).toEqual([{ length: 9 }])
+  })
+
+  it('a range that fills a total meets the total', () => {
+    expect(
+      steps(
+        [
+          { do: 'keep', clips: [2, 3, 4] },
+          { do: 'clip_length', clips: [2, 3, 4], value: 2 },
+        ],
+        'only use photos 2 to 4 and make them fill 6 seconds equally',
+      ).at(-1),
+    ).toEqual({ length: 6 })
+  })
+
+  it('a number after a length corrects the length', () => {
+    const last = [{ kind: 'fit' as const, seconds: 10 }]
+    for (const t of ['hmm no actually 6', 'no, 6s', '6 instead', 'i meant 6 seconds please'])
+      expect(correctedLength(t, last)).toBe(6)
+    expect(correctedLength('clip 6', last)).toBeUndefined()
+    expect(correctedLength('remove 6', last)).toBeUndefined()
+    expect(correctedLength('6', [{ kind: 'look', look: 'cinematic', amount: 1 } as never])).toBe(
+      undefined,
+    )
   })
 
   it('a cut they asked for stays a cut', () => {

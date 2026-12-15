@@ -58,7 +58,9 @@ export function HomeScreen() {
   const vibe = params.get('vibe') ?? undefined
 
   const sorted = projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? []
-  const shown = showAll ? sorted : sorted.slice(0, PREVIEW)
+  // Projects nothing was ever added to wait behind "Show all".
+  const started = sorted.filter((p) => p.duration > 0)
+  const shown = showAll ? sorted : (started.length ? started : sorted).slice(0, PREVIEW)
 
   return (
     <AppFrame title="Projects" logo>
@@ -149,7 +151,7 @@ export function HomeScreen() {
 
       <SectionTitle
         action={
-          sorted.length > PREVIEW && (
+          (showAll || sorted.length > shown.length) && (
             <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
               {showAll ? 'Show less' : `Show all (${sorted.length})`}
             </SectionAction>

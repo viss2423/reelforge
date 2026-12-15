@@ -39,6 +39,7 @@ import {
   isPlainAsk,
   isStructural,
   keepsEveryShot,
+  correctedLength,
   meetGoal,
   planIntents,
   runStep,
@@ -452,6 +453,12 @@ const runTurn = async (
   const store = deps.store
   const p = projectOf(store)
   const before = chatStore.getState().messages
+  const seconds = correctedLength(typed, lastIntents(before))
+  if (seconds !== undefined)
+    return rememberReader(
+      await applyIntents(typed, [{ kind: 'fit', seconds }], o, deps, ctx, true),
+      'keywords',
+    )
   const named = nameSelected(typed, p, store.getState().selection.clipIds)
   const keywords = parseChatRequest(resolveReferences(named, lastIntents(before)))
   if (o.llm && !isPlainAsk(typed, keywords)) {
