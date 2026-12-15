@@ -33,7 +33,10 @@ export const learnRequest = (entry: AssistLogInput): void => {
 /** Raw intent names (`cinematic`, `remove_clip`, `captions`…) of stored or live intents. */
 export const intentNames = (intents: readonly unknown[] | undefined): string[] =>
   (intents ?? [])
-    .map((i) => intentToRaw(i as ChatIntent).intent)
+    .map((i) => {
+      const intent = i as ChatIntent
+      return intent.kind === 'do' ? intent.step.do : intentToRaw(intent).intent
+    })
     .filter((n): n is string => typeof n === 'string' && n.length > 0)
     .map((n) => n.slice(0, 40))
 

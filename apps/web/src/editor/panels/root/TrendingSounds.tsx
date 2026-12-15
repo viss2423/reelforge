@@ -1,8 +1,8 @@
 /**
- * "Trending sounds today": today's chart sounds from the trend engine with
- * - Add this sound when you post (copies its name for Instagram's sound picker),
- * - Find similar free track (one tap → the most similar royalty-free track as the music bed),
- * - Match cuts to this sound (its beat grid, else its chart BPM),
+ * Trending songs: what Instagram, TikTok and the charts play today, newest data first, with
+ * - Use (one tap: the cuts go on the song's beat, the export leaves the music out and the
+ *   song's name is copied for Instagram's sound picker),
+ * - a similar free track as the music bed, or only the cuts or only the name,
  * - Preview with my reel — only when the host enables it (TRENDS_SOUND_PREVIEW=1): Deezer's
  *   official 30 s preview plays in sync with the edit, looping on longer reels; streamed
  *   for playback only, never stored or exported. Otherwise "Listen on Deezer" opens the
@@ -17,17 +17,19 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Scissors,
   TrendingUp,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
-import { useTrends } from '@/api/queries.ts'
+import { useRefreshTrends, useTrends } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
+import { formatAgo } from '@/lib/format.ts'
 import { sourceLabel } from '@/lib/trends.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useProject } from '@/state/selectors.ts'
@@ -44,18 +46,41 @@ import {
 } from '../model/trendSounds.ts'
 import { Section } from '../ui.tsx'
 
-const MAX_SOUNDS = 6
+const FIRST_SOUNDS = 10
 
 const same = (a: { title: string; artist?: string | undefined } | undefined, b: TrendSound) =>
   !!a && a.title === b.title && (a.artist ?? '') === (b.artist ?? '')
 
 export function TrendingSounds({ compact = false }: { compact?: boolean }) {
   const trends = useTrends()
-  const sounds = (trends.data?.sounds ?? []).slice(0, compact ? 3 : MAX_SOUNDS)
+  const refresh = useRefreshTrends()
+  const [all, setAll] = useState(false)
+  const every = trends.data?.sounds ?? []
+  const sounds = every.slice(0, compact ? 3 : all ? every.length : FIRST_SOUNDS)
+  const updatedAt = trends.data?.rerankedAt ?? trends.data?.generatedAt
+  const updating = refresh.isPending || trends.data?.running === true
   const previewEnabled = trends.data?.soundPreview === true && typeof AudioContext !== 'undefined'
   if (trends.isPending) return null
   return (
-    <Section title="Trending today">
+    <Section title="Trending songs">
+      {!compact && (
+        <div className="-mt-1 flex items-center justify-between gap-2 text-xs text-muted">
+          <span data-testid="trending-updated">
+            {updating ? 'Updating…' : updatedAt ? `Updated ${formatAgo(updatedAt)}` : ''}
+          </span>
+          <IconButton
+            size="sm"
+            label="Update trending songs"
+            icon={updating ? <Spinner size={16} /> : <RefreshCw size={16} />}
+            disabled={updating}
+            onClick={() =>
+              refresh.mutate(undefined, {
+                onError: (e) => toast.error("Couldn't update", describeError(e)),
+              })
+            }
+          />
+        </div>
+      )}
       {sounds.length === 0 ? (
         <p className="text-sm text-muted">No chart sounds yet. They refresh daily.</p>
       ) : (
@@ -70,8 +95,14 @@ export function TrendingSounds({ compact = false }: { compact?: boolean }) {
           ))}
         </ul>
       )}
+      {!compact && !all && every.length > FIRST_SOUNDS && (
+        <Button size="sm" variant="ghost" block onClick={() => setAll(true)}>
+          Show all {every.length}
+        </Button>
+      )}
       <p className="text-xs text-muted">
-        Chart songs stay in Instagram: add them when you post, or use a similar free track.
+        These songs are licensed inside Instagram. “Use” cuts your reel to the song; you add it
+        there when you post.
       </p>
     </Section>
   )
@@ -88,7 +119,7 @@ function SoundRow({
 }) {
   const project = useProject()
   const previewing = useSoundPreview((s) => same(s.sound, sound))
-  const [busy, setBusy] = useState<'similar' | 'preview' | 'cuts' | undefined>()
+  const [busy, setBusy] = useState<'use' | 'similar' | 'preview' | 'cuts' | undefined>()
   const [noPreview, setNoPreview] = useState(false)
   const [open, setOpen] = useState(false)
   const abort = useRef<AbortController | undefined>(undefined)
@@ -167,6 +198,34 @@ function SoundRow({
     } finally {
       setBusy(undefined)
     }
+  }
+
+  /** Everything that makes the reel ready for this song. */
+  const use = async () => {
+    setBusy('use')
+    const name = postingName(sound)
+    soundPreviewStore.getState().pick()
+    // Right in the tap: a later clipboard write is refused by iPhones.
+    const copied = await navigator.clipboard.writeText(name).then(
+      () => true,
+      () => false,
+    )
+    let cut = false
+    try {
+      const grid = await api.soundBeats({
+        ...soundRef(sound),
+        ...(sound.bpm ? { bpm: sound.bpm } : {}),
+      })
+      cut = matchCutsToSound(grid)
+    } catch {
+      // No beat for this song: the name and the export still help.
+    } finally {
+      setBusy(undefined)
+    }
+    toast.success(
+      cut ? `Cut to “${sound.title}”` : `“${sound.title}” is ready`,
+      `${copied ? 'Name copied. ' : ''}Export, then search the song in Instagram.`,
+    )
   }
 
   const sources = sound.sources.map(sourceLabel).join(', ')
@@ -252,14 +311,13 @@ function SoundRow({
         <Button
           size="sm"
           variant="secondary"
-          icon={<Plus size={14} />}
-          loading={busy === 'similar'}
+          loading={busy === 'use'}
           disabled={busy !== undefined}
-          onClick={() => void similar()}
-          data-testid="find-similar"
-          aria-label={`Add a free track similar to ${sound.title}`}
+          onClick={() => void use()}
+          data-testid="use-sound"
+          aria-label={`Use ${sound.title}`}
         >
-          Similar
+          Use
         </Button>
         <IconButton
           size="sm"
@@ -271,8 +329,20 @@ function SoundRow({
       </div>
       {open && (
         <div className="panels-enter flex flex-wrap gap-1 pt-1 pl-[3.375rem]">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Plus size={14} />}
+            loading={busy === 'similar'}
+            disabled={busy !== undefined}
+            onClick={() => void similar()}
+            data-testid="find-similar"
+            aria-label={`Add a free track similar to ${sound.title}`}
+          >
+            Similar free song
+          </Button>
           <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={() => void copy()}>
-            Add this sound when you post
+            Copy name
           </Button>
           {!compact && !previewEnabled && matchCuts}
         </div>

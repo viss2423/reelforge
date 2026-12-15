@@ -11,20 +11,15 @@ import {
   buildCaptions,
   captionPhrases,
   clone,
-  describeAction,
   insertMediaClip,
   keepCaptions,
-  keepToPicture,
   LANGUAGES,
-  normalizeActions,
   OpError,
   asksLimit,
   cutOnBeat,
   fitShotsTo,
   reelLength,
   textClips,
-  editNeedsModel,
-  parseEditRequest,
   punchKeyframes,
   setClipSpeed,
   showCaptionTrack,
@@ -45,7 +40,6 @@ import { createStore } from 'zustand/vanilla'
 import { api } from '@/api/index.ts'
 import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
-import { learnRequest } from '../../chat/learn.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
 import { addHookText, setBackground } from '../model/edits.ts'
 import {
@@ -67,7 +61,6 @@ import {
   type BeatTimes,
   type FlowContext,
 } from './flows.ts'
-import { manualTool } from './ask.ts'
 import { runJobs } from './jobs.ts'
 import { captionStyleFor } from './launch.ts'
 import { hookPreset, planBestMoments } from './llmtools.ts'
@@ -371,31 +364,6 @@ export const openShortAsProject = async (
 
 /* ------------------------------------------------------------------ ask to edit */
 
-export interface PlanResult {
-  actions: EditAction[]
-  ranker: 'llm' | 'keywords'
-}
-
-export const readPlan = (result: unknown): PlanResult => {
-  if (!isObj(result) || !Array.isArray(result.actions))
-    throw new Error('The host returned an unexpected edit plan')
-  // Re-validated here: the editor only ever runs known, clamped operations.
-  const actions = normalizeActions(
-    result.actions.map((a) =>
-      isObj(a)
-        ? {
-            op: a.op,
-            number: a.seconds ?? a.intensity ?? a.factor ?? 0,
-            text: a.pace ?? a.language ?? '',
-            relative: a.relative,
-            keepAll: a.keepAll,
-          }
-        : a,
-    ),
-  )
-  return { actions, ranker: result.ranker === 'llm' ? 'llm' : 'keywords' }
-}
-
 /** Order the steps run in: cuts first, then timing, then captions and effects on top. */
 const ORDER: readonly EditAction['op'][] = [
   'length',
@@ -451,97 +419,14 @@ const hookPunch = (d: Project): void => {
   first.autoZoom = { intensity: 0.6 }
 }
 
-/** Longest wait for the model to read a request in the Ask bar. */
-const ASK_TIMEOUT_MS = 12_000
-
 export interface AskOptions {
   request: string
   /** Host has the language model. */
   llm: boolean
   packs?: Packs
+  /** The caller checks the final length itself (the chat does, after every other step). */
+  lenient?: boolean
 }
-
-/**
- * Plans the request (host model, else keyword parser), prepares every step's analysis on
- * the host, and returns the steps for review; Apply runs them as one undo step.
- */
-export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
-  tasks.start('assist', 'Ask to edit', async (ctx) => {
-    const p = projectOf(ctx.store)
-    // Plain requests are parsed on the device; the host model sees the rest and anything the
-    // keywords cannot read with confidence ("captions are too big", "the first clip…").
-    const keywords: EditAction[] = parseEditRequest(o.request)
-    let actions = keywords
-    let ranker: 'llm' | 'keywords' = 'keywords'
-    if (o.llm && (!keywords.length || editNeedsModel(o.request, keywords))) {
-      ctx.report(0.02, 'Reading your request')
-      const music = musicClips(p).length > 0
-      const [job] = await runJobs(
-        ctx.jobs,
-        [
-          {
-            kind: 'assistant',
-            projectId: p.id,
-            payload: {
-              request: o.request,
-              context: {
-                duration: mainMediaClips(p).reduce((n, c) => n + c.duration, 0),
-                hasCaptions: !!p.captions?.words.length,
-                hasMusic: music,
-                ...(p.captions?.language ? { language: p.captions.language } : {}),
-              },
-            },
-          },
-        ],
-        {
-          // Never left waiting on a busy model: the keywords' reading is shown for review.
-          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
-          onProgress: (v) => ctx.report(0.02 + 0.13 * v, 'Reading your request'),
-        },
-      ).catch((err: unknown) => {
-        if (ctx.signal.aborted) throw err
-        return [undefined]
-      })
-      // The model's "nothing I can do" stands; keywords only when no model answered.
-      const planned: PlanResult = job ? readPlan(job.result) : { actions: [], ranker: 'keywords' }
-      ranker = planned.ranker
-      actions = planned.actions.length || planned.ranker === 'llm' ? planned.actions : keywords
-    }
-    if (!actions.length) {
-      learnRequest({
-        surface: 'ask',
-        request: o.request,
-        intents: [],
-        outcome: 'not_understood',
-        ranker,
-      })
-      const manual = manualTool(o.request)
-      throw new OpError(
-        'not_understood',
-        manual
-          ? `Asking can’t ${manual.what} yet; ${manual.how}`
-          : 'Try "make it 15 s", "add captions", "remove silences" or "zoom on key words"',
-      )
-    }
-    actions = orderActions(actions)
-    const steps = await prepareSteps(ctx, actions, o)
-    return {
-      kind: 'review',
-      summary: `${plural(actions.length, 'step')}: ${actions.map((a) => a.op).join(', ')}`,
-      detail: actions.map((a, i) => `${i + 1}. ${describeAction(a)}`).join('\n'),
-      apply: () => {
-        ensureSameProject(ctx, p.id, () =>
-          ctx.store.getState().dispatch(`Ask: ${o.request.slice(0, 40)}`, (d) => {
-            // The music and the texts keep to the picture when a step changed its length.
-            keepToPicture(d, ctx.store.getState().assets, () => {
-              for (const s of steps) s(d)
-            })
-          }),
-        )
-        return `Done: ${actions.map((a) => describeAction(a).toLowerCase()).join(', ')}`
-      },
-    }
-  })
 
 /**
  * Whether a length is reached by playing every shot shorter instead of picking the best
@@ -558,8 +443,12 @@ export const keepsShots = (p: Project, a: { seconds: number; keepAll?: boolean }
 }
 
 /** Whether a length asked for makes the reel longer ("make it 12 seconds" on a 5 s reel). */
-export const growsTo = (p: Project, a: { seconds: number }, request: string): boolean =>
-  reelLength(p) > 0 && reelLength(p) < a.seconds * SEC * 0.95 && !asksLimit(request)
+export const growsTo = (
+  p: Project,
+  a: { seconds: number; atMost?: boolean },
+  request: string,
+): boolean =>
+  reelLength(p) > 0 && reelLength(p) < a.seconds * SEC && !(a.atMost ?? asksLimit(request))
 
 /** Runs each step's host analysis (in order) and returns the recipes to apply. */
 export const prepareSteps = async (
@@ -594,6 +483,7 @@ export const prepareSteps = async (
           if (now <= a.seconds * SEC && !fill) break
           recipes.push((d) => {
             const ok = fitShotsTo(d, a.seconds * SEC, store.getState().assets, { fill })
+            if (o.lenient) return
             if (fill && reelLength(d) <= now * 1.02)
               throw new OpError(
                 'too_long',
@@ -607,14 +497,17 @@ export const prepareSteps = async (
           })
           break
         }
+        // A little over: the last sentence is trimmed (the final fit), nothing is picked.
         if (length <= a.seconds * SEC * 1.1) break
         const { highlights } = await planBestMoments(ctx, a.seconds)
         const v = highlights.variants[0]
         if (!v) break
         recipes.push((d) => {
-          keepCaptions(d, () =>
-            assembleAutoEdit(d, { moments: v.moments }, store.getState().assets),
-          )
+          // Clips removed earlier in the same request do not come back with their moments.
+          const left = new Set(mainMediaClips(d).map((c) => c.assetId))
+          const moments = v.moments.filter((m) => left.has(m.assetId))
+          if (!moments.length) return
+          keepCaptions(d, () => assembleAutoEdit(d, { moments }, store.getState().assets))
         })
         break
       }

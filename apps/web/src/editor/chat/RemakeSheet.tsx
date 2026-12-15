@@ -10,10 +10,9 @@ import { api } from '@/api/index.ts'
 import { qk } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
-import { SegmentedControl } from '@/components/SegmentedControl.tsx'
+import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { Chips } from '../panels/ui.tsx'
-import { TARGETS, type TargetSeconds } from '../panels/ai/autoedit/flow.ts'
 import { queueAutoEdit } from '../panels/ai/autoedit/session.ts'
 import { VIBES } from '../panels/ai/autoedit/style.ts'
 
@@ -36,14 +35,14 @@ export function RemakeSheet({
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [vibe, setVibe] = useState<string>(VIBES[1]?.id ?? 'energetic')
-  const [target, setTarget] = useState<string>('30')
+  const [target, setTarget] = useState(15)
   const [busy, setBusy] = useState(false)
 
   const go = async () => {
     setBusy(true)
     try {
       const p = await api.remakeProject(projectId)
-      if (vibe !== 'none') queueAutoEdit(p.id, { target: Number(target) as TargetSeconds, vibe })
+      if (vibe !== 'none') queueAutoEdit(p.id, { target, vibe })
       void qc.invalidateQueries({ queryKey: qk.projects })
       onClose()
       void navigate(`/p/${p.id}`)
@@ -83,13 +82,7 @@ export function RemakeSheet({
         {vibe !== 'none' && (
           <div className="flex flex-col gap-2">
             <span className="text-overline text-muted">Length</span>
-            <SegmentedControl
-              label="Length"
-              size="sm"
-              options={TARGETS.map((t) => ({ value: String(t), label: `${t} s` }))}
-              value={target}
-              onChange={setTarget}
-            />
+            <LengthPicker value={target} onChange={setTarget} />
           </div>
         )}
       </div>

@@ -1,6 +1,6 @@
 /**
- * Audio tool, in three tabs: For you (one-tap Auto music and today's trending sounds),
- * Library (the royalty-free browser) and Mine (your uploads and a voiceover recorded on the
+ * Audio tool, in three tabs: Trending (the songs reels use today), Free songs (one-tap music
+ * for this reel and the royalty-free library, newest first) and Mine (your uploads and a voiceover recorded on the
  * device). New audio lands at the playhead; a voiceover lands where recording started, so it
  * lines up with the picture that was playing while it was spoken.
  */
@@ -232,15 +232,15 @@ function MineTab() {
   )
 }
 
-type AudioTab = 'foryou' | 'library' | 'mine'
+type AudioTab = 'trending' | 'library' | 'mine'
 const AUDIO_TABS = [
-  { id: 'foryou', label: 'For you' },
-  { id: 'library', label: 'Library' },
+  { id: 'trending', label: 'Trending' },
+  { id: 'library', label: 'Free songs' },
   { id: 'mine', label: 'Mine' },
 ] as const
 
 /** The tab last used in this session (reopening the sheet returns to it). */
-let lastTab: AudioTab = 'foryou'
+let lastTab: AudioTab = 'trending'
 
 export function AudioPanel() {
   const [tab, setTab] = useState<AudioTab>(lastTab)
@@ -256,13 +256,13 @@ export function AudioPanel() {
         }}
         className="-mt-2"
       />
-      {tab === 'foryou' ? (
+      {tab === 'trending' ? (
+        <TrendingSounds />
+      ) : tab === 'library' ? (
         <>
           <AutoMusicSection />
-          <TrendingSounds />
+          <MusicLibrarySection />
         </>
-      ) : tab === 'library' ? (
-        <MusicLibrarySection />
       ) : (
         <MineTab />
       )}

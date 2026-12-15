@@ -13,11 +13,12 @@ core insertMusicClip    ─► trim to reel, enter at chorus, fades, beat marker
 
 ## 1. Royalty-free library
 
-| Source              | Needs                                          | Catalogue / licences kept                    | Limits we respect                                            |
-| ------------------- | ---------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
-| Openverse (default) | nothing                                        | Jamendo, ccMixter, Wikimedia… · CC0, PDM, BY | anonymous 20 req/min, 200/day: 1 request per 4 s, 24 h cache |
-| ccMixter (default)  | nothing                                        | CC BY remixes/instrumentals, tagged BPM      | 1 request per second                                         |
-| Jamendo (optional)  | free client id (`REELFORGE_JAMENDO_CLIENT_ID`) | CC0/BY with downloads allowed                | 2 requests per second                                        |
+| Source                | Needs                                          | Catalogue / licences kept                    | Limits we respect                                            |
+| --------------------- | ---------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
+| Openverse (default)   | nothing                                        | Jamendo, ccMixter, Wikimedia… · CC0, PDM, BY | anonymous 20 req/min, 200/day: 1 request per 4 s, 24 h cache |
+| Audius (default)      | nothing                                        | this week's most played CC BY / CC0 uploads  | charts read twice a day, 4 requests per second               |
+| Incompetech (default) | nothing                                        | Kevin MacLeod, CC BY 4.0 instrumentals       | one list twice a day                                         |
+| Jamendo (optional)    | free client id (`REELFORGE_JAMENDO_CLIENT_ID`) | CC0/BY with downloads allowed                | 2 requests per second                                        |
 
 Policy (`licence.ts`): CC0, Public Domain Mark and CC BY are accepted. **NC** (forbids
 sponsored/monetised posts), **ND** (syncing is an adaptation) and **SA** (the reel would have to

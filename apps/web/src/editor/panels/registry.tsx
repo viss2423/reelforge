@@ -149,7 +149,7 @@ const DEFS: Readonly<Record<PanelId, PanelDef>> = {
     render: () => <LookPanel kind="filters" />,
   },
   [ROOT_PANEL.templates]: { title: 'Templates', snap: TALL, render: () => <TemplatesPanel /> },
-  [ROOT_PANEL.ai]: { title: 'AI', snap: TALL, render: () => <AiPanel /> },
+  [ROOT_PANEL.ai]: { title: 'AI tools', snap: TALL, render: () => <AiPanel /> },
   [ROOT_PANEL.canvas]: {
     title: 'Canvas',
     snap: TALL,

@@ -17,7 +17,10 @@ import {
   assembleAutoEdit,
   beatEnergy,
   hashSeed,
+  keepToPicture,
+  meetGoal,
   OpError,
+  reelLength,
   type EditStyleId,
   type Asset,
   type AutoEditPlan,
@@ -60,8 +63,10 @@ const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
 const MUSIC_BUDGET_MS = 8_000
 
-export const TARGETS = [15, 30, 60] as const
-export type TargetSeconds = (typeof TARGETS)[number]
+/** Lengths offered first; any other length can be typed. */
+export const TARGETS = [5, 10, 15] as const
+export const LONG_TARGETS = [30, 45, 60, 90] as const
+export type TargetSeconds = number
 
 export interface AutoEditOptions {
   target: TargetSeconds
@@ -423,14 +428,24 @@ export const planAutoEdit = async (
               },
               signal,
             )
-        const track = mo.track ?? tracks[0]
+        // A song that will not download gives way to the next match.
+        let track = mo.track ?? tracks[0]
+        let imported: Awaited<ReturnType<MusicPort['import']>> | undefined
+        for (const t of mo.track ? [mo.track] : tracks.slice(0, 3)) {
+          try {
+            // The host picks the song's best section (hook / chorus / drop) for this length.
+            imported = await deps.music.import(t, signal, target)
+            track = t
+            break
+          } catch (err) {
+            if (signal.aborted || t === (mo.track ?? tracks.slice(0, 3).at(-1))) throw err
+          }
+        }
         musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
           0,
           5,
         )
-        if (track) {
-          // The host picks the song's best section (hook / chorus / drop) for this length.
-          const imported = await deps.music.import(track, signal, target)
+        if (track && imported) {
           let asset = imported.asset
           if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
           assets[asset.id] = asset
@@ -583,6 +598,24 @@ export const planAutoEdit = async (
 
 export const AUTO_EDIT_LABEL = 'Auto edit'
 
+/**
+ * The plan on the timeline, exactly as long as asked when the footage allows ("10 s" is
+ * 10.0, not the last beat before it). Speech is only ever cut short, never padded out.
+ */
+export const assembleToLength = (
+  d: Project,
+  plan: AutoEditPlan,
+  assets: Readonly<Record<string, Asset>>,
+): AutoEditStats => {
+  const stats = assembleAutoEdit(d, plan, assets)
+  const target = plan.creative?.target
+  if (target)
+    keepToPicture(d, assets, () => {
+      meetGoal(d, { seconds: target / SEC, atMost: !!plan.captions }, assets)
+    })
+  return { ...stats, duration: reelLength(d) }
+}
+
 /** Applies one variant as a single undo step. */
 export const applyAutoEdit = (
   store: EditorStoreApi,
@@ -591,7 +624,7 @@ export const applyAutoEdit = (
 ): AutoEditStats =>
   store.getState().dispatch(AUTO_EDIT_LABEL, (d: Project) => {
     const assets = { ...result.assets, ...store.getState().assets }
-    const stats = assembleAutoEdit(d, variant.plan, assets)
+    const stats = assembleToLength(d, variant.plan, assets)
     const clean = new Set(result.cleanVoice ?? [])
     if (clean.size)
       for (const t of d.tracks)

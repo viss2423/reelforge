@@ -1,5 +1,5 @@
 /**
- * Live smoke test against the real catalogues (Openverse, ccMixter): opt in with
+ * Live smoke test against the real catalogues (Audius, Incompetech, Openverse): opt in with
  * RF_MUSIC_LIVE=1. Prints suggestion latency cold vs cached (the numbers in README.md).
  * Never runs in CI by default: no network in tests, and the APIs' anonymous quotas are small.
  */

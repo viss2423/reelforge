@@ -585,8 +585,8 @@ preview stats: ${JSON.stringify(await stats())}`)
         b.getAttribute('aria-label'),
       )
       return (
-        !!document.querySelector('[aria-label="Auto edit"]') &&
-        !!document.querySelector('[aria-label="Ask to edit"]') &&
+        !!document.querySelector('[data-testid="chat-tool-auto-edit"]') &&
+        !!document.querySelector('[data-testid="chat-input"]') &&
         labels.includes('Auto captions') &&
         labels.includes('Remove silences')
       )
@@ -644,7 +644,7 @@ preview stats: ${JSON.stringify(await stats())}`)
   test('auto edit this project with the local LLM, variants to choose from', async () => {
     test.setTimeout(300_000)
     await openTool('ai')
-    await tapText('Auto edit my clips')
+    await tapText('Edit my reel')
     const t0 = Date.now()
     const outcome = await tab.waitFor<string>(
       'auto edit variants',

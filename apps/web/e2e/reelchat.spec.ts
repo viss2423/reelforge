@@ -9,7 +9,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { Asset, Project, sec, textSpans, type ChatMessage } from '@reelforge/core'
-import { dockTool } from './dock.ts'
+import { openAiChat, autoEditClips } from './dock.ts'
 
 const PROJECT_ID = 'chat-e2e'
 const NEW_ID = 'chat-new'
@@ -201,12 +201,6 @@ const mainOf = (p: Project | undefined) => p?.tracks.find((t) => t.kind === 'mai
 
 test.use({ serviceWorkers: 'block' })
 
-const openChatFromAskBar = async (page: Page) => {
-  await dockTool(page, 'ai').click()
-  await page.getByTestId('ask-open-chat').click()
-  await expect(page.getByTestId('reel-chat')).toBeVisible()
-}
-
 test.describe('Reel chat', () => {
   test('"make it more cinematic" → visible changes → Undo → history survives a reload', async ({
     page,
@@ -217,7 +211,7 @@ test.describe('Reel chat', () => {
     })
     await page.goto(`/p/${PROJECT_ID}`)
     await expect(page.getByTestId('editor')).toBeVisible()
-    await openChatFromAskBar(page)
+    await openAiChat(page)
 
     await page.getByTestId('chat-input').fill('make it more cinematic')
     await page.getByTestId('chat-send').click()
@@ -245,7 +239,7 @@ test.describe('Reel chat', () => {
 
     await page.reload()
     await expect(page.getByTestId('editor')).toBeVisible()
-    await openChatFromAskBar(page)
+    await openAiChat(page)
     await expect(page.getByTestId('chat-user')).toHaveText('make it more cinematic')
     await expect(page.getByTestId('chat-reply').getByTestId('chat-undone')).toBeVisible()
   })
@@ -256,8 +250,9 @@ test.describe('Reel chat', () => {
       assets: [video('a1'), video('a2')],
     })
     await page.goto(`/p/${PROJECT_ID}`)
-    await openChatFromAskBar(page)
-    await page.getByRole('button', { name: 'Brighter' }).click()
+    await openAiChat(page)
+    await page.getByTestId('chat-input').fill('brighter')
+    await page.getByTestId('chat-send').click()
     await expect(page.getByTestId('chat-reply').last()).toContainText(/brighter/i)
     await expect
       .poll(
@@ -299,10 +294,12 @@ test.describe('Reel chat', () => {
       ],
     })
     await page.goto(`/p/${PROJECT_ID}`)
-    await dockTool(page, 'ai').click()
-    await page.getByRole('button', { name: 'Auto edit my clips' }).click()
+    await autoEditClips(page)
     const bar = page.getByTestId('autoedit-result')
     await expect(bar).toBeVisible({ timeout: 30_000 })
+    // The chat is open already; with it closed, the bar leads back to it.
+    await expect(bar.getByTestId('autoedit-chat')).toHaveCount(0)
+    await page.getByRole('button', { name: /^(Close chat|Back to properties)$/ }).click()
     await bar.getByTestId('autoedit-chat').click()
     await expect(page.getByTestId('reel-chat')).toBeVisible()
 
@@ -329,6 +326,103 @@ test.describe('Reel chat', () => {
 
     await page.getByTestId('chat-reply').last().getByTestId('chat-undo').click()
     await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Goa diaries'])
+  })
+})
+
+test.describe('AI mode', () => {
+  test.use({ storageState: { cookies: [], origins: [] } })
+
+  const open = async (page: Page, ids: string[]) => {
+    const mock = await mockApi(page, {
+      projects: { [PROJECT_ID]: project(PROJECT_ID, ids) },
+      assets: ids.map((id) => video(id)),
+    })
+    await page.goto(`/p/${PROJECT_ID}`)
+    await expect(page.getByTestId('reel-chat')).toBeVisible()
+    return mock
+  }
+  const total = (mock: Mock) =>
+    mainOf(lastSave(mock)).reduce((n, c) => n + c.duration, 0) / 1_000_000
+
+  test('is what opens first: preview, shots and chat, with Pro one tap away and remembered', async ({
+    page,
+  }) => {
+    await open(page, ['a1', 'a2'])
+    await expect(page.getByTestId('shot-strip').getByRole('button')).toHaveCount(2)
+    await expect(page.getByTestId('timeline')).toHaveCount(0)
+    await expect(page.getByRole('toolbar', { name: 'Tools' })).toHaveCount(0)
+    await page.getByRole('radio', { name: 'Pro' }).click()
+    await expect(page.getByTestId('timeline')).toBeVisible()
+    await page.reload()
+    await expect(page.getByTestId('timeline')).toBeVisible()
+    await page.getByRole('radio', { name: 'AI' }).click()
+    await expect(page.getByTestId('timeline')).toHaveCount(0)
+    await expect(page.getByTestId('reel-chat')).toBeVisible()
+  })
+
+  test('Length: one tap for 5 s, any length typed in, and exactly that long', async ({ page }) => {
+    const mock = await open(page, ['a1', 'a2'])
+    await page.getByTestId('chat-tool-length').click()
+    const tray = page.getByTestId('chat-tray')
+    await tray.getByRole('radio', { name: '5 s', exact: true }).click()
+    await tray.getByTestId('length-apply').click()
+    await expect(tray).toHaveCount(0)
+    await expect.poll(() => total(mock), { timeout: 20_000 }).toBeCloseTo(5, 2)
+
+    await page.getByTestId('chat-tool-length').click()
+    await tray.getByRole('radio', { name: 'Custom' }).click()
+    await tray.getByTestId('length-custom').fill('0')
+    await expect(tray.getByRole('alert')).toContainText('1 to 180 seconds')
+    await tray.getByTestId('length-custom').fill('3.5')
+    await tray.getByTestId('length-apply').click()
+    await expect.poll(() => total(mock), { timeout: 20_000 }).toBeCloseTo(3.5, 2)
+
+    await page.getByTestId('chat-reply').last().getByTestId('chat-undo').click()
+    await expect.poll(() => total(mock), { timeout: 20_000 }).toBeCloseTo(5, 2)
+  })
+
+  test('a picked shot is what the next message is about', async ({ page }) => {
+    const mock = await open(page, ['a1', 'a2'])
+    const second = page.getByTestId('shot-strip').getByRole('button').nth(1)
+    await second.click()
+    await expect(second).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('chat-input')).toHaveAttribute(
+      'placeholder',
+      'What about this clip?',
+    )
+    await page.getByTestId('chat-input').fill('mute this clip')
+    await page.getByTestId('chat-input').press('Enter')
+    await expect
+      .poll(() => mainOf(lastSave(mock)).map((c) => 'audio' in c && c.audio.muted), {
+        timeout: 20_000,
+      })
+      .toEqual([false, true])
+    await second.click()
+    await expect(second).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('Auto edit, then every shortcut opens its tool and leads back to the chat', async ({
+    page,
+  }) => {
+    const mock = await open(page, ['a1', 'a2'])
+    await page.getByRole('button', { name: 'Edit my reel' }).click()
+    await expect.poll(() => mock.jobKinds, { timeout: 30_000 }).toContain('highlights')
+    await expect.poll(() => mainOf(lastSave(mock)).length, { timeout: 30_000 }).toBeGreaterThan(0)
+    for (const tool of ['music', 'tools']) {
+      await page.getByTestId(`chat-tool-${tool}`).click()
+      await expect(page.getByTestId('reel-chat')).toBeHidden()
+      await page.getByRole('button', { name: /^(Back to chat|Close panel)$/ }).click()
+      await expect(page.getByTestId('reel-chat')).toBeVisible()
+    }
+    await page.getByTestId('chat-add').click()
+    await expect(page.getByRole('region', { name: 'Media' })).toBeVisible()
+  })
+
+  test('an empty reel asks for clips first', async ({ page }) => {
+    await open(page, [])
+    await page.getByTestId('chat-add-first').click()
+    await expect(page.getByRole('region', { name: 'Media' })).toBeVisible()
+    await expect(page.getByTestId('chat-tool-length')).toBeDisabled()
   })
 })
 
@@ -372,9 +466,14 @@ test.describe('Reuse media across reels', () => {
     await expect(page).toHaveURL(new RegExp(`/p/${NEW_ID}`))
     await expect.poll(() => mock.jobKinds, { timeout: 30_000 }).toContain('highlights')
     await expect
-      .poll(() => mainOf(lastSave(mock, NEW_ID)).map((c) => ('assetId' in c ? c.assetId : '')), {
-        timeout: 30_000,
-      })
+      .poll(
+        () =>
+          mainOf(lastSave(mock, NEW_ID))
+            .map((c) => ('assetId' in c ? c.assetId : ''))
+            // A long moment may be two cuts of the same clip.
+            .filter((id, i, all) => id !== all[i - 1]),
+        { timeout: 30_000 },
+      )
       .toEqual(['a2', 'a1'])
     expect(mock.uploads).toEqual([])
   })

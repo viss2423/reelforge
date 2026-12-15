@@ -111,8 +111,9 @@ export function placeText(
   args: TextArgs & { duration: Us },
   opts: { mode: 'replace' | 'avoid'; minDuration?: Us; latest?: Us },
 ): TextClip | undefined {
-  let at = Math.max(0, args.at)
-  let duration = args.duration
+  // Callers work out windows from shares of the reel: times are whole microseconds.
+  let at = Math.round(Math.max(0, args.at))
+  let duration = Math.round(args.duration)
   if (opts.mode === 'replace') clearTextWindow(p, at, at + duration)
   else {
     const min = Math.max(minClipDuration(p.settings.fps), opts.minDuration ?? duration)
