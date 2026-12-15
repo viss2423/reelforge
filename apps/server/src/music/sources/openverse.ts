@@ -35,6 +35,14 @@ const Response = z.object({ results: z.array(z.unknown()) })
 /** Shortest track worth offering as a reel bed. */
 const MIN_DURATION_MS = 15_000
 
+/** Titles arrive with HTML entities ("Salt &amp; Light"). */
+const plain = (t: string): string =>
+  t
+    .replaceAll('&amp;', '&')
+    .replaceAll('&quot;', '"')
+    .replaceAll(/&#0?39;|&apos;/g, "'")
+    .trim()
+
 export const mapOpenverse = (raw: unknown): SourceTrack | undefined => {
   const r = Result.safeParse(raw)
   if (!r.success) return undefined
@@ -48,7 +56,7 @@ export const mapOpenverse = (raw: unknown): SourceTrack | undefined => {
   )
   if (!licence) return undefined
   const tags = (v.tags ?? []).map((t) => t.name.toLowerCase())
-  const title = v.title?.trim() || 'Untitled'
+  const title = plain(v.title ?? '') || 'Untitled'
   const artist = v.creator?.trim() ?? ''
   const pageUrl = v.foreign_landing_url ?? undefined
   return {

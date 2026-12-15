@@ -5,6 +5,8 @@
  */
 import {
   musicSyncOptions,
+  reelLength,
+  settleLength,
   syncToBeats,
   type MusicMood,
   type MusicSuggestRequest,
@@ -122,7 +124,10 @@ export const matchCutsToSound = (
     edit(
       'Match cuts to sound',
       (d: Project) => {
+        const was = reelLength(d)
         syncToBeats(d, beats, musicSyncOptions(2, beats, downbeats))
+        // On the beat, and still as long as it was.
+        settleLength(d, was, store.getState().assets)
         return true
       },
       { store },

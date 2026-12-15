@@ -10,7 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DataPaths } from './contracts.ts'
 import type { TrendsConfig } from './trends/service.ts'
-import { parseRegions, type RegionWeight } from './trends/sources/regions.ts'
+import { parseRegions, regionsFor, type RegionWeight } from './trends/sources/regions.ts'
 import pkg from '../package.json' with { type: 'json' }
 
 /** Server version reported by /api/health, the WebSocket hello and the startup banner. */
@@ -171,6 +171,7 @@ const trendRegions = (env: NodeJS.ProcessEnv): RegionWeight[] => {
   const list = pick(env, 'TRENDS_REGIONS')
   const one = pick(env, 'TRENDS_REGION')
   if (!list && one) return parseRegions(one.toUpperCase().slice(0, 2))
+  if (!list) return regionsFor(Intl.DateTimeFormat().resolvedOptions().timeZone)
   return parseRegions(list)
 }
 

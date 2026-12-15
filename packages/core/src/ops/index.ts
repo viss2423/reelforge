@@ -277,6 +277,7 @@ export {
   retimeShots,
   cutOnBeat,
   fitShotsTo,
+  settleLength,
   scaleCaptions,
   setTransitions,
   stepTransitions,

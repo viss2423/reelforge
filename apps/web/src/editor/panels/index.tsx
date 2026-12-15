@@ -247,7 +247,7 @@ export const useKeyboardOpen = (): boolean => {
 }
 
 /** The open panel, docked between the preview and the tool rail (phones). */
-function DockedPanel({ panel }: { panel: string }) {
+export function DockedPanel({ panel }: { panel: string }) {
   const def = panelDef(panel)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   if (!def) return null

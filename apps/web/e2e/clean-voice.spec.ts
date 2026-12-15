@@ -4,6 +4,7 @@
  * rendering, so no job runs. The switch turns `audio.cleanVoice` on for every voice clip in
  * one step (read back from the autosave PUT) and off again.
  */
+import { openAiTools } from './dock.ts'
 import { expect, test, type Page } from '@playwright/test'
 import { Asset, Project, sec, type Clip } from '@reelforge/core'
 
@@ -99,7 +100,7 @@ test.describe('clean voice', () => {
     const saves = await mockApi(page)
     await page.goto(`/p/${PROJECT_ID}`)
     await expect(page.getByTestId('timeline')).toBeVisible()
-    await page.getByRole('toolbar', { name: 'Tools' }).locator('[data-tool="ai"]').click()
+    await openAiTools(page)
     await page.getByRole('button', { name: 'More tools' }).click()
     await page.getByRole('button', { name: 'Clean audio' }).click()
     const sw = page.getByRole('switch', { name: /Clean voice/ })

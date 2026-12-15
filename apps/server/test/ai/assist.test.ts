@@ -1,8 +1,8 @@
-/** Editing-assistant jobs: ask-to-edit planning, caption translation, shorts from a long video. */
+/** Editing-assistant jobs: chat plans, caption translation, shorts from a long video. */
 import { captionPhrases, translatedWords, Word, type Us } from '@reelforge/core'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createAssistJobs } from '../../src/ai/assist/jobs.ts'
-import { PLAN_SCHEMA, planEdit } from '../../src/ai/assist/plan.ts'
+import { DIRECTOR_SCHEMA, type DirectorPlan } from '../../src/ai/assist/director.ts'
 import { candidateWindows, computeShorts, pickShorts } from '../../src/ai/assist/shorts.ts'
 import {
   parseLines,
@@ -43,50 +43,54 @@ const talk = (sentences: string[], every: Us = 4 * S): Word[] => {
   return out
 }
 
-describe('ask to edit (planEdit)', () => {
-  const context = { duration: 40 * S, hasCaptions: false, hasMusic: true }
+describe('the director (chat plans)', () => {
+  const payload = {
+    mode: 'direct',
+    request: 'warmer and 8 seconds',
+    reel: 'Length 12 s, 6 clips',
+    history: [{ you: 'brighter', did: 'Brighter (every clip)' }],
+    filters: ['Golden'],
+  }
 
-  it('maps the model answer through the real operations, clamped', async () => {
+  it('gives the model the reel, the history and the pack names, and returns its steps', async () => {
     const { llm, calls } = fakeLlm(() => ({
-      actions: [
-        { op: 'length', number: 15, text: '' },
-        { op: 'captions', number: 0, text: '' },
-        { op: 'zoom', number: 70, text: '' },
+      think: ' 8 s, warmer ',
+      steps: [
+        { do: 'adjust', text: 'warmth', value: 25 },
+        { do: 'length', value: 8, text: 'exact' },
+        { do: 'translate', text: 'klingon' },
+        { do: 'make_coffee' },
       ],
+      reply: '',
+      cannot: '',
     }))
-    const r = await planEdit({ request: 'hazlo de quince segundos con subtítulos', context, llm })
-    expect(r.ranker).toBe('llm')
-    expect(r.actions).toEqual([
-      { op: 'length', seconds: 15 },
-      { op: 'captions' },
-      { op: 'zoom', intensity: 0.7 },
+    const job = createAssistJobs(() => llm).find((j) => j.kind === 'assistant')!
+    const { dir, cleanup } = makeTempDir('direct')
+    afterAll(cleanup)
+    const r = (await job.handler(
+      makeContext('assistant', payload, makePaths(dir), new MemoryStore()),
+    )) as DirectorPlan
+    expect(r.steps).toEqual([
+      { do: 'adjust', text: 'warmth', value: 25 },
+      { do: 'length', value: 8, text: 'exact' },
     ])
-    expect(calls[0]!.schema).toBe(PLAN_SCHEMA)
-    expect(calls[0]!.prompt).toContain('40.0 s, no captions, has music')
-    expect(r.model).toBe('fake.gguf')
+    expect(r).toMatchObject({ think: '8 s, warmer', ranker: 'llm', model: 'fake.gguf' })
+    expect(calls[0]!.schema).toBe(DIRECTOR_SCHEMA)
+    for (const part of ['Length 12 s, 6 clips', 'Creator: brighter', 'Golden', payload.request])
+      expect(calls[0]!.prompt).toContain(part)
   })
 
-  it('plain requests skip the model; nothing understood comes back empty', async () => {
-    const { llm, calls } = fakeLlm(() => ({ actions: [] }))
-    const kw = await planEdit({ request: 'remove silences', context, llm })
-    expect(kw).toMatchObject({ ranker: 'keywords', actions: [{ op: 'silences', pace: 'tight' }] })
-    expect(calls).toHaveLength(0)
-    const empty = await planEdit({ request: 'mach es schöner', context, llm })
-    // The model's "nothing fits" stands (a doubtful keyword reading is not used instead).
-    expect(empty).toMatchObject({ ranker: 'llm', actions: [] })
-    expect(calls).toHaveLength(1)
-    const doubtful = await planEdit({ request: "add captions but don't zoom", context, llm })
-    expect(doubtful).toMatchObject({ ranker: 'llm', actions: [] })
-    expect(calls).toHaveLength(2)
-    const broken = fakeLlm(() => ({}))
-    expect(
-      (await planEdit({ request: "add captions but don't zoom", context, llm: broken.llm })).ranker,
-    ).toBe('keywords')
-    const off = fakeLlm(() => ({}), false)
-    expect((await planEdit({ request: 'mach es schöner', context, llm: off.llm })).actions).toEqual(
-      [],
+  it('needs the model and a reel', async () => {
+    const { dir, cleanup } = makeTempDir('direct')
+    afterAll(cleanup)
+    const run = (llm: LlmPort, p: unknown) =>
+      createAssistJobs(() => llm)
+        .find((j) => j.kind === 'assistant')!
+        .handler(makeContext('assistant', p, makePaths(dir), new MemoryStore()))
+    await expect(run(fakeLlm(() => ({}), false).llm, payload)).rejects.toThrow(
+      /not installed|model/i,
     )
-    expect(off.calls).toHaveLength(0)
+    await expect(run(fakeLlm(() => ({})).llm, { request: 'hi' })).rejects.toThrow(/reel/i)
   })
 })
 

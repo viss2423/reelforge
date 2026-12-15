@@ -11,7 +11,6 @@ import { createPreviewEngine, type PreviewEngine } from '@/preview/index.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { MEDIA_PANEL } from '../layout.ts'
-import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { bindPreviewEngine, startFallbackClock } from './bindEngine.ts'
 import { fitAspect } from './fit.ts'
 import { packLookups } from './packLookups.ts'
@@ -153,17 +152,6 @@ function EmptyStage() {
       >
         <Plus size={20} strokeWidth={2} aria-hidden />
         Add clips
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          s().setActivePanel(ROOT_PANEL.ai)
-          s().setActiveTool('ai')
-        }}
-        aria-label="Or try Auto edit"
-        className="inline-flex h-11 items-center rounded-full px-4 text-small font-medium whitespace-nowrap text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
-      >
-        or try Auto edit
       </button>
     </div>
   )

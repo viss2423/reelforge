@@ -1,5 +1,14 @@
 /** Reel chat controller: intents → one undo step per turn, per-turn undo, follow-ups, music. */
-import { duplicateClip, sec, type ChatMessage, type MediaClip, type Project } from '@reelforge/core'
+import {
+  MusicSuggestRequest,
+  duplicateClip,
+  reelLength,
+  sec,
+  validateProject,
+  type ChatMessage,
+  type MediaClip,
+  type Project,
+} from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   activeTurns,
@@ -204,7 +213,7 @@ describe('reel chat', () => {
     await sendChat('trim the 2nd clip to 1 second', { llm: false }, deps)
     expect(main(store.getState().project).map((c) => c.duration)).toEqual([sec(2), sec(1)])
     expect(store.getState().history.undoLabel).toBe('Chat: trim the 2nd clip to 1 second')
-    expect(last().changes).toEqual(['Clip 2: 3 s → 1 s'])
+    expect(last().changes).toEqual(['Clip 2: 3 s → 1 s', 'Length 5 s → 3 s'])
 
     await sendChat('slow motion on the first clip', { llm: false }, deps)
     let clips = main(store.getState().project)
@@ -318,7 +327,47 @@ describe('reel chat', () => {
     )
     const audio = store.getState().project!.tracks.find((t) => t.kind === 'audio')!.clips
     expect(audio.map((c) => ('assetId' in c ? c.assetId : ''))).toEqual(['lib'])
-    expect(last().changes!.join(' ')).toMatch(/Night Drive.*royalty-free/)
+    expect(last().changes!.join(' ')).toMatch(/Night Drive/)
+  })
+
+  it('a reel that has had sixty songs still gets another one', async () => {
+    for (let i = 0; i < 60; i++)
+      store.getState().upsertAsset(
+        makeAsset({
+          id: `song${i}`,
+          kind: 'audio',
+          hasVideo: false,
+          createdAt: new Date(1e12 + i * 1000).toISOString(),
+          music: {
+            trackId: `t:${i}`,
+            source: 'test',
+            title: `Song ${i}`,
+            artist: '',
+            licence: { code: 'cc0', name: 'CC0 1.0', attributionRequired: false },
+          },
+        }),
+      )
+    const asked: string[][] = []
+    const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
+    const suggest = vi.fn<MusicPort['suggest']>(async (req) => {
+      const { exclude } = MusicSuggestRequest.parse(req)
+      asked.push(exclude)
+      return [...Array(60).keys()]
+        .map((i) => ({ id: `t:${i}`, title: `Song ${i}` }))
+        .filter((t) => !exclude.includes(t.id))
+    })
+    // The first one does not download.
+    const music: MusicPort = {
+      suggest,
+      import: async (t) => {
+        if (t.id === 't:0') throw new Error('gone')
+        return { asset: song }
+      },
+    }
+    await sendChat('change the music', { llm: false }, { ...deps, music })
+    expect(asked.map((x) => x.length)).toEqual([60, 8])
+    expect(asked[1]).toContain('t:59')
+    expect(last().changes!.join(' ')).toMatch(/Song 1/)
   })
 
   it('unknown requests without the model get a helpful answer and change nothing', async () => {
@@ -329,19 +378,27 @@ describe('reel chat', () => {
   })
 
   describe('routing between the keywords and the model', () => {
-    /** Host whose assistant job answers `intents`; records the requests it saw. */
-    const modelHost = (intents: unknown[], ranker?: 'llm') => {
+    /** Host whose director answers with `steps`; records the requests it saw. */
+    const modelHost = (steps: unknown[], say: { reply?: string; cannot?: string } = {}) => {
       const asked: string[] = []
       const jobs: ChatDeps['jobs'] = {
         api: {
           createJob: async (input: JobInput) => {
+            if (input.kind === 'transcribe')
+              return makeJob({
+                id: 'j2',
+                kind: input.kind,
+                status: 'done',
+                progress: 1,
+                result: { language: 'en', words: [] },
+              })
             asked.push(String((input.payload as { request?: unknown }).request))
             return makeJob({
               id: 'j1',
               kind: input.kind,
               status: 'done',
               progress: 1,
-              result: { intents, ...(ranker ? { ranker } : {}) },
+              result: { think: '', steps, reply: '', cannot: '', ...say, ranker: 'llm' },
             })
           },
           job: async (id: string) => makeJob({ id, status: 'running' }),
@@ -354,35 +411,33 @@ describe('reel chat', () => {
     }
 
     it('plain asks never wait for the model', async () => {
-      const m = modelHost([{ kind: 'brightness', amount: -1 }])
+      const m = modelHost([{ do: 'adjust', text: 'exposure', value: -20 }])
       await sendChat('brighter', { llm: true }, { ...deps, jobs: m.jobs })
       expect(m.asked).toEqual([])
       expect(last().changes!.join(' ')).toMatch(/bright/i)
     })
 
     it('a negation sends the request to the model, whose reading wins', async () => {
-      const m = modelHost([{ kind: 'brightness', amount: 1 }])
+      const m = modelHost([{ do: 'adjust', text: 'exposure', value: 20 }])
       await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
       expect(m.asked).toEqual(["brighter but don't add captions"])
       expect(suggestNoMusic).not.toHaveBeenCalled()
       expect(last().error).toBeFalsy()
     })
 
-    it('falls back to the keyword reading when the model finds nothing', async () => {
+    it('an empty answer runs what the keywords read for certain, never a doubtful reading', async () => {
       const m = modelHost([])
-      await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
+      await sendChat('slow mo the 2nd clip', { llm: true }, { ...deps, jobs: m.jobs })
       expect(m.asked).toHaveLength(1)
-      expect(last().error).toBeFalsy()
-      expect(last().changes!.join(' ')).toMatch(/bright/i)
+      expect(main(store.getState().project)[1]!.speed).toBe(0.5)
+      const before = store.getState().project
+      await sendChat("brighter but don't add captions", { llm: true }, { ...deps, jobs: m.jobs })
+      expect(last().error).toBe(true)
+      expect(store.getState().project).toBe(before)
     })
 
-    it('plain clip asks run from the keywords; free phrasing gets clip intents from the model', async () => {
-      const plain = modelHost([])
-      await sendChat('slow mo the 2nd clip', { llm: true }, { ...deps, jobs: plain.jobs })
-      expect(plain.asked).toEqual([])
-      expect(main(store.getState().project)[1]!.speed).toBe(0.5)
-
-      const m = modelHost([{ kind: 'clipMute', index: 1 }])
+    it('free phrasing gets clip steps from the model', async () => {
+      const m = modelHost([{ do: 'clip_volume', clips: [1], value: 0 }])
       await sendChat(
         'the opening shot has awful sound, turn it off',
         { llm: true },
@@ -393,15 +448,33 @@ describe('reel chat', () => {
       expect(last().changes).toEqual(['Muted clip 1'])
     })
 
-    it('says where an ask chat cannot do is done, and changes nothing', async () => {
-      const m = modelHost([], 'llm')
+    it('passes on what it cannot do, and changes nothing', async () => {
+      const m = modelHost([], { cannot: 'Posting to Instagram is done from Export.' })
       const before = store.getState().project
-      await sendChat('make the captions yellow', { llm: true }, { ...deps, jobs: m.jobs })
-      // Not read as "add captions": the model decides, and finds nothing it can do.
-      expect(m.asked).toEqual(['make the captions yellow'])
+      await sendChat('post it to my insta for me', { llm: true }, { ...deps, jobs: m.jobs })
       expect(store.getState().project).toBe(before)
-      expect(last()).toMatchObject({ error: true })
-      expect(last().text).toMatch(/can’t change fonts or text colours yet; the Captions panel/)
+      expect(last().text).toBe('Posting to Instagram is done from Export.')
+    })
+
+    it('does every part of a long request in one undo step', async () => {
+      const m = modelHost([
+        { do: 'remove', clips: [1] },
+        { do: 'length', value: 2, text: 'exact' },
+        { do: 'add_text', text: 'the end', place: 'end' },
+        { do: 'adjust', text: 'warmth', value: 20 },
+      ])
+      const before = store.getState().project!
+      await sendChat(
+        'drop the first one, two seconds total, say the end, warmer',
+        { llm: true },
+        { ...deps, jobs: m.jobs },
+      )
+      const p = store.getState().project!
+      expect(main(p).map((c) => c.id)).toEqual(['v2'])
+      expect(reelLength(p)).toBe(sec(2))
+      expect(validateProject(p, store.getState().assets)).toEqual([])
+      undoTurn(last().id, { ...deps, jobs: m.jobs })
+      expect(store.getState().project!.tracks).toEqual(before.tracks)
     })
 
     it('points at the AI tool when chat cannot do it', async () => {

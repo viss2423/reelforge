@@ -10,7 +10,12 @@ export type EditAction =
    * Cut the reel down to about `seconds`: its best moments, or with `keepAll` every shot,
    * each one shorter ("under 5 seconds but don't cut any images").
    */
-  | { op: 'length'; seconds: number; keepAll?: boolean }
+  | {
+      op: 'length'
+      seconds: number
+      keepAll?: boolean
+      /** The most it may be. */ atMost?: boolean
+    }
   | { op: 'captions' }
   | { op: 'silences'; pace: 'natural' | 'tight' | 'fast' }
   | { op: 'fillers' }
@@ -109,11 +114,12 @@ export function normalizeActions(raw: unknown): EditAction[] {
     let a: EditAction | undefined
     switch (o.op) {
       case 'length':
-        if (Number.isFinite(num) && num >= 3)
+        if (Number.isFinite(num) && num >= 1)
           a = {
             op: 'length',
-            seconds: clamp(Math.round(num), 5, 180),
+            seconds: clamp(Math.round(num * 10) / 10, 1, 180),
             ...(o.keepAll === true ? { keepAll: true } : {}),
+            ...(o.atMost === true ? { atMost: true } : {}),
           }
         break
       case 'silences':
@@ -230,9 +236,9 @@ const secondsIn = (q: string): number | undefined => {
   return undefined
 }
 
-/** Seconds at one end of the reel ("the first 2 secs", "3 seconds off the end"). */
+/** Seconds taken off somewhere ("the first 2 secs", "2 seconds off clip 3", "pehle 2 second"). */
 export const EDGE_SECONDS =
-  /\b(first|last|final|opening|beginning|end|start)\b[^,.]*?\b\d+(\.\d+)? ?(s|secs?|seconds?)\b|\b\d+(\.\d+)? ?(s|secs?|seconds?) (off|from) (the )?(very )?(start|beginning|end|front|back|top)\b/
+  /\b(first|last|final|opening|beginning|end|start|pehle|pehla|aakhri)\b[^,.]*?\b\d+(\.\d+)? ?(s|secs?|seconds?)\b|\b\d+(\.\d+)? ?(s|secs?|seconds?) (off|from)\b/
 
 /** Comparative speed words: the change is relative to the speed now. */
 const FASTER =

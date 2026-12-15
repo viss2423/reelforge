@@ -4,24 +4,24 @@
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
 import { spokenLanguage } from '@reelforge/core'
-import { ClipboardCopy, Clapperboard, Info, Plus, Shuffle } from 'lucide-react'
+import { ClipboardCopy, Info, Plus, Shuffle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
-import { SegmentedControl } from '@/components/SegmentedControl.tsx'
+import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { Chips } from '../ui.tsx'
-import { TARGETS, type TargetSeconds } from './autoedit/flow.ts'
 import { startAutoEdit, switchVariant, tryAnother, useAutoEditSession } from './autoedit/session.ts'
 import { VIBES, vibeById } from './autoedit/style.ts'
 import { insertHookText, useCopyResult } from './llmtools.ts'
 import { useAiTask } from './tasks.ts'
 import { AutoEditFollowUps } from '../../chat/AutoEditResult.tsx'
 
-const TARGET_OPTIONS = TARGETS.map((t) => ({ value: String(t), label: `${t} s` }))
+/** The last choice, kept while the app is open ("again, but 5 s"). */
+const autoEditChoice = { seconds: 15, vibe: VIBES[0]!.id as string }
 const VIBE_OPTIONS = VIBES.map((v) => ({ value: v.id, label: v.label }))
 
 /** Whether the host has the language model (undefined while loading). */
@@ -115,8 +115,8 @@ function TrendingSoundCard() {
   )
 }
 
-/** Auto edit at the top of the AI panel: length, vibe and one button. */
-export function AutoEditHero() {
+/** Auto edit, in the chat: length, style and one button. */
+export function AutoEditCard({ onStart }: { onStart?: () => void }) {
   const packs = usePacksData()
   const llm = useLlmInstalled()
   const cleanVoice = useCleanVoiceInstalled()
@@ -126,25 +126,12 @@ export function AutoEditHero() {
   }, [llm])
   const language = useEditor((s) => spokenLanguage(s.project))
   const running = useAiTask('autoedit')?.status === 'running'
-  const [target, setTarget] = useState<string>('30')
-  const [vibe, setVibe] = useState<string>(VIBES[0]!.id)
+  const [target, setTarget] = useState(autoEditChoice.seconds)
+  const [vibe, setVibe] = useState<string>(autoEditChoice.vibe)
   const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
-    <section aria-label="Auto edit" className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-3">
-      <div className="flex items-center gap-3">
-        <Clapperboard size={20} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
-        <div className="flex min-w-0 flex-col">
-          <h3 className="text-headline">Auto edit</h3>
-          <p className="truncate text-small text-muted">Your clips, cut to the beat · ~30 s</p>
-        </div>
-      </div>
-      <SegmentedControl
-        label="Length"
-        size="sm"
-        options={TARGET_OPTIONS}
-        value={target}
-        onChange={setTarget}
-      />
+    <section aria-label="Auto edit" className="flex flex-col gap-3">
+      <LengthPicker value={target} onChange={setTarget} />
       <Chips label="Style" options={VIBE_OPTIONS} value={vibe} onChange={setVibe} />
       <Button
         variant="primary"
@@ -152,9 +139,12 @@ export function AutoEditHero() {
         block
         data-autoedit-start
         loading={running}
-        onClick={() =>
+        onClick={() => {
+          autoEditChoice.seconds = target
+          autoEditChoice.vibe = vibe
+          onStart?.()
           startAutoEdit({
-            target: Number(target) as TargetSeconds,
+            target,
             vibe,
             language,
             llm: llm === true,
@@ -162,9 +152,9 @@ export function AutoEditHero() {
             ...(cleanVoice ? { cleanVoice: true } : {}),
             ...(packs ? { packs } : {}),
           })
-        }
+        }}
       >
-        Auto edit my clips
+        Edit my reel
       </Button>
       <Variants />
       {hasSession && (

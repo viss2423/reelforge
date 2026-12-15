@@ -1,10 +1,12 @@
 /**
  * Pro AI tools against the REAL core ops with a faked host: Auto zoom, caption translation,
- * shorts, Ask to edit (keyword and model plans, one undo step), cover save/render and the
+ * shorts, edit steps (one undo step), cover save/render and the
  * transcript cut helpers the panel uses. Every resulting project must validate.
  */
 import {
   fillerCutRanges,
+  keepToPicture,
+  parseEditRequest,
   removeTimelineRanges,
   sec,
   validateProject,
@@ -21,10 +23,9 @@ import { DEFAULT_CAPTION_STYLE } from '@/editor/panels/ai/launch.ts'
 import {
   openShortAsProject,
   orderActions,
-  readPlan,
+  prepareSteps,
   readShorts,
   shortsResults,
-  startAsk,
   startAutoZoom,
   startShorts,
   startTranslate,
@@ -241,8 +242,34 @@ describe('shorts', () => {
   })
 })
 
-describe('ask to edit', () => {
-  it('orders the steps cuts first and re-validates the host plan', () => {
+/** What the chat does with plain edit asks: prepare every step, then apply them as one. */
+const ask = async (request: string) => {
+  tasks.start('magic', 'Steps', async (ctx) => {
+    const steps = await prepareSteps(ctx, orderActions(parseEditRequest(request)), {
+      request,
+      llm: true,
+    })
+    return {
+      kind: 'review',
+      summary: `${steps.length}`,
+      apply: () => {
+        ctx.store.getState().dispatch('Steps', (d) => {
+          keepToPicture(d, ctx.store.getState().assets, () => {
+            for (const step of steps) step(d)
+          })
+        })
+        return 'done'
+      },
+    }
+  })
+  const t = await settle('magic')
+  expect(t?.error).toBeUndefined()
+  tasks.apply('magic')
+  valid()
+}
+
+describe('edit steps', () => {
+  it('orders the steps cuts first', () => {
     expect(
       orderActions([
         { op: 'zoom', intensity: 0.5 },
@@ -250,38 +277,18 @@ describe('ask to edit', () => {
         { op: 'length', seconds: 15 },
       ]).map((a) => a.op),
     ).toEqual(['length', 'captions', 'zoom'])
-    expect(
-      readPlan({
-        ranker: 'llm',
-        actions: [
-          { op: 'zoom', intensity: 0.7 },
-          { op: 'nuke' },
-          { op: 'translate', language: 'de' },
-        ],
-      }),
-    ).toEqual({
-      ranker: 'llm',
-      actions: [
-        { op: 'zoom', intensity: 0.7 },
-        { op: 'translate', language: 'de' },
-      ],
-    })
   })
 
-  it('without a model: keyword plan → review → one undo step for every step', async () => {
+  it('several steps are one undo step', async () => {
     const h = host({
       silence: () => ({ ranges: [{ start: sec(0.5), end: sec(1) }] }),
       transcribe: () => TRANSCRIPT,
     })
     tasks = createAiTasks({ store, jobs: h.deps })
     const before = project()
-    startAsk({ request: 'remove silences and add captions', llm: false }, tasks)
-    const t = await settle('assist')
-    expect(t?.status).toBe('review')
-    expect(t?.review?.detail).toBe('1. Remove silences (tight)\n2. Add captions')
+    await ask('remove silences and add captions')
     expect(h.calls.some((c) => c.kind === 'assistant')).toBe(false)
-    tasks.apply('assist')
-    expect(s().history.undoLabel).toBe('Ask: remove silences and add captions')
+    expect(s().history.undoLabel).toBe('Steps')
     expect(project().captions?.words.length).toBeGreaterThan(0)
     expect(mainClips().reduce((n, c) => n + c.duration, 0)).toBeLessThan(sec(5))
     valid()
@@ -292,13 +299,6 @@ describe('ask to edit', () => {
   it('blurs the background of every clip, cleans the voice, and puts the background back', async () => {
     const h = host({ matte: () => ({}), denoise: () => ({}) })
     tasks = createAiTasks({ store, jobs: h.deps })
-    const ask = async (request: string) => {
-      startAsk({ request, llm: false }, tasks)
-      const t = await settle('assist')
-      expect(t?.error).toBeUndefined()
-      tasks.apply('assist')
-      valid()
-    }
     await ask('blur the background and clean up my voice')
     expect(mainClips().map((c) => c.background?.mode)).toEqual(mainClips().map(() => 'blur'))
     expect(h.calls.find((c) => c.kind === 'matte')?.payload).toMatchObject({ model: 'auto' })
@@ -319,30 +319,20 @@ describe('ask to edit', () => {
     })
     tasks = createAiTasks({ store, jobs: h.deps })
     for (const request of ['translate to spanish', 'translate the captions back to english']) {
-      startAsk({ request, llm: false }, tasks)
-      expect((await settle('assist'))?.error).toBeUndefined()
-      tasks.apply('assist')
+      await ask(request)
     }
     expect(project().captions!.words.map((w) => w.text)).toEqual(spoken)
     expect(h.calls.filter((c) => c.kind === 'translate')).toHaveLength(1)
     valid()
   })
 
-  it('with the model: the host plan runs (zoom + hook title) and unknown asks fail clearly', async () => {
+  it('zoom on key words with a stronger hook', async () => {
     withCaptions()
     const h = host({
-      assistant: () => ({
-        ranker: 'llm',
-        actions: [{ op: 'hook' }, { op: 'zoom', intensity: 0.6 }],
-      }),
       copywriter: () => ({ hooks: ['Wait for it'], caption: 'c', hashtags: ['#a'] }),
     })
     tasks = createAiTasks({ store, jobs: h.deps })
-    startAsk({ request: 'ponle más gancho al inicio', llm: true }, tasks)
-    expect((await settle('assist'))?.review?.detail).toBe(
-      '1. Zoom in on key words (60 %)\n2. Stronger hook: title on the opening and a punch-in',
-    )
-    tasks.apply('assist')
+    await ask('zoom on key words and make the hook punchier')
     const texts = project()
       .tracks.flatMap((tr) => tr.clips)
       .filter((c) => c.type === 'text')
@@ -352,10 +342,6 @@ describe('ask to edit', () => {
     expect(keys[0]!.t).toBeLessThanOrEqual(50_000)
     expect(keys[1]!.t).toBeLessThan(sec(0.5))
     valid()
-
-    tasks = createAiTasks({ store, jobs: host({}).deps })
-    startAsk({ request: 'what is the weather', llm: false }, tasks)
-    expect((await settle('assist'))?.error).toMatch(/Try "make it 15 s"/)
   })
 })
 

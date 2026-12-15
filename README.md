@@ -23,7 +23,7 @@ phone, tablet and laptop get the same installable app and edit in sync.
   Deezer charts) generates fresh caption styles, hooks and templates daily with the local
   LLM; "Make this reel" opens Auto Edit with the topic and vibe
 - **Music that follows the trends, never AI-generated**: royalty-free tracks (Openverse,
-  ccMixter, Jamendo) ranked by similarity to today's trending sounds; "Trending sounds today"
+  Audius, Incompetech, Jamendo) ranked by similarity to today's trending sounds; "Trending sounds today"
   with copy-the-name, one-tap similar free track and match cuts; export with "No music — add
   the sound in Instagram"
 - **One-tap AI**: remove silences and filler words (with a review step), neural beat-sync

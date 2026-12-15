@@ -97,6 +97,7 @@ const project = Project.parse({
 })
 
 interface Mock {
+  searches: (string | null)[]
   saves: Project[]
   suggestBodies: Array<Record<string, unknown>>
   imports: Array<Record<string, unknown>>
@@ -170,7 +171,14 @@ const trends = {
 }
 
 const mockApi = async (page: Page): Promise<Mock> => {
-  const mock: Mock = { saves: [], suggestBodies: [], imports: [], jobs: [], previews: [] }
+  const mock: Mock = {
+    searches: [],
+    saves: [],
+    suggestBodies: [],
+    imports: [],
+    jobs: [],
+    previews: [],
+  }
   let revision = project.revision
   await page.addInitScript(() => {
     localStorage.setItem('rf.token', 'e2e-token')
@@ -273,7 +281,7 @@ const mockApi = async (page: Page): Promise<Mock> => {
       })
     }
     if (pathname === '/api/music/search') {
-      expect(searchParams.get('mood')).toBe('chill')
+      mock.searches.push(searchParams.get('mood'))
       return json({
         tracks: [
           track('openverse:night', 'Night Drive'),
@@ -289,11 +297,12 @@ const mockApi = async (page: Page): Promise<Mock> => {
   return mock
 }
 
-const openAudioPanel = async (page: Page) => {
+const openAudioPanel = async (page: Page, tab = 'Free songs') => {
   await page.goto(`/p/${PROJECT_ID}`)
   await expect(page.getByTestId('timeline')).toBeVisible()
   await page.getByRole('button', { name: 'Audio', exact: true }).click()
-  await expect(page.getByTestId('auto-music')).toBeVisible()
+  await expect(page.getByRole('tab', { name: tab })).toBeVisible()
+  await page.getByRole('tab', { name: tab }).click()
 }
 
 // A service worker that claims the page would serve `/api` itself, bypassing `page.route`.
@@ -305,7 +314,7 @@ test.describe('auto music', () => {
   }) => {
     const mock = await mockApi(page)
     await openAudioPanel(page)
-    await page.getByRole('radio', { name: 'Energetic' }).click()
+    await page.getByRole('radio', { name: 'Energetic' }).first().click()
     await page.getByTestId('auto-music').click()
 
     await expect(page.getByTestId('auto-music-pick')).toContainText('Night Drive')
@@ -355,13 +364,14 @@ test.describe('auto music', () => {
   test('browses the library, previews a track and adds it', async ({ page, browserName }) => {
     const mock = await mockApi(page)
     await openAudioPanel(page)
-    await page.getByRole('tab', { name: 'Library' }).click()
+    await page.getByRole('tab', { name: 'Free songs' }).click()
     await page.getByRole('radio', { name: 'Chill' }).last().click()
 
+    // New and popular first; a mood narrows it.
+    await expect.poll(() => mock.searches).toEqual([null, 'chill'])
     const rows = page.getByTestId('music-track')
     await expect(rows).toHaveCount(2)
-    await expect(rows.nth(0)).toContainText('CC BY 4.0')
-    await expect(rows.nth(1)).toContainText('CC0 1.0')
+    await expect(rows.nth(0)).toContainText('120 BPM')
 
     // Playwright's WebKit build does not fetch <audio> sources, so only Chromium asserts the
     // request (the fake 16-byte audio cannot play, so the player resets: the request is the contract).
@@ -417,13 +427,13 @@ test.describe('auto music', () => {
 test.describe('trending sounds', () => {
   test('copy the name, insert a similar free track (trend-matched)', async ({ page }) => {
     const mock = await mockApi(page)
-    await openAudioPanel(page)
+    await openAudioPanel(page, 'Trending')
     const row = page.getByTestId('trending-sound').first()
     await expect(row).toContainText('Club Hit')
     await expect(row).toContainText('126 BPM')
     await expect(row).toContainText('New today')
     await row.getByRole('button', { name: 'More for Club Hit' }).click()
-    await row.getByRole('button', { name: 'Add this sound when you post' }).click()
+    await row.getByRole('button', { name: 'Copy name' }).click()
     expect(await page.evaluate(() => (window as { __copied?: string }).__copied)).toBe(
       'Club Hit – DJ Y',
     )
@@ -445,7 +455,7 @@ test.describe('trending sounds', () => {
 
   test('preview with my reel, match cuts, export without music', async ({ page }) => {
     const mock = await mockApi(page)
-    await openAudioPanel(page)
+    await openAudioPanel(page, 'Trending')
     test.skip(
       !(await page.evaluate(() => typeof AudioContext !== 'undefined')),
       'in-editor preview requires Web Audio',
@@ -473,7 +483,7 @@ test.describe('trending sounds', () => {
 
   test('a sound without an official preview offers the closest free match', async ({ page }) => {
     const mock = await mockApi(page)
-    await openAudioPanel(page)
+    await openAudioPanel(page, 'Trending')
     test.skip(
       !(await page.evaluate(() => typeof AudioContext !== 'undefined')),
       'in-editor preview requires Web Audio',
@@ -493,7 +503,7 @@ test.describe('trending sounds', () => {
       Object.defineProperty(globalThis, 'AudioContext', { value: undefined }),
     )
     const mock = await mockApi(page)
-    await openAudioPanel(page)
+    await openAudioPanel(page, 'Trending')
     const row = page.getByTestId('trending-sound').first()
     await expect(row.getByTestId('preview-sound')).toHaveCount(0)
     await expect(row.getByTestId('listen-sound')).toHaveAttribute('href', trends.sounds[0]!.link)
@@ -511,7 +521,7 @@ test.describe('trending sounds', () => {
         body: JSON.stringify({ ...trends, soundPreview: false }),
       }),
     )
-    await openAudioPanel(page)
+    await openAudioPanel(page, 'Trending')
     const row = page.getByTestId('trending-sound').first()
     await expect(row.getByTestId('preview-sound')).toHaveCount(0)
     await expect(row.getByTestId('listen-sound')).toHaveAttribute('href', trends.sounds[0]!.link)
@@ -520,7 +530,7 @@ test.describe('trending sounds', () => {
     await row.getByTestId('match-cuts').click()
     await expect.poll(() => mock.saves.length).toBeGreaterThan(saves)
     expect(mock.previews).toHaveLength(0)
-    await row.getByRole('button', { name: 'Add this sound when you post' }).click()
+    await row.getByRole('button', { name: 'Copy name' }).click()
     await page
       .getByRole('button', { name: /^Export$/ })
       .first()

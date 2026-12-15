@@ -33,7 +33,9 @@ import { assetDir, assetFile } from '../paths.ts'
 import { MusicLibrary, type TrackAnalysis } from './library.ts'
 import type { FetchLike } from './net.ts'
 import { dedupeTracks, rankTracks } from './rank.ts'
-import { CcmixterSource } from './sources/ccmixter.ts'
+import { freshness } from './sources/catalogue.ts'
+import { AudiusSource } from './sources/audius.ts'
+import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenverseSource } from './sources/openverse.ts'
 import { MusicMood } from '@reelforge/core'
@@ -45,7 +47,7 @@ export type { MusicSource, SourceTrack } from './types.ts'
 export interface MusicServiceOptions {
   dir: string
   ffmpeg: string
-  /** Defaults to Openverse + ccMixter (+ Jamendo with a client id); [] when offline. */
+  /** Defaults to Audius + Incompetech + Openverse (+ Jamendo with a client id); [] when offline. */
   sources?: readonly MusicSource[]
   jamendoClientId?: string | undefined
   online?: boolean
@@ -55,10 +57,17 @@ export interface MusicServiceOptions {
   now?: () => number
   /** Today's trending sounds (from the trend engine), best first; [] when unknown. */
   trendSounds?: () => readonly TrendSoundProfile[]
+  /** How many reels use each track id already. */
+  usedTracks?: () => ReadonlyMap<string, number>
 }
 
 /** How many of today's top sounds trend order compares against. */
 const TREND_SOUNDS = 5
+/** Songs fetched on top of the ones needed, in case some are slow to arrive. */
+const SPARES = 3
+/** After this long one ready song is enough, and after the maximum none is waited for. */
+const PATIENCE_MS = 5_000
+const ANALYZE_MAX_MS = 45_000
 /** Songs of each mood `stock` keeps ready, and the reel length they must cover. */
 const STOCK_PER_MOOD = 6
 const STOCK_REEL = 30_000_000
@@ -87,10 +96,17 @@ const UNSAFE_NAME = /[\u0000-\u001f<>:"/\\|?*]+/g
 const safeName = (s: string) =>
   s.replace(UNSAFE_NAME, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Music'
 
+const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
+  const score = (t: LibraryTrack) => freshness(t.releasedAt, now) + 0.8 * (t.popularity ?? 0)
+  return tracks.toSorted((a, b) => score(b) - score(a))
+}
+
 export class MusicService {
   readonly library: MusicLibrary
   readonly #log: Logger | undefined
   readonly #trendSounds: () => readonly TrendSoundProfile[]
+  readonly #usedTracks: () => ReadonlyMap<string, number>
+  readonly #now: () => number
 
   constructor(opts: MusicServiceOptions) {
     const f = opts.fetch ? { fetch: opts.fetch } : {}
@@ -99,12 +115,18 @@ export class MusicService {
       (opts.online === false
         ? []
         : [
+            new AudiusSource({ ...f, file: path.join(opts.dir, 'catalogues', 'audius.json') }),
+            new IncompetechSource({
+              ...f,
+              file: path.join(opts.dir, 'catalogues', 'incompetech.json'),
+            }),
             new OpenverseSource(f),
-            new CcmixterSource(f),
             new JamendoSource({ clientId: opts.jamendoClientId, ...f }),
           ])
     this.#log = opts.log
     this.#trendSounds = opts.trendSounds ?? (() => [])
+    this.#usedTracks = opts.usedTracks ?? (() => new Map())
+    this.#now = opts.now ?? Date.now
     this.library = new MusicLibrary({
       dir: opts.dir,
       ffmpeg: opts.ffmpeg,
@@ -158,7 +180,10 @@ export class MusicService {
         genre: q.genre,
         duration: 30_000_000,
         hasSpeech: false,
+        now: this.#now(),
       })
+    // Nothing asked for: what came out last, the most played of it first.
+    else wire = newestFirst(wire, this.#now())
     return { tracks: wire.slice(0, q.limit), warnings }
   }
 
@@ -186,6 +211,8 @@ export class MusicService {
       targetBpm: r.targetBpm ?? (r.sound?.bpm || undefined),
       duration: r.duration,
       hasSpeech: r.hasSpeech,
+      used: this.#usedTracks(),
+      now: this.#now(),
       trend,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
@@ -233,6 +260,11 @@ export class MusicService {
       await this.library.toWire(allowed(dedupeTracks([...tracks, ...cached]))),
       rq,
     )
+    // Words nothing matches ("another song like my uncle plays") still get a song.
+    if (ranked.length === 0 && r.vibe && !r.sound) {
+      const { vibe: _vibe, ...rest } = r
+      return this.suggest(rest, opts)
+    }
     if (ranked.length === 0) {
       warnings.push(
         this.library.sources.length === 0
@@ -242,39 +274,71 @@ export class MusicService {
       return { tracks: [], terms, warnings, tookMs: Math.round(performance.now() - started) }
     }
 
-    // Analyse the best few (downloads run in parallel; analysis is one decode each).
-    const head = ranked.slice(0, r.analyze)
-    let done = 0
-    await Promise.all(
-      head.map(async (t) => {
-        try {
-          await this.library.analyze(t.id, opts.signal)
-        } catch (err) {
-          if (opts.signal?.aborted) throw err
-          warnings.push(`${t.title}: ${err instanceof Error ? err.message : String(err)}`)
-          this.#log?.warn({ err, track: t.id }, 'music analysis failed')
-        } finally {
-          done++
-          opts.onProgress?.(
-            0.2 + (0.75 * done) / Math.max(1, head.length),
-            `Analysing ${done}/${head.length}`,
+    // Analyse the best few. Some sources send a song in 3 s and others take a minute, so a
+    // few more than needed are started. The best are waited for a moment; after that the first
+    // that is ready wins, and the slow ones finish in the background for the next request.
+    const runners = r.analyze > 0 ? ranked.slice(0, r.analyze + SPARES) : []
+    let ready = 0
+    let ended = 0
+    /** How many of the best-ranked are still on their way. */
+    let best = r.analyze
+    await new Promise<void>((resolve, reject) => {
+      if (!runners.length) return resolve()
+      const enough = () => {
+        if ((best <= 0 && ready > 0) || ended >= runners.length) resolve()
+      }
+      const patience = setTimeout(() => {
+        if (ready > 0) resolve()
+      }, PATIENCE_MS)
+      const limit = setTimeout(resolve, ANALYZE_MAX_MS)
+      const stop = () => reject(opts.signal!.reason as Error)
+      if (opts.signal?.aborted) return stop()
+      opts.signal?.addEventListener('abort', stop, { once: true })
+      const begun = Date.now()
+      for (const [i, t] of runners.entries())
+        void this.library
+          .analyze(t.id)
+          .then(
+            () => {
+              ready++
+              opts.onProgress?.(
+                0.2 + 0.75 * Math.min(1, ready / Math.max(1, r.analyze)),
+                `Analysing ${Math.min(ready, r.analyze)}/${r.analyze}`,
+              )
+              if (Date.now() - begun > PATIENCE_MS) resolve()
+            },
+            (err: unknown) => {
+              warnings.push(`${t.title}: ${err instanceof Error ? err.message : String(err)}`)
+              this.#log?.warn({ err, track: t.id }, 'music analysis failed')
+            },
           )
-        }
-      }),
-    )
-    const top = ranked.slice(0, Math.max(r.limit, r.analyze) + 4)
+          .finally(() => {
+            ended++
+            if (i < r.analyze) best--
+            enough()
+            if (ended === runners.length) {
+              clearTimeout(patience)
+              clearTimeout(limit)
+              opts.signal?.removeEventListener('abort', stop)
+            }
+          })
+    })
+    const top = ranked.slice(0, Math.max(r.limit, r.analyze + SPARES) + 4)
     const refreshed = await this.library.toWire(
       (await Promise.all(top.map((t) => this.library.get(t.id)))).filter((t) => t !== undefined),
     )
     ranked = rankTracks(refreshed, rq)
+    // Songs that are ready come first: the first pick goes on the reel without a wait.
+    const order =
+      r.analyze > 0
+        ? [...ranked.filter((t) => t.analyzed), ...ranked.filter((t) => !t.analyzed)]
+        : ranked
     const out = await Promise.all(
-      ranked.slice(0, r.limit).map(async (t) => {
+      order.slice(0, r.limit).map(async (t) => {
         const section = await this.#section(t.id, r.duration)
         return section ? { ...t, section } : t
       }),
     )
-    // Analysed (instantly insertable) picks first among near-equal scores.
-    out.sort((a, b) => b.score + (b.analyzed ? 0.03 : 0) - (a.score + (a.analyzed ? 0.03 : 0)))
     return { tracks: out, terms, warnings, tookMs: Math.round(performance.now() - started) }
   }
 
@@ -289,8 +353,11 @@ export class MusicService {
       const have = await this.library.toWire(
         await this.library.searchCached(tokens(MOODS[mood].terms)),
       )
-      const missing = perMood - have.filter((t) => t.analyzed).length
-      if (missing <= 0) continue
+      // Songs already on a reel do not count: the next request should hear something else.
+      // And one new song a day per mood even then, so the choice keeps moving.
+      const used = this.#usedTracks()
+      const ready = have.filter((t) => t.analyzed && !used.has(t.id)).length
+      const missing = Math.max(1, perMood - ready)
       const ids = have.map((t) => t.id)
       const r = await this.suggest(
         { mood, duration: STOCK_REEL, analyze: Math.min(6, missing), exclude: ids.slice(0, 50) },

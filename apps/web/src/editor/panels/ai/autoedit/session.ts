@@ -126,7 +126,7 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
 export const swapSong = (
   track: MusicTrack,
   store: EditorStoreApi = editorStore,
-  deps: AutoEditDeps = defaultDeps,
+  deps: AutoEditDeps = autoEditDeps,
   tasks: AiTasks = aiTasks,
 ): void =>
   tasks.start('autoedit', 'Swap song', async (ctx) => {
@@ -236,7 +236,7 @@ export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (asset
   }
 }
 
-const defaultDeps: AutoEditDeps = {
+export const autoEditDeps: AutoEditDeps = {
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,
@@ -247,7 +247,7 @@ const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
 
 export const startAutoEdit = (
   o: AutoEditOptions,
-  deps: AutoEditDeps = defaultDeps,
+  deps: AutoEditDeps = autoEditDeps,
   tasks: AiTasks = aiTasks,
 ): void =>
   tasks.start('autoedit', 'Auto edit', async (ctx) => {

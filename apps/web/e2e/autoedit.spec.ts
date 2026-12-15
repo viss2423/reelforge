@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './throttle.ts'
 import { Asset, Project, sec } from '@reelforge/core'
-import { dockTool } from './dock.ts'
+import { openAiTools, autoEditClips } from './dock.ts'
 
 const PROJECT_ID = 'ae-e2e'
 const NOW = '2026-01-01T00:00:00.000Z'
@@ -299,11 +299,12 @@ test.describe('Auto edit', () => {
     })
     await page.goto(`/p/${PROJECT_ID}`)
     await expect(page.getByTestId('editor')).toBeVisible()
-    await dockTool(page, 'ai').click()
+    await openAiTools(page)
     await expect(page.getByText(/need the local AI model/)).toBeVisible()
-    await page.getByRole('button', { name: 'Auto edit my clips' }).click()
+    await autoEditClips(page)
     await expect.poll(() => mainClips(lastSave(mock)).length, { timeout: 30_000 }).toBe(3)
     expect(mock.jobKinds).not.toContain('copywriter') // no model on this host
+    await page.getByTestId('chat-tool-auto-edit').click()
     const versions = page.getByTestId('autoedit-variants')
     await expect(versions).toBeVisible()
     await versions.getByRole('radio', { name: 'In order' }).click()

@@ -13,6 +13,30 @@ export const openTool = async (page: Page, id: string): Promise<void> => {
   await dockTool(page, id).click()
 }
 
+/** Opens the chat from the dock's AI tool. */
+export const openAiChat = async (page: Page): Promise<void> => {
+  const chat = page.getByTestId('reel-chat')
+  if (!(await chat.isVisible())) await dockTool(page, 'ai').click()
+  await expect(chat).toBeVisible()
+}
+
+/** Opens the list of AI tools (behind the chat's Tools shortcut). */
+export const openAiTools = async (page: Page): Promise<void> => {
+  const tools = page.getByRole('region', { name: 'AI tools' })
+  if (await tools.isVisible()) return
+  await openAiChat(page)
+  await page.getByTestId('chat-tool-tools').click()
+  await expect(tools).toBeVisible()
+}
+
+/** Runs Auto edit with its defaults on the clips of the open project. */
+export const autoEditClips = async (page: Page): Promise<void> => {
+  await openAiChat(page)
+  const run = page.getByRole('button', { name: 'Edit my reel' })
+  if (!(await run.isVisible())) await page.getByTestId('chat-tool-auto-edit').click()
+  await run.click()
+}
+
 /** Clicks an item (by test id) in the preview's "⋯" menu (in the editor's top bar). */
 export const stageOption = async (page: Page, testId: string): Promise<void> => {
   await page.getByTestId('stage-more').click()

@@ -344,7 +344,7 @@ describe('ask to edit (keyword parser)', () => {
       normalizeActions([
         { op: 'zoom', number: 80, text: '' },
         { op: 'zoom', number: 0.2, text: '' },
-        { op: 'length', number: 2, text: '' },
+        { op: 'length', number: 0.5, text: '' },
         { op: 'delete_everything', number: 0, text: '' },
         { op: 'translate', number: 0, text: 'German' },
         { op: 'translate', number: 0, text: 'klingon' },

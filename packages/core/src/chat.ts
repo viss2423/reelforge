@@ -21,6 +21,8 @@ import {
 } from './assist.ts'
 import { MusicMood } from './music.ts'
 import { CLIP_SPEED_MAX, CLIP_SPEED_MIN, LOOK_IDS, type LookId } from './ops/style.ts'
+import { EDIT_STYLE_IDS, type EditStyleId } from './ops/editstyle.ts'
+import { MAX_STEPS, readSteps, type EditStep } from './director.ts'
 import { normalizeRequest } from './spelling.ts'
 
 /* ------------------------------------------------------------------ intents */
@@ -32,7 +34,7 @@ export type ChatIntent =
   /** Shorter / longer; `seconds` when a length was named. */
   | { kind: 'length'; direction: 'shorter' | 'longer' }
   /** A new royalty-free track (optionally in a mood). */
-  | { kind: 'music'; mood?: MusicMood }
+  | { kind: 'music'; mood?: MusicMood; /** What to search for ("90s hip hop"). */ query?: string }
   /** A music option on the current bed (volume, ducking, where the song starts…). */
   | { kind: 'musicSet'; setting: MusicSetting }
   | { kind: 'bestFirst' }
@@ -91,11 +93,20 @@ export type ChatIntent =
    * turn are the corrected ask ("I meant brighter").
    */
   | { kind: 'correct'; index?: number }
+  /** One step of the director's plan (director.ts). */
+  | { kind: 'do'; step: EditStep }
+  /** The length of the whole reel, to the frame (`atMost`: "under 5 s"). */
+  | { kind: 'fit'; seconds: number; atMost?: boolean }
+  /** The whole edit made again from the clips (Auto edit). */
+  | { kind: 'autoEdit'; style?: EditStyleId; seconds?: number }
   /** Conversation control. */
   | { kind: 'more' }
   | { kind: 'less' }
-  /** The latest `count` (default 1) turns undone. */
-  | { kind: 'undo'; count?: number }
+  /**
+   * The latest `count` (default 1) turns undone; with `match`, only the earlier turn whose
+   * message has those words, and what came after it stays.
+   */
+  | { kind: 'undo'; count?: number; match?: string }
   /** The latest undone turn done again. */
   | { kind: 'redo' }
   | { kind: 'revert' }
@@ -169,7 +180,7 @@ export const CHAT_INTENT_NAMES = [
 export type ChatIntentName = (typeof CHAT_INTENT_NAMES)[number]
 
 /** Most intents one turn may carry. */
-export const MAX_CHAT_INTENTS = 5
+export const MAX_CHAT_INTENTS = MAX_STEPS
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const isLook = (s: string): s is LookId => (LOOK_IDS as readonly string[]).includes(s)
@@ -235,7 +246,9 @@ const keyOf = (i: ChatIntent): string =>
           ? `${i.kind}:${i.index}`
           : i.kind === 'cutEdge'
             ? `cutEdge:${i.edge}`
-            : i.kind
+            : i.kind === 'do'
+              ? `do:${JSON.stringify(i.step)}`
+              : i.kind
 
 /**
  * Validates raw intents `{ intent, number, text, clip }` (from the model or the parser):
@@ -275,7 +288,29 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
           break
         case 'music': {
           const mood = MOODS.find((m) => m === text.toLowerCase())
-          i = { kind: 'music', ...(mood ? { mood } : {}) }
+          i = { kind: 'music', ...(mood ? { mood } : {}), ...(query ? { query } : {}) }
+          break
+        }
+        case 'do': {
+          const [step] = readSteps([o.step])
+          if (step) i = { kind: 'do', step }
+          break
+        }
+        case 'fit':
+          if (Number.isFinite(num) && num >= 1)
+            i = {
+              kind: 'fit',
+              seconds: clamp(Math.round(num * 100) / 100, 1, 600),
+              ...(o.atMost === true ? { atMost: true } : {}),
+            }
+          break
+        case 'auto_edit': {
+          const style = EDIT_STYLE_IDS.find((x) => x === text)
+          i = {
+            kind: 'autoEdit',
+            ...(style ? { style } : {}),
+            ...(Number.isFinite(num) && num >= 1 ? { seconds: clamp(num, 1, 180) } : {}),
+          }
           break
         }
         case 'best_first':
@@ -426,6 +461,7 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
                 text,
                 ...(o.relative === true ? { relative: true } : {}),
                 ...(o.keepAll === true ? { keepAll: true } : {}),
+                ...(o.atMost === true ? { atMost: true } : {}),
               },
             ])
             if (action) i = { kind: 'edit', action }
@@ -1738,10 +1774,14 @@ export function addMissedAsks(model: readonly ChatIntent[], text: string): ChatI
 /** An EditAction back to the flat `{ number, text }` form. */
 const actionArgs = (
   a: EditAction,
-): { number?: number; text?: string; relative?: true; keepAll?: true } => {
+): { number?: number; text?: string; relative?: true; keepAll?: true; atMost?: true } => {
   switch (a.op) {
     case 'length':
-      return { number: a.seconds, ...(a.keepAll ? { keepAll: true } : {}) }
+      return {
+        number: a.seconds,
+        ...(a.keepAll ? { keepAll: true } : {}),
+        ...(a.atMost ? { atMost: true } : {}),
+      }
     case 'silences':
       return { text: a.pace }
     case 'zoom':
@@ -1768,7 +1808,17 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
     case 'length':
       return { intent: i.direction }
     case 'music':
-      return { intent: 'music', text: i.mood ?? '' }
+      return { intent: 'music', text: i.mood ?? '', ...(i.query ? { query: i.query } : {}) }
+    case 'do':
+      return { intent: 'do', step: i.step }
+    case 'fit':
+      return { intent: 'fit', number: i.seconds, ...(i.atMost ? { atMost: true } : {}) }
+    case 'autoEdit':
+      return {
+        intent: 'auto_edit',
+        ...(i.style ? { text: i.style } : {}),
+        ...(i.seconds ? { number: i.seconds } : {}),
+      }
     case 'musicSet':
       return { intent: MUSIC_SETTINGS[i.setting] }
     case 'bestFirst':
@@ -1905,6 +1955,11 @@ export function resolveFollowUp(
     )
       out.push({ ...p, amount: Math.sign(p.amount || 1) * sign })
     else if (p.kind === 'cutEdge' && sign > 0) out.push(p)
+    else if (p.kind === 'do' && p.step.do === 'adjust')
+      out.push({
+        kind: 'do',
+        step: { ...p.step, value: Math.round((p.step.value || 25) * (sign > 0 ? 0.6 : -0.5)) },
+      })
     else if (p.kind === 'length')
       out.push({
         kind: 'length',
@@ -1980,7 +2035,13 @@ export function describeIntent(i: ChatIntent): string {
     case 'length':
       return i.direction === 'shorter' ? 'Shorter' : 'Longer'
     case 'music':
-      return i.mood ? `New ${i.mood} music` : 'Different music'
+      return i.query ? `Music: ${i.query}` : i.mood ? `New ${i.mood} music` : 'Different music'
+    case 'do':
+      return i.step.do.replaceAll('_', ' ')
+    case 'fit':
+      return i.atMost ? `At most ${i.seconds} s` : `${i.seconds} s long`
+    case 'autoEdit':
+      return 'Edit the whole reel'
     case 'musicSet':
       return MUSIC_SETTING_LABELS[i.setting]
     case 'bestFirst':

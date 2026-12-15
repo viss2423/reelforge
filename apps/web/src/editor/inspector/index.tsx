@@ -6,7 +6,7 @@
  * 3. project settings and AI shortcuts when nothing is selected.
  */
 import { formatTimecode, type Clip } from '@reelforge/core'
-import { BrainCircuit, ChevronLeft, MousePointerClick, Captions } from 'lucide-react'
+import { ChevronLeft, MessagesSquare, MousePointerClick, Captions } from 'lucide-react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { cn } from '@/lib/cn.ts'
@@ -18,6 +18,7 @@ import {
   useSelectedClip,
   useSelection,
 } from '@/state/selectors.ts'
+import { useEditorMode } from '../mode.ts'
 import { closePanel } from '../panels/index.tsx'
 import { hasAudio, isMedia, isSticker, isText, isVisual } from '../panels/model/draft.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
@@ -51,12 +52,13 @@ function Header({
   subtitle?: string
   onBack?: () => void
 }) {
+  const ai = useEditorMode() === 'ai'
   return (
     <header className="sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b border-line bg-surface px-3">
       {onBack && (
         <IconButton
           size="sm"
-          label="Back to properties"
+          label={ai ? 'Back to chat' : 'Back to properties'}
           icon={<ChevronLeft size={18} />}
           onClick={onBack}
         />
@@ -114,8 +116,8 @@ function ProjectProperties() {
       </Hint>
       <div className="grid grid-cols-2 gap-2">
         <Button
-          icon={<BrainCircuit size={16} strokeWidth={1.75} />}
-          onClick={() => open(ROOT_PANEL.ai)}
+          icon={<MessagesSquare size={16} strokeWidth={1.75} />}
+          onClick={() => open(ROOT_PANEL.chat)}
         >
           AI
         </Button>
