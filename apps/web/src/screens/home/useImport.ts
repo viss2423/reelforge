@@ -5,7 +5,9 @@ import { toast } from '@/components/Toast.tsx'
 import { enqueueUploads } from '@/state/uploads.ts'
 
 /** Default name for a new project; the editor's top bar renames it in place. */
-export const newProjectName = (): string => 'Untitled reel'
+/** "Reel 15 Dec, 14:32": tells one new reel from the next in the list. */
+export const newProjectName = (now = new Date()): string =>
+  `Reel ${now.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
 
 /**
  * Creates a project and opens it. With files, they upload in the background and the editor

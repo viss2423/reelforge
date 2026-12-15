@@ -11,10 +11,15 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Button } from '@/components/Button.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { listTemplates, type TemplateEntry } from '@/lib/packs.ts'
+import type { Packs } from '@/api/schemas.ts'
 import { editorStore } from '@/state/editorStore.ts'
+import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { describeError, edit } from '../model/commands.ts'
+import { findRef } from '../model/catalog.ts'
 import { mainMediaClips } from '../model/draft.ts'
+import { StillPreview } from '../LookPreview.tsx'
+import { PackText } from '../PackText.tsx'
 import { Gallery, Hint, PackThumb, PanelBody, Tile } from '../ui.tsx'
 
 /** Distinct assets of the main track, in timeline order (the template's slot fillers). */
@@ -53,10 +58,50 @@ export const applyTemplateInPlace = (
   else delete d.captions
 }
 
+/** The reel's own photo with the template's look and opening line. */
+function TemplateStill({
+  entry,
+  packs,
+  assetId,
+}: {
+  entry: TemplateEntry
+  packs: Packs | undefined
+  assetId: string | undefined
+}) {
+  // Refs inside a pack may leave out the pack's own id.
+  const full = (ref: string | undefined) =>
+    ref === undefined || ref.includes('/') ? ref : `${entry.packId}/${ref}`
+  const { slots } = entry.template
+  const filter = findRef(packs, 'filters', full(slots.find((s) => s.filter)?.filter))
+  const line = slots.find((s) => s.text)?.text
+  const style = findRef(packs, 'textPresets', full(line?.preset))?.item.style
+  return (
+    <StillPreview
+      assetId={assetId}
+      lutPath={filter && `${filter.packId}/${filter.item.lut}`}
+      fallback={
+        entry.thumbPath ? (
+          <PackThumb path={entry.thumbPath} />
+        ) : (
+          <LayoutTemplate size={24} strokeWidth={1.75} className="text-muted" />
+        )
+      }
+    >
+      {line && style && (
+        <PackText textStyle={style} scale={0.11} className="px-1 text-center" ariaHidden>
+          {line.text}
+        </PackText>
+      )}
+    </StillPreview>
+  )
+}
+
 export function TemplatesPanel() {
   const packs = usePacksData()
   const trends = useTrends()
   const templates = listTemplates(packs, trends.data)
+  const project = useEditor((s) => s.project)
+  const stills = project ? [...new Set(mainMediaClips(project).map((c) => c.assetId))] : []
   const [picked, setPicked] = useState<TemplateEntry | null>(null)
   const navigate = useNavigate()
   const create = useCreateProject()
@@ -101,7 +146,7 @@ export function TemplatesPanel() {
         <Hint>Templates arrive with trend packs — sync packs in Settings.</Hint>
       ) : (
         <Gallery label="Templates">
-          {templates.map((t) => (
+          {templates.map((t, i) => (
             <Tile
               key={t.ref}
               label={t.template.name}
@@ -120,11 +165,11 @@ export function TemplatesPanel() {
                 </>
               }
             >
-              {t.thumbPath ? (
-                <PackThumb path={t.thumbPath} />
-              ) : (
-                <LayoutTemplate size={24} strokeWidth={1.75} className="text-muted" />
-              )}
+              <TemplateStill
+                entry={t}
+                packs={packs}
+                assetId={stills.length ? stills[i % stills.length] : undefined}
+              />
             </Tile>
           ))}
         </Gallery>

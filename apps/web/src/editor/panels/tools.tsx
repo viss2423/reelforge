@@ -131,7 +131,7 @@ export const insertText = (
 ): void => {
   const s = store.getState()
   const label = preset ? `Add text: ${preset.item.name}` : 'Add text'
-  const clip = edit(label, (d) => addText(d, s.playhead, preset), { store })
+  const clip = edit(label, (d) => addText(d, s.playhead, preset, s.assets), { store })
   if (!clip) return
   s.select([clip.id])
   if (!preset) requestTextFocus(clip.id)

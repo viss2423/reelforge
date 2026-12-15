@@ -14,6 +14,7 @@ import { MEDIA_PANEL } from '../layout.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { bindPreviewEngine, startFallbackClock } from './bindEngine.ts'
 import { fitAspect } from './fit.ts'
+import { packLookups } from './packLookups.ts'
 import { TransformOverlay } from './overlay/TransformOverlay.tsx'
 
 /**
@@ -61,6 +62,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
         matteUrl: (id, version) => api.matteUrl(id, version),
         assUrl: (id, rev) => api.assUrl(id, rev),
         packFileUrl: (p) => api.packFileUrl(p),
+        ...packLookups(() => qc.getQueryData<Packs>(qk.packs)),
         // Read once: fonts are fixed for the engine's lifetime (pack updates apply on reopen).
         fonts: packFonts(qc.getQueryData<Packs>(qk.packs), (p) => api.packFileUrl(p)),
       })

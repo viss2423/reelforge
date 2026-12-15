@@ -6,6 +6,7 @@
  */
 import {
   addTrack,
+  chooseTextY,
   insertStickerClip,
   insertTextClip,
   placeHookText,
@@ -14,6 +15,10 @@ import {
   normalizeMainTrack,
   OpError,
   setClipSpeed,
+  subjectRects,
+  textBlock,
+  textRect,
+  TextStyle,
   trimClip,
   type Adjustments,
   type Asset,
@@ -30,7 +35,6 @@ import {
   type TextClip,
   type TextPreset,
   type StickerClip,
-  type TextStyle,
   type Track,
   type TransitionType,
   type Us,
@@ -476,18 +480,35 @@ export const setAnimation = (
 /** Default length of new text and sticker clips. */
 export const DEFAULT_OVERLAY_DURATION: Us = 3_000_000
 
+/** Plain new text: readable on a phone from the start (the schema's 72 is caption size). */
+const NEW_TEXT_SIZE = 120
+
 /** Inserts a text clip at `at`, styled (and animated) from a pack preset when given. */
 export const addText = (
   d: Project,
   at: Us,
   preset?: { item: TextPreset; ref: string },
+  assets: Readonly<Record<string, Asset>> = {},
 ): TextClip => {
+  const others = d.tracks
+    .flatMap((t) => (t.kind === 'text' && !t.hidden ? t.clips : []))
+    .filter(isText)
+    .filter((c) => c.start < at + DEFAULT_OVERLAY_DURATION && c.start + c.duration > at)
+    .map((c) => textRect(c.text, c.style, c.transform.x.value, c.transform.y.value))
+  const text = preset?.item.sampleText ?? 'Your text'
+  const style = TextStyle.parse(preset ? preset.item.style : { fontSize: NEW_TEXT_SIZE })
+  // Clear of the face or subject on screen, and of text that is already there.
+  const { width, height } = textBlock(text, style)
+  const subject = subjectRects(d, assets, at, at + DEFAULT_OVERLAY_DURATION)
+  const y = chooseTextY(width, height, subject, 960, others)
   const clip = insertTextClip(d, {
     at,
     duration: DEFAULT_OVERLAY_DURATION,
-    text: preset?.item.sampleText ?? 'Your text',
-    ...(preset ? { style: { ...preset.item.style }, presetRef: preset.ref } : {}),
+    text,
+    style,
+    ...(preset ? { presetRef: preset.ref } : {}),
   })
+  clip.transform.y.value = y
   if (preset) assignAnimations(clip, preset.item)
   return clip
 }
