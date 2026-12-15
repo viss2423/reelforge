@@ -877,12 +877,21 @@ describe('highlights', () => {
         ranker: 'heuristic',
         variants: plain.variants,
       })
-      expect(timeout).toHaveBeenCalledWith(8_000)
+      expect(timeout).toHaveBeenCalledWith(20_000)
       const cancelled = { ...options, llm, signal: AbortSignal.abort(new Error('Creator stopped')) }
       await expect(computeHighlights(cancelled)).rejects.toThrow('Creator stopped')
     } finally {
       timeout.mockRestore()
     }
+  })
+
+  it('puts no one-word hook on a reel when a real line was written', () => {
+    const rest = { caption: 'A caption.', hashtags: ['a1', 'b2', 'c3', 'd4', 'e5'] }
+    expect(parseCopy({ hooks: ['wait', 'he did it again'], ...rest }).hooks).toEqual([
+      'he did it again',
+    ])
+    expect(parseCopy({ hooks: ['wait'], ...rest }).hooks).toEqual(['wait'])
+    expect(parseCopy({ hooks: ['待って', 'wait'], ...rest }).hooks).toEqual(['待って'])
   })
 
   it('runs heuristically without an LLM and with one when available', async () => {
@@ -1065,7 +1074,7 @@ describe('LLM jobs', () => {
         return {
           text: '',
           json: {
-            hooks: ['One', 'Two two', 'Three'],
+            hooks: ['One one', 'Two two', 'Three three'],
             caption: 'Cap tion',
             hashtags: ['#pasta', 'food'],
           },
@@ -1122,7 +1131,7 @@ describe('LLM jobs', () => {
   it('copywriter and emphasis need the LLM and return cleaned output', async () => {
     const copyCtx = makeContext('copywriter', { assetIds: ['v1'], language: 'en' }, paths, store)
     expect(await jobs(true).copywriter!.handler(copyCtx)).toMatchObject({
-      hooks: ['One', 'Two two', 'Three'],
+      hooks: ['One one', 'Two two', 'Three three'],
       hashtags: ['#pasta', '#food', '#reels', '#reelsinstagram', '#explore'],
     })
     await expect(jobs(false).copywriter!.handler(copyCtx)).rejects.toBeInstanceOf(

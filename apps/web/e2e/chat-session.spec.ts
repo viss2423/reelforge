@@ -382,7 +382,8 @@ test.describe('chat sessions on a phone', () => {
 
     await test.step('a hook on top of the title rewrites nothing else and stacks nothing', async () => {
       await say(page, 'add a hook')
-      await clean(page, id, 'add a hook')
+      p = await clean(page, id, 'add a hook')
+      expect(texts(p)).toHaveLength(1)
     })
 
     await test.step('text at the end, twice: one end card', async () => {
@@ -410,7 +411,8 @@ test.describe('chat sessions on a phone', () => {
           return texts(q).map((t) => t.type === 'text' && [t.text, t.transform.y.value])
         })
         .toEqual([
-          ['watch till the end', 480],
+          // The title, or the hook in its place when the host has an AI model.
+          [expect.any(String), 480],
           ['Follow for more', 1440],
         ])
     })
