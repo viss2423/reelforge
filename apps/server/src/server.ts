@@ -22,6 +22,7 @@ import { backfillSubjects } from './media/jobs.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
 import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/interfaces.ts'
+import { objectModel } from './ai/labels.ts'
 import { configureMusic, musicServiceFor } from './music/index.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
@@ -180,8 +181,10 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
     queue.start()
-    const backfill = backfillSubjects(store.listAssets(), (kind, payload, o) =>
-      queue.enqueue(kind, payload, o),
+    const backfill = backfillSubjects(
+      store.listAssets(),
+      (kind, payload, o) => queue.enqueue(kind, payload, o),
+      objectModel(paths) !== undefined,
     )
     if (backfill) log.info({ photos: backfill }, 'finding the subject of earlier photos')
     // Reverse order: the queue stops (aborting LLM jobs) before the model process is killed.
