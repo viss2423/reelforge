@@ -15,8 +15,9 @@ import { TaskCard } from '../ai/TaskCard.tsx'
 import { usePacksData } from '../hooks.ts'
 import { catalog } from '../model/catalog.ts'
 import { edit, gesture, type GestureHandlers } from '../model/commands.ts'
-import { clamp } from '../model/draft.ts'
+import { clamp, mainMediaClips } from '../model/draft.ts'
 import { applyCaptionStyle, setCaptionStyle, setCaptionsProps } from '../model/transcript.ts'
+import { StillPreview } from '../LookPreview.tsx'
 import { PackText } from '../PackText.tsx'
 import {
   Advanced,
@@ -97,7 +98,7 @@ export function LanguageSelect({
 /** Preview of a caption style: three words, the middle one "spoken". */
 function CaptionSample({ style }: { style: CaptionStyle }) {
   return (
-    <PackText textStyle={style.base} scale={0.2} className="px-1 text-center">
+    <PackText textStyle={style.base} scale={0.14} className="px-1 text-center">
       <span>THE </span>
       <span style={{ color: style.activeColor, backgroundColor: style.activeBackgroundColor }}>
         BEST
@@ -116,6 +117,7 @@ function StyleGallery({
 }) {
   const packs = usePacksData()
   const styles = catalog(packs, 'captionStyles')
+  const still = useEditor((e) => (e.project ? mainMediaClips(e.project)[0]?.assetId : undefined))
   if (styles.length === 0) return null
   return (
     <Gallery label="Caption styles">
@@ -127,7 +129,18 @@ function StyleGallery({
           onClick={() => onPick(s.item.style, s.ref)}
           testId={`caption-style-${s.item.id}`}
         >
-          {s.thumbPath ? <PackThumb path={s.thumbPath} /> : <CaptionSample style={s.item.style} />}
+          <StillPreview
+            assetId={still}
+            fallback={
+              s.thumbPath ? (
+                <PackThumb path={s.thumbPath} />
+              ) : (
+                <CaptionSample style={s.item.style} />
+              )
+            }
+          >
+            <CaptionSample style={s.item.style} />
+          </StillPreview>
         </Tile>
       ))}
     </Gallery>

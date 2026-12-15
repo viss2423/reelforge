@@ -1,6 +1,7 @@
 /** Helpers over the synced trend packs (`GET /api/packs`). */
 import type { TemplatePreset } from '@reelforge/core'
 import type { Packs, Trends } from '@/api/schemas.ts'
+import { presetName } from './presetName.ts'
 
 /** The pack the host's trend engine regenerates daily. */
 export const LIVE_PACK = 'trending-live'
@@ -39,7 +40,7 @@ export const listTemplates = (
       out.push({
         ref,
         packId: m.id,
-        template: t,
+        template: { ...t, name: presetName(t.name) },
         ...(t.thumb ? { thumbPath: `${m.id}/${t.thumb}` } : {}),
         duration: t.slots.reduce((sum, s) => sum + s.duration, 0),
         fresh: live && (info ? info.fresh : t.tags.includes('new')),

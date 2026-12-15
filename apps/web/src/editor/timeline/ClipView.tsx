@@ -270,6 +270,8 @@ function ClipLabel({
           className={cn(
             'flex min-w-0 items-center gap-1 truncate rounded px-1',
             onMedia && 'bg-black/45 text-white',
+            // Readable over the waveform.
+            clip.type === 'audio' && 'bg-track-audio',
           )}
         >
           {icon}

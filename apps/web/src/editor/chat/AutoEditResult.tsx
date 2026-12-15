@@ -36,6 +36,8 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
         size="sm"
         variant="ghost"
         icon={<Copy size={16} />}
+        // A phone's bar has room for one main action; this one is also in the AI panel.
+        className={compact ? 'max-sm:hidden' : undefined}
         onClick={() => setRemake(true)}
         data-testid="autoedit-remake"
       >
@@ -91,7 +93,7 @@ export function AutoEditResultBar() {
             const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
             if (t) swapSong(t)
           }}
-          className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small"
+          className="h-8 max-w-40 min-w-0 truncate max-sm:hidden rounded-md border border-line-strong bg-surface-2 px-2 text-small"
         >
           {session.result.musicChoices?.map((t) => (
             <option key={t.id} value={t.id}>
