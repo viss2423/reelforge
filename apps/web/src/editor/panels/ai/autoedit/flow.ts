@@ -428,14 +428,24 @@ export const planAutoEdit = async (
               },
               signal,
             )
-        const track = mo.track ?? tracks[0]
+        // A song that will not download gives way to the next match.
+        let track = mo.track ?? tracks[0]
+        let imported: Awaited<ReturnType<MusicPort['import']>> | undefined
+        for (const t of mo.track ? [mo.track] : tracks.slice(0, 3)) {
+          try {
+            // The host picks the song's best section (hook / chorus / drop) for this length.
+            imported = await deps.music.import(t, signal, target)
+            track = t
+            break
+          } catch (err) {
+            if (signal.aborted || t === (mo.track ?? tracks.slice(0, 3).at(-1))) throw err
+          }
+        }
         musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
           0,
           5,
         )
-        if (track) {
-          // The host picks the song's best section (hook / chorus / drop) for this length.
-          const imported = await deps.music.import(track, signal, target)
+        if (track && imported) {
           let asset = imported.asset
           if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
           assets[asset.id] = asset

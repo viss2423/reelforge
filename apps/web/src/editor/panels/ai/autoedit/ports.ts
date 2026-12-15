@@ -219,15 +219,44 @@ export const parseTrends = (data: unknown): Trends | undefined => {
 const missing = (err: unknown): boolean =>
   err instanceof ApiError && (err.status === 404 || err.status === 501)
 
+/**
+ * Songs picked lately on this device, newest first. The next reel gets another one: without
+ * this, the best match of a mood would be on every reel.
+ */
+const RECENT_KEY = 'rf.recentSongs'
+const RECENT_MAX = 12
+export const recentSongs = (): string[] => {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+const rememberSong = (id: string): void => {
+  try {
+    const next = [id, ...recentSongs().filter((x) => x !== id)].slice(0, RECENT_MAX)
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+  } catch {
+    // Private windows: songs may repeat.
+  }
+}
+
 export const httpMusic: MusicPort = {
   async suggest(req, signal) {
-    try {
-      return parseTracks(
+    const ask = async (exclude: string[]) =>
+      parseTracks(
         await api.request('POST', '/api/music/suggest', {
-          body: req,
+          body: { ...req, exclude },
           ...(signal ? { signal } : {}),
         }),
       )
+    const asked = req.exclude ?? []
+    const recent = recentSongs().filter((id) => !asked.includes(id))
+    try {
+      const fresh = await ask([...asked, ...recent])
+      // Better one from last week than none.
+      return fresh.length || !recent.length ? fresh : await ask(asked)
     } catch (err) {
       if (missing(err)) return []
       throw err
@@ -243,6 +272,7 @@ export const httpMusic: MusicPort = {
       throw new Error('The host returned no asset for the music')
     const us = (v: unknown): Us[] | undefined =>
       Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number') : undefined
+    rememberSong(track.id)
     const beats = isObj(data) ? us(data.beats) : undefined
     const downbeats = isObj(data) ? us(data.downbeats) : undefined
     const sec = isObj(data) && isObj(data.section) ? data.section : undefined

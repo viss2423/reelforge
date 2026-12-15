@@ -513,7 +513,11 @@ const directedTurn = async (
   deps: ChatDeps,
   ctx: FlowContext,
 ): Promise<ChatMessage> => {
-  const all = planIntents(plan.steps, request, reelLength(projectOf(deps.store)) / SEC)
+  const reel = projectOf(deps.store)
+  const all = planIntents(plan.steps, request, {
+    seconds: reelLength(reel) / SEC,
+    clips: mainMediaClips(reel).map((c) => c.duration / SEC),
+  })
   if (!all.length) {
     const text = plan.reply || plan.cannot
     if (text) return message('assistant', text, { chips: [] })
@@ -544,6 +548,10 @@ const directedTurn = async (
     .join(' ')
   return { ...done, text, ...(head?.reverts ? { reverts: head.reverts } : {}) }
 }
+
+/** Songs a reel has had that are not suggested again, and how many are kept out for good. */
+const MAX_USED = 1000
+const RECENT_SONGS = 8
 
 /** One part of a request that did not work, while the others did. */
 const failNote = (what: string, err: unknown): string =>
@@ -746,24 +754,37 @@ const applyIntents = async (
     ctx.report(0.6, 'Finding music')
     const reel = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
     const current = musicClips(p)[0]
-    const used = Object.values(assets()).flatMap((a) => (a.music ? [a.music.trackId] : []))
+    const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
+    // Newest first, each once.
+    const used = [
+      ...new Set(
+        Object.values(assets())
+          .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .flatMap((a) => (a.music ? [a.music.trackId] : [])),
+      ),
+    ]
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
-      const list = await deps.music.suggest(
-        {
-          ...(musicMood ? { mood: musicMood } : {}),
-          ...(musicQuery ? { vibe: musicQuery } : {}),
-          order: 'trend',
-          duration: reel,
-          hasSpeech,
-          fast: true,
-          // "Some other songs": none this reel has had, while there are others.
-          exclude: used,
-        },
-        signal,
-      )
-      const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
-      const found = list.filter((t) => t.id !== currentTrack)
+      const search = async (exclude: string[]) =>
+        (
+          await deps.music.suggest(
+            {
+              ...(musicMood ? { mood: musicMood } : {}),
+              ...(musicQuery ? { vibe: musicQuery } : {}),
+              order: 'trend',
+              duration: reel,
+              hasSpeech,
+              fast: true,
+              exclude,
+            },
+            signal,
+          )
+        ).filter((t) => t.id !== currentTrack)
+      // "Some other songs": none this reel has had. When it has had them all, the ones from
+      // longest ago come round again.
+      let found = await search(used.slice(0, MAX_USED))
+      if (!found.length && used.length > RECENT_SONGS)
+        found = await search(used.slice(0, RECENT_SONGS))
       const shots = mainMediaClips(p).length
       const searching = Date.now()
       // For a cut to the beat the song needs one: a few are tried, the first is the fallback.
