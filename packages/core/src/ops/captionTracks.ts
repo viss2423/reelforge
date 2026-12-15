@@ -20,6 +20,8 @@ export interface Phrase {
 
 const MAX_PHRASE_WORDS = 10
 const PHRASE_GAP: Us = 600_000
+/** A shorter break between two words is not a pause. */
+const SPOKEN_GAP: Us = 150_000
 
 /** Groups words into phrases at sentence punctuation, pauses and ~10 words. */
 export function captionPhrases(words: readonly Word[]): Phrase[] {
@@ -63,9 +65,24 @@ export const splitWords = (text: string): string[] => {
 }
 
 /**
- * Caption words for translated phrases: each phrase's words fill [first.start, last.end) of
- * the original words, split by character count. Untranslated (empty) phrases keep the
- * original words.
+ * The stretches of a phrase that are actually spoken. Fillers and pauses are left out: a
+ * translated word placed there would be deleted by "Remove silences" or "Remove fillers".
+ */
+function spokenSpans(src: readonly Word[]): { start: Us; end: Us }[] {
+  const said = src.some((w) => !w.filler) ? src.filter((w) => !w.filler) : src
+  const spans: { start: Us; end: Us }[] = []
+  for (const w of said) {
+    const last = spans.at(-1)
+    if (last && w.start - last.end < SPOKEN_GAP) last.end = Math.max(last.end, w.end)
+    else spans.push({ start: w.start, end: w.end })
+  }
+  return spans
+}
+
+/**
+ * Caption words for translated phrases: each phrase's words share the time its original words
+ * are spoken in, split by character count. Untranslated (empty) phrases keep the original
+ * words.
  */
 export function translatedWords(
   words: readonly Word[],
@@ -81,16 +98,32 @@ export function translatedWords(
       out.push(...src.map((w) => ({ ...w })))
       return
     }
-    const start = src[0]!.start
-    const end = Math.max(start + parts.length, src.at(-1)!.end)
+    const spans = spokenSpans(src)
+    const spoken = Math.max(
+      parts.length,
+      spans.reduce((n, s) => n + s.end - s.start, 0),
+    )
+    /** The longest stretch of speech inside [a, b) of the phrase's speaking time. */
+    const place = (a: number, b: number): [Us, Us] => {
+      let best: [Us, Us] | undefined
+      let at = 0
+      for (const s of spans) {
+        const from = Math.max(a, at)
+        const to = Math.min(b, at + s.end - s.start)
+        if (to > from && (!best || to - from > best[1] - best[0]))
+          best = [s.start + from - at, s.start + to - at]
+        at += s.end - s.start
+      }
+      return best ?? [spans[0]!.start + a, spans[0]!.start + b]
+    }
     const weights = parts.map((p) => Math.max(1, Array.from(p).length))
     const total = weights.reduce((a, b) => a + b, 0)
     const emphasis = src.some((w) => w.emphasis)
     let acc = 0
     parts.forEach((text, i) => {
-      const a = Math.round(start + ((end - start) * acc) / total)
+      const from = Math.round((spoken * acc) / total)
       acc += weights[i]!
-      const b = i === parts.length - 1 ? end : Math.round(start + ((end - start) * acc) / total)
+      const [a, b] = place(from, Math.round((spoken * acc) / total))
       out.push({
         text,
         start: a,
@@ -119,6 +152,7 @@ export function addCaptionTrack(
   const previous: CaptionTrack = {
     id: newId('ct_'),
     language: c.language,
+    ...(c.translated && { translated: true }),
     words: c.words,
   }
   // The track being replaced on screen is kept unless it is the same language.
@@ -129,6 +163,7 @@ export function addCaptionTrack(
   }
   c.words = t.words.map((w) => ({ ...w }))
   c.language = t.language
+  c.translated = true
   p.captionTracks = tracks
   return previous.id
 }
@@ -141,9 +176,26 @@ export function showCaptionTrack(p: Project, trackId: string): void {
   const i = tracks.findIndex((x) => x.id === trackId)
   const next = tracks[i]
   if (!next) throw new OpError('not_found', 'That caption language was removed')
-  tracks[i] = { id: newId('ct_'), language: c.language, words: c.words }
+  tracks[i] = {
+    id: newId('ct_'),
+    language: c.language,
+    ...(c.translated && { translated: true }),
+    words: c.words,
+  }
   c.words = next.words
   c.language = next.language
+  if (next.translated) c.translated = true
+  else delete c.translated
+}
+
+/**
+ * The language to listen for in the footage: that of the captions, or of the original track
+ * when the captions shown are a translation (`auto` when unknown).
+ */
+export function spokenLanguage(p: Project | null | undefined): string {
+  const c = p?.captions
+  if (!c?.translated) return c?.language ?? 'auto'
+  return p?.captionTracks?.find((t) => !t.translated)?.language ?? 'auto'
 }
 
 /** Deletes a stored caption track. */

@@ -4,7 +4,7 @@
  * pinned on top; "Ask to edit" plans edits from a short request (or opens the right tool). Every tool runs on
  * the host, can be cancelled or retried, and lands as a single undo step.
  */
-import type { AudioClip, MediaClip } from '@reelforge/core'
+import { spokenLanguage, type AudioClip, type MediaClip } from '@reelforge/core'
 import {
   AudioLines,
   AudioWaveform,
@@ -147,7 +147,7 @@ const TOOLS: readonly ToolDef[] = [
     id: 'reframe',
     label: 'Auto reframe',
     blurb: 'Follows the subject when landscape goes 9:16',
-    eta: '~30 s',
+    eta: '~1 min',
     icon: <ScanFace size={20} strokeWidth={1.75} />,
     task: 'reframe',
   },
@@ -387,7 +387,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
   const packs = usePacksData()
   const llm = useLlmInstalled()
   const cleanVoiceModel = useCleanVoiceInstalled()
-  const language = useEditor((s) => s.project?.captions?.language ?? 'auto')
+  const language = useEditor((s) => spokenLanguage(s.project))
   const landscape = useEditor((s) => (s.project ? landscapeClips(s.project, s.assets).length : 0))
   const hasCaptions = useEditor((s) => (s.project?.captions?.words.length ?? 0) > 0)
   const [pace, setPace] = useState<Pace>('tight')

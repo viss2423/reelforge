@@ -422,6 +422,8 @@ export type Word = z.infer<typeof Word>
 export const Captions = z.object({
   enabled: z.boolean().default(true),
   language: z.string().default('auto'),
+  /** The words are a translation: `language` is not the one spoken in the footage. */
+  translated: z.boolean().optional(),
   words: z.array(Word).default([]),
   /** `<packId>/<styleId>` the style originated from */
   styleRef: z.string().optional(),
@@ -439,6 +441,7 @@ export const CaptionTrack = z.object({
   /** ISO 639 code (`en`, `es`, …) or `auto`. */
   language: z.string().max(20),
   label: z.string().max(60).optional(),
+  translated: z.boolean().optional(),
   words: z.array(Word).default([]),
 })
 export type CaptionTrack = z.infer<typeof CaptionTrack>

@@ -136,7 +136,7 @@ describe.skipIf(skipBecause(skipReason))('matte job (real MODNet)', () => {
         makeAsset('scene', 'scene.mp4', { duration: 3_000_000, width: 1280, height: 720, fps: 30 }),
         file,
       )
-      const ctx = makeContext('matte', { assetId: 'scene' }, paths, store)
+      const ctx = makeContext('matte', { assetId: 'scene', model: 'modnet' }, paths, store)
       const started = performance.now()
       const r = (await matteJob.handler(ctx)) as MatteResult
       const ms = performance.now() - started
@@ -167,13 +167,13 @@ describe.skipIf(skipBecause(skipReason))('matte job (real MODNet)', () => {
 
       // second run: cache hit, no recompute
       const again = (await matteJob.handler(
-        makeContext('matte', { assetId: 'scene' }, paths, store),
+        makeContext('matte', { assetId: 'scene', model: 'modnet' }, paths, store),
       )) as MatteResult
       expect(again.cached).toBe(true)
       expect(store.getAsset('scene')?.matte?.version).toBe(1)
       // force: recomputes and bumps the version
       const forced = (await matteJob.handler(
-        makeContext('matte', { assetId: 'scene', force: true }, paths, store),
+        makeContext('matte', { assetId: 'scene', model: 'modnet', force: true }, paths, store),
       )) as MatteResult
       expect(forced.cached).toBe(false)
       expect(store.getAsset('scene')?.matte?.version).toBe(2)

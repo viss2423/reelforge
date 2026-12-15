@@ -11,6 +11,7 @@ import {
   rgbToTensor,
   toGray8,
 } from '../../src/ai/matte/image.ts'
+import { alphaIou, fastModelAgrees } from '../../src/ai/matte/choose.ts'
 import { matteSize, MATTE_MAX_LONG_SIDE } from '../../src/ai/matte/index.ts'
 import { inputSize, MATTE_MODELS } from '../../src/ai/matte/models.ts'
 import { guidedFilter, refineMatte, type RefineState } from '../../src/ai/matte/refine.ts'
@@ -235,6 +236,21 @@ describe('matte writer argv', () => {
     expect(a).toContain('image2')
     expect(a).not.toContain('libx264')
     expect(a.at(-1)).toBe('p.png')
+  })
+})
+
+describe('model choice', () => {
+  it('measures how far two mattes agree', () => {
+    const a = Float32Array.from([1, 1, 0, 0])
+    expect(alphaIou(a, a)).toBe(1)
+    expect(alphaIou(a, Float32Array.from([1, 1, 1, 1]))).toBe(0.5)
+    expect(alphaIou(new Float32Array(4), new Float32Array(4))).toBe(1)
+  })
+
+  it('keeps the fast people model only when it sees the same subject', () => {
+    expect(fastModelAgrees([0.97, 0.95, 0.9])).toBe(true)
+    expect(fastModelAgrees([0.97, 0.4, 0.95])).toBe(false)
+    expect(fastModelAgrees([])).toBe(false)
   })
 })
 

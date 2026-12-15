@@ -12,6 +12,7 @@ import {
   longPauses,
   pauseCutRanges,
   removeTimelineRanges,
+  spokenLanguage,
   transcriptFillers,
   wordsCutRange,
   type Range,
@@ -49,7 +50,7 @@ const cut = (label: string, ranges: readonly Range[], what: string): void => {
 
 export function TranscriptPanel() {
   const words = useEditor((s) => s.project?.captions?.words ?? EMPTY)
-  const language = useEditor((s) => s.project?.captions?.language ?? 'auto')
+  const language = useEditor((s) => spokenLanguage(s.project))
   const packs = usePacksData()
   const captioning = useAiTask('captions')?.status === 'running'
   const [sel, setSel] = useState<{ a: number; b: number } | null>(null)
