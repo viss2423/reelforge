@@ -101,7 +101,10 @@ it('fits every photo under 5 s and changes the song', async () => {
   expect(r.error).toBeFalsy()
   expect(shots().map((c) => c.assetId)).toEqual(PHOTOS)
   expect(reelLength(project())).toBeLessThanOrEqual(sec(5))
-  expect(reelLength(project())).toBeGreaterThan(sec(3.5))
+  // The time asked for is used, and shared fairly: no photo flashes by next to a long one.
+  expect(reelLength(project())).toBeGreaterThan(sec(4.5))
+  const each = shots().map((c) => c.duration)
+  expect(Math.max(...each) / Math.min(...each)).toBeLessThan(1.8)
   expect(beds()[0]!.assetId).toBe('song2')
   tidy()
 })
@@ -149,6 +152,71 @@ it('says so when no song could be had, and still does the rest', async () => {
   expect(r.text).not.toMatch(/new (track|music|song)/i)
   expect(reelLength(project())).toBeLessThanOrEqual(sec(5))
   expect(beds()[0]!.assetId).toBe('song1')
+})
+
+it('makes a short reel longer when asked for a longer length, but not for a limit', async () => {
+  await ask(FIVE)
+  await ask('under 12 seconds')
+  expect(reelLength(project())).toBeLessThanOrEqual(sec(5))
+  const r = await ask('make it 12 seconds')
+  expect(r.error).toBeFalsy()
+  expect(reelLength(project())).toBeGreaterThan(sec(11))
+  expect(reelLength(project())).toBeLessThanOrEqual(sec(12))
+  expect(shots().map((c) => c.assetId)).toEqual(PHOTOS)
+  tidy()
+})
+
+it('cuts on the beat without making the reel shorter, however often it is asked', async () => {
+  setup(false)
+  const before = reelLength(project())
+  for (let k = 0; k < 4; k++) await ask('Add music and sync to the beats pls')
+  for (let k = 0; k < 4; k++) await ask('sync to the beats')
+  expect(Math.abs(reelLength(project()) - before)).toBeLessThan(500_000)
+  tidy()
+})
+
+it('resizes the title, not the end card', async () => {
+  await ask('add a title saying Summer in Goa')
+  const size = () =>
+    Object.fromEntries(textSpans(project()).map((t) => [t.clip.text, t.clip.style.fontSize]))
+  const before = size()
+  const r = await ask('make the title smaller')
+  expect(r.error).toBeFalsy()
+  expect(size()['Summer in Goa']).toBeLessThan(before['Summer in Goa']!)
+  expect(size()['follow for more']).toBe(before['follow for more'])
+})
+
+it('keeps the song and the end card to the picture after an edit by hand', () => {
+  store.getState().dispatch('Style', (d) => {
+    const main = d.tracks.find((t) => t.kind === 'main')!.clips as MediaClip[]
+    main[2]!.transitionIn = { type: 'flash', duration: 600_000 }
+    main[4]!.transitionIn = { type: 'flash', duration: 600_000 }
+    for (const t of d.tracks)
+      for (const c of t.clips) if (c.type === 'text') c.origin = { by: 'autoedit' }
+  })
+  tidy()
+  const short = reelLength(project())
+  store.getState().dispatch('Remove transition', (d) => {
+    delete (d.tracks.find((t) => t.kind === 'main')!.clips[2] as MediaClip).transitionIn
+  })
+  expect(reelLength(project())).toBeGreaterThan(short)
+  tidy()
+  const card = textSpans(project())[0]!.clip
+  expect(card.start + card.duration).toBe(reelLength(project()))
+  store.getState().undo()
+  expect(reelLength(project())).toBe(short)
+  tidy()
+})
+
+it('leaves a song the creator cut short alone', () => {
+  store.getState().dispatch('Trim song', (d) => {
+    for (const t of d.tracks) for (const c of t.clips) if (c.type === 'audio') c.duration = sec(5)
+  })
+  store.getState().dispatch('Delete', (d) => {
+    const main = d.tracks.find((t) => t.kind === 'main')!.clips as MediaClip[]
+    main[5]!.duration = sec(1)
+  })
+  expect(beds()[0]!.duration).toBe(sec(5))
 })
 
 it('one Undo takes the whole request back', async () => {

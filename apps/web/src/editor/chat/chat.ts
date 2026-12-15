@@ -14,6 +14,7 @@ import {
   cutReelEdge,
   describeIntent,
   editText,
+  cutOnBeat,
   fitShotsTo,
   reelLength,
   lookIsSet,
@@ -87,13 +88,20 @@ import {
 } from '../panels/ai/flows.ts'
 import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
-import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
+import { growsTo, keepsShots, orderActions, prepareSteps } from '../panels/ai/protools.ts'
 import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
 import { modelReelState } from './reelState.ts'
-import { addTextRecipe, moveTexts, nextCaptionStyle, reelFacts, sizeTarget } from './textEdits.ts'
+import {
+  addTextRecipe,
+  moveTexts,
+  nextCaptionStyle,
+  reelFacts,
+  sizeTarget,
+  titlesFor,
+} from './textEdits.ts'
 
 const SEC = 1_000_000
-const LOOK_MUSIC_TIMEOUT_MS = 8_000
+const LOOK_MUSIC_TIMEOUT_MS = 4_000
 /** Maximum size of a stored undo step, including the values it expects. */
 const MAX_UNDO_BYTES = 2 * 1024 * 1024
 
@@ -541,7 +549,13 @@ const applyIntents = async (
   let musicMood: MusicMood | undefined
   let wantMusic = false
   for (const i of intents) {
-    if (i.kind === 'edit') actions.push(i.action)
+    if (i.kind === 'edit')
+      // Said as it is done: every shot stays, nothing is picked.
+      actions.push(
+        i.action.op === 'length' && keepsShots(p, i.action)
+          ? { ...i.action, keepAll: true }
+          : i.action,
+      )
     if (i.kind === 'music') {
       wantMusic = true
       musicMood = i.mood ?? musicMood
@@ -603,10 +617,19 @@ const applyIntents = async (
     ctx.report(0.6, 'Finding music')
     const reel = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
     const current = musicClips(p)[0]
+    const used = Object.values(assets()).flatMap((a) => (a.music ? [a.music.trackId] : []))
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
       const list = await deps.music.suggest(
-        { mood: musicMood ?? 'upbeat', order: 'trend', duration: reel, hasSpeech },
+        {
+          ...(musicMood ? { mood: musicMood } : {}),
+          order: 'trend',
+          duration: reel,
+          hasSpeech,
+          fast: true,
+          // "Some other songs": none this reel has had, while there are others.
+          exclude: used,
+        },
         signal,
       )
       const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
@@ -630,7 +653,11 @@ const applyIntents = async (
       } else notes.push('The music stays: no other matching royalty-free track was found')
     } catch (err) {
       if (ctx.signal.aborted) throw err
-      notes.push('The music stays: the music library is not reachable right now')
+      notes.push(
+        signal.aborted
+          ? 'The music stays: finding a song that fits took too long'
+          : 'The music stays: the music library is not reachable right now',
+      )
     }
   }
 
@@ -656,7 +683,7 @@ const applyIntents = async (
         recipes.push((d, ch) =>
           ch.push(
             ...(sizeTarget(d, i) === 'titles'
-              ? scaleTexts(textsMatching(d), i.amount)
+              ? scaleTexts(titlesFor(d, request), i.amount)
               : scaleCaptions(d, i.amount).changes),
           ),
         )
@@ -762,21 +789,33 @@ const applyIntents = async (
     // A reel cut on the old song's beats stays on the beat: its cuts move to the new song's.
     const onBeat = p.markers.some((m) => m.kind === 'beat') && musicClips(p).length > 0
     const length = actions.find((a) => a.op === 'length')
+    const refit = !!length && keepsShots(p, length)
     recipes.push((d, ch) => {
       // Replaces the bed (never stacks) and keeps its volume; speech always ducks it.
-      const { cuts } = swapMusic(d, {
+      swapMusic(d, {
         asset: t.asset,
         assets: assets(),
         ...(t.start !== undefined ? { sourceStart: t.start } : {}),
         ...(hasSpeech ? { duck: true } : {}),
         ...(t.beats ? { beats: t.beats } : {}),
         ...(t.downbeats ? { downbeats: t.downbeats } : {}),
-        retime: syncNew || (onBeat && !hasSpeech),
+        retime: false,
       })
-      // Moving the cuts to the beat must not push the reel past the length asked for.
-      if (length && cuts && reelLength(d) > length.seconds * SEC)
-        fitShotsTo(d, length.seconds * SEC, assets())
-      if (syncNew && !cuts) notes.push('No clear beat was found in the song, so the cuts stay')
+      const song = { beats: t.beats ?? t.asset.beats ?? [], downbeats: t.downbeats ?? [] }
+      // The shots share the length asked for again, now on the beat of the new song. (Cuts
+      // moved to a beat must not push the reel past that length either.)
+      const cuts =
+        !refit && song.beats.length && (syncNew || (onBeat && !hasSpeech))
+          ? cutOnBeat(d, assets(), song)
+          : 0
+      if (length && (refit || reelLength(d) > length.seconds * SEC)) {
+        const fill = growsTo(p, length, request)
+        // "Under 10 s" on a reel of 6 s keeps it at 6 s.
+        const most = length.seconds * SEC
+        fitShotsTo(d, fill ? most : Math.min(most, reelLength(p)), assets(), { fill, song })
+      }
+      if (syncNew && !cuts && !refit)
+        notes.push('No clear beat was found in the song, so the cuts stay')
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
       if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
     })
@@ -857,7 +896,12 @@ const applyIntents = async (
       track?.asset.duration ||
       !(i.kind === 'music' || (syncNew && i.kind === 'edit' && i.action.op === 'beats')),
   )
-  const done = did.length ? summary(did) : ''
+  const said = did.map((i) =>
+    i.kind === 'edit' && i.action.op === 'length'
+      ? { ...i, action: actions.find((a) => a.op === 'length') ?? i.action }
+      : i,
+  )
+  const done = said.length ? summary(said) : ''
   const text = [done, ...misses.map((n) => `${n}.`)].filter(Boolean).join(' ')
   return message('assistant', text, {
     changes: lines.slice(0, 40),
@@ -897,7 +941,11 @@ const recipesNote = (actions: EditAction[], notes: string[]) => {
 
 /** One line for the turn. */
 const summary = (intents: readonly ChatIntent[]): string => {
-  const parts = intents.map((i) => describeIntent(i).toLowerCase())
+  // The creator's own words keep their capitals.
+  const parts = intents.map((i) => {
+    const s = describeIntent(i)
+    return s.charAt(0).toLowerCase() + s.slice(1)
+  })
   return `Done: ${parts.join(', ')}.`
 }
 

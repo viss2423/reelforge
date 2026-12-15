@@ -4,7 +4,12 @@ import path from 'node:path'
 import { MusicSuggestResult, type Asset, type MusicImportResult } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { JobDefinition } from '../../src/contracts.ts'
-import { MusicService, musicSuggestJob, setMusicService } from '../../src/music/index.ts'
+import {
+  MusicService,
+  musicServiceFor,
+  musicSuggestJob,
+  setMusicService,
+} from '../../src/music/index.ts'
 import { assetFile } from '../../src/paths.ts'
 import { FFMPEG_BIN, makeTempDir, NO_FFMPEG, skipBecause } from '../ai/helpers.ts'
 import { makeApp, type Harness } from '../http/harness.ts'
@@ -100,6 +105,27 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     expect(best.section!.end - best.section!.start).toBe(15_000_000)
     expect(best.bpm).toBeGreaterThan(100)
     expect(h.store.getJob(body.jobId)).toMatchObject({ kind: 'music.suggest', status: 'done' })
+  })
+
+  it('answers a waiting creator from the songs on the host, without those already used', async () => {
+    const ask = async (payload: object) =>
+      (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/music/suggest',
+          headers: h.headers,
+          payload: { duration: 15_000_000, fast: true, ...payload },
+        })
+      ).json() as MusicSuggestResult
+    const { stats } = musicServiceFor(h.paths, {} as never).library
+    const before = { ...stats }
+    const here = await ask({})
+    expect(here.tracks.map((t) => t.id)).toEqual(['fake:2'])
+    expect(here.tracks[0]!.section).toBeDefined()
+    expect(stats).toEqual(before)
+    // Already used: the other song is searched for.
+    const other = await ask({ exclude: ['fake:2'] })
+    expect(other.tracks.map((t) => t.id)).toEqual(['fake:1'])
   })
 
   it('imports a pick as an audio asset with licence, beats and chorus', async () => {

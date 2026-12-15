@@ -115,6 +115,13 @@ export const MusicSuggestRequest = z.object({
   /** The reel has speech: prefer instrumentals, duck under the voice. */
   hasSpeech: z.boolean().default(false),
   limit: z.number().int().min(1).max(20).default(6),
+  /**
+   * The creator is waiting: answer from the songs already on the host when some fit, and
+   * only search online when none does.
+   */
+  fast: z.boolean().default(false),
+  /** Track ids not to suggest (already used on the reel). */
+  exclude: z.array(z.string().max(200)).max(50).default([]),
   /** How many of the best matches to download and analyse (BPM, energy, chorus). */
   analyze: z.number().int().min(0).max(6).default(2),
 })
