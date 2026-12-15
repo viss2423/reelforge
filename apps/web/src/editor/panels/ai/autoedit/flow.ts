@@ -57,7 +57,7 @@ import type { MusicPort, MusicTrack, Trends, TrendingSound, TrendsPort } from '.
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 const METADATA_BUDGET_MS = 2_000
-const HOOK_BUDGET_MS = 5_000
+const HOOK_BUDGET_MS = 12_000
 const MUSIC_BUDGET_MS = 8_000
 
 export const TARGETS = [15, 30, 60] as const
@@ -378,7 +378,105 @@ export const planAutoEdit = async (
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
   const trends: Trends | undefined = await trendsP
 
-  // 2. Moments (+ hook copy).
+  // 2. Music: the user's track, else one from the library matched to the vibe. Found while the
+  // moments and the words are chosen; neither depends on it.
+  const trendingSound = trends?.sounds[0]
+  let music: PlanInput['music']
+  let musicInfo: AutoEditResult['music']
+  let musicChoices: MusicTrack[] | undefined
+  const mo = o.music ?? {}
+  const musicOpts = {
+    ...(mo.volume !== undefined ? { volume: Math.min(1, Math.max(0, mo.volume)) } : {}),
+    ...(mo.beatSync === false ? { beatSync: false } : {}),
+  }
+  const findMusic = async (): Promise<void> => {
+    if (existingMusic) {
+      const times = beats?.results[existingMusic.assetId]
+      music = {
+        clipId: existingMusic.id,
+        ...(mo.start === 'start' ? { in: 0 } : {}),
+        beats: times?.beats ?? [],
+        ...(times?.downbeats.length ? { downbeats: times.downbeats } : {}),
+        ...musicOpts,
+      }
+      musicInfo = { title: existingMusic.name ?? 'Your music', imported: false }
+    } else if (o.autoMusic !== false && deps.music) {
+      const signal = mo.track
+        ? ctx.signal
+        : AbortSignal.any([ctx.signal, AbortSignal.timeout(MUSIC_BUDGET_MS)])
+      try {
+        // Royalty-free only, ranked by similarity to today's trending sounds (host default
+        // `order: 'trend'`) and fit to the mood (the style's unless the creator picked one), the
+        // reel's length and speech. Never generated, never the chart song. A few good matches
+        // come back so the creator can swap the song.
+        const tracks: MusicTrack[] = mo.track
+          ? []
+          : await deps.music.suggest(
+              {
+                mood: mo.mood ?? vibe.mood,
+                order: 'trend',
+                duration: target,
+                hasSpeech,
+                limit: 5,
+                fast: true,
+                analyze: 0,
+              },
+              signal,
+            )
+        const track = mo.track ?? tracks[0]
+        musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
+          0,
+          5,
+        )
+        if (track) {
+          // The host picks the song's best section (hook / chorus / drop) for this length.
+          const imported = await deps.music.import(track, signal, target)
+          let asset = imported.asset
+          if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
+          assets[asset.id] = asset
+          let times = imported.beats?.length
+            ? { beats: imported.beats, downbeats: imported.downbeats ?? [] }
+            : undefined
+          if (!times) {
+            const b = await analyze(
+              { ...ctx, signal },
+              [asset.id],
+              beatsJob(p.id),
+              readBeatTimes,
+              cachedBeats,
+              'Finding the beat',
+              [0.86, 0.95],
+            ).catch((err: unknown) => {
+              if (ctx.signal.aborted) throw err
+              return undefined
+            })
+            times = b?.results[asset.id]
+          }
+          const start = mo.start === 'start' ? 0 : (imported.section?.start ?? track.startAt)
+          music = {
+            asset,
+            ...(start !== undefined ? { in: start } : {}),
+            beats: times?.beats ?? [],
+            ...(times?.downbeats.length ? { downbeats: times.downbeats } : {}),
+            ...musicOpts,
+          }
+          musicInfo = {
+            title: track.title,
+            id: track.id,
+            imported: true,
+            ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
+          }
+        } else notes.push('no matching music found')
+      } catch (err) {
+        if (ctx.signal.aborted) throw err
+        notes.push('music library unavailable')
+      }
+    }
+  }
+  const musicP = findMusic()
+  musicP.catch(() => undefined)
+
+  // 3. Moments (+ hook copy).
   ctx.report(0.58, o.llm ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
   const [hl] = await runJobs(
     ctx.jobs,
@@ -390,7 +488,8 @@ export const planAutoEdit = async (
           sources: clips.map(sourceOf),
           target,
           vibe: vibe.label.toLowerCase(),
-          useLlm: o.llm,
+          // Photos keep their order and say nothing to rank: the words are the model's job.
+          useLlm: o.llm && videoAssets.length > 0,
           ...(o.topic ? { topic: o.topic } : {}),
         },
       },
@@ -403,7 +502,7 @@ export const planAutoEdit = async (
   const highlights = readHighlights(hl!.result)
 
   let copy: Copy | undefined
-  if (o.llm && highlights.ranker === 'llm') {
+  if (o.llm && (highlights.ranker === 'llm' || !hasSpeech)) {
     ctx.report(0.8, 'Writing the hook')
     try {
       const [c] = await runJobs(
@@ -413,7 +512,7 @@ export const planAutoEdit = async (
             kind: 'copywriter',
             projectId: p.id,
             payload: {
-              assetIds: speechAssets,
+              assetIds: hasSpeech ? speechAssets : distinct(clips),
               language: o.language,
               vibe: vibe.label.toLowerCase(),
               ...(o.topic ? { topic: o.topic } : {}),
@@ -429,98 +528,7 @@ export const planAutoEdit = async (
     }
   }
 
-  const trendingSound = trends?.sounds[0]
-  // 3. Music: the user's track, else one from the library matched to the vibe.
-  let music: PlanInput['music']
-  let musicInfo: AutoEditResult['music']
-  let musicChoices: MusicTrack[] | undefined
-  const mo = o.music ?? {}
-  const musicOpts = {
-    ...(mo.volume !== undefined ? { volume: Math.min(1, Math.max(0, mo.volume)) } : {}),
-    ...(mo.beatSync === false ? { beatSync: false } : {}),
-  }
-  if (existingMusic) {
-    const times = beats?.results[existingMusic.assetId]
-    music = {
-      clipId: existingMusic.id,
-      ...(mo.start === 'start' ? { in: 0 } : {}),
-      beats: times?.beats ?? [],
-      ...(times?.downbeats.length ? { downbeats: times.downbeats } : {}),
-      ...musicOpts,
-    }
-    musicInfo = { title: existingMusic.name ?? 'Your music', imported: false }
-  } else if (o.autoMusic !== false && deps.music) {
-    ctx.report(0.84, 'Finding music')
-    const signal = mo.track
-      ? ctx.signal
-      : AbortSignal.any([ctx.signal, AbortSignal.timeout(MUSIC_BUDGET_MS)])
-    try {
-      // Royalty-free only, ranked by similarity to today's trending sounds (host default
-      // `order: 'trend'`) and fit to the mood (the style's unless the creator picked one), the
-      // reel's length and speech. Never generated, never the chart song. A few good matches
-      // come back so the creator can swap the song.
-      const tracks: MusicTrack[] = mo.track
-        ? []
-        : await deps.music.suggest(
-            {
-              mood: mo.mood ?? vibe.mood,
-              order: 'trend',
-              duration: target,
-              hasSpeech,
-              limit: 5,
-              analyze: 0,
-            },
-            signal,
-          )
-      const track = mo.track ?? tracks[0]
-      musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
-        0,
-        5,
-      )
-      if (track) {
-        // The host picks the song's best section (hook / chorus / drop) for this length.
-        const imported = await deps.music.import(track, signal, target)
-        let asset = imported.asset
-        if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
-        assets[asset.id] = asset
-        let times = imported.beats?.length
-          ? { beats: imported.beats, downbeats: imported.downbeats ?? [] }
-          : undefined
-        if (!times) {
-          const b = await analyze(
-            { ...ctx, signal },
-            [asset.id],
-            beatsJob(p.id),
-            readBeatTimes,
-            cachedBeats,
-            'Finding the beat',
-            [0.86, 0.95],
-          ).catch((err: unknown) => {
-            if (ctx.signal.aborted) throw err
-            return undefined
-          })
-          times = b?.results[asset.id]
-        }
-        const start = mo.start === 'start' ? 0 : (imported.section?.start ?? track.startAt)
-        music = {
-          asset,
-          ...(start !== undefined ? { in: start } : {}),
-          beats: times?.beats ?? [],
-          ...(times?.downbeats.length ? { downbeats: times.downbeats } : {}),
-          ...musicOpts,
-        }
-        musicInfo = {
-          title: track.title,
-          id: track.id,
-          imported: true,
-          ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
-        }
-      } else notes.push('no matching music found')
-    } catch (err) {
-      if (ctx.signal.aborted) throw err
-      notes.push('music library unavailable')
-    }
-  }
+  await musicP
 
   // 4. Plans.
   const musicAsset = existingMusic?.assetId ?? music?.asset?.id

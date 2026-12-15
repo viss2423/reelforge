@@ -24,6 +24,7 @@ export {
   placeClip,
   playbackStart,
   projectDuration,
+  extendsReel,
   pruneEmptyTracks,
   removeTrack,
   trackAccepts,

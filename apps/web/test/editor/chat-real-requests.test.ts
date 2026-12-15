@@ -227,3 +227,32 @@ it('one Undo takes the whole request back', async () => {
   await ask('undo')
   expect(project().tracks).toEqual(before)
 })
+
+it('looks for a song that has a beat when the cuts should follow it', async () => {
+  const beatless = { ...song('song2'), beats: [], id: 'flat' }
+  const tried: string[] = []
+  deps.music.suggest = async () =>
+    ['flat', 'song2'].map((id) => ({ id, title: id, duration: sec(60) }) as never)
+  deps.music.import = async (t) => {
+    tried.push(t.id)
+    return t.id === 'flat'
+      ? // A few hits at the very start only: nothing to cut on.
+        { asset: beatless as never, beats: [100_000, 600_000] }
+      : { asset: song('song2') as never, beats: BEATS }
+  }
+  const r = await ask('Add music and sync to the beats pls')
+  expect(tried).toEqual(['flat', 'song2'])
+  expect(beds().map((b) => b.assetId)).toEqual(['song2'])
+  expect(r.text).not.toContain('No clear beat')
+  tidy()
+})
+
+it('does not claim cuts on the beat when no song had one', async () => {
+  deps.music.import = async () => ({
+    asset: { ...song('song2'), beats: [] } as never,
+    beats: [100_000, 600_000],
+  })
+  const r = await ask('Add music and sync to the beats pls')
+  expect(r.text).toContain('No clear beat')
+  expect(r.text).not.toMatch(/Done:[^.]*beat/)
+})

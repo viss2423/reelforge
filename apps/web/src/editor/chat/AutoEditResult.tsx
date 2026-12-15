@@ -3,7 +3,7 @@
  * "Change something?" opens the reel chat, "Make another" starts a new reel from the same
  * media. Shown under the top bar until dismissed.
  */
-import { MessagesSquare, CircleCheck, Copy, Shuffle, X } from 'lucide-react'
+import { MessagesSquare, CircleCheck, Copy, Music, Shuffle, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
@@ -36,6 +36,8 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
         size="sm"
         variant="ghost"
         icon={<Copy size={16} />}
+        // A phone's bar has room for one main action; this one is also in the AI panel.
+        className={compact ? 'max-sm:hidden' : undefined}
         onClick={() => setRemake(true)}
         data-testid="autoedit-remake"
       >
@@ -83,23 +85,27 @@ export function AutoEditResultBar() {
         <span className="max-sm:sr-only">Try another</span>
       </Button>
       {session.result.music?.imported && (session.result.musicChoices?.length ?? 0) > 1 && (
-        <select
-          aria-label="Swap song"
-          data-testid="autoedit-swap-song"
-          value={session.result.music.id ?? ''}
-          onChange={(e) => {
-            const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
-            if (t) swapSong(t)
-          }}
-          className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small"
-        >
-          {session.result.musicChoices?.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.title}
-              {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
-            </option>
-          ))}
-        </select>
+        // On a phone the list opens from a note icon: the names do not fit the bar.
+        <span className="relative shrink-0 max-sm:grid max-sm:size-9 max-sm:place-items-center">
+          <Music size={16} aria-hidden className="sm:hidden" />
+          <select
+            aria-label="Swap song"
+            data-testid="autoedit-swap-song"
+            value={session.result.music.id ?? ''}
+            onChange={(e) => {
+              const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
+              if (t) swapSong(t)
+            }}
+            className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small max-sm:absolute max-sm:inset-0 max-sm:size-full max-sm:opacity-0"
+          >
+            {session.result.musicChoices?.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title}
+                {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
+              </option>
+            ))}
+          </select>
+        </span>
       )}
       <AutoEditFollowUps compact />
       <IconButton

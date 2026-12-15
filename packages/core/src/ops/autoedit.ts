@@ -43,6 +43,8 @@ import {
   TEXT_ROLES,
   capHeight,
   chooseTextY,
+  overlapArea,
+  textRect,
   fitText,
   focusOfAsset,
   subjectRects,
@@ -192,6 +194,8 @@ const SPEECH_END_Y = 640
 /** Smallest cap height (canvas px) of kicker / ending lines: reads on a 6.5" phone. */
 const SECONDARY_MIN_CAP = 44
 const SECONDARY_FADE = 160_000
+/** A line across the reel may cover this much of the subject with its own area, no more. */
+const MAX_COVER = 0.18
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -639,11 +643,19 @@ export function assembleAutoEdit(
         return [{ x0: 0, x1: 1080, y0: c.y - half, y1: c.y + half }]
       })()
     : []
-  /** Moves a placed text to the height nearest `prefer` that keeps it off the subject. */
-  const placeY = (clip: TextClip, prefer: number): void => {
+  /**
+   * Moves a placed text to the height nearest `prefer` that keeps it off the subject.
+   * Returns the share of the text that still covers it.
+   */
+  const placeY = (clip: TextClip, prefer: number): number => {
     const b = textBlock(clip.text, clip.style)
     const avoid = subjectRects(p, assets, clip.start, clip.start + clip.duration, creative?.focus)
-    clip.transform.y.value = chooseTextY(b.width, b.height, avoid, prefer, captionBand)
+    const y = chooseTextY(b.width, b.height, avoid, prefer, captionBand)
+    clip.transform.y.value = y
+    const box = textRect(clip.text, clip.style, clip.transform.x.value, y)
+    const area = (box.x1 - box.x0) * (box.y1 - box.y0)
+    if (!avoid.length || area <= 0) return 0
+    return avoid.reduce((n, r) => n + overlapArea(box, r), 0) / avoid.length / area
   }
   const animate = (clip: TextClip, secondary = false): void => {
     // Keep the hook's entrance, but leave short secondary lines at their readable size.
@@ -746,9 +758,29 @@ const heroIndex = (
   return best >= 0 ? best : Math.max(1, Math.round((clips.length - 1) * 0.6))
 }
 
+/** Most photos that get a second round: more fill the time by themselves. */
+const ENCORE_MAX = 12
+
+/**
+ * A few photos in a fast style: shown once in order, then again in a faster round (never the
+ * same one twice in a row, the last photo still last).
+ */
+const withEncore = (clips: MediaClip[], style: EditStyle, target: Us): MediaClip[] => {
+  const n = clips.length
+  if (!style.encore || n < 3 || n > ENCORE_MAX || clips.some((c) => c.type !== 'image'))
+    return clips
+  const extra = Math.min(n, Math.round(target / SEC / style.encore) - n)
+  if (extra < 2) return clips
+  // Every other photo first, so the round is not a replay of the one before it.
+  const order = [...clips.keys()].toSorted((a, b) => (a % 2) - (b % 2) || a - b)
+  const round = order.filter((i) => i !== n - 1).slice(0, extra - 1)
+  const again = [...round, n - 1].map((i) => ({ ...clone(clips[i]!), id: newId('c_') }))
+  return [...clips, ...again]
+}
+
 function planCreative(
   p: Project,
-  clips: MediaClip[],
+  shown: MediaClip[],
   grid: MusicGrid,
   style: EditStyle,
   rng: Rng,
@@ -762,6 +794,7 @@ function planCreative(
   drop: MediaClip | undefined
 } {
   const main = mainTrack(p)
+  const clips = withEncore(shown, style, target)
   const heroAt = heroIndex(clips, momentOf)
   const requests: ShotRequest[] = clips.map((c, i) => {
     const left = sourceLeft(c, assets)
@@ -773,7 +806,11 @@ function planCreative(
   })
   const photos = clips.filter((c) => c.type === 'image').length
   // Few photos: hold each long enough to feel like a reel, not a flicker.
-  const minTotal = Math.min(target, photos * ((style.minShot + style.maxShot) / 2) * 0.8)
+  const hold =
+    clips.length > shown.length
+      ? style.encore! * SEC * 0.7
+      : ((style.minShot + style.maxShot) / 2) * 0.8
+  const minTotal = Math.min(target, photos * hold)
   const plan = planShots(requests, grid, style, rng, { target, minTotal })
   const min = minClipDuration(p.settings.fps)
   const out: MediaClip[] = []
@@ -1121,7 +1158,7 @@ function placeLines(
     lines: readonly string[]
     ending: string | undefined
     typeset: (text: string, role: 'line' | 'end') => { text: string; style: Partial<TextStyle> }
-    placeY: (clip: TextClip, prefer: number) => void
+    placeY: (clip: TextClip, prefer: number) => number
     animate: (c: TextClip) => void
     presetRef: string | undefined
     origin: Origin
@@ -1144,7 +1181,11 @@ function placeLines(
     if (!clip) return
     clip.name = `${AUTO_TEXT_PREFIX} · ${role}`
     clip.origin = clone(o.origin)
-    o.placeY(clip, y)
+    // No clear spot beside a subject that fills the frame: the shot is better without a line.
+    if (o.placeY(clip, y) >= MAX_COVER && role === 'line') {
+      removeTexts(p, (c) => c.id === clip.id)
+      return
+    }
     o.animate(clip)
     n++
   }

@@ -459,3 +459,99 @@
 @utility bg-magic-soft {
   background-color: var(--rf-surface-2);
 }
+
+/*
+ * Effect tiles: a likeness of each effect on the clip's own picture (LookPreview.tsx). The
+ * motion plays a few times when the gallery opens, and again under a finger or pointer.
+ */
+@keyframes fx-shake {
+  0%,
+  60%,
+  100% {
+    transform: scale(1.12);
+  }
+  10%,
+  30%,
+  50% {
+    transform: scale(1.12) translate(3%, -2%);
+  }
+  20%,
+  40% {
+    transform: scale(1.12) translate(-3%, 2%);
+  }
+}
+@keyframes fx-zoom {
+  50% {
+    transform: scale(1.18);
+  }
+}
+@keyframes fx-flash {
+  0%,
+  30%,
+  100% {
+    filter: brightness(1);
+  }
+  8% {
+    filter: brightness(2.4);
+  }
+}
+@keyframes fx-blur {
+  0% {
+    filter: blur(8px);
+  }
+  50%,
+  100% {
+    filter: blur(0);
+  }
+}
+.rf-fx[data-fx='shake'] img {
+  animation: fx-shake 1.4s linear 3;
+}
+.rf-fx[data-fx='zoomPulse'] img {
+  animation: fx-zoom 1.8s ease-in-out 3;
+}
+.rf-fx[data-fx='beatZoom'] img {
+  animation: fx-zoom 0.7s ease-out 3;
+}
+/* Slow enough to stay well under three flashes a second. */
+.rf-fx[data-fx='flash'] img {
+  animation: fx-flash 2.4s ease-out 3;
+}
+.rf-fx[data-fx='strobe'] img {
+  animation: fx-flash 1.2s ease-out 3;
+}
+.rf-fx[data-fx='blurIn'] img {
+  animation: fx-blur 2s ease-out 3;
+}
+.rf-fx[data-fx='rgbSplit'] img {
+  filter: drop-shadow(3px 0 0 rgb(255 0 60 / 0.6)) drop-shadow(-3px 0 0 rgb(0 220 255 / 0.6));
+  transform: scale(0.94);
+}
+.rf-fx[data-fx='glow'] img {
+  filter: brightness(1.2) saturate(1.2) blur(0.6px);
+}
+.rf-fx[data-fx='vhs'] img {
+  filter: saturate(1.5) contrast(0.9) hue-rotate(-8deg);
+}
+.rf-fx[data-fx='vhs']::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='1' fill-opacity='.3'/%3E%3C/svg%3E");
+}
+.rf-fx[data-fx='filmGrain'] img {
+  filter: contrast(1.1) sepia(0.2);
+}
+.rf-fx[data-fx='filmGrain']::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  opacity: 0.45;
+  mix-blend-mode: overlay;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+@media (prefers-reduced-motion: reduce) {
+  .rf-fx img {
+    animation: none !important;
+  }
+}

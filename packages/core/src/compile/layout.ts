@@ -8,7 +8,7 @@
  * Overlay/text/audio clips and captions are placed on that rendered timeline as-is.
  */
 import type { Project, Track, Us } from '../schema.ts'
-import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
+import { extendsReel, mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
 
 /** The main track together with its overlap-adjusted clip layout. */
 export interface MainLayout {
@@ -30,13 +30,14 @@ export function renderLayout(p: Project): MainLayout {
 
 /**
  * Rendered project duration: the main track's rendered length or the end of the last clip
- * on any other track, whichever is later.
+ * on any other track, whichever is later. Music never outlasts the picture (extendsReel).
  */
 export function renderDuration(p: Project, layout: MainLayout = renderLayout(p)): Us {
   let end = layout.duration
   for (const track of p.tracks) {
     if (track.kind === 'main') continue
-    for (const clip of track.clips) end = Math.max(end, clip.start + clip.duration)
+    for (const clip of track.clips)
+      if (extendsReel(clip, layout.duration)) end = Math.max(end, clip.start + clip.duration)
   }
   return end
 }

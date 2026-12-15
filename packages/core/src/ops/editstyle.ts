@@ -58,6 +58,11 @@ export interface EditStyle {
   phraseBars: number
   /** Chance that a high-energy shot becomes a punch-in double cut on the beat. */
   punchCut: number
+  /**
+   * Seconds per shot a few photos are cut at: they come back for a second, faster round
+   * instead of each being held to fill the time. Absent: every photo is shown once.
+   */
+  encore?: number
   transitions: {
     /** Palette, most typical first. */
     types: readonly TransitionType[]
@@ -154,7 +159,15 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     kickers: 2,
     endings: ['wait for part 2', 'follow for more', 'run it back'],
     // Loud and upper-centre, like a thumb-stopping hook.
-    text: { size: 1, case: 'upper', hookY: 620, lineY: 1180, endY: 1040 },
+    text: {
+      size: 1,
+      case: 'upper',
+      color: '#FFFFFF',
+      softShadow: true,
+      hookY: 620,
+      lineY: 1180,
+      endY: 1040,
+    },
     grade: { contrast: 8, vibrance: 12, highlights: -6 },
   },
   cinematic: {
@@ -278,6 +291,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     hookMax: 2 * SEC,
     phraseBars: 4,
     punchCut: 0.6,
+    encore: 0.9,
     transitions: {
       types: ['glitch', 'whip', 'flash', 'zoomin'],
       duration: 200_000,
@@ -300,7 +314,16 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     kickers: 3,
     endings: ['run it back', 'turn it up', 'again?'],
     // Huge condensed caps dead-centre, like a hype trailer.
-    text: { size: 1.12, case: 'upper', font: 'Anton', hookY: 760, lineY: 960, endY: 900 },
+    text: {
+      size: 1.12,
+      case: 'upper',
+      font: 'Anton',
+      color: '#FFE14D',
+      softShadow: true,
+      hookY: 760,
+      lineY: 960,
+      endY: 900,
+    },
     // Punchy but clean: contrast from the shadows, highlights held back, no sharpening halos.
     grade: { contrast: 10, saturation: 2, vibrance: 10, shadows: -6, highlights: -10 },
   },
@@ -317,6 +340,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
     hookMax: 3.6 * SEC,
     phraseBars: 4,
     punchCut: 0.5,
+    encore: 1.3,
     transitions: {
       types: ['flash', 'zoomin', 'spin'],
       duration: 240_000,

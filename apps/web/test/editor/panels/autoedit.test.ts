@@ -256,6 +256,7 @@ describe('Auto edit flow', () => {
         duration: sec(15),
         hasSpeech: false,
         limit: 5,
+        fast: true,
         analyze: 0,
       },
       expect.anything(),

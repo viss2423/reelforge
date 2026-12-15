@@ -280,13 +280,22 @@ describe('main track', () => {
     expect(filtersNamed(transitionGraph('spin'), 'perspective')[0]!.options.enable).toBe(enable)
   })
 
-  it('pads with the background when other tracks run longer', () => {
+  it('pads with the background when a voice-over runs longer', () => {
     const p = project(
       [
         main([{ duration: 1_000_000 }]),
         {
           kind: 'audio',
-          clips: [{ id: 'a', type: 'audio', assetId: 'music', start: 0, duration: 2_000_000 }],
+          clips: [
+            {
+              id: 'a',
+              type: 'audio',
+              assetId: 'music',
+              role: 'voiceover',
+              start: 0,
+              duration: 2_000_000,
+            },
+          ],
         },
       ],
       { settings: { background: '#112233' } },
@@ -298,6 +307,24 @@ describe('main track', () => {
       stop: '30',
       color: '0x112233',
     })
+  })
+
+  it('ends with the picture when only background music runs longer', () => {
+    const p = project([
+      main([{ duration: 1_000_000 }]),
+      {
+        kind: 'audio',
+        clips: [
+          { id: 'a', type: 'audio', assetId: 'music', start: 0, duration: 2_000_000 },
+          { id: 'b', type: 'audio', assetId: 'music', start: 2_000_000, duration: 2_000_000 },
+        ],
+      },
+    ])
+    const plan = compile(p)
+    expect(plan.frames).toBe(30)
+    expect(filtersNamed(plan.filterGraph, 'tpad').some((f) => f.options.stop_mode === 'add')).toBe(
+      false,
+    )
   })
 
   it('renders the background colour when the main track is empty or hidden', () => {

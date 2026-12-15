@@ -180,7 +180,9 @@ class Engine implements PreviewEngine {
     })
     if (!gl) throw new GlError('WebGL2 is not available')
     this.#gl = gl
-    canvas.style.objectFit = 'contain'
+    // The box is 9:16 and so is the backing store, each rounded to whole pixels on its own:
+    // 'contain' would leave a black hairline down one side of the picture.
+    canvas.style.objectFit = 'fill'
     canvas.addEventListener('webglcontextlost', this.#onLost)
     canvas.addEventListener('webglcontextrestored', this.#onRestored)
     this.#initGl()
