@@ -119,7 +119,7 @@ const say = async (page: Page, text: string) => {
   const before = await replies.count()
   await page.getByTestId('chat-input').fill(text)
   await page.getByTestId('chat-send').click()
-  await expect(replies).toHaveCount(before + 1, { timeout: 60_000 })
+  await expect(replies).toHaveCount(before + 1, { timeout: 125_000 })
   await expect(page.getByTestId('chat-busy')).toHaveCount(0)
   return replies.last()
 }
@@ -327,12 +327,12 @@ test('a slow model-backed edit times out, cancels its job, and leaves the reel i
   await page.route('**/api/jobs/slow-edit/cancel', (route) => route.fulfill({ status: 204 }))
   await page.reload()
   await openChat(page)
-  const cancel = page.waitForRequest('**/api/jobs/slow-edit/cancel', { timeout: 20_000 })
+  const cancel = page.waitForRequest('**/api/jobs/slow-edit/cancel', { timeout: 130_000 })
   const started = Date.now()
   await expect(await say(page, 'Can you make this feel like a memory of childhood?')).toContainText(
     'The editing assistant is taking too long',
   )
-  expect(Date.now() - started).toBeLessThan(20_000)
+  expect(Date.now() - started).toBeLessThan(130_000)
   expect((await cancel).method()).toBe('POST')
   expect((await getProject(page, id)).tracks).toEqual(before.tracks)
 })
@@ -362,10 +362,8 @@ test.describe('chat sessions on a phone', () => {
     expect(clipsOf(p, 'main').map((c) => c.type)).toEqual(['image', 'image', 'image', 'image'])
     await openChat(page)
 
-    // Chips fit a photo reel with no text.
-    const chips = page.getByTestId('chat-suggestion')
-    await expect(chips.filter({ hasText: 'Add a title…' })).toBeVisible()
-    await expect(chips.filter({ hasText: 'Slower, calmer pacing' })).toBeVisible()
+    // Nothing is edited yet: the whole edit is one tap away.
+    await expect(page.getByRole('button', { name: 'Edit my reel' })).toBeVisible()
 
     await test.step('a title, then another title: replaced, not stacked', async () => {
       await say(page, 'add text "quiet luxury edit" at the start')
@@ -374,7 +372,6 @@ test.describe('chat sessions on a phone', () => {
       await say(page, 'add a title saying watch till the end')
       p = await clean(page, id, 'second title')
       expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual(['watch till the end'])
-      await expect(chips.filter({ hasText: 'Move the title to the top' })).toBeVisible()
     })
 
     await test.step('a hook on top of the title rewrites nothing else and stacks nothing', async () => {

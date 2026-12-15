@@ -165,9 +165,14 @@ const totalsAreLengths = (
   const leads = Math.round((seconds - cut.value) * 10) / 10
   const same = Number.isFinite(want) && Math.abs(want - leads) < 0.6
   if (leads <= 0 || (!same && (Number.isFinite(want) || asksCut.test(request)))) return [...steps]
-  if (steps.some((s) => s.do === 'length')) return steps.filter((s) => s !== cut)
-  return steps.map((s) =>
-    s === cut ? { do: 'length', value: same ? want : leads, text: 'exact' } : s,
+  const isCut = (s: EditStep) => s.do === 'cut_end' || s.do === 'cut_start'
+  if (steps.some((s) => s.do === 'length')) return steps.filter((s) => !isCut(s))
+  return steps.flatMap((s): EditStep[] =>
+    s === cut
+      ? [{ do: 'length', value: same ? want : leads, text: 'exact' }]
+      : same && isCut(s)
+        ? []
+        : [s],
   )
 }
 
@@ -214,6 +219,39 @@ const timesItsLength = (
 }
 
 /**
+ * "Make these three fill 6 seconds equally" planned as 2 s each: the 6 is the total, which
+ * overlapping transitions would otherwise eat into.
+ */
+const sharesFillTheTotal = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const own = steps.filter((s) => s.do === 'clip_length')
+  const each = own[0]?.value
+  const count = own[0]?.clips?.length ?? 0
+  if (own.length !== 1 || !each || count < 2 || steps.some((s) => s.do === 'length'))
+    return [...steps]
+  const said = [...request.matchAll(/(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b/gi)].map((m) =>
+    Number(m[1]),
+  )
+  const total = said.find((n) => n !== each && Math.abs(n - each * count) < 0.1)
+  const onlyThese = steps.some((s) => s.do === 'keep' && s.clips?.length === count)
+  return total && onlyThese ? [...steps, { do: 'length', value: total, text: 'exact' }] : [...steps]
+}
+
+/**
+ * "Hmm no, actually 6" after a message about the length: the seconds meant. Undefined when the
+ * message is anything else, or the last one was not about the length.
+ */
+export const correctedLength = (text: string, last: readonly ChatIntent[]): number | undefined => {
+  if (!last.some((i) => i.kind === 'fit' || (i.kind === 'edit' && i.action.op === 'length')))
+    return undefined
+  const m =
+    /^(?:(?:h+m+|u+h*m+|no+|nah|nope|wait|oh|ok|okay|sorry|oops|actually|rather|better|maybe|just|i mean(?:t)?|i said|make it|make that|let'?s (?:do|say)|try|how about|what about|to|it|then)[\s,.!]*)*(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)?(?:\s*(?:instead|then|please|pls|rather|actually))*[\s.!?]*$/i.exec(
+      text.trim(),
+    )
+  const n = m ? Number(m[1]) : 0
+  return n >= 1 && n <= 180 ? n : undefined
+}
+
+/**
  * The plan as chat intents, in order. The last length asked for is the one that counts.
  * `request`: what the creator typed, and `now`: the reel's length and its clips' lengths in
  * seconds, for steps that miss what was said.
@@ -225,6 +263,7 @@ export function planIntents(
 ): ChatIntent[] {
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
   fixed = totalsAreLengths(fixed, request, now.seconds)
+  fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
   const all = oneStylePerText(once(fixed)).flatMap(toIntents)
   const fit = all.findLast((i) => i.kind === 'fit')

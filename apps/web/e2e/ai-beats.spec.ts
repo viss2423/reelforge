@@ -4,6 +4,7 @@
  * tracker stores them), so no job runs and the edit is read back from the autosave PUT. The
  * main track's cut must land on a bar start, not just on any beat.
  */
+import { openAiTools } from './dock.ts'
 import type { Page } from '@playwright/test'
 import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type Clip } from '@reelforge/core'
@@ -123,7 +124,7 @@ test.describe('beat sync options', () => {
     const saves = await mockApi(page)
     await page.goto(`/p/${PROJECT_ID}`)
     await expect(page.getByTestId('timeline')).toBeVisible()
-    await page.getByRole('toolbar', { name: 'Tools' }).locator('[data-tool="ai"]').click()
+    await openAiTools(page)
     await page.getByRole('button', { name: 'Beat sync', exact: true }).click()
 
     await expect(page.getByRole('radiogroup', { name: 'Cut on' })).toBeVisible()
