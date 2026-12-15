@@ -138,6 +138,7 @@ export class TimelineGestures {
     on(vp, 'pointercancel', this.#onCancel)
     on(vp, 'lostpointercapture', this.#onLost)
     on(vp, 'wheel', this.#onWheel, { passive: false })
+    on(vp, 'scroll', this.#onNativeScroll, { capture: true })
     on(vp, 'contextmenu', this.#onContextMenu)
     on(vp, 'gesturestart', this.#onGestureStart)
     on(vp, 'gesturechange', this.#onGestureChange)
@@ -160,6 +161,20 @@ export class TimelineGestures {
       touch,
       rect: this.#rect,
     }
+  }
+
+  /**
+   * The browser scrolls clipped boxes itself to reveal a focused clip (keyboard, screen
+   * reader). Hand that to the view, or drawing and hit testing drift apart and a tap on the
+   * song selects the photo above it.
+   */
+  readonly #onNativeScroll = (e: Event): void => {
+    const el = e.target
+    if (!(el instanceof HTMLElement) || (!el.scrollLeft && !el.scrollTop)) return
+    const { scrollLeft, scrollTop } = el
+    el.scrollLeft = 0
+    el.scrollTop = 0
+    this.#deps.view.scrollBy(scrollLeft, scrollTop)
   }
 
   #hit(clientX: number, clientY: number, touch: boolean) {

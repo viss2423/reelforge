@@ -13,6 +13,7 @@ import {
   mainTrack,
   mainTrackLayout,
   moveClip,
+  projectDuration,
   pruneEmptyTracks,
   removeSourceRanges,
   setClipSpeed,
@@ -24,6 +25,7 @@ import {
   type MediaClip,
   type TextClip,
 } from '../src/index.ts'
+import { renderDuration } from '../src/compile/layout.ts'
 import { asset, captionStyle, project, projectWithMain, words } from './helpers.ts'
 
 const ids = (clips: readonly { id: string }[]) => clips.map((c) => c.id)
@@ -362,6 +364,34 @@ describe('duplicateClip', () => {
     const copy = duplicateClip(p, t.id)
     expect(copy.start).toBe(2_000_000)
     expect(copy.type).toBe('text')
+  })
+
+  it('never makes the reel outlast its picture', () => {
+    const { p } = projectWithMain([3_000_000, 2_000_000])
+    const early = insertTextClip(p, { at: 1_000_000, duration: 3_000_000, text: 'x' })
+    // Half of the copy fits: it is cut at the last shot.
+    expect(duplicateClip(p, early.id)).toMatchObject({ start: 4_000_000, duration: 1_000_000 })
+    const late = insertTextClip(p, { at: 2_000_000, duration: 3_000_000, text: 'y' })
+    // Nothing is left after it: same moment, own layer, a little lower.
+    const copy = duplicateClip(p, late.id) as TextClip
+    expect(copy.start).toBe(2_000_000)
+    expect(copy.transform.y.value).toBe(late.transform.y.value + 120)
+    expect(projectDuration(p)).toBe(5_000_000)
+    expect(validateProject(p)).toEqual([])
+  })
+
+  it('background music cannot make the reel longer, a voice-over can', () => {
+    const { p } = projectWithMain([2_000_000])
+    const song = asset({ id: 'song', kind: 'audio', duration: 9_000_000 })
+    const clip = insertAudioClip(p, { asset: song, at: 0 })
+    clip.duration = 2_000_000
+    expect(() => duplicateClip(p, clip.id)).toThrow('already plays to the end')
+    clip.duration = 8_000_000
+    expect(projectDuration(p)).toBe(2_000_000)
+    expect(renderDuration(p)).toBe(2_000_000)
+    clip.role = 'voiceover'
+    expect(projectDuration(p)).toBe(8_000_000)
+    expect(renderDuration(p)).toBe(8_000_000)
   })
 })
 

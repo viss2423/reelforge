@@ -3,7 +3,13 @@
  * in O(tracks · log clips) without allocating, so it can run every animation frame.
  * Rebuilt (cheaply) whenever the project's tracks change.
  */
-import type { MediaClip, Project, StickerClip, TransitionType } from '@reelforge/core'
+import {
+  extendsReel,
+  type MediaClip,
+  type Project,
+  type StickerClip,
+  type TransitionType,
+} from '@reelforge/core'
 import { mainClipIndexAt, mainTrackLayout, type MainLayout } from './layout.ts'
 
 export type VisualClip = MediaClip | StickerClip
@@ -108,7 +114,8 @@ export class TimelineIndex {
     this.#overlays = []
     project.tracks.forEach((track, trackIndex) => {
       if (track.kind === 'main') return
-      for (const c of track.clips) duration = Math.max(duration, c.start + c.duration)
+      for (const c of track.clips)
+        if (extendsReel(c, this.layout.total)) duration = Math.max(duration, c.start + c.duration)
       if (track.kind !== 'overlay' || track.hidden) return
       const clips = track.clips
         .filter(
