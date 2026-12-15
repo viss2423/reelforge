@@ -1,15 +1,16 @@
 /**
  * Caption translation with the local LLM. The client sends the caption phrases (core
  * `captionPhrases`); each chunk of phrases is translated in one grammar-constrained call whose
- * schema fixes the number of lines, so every phrase gets exactly one translation and the
- * client can lay the words back on the original timing (core `translatedWords`).
+ * schema has one numbered field per line. (A plain list let the model merge two short lines:
+ * every later caption then sat on the wrong sentence.) So every phrase gets its own translation
+ * and the client can lay the words back on the original timing (core `translatedWords`).
  */
 import { LANGUAGES } from '@reelforge/core'
 import { z } from 'zod'
 import type { LlmPort } from '../llm/types.ts'
 
 /** Phrases per model call (keeps prompts short and the output inside the token budget). */
-export const TRANSLATE_CHUNK = 24
+export const TRANSLATE_CHUNK = 12
 
 export interface TranslateResult {
   lines: string[]
@@ -34,22 +35,29 @@ export const translateSchema = (n: number): object => ({
   type: 'object',
   properties: {
     lines: {
-      type: 'array',
-      minItems: n,
-      maxItems: n,
-      items: { type: 'string', minLength: 1, maxLength: 240 },
+      type: 'object',
+      properties: Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          `line${i + 1}`,
+          { type: 'string', minLength: 1, maxLength: 240 },
+        ]),
+      ),
+      required: Array.from({ length: n }, (_, i) => `line${i + 1}`),
+      additionalProperties: false,
     },
   },
   required: ['lines'],
   additionalProperties: false,
 })
 
-const Answer = z.object({ lines: z.array(z.string()) })
+const Answer = z.object({ lines: z.record(z.string(), z.string()) })
 
-/** The model's lines for a chunk, padded/truncated to `n` (empty = keep the original). */
+/** The model's lines for a chunk, in order (empty = keep the original). */
 export const parseLines = (json: unknown, n: number): string[] => {
-  const lines = Answer.parse(json).lines.map((l) => l.replace(/^\s*\d+[.)]\s*/, '').trim())
-  return Array.from({ length: n }, (_, i) => lines[i] ?? '')
+  const lines = Answer.parse(json).lines
+  return Array.from({ length: n }, (_, i) =>
+    (lines[`line${i + 1}`] ?? '').replace(/^\s*\d+[.)]\s+/, '').trim(),
+  )
 }
 
 export interface TranslateInput {

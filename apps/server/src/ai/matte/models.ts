@@ -4,13 +4,14 @@
  * (scripts/lib/matte.ts) into `<data>/models/matte/<file>` with pinned SHA-256.
  *
  * Shipped (see README.md for the benchmark that picked them):
- * - `modnet` MODNet portrait matting, Apache-2.0 (BiRefNet/BEN2 were benchmarked and rejected:
- *   30 s per frame on this CPU, DirectML out of memory).
+ * - `birefnet` BiRefNet at 512 px, MIT: any subject (pets, objects, people). Photos, and
+ *   videos whose subject is not a person. The 1024 px exports need 7-12 GB and seconds a frame.
+ * - `modnet` MODNet portrait matting, Apache-2.0: people in videos, several times faster.
  */
 import path from 'node:path'
 import type { DataPaths } from '../../contracts.ts'
 
-export type MatteModelId = 'modnet'
+export type MatteModelId = 'modnet' | 'birefnet'
 
 export interface MatteModelSpec {
   id: MatteModelId
@@ -42,6 +43,16 @@ export const MATTE_MODELS: Readonly<Record<MatteModelId, MatteModelSpec>> = {
     mean: [0.5, 0.5, 0.5],
     std: [0.5, 0.5, 0.5],
     logits: false,
+  },
+  birefnet: {
+    id: 'birefnet',
+    file: 'birefnet-512.onnx',
+    label: 'Any subject (BiRefNet)',
+    license: 'MIT',
+    input: { kind: 'fixed', width: 512, height: 512 },
+    mean: [0.485, 0.456, 0.406],
+    std: [0.229, 0.224, 0.225],
+    logits: true,
   },
 }
 

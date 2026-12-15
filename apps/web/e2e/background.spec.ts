@@ -66,15 +66,27 @@ const project = Project.parse({
 interface Mock {
   saves: Project[]
   jobs: Array<{ kind: string; payload: Record<string, unknown> }>
+  /** Requests for the subject mask the preview draws with. */
+  masks: number
   /** Push a server event to the page. */
   push(event: unknown): void
 }
 
-const mockApi = async (page: Page): Promise<Mock> => {
+const matte = {
+  status: 'ready',
+  model: 'modnet',
+  width: 720,
+  height: 1280,
+  fps: 30,
+  version: 1,
+} as const
+
+const mockApi = async (page: Page, separated = false): Promise<Mock> => {
   let socket: WebSocketRoute | undefined
   const mock: Mock = {
     saves: [],
     jobs: [],
+    masks: 0,
     push: (e) => socket?.send(JSON.stringify(e)),
   }
   let revision = project.revision
@@ -100,7 +112,8 @@ const mockApi = async (page: Page): Promise<Mock> => {
       return json({ ...project, revision })
     }
     if (pathname === '/api/health') return json({ ok: true, version: 'e2e' })
-    if (pathname === '/api/assets') return json([video, photo])
+    if (pathname === '/api/assets') return json([separated ? { ...video, matte } : video, photo])
+    if (pathname === '/api/assets/a1/matte') mock.masks++
     if (pathname === '/api/assets/a1') return json(video)
     if (pathname === '/api/assets/a2') return json(photo)
     if (pathname === '/api/jobs' && req.method() === 'POST') {
@@ -149,7 +162,7 @@ test.describe('AI background', () => {
     await expect.poll(() => mock.jobs.length).toBe(1)
     expect(mock.jobs[0]).toMatchObject({
       kind: 'matte',
-      payload: { assetId: 'a1', model: 'modnet' },
+      payload: { assetId: 'a1', model: 'auto' },
     })
     await expect
       .poll(() => (lastMain(mock) as { background?: { mode: string } })?.background?.mode)
@@ -175,7 +188,7 @@ test.describe('AI background', () => {
       type: 'asset',
       asset: {
         ...video,
-        matte: { status: 'ready', model: 'modnet', width: 720, height: 1280, fps: 30, version: 1 },
+        matte,
       },
     })
     mock.push({
@@ -218,6 +231,27 @@ test.describe('AI background', () => {
     expect(mock.jobs).toHaveLength(1)
   })
 
+  test('a clip separated earlier shows its background in the preview right away', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName === 'webkit', "Playwright's WebKit does not report media requests")
+    const mock = await mockApi(page, true)
+    await page.goto(`/p/${PROJECT_ID}`)
+    await clipEl(page, 'm0').click()
+    await openTool(page, 'background')
+    // The preview has drawn the clip without a background by now.
+    await page.waitForTimeout(500)
+    expect(mock.masks).toBe(0)
+    await page
+      .getByRole('radiogroup', { name: 'Background' })
+      .getByRole('radio', { name: 'Blur' })
+      .click()
+    await expect(page.getByText('Subject separated.')).toBeVisible()
+    await expect.poll(() => mock.masks).toBeGreaterThan(0)
+    expect(mock.jobs).toHaveLength(0)
+  })
+
   test('a failed matte job shows the error and can be retried', async ({ page }) => {
     const mock = await mockApi(page)
     await page.goto(`/p/${PROJECT_ID}`)
@@ -245,7 +279,10 @@ test.describe('AI background', () => {
     expect(mock.jobs[1]?.payload).toMatchObject({ assetId: 'a1', force: true })
   })
 
-  test('text "Behind subject" toggles on the text clip', async ({ page }) => {
+  test('text "Behind subject" toggles on the text clip and cuts the subject out', async ({
+    page,
+    browserName,
+  }) => {
     const mock = await mockApi(page)
     await page.goto(`/p/${PROJECT_ID}`)
     await clipEl(page, 't0').click()
@@ -254,6 +291,21 @@ test.describe('AI background', () => {
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(() => mock.jobs.length).toBe(1)
+    expect(mock.jobs[0]).toMatchObject({ kind: 'matte', payload: { assetId: 'a1', model: 'auto' } })
+    await expect(page.getByRole('progressbar', { name: 'Separating subject' })).toBeVisible()
+    // Stacked as in the export: picture, text behind, subject, all other text. (Playwright's
+    // WebKit has no OffscreenCanvas, so its preview has no text; Safari does.)
+    if (browserName !== 'webkit')
+      await expect
+        .poll(() =>
+          page
+            .getByTestId('preview-canvas')
+            .evaluate((c) =>
+              [...c.parentElement!.querySelectorAll('canvas')].map((x) => x.className),
+            ),
+        )
+        .toEqual([expect.any(String), 'rf-preview-text', 'rf-preview-subject', 'rf-preview-text'])
     await expect
       .poll(() => {
         const t = mock.saves.at(-1)?.tracks.find((x) => x.kind === 'text')?.clips[0]

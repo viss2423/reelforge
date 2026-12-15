@@ -2,12 +2,14 @@
  * Text: inline content editing, the trending preset gallery and the full style editor.
  * Typing coalesces into one undo step per burst; sliders are one step per drag.
  */
-import type { TextClip, TextPreset, TextStyle } from '@reelforge/core'
+import type { MediaClip, TextClip, TextPreset, TextStyle } from '@reelforge/core'
 import { AlignCenter, AlignLeft, AlignRight } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { useStore } from 'zustand'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { Slider } from '@/components/Slider.tsx'
 import { useNearViewport, usePackFont } from '@/lib/packFontLoader.ts'
+import { useAssetsMap, useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { catalog, fontFamilies, type CatalogItem } from '../model/catalog.ts'
 import { edit, gesture } from '../model/commands.ts'
@@ -18,6 +20,7 @@ import {
   setText,
   setTextStyle,
 } from '../model/edits.ts'
+import { matteJobs } from '../model/matteJobs.ts'
 import { PackText } from '../PackText.tsx'
 import { takeTextFocus } from '../textFocus.ts'
 import { FALLBACK_FAMILIES } from '../textPreview.ts'
@@ -31,6 +34,7 @@ import {
   Tile,
   Toggle,
 } from '../ui.tsx'
+import { MatteStatus, matteState } from './BackgroundSection.tsx'
 
 /** Tile scale: canvas px → tile px for a ~96 px wide tile. */
 const TILE_SCALE = 0.22
@@ -342,6 +346,40 @@ export function TextStyleEditor({ clip }: { clip: TextClip }) {
   )
 }
 
+/** The text goes behind the subject of the clips it plays over, which the host cuts out. */
+function BehindSubject({ clip }: { clip: TextClip }) {
+  const assets = useAssetsMap()
+  const project = useEditor((s) => s.project)
+  const under = (project?.tracks.find((t) => t.kind === 'main')?.clips ?? []).filter(
+    (c): c is MediaClip =>
+      (c.type === 'video' || c.type === 'image') &&
+      c.start < clip.start + clip.duration &&
+      c.start + c.duration > clip.start,
+  )
+  const state = (c: MediaClip) =>
+    matteState(assets[c.assetId], matteJobs.store.getState().jobs[c.assetId])
+  const toggle = (on: boolean) => {
+    edit('Text behind subject', (d) => setBehindSubject(d, clip.id, on))
+    if (!on) return
+    for (const assetId of new Set(under.filter((c) => state(c) === 'none').map((c) => c.assetId)))
+      matteJobs.start(assetId, 'auto', project ? { projectId: project.id } : {})
+  }
+  // One line is enough: the first clip that still needs something, else "separated".
+  useStore(matteJobs.store, (s) => s.jobs)
+  const shown = under.find((c) => state(c) !== 'ready') ?? under[0]
+  return (
+    <>
+      <Toggle
+        label="Behind subject"
+        description="The person or pet stays in front of the text"
+        checked={!!clip.behindSubject}
+        onChange={toggle}
+      />
+      {clip.behindSubject && shown && <MatteStatus clip={shown} asset={assets[shown.assetId]} />}
+    </>
+  )
+}
+
 export function TextContent({ clip }: { clip: TextClip }) {
   const field = useRef<HTMLTextAreaElement>(null)
   // Text just added from the dock: type straight away (the placeholder is selected).
@@ -375,12 +413,7 @@ export function TextContent({ clip }: { clip: TextClip }) {
         step={0.1}
         handlers={gesture<number>('Text duration', (d, v) => setOverlayDuration(d, clip.id, v))}
       />
-      <Toggle
-        label="Behind subject"
-        description="People in the video appear in front of it"
-        checked={!!clip.behindSubject}
-        onChange={(on) => edit('Text behind subject', (d) => setBehindSubject(d, clip.id, on))}
-      />
+      <BehindSubject clip={clip} />
     </Section>
   )
 }

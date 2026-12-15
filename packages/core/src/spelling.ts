@@ -83,6 +83,7 @@ export const TYPO_VOCAB = [
   'different',
   'revert',
   'transcript',
+  'background',
   // Clips.
   'second',
   'third',

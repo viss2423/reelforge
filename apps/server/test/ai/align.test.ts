@@ -164,6 +164,69 @@ describe('refineWithLevels', () => {
     expect(late[0]!.start).toBe(1_000_000)
   })
 
+  it('pulls a word emitted inside the pause back onto the speech before it', () => {
+    // "first day." ends at 1.73 s, but the engine placed "day" at 2.3 s, in a 3 s pause.
+    const l = levels(6, [
+      [1.0, 1.73],
+      [5.0, 5.5],
+    ])
+    const out = refineWithLevels(
+      [
+        word('first', 1_000_000, 1_500_000),
+        word('day', 2_300_000, 2_400_000),
+        word('number', 5_000_000, 5_500_000),
+      ],
+      l,
+      { onset: 'leading-silence' },
+    )
+    expect(out[1]).toMatchObject({ text: 'day', start: 1_500_000, end: 1_730_000 })
+    expect(out[2]!.start).toBe(5_000_000)
+  })
+
+  it('shares the sound with the previous word when nothing is left after it', () => {
+    const l = levels(6, [[1.0, 1.5]])
+    const out = refineWithLevels(
+      [word('at', 1_000_000, 1_500_000), word('all', 1_900_000, 1_980_000)],
+      l,
+      { onset: 'leading-silence' },
+    )
+    expect(out.map((w) => [w.start, w.end])).toEqual([
+      [1_000_000, 1_200_000],
+      [1_200_000, 1_500_000],
+    ])
+  })
+
+  it('pulls the last word of a sentence out of a noisy pause', () => {
+    // A fan at -31 dB under speech at -18 dB; "day." was placed in the pause.
+    const l = new Float32Array(600).fill(-31)
+    l.fill(-18, 0, 173)
+    l.fill(-18, 500, 600)
+    const out = refineWithLevels(
+      [
+        word('first', 1_000_000, 1_500_000),
+        word('day.', 4_000_000, 4_900_000),
+        word('Number', 5_000_000, 5_500_000),
+      ],
+      l,
+      { onset: 'leading-silence' },
+    )
+    expect(out[1]).toMatchObject({ start: 1_500_000, end: 1_730_000 })
+    expect(out[2]!.start).toBe(5_000_000)
+  })
+
+  it('leaves a word that sits just before its own sound', () => {
+    const l = levels(4, [
+      [0.5, 1.0],
+      [2.0, 2.6],
+    ])
+    const out = refineWithLevels(
+      [word('open', 500_000, 1_000_000), word('my', 1_850_000, 1_930_000)],
+      l,
+      { onset: 'leading-silence' },
+    )
+    expect(out[1]!.start).toBeGreaterThan(1_800_000)
+  })
+
   it('trims a word end that runs into silence', () => {
     const out = refineWithLevels([word('hi', 0, 1_500_000)], levels(2, [[0, 0.5]]))
     expect(out[0]!.end).toBe(520_000)

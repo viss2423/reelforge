@@ -3,6 +3,7 @@
  * trending sound to add when posting) and the copywriter's result. Tools that need the
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
+import { spokenLanguage } from '@reelforge/core'
 import { ClipboardCopy, Clapperboard, Info, Plus, Shuffle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/api/index.ts'
@@ -123,7 +124,7 @@ export function AutoEditHero() {
   useEffect(() => {
     if (llm) void api.warmAi()
   }, [llm])
-  const language = useEditor((s) => s.project?.captions?.language ?? 'auto')
+  const language = useEditor((s) => spokenLanguage(s.project))
   const running = useAiTask('autoedit')?.status === 'running'
   const [target, setTarget] = useState<string>('30')
   const [vibe, setVibe] = useState<string>(VIBES[0]!.id)

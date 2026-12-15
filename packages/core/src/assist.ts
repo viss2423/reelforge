@@ -20,6 +20,10 @@ export type EditAction =
   | { op: 'hook' }
   | { op: 'beats' }
   | { op: 'translate'; language: string }
+  /** What is behind the subject of every main clip: cut out, blurred, or as filmed (`keep`). */
+  | { op: 'background'; mode: 'remove' | 'blur' | 'keep' }
+  /** AI clean voice on every clip with sound. */
+  | { op: 'voice' }
   /**
    * Playback speed of the whole main track. `relative`: `factor` multiplies each clip's
    * speed now ("faster" 1.25, "a bit slower" 0.909), so the change always goes the asked
@@ -39,7 +43,17 @@ export const EDIT_OPS: readonly EditOp[] = [
   'beats',
   'translate',
   'speed',
+  'background',
+  'voice',
 ]
+
+/**
+ * The operations the language model may pick. Background and voice are read by keywords only:
+ * a small model mixes them up with "background music" and the volume.
+ */
+export const MODEL_EDIT_OPS: readonly EditOp[] = EDIT_OPS.filter(
+  (o) => o !== 'background' && o !== 'voice',
+)
 
 /** Most actions one request may produce. */
 export const MAX_EDIT_ACTIONS = 4
@@ -69,6 +83,7 @@ export const LANGUAGES: Readonly<Record<string, string>> = {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const PACES = ['natural', 'tight', 'fast'] as const
+const BACKGROUNDS = ['remove', 'blur', 'keep'] as const
 
 const languageCode = (s: string): string | undefined => {
   const t = s.trim().toLowerCase()
@@ -132,10 +147,16 @@ export function normalizeActions(raw: unknown): EditAction[] {
           }
         break
       }
+      case 'background': {
+        const mode = BACKGROUNDS.find((m) => m === text)
+        if (mode) a = { op: 'background', mode }
+        break
+      }
       case 'captions':
       case 'fillers':
       case 'hook':
       case 'beats':
+      case 'voice':
         a = { op: o.op }
         break
     }
@@ -260,6 +281,36 @@ export const fixSpeedReading = (actions: readonly EditAction[], text: string): E
   })
 }
 
+const BACKDROP = String.raw`(?:background|backdrop|bg)`
+/** "Background music", "bg noise": sound, not the picture behind the subject. */
+const BACKGROUND_SOUND =
+  /\b(?:background|bg) (?:noises?|sounds?|hum|hiss|music|audio|chatter|voices?|songs?|track)\b/g
+
+/** What a request wants behind the subject, or undefined. */
+export const backgroundAsk = (q: string): 'remove' | 'blur' | 'keep' | undefined => {
+  const t = q.replace(BACKGROUND_SOUND, ' ')
+  const has = (re: string) => new RegExp(re).test(t)
+  if (!has(String.raw`\b${BACKDROP}\b`)) return undefined
+  const OFF = String.raw`(?:remove|undo|delete|turn off|switch off|get rid of|take off|stop)`
+  if (
+    has(
+      String.raw`\b(?:put|bring|get|give|want|need|add)\b[^,.]*\b${BACKDROP}\b[^,.]*\bback\b|\b(?:put|bring|get|give me) back\b[^,.]*\b${BACKDROP}\b|\brestore\b[^,.]*\b${BACKDROP}\b|\b(?:original|normal|real) ${BACKDROP}\b|\bunblur|\b${OFF}\b[^,.]*\bblur`,
+    )
+  )
+    return 'keep'
+  if (has(String.raw`\bblur\w*\b[^,.]*\b${BACKDROP}\b|\b${BACKDROP}\b[^,.]*\bblur`)) return 'blur'
+  if (
+    has(
+      String.raw`\b(?:remove|delete|erase|cut|cut out|take out|take away|take off|get rid of|drop|lose)\b (?:out )?(?:(?:the|my|this|that|all|whole|entire|video|photo|cat|dog)(?:'s)? )*${BACKDROP}\b|\b(?:no|transparent) ${BACKDROP}\b|\b${BACKDROP} (?:remov|gone|off\b)`,
+    )
+  )
+    return 'remove'
+  return undefined
+}
+
+const VOICE_ASK =
+  /\b(?:clean|clear|enhance|improve)(?: up)? (?:(?:the|my|our|this|up|background) )*(?:voices?|audio|sound|speech|mic|noise)\b|\b(?:remove|reduce|delete|cut|cut out|kill|get rid of|take out|less|lower|no)\b(?: out| down)? (?:(?:the|all|any|this|that|some|annoying|background|bg|wind|room|fan|street|traffic) )*(?:noises?|hum|hiss|hissing|wind)\b|\b(?:denoise|noise (?:reduction|removal|cancel\w*))\b/
+
 /** Standalone localized subtitle commands. Extra instructions still need the full planner. */
 export const isLocalizedCaptionCommand = (text: string): boolean =>
   /^(?:f(?:ü|ue|u)ge untertitel hinzu|untertitel hinzuf(?:ü|ue|u)gen|(?:coloca|coloque|adiciona|adicione) (?:as )?legendas|(?:ajoute|ajoutez) (?:des )?sous[- ]titres|(?:pon|ponle|añade|agrega) subt[íi]tulos)(?: por favor| bitte)?[.!?]*$/u.test(
@@ -297,6 +348,9 @@ export function parseEditRequest(text: string): EditAction[] {
   if (!translate && /\b(captions?|subtitles?|subs|transcri\w*)\b/.test(q))
     raw.push({ op: 'captions' })
   if (/\b(beats?|rhythm|on the beat|music sync)\b/.test(q)) raw.push({ op: 'beats' })
+  const background = backgroundAsk(q)
+  if (background) raw.push({ op: 'background', text: background })
+  if (VOICE_ASK.test(q)) raw.push({ op: 'voice' })
   const speed = speedAsk(q)
   if (speed) raw.push({ op: 'speed', ...speed })
   const lengthAsk =
@@ -337,6 +391,14 @@ export function describeAction(a: EditAction): string {
       return 'Cut on the beat of the music'
     case 'translate':
       return `Translate captions to ${LANGUAGES[a.language] ?? a.language}`
+    case 'background':
+      return a.mode === 'remove'
+        ? 'Remove the background'
+        : a.mode === 'blur'
+          ? 'Blur the background'
+          : 'Bring the background back'
+    case 'voice':
+      return 'Clean voice'
     case 'speed':
       return a.relative
         ? `${a.factor < 1 ? 'Slower' : 'Faster'} playback (×${a.factor})`

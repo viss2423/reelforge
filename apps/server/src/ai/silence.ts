@@ -18,7 +18,7 @@ export const FRAME_US = 10_000
 const GATE_DB = -70
 
 export interface SilenceOptions {
-  /** Fixed threshold in dBFS; default adaptive: max(-50, speechLevel - 25). */
+  /** Fixed threshold in dBFS; default adaptive: max(-50, speechLevel - 25), or just above a steady noise floor. */
   thresholdDb?: number
   /** Minimum silence length in us (default 350 ms). */
   minSilence?: number
@@ -90,6 +90,38 @@ export const speechLevel = (levels: Float32Array): number | undefined => {
   return gated[Math.min(gated.length - 1, Math.floor(gated.length * 0.8))]
 }
 
+/** Pauses in a noisy recording are at least this much quieter than the speech (dB). */
+const NOISE_MARGIN_DB = 8
+/** 90 % of a pause's frames stay within this span: room noise is steady, music and speech move. */
+const STEADY_DB = 6
+
+/**
+ * Sound kept after speech in a noisy recording. A soft last consonant ("makes", "milk") is no
+ * louder than the noise, so the pause seems to start before the word is over.
+ */
+const NOISY_TAIL_US = 250_000
+
+/** Background level: 10th percentile of frames above the absolute gate. */
+export const noiseFloor = (levels: Float32Array): number | undefined => {
+  const gated = levels.filter((v) => v > GATE_DB).sort()
+  return gated.length ? gated[Math.floor(gated.length * 0.1)] : undefined
+}
+
+/** Threshold just above a steady background noise, when it hides the usual one (`quiet`). */
+export const noisyThreshold = (levels: Float32Array, quiet: number): number | undefined => {
+  const floor = noiseFloor(levels)
+  const speechDb = speechLevel(levels)
+  if (floor === undefined || speechDb === undefined) return undefined
+  if (floor + 3 <= quiet || speechDb - floor < NOISE_MARGIN_DB) return undefined
+  return floor + (speechDb - floor) * 0.45
+}
+
+const isSteady = (levels: Float32Array): boolean => {
+  const s = levels.slice().sort()
+  const at = (q: number): number => s[Math.floor((s.length - 1) * q)] ?? 0
+  return at(0.95) - at(0.05) <= STEADY_DB
+}
+
 /**
  * Find silent ranges from per-frame levels.
  * @param durationUs exact media duration, used to close a trailing silence.
@@ -100,9 +132,15 @@ export const detectSilence = (
   opts: SilenceOptions = {},
 ): SilenceResult => {
   const speechDb = speechLevel(levels)
-  const thresholdDb = opts.thresholdDb ?? Math.max(-50, (speechDb ?? -50) - 25)
+  const quiet = Math.max(-50, (speechDb ?? -50) - 25)
+  // A fan, traffic or hiss keeps every pause above the usual threshold: raise it to just over
+  // that floor, and then accept only steady stretches, so quiet music is never cut.
+  const above = opts.thresholdDb === undefined ? noisyThreshold(levels, quiet) : undefined
+  const noisy = above !== undefined
+  const thresholdDb = opts.thresholdDb ?? above ?? quiet
   const minSilence = opts.minSilence ?? 350_000
   const pad = opts.padding ?? 100_000
+  const tail = noisy && opts.padding === undefined ? NOISY_TAIL_US : pad
   const minNoiseFrames = Math.round((opts.minNoise ?? 20_000) / FRAME_US)
   const n = levels.length
 
@@ -130,9 +168,9 @@ export const detectSilence = (
     while (j < n && silent[j]) j++
     const s = i * FRAME_US
     const e = j >= n ? durationUs : Math.min(durationUs, j * FRAME_US)
-    if (e - s >= minSilence) {
+    if (e - s >= minSilence && (!noisy || isSteady(levels.subarray(i, j)))) {
       // No breath is needed before the first or after the last sound of the file.
-      const start = i === 0 ? 0 : s + pad
+      const start = i === 0 ? 0 : s + tail
       const end = j >= n ? durationUs : e - pad
       if (end > start) ranges.push({ start: Math.round(start), end: Math.round(end) })
     }

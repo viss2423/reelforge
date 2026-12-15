@@ -6,7 +6,9 @@
 import {
   applyCaptionEmphasis,
   assembleAutoEdit,
+  keepCaptions,
   OpError,
+  spokenLanguage,
   type Project,
   type TextPreset,
   type Us,
@@ -43,9 +45,9 @@ export const planBestMoments = async (ctx: FlowContext, targetSeconds: number) =
   const videos = distinct(clips.filter(isVideo))
   const speech = videos.filter((id) => assets[id]?.hasAudio !== false)
   const label = 'Reading your clips'
-  const [words] = await Promise.all([
+  await Promise.all([
     speech.length
-      ? transcribe(ctx, speech, p.captions?.language ?? 'auto', [0, 0.45])
+      ? transcribe(ctx, speech, spokenLanguage(p), [0, 0.45])
       : Promise.resolve({ results: {} }),
     videos.length
       ? analyze(
@@ -81,7 +83,7 @@ export const planBestMoments = async (ctx: FlowContext, targetSeconds: number) =
       onProgress: (v) => ctx.report(0.5 + 0.48 * v, 'Choosing the best moments'),
     },
   )
-  return { highlights: readHighlights(job!.result), transcripts: words.results }
+  return { highlights: readHighlights(job!.result) }
 }
 
 const fmt = (us: Us): string => `${(us / SEC).toFixed(1)} s`
@@ -89,7 +91,7 @@ const fmt = (us: Us): string => `${(us / SEC).toFixed(1)} s`
 export const startBestMoments = (targetSeconds: number, tasks: AiTasks = aiTasks): void =>
   tasks.start('highlights', 'Best moments', async (ctx) => {
     const projectId = projectOf(ctx.store).id
-    const { highlights, transcripts } = await planBestMoments(ctx, targetSeconds)
+    const { highlights } = await planBestMoments(ctx, targetSeconds)
     const v = highlights.variants[0]!
     const detail = v.moments
       .map(
@@ -103,26 +105,15 @@ export const startBestMoments = (targetSeconds: number, tasks: AiTasks = aiTasks
       detail,
       apply: () => {
         const n = ensureSameProject(ctx, projectId, () =>
-          ctx.store.getState().dispatch('Auto-cut best moments', (d: Project) => {
-            const hadCaptions = !!d.captions?.words.length
-            return assembleAutoEdit(
-              d,
-              {
-                moments: v.moments,
-                ...(hadCaptions && d.captions
-                  ? {
-                      captions: {
-                        transcripts,
-                        style: d.captions.style,
-                        ...(d.captions.styleRef ? { styleRef: d.captions.styleRef } : {}),
-                        language: d.captions.language,
-                      },
-                    }
-                  : {}),
-              },
-              ctx.store.getState().assets,
-            ).clips
-          }),
+          ctx.store
+            .getState()
+            .dispatch('Auto-cut best moments', (d: Project) =>
+              keepCaptions(
+                d,
+                () =>
+                  assembleAutoEdit(d, { moments: v.moments }, ctx.store.getState().assets).clips,
+              ),
+            ),
         )
         return `Cut to the ${n} best moments`
       },
@@ -150,7 +141,7 @@ export const startCopywriter = (tasks: AiTasks = aiTasks): void =>
     )
     const language = p.captions?.language ?? 'auto'
     const { results } = speech.length
-      ? await transcribe(ctx, speech, language, [0, 0.6])
+      ? await transcribe(ctx, speech, spokenLanguage(p), [0, 0.6])
       : { results: {} }
     ctx.report(0.65, 'Writing hooks and caption')
     const [job] = await runJobs(
