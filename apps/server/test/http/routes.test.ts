@@ -186,8 +186,8 @@ describe('REST API', () => {
 
       const list = (await api('GET', '/api/projects')).json()
       expect(list).toEqual([
-        // Core's projectDuration: the 4 s music bed outlasts the 2 s video.
-        expect.objectContaining({ id: project.id, name: 'My reel', duration: 4_000_000 }),
+        // Core's projectDuration: a 4 s music bed does not outlast the 2 s video.
+        expect.objectContaining({ id: project.id, name: 'My reel', duration: 2_000_000 }),
       ])
       expect((await api('GET', `/api/projects/${project.id}`)).json()).toMatchObject({
         id: project.id,

@@ -104,6 +104,7 @@ export const copyPrompt = (i: CopyPromptInput): string => {
           `It is a photo reel. The photos show: ${summarise(i.shows)}.`,
           'Write as the person who took them: about exactly that, specific and playful. ' +
             'Never name things that are not listed, never count them (it may be the same one in every photo).',
+          'Nobody told you if anyone is male or female: say "my cat" or "this one", not he or she.',
         ]
       : []),
     ...(i.names?.length ? [`Clip names: ${i.names.slice(0, 12).join(', ')}`] : []),

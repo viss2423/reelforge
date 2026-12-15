@@ -216,17 +216,26 @@ export function playbackStart(p: Project, track: Track, clip: Clip): Us {
   return entry ? entry.start : clip.start
 }
 
-/** Total playback duration: main track (overlap-adjusted) or the latest clip end elsewhere. */
+/**
+ * Whether a clip off the main track can make the reel longer than its picture. Background
+ * music cannot: a song that runs on (duplicated, slowed down, dragged) would show a black
+ * screen with sound. A voice-over or a text that runs on is kept. `picture` is the rendered
+ * length of the main track; without any picture everything counts.
+ */
+export const extendsReel = (c: Clip, picture: Us): boolean =>
+  picture <= 0 || c.type !== 'audio' || c.role !== 'music'
+
+/**
+ * Total playback duration: the main track (overlap-adjusted), or the latest clip elsewhere
+ * that may outlast it (see extendsReel).
+ */
 export function projectDuration(p: Project): Us {
-  let end = 0
+  const picture = mainTrackLayout(p).at(-1)?.end ?? 0
+  let end = picture
   for (const track of p.tracks) {
-    if (track.kind === 'main') {
-      const layout = mainTrackLayout(p)
-      const last = layout[layout.length - 1]
-      if (last && last.end > end) end = last.end
-    } else {
-      for (const c of track.clips) if (c.start + c.duration > end) end = c.start + c.duration
-    }
+    if (track.kind === 'main') continue
+    for (const c of track.clips)
+      if (extendsReel(c, picture)) end = Math.max(end, c.start + c.duration)
   }
   return end
 }
