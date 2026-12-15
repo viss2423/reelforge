@@ -23,6 +23,7 @@ import type {
 } from '../schema.ts'
 import { OpError, clamp } from './errors.ts'
 import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edit.ts'
+import { retimeToBeats } from './beats.ts'
 import { editMain } from './main.ts'
 import { reelLength } from './music.ts'
 import { freezeMotion, isMoving, origin } from './origin.ts'
@@ -280,6 +281,41 @@ export function retimeShots(
   })
   if (changed) fitMusicToReel(p, assets)
   return changed
+}
+
+/** Shortest shot when every shot must fit a short reel. */
+const MIN_FIT_SHOT: Us = 250_000
+
+/**
+ * Every shot kept, each shortened by the same share until the reel is at most `target`
+ * long (transitions shrink with their shots). On a reel cut to the beat the cuts move back
+ * to the beat, never past `target`. False when the shots cannot get that short.
+ */
+export function fitShotsTo(p: Project, target: Us, assets: StyleAssets): boolean {
+  const min = Math.max(MIN_FIT_SHOT, minClipDuration(p.settings.fps))
+  const n = mainClips(p).length
+  if (!n || target < min) return false
+  const shrink = (goal: Us) => {
+    // Overlaps shrink with the shots, so the length is not linear in the factor.
+    for (let k = 0; k < 12 && reelLength(p) > goal; k++) {
+      const factor = goal / reelLength(p)
+      editMain(p, () => {
+        for (const c of mainClips(p)) {
+          const want = Math.max(min, Math.floor(c.duration * factor))
+          if (want < c.duration) sliceInPlace(c, 0, want, true, true)
+        }
+      })
+    }
+  }
+  const beats = p.markers.filter((m) => m.kind === 'beat' && m.t <= target).map((m) => m.t)
+  shrink(target)
+  if (reelLength(p) > target) return false
+  if (beats.length > n) {
+    retimeToBeats(p, beats, { assets })
+    if (reelLength(p) > target) shrink(target)
+  }
+  fitMusicToReel(p, assets)
+  return true
 }
 
 /**

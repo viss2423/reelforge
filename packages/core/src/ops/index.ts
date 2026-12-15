@@ -273,6 +273,7 @@ export {
   removeMainClip,
   removeTransitions,
   retimeShots,
+  fitShotsTo,
   scaleCaptions,
   setTransitions,
   stepTransitions,

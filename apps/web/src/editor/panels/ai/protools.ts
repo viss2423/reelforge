@@ -17,6 +17,8 @@ import {
   LANGUAGES,
   normalizeActions,
   OpError,
+  fitShotsTo,
+  reelLength,
   editNeedsModel,
   parseEditRequest,
   punchKeyframes,
@@ -378,6 +380,8 @@ export const readPlan = (result: unknown): PlanResult => {
             op: a.op,
             number: a.seconds ?? a.intensity ?? a.factor ?? 0,
             text: a.pace ?? a.language ?? '',
+            relative: a.relative,
+            keepAll: a.keepAll,
           }
         : a,
     ),
@@ -438,6 +442,9 @@ const hookPunch = (d: Project): void => {
   first.autoZoom = { intensity: 0.6 }
 }
 
+/** Longest wait for the model to read a request in the Ask bar. */
+const ASK_TIMEOUT_MS = 12_000
+
 export interface AskOptions {
   request: string
   /** Host has the language model. */
@@ -478,12 +485,16 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
           },
         ],
         {
-          signal: ctx.signal,
+          // Never left waiting on a busy model: the keywords' reading is shown for review.
+          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
           onProgress: (v) => ctx.report(0.02 + 0.13 * v, 'Reading your request'),
         },
-      )
+      ).catch((err: unknown) => {
+        if (ctx.signal.aborted) throw err
+        return [undefined]
+      })
       // The model's "nothing I can do" stands; keywords only when no model answered.
-      const planned = readPlan(job!.result)
+      const planned: PlanResult = job ? readPlan(job.result) : { actions: [], ranker: 'keywords' }
       ranker = planned.ranker
       actions = planned.actions.length || planned.ranker === 'llm' ? planned.actions : keywords
     }
@@ -547,6 +558,21 @@ export const prepareSteps = async (
     switch (a.op) {
       case 'length': {
         const length = mainMediaClips(p).reduce((s, c) => s + c.duration, 0)
+        // Photos (and any reel whose shots must all stay) only play shorter: nothing to rank,
+        // so it needs no host work. One still per 0.6 s reads well; below that, only when asked.
+        const shots = mainMediaClips(p)
+        const stills = shots.every((c) => !isVideo(c))
+        if (a.keepAll || (stills && (a.seconds * SEC) / shots.length >= 600_000)) {
+          if (reelLength(p) <= a.seconds * SEC) break
+          recipes.push((d) => {
+            if (!fitShotsTo(d, a.seconds * SEC, store.getState().assets))
+              throw new OpError(
+                'too_short',
+                `${shots.length} shots do not fit in ${a.seconds} s: pick a longer length`,
+              )
+          })
+          break
+        }
         if (length <= a.seconds * SEC * 1.1) break
         const { highlights, transcripts: words } = await planBestMoments(ctx, a.seconds)
         const v = highlights.variants[0]
