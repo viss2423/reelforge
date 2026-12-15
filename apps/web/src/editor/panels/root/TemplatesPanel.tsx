@@ -2,7 +2,13 @@
  * Templates: apply a trending reel skeleton to the media already in this project (one undo
  * step), or start a new project from it with the same media.
  */
-import { applyTemplate, formatTimecode, type Asset, type Project } from '@reelforge/core'
+import {
+  applyTemplate,
+  fitMusicToPicture,
+  formatTimecode,
+  type Asset,
+  type Project,
+} from '@reelforge/core'
 import { LayoutTemplate } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -45,11 +51,18 @@ export const applyTemplateInPlace = (
   entry: TemplateEntry,
   media: readonly Asset[],
   manifests: Parameters<typeof applyTemplate>[2]['packs'],
+  assets: Readonly<Record<string, Asset>> = {},
 ): void => {
+  // Templates only name a sound, they bring none: the song and any voice-over stay.
+  const sound = d.tracks.filter((t) => t.kind === 'audio' && t.clips.length > 0)
   const next = applyTemplate(entry.template, media, { packs: manifests, name: d.name })
   d.settings = next.settings
-  d.tracks = next.tracks
-  d.markers = next.markers
+  d.tracks = sound.length
+    ? [...next.tracks.filter((t) => t.kind !== 'audio' || t.clips.length > 0), ...sound]
+    : next.tracks
+  fitMusicToPicture(d, assets)
+  // Beat marks belong to the song.
+  if (!sound.length) d.markers = next.markers
   d.templateRef = entry.ref
   // Captions are timeline-timed: the template re-cuts everything, so old words would be
   // out of sync. The template's caption style (if any) replaces them; auto captions re-run
@@ -118,7 +131,7 @@ export function TemplatesPanel() {
       return
     }
     const ok = edit(`Template: ${entry.template.name}`, (d) =>
-      applyTemplateInPlace(d, entry, m, packs?.manifests ?? []),
+      applyTemplateInPlace(d, entry, m, packs?.manifests ?? [], editorStore.getState().assets),
     )
     if (ok !== undefined) {
       setPicked(null)
