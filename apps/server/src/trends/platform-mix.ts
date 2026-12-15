@@ -7,6 +7,31 @@
  */
 import type { Platform } from './types.ts'
 
+/** Songs that come back every December and fill the charts without being a trend. */
+const SEASONAL_SONG =
+  /\b(christmas|xmas|santa|jingle|rudolph|snowman|mistletoe|sleigh|noel|let it snow|winter wonderland|holly jolly|feliz navidad|little saint nick|it'?s beginning to look|most wonderful time|driving home for|fairytale of new york|underneath the tree|frosty the|silent night|drummer boy)\b/i
+/** How many of those the list keeps. */
+const SEASONAL_MAX = 8
+
+/**
+ * The order creators want: what Instagram and TikTok use now, then what the charts play, and
+ * last a few of the Christmas songs, those on the reel platforms first. The order inside
+ * each group is kept.
+ */
+export const reelFirst = <T extends { text: string; platforms?: readonly Platform[] | undefined }>(
+  pool: readonly T[],
+): T[] => {
+  const onReels = (x: T) => x.platforms?.some((p) => p === 'instagram' || p === 'tiktok') ?? false
+  const reelsThenCharts = (list: readonly T[]) => [
+    ...list.filter(onReels),
+    ...list.filter((x) => !onReels(x)),
+  ]
+  return [
+    ...reelsThenCharts(pool.filter((x) => !SEASONAL_SONG.test(x.text))),
+    ...reelsThenCharts(pool.filter((x) => SEASONAL_SONG.test(x.text))).slice(0, SEASONAL_MAX),
+  ]
+}
+
 export const withPlatforms = <T extends { platforms?: readonly Platform[] | undefined }>(
   pool: readonly T[],
   n: number,

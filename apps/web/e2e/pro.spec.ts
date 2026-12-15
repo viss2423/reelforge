@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type MediaClip, type Word } from '@reelforge/core'
-import { openTool } from './dock.ts'
+import { openTool, openAiTools, openAiChat } from './dock.ts'
 
 const PROJECT_ID = 'pro-e2e'
 const NOW = '2026-01-01T00:00:00.000Z'
@@ -223,7 +223,7 @@ const kinds = (m: Mock) => m.jobs.map((j) => j.kind)
 
 /** Opens the AI panel and a tool tile (expanding "More tools" when needed). */
 const aiTool = async (page: Page, label: string) => {
-  await openTool(page, 'ai')
+  await openAiTools(page)
   const tile = page.getByRole('button', { name: label, exact: true })
   if (!(await tile.isVisible())) {
     const more = page.getByRole('button', { name: 'More tools' })
@@ -332,41 +332,35 @@ test.describe('pro features', () => {
     expect(total).toBeLessThan(afterFillers - sec(0.8))
   })
 
-  test('ask to edit: keyword plan without a model, model plan with one, one undo step', async ({
-    page,
-  }) => {
-    const mock = await mockApi(page, { project: baseProject(), assets: [video('v1')] })
-    await page.goto(`/p/${PROJECT_ID}`)
-    await expect(page.getByTestId('editor')).toBeVisible()
-    await openTool(page, 'ai')
-    await page.getByTestId('ask-input').fill('zoom on key words')
-    await page.getByTestId('ask-submit').click()
-    const plan = page.getByTestId('ask-plan')
-    await expect(plan).toContainText('Zoom in on key words (50 %)')
-    expect(kinds(mock)).not.toContain('assistant')
-    await page.getByTestId('ask-apply').click()
-    await expect.poll(() => mainOf(last(mock))[0]?.autoZoom).toEqual({ intensity: 0.5 })
-    await expect(plan).toBeHidden()
-  })
-
-  test('ask to edit with the local model maps the request on the host', async ({ page }) => {
+  test('the chat runs the plan of the local model, as one undo step', async ({ page }) => {
     const mock = await mockApi(page, {
       project: baseProject(),
       assets: [video('v1')],
       llm: true,
       results: {
-        assistant: { ranker: 'llm', actions: [{ op: 'translate', language: 'de' }] },
+        assistant: {
+          think: 'German captions, warmer.',
+          steps: [
+            { do: 'translate', text: 'de' },
+            { do: 'adjust', text: 'warmth', value: 25 },
+          ],
+          reply: '',
+          cannot: '',
+          ranker: 'llm',
+        },
       },
     })
     await page.goto(`/p/${PROJECT_ID}`)
     await expect(page.getByTestId('editor')).toBeVisible()
-    await openTool(page, 'ai')
-    await page.getByTestId('ask-input').fill('Untertitel auf Deutsch bitte')
-    await page.getByTestId('ask-submit').click()
-    await expect(page.getByTestId('ask-plan')).toContainText('Translate captions to German')
-    expect(kinds(mock)).toEqual(expect.arrayContaining(['assistant', 'translate']))
-    await page.getByTestId('ask-apply').click()
+    await openAiChat(page)
+    await page.getByTestId('chat-input').fill('Untertitel auf Deutsch bitte und etwas wärmer')
+    await page.getByTestId('chat-send').click()
     await expect.poll(() => last(mock)?.captions?.language).toBe('de')
+    expect(kinds(mock)).toEqual(expect.arrayContaining(['assistant', 'translate']))
+    expect(mainOf(last(mock))[0]!.adjustments.temperature).toBeGreaterThan(0)
+    await page.getByTestId('chat-reply').last().getByTestId('chat-undo').click()
+    await expect.poll(() => last(mock)?.captions?.language).not.toBe('de')
+    expect(mainOf(last(mock))[0]!.adjustments.temperature).toBe(0)
   })
 
   test('translate captions keeps timing and the original as another language', async ({ page }) => {

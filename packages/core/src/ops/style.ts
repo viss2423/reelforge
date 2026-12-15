@@ -413,6 +413,7 @@ export function fitShotsTo(
   const min = Math.max(MIN_FIT_SHOT, minClipDuration(p.settings.fps))
   const n = mainClips(p).length
   if (!n || target < min) return false
+  const before = reelLength(p)
   const shrink = (goal: Us) => {
     // Overlaps shrink with the shots, so the length is not linear in the factor.
     for (let k = 0; k < 12 && reelLength(p) > goal; k++) {
@@ -447,9 +448,67 @@ export function fitShotsTo(
     cutsToBeats(p, grid, ideal, assets, min)
     if (reelLength(p) > target) shrink(target)
   }
+  // "5 seconds" is 5.0, not the last beat before it: the end needs no beat.
+  settleLength(p, Math.min(target, opts.fill ? target : before), assets)
   fitMusicToReel(p, assets)
   if (grid.length) refreshBeats(p, assets, opts.song)
   return true
+}
+
+/**
+ * Makes the reel exactly `target` long, to the microsecond where the footage allows. The
+ * difference is shared: first the last shot (cuts before it stay on their beat), then, when
+ * that would leave it a flash or far longer than the others, every shot that is not
+ * `pinned`, and only then the pinned ones. Photos stretch freely, videos within their footage.
+ */
+export function settleLength(
+  p: Project,
+  target: Us,
+  assets: StyleAssets,
+  pinned: ReadonlySet<string> = new Set(),
+): boolean {
+  const min = Math.max(MIN_FIT_SHOT, minClipDuration(p.settings.fps))
+  const missing = () => target - reelLength(p)
+  const resize = (c: MediaClip, want: Us): void => {
+    const to = Math.max(Math.min(min, c.duration), Math.round(want))
+    if (to > c.duration) {
+      if (c.type === 'image') c.duration = to
+      else extendClip(c, 0, to - c.duration, assets[c.assetId]?.duration)
+    } else if (to < c.duration) sliceInPlace(c, 0, to, true, true)
+  }
+  const last = mainClips(p).at(-1)
+  if (!last || target < min) return false
+  // The last shot alone, when it stays a normal shot.
+  if (!pinned.has(last.id)) {
+    const want = last.duration + missing()
+    const others = mainClips(p).filter((c) => c !== last)
+    const mean = others.length ? others.reduce((n, c) => n + c.duration, 0) / others.length : want
+    if (!others.length || (want >= mean * 0.6 && want <= mean * 1.6))
+      editMain(p, () => resize(last, want))
+  }
+  for (const free of [(c: MediaClip) => !pinned.has(c.id), () => true]) {
+    // Overlaps and shots that run out of footage make it a few rounds.
+    for (let k = 0; k < 24 && Math.abs(missing()) > 1; k++) {
+      const off = missing()
+      const shots = mainClips(p).filter(free)
+      const sum = shots.reduce((n, c) => n + c.duration, 0)
+      if (!sum) break
+      const factor = Math.max(0.05, (sum + off) / sum)
+      editMain(p, () => {
+        for (const c of shots) resize(c, c.duration * factor)
+      })
+      if (missing() === off) break
+    }
+    // Rounding leaves a few microseconds: the last shot that can take them does.
+    for (const c of mainClips(p).filter(free).toReversed()) {
+      const off = missing()
+      if (!off) break
+      if (Math.abs(off) < 100_000) editMain(p, () => resize(c, c.duration + off))
+    }
+    if (Math.abs(missing()) <= 1) break
+  }
+  fitMusicToReel(p, assets)
+  return Math.abs(missing()) <= minClipDuration(p.settings.fps)
 }
 
 /**

@@ -10,7 +10,7 @@ import { deflateSync, crc32 } from 'node:zlib'
 import type { Locator, Page, TestInfo } from '@playwright/test'
 import { reelLength, type Clip, type Project } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
-import { dockTool } from './dock.ts'
+import { dockTool, openAiChat, autoEditClips } from './dock.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
 import { brightFraction, grayFrameAt, grayPng, integratedLoudness, probe } from './media.ts'
@@ -110,9 +110,7 @@ const deselect = async (page: Page) => {
 
 const openChat = async (page: Page) => {
   await deselect(page)
-  await dockTool(page, 'ai').click()
-  await page.getByTestId('ask-open-chat').click()
-  await expect(page.getByTestId('reel-chat')).toBeVisible()
+  await openAiChat(page)
 }
 
 /** Sends one message and waits for its reply; returns the reply's text. */
@@ -167,8 +165,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   const before = await saved(page, id)
   expect(clipsOf(before, 'main')).toHaveLength(7)
   await deselect(page)
-  await dockTool(page, 'ai').click()
-  await page.getByRole('button', { name: 'Auto edit my clips' }).click()
+  await autoEditClips(page)
   await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 40_000 })
   const after = await saved(page, id)
   expect(clipsOf(after, 'main').map((clip) => clip.id)).not.toEqual(

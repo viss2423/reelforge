@@ -7,7 +7,9 @@ import {
   RateGate,
   SourceUnavailableError,
 } from '../../src/music/net.ts'
-import { CcmixterSource, mapCcmixter, parsePlaytime } from '../../src/music/sources/ccmixter.ts'
+import { AudiusSource, mapAudius } from '../../src/music/sources/audius.ts'
+import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
+import { mapIncompetech } from '../../src/music/sources/incompetech.ts'
 import { JamendoSource } from '../../src/music/sources/jamendo.ts'
 import { mapOpenverse, OpenverseSource } from '../../src/music/sources/openverse.ts'
 import { fixture, scriptedFetch } from './helpers.ts'
@@ -102,35 +104,103 @@ describe('OpenverseSource', () => {
   })
 })
 
-describe('CcmixterSource', () => {
-  it('maps the recorded query response with BPM and mp3 files only', async () => {
-    const f = scriptedFetch({ 'https://ccmixter.org/api/query': fixture('ccmixter-query') })
-    const tracks = await new CcmixterSource({ fetch: f.fetch, gate: new RateGate(0) }).search({
-      ...query,
-      instrumental: true,
+const song = (over: Record<string, unknown> = {}) => ({
+  id: 'abc',
+  title: 'Night Drive',
+  user: { name: 'Kronie' },
+  genre: 'Lo-Fi',
+  mood: 'Peaceful',
+  tags: 'chill,beats',
+  duration: 120,
+  license: 'Attribution CC BY',
+  release_date: '2026-12-01T00:00:00Z',
+  bpm: 90,
+  play_count: 1000,
+  permalink: '/kronie/night-drive',
+  ...over,
+})
+
+describe('AudiusSource', () => {
+  it('reads an upload with its licence, credit, tempo and our mood words', () => {
+    const t = mapAudius(song(), 0.9)!
+    expect(t).toMatchObject({
+      id: 'audius:abc',
+      licence: { code: 'by' },
+      duration: 120_000_000,
+      bpm: 90,
+      releasedAt: '2026-12-01T00:00:00Z',
+      popularity: 0.9,
     })
-    expect(tracks.length).toBeGreaterThanOrEqual(3)
-    for (const t of tracks) {
-      expect(t.licence.code).toBe('by')
-      expect(t.audioUrl).toMatch(/^https:\/\/ccmixter\.org\/content\/.+\.mp3$/)
-      expect(t.attribution).toMatch(/ccmixter\.org/)
-      expect(t.tags).not.toContain('mp3')
-    }
-    expect(tracks.some((t) => t.bpm !== undefined)).toBe(true)
-    const url = new URL(f.calls[0]!)
-    expect(url.searchParams.get('lic')).toBe('by')
-    expect(url.searchParams.get('tags')).toBe('instrumental')
-    expect(url.searchParams.get('f')).toBe('json')
+    expect(t.attribution).toContain('audius.co/kronie/night-drive')
+    expect(t.tags).toEqual(expect.arrayContaining(['chill', 'lofi']))
+    expect(t.audioUrl).toMatch(/^https:\/\/api\.audius\.co\/v1\/tracks\/abc\/stream/)
   })
 
-  it('parses play times and rejects non-BY uploads', () => {
-    expect(parsePlaytime('2:45')).toBe(165_000_000)
-    expect(parsePlaytime('1:00:01')).toBe(3_601_000_000)
-    expect(parsePlaytime('abc')).toBeUndefined()
-    const raw = (fixture('ccmixter-query') as unknown[])[0] as Record<string, unknown>
-    expect(
-      mapCcmixter({ ...raw, license_url: 'http://creativecommons.org/licenses/by-nc/3.0/' }),
-    ).toBeUndefined()
+  it('leaves out what may not be used: other licences, gated songs, remixes and covers', () => {
+    for (const over of [
+      { license: 'All rights reserved' },
+      { license: 'Attribution-NonCommercial CC BY-NC' },
+      { license: null },
+      { is_stream_gated: true },
+      { is_delete: true },
+      { duration: 12 },
+      { duration: 4000 },
+      { title: 'sicko mode (dj remix)' },
+      { title: 'star shopping cover' },
+      { title: 'Vocal Sample 37' },
+      { tags: 'bootleg' },
+    ])
+      expect(mapAudius(song(over))).toBeUndefined()
+  })
+
+  it('reads every chart once, then answers from the list, best fit and newest first', async () => {
+    const f = scriptedFetch({
+      'https://api.audius.co/v1/tracks/trending': {
+        data: [
+          song({ id: 'old', title: 'Old', release_date: '2019-01-01', user: { name: 'a' } }),
+          song({ id: 'new', title: 'New', user: { name: 'b' } }),
+          song({ id: 'loud', title: 'Loud', genre: 'Rock', mood: 'Fiery', tags: 'guitar' }),
+        ],
+      },
+    })
+    const now = Date.parse('2026-12-15')
+    const src = new AudiusSource({ fetch: f.fetch, gate: new RateGate(0), now: () => now })
+    const q = { terms: '', tags: ['chill'], limit: 10 }
+    expect((await src.search(q)).map((t) => t.id)).toEqual(['audius:new', 'audius:old'])
+    const calls = f.calls.length
+    await src.search(q)
+    expect(f.calls).toHaveLength(calls)
+  })
+
+  it('one artist never fills the list', () => {
+    const tracks = Array.from({ length: 8 }, (_, i) => mapAudius(song({ id: `t${i}` }))!)
+    const now = Date.parse('2026-12-15')
+    expect(searchCatalogue(tracks, { terms: '', tags: [], limit: 20 }, now)).toHaveLength(3)
+  })
+})
+
+describe('IncompetechSource', () => {
+  it('reads a piece: credit, tempo, feel as our mood words, download address', () => {
+    const t = mapIncompetech({
+      title: 'The Britons',
+      filename: 'The Britons.mp3',
+      length: '00:05:07',
+      instruments: 'Lute, Drums',
+      bpm: '180',
+      feel: 'Bright, Bouncy',
+      uploaded: '2026-06-29',
+    })!
+    expect(t).toMatchObject({
+      id: 'incompetech:The-Britons.mp3',
+      artist: 'Kevin MacLeod',
+      duration: 307_000_000,
+      bpm: 180,
+      instrumental: true,
+      licence: { code: 'by' },
+    })
+    expect(t.tags).toEqual(expect.arrayContaining(['upbeat', 'lute']))
+    expect(t.audioUrl).toMatch(/\/mp3-royaltyfree\/The%20Britons\.mp3$/)
+    expect(mapIncompetech({ title: 'x', filename: 'x.mp3', length: '00:00:04' })).toBeUndefined()
   })
 })
 

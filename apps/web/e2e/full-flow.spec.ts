@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs'
 import type { APIRequestContext, Page, TestInfo } from '@playwright/test'
 import { mainTrackLayout, projectDuration } from '@reelforge/core'
 import type { Clip, Job, Project, Track } from '@reelforge/core'
-import { openTool } from './dock.ts'
+import { openTool, openAiTools } from './dock.ts'
 import { FLOW_MEDIA } from './env.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
@@ -185,8 +185,7 @@ const AI_ROW: Record<string, string> = {
  */
 const runAiTask = async (page: Page, button: string, task: string) => {
   await deselect(page)
-  if ((await tool(page, 'ai').getAttribute('aria-pressed')) !== 'true')
-    await tool(page, 'ai').click()
+  await openAiTools(page)
   const back = page.getByRole('button', { name: 'Back to AI tools' })
   if (await back.isVisible()) await back.click()
   await page

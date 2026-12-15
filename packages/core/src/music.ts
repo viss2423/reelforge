@@ -51,6 +51,10 @@ export const LibraryTrack = z.object({
   instrumental: z.boolean().optional(),
   /** 0..1, from the host analysis. */
   energy: z.number().optional(),
+  /** When it came out (ISO), where the catalogue says. */
+  releasedAt: z.string().optional(),
+  /** 0..1: how much it is played now, where the catalogue says. */
+  popularity: z.number().optional(),
   /** Most energetic section in source time (host analysis). */
   section: z.object({ start: Us, end: Us }).optional(),
   /** Audio is in the host cache (instant preview/import). */

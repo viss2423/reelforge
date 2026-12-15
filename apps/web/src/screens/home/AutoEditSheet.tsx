@@ -22,8 +22,8 @@ import { useCreateProject } from '@/api/queries.ts'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Button } from '@/components/Button.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
+import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
-import { TARGETS, type TargetSeconds } from '@/editor/panels/ai/autoedit/flow.ts'
 import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
@@ -55,7 +55,7 @@ export function AutoEditSheet({
   const [clips, setClips] = useState<Array<File | Asset>>([])
   const [library, setLibrary] = useState(false)
   const [music, setMusic] = useState<File | null>(null)
-  const [target, setTarget] = useState<string>('30')
+  const [target, setTarget] = useState(15)
   const [vibe, setVibe] = useState<string>(vibeById(prefill?.vibe).id)
   const [topic, setTopic] = useState(prefill?.topic ?? '')
   const [extras, setExtras] = useState(false)
@@ -79,7 +79,7 @@ export function AutoEditSheet({
     try {
       const project = await create.mutateAsync({ name: topic.trim() || newProjectName() })
       queueAutoEdit(project.id, {
-        target: Number(target) as TargetSeconds,
+        target,
         vibe,
         ...(topic.trim() ? { topic: topic.trim() } : {}),
         music: {
@@ -170,18 +170,7 @@ export function AutoEditSheet({
           <div className="flex flex-col gap-5">
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-2 text-overline text-muted">Length</legend>
-              <TileGroup
-                label="Length"
-                className="grid-cols-3"
-                options={TARGETS.map((t) => ({
-                  value: String(t),
-                  label: `${t} s`,
-                  big: String(t),
-                  small: 'sec',
-                }))}
-                value={target}
-                onChange={setTarget}
-              />
+              <LengthPicker value={target} onChange={setTarget} />
             </fieldset>
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-2 text-overline text-muted">Style</legend>
@@ -383,8 +372,6 @@ interface Tile {
   value: string
   /** Accessible name (exactly what tests and screen readers use). */
   label: string
-  big?: string
-  small?: string
 }
 
 /** Big tappable radio tiles. */
@@ -418,20 +405,13 @@ function TileGroup({
             }}
             className={cn(
               'relative flex items-center gap-3 rounded-xl px-4 text-left font-medium transition-[background-color,box-shadow] duration-150',
-              o.big ? 'min-h-16 flex-col justify-center gap-0 text-center' : 'min-h-11',
+              'min-h-11',
               checked
                 ? 'bg-accent-soft text-fg ring-1 ring-accent'
                 : 'bg-surface-2 text-fg ring-1 ring-transparent hover:bg-surface-3',
             )}
           >
-            {o.big ? (
-              <>
-                <span className="text-title tabular-nums">{o.big}</span>
-                <span className="text-xs text-muted">{o.small}</span>
-              </>
-            ) : (
-              <span className="min-w-0 leading-tight">{o.label}</span>
-            )}
+            <span className="min-w-0 leading-tight">{o.label}</span>
           </button>
         )
       })}

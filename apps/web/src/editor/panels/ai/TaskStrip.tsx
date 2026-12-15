@@ -101,19 +101,18 @@ function TaskRow({ t, tasks }: { t: TaskState; tasks: AiTasks }) {
 }
 
 /** Every active task, newest last. Renders nothing when idle. */
-export function TaskStrip({ tasks = aiTasks }: { tasks?: AiTasks }) {
+export function TaskStrip({
+  tasks = aiTasks,
+  className = 'sticky top-0 z-10 -mx-4 -mt-4 border-b border-line bg-surface px-4 pt-3 pb-2',
+}: {
+  tasks?: AiTasks
+  className?: string
+}) {
   const list = useStore(tasks.store, (s) => s.tasks)
-  // An Ask-to-edit plan waiting for review is listed in full (with Apply) by the Ask bar
-  // itself; a second, truncated Apply row here would only repeat it.
-  const active = Object.values(list).filter(
-    (t): t is TaskState => !!t && !(t.id === 'assist' && t.status === 'review'),
-  )
+  const active = Object.values(list).filter((t): t is TaskState => !!t)
   if (active.length === 0) return null
   return (
-    <ul
-      aria-label="AI tasks"
-      className="sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-1.5 border-b border-line bg-surface px-4 pt-3 pb-2"
-    >
+    <ul aria-label="AI tasks" className={cn('flex flex-col gap-1.5', className)}>
       {active.map((t) => (
         <TaskRow key={t.id} t={t} tasks={tasks} />
       ))}

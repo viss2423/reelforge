@@ -33,7 +33,17 @@ import {
   newId,
   resolveReferences,
   chatClarify,
+  asksLimit,
   chatModelReason,
+  describeAction,
+  isPlainAsk,
+  isStructural,
+  keepsEveryShot,
+  meetGoal,
+  planIntents,
+  runStep,
+  spokenLanguage,
+  type LengthGoal,
   chatSuggestions,
   deleteTexts,
   scaleTexts,
@@ -70,27 +80,31 @@ import { toast } from '@/components/Toast.tsx'
 import { isAbortError } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { describeError } from '../panels/model/commands.ts'
+import { modeStore } from '../mode.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
-import { bestMatch } from '../panels/ai/autoedit/style.ts'
+import { assembleToLength, planAutoEdit } from '../panels/ai/autoedit/flow.ts'
+import { autoEditDeps } from '../panels/ai/autoedit/session.ts'
+import { bestMatch, vibeById } from '../panels/ai/autoedit/style.ts'
 import { MAGIC_TOOL_LABELS, manualTool, routeAsk } from '../panels/ai/ask.ts'
 import {
   analyze,
   beatsJob,
   cachedBeats,
+  distinct,
   musicClips,
   projectOf,
   readBeatTimes,
   type BeatTimes,
   type FlowContext,
 } from '../panels/ai/flows.ts'
-import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
+import { type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { growsTo, keepsShots, orderActions, prepareSteps } from '../panels/ai/protools.ts'
 import { learnRequest, learnUndone, rememberReader, type Ranker } from './learn.ts'
-import { modelReelState } from './reelState.ts'
+import { askDirector, MAX_MESSAGE, stepWorld, type DirectedPlan } from './director.ts'
 import {
   addTextRecipe,
   moveTexts,
@@ -218,14 +232,14 @@ const defaultDeps = (): ChatDeps => ({
   music: httpMusic,
 })
 
-/** Opens the reel chat (the Ask bar expands into it), prefilled with `text`. */
+/** Opens the reel chat, prefilled with `text`. In AI mode it is always on screen. */
 export const openReelChat = (text = ''): void => {
-  editorStore.getState().setActivePanel(ROOT_PANEL.chat)
+  editorStore.getState().setActivePanel(modeStore.getState().mode === 'ai' ? null : ROOT_PANEL.chat)
   editorStore.getState().setActiveTool(null)
   if (text.trim()) pendingChatText.value = text.trim()
 }
 
-/** Text typed in the Ask bar before it expanded; the chat picks it up on open. */
+/** Text the chat starts with when it opens. */
 export const pendingChatText: { value: string } = { value: '' }
 
 let controller: AbortController | null = null
@@ -317,9 +331,6 @@ export interface SendOptions {
   packs?: Packs
 }
 
-/** The host allows 8 s for the model to load and 9 s for it to answer. */
-const CHAT_TIMEOUT_MS = 18_000
-
 type Recipe = (d: Project, changes: string[]) => void
 
 /** Sends one chat message and applies the edit it asks for. */
@@ -328,7 +339,7 @@ export const sendChat = async (
   o: SendOptions,
   deps: ChatDeps = defaultDeps(),
 ): Promise<void> => {
-  const request = text.trim().slice(0, 300)
+  const request = text.trim().slice(0, MAX_MESSAGE)
   const project = deps.store.getState().project
   if (!request || !project || chatStore.getState().busy) return
   const projectId = project.id
@@ -424,6 +435,14 @@ export const notUnderstood = (request: string, llm: boolean): ChatMessage => {
 /** Stops the turn in progress (nothing is applied). */
 export const cancelChat = (): void => controller?.abort(new DOMException('Cancelled', 'AbortError'))
 
+/** "Mute this clip" with a shot picked is "mute clip 2" for the keywords. */
+const nameSelected = (text: string, p: Project, selected: readonly string[]): string => {
+  const at = selected.length === 1 ? mainMediaClips(p).findIndex((c) => c.id === selected[0]) : -1
+  return at < 0
+    ? text
+    : text.replace(/\bthis (?:one|clip|photo|picture|pic|shot|video)\b/gi, `clip ${at + 1}`)
+}
+
 const runTurn = async (
   typed: string,
   o: SendOptions,
@@ -432,67 +451,28 @@ const runTurn = async (
 ): Promise<ChatMessage> => {
   const store = deps.store
   const p = projectOf(store)
-  // "Mute that one too": the clip the previous turn acted on, named.
-  const request = resolveReferences(typed, lastIntents(chatStore.getState().messages))
-  const keywords = parseChatRequest(request)
-  let intents = keywords
-  let ranker: Ranker = 'keywords'
-  // Plain asks run from the keywords on the device; anything the parser cannot read with
-  // confidence (negations, a clip ask it cannot read, complaints) goes to the host model.
-  const doubt = keywords.length ? chatModelReason(request, keywords) : 'unread'
-  let partial = false
-  if (o.llm && doubt) {
-    ctx.report(0.05, 'Thinking')
-    const history = chatStore.getState().messages.filter((m) => m.role === 'user')
-    const previous = history.at(-2)?.text
-    const job = await runJobs(
-      deps.jobs,
-      [
-        {
-          kind: 'assistant',
-          projectId: p.id,
-          payload: {
-            request,
-            mode: 'chat',
-            context: {
-              duration: mainMediaClips(p).reduce((n, c) => n + c.duration, 0),
-              clips: mainMediaClips(p).length,
-              hasCaptions: !!p.captions?.words.length,
-              hasMusic: musicClips(p).length > 0,
-              ...(previous ? { previous } : {}),
-              ...modelReelState(p, store.getState().selection.clipIds),
-            },
-          },
-        },
-      ],
-      {
-        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CHAT_TIMEOUT_MS)]),
-        onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking'),
-      },
-    ).then(
-      (jobs) => jobs[0],
-      (err: unknown) => {
-        // The model is slow or down: what the keywords read for certain is still done. A
-        // doubtful reading (one clip, a negation, another language) is not: it could do the
-        // opposite of the request.
-        if (ctx.signal.aborted || !keywords.length || doubt !== 'long') throw err
-        partial = true
-        return undefined
-      },
-    )
-    const r = job?.result as { intents?: unknown; ranker?: unknown } | undefined
-    if (r?.ranker === 'llm') ranker = 'llm'
-    // Re-validated here too: the editor only runs known intents. When the model read the
-    // request and found nothing it can do, that stands (the keyword reading was doubtful:
-    // "make the first clip longer" must not lengthen the whole reel); the keywords stay
-    // the fallback only when no model answered.
-    const fromModel = normalizeIntents(
-      (Array.isArray(r?.intents) ? r.intents : []).map((i: unknown) =>
-        intentToRaw(i as ChatIntent),
-      ),
-    )
-    intents = fromModel.length || r?.ranker === 'llm' ? fromModel : keywords
+  const before = chatStore.getState().messages
+  const named = nameSelected(typed, p, store.getState().selection.clipIds)
+  const keywords = parseChatRequest(resolveReferences(named, lastIntents(before)))
+  if (o.llm && !isPlainAsk(typed, keywords)) {
+    ctx.report(0.05, 'Looking at your reel')
+    try {
+      // The message itself is already on the list; the model gets it on its own.
+      const plan = await askDirector(typed, before.slice(0, -1), o.packs, deps.jobs, ctx, store)
+      // Nothing back at all: a request the keywords read for certain still runs.
+      const empty = !plan.steps.length && !plan.reply && !plan.cannot
+      if (!empty || !keywords.length || chatModelReason(typed, keywords))
+        return await directedTurn(typed, plan, o, deps, ctx)
+    } catch (err) {
+      if (ctx.signal.aborted || err instanceof OpError) throw err
+      // The model is slow or down: what the keywords read for certain is still done. A
+      // doubtful reading is not: it could do the opposite of the request.
+      if (!keywords.length || chatModelReason(typed, keywords)) throw err
+    }
   }
+  const request = resolveReferences(named, lastIntents(before))
+  let intents = keywords
+  const ranker: Ranker = 'keywords'
   // A request that could mean several things on this reel gets a one-tap question.
   const control = intents.some((i) =>
     ['undo', 'redo', 'revert', 'more', 'less', 'correct'].includes(i.kind),
@@ -522,11 +502,52 @@ const runTurn = async (
         },
       )
   }
-  const done = rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
-  return partial && done.undo?.length
-    ? { ...done, text: `${done.text} If I missed something, ask for it on its own.` }
-    : done
+  return rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
 }
+
+/** Runs the director's plan, or passes its answer on when there is nothing to edit. */
+const directedTurn = async (
+  request: string,
+  plan: DirectedPlan,
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<ChatMessage> => {
+  const all = planIntents(plan.steps, request, reelLength(projectOf(deps.store)) / SEC)
+  if (!all.length) {
+    const text = plan.reply || plan.cannot
+    if (text) return message('assistant', text, { chips: [] })
+    learnRequest({
+      surface: 'chat',
+      request,
+      intents: [],
+      outcome: 'not_understood',
+      ranker: 'llm',
+    })
+    return notUnderstood(request, true)
+  }
+  const control = all.find((i) => i.kind === 'undo' || i.kind === 'redo' || i.kind === 'revert')
+  const edits = all.filter((i) => i !== control)
+  let head: ChatMessage | undefined
+  if (control) {
+    head =
+      control.kind === 'redo'
+        ? await redoTurn(o, deps, ctx)
+        : control.kind === 'undo' && control.match
+          ? await undoEarlier(control.match, o, deps, ctx)
+          : undoTurns(control.kind === 'undo' ? (control.count ?? 1) : 'all', deps)
+    if (!edits.length || (head.error && !edits.length)) return head
+  }
+  const done = rememberReader(await applyIntents(request, edits, o, deps, ctx, true), 'llm')
+  const text = [head && !head.error ? head.text : '', done.text, plan.cannot]
+    .filter(Boolean)
+    .join(' ')
+  return { ...done, text, ...(head?.reverts ? { reverts: head.reverts } : {}) }
+}
+
+/** One part of a request that did not work, while the others did. */
+const failNote = (what: string, err: unknown): string =>
+  err instanceof OpError ? err.message : `${what}: this did not work, the rest is done`
 
 const applyIntents = async (
   request: string,
@@ -534,11 +555,23 @@ const applyIntents = async (
   o: SendOptions,
   deps: ChatDeps,
   ctx: FlowContext,
+  /** The intents come from the director: lengths and clips are exact, the answer is measured. */
+  directed = false,
 ): Promise<ChatMessage> => {
   const store = deps.store
   const p = projectOf(store)
   const projectId = p.id
-  const recipes: Recipe[] = []
+  const world = stepWorld(p, o.packs, store)
+  // Run in this order whatever order they were asked in: which shots and how long, what the
+  // host prepared, the look, the song, the length asked for, and then words and levels,
+  // which go by the finished timing.
+  const shots: Recipe[] = []
+  const prepared: Recipe[] = []
+  const looks: Recipe[] = []
+  const songs: Recipe[] = []
+  const words: Recipe[] = []
+  const add = (i: ChatIntent, r: Recipe) =>
+    (laneOf(i) === 'shots' ? shots : laneOf(i) === 'looks' ? looks : words).push(r)
   const notes: string[] = []
   const assets = (): Readonly<Record<string, Asset>> => store.getState().assets
   const hasSpeech = !!p.captions?.words.length
@@ -559,8 +592,15 @@ const applyIntents = async (
   const actions: EditAction[] = []
   let syncNew = false
   let musicMood: MusicMood | undefined
+  let musicQuery: string | undefined
   let wantMusic = false
+  let goal: LengthGoal | undefined
+  const clipLengths = intents.flatMap((i) =>
+    i.kind === 'do' && i.step.do === 'clip_length' ? [i.step] : [],
+  )
   for (const i of intents) {
+    if (i.kind === 'edit' && i.action.op === 'length')
+      goal = { seconds: i.action.seconds, atMost: i.action.atMost ?? asksLimit(request) }
     if (i.kind === 'edit')
       // Said as it is done: every shot stays, nothing is picked.
       actions.push(
@@ -571,6 +611,21 @@ const applyIntents = async (
     if (i.kind === 'music') {
       wantMusic = true
       musicMood = i.mood ?? musicMood
+      musicQuery = i.query
+    }
+    if (i.kind === 'fit') {
+      // "Each photo 1 second" already says how long the reel is, whatever sum came with it.
+      if (clipLengths.some((c) => c.value && !c.clips?.length)) continue
+      goal = { seconds: i.seconds, atMost: i.atMost === true }
+      const photos = mainMediaClips(p).every((c) => !isVideo(c))
+      // Clips with a length of their own keep it: only the others make room (meetGoal).
+      if (clipLengths.length && photos) continue
+      actions.push({
+        op: 'length',
+        seconds: i.seconds,
+        atMost: i.atMost === true,
+        ...(photos || keepsEveryShot(request) ? { keepAll: true } : {}),
+      })
     }
     if (i.kind === 'look' && i.amount > 0) {
       // A look changes the music only when the current track came from the library (or
@@ -597,23 +652,85 @@ const applyIntents = async (
     wantMusic = true
     syncNew = true
   }
+  // "Make a reel of these": the whole edit first, then whatever else was asked on top.
+  const auto = intents.find((i) => i.kind === 'autoEdit')
+  if (auto) {
+    const edit = await autoRecipe(auto, musicQuery ? undefined : musicMood, o, deps, ctx)
+    prepared.push(edit.recipe)
+    notes.push(...edit.notes)
+    goal ??= edit.goal
+    if (!musicQuery) wantMusic = false
+  }
   if (actions.length) {
-    const steps = await prepareSteps(ctx, orderActions(actions), {
-      request,
-      llm: o.llm,
-      ...(o.packs ? { packs: o.packs } : {}),
-    })
-    recipes.push((d) => {
-      for (const s of steps) s(d)
-    })
+    const prepare = (list: EditAction[]) =>
+      prepareSteps(ctx, orderActions(list), {
+        request,
+        llm: o.llm,
+        lenient: true,
+        ...(o.packs ? { packs: o.packs } : {}),
+      })
+    const push = (steps: ((d: Project) => void)[], list: EditAction[]) =>
+      prepared.push((d, ch) => {
+        for (const step of steps) step(d)
+        for (const a of list) if (a.op !== 'length') ch.push(describeAction(a))
+      })
+    try {
+      push(await prepare(actions), actions)
+    } catch (err) {
+      // A length is still met without the host's scan of the footage (meetGoal trims).
+      const trims = goal !== undefined && actions.some((a) => a.op === 'length')
+      if (ctx.signal.aborted || (intents.length < 2 && !trims)) throw err
+      // One of them cannot be done ("no speech to caption"): the rest still is.
+      for (const a of actions)
+        try {
+          push(await prepare([a]), [a])
+        } catch (e) {
+          if (ctx.signal.aborted) throw e
+          if (a.op === 'length' && goal) continue
+          notes.push(failNote(describeAction(a), e))
+        }
+    }
+  }
+  // Cutting out or blurring behind someone needs the subject found first.
+  const backs = intents.flatMap((i) =>
+    i.kind === 'do' && i.step.do === 'background' && i.step.text !== 'keep' ? [i.step] : [],
+  )
+  if (backs.length) {
+    const ids = new Set(backs.flatMap((b) => world.targets.ids(p, b.clips)))
+    const need = distinct(mainMediaClips(p).filter((c) => ids.has(c.id)))
+    if (need.length)
+      try {
+        await analyze<true>(
+          ctx,
+          need,
+          (assetId) => ({
+            kind: 'matte',
+            assetId,
+            projectId,
+            payload: { assetId, model: 'auto' },
+          }),
+          () => true,
+          (x) => (x?.matte?.status === 'ready' ? true : undefined),
+          'Finding the subject',
+          [0.3, 0.7],
+        )
+      } catch (err) {
+        if (ctx.signal.aborted || intents.length < 2) throw err
+        notes.push(failNote('Finding the subject', err))
+      }
   }
 
   let bestClipId: string | undefined
   if (intents.some((i) => i.kind === 'bestFirst')) {
     ctx.report(0.3, 'Finding the best shot')
     const total = mainMediaClips(p).reduce((n, c) => n + c.duration, 0)
-    const { highlights } = await planBestMoments(ctx, Math.max(5, Math.round(total / SEC)))
-    const moments = highlights.variants[0]?.moments ?? []
+    const moments = await planBestMoments(ctx, Math.max(5, Math.round(total / SEC))).then(
+      (r) => r.highlights.variants[0]?.moments ?? [],
+      (err: unknown) => {
+        if (ctx.signal.aborted || intents.length < 2) throw err
+        return []
+      },
+    )
     const best = moments.find((m) => m.role === 'hook') ?? moments[0]
     bestClipId = best ? clipForMoment(mainMediaClips(p), best)?.id : undefined
     if (!bestClipId) notes.push('Could not tell which shot is best')
@@ -635,6 +752,7 @@ const applyIntents = async (
       const list = await deps.music.suggest(
         {
           ...(musicMood ? { mood: musicMood } : {}),
+          ...(musicQuery ? { vibe: musicQuery } : {}),
           order: 'trend',
           duration: reel,
           hasSpeech,
@@ -649,9 +767,15 @@ const applyIntents = async (
       const shots = mainMediaClips(p).length
       const searching = Date.now()
       // For a cut to the beat the song needs one: a few are tried, the first is the fallback.
-      for (const pick of found.slice(0, syncNew ? BEAT_TRIES : 1)) {
-        if (track && Date.now() - searching > BEAT_SEARCH_MS) break
-        const imported = await deps.music.import(pick, signal)
+      // A song that will not download gives way to the next one.
+      let failed: unknown
+      for (const pick of found.slice(0, Math.max(3, syncNew ? BEAT_TRIES : 1))) {
+        if (track && (!syncNew || Date.now() - searching > BEAT_SEARCH_MS)) break
+        const imported = await deps.music.import(pick, signal).catch((err: unknown) => {
+          if (signal.aborted) throw err
+          failed = err
+        })
+        if (!imported) continue
         const next: NonNullable<typeof track> = {
           asset: imported.asset,
           title: pick.title,
@@ -674,7 +798,8 @@ const applyIntents = async (
       }
       if (track) {
         if (!track.asset.duration) notes.push('The new track is still being processed')
-      } else notes.push('The music stays: no other matching royalty-free track was found')
+      } else if (failed) throw failed
+      else notes.push('The music stays: no other matching royalty-free track was found')
     } catch (err) {
       if (ctx.signal.aborted) throw err
       // A second try that failed leaves the first song.
@@ -691,7 +816,7 @@ const applyIntents = async (
   for (const i of intents) {
     switch (i.kind) {
       case 'look':
-        recipes.push((d, ch) => {
+        add(i, (d, ch) => {
           // "Make it cinematic" twice is once; "more cinematic" is a step further. Another
           // look on the reel comes off first: looks replace each other, never compound.
           const r = applyLook(d, i.look, i.amount, {
@@ -703,10 +828,10 @@ const applyIntents = async (
         })
         break
       case 'brightness':
-        recipes.push((d, ch) => ch.push(...adjustBrightness(d, i.amount).changes))
+        add(i, (d, ch) => ch.push(...adjustBrightness(d, i.amount).changes))
         break
       case 'captionSize':
-        recipes.push((d, ch) =>
+        add(i, (d, ch) =>
           ch.push(
             ...(sizeTarget(d, i) === 'titles'
               ? scaleTexts(titlesFor(d, request), i.amount)
@@ -715,28 +840,29 @@ const applyIntents = async (
         )
         break
       case 'addText':
-        recipes.push((d, ch) => ch.push(addTextRecipe(d, i.text, i.at, o.packs)))
+        add(i, (d, ch) => ch.push(addTextRecipe(d, i.text, i.at, o.packs)))
         break
       case 'textMove':
-        recipes.push((d, ch) => ch.push(...moveTexts(d, i)))
+        add(i, (d, ch) => ch.push(...moveTexts(d, i)))
         break
       case 'removeText':
-        recipes.push((d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
+        add(i, (d, ch) => ch.push(...deleteTexts(d, textsMatching(d, i.query))))
         break
       case 'editText':
-        recipes.push((d, ch) => ch.push(editText(d, i.text, i.query)))
+        add(i, (d, ch) => ch.push(editText(d, i.text, i.query)))
         break
       case 'transitions':
-        recipes.push((d, ch) => ch.push(...stepTransitions(d, i.amount).changes))
+        add(i, (d, ch) => ch.push(...stepTransitions(d, i.amount).changes))
         break
       case 'noZoom':
-        recipes.push((d, ch) => ch.push(...removeMotion(d, clipIds.get(i)).changes))
+        add(i, (d, ch) => ch.push(...removeMotion(d, clipIds.get(i)).changes))
         break
       case 'captionStyle':
-        recipes.push((d, ch) => ch.push(nextCaptionStyle(d, o.packs)))
+        add(i, (d, ch) => ch.push(nextCaptionStyle(d, o.packs)))
         break
       case 'removeClip':
-        recipes.push(
+        add(
+          i,
           clipRecipe(i, (d, id) => {
             const at = mainMediaClips(d).findIndex((c) => c.id === id)
             if (at < 0) throw new OpError('no_clip', 'That clip is not in the reel any more')
@@ -745,24 +871,31 @@ const applyIntents = async (
         )
         break
       case 'clipTrim':
-        recipes.push(clipRecipe(i, (d, id) => trimShot(d, id, i.seconds, assets())))
+        add(
+          i,
+          clipRecipe(i, (d, id) => trimShot(d, id, i.seconds, assets())),
+        )
         break
       case 'clipSpeed':
         // "Slower" / "faster" multiply the clip's speed as it is when the turn applies.
-        recipes.push(
+        add(
+          i,
           clipRecipe(i, (d, id) =>
             shotSpeed(d, id, i.factor, assets(), { relative: i.relative === true }),
           ),
         )
         break
       case 'clipMute':
-        recipes.push(clipRecipe(i, muteShot))
+        add(i, clipRecipe(i, muteShot))
         break
       case 'clipMove':
-        recipes.push(clipRecipe(i, (d, id) => moveShot(d, id, i.to)))
+        add(
+          i,
+          clipRecipe(i, (d, id) => moveShot(d, id, i.to)),
+        )
         break
       case 'keepOnly':
-        recipes.push((d, ch) =>
+        add(i, (d, ch) =>
           ch.push(
             ...keepOnly(d, assets(), {
               ...(i.query ? { query: i.query } : {}),
@@ -774,12 +907,12 @@ const applyIntents = async (
       case 'bestFirst':
         if (bestClipId) {
           const id = bestClipId
-          recipes.push((d, ch) => ch.push(...moveToFront(d, id).changes))
+          add(i, (d, ch) => ch.push(...moveToFront(d, id).changes))
         }
         break
       case 'length':
         if (i.direction === 'longer' || !actions.some((a) => a.op === 'length'))
-          recipes.push((d, ch) => {
+          add(i, (d, ch) => {
             const n = retimeShots(d, i.direction === 'longer' ? 1.3 : 0.75, assets(), {
               videos: true,
             })
@@ -792,8 +925,13 @@ const applyIntents = async (
           })
         break
       case 'cutEdge':
-        recipes.push((d, ch) => ch.push(...cutReelEdge(d, i.edge, i.seconds, assets()).changes))
+        add(i, (d, ch) => ch.push(...cutReelEdge(d, i.edge, i.seconds, assets()).changes))
         break
+      case 'do':
+        add(i, (d, ch) => ch.push(...runStep(d, i.step, world)))
+        break
+      case 'fit':
+      case 'autoEdit':
       case 'edit':
       case 'music':
       case 'musicSet':
@@ -807,16 +945,13 @@ const applyIntents = async (
         break
     }
   }
-  if (actions.length)
-    // Ask-to-edit steps were prepared above; list them.
-    recipesNote(actions, notes)
   if (track?.asset.duration) {
     const t = track
     // A reel cut on the old song's beats stays on the beat: its cuts move to the new song's.
     const onBeat = p.markers.some((m) => m.kind === 'beat') && musicClips(p).length > 0
     const length = actions.find((a) => a.op === 'length')
-    const refit = !!length && keepsShots(p, length)
-    recipes.push((d, ch) => {
+    const refit = !!length && keepsShots(p, length) && !world.pinned.size
+    songs.push((d, ch) => {
       // Replaces the bed (never stacks) and keeps its volume; speech always ducks it.
       swapMusic(d, {
         asset: t.asset,
@@ -831,7 +966,8 @@ const applyIntents = async (
       // The shots share the length asked for again, now on the beat of the new song. (Cuts
       // moved to a beat must not push the reel past that length either.)
       const cuts =
-        !refit && song.beats.length && (syncNew || (onBeat && !hasSpeech))
+        // Clips given a length of their own keep it: the cuts stay where they were put.
+        !refit && !world.pinned.size && song.beats.length && (syncNew || (onBeat && !hasSpeech))
           ? cutOnBeat(d, assets(), song)
           : 0
       if (length && (refit || reelLength(d) > length.seconds * SEC)) {
@@ -841,14 +977,14 @@ const applyIntents = async (
         fitShotsTo(d, fill ? most : Math.min(most, reelLength(p)), assets(), { fill, song })
       }
       if (syncNew && !cuts && !refit) notes.push(NO_BEAT)
-      ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
+      ch.push(`Music: “${t.title}”`)
       if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
     })
   }
   // Apply playback settings to the new bed when this turn also picked a track.
   for (const i of intents) {
     if (i.kind !== 'musicVolume' && i.kind !== 'musicSet') continue
-    recipes.push((d, ch) => {
+    words.push((d, ch) => {
       try {
         if (i.kind === 'musicVolume') ch.push(...musicLevel(d, i.amount).changes)
         else ch.push(...applyMusicSetting(d, assets(), i.setting))
@@ -859,7 +995,8 @@ const applyIntents = async (
     })
   }
 
-  if (!recipes.length)
+  const recipes = [...shots, ...prepared, ...looks, ...songs, ...words]
+  if (!recipes.length && !goal)
     return message('assistant', notes.join('. ') || 'Nothing to change.', { error: true })
   if (store.getState().project?.id !== projectId)
     throw new OpError('project_changed', 'The project was closed before the edit was ready')
@@ -871,28 +1008,54 @@ const applyIntents = async (
     if (c.source === 'dispatch' && c.label === label) inverse = [...c.inversePatches]
   })
   try {
-    store.getState().dispatch(label, (d) => {
-      // Music, texts and stickers keep to the picture when the turn changed its length.
-      keepToPicture(d as Project, assets(), () => {
-        for (const r of recipes)
+    store.getState().dispatch(label, (draft) => {
+      const d = draft as Project
+      const failed: OpError[] = []
+      const run = (list: Recipe[]) => {
+        for (const r of list)
           try {
-            r(d as Project, changes)
+            r(d, changes)
           } catch (err) {
             // "No texts and under 10 seconds" on a reel without texts: the rest still runs.
             // (These are thrown before anything is touched.)
-            const missing =
-              err instanceof OpError && (err.code === 'no_text' || err.code === 'no_captions')
-            if (!missing || recipes.length < 2) throw err
-            notes.push(err.message)
+            if (!(err instanceof OpError)) throw err
+            failed.push(err)
           }
+      }
+      const was = reelLength(d)
+      // Music, texts and stickers keep to the picture when the turn changed its length.
+      keepToPicture(d, world.assets, () => {
+        run([...shots, ...prepared, ...looks, ...songs])
+        // Measured, not assumed: the reel is as long as asked, or the reason is given. Another
+        // song on its own never changes the length.
+        const now = reelLength(d)
+        // Every clip has a length of its own: those count, not a total that says otherwise. A
+        // total they nearly come to is met exactly (transitions overlap the clips a little).
+        const all = mainMediaClips(d).every((c) => world.pinned.has(c.id))
+        const off = goal ? Math.abs(now - goal.seconds * SEC) : 0
+        const other = all && clipLengths.length > 0 && !goal?.atMost && off > 0.7 * SEC
+        const want =
+          goal ??
+          (songs.length && !shots.length && !prepared.length && !looks.length
+            ? { seconds: was / SEC, atMost: false }
+            : undefined)
+        const short =
+          want && !other
+            ? meetGoal(d, want, world.assets, all ? new Set() : world.pinned)
+            : undefined
+        if (short) notes.push(short)
       })
+      run(words)
+      const after = reelLength(d)
+      if (Math.abs(after - was) > 50_000)
+        changes.push(`Length ${secondsOf(was)} → ${secondsOf(after)}`)
+      if (failed.length && failed.length === recipes.length) throw failed[0]!
+      notes.push(...failed.map((e) => e.message))
     })
   } finally {
     off()
   }
-  const lines = [
-    ...new Set([...changes, ...notes.filter((n) => n.startsWith('Ask:')).map((n) => n.slice(5))]),
-  ]
+  const lines = [...new Set(changes)]
   // The turn is stored for "more" / "less" with each clip at its position after the turn: a
   // removal or a move in it renumbered the clips, and the follow-up means the same clip.
   const after = mainMediaClips(store.getState().project!)
@@ -914,7 +1077,7 @@ const applyIntents = async (
   const undoExpected = undoExpectations(store.getState().project!, inverse)
   const undo = JSON.stringify({ inverse, undoExpected }).length <= MAX_UNDO_BYTES
   // Things that did not happen ("no other track found") go in the text, not the change list.
-  const misses = notes.filter((n) => !n.startsWith('Ask:'))
+  const misses = [...new Set(notes)]
   // A song that could not be had is not "done", and neither are cuts on its beat.
   const did = intents.filter(
     (i) =>
@@ -927,7 +1090,7 @@ const applyIntents = async (
       ? { ...i, action: actions.find((a) => a.op === 'length') ?? i.action }
       : i,
   )
-  const done = said.length ? summary(said) : ''
+  const done = directed ? measured(lines) : said.length ? summary(said) : ''
   const text = [done, ...misses.map((n) => `${n}.`)].filter(Boolean).join(' ')
   return message('assistant', text, {
     changes: lines.slice(0, 40),
@@ -960,9 +1123,94 @@ const detectBeats = async (
   }
 }
 
-/** "Ask:" notes carry the Ask-to-edit steps into the change list. */
-const recipesNote = (actions: EditAction[], notes: string[]) => {
-  for (const i of actions) notes.push(`Ask: ${describeIntent({ kind: 'edit', action: i })}`)
+const secondsOf = (us: Us): string => `${Math.round(us / 100_000) / 10} s`
+
+/** When an intent runs: which shots play and for how long, how they look, or on top. */
+const laneOf = (i: ChatIntent): 'shots' | 'looks' | 'words' => {
+  switch (i.kind) {
+    case 'removeClip':
+    case 'clipTrim':
+    case 'clipSpeed':
+    case 'clipMute':
+    case 'clipMove':
+    case 'keepOnly':
+    case 'bestFirst':
+    case 'length':
+    case 'cutEdge':
+      return 'shots'
+    case 'look':
+    case 'brightness':
+    case 'noZoom':
+    case 'transitions':
+      return 'looks'
+    case 'do':
+      // After a whole new edit its own cuts are the ones to change.
+      return isStructural(i.step) ? (i.step.do === 'transition' ? 'looks' : 'shots') : 'words'
+    default:
+      return 'words'
+  }
+}
+
+/** The answer after a directed edit: what was done, from the changes that really landed. */
+const measured = (lines: readonly string[]): string => {
+  const length = lines.find((l) => l.startsWith('Length '))
+  const rest = lines.filter((l) => l !== length)
+  const first = rest.slice(0, 3).map((l, k) => (k ? l.charAt(0).toLowerCase() + l.slice(1) : l))
+  const more = rest.length - first.length
+  return [
+    first.length ? `${first.join(', ')}${more > 0 ? ` and ${more} more` : ''}.` : '',
+    length ? `The reel is ${length.split(' → ')[1]} now.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** A length that suits the clips when none was asked for. */
+export const autoSeconds = (p: Project): number => {
+  const clips = mainMediaClips(p)
+  if (clips.some(isVideo)) return Math.min(30, Math.max(5, Math.round(reelLength(p) / SEC)))
+  const each = clips.length * 1.4
+  return each <= 6 ? 5 : each <= 12 ? 10 : 15
+}
+
+/** Auto edit as one step of a chat turn. */
+const autoRecipe = async (
+  i: Extract<ChatIntent, { kind: 'autoEdit' }>,
+  mood: MusicMood | undefined,
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<{ recipe: Recipe; notes: string[]; goal?: LengthGoal }> => {
+  const p = projectOf(deps.store)
+  const seconds = i.seconds ?? autoSeconds(p)
+  const result = await planAutoEdit(
+    ctx,
+    {
+      target: seconds,
+      vibe: i.style ?? 'energetic',
+      language: spokenLanguage(p),
+      llm: o.llm,
+      ...(mood ? { music: { mood } } : {}),
+      ...(o.packs ? { packs: o.packs } : {}),
+    },
+    { ...autoEditDeps, music: deps.music },
+  )
+  const variant = result.variants[0]
+  if (!variant) throw new OpError('no_moments', 'No usable moments were found')
+  for (const a of Object.values(result.assets))
+    if (!deps.store.getState().assets[a.id]) deps.store.getState().upsertAsset(a)
+  const speech = !!variant.plan.captions
+  return {
+    recipe: (d, ch) => {
+      assembleToLength(d, variant.plan, { ...result.assets, ...deps.store.getState().assets })
+      ch.push(`${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`)
+      if (result.music) ch.push(`Music: “${result.music.title}”`)
+    },
+    notes: result.notes.includes('music library unavailable')
+      ? ['The music library is not reachable right now']
+      : [],
+    ...(i.seconds ? { goal: { seconds, atMost: speech } } : {}),
+  }
 }
 
 /** One line for the turn. */
@@ -1004,6 +1252,58 @@ const undoTurns = (count: number | 'all', deps: ChatDeps): ChatMessage => {
   )
 }
 
+const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** The applied turn whose message shares the most words with `match` (the latest on a tie). */
+export const turnAbout = (
+  messages: readonly ChatMessage[],
+  match: string,
+): ChatMessage | undefined => {
+  const want = new Set(wordsOf(match))
+  let best: ChatMessage | undefined
+  let most = 0
+  for (const m of activeTurns(messages)) {
+    const asked = messages[messages.indexOf(m) - 1]
+    const said = new Set(wordsOf(asked?.role === 'user' ? asked.text : (m.label ?? '')))
+    const score = [...want].filter((w) => said.has(w)).length
+    if (score > 0 && score >= most) [best, most] = [m, score]
+  }
+  return best
+}
+
+/**
+ * "Undo the length change but keep the text": one earlier turn taken back. When later turns
+ * built on it, everything from it on is taken back and the later turns are made again.
+ */
+const undoEarlier = async (
+  match: string,
+  o: SendOptions,
+  deps: ChatDeps,
+  ctx: FlowContext,
+): Promise<ChatMessage> => {
+  const messages = chatStore.getState().messages
+  const turns = activeTurns(messages)
+  const turn = turnAbout(messages, match)
+  const later = turn ? turns.slice(turns.indexOf(turn) + 1) : []
+  if (!turn || !later.length) return undoTurns(1, deps)
+  const said = `Undid “${turn.label?.replace(/^Chat: /, '') ?? match}” and kept the rest.`
+  try {
+    revertTurns([turn], deps)
+    return message('assistant', said, { reverts: [turn.id] })
+  } catch (err) {
+    if (!(err instanceof OpError)) throw err
+  }
+  const again = later.flatMap((t) => (t.intents ?? []) as unknown as ChatIntent[])
+  const all = [turn, ...later]
+  revertTurns(all, deps)
+  const done = await applyIntents(said, again, o, deps, ctx, true)
+  return {
+    ...done,
+    text: done.error ? `${said} ${done.text}` : said,
+    reverts: all.map((t) => t.id),
+  }
+}
+
 /**
  * The turn "redo" brings back: the latest undone turn, unless a newer change was made
  * since (as in any editor, a new edit ends the redo).
@@ -1026,7 +1326,9 @@ const redoTurn = async (o: SendOptions, deps: ChatDeps, ctx: FlowContext): Promi
     (turn.intents as unknown as ChatIntent[]).map((i) => intentToRaw(i)),
   )
   const asked = turn.label?.replace(/^Chat: /, '') ?? 'the last change'
-  return applyIntents(asked, intents, o, deps, ctx)
+  // A length or a step planned by the model runs as exactly as it did the first time.
+  const exact = intents.some((i) => i.kind === 'do' || i.kind === 'fit')
+  return applyIntents(asked, intents, o, deps, ctx, exact)
 }
 
 /**

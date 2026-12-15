@@ -15,8 +15,6 @@ import {
 import { learnUndone, UNDO_WINDOW_MS } from '@/editor/chat/learn.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import type { JobDeps, JobInput } from '@/editor/panels/ai/jobs.ts'
-import { startAsk } from '@/editor/panels/ai/protools.ts'
-import { createAiTasks } from '@/editor/panels/ai/tasks.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { makeJob, richStore } from './panels/helpers.ts'
 
@@ -121,7 +119,15 @@ describe('chat learning log', () => {
     await sendChat(
       'make it brighter except the first clip',
       { llm: true },
-      { ...deps, jobs: modelJobs({ intents: [{ kind: 'brightness', amount: 1 }], ranker: 'llm' }) },
+      {
+        ...deps,
+        jobs: modelJobs({
+          think: '',
+          steps: [{ do: 'adjust', text: 'exposure', value: 20 }],
+          reply: '',
+          cannot: '',
+        }),
+      },
     )
     expect(last().error).toBeFalsy()
     await sendChat('undo that', { llm: false }, deps)
@@ -130,7 +136,7 @@ describe('chat learning log', () => {
       {
         surface: 'chat',
         request: 'make it brighter except the first clip',
-        intents: ['brighter'],
+        intents: ['adjust'],
         outcome: 'undone',
         ranker: 'llm',
       },
@@ -186,29 +192,5 @@ describe('chat learning log', () => {
     undoTurn(last().id, deps)
     expect(last().undone).toBe(true)
     expect(logAssist).toHaveBeenCalledTimes(2)
-  })
-})
-
-describe('Ask bar learning log', () => {
-  it('logs a request the Ask bar did not understand', async () => {
-    const tasks = createAiTasks({ store, jobs: modelJobs({ actions: [], ranker: 'llm' }) })
-    startAsk({ request: 'make the sky purple', llm: true }, tasks)
-    await vi.waitFor(() => expect(tasks.store.getState().tasks.assist?.status).toBe('error'))
-    expect(logged()).toEqual([
-      {
-        surface: 'ask',
-        request: 'make the sky purple',
-        intents: [],
-        outcome: 'not_understood',
-        ranker: 'llm',
-      },
-    ])
-  })
-
-  it('does not log a plan that worked', async () => {
-    const tasks = createAiTasks({ store, jobs: modelJobs({}) })
-    startAsk({ request: 'add captions', llm: false }, tasks)
-    await vi.waitFor(() => expect(tasks.store.getState().tasks.assist?.status).not.toBe('running'))
-    expect(logAssist).not.toHaveBeenCalled()
   })
 })

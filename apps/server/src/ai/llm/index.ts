@@ -87,7 +87,8 @@ const instancesFor = (paths: Paths, log?: Logger): Instances => {
   let i = shared.get(key)
   if (i) return i
   const base = { paths, gpu: gpuLock, ...(log ? { log } : {}) }
-  const main = createLlm({ ...base, idleMs: INTERACTIVE_IDLE_MS })
+  // The chat reads every clip, the earlier turns and the step list at once.
+  const main = createLlm({ ...base, idleMs: INTERACTIVE_IDLE_MS, ctx: 12_288 })
   const small = createLlm({
     ...base,
     name: 'small',

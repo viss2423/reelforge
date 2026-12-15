@@ -8,7 +8,7 @@
  */
 import type { Page, TestInfo } from '@playwright/test'
 import type { MediaClip, Project, Word } from '@reelforge/core'
-import { openTool } from './dock.ts'
+import { openTool, openAiTools } from './dock.ts'
 import { SAMPLE_VIDEO } from './env.ts'
 import { createProject, expect, openMediaLibrary, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
@@ -96,7 +96,7 @@ test('cover: pick a frame and a title; the host renders it', async ({ pairedPage
 test('auto zoom: punch-ins on the key words, saved to the host', async ({ pairedPage: page }) => {
   await page.goto(`/p/${projectId}`)
   await expect(page.getByTestId('timeline-clip')).toHaveCount(1)
-  await openTool(page, 'ai')
+  await openAiTools(page)
   const tile = page.getByRole('button', { name: 'Auto zoom', exact: true })
   if (!(await tile.isVisible())) await page.getByRole('button', { name: 'More tools' }).click()
   await tile.click()

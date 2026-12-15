@@ -10,6 +10,7 @@ import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { watchExport } from '@/exports/watch.ts'
 import { formatBytes, formatDuration, formatEta } from '@/lib/format.ts'
+import { ProjectName } from '../ProjectName.tsx'
 import { editorStore } from '@/state/editorStore.ts'
 import { useDuration, useEditor, useFps, useProjectName } from '@/state/selectors.ts'
 import { mainMediaClips } from '../panels/model/draft.ts'
@@ -164,7 +165,11 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           <div className="flex items-center gap-3">
             <Poster />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <p className="truncate text-headline">{projectName || 'Your reel'}</p>
+              <p className="truncate text-headline max-sm:hidden">{projectName || 'Your reel'}</p>
+              {/* Phones have no room for the name in the top bar: it is edited here. */}
+              <span className="-ml-2 sm:hidden">
+                <ProjectName />
+              </span>
               <p className="text-small text-muted tabular-nums">
                 {formatDuration(duration)} · {RESOLUTION_LABEL[settings.resolution]} · {fps} fps · ~
                 {formatBytes(estimate)}

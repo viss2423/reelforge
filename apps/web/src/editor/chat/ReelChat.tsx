@@ -3,34 +3,49 @@
  * best shot first", "add text “Thanks for watching” at the end"). Each answer lists what
  * changed with an Undo for that turn; the preview updates as soon as the edit lands.
  *
- * The composer is always at the bottom, with suggestion chips above it: asks about the
- * selected clip or text first, then asks that fit the reel as it is now. A reply that needs
- * an answer (which text? what should it say?) or did nothing offers one-tap chips of its
- * own, and the tool that does the job when chat can't ("Open Stickers").
+ * This is the app's one AI: in AI mode it is the whole editor under the preview, in Pro mode
+ * the AI tool opens it. The composer is always at the bottom, under a row of shortcuts (Auto
+ * edit, Length, Music, Captions, Tools) that do the usual things without typing. Clips
+ * nobody edited yet start with the Auto edit card. A reply that needs an answer (which text?
+ * what should it say?) or did nothing offers one-tap chips of its own, and the tool that
+ * does the job when chat can't ("Open Stickers").
  *
- * On phones the panel docks under the preview (the preview stays in view, see
- * panels/DockPanel.tsx); on desktop it fills the inspector column.
+ * In Pro mode phones dock it under the preview (see panels/DockPanel.tsx) and the desktop
+ * shows it in the inspector column.
  */
-import type { ChatChip, ChatMessage } from '@reelforge/core'
 import {
-  ArrowUp,
-  Check,
-  CornerDownRight,
-  Info,
-  MessagesSquare,
-  RotateCcw,
-  Square,
-} from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+  isUntouched,
+  reelLength,
+  type ChatChip,
+  type ChatMessage,
+  type Project,
+} from '@reelforge/core'
+import { ArrowUp, Check, CornerDownRight, Info, Plus, RotateCcw, Square, X } from 'lucide-react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { api } from '@/api/index.ts'
+import { Button } from '@/components/Button.tsx'
+import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
-import { useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
+import { MEDIA_PANEL } from '../layout.ts'
+import { AutoEditCard, useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
+import { TaskStrip } from '../panels/ai/TaskStrip.tsx'
+import { useAnyAiRunning } from '../panels/ai/tasks.ts'
 import { requestAiTool } from '../panels/ai/pendingTool.ts'
 import { usePacksData } from '../panels/hooks.ts'
-import { isClipPanel } from '../panels/panelIds.ts'
+import { mainMediaClips } from '../panels/model/draft.ts'
+import { isClipPanel, ROOT_PANEL } from '../panels/panelIds.ts'
 import { clipPanelApplies } from '../panels/registry.tsx'
 import {
   cancelChat,
@@ -41,6 +56,7 @@ import {
   undoTurn,
   useChat,
 } from './chat.ts'
+import { MAX_MESSAGE } from './director.ts'
 import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
 const CHIP =
@@ -226,20 +242,122 @@ function Busy() {
   )
 }
 
-function Intro() {
+/** Nothing but clips on the timeline: no cut, song, text or look yet. */
+export const isUnedited = (p: Project): boolean => mainMediaClips(p).length > 0 && isUntouched(p)
+
+/** What the chat shows before the first message, by how far the reel is. */
+function Start({ project }: { project: Project | null }) {
+  const running = useAnyAiRunning()
+  if (!project || mainMediaClips(project).length === 0)
+    return (
+      <li className="flex flex-col items-start gap-3 py-1">
+        <p className="text-headline">Add your photos and videos</p>
+        <Button
+          variant="primary"
+          icon={<Plus size={18} />}
+          onClick={() => editorStore.getState().setActivePanel(MEDIA_PANEL)}
+          data-testid="chat-add-first"
+        >
+          Add clips
+        </Button>
+      </li>
+    )
+  if (isUnedited(project) && !running)
+    return (
+      <li className="py-1">
+        <AutoEditCard />
+      </li>
+    )
   return (
-    <li className="flex flex-col items-start gap-2 py-2">
-      <span className="grid size-10 place-items-center rounded-full bg-surface-2 text-muted">
-        <MessagesSquare size={20} strokeWidth={1.75} aria-hidden />
-      </span>
+    <li className="py-1">
       <p className="text-headline">What should change?</p>
-      <p className="text-small text-muted">
-        The look, the pace, the music, a text or one clip. Select a clip first to ask about it.
-        Every change can be undone.
-      </p>
     </li>
   )
 }
+
+type Tray = 'auto' | 'length'
+
+function Shortcut({
+  label,
+  open,
+  onClick,
+  disabled,
+}: {
+  label: string
+  open?: boolean
+  onClick: () => void
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-expanded={open}
+      data-testid={`chat-tool-${label.toLowerCase().replaceAll(' ', '-')}`}
+      className={cn(
+        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-small font-medium transition-colors duration-100 disabled:opacity-50',
+        open ? 'bg-accent-soft text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+      )}
+    >
+      {label}
+    </button>
+  )
+}
+
+/** The choices behind a shortcut, right above the composer. */
+function TrayBox({
+  label,
+  onClose,
+  children,
+}: {
+  label: string
+  onClose: () => void
+  children: ReactNode
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      data-testid="chat-tray"
+      className="panels-enter relative mx-3 max-h-[60dvh] overflow-y-auto rounded-2xl bg-surface p-3 shadow-card ring-1 ring-line"
+    >
+      <div className="mb-1 flex h-8 items-center justify-between">
+        <h3 className="font-medium">{label}</h3>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="relative grid size-8 place-items-center rounded-full text-muted before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-2 hover:text-fg"
+        >
+          <X size={18} aria-hidden />
+        </button>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function LengthTray({ project, onApply }: { project: Project; onApply: (s: number) => void }) {
+  const now = Math.round(reelLength(project) / 100_000) / 10
+  const [seconds, setSeconds] = useState(() => (now >= 1 ? Math.min(180, now) : 10))
+  return (
+    <div className="flex flex-col gap-3">
+      <LengthPicker label="Reel length" value={seconds} onChange={setSeconds} />
+      <Button
+        variant="primary"
+        block
+        disabled={seconds === now}
+        onClick={() => onApply(seconds)}
+        data-testid="length-apply"
+      >
+        {seconds === now ? `It is ${now} s now` : `Make it ${seconds} s`}
+      </Button>
+    </div>
+  )
+}
+
+const NO_MESSAGES: ChatMessage[] = []
 
 export function ReelChat() {
   const project = useEditor((s) => s.project)
@@ -249,7 +367,7 @@ export function ReelChat() {
     selected ? locateClip(s.project, selected.id)?.track.kind : undefined,
   )
   const projectId = project?.id
-  const messages = useChat((s) => (s.projectId === projectId ? s.messages : []))
+  const messages = useChat((s) => (s.projectId === projectId ? s.messages : NO_MESSAGES))
   const status = useChat((s) => s.status)
   const busy = useChat((s) => !!s.busy)
   const saving = useChat((s) => s.busy?.saving === true)
@@ -261,7 +379,11 @@ export function ReelChat() {
     return text
   })
   const list = useRef<HTMLUListElement>(null)
-  const input = useRef<HTMLInputElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [tray, setTray] = useState<Tray | null>(null)
+  const media = useEditor((x) => (x.project ? mainMediaClips(x.project).length : 0))
+  const hasCaptions = (project?.captions?.words.length ?? 0) > 0
+  const fresh = messages.length === 0
   // Asks about the selection first, then chips for the reel as it is now (they follow every
   // turn and every manual edit).
   const suggestions = useMemo(
@@ -289,6 +411,13 @@ export function ReelChat() {
   useEffect(() => {
     if (llm) void api.warmAi()
   }, [llm])
+  // The box grows with the message, up to five lines.
+  useLayoutEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 136)}px`
+  }, [q])
   // Keep the newest message in view.
   useLayoutEffect(() => {
     const el = list.current
@@ -298,6 +427,7 @@ export function ReelChat() {
   const send = (text: string) => {
     if (!text.trim() || busy) return
     setQ('')
+    setTray(null)
     void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
   }
   const chip = (c: ChatChip) => {
@@ -320,6 +450,17 @@ export function ReelChat() {
     e.preventDefault()
     send(q)
   }
+  // Enter sends, Shift+Enter starts a new line.
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+    e.preventDefault()
+    send(q)
+  }
+  const openPanel = (panel: string) => {
+    setTray(null)
+    editorStore.getState().setActivePanel(panel)
+  }
+  const toggle = (t: Tray) => setTray((now) => (now === t ? null : t))
 
   return (
     <section
@@ -329,10 +470,13 @@ export function ReelChat() {
     >
       <ul
         ref={list}
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pt-1 pb-4"
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pt-1 pb-4',
+          tray && 'max-lg:hidden',
+        )}
         aria-live="polite"
       >
-        {messages.length === 0 && status !== 'loading' && <Intro />}
+        {fresh && status !== 'loading' && <Start project={project} />}
         {messages.map((m) => (
           <Turn
             key={m.id}
@@ -346,33 +490,84 @@ export function ReelChat() {
         ))}
         <Busy />
       </ul>
-      <div className="flex shrink-0 flex-col gap-2 pt-2 pb-3 hairline-t">
-        <Chips
-          chips={suggestions}
-          onChip={chip}
-          disabled={busy}
-          testId="chat-suggestion"
-          className="no-scrollbar overflow-x-auto px-3"
-          label="Suggestions"
-        />
-        <form onSubmit={submit} className="flex items-center gap-2 px-3">
-          <input
+      <div className="flex shrink-0 flex-col gap-2 pt-2 pb-3">
+        <TaskStrip className="px-3" />
+        {tray === 'auto' && project && (
+          <TrayBox label="Auto edit" onClose={() => setTray(null)}>
+            <AutoEditCard onStart={() => setTray(null)} />
+          </TrayBox>
+        )}
+        {tray === 'length' && project && (
+          <TrayBox label="Length" onClose={() => setTray(null)}>
+            <LengthTray project={project} onApply={(s) => send(`make it ${s} seconds`)} />
+          </TrayBox>
+        )}
+        {/* Ideas until the conversation starts, and for whatever is selected. */}
+        {!tray && media > 0 && (fresh || selected) && project && !isUnedited(project) && (
+          <Chips
+            chips={suggestions}
+            onChip={chip}
+            disabled={busy}
+            testId="chat-suggestion"
+            className="no-scrollbar overflow-x-auto px-3"
+            label="Suggestions"
+          />
+        )}
+        <div
+          role="group"
+          aria-label="Shortcuts"
+          className="no-scrollbar flex gap-0.5 overflow-x-auto px-2"
+        >
+          <Shortcut
+            label="Auto edit"
+            open={tray === 'auto'}
+            disabled={busy || !media}
+            onClick={() => toggle('auto')}
+          />
+          <Shortcut
+            label="Length"
+            open={tray === 'length'}
+            disabled={busy || !media}
+            onClick={() => toggle('length')}
+          />
+          <Shortcut label="Music" onClick={() => openPanel(ROOT_PANEL.audio)} />
+          <Shortcut
+            label="Captions"
+            disabled={busy || !media}
+            onClick={() => (hasCaptions ? openPanel(ROOT_PANEL.captions) : send('add captions'))}
+          />
+          <Shortcut label="Tools" onClick={() => openPanel(ROOT_PANEL.ai)} />
+        </div>
+        <form onSubmit={submit} className="flex items-end gap-2 px-3">
+          <button
+            type="button"
+            aria-label="Add photos or videos"
+            title="Add photos or videos"
+            onClick={() => openPanel(MEDIA_PANEL)}
+            data-testid="chat-add"
+            className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2 text-fg transition-colors duration-100 hover:bg-surface-3"
+          >
+            <Plus size={20} strokeWidth={2} aria-hidden />
+          </button>
+          <textarea
             ref={input}
+            rows={1}
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            onKeyDown={onKeyDown}
             placeholder={
               selected?.type === 'text'
-                ? 'Ask about this text…'
+                ? 'What about this text?'
                 : selected
-                  ? 'Ask about this clip, or the reel…'
-                  : 'Ask for a change, e.g. “brighter”'
+                  ? 'What about this clip?'
+                  : 'Tell me what to change'
             }
             aria-label="Message"
             data-testid="chat-input"
             enterKeyHint="send"
             autoComplete="off"
-            maxLength={300}
-            className="h-11 min-w-0 flex-1 rounded-full bg-surface-2 px-4 text-fg outline-none transition-shadow duration-100 placeholder:text-subtle focus:ring-2 focus:ring-accent-line"
+            maxLength={MAX_MESSAGE}
+            className="no-scrollbar min-h-11 min-w-0 flex-1 resize-none rounded-[22px] bg-surface-2 px-4 py-2.5 leading-6 text-fg outline-none transition-shadow duration-100 placeholder:text-subtle focus:ring-2 focus:ring-accent-line"
           />
           {busy && !saving ? (
             <button

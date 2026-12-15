@@ -1,8 +1,8 @@
 /**
- * AI: Auto edit, then a list of tools named by what they do (glyph, outcome, one line and a
- * rough time). A row opens its options in a nested view; running tasks show as slim rows
- * pinned on top; "Ask to edit" plans edits from a short request (or opens the right tool). Every tool runs on
- * the host, can be cancelled or retried, and lands as a single undo step.
+ * AI tools, opened from the chat: a list named by what they do (glyph, outcome, one line and
+ * a rough time). A row opens its options in a nested view; running tasks show as slim rows
+ * pinned on top. Every tool runs on the host, can be cancelled or retried, and lands as a
+ * single undo step. Asking in words and Auto edit live in the chat (see ../../chat).
  */
 import { spokenLanguage, type AudioClip, type MediaClip } from '@reelforge/core'
 import {
@@ -42,17 +42,10 @@ import { hasAudio, isAudioClip, isVideo, mainClipAt, mainMediaClips } from '../m
 import { setAudio } from '../model/edits.ts'
 import { CLIP_PANEL, ROOT_PANEL } from '../panelIds.ts'
 import { Chips, Hint, PanelBody, Toggle } from '../ui.tsx'
-import {
-  AutoEditHero,
-  CopyResult,
-  NeedsModel,
-  useCleanVoiceInstalled,
-  useLlmInstalled,
-} from './AiAssistant.tsx'
+import { CopyResult, NeedsModel, useCleanVoiceInstalled, useLlmInstalled } from './AiAssistant.tsx'
 import { type MagicToolId } from './ask.ts'
-import { AskBar } from './AskBar.tsx'
 import { ShortsTool, TranslateTool, ZoomTool } from './ProTools.tsx'
-import { TARGETS } from './autoedit/flow.ts'
+import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { landscapeClips, musicClips, type BeatCut } from './flows.ts'
 import {
   captionStyleFor,
@@ -92,8 +85,6 @@ const CUTS: ReadonlyArray<{ value: BeatCut; label: string }> = [
   { value: 'bar', label: 'Bar' },
   { value: 'bar2', label: '2 bars' },
 ]
-
-const TARGET_OPTIONS = TARGETS.map((t) => ({ value: String(t), label: `${t} s` }))
 
 interface ToolDef {
   id: MagicToolId
@@ -392,7 +383,7 @@ function ToolBody({ id }: { id: MagicToolId }) {
   const hasCaptions = useEditor((s) => (s.project?.captions?.words.length ?? 0) > 0)
   const [pace, setPace] = useState<Pace>('tight')
   const [tracking, setTracking] = useState<Tracking>('balanced')
-  const [target, setTarget] = useState('30')
+  const [target, setTarget] = useState(15)
   const [chapters, setChapters] = useState(true)
   const captionStyle = () => {
     const c = captionStyleFor(packs)
@@ -452,16 +443,11 @@ function ToolBody({ id }: { id: MagicToolId }) {
     case 'highlights':
       return (
         <>
-          <SegmentedControl
-            label="Reel length"
-            options={TARGET_OPTIONS}
-            value={target}
-            onChange={setTarget}
-          />
+          <LengthPicker label="Reel length" value={target} onChange={setTarget} />
           <Action
             task="highlights"
             icon={<Crosshair size={18} strokeWidth={1.75} />}
-            onClick={() => startBestMoments(Number(target))}
+            onClick={() => startBestMoments(target)}
           >
             Find best moments
           </Action>
@@ -630,7 +616,6 @@ function ToolRow({ tool, onOpen }: { tool: ToolDef; onOpen: () => void }) {
           <span className="truncate text-small text-muted">{tool.blurb}</span>
         </span>
         {tool.task && <RowStatus task={tool.task} />}
-        <span className="shrink-0 text-small text-muted tabular-nums">{tool.eta}</span>
         <ChevronRight size={16} className="shrink-0 text-subtle" aria-hidden />
       </button>
     </li>
@@ -667,23 +652,7 @@ export function AiPanel() {
         <ToolView key={view} id={view} onBack={() => setView(null)} />
       ) : (
         <>
-          <AskBar
-            onRoute={(id) => {
-              if (id === 'autoedit') {
-                document
-                  .querySelector<HTMLElement>(
-                    'section[aria-label="Auto edit"] [data-autoedit-start]',
-                  )
-                  ?.focus()
-                return
-              }
-              if (TOOLS.findIndex((t) => t.id === id) >= FIRST) setMore(true)
-              open(id)
-            }}
-          />
-          <AutoEditHero />
           <section aria-label="AI tools" className="flex flex-col gap-1">
-            <h3 className="text-overline text-muted">Tools</h3>
             <ul className="-mx-2 flex flex-col">
               {shown.map((t) => (
                 <ToolRow key={t.id} tool={t} onOpen={() => open(t.id)} />

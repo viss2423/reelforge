@@ -32,6 +32,9 @@ export const stageActionsSlot = {
 /** Timeline slot height on phones, as a fraction of the viewport height. */
 export const MOBILE_TIMELINE_VH = 0.3
 
+/** Chat column width in AI mode on desktop (px). */
+export const DESKTOP_CHAT_WIDTH = 420
+
 /** Fixed widths of the desktop side panes (px). */
 export const DESKTOP_LIBRARY_WIDTH = 320
 export const DESKTOP_INSPECTOR_WIDTH = 340
