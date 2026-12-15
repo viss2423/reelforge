@@ -100,6 +100,18 @@ import {
   titlesFor,
 } from './textEdits.ts'
 
+/** "Add music and sync it": songs tried for a clear beat, and for how long. */
+const BEAT_TRIES = 4
+const BEAT_SEARCH_MS = 5_000
+
+const NO_BEAT = 'No clear beat was found in the song, so the cuts stay'
+
+/** A beat all the way through the reel, with at least one for every cut. */
+const hasBeatFor = (beats: readonly Us[] | undefined, from: Us, reel: Us, shots: number) => {
+  const b = (beats ?? []).filter((t) => t >= from && t <= from + reel)
+  return b.length >= shots && b.at(-1)! - from >= reel * 0.9
+}
+
 const SEC = 1_000_000
 const LOOK_MUSIC_TIMEOUT_MS = 4_000
 /** Maximum size of a stored undo step, including the values it expects. */
@@ -633,10 +645,14 @@ const applyIntents = async (
         signal,
       )
       const currentTrack = current ? assets()[current.assetId]?.music?.trackId : undefined
-      const pick = list.find((t) => t.id !== currentTrack)
-      if (pick) {
+      const found = list.filter((t) => t.id !== currentTrack)
+      const shots = mainMediaClips(p).length
+      const searching = Date.now()
+      // For a cut to the beat the song needs one: a few are tried, the first is the fallback.
+      for (const pick of found.slice(0, syncNew ? BEAT_TRIES : 1)) {
+        if (track && Date.now() - searching > BEAT_SEARCH_MS) break
         const imported = await deps.music.import(pick, signal)
-        track = {
+        const next: NonNullable<typeof track> = {
           asset: imported.asset,
           title: pick.title,
           ...(imported.section?.start !== undefined || pick.startAt !== undefined
@@ -645,19 +661,29 @@ const applyIntents = async (
           ...(imported.beats?.length ? { beats: imported.beats } : {}),
           ...(imported.downbeats?.length ? { downbeats: imported.downbeats } : {}),
         }
-        if (track.asset.duration) {
-          store.getState().upsertAsset(track.asset)
-          if (syncNew && !track.beats?.length && !track.asset.beats?.length)
-            Object.assign(track, await detectBeats(ctx, projectId, track.asset.id))
-        } else notes.push('The new track is still being processed')
+        if (!next.asset.duration) {
+          track ??= next
+          continue
+        }
+        store.getState().upsertAsset(next.asset)
+        if (syncNew && !next.beats?.length && !next.asset.beats?.length)
+          Object.assign(next, await detectBeats(ctx, projectId, next.asset.id))
+        const steady = hasBeatFor(next.beats ?? next.asset.beats, next.start ?? 0, reel, shots)
+        if (!track?.asset.duration || steady) track = next
+        if (steady) break
+      }
+      if (track) {
+        if (!track.asset.duration) notes.push('The new track is still being processed')
       } else notes.push('The music stays: no other matching royalty-free track was found')
     } catch (err) {
       if (ctx.signal.aborted) throw err
-      notes.push(
-        signal.aborted
-          ? 'The music stays: finding a song that fits took too long'
-          : 'The music stays: the music library is not reachable right now',
-      )
+      // A second try that failed leaves the first song.
+      if (!track)
+        notes.push(
+          signal.aborted
+            ? 'The music stays: finding a song that fits took too long'
+            : 'The music stays: the music library is not reachable right now',
+        )
     }
   }
 
@@ -814,8 +840,7 @@ const applyIntents = async (
         const most = length.seconds * SEC
         fitShotsTo(d, fill ? most : Math.min(most, reelLength(p)), assets(), { fill, song })
       }
-      if (syncNew && !cuts && !refit)
-        notes.push('No clear beat was found in the song, so the cuts stay')
+      if (syncNew && !cuts && !refit) notes.push(NO_BEAT)
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
       if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
     })
@@ -893,8 +918,9 @@ const applyIntents = async (
   // A song that could not be had is not "done", and neither are cuts on its beat.
   const did = intents.filter(
     (i) =>
-      track?.asset.duration ||
-      !(i.kind === 'music' || (syncNew && i.kind === 'edit' && i.action.op === 'beats')),
+      !(syncNew && i.kind === 'edit' && i.action.op === 'beats' && notes.includes(NO_BEAT)) &&
+      (track?.asset.duration ||
+        !(i.kind === 'music' || (syncNew && i.kind === 'edit' && i.action.op === 'beats'))),
   )
   const said = did.map((i) =>
     i.kind === 'edit' && i.action.op === 'length'
