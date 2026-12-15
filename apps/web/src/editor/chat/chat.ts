@@ -14,6 +14,8 @@ import {
   cutReelEdge,
   describeIntent,
   editText,
+  fitShotsTo,
+  reelLength,
   lookIsSet,
   isClipIntent,
   keepOnly,
@@ -30,7 +32,7 @@ import {
   newId,
   resolveReferences,
   chatClarify,
-  chatNeedsModel,
+  chatModelReason,
   chatSuggestions,
   deleteTexts,
   scaleTexts,
@@ -73,7 +75,16 @@ import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
 import { bestMatch } from '../panels/ai/autoedit/style.ts'
 import { MAGIC_TOOL_LABELS, manualTool, routeAsk } from '../panels/ai/ask.ts'
-import { musicClips, projectOf, type FlowContext } from '../panels/ai/flows.ts'
+import {
+  analyze,
+  beatsJob,
+  cachedBeats,
+  musicClips,
+  projectOf,
+  readBeatTimes,
+  type BeatTimes,
+  type FlowContext,
+} from '../panels/ai/flows.ts'
 import { runJobs, type JobDeps } from '../panels/ai/jobs.ts'
 import { planBestMoments } from '../panels/ai/llmtools.ts'
 import { orderActions, prepareSteps } from '../panels/ai/protools.ts'
@@ -405,11 +416,13 @@ const runTurn = async (
   let ranker: Ranker = 'keywords'
   // Plain asks run from the keywords on the device; anything the parser cannot read with
   // confidence (negations, a clip ask it cannot read, complaints) goes to the host model.
-  if (o.llm && (!keywords.length || chatNeedsModel(request, keywords))) {
+  const doubt = keywords.length ? chatModelReason(request, keywords) : 'unread'
+  let partial = false
+  if (o.llm && doubt) {
     ctx.report(0.05, 'Thinking')
     const history = chatStore.getState().messages.filter((m) => m.role === 'user')
     const previous = history.at(-2)?.text
-    const [job] = await runJobs(
+    const job = await runJobs(
       deps.jobs,
       [
         {
@@ -433,8 +446,18 @@ const runTurn = async (
         signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(12_000)]),
         onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking'),
       },
+    ).then(
+      (jobs) => jobs[0],
+      (err: unknown) => {
+        // The model is slow or down: what the keywords read for certain is still done. A
+        // doubtful reading (one clip, a negation, another language) is not: it could do the
+        // opposite of the request.
+        if (ctx.signal.aborted || !keywords.length || doubt !== 'long') throw err
+        partial = true
+        return undefined
+      },
     )
-    const r = job!.result as { intents?: unknown; ranker?: unknown } | undefined
+    const r = job?.result as { intents?: unknown; ranker?: unknown } | undefined
     if (r?.ranker === 'llm') ranker = 'llm'
     // Re-validated here too: the editor only runs known intents. When the model read the
     // request and found nothing it can do, that stands (the keyword reading was doubtful:
@@ -476,7 +499,10 @@ const runTurn = async (
         },
       )
   }
-  return rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
+  const done = rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
+  return partial && done.undo?.length
+    ? { ...done, text: `${done.text} If I missed something, ask for it on its own.` }
+    : done
 }
 
 const applyIntents = async (
@@ -508,6 +534,7 @@ const applyIntents = async (
 
   // 1. Host work first (nothing is applied until everything is ready).
   const actions: EditAction[] = []
+  let syncNew = false
   let musicMood: MusicMood | undefined
   let wantMusic = false
   for (const i of intents) {
@@ -533,6 +560,14 @@ const applyIntents = async (
         actions.push({ op: 'length', seconds: Math.max(5, Math.round((total * 0.7) / SEC)) })
     }
   }
+  // "Add music and sync to the beats": the cuts go to the new song, not the old one. Asked
+  // to sync a reel with no music, it gets a song to sync to.
+  const beatsAt = actions.findIndex((a) => a.op === 'beats')
+  if (beatsAt >= 0 && (intents.some((i) => i.kind === 'music') || !musicClips(p).length)) {
+    actions.splice(beatsAt, 1)
+    wantMusic = true
+    syncNew = true
+  }
   if (actions.length) {
     const steps = await prepareSteps(ctx, orderActions(actions), {
       request,
@@ -557,7 +592,7 @@ const applyIntents = async (
 
   let track: { asset: Asset; start?: Us; beats?: Us[]; downbeats?: Us[]; title: string } | undefined
   if (wantMusic) {
-    const explicitMusic = intents.some((i) => i.kind === 'music')
+    const explicitMusic = syncNew || intents.some((i) => i.kind === 'music')
     // A style change still works if the optional soundtrack search or import is slow.
     const signal = explicitMusic
       ? ctx.signal
@@ -584,8 +619,11 @@ const applyIntents = async (
           ...(imported.beats?.length ? { beats: imported.beats } : {}),
           ...(imported.downbeats?.length ? { downbeats: imported.downbeats } : {}),
         }
-        if (track.asset.duration) store.getState().upsertAsset(track.asset)
-        else notes.push('The new track is still being processed')
+        if (track.asset.duration) {
+          store.getState().upsertAsset(track.asset)
+          if (syncNew && !track.beats?.length && !track.asset.beats?.length)
+            Object.assign(track, await detectBeats(ctx, projectId, track.asset.id))
+        } else notes.push('The new track is still being processed')
       } else notes.push('The music stays: no other matching royalty-free track was found')
     } catch (err) {
       if (ctx.signal.aborted) throw err
@@ -720,6 +758,7 @@ const applyIntents = async (
     const t = track
     // A reel cut on the old song's beats stays on the beat: its cuts move to the new song's.
     const onBeat = p.markers.some((m) => m.kind === 'beat') && musicClips(p).length > 0
+    const length = actions.find((a) => a.op === 'length')
     recipes.push((d, ch) => {
       // Replaces the bed (never stacks) and keeps its volume; speech always ducks it.
       const { cuts } = swapMusic(d, {
@@ -729,8 +768,12 @@ const applyIntents = async (
         ...(hasSpeech ? { duck: true } : {}),
         ...(t.beats ? { beats: t.beats } : {}),
         ...(t.downbeats ? { downbeats: t.downbeats } : {}),
-        retime: onBeat && !hasSpeech,
+        retime: syncNew || (onBeat && !hasSpeech),
       })
+      // Moving the cuts to the beat must not push the reel past the length asked for.
+      if (length && cuts && reelLength(d) > length.seconds * SEC)
+        fitShotsTo(d, length.seconds * SEC, assets())
+      if (syncNew && !cuts) notes.push('No clear beat was found in the song, so the cuts stay')
       ch.push(`Music: “${t.title}” (royalty-free, ${musicMood ?? 'trend-matched'})`)
       if (cuts) ch.push(`${cuts} cuts moved to the new beat`)
     })
@@ -764,7 +807,17 @@ const applyIntents = async (
     store.getState().dispatch(label, (d) => {
       // Music, texts and stickers keep to the picture when the turn changed its length.
       keepToPicture(d as Project, assets(), () => {
-        for (const r of recipes) r(d as Project, changes)
+        for (const r of recipes)
+          try {
+            r(d as Project, changes)
+          } catch (err) {
+            // "No texts and under 10 seconds" on a reel without texts: the rest still runs.
+            // (These are thrown before anything is touched.)
+            const missing =
+              err instanceof OpError && (err.code === 'no_text' || err.code === 'no_captions')
+            if (!missing || recipes.length < 2) throw err
+            notes.push(err.message)
+          }
       })
     })
   } finally {
@@ -795,13 +848,43 @@ const applyIntents = async (
   const undo = JSON.stringify({ inverse, undoExpected }).length <= MAX_UNDO_BYTES
   // Things that did not happen ("no other track found") go in the text, not the change list.
   const misses = notes.filter((n) => !n.startsWith('Ask:'))
-  const text = misses.length ? `${summary(intents)} ${misses.join('. ')}.` : summary(intents)
+  // A song that could not be had is not "done", and neither are cuts on its beat.
+  const did = intents.filter(
+    (i) =>
+      track?.asset.duration ||
+      !(i.kind === 'music' || (syncNew && i.kind === 'edit' && i.action.op === 'beats')),
+  )
+  const done = did.length ? summary(did) : ''
+  const text = [done, ...misses.map((n) => `${n}.`)].filter(Boolean).join(' ')
   return message('assistant', text, {
     changes: lines.slice(0, 40),
     intents: stored,
     label,
     ...(undo ? { undo: clone(inverse), undoExpected } : {}),
   })
+}
+
+/** Beats of a song just added; none when they cannot be found (the music is still added). */
+const detectBeats = async (
+  ctx: FlowContext,
+  projectId: string,
+  assetId: string,
+): Promise<Partial<BeatTimes>> => {
+  try {
+    const { results } = await analyze(
+      ctx,
+      [assetId],
+      beatsJob(projectId),
+      readBeatTimes,
+      cachedBeats,
+      'Detecting beats',
+      [0.7, 0.95],
+    )
+    return results[assetId] ?? {}
+  } catch (err) {
+    if (ctx.signal.aborted) throw err
+    return {}
+  }
 }
 
 /** "Ask:" notes carry the Ask-to-edit steps into the change list. */
