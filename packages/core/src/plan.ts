@@ -171,17 +171,62 @@ const totalsAreLengths = (
   )
 }
 
+/** "Warmer" planned as brighter and more colourful, without any warmth. */
+const warmerIsWarmth = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const warm = /\bwarm(er|th)?\b/i.test(request) && !/\b(less|too|not|no)\s+warm/i.test(request)
+  const has = steps.some(
+    (s) => (s.do === 'adjust' && s.text === 'warmth') || s.do === 'filter' || s.do === 'look',
+  )
+  if (!warm || has) return [...steps]
+  const bright = /\b(bright|light|expos)/i.test(request)
+  const vivid = /\b(satur|vivid|vibran|punch|pop)/i.test(request)
+  const stray = (s: EditStep) =>
+    s.do === 'adjust' &&
+    ((/^(brightness|exposure)$/.test(s.text ?? '') && !bright) ||
+      (/^(saturation|vibrance)$/.test(s.text ?? '') && !vivid))
+  const at = steps.find(stray)
+  if (!at) return [...steps]
+  return steps.flatMap((s) =>
+    s === at ? [{ ...s, text: 'warmth', value: 25 }] : stray(s) ? [] : [s],
+  )
+}
+
+/** "Twice as long" and "half as long" go by the clip's own length, not the average. */
+const timesItsLength = (
+  steps: readonly EditStep[],
+  request: string,
+  clips: readonly number[],
+): EditStep[] => {
+  if (/\b(others?|rest|average)\b/i.test(request)) return [...steps]
+  const times = /\b(twi[cs]e|double)\b/i.test(request)
+    ? 2
+    : /\bhalf (as|the|its)\b/i.test(request)
+      ? 0.5
+      : 0
+  const own = steps.filter((s) => s.do === 'clip_length')
+  if (!times || own.length !== 1 || own[0]!.clips?.length !== 1) return [...steps]
+  const n = own[0]!.clips[0]!
+  const now = clips[n < 0 ? clips.length + n : n - 1]
+  const want = now === undefined ? 0 : now * times
+  // Another number altogether is something they said ("3 seconds").
+  if (!want || !own[0]!.value || Math.abs(own[0]!.value - want) > want * 0.45) return [...steps]
+  return steps.map((s) => (s === own[0] ? { ...s, value: want } : s))
+}
+
 /**
  * The plan as chat intents, in order. The last length asked for is the one that counts.
- * `request`: what the creator typed, and `seconds`: how long the reel is, for steps that miss
- * what was said.
+ * `request`: what the creator typed, and `now`: the reel's length and its clips' lengths in
+ * seconds, for steps that miss what was said.
  */
-export function planIntents(steps: readonly EditStep[], request = '', seconds = 0): ChatIntent[] {
-  const all = oneStylePerText(
-    once(
-      totalsAreLengths(subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request), request, seconds),
-    ),
-  ).flatMap(toIntents)
+export function planIntents(
+  steps: readonly EditStep[],
+  request = '',
+  now: { seconds: number; clips?: readonly number[] } = { seconds: 0 },
+): ChatIntent[] {
+  let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
+  fixed = totalsAreLengths(fixed, request, now.seconds)
+  fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
+  const all = oneStylePerText(once(fixed)).flatMap(toIntents)
   const fit = all.findLast((i) => i.kind === 'fit')
   return all.filter((i) => i.kind !== 'fit' || i === fit)
 }

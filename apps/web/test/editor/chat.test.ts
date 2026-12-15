@@ -1,5 +1,6 @@
 /** Reel chat controller: intents → one undo step per turn, per-turn undo, follow-ups, music. */
 import {
+  MusicSuggestRequest,
   duplicateClip,
   reelLength,
   sec,
@@ -327,6 +328,46 @@ describe('reel chat', () => {
     const audio = store.getState().project!.tracks.find((t) => t.kind === 'audio')!.clips
     expect(audio.map((c) => ('assetId' in c ? c.assetId : ''))).toEqual(['lib'])
     expect(last().changes!.join(' ')).toMatch(/Night Drive/)
+  })
+
+  it('a reel that has had sixty songs still gets another one', async () => {
+    for (let i = 0; i < 60; i++)
+      store.getState().upsertAsset(
+        makeAsset({
+          id: `song${i}`,
+          kind: 'audio',
+          hasVideo: false,
+          createdAt: new Date(1e12 + i * 1000).toISOString(),
+          music: {
+            trackId: `t:${i}`,
+            source: 'test',
+            title: `Song ${i}`,
+            artist: '',
+            licence: { code: 'cc0', name: 'CC0 1.0', attributionRequired: false },
+          },
+        }),
+      )
+    const asked: string[][] = []
+    const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
+    const suggest = vi.fn<MusicPort['suggest']>(async (req) => {
+      const { exclude } = MusicSuggestRequest.parse(req)
+      asked.push(exclude)
+      return [...Array(60).keys()]
+        .map((i) => ({ id: `t:${i}`, title: `Song ${i}` }))
+        .filter((t) => !exclude.includes(t.id))
+    })
+    // The first one does not download.
+    const music: MusicPort = {
+      suggest,
+      import: async (t) => {
+        if (t.id === 't:0') throw new Error('gone')
+        return { asset: song }
+      },
+    }
+    await sendChat('change the music', { llm: false }, { ...deps, music })
+    expect(asked.map((x) => x.length)).toEqual([60, 8])
+    expect(asked[1]).toContain('t:59')
+    expect(last().changes!.join(' ')).toMatch(/Song 1/)
   })
 
   it('unknown requests without the model get a helpful answer and change nothing', async () => {

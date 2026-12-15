@@ -177,7 +177,7 @@ describe('plans', () => {
 
 describe('slips of the model', () => {
   const steps = (list: EditStep[], request: string) =>
-    planIntents(list, request, 12.6).map((i) =>
+    planIntents(list, request, { seconds: 12.6, clips: [2.5, 1.2, 2.7, 2.6, 2.5, 1.3] }).map((i) =>
       i.kind === 'do' ? i.step : i.kind === 'fit' ? { length: i.seconds } : i,
     )
 
@@ -195,6 +195,26 @@ describe('slips of the model', () => {
       expect(steps([{ do: 'cut_end', value: 2 }], t)).toEqual([
         { kind: 'cutEdge', edge: 'end', seconds: 2 },
       ])
+  })
+
+  it('warmer is warmth, unless other settings were asked for too', () => {
+    const plan: EditStep[] = [
+      { do: 'adjust', text: 'brightness', value: 10 },
+      { do: 'adjust', text: 'saturation', value: 25 },
+    ]
+    expect(JSON.stringify(steps(plan, 'warmer colours'))).toMatch(/"warmth"/)
+    expect(JSON.stringify(steps(plan, 'warmer colours'))).not.toMatch(/saturation|brightness/)
+    expect(JSON.stringify(steps(plan, 'warmer and brighter'))).toMatch(/brightness.*warmth/)
+    expect(JSON.stringify(steps(plan, 'brighter and vivid'))).not.toMatch(/warmth/)
+  })
+
+  it('twice as long goes by the clip itself', () => {
+    const at = (value: number, request: string) =>
+      steps([{ do: 'clip_length', clips: [3], value }], request)[0]
+    expect(at(4.2, 'mkae the 3rd one twise as long')).toMatchObject({ value: 5.4 })
+    expect(at(1.1, 'half as long, the third')).toMatchObject({ value: 1.35 })
+    expect(at(4.2, 'twice as long as the others')).toMatchObject({ value: 4.2 })
+    expect(at(1, 'photo 3 one second, double check it')).toMatchObject({ value: 1 })
   })
 
   it('subtitles planned as an empty text are captions, and pauses are cut once', () => {

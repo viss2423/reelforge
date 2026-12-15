@@ -613,7 +613,10 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
       const list = clips()
       // No number: the clips share the time they have now evenly.
       const each0 = list.reduce((n, c) => n + c.duration, 0) / list.length / SEC
-      const want = s.value && s.value > 0 ? s.value : each0
+      // "All the same", worked out as 8 / 6 = 1.33: the same length as now, shared evenly.
+      const shared = list.length === mainClips(p).length ? reelLength(p) / list.length / SEC : 0
+      const even = !s.value || Math.abs(s.value - shared) < 0.02
+      const want = s.value && s.value > 0 && !even ? s.value : each0
       const out: string[] = []
       for (const c of list) {
         out.push(...trimShot(p, c.id, want, assets).changes)
