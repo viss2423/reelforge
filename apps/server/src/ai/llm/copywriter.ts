@@ -76,6 +76,21 @@ export interface CopyPromptInput {
   language?: string
 }
 
+/** "cat (in 5 of 6 photos), couch": what most photos show first. Pure. */
+export const summarise = (shows: readonly string[]): string => {
+  const n = new Map<string, number>()
+  for (const s of shows)
+    for (const l of new Set(s.split(',').map((x) => x.trim().replace(/^\d+ /, 'several '))))
+      if (l) n.set(l, (n.get(l) ?? 0) + 1)
+  return [...n]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([l, k]) =>
+      k === shows.length && k > 1 ? `${l} (in all of them)` : k > 1 ? `${l} (in most)` : l,
+    )
+    .join(', ')
+}
+
 export const copyPrompt = (i: CopyPromptInput): string => {
   const lang = languageName(i.language)
   return [
@@ -86,8 +101,9 @@ export const copyPrompt = (i: CopyPromptInput): string => {
     ...(i.vibe ? [`Vibe: ${i.vibe}`] : []),
     ...(i.shows?.length
       ? [
-          `It is a photo reel. What the photos show, in order: ${i.shows.slice(0, 20).join('; ')}.`,
-          'Write about exactly that, as its owner would: specific and playful, never about things that are not listed.',
+          `It is a photo reel. The photos show: ${summarise(i.shows)}.`,
+          'Write as the person who took them: about exactly that, specific and playful. ' +
+            'Never name things that are not listed, never count them (it may be the same one in every photo).',
         ]
       : []),
     ...(i.names?.length ? [`Clip names: ${i.names.slice(0, 12).join(', ')}`] : []),
