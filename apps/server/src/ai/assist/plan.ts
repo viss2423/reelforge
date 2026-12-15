@@ -5,7 +5,7 @@
  * applies it as one undo step. Requests core's keyword parser understands skip the model.
  */
 import {
-  EDIT_OPS,
+  MODEL_EDIT_OPS,
   addMissedActions,
   editNeedsModel,
   fixSpeedReading,
@@ -77,7 +77,7 @@ export const PLAN_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: [...EDIT_OPS] },
+          op: { type: 'string', enum: [...MODEL_EDIT_OPS] },
           number: { type: 'number' },
           text: { type: 'string', maxLength: 20 },
         },

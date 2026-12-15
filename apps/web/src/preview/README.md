@@ -125,6 +125,11 @@ Translations add, scales multiply, white mixes take the max.
 
 ## Text & captions
 
+"Behind subject" text uses a second `TextLayer` and a 2D canvas (`engine.ts`, `#drawSubject`):
+picture, behind text, the cut-out subject of the main clip, all other text, as the export stacks
+them. The cut-out is read back from the GPU, only while such a text is on screen; subjects
+cross-fade during any transition.
+
 `text/textLayer.ts`: JASSUB (libass → WASM) renders the same `.ass` the export burns in, in its
 own worker onto an OffscreenCanvas stacked over the WebGL canvas (PlayRes 1080×1920 scaled to
 the canvas). The `.ass` is generated in the browser with core's `buildAss`, debounced 50 ms

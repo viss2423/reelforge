@@ -8,6 +8,7 @@
 import { z } from 'zod'
 import {
   EDIT_OPS,
+  MODEL_EDIT_OPS,
   isLocalizedCaptionCommand,
   keepsEveryShot,
   withoutKeepAll,
@@ -163,7 +164,7 @@ export const CHAT_INTENT_NAMES = [
   'undo',
   'redo',
   'revert',
-  ...EDIT_OPS,
+  ...MODEL_EDIT_OPS,
 ] as const
 export type ChatIntentName = (typeof CHAT_INTENT_NAMES)[number]
 
@@ -1376,6 +1377,12 @@ export const keepsMusic = (text: string): boolean => {
 const NEGATED: ReadonlyArray<[RegExp, readonly string[]]> = [
   [
     new RegExp(
+      String.raw`\b${DONT}\s+(?:remove|cut|cut out|delete|touch|blur|lose|change)\s+(?:the\s+|my\s+)?(?:background|bg|backdrop)\b|\b(?:keep|leave)\s+(?:the\s+|my\s+)?(?:background|bg|backdrop)\b`,
+    ),
+    ['background'],
+  ],
+  [
+    new RegExp(
       String.raw`\b${DONT}\s+(?:add|put|want|need|generate|include|burn)\s+(?:any\s+|the\s+)?(?:captions?|subtitles?|subs)\b|\bno (?:captions?|subtitles?|subs)\b|\bwithout (?:captions?|subtitles?|subs)\b`,
     ),
     ['captions', 'translate'],
@@ -1664,7 +1671,14 @@ export function chatModelReason(
  * Ask-to-edit operations the keyword parser reads literally in a plain clause ("cut out the
  * pauses", "the ums", "add captions", "translate it to French").
  */
-const LITERAL_OPS: ReadonlySet<EditOp> = new Set(['captions', 'silences', 'fillers', 'translate'])
+const LITERAL_OPS: ReadonlySet<EditOp> = new Set([
+  'captions',
+  'silences',
+  'fillers',
+  'translate',
+  'background',
+  'voice',
+])
 
 /**
  * The literal asks of `text`, clause by clause, from the clauses with nothing in them that
@@ -1690,7 +1704,7 @@ const literalAsks = (text: string): ChatIntent[] => {
       const asked =
         action.op === 'captions'
           ? CAPTION_ASK.test(c) && !/\b(write|caption (for|about|idea))\b/.test(c)
-          : action.op === 'translate'
+          : ['translate', 'background', 'voice'].includes(action.op)
             ? true
             : removing
       if (LITERAL_OPS.has(action.op) && asked) out.push({ kind: 'edit', action })
@@ -1734,6 +1748,8 @@ const actionArgs = (
       return { number: a.intensity }
     case 'translate':
       return { text: a.language }
+    case 'background':
+      return { text: a.mode }
     case 'speed':
       return { number: a.factor, ...(a.relative ? { relative: true } : {}) }
     default:

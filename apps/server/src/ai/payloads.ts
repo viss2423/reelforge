@@ -64,8 +64,8 @@ export const ReframePayloadSchema = z.object({
 
 export const MattePayloadSchema = z.object({
   assetId: AssetId,
-  /** Matting model (`modnet`; BiRefNet was measured too slow for this host). */
-  model: z.enum(['modnet']).optional(),
+  /** Matting model; `auto` (default) picks the one the clip needs (matte/choose.ts). */
+  model: z.enum(['auto', 'modnet', 'birefnet']).optional(),
   /** ONNX execution provider (default: DirectML on Windows when it loads, else CPU). */
   provider: z.enum(['auto', 'cpu', 'dml']).optional(),
   /** Recompute even if a matte from the same model is cached. */

@@ -16,7 +16,7 @@ photo once per asset. Everything built on it runs from that one cached matte:
 
 ```
 FFmpeg decode (D3D11VA, rotation applied, ≤ 1280 px long side, source fps ≤ 60)
-  → MODNet (onnxruntime-node, DirectML on Windows, CPU elsewhere)
+  → BiRefNet or MODNet (onnxruntime-node, DirectML on Windows, CPU elsewhere)
   → motion-adaptive temporal smoothing (refine.ts)
   → 8-bit gray frames → one FFmpeg process writing both outputs (writer.ts):
        <asset>/matte.mkv          FFV1 gray, lossless, full matte size (export)
@@ -34,7 +34,28 @@ and drops the session.
 Sessions load lazily and unload 60 s after the last job. The job runs in the queue's `ai`
 class, so it never overlaps Whisper or reframe.
 
-## Model choice (measured on the reference host)
+## Which model runs (`auto`)
+
+MODNet is a portrait matter: on photos of a cat it kept the sofa, pillow and basket and cut
+holes in the face (about 1 of 8 clean). BiRefNet at 512 px separates any subject, but is slower.
+`chooseModel` (index.ts, choose.ts) picks per asset:
+
+- **Photos**: BiRefNet.
+- **Videos**: both models read 3 sample frames. MODNet runs when its mattes agree with BiRefNet's
+  (IoU ≥ 0.9: a person it knows), else BiRefNet at up to 30 fps.
+- Without the BiRefNet file, MODNet, as before. A matte with almost no subject fails with
+  "No clear subject found" instead of hiding the whole picture.
+
+| BiRefNet 512 (MIT, 474 MB) | per frame | notes                          |
+| -------------------------- | --------- | ------------------------------ |
+| RTX 4070 Laptop, DirectML  | ~155 ms   | 4.8 fps end to end for a video |
+| Intel Iris Xe, DirectML    | ~2.1 s    | 39 s to load, 3.7 GB           |
+| CPU                        | ~9 s      |                                |
+
+Not measured on the Radeon 780M target. Also tried: ISNet (28 ms, worse cut-outs), BiRefNet-lite
+1024 (7–12 GB), BEN2 (hangs on DirectML).
+
+## MODNet (measured on the reference host)
 
 ThinkPad T15, Ryzen 7 PRO 8840U, Radeon 780M, 16 GB shared, Windows 11, onnxruntime-node 1.31.
 Test set: 7 green-screen clips (Mixkit, free licence), keyed to a ground-truth alpha with FFmpeg and
@@ -89,8 +110,9 @@ The dataset dir holds `<name>.mp4` (composite) + `<name>.alpha.mkv` (ground trut
 
 ## Limits
 
-- One subject class: MODNet is a portrait matter. It handles people and handheld objects close to
-  them well, and generic objects poorly (BiRefNet would, but is out of reach on this host).
+- Videos of anything but a person are slow: BiRefNet takes about a minute per 10 s of footage on an
+  RTX 4070 Laptop, longer on an integrated GPU. Photos take 1–2 s there.
+- Something touching the subject (a toy, the basket it sits in) can be kept with it.
 - The matte is stored at source frame rate (≤ 60) and size ≤ 1280 px long side; the export upsamples
   it with the frame (bilinear), so edges are as sharp as the 512 px network resolution allows.
 - Speed ramps and reverse use the same source-time mapping as the video, so the matte stays aligned.

@@ -22,6 +22,7 @@ import { cacheOnAsset, resolveAsset } from '../media.ts'
 import { MattePayloadSchema, parsePayload } from '../payloads.ts'
 import { throwIfAborted } from '../proc.ts'
 import { streamFrames } from '../reframe/frames.ts'
+import { alphaIou, fastModelAgrees, SAMPLE_FRAMES } from './choose.ts'
 import { toGray8 } from './image.ts'
 import { MATTE_MODELS, matteModelPath, type MatteModelId } from './models.ts'
 import { refineMatte, type RefineState } from './refine.ts'
@@ -32,8 +33,10 @@ import { openMatteWriter } from './writer.ts'
 export const MATTE_MAX_LONG_SIDE = 1280
 /** Frame-rate cap: above it, masks are computed at this rate and held. */
 export const MATTE_MAX_FPS = 60
-/** Default model (fastest one that measured good enough; see README.md). */
-export const DEFAULT_MATTE_MODEL: MatteModelId = 'modnet'
+/** The general model costs more per frame: a mask every 1/30 s is enough for it. */
+export const GENERAL_MAX_FPS = 30
+/** A matte that keeps less than this share of the picture found no subject. */
+export const MIN_SUBJECT = 0.002
 
 export const matteFile = (paths: DataPaths, assetId: string): string =>
   path.join(assetDir(paths, assetId), 'matte.mkv')
@@ -60,6 +63,8 @@ export interface MatteResult {
   width: number
   height: number
   fps: number
+  /** Share of the picture kept, averaged over the frames (0..1). */
+  kept?: number
   /** Matted frames per second of wall time (decode + inference + refine + encode). */
   fpsProcessed: number
   cached: boolean
@@ -113,6 +118,7 @@ export const computeMatte = async (
   /** Refine + encode of the previous frame, run while the network works on the next one. */
   let post: (() => Promise<void>) | undefined
   let frames = 0
+  let kept = 0
   let w = 0
   let h = 0
   const started = performance.now()
@@ -156,6 +162,9 @@ export const computeMatte = async (
           // A fresh buffer per frame: the pipe may hold it until FFmpeg has read it.
           const gray = new Uint8Array(w * h)
           toGray8(alpha, gray)
+          let sum = 0
+          for (const v of gray) sum += v
+          kept += sum / (255 * gray.length)
           await out.write(gray)
         }
         frames++
@@ -178,8 +187,53 @@ export const computeMatte = async (
     width: w,
     height: h,
     fps: o.fps,
+    kept: kept / frames,
     fpsProcessed: Math.round((frames / Math.max(secs, 1e-3)) * 10) / 10,
   }
+}
+
+/**
+ * The model a clip needs (see choose.ts): the general one for photos, and for videos unless
+ * the fast one agrees with it on a few sample frames. Whatever is installed otherwise.
+ */
+const chooseModel = async (
+  ctx: JobContext,
+  asset: Asset,
+  file: string,
+  provider: 'auto' | MatteProvider | undefined,
+): Promise<MatteModelId> => {
+  const has = (id: MatteModelId) => existsSync(matteModelPath(ctx.paths, id))
+  if (!has('birefnet')) return 'modnet'
+  if (asset.kind === 'image' || !has('modnet')) return 'birefnet'
+  const open = (id: MatteModelId) =>
+    Segmenter.create(MATTE_MODELS[id], matteModelPath(ctx.paths, id), provider ? { provider } : {})
+  const ious: number[] = []
+  const general = await open('birefnet')
+  try {
+    const fast = await open('modnet')
+    try {
+      const seconds = Math.max(0.1, (asset.duration ?? 0) / 1_000_000)
+      await streamFrames({
+        ffmpeg: ctx.tools.ffmpeg,
+        ffprobe: ctx.tools.ffprobe,
+        file,
+        fps: Math.min(asset.fps ?? 30, SAMPLE_FRAMES / seconds),
+        width: 512,
+        signal: ctx.signal,
+        onFrame: async (f) => {
+          if (ious.length >= SAMPLE_FRAMES) return
+          const a = await general.run(f.data, f.width, f.height)
+          const b = await fast.run(f.data, f.width, f.height)
+          ious.push(alphaIou(a, b))
+        },
+      })
+    } finally {
+      fast.close()
+    }
+  } finally {
+    general.close()
+  }
+  return fastModelAgrees(ious) ? 'modnet' : 'birefnet'
 }
 
 const setMatte = (ctx: JobContext, assetId: string, matte: AssetMatte | undefined): void => {
@@ -195,25 +249,20 @@ export const matteJob: JobDefinition = {
     const opts = parsePayload(MattePayloadSchema, ctx.payload)
     const { asset, file } = resolveAsset(ctx, opts.assetId)
     if (asset.kind === 'audio') throw new Error('background removal needs a video or image')
-    const model = opts.model ?? DEFAULT_MATTE_MODEL
-    const modelFile = matteModelPath(ctx.paths, model)
-    if (!existsSync(modelFile))
-      throw new Error(
-        `${MATTE_MODELS[model].label} model is not installed — run \`pnpm bootstrap\``,
-      )
+    const wanted = opts.model === 'auto' ? undefined : opts.model
     const out = matteFile(ctx.paths, asset.id)
     const proxy = matteProxyFile(ctx.paths, asset)
     const prev = asset.matte
     if (
       !opts.force &&
       prev?.status === 'ready' &&
-      prev.model === model &&
+      (!wanted || prev.model === wanted) &&
       existsSync(out) &&
       existsSync(proxy)
     ) {
       ctx.progress(1, 'Background already separated')
       return {
-        model,
+        model: prev.model as MatteModelId,
         frames: 0,
         width: prev.width ?? 0,
         height: prev.height ?? 0,
@@ -222,16 +271,23 @@ export const matteJob: JobDefinition = {
         cached: true,
       }
     }
+    ctx.progress(0, 'Loading model')
+    const model = wanted ?? (await chooseModel(ctx, asset, file, opts.provider))
+    const modelFile = matteModelPath(ctx.paths, model)
+    if (!existsSync(modelFile))
+      throw new Error(
+        `${MATTE_MODELS[model].label} model is not installed — run \`pnpm bootstrap\``,
+      )
     const disp = displaySize(asset) ?? { width: 1080, height: 1920 }
     const size = matteSize(disp.width, disp.height)
     const still = asset.kind === 'image'
-    const fps = still ? 1 : Math.min(MATTE_MAX_FPS, Math.round((asset.fps ?? 30) * 1000) / 1000)
+    const maxFps = model === 'birefnet' ? GENERAL_MAX_FPS : MATTE_MAX_FPS
+    const fps = still ? 1 : Math.min(maxFps, Math.round((asset.fps ?? 30) * 1000) / 1000)
     const total = asset.duration ?? 0
     const version = (prev?.version ?? 0) + 1
     setMatte(ctx, asset.id, { status: 'processing', model, version: prev?.version ?? 0 })
     const tmpOut = `${out}.part.mkv`
     const tmpProxy = `${proxy}.part${path.extname(proxy)}`
-    ctx.progress(0, 'Loading model')
     try {
       const r = await computeMatte({
         ffmpeg: ctx.tools.ffmpeg,
@@ -250,6 +306,8 @@ export const matteJob: JobDefinition = {
           if (total > 0) ctx.progress(Math.min(0.99, t / total), 'Separating subject')
         },
       })
+      if ((r.kept ?? 1) < MIN_SUBJECT)
+        throw new Error(`No clear subject found in this ${still ? 'photo' : 'video'}`)
       await rename(tmpOut, out)
       await rename(tmpProxy, proxy)
       setMatte(ctx, asset.id, {

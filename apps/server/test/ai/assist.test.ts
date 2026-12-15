@@ -92,9 +92,15 @@ describe('ask to edit (planEdit)', () => {
 
 describe('caption translation', () => {
   it('fixes the number of lines in the schema and keeps one line per phrase', () => {
-    const schema = translateSchema(3) as { properties: { lines: { minItems: number } } }
-    expect(schema.properties.lines.minItems).toBe(3)
-    expect(parseLines({ lines: ['1. Hola', 'Adiós'] }, 3)).toEqual(['Hola', 'Adiós', ''])
+    const schema = translateSchema(3) as { properties: { lines: { required: string[] } } }
+    expect(schema.properties.lines.required).toEqual(['line1', 'line2', 'line3'])
+    // A skipped line stays empty: the lines after it keep their own place.
+    expect(parseLines({ lines: { line1: '1. Hola', line3: 'Adiós' } }, 3)).toEqual([
+      'Hola',
+      '',
+      'Adiós',
+    ])
+    expect(parseLines({ lines: { line1: '3.5 millones' } }, 1)).toEqual(['3.5 millones'])
   })
 
   it('translates in chunks and the words land on the original timing', async () => {
@@ -103,7 +109,11 @@ describe('caption translation', () => {
     expect(phrases).toHaveLength(30)
     const { llm, calls } = fakeLlm((req) => {
       const n = req.prompt.split('\n').length - 1
-      return { lines: Array.from({ length: n }, (_, i) => `Línea ${i}`) }
+      return {
+        lines: Object.fromEntries(
+          Array.from({ length: n }, (_, i) => [`line${i + 1}`, `Línea ${i}`]),
+        ),
+      }
     })
     const progress: number[] = []
     const r = await translatePhrases({

@@ -289,6 +289,45 @@ describe('ask to edit', () => {
     expect(project()).toEqual(before)
   })
 
+  it('blurs the background of every clip, cleans the voice, and puts the background back', async () => {
+    const h = host({ matte: () => ({}), denoise: () => ({}) })
+    tasks = createAiTasks({ store, jobs: h.deps })
+    const ask = async (request: string) => {
+      startAsk({ request, llm: false }, tasks)
+      const t = await settle('assist')
+      expect(t?.error).toBeUndefined()
+      tasks.apply('assist')
+      valid()
+    }
+    await ask('blur the background and clean up my voice')
+    expect(mainClips().map((c) => c.background?.mode)).toEqual(mainClips().map(() => 'blur'))
+    expect(h.calls.find((c) => c.kind === 'matte')?.payload).toMatchObject({ model: 'auto' })
+    expect(mainClips().some((c) => c.audio.cleanVoice)).toBe(true)
+    const jobs = h.calls.length
+    await ask('put the background back')
+    expect(mainClips().every((c) => c.background?.mode === 'keep')).toBe(true)
+    expect(h.calls).toHaveLength(jobs)
+  })
+
+  it('"back to English" shows the words as spoken, not a second translation', async () => {
+    withCaptions()
+    const spoken = project().captions!.words.map((w) => w.text)
+    const h = host({
+      translate: (input) => ({
+        lines: (input.payload as { phrases: string[] }).phrases.map((p) => `ES ${p}`),
+      }),
+    })
+    tasks = createAiTasks({ store, jobs: h.deps })
+    for (const request of ['translate to spanish', 'translate the captions back to english']) {
+      startAsk({ request, llm: false }, tasks)
+      expect((await settle('assist'))?.error).toBeUndefined()
+      tasks.apply('assist')
+    }
+    expect(project().captions!.words.map((w) => w.text)).toEqual(spoken)
+    expect(h.calls.filter((c) => c.kind === 'translate')).toHaveLength(1)
+    valid()
+  })
+
   it('with the model: the host plan runs (zoom + hook title) and unknown asks fail clearly', async () => {
     withCaptions()
     const h = host({

@@ -23,7 +23,7 @@ Tools and models come from `pnpm bootstrap` (`scripts/setup.mjs`) and live in th
 `models/whisper/ggml-*.bin`, `models/face/yunet.onnx`, `models/rnnoise/*.rnnn`,
 `models/beats/*` (Beat This! + mel filterbank), `models/objects/dfine_s_coco.onnx`,
 `models/saliency/u2netp.onnx`, `models/shots/transnetv2.onnx`,
-`models/denoise/deepfilternet3/*`, `models/asr/parakeet-tdt-0.6b-v3-int8/*` (see `scripts/lib/ai-models.ts`), `models/matte/modnet.onnx`.
+`models/denoise/deepfilternet3/*`, `models/asr/parakeet-tdt-0.6b-v3-int8/*` (see `scripts/lib/ai-models.ts`), `models/matte/modnet.onnx`, `models/matte/birefnet-512.onnx`.
 The `matte` job (AI background removal, text behind subject) is documented, with its
 benchmark, in [matte/README.md](matte/README.md).
 
@@ -159,7 +159,8 @@ relative:
   merged.
 - **silence**: the threshold is max(-50 dB, speech level − 25 dB). The speech level is
   the 80th percentile of gated 10 ms RMS levels from the same decode, and ranges are padded by
-  100 ms on each side.
+  100 ms on each side. Under steady noise (a fan, hiss) the threshold sits just above the noise
+  floor, only steady stretches count, and 250 ms is kept after speech (soft last consonants).
 
 ## Shot boundaries (`scenes`): TransNetV2
 

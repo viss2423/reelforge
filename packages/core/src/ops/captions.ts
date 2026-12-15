@@ -1,10 +1,11 @@
 /** Caption building: source-time transcripts → timeline-time caption words. */
 import type { CaptionStyle, MediaClip, AudioClip, Project, Us, Word } from '../schema.ts'
+import { spokenLanguage } from './captionTracks.ts'
 import { clamp, clone } from './errors.ts'
 import { mainTrackLayout } from './project.ts'
 import { captionWindows } from './main.ts'
 import { isFillerWord, normalizeWord } from './ranges.ts'
-import { sourceRange, sourceToClipTimeExact, speedProfile } from './timemap.ts'
+import { clipTimeToSource, sourceRange, sourceToClipTimeExact, speedProfile } from './timemap.ts'
 
 const POWER_WORDS = new Set([
   'best',
@@ -96,6 +97,42 @@ function lowerBound(words: readonly Word[], t: number): number {
 /** Longest word duration we expect from ASR; bounds the backwards search window. */
 const MAX_WORD: Us = 30_000_000
 
+/** The source-time words behind timeline captions, per asset: what `layWords` undoes. */
+function wordsToSource(p: Project, words: readonly Word[]): Record<string, Word[]> {
+  const sources = captionSources(p).map((s) => ({ ...s, prof: speedProfile(s.clip) }))
+  const out: Record<string, Word[]> = {}
+  for (const w of words) {
+    const mid = (w.start + w.end) / 2
+    const s = sources.find(({ origin, window: [a, b] }) => mid >= origin + a && mid < origin + b)
+    if (!s) continue
+    const at = (t: Us) => clipTimeToSource(s.clip, t - s.origin, s.prof)
+    const a = at(w.start)
+    const b = at(w.end)
+    ;(out[s.clip.assetId] ??= []).push({ ...w, start: Math.min(a, b), end: Math.max(a, b) })
+  }
+  return out
+}
+
+/**
+ * Runs an edit that reorders or re-cuts the footage and lays the captions, in every language,
+ * over the new cuts. The words stay the ones on the reel: rebuilding them from the transcript
+ * would undo corrections and turn translated captions back into the spoken language.
+ */
+export function keepCaptions<T>(p: Project, edit: () => T): T {
+  const shown = p.captions && wordsToSource(p, p.captions.words)
+  const stored = (p.captionTracks ?? []).map((t) => ({
+    id: t.id,
+    words: wordsToSource(p, t.words),
+  }))
+  const result = edit()
+  if (shown && p.captions) p.captions.words = layWords(p, shown)
+  for (const t of p.captionTracks ?? []) {
+    const s = stored.find((x) => x.id === t.id)
+    if (s) t.words = layWords(p, s.words)
+  }
+  return result
+}
+
 /**
  * Build timeline-time captions from per-asset source-time transcripts. Every audible main
  * clip (and audible overlay video / voice-over clip) maps the words of its asset that it
@@ -109,6 +146,21 @@ export function buildCaptions(
   style: CaptionStyle,
   opts?: { styleRef?: string; language?: string },
 ): void {
+  p.captions = {
+    enabled: p.captions?.enabled ?? true,
+    language: opts?.language ?? spokenLanguage(p),
+    words: layWords(p, transcripts, style.emphasizeKeywords),
+    style: clone(style),
+    ...(opts?.styleRef !== undefined && { styleRef: opts.styleRef }),
+  }
+}
+
+/** Source-time words per asset → sorted timeline words of every audible clip. */
+function layWords(
+  p: Project,
+  transcripts: Readonly<Record<string, readonly Word[]>>,
+  emphasizeKeywords = false,
+): Word[] {
   const sorted = new Map<string, Word[]>()
   const wordsOf = (assetId: string): Word[] => {
     let list = sorted.get(assetId)
@@ -146,18 +198,10 @@ export function buildCaptions(
         start,
         end,
         filler: w.filler || isFillerWord(text),
-        emphasis: w.emphasis || (style.emphasizeKeywords && isKeyword(text)),
+        emphasis: w.emphasis || (emphasizeKeywords && isKeyword(text)),
       }
       out.push(word)
     }
   }
-  out.sort((a, b) => a.start - b.start || a.end - b.end)
-
-  p.captions = {
-    enabled: p.captions?.enabled ?? true,
-    language: opts?.language ?? p.captions?.language ?? 'auto',
-    words: out,
-    style: clone(style),
-    ...(opts?.styleRef !== undefined && { styleRef: opts.styleRef }),
-  }
+  return out.sort((a, b) => a.start - b.start || a.end - b.end)
 }

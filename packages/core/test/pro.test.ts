@@ -12,6 +12,7 @@ import {
   normalizeActions,
   parseEditRequest,
   fillerCutRanges,
+  keepCaptions,
   longPauses,
   pauseCutRanges,
   projectDuration,
@@ -21,6 +22,7 @@ import {
   setCover,
   showCaptionTrack,
   splitWords,
+  spokenLanguage,
   transcriptFillers,
   translatedWords,
   validateProject,
@@ -216,6 +218,26 @@ describe('caption tracks and translation timing', () => {
     expect(splitWords('こんにちは世界です')).toEqual(['こんに', 'ちは世', '界です'])
   })
 
+  it('keeps translated words out of pauses and filler words', () => {
+    const ws = [
+      w('um', 0, 200_000, { filler: true }),
+      w('leaving', 800_000, 1_200_000),
+      w('it', 1_250_000, 1_400_000),
+      w('open', 1_900_000, 2_300_000),
+    ]
+    const ph = [{ from: 0, to: 3, text: 'leaving it open' }]
+    const out = translatedWords(ws, ph, ['dejarla siempre abierta'])
+    expect(out).toHaveLength(3)
+    for (const x of out) {
+      const inSpeech = [
+        [800_000, 1_400_000],
+        [1_900_000, 2_300_000],
+      ].some(([a, b]) => x.start >= a! && x.end <= b!)
+      expect(inSpeech, `${x.text} ${x.start}-${x.end}`).toBe(true)
+    }
+    expect(out.map((x) => x.start)).toEqual(out.map((x) => x.start).toSorted((a, b) => a - b))
+  })
+
   it('adds a language, swaps back, and stored tracks follow cuts', () => {
     const { p } = projectWithMain([4_000_000])
     const c0 = mainClips(p)[0]!
@@ -237,6 +259,50 @@ describe('caption tracks and translation timing', () => {
     expect(p.captions!.words.map((x) => x.text)).toEqual(english.filter((t) => t !== 'w1'))
     expect(p.captions!.words[1]!.start).toBe(500_000)
     expect(p.captionTracks!.map((t) => t.language)).toEqual(['es'])
+  })
+})
+
+describe('captions through a re-cut', () => {
+  const setup = () => {
+    const { p } = projectWithMain([4_000_000])
+    const c0 = p.tracks.find((t) => t.kind === 'main')!.clips[0] as MediaClip
+    buildCaptions(p, { [c0.assetId]: words(4, { len: 400_000, gap: 600_000 }) }, captionStyle(), {
+      language: 'en',
+    })
+    return { p, c0 }
+  }
+
+  it('keeps translated and corrected words, in every language, on the new cuts', () => {
+    const { p, c0 } = setup()
+    p.captions!.words[2]!.text = 'fixed'
+    addCaptionTrack(p, {
+      language: 'es',
+      words: p.captions!.words.map((x) => ({ ...x, text: `es-${x.text}` })),
+    })
+    // The second half of the clip becomes the whole reel.
+    keepCaptions(p, () => {
+      c0.in += 2_000_000
+      c0.duration = 2_000_000
+    })
+    expect(p.captions!.language).toBe('es')
+    expect(p.captions!.words.map((x) => [x.text, x.start])).toEqual([
+      ['es-fixed', 0],
+      ['es-w3', 1_000_000],
+    ])
+    expect(p.captionTracks![0]!.words.map((x) => x.text)).toEqual(['fixed', 'w3'])
+  })
+
+  it('listens for the spoken language, not the translation on screen', () => {
+    const { p } = setup()
+    expect(spokenLanguage(p)).toBe('en')
+    addCaptionTrack(p, { language: 'hi', words: p.captions!.words })
+    expect(spokenLanguage(p)).toBe('en')
+    showCaptionTrack(p, p.captionTracks![0]!.id)
+    expect(p.captions!.language).toBe('en')
+    expect(spokenLanguage(p)).toBe('en')
+    showCaptionTrack(p, p.captionTracks![0]!.id)
+    expect([p.captions!.language, spokenLanguage(p)]).toEqual(['hi', 'en'])
+    expect(spokenLanguage(null)).toBe('auto')
   })
 })
 
