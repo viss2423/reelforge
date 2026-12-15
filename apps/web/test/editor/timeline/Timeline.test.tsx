@@ -215,6 +215,14 @@ describe('selection and seeking', () => {
     expect(s().history.canUndo).toBe(false)
   })
 
+  it('takes over when the browser scrolls a lane into view, so taps keep hitting what is drawn', async () => {
+    await mount()
+    const lanes = screen.getByTestId('timeline-content').parentElement!
+    lanes.scrollTop = 28
+    fireEvent.scroll(lanes)
+    expect(lanes.scrollTop).toBe(0)
+  })
+
   it('tapping empty space clears the selection, then seeks (frame-accurate)', async () => {
     await mount()
     s().select(['m0'])

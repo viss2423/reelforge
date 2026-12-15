@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cn } from '@/lib/cn.ts'
+import { formatDuration } from '@/lib/format.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import {
@@ -33,11 +34,13 @@ const STEPPER_IDLE_MS = 4000
 function Timecode() {
   const t = usePlayhead()
   const total = useDuration()
+  // Rounded like the project card and the export sheet, so a reel has one length everywhere.
+  const length = formatDuration(total)
   return (
     <span className="text-small whitespace-nowrap text-muted tabular-nums" data-testid="timecode">
-      <span className="text-fg">{formatTimecode(t, false)}</span>
+      <span className="text-fg">{t >= total ? length : formatTimecode(t, false)}</span>
       <span className="text-muted"> / </span>
-      {formatTimecode(total, false)}
+      {length}
     </span>
   )
 }

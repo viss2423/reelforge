@@ -5,6 +5,7 @@
 import { mkdir } from 'node:fs/promises'
 import type { Asset } from '@reelforge/core'
 import { z } from 'zod'
+import { objectModel } from '../ai/labels.ts'
 import { analyzeSubject, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
@@ -126,11 +127,13 @@ const proxy = define<{ assetId: string }>({
  */
 const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
   try {
+    const objects = objectModel(ctx.paths)
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
       file: assetFile(ctx.paths, asset, 'original'),
       faceModel: faceModel(ctx.paths),
       saliencyModel: saliencyModel(ctx.paths),
+      ...(objects ? { objectModel: objects } : {}),
       signal: ctx.signal,
     })
     update(ctx, asset.id, { subject })
@@ -171,10 +174,13 @@ const thumbnails = define<{ assetId: string }>({
 export const backfillSubjects = (
   assets: readonly Asset[],
   enqueue: (kind: 'thumbnails', payload: { assetId: string }, opts: object) => unknown,
+  /** The host can tell what photos show: those never looked at run again too. */
+  labels = false,
 ): number => {
   let n = 0
   for (const a of assets) {
-    if (a.kind !== 'image' || a.subject || a.thumbnails !== 'ready') continue
+    const done = a.subject && (!labels || a.subject.labels)
+    if (a.kind !== 'image' || done || a.thumbnails !== 'ready') continue
     enqueue('thumbnails', { assetId: a.id }, { assetId: a.id, priority: 60 })
     n++
   }

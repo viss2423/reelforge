@@ -27,10 +27,12 @@ import type { AssetSubject } from '@reelforge/core'
 import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../contracts.ts'
 import { FFMPEG_BASE, run } from '../media/ffmpeg.ts'
+import { detectThings, labelsOf, mainThing } from './labels.ts'
 import { withSession } from './onnx.ts'
 import { YunetDetector } from './reframe/detector.ts'
 import { PpmStreamParser, type RgbFrame } from './reframe/frames.ts'
 import { preprocessSaliency, SALIENCY_SIZE } from './reframe/saliency.ts'
+import { PERSON, type Detection } from './reframe/objects.ts'
 import type { Face } from './reframe/yunet.ts'
 
 /** The YuNet model `pnpm bootstrap` installs (shared with reframe). */
@@ -368,6 +370,41 @@ export const subjectFromFaces = (
   }
 }
 
+/**
+ * `found` (faces / saliency) corrected by what the detector recognised: without people, the
+ * clearest animal or vehicle is the subject, whole. A face found on it (a cat's) stays the
+ * point to frame on. Pure (unit-tested).
+ */
+export const withThings = (
+  found: AssetSubject,
+  dets: readonly Detection[],
+  width: number,
+  height: number,
+): AssetSubject => {
+  const labels = labelsOf(dets, width, height)
+  const thing = dets.some((d) => d.label === PERSON) ? undefined : mainThing(dets, width, height)
+  if (!thing) return { ...found, labels }
+  const box = clampBox(
+    thing.x / width,
+    thing.y / height,
+    (thing.x + thing.w) / width,
+    (thing.y + thing.h) / height,
+  )
+  const inside =
+    found.fx >= box.x && found.fx <= box.x + box.w && found.fy >= box.y && found.fy <= box.y + box.h
+  const face = found.source === 'face' && inside
+  return {
+    ...box,
+    fx: face ? found.fx : r3(box.x + box.w / 2),
+    // Heads are in the upper part.
+    fy: face ? found.fy : r3(box.y + box.h * 0.4),
+    source: face ? 'face' : 'saliency',
+    faces: face ? found.faces : 0,
+    confidence: r3(thing.score),
+    labels,
+  }
+}
+
 /* ------------------------------------------------------------------ analysis */
 
 /** FFmpeg argv decoding one frame (photos: the image; videos: 10 % in) as a PPM. Pure. */
@@ -482,6 +519,8 @@ export const analyzeSubject = async (o: {
   faceModel?: string
   /** U²-Netp model path (learned saliency); absent → the hand-made cues only. */
   saliencyModel?: string
+  /** D-FINE model path (what the photo shows); absent → not looked at. */
+  objectModel?: string
   /** Seconds into a video. */
   seek?: number
   signal?: AbortSignal
@@ -502,5 +541,13 @@ export const analyzeSubject = async (o: {
     }
   }
   const model = o.saliencyModel && existsSync(o.saliencyModel) ? u2netp(o.saliencyModel) : undefined
-  return subjectOfFrame(frame, detector, model)
+  const found = await subjectOfFrame(frame, detector, model)
+  if (!o.objectModel) return found
+  try {
+    const dets = await detectThings(o.objectModel, frame)
+    return withThings(found, dets, frame.width, frame.height)
+  } catch {
+    // Looked at, nothing to say: a broken model must not bring the photo back every start.
+    return { ...found, labels: [] }
+  }
 }

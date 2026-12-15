@@ -251,3 +251,14 @@ export function sampleTetrahedral(
 }
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x)
+
+/** Runs RGBA bytes through a LUT in place (small stills: filter tiles). */
+export function applyCube(lut: CubeLut, rgba: Uint8ClampedArray): void {
+  const out = new Float32Array(3)
+  for (let i = 0; i < rgba.length; i += 4) {
+    sampleTetrahedral(lut, rgba[i]! / 255, rgba[i + 1]! / 255, rgba[i + 2]! / 255, out)
+    rgba[i] = out[0]! * 255
+    rgba[i + 1] = out[1]! * 255
+    rgba[i + 2] = out[2]! * 255
+  }
+}

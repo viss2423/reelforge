@@ -10,6 +10,7 @@ import {
   getClip,
   getTrack,
   isFree,
+  mainTrackLayout,
   minClipDuration,
   placeClip,
   playbackStart,
@@ -245,8 +246,21 @@ export function duplicateClip(p: Project, clipId: string): Clip {
   }
   if (track.kind === 'main') editMain(p, () => track.clips.splice(index + 1, 0, copy))
   else {
+    const picture = mainTrackLayout(p).at(-1)?.end ?? 0
     copy.start = clip.start + clip.duration
+    if (picture > 0 && copy.start >= picture - minClipDuration(p.settings.fps)) {
+      // No picture left to put it over: a second song has no place, anything else goes on
+      // its own layer at the same moment.
+      if (copy.type === 'audio' && copy.role === 'music')
+        throw new OpError('past_end', 'The song already plays to the end of the reel')
+      copy.start = clip.start
+      if (copy.type === 'text' || copy.type === 'sticker')
+        copy.transform.y.value = Math.min(1800, copy.transform.y.value + 120)
+    }
     placeClip(p, track, copy)
+    const voice = copy.type === 'audio' && copy.role !== 'music'
+    if (copy.start < picture && copy.start + copy.duration > picture && !voice)
+      trimClip(p, copy.id, { end: picture })
   }
   return copy
 }

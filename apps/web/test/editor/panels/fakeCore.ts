@@ -68,7 +68,8 @@ export const fakeCore = (real: CoreModule) => {
   }
   const push = <C extends Core.Clip>(p: P, kind: Core.TrackKind, clip: C, trackId?: string): C => {
     const track = trackOfKind(p, kind, trackId)
-    track.clips.push(clip)
+    // A deep copy, like the real ops: schema defaults are shared, frozen objects.
+    track.clips.push(JSON.parse(JSON.stringify(clip)) as C)
     track.clips.sort((a, b) => a.start - b.start)
     // Return the draft proxy (Immer wraps pushed objects lazily).
     return track.clips.find((c) => c.id === clip.id)! as C

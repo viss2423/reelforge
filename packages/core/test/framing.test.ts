@@ -337,6 +337,18 @@ describe('Auto edit text on real photos', () => {
 })
 
 describe('edit styles are clearly different', () => {
+  it('hype brings the photos back in a faster round; calmer styles show each once', () => {
+    const shown = (style: EditStyleId) => {
+      const r = build(style, 2)
+      return mainTrackLayout(r.p).map((e) => (e.clip as MediaClip).assetId)
+    }
+    const ids = [...new Set(shown('hype'))]
+    expect(shown('hype').length).toBeGreaterThan(ids.length)
+    // Never the same photo twice in a row.
+    expect(shown('hype').some((a, i, all) => a === all[i + 1])).toBe(false)
+    expect(new Set(shown('aesthetic')).size).toBe(shown('aesthetic').length)
+  })
+
   const profile = (style: EditStyleId) => {
     let shots = 0
     let duration = 0

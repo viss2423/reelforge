@@ -71,7 +71,24 @@ export interface CopyPromptInput {
   topic?: string
   vibe?: string
   names?: readonly string[]
+  /** What each photo shows, in reel order ("cat", "2 people, cake"). */
+  shows?: readonly string[]
   language?: string
+}
+
+/** "cat (in 5 of 6 photos), couch": what most photos show first. Pure. */
+export const summarise = (shows: readonly string[]): string => {
+  const n = new Map<string, number>()
+  for (const s of shows)
+    for (const l of new Set(s.split(',').map((x) => x.trim().replace(/^\d+ /, 'several '))))
+      if (l) n.set(l, (n.get(l) ?? 0) + 1)
+  return [...n]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([l, k]) =>
+      k === shows.length && k > 1 ? `${l} (in all of them)` : k > 1 ? `${l} (in most)` : l,
+    )
+    .join(', ')
 }
 
 export const copyPrompt = (i: CopyPromptInput): string => {
@@ -82,6 +99,14 @@ export const copyPrompt = (i: CopyPromptInput): string => {
       : 'Write everything in the same language as the transcript (English if there is none).',
     ...(i.topic ? [`Topic: ${i.topic}`] : []),
     ...(i.vibe ? [`Vibe: ${i.vibe}`] : []),
+    ...(i.shows?.length
+      ? [
+          `It is a photo reel. The photos show: ${summarise(i.shows)}.`,
+          'Write as the person who took them: about exactly that, specific and playful. ' +
+            'Never name things that are not listed, never count them (it may be the same one in every photo).',
+          'Nobody told you if anyone is male or female: say "my cat" or "this one", not he or she.',
+        ]
+      : []),
     ...(i.names?.length ? [`Clip names: ${i.names.slice(0, 12).join(', ')}`] : []),
     i.transcript ? `Transcript:\n${condense(i.transcript)}` : 'The video has no speech.',
   ].join('\n')

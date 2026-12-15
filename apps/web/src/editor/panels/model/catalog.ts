@@ -16,6 +16,7 @@ import type {
 } from '@reelforge/core'
 import { BUILTIN_ANIMATIONS } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
+import { presetName } from '@/lib/presetName.ts'
 
 export interface CatalogItem<T> {
   /** `<packId>/<itemId>` */
@@ -26,7 +27,7 @@ export interface CatalogItem<T> {
   thumbPath?: string
 }
 
-type Section =
+export type Section =
   | 'captionStyles'
   | 'textPresets'
   | 'filters'
@@ -35,7 +36,7 @@ type Section =
   | 'effects'
   | 'stickers'
 
-interface SectionItem {
+export interface SectionItem {
   captionStyles: CaptionStylePreset
   textPresets: TextPreset
   filters: FilterPreset
@@ -50,7 +51,9 @@ const cache = new WeakMap<Packs, Map<Section, CatalogItem<unknown>[]>>()
 const build = <S extends Section>(manifests: readonly PackManifest[], section: S) => {
   const out: CatalogItem<SectionItem[S]>[] = []
   for (const m of manifests) {
-    for (const item of m[section] as SectionItem[S][]) {
+    for (const raw of m[section] as SectionItem[S][]) {
+      const name = presetName(raw.name)
+      const item = name === raw.name ? raw : { ...raw, name }
       out.push({
         ref: `${m.id}/${item.id}`,
         packId: m.id,

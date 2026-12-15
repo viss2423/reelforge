@@ -10,6 +10,7 @@ import { IconButton } from '@/components/IconButton.tsx'
 import { Slider } from '@/components/Slider.tsx'
 import { cn } from '@/lib/cn.ts'
 import { usePacksData } from '../hooks.ts'
+import { EffectPreview, FilterPreview } from '../LookPreview.tsx'
 import { catalog, findRef } from '../model/catalog.ts'
 import { edit, gesture } from '../model/commands.ts'
 import {
@@ -171,11 +172,19 @@ export function FilterSection({ clips }: { clips: readonly MediaClip[] }) {
               )
             }
           >
-            {f.thumbPath ? (
-              <PackThumb path={f.thumbPath} />
-            ) : (
-              <span className="text-xs font-semibold text-muted">{f.item.name.slice(0, 2)}</span>
-            )}
+            <FilterPreview
+              assetId={first.assetId}
+              lutPath={`${f.packId}/${f.item.lut}`}
+              fallback={
+                f.thumbPath ? (
+                  <PackThumb path={f.thumbPath} />
+                ) : (
+                  <span className="text-xs font-semibold text-muted">
+                    {f.item.name.slice(0, 2)}
+                  </span>
+                )
+              }
+            />
           </Tile>
         ))}
       </Gallery>
@@ -220,11 +229,11 @@ export function EffectsSection({ clips }: { clips: readonly MediaClip[] }) {
                 : edit(`Effect: ${e.item.name}`, (d) => addEffect(d, ids, e.ref))
             }
           >
-            {e.thumbPath ? (
-              <PackThumb path={e.thumbPath} />
-            ) : (
-              <Blend size={22} strokeWidth={1.75} className="text-muted" />
-            )}
+            <EffectPreview
+              assetId={first.assetId}
+              effect={e.item.effect}
+              fallback={<Blend size={22} strokeWidth={1.75} className="text-muted" />}
+            />
           </Tile>
         ))}
       </Gallery>

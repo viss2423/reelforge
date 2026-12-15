@@ -3,7 +3,14 @@
  * needs; because the project is structurally shared, `useClip(id)` re-renders only when
  * that clip object changes, not when a sibling clip or the playhead moves.
  */
-import type { Asset, Clip, Project, Track, Us } from '@reelforge/core'
+import {
+  projectDuration,
+  type Asset,
+  type Clip,
+  type Project,
+  type Track,
+  type Us,
+} from '@reelforge/core'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -58,14 +65,12 @@ export const locateClip = (project: Project | null, clipId: string): ClipLocatio
 
 const endCache = new WeakMap<Project, Us>()
 
-/** End of the last clip on any track (timeline length). Cached per project version. */
+/** Where the reel ends when played or exported. Cached per project version. */
 export const timelineEnd = (project: Project | null): Us => {
   if (!project) return 0
   let end = endCache.get(project)
   if (end === undefined) {
-    end = 0
-    for (const t of project.tracks)
-      for (const c of t.clips) end = Math.max(end, c.start + c.duration)
+    end = projectDuration(project)
     endCache.set(project, end)
   }
   return end
