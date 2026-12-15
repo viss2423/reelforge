@@ -2,7 +2,7 @@
  * Captions: one-tap auto captions, the trending style gallery (applies instantly), caption
  * options, the transcript editor and filler-word removal.
  */
-import type { CaptionStyle, Captions } from '@reelforge/core'
+import { spokenLanguage, type CaptionStyle, type Captions } from '@reelforge/core'
 import { Captions as CaptionsIcon, Eraser, Languages } from 'lucide-react'
 import { useRef, useState, type PointerEvent } from 'react'
 import { Button } from '@/components/Button.tsx'
@@ -291,7 +291,8 @@ type Tab = 'style' | 'options' | 'transcript'
 export function CaptionsPanel() {
   const packs = usePacksData()
   const captions = useEditor((s) => s.project?.captions)
-  const [language, setLanguage] = useState(captions?.language ?? 'auto')
+  const spoken = useEditor((x) => spokenLanguage(x.project))
+  const [language, setLanguage] = useState(spoken)
   const [pending, setPending] = useState<{ style: CaptionStyle; ref: string } | null>(null)
   const [tab, setTab] = useState<Tab>('style')
 

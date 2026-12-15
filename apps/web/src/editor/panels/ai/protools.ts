@@ -13,6 +13,7 @@ import {
   clone,
   describeAction,
   insertMediaClip,
+  keepCaptions,
   keepToPicture,
   LANGUAGES,
   normalizeActions,
@@ -26,6 +27,8 @@ import {
   parseEditRequest,
   punchKeyframes,
   setClipSpeed,
+  showCaptionTrack,
+  spokenLanguage,
   translatedWords,
   zoomFactor,
   zoomMoments,
@@ -44,7 +47,7 @@ import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { learnRequest } from '../../chat/learn.ts'
 import { isVideo, mainMediaClips } from '../model/draft.ts'
-import { addHookText } from '../model/edits.ts'
+import { addHookText, setBackground } from '../model/edits.ts'
 import {
   analyze,
   applyBeats,
@@ -58,6 +61,7 @@ import {
   planSilence,
   projectOf,
   readBeatTimes,
+  renderCleanVoice,
   speechClips,
   transcribe,
   type BeatTimes,
@@ -92,7 +96,7 @@ const speechTranscripts = async (
   const p = projectOf(ctx.store)
   const assets = distinct(speechClips(p, ctx.store))
   if (!assets.length) return {}
-  return (await transcribe(ctx, assets, p.captions?.language ?? 'auto', span)).results
+  return (await transcribe(ctx, assets, spokenLanguage(p), span)).results
 }
 
 /** Timeline words of `d`: its captions, or (without captions) the transcripts mapped through it. */
@@ -403,6 +407,8 @@ const ORDER: readonly EditAction['op'][] = [
   'translate',
   'zoom',
   'hook',
+  'background',
+  'voice',
 ]
 export const orderActions = (actions: readonly EditAction[]): EditAction[] =>
   actions.toSorted((a, b) => ORDER.indexOf(a.op) - ORDER.indexOf(b.op))
@@ -602,27 +608,12 @@ export const prepareSteps = async (
           break
         }
         if (length <= a.seconds * SEC * 1.1) break
-        const { highlights, transcripts: words } = await planBestMoments(ctx, a.seconds)
+        const { highlights } = await planBestMoments(ctx, a.seconds)
         const v = highlights.variants[0]
         if (!v) break
         recipes.push((d) => {
-          const hadCaptions = !!d.captions?.words.length
-          assembleAutoEdit(
-            d,
-            {
-              moments: v.moments,
-              ...(hadCaptions && d.captions
-                ? {
-                    captions: {
-                      transcripts: words,
-                      style: d.captions.style,
-                      ...(d.captions.styleRef ? { styleRef: d.captions.styleRef } : {}),
-                      language: d.captions.language,
-                    },
-                  }
-                : {}),
-            },
-            store.getState().assets,
+          keepCaptions(d, () =>
+            assembleAutoEdit(d, { moments: v.moments }, store.getState().assets),
           )
         })
         break
@@ -633,7 +624,7 @@ export const prepareSteps = async (
         break
       }
       case 'fillers': {
-        const plan = await planFillers(ctx, p.captions?.language ?? 'auto')
+        const plan = await planFillers(ctx, spokenLanguage(p))
         recipes.push((d) => applyCuts(d, store, plan))
         break
       }
@@ -674,7 +665,7 @@ export const prepareSteps = async (
         const c = captionStyleFor(o.packs, store)
         recipes.push((d) =>
           buildCaptions(d, words, c.style, {
-            language: d.captions?.language ?? 'auto',
+            language: spokenLanguage(d),
             ...(c.ref ? { styleRef: c.ref } : {}),
           }),
         )
@@ -685,6 +676,20 @@ export const prepareSteps = async (
         const words = after.captions?.words ?? []
         if (!words.length)
           throw new OpError('no_captions', 'Add captions first, then translate them')
+        // "Back to English": the words as spoken are kept with the reel, better than a
+        // translation of a translation.
+        const back = /\b(back|original)\b/i.test(o.request)
+        const kept = (d: Project) =>
+          d.captionTracks?.find(
+            (t) => t.language === a.language || (back && !t.translated && t.language === 'auto'),
+          )
+        if (after.captions?.translated && kept(after)) {
+          recipes.push((d) => {
+            const track = kept(d)
+            if (track) showCaptionTrack(d, track.id)
+          })
+          break
+        }
         const out = await translateWords(
           ctx,
           words,
@@ -695,6 +700,48 @@ export const prepareSteps = async (
         recipes.push((d) => {
           if (d.captions?.language !== a.language)
             addCaptionTrack(d, { language: a.language, words: out })
+        })
+        break
+      }
+      case 'background': {
+        const clips = mainMediaClips(p)
+        if (!clips.length) throw new OpError('no_clips', 'Add a clip first')
+        if (a.mode === 'keep') {
+          if (!clips.some((c) => c.background && c.background.mode !== 'keep'))
+            throw new OpError('nothing', 'The background is already as filmed')
+        } else {
+          await analyze<true>(
+            ctx,
+            distinct(clips),
+            (assetId) => ({
+              kind: 'matte',
+              assetId,
+              projectId: p.id,
+              payload: { assetId, model: 'auto' },
+            }),
+            () => true,
+            (x) => (x?.matte?.status === 'ready' ? true : undefined),
+            'Finding the subject',
+            span(i),
+          )
+        }
+        recipes.push((d) => {
+          for (const c of mainMediaClips(d))
+            if (a.mode !== 'keep' || c.background) setBackground(d, c.id, { mode: a.mode })
+        })
+        break
+      }
+      case 'voice': {
+        const clips = speechClips(p, store)
+        if (!clips.length) throw new OpError('no_speech', 'Add a clip with sound first')
+        if (clips.every((c) => c.audio.cleanVoice))
+          throw new OpError('nothing', 'The voice is already cleaned')
+        const ids = distinct(clips)
+        await renderCleanVoice(ctx, p.id, ids, span(i))
+        // By footage, not by clip: an earlier step may have cut the clips up.
+        recipes.push((d) => {
+          for (const c of speechClips(d, store))
+            if (ids.includes(c.assetId)) c.audio = { ...c.audio, cleanVoice: true }
         })
         break
       }

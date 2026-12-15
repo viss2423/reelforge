@@ -20,6 +20,7 @@ actually downloaded (audited 2026-11).
 | D-FINE-S COCO (`onnx-community/dfine_s_coco-ONNX`)                                           | Person/object detection                          | huggingface.co/onnx-community/dfine_s_coco-ONNX                                         | Apache-2.0 (upstream Peterande/D-FINE and ustc-community/dfine-small-coco: Apache-2.0). The ONNX repo itself shows no licence field | 41.5 MB  | COCO-only checkpoint, not the Objects365 ones (those carry a commercial caveat).                    |
 | U2-Netp (`BritishWerewolf/U-2-Netp`)                                                         | Salient-region fallback                          | huggingface.co/BritishWerewolf/U-2-Netp                                                 | Apache-2.0 (upstream xuebinqin/U-2-Net Apache-2.0; ONNX from rembg)                                                                 | 4.6 MB   |                                                                                                     |
 | MODNet fp16 (`Xenova/modnet`)                                                                | Background removal (matting)                     | huggingface.co/Xenova/modnet                                                            | Apache-2.0 (upstream ZHKKKe/MODNet README: code, models and demos Apache-2.0)                                                       | 13 MB    | Upstream excludes only `doc/gif` files; irrelevant here.                                            |
+| BiRefNet 512 fp16 (`onnx-community/BiRefNet_512x512-ONNX`)                                   | Background removal for pets, objects and photos  | huggingface.co/onnx-community/BiRefNet_512x512-ONNX                                     | MIT (upstream ZhengPeng7/BiRefNet)                                                                                                  | 474 MB   | Optional: without it MODNet does every cut-out.                                                     |
 | Qwen3.5-4B-MTP Q4_K_M GGUF (default)                                                         | Local LLM with MTP speculative decoding          | huggingface.co/unsloth/Qwen3.5-4B-MTP-GGUF (rev 86835bf)                                | Apache-2.0 (Qwen/Qwen3.5-4B: Apache-2.0)                                                                                            | 2.83 GB  | Unsloth quantisation incl. the multi-token-prediction head; stored as `Qwen3.5-4B-MTP-Q4_K_M.gguf`. |
 | Qwen3.5-4B Q4_K_M GGUF (option)                                                              | Local LLM (captions/copy)                        | huggingface.co/unsloth/Qwen3.5-4B-GGUF                                                  | Apache-2.0 (Qwen/Qwen3.5-4B: Apache-2.0)                                                                                            | 2.74 GB  | Unsloth quantisation.                                                                               |
 | Qwen3.5-2B Q4_K_M GGUF (option)                                                              | Low-RAM LLM                                      | huggingface.co/unsloth/Qwen3.5-2B-GGUF                                                  | Apache-2.0                                                                                                                          | 1.28 GB  |                                                                                                     |
@@ -41,7 +42,7 @@ its reasons in `<data>/host-profile.json` (Settings → Diagnostics → Host pro
   shared, no discrete GPU): Qwen3.5-4B-MTP fully offloaded to the 780M through Vulkan;
   whisper.cpp CPU build (no CUDA, and upstream publishes no Windows Vulkan binary) with
   Parakeet on the CPU as the default recogniser and whisper `large-v3-turbo` on the iGPU
-  through FFmpeg's whisper filter for other languages; MODNet and TransNetV2 on DirectML;
+  through FFmpeg's whisper filter for other languages; MODNet, BiRefNet and TransNetV2 on DirectML;
   YuNet and D-FINE on the CPU; exports on AMD AMF. Nothing extra is downloaded for AMD.
 - On hosts with both kinds of GPU the language model goes to the discrete card.
 
@@ -51,7 +52,7 @@ All entries are OK or OK-WITH-ATTRIBUTION. Nothing is non-commercial, share-alik
 
 - OK-WITH-ATTRIBUTION (MIT/Apache-2.0 notices apply only if you redistribute the files; download-at-install does not
   redistribute, but the notices below are included for good practice): Whisper, whisper.cpp, llama.cpp,
-  YuNet, Beat This!, D-FINE, U2-Netp, MODNet, Qwen3.5, TransNetV2, DeepFilterNet3.
+  YuNet, Beat This!, D-FINE, U2-Netp, MODNet, BiRefNet, Qwen3.5, TransNetV2, DeepFilterNet3.
 - OK-WITH-ATTRIBUTION, REQUIRED (CC-BY-4.0 asks for credit even without redistribution): Parakeet-TDT-0.6B-v3.
 - OK: RNNoise `sh.rnnn` (no licence asserted by author; see Problems).
 
@@ -70,6 +71,7 @@ archive), include the upstream licence text and copyright line with them:
   Trained on COCO (Lin et al., 2014).
 - U2-Netp: Apache License 2.0, Copyright Xuebin Qin et al. (U-2-Net); ONNX via rembg (Daniel Gatis).
 - MODNet: Apache License 2.0, Copyright Zhanghan Ke et al. (ZHKKKe/MODNet).
+- BiRefNet: MIT License, Copyright ZhengPeng7.
 - Parakeet-TDT-0.6B-v3: "NVIDIA Parakeet-TDT-0.6B-v3" by NVIDIA, licensed under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/); int8 ONNX conversion by istupakov. Used unmodified.
 - TransNetV2: MIT License, Copyright (c) 2020 Tomáš Souček. Please cite: T. Souček, J. Lokoč,

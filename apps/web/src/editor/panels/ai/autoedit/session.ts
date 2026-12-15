@@ -7,6 +7,7 @@ import {
   beatEnergy,
   mainTrackLayout,
   OpError,
+  spokenLanguage,
   varietyReport,
   type Asset,
   type Project,
@@ -309,7 +310,7 @@ export const useAutoEditLauncher = (projectId: string): void => {
       pending.delete(projectId)
       startAutoEdit({
         ...o,
-        language: editorStore.getState().project?.captions?.language ?? 'auto',
+        language: spokenLanguage(editorStore.getState().project),
         llm,
         ...(packs ? { packs } : {}),
       })

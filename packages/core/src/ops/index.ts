@@ -71,7 +71,7 @@ export {
   normalizeWord,
   silenceToKeepRanges,
 } from './ranges.ts'
-export { buildCaptions, isKeyword } from './captions.ts'
+export { buildCaptions, isKeyword, keepCaptions } from './captions.ts'
 export {
   beatGrid,
   retimeToBeats,
@@ -240,6 +240,7 @@ export {
   removeCaptionTrack,
   showCaptionTrack,
   splitWords,
+  spokenLanguage,
   translatedWords,
   type Phrase,
 } from './captionTracks.ts'

@@ -19,6 +19,7 @@ import { api } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { Slider } from '@/components/Slider.tsx'
+import { editorStore } from '@/state/editorStore.ts'
 import { useAssetsMap, useEditor } from '@/state/selectors.ts'
 import { edit, gesture } from '../model/commands.ts'
 import { DEFAULT_BACKGROUND, setBackground } from '../model/edits.ts'
@@ -54,11 +55,11 @@ export const matteState = (
   return 'none'
 }
 
-function MatteStatus({ clip, asset }: { clip: MediaClip; asset: Asset | undefined }) {
+export function MatteStatus({ clip, asset }: { clip: MediaClip; asset: Asset | undefined }) {
   const job = useMatteJob(clip.assetId)
   const projectId = useEditor((s) => s.project?.id)
   const state = matteState(asset, job)
-  const model: MatteModel = 'modnet'
+  const model: MatteModel = 'auto'
   const start = (m: MatteModel, force = false) =>
     matteJobs.start(clip.assetId, m, { ...(projectId ? { projectId } : {}), force })
   if (state === 'running') {
@@ -144,9 +145,13 @@ export function BackgroundSection({ clip }: { clip: MediaClip }) {
   const projectId = useEditor((s) => s.project?.id)
   const setMode = (mode: BackgroundMode) => {
     edit('Background', (d) => setBackground(d, clip.id, { mode }))
-    // First use: separate the subject right away with the fast model.
+    // Show the clip being changed: it may be selected while the preview is on another one.
+    const s = editorStore.getState()
+    if (s.playhead < clip.start || s.playhead >= clip.start + clip.duration)
+      s.setPlayhead(clip.start)
+    // First use: separate the subject right away.
     if (mode !== 'keep' && matteState(asset, job) === 'none')
-      matteJobs.start(clip.assetId, 'modnet', projectId ? { projectId } : {})
+      matteJobs.start(clip.assetId, 'auto', projectId ? { projectId } : {})
   }
   return (
     <Section title="Background">

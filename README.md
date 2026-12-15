@@ -73,8 +73,8 @@ reference host. On other systems install the same tools with your package manage
    the data directory (`%USERPROFILE%\.reelforge`, or `REELFORGE_DATA`): the fastest
    whisper.cpp build for your machine, the `large-v3-turbo-q5_0` and `base` speech models
    (~700 MB), the YuNet face model, the RNNoise voice model, the neural beat, person-detection,
-   saliency and MODNet matting models (~80 MB) and llama.cpp with a Qwen3.5 language model
-   chosen for the host's RAM and GPU (below) — about **3.5 GB** in total with the 4B. Every
+   saliency and background-removal models (~550 MB) and llama.cpp with a Qwen3.5 language model
+   chosen for the host's RAM and GPU (below) — about **4 GB** in total with the 4B. Every
    model, its source and licence is listed in [MODELS.md](MODELS.md). Every file is SHA-256
    verified; re-running resumes and skips what is already there (and keeps the installed
    language model). `pnpm bootstrap -- --help` lists the options (another language model

@@ -83,6 +83,31 @@ describe('detectSilence', () => {
     ])
   })
 
+  it('finds the pauses above a steady background noise', () => {
+    // Speech at -18 dB over a fan at -31 dB: the usual threshold (-43) finds nothing.
+    const l = levels([
+      [2_000_000, -18],
+      [1_000_000, -31],
+      [2_000_000, -18],
+      [1_000_000, -31],
+      [1_000_000, -18],
+    ]).map((v, i) => v + (i % 3) - 1)
+    const r = detectSilence(l, 7_000_000)
+    expect(r.ranges).toEqual([
+      { start: 2_250_000, end: 2_900_000 },
+      { start: 5_250_000, end: 5_900_000 },
+    ])
+  })
+
+  it('never cuts a quiet but moving passage (music)', () => {
+    const l = levels([
+      [4_000_000, -18],
+      [2_000_000, -34],
+      [4_000_000, -18],
+    ]).map((v, i) => (v === -34 ? v + (i % 40) / 4 : v))
+    expect(detectSilence(l, 10_000_000).ranges).toEqual([])
+  })
+
   it('does not pad at the file edges', () => {
     const r = detectSilence(
       levels([

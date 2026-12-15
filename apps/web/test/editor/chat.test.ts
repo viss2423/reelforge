@@ -406,9 +406,9 @@ describe('reel chat', () => {
 
     it('points at the AI tool when chat cannot do it', async () => {
       const m = modelHost([])
-      await sendChat('remove the background noise', { llm: true }, { ...deps, jobs: m.jobs })
+      await sendChat('reframe it to follow my face', { llm: true }, { ...deps, jobs: m.jobs })
       expect(last()).toMatchObject({ error: true })
-      expect(last().text).toMatch(/Clean audio/)
+      expect(last().text).toMatch(/Auto reframe/)
     })
   })
 

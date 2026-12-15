@@ -35,7 +35,8 @@ export class TextLayer {
   #gen = 0
   #destroyed = false
 
-  constructor(host: HTMLCanvasElement, opts: TextLayerOptions) {
+  /** `above`: the canvas this layer is stacked on (default: the picture itself). */
+  constructor(host: HTMLCanvasElement, opts: TextLayerOptions, above: HTMLCanvasElement = host) {
     this.#host = host
     this.#fonts = opts.fonts
     const c = document.createElement('canvas')
@@ -45,7 +46,7 @@ export class TextLayer {
     c.setAttribute('aria-hidden', 'true')
     const parent = host.parentElement
     if (parent && getComputedStyle(parent).position === 'static') parent.style.position = 'relative'
-    host.insertAdjacentElement('afterend', c)
+    above.insertAdjacentElement('afterend', c)
     this.canvas = c
     this.#place()
     this.#ro = new ResizeObserver(() => this.#place())
@@ -107,8 +108,11 @@ export class TextLayer {
 
   /** Render the text at timeline time `t` (us). */
   render(t: number, force = false): void {
-    if (!this.#ready || this.#destroyed || (!force && t === this.#lastT)) return
+    if (this.#destroyed || (!force && t === this.#lastT)) return
+    // Remembered even before the worker is up: a paused preview asks only once, and the text
+    // is drawn at this time as soon as it is loaded.
     this.#lastT = t
+    if (!this.#ready) return
     void this.#jassub.manualRender(
       { mediaTime: t / 1e6, expectedDisplayTime: performance.now(), width: PLAY_W, height: PLAY_H },
       force,

@@ -242,7 +242,7 @@ landing page with the local CA download so phones can trust HTTPS and install th
 | silence, scenes                  | cpu        | FFmpeg `silencedetect` / `scdet`                                                                                                                            |
 | beats                            | cpu        | Beat This! neural beat/downbeat tracker (log-mel in a worker, ONNX), DSP fallback                                                                           |
 | reframe                          | ai         | D-FINE people/objects + YuNet faces + saliency, speaker/group planner, spring camera (YuNet-only fast mode as fallback)                                     |
-| matte                            | ai         | MODNet subject matte → `matte.mkv` (FFV1, export) + `matte-proxy.mp4` (preview); cached on `asset.matte`                                                    |
+| matte                            | ai         | BiRefNet / MODNet subject matte → `matte.mkv` (FFV1, export) + `matte-proxy.mp4` (preview); cached on `asset.matte`                                         |
 | highlights, copywriter, emphasis | ai         | local LLM (llama.cpp Vulkan, `src/ai/llm/`): best moments, hook/caption/hashtags, caption keywords                                                          |
 | music.suggest                    | cpu        | royalty-free search, trend-matched ranking, BPM/chorus analysis of the best picks (`src/music`)                                                             |
 | cover                            | gpu-encode | cover frame + title through the export pipeline → `<root>/covers/<projectId>.jpg` (+ 360-px `.thumb.jpg`)                                                   |

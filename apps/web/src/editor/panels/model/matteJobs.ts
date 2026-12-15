@@ -9,7 +9,8 @@ import { api, events } from '@/api/index.ts'
 import { isAbortError } from '@/lib/backoff.ts'
 import { runJob, type JobDeps } from '../ai/jobs.ts'
 
-export type MatteModel = 'modnet'
+/** `auto`: the host picks the model the clip needs. */
+export type MatteModel = 'auto' | 'modnet' | 'birefnet'
 
 export interface MatteJobState {
   model: MatteModel

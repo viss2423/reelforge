@@ -26,9 +26,11 @@ precision mediump float;
 in vec2 vUV;
 uniform sampler2D uSrc;
 uniform bool uFlip;
+uniform bool uStraight;     // divide the colour by its alpha (for ImageData)
 out vec4 outColor;
 void main() {
   outColor = texture(uSrc, uFlip ? vec2(vUV.x, 1.0 - vUV.y) : vUV);
+  if (uStraight && outColor.a > 0.0) outColor.rgb = min(outColor.rgb / outColor.a, 1.0);
 }
 `
 

@@ -18,6 +18,7 @@ import {
   letterboxBar,
   MATTE_FEATHER_SIGMA,
   type Asset,
+  type Clip,
   type MediaClip,
   type Project,
   type Us,
@@ -37,6 +38,7 @@ import {
 import { GlError } from './gl/context.ts'
 import { LutStore } from './gl/lut.ts'
 import { TRANSITION_ID } from './gl/transitions.ts'
+import { resetEffectState } from './effects/effects.ts'
 import type { PreviewEngine, PreviewEngineOptions, PreviewEvent, PreviewStats } from './index.ts'
 import { HttpByteSource } from './media/byteSource.ts'
 import { ElementSource } from './media/element.ts'
@@ -114,6 +116,14 @@ class Engine implements PreviewEngine {
    * loaded for footage-only edits.
    */
   #text: TextLayer | undefined
+  /**
+   * "Behind subject" text, only for projects that use it. Stacked as in the export: picture,
+   * this text, the cut-out subject (`#subject`), then all other text.
+   */
+  #behindText: TextLayer | undefined
+  #subject: CanvasRenderingContext2D | undefined
+  #subjectPixels: ImageData | undefined
+  #subjectShown = false
   #textLoading: Promise<void> | undefined
   #textUnavailable = false
   readonly #audio: AudioEngine | undefined
@@ -134,6 +144,8 @@ class Engine implements PreviewEngine {
   readonly #layerCtx: LayerContext
   // model
   #project: Project | undefined
+  #behindClips: readonly Clip[] = []
+  #mainIds: ReadonlySet<string> = new Set()
   #assets: Readonly<Record<string, Asset>> = {}
   #index: TimelineIndex | undefined
   #solo = new Set<string>()
@@ -141,6 +153,7 @@ class Engine implements PreviewEngine {
   readonly #plan = createFramePlan()
   readonly #collect: Slot[] = []
   readonly #needed: VisualClip[] = []
+  readonly #matted: VisualClip[] = []
   readonly #draws: LayerDraw[] = []
   #drawCount = 0
   readonly #fill = createLayerDraw()
@@ -350,10 +363,17 @@ class Engine implements PreviewEngine {
   #matteUrl(clip: VisualClip): string | undefined {
     if (clip.type === 'sticker' || !this.#opts.matteUrl) return undefined
     const bg = clip.background
-    if (!bg || bg.mode === 'keep') return undefined
+    if ((!bg || bg.mode === 'keep') && !this.#underBehindText(clip)) return undefined
     const m = this.#assets[clip.assetId]?.matte
     if (m?.status !== 'ready') return undefined
     return this.#opts.matteUrl(clip.assetId, m.version)
+  }
+
+  /** True when a main clip plays under text that goes behind its subject. */
+  #underBehindText(clip: VisualClip): boolean {
+    if (this.#behindClips.length === 0 || !this.#mainIds.has(clip.id)) return false
+    const end = clip.start + clip.duration
+    return this.#behindClips.some((c) => c.start < end && c.start + c.duration > clip.start)
   }
 
   #openMatte(clip: VisualClip, previous: PixelSource | undefined): PixelSource | null {
@@ -384,7 +404,17 @@ class Engine implements PreviewEngine {
     this.#project = p
     this.#assets = assets
     const tracksChanged = !prev || prev.tracks !== p.tracks || prev.captions !== p.captions
-    if (tracksChanged) this.#index = new TimelineIndex(p)
+    if (tracksChanged) {
+      this.#index = new TimelineIndex(p)
+      this.#behindClips = p.tracks.flatMap((t) =>
+        t.kind === 'text' && !t.hidden
+          ? t.clips.filter((c) => c.type === 'text' && c.behindSubject)
+          : [],
+      )
+      this.#mainIds = new Set(
+        p.tracks.flatMap((t) => (t.kind === 'main' ? t.clips.map((c) => c.id) : [])),
+      )
+    }
     if (tracksChanged || assetsChanged) this.#rebuildVoices()
     if (assetsChanged) {
       // a proxy finishing changes the URL a clip should decode from: reopen those sources
@@ -460,16 +490,22 @@ class Engine implements PreviewEngine {
 
   /** Load and create the text layer (once), then show the current project's text. */
   #ensureText(): void {
-    if (this.#text || this.#textLoading || this.#textUnavailable || this.#destroyed) return
+    if (this.#textLoading || this.#textUnavailable || this.#destroyed) return
     this.#textLoading = import('./text/textLayer.ts').then(
       ({ TextLayer }) => {
         this.#textLoading = undefined
         if (this.#destroyed) return
         try {
-          this.#text = new TextLayer(this.#canvas, {
-            fonts: this.#opts.fonts,
-            ...this.#opts.jassub,
-          })
+          const opts = { fonts: this.#opts.fonts, ...this.#opts.jassub }
+          this.#text ??= new TextLayer(this.#canvas, opts)
+          if (this.#behindClips.length > 0 && !this.#behindText) {
+            this.#behindText = new TextLayer(this.#canvas, opts)
+            const c = document.createElement('canvas')
+            c.className = 'rf-preview-subject'
+            c.setAttribute('aria-hidden', 'true')
+            this.#behindText.canvas.insertAdjacentElement('afterend', c)
+            this.#subject = c.getContext('2d') ?? undefined
+          }
         } catch {
           // no Worker/WASM/OffscreenCanvas: video still previews, text is unavailable
           this.#textUnavailable = true
@@ -486,17 +522,18 @@ class Engine implements PreviewEngine {
   }
 
   #scheduleAss(): void {
-    if (!this.#text) {
-      if (this.#project && projectHasText(this.#project)) this.#ensureText()
-      return
-    }
+    if (this.#project && projectHasText(this.#project))
+      if (!this.#text || (this.#behindClips.length > 0 && !this.#behindText)) this.#ensureText()
+    if (!this.#text) return
     clearTimeout(this.#assTimer)
     this.#assTimer = setTimeout(() => {
       const p = this.#project
       if (!p || this.#destroyed) return
       try {
-        const ass = buildAss(p, { resolveAnimation: (ref) => this.#opts.resolveAnimation?.(ref) })
-        this.#text?.setContent(ass)
+        const resolveAnimation = (ref: string) => this.#opts.resolveAnimation?.(ref)
+        const split = this.#behindText !== undefined
+        this.#text?.setContent(buildAss(p, { resolveAnimation, layer: split ? 'front' : 'all' }))
+        this.#behindText?.setContent(buildAss(p, { resolveAnimation, layer: 'behind' }))
       } catch {
         // keep showing the previous text until the model is valid again
       }
@@ -795,6 +832,13 @@ class Engine implements PreviewEngine {
     const bar = letterboxBar(p.settings.letterbox)
     if (bar > 0) comp.bars('acc', bar / 1920)
     comp.present()
+    this.#behindText?.render(frameTime)
+    this.#drawSubject(
+      frameTime,
+      plan.mainA,
+      plan.transition ? plan.mainB : undefined,
+      plan.progress,
+    )
     this.#text?.render(frameTime)
     if (this.#playing && !this.#waiting) this.#audio?.schedule(t)
     const s = this.stats
@@ -806,6 +850,39 @@ class Engine implements PreviewEngine {
     s.renderWidth = w
     s.renderHeight = h
     if ((s.framesComposited & 255) === 0) comp.sweep()
+  }
+
+  /**
+   * The main clip's subject, cut out over the "behind subject" text. A clip without a matte
+   * has nothing to draw, so the text simply stays on top of it, as in the export. Subjects
+   * cross-fade during any transition.
+   */
+  #drawSubject(t: number, a: Slot, b: Slot | undefined, progress: number): void {
+    const ctx = this.#subject
+    if (!ctx || !this.#behindText) return
+    const comp = this.#comp!
+    const visible = this.#behindClips.some((c) => t >= c.start && t < c.start + c.duration)
+    if (!visible) {
+      if (this.#subjectShown) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+      this.#subjectShown = false
+      return
+    }
+    comp.clear('a', 0, 0, 0, 0)
+    this.#layer('a', a, t, b ? 1 - progress : 1)
+    if (b) this.#layer('a', b, t, progress)
+    const bar = letterboxBar(this.#project?.settings.letterbox)
+    if (bar > 0) comp.bars('a', bar / 1920)
+    const img = comp.readCutout('a', this.#subjectPixels)
+    this.#subjectPixels = img
+    const c = ctx.canvas
+    if (c.width !== img.width || c.height !== img.height) {
+      c.width = img.width
+      c.height = img.height
+    }
+    const box = this.#behindText.canvas.style.cssText
+    if (c.style.cssText !== box) c.style.cssText = box
+    ctx.putImageData(img, 0, 0)
+    this.#subjectShown = true
   }
 
   #photoStatus(slot: Slot): 'loading' | 'unavailable' | undefined {
@@ -855,8 +932,11 @@ class Engine implements PreviewEngine {
     if (clip) this.#layer(target, main, t)
   }
 
-  /** Draw one clip slot as a layer. */
-  #layer(target: TargetName, slot: Slot, t: number): void {
+  /**
+   * Draw one clip slot as a layer. With `subject` (0..1 strength) only its cut-out subject is
+   * drawn, without effects, like the export's subject pass; nothing when it has no matte.
+   */
+  #layer(target: TargetName, slot: Slot, t: number, subject?: number): void {
     const clip = slot.clip
     if (!clip) return
     const src = this.#pool.get(clip)
@@ -904,6 +984,13 @@ class Engine implements PreviewEngine {
       d.blend = 0
       d.bgMode = BG_MODE.off
     }
+    if (subject !== undefined) {
+      if (!isMedia || !this.#matteFrame(d, clip, srcT)) return
+      d.bgMode = BG_MODE.remove
+      d.blend = 0
+      d.layer.opacity *= subject
+      resetEffectState(d.layer.fx)
+    }
     this.#comp!.layer(target, d)
   }
 
@@ -915,18 +1002,7 @@ class Engine implements PreviewEngine {
   #background(d: LayerDraw, clip: MediaClip, srcT: number): void {
     d.bgMode = BG_MODE.off
     const bg = clip.background
-    if (!bg || bg.mode === 'keep' || !this.#matteUrl(clip)) return
-    const src = this.#mattes.get(clip)
-    const frame = src?.info ? src.frame(srcT) : null
-    if (!frame) {
-      if (!src?.error) this.#complete = false
-      return
-    }
-    if (!frame.exact) this.#complete = false
-    d.matte.key = `m|${poolKey(clip)}`
-    d.matte.image = frame.image
-    d.matte.version = frame.version
-    d.featherPx = bg.feather * MATTE_FEATHER_SIGMA
+    if (!bg || bg.mode === 'keep' || !this.#matteFrame(d, clip, srcT)) return
     d.bgBlurPx = bg.blur * BACKGROUND_BLUR_SIGMA
     const rgb = hexToRgb(bg.color)
     d.bgColor[0] = rgb[0]
@@ -951,6 +1027,23 @@ class Engine implements PreviewEngine {
     )
   }
 
+  /** Set the layer's matte to the frame at `srcT`; false when there is none (yet). */
+  #matteFrame(d: LayerDraw, clip: MediaClip, srcT: number): boolean {
+    if (!this.#matteUrl(clip)) return false
+    const src = this.#mattes.get(clip)
+    const frame = src?.info ? src.frame(srcT) : null
+    if (!frame) {
+      if (!src?.error) this.#complete = false
+      return false
+    }
+    if (!frame.exact) this.#complete = false
+    d.matte.key = `m|${poolKey(clip)}`
+    d.matte.image = frame.image
+    d.matte.version = frame.version
+    d.featherPx = (clip.background?.feather ?? 0) * MATTE_FEATHER_SIGMA
+    return true
+  }
+
   /** Keep decoders for visible + upcoming clips open and tell them what is wanted. */
   #updatePool(t: number, index: TimelineIndex): void {
     const horizon = this.#playing ? PLAY_HORIZON_US : PAUSE_HORIZON_US
@@ -971,7 +1064,13 @@ class Engine implements PreviewEngine {
     for (let i = 0; i < n; i++) clips[i] = slots[i]!.clip!
     const now = performance.now()
     this.#pool.update(clips, n, now)
-    this.#mattes.update(clips, n, now)
+    // Only clips with a cut-out to show: offered without one, a clip would count as failed and
+    // turning its background on later would change nothing until the reel is reopened.
+    const matted = this.#matted
+    let m = 0
+    for (let i = 0; i < n; i++) if (this.#matteUrl(clips[i]!)) matted[m++] = clips[i]!
+    matted.length = m
+    this.#mattes.update(matted, m, now)
     const playing = this.#playing && !this.#waiting
     for (let i = 0; i < n; i++) {
       const s = slots[i]!
@@ -1004,14 +1103,19 @@ class Engine implements PreviewEngine {
     const ctx = out.getContext('2d')
     if (!ctx) throw new Error('2D canvas unavailable')
     ctx.putImageData(img, 0, 0)
-    const text = await this.#text?.capture(this.#time)
-    if (text && text.width > 0 && text.height > 0) {
+    const drawText = async (layer: TextLayer | undefined) => {
+      const text = await layer?.capture(this.#time)
+      if (!text || text.width <= 0 || text.height <= 0) return
       const bmp = await createImageBitmap(
         new ImageData(new Uint8ClampedArray(text.data), text.width, text.height),
       )
       ctx.drawImage(bmp, 0, 0, img.width, img.height)
       bmp.close()
     }
+    await drawText(this.#behindText)
+    if (this.#subject && this.#subjectShown)
+      ctx.drawImage(this.#subject.canvas, 0, 0, img.width, img.height)
+    await drawText(this.#text)
     return out.convertToBlob({ type: opts.type ?? 'image/png', quality: opts.quality ?? 0.92 })
   }
 
@@ -1030,6 +1134,8 @@ class Engine implements PreviewEngine {
     this.#images.clear()
     this.#audio?.destroy()
     this.#text?.destroy()
+    this.#behindText?.destroy()
+    this.#subject?.canvas.remove()
     this.#luts?.clear()
     this.#comp?.dispose()
     this.#listeners.clear()

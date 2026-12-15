@@ -243,10 +243,10 @@ export class Compositor {
     return t
   }
 
-  clear(name: TargetName, r: number, g: number, b: number): void {
+  clear(name: TargetName, r: number, g: number, b: number, a = 1): void {
     const gl = this.gl
     bindTarget(gl, this.#target(name), 0, 0)
-    gl.clearColor(r, g, b, 1)
+    gl.clearColor(r, g, b, a)
     gl.clear(gl.COLOR_BUFFER_BIT)
   }
 
@@ -510,8 +510,35 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.#target('acc').tex)
     gl.uniform1i(this.#copy.u('uFlip'), 0)
+    gl.uniform1i(this.#copy.u('uStraight'), 0)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     this.stats.draws++
+  }
+
+  /**
+   * Read a transparent target as top-down, non-premultiplied RGBA into `out` (re-created when
+   * the size changes). The GPU does the flip and the division, through target 'b'.
+   */
+  readCutout(name: 'acc' | 'a', out: ImageData | undefined): ImageData {
+    const gl = this.gl
+    const img =
+      out?.width === this.#w && out.height === this.#h ? out : new ImageData(this.#w, this.#h)
+    const src = this.#target(name)
+    const dst = this.#target('b')
+    bindTarget(gl, dst, 0, 0)
+    gl.disable(gl.BLEND)
+    gl.useProgram(this.#copy.program)
+    gl.bindVertexArray(this.#quad)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, src.tex)
+    gl.uniform1i(this.#copy.u('uFlip'), 1)
+    gl.uniform1i(this.#copy.u('uStraight'), 1)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    this.stats.draws++
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, dst.fbo)
+    gl.readPixels(0, 0, this.#w, this.#h, gl.RGBA, gl.UNSIGNED_BYTE, img.data)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    return img
   }
 
   /** Read 'acc' as top-down RGBA rows (snapshot). */
