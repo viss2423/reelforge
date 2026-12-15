@@ -71,6 +71,8 @@ export interface CopyPromptInput {
   topic?: string
   vibe?: string
   names?: readonly string[]
+  /** What each photo shows, in reel order ("cat", "2 people, cake"). */
+  shows?: readonly string[]
   language?: string
 }
 
@@ -82,6 +84,12 @@ export const copyPrompt = (i: CopyPromptInput): string => {
       : 'Write everything in the same language as the transcript (English if there is none).',
     ...(i.topic ? [`Topic: ${i.topic}`] : []),
     ...(i.vibe ? [`Vibe: ${i.vibe}`] : []),
+    ...(i.shows?.length
+      ? [
+          `It is a photo reel. What the photos show, in order: ${i.shows.slice(0, 20).join('; ')}.`,
+          'Write about exactly that, as its owner would: specific and playful, never about things that are not listed.',
+        ]
+      : []),
     ...(i.names?.length ? [`Clip names: ${i.names.slice(0, 12).join(', ')}`] : []),
     i.transcript ? `Transcript:\n${condense(i.transcript)}` : 'The video has no speech.',
   ].join('\n')

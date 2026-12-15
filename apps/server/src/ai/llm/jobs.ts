@@ -147,7 +147,20 @@ export const createLlmJobs = (
         ...(o.language && o.language !== 'auto' ? { language: o.language } : {}),
         ...(o.vibe ? { vibe: o.vibe } : {}),
         ...(o.topic ? { topic: o.topic } : {}),
-        names: assets.map((a) => a.name.replace(/\.[^.]+$/, '')),
+        // "IMG_2041" and "20251206_1012" say nothing: the model would write about the name.
+        names: assets
+          .map((a) => a.name.replace(/\.[^.]+$/, ''))
+          .filter((n) =>
+            /\p{L}{3,}/u.test(
+              n.replace(
+                /^(img|dsc|pxl|vid|mov|dji|gopr|screenshot|whatsapp image|photo|image)\b|^(img|dsc|pxl|vid)_/iu,
+                '',
+              ),
+            ),
+          ),
+        shows: assets.flatMap((a) =>
+          a.kind === 'image' && a.subject?.labels?.length ? [a.subject.labels.join(', ')] : [],
+        ),
         signal: ctx.signal,
       })
       ctx.progress(1, 'Copy ready')

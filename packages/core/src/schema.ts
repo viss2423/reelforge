@@ -577,6 +577,8 @@ export const AssetSubject = z.object({
   faces: z.number().int().nonnegative().default(0),
   /** How clearly something stands out (0 = flat / busy everywhere). */
   confidence: Unit.default(0.5),
+  /** What the photo shows, biggest first ("cat", "2 people"); absent: not looked at yet. */
+  labels: z.array(z.string().max(30)).max(6).optional(),
 })
 export type AssetSubject = z.infer<typeof AssetSubject>
 /**
