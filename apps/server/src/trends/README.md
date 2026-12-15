@@ -293,7 +293,7 @@ never touched, ref updates are fast-forward only (`force: false`).
 
 Trend side = metadata only (chart genre, Last.fm tags, GetSongBPM tempo/key, Deezer BPM, the
 genre's typical tempo); library side = the host analysis of royalty-free tracks (Openverse,
-ccMixter, Jamendo with `order=popularity_week` and the trend tempo's `speed` class). See
+Audius, Jamendo with `order=popularity_week` and the trend tempo's `speed` class). See
 `music/rank.ts`: style words 0.35, beat-grid tempo fit (±4 % or half/double) 0.25, energy
 0.15, key compatibility (same, relative, Camelot neighbour) 0.10. CLAP audio-text embeddings
 were evaluated and not shipped yet: see the result notes (needs a RoBERTa tokenizer and the

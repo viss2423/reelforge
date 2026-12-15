@@ -13,12 +13,18 @@
  *  │ ToolPanels slot   │             │ ToolPanels slot (desktop strip)          │
  *  └───────────────────┘             │ Timeline slot                            │
  *   + media Sheet                    └──────────────────────────────────────────┘
+ *
+ * That is Pro mode. In AI mode (the default, see ./mode.ts) there is only the preview, the
+ * numbered shots and the chat; a tool opened from the chat takes the chat's place until it
+ * is closed.
  */
 import { FileQuestion, TriangleAlert } from 'lucide-react'
+import { useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router'
 import { ApiError } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
+import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Sheet } from '@/components/Sheet.tsx'
 import { Splash } from '@/app/Splash.tsx'
 import { cn } from '@/lib/cn.ts'
@@ -27,6 +33,7 @@ import { editorStore } from '@/state/editorStore.ts'
 import { useActivePanel } from '@/state/selectors.ts'
 import { Inspector } from './inspector/index.tsx'
 import {
+  DESKTOP_CHAT_WIDTH,
   DESKTOP_INSPECTOR_WIDTH,
   DESKTOP_LIBRARY_WIDTH,
   DESKTOP_TIMELINE_HEIGHT,
@@ -34,13 +41,17 @@ import {
   MOBILE_TIMELINE_VH,
 } from './layout.ts'
 import { MediaLibrary } from './media/MediaLibrary.tsx'
-import { ToolPanels } from './panels/index.tsx'
+import { useEditorMode } from './mode.ts'
+import { DockedPanel, ToolPanels, watchPanelSelection } from './panels/index.tsx'
+import { ROOT_PANEL } from './panels/panelIds.ts'
 import { panelDef } from './panels/registry.tsx'
 import { useProjectSession } from './session.ts'
 import { useEditorShortcuts } from './shortcuts.ts'
 import { Timeline } from './timeline/index.tsx'
 import { TopBar } from './TopBar.tsx'
 import { AutoEditResultBar } from './chat/AutoEditResult.tsx'
+import { ReelChat } from './chat/ReelChat.tsx'
+import { ShotStrip } from './chat/ShotStrip.tsx'
 import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
 import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
@@ -62,11 +73,74 @@ function EditorShell() {
   useEditorShortcuts()
   useQuickToolLauncher()
   const desktop = useIsDesktop()
+  const mode = useEditorMode()
   return (
     <div className="flex h-full flex-col bg-canvas pt-safe" data-testid="editor">
       <TopBar />
       <AutoEditResultBar />
-      {desktop ? <DesktopLayout /> : <MobileLayout />}
+      {mode === 'ai' ? (
+        <AiLayout desktop={desktop} />
+      ) : desktop ? (
+        <DesktopLayout />
+      ) : (
+        <MobileLayout />
+      )}
+    </div>
+  )
+}
+
+const closeMedia = () => {
+  const s = editorStore.getState()
+  if (s.activePanel === MEDIA_PANEL) s.setActivePanel(null)
+}
+
+/** AI mode: the preview and the chat, nothing to learn. */
+function AiLayout({ desktop }: { desktop: boolean }) {
+  useEffect(() => watchPanelSelection(), [])
+  const panel = useActivePanel()
+  const tool = panel !== ROOT_PANEL.chat && panelDef(panel) !== undefined
+  const chat = (
+    <div className={cn('flex min-h-0 flex-1 flex-col', tool && 'hidden')}>
+      <ReelChat />
+    </div>
+  )
+  return (
+    <div className={cn('flex min-h-0 flex-1', !desktop && 'flex-col')} data-testid="ai-mode">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+        <PreviewArea className="min-h-0 flex-1" />
+        <ShotStrip />
+      </div>
+      {desktop ? (
+        <aside
+          className="flex shrink-0 flex-col overflow-y-auto border-l border-line bg-surface pt-3"
+          style={{ width: DESKTOP_CHAT_WIDTH }}
+          aria-label="Assistant"
+        >
+          {tool && <Inspector />}
+          {chat}
+        </aside>
+      ) : (
+        <>
+          {tool && <DockedPanel key={panel} panel={panel!} />}
+          <div
+            className={cn(
+              // An open choice (Length, Auto edit) takes the room it needs instead of the messages.
+              'flex h-[46dvh] shrink-0 flex-col rounded-t-3xl bg-surface pt-3 pb-safe shadow-sheet hairline-t has-[[data-testid=chat-tray]]:h-auto',
+              tool && 'hidden',
+            )}
+          >
+            {chat}
+          </div>
+        </>
+      )}
+      <AdaptiveModal
+        open={panel === MEDIA_PANEL}
+        onClose={closeMedia}
+        title="Media"
+        snapPoints={[0.55, 0.92]}
+      >
+        <MediaLibrary onAdded={closeMedia} className="h-full" />
+      </AdaptiveModal>
     </div>
   )
 }
@@ -105,10 +179,6 @@ function DesktopLayout() {
 
 function MobileLayout() {
   const panel = useActivePanel()
-  const s = editorStore.getState
-  const closeMedia = () => {
-    if (s().activePanel === MEDIA_PANEL) s().setActivePanel(null)
-  }
   // An open tool panel docks in the timeline's place (the timeline stays mounted, hidden, so
   // its zoom and scroll survive), and the preview keeps the rest of the screen.
   const docked = panelDef(panel) !== undefined

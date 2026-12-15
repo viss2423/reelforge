@@ -104,6 +104,5 @@ export const alternativeFor = (request: string, selected?: Clip): Alternative | 
   if (route.kind === 'tool')
     return { label: `Open ${MAGIC_TOOL_LABELS[route.id]}`, aiTool: route.id }
   if (route.kind === 'music') return { label: 'Open Audio', panel: ROOT_PANEL.audio }
-  if (route.kind === 'autoedit') return { label: 'Open Auto edit', panel: ROOT_PANEL.ai }
   return undefined
 }

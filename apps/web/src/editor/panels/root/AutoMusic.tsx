@@ -5,7 +5,7 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack } from '@reelforge/core'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, Music, Pause, Play, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react'
+import { Copy, Pause, Play, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
@@ -87,6 +87,10 @@ function LicenceBadge({ track }: { track: Pick<LibraryTrack, 'licence'> }) {
   )
 }
 
+/** Out in the last two months. */
+const isNew = (t: LibraryTrack): boolean =>
+  !!t.releasedAt && Date.now() - Date.parse(t.releasedAt) < 62 * 86_400_000
+
 function TrackRow({
   track,
   onAdd,
@@ -112,7 +116,14 @@ function TrackRow({
         {previewing ? <Pause size={18} /> : <Play size={18} />}
       </button>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-small font-medium">{track.title}</span>
+        <span className="flex items-center gap-1.5 text-small font-medium">
+          <span className="truncate">{track.title}</span>
+          {isNew(track) && (
+            <span className="shrink-0 rounded-sm bg-accent-soft px-1.5 text-label font-medium">
+              New
+            </span>
+          )}
+        </span>
         <span className="flex items-center gap-1.5 truncate text-xs text-muted">
           <span className="truncate">{track.artist || track.source}</span>
           {track.bpm !== undefined && (
@@ -121,7 +132,6 @@ function TrackRow({
           <span className="tabular-nums">· {formatDuration(track.duration)}</span>
         </span>
       </span>
-      <LicenceBadge track={track} />
       <Button
         size="sm"
         variant="secondary"
@@ -192,18 +202,8 @@ export function AutoMusicSection() {
     : undefined
 
   return (
-    <section
-      aria-label="Auto music"
-      className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-3"
-      data-testid="auto-music-card"
-    >
-      <div className="flex items-center gap-3">
-        <Music size={20} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
-        <div className="flex min-w-0 flex-col">
-          <h3 className="text-headline">Match my reel</h3>
-          <p className="truncate text-small text-muted">A free track, cut to your reel</p>
-        </div>
-      </div>
+    <section aria-label="Auto music" className="flex flex-col gap-3" data-testid="auto-music-card">
+      <h3 className="text-headline">Pick one for me</h3>
       <Chips label="Vibe" options={MOOD_OPTIONS} value={mood} onChange={setMood} />
       <Button
         variant="primary"
@@ -333,15 +333,18 @@ export function MusicLibrarySection() {
   const [bpm, setBpm] = useState<BpmFilter>('any')
   const [adding, setAdding] = useState<string | undefined>(undefined)
   const query = useDeferredValue(q.trim())
-  const enabled = query.length >= 2 || mood !== undefined
   const search = useQuery({
     queryKey: ['music', 'search', query, mood, bpm],
     queryFn: ({ signal }) =>
       api.musicSearch(
-        { ...(query ? { q: query } : {}), ...(mood ? { mood } : {}), ...BPM_RANGE[bpm], limit: 20 },
+        {
+          ...(query.length >= 2 ? { q: query } : {}),
+          ...(mood ? { mood } : {}),
+          ...BPM_RANGE[bpm],
+          limit: 30,
+        },
         signal,
       ),
-    enabled,
     staleTime: 10 * 60_000,
   })
 
@@ -358,7 +361,7 @@ export function MusicLibrarySection() {
   }
 
   return (
-    <Section title="Royalty-free library">
+    <Section title="New and popular">
       <div className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 focus-within:ring-2 focus-within:ring-accent-line">
         <Search size={16} className="shrink-0 text-muted" />
         <input
@@ -390,9 +393,7 @@ export function MusicLibrarySection() {
         value={mood}
         onChange={(m) => setMood(m === mood ? undefined : m)}
       />
-      {!enabled ? (
-        <p className="py-6 text-center text-small text-muted">Pick a mood or search.</p>
-      ) : search.isPending ? (
+      {search.isPending ? (
         <div className="flex justify-center py-4">
           <Spinner />
         </div>

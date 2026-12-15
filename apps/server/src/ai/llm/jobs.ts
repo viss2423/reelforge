@@ -34,7 +34,7 @@ export const HighlightsPayloadSchema = z.object({
     .min(1)
     .max(60),
   /** Target reel length (µs), 5 s … 3 min. */
-  target: Us.min(5_000_000).max(180_000_000),
+  target: Us.min(1_000_000).max(180_000_000),
   vibe: ShortText,
   topic: ShortText,
   /** false → heuristic ranking even when the LLM is installed. */

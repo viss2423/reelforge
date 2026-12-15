@@ -4,7 +4,7 @@
  * engine is still a stub on this branch, so `createPreviewEngine` throws).
  */
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { auth, events } from '@/api/index.ts'
@@ -181,6 +181,10 @@ describe('routes', { timeout: 20_000 }, () => {
     paired()
     renderAt('/p/p1')
     expect(await screen.findByTestId('editor', {}, LAZY)).toBeTruthy()
+    // AI mode: the reel, its shots and the chat; no timeline or tool bar.
+    expect(screen.getByTestId('reel-chat')).toBeTruthy()
+    expect(screen.queryByTestId('timeline')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Pro' }))
     expect((screen.getByLabelText('Project name') as HTMLInputElement).value).toBe('Beach day')
     expect(editorStore.getState().project?.id).toBe('p1')
     expect(await screen.findByTestId('preview-fallback')).toBeTruthy()

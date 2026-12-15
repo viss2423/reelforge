@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/index.ts'
 import { createQueryClient, qk } from '@/api/queries.ts'
 import { resetChatForTests } from '@/editor/chat/chat.ts'
+import { ShotStrip } from '@/editor/chat/ShotStrip.tsx'
+import { modeStore, setEditorMode } from '@/editor/mode.ts'
 import { ToolPanels } from '@/editor/panels/index.tsx'
 import { ROOT_PANEL } from '@/editor/panels/panelIds.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -87,5 +89,29 @@ describe('reel chat on a phone', () => {
     expect(open.textContent).toBe('Open Stickers')
     fireEvent.click(open)
     await waitFor(() => expect(s().activePanel).toBe(ROOT_PANEL.stickers))
+  })
+})
+
+describe('AI mode', () => {
+  it('a shot is picked with a tap and let go with another', () => {
+    wrap(<ShotStrip />)
+    const shots = screen.getAllByRole('button', { name: /^Shot / })
+    expect(shots.length).toBeGreaterThan(1)
+    fireEvent.click(shots[1]!)
+    expect(s().selection.clipIds).toHaveLength(1)
+    expect(shots[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(s().playhead).toBeGreaterThan(0)
+    fireEvent.click(shots[1]!)
+    expect(s().selection.clipIds).toEqual([])
+  })
+
+  it('the mode is remembered on the device', () => {
+    setEditorMode('pro')
+    expect([modeStore.getState().mode, localStorage.getItem('rf.editorMode')]).toEqual([
+      'pro',
+      'pro',
+    ])
+    setEditorMode('ai')
+    expect(localStorage.getItem('rf.editorMode')).toBe('ai')
   })
 })

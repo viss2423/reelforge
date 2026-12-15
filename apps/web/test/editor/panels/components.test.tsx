@@ -213,33 +213,6 @@ describe('AI panel', () => {
     await waitFor(() => expect(cancelJob).toHaveBeenCalled())
   })
 
-  it('"Ask to edit" opens a tool that is not an editing step, and back returns to the list', () => {
-    openAi()
-    const ask = screen.getByRole('textbox', { name: 'Ask to edit' })
-    fireEvent.change(ask, { target: { value: 'reframe this to vertical' } })
-    fireEvent.submit(ask)
-    expect(screen.getByRole('region', { name: 'Auto reframe' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to AI tools' }))
-    expect(screen.getByRole('region', { name: 'AI tools' })).toBeTruthy()
-  })
-
-  it('"Ask to edit" lists the steps, then applies them as one undo step', async () => {
-    openAi()
-    const ask = screen.getByRole('textbox', { name: 'Ask to edit' })
-    fireEvent.change(ask, { target: { value: 'remove silences' } })
-    fireEvent.submit(ask)
-    const plan = await screen.findByTestId('ask-plan')
-    expect(within(plan).getByText('1. Remove silences (tight)')).toBeTruthy()
-    // Listed once: the task strip does not repeat the plan's Apply row.
-    expect(screen.queryByTestId('task-assist')).toBeNull()
-    expect(createJob.mock.calls.map(([j]) => j.kind)).toContain('silence')
-    const before = s().history.undoLabel
-    fireEvent.click(within(plan).getByTestId('ask-apply'))
-    await waitFor(() => expect(s().history.undoLabel).toBe('Ask: remove silences'))
-    expect(before).not.toBe('Ask: remove silences')
-    expect(screen.queryByTestId('ask-plan')).toBeNull()
-  })
-
   it('voice toggles apply to every voice clip in one step', () => {
     openAi()
     // Clean audio sits behind "More tools".
@@ -295,8 +268,7 @@ describe('desktop inspector', () => {
     wrap(<Inspector />)
     expect(screen.getByRole('heading', { name: 'Project' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'AI' }))
-    expect(s().activePanel).toBe(ROOT_PANEL.ai)
-    expect(screen.getByRole('heading', { name: 'AI' })).toBeTruthy()
+    expect(s().activePanel).toBe('chat')
   })
 
   it('lays out the property sections of the selected clip', () => {

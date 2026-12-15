@@ -3,7 +3,7 @@
  * with one clip selected it offers the tools that apply to that clip type and track.
  * `toolsFor` is pure so the mapping is unit-tested without rendering.
  */
-import type { Clip, TrackKind } from '@reelforge/core'
+import { deleteClips, type Clip, type TrackKind } from '@reelforge/core'
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -14,6 +14,7 @@ import {
   Eraser,
   Gauge,
   LayoutTemplate,
+  MessagesSquare,
   Music,
   Palette,
   Pipette,
@@ -23,7 +24,6 @@ import {
   SlidersHorizontal,
   Smile,
   Blend,
-  BrainCircuit,
   Trash2,
   Type,
   Volume2,
@@ -137,6 +137,18 @@ export const insertText = (
   if (!preset) requestTextFocus(clip.id)
   s.setActivePanel(CLIP_PANEL.text)
   s.setActiveTool('text')
+  if (preset) return
+  // Opened and closed without typing: the placeholder words do not stay on the reel.
+  const untouched = clip.text
+  const stop = store.subscribe((now) => {
+    if (now.activePanel === CLIP_PANEL.text && now.selection.clipIds.includes(clip.id)) return
+    stop()
+    const left = now.project ? locate(now.project, clip.id)?.clip : undefined
+    if (isText(left) && left.text === untouched)
+      queueMicrotask(() =>
+        store.getState().dispatch('Remove empty text', (d) => deleteClips(d, [clip.id])),
+      )
+  })
 }
 
 const toggleReverse = (store: EditorStoreApi) => {
@@ -154,7 +166,7 @@ export const ROOT_TOOLS: readonly ToolDef[] = [
   { id: 'effects', label: 'Effects', icon: Blend, panel: ROOT_PANEL.effects },
   { id: 'filters', label: 'Filters', icon: Palette, panel: ROOT_PANEL.filters },
   { id: 'templates', label: 'Templates', icon: LayoutTemplate, panel: ROOT_PANEL.templates },
-  { id: 'ai', label: 'AI', icon: BrainCircuit, panel: ROOT_PANEL.ai },
+  { id: 'ai', label: 'AI', icon: MessagesSquare, panel: ROOT_PANEL.chat },
   { id: 'canvas', label: 'Canvas', icon: Frame, panel: ROOT_PANEL.canvas },
   { id: 'transcript', label: 'Transcript', icon: FileText, panel: ROOT_PANEL.transcript },
   { id: 'cover', label: 'Cover', icon: ImageIcon, panel: ROOT_PANEL.cover },

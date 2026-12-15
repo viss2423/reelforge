@@ -27,6 +27,50 @@ const fakeProbe: JobDefinition = {
   },
 }
 
+describe.skipIf(skipBecause(NO_FFMPEG))('slow song sources', () => {
+  it('a song that takes forever does not hold up one that is ready', async () => {
+    const tmp = makeTempDir('rf-music-slow-')
+    const song = readFileSync(synthSong(path.join(tmp.dir, 'song.mp3')))
+    const track = (id: string, host: string) =>
+      sourceTrack({
+        id,
+        title: id,
+        tags: ['energetic'],
+        instrumental: true,
+        audioUrl: `https://${host}/${id}.mp3`,
+      })
+    const held: (() => void)[] = []
+    const slow = new Promise<void>((r) => held.push(r))
+    const net = scriptedFetch({
+      'https://slow.example.org/': () =>
+        slow.then(() => new Response('gone', { status: 404 })) as never,
+      'https://cdn.example.org/': song,
+    })
+    const service = new MusicService({
+      dir: path.join(tmp.dir, 'music'),
+      ffmpeg: FFMPEG_BIN,
+      sources: [
+        new FakeSource('fake', [
+          track('fake:slow', 'slow.example.org'),
+          track('fake:quick', 'cdn.example.org'),
+        ]),
+      ],
+      fetch: net.fetch,
+    })
+    const began = Date.now()
+    const { tracks } = await service.suggest({
+      mood: 'energetic',
+      duration: 15_000_000,
+      analyze: 1,
+    } as never)
+    expect(tracks[0]).toMatchObject({ id: 'fake:quick', analyzed: true })
+    expect(Date.now() - began).toBeLessThan(15_000)
+    held.forEach((go) => go())
+    await new Promise((r) => setTimeout(r, 200))
+    tmp.cleanup()
+  }, 30_000)
+})
+
 describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
   let h: Harness
   let tmp: ReturnType<typeof makeTempDir>
@@ -120,9 +164,11 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     const { stats } = musicServiceFor(h.paths, {} as never).library
     const before = { ...stats }
     const here = await ask({})
-    expect(here.tracks.map((t) => t.id)).toEqual(['fake:2'])
+    // The spare of the last request may have arrived too; what is ready is enough.
+    expect(here.tracks.map((t) => t.id)).toContain('fake:2')
+    expect(here.tracks.every((t) => t.cached)).toBe(true)
     expect(here.tracks[0]!.section).toBeDefined()
-    expect(stats).toEqual(before)
+    expect(stats.downloads).toBe(before.downloads)
     // Already used: the other song is searched for.
     const other = await ask({ exclude: ['fake:2'] })
     expect(other.tracks.map((t) => t.id)).toEqual(['fake:1'])

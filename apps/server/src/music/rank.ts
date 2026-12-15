@@ -22,6 +22,7 @@
  * popular today while still fitting the reel.
  */
 import type { LibraryTrack, MusicMood, RankedTrack, TrendSoundProfile } from '@reelforge/core'
+import { freshness } from './sources/catalogue.ts'
 import { MOODS, tokens } from './types.ts'
 
 export interface RankQuery {
@@ -32,6 +33,10 @@ export interface RankQuery {
   /** µs to fill. */
   duration: number
   hasSpeech: boolean
+  /** How many reels on this host already use a track: new songs go first. */
+  used?: ReadonlyMap<string, number> | undefined
+  /** Today (ms): new songs count more, and equal picks take turns from day to day. */
+  now?: number | undefined
   /** Trending sounds to resemble (trend order). */
   trend?: readonly TrendSoundProfile[] | undefined
 }
@@ -224,10 +229,39 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   }
 }
 
+/** A small number from the track and the day, so near-equal songs take turns. */
+const turn = (id: string, day: number): number => {
+  let h = 2166136261
+  for (const c of `${id}:${day}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619)
+  return ((h >>> 0) % 1000) / 1000
+}
+
+const MONTH = 31 * 86_400_000
+
+/** New and much played songs up, songs already on a reel down. */
+const current = (r: RankedTrack, q: RankQuery): RankedTrack => {
+  const used = q.used?.get(r.id) ?? 0
+  if (q.now === undefined && !used) return r
+  const now = q.now ?? Date.now()
+  const fresh = freshness(r.releasedAt, now)
+  const score =
+    r.score +
+    0.14 * fresh +
+    0.08 * (r.popularity ?? 0) +
+    (q.now === undefined ? 0 : 0.05 * turn(r.id, Math.floor(now / 86_400_000))) -
+    0.2 * Math.min(3, used)
+  const isNew = now - Date.parse(r.releasedAt ?? '') <= 2 * MONTH
+  return {
+    ...r,
+    score: Math.round(Math.min(1, Math.max(0, score)) * 1000) / 1000,
+    reasons: isNew ? ['new', ...r.reasons] : r.reasons,
+  }
+}
+
 /** Ranks tracks best-first; ties keep the input (source relevance) order. */
 export const rankTracks = (tracks: readonly LibraryTrack[], q: RankQuery): RankedTrack[] =>
   tracks
-    .map((t, i) => ({ r: scoreTrack(t, q), i }))
+    .map((t, i) => ({ r: current(scoreTrack(t, q), q), i }))
     .toSorted((a, b) => b.r.score - a.r.score || a.i - b.i)
     .map((x) => x.r)
 

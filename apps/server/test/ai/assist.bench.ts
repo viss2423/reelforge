@@ -4,13 +4,13 @@
  *   node apps/server/test/ai/assist.bench.ts
  *
  * Uses the installed llama.cpp runtime + model from `REELFORGE_DATA` (default ~/.reelforge)
- * and the fixed evaluation transcripts: ask-to-edit plans, emphasis (Auto zoom's key words),
+ * and the fixed evaluation transcripts: chat plans, emphasis (Auto zoom's key words),
  * caption translation and shorts ranking. Prints one JSON line per step.
  */
 import os from 'node:os'
 import path from 'node:path'
 import { captionPhrases, type Us, type Word } from '@reelforge/core'
-import { planEdit } from '../../src/ai/assist/plan.ts'
+import { direct } from '../../src/ai/assist/director.ts'
 import { computeShorts } from '../../src/ai/assist/shorts.ts'
 import { translatePhrases } from '../../src/ai/assist/translate.ts'
 import { computeEmphasis } from '../../src/ai/llm/emphasis.ts'
@@ -52,23 +52,15 @@ try {
   const [, load] = await time(() => llm.complete({ prompt: 'Say OK.', maxTokens: 4 }))
   log('model load + first token', load, { model: (await llm.info())?.model })
 
-  const ctx = { duration: 60_000_000, hasCaptions: true, hasMusic: true, language: 'en' }
+  const reel =
+    'Length 12 s, 2 clips (average 6 s).\n1. video 0-6 s "a.mp4"\n2. video 6-12 s "b.mp4"\nSong: none.\nCaptions: none.'
   for (const request of [
-    'make it 15 s',
     'remove the pauses and add captions',
-    'make the hook punchier and zoom on key words',
-    'translate the captions to spanish',
-    // Not understood by the keyword parser: these reach the model.
+    'under 8 seconds, warmer, and end with a text "see you"',
     'hazlo de quince segundos con subtítulos',
-    'Untertitel auf Deutsch bitte',
   ]) {
-    const [r, ms] = await time(() => planEdit({ request, context: ctx, llm }))
-    log('ask-to-edit plan', ms, {
-      request,
-      actions: r.actions,
-      ranker: r.ranker,
-      tps: r.tokensPerSecond,
-    })
+    const [r, ms] = await time(() => direct(llm, { request, reel }))
+    log('chat plan', ms, { request, steps: r.steps, tps: r.tokensPerSecond })
   }
 
   const en = toWords(EVAL_SET[0]!).words

@@ -11,6 +11,7 @@ import { useActivePanel, useEditor } from '@/state/selectors.ts'
 import { swapSong, tryAnother, useAutoEditSession } from '../panels/ai/autoedit/session.ts'
 import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
+import { useEditorMode } from '../mode.ts'
 import { openReelChat } from './chat.ts'
 import { RemakeSheet } from './RemakeSheet.tsx'
 
@@ -19,19 +20,23 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
   const id = useEditor((s) => s.project?.id)
   const name = useEditor((s) => s.project?.name ?? '')
   const [remake, setRemake] = useState(false)
+  const ai = useEditorMode() === 'ai'
+  const chatting = useActivePanel() === ROOT_PANEL.chat
   if (!id) return null
   const project = { id, name }
   return (
     <>
-      <Button
-        size="sm"
-        variant={compact ? 'primary' : 'secondary'}
-        icon={<MessagesSquare size={16} />}
-        onClick={() => openReelChat()}
-        data-testid="autoedit-chat"
-      >
-        Change something?
-      </Button>
+      {compact && !ai && !chatting && (
+        <Button
+          size="sm"
+          variant="primary"
+          icon={<MessagesSquare size={16} />}
+          onClick={() => openReelChat()}
+          data-testid="autoedit-chat"
+        >
+          Change something?
+        </Button>
+      )}
       <Button
         size="sm"
         variant="ghost"
@@ -60,9 +65,8 @@ const dismissed = new Set<string>()
 export function AutoEditResultBar() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
-  const panel = useActivePanel()
   const [, force] = useState(0)
-  if (!session || !projectId || dismissed.has(projectId) || panel === ROOT_PANEL.chat) return null
+  if (!session || !projectId || dismissed.has(projectId)) return null
   return (
     <div
       className="flex items-center gap-2 border-b border-line bg-surface px-3 py-1.5"

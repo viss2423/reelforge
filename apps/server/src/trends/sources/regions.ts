@@ -15,6 +15,30 @@ export const DEFAULT_REGIONS: readonly RegionWeight[] = [
   { code: 'US', weight: 0.2 },
 ]
 
+const HOME: Readonly<Record<string, string>> = {
+  'Asia/Kolkata': 'IN',
+  'Asia/Calcutta': 'IN',
+  'Australia/Sydney': 'AU',
+  'Australia/Melbourne': 'AU',
+  'America/Toronto': 'CA',
+  'Europe/Berlin': 'DE',
+  'Europe/Paris': 'FR',
+  'Europe/Madrid': 'ES',
+  'Europe/Rome': 'IT',
+  'America/Sao_Paulo': 'BR',
+  'America/Mexico_City': 'MX',
+}
+
+/** The usual regions, with the country the computer's clock is set to on top. */
+export const regionsFor = (timeZone: string): RegionWeight[] => {
+  const home = HOME[timeZone]
+  if (!home) return DEFAULT_REGIONS.map((r) => ({ ...r }))
+  return [
+    { code: home, weight: 0.4 },
+    ...DEFAULT_REGIONS.map((r) => ({ code: r.code, weight: Math.round(r.weight * 60) / 100 })),
+  ]
+}
+
 /**
  * Parses `IE,GB,US` or `IE:0.5,GB:0.3,US:0.2` (weights are normalised to sum to 1). A plain
  * list gets descending weights (the first region matters most). Throws on junk.

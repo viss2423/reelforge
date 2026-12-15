@@ -164,6 +164,12 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       jamendoClientId: config.jamendoClientId,
       log,
       trendSounds: () => trends.soundProfiles(),
+      usedTracks: () => {
+        const used = new Map<string, number>()
+        for (const a of store.listAssets())
+          if (a.music) used.set(a.music.trackId, (used.get(a.music.trackId) ?? 0) + 1)
+        return used
+      },
     })
     cleanup.push(() => trends.close())
 

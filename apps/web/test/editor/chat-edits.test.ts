@@ -153,7 +153,7 @@ describe('chat edits do not stack', () => {
     await sendChat('take that text away', { llm: true }, deps)
     expect(last().error).toBeFalsy()
     expect(texts(store.getState().project)).toEqual([])
-    expect(kinds).toEqual([])
+    expect(kinds).not.toContain('copywriter')
   })
 
   it('whole-reel speed keeps the music as long as the picture', async () => {

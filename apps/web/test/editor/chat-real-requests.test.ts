@@ -117,10 +117,14 @@ it('adds music and cuts on its beat when the reel has none', async () => {
   expect(r.error).toBeFalsy()
   expect(beds()[0]!.assetId).toBe('song2')
   expect(shots()).toHaveLength(6)
-  const off = shots().map((c) => {
-    const cut = c.start + c.duration
-    return Math.min(...BEATS.map((b) => Math.abs(b - (beds()[0]!.in + cut))))
-  })
+  // Every cut; the end of the reel stays where it was (13.2 s), between two beats.
+  expect(reelLength(project())).toBe(sec(13.2))
+  const off = shots()
+    .slice(0, -1)
+    .map((c) => {
+      const cut = c.start + c.duration
+      return Math.min(...BEATS.map((b) => Math.abs(b - (beds()[0]!.in + cut))))
+    })
   expect(Math.max(...off)).toBeLessThan(40_000)
   tidy()
 })

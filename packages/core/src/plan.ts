@@ -1,0 +1,218 @@
+/**
+ * From the director's plan (director.ts) to the chat's intents, and which requests are so
+ * short and plain that no model is needed to read them.
+ */
+import type { ChatIntent } from './chat.ts'
+import { normalizeIntents } from './chat.ts'
+import { normalizeActions } from './assist.ts'
+import { MusicMood } from './music.ts'
+import { LOOK_IDS } from './ops/style.ts'
+import { EDIT_STYLE_IDS, type EditStyleId } from './ops/editstyle.ts'
+import { colorOf, MAX_STEPS, type EditStep } from './director.ts'
+import { normalizeRequest } from './spelling.ts'
+
+const wordIn = <T extends string>(text: string, options: readonly T[]): T | undefined => {
+  const t = text.trim().toLowerCase()
+  return options.find((o) => o === t) ?? options.find((o) => new RegExp(`\\b${o}\\b`).test(t))
+}
+
+const SETTING_WORDS: ReadonlyArray<readonly [RegExp, string, number]> = [
+  [/\b(warm|warmer|golden|cosy|cozy|sunny)\b/i, 'warmth', 25],
+  [/\b(cool|cooler|cold|colder|blue)\b/i, 'warmth', -25],
+  [/\b(bright|brighter|light|lighter)\b/i, 'brightness', 25],
+  [/\b(dark|darker|moody)\b/i, 'brightness', -20],
+  [/\b(vivid|vibrant|colou?rful)\b/i, 'saturation', 25],
+  [/\b(soft|faded|muted|pastel)\b/i, 'saturation', -20],
+]
+
+/** One step as the intents that run it: the host-prepared ones by name, the rest as `do`. */
+const toIntents = (s: EditStep): ChatIntent[] => {
+  const raw = (r: Record<string, unknown>) => normalizeIntents([r])
+  const text = s.text ?? ''
+  switch (s.do) {
+    case 'length':
+      return s.value && s.value > 0
+        ? [
+            {
+              kind: 'fit',
+              seconds: Math.min(600, Math.max(1, Math.round(s.value * 100) / 100)),
+              ...(/under|most|max|less|below|within/i.test(text) ? { atMost: true } : {}),
+            },
+          ]
+        : []
+    case 'cut_start':
+    case 'cut_end':
+      return raw({ intent: s.do, number: s.value })
+    case 'keep_matching':
+      return raw({ intent: 'keep_only', text: text || s.match })
+    case 'best_first':
+      return [{ kind: 'bestFirst' }]
+    case 'look': {
+      const look = wordIn(text, LOOK_IDS)
+      if (look) return raw({ intent: look, number: s.value ?? 1 })
+      // "look: warm" is a picture setting, and any other name is a filter.
+      const set = SETTING_WORDS.find(([re]) => re.test(text))
+      const clips = s.clips ? { clips: s.clips } : {}
+      if (set)
+        return [{ kind: 'do', step: { do: 'adjust', text: set[1], value: set[2], ...clips } }]
+      return text ? [{ kind: 'do', step: { do: 'filter', text, ...clips } }] : []
+    }
+    case 'captions': {
+      const color = s.color ?? (colorOf(text) ? text : undefined)
+      const style = {
+        ...(color ? { color } : {}),
+        ...(s.value ? { value: s.value } : {}),
+        ...(s.place ? { place: s.place } : {}),
+        ...(text && !color ? { text } : {}),
+      }
+      return [
+        { kind: 'edit', action: { op: 'captions' } },
+        // "Yellow captions at the bottom": made first, then styled.
+        ...(Object.keys(style).length
+          ? [{ kind: 'do', step: { do: 'style_captions', ...style } } as ChatIntent]
+          : []),
+      ]
+    }
+    case 'fillers':
+    case 'beats':
+      return [{ kind: 'edit', action: { op: s.do } }]
+    case 'clean_voice':
+      return [{ kind: 'edit', action: { op: 'voice' } }]
+    case 'silences':
+    case 'translate':
+      return normalizeActions([{ op: s.do, text }]).map((action) => ({ kind: 'edit', action }))
+    case 'music': {
+      const mood = wordIn(text, MusicMood.options)
+      const query = text.trim().toLowerCase() === mood ? '' : text.trim()
+      return [{ kind: 'music', ...(mood ? { mood } : {}), ...(query ? { query } : {}) }]
+    }
+    case 'music_duck':
+      return [{ kind: 'musicSet', setting: /off|no/i.test(text) ? 'noDuck' : 'duck' }]
+    case 'auto_edit': {
+      const style = wordIn<EditStyleId>(text, EDIT_STYLE_IDS)
+      return [
+        {
+          kind: 'autoEdit',
+          ...(style ? { style } : {}),
+          ...(s.value && s.value >= 1 ? { seconds: Math.min(180, s.value) } : {}),
+        },
+      ]
+    }
+    case 'undo':
+      return [
+        {
+          kind: 'undo',
+          ...(s.match ? { match: s.match } : {}),
+          ...(s.value && s.value > 1 ? { count: Math.min(10, Math.round(s.value)) } : {}),
+        },
+      ]
+    case 'redo':
+    case 'revert':
+      return [{ kind: s.do }]
+    default:
+      return [{ kind: 'do', step: s }]
+  }
+}
+
+/** Several style steps for one text are one; what was said first counts. */
+const oneStylePerText = (steps: readonly EditStep[]): EditStep[] => {
+  const out: EditStep[] = []
+  for (const s of steps) {
+    const i = out.findIndex((o) => o.do === 'style_text' && s.do === o.do && o.match === s.match)
+    if (i < 0) out.push(s)
+    else out[i] = { ...s, ...out[i]! }
+  }
+  return out
+}
+
+/** Steps that only make sense once: a small model sometimes lists every setting of one. */
+const ONCE: ReadonlySet<string> = new Set(['silences', 'captions', 'translate', 'auto_edit'])
+const once = (steps: readonly EditStep[]): EditStep[] =>
+  steps.filter((s, i) => !ONCE.has(s.do) || steps.findIndex((o) => o.do === s.do) === i)
+
+/** "Yellow subtitles" planned as a text without words: they are the captions. */
+const subtitlesAreCaptions = (steps: readonly EditStep[], request: string): EditStep[] =>
+  /\b(sub(title)?s?|captions?)\b/i.test(request)
+    ? steps.map((s) =>
+        s.do === 'add_text' && !s.text?.trim()
+          ? {
+              do: 'captions',
+              ...(s.color ? { color: s.color } : {}),
+              ...(s.value ? { value: s.value } : {}),
+              ...(s.place ? { place: s.place } : {}),
+            }
+          : s,
+      )
+    : [...steps]
+
+/**
+ * "Total 9 sec" planned as "cut 3.6 s off the end" drops shots nobody gave up. Unless they
+ * asked for something to come off, the cut is the length it leads to.
+ */
+const totalsAreLengths = (
+  steps: readonly EditStep[],
+  request: string,
+  seconds: number,
+): EditStep[] => {
+  const cut = steps.find((s) => s.do === 'cut_end' || s.do === 'cut_start')
+  const asksCut =
+    /\b(cut|cuts|trim|chop|clip off|off|lose|drop|remove|delete|skip|last|first|start|end|ending|intro|outro|beginning)\b/i
+  const total =
+    /(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\s*(?:total|in total|long|overall)\b|\b(?:total|overall|length)\D{0,8}(\d+(?:\.\d+)?)/i
+  const said = total.exec(request)
+  const want = said ? Number(said[1] ?? said[2]) : NaN
+  if (!cut?.value || seconds <= 0) return [...steps]
+  const leads = Math.round((seconds - cut.value) * 10) / 10
+  const same = Number.isFinite(want) && Math.abs(want - leads) < 0.6
+  if (leads <= 0 || (!same && (Number.isFinite(want) || asksCut.test(request)))) return [...steps]
+  if (steps.some((s) => s.do === 'length')) return steps.filter((s) => s !== cut)
+  return steps.map((s) =>
+    s === cut ? { do: 'length', value: same ? want : leads, text: 'exact' } : s,
+  )
+}
+
+/**
+ * The plan as chat intents, in order. The last length asked for is the one that counts.
+ * `request`: what the creator typed, and `seconds`: how long the reel is, for steps that miss
+ * what was said.
+ */
+export function planIntents(steps: readonly EditStep[], request = '', seconds = 0): ChatIntent[] {
+  const all = oneStylePerText(
+    once(
+      totalsAreLengths(subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request), request, seconds),
+    ),
+  ).flatMap(toIntents)
+  const fit = all.findLast((i) => i.kind === 'fit')
+  return all.filter((i) => i.kind !== 'fit' || i === fit)
+}
+
+const SECONDS = String.raw`\d+(?:\.\d+)? ?(?:s|secs?|seconds?)`
+/** Whole requests with one possible meaning, whatever is on the reel. */
+const PLAIN: readonly RegExp[] = [
+  /^(undo|undo (that|it|this|the last (change|one|edit))|go back|redo|redo (that|it)|start over|revert( everything)?)$/,
+  new RegExp(
+    `^(?:make (?:it|this)|cut (?:it|this)(?: down)? to|edit (?:it|this) (?:to|under)|get (?:it|this) (?:to|under)|keep it under|under|below|max)? ?(?:under |below |exactly |about )?${SECONDS}(?: long)?$`,
+  ),
+  /^(add |turn on |put )?(captions|subtitles)$/,
+  /^(remove|delete|cut|cut out) (the |all )?(silences?|pauses|filler words|fillers|ums)$/,
+  /^(make (it|this) )?(a bit |a lot |much )?(brighter|darker)$/,
+  /^(make (it|this) )?(more |less )?(cinematic|energetic|calm|vintage)$/,
+  /^(remove|delete|no) (the )?music$/,
+  /^(make the |turn the )?music (louder|quieter|up|down)$/,
+  /^(bigger|smaller) (captions|subtitles)$/,
+  /^(sync|cut)( the cuts| it)? (to|on) the (beat|beats|music)$/,
+  /^(more|less)$/,
+]
+
+/** True for a short request the keywords read with certainty ("10 s", "undo", "brighter"). */
+export function isPlainAsk(text: string, keywords: readonly ChatIntent[]): boolean {
+  if (keywords.length !== 1) return false
+  const q = normalizeRequest(text)
+    .replace(/\b(please|pls|plz|thanks|thank you|hey|ok|okay|just|now)\b/g, ' ')
+    .replace(/^ *(can|could|would) (you|u) /, '')
+    .replace(/[^a-z0-9. ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.$/, '')
+  return PLAIN.some((r) => r.test(q))
+}

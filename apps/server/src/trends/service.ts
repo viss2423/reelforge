@@ -52,7 +52,7 @@ import { applyLifecycle, type LiveSignal } from './lifecycle.ts'
 import type { LlmPort } from './llm-port.ts'
 import { buildLivePack, type LiveCollection, type NewItems } from './livepack.ts'
 import { publishLivePack, type Exec, type PublishResult } from './publish.ts'
-import { withPlatforms } from './platform-mix.ts'
+import { reelFirst, withPlatforms } from './platform-mix.ts'
 import { rankItems } from './rank.ts'
 import { applyScreen, pruneScreen, screenSignals, type ScreenCache } from './screen.ts'
 import { SnapshotStore } from './snapshots.ts'
@@ -69,6 +69,9 @@ import {
   type TrendSignal,
   type TrendSource,
 } from './types.ts'
+
+/** Trending sounds shown. */
+const SOUNDS = 40
 
 export interface TrendsConfig {
   enabled: boolean
@@ -1310,9 +1313,16 @@ export class TrendsService {
     return this.#o.config.soundPreview === true
   }
 
+  /** The top sounds, what reels use first. */
+  #sounds(signals: readonly LiveSignal[], n: number) {
+    return reelFirst(signals.filter((x) => x.kind === 'sound'))
+      .slice(0, n)
+      .flatMap((x) => soundsOf([x], 1))
+  }
+
   /** Today's trending sounds as profiles for trend-matched music (best first). */
   soundProfiles(n = 8): TrendSoundProfile[] {
-    return soundsOf(this.#state.signals, n).map(soundProfile)
+    return this.#sounds(this.#state.signals, n).map(soundProfile)
   }
 
   /** Source credits to show next to the data (some sources' terms require them). */
@@ -1378,10 +1388,7 @@ export class TrendsService {
           )
         : [],
     )
-    const soundSignals = withPlatforms(
-      pool.filter((x) => x.kind === 'sound'),
-      12,
-    )
+    const soundSignals = withPlatforms(reelFirst(pool.filter((x) => x.kind === 'sound')), SOUNDS)
     const nicheHashtags = niche ? new Set(ranked('hashtag').map((x) => x.text)) : undefined
     return {
       enabled: this.#o.config.enabled,
@@ -1419,7 +1426,7 @@ export class TrendsService {
       ),
       formats: ranked('format').slice(0, 10).map(wire),
       aesthetics: ranked('aesthetic').slice(0, 10).map(wire),
-      sounds: soundsOf(soundSignals, 12).map((x) => {
+      sounds: this.#sounds(soundSignals, SOUNDS).map((x) => {
         const sig = soundSignals.find((y) => normalize(y.text) === normalize(x.title))
         return {
           ...x,

@@ -3,13 +3,12 @@
  *
  * | kind      | payload                                            | result          |
  * | --------- | -------------------------------------------------- | --------------- |
- * | assistant | { request, context: { duration, hasCaptions, … } } | EditPlanResult  |
- * | assistant | { request, mode: 'chat', context }                 | ChatPlanResult  |
+ * | assistant | { request, reel, history?, filters?, effects? … }  | DirectorPlan    |
  * | translate | { phrases[], language, from? }                     | TranslateResult |
  * | shorts    | { assetId, target, count, start?, end?, useLlm? }  | ShortsResult    |
  *
- * `assistant` and `shorts` work without the model (keyword parser / heuristic ranking);
- * `translate` needs it.
+ * `shorts` works without the model (heuristic ranking); the others need it (without one the
+ * chat reads plain requests by keywords in the browser).
  */
 import { LANGUAGES } from '@reelforge/core'
 import { z } from 'zod'
@@ -18,8 +17,7 @@ import type { LlmResolver } from '../llm/jobs.ts'
 import { LlmUnavailableError, waitForModel } from '../llm/types.ts'
 import { assetVisualStats } from '../llm/visual.ts'
 import { parsePayload } from '../payloads.ts'
-import { planChat } from './chat.ts'
-import { planEdit } from './plan.ts'
+import { direct } from './director.ts'
 import { computeShorts } from './shorts.ts'
 import { translatePhrases } from './translate.ts'
 
@@ -27,26 +25,24 @@ const AssetId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'invalid assetId')
 const Us = z.number().int().nonnegative()
 const Language = z.string().refine((l) => l in LANGUAGES, 'unsupported language')
 
-export const AssistantPayloadSchema = z.object({
-  request: z.string().trim().min(1).max(300),
-  context: z
-    .object({
-      duration: Us.default(0),
-      hasCaptions: z.boolean().default(false),
-      hasMusic: z.boolean().default(false),
-      language: z.string().max(10).optional(),
-      clips: z.number().int().nonnegative().max(5000).default(0),
-      previous: z.string().max(300).optional(),
-      /** Chat: the words of the texts on the reel (edit the existing one, not add another). */
-      texts: z.array(z.string().max(200)).max(20).optional(),
-      /** Chat: main-track position (1 = first) of the clip selected in the timeline. */
-      selected: z.number().int().min(1).max(5000).optional(),
-    })
-    .default({ duration: 0, hasCaptions: false, hasMusic: false, clips: 0 }),
-  useLlm: z.boolean().optional(),
-  /** `chat`: reel-chat intents (looks, clip asks, follow-ups) instead of edit operations. */
-  mode: z.enum(['edit', 'chat']).default('edit'),
+const Names = z.array(z.string().max(60)).max(60).optional()
+/** The chat: the request, the reel in words (core `describeReel`) and the earlier turns. */
+export const DirectPayloadSchema = z.object({
+  mode: z.literal('direct'),
+  request: z.string().trim().min(1).max(2000),
+  reel: z.string().max(9000),
+  history: z
+    .array(z.object({ you: z.string().max(2000), did: z.string().max(2000) }))
+    .max(8)
+    .optional(),
+  filters: Names,
+  effects: Names,
+  captionStyles: Names,
 })
+
+/** Longest wait for the model to load, then to write its plan (a slow laptop needs both). */
+const LOAD_MS = 45_000
+const PLAN_MS = 60_000
 
 export const TranslatePayloadSchema = z.object({
   phrases: z.array(z.string().max(400)).min(1).max(2000),
@@ -71,48 +67,24 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
     // Interactive: the creator is waiting on the answer.
     defaultPriority: 20,
     handler: async (ctx) => {
-      const o = parsePayload(AssistantPayloadSchema, ctx.payload)
-      ctx.progress(0.1, 'Reading your request')
-      const llm = o.useLlm === false ? undefined : llmOf(ctx)
-      if (o.mode === 'chat') {
-        if (llm && (await llm.available())) await waitForModel(llm, 8_000, ctx.signal)
-        const deadline = AbortSignal.timeout(9_000)
-        const chat = await planChat({
-          request: o.request,
-          context: {
-            duration: o.context.duration,
-            clips: o.context.clips,
-            hasCaptions: o.context.hasCaptions,
-            hasMusic: o.context.hasMusic,
-            ...(o.context.previous ? { previous: o.context.previous } : {}),
-            ...(o.context.texts?.length ? { texts: o.context.texts } : {}),
-            ...(o.context.selected ? { selected: o.context.selected } : {}),
-          },
-          ...(llm ? { llm } : {}),
-          signal: AbortSignal.any([ctx.signal, deadline]),
-        }).catch((err: unknown) => {
-          if (deadline.aborted && !ctx.signal.aborted)
-            throw new Error(
-              'The editing assistant is taking too long: the computer is busy. Nothing was changed. Try again in a moment.',
-            )
-          throw err
-        })
-        ctx.progress(1, `${chat.intents.length} changes`)
-        return chat
-      }
-      const result = await planEdit({
-        request: o.request,
-        context: {
-          duration: o.context.duration,
-          hasCaptions: o.context.hasCaptions,
-          hasMusic: o.context.hasMusic,
-          ...(o.context.language ? { language: o.context.language } : {}),
-        },
-        ...(llm ? { llm } : {}),
-        signal: ctx.signal,
+      const { mode: _mode, ...d } = parsePayload(DirectPayloadSchema, ctx.payload)
+      const llm = llmOf(ctx)
+      if (!(await llm.available())) throw new LlmUnavailableError()
+      ctx.progress(0.1, 'Looking at your reel')
+      await waitForModel(llm, LOAD_MS, ctx.signal)
+      ctx.progress(0.3, 'Planning the edit')
+      const deadline = AbortSignal.timeout(PLAN_MS)
+      const plan = await direct(
+        llm,
+        d as Parameters<typeof direct>[1],
+        AbortSignal.any([ctx.signal, deadline]),
+      ).catch((err: unknown) => {
+        if (deadline.aborted && !ctx.signal.aborted)
+          throw new Error('The computer is busy, so the answer took too long. Nothing was changed.')
+        throw err
       })
-      ctx.progress(1, `${result.actions.length} steps`)
-      return result
+      ctx.progress(1, `${plan.steps.length} steps`)
+      return plan
     },
   },
   {
