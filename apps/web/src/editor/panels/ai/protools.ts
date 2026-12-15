@@ -21,6 +21,7 @@ import {
   cutOnBeat,
   fitShotsTo,
   reelLength,
+  textClips,
   editNeedsModel,
   parseEditRequest,
   punchKeyframes,
@@ -714,6 +715,11 @@ export const prepareSteps = async (
       }
       case 'hook': {
         let title: string | undefined
+        const said = textClips(p)
+          .map((c) => c.text.trim())
+          .filter(Boolean)
+          .join('. ')
+          .slice(0, 160)
         if (o.llm) {
           const [job] = await runJobs(
             ctx.jobs,
@@ -724,6 +730,8 @@ export const prepareSteps = async (
                 payload: {
                   assetIds: distinct(speechClips(p, store)),
                   language: p.captions?.language ?? 'auto',
+                  // What the reel already says is all there is to go by without speech.
+                  ...(said ? { topic: said } : {}),
                 },
               },
             ],

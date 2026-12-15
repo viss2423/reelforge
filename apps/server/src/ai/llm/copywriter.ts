@@ -175,7 +175,11 @@ export const parseCopy = (
   ctx: { topic?: string | undefined; vibe?: string | undefined } = {},
 ): Pick<CopyResult, 'hooks' | 'caption' | 'hashtags' | 'lines' | 'ending'> => {
   const a = Answer.parse(json)
-  const hooks = [...new Set(a.hooks.map(cleanHook).filter((h) => h.length >= 3))]
+  const written = [...new Set(a.hooks.map(cleanHook).filter((h) => h.length >= 3))]
+  // "wait" alone says nothing: a line of two words or more comes first. (Scripts without
+  // spaces, like Japanese, are one "word" at any length.)
+  const says = (h: string) => h.includes(' ') || h.length >= 12 || /[\u0250-\uffff]/.test(h)
+  const hooks = written.some(says) ? written.filter(says) : written
   if (!hooks.length) throw new Error('The AI wrote no usable hook text')
   const lower = new Set(hooks.map((h) => h.toLowerCase()))
   const lines = [...new Set((a.lines ?? []).map(cleanHook))]
