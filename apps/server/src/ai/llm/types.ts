@@ -52,6 +52,22 @@ export interface LlmPort {
   warm?(signal?: AbortSignal): Promise<boolean>
 }
 
+/**
+ * Waits for the model to be loaded, at most `ms`: the time a request allows for its answer
+ * then starts with a model that can answer. The load goes on when the wait ends first, so the
+ * next request finds it ready. Never throws, except when `signal` aborts.
+ */
+export const waitForModel = async (
+  llm: LlmPort,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (!llm.warm) return
+  const limit = AbortSignal.timeout(ms)
+  await llm.warm(signal ? AbortSignal.any([signal, limit]) : limit).catch(() => undefined)
+  signal?.throwIfAborted()
+}
+
 /** Thrown when no runtime or model is installed; callers turn it into a clear UI message. */
 export class LlmUnavailableError extends Error {
   constructor(

@@ -22,6 +22,7 @@ import {
   Square,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { api } from '@/api/index.ts'
 import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -284,6 +285,10 @@ export function ReelChat() {
   useEffect(() => {
     if (projectId) void loadChat(projectId)
   }, [projectId])
+  // Loads the model while the creator types, so the first free-form request does not wait.
+  useEffect(() => {
+    if (llm) void api.warmAi()
+  }, [llm])
   // Keep the newest message in view.
   useLayoutEffect(() => {
     const el = list.current
