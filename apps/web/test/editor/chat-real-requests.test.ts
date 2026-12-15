@@ -29,7 +29,9 @@ const song = (id: string) =>
 
 let store: EditorStoreApi
 let deps: ChatDeps
-const createJob = vi.fn(() => Promise.reject(new Error('the model must not be needed')))
+const createJob = vi.fn<() => Promise<never>>(() =>
+  Promise.reject(new Error('the model must not be needed')),
+)
 
 const setup = (withMusic: boolean, reachable = true) => {
   resetChatForTests()
