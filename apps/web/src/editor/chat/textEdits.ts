@@ -5,6 +5,7 @@
  */
 import {
   describePlaced,
+  HOOK_WINDOW,
   moveTextInTime,
   OpError,
   origin,
@@ -18,6 +19,7 @@ import {
   type ChatIntent,
   type Project,
   type ReelFacts,
+  type TextClip,
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import { catalog } from '../panels/model/catalog.ts'
@@ -42,6 +44,14 @@ export const reelFacts = (p: Project, assets: Readonly<Record<string, Asset>>): 
     music: musicClips(p).length > 0,
     speech: main.some((c) => isVideo(c) && !c.audio.muted && assets[c.assetId]?.hasAudio !== false),
   }
+}
+
+/** The texts "the title" / "the titles" mean: one title is the opening text, not the end card. */
+export const titlesFor = (d: Project, request: string): TextClip[] => {
+  const all = textsMatching(d)
+  if (!/\b(title|heading|headline|hook)\b/i.test(request)) return all
+  const opening = all.find((c) => c.start < HOOK_WINDOW) ?? all[0]
+  return opening ? [opening] : []
 }
 
 /**

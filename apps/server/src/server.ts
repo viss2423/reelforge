@@ -22,7 +22,7 @@ import { backfillSubjects } from './media/jobs.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
 import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/interfaces.ts'
-import { configureMusic } from './music/index.ts'
+import { configureMusic, musicServiceFor } from './music/index.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
 import { detectTailscale } from './net/tailscale.ts'
@@ -49,6 +49,9 @@ const listen = async (app: FastifyInstance, port: number, host: string): Promise
 }
 
 const ENCODER_CACHE_KEY = 'toolchain.encoders'
+/** The song library is filled once the app has settled, then daily. */
+const STOCK_DELAY_MS = 60_000
+const DAY_MS = 24 * 3_600_000
 const MAINTENANCE_INTERVAL_MS = 3_600_000
 const INTERFACE_POLL_MS = 30_000
 
@@ -203,6 +206,28 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     maintenanceTimer.unref()
     cleanup.push(() => clearInterval(maintenanceTimer))
     maintain()
+
+    // Songs of every mood on the host, so a request for music is not a web search.
+    if (config.musicOnline && opts.scheduleTrends !== false && process.env.NODE_ENV !== 'test') {
+      const stopped = new AbortController()
+      const stock = (): void => {
+        musicServiceFor(paths, tools)
+          .stock(stopped.signal)
+          .then(
+            (added) => added && log.info({ added }, 'songs stocked'),
+            (err: unknown) => stopped.signal.aborted || log.warn({ err }, 'stocking songs failed'),
+          )
+      }
+      const first = setTimeout(stock, STOCK_DELAY_MS)
+      const daily = setInterval(stock, DAY_MS)
+      first.unref()
+      daily.unref()
+      cleanup.push(() => {
+        clearTimeout(first)
+        clearInterval(daily)
+        stopped.abort()
+      })
+    }
 
     const uploads = new Uploads({ store, paths, maxUploadBytes: config.maxUploadBytes })
     const auth = new AuthService(store, { fixedCode: config.testPairCode })

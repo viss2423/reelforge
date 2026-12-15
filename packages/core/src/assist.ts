@@ -182,6 +182,15 @@ export const keepsEveryShot = (text: string): boolean =>
 /** A normalized request without the asks to keep every shot (they narrow a length, no more). */
 export const withoutKeepAll = (q: string): string => q.replace(KEEP_ALL, ' ')
 
+/**
+ * Whether a length is the most the reel may be ("under 10 s", "fit it in 5 seconds") rather
+ * than the length to have ("make it 12 seconds"), which also makes a shorter reel longer.
+ */
+export const asksLimit = (text: string): boolean =>
+  /\b(under|below|less than|within|in|max|maximum|at most|no more than|no longer than|up to|shorter|only|fit|fits|cut|shorten|trim|keep)\b/.test(
+    normalizeRequest(text),
+  )
+
 /** Seconds named in a request ("15 s", "20 seconds", "1 min", "half a minute"). */
 const secondsIn = (q: string): number | undefined => {
   // "Below 15 seconds, under 10 would be ideal": the tighter limit meets both.

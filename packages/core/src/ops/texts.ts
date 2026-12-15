@@ -12,7 +12,7 @@ import type { Asset, Clip, Project, TextClip, TextStyle, Us } from '../schema.ts
 import { fitMusicToPicture } from './autoedit.ts'
 import { OpError, clamp } from './errors.ts'
 import { reelLength } from './music.ts'
-import { AUTO_TEXT_PREFIX, origin } from './origin.ts'
+import { AUTO_TEXT_PREFIX, isGenerated, origin } from './origin.ts'
 import { mainTrackLayout, minClipDuration, pruneEmptyTracks } from './project.ts'
 import { sliceInPlace } from './slice.ts'
 
@@ -282,6 +282,49 @@ export function keepToPicture(
     fitOverlaysToReel(p, before)
   }
   trimToPicture(p)
+}
+
+/**
+ * After an edit by hand changed the length of the picture (a trim, a transition taken off,
+ * a photo added): a song that ran to the old end runs to the new one, and a generated end
+ * card stays at the end. `prev` is the project before the edit. Anything the edit itself
+ * changed, and a song or text that did not reach the old end, is the creator's choice and
+ * stays.
+ */
+export function followPicture(
+  p: Project,
+  prev: Project,
+  assets: Readonly<Record<string, Asset>>,
+): void {
+  const before = reelLength(prev)
+  const after = reelLength(p)
+  if (before <= 0 || after <= 0 || before === after) return
+  const near = minClipDuration(p.settings.fps) * 2
+  const old = new Map(prev.tracks.flatMap((t) => t.clips).map((c) => [c.id, c]))
+  const untouched = (c: Clip) => {
+    const o = old.get(c.id)
+    return !!o && o.start === c.start && o.duration === c.duration
+  }
+  const atEnd = (c: Clip) => Math.abs(c.start + c.duration - before) <= near
+  let song = false
+  for (const t of p.tracks) {
+    if (t.locked) continue
+    if (t.kind === 'audio')
+      song ||= t.clips.some(
+        (c) =>
+          c.type === 'audio' && c.role === 'music' && c.start === 0 && untouched(c) && atEnd(c),
+      )
+    if (t.kind !== 'text') continue
+    for (const c of t.clips) {
+      if (c.type !== 'text' || !isGenerated(c) || !untouched(c) || !atEnd(c)) continue
+      const start = Math.max(0, after - c.duration)
+      if (t.clips.some((o) => o !== c && overlaps(o, start, start + c.duration))) continue
+      c.start = start
+      c.duration = Math.min(c.duration, after)
+    }
+    t.clips.sort((a, b) => a.start - b.start)
+  }
+  if (song) fitMusicToPicture(p, assets)
 }
 
 /**
