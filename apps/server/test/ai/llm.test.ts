@@ -74,7 +74,12 @@ import {
   type SourceInput,
 } from '../../src/ai/llm/segments.ts'
 import { spriteStats } from '../../src/ai/llm/visual.ts'
-import { LlmUnavailableError, type LlmPort, type LlmRequest } from '../../src/ai/llm/types.ts'
+import {
+  LlmUnavailableError,
+  waitForModel,
+  type LlmPort,
+  type LlmRequest,
+} from '../../src/ai/llm/types.ts'
 import { EVAL_SET, toWords } from './fixtures/llm-transcripts.ts'
 import { makeAsset, makeContext, makePaths, makeTempDir, MemoryStore } from './helpers.ts'
 
@@ -261,17 +266,26 @@ interface FakeChild extends EventEmitter {
 
 /** A fake llama-server: a child that "listens" on the port in its argv until killed. */
 const fakeRuntime = (
-  opts: { failGpu?: boolean; failMtp?: boolean; delayMs?: number; crashes?: number } = {},
+  opts: {
+    failGpu?: boolean
+    failMtp?: boolean
+    delayMs?: number
+    crashes?: number
+    /** Time the model takes to load. */
+    loadMs?: number
+  } = {},
 ) => {
   let crashes = opts.crashes ?? 0
   const live = new Map<number, FakeChild>()
   const spawned: string[][] = []
+  const born = new Map<number, number>()
   const requests: Array<{ url: string; body?: unknown }> = []
   let active = 0
   let maxActive = 0
   const spawnServer = (_exe: string, args: string[]): ChildProcess => {
     spawned.push(args)
     const port = Number(args[args.indexOf('--port') + 1])
+    born.set(port, performance.now())
     const child = Object.assign(new EventEmitter(), {
       pid: undefined,
       exitCode: null as number | null,
@@ -298,7 +312,10 @@ const fakeRuntime = (
     const url = String(input)
     const port = Number(new URL(url).port)
     if (!live.has(port)) throw new Error('ECONNREFUSED')
-    if (url.endsWith('/health')) return new Response('{"status":"ok"}', { status: 200 })
+    if (url.endsWith('/health'))
+      return performance.now() - (born.get(port) ?? 0) < (opts.loadMs ?? 0)
+        ? new Response('{"status":"loading model"}', { status: 503 })
+        : new Response('{"status":"ok"}', { status: 200 })
     const body = JSON.parse(init?.body as string) as Record<string, unknown>
     requests.push({ url, body })
     if (crashes > 0) {
@@ -477,6 +494,51 @@ describe('createLlm', () => {
     await expect(llm.complete({ prompt: 'x', signal: ac.signal })).rejects.toThrow(/abort/i)
     expect(rt.spawned).toHaveLength(0)
     await llm.unload()
+  })
+
+  it('keeps loading the model when the request that started it runs out of time', async () => {
+    const rt = fakeRuntime({ loadMs: 400 })
+    const llm = createLlm({ paths: llmPaths(), install, ...rt })
+    await expect(
+      llm.complete({ prompt: 'x', signal: AbortSignal.timeout(50) }),
+    ).rejects.toBeDefined()
+    expect(rt.live.size).toBe(1)
+    // The next request joins the same load instead of starting over.
+    expect((await llm.complete({ prompt: 'y' })).text).toBe('hello')
+    expect(rt.spawned).toHaveLength(1)
+    await llm.unload()
+  })
+
+  it('unloads a model nobody came back for, and stops a load on unload', async () => {
+    const rt = fakeRuntime({ loadMs: 300 })
+    const llm = createLlm({ paths: llmPaths(), install, ...rt, idleMs: 30 })
+    await llm.complete({ prompt: 'x', signal: AbortSignal.timeout(20) }).catch(() => undefined)
+    expect(rt.live.size).toBe(1)
+    await vi.waitFor(() => expect(rt.live.size).toBe(0), { timeout: 3000 })
+
+    await llm.complete({ prompt: 'x', signal: AbortSignal.timeout(20) }).catch(() => undefined)
+    await llm.unload()
+    expect(rt.live.size).toBe(0)
+    // Stopped on purpose: not taken for a broken GPU.
+    await llm.complete({ prompt: 'y' })
+    expect((await llm.info())?.backend).toBe('vulkan')
+    await llm.unload()
+  })
+
+  it('gives the answer its full time after a slow load', async () => {
+    const rt = fakeRuntime({ loadMs: 300 })
+    const llm = createLlm({ paths: llmPaths(), install, ...rt })
+    await waitForModel(llm, 5000)
+    expect((await llm.info())?.loaded).toBe(true)
+    await llm.unload()
+    const slow = createLlm({ paths: llmPaths(), install, ...fakeRuntime({ loadMs: 2000 }) })
+    const started = performance.now()
+    await waitForModel(slow, 50)
+    expect(performance.now() - started).toBeLessThan(1000)
+    await expect(
+      waitForModel(slow, 5000, AbortSignal.abort(new Error('Creator stopped'))),
+    ).rejects.toThrow('Creator stopped')
+    await slow.unload()
   })
 
   it('retries without MTP (still on the GPU) when the speculative instance fails', async () => {
@@ -815,12 +877,21 @@ describe('highlights', () => {
         ranker: 'heuristic',
         variants: plain.variants,
       })
-      expect(timeout).toHaveBeenCalledWith(8_000)
+      expect(timeout).toHaveBeenCalledWith(20_000)
       const cancelled = { ...options, llm, signal: AbortSignal.abort(new Error('Creator stopped')) }
       await expect(computeHighlights(cancelled)).rejects.toThrow('Creator stopped')
     } finally {
       timeout.mockRestore()
     }
+  })
+
+  it('puts no one-word hook on a reel when a real line was written', () => {
+    const rest = { caption: 'A caption.', hashtags: ['a1', 'b2', 'c3', 'd4', 'e5'] }
+    expect(parseCopy({ hooks: ['wait', 'he did it again'], ...rest }).hooks).toEqual([
+      'he did it again',
+    ])
+    expect(parseCopy({ hooks: ['wait'], ...rest }).hooks).toEqual(['wait'])
+    expect(parseCopy({ hooks: ['待って', 'wait'], ...rest }).hooks).toEqual(['待って'])
   })
 
   it('runs heuristically without an LLM and with one when available', async () => {
@@ -1003,7 +1074,7 @@ describe('LLM jobs', () => {
         return {
           text: '',
           json: {
-            hooks: ['One', 'Two two', 'Three'],
+            hooks: ['One one', 'Two two', 'Three three'],
             caption: 'Cap tion',
             hashtags: ['#pasta', 'food'],
           },
@@ -1060,7 +1131,7 @@ describe('LLM jobs', () => {
   it('copywriter and emphasis need the LLM and return cleaned output', async () => {
     const copyCtx = makeContext('copywriter', { assetIds: ['v1'], language: 'en' }, paths, store)
     expect(await jobs(true).copywriter!.handler(copyCtx)).toMatchObject({
-      hooks: ['One', 'Two two', 'Three'],
+      hooks: ['One one', 'Two two', 'Three three'],
       hashtags: ['#pasta', '#food', '#reels', '#reelsinstagram', '#explore'],
     })
     await expect(jobs(false).copywriter!.handler(copyCtx)).rejects.toBeInstanceOf(

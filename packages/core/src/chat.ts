@@ -9,6 +9,8 @@ import { z } from 'zod'
 import {
   EDIT_OPS,
   isLocalizedCaptionCommand,
+  keepsEveryShot,
+  withoutKeepAll,
   MAX_EDIT_ACTIONS,
   normalizeActions,
   parseEditRequest,
@@ -417,7 +419,13 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
         default:
           if (isEditOp(name)) {
             const [action] = normalizeActions([
-              { op: name, number: num, text, ...(o.relative === true ? { relative: true } : {}) },
+              {
+                op: name,
+                number: num,
+                text,
+                ...(o.relative === true ? { relative: true } : {}),
+                ...(o.keepAll === true ? { keepAll: true } : {}),
+              },
             ])
             if (action) i = { kind: 'edit', action }
           }
@@ -785,6 +793,12 @@ const complaint = (words: string): RegExp =>
 
 /** A word for the music track. */
 const MUSIC_WORD = /\b(music|song|track|soundtrack|tune|bgm|audio track)\b/
+/** Music asked for with none named ("add music", "I need a good song", "put some music"). */
+const ADD_MUSIC =
+  /\b(add|get|give me|need|want|include|find|pick|choose|put)( (me|us|some|a|any|good|nice|cool|background|trending|trendy|popular|more))* (music|song|track|soundtrack|bgm|tune)\b/
+const NO_MUSIC = /\b(don'?t|do not|no|without|never)\b/
+/** A clause that names a length ("under 5 seconds"): an ask of its own. */
+const NAMES_SECONDS = /\b\d+(\.\d+)? ?(s|secs?|seconds?|mins?|minutes?)\b/
 /** A clause that is an ask of its own (an editing verb), not a description of something. */
 const OWN_ASK =
   /\b(make|add|put|cut|remove|trim|sync|turn|speed|slow|mute|move|translate|zoom|get rid|take|use|give|brighten|darken|delete|drop|shorten|caption|subtitle)\b/
@@ -819,7 +833,8 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
               : undefined
     const plainMusic =
       /\b(change|switch|swap|replace|different|another|new|better|other)\b/.test(q) ||
-      /\b(sucks|bad|boring|wrong|doesn'?t fit|instead)\b/.test(q)
+      /\b(sucks|bad|boring|wrong|doesn'?t fit|instead)\b/.test(q) ||
+      q.split(CLAUSES).some((c) => ADD_MUSIC.test(c) && !NO_MUSIC.test(c))
     const mood = moodWord ?? synonym
     if (plainMusic || mood) {
       raw.push({ intent: 'music', text: mood ?? '' })
@@ -827,7 +842,7 @@ const styleIntents = (q: string): { raw: Array<Record<string, unknown>>; rest: s
       // as usual; a clause that only describes the track ("…something more chill") is not.
       const others = q
         .split(CLAUSES)
-        .filter((c) => !MUSIC_WORD.test(c) && OWN_ASK.test(c))
+        .filter((c) => !MUSIC_WORD.test(c) && (OWN_ASK.test(c) || NAMES_SECONDS.test(c)))
         .join(', ')
       if (!others.trim()) return { raw, rest: '' }
       const more = styleIntents(` ${others.trim()} `)
@@ -1088,6 +1103,24 @@ const textAsks = (text: string): { raw: Array<Record<string, unknown>>; rest: st
   return { raw, rest }
 }
 
+/** A whole clause that asks for no texts ("no texts on the reel please", "remove the title"). */
+const NO_TEXT_CLAUSE =
+  /^\s*(?:(?:please|pls|just|with|but|i want|i need|there should be) )*(?:no|without|remove|delete|get rid of|take out|lose|drop)(?: more| any| all)?(?: of)?(?: the| my| those| these)? (?:texts?|titles?|headings?|words|writing)(?: (?:at all|on|in|from)(?: (?:the|my|this) (?:reel|video|clip|pics|photos|images))?)?(?: (?:please|pls|plz|thanks))*[\s.!]*$/i
+/** Clause ends on the request as typed. */
+const TYPED_CLAUSES = /[,;]|\.\s|\b(?:and|then|also|plus)\b/i
+
+/**
+ * "Sync to the beats and no texts please": the clause about texts read by itself, so the
+ * other asks of the request are still read. A lone "no texts" is `textAsks`'s.
+ */
+const noTextClause = (text: string): { raw: Array<Record<string, unknown>>; rest: string } => {
+  if (QUOTED.test(text)) return { raw: [], rest: text }
+  const clauses = text.split(TYPED_CLAUSES).filter((c) => c.trim())
+  const left = clauses.filter((c) => !NO_TEXT_CLAUSE.test(c))
+  if (!left.length || left.length === clauses.length) return { raw: [], rest: text }
+  return { raw: [{ intent: 'remove_text', all: true }], rest: left.join(', ') }
+}
+
 const EDIT_TEXT_VERB = String.raw`(?:change|edit|update|rewrite|re-?word|replace|fix|swap|switch|redo)`
 /** "the text", "the title it added", "the hook at the start", "ur text". */
 const TEXT_REF = String.raw`(?:the |that |this |its |your |ur |my )?(?:${TEXT_NOUN}|hook)\b(?: (?:it|you|u|ai|the ai) (?:just )?(?:added|put|wrote|made|picked|chose|used|gave))?(?: (?:at|on|in) the (?:start|beginning|end|top|bottom|opening|intro|middle))?`
@@ -1272,8 +1305,10 @@ export function parseChatRequest(text: string): ChatIntent[] {
   const asked = withoutKept(text)
   // Text asks first, on the request as typed: the words to show keep their case and may
   // hold words the other parsers act on ("add text “more cinematic soon” at the end").
-  const texts = textAsks(asked)
-  const q = normalizeRequest(texts.rest)
+  const bare = noTextClause(asked)
+  const own = textAsks(bare.rest)
+  const texts = { raw: [...bare.raw, ...own.raw], rest: own.rest }
+  const q = normalizeRequest(texts.rest).replace(/\b(song|track|tune)s\b/g, '$1')
   if (!q) return respectNegations(normalizeIntents(texts.raw), text)
   const control = texts.raw.length ? undefined : controlOf(q)
   if (control) return [control]
@@ -1293,7 +1328,9 @@ export function parseChatRequest(text: string): ChatIntent[] {
     ...style.raw,
   ]
   const rest = style.rest
-  const edits = rest.trim() ? parseEditRequest(rest) : []
+  const edits = (rest.trim() ? parseEditRequest(rest) : []).map((a) =>
+    a.op === 'length' && keepsEveryShot(text) ? { ...a, keepAll: true } : a,
+  )
   const looks = new Set(raw.map((r) => r.intent))
   for (const a of edits) {
     // "Faster"/"slower" already became a mood; the speed op would double it.
@@ -1562,7 +1599,10 @@ export function chatModelReason(
       : chatModelReason(correction.rest, keywordIntents.slice(1))
   // Read as the parser read it: shorthand spelled out, typos fixed, emoji dropped, and
   // without what the creator said to leave alone ("…but don't change the song").
-  const q = ` ${normalizeRequest(withoutKept(text))} `
+  const length = keywordIntents.some((i) => i.kind === 'edit' && i.action.op === 'length')
+  const read = normalizeRequest(withoutKept(text))
+  // "…but don't cut any images" is the length's own `keepAll`.
+  const q = ` ${length ? withoutKeepAll(read) : read} `
   if (!q.trim()) return text.trim() ? 'unread' : undefined
   if (!keywordIntents.length) return 'unread'
   // Conversation control ("undo that", "more") is always exact.
@@ -1612,7 +1652,10 @@ export function chatModelReason(
     return 'complaint'
   // Many words, few intents: likely asks the keywords did not catch.
   const words = q.trim().split(' ').length
-  const clauses = q.split(/,|;|\band\b|\balso\b|\bthen\b|\bplus\b/).filter((s) => s.trim()).length
+  // A length said twice ("below 15 seconds, under 10 would be ideal") is one ask.
+  const parts = q.split(/,|;|\band\b|\balso\b|\bthen\b|\bplus\b/).filter((s) => s.trim())
+  const lengths = length ? parts.filter((s) => NAMES_SECONDS.test(s)).length : 0
+  const clauses = parts.length - Math.max(0, lengths - 1)
   if (words > 9 && keywordIntents.length < clauses) return 'long'
   return undefined
 }
@@ -1679,10 +1722,12 @@ export function addMissedAsks(model: readonly ChatIntent[], text: string): ChatI
 }
 
 /** An EditAction back to the flat `{ number, text }` form. */
-const actionArgs = (a: EditAction): { number?: number; text?: string; relative?: true } => {
+const actionArgs = (
+  a: EditAction,
+): { number?: number; text?: string; relative?: true; keepAll?: true } => {
   switch (a.op) {
     case 'length':
-      return { number: a.seconds }
+      return { number: a.seconds, ...(a.keepAll ? { keepAll: true } : {}) }
     case 'silences':
       return { text: a.pace }
     case 'zoom':

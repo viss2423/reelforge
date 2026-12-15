@@ -8,7 +8,7 @@
 import type { Us } from '@reelforge/core'
 import { z } from 'zod'
 import { buildSegments, isCta, type Segment, type SourceInput } from './segments.ts'
-import type { LlmPort } from './types.ts'
+import { waitForModel, type LlmPort } from './types.ts'
 
 export type MomentRole = 'hook' | 'value' | 'payoff'
 
@@ -336,6 +336,14 @@ export interface HighlightsInput {
   signal?: AbortSignal
 }
 
+/** Longest wait for the model to load before the footage is ranked without it. */
+const MODEL_WAIT_MS = 10_000
+/**
+ * Longest wait for its answer (about 4 s on a desktop graphics card, four times that on an
+ * integrated one): the hook is worth it.
+ */
+const ANSWER_MS = 20_000
+
 /** Segments → ranking (LLM, else heuristic) → variants. */
 export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsResult> => {
   const started = performance.now()
@@ -346,7 +354,8 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
   if (i.llm && segs.length > 1 && (await i.llm.available())) {
     const shown = promptSegments(segs)
     const maxMoments = Math.min(shown.length - 1, Math.max(3, Math.ceil(i.target / 2_000_000)))
-    const deadline = AbortSignal.timeout(8_000)
+    await waitForModel(i.llm, MODEL_WAIT_MS, i.signal)
+    const deadline = AbortSignal.timeout(ANSWER_MS)
     const signal = i.signal ? AbortSignal.any([i.signal, deadline]) : deadline
     try {
       const r = await i.llm.complete({

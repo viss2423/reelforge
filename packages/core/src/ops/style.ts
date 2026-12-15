@@ -24,9 +24,15 @@ import type {
 import { OpError, clamp } from './errors.ts'
 import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edit.ts'
 import { editMain } from './main.ts'
-import { reelLength } from './music.ts'
+import { musicBed, reelLength, setBeatMarkers, timelineGrid } from './music.ts'
 import { freezeMotion, isMoving, origin } from './origin.ts'
-import { isMediaClip, mainTrack, mainTrackLayout, minClipDuration } from './project.ts'
+import {
+  effectiveOverlap,
+  isMediaClip,
+  mainTrack,
+  mainTrackLayout,
+  minClipDuration,
+} from './project.ts'
 import { sliceInPlace } from './slice.ts'
 import { applyAutoZoom, zoomMoments } from './zoom.ts'
 
@@ -145,7 +151,10 @@ export interface StyleResult {
 
 /** Asset facts the style ops read (durations bound extensions; size gives orientation). */
 export type StyleAssets = Readonly<
-  Record<string, Pick<Asset, 'duration' | 'width' | 'height' | 'rotation' | 'name' | 'kind'>>
+  Record<
+    string,
+    Pick<Asset, 'duration' | 'width' | 'height' | 'rotation' | 'name' | 'kind' | 'beats' | 'music'>
+  >
 >
 
 const SEC = 1_000_000
@@ -280,6 +289,167 @@ export function retimeShots(
   })
   if (changed) fitMusicToReel(p, assets)
   return changed
+}
+
+/** Shortest shot when every shot must fit a short reel. */
+const MIN_FIT_SHOT: Us = 250_000
+
+/** The beats of a song in its own time, for a song whose asset does not carry them yet. */
+export interface SongBeats {
+  beats: readonly Us[]
+  downbeats?: readonly Us[]
+}
+
+/**
+ * Beat times on the timeline: the song's own (also past its current end, for a reel that
+ * grows), else the beat markers.
+ */
+const reelBeats = (p: Project, assets: StyleAssets, song?: SongBeats): Us[] => {
+  const bed = musicBed(p)
+  const own = song?.beats.length ? song.beats : bed && assets[bed.assetId]?.beats
+  const times =
+    bed && own?.length
+      ? timelineGrid(bed, own, [], true).beats
+      : p.markers.filter((m) => m.kind === 'beat').map((m) => m.t)
+  return times.filter((t) => t > 0).toSorted((x, y) => x - y)
+}
+
+/** Beat markers for the whole reel, after its length changed. */
+const refreshBeats = (p: Project, assets: StyleAssets, song?: SongBeats): void => {
+  const bed = musicBed(p)
+  if (!bed) return
+  const asset = assets[bed.assetId]
+  const beats = song?.beats.length ? song.beats : (asset?.beats ?? [])
+  setBeatMarkers(p, bed, beats, song?.downbeats ?? asset?.music?.downbeats ?? [])
+}
+
+/**
+ * Moves every cut to the beat nearest its own place in `ideal`, not to the one nearest
+ * wherever the cut before it ended up: rounding never adds up to one long shot and one
+ * flash, and the reel keeps its length. Returns how many cuts are on a beat.
+ */
+function cutsToBeats(
+  p: Project,
+  grid: readonly Us[],
+  ideal: readonly number[],
+  assets: StyleAssets,
+  min: Us,
+): number {
+  const n = ideal.length
+  let used = -1
+  let landed = 0
+  editMain(p, () => {
+    for (let k = 0; k < n; k++) {
+      const layout = mainTrackLayout(p)
+      const e = layout[k]!
+      const next = layout[k + 1]
+      const c = e.clip
+      const before = c.duration
+      const options: { want: Us; at: number; off: number }[] = []
+      for (let g = used + 1; g <= grid.length - (n - k); g++) {
+        let want = Math.round(grid[g]! - e.start)
+        // With a transition, its middle is on the beat; its length depends on the shot's.
+        if (next?.clip.transitionIn)
+          for (let r = 0; r < 3; r++)
+            want = Math.round(
+              grid[g]! -
+                e.start +
+                effectiveOverlap(next.clip.transitionIn, want, next.clip.duration) / 2,
+            )
+        if (want < Math.max(min, e.overlap)) continue
+        options.push({ want, at: g, off: Math.abs(grid[g]! - ideal[k]!) })
+        if (grid[g]! > ideal[k]!) break
+      }
+      options.sort((x, y) => x.off - y.off)
+      for (const o of options) {
+        if (o.want > before) {
+          extendClip(c, 0, o.want - before, assets[c.assetId]?.duration)
+          if (Math.abs(c.duration - o.want) > 1) {
+            // The footage ends before that beat: an earlier one.
+            if (c.duration > before) sliceInPlace(c, 0, before, true, true)
+            continue
+          }
+        } else if (o.want < before) sliceInPlace(c, 0, o.want, true, true)
+        used = o.at
+        landed++
+        break
+      }
+    }
+  })
+  return landed
+}
+
+/** Where the cuts are now (a transition counts at its middle). */
+const cutTimes = (p: Project): number[] =>
+  mainTrackLayout(p).map((e, k, all) => e.end - (all[k + 1]?.overlap ?? 0) / 2)
+
+/**
+ * The cuts of the reel moved to the beat of its music, the reel as long as it was (to the
+ * beat). Returns how many cuts are on a beat; 0 when the song has no usable beat.
+ */
+export function cutOnBeat(p: Project, assets: StyleAssets, song?: SongBeats): number {
+  const n = mainClips(p).length
+  const length = reelLength(p)
+  const grid = reelBeats(p, assets, song).filter((t) => t <= length + SEC / 4)
+  if (!n || grid.length < n || grid.at(-1)! < length * 0.85) return 0
+  const landed = cutsToBeats(p, grid, cutTimes(p), assets, minClipDuration(p.settings.fps))
+  fitMusicToReel(p, assets)
+  refreshBeats(p, assets, song)
+  return landed
+}
+
+/**
+ * Every shot kept, each shortened by the same share until the reel is at most `target`
+ * long (transitions shrink with their shots); with `fill`, a shorter reel grows to it. On a
+ * reel with beats the cuts go to the beat, never past `target`, and short photos share the
+ * time evenly. False when the shots cannot get that short.
+ */
+export function fitShotsTo(
+  p: Project,
+  target: Us,
+  assets: StyleAssets,
+  opts: { fill?: boolean; song?: SongBeats } = {},
+): boolean {
+  const min = Math.max(MIN_FIT_SHOT, minClipDuration(p.settings.fps))
+  const n = mainClips(p).length
+  if (!n || target < min) return false
+  const shrink = (goal: Us) => {
+    // Overlaps shrink with the shots, so the length is not linear in the factor.
+    for (let k = 0; k < 12 && reelLength(p) > goal; k++) {
+      const factor = goal / reelLength(p)
+      editMain(p, () => {
+        for (const c of mainClips(p)) {
+          const want = Math.max(min, Math.floor(c.duration * factor))
+          if (want < c.duration) sliceInPlace(c, 0, want, true, true)
+        }
+      })
+    }
+  }
+  if (opts.fill)
+    for (let k = 0; k < 12 && reelLength(p) < target; k++)
+      if (!retimeShots(p, Math.max(1.011, target / reelLength(p)), assets)) break
+  shrink(target)
+  if (reelLength(p) > target) return false
+  // Speech keeps its own cuts.
+  let grid = p.captions?.words.length
+    ? []
+    : reelBeats(p, assets, opts.song).filter((t) => t <= target)
+  // Known beats that stop early (an old, shorter bed) would pull the last cuts back to them.
+  if (grid.length >= n && grid.at(-1)! >= target * 0.85) {
+    const even = mainClips(p).every((c) => c.type === 'image') && target / n < 1_500_000
+    if (even) {
+      // Between the beats too when a shot is only a beat or two long, or it could not be even.
+      const step = target / grid.length
+      if (step > target / n / 3)
+        grid = grid.flatMap((t, k) => [Math.round((t + (grid[k - 1] ?? 0)) / 2), t])
+    }
+    const ideal = even ? mainClips(p).map((_, k) => (target * (k + 1)) / n) : cutTimes(p)
+    cutsToBeats(p, grid, ideal, assets, min)
+    if (reelLength(p) > target) shrink(target)
+  }
+  fitMusicToReel(p, assets)
+  if (grid.length) refreshBeats(p, assets, opts.song)
+  return true
 }
 
 /**

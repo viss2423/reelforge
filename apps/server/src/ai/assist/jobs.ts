@@ -15,7 +15,7 @@ import { LANGUAGES } from '@reelforge/core'
 import { z } from 'zod'
 import type { JobDefinition } from '../../contracts.ts'
 import type { LlmResolver } from '../llm/jobs.ts'
-import { LlmUnavailableError } from '../llm/types.ts'
+import { LlmUnavailableError, waitForModel } from '../llm/types.ts'
 import { assetVisualStats } from '../llm/visual.ts'
 import { parsePayload } from '../payloads.ts'
 import { planChat } from './chat.ts'
@@ -75,7 +75,8 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
       ctx.progress(0.1, 'Reading your request')
       const llm = o.useLlm === false ? undefined : llmOf(ctx)
       if (o.mode === 'chat') {
-        const deadline = AbortSignal.timeout(10_000)
+        if (llm && (await llm.available())) await waitForModel(llm, 8_000, ctx.signal)
+        const deadline = AbortSignal.timeout(9_000)
         const chat = await planChat({
           request: o.request,
           context: {
@@ -92,7 +93,7 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
         }).catch((err: unknown) => {
           if (deadline.aborted && !ctx.signal.aborted)
             throw new Error(
-              'The editing assistant is taking too long. Try a shorter, specific edit.',
+              'The editing assistant is taking too long: the computer is busy. Nothing was changed. Try again in a moment.',
             )
           throw err
         })
