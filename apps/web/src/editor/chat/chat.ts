@@ -297,6 +297,9 @@ export interface SendOptions {
   packs?: Packs
 }
 
+/** The host allows 8 s for the model to load and 9 s for it to answer. */
+const CHAT_TIMEOUT_MS = 18_000
+
 type Recipe = (d: Project, changes: string[]) => void
 
 /** Sends one chat message and applies the edit it asks for. */
@@ -334,7 +337,7 @@ export const sendChat = async (
           : message(
               'assistant',
               err instanceof DOMException && err.name === 'TimeoutError'
-                ? 'The editing assistant is taking too long. Try a shorter, specific edit.'
+                ? 'The editing assistant is taking too long: the computer is busy. Nothing was changed. Try again in a moment.'
                 : describeError(err),
               { error: true },
             )
@@ -443,7 +446,7 @@ const runTurn = async (
         },
       ],
       {
-        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(12_000)]),
+        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(CHAT_TIMEOUT_MS)]),
         onProgress: (v) => ctx.report(0.05 + 0.15 * v, 'Thinking'),
       },
     ).then(
