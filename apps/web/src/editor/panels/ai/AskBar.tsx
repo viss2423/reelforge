@@ -79,7 +79,10 @@ export function AskBar({ onRoute }: { onRoute: (id: MagicToolId | 'autoedit') =>
     const text = request.trim()
     if (!text) return
     // Requests for tools that are not editing steps (reframe, background, music…) open the tool.
-    if (!parseEditRequest(text).length) {
+    // So do requests that hold more than the steps ("under 5 s and another song"): the chat
+    // does all of it, the steps alone would drop the rest.
+    const more = parseChatRequest(text).some((i) => i.kind !== 'edit')
+    if (more || !parseEditRequest(text).length) {
       // Asks the reel chat does ("add text … at the end", "brighter", "move the title"): the
       // chat does them, one undo per turn, and keeps the conversation.
       if (parseChatRequest(text).length) {

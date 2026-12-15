@@ -6,8 +6,11 @@
 import { normalizeRequest } from './spelling.ts'
 
 export type EditAction =
-  /** Cut the reel down to about `seconds` (best moments). */
-  | { op: 'length'; seconds: number }
+  /**
+   * Cut the reel down to about `seconds`: its best moments, or with `keepAll` every shot,
+   * each one shorter ("under 5 seconds but don't cut any images").
+   */
+  | { op: 'length'; seconds: number; keepAll?: boolean }
   | { op: 'captions' }
   | { op: 'silences'; pace: 'natural' | 'tight' | 'fast' }
   | { op: 'fillers' }
@@ -92,7 +95,11 @@ export function normalizeActions(raw: unknown): EditAction[] {
     switch (o.op) {
       case 'length':
         if (Number.isFinite(num) && num >= 3)
-          a = { op: 'length', seconds: clamp(Math.round(num), 5, 180) }
+          a = {
+            op: 'length',
+            seconds: clamp(Math.round(num), 5, 180),
+            ...(o.keepAll === true ? { keepAll: true } : {}),
+          }
         break
       case 'silences':
         a = {
@@ -154,8 +161,45 @@ const WORD_NUMBERS: Record<string, number> = {
   'forty-five': 45,
 }
 
+const SHOTS = String.raw`(?:images?|photos?|pictures?|pics?|clips?|shots?|videos?|stills?)`
+/**
+ * Asks to keep every shot ("I do not want to cut any images", "all these images should fit",
+ * "fit all the photos in", "without losing any pics").
+ */
+const KEEP_ALL = new RegExp(
+  [
+    String.raw`\b(?:i )?(?:don'?t|do not|never|without|not)\s+(?:want(?:ing)? (?:to |you to )?|wanna )?(?:cut(?:ting)?|remov(?:e|ing)|delet(?:e|ing)|los(?:e|ing)|drop(?:ping)?|skip(?:ping)?)(?: out)? (?:any|a single|one)(?: of)?(?: the| my| these| those)? ${SHOTS}\b`,
+    String.raw`\b(?:fit|fitting|keep|keeping|include|including|use|using|show|showing|squeeze|with)(?: in)? (?:all|every|each)(?: of)?(?: the| my| these| those)? ${SHOTS}\b`,
+    String.raw`\b(?:all|every|each)(?: of)?(?: the| my| these| those)? ${SHOTS} (?:should|must|need to|needs to|have to|has to|to|still) (?:still |all )?(?:fit|stay|be (?:in|there|used|kept|shown|included)|show|stay in)\b`,
+  ].join('|'),
+  'g',
+)
+
+/** Whether a request says no shot may be dropped. */
+export const keepsEveryShot = (text: string): boolean =>
+  normalizeRequest(text).search(KEEP_ALL) >= 0
+
+/** A normalized request without the asks to keep every shot (they narrow a length, no more). */
+export const withoutKeepAll = (q: string): string => q.replace(KEEP_ALL, ' ')
+
+/**
+ * Whether a length is the most the reel may be ("under 10 s", "fit it in 5 seconds") rather
+ * than the length to have ("make it 12 seconds"), which also makes a shorter reel longer.
+ */
+export const asksLimit = (text: string): boolean =>
+  /\b(under|below|less than|within|in|max|maximum|at most|no more than|no longer than|up to|shorter|only|fit|fits|cut|shorten|trim|keep)\b/.test(
+    normalizeRequest(text),
+  )
+
 /** Seconds named in a request ("15 s", "20 seconds", "1 min", "half a minute"). */
 const secondsIn = (q: string): number | undefined => {
+  // "Below 15 seconds, under 10 would be ideal": the tighter limit meets both.
+  const limits = [
+    ...q.matchAll(
+      /\b(?:under|below|less than|within|max|at most)(?: like| about| around)? (\d+(?:\.\d+)?)(?: ?(?:s|secs?|seconds?)\b|(?! ?(?:m|mins?|minutes?|x|%|\d)\b))/g,
+    ),
+  ].map((l) => Number(l[1]))
+  if (limits.length > 1) return Math.min(...limits)
   const m = /(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)?\b/.exec(q)
   if (m) {
     const n = Number(m[1])
@@ -266,7 +310,7 @@ export function parseEditRequest(text: string): EditAction[] {
   const bare =
     /^ (under |max |only |just )?\d+(\.\d+)? ?(s|secs?|seconds?|mins?|minutes?)( (max|only|long|please))* $/
   if (secs !== undefined && (lengthAsk || / s(ec\w*)?\b| min/.test(q) || bare.test(q)))
-    raw.push({ op: 'length', number: secs })
+    raw.push({ op: 'length', number: secs, keepAll: keepsEveryShot(text) })
   else if (/\b(shorter|shorten|tighter|best (bits|parts|moments)|highlights?)\b/.test(q))
     raw.push({ op: 'length', number: 30 })
   return normalizeActions(raw)
@@ -276,7 +320,9 @@ export function parseEditRequest(text: string): EditAction[] {
 export function describeAction(a: EditAction): string {
   switch (a.op) {
     case 'length':
-      return `Cut to about ${a.seconds} s (best moments)`
+      return a.keepAll
+        ? `Fit every shot in ${a.seconds} s`
+        : `Cut to about ${a.seconds} s (best moments)`
     case 'captions':
       return 'Add captions'
     case 'silences':

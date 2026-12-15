@@ -107,7 +107,7 @@ export function removeMusic(p: Project, opts: { markers?: boolean } = {}): numbe
 }
 
 /** Beat and bar times of the bed on the timeline (from source-time beats). */
-function timelineGrid(
+export function timelineGrid(
   clip: AudioClipT,
   beats: readonly Us[],
   downbeats: readonly Us[],
@@ -128,7 +128,12 @@ function timelineGrid(
 }
 
 /** Replace the project's beat markers with the bed's grid (bars labelled). */
-function setBeatMarkers(p: Project, clip: AudioClipT, beats: readonly Us[], downs: readonly Us[]) {
+export function setBeatMarkers(
+  p: Project,
+  clip: AudioClipT,
+  beats: readonly Us[],
+  downs: readonly Us[],
+) {
   if (beats.length === 0) return
   const grid = timelineGrid(clip, beats, downs)
   const bars = new Set(grid.downbeats)

@@ -36,6 +36,7 @@ import { dedupeTracks, rankTracks } from './rank.ts'
 import { CcmixterSource } from './sources/ccmixter.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenverseSource } from './sources/openverse.ts'
+import { MusicMood } from '@reelforge/core'
 import { MOODS, type MusicSource, type SourceQuery, tokens } from './types.ts'
 
 export { MusicLibrary } from './library.ts'
@@ -58,6 +59,9 @@ export interface MusicServiceOptions {
 
 /** How many of today's top sounds trend order compares against. */
 const TREND_SOUNDS = 5
+/** Songs of each mood `stock` keeps ready, and the reel length they must cover. */
+const STOCK_PER_MOOD = 6
+const STOCK_REEL = 30_000_000
 
 /** What import needs from the host (a JobContext or the HTTP deps both fit). */
 export interface ImportContext {
@@ -175,6 +179,40 @@ export class MusicService {
     const genre = r.genre ?? (r.sound ? r.sound.genre : undefined)
     const profile = mood ? MOODS[mood] : undefined
     const terms = [r.vibe, profile?.terms, genre].filter(Boolean).join(' ').trim() || 'background'
+    const rq = {
+      mood,
+      vibe: r.vibe,
+      genre,
+      targetBpm: r.targetBpm ?? (r.sound?.bpm || undefined),
+      duration: r.duration,
+      hasSpeech: r.hasSpeech,
+      trend,
+    }
+    const allowed = <T extends { id: string }>(ts: T[]) =>
+      ts.filter((t) => !r.exclude.includes(t.id))
+    if (r.fast) {
+      // With no mood asked for, any song on the host will do: the ranking picks.
+      const here = await this.library.searchCached(mood || r.vibe || genre ? tokens(terms) : [])
+      const ready = (await this.library.toWire(allowed(here))).filter(
+        (t) => t.analyzed && t.duration >= r.duration,
+      )
+      if (ready.length) {
+        const tracks = await Promise.all(
+          rankTracks(ready, rq)
+            .slice(0, r.limit)
+            .map(async (t) => {
+              const section = await this.#section(t.id, r.duration)
+              return section ? { ...t, section } : t
+            }),
+        )
+        return {
+          tracks,
+          terms,
+          warnings: [],
+          tookMs: Math.round(performance.now() - started),
+        }
+      }
+    }
     opts.onProgress?.(0.05, 'Searching the music library')
     const { tracks, warnings } = await this.library.search(
       {
@@ -191,16 +229,10 @@ export class MusicService {
       opts.signal ? { signal: opts.signal } : {},
     )
     const cached = await this.library.searchCached(tokens(terms))
-    const rq = {
-      mood,
-      vibe: r.vibe,
-      genre,
-      targetBpm: r.targetBpm ?? (r.sound?.bpm || undefined),
-      duration: r.duration,
-      hasSpeech: r.hasSpeech,
-      trend,
-    }
-    let ranked = rankTracks(await this.library.toWire(dedupeTracks([...tracks, ...cached])), rq)
+    let ranked = rankTracks(
+      await this.library.toWire(allowed(dedupeTracks([...tracks, ...cached]))),
+      rq,
+    )
     if (ranked.length === 0) {
       warnings.push(
         this.library.sources.length === 0
@@ -244,6 +276,29 @@ export class MusicService {
     // Analysed (instantly insertable) picks first among near-equal scores.
     out.sort((a, b) => b.score + (b.analyzed ? 0.03 : 0) - (a.score + (a.analyzed ? 0.03 : 0)))
     return { tracks: out, terms, warnings, tookMs: Math.round(performance.now() - started) }
+  }
+
+  /**
+   * Keeps a few analysed songs of every mood on the host, so a request for music is
+   * answered at once. One mood at a time; a mood that has enough is skipped. Best effort.
+   */
+  async stock(signal?: AbortSignal, perMood = STOCK_PER_MOOD): Promise<number> {
+    let added = 0
+    for (const mood of MusicMood.options) {
+      signal?.throwIfAborted()
+      const have = await this.library.toWire(
+        await this.library.searchCached(tokens(MOODS[mood].terms)),
+      )
+      const missing = perMood - have.filter((t) => t.analyzed).length
+      if (missing <= 0) continue
+      const ids = have.map((t) => t.id)
+      const r = await this.suggest(
+        { mood, duration: STOCK_REEL, analyze: Math.min(6, missing), exclude: ids.slice(0, 50) },
+        signal ? { signal } : {},
+      )
+      added += r.tracks.filter((t) => t.analyzed).length
+    }
+    return added
   }
 
   async #section(id: string, length: number) {

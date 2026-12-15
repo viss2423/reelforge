@@ -103,11 +103,24 @@ export interface LlamaEndpoint {
   device?: string
 }
 
+/** `p`, or a rejection as soon as `signal` aborts (`p` itself goes on). */
+const untilAborted = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (!signal) return p
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason instanceof Error ? signal.reason : new Error('cancelled'))
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort, { once: true })
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
 export class LlamaServer {
   private readonly o: LlamaServerOptions
   private child: ChildProcess | undefined
   private starting: Promise<LlamaEndpoint> | undefined
   private endpoint: LlamaEndpoint | undefined
+  private load: AbortController | undefined
   private idleTimer: NodeJS.Timeout | undefined
   private busy = 0
   private gpuFailed = false
@@ -188,10 +201,21 @@ export class LlamaServer {
   private ensure(signal?: AbortSignal): Promise<LlamaEndpoint> {
     if (this.endpoint && this.child?.exitCode === null && this.child.signalCode === null)
       return Promise.resolve(this.endpoint)
-    this.starting ??= this.start(signal).finally(() => {
-      this.starting = undefined
-    })
-    return this.starting
+    if (!this.starting) {
+      // The load belongs to the server, not to the request that happened to start it: a
+      // request that gives up (its time ran out) must not throw away a half-loaded model, or
+      // on a busy computer it would never finish loading. Only `stop` cancels it.
+      const load = new AbortController()
+      this.load = load
+      const starting = this.start(load.signal).finally(() => {
+        if (this.starting === starting) this.starting = undefined
+        // Nobody waited for it: ready for the next request, unloaded when none comes.
+        if (this.busy === 0) this.release()
+      })
+      starting.catch(() => undefined)
+      this.starting = starting
+    }
+    return untilAborted(this.starting, signal)
   }
 
   private async start(signal?: AbortSignal): Promise<LlamaEndpoint> {
@@ -364,6 +388,9 @@ export class LlamaServer {
   /** Stops the server now (frees the model). Safe to call at any time. */
   async stop(): Promise<void> {
     clearTimeout(this.idleTimer)
+    this.load?.abort(new Error('The model was unloaded'))
+    this.load = undefined
+    this.starting = undefined
     const child = this.child
     this.child = undefined
     this.endpoint = undefined

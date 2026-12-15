@@ -15,8 +15,9 @@ import {
   Music,
   X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { api } from '@/api/index.ts'
 import { useCreateProject } from '@/api/queries.ts'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Button } from '@/components/Button.tsx'
@@ -61,6 +62,11 @@ export function AutoEditSheet({
   const [mood, setMood] = useState<string>('')
   const [startFrom, setStartFrom] = useState<'drop' | 'start'>('drop')
   const [beatSync, setBeatSync] = useState(true)
+
+  // Loads the model while the clips are picked and uploaded.
+  useEffect(() => {
+    if (open) void api.warmAi()
+  }, [open])
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])

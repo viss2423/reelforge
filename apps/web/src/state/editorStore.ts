@@ -14,7 +14,7 @@
  * - A transaction groups many dispatches (e.g. every pointermove of a drag) into ONE undo
  *   step and ONE autosave; `cancelTransaction` reverts the gesture.
  */
-import type { Asset, Project, Us } from '@reelforge/core'
+import { followPicture, type Asset, type Project, type Us } from '@reelforge/core'
 import {
   applyPatches,
   current,
@@ -280,7 +280,7 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
       },
 
       dispatch(label, recipe, opts) {
-        const { project } = get()
+        const { project, assets } = get()
         if (!project) throw new Error(`dispatch("${label}") without a loaded project`)
         let result: unknown
         const [next, patches, inversePatches] = produceWithPatches(project, (d) => {
@@ -288,7 +288,10 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
           // from splitClip) would be revoked proxies after produce returns; hand back plain
           // snapshots instead. Nothing is returned from the producer, so Immer never treats
           // the result as a replacement project.
-          result = snapshotResult(recipe(d))
+          const out = recipe(d)
+          // Every edit, by hand or not: the song and the end card keep to the picture.
+          followPicture(d, project, assets)
+          result = snapshotResult(out)
         })
         if (patches.length === 0) return result as ReturnType<typeof recipe>
         if (tx) {

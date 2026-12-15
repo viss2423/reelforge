@@ -17,6 +17,11 @@ import {
   LANGUAGES,
   normalizeActions,
   OpError,
+  asksLimit,
+  cutOnBeat,
+  fitShotsTo,
+  reelLength,
+  textClips,
   editNeedsModel,
   parseEditRequest,
   punchKeyframes,
@@ -378,6 +383,8 @@ export const readPlan = (result: unknown): PlanResult => {
             op: a.op,
             number: a.seconds ?? a.intensity ?? a.factor ?? 0,
             text: a.pace ?? a.language ?? '',
+            relative: a.relative,
+            keepAll: a.keepAll,
           }
         : a,
     ),
@@ -438,6 +445,9 @@ const hookPunch = (d: Project): void => {
   first.autoZoom = { intensity: 0.6 }
 }
 
+/** Longest wait for the model to read a request in the Ask bar. */
+const ASK_TIMEOUT_MS = 12_000
+
 export interface AskOptions {
   request: string
   /** Host has the language model. */
@@ -478,12 +488,16 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
           },
         ],
         {
-          signal: ctx.signal,
+          // Never left waiting on a busy model: the keywords' reading is shown for review.
+          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
           onProgress: (v) => ctx.report(0.02 + 0.13 * v, 'Reading your request'),
         },
-      )
+      ).catch((err: unknown) => {
+        if (ctx.signal.aborted) throw err
+        return [undefined]
+      })
       // The model's "nothing I can do" stands; keywords only when no model answered.
-      const planned = readPlan(job!.result)
+      const planned: PlanResult = job ? readPlan(job.result) : { actions: [], ranker: 'keywords' }
       ranker = planned.ranker
       actions = planned.actions.length || planned.ranker === 'llm' ? planned.actions : keywords
     }
@@ -523,6 +537,24 @@ export const startAsk = (o: AskOptions, tasks: AiTasks = aiTasks): void =>
     }
   })
 
+/**
+ * Whether a length is reached by playing every shot shorter instead of picking the best
+ * moments: when asked to keep them all, when the reel is not longer than that anyway, or
+ * for photos that still get 0.6 s each.
+ */
+export const keepsShots = (p: Project, a: { seconds: number; keepAll?: boolean }): boolean => {
+  const shots = mainMediaClips(p)
+  return (
+    a.keepAll === true ||
+    reelLength(p) <= a.seconds * SEC ||
+    (shots.every((c) => !isVideo(c)) && (a.seconds * SEC) / shots.length >= 600_000)
+  )
+}
+
+/** Whether a length asked for makes the reel longer ("make it 12 seconds" on a 5 s reel). */
+export const growsTo = (p: Project, a: { seconds: number }, request: string): boolean =>
+  reelLength(p) > 0 && reelLength(p) < a.seconds * SEC * 0.95 && !asksLimit(request)
+
 /** Runs each step's host analysis (in order) and returns the recipes to apply. */
 export const prepareSteps = async (
   ctx: FlowContext,
@@ -547,6 +579,28 @@ export const prepareSteps = async (
     switch (a.op) {
       case 'length': {
         const length = mainMediaClips(p).reduce((s, c) => s + c.duration, 0)
+        // Photos (and any reel whose shots must all stay) only play shorter: nothing to rank,
+        // so it needs no host work. One still per 0.6 s reads well; below that, only when asked.
+        const shots = mainMediaClips(p)
+        if (keepsShots(p, a)) {
+          const now = reelLength(p)
+          const fill = growsTo(p, a, o.request)
+          if (now <= a.seconds * SEC && !fill) break
+          recipes.push((d) => {
+            const ok = fitShotsTo(d, a.seconds * SEC, store.getState().assets, { fill })
+            if (fill && reelLength(d) <= now * 1.02)
+              throw new OpError(
+                'too_long',
+                `There is not enough footage for ${a.seconds} s: add a clip or a photo`,
+              )
+            if (!ok)
+              throw new OpError(
+                'too_short',
+                `${shots.length} shots do not fit in ${a.seconds} s: pick a longer length`,
+              )
+          })
+          break
+        }
         if (length <= a.seconds * SEC * 1.1) break
         const { highlights, transcripts: words } = await planBestMoments(ctx, a.seconds)
         const v = highlights.variants[0]
@@ -605,7 +659,12 @@ export const prepareSteps = async (
           span(i),
         )
         const times = results[music.assetId]
-        if (times) recipes.push((d) => void applyBeats(d, music.id, times, 'beat2'))
+        // On the beat, as long as it was: asking for the beat is not asking for a shorter reel.
+        if (times)
+          recipes.push((d) => {
+            if (!cutOnBeat(d, store.getState().assets, times))
+              applyBeats(d, music.id, times, 'beat2')
+          })
         break
       }
       case 'captions': {
@@ -656,6 +715,11 @@ export const prepareSteps = async (
       }
       case 'hook': {
         let title: string | undefined
+        const said = textClips(p)
+          .map((c) => c.text.trim())
+          .filter(Boolean)
+          .join('. ')
+          .slice(0, 160)
         if (o.llm) {
           const [job] = await runJobs(
             ctx.jobs,
@@ -666,6 +730,8 @@ export const prepareSteps = async (
                 payload: {
                   assetIds: distinct(speechClips(p, store)),
                   language: p.captions?.language ?? 'auto',
+                  // What the reel already says is all there is to go by without speech.
+                  ...(said ? { topic: said } : {}),
                 },
               },
             ],

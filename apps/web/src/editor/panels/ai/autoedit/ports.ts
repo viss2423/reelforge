@@ -31,7 +31,7 @@ export interface ImportedMusic {
 }
 
 export interface MusicSuggestRequest {
-  mood: string
+  mood?: string
   targetBpm?: number
   /** Today's trending sound this pick should match (genre/mood/energy 0..1). */
   genre?: string
@@ -53,6 +53,10 @@ export interface MusicSuggestRequest {
   /** How many suggestions (host default 6) and how many of them to analyse (default 2). */
   limit?: number
   analyze?: number
+  /** Answer from the songs already on the host when some fit (the creator is waiting). */
+  fast?: boolean
+  /** Track ids not to suggest. */
+  exclude?: string[]
 }
 
 export interface MusicPort {
