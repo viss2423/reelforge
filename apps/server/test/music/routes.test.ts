@@ -231,14 +231,26 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
   })
 
   it('answers with warnings and no tracks when every source fails', async () => {
-    source.fail = 'offline'
+    // A library of its own: with songs found before, those are offered instead.
+    const down = new FakeSource('fake', [])
+    down.fail = 'offline'
+    const shared = musicServiceFor(h.paths, {} as never)
+    setMusicService(
+      h.paths.root,
+      new MusicService({
+        dir: path.join(tmp.dir, 'empty'),
+        ffmpeg: FFMPEG_BIN,
+        sources: [down],
+        fetch: scriptedFetch({}).fetch,
+      }),
+    )
     const res = await h.app.inject({
       method: 'POST',
       url: '/api/music/suggest',
       headers: h.headers,
       payload: { vibe: 'zzz unmatched vibe', analyze: 0 },
     })
-    source.fail = undefined
+    setMusicService(h.paths.root, shared)
     expect(res.statusCode).toBe(200)
     const body = res.json() as MusicSuggestResult
     expect(body.tracks).toEqual([])
