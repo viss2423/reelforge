@@ -126,6 +126,8 @@ export const MusicSuggestRequest = z.object({
   fast: z.boolean().default(false),
   /** Track ids not to suggest (already used on the reel). */
   exclude: z.array(z.string().max(200)).max(1000).default([]),
+  /** Track ids to suggest only when nothing else fits (heard lately). */
+  avoid: z.array(z.string().max(200)).max(1000).default([]),
   /** How many of the best matches to download and analyse (BPM, energy, chorus). */
   analyze: z.number().int().min(0).max(6).default(2),
 })
