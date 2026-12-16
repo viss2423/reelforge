@@ -5,6 +5,7 @@
 import {
   assembleAutoEdit,
   beatEnergy,
+  distinctSources,
   mainTrackLayout,
   OpError,
   spokenLanguage,
@@ -266,6 +267,12 @@ const addWords = async (result: AutoEditResult, store: EditorStoreApi): Promise<
   autoEditSessions.setState({ session: { ...s, result: next } })
 }
 
+/** "All 12 clips": nothing the creator put in was left out. */
+const everyClip = (p: Project | null): string => {
+  const n = p ? distinctSources(mainMediaClips(p)).length : 0
+  return n > 1 ? `All ${n} clips` : '1 clip'
+}
+
 const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
 
 export const startAutoEdit = (
@@ -284,13 +291,13 @@ export const startAutoEdit = (
     // The export then leaves the music out: Instagram adds it.
     if (added) soundPreviewStore.getState().pick()
     const bits = [
-      `${stats.clips} ${stats.clips === 1 ? 'shot' : 'shots'}`,
+      everyClip(ctx.store.getState().project),
       seconds(stats.duration),
       added ? `cut to ${result.music?.title}` : stats.beatSynced && 'on the beat',
       stats.captionWords > 0 && 'captioned',
       result.notes.includes('music library unavailable') && 'song unavailable',
     ].filter(Boolean)
-    return { kind: 'done', message: `Auto edit: ${bits.join(' · ')}` }
+    return { kind: 'done', message: bits.join(' · ') }
   })
 
 export const startProReel = (
@@ -301,7 +308,7 @@ export const startProReel = (
   tasks.start('autoedit', 'New reel', async (ctx) => {
     const r = await layOutReel(ctx, o, deps)
     const bits = [
-      `${r.clips} ${r.clips === 1 ? 'shot' : 'shots'}`,
+      everyClip(ctx.store.getState().project),
       `${o.target} s`,
       r.title ? `cut to ${r.title}` : r.note,
     ].filter(Boolean)

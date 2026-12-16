@@ -81,6 +81,12 @@ export function AutoEditSheet({
   useEffect(() => {
     if (open) void api.warmAi()
   }, [open])
+  const footage = clips.some((c) =>
+    c instanceof File ? c.type.startsWith('video/') : c.kind === 'video',
+  )
+  useEffect(() => {
+    if (footage) void api.warmAi(true)
+  }, [footage])
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])

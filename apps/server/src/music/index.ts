@@ -436,6 +436,7 @@ export class MusicService {
       beats: analysis.beats,
       downbeats: analysis.downbeats,
       section: { start: section.start, end: section.end },
+      loudness: analysis.envelope,
     }
   }
 }

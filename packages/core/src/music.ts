@@ -171,5 +171,7 @@ export const MusicImportResult = z.object({
   beats: z.array(Us),
   downbeats: z.array(Us),
   section: z.object({ start: Us, end: Us }),
+  /** Loudness (dBFS) per 0.1 s, so an edit can follow the song before its waveform is drawn. */
+  loudness: z.array(z.number()).optional(),
 })
 export type MusicImportResult = z.infer<typeof MusicImportResult>

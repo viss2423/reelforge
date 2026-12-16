@@ -29,6 +29,7 @@ import { streamFrames } from './frames.ts'
 import { decodeDetr, PERSON, preprocessDetr, SALIENT_CLASSES } from './objects.ts'
 import { planReframe, type FramingMode, type PlannedPoint, type Sample } from './planner.ts'
 import { preprocessSaliency, salientBox, SALIENCY_SIZE } from './saliency.ts'
+import { type Session } from '../session.ts'
 
 export const DEFAULT_FPS = 5
 export const DETECT_WIDTH = 320
@@ -175,10 +176,7 @@ const analyzeSmart = async (o: AnalyzeOptions): Promise<ReframeResult> => {
   const objectInput = new Float32Array(3 * OBJECT_SIZE * OBJECT_SIZE)
   const saliencyInput = new Float32Array(3 * SALIENCY_SIZE * SALIENCY_SIZE)
 
-  const pass = async (
-    objects: ort.InferenceSession,
-    saliency: ort.InferenceSession | undefined,
-  ): Promise<void> => {
+  const pass = async (objects: Session, saliency: Session | undefined): Promise<void> => {
     await streamFrames({
       ffmpeg: o.ffmpeg,
       file: o.file,

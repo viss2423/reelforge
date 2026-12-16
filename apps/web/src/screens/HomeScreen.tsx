@@ -1,5 +1,5 @@
 import { Clapperboard, CloudOff } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useProjects } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/Skeleton.tsx'
 import { setEditorMode } from '@/editor/mode.ts'
 import type { QuickToolId } from '@/editor/panels/ai/pendingTool.ts'
 import { AppFrame, SectionAction, SectionTitle } from './AppFrame.tsx'
-import { AutoEditSheet, type AutoEditPrefill } from './home/AutoEditSheet.tsx'
+import type { AutoEditPrefill } from './home/AutoEditSheet.tsx'
 import { LibraryPicker } from './home/LibraryPicker.tsx'
 import { ProjectCard } from './home/ProjectCard.tsx'
 import { TemplateCarousel } from './home/Templates.tsx'
@@ -27,6 +27,15 @@ const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string }> = [
   { tool: 'reframe', label: 'Reframe' },
   { tool: 'voice', label: 'Clean audio' },
 ]
+
+const loadSheet = () => import('./home/AutoEditSheet.tsx')
+const AutoEditSheet = lazy(async () => ({ default: (await loadSheet()).AutoEditSheet }))
+
+/** What the next tap needs, fetched once this screen is done: it then opens at once. */
+const fetchAhead = () => {
+  void loadSheet()
+  void import('@/editor/EditorScreen.tsx')
+}
 
 const CHIP =
   'pressable flex h-11 shrink-0 items-center rounded-full px-4 text-small font-medium text-fg ring-1 ring-line-strong ring-inset hover:bg-surface-2'
@@ -46,6 +55,11 @@ export function HomeScreen() {
   const vibe = params.get('vibe') ?? undefined
   // The song tapped on the trends screen.
   const song = (useLocation().state as { song?: AutoEditPrefill['song'] } | null)?.song
+
+  useEffect(() => {
+    const t = setTimeout(fetchAhead, 1500)
+    return () => clearTimeout(t)
+  }, [])
 
   const sorted = projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? []
   // Projects nothing was ever added to wait behind "Show all".
@@ -130,15 +144,17 @@ export function HomeScreen() {
         }}
       />
       {autoEditOpen && (
-        <AutoEditSheet
-          open
-          onClose={closeAutoEdit}
-          prefill={{
-            ...(topic ? { topic } : {}),
-            ...(vibe ? { vibe } : {}),
-            ...(song ? { song } : {}),
-          }}
-        />
+        <Suspense>
+          <AutoEditSheet
+            open
+            onClose={closeAutoEdit}
+            prefill={{
+              ...(topic ? { topic } : {}),
+              ...(vibe ? { vibe } : {}),
+              ...(song ? { song } : {}),
+            }}
+          />
+        </Suspense>
       )}
 
       <SectionTitle

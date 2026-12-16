@@ -28,6 +28,8 @@ export interface ImportedMusic {
   downbeats?: Us[]
   /** Energetic section (chorus) in source time. */
   section?: { start: Us; end: Us }
+  /** Loudness (dBFS) per 0.1 s. */
+  loudness?: number[]
 }
 
 export interface MusicSuggestRequest {
@@ -275,6 +277,7 @@ export const httpMusic: MusicPort = {
     rememberSong(track.id)
     const beats = isObj(data) ? us(data.beats) : undefined
     const downbeats = isObj(data) ? us(data.downbeats) : undefined
+    const loudness = isObj(data) ? us(data.loudness) : undefined
     const sec = isObj(data) && isObj(data.section) ? data.section : undefined
     const start = sec ? num(sec.start) : undefined
     const end = sec ? num(sec.end) : undefined
@@ -282,6 +285,7 @@ export const httpMusic: MusicPort = {
       asset: asset as unknown as Asset,
       ...(beats?.length ? { beats } : {}),
       ...(downbeats?.length ? { downbeats } : {}),
+      ...(loudness?.length ? { loudness } : {}),
       ...(start !== undefined && end !== undefined ? { section: { start, end } } : {}),
     }
   },

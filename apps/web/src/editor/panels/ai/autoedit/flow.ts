@@ -423,6 +423,7 @@ export const planAutoEdit = async (
   let music: PlanInput['music']
   let musicInfo: AutoEditResult['music']
   let musicChoices: MusicTrack[] | undefined
+  let loudness: number[] | undefined
   const mo = o.music ?? {}
   const musicOpts = {
     ...(mo.volume !== undefined ? { volume: Math.min(1, Math.max(0, mo.volume)) } : {}),
@@ -482,6 +483,7 @@ export const planAutoEdit = async (
         )
         if (found && track) {
           const { imported, asset } = found
+          loudness = imported.loudness
           assets[asset.id] = asset
           let times = imported.beats?.length
             ? { beats: imported.beats, downbeats: imported.downbeats ?? [] }
@@ -527,28 +529,48 @@ export const planAutoEdit = async (
 
   // 3. Moments (+ hook copy).
   ctx.report(0.58, o.llm ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
-  const [hl] = await runJobs(
-    ctx.jobs,
-    [
+  // Photos say nothing to rank: they keep their order, and the host is not asked.
+  const inOrder = (): Highlights => ({
+    ranker: 'heuristic',
+    variants: [
       {
-        kind: 'highlights',
-        projectId: p.id,
-        payload: {
-          sources: rankable(clips),
-          target,
-          vibe: vibe.label.toLowerCase(),
-          // Photos keep their order and say nothing to rank: the words are the model's job.
-          useLlm: o.llm && videoAssets.length > 0,
-          ...(o.topic ? { topic: o.topic } : {}),
-        },
+        id: 'story',
+        label: 'In order',
+        duration: target,
+        moments: distinctSources(clips).map((c, i) => ({
+          assetId: c.assetId,
+          start: 0,
+          end: 2 * SEC,
+          role: i === 0 ? 'hook' : 'value',
+          reason: '',
+        })),
       },
     ],
-    {
-      signal: ctx.signal,
-      onProgress: (v) => ctx.report(0.58 + 0.2 * v, 'Choosing the best moments'),
-    },
-  )
-  const highlights = readHighlights(hl!.result)
+  })
+  const rank = async (): Promise<Highlights> => {
+    const [hl] = await runJobs(
+      ctx.jobs,
+      [
+        {
+          kind: 'highlights',
+          projectId: p.id,
+          payload: {
+            sources: rankable(clips),
+            target,
+            vibe: vibe.label.toLowerCase(),
+            useLlm: o.llm,
+            ...(o.topic ? { topic: o.topic } : {}),
+          },
+        },
+      ],
+      {
+        signal: ctx.signal,
+        onProgress: (v) => ctx.report(0.58 + 0.2 * v, 'Choosing the best moments'),
+      },
+    )
+    return readHighlights(hl!.result)
+  }
+  const highlights = videoAssets.length ? await rank() : inOrder()
 
   const writeCopy = async (): Promise<Copy | undefined> => {
     if (!o.llm || (highlights.ranker !== 'llm' && hasSpeech)) return undefined
@@ -591,7 +613,16 @@ export const planAutoEdit = async (
   // 4. Plans.
   const musicAsset = existingMusic?.assetId ?? music?.asset?.id
   const energy =
-    music && musicAsset ? await musicEnergy(deps, musicAsset, music.beats, ctx.signal) : undefined
+    loudness?.length && music
+      ? beatEnergy(
+          // As the waveform has it: the low and the high peak of every bucket.
+          loudness.flatMap((db) => [10 ** (db / 20), 10 ** (db / 20)]),
+          100_000,
+          music.beats,
+        )
+      : music && musicAsset
+        ? await musicEnergy(deps, musicAsset, music.beats, ctx.signal)
+        : undefined
   const seed = o.seed ?? hashSeed(p.id)
   const current = p.captions
     ? { style: p.captions.style, ...(p.captions.styleRef ? { ref: p.captions.styleRef } : {}) }
