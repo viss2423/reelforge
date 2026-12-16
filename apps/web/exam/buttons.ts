@@ -23,7 +23,7 @@ const PARALLEL = Number(process.env.PARALLEL ?? 4)
 
 /** Leaves the page, starts real work on the host or needs a system dialog. */
 const SKIP =
-  /^(back to projects|export start|start export|delete project|record|upload|choose files?|listen to|open in|forget|remove t ·|remove buttons|check for updates|restart|refresh trends|check now|delete)/i
+  /^(back to projects|export start|start export|delete project|record|upload|choose files?|listen to|open in|forget|remove (?:t|buttons|exam|playwright)\b|check for updates|restart|refresh trends|check now|delete)/i
 
 interface Control {
   key: string
@@ -156,7 +156,7 @@ const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> 
         if (!now.some((c) => c.key === step.key)) return
         const el = page.locator(`[data-press-key="${CSS_escape(step.key)}"]`).first()
         try {
-          await el.click({ timeout: 4000 })
+          await el.click({ timeout: 15_000 })
         } catch (e) {
           report(`could not press “${step.name}”: ${String(e).split('\n')[0]!.slice(0, 90)}`)
           return

@@ -130,11 +130,12 @@ const ONCE: ReadonlySet<string> = new Set(['silences', 'captions', 'translate', 
 const once = (steps: readonly EditStep[]): EditStep[] =>
   steps.filter((s, i) => !ONCE.has(s.do) || steps.findIndex((o) => o.do === s.do) === i)
 
-/** "Yellow subtitles" planned as a text without words: they are the captions. */
+/** "Yellow subtitles" planned as a text without words (or saying "captions"): the captions. */
 const subtitlesAreCaptions = (steps: readonly EditStep[], request: string): EditStep[] =>
   /\b(sub(title)?s?|captions?)\b/i.test(request)
     ? steps.map((s) =>
-        s.do === 'add_text' && !s.text?.trim()
+        s.do === 'add_text' &&
+        /^(?:(?:(?:auto|add) )?(?:captions?|sub(?:title)?s?))?$/i.test(s.text?.trim() ?? '')
           ? {
               do: 'captions',
               ...(s.color ? { color: s.color } : {}),
@@ -236,6 +237,37 @@ const sharesFillTheTotal = (steps: readonly EditStep[], request: string): EditSt
   return total && onlyThese ? [...steps, { do: 'length', value: total, text: 'exact' }] : [...steps]
 }
 
+/** "Keep 2 to 4, 6 seconds, equal lengths": two seconds each. */
+const equalSharesOfTotal = (steps: readonly EditStep[]): EditStep[] => {
+  const total = steps.findLast((s) => s.do === 'length')?.value
+  const kept = steps.find((s) => s.do === 'keep')?.clips?.length ?? 0
+  if (!total || kept < 2) return [...steps]
+  return steps.map((s) =>
+    s.do === 'clip_length' && !s.value && (s.clips?.length ?? kept) === kept
+      ? { ...s, value: total / kept }
+      : s,
+  )
+}
+
+/** Words about where a shot goes, in the languages asked in. */
+const ABOUT_ORDER =
+  /\b(mov\w*|order\w*|reorder\w*|swap\w*|switch\w*|flip\w*|revers\w*|shuffl\w*|rearrang\w*|sort\w*|put|place\w*|bring|start\w*|begin\w*|open\w*|end(?:s|ing)?|finish\w*|clos(?:e|ing)|first|last|1st|second|front|back|before|after|between|then|next|position|spot|lead\w*|intro|outro|hook|pehle|baad|aage|piche|primer\w*|[uú]ltim\w*|antes|despu[eé]s|orden\w*|zuerst|zuletzt|vor|nach|reihenfolge|premi\w*|derni\w*|avant|apr[eè]s|ordre)\b|पहले|बाद|क्रम/iu
+/** Those that only name a shot ("the last photo", "the 1st and 2nd photo") or a time. */
+const NAMES_A_SHOT =
+  /\b(?:first|second|last|1st)\s+(?:(?:and|\d+(?:st|nd|rd|th)?|one|two|three|few)\s+)*(?:photos?|pics?|pictures?|images?|clips?|videos?|shots?|ones?)\b|\b\d+(?:\.\d+)?\s*second\b/gi
+
+/**
+ * "Drop one of the first two and give the last photo 3 seconds" planned with the last photo
+ * moved to the front as well: shots stay where they are unless the request is about order.
+ */
+const orderKeptUnasked = (steps: readonly EditStep[], request: string): EditStep[] => {
+  // Only beside other work: a plan that is nothing but a move is what was understood.
+  const isMove = (s: EditStep) => s.do === 'move'
+  if (!request || steps.every(isMove) || ABOUT_ORDER.test(request.replaceAll(NAMES_A_SHOT, ' ')))
+    return [...steps]
+  return steps.filter((s) => !isMove(s))
+}
+
 /**
  * "Hmm no, actually 6" after a message about the length: the seconds meant. Undefined when the
  * message is anything else, or the last one was not about the length.
@@ -263,6 +295,7 @@ export function planIntents(
 ): ChatIntent[] {
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
   fixed = nothingLostUnasked(fixed, request)
+  fixed = equalSharesOfTotal(orderKeptUnasked(fixed, request))
   fixed = totalsAreLengths(fixed, request, now.seconds)
   fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])

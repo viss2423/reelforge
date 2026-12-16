@@ -213,6 +213,48 @@ describe('slips of the model', () => {
     ).toEqual({ length: 6 })
   })
 
+  it('equal lengths in a total are shares of it', () => {
+    const plan: EditStep[] = [
+      { do: 'keep', clips: [2, 3, 4] },
+      { do: 'length', value: 6, text: 'exact' },
+      { do: 'clip_length', clips: [2, 3, 4], value: 0 },
+    ]
+    expect(
+      planIntents(plan, 'only use photos 2 to 4 and make them fill 6 seconds equally'),
+    ).toContainEqual({ kind: 'do', step: { do: 'clip_length', clips: [2, 3, 4], value: 2 } })
+  })
+
+  it('shots stay in their order unless the request is about it', () => {
+    const plan: EditStep[] = [
+      { do: 'remove', clips: [2] },
+      { do: 'move', clips: [12], value: 2 },
+      { do: 'clip_length', clips: [12], value: 3 },
+    ]
+    const moves = (ask: string) =>
+      planIntents(plan, ask).filter((i) => i.kind === 'do' && i.step.do === 'move').length
+    expect(
+      moves(
+        'the 1st and 2nd photo look the same so drop one of them, and give the last photo 3 seconds because its the best one',
+      ),
+    ).toBe(0)
+    for (const ask of [
+      'remove photo 2 and put the last photo second',
+      'drop 2, then bring the last one to the front',
+      'remove 2 and start with the last photo',
+      'remove 2 and make the last photo second',
+    ])
+      expect([ask, moves(ask)]).toEqual([ask, 1])
+  })
+
+  it('"captions on" is never a text that says captions', () => {
+    expect(
+      planIntents(
+        [{ do: 'add_text', text: 'captions', place: 'bottom' }],
+        'cut all the dead air, captions on',
+      )[0],
+    ).toEqual({ kind: 'edit', action: { op: 'captions' } })
+  })
+
   it('a number after a length corrects the length', () => {
     const last = [{ kind: 'fit' as const, seconds: 10 }]
     for (const t of ['hmm no actually 6', 'no, 6s', '6 instead', 'i meant 6 seconds please'])
