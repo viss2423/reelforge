@@ -126,7 +126,10 @@ export interface AutoEditPlan {
     asset?: Asset
     /** Source in-point (start at the energetic section). */
     in?: Us
-    /** Beat times in the music's SOURCE time. */
+    /**
+     * Beat times in the music's SOURCE time. Without a clip or an asset: the beat of a song
+     * that is not in the reel (added when posting), in timeline time.
+     */
     beats?: readonly Us[]
     /** Bar starts in the music's SOURCE time (from the beat tracker). */
     downbeats?: readonly Us[]
@@ -434,15 +437,20 @@ export function assembleAutoEdit(
         end: musicClip.duration,
       }
       if (music.beatSync === false) timeline = { beats: [], downbeats: [], end: musicClip.duration }
-      const beats = timeline.beats
-      // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
-      if (beats.length && (!creative || speech)) {
-        const opts = musicSyncOptions(music.every ?? 1, beats, downs)
-        syncToBeats(p, beats, opts)
-        beatSynced = true
-        beatUnit = opts.unit ?? 'beat'
-      }
     } else timeline = { beats: [], downbeats: [], end: musicClip.duration }
+  } else if (music?.beats?.length && music.beatSync !== false) {
+    // A song the creator adds when posting: its beat sets the cuts, the reel has no file of it.
+    timeline = {
+      beats: music.beats.filter((t) => t > 0),
+      downbeats: [...(music.downbeats ?? [])],
+    }
+  }
+  // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
+  if (timeline?.beats.length && (!creative || speech)) {
+    const opts = musicSyncOptions(music?.every ?? 1, timeline.beats, timeline.downbeats)
+    syncToBeats(p, timeline.beats, opts)
+    beatSynced = true
+    beatUnit = opts.unit ?? 'beat'
   }
 
   // 4. Creative timing: shots planned on the music (or a virtual grid at the style's tempo).

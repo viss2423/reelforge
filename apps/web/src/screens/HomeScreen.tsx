@@ -1,49 +1,37 @@
-import {
-  AudioWaveform,
-  Captions,
-  Clapperboard,
-  CloudOff,
-  FolderOpen,
-  Mic,
-  Plus,
-  ScanFace,
-  Upload,
-} from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
+import { Clapperboard, CloudOff } from 'lucide-react'
+import { useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router'
 import { useProjects } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
 
+import { setEditorMode } from '@/editor/mode.ts'
 import type { QuickToolId } from '@/editor/panels/ai/pendingTool.ts'
 import { AppFrame, SectionAction, SectionTitle } from './AppFrame.tsx'
-import { AutoEditSheet } from './home/AutoEditSheet.tsx'
+import { AutoEditSheet, type AutoEditPrefill } from './home/AutoEditSheet.tsx'
 import { LibraryPicker } from './home/LibraryPicker.tsx'
 import { ProjectCard } from './home/ProjectCard.tsx'
 import { TemplateCarousel } from './home/Templates.tsx'
 import { useStartProject } from './home/useImport.ts'
 
-/** Projects shown before "See all" (two rows on phones, one on wide screens). */
+/** Projects shown before "Show all" (one row on wide screens). */
 const PREVIEW = 6
-const GRID = 'grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 lg:grid-cols-6'
-
-const ICON = { size: 18, strokeWidth: 1.85 } as const
+const GRID = 'grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 lg:grid-cols-6'
 
 /** One-tap tools: pick clips, then the editor opens on that tool. */
-const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string; icon: ReactNode }> = [
-  { tool: 'captions', label: 'Auto captions', icon: <Captions {...ICON} /> },
-  { tool: 'silence', label: 'Remove silences', icon: <AudioWaveform {...ICON} /> },
-  { tool: 'reframe', label: 'Reframe', icon: <ScanFace {...ICON} /> },
-  { tool: 'voice', label: 'Clean audio', icon: <Mic {...ICON} /> },
+const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string }> = [
+  { tool: 'captions', label: 'Auto captions' },
+  { tool: 'silence', label: 'Remove silences' },
+  { tool: 'reframe', label: 'Reframe' },
+  { tool: 'voice', label: 'Clean audio' },
 ]
 
-/** A pill on the canvas: white card in the light theme, raised surface in the dark one. */
 const CHIP =
-  'pressable flex h-10 shrink-0 items-center gap-2 rounded-full bg-surface pr-4 pl-3.5 text-small font-medium text-fg shadow-card hover:bg-surface-2'
+  'pressable flex h-11 shrink-0 items-center rounded-full px-4 text-small font-medium text-fg ring-1 ring-line-strong ring-inset hover:bg-surface-2'
 
-/** Home: one obvious start, Auto edit beside it, quick tools, recent projects, templates. */
+/** Home: make a reel with the AI or yourself, quick tools, recent projects, templates. */
 export function HomeScreen() {
   const projects = useProjects()
   const { start, pending } = useStartProject()
@@ -56,6 +44,8 @@ export function HomeScreen() {
   const closeAutoEdit = () => setParams({}, { replace: true })
   const topic = params.get('topic') ?? undefined
   const vibe = params.get('vibe') ?? undefined
+  // The song tapped on the trends screen.
+  const song = (useLocation().state as { song?: AutoEditPrefill['song'] } | null)?.song
 
   const sorted = projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? []
   // Projects nothing was ever added to wait behind "Show all".
@@ -64,34 +54,37 @@ export function HomeScreen() {
 
   return (
     <AppFrame title="Projects" logo>
-      <div className="mt-2 grid grid-cols-2 gap-3 md:max-w-xl">
-        <button
-          type="button"
-          aria-label="New project"
-          disabled={pending}
-          onClick={() => void start()}
-          className="pressable flex min-h-28 flex-col justify-between gap-3 rounded-card bg-accent p-4 text-left text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-        >
-          <span aria-hidden className="grid size-9 place-items-center rounded-full bg-accent-fg/10">
-            <Plus size={20} strokeWidth={2.25} />
-          </span>
-          <span className="text-headline">New project</span>
-        </button>
-        <button
-          type="button"
-          data-testid="auto-edit"
-          onClick={openAutoEdit}
-          className="pressable flex min-h-28 flex-col justify-between gap-3 rounded-card bg-surface p-4 text-left shadow-card hover:bg-surface-2"
-        >
-          <span aria-hidden className="grid size-9 place-items-center rounded-full bg-surface-2">
-            <Clapperboard size={18} strokeWidth={1.85} />
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="text-headline">Auto edit</span>
-            <span className="line-clamp-2 text-small text-muted">Clips to a beat-cut reel</span>
-          </span>
-        </button>
-      </div>
+      <section
+        aria-label="New reel"
+        className="mt-2 flex flex-col gap-5 rounded-sheet bg-surface p-5 md:flex-row md:items-center md:justify-between md:p-8"
+      >
+        <h2 className="text-display text-balance">Make a reel</h2>
+        <div className="grid grid-cols-2 gap-2 md:w-96">
+          <Button
+            variant="primary"
+            size="lg"
+            block
+            data-testid="auto-edit"
+            aria-label="Auto edit with AI"
+            onClick={openAutoEdit}
+          >
+            With AI
+          </Button>
+          <Button
+            size="lg"
+            block
+            aria-label="New project in Pro"
+            disabled={pending}
+            onClick={() => {
+              setEditorMode('pro')
+              void start()
+            }}
+            className="bg-surface-3"
+          >
+            In Pro
+          </Button>
+        </div>
+      </section>
       <div
         role="group"
         aria-label="Quick tools"
@@ -103,7 +96,6 @@ export function HomeScreen() {
           disabled={pending}
           className={CHIP}
         >
-          <Upload {...ICON} aria-hidden className="text-muted" />
           Import
         </FileButton>
         <button
@@ -113,7 +105,6 @@ export function HomeScreen() {
           onClick={() => setLibrary(true)}
           className={CHIP}
         >
-          <FolderOpen {...ICON} aria-hidden className="text-muted" />
           From library
         </button>
         {QUICK.map((q) => (
@@ -125,9 +116,6 @@ export function HomeScreen() {
             disabled={pending}
             className={CHIP}
           >
-            <span aria-hidden className="text-muted">
-              {q.icon}
-            </span>
             {q.label}
           </FileButton>
         ))}
@@ -145,7 +133,11 @@ export function HomeScreen() {
         <AutoEditSheet
           open
           onClose={closeAutoEdit}
-          prefill={{ ...(topic ? { topic } : {}), ...(vibe ? { vibe } : {}) }}
+          prefill={{
+            ...(topic ? { topic } : {}),
+            ...(vibe ? { vibe } : {}),
+            ...(song ? { song } : {}),
+          }}
         />
       )}
 
@@ -164,7 +156,7 @@ export function HomeScreen() {
         <ul className={GRID} aria-label="Loading projects">
           {[0, 1, 2].map((i) => (
             <li key={i}>
-              <Skeleton className="aspect-[9/16] w-full rounded-xl" />
+              <Skeleton className="aspect-[4/5] w-full rounded-card" />
               <Skeleton className="mt-2 h-4 w-3/4 rounded-md" />
               <Skeleton className="mt-1.5 h-3 w-1/3 rounded-md" />
             </li>
@@ -176,11 +168,7 @@ export function HomeScreen() {
           icon={<CloudOff />}
           title="Couldn't load projects"
           description={projects.error.message}
-          action={
-            <Button pill onClick={() => void projects.refetch()}>
-              Try again
-            </Button>
-          }
+          action={<Button onClick={() => void projects.refetch()}>Try again</Button>}
           className="rounded-card bg-surface py-10 shadow-card"
         />
       ) : sorted.length === 0 ? (
@@ -213,7 +201,7 @@ function EmptyProjects() {
       <div className="min-w-0">
         <p className="font-medium">No reels yet</p>
         <p className="mt-0.5 text-small text-muted">
-          Start a new project, or let Auto edit cut one from your clips.
+          Your photos and videos, cut to a song in about a minute.
         </p>
       </div>
     </div>

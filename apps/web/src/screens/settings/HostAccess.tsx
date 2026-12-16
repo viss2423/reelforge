@@ -86,7 +86,6 @@ export function RemoteAccess() {
                   {r.qrSvg && (
                     <Button
                       size="sm"
-                      pill
                       aria-expanded={qr}
                       icon={<QrCode size={15} aria-hidden />}
                       onClick={() => setQr((v) => !v)}
@@ -96,7 +95,6 @@ export function RemoteAccess() {
                   )}
                   <Button
                     size="sm"
-                    pill
                     icon={<Smartphone size={15} aria-hidden />}
                     onClick={() => void showPair()}
                   >
@@ -198,7 +196,6 @@ export function Updates() {
             <Button
               variant="secondary"
               size="sm"
-              pill
 
               disabled={!u.available || check.isPending}
               onClick={() =>

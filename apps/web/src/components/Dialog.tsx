@@ -73,7 +73,7 @@ export function Dialog({
               icon={<X size={20} />}
               onClick={onClose}
               disabled={locked}
-              shape="circle"
+
               className="-mt-2.5 -mr-2.5"
             />
           </header>

@@ -358,7 +358,9 @@ export function Chips<T extends string>({
           }}
           className={cn(
             'h-9 shrink-0 rounded-full px-3.5 text-small font-medium whitespace-nowrap transition-colors duration-150',
-            o.value === value ? 'bg-accent-soft text-fg' : 'bg-surface-2 text-muted hover:text-fg',
+            o.value === value
+              ? 'bg-accent text-accent-fg'
+              : 'bg-surface-2 text-muted hover:text-fg',
           )}
         >
           {o.label}

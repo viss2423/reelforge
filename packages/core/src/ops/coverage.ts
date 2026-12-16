@@ -2,8 +2,14 @@
  * Nothing the creator put in is left out: a ranking may choose which part of a clip to show
  * and which shot opens the reel, never that a photo or a clip is not in it.
  */
-import type { Us } from '../schema.ts'
+import type { Asset, MediaClip, Project, Us } from '../schema.ts'
 import type { AutoEditMoment } from './autoedit.ts'
+import { editStyle } from './editstyle.ts'
+import { OpError } from './errors.ts'
+import { normalizeMainTrack } from './main.ts'
+import { mainTrack, minClipDuration } from './project.ts'
+import { musicGrid, planEveryShot } from './rhythm.ts'
+import { settleLength } from './style.ts'
 
 export interface ReelSource {
   assetId: string
@@ -69,4 +75,35 @@ export function withEverySource<M extends AutoEditMoment>(
     out.splice(worst, 1)
   }
   return out
+}
+
+/**
+ * Pro's starting point: every clip on the main track in its order, cut on the music's beat
+ * and `target` long in all. Nothing else is touched, the rest is the creator's.
+ */
+export function spreadOnBeat(
+  p: Project,
+  beats: readonly Us[],
+  target: Us,
+  assets: Readonly<Record<string, Asset>>,
+): void {
+  const main = mainTrack(p)
+  if (main.locked) throw new OpError('locked', 'The main track is locked')
+  const clips = main.clips.filter((c): c is MediaClip => c.type === 'video' || c.type === 'image')
+  const grid = musicGrid({ beats, length: target }, editStyle('energetic'))
+  const { shots } = planEveryShot(
+    clips.map((c) => {
+      const total = c.type === 'video' ? assets[c.assetId]?.duration : undefined
+      return total === undefined ? {} : { maxLen: Math.max(0, total - c.in) / c.speed }
+    }),
+    grid,
+    target,
+  )
+  const min = minClipDuration(p.settings.fps)
+  for (const s of shots) {
+    const c = clips[s.index]
+    if (c) c.duration = Math.max(min, s.end - s.start)
+  }
+  normalizeMainTrack(p)
+  settleLength(p, target, assets)
 }

@@ -179,7 +179,7 @@ describe('the chat', () => {
     planIntents(steps, request, { seconds: 24 }).flatMap((i) =>
       i.kind === 'do' ? [i.step.do] : [i.kind],
     )
-  const drop = { do: 'remove', clips: [9, 10, 11, 12] } as const
+  const drop = { do: 'remove', clips: [9, 10, 11, 12] } satisfies PlanStep
   const five = { do: 'length', value: 5, text: 'exact' } as const
   it('never drops a photo to make a length', () => {
     for (const ask of [

@@ -35,7 +35,7 @@ export const applyTheme = (): void => {
   document.documentElement.dataset.theme = t
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', t === 'light' ? '#f4f4f6' : '#0b0b0d')
+    ?.setAttribute('content', t === 'light' ? '#ffffff' : '#000000')
 }
 
 export const setThemePref = (next: ThemePref): void => {

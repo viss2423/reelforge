@@ -86,6 +86,7 @@ const config: UserConfig = {
         globPatterns: [
           '**/*.{js,css,html,svg,png,webmanifest}',
           'fonts/inter-latin-wght-normal.woff2',
+          'fonts/bricolage-grotesque-latin-wght-normal.woff2',
           'assets/jassub-worker-modern-*.wasm',
         ],
         globIgnores: ['assets/jassub-worker-!(modern)*'],

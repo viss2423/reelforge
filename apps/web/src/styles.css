@@ -1,16 +1,13 @@
 @import 'tailwindcss';
 
 /*
- * ReelForge design system v3: calm neutral chrome so the footage is the colour, one accent
- * (Marigold) for the primary action and selection, and AI tools that look like any other tool.
+ * ReelForge design system v4, "black and white, and your pictures": the controls have no
+ * colour of their own (white on black, black on paper), big round shapes and few of them, a
+ * grotesque with character for headings. The one colour, Signal (a camera's red-orange), is
+ * never a fill: it marks what is selected, live or tapped text.
  *
  * Components only use the semantic Tailwind names below (bg-surface, text-fg, text-muted,
  * border-line, bg-accent, text-accent …); the raw values switch with [data-theme].
- *
- * v3 (minimal refresh): groups are separated by surface tone rather than borders (cards are
- * bg-surface on the canvas, no outline), radii are softer (12 controls · 16 cards · 24
- * sheets), spacing sticks to the 4/8 grid, headings are tighter, and everything tappable
- * presses in slightly (`pressable`, off under prefers-reduced-motion).
  *
  * Rules (enforced by test/design/guard.test.ts):
  * - No gradients on chrome (buttons, cards, icons, text, borders, badges, backgrounds). Only
@@ -85,6 +82,29 @@
     U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
 }
 
+/* Bricolage Grotesque (OFL-1.1, see /fonts/BricolageGrotesque-OFL.txt): headings only. */
+@font-face {
+  font-family: 'Bricolage Grotesque Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('/fonts/bricolage-grotesque-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('/fonts/bricolage-grotesque-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
 @theme inline {
   --color-canvas: var(--rf-canvas);
   --color-surface: var(--rf-surface);
@@ -130,22 +150,23 @@
   --font-sans:
     'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, 'Noto Sans Devanagari', sans-serif;
+  --font-display: 'Bricolage Grotesque Variable', var(--font-sans);
   /* No monospace in the UI: numbers use Inter's tabular figures (`tabular-nums`). */
   --font-mono:
     'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   /* Type scale: display / title / headline / body / small / label / overline. */
-  --text-display: 28px;
-  --text-display--line-height: 34px;
-  --text-display--letter-spacing: -0.025em;
-  --text-display--font-weight: 600;
-  --text-title: 20px;
-  --text-title--line-height: 26px;
-  --text-title--letter-spacing: -0.018em;
-  --text-title--font-weight: 600;
-  --text-headline: 17px;
-  --text-headline--line-height: 22px;
-  --text-headline--letter-spacing: -0.01em;
+  --text-display: 38px;
+  --text-display--line-height: 42px;
+  --text-display--letter-spacing: -0.035em;
+  --text-display--font-weight: 700;
+  --text-title: 24px;
+  --text-title--line-height: 28px;
+  --text-title--letter-spacing: -0.025em;
+  --text-title--font-weight: 700;
+  --text-headline: 19px;
+  --text-headline--line-height: 24px;
+  --text-headline--letter-spacing: -0.02em;
   --text-headline--font-weight: 600;
   --text-body: 15px;
   --text-body--line-height: 20px;
@@ -159,18 +180,18 @@
   --text-overline--font-weight: 600;
 
   /*
-   * Radii: 4 clips/thumbs · 8 chips/inputs · 12 buttons/tiles · 16 cards/groups ·
-   * 24 sheets/dialogs (rounded-sheet). Fully rounded pills use rounded-full.
+   * Radii: 4 clips · 10 inputs · 16 tiles · 24 cards/groups · 32 sheets/dialogs
+   * (rounded-sheet). Buttons and chips are fully round.
    */
   --radius-xs: 2px;
   --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --radius-2xl: 16px;
-  --radius-3xl: 20px;
-  --radius-card: 16px;
-  --radius-sheet: 24px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-3xl: 28px;
+  --radius-card: 24px;
+  --radius-sheet: 32px;
 
   /* Motion: 100 press · 160 fade/toggle · 220 panel in · 180 out. */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -211,23 +232,23 @@
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
-  --rf-canvas: #0b0b0d;
-  --rf-surface: #161618;
-  --rf-surface-2: #1f1f22;
-  --rf-surface-3: #29292d;
-  --rf-line: #26262a;
-  --rf-line-strong: #38383e;
-  --rf-fg: #f4f4f5;
-  --rf-muted: #a1a1aa;
-  --rf-subtle: #76767f;
-  --rf-accent: #ffb224;
-  --rf-accent-hover: #ffc34d;
-  --rf-accent-fg: #1a1200;
-  --rf-accent-text: #ffb224;
-  --rf-accent-line: #ffb224;
-  --rf-accent-soft: rgb(255 178 36 / 0.14);
+  --rf-canvas: #000000;
+  --rf-surface: #121212;
+  --rf-surface-2: #1d1d1d;
+  --rf-surface-3: #2b2b2b;
+  --rf-line: #242424;
+  --rf-line-strong: #3d3d3d;
+  --rf-fg: #ffffff;
+  --rf-muted: #a6a6a6;
+  --rf-subtle: #7a7a7a;
+  --rf-accent: #ffffff;
+  --rf-accent-hover: #dedede;
+  --rf-accent-fg: #0a0a0a;
+  --rf-accent-text: #ff6a45;
+  --rf-accent-line: #ff6a45;
+  --rf-accent-soft: rgb(255 255 255 / 0.14);
   --rf-success: #3dd68c;
-  --rf-warning: #ff8f4d;
+  --rf-warning: #ffb35c;
   --rf-danger: #ff6369;
   --rf-danger-fill: #d13438;
   --rf-info: #6cb6ff;
@@ -247,32 +268,31 @@
 
 [data-theme='light'] {
   color-scheme: light;
-  --rf-canvas: #f4f4f6;
-  --rf-surface: #ffffff;
-  --rf-surface-2: #ececf0;
-  --rf-surface-3: #e2e2e7;
-  --rf-line: #e6e6eb;
-  --rf-line-strong: #d0d0d7;
-  --rf-fg: #0d0d10;
-  --rf-muted: #5a5a64;
-  --rf-subtle: #85858f;
-  --rf-accent: #ffb224;
-  --rf-accent-hover: #f5a50f;
-  --rf-accent-fg: #1a1200;
-  /* Marigold is 1.8:1 on white: text and outlines use a deeper amber in the light theme. */
-  --rf-accent-text: #8a5700;
-  --rf-accent-line: #a86800;
-  --rf-accent-soft: rgb(255 178 36 / 0.18);
-  --rf-success: #127a45;
-  --rf-warning: #b5470b;
-  --rf-danger: #ce2c31;
+  --rf-canvas: #ffffff;
+  --rf-surface: #f4f4f2;
+  --rf-surface-2: #eaeae7;
+  --rf-surface-3: #dededa;
+  --rf-line: #e6e6e3;
+  --rf-line-strong: #cdcdc8;
+  --rf-fg: #0a0a0a;
+  --rf-muted: #575753;
+  --rf-subtle: #82827d;
+  --rf-accent: #0a0a0a;
+  --rf-accent-hover: #2e2e2e;
+  --rf-accent-fg: #ffffff;
+  --rf-accent-text: #c2330c;
+  --rf-accent-line: #d93a0f;
+  --rf-accent-soft: rgb(10 10 10 / 0.09);
+  --rf-success: #0f6d3d;
+  --rf-warning: #9a4a00;
+  --rf-danger: #be1f2b;
   --rf-danger-fill: #ce2c31;
-  --rf-info: #0a66c2;
+  --rf-info: #0a5cb0;
   --rf-scrim: rgb(0 0 0 / 0.4);
   --rf-hairline: rgb(16 16 20 / 0.08);
   --rf-shadow-pop: 0 0 0 1px rgb(16 16 20 / 0.04), 0 12px 32px rgb(16 16 20 / 0.12);
   --rf-shadow-sheet: 0 -1px 0 rgb(16 16 20 / 0.06), 0 -8px 24px rgb(16 16 20 / 0.08);
-  --rf-shadow-card: 0 1px 2px rgb(16 16 20 / 0.04), 0 0 0 1px rgb(16 16 20 / 0.02);
+  --rf-shadow-card: none;
   --rf-track-video: #d9d9de;
   --rf-track-audio: #bfe3d5;
   --rf-track-wave: #1d8a63;
@@ -283,21 +303,20 @@
 }
 
 /*
- * Accent as text/outline: in the dark theme it is the accent itself; in the light theme a
- * deeper amber (marigold text on white is 1.8:1). Unlayered, so it wins over Tailwind's
- * generated `text-accent` / `border-accent` / `ring-accent` for every caller, including UI
- * from other branches that doesn't know about `accent-text`.
+ * The accent as a fill is black or white; as text or an outline it is Signal. Unlayered, so
+ * it wins over Tailwind's generated `text-accent` / `border-accent` / `ring-accent` for every
+ * caller, including UI that doesn't know about `accent-text`.
  */
-[data-theme='light'] .text-accent {
+.text-accent {
   color: var(--rf-accent-text);
 }
-[data-theme='light'] .border-accent {
+.border-accent {
   border-color: var(--rf-accent-line);
 }
-[data-theme='light'] .ring-accent {
+.ring-accent {
   --tw-ring-color: var(--rf-accent-line);
 }
-[data-theme='light'] .outline-accent {
+.outline-accent {
   outline-color: var(--rf-accent-line);
 }
 
@@ -362,7 +381,13 @@
       'cv05' 1,
       'cv08' 1;
   }
-  /* Nothing in the UI is heavier than semibold. */
+  h1,
+  h2,
+  .text-display,
+  .text-title,
+  .text-headline {
+    font-family: var(--font-display);
+  }
   b,
   strong {
     font-weight: 600;

@@ -38,11 +38,7 @@ export function ExportsScreen() {
             icon={<CloudOff />}
             title="Couldn't load exports"
             description={jobs.error.message}
-            action={
-              <Button pill onClick={() => void jobs.refetch()}>
-                Try again
-              </Button>
-            }
+            action={<Button onClick={() => void jobs.refetch()}>Try again</Button>}
           />
         ) : jobs.data.length === 0 ? (
           <EmptyState

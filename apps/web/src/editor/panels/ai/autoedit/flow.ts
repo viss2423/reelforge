@@ -59,11 +59,16 @@ import {
   type Highlights,
 } from '../results.ts'
 import type { MusicPort, MusicTrack, Trends, TrendingSound, TrendsPort } from './ports.ts'
+import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
+/** When the edit is already on screen the words may take this long. */
+const LATE_HOOK_BUDGET_MS = 60_000
 const MUSIC_BUDGET_MS = 8_000
+/** A song the creator chose is worth waiting for. */
+const CHOSEN_MUSIC_BUDGET_MS = 30_000
 
 /** Lengths offered first; any other length can be typed. */
 export const TARGETS = [5, 10, 15] as const
@@ -81,9 +86,13 @@ export interface AutoEditOptions {
   autoMusic?: boolean
   /** Music choices; everything optional (defaults follow the style). */
   music?: AutoEditMusicOptions
+  /** The trending song the reel is made to. */
+  song?: ReelSong
   /** Render Clean voice (DeepFilterNet3) for footage with speech and turn it on. */
   cleanVoice?: boolean
   packs?: Packs
+  /** Do not wait for the hook text: `AutoEditResult.words` has the variants with it later. */
+  wordsLater?: boolean
   /** Creative seed (default: from the project id, so a re-run gives the same edit). */
   seed?: number
 }
@@ -105,6 +114,11 @@ export interface AutoEditMusicOptions {
 export interface AutoEditDeps {
   music?: MusicPort
   trends?: TrendsPort
+  /** One preview's worth of a trending song's beat. */
+  soundBeats?: (
+    sound: { title: string; artist?: string; bpm?: number },
+    signal: AbortSignal,
+  ) => Promise<{ beats: Us[]; downbeats: Us[]; duration: Us }>
   /** Waits until an imported asset is probed (duration known). */
   waitForAsset?: (asset: Asset, signal: AbortSignal) => Promise<Asset>
   /** The music's waveform peaks (`waveform.json`), for its loudness per beat. */
@@ -128,6 +142,8 @@ export interface AutoEditResult {
   seed: number
   ranker: Highlights['ranker']
   variants: AutoEditVariant[]
+  /** The same variants with the hook text in, once it is written (`wordsLater`). */
+  words?: Promise<{ variants: AutoEditVariant[]; copy: Copy } | undefined>
   /** Assets the plans reference (includes imported music). */
   assets: Record<string, Asset>
   copy?: Copy
@@ -137,6 +153,8 @@ export interface AutoEditResult {
     trendMatch?: { title: string; artist?: string }
     /** Library id of the imported track. */
     id?: string
+    /** Not in the reel: the creator adds it in Instagram. */
+    addWhenPosting?: boolean
   }
   /** Other good matches for "Swap song" (best first, the used one included). */
   musicChoices?: MusicTrack[]
@@ -399,7 +417,9 @@ export const planAutoEdit = async (
 
   // 2. Music: the user's track, else one from the library matched to the vibe. Found while the
   // moments and the words are chosen; neither depends on it.
-  const trendingSound = trends?.sounds[0]
+  const trendingSound: TrendingSound | undefined = o.song
+    ? { ...songProfile(o.song), name: o.song.title }
+    : trends?.sounds[0]
   let music: PlanInput['music']
   let musicInfo: AutoEditResult['music']
   let musicChoices: MusicTrack[] | undefined
@@ -419,10 +439,17 @@ export const planAutoEdit = async (
         ...musicOpts,
       }
       musicInfo = { title: existingMusic.name ?? 'Your music', imported: false }
+    } else if (o.song?.use === 'song') {
+      const grid = await songBeats(deps, o.song, target + 5 * SEC, ctx.signal)
+      music = { beats: grid?.beats ?? [], downbeats: grid?.downbeats ?? [], ...musicOpts }
+      musicInfo = { title: songName(o.song), imported: false, addWhenPosting: true }
     } else if (o.autoMusic !== false && deps.music) {
       const signal = mo.track
         ? ctx.signal
-        : AbortSignal.any([ctx.signal, AbortSignal.timeout(MUSIC_BUDGET_MS)])
+        : AbortSignal.any([
+            ctx.signal,
+            AbortSignal.timeout(o.song ? CHOSEN_MUSIC_BUDGET_MS : MUSIC_BUDGET_MS),
+          ])
       try {
         // Royalty-free only, ranked by similarity to today's trending sounds (host default
         // `order: 'trend'`) and fit to the mood (the style's unless the creator picked one), the
@@ -432,7 +459,7 @@ export const planAutoEdit = async (
           ? []
           : await deps.music.suggest(
               {
-                mood: mo.mood ?? vibe.mood,
+                ...(o.song ? { sound: songProfile(o.song) } : { mood: mo.mood ?? vibe.mood }),
                 order: 'trend',
                 duration: target,
                 hasSpeech,
@@ -442,26 +469,19 @@ export const planAutoEdit = async (
               },
               signal,
             )
-        // A song that will not download gives way to the next match.
-        let track = mo.track ?? tracks[0]
-        let imported: Awaited<ReturnType<MusicPort['import']>> | undefined
-        for (const t of mo.track ? [mo.track] : tracks.slice(0, 3)) {
-          try {
-            // The host picks the song's best section (hook / chorus / drop) for this length.
-            imported = await deps.music.import(t, signal, target)
-            track = t
-            break
-          } catch (err) {
-            if (signal.aborted || t === (mo.track ?? tracks.slice(0, 3).at(-1))) throw err
-          }
-        }
+        const found = await importFirst(
+          deps,
+          mo.track ? [mo.track] : tracks.slice(0, 3),
+          signal,
+          target,
+        )
+        const track = found?.track ?? tracks[0]
         musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
           0,
           5,
         )
-        if (track && imported) {
-          let asset = imported.asset
-          if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
+        if (found && track) {
+          const { imported, asset } = found
           assets[asset.id] = asset
           let times = imported.beats?.length
             ? { beats: imported.beats, downbeats: imported.downbeats ?? [] }
@@ -530,9 +550,9 @@ export const planAutoEdit = async (
   )
   const highlights = readHighlights(hl!.result)
 
-  let copy: Copy | undefined
-  if (o.llm && (highlights.ranker === 'llm' || !hasSpeech)) {
-    ctx.report(0.8, 'Writing the hook')
+  const writeCopy = async (): Promise<Copy | undefined> => {
+    if (!o.llm || (highlights.ranker !== 'llm' && hasSpeech)) return undefined
+    if (!o.wordsLater) ctx.report(0.8, 'Writing the hook')
     try {
       const [c] = await runJobs(
         ctx.jobs,
@@ -548,14 +568,23 @@ export const planAutoEdit = async (
             },
           },
         ],
-        { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(HOOK_BUDGET_MS)]) },
+        {
+          signal: AbortSignal.any([
+            ctx.signal,
+            AbortSignal.timeout(o.wordsLater ? LATE_HOOK_BUDGET_MS : HOOK_BUDGET_MS),
+          ]),
+        },
       )
-      copy = readCopy(c!.result)
+      return readCopy(c!.result)
     } catch (err) {
       if (ctx.signal.aborted) throw err
       notes.push('hook text unavailable')
+      return undefined
     }
   }
+  const copyP = writeCopy()
+  copyP.catch(() => undefined)
+  const copy = o.wordsLater ? undefined : await copyP
 
   await musicP
 
@@ -568,33 +597,39 @@ export const planAutoEdit = async (
     ? { style: p.captions.style, ...(p.captions.styleRef ? { ref: p.captions.styleRef } : {}) }
     : undefined
   const style = pickStyle(o.packs, vibe, trends, current)
-  const hookText =
-    copy?.hooks[0] ?? fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic)
   // Ranking opens the reel with the best shot; it never leaves a photo or a clip out.
   const sources = clips.map((c) => ({ ...sourceOf(c), image: !isVideo(c) }))
   const complete = highlights.variants.map((v) => ({
     ...v,
     moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
   }))
-  const variants = complete.map((v) => ({
-    id: v.id,
-    label: v.label,
-    duration: v.duration,
-    plan: buildPlan({
-      moments: v.moments,
-      style,
-      vibe,
-      transcripts,
-      hasSpeech,
-      language: o.language,
-      ...(hookText ? { hookText } : {}),
-      ...(music ? { music } : {}),
-      seed,
-      target,
-      ...(copy ? { copy } : {}),
-      ...(energy ? { energy } : {}),
-    }),
-  }))
+  const planned = (copy: Copy | undefined): AutoEditVariant[] => {
+    const hookText =
+      copy?.hooks[0] ?? fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic)
+    return complete.map((v) => ({
+      id: v.id,
+      label: v.label,
+      duration: v.duration,
+      plan: buildPlan({
+        moments: v.moments,
+        style,
+        vibe,
+        transcripts,
+        hasSpeech,
+        language: o.language,
+        ...(hookText ? { hookText } : {}),
+        ...(music ? { music } : {}),
+        seed,
+        target,
+        ...(copy ? { copy } : {}),
+        ...(energy ? { energy } : {}),
+      }),
+    }))
+  }
+  const words = o.wordsLater
+    ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
+    : undefined
+  words?.catch(() => undefined)
   ctx.report(0.96, 'Cleaning voices')
   const cleaned = (await cleanP).filter(
     (id) => (transcripts[id]?.filter((w) => !w.filler).length ?? 0) >= 8,
@@ -605,7 +640,8 @@ export const planAutoEdit = async (
     style: vibe.id,
     seed,
     ranker: highlights.ranker,
-    variants,
+    variants: planned(copy),
+    ...(words ? { words } : {}),
     assets,
     ...(copy ? { copy } : {}),
     ...(musicInfo ? { music: musicInfo } : {}),

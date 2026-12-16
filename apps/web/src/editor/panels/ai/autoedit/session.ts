@@ -21,6 +21,8 @@ import { toast } from '@/components/Toast.tsx'
 import { sleep } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { uploadsStore } from '@/state/uploads.ts'
+import type { EditorMode } from '../../../mode.ts'
+import { soundPreviewStore } from '../../../soundPreview.ts'
 import { mainMediaClips } from '../../model/draft.ts'
 import { aiTasks, type AiTasks } from '../tasks.ts'
 import {
@@ -35,6 +37,7 @@ import {
   type TargetSeconds,
 } from './flow.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
+import { layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
 /* ------------------------------------------------------------------ variants */
 
@@ -241,6 +244,26 @@ export const autoEditDeps: AutoEditDeps = {
   trends: httpTrends,
   waitForAsset: waitForProbe,
   waveform: fetchWaveform,
+  soundBeats: ({ title, artist, bpm }, signal) =>
+    api.soundBeats({ title, ...(artist ? { artist } : {}), ...(bpm ? { bpm } : {}) }, signal),
+}
+
+/**
+ * The hook text arrives after the edit is on screen: it goes into the Auto edit step, unless
+ * the creator has gone on (an edit, another version, another reel) in the meantime.
+ */
+const addWords = async (result: AutoEditResult, store: EditorStoreApi): Promise<void> => {
+  const late = await result.words?.catch(() => undefined)
+  const s = autoEditSessions.getState().session
+  const { project, history, transaction } = store.getState()
+  if (!late || s?.result !== result || s.projectId !== project?.id) return
+  if (history.undoLabel !== AUTO_EDIT_LABEL || transaction) return
+  const next: AutoEditResult = { ...result, variants: late.variants, copy: late.copy }
+  const { playhead } = store.getState()
+  store.getState().undo()
+  applyAutoEdit(store, next, next.variants[s.active] ?? next.variants[0]!)
+  store.getState().setPlayhead(playhead)
+  autoEditSessions.setState({ session: { ...s, result: next } })
 }
 
 const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
@@ -251,19 +274,38 @@ export const startAutoEdit = (
   tasks: AiTasks = aiTasks,
 ): void =>
   tasks.start('autoedit', 'Auto edit', async (ctx) => {
-    const { result, stats } = await autoEdit(ctx, o, deps)
+    const { result, stats } = await autoEdit(ctx, { wordsLater: true, ...o }, deps)
     const projectId = ctx.store.getState().project?.id ?? ''
     autoEditSessions.setState({
       session: { projectId, result, active: 0 },
     })
+    void addWords(result, ctx.store)
+    const added = result.music?.addWhenPosting
+    // The export then leaves the music out: Instagram adds it.
+    if (added) soundPreviewStore.getState().pick()
     const bits = [
-      `${stats.clips} moments`,
+      `${stats.clips} ${stats.clips === 1 ? 'shot' : 'shots'}`,
       seconds(stats.duration),
-      stats.beatSynced && 'on the beat',
+      added ? `cut to ${result.music?.title}` : stats.beatSynced && 'on the beat',
       stats.captionWords > 0 && 'captioned',
       result.notes.includes('music library unavailable') && 'song unavailable',
     ].filter(Boolean)
     return { kind: 'done', message: `Auto edit: ${bits.join(' · ')}` }
+  })
+
+export const startProReel = (
+  o: ProReelOptions,
+  deps: AutoEditDeps = autoEditDeps,
+  tasks: AiTasks = aiTasks,
+): void =>
+  tasks.start('autoedit', 'New reel', async (ctx) => {
+    const r = await layOutReel(ctx, o, deps)
+    const bits = [
+      `${r.clips} ${r.clips === 1 ? 'shot' : 'shots'}`,
+      `${o.target} s`,
+      r.title ? `cut to ${r.title}` : r.note,
+    ].filter(Boolean)
+    return { kind: 'done', message: bits.join(' · ') }
   })
 
 /* ------------------------------------------------------------------ Home → editor hand-off */
@@ -274,6 +316,10 @@ export interface PendingAutoEdit {
   topic?: string
   /** Music mood, where the song starts, beat sync (Home sheet "Song & topic"). */
   music?: AutoEditMusicOptions
+  /** The trending song the reel is made to. */
+  song?: ReelSong
+  /** `pro`: the clips laid out on the song's beat, the rest by hand. Default `ai`. */
+  by?: EditorMode
 }
 
 const pending = new Map<string, PendingAutoEdit>()
@@ -308,6 +354,7 @@ export const useAutoEditLauncher = (projectId: string): void => {
       const o = pending.get(projectId)
       if (!o || !uploadsLanded(projectId, editorStore.getState().project)) return
       pending.delete(projectId)
+      if (o.by === 'pro') return startProReel(o)
       startAutoEdit({
         ...o,
         language: spokenLanguage(editorStore.getState().project),

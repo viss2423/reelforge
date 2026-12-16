@@ -24,9 +24,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
 const SIZES: Record<ButtonSize, string> = {
   sm: 'h-8 px-3 text-small gap-1.5',
   md: 'h-11 px-4 text-body gap-2',
-  lg: 'h-12 px-5 text-body gap-2',
+  lg: 'h-14 px-6 text-body gap-2',
 }
-const RADII: Record<ButtonSize, string> = { sm: 'rounded-lg', md: 'rounded-xl', lg: 'rounded-2xl' }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
@@ -34,8 +33,6 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean
   icon?: ReactNode
   block?: boolean
-  /** Fully rounded (pill) instead of the size's corner radius. */
-  pill?: boolean
   ref?: Ref<HTMLButtonElement>
 }
 
@@ -46,7 +43,6 @@ export function Button({
   loading = false,
   icon,
   block = false,
-  pill = false,
   className,
   children,
   disabled,
@@ -59,10 +55,9 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        'pressable relative inline-flex select-none items-center justify-center',
+        'pressable relative inline-flex select-none items-center justify-center rounded-full',
         VARIANTS[variant],
         SIZES[size],
-        pill ? 'rounded-full' : RADII[size],
         block && 'w-full',
         className,
       )}

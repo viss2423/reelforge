@@ -120,7 +120,7 @@ const paired = () => auth.setSession({ token: 'tok', deviceId: 'dev1' })
 
 // Every screen is a lazy route chunk: its first import in a worker pays the module
 // transform, which under a loaded full-workspace run can take several seconds.
-const LAZY = { timeout: 15_000 }
+const LAZY = { timeout: 45_000 }
 
 describe('routes', { timeout: 20_000 }, () => {
   it('sends an unpaired device to /pair (after trying loopback pairing)', async () => {

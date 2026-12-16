@@ -22,8 +22,8 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
 
   return (
     <div className="group relative" data-testid="project-card">
-      <Link to={`/p/${project.id}`} className="pressable block rounded-xl">
-        <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-surface-2 shadow-card">
+      <Link to={`/p/${project.id}`} className="pressable block rounded-card">
+        <div className="relative aspect-[4/5] overflow-hidden rounded-card bg-surface-2">
           {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
             <img
               src={
@@ -43,13 +43,13 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
             </div>
           )}
           {project.duration > 0 && (
-            <span className="scrim absolute bottom-1.5 left-1.5 rounded-md px-1.5 py-0.5 text-label font-medium tabular-nums">
+            <span className="scrim absolute bottom-3 left-3 rounded-full px-2.5 py-1 text-label font-medium tabular-nums">
               {formatDuration(project.duration)}
             </span>
           )}
         </div>
         <div className="pt-2">
-          <p className="truncate text-small font-medium">{project.name}</p>
+          <p className="truncate font-semibold">{project.name}</p>
           <p
             className="truncate text-xs text-muted tabular-nums"
             title={formatRelative(project.updatedAt)}
@@ -64,7 +64,7 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         aria-label={`Options for ${project.name}`}
         title={`Options for ${project.name}`}
         onClick={() => setMenu(true)}
-        className="pressable absolute top-1.5 right-1.5 grid size-8 place-items-center rounded-full bg-black/40 text-white before:absolute before:-inset-1.5 before:content-[''] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+        className="pressable absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-black/40 text-white before:absolute before:-inset-1.5 before:content-[''] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
       >
         <Ellipsis size={18} aria-hidden />
       </button>

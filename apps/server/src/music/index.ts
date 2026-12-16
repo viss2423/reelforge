@@ -219,10 +219,13 @@ export class MusicService {
       ts.filter((t) => !r.exclude.includes(t.id))
     if (r.fast) {
       // With no mood asked for, any song on the host will do: the ranking picks.
-      const here = await this.library.searchCached(mood || r.vibe || genre ? tokens(terms) : [])
-      const ready = (await this.library.toWire(allowed(here))).filter(
-        (t) => t.analyzed && t.duration >= r.duration,
-      )
+      const on = async (words: string[]) =>
+        (await this.library.toWire(allowed(await this.library.searchCached(words)))).filter(
+          (t) => t.analyzed && t.duration >= r.duration,
+        )
+      let ready = await on(mood || r.vibe || genre ? tokens(terms) : [])
+      // No song here is in the style of the sound: the nearest one that is, not a long search.
+      if (!ready.length && r.sound) ready = await on([])
       if (ready.length) {
         const tracks = await Promise.all(
           rankTracks(ready, rq)
