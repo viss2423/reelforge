@@ -99,7 +99,7 @@ for (const by of ['AI', 'Pro'] as const)
     await page.goto('/trending')
     await page.getByRole('button', { name: /^Make a reel to Dracula/ }).click()
     await expect(page.getByTestId('autoedit-song')).toContainText('Dracula')
-    await page.getByRole('radio', { name: 'This exact song' }).click()
+    await page.getByRole('radio', { name: 'Add in Instagram' }).click()
     const p = await makeReel(page, { n: 15, seconds: 5, by })
     // 120 BPM: a cut belongs on a beat or halfway to the next (every 0.25 s), give or take a frame.
     // On screen, that is: a transition is cut to the beat by its middle.

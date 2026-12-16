@@ -87,6 +87,7 @@ export const findSimilarFreeTrack = async (
   )
   const pick = res.tracks[0]
   if (!pick) throw new Error(res.warnings[0] ?? 'No similar royalty-free track was found')
+  if (!project || store.getState().project?.id !== project.id) throw new Error('Project changed')
   const { clipId } = await placeTrack(api, pick, {
     duck: hasSpeech,
     store,

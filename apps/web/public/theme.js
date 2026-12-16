@@ -5,7 +5,7 @@ try {
   var t = localStorage.getItem('rf.theme')
   if (t === 'light' || (t !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches)) {
     document.documentElement.dataset.theme = 'light'
-    document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', '#faf9f6')
   }
 } catch {
   // Storage blocked (private mode): keep the dark theme.

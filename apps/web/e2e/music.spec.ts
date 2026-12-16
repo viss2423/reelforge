@@ -437,6 +437,7 @@ test.describe('trending sounds', () => {
     expect(await page.evaluate(() => (window as { __copied?: string }).__copied)).toBe(
       'Club Hit – DJ Y',
     )
+    await row.getByTestId('use-sound').click()
     await row.getByTestId('find-similar').click()
     await expect.poll(() => mock.imports.length).toBe(1)
     expect(mock.suggestBodies.at(-1)).toMatchObject({
@@ -451,9 +452,11 @@ test.describe('trending sounds', () => {
           .some((c) => c.type === 'audio' && c.role === 'music'),
       )
       .toBe(true)
+    await page.getByTestId('export-open').click()
+    await expect(page.getByTestId('export-music-hint')).toContainText('Music on the timeline')
   })
 
-  test('preview with my reel, match cuts, export without music', async ({ page }) => {
+  test('preview and match cuts without muting timeline music', async ({ page }) => {
     const mock = await mockApi(page)
     await openAudioPanel(page, 'Trending')
     test.skip(
@@ -475,10 +478,10 @@ test.describe('trending sounds', () => {
       .getByRole('button', { name: /^Export$/ })
       .first()
       .click()
-    await expect(page.getByTestId('export-music-hint')).toContainText('add the sound in Instagram')
+    await expect(page.getByTestId('export-music-hint')).toContainText('Music on the timeline')
     await page.getByTestId('export-start').click()
     await expect.poll(() => mock.jobs.length).toBe(1)
-    expect(mock.jobs[0]).toMatchObject({ kind: 'export', payload: { settings: { music: 'none' } } })
+    expect(mock.jobs[0]).toMatchObject({ kind: 'export', payload: { settings: { music: 'keep' } } })
   })
 
   test('a sound without an official preview offers the closest free match', async ({ page }) => {
@@ -510,7 +513,7 @@ test.describe('trending sounds', () => {
     expect(mock.previews).toHaveLength(0)
   })
 
-  test('with previews off (host default): listen on Deezer, BPM cuts, copy → export without music', async ({
+  test('with previews off (host default): listen on Deezer, explicit Instagram cuts export without music', async ({
     page,
   }) => {
     const mock = await mockApi(page)
@@ -530,7 +533,7 @@ test.describe('trending sounds', () => {
     await row.getByTestId('match-cuts').click()
     await expect.poll(() => mock.saves.length).toBeGreaterThan(saves)
     expect(mock.previews).toHaveLength(0)
-    await row.getByRole('button', { name: 'Copy name' }).click()
+    await row.getByTestId('use-sound').click()
     await page
       .getByRole('button', { name: /^Export$/ })
       .first()

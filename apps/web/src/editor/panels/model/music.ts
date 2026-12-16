@@ -92,8 +92,10 @@ export const placeTrack = async (
   opts: { duck: boolean; store?: EditorStoreApi; signal?: AbortSignal },
 ): Promise<{ clipId: string | undefined; imported: MusicImportResult }> => {
   const store = opts.store ?? editorStore
+  const projectId = store.getState().project?.id
   const length = musicLength(store.getState().project)
   const imported = await api.musicImport(track.id, length, opts.signal)
+  if (!projectId || store.getState().project?.id !== projectId) throw new Error('Project changed')
   store.getState().upsertAsset(imported.asset)
   const clip = edit(
     'Add music',

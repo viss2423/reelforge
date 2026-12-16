@@ -106,7 +106,7 @@ export function MediaLibrary({ onAdded, className }: { onAdded?: () => void; cla
                   label="Upload media"
                   testId="library-upload"
                   onFiles={(files) => enqueueUploads(files, projectId ? { projectId } : {})}
-                  className="aspect-square w-full flex-col gap-1.5 rounded-md border border-dashed border-line-strong text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-2"
+                  className="aspect-square w-full flex-col gap-1.5 rounded-md border border-dashed border-line-strong focus-within:border-accent focus-within:bg-surface-2 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-2"
                 >
                   <Plus size={24} strokeWidth={1.75} className="text-muted" aria-hidden />
                   Add clips
