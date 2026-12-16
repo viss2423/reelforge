@@ -24,8 +24,8 @@ phone, tablet and laptop get the same installable app and edit in sync.
   LLM; "Make this reel" opens Auto Edit with the topic and vibe
 - **Music that follows the trends, never AI-generated**: royalty-free tracks (Openverse,
   Audius, Incompetech, Jamendo) ranked by similarity to today's trending sounds; "Trending sounds today"
-  with copy-the-name, one-tap similar free track and match cuts; export with "No music — add
-  the sound in Instagram"
+  with Add file for your own recording, a similar free track, or Cut for Instagram to match
+  the beat and add the song when posting. Copying or previewing keeps timeline music in exports.
 - **One-tap AI**: remove silences and filler words (with a review step), neural beat-sync
   cuts to your music (Beat This!, on beats or bars), split at scene changes, auto-reframe landscape clips to 9:16 (people, active speaker and group tracking),
   **remove / blur / replace the background** (AI subject matting) and put text **behind the subject**,

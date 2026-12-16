@@ -67,6 +67,7 @@ function Poster() {
 export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [chosen, setSettings] = useState<ExportSettings>(loadExportSettings)
   const [jobId, setJobId] = useState<string | null>(null)
+  const [addingMusic, setAddingMusic] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const job = useJobs((l) => (jobId ? l.find((j) => j.id === jobId) : undefined)).data
   const start = useStartExport()
@@ -86,8 +87,13 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const gpu = system.data?.hwEncoders?.[settings.codec]
   const estimate = estimateExportBytes(settings, fps, duration)
 
-  // After picking or previewing a trending sound the creator adds it in Instagram: "No music" is the
-  // default until they choose.
+  // Only an explicit Instagram choice should default to omitting timeline music.
+  const hasMusic = useEditor(
+    (s) =>
+      s.project?.tracks.some((t) =>
+        t.clips.some((c) => c.type === 'audio' && c.role === 'music'),
+      ) ?? false,
+  )
   const soundPicked = useSoundPreview((s) => s.soundPicked)
   const [musicChoice, setMusicChoice] = useState<Music>()
   const music = musicChoice ?? (soundPicked ? 'none' : 'keep')
@@ -142,7 +148,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             size="lg"
             variant="primary"
             loading={preparing}
-            disabled={duration === 0}
+            disabled={duration === 0 || addingMusic}
             onClick={() => void run()}
             data-testid="export-start"
           >
@@ -208,10 +214,16 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             <p className="text-small text-muted" data-testid="export-music-hint">
               {music === 'none'
                 ? 'Exports without music (voice and effects stay): add the sound in Instagram when you post.'
-                : 'Your royalty-free music is mixed into the video.'}
+                : 'Music on the timeline will be included.'}
             </p>
           </div>
-          {music === 'none' && <TrendingSounds compact />}
+          {music === 'none' && (
+            <TrendingSounds
+              compact
+              onPending={setAddingMusic}
+              onAdded={() => setMusicChoice('keep')}
+            />
+          )}
 
           <MusicCredits />
 
@@ -281,7 +293,12 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           </Advanced>
         </div>
       ) : job.status === 'done' ? (
-        <ShareStep job={job} projectName={projectName} onClose={close} />
+        <ShareStep
+          musicIncluded={music === 'keep' && hasMusic}
+          job={job}
+          projectName={projectName}
+          onClose={close}
+        />
       ) : job.status === 'failed' ? (
         <p
           className="flex gap-2 rounded-xl bg-danger/10 p-3 text-danger"

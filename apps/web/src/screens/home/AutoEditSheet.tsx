@@ -344,8 +344,8 @@ export function AutoEditSheet({
 }
 
 const SONG_USES = [
-  { value: 'similar', label: 'A song like it' },
-  { value: 'song', label: 'This exact song' },
+  { value: 'similar', label: 'Similar track' },
+  { value: 'song', label: 'Add in Instagram' },
 ] as const
 
 /**
@@ -404,7 +404,7 @@ function SongChoice({
         <p className="min-w-0 flex-1">
           {use === 'similar'
             ? 'A free song in the same style plays in your reel.'
-            : 'Your cuts follow its beat. No sound here: add the song in Instagram.'}
+            : 'Cuts only. Add the song when posting, or choose your audio file to include it here.'}
         </p>
         <FileButton
           testId="autoedit-song-file"
@@ -413,7 +413,7 @@ function SongChoice({
           onFiles={(f) => onFile(f[0] ?? null)}
           className="pressable h-9 shrink-0 rounded-full bg-surface-3 px-3 text-small font-medium text-fg"
         >
-          I have the file
+          Add audio file
         </FileButton>
       </div>
     </section>
