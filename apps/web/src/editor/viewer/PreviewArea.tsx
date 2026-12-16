@@ -45,14 +45,15 @@ export function PreviewArea({
   return (
     <div
       ref={ref}
+      data-theme={fullscreen ? 'dark' : undefined}
       className={cn(
-        'flex min-h-0 flex-col bg-canvas',
-        fullscreen && 'bg-black',
+        '@container/stage flex min-h-0 min-w-0 flex-col',
+        fullscreen ? 'bg-black' : 'bg-canvas',
         immersive && 'fixed inset-0 z-40 pt-safe pb-safe',
         className,
       )}
     >
-      <PreviewCanvas className="flex-1 p-2" />
+      <PreviewCanvas className="flex-1 p-2 lg:p-3" />
       <Transport
         fullscreen={fullscreen}
         onToggleFullscreen={toggle}

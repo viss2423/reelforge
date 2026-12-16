@@ -1,4 +1,4 @@
-import { ChevronDown, Monitor, ShieldAlert } from 'lucide-react'
+import { ChevronDown, ShieldAlert } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ApiError } from '@/api/client.ts'
@@ -87,18 +87,20 @@ export function PairScreen() {
   )
 
   return (
-    <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-5 pt-safe pb-safe">
-      <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-8 py-12">
-        <div className="flex flex-col items-center gap-4 text-center">
-          <Logo className="size-14" />
-          <div className="flex flex-col gap-1">
-            <h1 className="text-display">Connect to your ReelForge</h1>
-            <p className="text-muted">Enter the 6-digit code shown on your computer</p>
+    <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-[max(1.25rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-safe pb-safe">
+      <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-6 py-8 sm:gap-7 sm:py-12 [@media(max-height:540px)]:gap-4 [@media(max-height:540px)]:py-4">
+        <div className="flex flex-col gap-4">
+          <Logo className="size-11 [@media(max-height:540px)]:hidden" />
+          <div className="flex flex-col gap-2">
+            <h1 className="text-display text-balance [@media(max-height:540px)]:text-title">
+              Connect to your ReelForge
+            </h1>
+            {!token && <p className="text-muted">Enter the 6-digit code on your computer.</p>}
           </div>
         </div>
 
         {token ? (
-          <div className="flex flex-col gap-4 rounded-card bg-surface p-5 text-center shadow-card">
+          <div className="flex flex-col gap-4 border-t border-line pt-5">
             <p>This device is already paired.</p>
             <Button
               variant="primary"
@@ -113,43 +115,29 @@ export function PairScreen() {
             <label htmlFor="pair-code" className="sr-only">
               Pairing code
             </label>
-            <div className="relative">
-              <input
-                id="pair-code"
-                name="code"
-                autoFocus
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]*"
-                maxLength={CODE_LENGTH}
-                placeholder="••••••"
-                value={code}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? 'pair-error' : 'pair-help'}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH)
-                  setCode(v)
-                  setError(null)
-                  if (v.length === CODE_LENGTH) void submit(v)
-                }}
-                className={cn(
-                  'h-16 w-full rounded-2xl border-2 border-transparent bg-surface pl-[0.5em] text-center text-display tracking-[0.5em] tabular-nums shadow-card outline-none transition-colors duration-150 placeholder:text-subtle focus:border-accent',
-                  error && 'border-danger',
-                )}
-              />
-              {/* Progress dots: one per digit typed. */}
-              <div aria-hidden className="mt-3 flex justify-center gap-2">
-                {Array.from({ length: CODE_LENGTH }, (_, i) => (
-                  <span
-                    key={i}
-                    className={cn(
-                      'h-1 w-6 rounded-full transition-colors duration-150',
-                      i < code.length ? 'bg-accent' : 'bg-surface-3',
-                    )}
-                  />
-                ))}
-              </div>
-            </div>
+            <input
+              id="pair-code"
+              name="code"
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]*"
+              readOnly={busy}
+              placeholder="••••••"
+              value={code}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'pair-error' : 'pair-help'}
+              onChange={(e) => {
+                const v = e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH)
+                setCode(v)
+                setError(null)
+                if (v.length === CODE_LENGTH) void submit(v)
+              }}
+              className={cn(
+                'h-16 w-full rounded-md border border-line bg-surface pl-[0.35em] text-center text-[clamp(1.5rem,8vw,2rem)] font-semibold tracking-[0.35em] tabular-nums caret-accent-text outline-none transition-colors duration-150 placeholder:text-subtle focus:border-accent-text focus:ring-1 focus:ring-accent-text',
+                error && 'border-danger focus:border-danger focus:ring-danger',
+              )}
+            />
             {error && (
               <p id="pair-error" role="alert" className="text-center text-small text-danger">
                 {error}
@@ -168,28 +156,16 @@ export function PairScreen() {
           </form>
         )}
 
-        <ol
-          id="pair-help"
-          className="flex flex-col gap-3 rounded-card bg-surface p-4 text-small text-muted shadow-card"
-        >
-          {[
-            <>Open ReelForge on your computer</>,
-            <>
-              Choose <b className="font-medium text-fg">Pair a device</b>
-            </>,
-            <>Type the code here, or scan its QR code with this phone</>,
-          ].map((step, i) => (
-            <li key={i} className="flex items-center gap-3">
-              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-semibold text-fg tabular-nums">
-                {i + 1}
-              </span>
-              <span className="flex items-center gap-1.5">
-                {i === 0 && <Monitor size={14} aria-hidden className="shrink-0" />}
-                {step}
-              </span>
-            </li>
-          ))}
-        </ol>
+        {!token && (
+          <p
+            id="pair-help"
+            className="border-t border-line pt-4 text-small leading-relaxed text-muted"
+          >
+            On your computer, open ReelForge and choose{' '}
+            <b className="font-medium text-fg">Pair a device</b>. You can also scan the QR code with
+            your phone.
+          </p>
+        )}
 
         {untrusted && (
           <div
@@ -223,9 +199,12 @@ export function PairScreen() {
           </div>
         )}
 
-        <p className="text-center text-small text-muted">
+        <p className="text-small text-muted">
           Trouble connecting?{' '}
-          <Link to="/connection" className="font-medium text-accent-text underline">
+          <Link
+            to="/connection"
+            className="inline-flex min-h-11 items-center font-medium text-accent-text underline underline-offset-4"
+          >
             Run a connection check
           </Link>
         </p>

@@ -6,6 +6,7 @@
  */
 import { createStore } from 'zustand/vanilla'
 import { useStore } from 'zustand'
+import { editorStore } from '@/state/editorStore.ts'
 
 export interface PreviewedSound {
   title: string
@@ -19,13 +20,12 @@ export interface SoundPreviewState {
   sound: PreviewedSound | undefined
   /** Encoded preview audio (MP3/AAC) for the engine to decode. */
   audio: ArrayBuffer | undefined
-  /**
-   * A trending sound was previewed or its name copied this session → the export defaults
-   * to "No music" (the creator adds the sound in Instagram).
-   */
+  /** Explicit request to add a song later on Instagram. */
   soundPicked: boolean
   start(sound: PreviewedSound, audio: ArrayBuffer): void
-  pick(): void
+  postingSong: Pick<PreviewedSound, 'title' | 'artist'> | undefined
+  pick(song?: Pick<PreviewedSound, 'title' | 'artist'>): void
+  reset(): void
   stop(): void
 }
 
@@ -33,10 +33,41 @@ export const soundPreviewStore = createStore<SoundPreviewState>()((set) => ({
   sound: undefined,
   audio: undefined,
   soundPicked: false,
-  start: (sound, audio) => set({ sound, audio, soundPicked: true }),
-  pick: () => set({ soundPicked: true }),
+  start: (sound, audio) => set({ sound, audio }),
+  postingSong: undefined,
+  pick: (postingSong) => set({ soundPicked: true, postingSong }),
+  reset: () =>
+    set({ sound: undefined, audio: undefined, soundPicked: false, postingSong: undefined }),
   stop: () => set({ sound: undefined, audio: undefined }),
 }))
+
+// Keep posting choices local to this reel. A new music clip from any tool
+// (including chat and Mine) must take over from a preview or Instagram pick.
+editorStore.subscribe(({ project }, { project: prev }) => {
+  if (project === prev) return
+  const state = soundPreviewStore.getState()
+  if (!state.soundPicked && !state.sound) return
+  if (project?.id !== prev?.id) {
+    state.reset()
+    return
+  }
+  if (!project || !prev || project.tracks === prev.tracks) return
+  const previous = new Map(
+    prev.tracks.flatMap((t) =>
+      t.clips.flatMap((c) =>
+        c.type === 'audio' && c.role === 'music' ? [[c.id, c.assetId] as const] : [],
+      ),
+    ),
+  )
+  if (
+    project.tracks.some((t) =>
+      t.clips.some(
+        (c) => c.type === 'audio' && c.role === 'music' && previous.get(c.id) !== c.assetId,
+      ),
+    )
+  )
+    state.reset()
+})
 
 export const useSoundPreview = <T>(sel: (s: SoundPreviewState) => T): T =>
   useStore(soundPreviewStore, sel)

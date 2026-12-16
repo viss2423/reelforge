@@ -14,7 +14,6 @@ import {
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cn } from '@/lib/cn.ts'
 import { formatDuration } from '@/lib/format.ts'
-import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import {
   timelineEnd,
@@ -37,8 +36,13 @@ function Timecode() {
   // Rounded like the project card and the export sheet, so a reel has one length everywhere.
   const length = formatDuration(total)
   return (
-    <span className="text-small whitespace-nowrap text-muted tabular-nums" data-testid="timecode">
-      <span className="text-fg">{t >= total ? length : formatTimecode(t, false)}</span>
+    <span
+      className="text-small whitespace-nowrap text-muted tabular-nums @max-[340px]/stage:text-xs"
+      data-testid="timecode"
+    >
+      <span className="font-semibold text-fg">
+        {t >= total ? length : formatTimecode(t, false)}
+      </span>
       <span className="text-muted"> / </span>
       {length}
     </span>
@@ -58,7 +62,7 @@ function Quiet({
       aria-label={label}
       title={label}
       className={cn(
-        'grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:text-subtle disabled:opacity-60 disabled:hover:bg-transparent',
+        'grid size-11 shrink-0 place-items-center rounded-md text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg disabled:text-subtle disabled:opacity-60 disabled:hover:bg-transparent',
         className,
       )}
       {...rest}
@@ -132,7 +136,7 @@ function PlayButton({ onHold }: { onHold: () => void }) {
         editorStore.getState().togglePlaying()
       }}
       // The one solid control under the video: playback is always obvious.
-      className="grid size-11 shrink-0 place-items-center rounded-full bg-fg text-canvas transition-[opacity,transform] duration-100 select-none [-webkit-touch-callout:none] hover:opacity-90 active:scale-95"
+      className="pressable grid size-11 shrink-0 place-items-center rounded-full bg-fg text-canvas select-none [-webkit-touch-callout:none] hover:opacity-90"
     >
       {playing ? (
         <Pause size={20} strokeWidth={1.5} fill="currentColor" />
@@ -167,7 +171,6 @@ export function Transport({
   className,
 }: TransportProps) {
   const s = editorStore.getState
-  const desktop = useIsDesktop()
   const [stepper, setStepper] = useState(false)
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const showStepper = () => {
@@ -178,7 +181,7 @@ export function Transport({
   useEffect(() => () => clearTimeout(idle.current), [])
   const step = (n: number) => {
     stepFrames(editorStore, n)
-    if (!desktop) showStepper()
+    if (stepper) showStepper()
   }
   const prev = (cls?: string) => (
     <Quiet
@@ -196,39 +199,45 @@ export function Transport({
       onClick={() => step(1)}
     />
   )
-  // Phones: while revealed, the frame steps flank the play button.
-  const steps = desktop || stepper
-  const pop = desktop ? undefined : 'shell-pop bg-surface-2 text-fg rounded-full'
+  // Available stage width can be much smaller than the viewport on a three-pane tablet.
+  const pop = stepper ? '@max-[430px]/stage:bg-surface-2' : '@max-[430px]/stage:hidden'
   return (
-    <div className={cn('flex h-14 shrink-0 items-center gap-1 px-2', className)}>
+    <div
+      className={cn(
+        'flex h-14 shrink-0 items-center gap-1 bg-surface px-2 @max-[340px]/stage:gap-0 @max-[340px]/stage:px-1 [@media(max-height:640px)]:h-12 sm:border-t sm:border-line',
+        className,
+      )}
+    >
       <div className="flex min-w-0 flex-1 items-center gap-1">
-        <span className="min-w-0 overflow-hidden pl-2">
+        <span className="min-w-0 overflow-hidden pl-2 @max-[340px]/stage:pl-0">
           <Timecode />
         </span>
         {leading}
       </div>
       <div className="flex items-center gap-1">
-        {desktop && (
-          <Quiet
-            label="Go to start"
-            icon={<ChevronFirst size={18} />}
-            onClick={() => s().setPlayhead(0)}
-          />
-        )}
-        {steps && prev(pop)}
+        <Quiet
+          className="@max-[530px]/stage:hidden"
+          label="Go to start"
+          icon={<ChevronFirst size={18} />}
+          onClick={() => s().setPlayhead(0)}
+        />
+        {prev(pop)}
         <PlayButton onHold={showStepper} />
-        {steps && next(pop)}
-        {desktop && (
-          <Quiet
-            label="Go to end"
-            icon={<ChevronLast size={18} />}
-            onClick={() => s().setPlayhead(timelineEnd(s().project))}
-          />
-        )}
+        {next(pop)}
+        <Quiet
+          className="@max-[530px]/stage:hidden"
+          label="Go to end"
+          icon={<ChevronLast size={18} />}
+          onClick={() => s().setPlayhead(timelineEnd(s().project))}
+        />
       </div>
-      <div className="flex min-w-0 flex-1 items-center justify-end">
+      <div className="flex min-w-0 flex-1 items-center justify-end @max-[312px]/stage:flex-none">
         {/* A narrow phone has no room for both: the revealed steps take undo/redo's place. */}
-        {!fullscreen && !(stepper && !desktop) && <History />}
+        {!fullscreen && (
+          <span className={cn('flex', stepper && '@max-[430px]/stage:hidden')}>
+            <History />
+          </span>
+        )}
         {trailing}
         <Quiet
           label={fullscreen ? 'Exit full screen' : 'Full screen'}

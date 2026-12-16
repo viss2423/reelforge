@@ -85,7 +85,7 @@ function ToolButton({
         aria-pressed={tool.panel || tool.pressed ? pressed : undefined}
         data-tool={tool.id}
         className={cn(
-          'relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-small font-medium transition-colors duration-150',
+          'relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-small font-medium transition-colors duration-150',
           pressed ? 'bg-accent text-accent-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
         )}
       >
@@ -114,7 +114,7 @@ function ToolButton({
       <span
         aria-hidden
         className={cn(
-          'grid h-8 w-12 place-items-center rounded-full transition-colors duration-150',
+          'grid h-8 w-12 place-items-center rounded-md transition-colors duration-150',
           pressed ? 'bg-accent text-accent-fg' : 'group-active:bg-surface-2',
         )}
       >
@@ -180,7 +180,7 @@ function ToolBar({ compact }: { compact: boolean }) {
   if (compact) {
     return (
       <div
-        className="no-scrollbar flex h-11 items-center gap-0.5 overflow-x-auto px-2"
+        className="no-scrollbar flex h-12 items-center gap-0.5 overflow-x-auto border-b border-line px-2"
         role="toolbar"
         aria-label="Tools"
       >
@@ -195,7 +195,7 @@ function ToolBar({ compact }: { compact: boolean }) {
   // Phones: one horizontally scrolling rail of every tool; a selected clip swaps in its own
   // tools with "‹" (Done) pinned at the left.
   return (
-    <div className="flex h-16 items-stretch" role="toolbar" aria-label="Tools">
+    <div className="flex h-16 items-stretch border-t border-line" role="toolbar" aria-label="Tools">
       {hasSelection && <DoneButton compact={false} />}
       <div className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto px-1">
         {dock.primary.map((t) => button(t))}

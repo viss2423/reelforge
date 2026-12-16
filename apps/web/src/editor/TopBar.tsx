@@ -1,5 +1,12 @@
 import type { Job } from '@reelforge/core'
-import { ChevronDown, ChevronLeft, CloudOff, TriangleAlert } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  CloudOff,
+  TriangleAlert,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { isActiveJob, useJobs } from '@/api/queries.ts'
@@ -64,7 +71,7 @@ function ModeSwitch() {
         editorStore.getState().setActiveTool(null)
         setEditorMode(m)
       }}
-      className="w-28 shrink-0"
+      className="w-24 shrink-0 min-[380px]:w-28"
     />
   )
 }
@@ -119,7 +126,13 @@ function SyncBadge() {
         ) : (
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
         ))}
-      {/* Phones keep the room for the project name: words only on wider screens. */}
+      {saving && (
+        <span
+          aria-hidden
+          className="size-1.5 rounded-full bg-accent-line max-[360px]:hidden sm:hidden"
+        />
+      )}
+      {fresh && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
       <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
     </span>
   )
@@ -155,7 +168,7 @@ function Activity() {
           label="Background tasks"
           className="text-fg"
         />
-        <span className="max-sm:sr-only">
+        <span className="max-lg:sr-only">
           {uploads.length > 0 ? `Uploading ${uploads.length}` : 'Working'}
         </span>
       </button>
@@ -204,7 +217,7 @@ function Activity() {
 }
 
 /**
- * Editor header (48 px): back, the AI | Pro switch, the project title (tap to rename; phones
+ * Editor header: back, the AI | Pro switch, the project title (tap to rename; phones
  * have it in the export sheet) with its save state, background activity, the preview options, a quality chip and the screen's one primary
  * action, Export. Undo/redo live in the transport.
  */
@@ -219,7 +232,7 @@ export function TopBar() {
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-12 shrink-0 items-center gap-0.5 bg-canvas pr-3 pl-1 sm:gap-1 lg:h-14 lg:border-b lg:border-line lg:bg-surface">
+    <header className="flex h-13 shrink-0 items-center border-b border-line bg-surface pr-2 min-[380px]:gap-0.5 min-[380px]:pr-3 sm:h-14 sm:gap-1 sm:pl-2 lg:pr-4">
       <IconButton
         label="Back to projects"
         icon={<ChevronLeft size={24} strokeWidth={1.75} />}
@@ -230,7 +243,7 @@ export function TopBar() {
         }}
       />
       <ModeSwitch />
-      <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center gap-1 sm:ml-2 sm:border-l sm:border-line sm:pl-2">
         <span className="contents max-sm:hidden">
           <ProjectName />
         </span>
@@ -243,8 +256,8 @@ export function TopBar() {
         onClick={openExport}
         aria-label={`Export settings: ${resolution}`}
         data-testid="export-quality"
-        // Phones give its room to the project name (Export opens the same settings).
-        className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-full px-2.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg max-sm:hidden"
+        // On phones Export opens the same settings.
+        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg max-sm:hidden"
       >
         {resolution}
         <ChevronDown size={14} aria-hidden />
@@ -253,10 +266,11 @@ export function TopBar() {
         type="button"
         onClick={openExport}
         data-testid="export-open"
-        // 44 px hit area around the 36 px pill.
-        className="relative ml-1 inline-flex h-9 shrink-0 items-center rounded-full bg-accent px-4 font-semibold text-accent-fg transition-colors duration-100 before:absolute before:-inset-1 before:content-[''] hover:bg-accent-hover"
+        // Extend the hit area vertically without encroaching on Preview options.
+        className="pressable relative ml-1 inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-2 min-[360px]:px-3 text-small font-semibold text-accent-fg before:absolute before:-inset-y-1 before:inset-x-0 sm:px-4 before:content-[''] hover:bg-accent-hover"
       >
         Export
+        <ArrowUpRight size={16} aria-hidden className="max-sm:hidden" />
       </button>
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
     </header>

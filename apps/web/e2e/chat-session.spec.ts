@@ -238,6 +238,25 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   pairedPage: page,
 }, info) => {
   test.setTimeout(300_000)
+  await page.route('**/api/trends', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        sounds: [
+          {
+            title: 'Club Hit',
+            artist: 'DJ Y',
+            bpm: 126,
+            measured: true,
+            weight: 1,
+            sources: ['deezer'],
+            link: 'https://www.deezer.com/search/club',
+            fresh: true,
+          },
+        ],
+      },
+    }),
+  )
   await page.route('**/api/music/suggest', (route) => route.fulfill({ json: { tracks: [] } }))
   const id = await createProject(page)
   const fixtureColor = crc32(Buffer.from(tag(info)))
@@ -263,9 +282,11 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   await page.keyboard.press('Home')
   await deselect(page)
   await dockTool(page, 'audio').click()
-  await page.getByRole('tab', { name: 'Mine' }).click()
-  await page
-    .getByTestId('upload-music')
+  await page.getByRole('tab', { name: 'Trending' }).click()
+  const row = page.getByTestId('trending-sound').first()
+  await expect(row).toContainText('Club Hit')
+  await row
+    .getByTestId('add-sound-file')
     .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `photo-bed-${tag(info)}.m4a`, 'audio/mp4'))
   await expect
     .poll(async () => clipsOf(await getProject(page, id), 'audio').length, { timeout: 60_000 })
@@ -363,6 +384,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   await page.getByTestId('export-open').click()
   await page.getByTestId('export-start').click()
   await expect(page.getByTestId('export-done')).toBeVisible({ timeout: 150_000 })
+  await expect(page.getByTestId('share-sound')).toHaveCount(0)
   const link = page.getByTestId('export-download')
   const response = await page.request.get((await link.getAttribute('href'))!)
   expect(response.ok()).toBe(true)

@@ -34,7 +34,10 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
           onClick={() => openReelChat()}
           data-testid="autoedit-chat"
         >
-          Change something?
+          <span className="max-sm:sr-only">Change something?</span>
+          <span aria-hidden className="sm:hidden">
+            Edit
+          </span>
         </Button>
       )}
       <Button
@@ -42,7 +45,7 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
         variant="ghost"
         icon={<Copy size={16} />}
         // A phone's bar has room for one main action; this one is also in the AI panel.
-        className={compact ? 'max-sm:hidden' : undefined}
+        className={compact ? 'max-md:hidden' : undefined}
         onClick={() => setRemake(true)}
         data-testid="autoedit-remake"
       >
@@ -69,14 +72,14 @@ export function AutoEditResultBar() {
   if (!session || !projectId || dismissed.has(projectId)) return null
   return (
     <div
-      className="mx-3 flex min-h-11 items-center gap-1 rounded-full bg-surface py-1 pr-1.5 pl-4"
+      className="flex min-h-11 shrink-0 items-center gap-1 border-b border-line bg-surface py-1 pr-1.5 pl-3"
       role="status"
       data-testid="autoedit-result"
     >
       <CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />
       <span className="min-w-0 flex-1 truncate text-small font-medium">
         <span data-testid="autoedit-style">{vibeById(session.result.style).label}</span>
-        <span className="max-sm:sr-only"> edit is ready</span>
+        <span className="max-md:sr-only"> edit is ready</span>
         {session.result.music && (
           <span className="text-muted">
             {' · '}
@@ -94,12 +97,12 @@ export function AutoEditResultBar() {
         aria-label="Try another edit in this style"
         data-testid="autoedit-another-bar"
       >
-        <span className="max-sm:sr-only">Try another</span>
+        <span className="max-md:sr-only">Try another</span>
       </Button>
       {session.result.music?.imported && (session.result.musicChoices?.length ?? 0) > 1 && (
         // On a phone the list opens from a note icon: the names do not fit the bar.
-        <span className="relative shrink-0 max-sm:grid max-sm:size-9 max-sm:place-items-center">
-          <Music size={16} aria-hidden className="sm:hidden" />
+        <span className="relative shrink-0 max-md:grid max-md:size-11 max-md:place-items-center">
+          <Music size={16} aria-hidden className="md:hidden" />
           <select
             aria-label="Swap song"
             data-testid="autoedit-swap-song"
@@ -108,7 +111,7 @@ export function AutoEditResultBar() {
               const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
               if (t) swapSong(t)
             }}
-            className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small max-sm:absolute max-sm:inset-0 max-sm:size-full max-sm:opacity-0"
+            className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small max-md:absolute max-md:inset-0 max-md:size-full max-md:opacity-0"
           >
             {session.result.musicChoices?.map((t) => (
               <option key={t.id} value={t.id}>

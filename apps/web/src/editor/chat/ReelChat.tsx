@@ -21,7 +21,23 @@ import {
   type ChatMessage,
   type Project,
 } from '@reelforge/core'
-import { ArrowUp, Check, CornerDownRight, Info, Plus, RotateCcw, Square, X } from 'lucide-react'
+import {
+  ArrowUp,
+  ArrowUpLeft,
+  Captions,
+  Check,
+  Clapperboard,
+  CornerDownRight,
+  Info,
+  Music2,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Square,
+  Timer,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
@@ -61,7 +77,7 @@ import { MAX_MESSAGE } from './director.ts'
 import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
 const CHIP =
-  'inline-flex h-9 shrink-0 items-center rounded-full bg-surface-2 px-3.5 text-small text-fg transition-colors duration-100 hover:bg-surface-3 disabled:opacity-50'
+  'inline-flex min-h-10 max-w-full shrink-0 items-center rounded-md border border-line-strong px-3 py-1.5 text-left text-small text-fg [overflow-wrap:anywhere] transition-colors duration-100 hover:bg-surface-2 disabled:opacity-50'
 
 function Chips({
   chips,
@@ -70,7 +86,9 @@ function Chips({
   testId,
   className,
   label,
+  rows = false,
 }: {
+  rows?: boolean
   chips: readonly ChatChip[]
   onChip: (c: ChatChip) => void
   disabled: boolean
@@ -80,17 +98,30 @@ function Chips({
 }) {
   if (!chips.length) return null
   return (
-    <div className={cn('flex gap-2', className)} aria-label={label} role="group">
+    <div
+      className={cn(
+        'flex gap-2',
+        rows && 'flex-col gap-0 divide-y divide-line border-y border-line',
+        className,
+      )}
+      aria-label={label}
+      role="group"
+    >
       {chips.map((c) => (
         <button
           key={c.label}
           type="button"
           disabled={disabled}
           onClick={() => onChip(c)}
-          className={CHIP}
+          className={
+            rows
+              ? 'flex min-h-11 w-full items-center justify-between gap-3 py-2 text-left text-small font-medium text-fg [overflow-wrap:anywhere] hover:text-accent-text disabled:opacity-50'
+              : CHIP
+          }
           data-testid={testId}
         >
           {c.label}
+          {rows && <ArrowUpLeft size={16} aria-hidden className="shrink-0 text-muted" />}
         </button>
       ))}
     </div>
@@ -104,7 +135,10 @@ function Changes({ m }: { m: ChatMessage }) {
   if (!changes.length && !canUndo && !m.undone) return null
   return (
     <div
-      className={cn('flex flex-col gap-2 rounded-2xl bg-surface-2 p-3', m.undone && 'opacity-70')}
+      className={cn(
+        'flex flex-col gap-1 border-l-2 border-line-strong pl-3',
+        m.undone && 'opacity-70',
+      )}
     >
       <div className="flex min-h-8 items-center gap-2">
         <span className="flex-1 text-overline text-muted">
@@ -115,7 +149,7 @@ function Changes({ m }: { m: ChatMessage }) {
             type="button"
             onClick={() => undoTurn(m.id)}
             data-testid="chat-undo"
-            className="relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-small font-medium text-fg transition-colors duration-100 before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-3"
+            className="relative inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-small font-medium text-fg transition-colors duration-100 before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-3"
           >
             <RotateCcw size={14} aria-hidden />
             Undo
@@ -143,7 +177,14 @@ function Changes({ m }: { m: ChatMessage }) {
                 aria-hidden
                 className={cn('mt-0.5 shrink-0', m.undone ? 'text-subtle' : 'text-accent-text')}
               />
-              <span className={cn(m.undone && 'text-muted line-through')}>{c}</span>
+              <span
+                className={cn(
+                  'min-w-0 [overflow-wrap:anywhere]',
+                  m.undone && 'text-muted line-through',
+                )}
+              >
+                {c}
+              </span>
             </li>
           ))}
         </ul>
@@ -171,7 +212,7 @@ function Turn({
   if (m.role === 'user')
     return (
       <li className="flex justify-end" data-testid="chat-user">
-        <p className="max-w-[85%] rounded-3xl rounded-br-md bg-accent px-4 py-2.5 text-accent-fg [overflow-wrap:anywhere]">
+        <p className="max-w-[90%] rounded-lg rounded-br-sm bg-surface-2 px-3 py-2 text-fg whitespace-pre-wrap [overflow-wrap:anywhere]">
           {m.text}
         </p>
       </li>
@@ -179,14 +220,14 @@ function Turn({
   const offers = latest && ((m.chips?.length ?? 0) > 0 || alternative)
   return (
     <li
-      className="flex flex-col gap-2.5 pr-6"
+      className="flex min-w-0 flex-col gap-2.5"
       data-testid="chat-reply"
       data-error={m.error ? 'true' : undefined}
       data-undone={m.undone ? 'true' : undefined}
     >
       <p className={cn('flex items-start gap-2', m.error ? 'text-muted' : 'text-fg')}>
         {m.error && <Info size={18} aria-hidden className="mt-px shrink-0 text-muted" />}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{m.text}</span>
+        <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</span>
       </p>
       <Changes m={m} />
       {/* Answers and alternatives stay tappable on the latest reply only. */}
@@ -197,7 +238,7 @@ function Turn({
               type="button"
               onClick={() => onAlternative(alternative)}
               data-testid="chat-alternative"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-3.5 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
+              className="inline-flex min-h-10 max-w-full shrink-0 items-center gap-1.5 rounded-md bg-accent-soft px-3 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
             >
               <CornerDownRight size={15} aria-hidden />
               {alternative.label}
@@ -232,7 +273,12 @@ function Busy() {
         </span>
       </span>
       {busy.progress > 0 && (
-        <span aria-hidden className="h-1 w-40 overflow-hidden rounded-full bg-surface-3">
+        <span
+          role="progressbar"
+          aria-label={busy.message}
+          aria-valuenow={Math.round(Math.min(1, busy.progress) * 100)}
+          className="h-1 w-full overflow-hidden rounded-full bg-surface-3"
+        >
           <span
             className="block h-full rounded-full bg-accent transition-[width] duration-300"
             style={{ width: `${Math.round(Math.min(1, busy.progress) * 100)}%` }}
@@ -252,7 +298,7 @@ function Start({ project }: { project: Project | null }) {
   if (!project || mainMediaClips(project).length === 0)
     return (
       <li className="flex flex-col items-start gap-3 py-1">
-        <p className="text-title">Add your photos and videos</p>
+        <p className="text-title">Add photos or videos</p>
         <Button
           variant="primary"
           icon={<Plus size={18} />}
@@ -270,8 +316,8 @@ function Start({ project }: { project: Project | null }) {
       </li>
     )
   return (
-    <li className="py-1">
-      <p className="text-title">What should change?</p>
+    <li className="pt-1">
+      <p className="text-headline">What should change?</p>
     </li>
   )
 }
@@ -279,12 +325,14 @@ function Start({ project }: { project: Project | null }) {
 type Tray = 'auto' | 'length'
 
 function Shortcut({
+  icon: Icon,
   label,
   open,
   onClick,
   disabled,
 }: {
   label: string
+  icon: LucideIcon
   open?: boolean
   onClick: () => void
   disabled?: boolean
@@ -297,10 +345,11 @@ function Shortcut({
       aria-expanded={open}
       data-testid={`chat-tool-${label.toLowerCase().replaceAll(' ', '-')}`}
       className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-small font-medium transition-colors duration-100 disabled:opacity-50',
-        open ? 'bg-accent text-accent-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+        'flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-md text-label font-medium transition-colors duration-100 disabled:opacity-50',
+        open ? 'bg-surface-2 text-accent-text' : 'text-muted hover:bg-surface-2 hover:text-fg',
       )}
     >
+      <Icon size={17} strokeWidth={1.75} aria-hidden />
       {label}
     </button>
   )
@@ -321,7 +370,7 @@ function TrayBox({
       role="group"
       aria-label={label}
       data-testid="chat-tray"
-      className="panels-enter relative mx-3 max-h-[60dvh] overflow-y-auto rounded-card bg-surface-2 p-4 [&_[role=radiogroup]]:bg-surface-3"
+      className="panels-enter relative mx-3 min-h-0 max-h-[60dvh] overflow-y-auto overscroll-contain rounded-lg bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
     >
       <div className="mb-1 flex h-8 items-center justify-between">
         <h3 className="font-display text-headline">{label}</h3>
@@ -422,7 +471,7 @@ export function ReelChat() {
   // Keep the newest message in view.
   useLayoutEffect(() => {
     const el = list.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (el) el.scrollTop = messages.length || busy ? el.scrollHeight : 0
   }, [messages.length, busy])
 
   const send = (text: string) => {
@@ -466,13 +515,13 @@ export function ReelChat() {
   return (
     <section
       aria-label="Reel chat"
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
       data-testid="reel-chat"
     >
       <ul
         ref={list}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pt-1 pb-4',
+          'flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-3',
           tray && 'max-lg:hidden',
         )}
         aria-live="polite"
@@ -485,7 +534,7 @@ export function ReelChat() {
               onChip={chip}
               disabled={busy}
               testId="chat-suggestion"
-              className="flex-wrap"
+              rows
               label="Suggestions"
             />
           </li>
@@ -503,7 +552,7 @@ export function ReelChat() {
         ))}
         <Busy />
       </ul>
-      <div className="flex shrink-0 flex-col gap-2 pt-2 pb-3">
+      <div className="flex max-h-full shrink-0 flex-col gap-1.5 overflow-y-auto border-t border-line pt-1.5 pb-2">
         <TaskStrip className="px-3" />
         {tray === 'auto' && project && (
           <TrayBox label="Auto edit" onClose={() => setTray(null)}>
@@ -522,38 +571,41 @@ export function ReelChat() {
             onChip={chip}
             disabled={busy}
             testId="chat-suggestion"
-            className="no-scrollbar overflow-x-auto px-3"
+            className="no-scrollbar shrink-0 overflow-x-auto px-3"
             label="Suggestions"
           />
         )}
-        <div
-          role="group"
-          aria-label="Shortcuts"
-          className="no-scrollbar flex gap-0.5 overflow-x-auto px-2"
-        >
+        <div role="group" aria-label="Shortcuts" className="grid shrink-0 grid-cols-5 gap-0.5 px-2">
           <Shortcut
+            icon={Clapperboard}
             label="Auto edit"
             open={tray === 'auto'}
             disabled={busy || !media}
             onClick={() => toggle('auto')}
           />
           <Shortcut
+            icon={Timer}
             label="Length"
             open={tray === 'length'}
             disabled={busy || !media}
             onClick={() => toggle('length')}
           />
-          <Shortcut label="Music" onClick={() => openPanel(ROOT_PANEL.audio)} />
+          <Shortcut icon={Music2} label="Music" onClick={() => openPanel(ROOT_PANEL.audio)} />
           <Shortcut
+            icon={Captions}
             label="Captions"
             disabled={busy || !media}
             onClick={() => (hasCaptions ? openPanel(ROOT_PANEL.captions) : send('add captions'))}
           />
-          <Shortcut label="Tools" onClick={() => openPanel(ROOT_PANEL.ai)} />
+          <Shortcut
+            icon={SlidersHorizontal}
+            label="Tools"
+            onClick={() => openPanel(ROOT_PANEL.ai)}
+          />
         </div>
         <form
           onSubmit={submit}
-          className="mx-3 flex items-end gap-1 rounded-[28px] bg-surface-2 p-1.5 transition-shadow duration-100 focus-within:ring-2 focus-within:ring-line-strong"
+          className="mx-2 flex shrink-0 items-end gap-1 rounded-lg border border-line-strong bg-canvas p-1 transition-colors duration-100 focus-within:border-accent-text"
         >
           <button
             type="button"
@@ -561,7 +613,7 @@ export function ReelChat() {
             title="Add photos or videos"
             onClick={() => openPanel(MEDIA_PANEL)}
             data-testid="chat-add"
-            className="grid size-11 shrink-0 place-items-center rounded-full text-fg transition-colors duration-100 hover:bg-surface-3"
+            className="grid size-11 shrink-0 place-items-center rounded-md text-fg transition-colors duration-100 hover:bg-surface-3"
           >
             <Plus size={22} strokeWidth={2} aria-hidden />
           </button>
@@ -576,14 +628,14 @@ export function ReelChat() {
                 ? 'What about this text?'
                 : selected
                   ? 'What about this clip?'
-                  : 'Tell me what to change'
+                  : 'Describe your edit'
             }
             aria-label="Message"
             data-testid="chat-input"
             enterKeyHint="send"
             autoComplete="off"
             maxLength={MAX_MESSAGE}
-            className="no-scrollbar min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 leading-6 text-fg outline-none placeholder:text-muted"
+            className="no-scrollbar min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-base leading-6 text-fg outline-none placeholder:text-muted"
           />
           {busy && !saving ? (
             <button
@@ -592,7 +644,7 @@ export function ReelChat() {
               aria-label="Stop"
               title="Stop"
               data-testid="chat-stop"
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-3 text-fg transition-colors duration-100 hover:bg-line-strong"
+              className="grid size-11 shrink-0 place-items-center rounded-md bg-surface-3 text-fg transition-colors duration-100 hover:bg-line-strong"
             >
               <Square size={14} fill="currentColor" aria-hidden />
             </button>
@@ -603,7 +655,7 @@ export function ReelChat() {
               title="Send"
               disabled={busy || q.trim() === ''}
               data-testid="chat-send"
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
+              className="grid size-11 shrink-0 place-items-center rounded-md bg-accent text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
             >
               <ArrowUp size={20} strokeWidth={2.25} aria-hidden />
             </button>

@@ -38,7 +38,7 @@ export const postText = (caption: string, hashtags: readonly string[]): string =
 /** The trending sound to name: the one previewed, else Auto edit's pick, else the top trend. */
 const useTrendingSound = (): string | undefined => {
   const projectId = useEditor((s) => s.project?.id)
-  const previewed = useSoundPreview((s) => s.sound)
+  const previewed = useSoundPreview((s) => s.postingSong ?? s.sound)
   const auto = useAutoEditSession(projectId)?.result.trendingSound
   const trends = useTrends()
   const top = trends.data?.sounds[0]
@@ -262,10 +262,12 @@ function FileActions({ job, projectName }: { job: Job; projectName: string }) {
 }
 
 export function ShareStep({
+  musicIncluded,
   job,
   projectName,
   onClose,
 }: {
+  musicIncluded: boolean
   job: Job
   projectName: string
   onClose: () => void
@@ -279,7 +281,7 @@ export function ShareStep({
       <section aria-label="Post kit" className="flex flex-col gap-2" data-testid="share-kit">
         <h3 className="text-overline text-muted">For your post</h3>
         <CaptionRow />
-        <SoundRow />
+        {!musicIncluded && <SoundRow />}
         <CoverRow onClose={onClose} />
       </section>
       <MusicCredits />

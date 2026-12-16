@@ -55,7 +55,7 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        'pressable relative inline-flex select-none items-center justify-center rounded-full',
+        'pressable relative inline-flex select-none items-center justify-center rounded-md',
         VARIANTS[variant],
         SIZES[size],
         block && 'w-full',
