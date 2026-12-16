@@ -12,7 +12,14 @@
  *   with {@link DUCK_ATTACK_US}/{@link DUCK_RELEASE_US} ramps. (The export reacts to actual
  *   speech level; the preview reacts to clip presence.)
  */
-import type { Asset, AudioClip, MediaClip, Project } from '@reelforge/core'
+import {
+  speedMap,
+  audioRampSegments,
+  type Asset,
+  type AudioClip,
+  type MediaClip,
+  type Project,
+} from '@reelforge/core'
 import type { MainLayout } from '../timeline/layout.ts'
 
 export const DUCK_GAIN = 0.3
@@ -20,6 +27,8 @@ export const DUCK_ATTACK_US = 150_000
 export const DUCK_RELEASE_US = 400_000
 
 export interface Voice {
+  /** Original gain envelope shared by the constant-rate pieces of a speed ramp. */
+  envelope?: { start: number; end: number }
   clipId: string
   assetId: string
   trackId: string
@@ -60,6 +69,26 @@ export function collectVoices(
   opts: CollectOptions = {},
 ): Voice[] {
   const out: Voice[] = []
+  // Use the same source boundaries as FFmpeg, including reverse-before-ramp.
+  const addVideo = (c: MediaClip, v: Voice) => {
+    if (!c.speedRamp.length) {
+      out.push(v)
+      return
+    }
+    const map = speedMap(c)
+    const envelope = { start: v.start, end: v.end }
+    for (const s of audioRampSegments(map)) {
+      if (s.t1 <= s.t0 || s.s1 <= s.s0) continue
+      out.push({
+        ...v,
+        envelope,
+        start: v.start + s.t0,
+        end: v.start + s.t1,
+        in: v.in + (v.reverse ? map.sourceSpan - s.s1 : s.s0),
+        speed: (s.s1 - s.s0) / (s.t1 - s.t0),
+      })
+    }
+  }
   const solo = opts.solo && opts.solo.size > 0 ? opts.solo : undefined
   for (const track of project.tracks) {
     if (track.muted || (solo && !solo.has(track.id))) continue
@@ -69,12 +98,15 @@ export function collectVoices(
         if (c.type !== 'video' || !audible(c, assets)) continue
         const xIn = layout.transIn[i]!
         const xOut = i + 1 < layout.clips.length ? layout.transIn[i + 1]! : 0
-        out.push(voiceOf(c, track.id, layout.starts[i]!, layout.ends[i]!, xIn, xOut, false, true))
+        addVideo(
+          c,
+          voiceOf(c, track.id, layout.starts[i]!, layout.ends[i]!, xIn, xOut, false, true),
+        )
       }
     } else if (track.kind === 'overlay' || track.kind === 'audio') {
       for (const c of track.clips) {
         if (c.type === 'video' && audible(c, assets)) {
-          out.push(voiceOf(c, track.id, c.start, c.start + c.duration, 0, 0, false, true))
+          addVideo(c, voiceOf(c, track.id, c.start, c.start + c.duration, 0, 0, false, true))
         } else if (c.type === 'audio' && audible(c, assets)) {
           out.push(
             voiceOf(
@@ -126,9 +158,10 @@ function voiceOf(
 /** Linear fade/volume gain of a voice at timeline time t (0 outside the voice). */
 export function voiceGainAt(v: Voice, t: number): number {
   if (t < v.start || t >= v.end) return 0
+  const { start, end } = v.envelope ?? v
   let g = v.volume
-  if (v.fadeIn > 0 && t < v.start + v.fadeIn) g *= (t - v.start) / v.fadeIn
-  if (v.fadeOut > 0 && t > v.end - v.fadeOut) g *= (v.end - t) / v.fadeOut
+  if (v.fadeIn > 0 && t < start + v.fadeIn) g *= (t - start) / v.fadeIn
+  if (v.fadeOut > 0 && t > end - v.fadeOut) g *= (end - t) / v.fadeOut
   return g
 }
 

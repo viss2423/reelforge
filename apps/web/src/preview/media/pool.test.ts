@@ -144,6 +144,20 @@ describe('SourcePool', () => {
     expect(factory).toHaveBeenCalledTimes(1)
   })
 
+  it('switches one proxy without restarting the playing decoder', () => {
+    const { pool, made } = setup()
+    const a = video()
+    const b = video()
+    pool.update([a, b], 2, 0)
+    pool.close(poolKey(b))
+    pool.update([a, b], 2, 16)
+    expect(made).toHaveLength(3)
+    expect(made[0]!.closed).toBe(false)
+    expect(made[1]!.closed).toBe(true)
+    expect(pool.get(a)).toBe(made[0])
+    expect(pool.get(b)).toBe(made[2])
+  })
+
   it('closeAll releases every source', () => {
     const { pool, made } = setup()
     pool.update([video(), video()], 2, 0)
