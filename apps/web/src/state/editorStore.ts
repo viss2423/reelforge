@@ -87,6 +87,8 @@ export interface DispatchOptions {
 }
 
 export interface EditorState {
+  /** Changes on load and unload, including a reopen of the same project. */
+  readonly sessionToken: symbol
   project: Project | null
   assets: Readonly<Record<string, Asset>>
   selection: Selection
@@ -170,6 +172,7 @@ const NO_HISTORY: HistoryFlags = {
 }
 
 const initialState = (): EditorState => ({
+  sessionToken: Symbol(),
   project: null,
   assets: {},
   selection: EMPTY_SELECTION,

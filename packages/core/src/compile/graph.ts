@@ -97,6 +97,16 @@ export class Graph {
     return out
   }
 
+  /**
+   * Join already frame-aligned video. FFmpeg concat infers duration from timestamps,
+   * treating a one-frame segment as zero length. Rebuild timestamps by frame index
+   * to preserve flash cuts and restore the time base required by subsequent xfades.
+   */
+  concatCfr(inputs: readonly string[], fps: number): string {
+    if (inputs.length === 1) return inputs[0]!
+    return this.add(inputs, [`concat=n=${inputs.length}:v=1:a=0`, `settb=1/${fps}`, 'setpts=N'])[0]!
+  }
+
   /** Duplicate a stream for `n` consumers (video `split` or audio `asplit`). */
   split(input: string, n: number, audio = false): string[] {
     if (n <= 1) return [input]

@@ -139,7 +139,15 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
       method: 'POST',
       url: '/api/music/suggest',
       headers: h.headers,
-      payload: { mood: 'energetic', duration: 15_000_000, hasSpeech: true, analyze: 1 },
+      // The fast fallback may legitimately win after five seconds under CPU load.
+      // Isolate the analysis assertion from that race (covered by slow song sources).
+      payload: {
+        mood: 'energetic',
+        duration: 15_000_000,
+        hasSpeech: true,
+        analyze: 1,
+        exclude: ['fake:1'],
+      },
     })
     expect(res.statusCode).toBe(200)
     const body = res.json() as MusicSuggestResult & { jobId: string }
@@ -164,7 +172,7 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     const { stats } = musicServiceFor(h.paths, {} as never).library
     const before = { ...stats }
     const here = await ask({})
-    // The spare of the last request may have arrived too; what is ready is enough.
+    // Only the top pick was requested in the preceding test.
     expect(here.tracks.map((t) => t.id)).toContain('fake:2')
     expect(here.tracks.every((t) => t.cached)).toBe(true)
     expect(here.tracks[0]!.section).toBeDefined()

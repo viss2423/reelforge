@@ -86,6 +86,10 @@ export class ImageCache {
     return e
   }
 
+  retryFailed(url: string): void {
+    if (this.#lru.peek(url)?.error) this.#lru.delete(url)
+  }
+
   get bytes(): number {
     return this.#lru.size
   }

@@ -59,7 +59,7 @@ export class AudioEngine {
   readonly #bp: number[] = []
   #voices: Voice[] = []
   #duck: Interval[] = []
-  #nodes = new Map<string, VoiceNode>()
+  #nodes = new Map<Voice, VoiceNode>()
   #sources = new Set<AudioBufferSourceNode>()
   #anchor: AudioAnchor | undefined
   #playing = false
@@ -269,12 +269,12 @@ export class AudioEngine {
   }
 
   #voiceNode(v: Voice): VoiceNode {
-    let node = this.#nodes.get(v.clipId)
+    let node = this.#nodes.get(v)
     if (!node) {
       const gain = this.ctx.createGain()
       gain.connect(this.#master)
       node = { gain, until: -1 }
-      this.#nodes.set(v.clipId, node)
+      this.#nodes.set(v, node)
     }
     return node
   }
