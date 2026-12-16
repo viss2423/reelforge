@@ -7,7 +7,7 @@ import { applyServerEvent, qk, refetchAfterReconnect, upsertById } from '@/api/q
 import { toast } from '@/components/Toast.tsx'
 import { isExportWatched } from '@/exports/watch.ts'
 import { editorStore } from '@/state/editorStore.ts'
-import { onAssetUploaded } from '@/state/uploads.ts'
+import { afterUpload, onAssetUploaded } from '@/state/uploads.ts'
 
 /**
  * Connects the realtime socket for the signed-in app and folds every server event into
@@ -28,8 +28,17 @@ export function Realtime() {
     })
     const offReconnect = events.onReconnect(() => refetchAfterReconnect(qc))
     const offUploaded = onAssetUploaded((asset) => {
-      qc.setQueryData<Asset[]>(qk.assets, (l) => upsertById(l, asset))
-      if (editorStore.getState().project) editorStore.getState().upsertAsset(asset)
+      qc.setQueryData<Asset[]>(qk.assets, (l) =>
+        upsertById(
+          l,
+          afterUpload(
+            l?.find((a) => a.id === asset.id),
+            asset,
+          ),
+        ),
+      )
+      const s = editorStore.getState()
+      if (s.project) s.upsertAsset(afterUpload(s.assets[asset.id], asset))
     })
     return () => {
       offAny()
