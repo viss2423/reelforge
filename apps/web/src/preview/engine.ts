@@ -418,7 +418,6 @@ class Engine implements PreviewEngine {
     if (tracksChanged || assetsChanged) this.#rebuildVoices()
     if (assetsChanged) {
       // a proxy finishing changes the URL a clip should decode from: reopen those sources
-      const keep = new Set<string>()
       for (const [key, url] of this.#sourceUrls) {
         const assetId = key.slice(key.indexOf('|') + 1)
         const now = this.#assets[assetId]
@@ -426,11 +425,10 @@ class Engine implements PreviewEngine {
             this.#posterOf(assetId) ??
             this.#assetUrl(assetId))
           : url
-        if (now === url) keep.add(key)
-      }
-      if (keep.size !== this.#sourceUrls.size) {
-        this.#pool.closeAll()
-        this.#sourceUrls.clear()
+        if (now !== url) {
+          this.#pool.close(key)
+          this.#sourceUrls.delete(key)
+        }
       }
       // clips that failed for lack of an asset (the project loaded first) get a fresh try
       this.#pool.retryFailed()
@@ -587,6 +585,10 @@ class Engine implements PreviewEngine {
 
   play(): void {
     if (this.#playing) return
+    if (this.#pictureUnavailable) {
+      for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
+      this.#pool.retryFailed()
+    }
     if (this.#time >= this.duration) this.#time = 0
     this.#playing = true
     this.#startWhenReady()
@@ -798,8 +800,8 @@ class Engine implements PreviewEngine {
     const plan = index?.resolve(frameTime, this.#plan)
     if (index && plan) this.#updatePool(frameTime, index)
     // Both sides of a transition must be ready before replacing the presented picture.
-    const a = plan ? this.#photoStatus(plan.mainA) : undefined
-    const b = plan?.transition ? this.#photoStatus(plan.mainB) : undefined
+    const a = plan ? this.#pictureStatus(plan.mainA) : undefined
+    const b = plan?.transition ? this.#pictureStatus(plan.mainB) : undefined
     const unavailable = a === 'unavailable' || b === 'unavailable'
     if (unavailable !== this.#pictureUnavailable) {
       this.#pictureUnavailable = unavailable
@@ -885,11 +887,17 @@ class Engine implements PreviewEngine {
     this.#subjectShown = true
   }
 
-  #photoStatus(slot: Slot): 'loading' | 'unavailable' | undefined {
+  #pictureStatus(slot: Slot): 'loading' | 'unavailable' | undefined {
     const clip = slot.clip
     if (!clip || clip.type === 'sticker') return
     const asset = this.#assets[clip.assetId]
-    if (clip.type !== 'image' && asset?.kind !== 'image') return
+    if (clip.type === 'video' && asset?.kind !== 'image') {
+      const src = this.#pool.get(clip)
+      // A decoder can have dimensions long before its first usable frame.
+      if (src?.info && src.frame(sourceTimeAt(clip, slot.local))) return
+      if (asset && !proxyPending(asset) && this.#pool.failed(clip)) return 'unavailable'
+      return 'loading'
+    }
     if (this.#pool.get(clip)?.info) return
     if (asset && this.#photoPreviewOf(asset) !== '' && this.#pool.failed(clip)) return 'unavailable'
     return 'loading'
@@ -942,7 +950,12 @@ class Engine implements PreviewEngine {
     const src = this.#pool.get(clip)
     if (!src) {
       // a clip still waiting for its proxy (and poster) is skipped, not waited for
-      if (!this.#waitingForProxy(clip)) this.#complete = false
+      if (
+        !this.#waitingForProxy(clip) &&
+        !this.#pool.failed(clip) &&
+        !(clip.type === 'video' && this.#pool.size >= this.#pool.cap)
+      )
+        this.#complete = false
       return
     }
     const info = asLayerSource(src)
@@ -1062,6 +1075,16 @@ class Engine implements PreviewEngine {
     const clips = this.#needed
     clips.length = n
     for (let i = 0; i < n; i++) clips[i] = slots[i]!.clip!
+    // Reserve decoder slots for both sides of a main transition before overlays.
+    for (let side = 1; side >= 0; side--) {
+      const main = side ? this.#plan.mainB.clip : this.#plan.mainA.clip
+      if (!main) continue
+      const i = clips.indexOf(main)
+      if (i > 0) {
+        clips.copyWithin(1, 0, i)
+        clips[0] = main
+      }
+    }
     const now = performance.now()
     this.#pool.update(clips, n, now)
     // Only clips with a cut-out to show: offered without one, a clip would count as failed and

@@ -125,7 +125,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
               role="status"
               className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/75 p-2 text-center text-xs text-white"
             >
-              Photo preview unavailable
+              Picture unavailable. Press Play to retry.
             </p>
           )}
         </div>

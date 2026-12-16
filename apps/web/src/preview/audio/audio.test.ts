@@ -7,6 +7,7 @@ import { readMp4Info } from '../media/mp4.ts'
 import { HAS_FFMPEG, ffmpegRaw, makeProxy, readBytes, tempDir } from '../test/ffmpeg.ts'
 import { asset, audio, mainTrack, project, track, video } from '../test/model.ts'
 import { mainTrackLayout } from '../timeline/layout.ts'
+import { PiecePlanner, type PieceStart } from './schedule.ts'
 import { parseAsc, toAdts } from './adts.ts'
 import {
   DUCK_GAIN,
@@ -117,6 +118,47 @@ describe('voices', () => {
     m1: asset({ id: 'm1', kind: 'audio', hasVideo: false }),
     silent: asset({ id: 'silent', hasAudio: false }),
   }
+
+  it.each([false, true])(
+    'schedules each ramp slice once with continuous fades (reverse=%s)',
+    (reverse) => {
+      const clip = video({
+        duration: S,
+        in: 2 * S,
+        reverse,
+        audio: { fadeIn: S },
+        speedRamp: [
+          { t: 0, value: 1, easing: 'linear' },
+          { t: S, value: 3, easing: 'linear' },
+        ],
+      })
+      const main = mainTrack([clip])
+      const voices = collectVoices(project([main]), mainTrackLayout(main), assets)
+      const planner = new PiecePlanner()
+      const pieces: PieceStart[] = []
+      const plan = () =>
+        planner.plan(
+          voices,
+          0,
+          S,
+          () => 6 * S,
+          () => true,
+          pieces,
+        )
+      expect(plan()).toBe(10)
+      expect(plan()).toBe(0)
+      expect(voices[0]!.speed).toBeCloseTo(1.1)
+      expect(voices.at(-1)!.speed).toBeCloseTo(2.9)
+      expect(voiceGainAt(voices[5]!, S / 2)).toBeCloseTo(0.5)
+      expect(pieces[0]![reverse ? 'srcEnd' : 'srcStart']).toBe(reverse ? 4 * S : 2 * S)
+      expect(pieces.at(-1)![reverse ? 'srcStart' : 'srcEnd']).toBe(reverse ? 2 * S : 4 * S)
+      for (let i = 1; i < pieces.length; i++) {
+        expect(pieces[i]![reverse ? 'srcEnd' : 'srcStart']).toBeCloseTo(
+          pieces[i - 1]![reverse ? 'srcStart' : 'srcEnd'],
+        )
+      }
+    },
+  )
 
   it('collects main (with transition crossfades), overlay video and audio clips', () => {
     const v1 = video({ duration: 2 * S, audio: { fadeIn: 100_000 } })

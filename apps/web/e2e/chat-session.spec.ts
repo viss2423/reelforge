@@ -148,6 +148,92 @@ const visiblePhoto = async (canvas: Locator, step: string) => {
   expect(brightFraction(picture, 0.25, 0.75, 60), step).toBeGreaterThan(0.5)
 }
 
+test('a delayed video keeps the preceding picture visible until decoding resumes', async ({
+  pairedPage: page,
+}, info) => {
+  const id = await createProject(page)
+  await upload(page, {
+    name: `hold-${tag(info)}.png`,
+    mimeType: 'image/png',
+    buffer: png(74, 132, [240, 200, 120 + info.project.name.length]),
+  })
+  const file = await mp4Fixture(FLOW_MEDIA.clipA, `delay-${tag(info)}.mp4`)
+  await upload(page, file)
+  const video = clipsOf(await saved(page, id), 'main')[1]!
+  if (video.type !== 'video') throw new Error('Expected second clip to be video')
+  await expect
+    .poll(
+      async () =>
+        (
+          (await (await page.request.get(`/api/assets/${video.assetId}`)).json()) as {
+            proxy: string
+          }
+        ).proxy,
+      { timeout: 90000 },
+    )
+    .toBe('ready')
+  // Some WebKit builds advertise AVC but reject it before a network request.
+  // Probe the actual proxy outside ReelForge so a player regression cannot opt out.
+  const nativeFailure = await page.evaluate(async (url) => {
+    if (typeof VideoDecoder === 'function') return false
+    const v = document.createElement('video')
+    v.muted = true
+    v.playsInline = true
+    v.preload = 'auto'
+    return new Promise<boolean>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Native video probe timed out')), 15000)
+      v.onloadeddata = () => {
+        clearTimeout(timer)
+        resolve(false)
+      }
+      v.onerror = () => {
+        clearTimeout(timer)
+        resolve(true)
+      }
+      v.src = url
+    })
+  }, `/api/assets/${video.assetId}/proxy`)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(`**/api/assets/${video.assetId}/proxy*`, async (route) => {
+    await gate
+    await route.continue()
+  })
+  try {
+    await page.reload()
+    await expect.poll(() => previewStats(page)).toMatchObject({ frameExact: true, time: 0 })
+    await page.getByTestId('play-toggle').click()
+    if (nativeFailure) {
+      release()
+      await expect(page.getByText('Picture unavailable. Press Play to retry.')).toBeVisible()
+      await expect(page.getByTestId('play-toggle')).toHaveAccessibleName('Play')
+      const stopped = (await previewStats(page))!
+      expect(stopped.time).toBeGreaterThanOrEqual(video.start)
+      await visiblePhoto(page.getByTestId('preview-canvas'), 'photo held after decoder error')
+      expect(await previewStats(page)).toMatchObject({ time: stopped.time, frameExact: false })
+      return
+    }
+    await expect(page.getByTestId('preview-buffering')).toBeVisible()
+    const held = (await previewStats(page))!
+    expect(held.time).toBeGreaterThanOrEqual(video.start)
+    await visiblePhoto(page.getByTestId('preview-canvas'), 'photo held at video cut')
+    expect(await previewStats(page)).toMatchObject({
+      time: held.time,
+      framesComposited: held.framesComposited,
+      frameExact: false,
+    })
+    release()
+    await expect
+      .poll(async () => (await previewStats(page))!.time)
+      .toBeGreaterThan(held.time + 200000)
+    await expect(page.getByTestId('preview-buffering')).toBeHidden()
+  } finally {
+    release()
+  }
+})
+
 test('Auto Edit and repeated edits preserve picture and sound through reload and export', async ({
   pairedPage: page,
 }, info) => {

@@ -204,6 +204,12 @@ export class SourcePool {
     this.#failed.clear()
   }
 
+  /** Release only the decoder whose input URL changed. */
+  close(key: string): void {
+    this.#entries.get(key)?.source.close()
+    this.#entries.delete(key)
+  }
+
   closeAll(): void {
     for (const e of this.#entries.values()) e.source.close()
     this.#entries.clear()

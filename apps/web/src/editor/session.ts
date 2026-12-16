@@ -55,6 +55,7 @@ export const useProjectSession = (projectId: string): SessionState => {
   useEffect(() => {
     if (!loaded) return
     editorStore.getState().load(loaded, qc.getQueryData<Asset[]>(qk.assets) ?? [])
+    const { sessionToken } = editorStore.getState()
     const sync = createProjectSync({
       store: editorStore,
       api,
@@ -91,7 +92,7 @@ export const useProjectSession = (projectId: string): SessionState => {
       // persisted as a draft by dispose() and recovered next time.
       const finish = () => {
         sync.dispose()
-        if (editorStore.getState().project?.id === projectId) editorStore.getState().unload()
+        if (editorStore.getState().sessionToken === sessionToken) editorStore.getState().unload()
       }
       if (sync.pending)
         void sync

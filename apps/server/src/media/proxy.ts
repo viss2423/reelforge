@@ -38,6 +38,7 @@ export const proxyArgs = (
   encoder: VideoEncoder,
   /** Decode API (`d3d11va` → `-hwaccel d3d11va`) or the exact input args to use. */
   hwDecode?: string | readonly string[],
+  windowsThreads?: number,
 ): string[] => {
   if (info.videoStreamIndex === undefined || !info.width || !info.height)
     throw new Error('proxy requires a video stream')
@@ -52,11 +53,21 @@ export const proxyArgs = (
     .filter(Boolean)
     .join(',')
   const args = [...FFMPEG_BASE]
+  // On busy Windows hosts below-normal processes can wait minutes for a slot.
+  // Bound decoder, scale and software encoder work instead. One proxy runs at a time.
+  if (windowsThreads)
+    args.push(
+      '-threads:v',
+      String(windowsThreads),
+      '-filter_threads',
+      String(Math.min(windowsThreads, 2)),
+    )
   if (hwDecode && info.width * info.height >= HW_DECODE_MIN_PIXELS)
     args.push(...(typeof hwDecode === 'string' ? ['-hwaccel', hwDecode] : hwDecode))
   args.push('-i', input, '-map', `0:${info.videoStreamIndex}`)
   if (info.audioStreamIndex !== undefined) args.push('-map', `0:${info.audioStreamIndex}`)
   args.push('-vf', vf, ...encoder.args)
+  if (windowsThreads && encoder.name === 'libx264') args.push('-threads:v', String(windowsThreads))
   if (tonemap) args.push(...BT709_TAGS)
   // Constant frame rate for predictable seeking; cap high-speed footage at 60 fps.
   const fps = info.fps ?? 30
@@ -120,15 +131,17 @@ export const makeProxy = async (opts: {
   const part = `${output}.part`
   const duration = info.duration ?? 0
   const encoders = proxyEncoders(tools)
+  const windowsThreads =
+    process.platform === 'win32' ? Math.max(1, Math.min(tools.cpuThreads, 3)) : undefined
   let lastError: unknown
   for (const encoder of encoders) {
     try {
       // A hardware-decode device failure retries this encoder with software decode.
       await withHwDecodeFallback(hwaccelInputArgs(tools.hwDecode), async (hw) => {
         await rm(part, { force: true })
-        await run(tools.ffmpeg, proxyArgs(info, input, part, encoder, hw), {
+        await run(tools.ffmpeg, proxyArgs(info, input, part, encoder, hw, windowsThreads), {
           signal,
-          lowPriority: true,
+          lowPriority: windowsThreads === undefined,
           onProgress: ({ outTimeUs, speed }) => {
             if (!onProgress || duration <= 0) return
             const fraction = Math.min(1, outTimeUs / duration)
