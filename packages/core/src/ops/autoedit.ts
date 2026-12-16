@@ -66,7 +66,7 @@ import {
   projectDuration,
   sortTrack,
 } from './project.ts'
-import { musicGrid, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
+import { musicGrid, planEveryShot, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
 import { fitOverlaysToReel, trimToPicture } from './texts.ts'
@@ -126,7 +126,10 @@ export interface AutoEditPlan {
     asset?: Asset
     /** Source in-point (start at the energetic section). */
     in?: Us
-    /** Beat times in the music's SOURCE time. */
+    /**
+     * Beat times in the music's SOURCE time. Without a clip or an asset: the beat of a song
+     * that is not in the reel (added when posting), in timeline time.
+     */
     beats?: readonly Us[]
     /** Bar starts in the music's SOURCE time (from the beat tracker). */
     downbeats?: readonly Us[]
@@ -434,15 +437,20 @@ export function assembleAutoEdit(
         end: musicClip.duration,
       }
       if (music.beatSync === false) timeline = { beats: [], downbeats: [], end: musicClip.duration }
-      const beats = timeline.beats
-      // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
-      if (beats.length && (!creative || speech)) {
-        const opts = musicSyncOptions(music.every ?? 1, beats, downs)
-        syncToBeats(p, beats, opts)
-        beatSynced = true
-        beatUnit = opts.unit ?? 'beat'
-      }
     } else timeline = { beats: [], downbeats: [], end: musicClip.duration }
+  } else if (music?.beats?.length && music.beatSync !== false) {
+    // A song the creator adds when posting: its beat sets the cuts, the reel has no file of it.
+    timeline = {
+      beats: music.beats.filter((t) => t > 0),
+      downbeats: [...(music.downbeats ?? [])],
+    }
+  }
+  // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
+  if (timeline?.beats.length && (!creative || speech)) {
+    const opts = musicSyncOptions(music?.every ?? 1, timeline.beats, timeline.downbeats)
+    syncToBeats(p, timeline.beats, opts)
+    beatSynced = true
+    beatUnit = opts.unit ?? 'beat'
   }
 
   // 4. Creative timing: shots planned on the music (or a virtual grid at the style's tempo).
@@ -794,16 +802,17 @@ function planCreative(
   drop: MediaClip | undefined
 } {
   const main = mainTrack(p)
-  const clips = withEncore(shown, style, target)
+  let clips = withEncore(shown, style, target)
   const heroAt = heroIndex(clips, momentOf)
-  const requests: ShotRequest[] = clips.map((c, i) => {
-    const left = sourceLeft(c, assets)
-    return {
-      ...(left !== undefined ? { maxLen: left } : {}),
-      hero: i === heroAt,
-      canPunch: true,
-    }
-  })
+  const ask = (list: readonly MediaClip[]): ShotRequest[] =>
+    list.map((c, i) => {
+      const left = sourceLeft(c, assets)
+      return {
+        ...(left !== undefined ? { maxLen: left } : {}),
+        hero: i === heroAt,
+        canPunch: true,
+      }
+    })
   const photos = clips.filter((c) => c.type === 'image').length
   // Few photos: hold each long enough to feel like a reel, not a flicker.
   const hold =
@@ -811,7 +820,12 @@ function planCreative(
       ? style.encore! * SEC * 0.7
       : ((style.minShot + style.maxShot) / 2) * 0.8
   const minTotal = Math.min(target, photos * hold)
-  const plan = planShots(requests, grid, style, rng, { target, minTotal })
+  let plan = planShots(ask(clips), grid, style, rng, { target, minTotal })
+  // The style's pace has no room for all of them: a faster pace, never fewer photos.
+  if (plan.shots.length < clips.length) {
+    clips = shown
+    plan = planEveryShot(ask(clips), grid, target)
+  }
   const min = minClipDuration(p.settings.fps)
   const out: MediaClip[] = []
   const punched: MediaClip[] = []

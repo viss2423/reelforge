@@ -6,16 +6,16 @@ import { httpMusic, recentSongs } from '@/editor/panels/ai/autoedit/ports.ts'
 const library = ['a', 'b', 'c'].map((id) => ({ id, title: id }))
 
 const host = () => {
-  const asked: string[][] = []
+  const asked: { exclude: string[]; avoid: string[] }[] = []
   vi.spyOn(api, 'request').mockImplementation((async (
     _method: string,
     url: string,
-    init: { body: { exclude?: string[]; trackId?: string } },
+    init: { body: { exclude?: string[]; avoid?: string[]; trackId?: string } },
   ) => {
     if (url.endsWith('/import')) return { asset: { id: `asset-${init.body.trackId}` } }
-    const exclude = init.body.exclude ?? []
-    asked.push(exclude)
-    return { tracks: library.filter((t) => !exclude.includes(t.id)) }
+    const { exclude = [], avoid = [] } = init.body
+    asked.push({ exclude, avoid })
+    return { tracks: library.filter((t) => ![...exclude, ...avoid].includes(t.id)) }
   }) as never)
   return asked
 }
@@ -46,6 +46,6 @@ describe('songs for the next reel', () => {
         (t) => t.id,
       ),
     ).toEqual(['c'])
-    expect(asked).toEqual([['a', 'b']])
+    expect(asked).toEqual([{ exclude: ['a'], avoid: ['b'] }])
   })
 })

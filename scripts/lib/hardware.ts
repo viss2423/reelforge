@@ -229,8 +229,8 @@ export const LLM_OVERHEAD_BYTES = 1 * GiB
  *    weights sit in the same RAM either way, and the GPU processes prompts several times
  *    faster than the CPU (Radeon 780M: 155–165 vs 47 tok/s, README.md);
  * 3. otherwise the CPU.
- * Total (not free) memory is compared: another process's allocation is transient, and a
- * GPU that cannot hold the model at all is the case that matters. An integrated GPU may
+ * Total memory is compared here; what another program holds right now is in `taken`: those
+ * devices are passed over while there is another one. An integrated GPU may
  * report only its firmware carve-out (e.g. 512 MB) although the driver lets it map up to
  * half of system RAM as shared GPU memory (WDDM; amdgpu GTT), so it is measured against the
  * larger of the two.
@@ -239,6 +239,7 @@ export const pickLlmDevice = (
   gpus: readonly GpuDevice[] | undefined,
   modelBytes: number,
   systemRamBytes = 0,
+  taken: ReadonlySet<string> = new Set(),
 ): LlmDevicePick => {
   if (gpus === undefined)
     return { device: undefined, backend: 'default', reason: 'device list unavailable' }
@@ -247,7 +248,7 @@ export const pickLlmDevice = (
     g.integrated ? Math.max(g.totalMiB * MiB, systemRamBytes / 2) : g.totalMiB * MiB
   const fits = (g: GpuDevice): boolean => capacity(g) >= need
   const dgpu = discreteGpus(gpus)
-  const bestD = dgpu.find(fits)
+  const bestD = dgpu.find((g) => fits(g) && !taken.has(g.id))
   if (bestD)
     return {
       device: bestD.id,
@@ -255,15 +256,17 @@ export const pickLlmDevice = (
       gpu: bestD,
       reason: `discrete GPU, ${gb(bestD.totalMiB)}${gpus.length > 1 ? `, preferred over ${gpus.length - 1} other device${gpus.length > 2 ? 's' : ''}` : ''}`,
     }
-  const igpu = integratedGpus(gpus).find((g) => g.fp16 !== false && fits(g))
+  const igpu = integratedGpus(gpus).find((g) => g.fp16 !== false && fits(g) && !taken.has(g.id))
   if (igpu)
     return {
       device: igpu.id,
       backend: 'gpu',
       gpu: igpu,
-      reason: `integrated GPU (shared memory, ${gb(capacity(igpu) / MiB)} usable)${dgpu.length ? '; the discrete GPU has too little memory for this model' : ''}`,
+      reason: `integrated GPU (shared memory, ${gb(capacity(igpu) / MiB)} usable)${dgpu.some((g) => taken.has(g.id)) ? '; the discrete GPU is in use by another program' : dgpu.length ? '; the discrete GPU has too little memory for this model' : ''}`,
     }
   if (gpus.length === 0) return { device: 'none', backend: 'cpu', reason: 'no GPU found' }
+  if (gpus.some((g) => fits(g) && taken.has(g.id)))
+    return { device: 'none', backend: 'cpu', reason: 'every GPU is in use or failed just now' }
   const g = gpus[0]!
   return {
     device: 'none',
@@ -273,6 +276,52 @@ export const pickLlmDevice = (
         ? `${g.name} has no fp16 support`
         : `no GPU can hold the model (${gb(need / MiB)} needed, largest ${gb(Math.max(...gpus.map(capacity)) / MiB)})`,
   }
+}
+
+/** What other programs leave of an NVIDIA card right now. */
+export interface NvidiaLoad {
+  name: string
+  freeMiB: number
+  /** Share of the time the card was working, 0..100. */
+  busy: number
+}
+
+/** Parses `nvidia-smi --query-gpu=name,memory.free,utilization.gpu --format=csv,noheader,nounits`. */
+export const parseNvidiaLoad = (text: string): NvidiaLoad[] =>
+  text.split(/\r?\n/).flatMap((line) => {
+    const m = /^(.+?),\s*(\d+),\s*(\d+|\[?N\/A\]?)\s*$/i.exec(line.trim())
+    return m ? [{ name: m[1]!, freeMiB: Number(m[2]), busy: Number(m[3]) || 0 }] : []
+  })
+
+/**
+ * The cards as the driver sees them now. Vulkan's own "free" figure leaves out what other
+ * programs hold (7.1 GB "free" on a card with 2.7 GB left), so it cannot be used for this.
+ */
+export const probeNvidiaLoad = (timeoutMs = 4_000): Promise<NvidiaLoad[]> =>
+  new Promise((resolve) => {
+    execFile(
+      'nvidia-smi',
+      ['--query-gpu=name,memory.free,utilization.gpu', '--format=csv,noheader,nounits'],
+      { windowsHide: true, timeout: timeoutMs },
+      (err, stdout) => resolve(err ? [] : parseNvidiaLoad(String(stdout))),
+    )
+  })
+
+/** Discrete cards without room for `modelBytes` next to what is running on them now. */
+export const takenGpus = (
+  gpus: readonly GpuDevice[],
+  load: readonly NvidiaLoad[],
+  modelBytes: number,
+): Set<string> => {
+  const need = (modelBytes + LLM_OVERHEAD_BYTES) / MiB
+  return new Set(
+    gpus
+      .filter((g) => {
+        const now = g.integrated ? undefined : load.find((l) => l.name === g.name)
+        return now !== undefined && now.freeMiB < need
+      })
+      .map((g) => g.id),
+  )
 }
 
 const run = (exe: string, timeoutMs: number): Promise<string | undefined> =>

@@ -329,7 +329,12 @@ export class OverlayController {
       this.#startCrop(sel, cropHandle.split(',') as CropSide[], e.pointerId)
       return
     }
-    if (handle && sel && !this.cropMode) {
+    // The handles of a small text appear under the finger between the two taps of a double-tap.
+    const second =
+      sel?.placed.clip.type === 'text' &&
+      this.#lastTap?.clipId === sel.placed.clip.id &&
+      eventTime(e) - this.#lastTap.upAt < DOUBLE_TAP_MS
+    if (handle && sel && !second && !this.cropMode) {
       this.#startTransform(handle === 'rot' ? 'rotate' : 'scale', sel, [[x, y]], [e.pointerId])
       return
     }

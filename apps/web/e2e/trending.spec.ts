@@ -270,7 +270,7 @@ test('Trending Now: topics, sounds, idea → Make this reel, refresh', async ({ 
   await expect(topics.getByText('oklahoma state basketball')).toBeVisible()
   await expect(page.getByTestId('trend-sounds')).toContainText('Dracula')
   await expect(page.getByTestId('trend-sounds')).toContainText('~118 BPM')
-  await expect(page.getByRole('link', { name: 'Find Dracula' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'Listen to Dracula' })).toHaveAttribute(
     'href',
     /deezer\.com\/search/,
   )

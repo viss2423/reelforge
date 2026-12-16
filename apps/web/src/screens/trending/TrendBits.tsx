@@ -136,7 +136,7 @@ export function LifecycleBadge({
     >
       {Icon && <Icon size={11} aria-hidden />}
       {l.label}
-      {v ? <span className="font-medium opacity-80"> {v}</span> : null}
+      {v ? <span className="font-medium opacity-80 max-sm:sr-only"> {v}</span> : null}
     </span>
   )
 }

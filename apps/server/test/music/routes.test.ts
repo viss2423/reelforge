@@ -180,6 +180,15 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     // Already used: the other song is searched for.
     const other = await ask({ exclude: ['fake:2'] })
     expect(other.tracks.map((t) => t.id)).toEqual(['fake:1'])
+    // Both heard lately: the one heard longest ago comes first, and nothing is searched for.
+    for (const avoid of [
+      ['fake:1', 'fake:2'],
+      ['fake:2', 'fake:1'],
+    ]) {
+      const again = await ask({ avoid })
+      expect(again.tracks[0]!.id).toBe(avoid[1])
+    }
+    expect((await ask({ avoid: ['fake:2'] })).tracks[0]!.id).toBe('fake:1')
   })
 
   it('imports a pick as an audio asset with licence, beats and chorus', async () => {

@@ -105,15 +105,18 @@ export class AudioEngine {
     if (this.running || this.#unlockCleanup) return
     const events = ['pointerdown', 'touchend', 'keydown', 'click'] as const
     const onGesture = (): void => {
-      void this.ctx.resume().then(() => {
-        const b = this.ctx.createBuffer(1, 1, this.ctx.sampleRate)
-        const s = this.ctx.createBufferSource()
-        s.buffer = b
-        s.connect(this.ctx.destination)
-        s.start()
-        cleanup()
-        this.onUnlock?.()
-      })
+      void this.ctx.resume().then(
+        () => {
+          const b = this.ctx.createBuffer(1, 1, this.ctx.sampleRate)
+          const s = this.ctx.createBufferSource()
+          s.buffer = b
+          s.connect(this.ctx.destination)
+          s.start()
+          cleanup()
+          this.onUnlock?.()
+        },
+        () => undefined,
+      )
     }
     const cleanup = (): void => {
       for (const e of events) target.removeEventListener(e, onGesture, true)

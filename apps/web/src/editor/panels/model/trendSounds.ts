@@ -4,6 +4,7 @@
  * official 30 s clip, streamed for playback only) and "Match cuts to this sound".
  */
 import {
+  loopBeats,
   musicSyncOptions,
   reelLength,
   settleLength,
@@ -13,7 +14,6 @@ import {
   type MusicSuggestResult,
   type Project,
   type RankedTrack,
-  type Us,
 } from '@reelforge/core'
 import type { SoundRef } from '@/api/client.ts'
 import type { SoundBeats, Trends } from '@/api/schemas.ts'
@@ -95,22 +95,6 @@ export const findSimilarFreeTrack = async (
   return { pick, clipId }
 }
 
-/** Repeats a sound's beat grid (one preview clip long) across `length` of timeline. */
-export const loopGrid = (
-  g: Pick<SoundBeats, 'beats' | 'downbeats' | 'duration'>,
-  length: Us,
-): { beats: Us[]; downbeats: Us[] } => {
-  const beats: Us[] = []
-  const downbeats: Us[] = []
-  if (g.duration <= 0) return { beats, downbeats }
-  for (let k = 0; k * g.duration < length; k++) {
-    const off = k * g.duration
-    for (const b of g.beats) if (off + b < length) beats.push(Math.round(off + b))
-    for (const b of g.downbeats) if (off + b < length) downbeats.push(Math.round(off + b))
-  }
-  return { beats, downbeats }
-}
-
 /** Re-times the main-track cuts to the sound's beat (bars when the grid is clear). */
 export const matchCutsToSound = (
   g: Pick<SoundBeats, 'beats' | 'downbeats' | 'duration'>,
@@ -118,7 +102,7 @@ export const matchCutsToSound = (
 ): boolean => {
   const project = store.getState().project
   if (!project) return false
-  const { beats, downbeats } = loopGrid(g, musicLength(project) + g.duration)
+  const { beats, downbeats } = loopBeats(g, musicLength(project) + g.duration)
   if (beats.length < 2) return false
   return (
     edit(

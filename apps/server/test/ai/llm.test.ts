@@ -474,6 +474,48 @@ describe('createLlm', () => {
     await llm2.unload()
   })
 
+  it('tries the next GPU when one fails, and passes the failed one over', async () => {
+    const rt = fakeRuntime()
+    const spawnServer = (exe: string, args: string[]) => {
+      const child = rt.spawnServer(exe, args)
+      if (args.includes('Vulkan0'))
+        setTimeout(() => {
+          ;(child as unknown as { exitCode: number }).exitCode = 1
+          child.kill()
+        }, 0)
+      return child
+    }
+    const avoided: string[][] = []
+    const llm = createLlm({
+      paths: llmPaths(),
+      install,
+      ...rt,
+      spawnServer,
+      idleMs: 20,
+      pickDevice: async (_i, avoid) => {
+        avoided.push([...avoid])
+        return {
+          device: avoid.has('Vulkan0') ? 'Vulkan1' : 'Vulkan0',
+          backend: 'gpu',
+          reason: 'test',
+        }
+      },
+      fetchImpl: (async (input: string | URL, init?: RequestInit) => {
+        await new Promise((r) => setTimeout(r, 5))
+        return rt.fetchImpl(input, init)
+      }) as typeof fetch,
+    })
+    await llm.complete({ prompt: 'x' })
+    expect(rt.spawned.at(-1)!.join(' ')).toContain('--device Vulkan1')
+    const loads = rt.spawned.length
+    await vi.waitFor(async () => expect((await llm.info())?.loaded).toBe(false))
+    await llm.complete({ prompt: 'y' })
+    // The next load goes straight to the one that works.
+    expect(rt.spawned).toHaveLength(loads + 1)
+    expect(avoided.at(-1)).toEqual(['Vulkan0'])
+    await llm.unload()
+  })
+
   it('unloads after the idle timeout and reloads on the next request', async () => {
     const rt = fakeRuntime()
     const llm = createLlm({ paths: llmPaths(), install, ...rt, idleMs: 30 })

@@ -10,8 +10,8 @@ export const pwaManifest: Partial<ManifestOptions> = {
   scope: '/',
   display: 'standalone',
   orientation: 'portrait',
-  background_color: '#0b0b0d',
-  theme_color: '#0b0b0d',
+  background_color: '#000000',
+  theme_color: '#000000',
   categories: ['photo', 'productivity', 'entertainment'],
   icons: [
     { src: '/icons/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },

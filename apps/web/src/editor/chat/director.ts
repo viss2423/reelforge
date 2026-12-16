@@ -26,8 +26,8 @@ import { applyCaptionStyle } from '../panels/model/transcript.ts'
 /** The longest message the chat takes. */
 export const MAX_MESSAGE = 2000
 const TURNS = 6
-/** The host allows 45 s to load the model and 60 s to plan; a person can stop it earlier. */
-const TIMEOUT_MS = 110_000
+/** The host allows 45 s to load the model and 150 s to plan; a person can stop it earlier. */
+const TIMEOUT_MS = 200_000
 
 export interface DirectedPlan {
   think: string
