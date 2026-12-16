@@ -233,6 +233,8 @@ export class MusicService {
       if (ready.length) {
         const tracks = await Promise.all(
           rankTracks(ready, rq)
+            // When all were heard lately, the one longest ago (`avoid` is newest first).
+            .toSorted((x, y) => r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id))
             .slice(0, r.limit)
             .map(async (t) => {
               const section = await this.#section(t.id, r.duration)
