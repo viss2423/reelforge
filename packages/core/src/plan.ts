@@ -4,7 +4,7 @@
  */
 import type { ChatIntent } from './chat.ts'
 import { normalizeIntents } from './chat.ts'
-import { normalizeActions } from './assist.ts'
+import { keepsEveryShot, normalizeActions, withoutKeepAll } from './assist.ts'
 import { MusicMood } from './music.ts'
 import { LOOK_IDS } from './ops/style.ts'
 import { EDIT_STYLE_IDS, type EditStyleId } from './ops/editstyle.ts'
@@ -262,12 +262,32 @@ export function planIntents(
   now: { seconds: number; clips?: readonly number[] } = { seconds: 0 },
 ): ChatIntent[] {
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
+  fixed = nothingLostUnasked(fixed, request)
   fixed = totalsAreLengths(fixed, request, now.seconds)
   fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
   const all = oneStylePerText(once(fixed)).flatMap(toIntents)
   const fit = all.findLast((i) => i.kind === 'fit')
   return all.filter((i) => i.kind !== 'fit' || i === fit)
+}
+
+/** Words that give a shot up ("remove", "only these", "without"), in the languages asked in. */
+const GIVES_UP =
+  /\b(remov\w*|delet\w*|rid|drop\w*|without|except|only(?! (?:\d|about|for))|los(?:e|ing)|skip\w*|cut out|tak(?:e|ing) (?:out|off|away)|throw|kick|exclud\w*|don'?t (?:want|like|need|show|use)|no more|no (?:photo|pic|clip|video|shot)\w*|keep|(?:best|top) (?:\w+ ){0,2}(?:photo|pic|clip|video|shot|one)\w*|minus|bad|worst|ugly|blurry|hata\w*|nikal\w*|sirf|quita\w*|elimina\w*|borra\w*|sin|solo|entfern\w*|ohne|nur|supprim\w*|retir\w*|sans|seulement)\b|lösch|enl[eè]v|हटा|निकाल|सिर्फ/iu
+const DROPS = new Set<EditStep['do']>(['remove', 'keep', 'keep_matching'])
+
+/**
+ * A shot only leaves the reel when the creator says so. "15 photos in 5 seconds" planned as
+ * "remove the last seven, then 5 seconds" is the seven the creator did not want to lose.
+ * (Without a length in the plan a removal is what was asked: "and the one after it".)
+ */
+const nothingLostUnasked = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const all = keepsEveryShot(request)
+  const said = all ? withoutKeepAll(normalizeRequest(request)) : request
+  const squeezed = all || steps.some((s) => s.do === 'length' || s.do === 'auto_edit')
+  return request && squeezed && !GIVES_UP.test(said)
+    ? steps.filter((s) => !DROPS.has(s.do))
+    : [...steps]
 }
 
 const SECONDS = String.raw`\d+(?:\.\d+)? ?(?:s|secs?|seconds?)`

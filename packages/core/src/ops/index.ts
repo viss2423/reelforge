@@ -163,6 +163,7 @@ export {
   type ShotPlan,
   type ShotRequest,
 } from './rhythm.ts'
+export { distinctSources, withEverySource, type ReelSource } from './coverage.ts'
 export {
   DEFAULT_FOCUS,
   classifyMove,

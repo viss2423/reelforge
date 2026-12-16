@@ -3,7 +3,8 @@
  *
  * - Started on the first request (model load ≈ 2–4 s from a warm disk cache), bound to
  *   127.0.0.1 on a free port and protected by a random API key.
- * - GPU (Vulkan) first; if that instance fails to come up, it retries on the CPU.
+ * - The best device that is free now (devices.ts); when the model does not come up there in
+ *   time, the next one (integrated GPU, then CPU), and that device is left alone for a while.
  * - Stopped after `idleMs` without requests, on `stop()`, and on server shutdown. A pid file
  *   lets the next run kill an instance orphaned by a crash (Windows does not kill children
  *   with their parent).
@@ -12,6 +13,7 @@ import { spawn, type ChildProcess, execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Logger } from '../../contracts.ts'
@@ -23,7 +25,14 @@ const execFileP = promisify(execFile)
 
 /** Default idle time before the model is unloaded (frees ~3 GB of shared memory). */
 export const DEFAULT_IDLE_MS = 5 * 60_000
-const READY_TIMEOUT_MS = 180_000
+/** Longest load on a GPU before the next device is tried: a full card never answers. */
+const GPU_READY_MS = 45_000
+/** …and on the last one there is, also on a busy computer. */
+const LAST_READY_MS = 180_000
+/** How long a device that failed is passed over. */
+const AVOID_MS = 10 * 60_000
+/** Key in `avoid` for llama.cpp's own device choice. */
+const DEFAULT_DEVICE = 'default'
 
 export const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -67,6 +76,9 @@ export const killOrphan = async (pidFile: string): Promise<void> => {
   }
 }
 
+/** The model was still loading when its time ran out (another program holds the device). */
+class NotReadyError extends Error {}
+
 export interface LlamaServerOptions {
   install: LlmInstall
   /** Directory for the pid file. */
@@ -76,13 +88,15 @@ export interface LlamaServerOptions {
   threads: number
   ctx?: number
   idleMs?: number
+  /** Idle time on an integrated GPU or the CPU (default `idleMs`). */
+  sharedIdleMs?: number
   /** Slots, prompt cache, KV type, MTP draft length (defaults: `DEFAULT_TUNING`). */
   tuning?: Partial<LlmTuning>
   /**
    * Chooses the offload device (default: devices.ts `llmDeviceFor`, probing the real binary;
    * with an injected `spawnServer` the choice is left to llama.cpp unless this is given).
    */
-  pickDevice?: (install: LlmInstall) => Promise<LlmDevicePick>
+  pickDevice?: (install: LlmInstall, avoid: ReadonlySet<string>) => Promise<LlmDevicePick>
   log?: Logger
   /** Injected for tests. */
   spawnServer?: (exe: string, args: string[]) => ChildProcess
@@ -123,7 +137,8 @@ export class LlamaServer {
   private load: AbortController | undefined
   private idleTimer: NodeJS.Timeout | undefined
   private busy = 0
-  private gpuFailed = false
+  /** Devices the model did not load on, and until when they are passed over. */
+  private readonly avoid = new Map<string, number>()
   private mtpFailed = false
   private orphanChecked = false
 
@@ -194,7 +209,9 @@ export class LlamaServer {
     this.busy = Math.max(0, this.busy - 1)
     if (this.busy > 0 || !this.endpoint) return
     clearTimeout(this.idleTimer)
-    this.idleTimer = setTimeout(() => void this.stop(), this.o.idleMs ?? DEFAULT_IDLE_MS)
+    const ram = this.endpoint.backend === 'cpu' || this.devicePick?.gpu?.integrated === true
+    const idle = (ram ? this.o.sharedIdleMs : undefined) ?? this.o.idleMs ?? DEFAULT_IDLE_MS
+    this.idleTimer = setTimeout(() => void this.stop(), idle)
     this.idleTimer.unref()
   }
 
@@ -223,22 +240,28 @@ export class LlamaServer {
       this.orphanChecked = true
       await killOrphan(this.pidFile)
     }
-    let wantGpu = this.o.install.device !== 'cpu' && !this.gpuFailed
-    let device: string | undefined
-    if (wantGpu) {
-      const pick = await this.choose()
-      if (pick.backend === 'cpu') {
-        wantGpu = false
+    if (this.o.install.device === 'cpu') return this.launchSpec(false, true, signal)
+    for (;;) {
+      const now = Date.now()
+      for (const [id, until] of this.avoid) if (until <= now) this.avoid.delete(id)
+      const pick = this.avoid.has(DEFAULT_DEVICE)
+        ? { device: 'none', backend: 'cpu' as const, reason: 'the GPU failed just now' }
+        : await this.choose()
+      // (Nothing else to offer than what just failed: the CPU.)
+      if (pick.backend === 'cpu' || this.avoid.has(pick.device ?? DEFAULT_DEVICE)) {
         this.o.log?.info({ reason: pick.reason }, 'LLM runs on the CPU')
-      } else device = pick.device
-    }
-    try {
-      return await this.launchSpec(wantGpu, signal, device)
-    } catch (err) {
-      if (!wantGpu || this.o.install.device === 'gpu' || signal?.aborted) throw err
-      this.o.log?.warn({ err }, 'llama-server failed on the GPU; falling back to the CPU')
-      this.gpuFailed = true
-      return this.launchSpec(false, signal)
+        return this.launchSpec(false, true, signal)
+      }
+      // Pinned by the owner: there is nothing to fall back to.
+      const only = this.o.install.device === 'gpu'
+      try {
+        return await this.launchSpec(true, only, signal, pick.device)
+      } catch (err) {
+        const key = pick.device ?? DEFAULT_DEVICE
+        if (only || signal?.aborted) throw err
+        this.avoid.set(key, Date.now() + AVOID_MS)
+        this.o.log?.warn({ err, device: pick.device }, 'llama-server failed on this device')
+      }
     }
   }
 
@@ -247,10 +270,10 @@ export class LlamaServer {
 
   private async choose(): Promise<LlmDevicePick> {
     const pick = this.o.pickDevice
-      ? await this.o.pickDevice(this.o.install)
+      ? await this.o.pickDevice(this.o.install, new Set(this.avoid.keys()))
       : this.o.spawnServer
         ? { device: undefined, backend: 'default' as const, reason: 'test runtime' }
-        : await llmDeviceFor(this.o.install)
+        : await llmDeviceFor(this.o.install, undefined, undefined, new Set(this.avoid.keys()))
     this.devicePick = pick
     return pick
   }
@@ -258,23 +281,26 @@ export class LlamaServer {
   /** Launches with MTP when the model has a head; if that instance fails, once without. */
   private async launchSpec(
     gpu: boolean,
+    last: boolean,
     signal?: AbortSignal,
     device?: string,
   ): Promise<LlamaEndpoint> {
     const wantMtp = this.o.install.mtp === true && !this.mtpFailed
     try {
-      return await this.launch(gpu, wantMtp, signal, device)
+      return await this.launch(gpu, wantMtp, last, signal, device)
     } catch (err) {
-      if (!wantMtp || signal?.aborted) throw err
+      // Too slow with it is too slow without it: only a crash is worth another try here.
+      if (!wantMtp || signal?.aborted || err instanceof NotReadyError) throw err
       this.o.log?.warn({ err }, 'llama-server failed with MTP; retrying without speculation')
       this.mtpFailed = true
-      return this.launch(gpu, false, signal, device)
+      return this.launch(gpu, false, last, signal, device)
     }
   }
 
   private async launch(
     gpu: boolean,
     mtp: boolean,
+    last: boolean,
     signal?: AbortSignal,
     device?: string,
   ): Promise<LlamaEndpoint> {
@@ -300,6 +326,13 @@ export class LlamaServer {
           stdio: ['ignore', 'ignore', 'pipe'],
         })
     this.child = child
+    if (child.pid !== undefined && !this.o.spawnServer)
+      try {
+        // Someone is waiting for the answer.
+        os.setPriority(child.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL)
+      } catch {
+        // Not permitted: normal priority.
+      }
     const tail: string[] = []
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (s: string) => {
@@ -331,7 +364,7 @@ export class LlamaServer {
     }
     const url = `http://127.0.0.1:${port}`
     const fetchImpl = this.o.fetchImpl ?? fetch
-    const deadline = Date.now() + READY_TIMEOUT_MS
+    const deadline = Date.now() + (gpu && !last ? GPU_READY_MS : LAST_READY_MS)
     const fail = (why: string): Error => {
       this.kill(child)
       const detail = tail.filter((l) => /error|fail|unable|out of memory/i.test(l)).slice(-4)
@@ -343,7 +376,8 @@ export class LlamaServer {
         throw signal.reason instanceof Error ? signal.reason : new Error('cancelled')
       }
       if (exited) throw fail(`exited during model load (${gpu ? 'GPU' : 'CPU'})`)
-      if (Date.now() > deadline) throw fail('did not become ready in time')
+      if (Date.now() > deadline)
+        throw new NotReadyError(fail('did not become ready in time').message)
       try {
         const res = await fetchImpl(`${url}/health`, { signal: AbortSignal.timeout(2000) })
         if (res.ok) break

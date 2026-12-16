@@ -2,6 +2,7 @@
  * ReelForge server entry point: boots everything, prints the startup banner with LAN URLs and
  * a terminal QR code for pairing a phone, and shuts down gracefully on SIGINT/SIGTERM.
  */
+import os from 'node:os'
 import QRCode from 'qrcode'
 import { loadConfig } from './config.ts'
 import { createLogger } from './logger.ts'
@@ -40,6 +41,13 @@ const banner = async (server: ServerHandle): Promise<string> => {
 const main = async (): Promise<void> => {
   const config = loadConfig()
   const log = createLogger(config)
+  try {
+    // It answers taps: on a computer busy with other work it goes first. It uses little
+    // itself; the heavy jobs (FFmpeg, speech) are their own processes at their own priority.
+    os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL)
+  } catch {
+    // Not permitted for this user: normal priority.
+  }
   let server: ServerHandle
   let shutdown: (signal: string, exitCode?: number) => void = () => undefined
   try {

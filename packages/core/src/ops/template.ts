@@ -96,7 +96,13 @@ export function applyTemplate(
   const main = mainTrack(p)
   const min = minClipDuration(p.settings.fps)
   const texts: Array<{ clipIndex: number; text: string; preset: string }> = []
-  for (const slot of template.slots) {
+  // More photos than slots: the slots go round again (their texts do not), so all are in.
+  const slots = [...template.slots]
+  for (let i = 0; slots.length && slots.length < visual.length; i++) {
+    const { text: _, ...slot } = template.slots[i % template.slots.length]!
+    slots.push({ ...slot, kind: 'any' })
+  }
+  for (const slot of slots) {
     const asset = pick(slot.kind)
     if (!asset) break
     const speed = asset.kind === 'video' ? slot.speed : 1

@@ -66,7 +66,7 @@ import {
   projectDuration,
   sortTrack,
 } from './project.ts'
-import { musicGrid, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
+import { musicGrid, planEveryShot, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
 import { fitOverlaysToReel, trimToPicture } from './texts.ts'
@@ -794,16 +794,17 @@ function planCreative(
   drop: MediaClip | undefined
 } {
   const main = mainTrack(p)
-  const clips = withEncore(shown, style, target)
+  let clips = withEncore(shown, style, target)
   const heroAt = heroIndex(clips, momentOf)
-  const requests: ShotRequest[] = clips.map((c, i) => {
-    const left = sourceLeft(c, assets)
-    return {
-      ...(left !== undefined ? { maxLen: left } : {}),
-      hero: i === heroAt,
-      canPunch: true,
-    }
-  })
+  const ask = (list: readonly MediaClip[]): ShotRequest[] =>
+    list.map((c, i) => {
+      const left = sourceLeft(c, assets)
+      return {
+        ...(left !== undefined ? { maxLen: left } : {}),
+        hero: i === heroAt,
+        canPunch: true,
+      }
+    })
   const photos = clips.filter((c) => c.type === 'image').length
   // Few photos: hold each long enough to feel like a reel, not a flicker.
   const hold =
@@ -811,7 +812,12 @@ function planCreative(
       ? style.encore! * SEC * 0.7
       : ((style.minShot + style.maxShot) / 2) * 0.8
   const minTotal = Math.min(target, photos * hold)
-  const plan = planShots(requests, grid, style, rng, { target, minTotal })
+  let plan = planShots(ask(clips), grid, style, rng, { target, minTotal })
+  // The style's pace has no room for all of them: a faster pace, never fewer photos.
+  if (plan.shots.length < clips.length) {
+    clips = shown
+    plan = planEveryShot(ask(clips), grid, target)
+  }
   const min = minClipDuration(p.settings.fps)
   const out: MediaClip[] = []
   const punched: MediaClip[] = []

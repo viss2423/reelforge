@@ -16,6 +16,7 @@
 import {
   assembleAutoEdit,
   beatEnergy,
+  distinctSources,
   hashSeed,
   keepToPicture,
   meetGoal,
@@ -30,6 +31,7 @@ import {
   type Project,
   type Us,
   type Word,
+  withEverySource,
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
@@ -155,6 +157,18 @@ const sourceOf = (c: MediaClip): { assetId: string; start?: Us; end?: Us } =>
   c.type === 'image'
     ? { assetId: c.assetId }
     : { assetId: c.assetId, start: c.in, end: c.in + Math.round(c.duration * c.speed) }
+
+/** Most sources the host ranks in one go; the rest are in the reel all the same. */
+const MAX_RANKED = 60
+
+/** What the host ranks: each photo once, each part of a video. */
+const rankable = (clips: readonly MediaClip[]) => {
+  const photos = new Set(distinctSources(clips.filter((c) => !isVideo(c))))
+  return clips
+    .filter((c) => isVideo(c) || photos.has(c))
+    .slice(0, MAX_RANKED)
+    .map(sourceOf)
+}
 
 /** First words of the hook moment as fallback hook text (no LLM). */
 export const fallbackHookText = (
@@ -500,7 +514,7 @@ export const planAutoEdit = async (
         kind: 'highlights',
         projectId: p.id,
         payload: {
-          sources: clips.map(sourceOf),
+          sources: rankable(clips),
           target,
           vibe: vibe.label.toLowerCase(),
           // Photos keep their order and say nothing to rank: the words are the model's job.
@@ -556,7 +570,13 @@ export const planAutoEdit = async (
   const style = pickStyle(o.packs, vibe, trends, current)
   const hookText =
     copy?.hooks[0] ?? fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic)
-  const variants = highlights.variants.map((v) => ({
+  // Ranking opens the reel with the best shot; it never leaves a photo or a clip out.
+  const sources = clips.map((c) => ({ ...sourceOf(c), image: !isVideo(c) }))
+  const complete = highlights.variants.map((v) => ({
+    ...v,
+    moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
+  }))
+  const variants = complete.map((v) => ({
     id: v.id,
     label: v.label,
     duration: v.duration,

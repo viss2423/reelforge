@@ -28,6 +28,8 @@ export interface LlmDeps {
   paths: Pick<DataPaths, 'bin' | 'models' | 'tmp'>
   log?: Logger
   idleMs?: number
+  /** Idle time on an integrated GPU or the CPU (default `idleMs`). */
+  sharedIdleMs?: number
   ctx?: number
   /** Server tuning (slots, prompt cache, KV type, MTP); defaults to `DEFAULT_TUNING`. */
   tuning?: Partial<LlmTuning>
@@ -174,6 +176,7 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
         ...(deps.name ? { name: deps.name } : {}),
         ...(deps.ctx ? { ctx: deps.ctx } : {}),
         ...(deps.idleMs !== undefined ? { idleMs: deps.idleMs } : {}),
+        ...(deps.sharedIdleMs !== undefined ? { sharedIdleMs: deps.sharedIdleMs } : {}),
         ...(deps.log ? { log: deps.log } : {}),
         ...(deps.spawnServer ? { spawnServer: deps.spawnServer } : {}),
         ...(deps.killServer ? { killServer: deps.killServer } : {}),
