@@ -174,7 +174,7 @@ exports[`graph snapshots > overlay with blend mode, sticker and range 1`] = `
     "[s16][s17]alphamerge[s18];",
     "[s9][s18]overlay=format=yuv420[s19];",
     "[s6]trim=start_frame=45,setpts=PTS-STARTPTS[s20];",
-    "[s19][s20]concat=n=2:v=1:a=0[s21];",
+    "[s19][s20]concat=n=2:v=1:a=0,settb=1/30,setpts=N[s21];",
     "[2:v]scale=w=360:h=360:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuva420p,pad=360:360:(ow-iw)/2:(oh-ih)/2:color=black@0[s22];",
     "[s22]settb=1/30,loop=loop=29:size=1:start=0,setpts=N,fps=30,trim=end_frame=30[s23];",
     "[s23]rotate=a=0.261799:ow=rotw(0.261799):oh=roth(0.261799):c=none:bilinear=1[s24];",

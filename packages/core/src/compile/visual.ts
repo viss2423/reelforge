@@ -1147,6 +1147,5 @@ function blendWindow(
   const withAlpha = g.add([blended, mask], ['alphamerge'])[0]!
   parts.push(g.add([m2, withAlpha], [filter('overlay', { format: 'yuv420' })])[0]!)
   if (postL) parts.push(g.chain(postL, [`trim=start_frame=${w.b}`, 'setpts=PTS-STARTPTS']))
-  if (parts.length === 1) return parts[0]!
-  return g.add(parts, [`concat=n=${parts.length}:v=1:a=0`])[0]!
+  return g.concatCfr(parts, fps)
 }

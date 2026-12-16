@@ -180,9 +180,65 @@ describe('autosave', () => {
     await vi.runAllTimersAsync()
     expect(host.saves).toHaveLength(0)
   })
+
+  it.each(['other', 'p1'])('isolates a late save from a fresh load of %s', async (id) => {
+    start()
+    const release = host.hold()
+    rename('closing')
+    const closing = sync.flush()
+    s().load(makeProject({ id, revision: 9 }))
+    rename('new session')
+    release()
+    await closing
+    await vi.runAllTimersAsync()
+    expect(host.saves).toHaveLength(1)
+    expect(s().project).toMatchObject({ id, name: 'new session', revision: 9 })
+    expect(s().sync).toMatchObject({ status: 'idle', revision: 9 })
+  })
+
+  it('preserves a closing project as a draft when a conflict arrives after navigation', async () => {
+    start()
+    const release = host.hold()
+    rename('closing')
+    const closing = sync.flush()
+    host.remoteEdit((d) => {
+      d.name = 'remote'
+    })
+    s().load(makeProject({ id: 'other' }))
+    release()
+    await expect(closing).rejects.toThrow('Could not save the project')
+    sync.dispose()
+    expect(s().project?.id).toBe('other')
+    expect(notices).toEqual([])
+    expect(drafts.map.get('p1')?.patches[0]).toMatchObject({ value: 'closing' })
+  })
 })
 
 describe('409 conflict → rebase', () => {
+  it('keeps a gesture intact when a previous save conflicts during the drag', async () => {
+    start()
+    const release = host.hold()
+    rename('local')
+    await vi.advanceTimersByTimeAsync(500)
+    host.remoteEdit((d) => {
+      d.tracks[1]!.name = 'Remote titles'
+    })
+    s().beginTransaction('Drag')
+    s().dispatch('Nudge', (d) => {
+      d.tracks[0]!.clips[1]!.start += 1
+    })
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(s().project?.tracks[0]?.clips[1]?.start).toBe(sec(2) + 1)
+    expect(notices).toEqual([])
+    s().commitTransaction()
+    await vi.runAllTimersAsync()
+    expect(host.project.tracks[0]?.clips[1]?.start).toBe(sec(2) + 1)
+    expect(host.project.tracks[1]?.name).toBe('Remote titles')
+    expect(host.project.name).toBe('local')
+    expect(notices).toEqual(['merged'])
+  })
+
   it('re-applies local unsaved edits on top of the server project', async () => {
     start()
     host.remoteEdit((d) => {
@@ -357,6 +413,18 @@ describe('offline tolerance', () => {
     start()
     await expect(sync.recoverDraft()).resolves.toBe(false)
     expect(notices).toEqual([])
+  })
+
+  it('ignores a draft read that finishes after another project has opened', async () => {
+    const patches = [{ op: 'replace' as const, path: ['name'], value: 'old draft' }]
+    drafts.map.set('p1', { baseRevision: 1, patches, savedAt: 1 })
+    start()
+    const recovery = sync.recoverDraft()
+    s().load(makeProject({ id: 'other', name: 'next project' }))
+    await expect(recovery).resolves.toBe(false)
+    expect(s().project).toMatchObject({ id: 'other', name: 'next project' })
+    expect(notices).toEqual([])
+    expect(drafts.map.has('p1')).toBe(true)
   })
 
   it('dispose persists unsaved edits and stops saving', async () => {

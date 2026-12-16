@@ -158,7 +158,7 @@ for (const [label, missingPoster, missingOriginal] of [
     })
     await page.goto(`/p/${PROJECT_ID}`)
     if (missingOriginal) {
-      await expect(page.getByText('Photo preview unavailable')).toBeVisible()
+      await expect(page.getByText('Picture unavailable')).toBeVisible()
       await page.getByTestId('play-toggle').click()
       await expect(page.getByTestId('play-toggle')).toHaveAccessibleName('Play')
       await expect(page.getByTestId('preview-buffering')).toBeHidden()
@@ -444,14 +444,17 @@ test.describe('preview idle cost', () => {
     type Stats = { framesComposited: number; frameExact: boolean }
     const stats = () =>
       page.evaluate(() => (globalThis as { __rfPreviewStats?: Stats }).__rfPreviewStats)
-    await expect.poll(async () => (await stats())?.framesComposited ?? 0).toBeGreaterThan(0)
+    await expect.poll(async () => (await stats())?.frameExact).toBe(false)
     await page.waitForTimeout(500)
     const before = (await stats())!
     expect(before.frameExact).toBe(false)
     await page.waitForTimeout(2000)
     const after = (await stats())!
-    // Only the slow safety re-check runs (every 500 ms), not ~120 frames of compositing.
-    expect(after.framesComposited - before.framesComposited).toBeLessThanOrEqual(6)
+    // Safety checks must never present an empty replacement for the pending video.
+    expect(after.framesComposited).toBe(before.framesComposited)
+    await page.getByTestId('play-toggle').click()
+    await expect(page.getByTestId('preview-buffering')).toBeVisible()
+    expect((await stats())!.framesComposited).toBe(before.framesComposited)
   })
 })
 

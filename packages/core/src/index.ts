@@ -17,4 +17,5 @@ export * from './spelling.ts'
 /** Text block measurement shared by the ASS generator and on-canvas editing (hit boxes). */
 export { fontSpec, measureText, wrapText, type FontSpec } from './ass/layout.ts'
 export * from './compile/index.ts'
+export { speedMap, audioRampSegments } from './compile/speed.ts'
 export * from './chatHelp.ts'

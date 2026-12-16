@@ -94,6 +94,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   const initial = store.getState().project
   if (!initial) throw new Error('createProjectSync: no project loaded')
   const projectId = initial.id
+  const { sessionToken } = store.getState()
 
   let base: Project = initial
   let unsaved: Patch[] = []
@@ -104,10 +105,14 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   let queuedRemote = 0
   let disposed = false
 
+  // Closing a route flushes asynchronously. The shared store may already belong
+  // to a new session by the time a request finishes, even for the same project.
+  const isCurrent = () => !disposed && store.getState().sessionToken === sessionToken
+
   const setSync = (patch: Partial<SyncInfo>) => store.getState().setSync(patch)
 
   const schedule = (delay = debounceMs) => {
-    if (disposed) return
+    if (!isCurrent()) return
     clearTimeout(timer)
     timer = setTimeout(() => void save(), delay)
   }
@@ -149,7 +154,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   }
 
   const save = (): Promise<void> => {
-    if (disposed) return Promise.resolve()
+    if (!isCurrent()) return Promise.resolve()
     if (inflight) return inflight
     // Mid-gesture: the transaction commit reschedules us.
     if (store.getState().transaction !== null) return Promise.resolve()
@@ -167,6 +172,11 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
         base = produce(project, (d) => {
           d.revision = revision
         })
+        if (!isCurrent()) {
+          if (!unsaved.length && store.getState().project?.id !== projectId)
+            void drafts.delete(projectId)
+          return
+        }
         retryAttempt = 0
         store.getState().setRevision(revision)
         if (unsaved.length) {
@@ -178,8 +188,17 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
         }
       } catch (err) {
         unsaved = [...sending, ...unsaved]
+        if (!isCurrent()) {
+          persistDraft()
+          return
+        }
         if (err instanceof RevisionConflict) {
-          onNotice?.(rebaseOnto(err.project))
+          // Gesture patches only join the queue on commit. Rebasing now would
+          // replace the live drag and silently undo the user's pointer moves.
+          if (store.getState().transaction !== null) {
+            queuedRemote = Math.max(queuedRemote, err.project.revision)
+            setSync({ status: 'pending' })
+          } else onNotice?.(rebaseOnto(err.project))
         } else {
           persistDraft()
           const message = err instanceof Error ? err.message : String(err)
@@ -206,7 +225,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   }
 
   const onRemoteRevision = async (revision: number, origin: string): Promise<void> => {
-    if (disposed || origin === deviceId || revision <= base.revision) return
+    if (!isCurrent() || origin === deviceId || revision <= base.revision) return
     if (inflight || store.getState().transaction !== null) {
       queuedRemote = Math.max(queuedRemote, revision)
       return
@@ -217,7 +236,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     } catch {
       return // The next save will hit a 409 and rebase then.
     }
-    if (disposed || server.revision <= base.revision) return
+    if (!isCurrent() || server.revision <= base.revision) return
     if (store.getState().project?.id !== projectId) return
     if (inflight || store.getState().transaction !== null) {
       queuedRemote = Math.max(queuedRemote, server.revision)
@@ -227,7 +246,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   }
 
   const unsubChanges = store.getState().subscribeChanges((change) => {
-    if (store.getState().project?.id !== projectId) return
+    if (!isCurrent() || store.getState().project?.id !== projectId) return
     // Revision bumps are bookkeeping, never user edits.
     for (const p of change.patches) if (p.path[0] !== 'revision') unsaved.push(p)
     if (unsaved.length === 0) return
@@ -236,6 +255,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   })
 
   const unsubStore = store.subscribe((s, prev) => {
+    if (!isCurrent()) return
     if (prev.transaction !== null && s.transaction === null) {
       if (unsaved.length) schedule()
       if (queuedRemote > base.revision) {
@@ -270,8 +290,9 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       // Bounded: each pass either saves, rebases (then saves again) or fails.
       clearTimeout(timer)
       for (let i = 0; i < 5 && (unsaved.length > 0 || inflight); i++) {
-        if (store.getState().transaction !== null) break
+        if (!isCurrent() || store.getState().transaction !== null) break
         await (inflight ?? save())
+        if (!isCurrent()) break
         const { status, error } = store.getState().sync
         if (status === 'error' || status === 'offline') {
           throw new Error(error ?? 'Could not save the project')
@@ -284,7 +305,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
 
     async recoverDraft() {
       const draft = await drafts.get(projectId)
-      if (!draft || draft.patches.length === 0 || disposed) return false
+      if (!draft || draft.patches.length === 0 || !isCurrent()) return false
       unsaved = [...draft.patches, ...unsaved]
       const notice = rebaseOnto(base)
       if (notice === 'local-discarded') {

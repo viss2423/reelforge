@@ -72,7 +72,7 @@ export class PiecePlanner {
         const p = pieces[i]!
         if (p.when >= to) break
         // a voice maps time monotonically, so each segment occurs once per voice
-        const key = `${v.clipId}|${p.seg}`
+        const key = `${v.clipId}|${v.start}|${p.seg}`
         if (this.#scheduled.has(key) || !ready(v, p.seg)) continue
         let { srcStart, srcEnd, when } = p
         if (when < from) {
@@ -130,8 +130,9 @@ export function gainBreakpoints(
   const add = (t: number): void => {
     if (t > a && t < b) ts.push(t)
   }
-  add(v.start + v.fadeIn)
-  add(v.end - v.fadeOut)
+  const { start, end } = v.envelope ?? v
+  add(start + v.fadeIn)
+  add(end - v.fadeOut)
   if (duck && v.duck) {
     for (const iv of duck) {
       if (iv.start > b) break
