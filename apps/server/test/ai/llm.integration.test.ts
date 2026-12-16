@@ -7,7 +7,7 @@
  */
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { writeCopy } from '../../src/ai/llm/copywriter.ts'
 import { computeEmphasis } from '../../src/ai/llm/emphasis.ts'
 import { computeHighlights } from '../../src/ai/llm/highlights.ts'
@@ -33,6 +33,10 @@ const llm = createLlm({
   install: () => install,
   idleMs: 600_000,
 })
+// Loading is not what is timed below: it takes as long as the disk and the other programs let it.
+beforeAll(async () => {
+  if (install) await llm.warm()
+}, 240_000)
 afterAll(async () => {
   await llm.unload()
   tmp.cleanup()

@@ -8,11 +8,9 @@
 import {
   ArrowUpRight,
   Copy,
-  ExternalLink,
   Eye,
   Hash,
   Lightbulb,
-  Music2,
   Pause,
   Play,
   RefreshCw,
@@ -559,7 +557,7 @@ function usePreviewPlayer() {
       const ref = { title: sound.title, ...(sound.artist ? { artist: sound.artist } : {}) }
       const info = await api.soundPreviewInfo(ref, ctrl.signal)
       if (!info.available) {
-        toast('No preview for this one', { description: 'Open it with the link instead.' })
+        toast('No preview for this one')
         setState(null)
         return
       }

@@ -5,7 +5,6 @@
  * the cache, and DirectML falls back to the CPU provider.
  */
 import os from 'node:os'
-import * as ort from 'onnxruntime-node'
 import { createSession, type Session } from './session.ts'
 
 export type ExecutionProvider = 'cpu' | 'dml'

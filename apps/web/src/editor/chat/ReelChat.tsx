@@ -265,7 +265,7 @@ function Start({ project }: { project: Project | null }) {
     )
   if (isUnedited(project) && !running)
     return (
-      <li className="py-1">
+      <li className="py-1" data-testid="chat-first-edit">
         <AutoEditCard />
       </li>
     )

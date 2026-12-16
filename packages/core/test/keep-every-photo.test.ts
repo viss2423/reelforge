@@ -69,9 +69,12 @@ describe('every photo is in the reel', () => {
           for (const bpm of [0, 70, 100, 128, 174]) {
             const { p, assets, list } = reel(n, seconds, style, bpm)
             const at = `${n} photos, ${bpm} bpm`
-            expect(shown(p).size, at).toBe(list.length)
-            expect(Math.abs(reelLength(p) - seconds * SEC), at).toBeLessThanOrEqual(34_000)
-            expect(validateProject(p, assets), at).toEqual([])
+            expect({
+              at,
+              shown: shown(p).size,
+              onTime: Math.abs(reelLength(p) - seconds * SEC) <= 34_000,
+              broken: validateProject(p, assets),
+            }).toEqual({ at, shown: list.length, onTime: true, broken: [] })
           }
       })
 
@@ -81,14 +84,12 @@ describe('every photo is in the reel', () => {
     expect(order).toEqual(list.map((a) => a.id))
   })
 
-  it('15 photos in 5 seconds: each is seen, none is a flash, none eats the time', () => {
-    for (const style of styles) {
-      const { p } = reel(15, 5, style, 120)
-      const cuts = mainTrackLayout(p).map((e) => e.end - e.start)
-      expect(cuts).toHaveLength(15)
-      expect(Math.min(...cuts), style).toBeGreaterThan(150_000)
-      expect(Math.max(...cuts), style).toBeLessThan(900_000)
-    }
+  it.each(styles)('15 photos in 5 seconds, %s: none is a flash, none eats the time', (style) => {
+    const { p } = reel(15, 5, style, 120)
+    const cuts = mainTrackLayout(p).map((e) => e.end - e.start)
+    expect(cuts).toHaveLength(15)
+    expect(Math.min(...cuts)).toBeGreaterThan(150_000)
+    expect(Math.max(...cuts)).toBeLessThan(900_000)
   })
 
   it('and the cuts are on the beat or half of one', () => {
@@ -179,7 +180,9 @@ describe('the chat', () => {
     planIntents(steps, request, { seconds: 24 }).flatMap((i) =>
       i.kind === 'do' ? [i.step.do] : [i.kind],
     )
-  const drop = { do: 'remove', clips: [9, 10, 11, 12] } satisfies PlanStep
+  const drop = { do: 'remove', clips: [9, 10, 11, 12] } satisfies Parameters<
+    typeof planIntents
+  >[0][number]
   const five = { do: 'length', value: 5, text: 'exact' } as const
   it('never drops a photo to make a length', () => {
     for (const ask of [
@@ -190,7 +193,7 @@ describe('the chat', () => {
       'give me the best 5 second reel',
       'only 5 seconds long please',
     ])
-      expect(kinds(ask, [drop, five]), ask).toEqual(['fit'])
+      expect([ask, ...kinds(ask, [drop, five])]).toEqual([ask, 'fit'])
   })
   it('still removes what it is told to', () => {
     expect(kinds('remove the last 4 and make it 5 seconds', [drop, five])).toContain('remove')

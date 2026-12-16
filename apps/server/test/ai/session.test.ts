@@ -31,7 +31,7 @@ const longestFreeze = async (work: () => Promise<unknown>): Promise<number> => {
 }
 
 it('rejects a model that cannot be loaded', async () => {
-  await expect(createSession('no-such-model.onnx', {})).rejects.toThrow()
+  await expect(createSession('no-such-model.onnx', {})).rejects.toThrow(/no-such-model|exist|File/i)
 })
 
 describe.skipIf(!existsSync(YUNET))('a model on its own thread', () => {
@@ -47,7 +47,7 @@ describe.skipIf(!existsSync(YUNET))('a model on its own thread', () => {
     expect(a[name]!.dims).toEqual(b[name]!.dims)
     expect(a[name]!.data).toEqual(b[name]!.data)
     await mine.release()
-    await expect(mine.run(feeds)).rejects.toThrow()
+    await expect(mine.run(feeds)).rejects.toThrow('closed')
   })
 })
 

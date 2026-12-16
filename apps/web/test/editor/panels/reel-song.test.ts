@@ -124,21 +124,27 @@ describe.each(['similar', 'song'] as const)('a trending song, used as "%s"', (us
     store.getState().undo()
     expect(reelLength(project())).toBe(sec(45))
   })
+})
 
-  it.each(['ai', 'pro'] as const)('%s: puts the right song in', async (by) => {
+describe.each(['ai', 'pro'] as const)('%s puts the right song in', (by) => {
+  const make = async (use: 'similar' | 'song') => {
     const song = { ...dracula, use }
     if (by === 'ai') startAutoEdit({ ...ai, song }, deps, tasks)
     else startProReel({ target: 5, song }, deps, tasks)
     await done()
-    if (use === 'similar') {
-      expect(suggest.mock.calls[0]![0].sound).toEqual(dracula)
-      expect(clips('audio')).toHaveLength(1)
-    } else {
-      // Chart songs are not in the file: the creator adds it in Instagram.
-      expect(suggest).not.toHaveBeenCalled()
-      expect(clips('audio')).toHaveLength(0)
-      expect(soundPreviewStore.getState().soundPicked).toBe(true)
-    }
+  }
+
+  it('a free one like it', async () => {
+    await make('similar')
+    expect(suggest.mock.calls[0]![0].sound).toEqual(dracula)
+    expect(clips('audio')).toHaveLength(1)
+  })
+
+  it('none for the exact one: chart songs are added in Instagram', async () => {
+    await make('song')
+    expect(suggest).not.toHaveBeenCalled()
+    expect(clips('audio')).toHaveLength(0)
+    expect(soundPreviewStore.getState().soundPicked).toBe(true)
   })
 })
 

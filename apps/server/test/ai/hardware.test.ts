@@ -344,7 +344,9 @@ describe('LLM offload device', () => {
       device: undefined,
       backend: 'default',
     })
-    expect(await llmDeviceFor(base, list, DEV_RAM)).toMatchObject({ device: 'Vulkan0' })
+    expect(await llmDeviceFor(base, list, DEV_RAM, undefined, async () => [])).toMatchObject({
+      device: 'Vulkan0',
+    })
   })
 })
 

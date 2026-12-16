@@ -45,10 +45,10 @@ export const songName = (s: Pick<ReelSong, 'title' | 'artist'>): string =>
   s.artist ? `${s.title} – ${s.artist}` : s.title
 
 /** The song as a profile for the library's ranking. */
-export const songProfile = ({
-  use: _,
-  ...profile
-}: ReelSong): NonNullable<MusicSuggestRequest['sound']> => profile
+export const songProfile = (s: ReelSong): NonNullable<MusicSuggestRequest['sound']> => {
+  const { use: _use, ...profile } = s
+  return profile
+}
 
 /** A song that will not download gives way to the next match. */
 export const importFirst = async (
