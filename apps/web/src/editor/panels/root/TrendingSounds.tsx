@@ -1,14 +1,13 @@
 /**
  * Trending songs: what Instagram, TikTok and the charts play today, newest data first, with
- * - Use (one tap: the cuts go on the song's beat, the export leaves the music out and the
- *   song's name is copied for Instagram's sound picker),
- * - a similar free track as the music bed, or only the cuts or only the name,
+ * - add an audio file, a similar free track, or match cuts for posting on Instagram,
  * - Preview with my reel — only when the host enables it (TRENDS_SOUND_PREVIEW=1): Deezer's
  *   official 30 s preview plays in sync with the edit, looping on longer reels; streamed
  *   for playback only, never stored or exported. Otherwise "Listen on Deezer" opens the
  *   sound's page (provider terms do not cover syncing previews with video by default).
  * Used by the Audio panel and the Export dialog (compact: copy + find similar).
  */
+import { insertMusicClip } from '@reelforge/core'
 import {
   Copy,
   ExternalLink,
@@ -25,6 +24,7 @@ import { useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useRefreshTrends, useTrends } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
+import { FileButton } from '@/components/FileButton.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
@@ -34,8 +34,9 @@ import { sourceLabel } from '@/lib/trends.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useProject } from '@/state/selectors.ts'
 import { PREVIEW_CLIP_US, soundPreviewStore, useSoundPreview } from '../../soundPreview.ts'
-import { describeError } from '../model/commands.ts'
-import { musicLength } from '../model/music.ts'
+import { uploadAndWait } from '../upload.ts'
+import { edit, describeError } from '../model/commands.ts'
+import { detectSpeech, musicLength } from '../model/music.ts'
 import {
   findSimilarFreeTrack,
   freshness,
@@ -51,9 +52,18 @@ const FIRST_SOUNDS = 10
 const same = (a: { title: string; artist?: string | undefined } | undefined, b: TrendSound) =>
   !!a && a.title === b.title && (a.artist ?? '') === (b.artist ?? '')
 
-export function TrendingSounds({ compact = false }: { compact?: boolean }) {
+export function TrendingSounds({
+  compact = false,
+  onAdded,
+  onPending,
+}: {
+  compact?: boolean
+  onAdded?: () => void
+  onPending?: (pending: boolean) => void
+}) {
   const trends = useTrends()
   const refresh = useRefreshTrends()
+  const [pending, setPending] = useState(false)
   const [all, setAll] = useState(false)
   const every = trends.data?.sounds ?? []
   const sounds = every.slice(0, compact ? 3 : all ? every.length : FIRST_SOUNDS)
@@ -84,49 +94,66 @@ export function TrendingSounds({ compact = false }: { compact?: boolean }) {
       {sounds.length === 0 ? (
         <p className="text-sm text-muted">No chart sounds yet. They refresh daily.</p>
       ) : (
-        <ul className="flex flex-col" aria-label="Trending sounds" data-testid="trending-sounds">
-          {sounds.map((s) => (
-            <SoundRow
-              key={`${s.title}|${s.artist ?? ''}`}
-              sound={s}
-              compact={compact}
-              previewEnabled={previewEnabled}
-            />
-          ))}
-        </ul>
+        <>
+          <p className="text-xs text-muted">
+            Add your audio file to hear the song in your reel. More options include a similar free
+            track or matching cuts for Instagram. Adding audio replaces the current music.
+          </p>
+          <ul className="flex flex-col" aria-label="Trending sounds" data-testid="trending-sounds">
+            {sounds.map((s) => (
+              <SoundRow
+                key={`${s.title}|${s.artist ?? ''}`}
+                sound={s}
+                onAdded={onAdded}
+                pending={pending}
+                onPending={(v) => {
+                  setPending(v)
+                  onPending?.(v)
+                }}
+                compact={compact}
+                previewEnabled={previewEnabled}
+              />
+            ))}
+          </ul>
+        </>
       )}
       {!compact && !all && every.length > FIRST_SOUNDS && (
         <Button size="sm" variant="ghost" block onClick={() => setAll(true)}>
           Show all {every.length}
         </Button>
       )}
-      <p className="text-xs text-muted">
-        These songs are licensed inside Instagram. “Use” cuts your reel to the song; you add it
-        there when you post.
-      </p>
     </Section>
   )
 }
 
 function SoundRow({
   sound,
+  pending,
+  onPending,
+  onAdded,
   compact,
   previewEnabled,
 }: {
   sound: TrendSound
+  pending: boolean
+  onPending: (pending: boolean) => void
+  onAdded: (() => void) | undefined
   compact: boolean
   previewEnabled: boolean
 }) {
   const project = useProject()
   const previewing = useSoundPreview((s) => same(s.sound, sound))
-  const [busy, setBusy] = useState<'use' | 'similar' | 'preview' | 'cuts' | undefined>()
+  const [busy, setAction] = useState<'file' | 'use' | 'similar' | 'preview' | 'cuts' | undefined>()
+  const setBusy = (action: typeof busy) => {
+    setAction(action)
+    onPending(action !== undefined)
+  }
   const [noPreview, setNoPreview] = useState(false)
   const [open, setOpen] = useState(false)
   const abort = useRef<AbortController | undefined>(undefined)
 
   const copy = async () => {
     const name = postingName(sound)
-    soundPreviewStore.getState().pick()
     try {
       await navigator.clipboard.writeText(name)
       toast.success('Copied', 'Search for it in the sound picker when you post')
@@ -135,10 +162,37 @@ function SoundRow({
     }
   }
 
+  const addFile = async (file: File) => {
+    setBusy('file')
+    try {
+      const asset = await uploadAndWait(file)
+      const current = editorStore.getState()
+      if (!project || current.project?.id !== project.id) return
+      const length = musicLength(current.project)
+      const duck = detectSpeech(current.project, current.assets)
+      const clip = edit('Add music', (d) =>
+        insertMusicClip(d, { asset, length, duck, sourceStart: 0 }),
+      )
+      if (!clip) return
+      current.select([clip.id])
+      onAdded?.()
+      toast.success(
+        'Music added',
+        clip.duration < length ? 'This file ends before the reel does.' : file.name,
+      )
+    } catch (err) {
+      toast.error("Couldn't add music", describeError(err))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
   const similar = async () => {
     setBusy('similar')
     try {
-      const { pick } = await findSimilarFreeTrack(api, sound)
+      const { pick, clipId } = await findSimilarFreeTrack(api, sound)
+      if (!clipId) return
+      onAdded?.()
       toast.success(`Added “${pick.title}”`, `Free track similar to ${sound.title}`)
     } catch (err) {
       toast.error("Couldn't find a similar track", describeError(err))
@@ -163,6 +217,7 @@ function SoundRow({
         return
       }
       const audio = await api.soundPreviewAudio(soundRef(sound), ac.signal)
+      if (!project || editorStore.getState().project?.id !== project.id) return
       soundPreviewStore.getState().start(
         {
           title: sound.title,
@@ -188,6 +243,7 @@ function SoundRow({
         ...soundRef(sound),
         ...(sound.bpm ? { bpm: sound.bpm } : {}),
       })
+      if (!project || editorStore.getState().project?.id !== project.id) return
       if (matchCutsToSound(grid))
         toast.success(
           'Cuts on the beat',
@@ -204,9 +260,9 @@ function SoundRow({
   const use = async () => {
     setBusy('use')
     const name = postingName(sound)
-    soundPreviewStore.getState().pick()
+    soundPreviewStore.getState().pick(soundRef(sound))
     // Right in the tap: a later clipboard write is refused by iPhones.
-    const copied = await navigator.clipboard.writeText(name).then(
+    const copied = await navigator.clipboard?.writeText(name).then(
       () => true,
       () => false,
     )
@@ -216,6 +272,7 @@ function SoundRow({
         ...soundRef(sound),
         ...(sound.bpm ? { bpm: sound.bpm } : {}),
       })
+      if (!project || editorStore.getState().project?.id !== project.id) return
       cut = matchCutsToSound(grid)
     } catch {
       // No beat for this song: the name and the export still help.
@@ -223,7 +280,7 @@ function SoundRow({
       setBusy(undefined)
     }
     toast.success(
-      cut ? `Cut to “${sound.title}”` : `“${sound.title}” is ready`,
+      cut ? `Cut to “${sound.title}”` : 'No cuts changed',
       `${copied ? 'Name copied. ' : ''}Export, then search the song in Instagram.`,
     )
   }
@@ -236,7 +293,7 @@ function SoundRow({
       variant="ghost"
       icon={<Scissors size={14} />}
       loading={busy === 'cuts'}
-      disabled={busy !== undefined}
+      disabled={pending}
       onClick={() => void cuts()}
       data-testid="match-cuts"
     >
@@ -261,7 +318,7 @@ function SoundRow({
               previewing ? `Stop preview of ${sound.title}` : `Preview ${sound.title} with my reel`
             }
             aria-pressed={previewing}
-            disabled={busy !== undefined && busy !== 'preview'}
+            disabled={pending}
             onClick={() => void preview()}
             data-testid="preview-sound"
             className={cn(
@@ -308,17 +365,19 @@ function SoundRow({
               .join(' · ')}
           </p>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={busy === 'use'}
-          disabled={busy !== undefined}
-          onClick={() => void use()}
-          data-testid="use-sound"
-          aria-label={`Use ${sound.title}`}
+        <FileButton
+          testId="add-sound-file"
+          accept="audio/*"
+          multiple={false}
+          disabled={pending}
+          label={`Add audio file for ${sound.title}`}
+          className="h-10 shrink-0 rounded-lg bg-surface-3 px-3 text-small font-medium hover:bg-line"
+          onFiles={([file]) => {
+            if (file) void addFile(file)
+          }}
         >
-          Use
-        </Button>
+          {busy === 'file' ? <Spinner size={16} /> : 'Add file'}
+        </FileButton>
         <IconButton
           size="sm"
           label={`More for ${sound.title}`}
@@ -334,7 +393,7 @@ function SoundRow({
             variant="ghost"
             icon={<Plus size={14} />}
             loading={busy === 'similar'}
-            disabled={busy !== undefined}
+            disabled={pending}
             onClick={() => void similar()}
             data-testid="find-similar"
             aria-label={`Add a free track similar to ${sound.title}`}
@@ -344,6 +403,18 @@ function SoundRow({
           <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={() => void copy()}>
             Copy name
           </Button>
+          {!compact && (
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={busy === 'use'}
+              disabled={pending}
+              onClick={() => void use()}
+              data-testid="use-sound"
+            >
+              Cut for Instagram
+            </Button>
+          )}
           {!compact && !previewEnabled && matchCuts}
         </div>
       )}
@@ -357,6 +428,7 @@ function SoundRow({
           <button
             type="button"
             className="min-h-8 font-medium text-accent underline"
+            disabled={pending}
             onClick={() => void similar()}
           >
             Use the closest free match
