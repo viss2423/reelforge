@@ -213,6 +213,23 @@ const baseInfo: MediaInfo = {
 const libx264 = proxyEncoders({ hwEncoders: {}, cpuThreads: 8 }).at(-1)!
 
 describe('proxyArgs', () => {
+  it('bounds Windows proxy threads on both sides of the input without overriding hardware encoders', () => {
+    const args = proxyArgs(baseInfo, 'in.mov', 'out.mp4', libx264, undefined, 3)
+    expect(args.join(' ')).toContain('-threads:v 3 -filter_threads 2 -i in.mov')
+    expect(args.slice(args.indexOf('-i')).join(' ')).toContain('-threads:v 3')
+    const hw = proxyArgs(
+      baseInfo,
+      'in.mov',
+      'out.mp4',
+      { name: 'h264_qsv', args: ['-c:v', 'h264_qsv'] },
+      undefined,
+      1,
+    )
+    expect(hw.join(' ')).toContain('-threads:v 1 -filter_threads 1')
+    expect(hw.slice(hw.indexOf('-i'))).not.toContain('-threads:v')
+    expect(proxyArgs(baseInfo, 'in.mov', 'out.mp4', libx264)).not.toContain('-threads:v')
+  })
+
   it('scales to 640 long side with GOP 30, a capped rate, AAC stereo 48 kHz and faststart', () => {
     const args = proxyArgs(baseInfo, 'in.mov', 'out.mp4', libx264)
     const s = args.join(' ')
