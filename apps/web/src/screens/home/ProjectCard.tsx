@@ -8,10 +8,17 @@ import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { RemakeSheet } from '@/editor/chat/RemakeSheet.tsx'
+import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
 
 /** 9:16 project tile with poster, duration and an actions menu. */
-export function ProjectCard({ project }: { project: ProjectSummary }) {
+export function ProjectCard({
+  project,
+  list = false,
+}: {
+  project: ProjectSummary
+  list?: boolean
+}) {
   const [menu, setMenu] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [posterFailed, setPosterFailed] = useState(false)
@@ -22,8 +29,19 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
 
   return (
     <div className="group relative" data-testid="project-card">
-      <Link to={`/p/${project.id}`} className="pressable block rounded-card">
-        <div className="relative aspect-[4/5] overflow-hidden rounded-card bg-surface-2">
+      <Link
+        to={`/p/${project.id}`}
+        className={cn(
+          'pressable rounded-md',
+          list ? 'flex items-center gap-4 py-2 pr-12' : 'block',
+        )}
+      >
+        <div
+          className={cn(
+            'relative overflow-hidden rounded-md bg-surface-2',
+            list ? 'h-16 w-14 shrink-0' : 'aspect-[4/5]',
+          )}
+        >
           {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
             <img
               src={
@@ -42,18 +60,21 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
               <Clapperboard size={24} strokeWidth={1.75} aria-hidden />
             </div>
           )}
-          {project.duration > 0 && (
-            <span className="scrim absolute bottom-3 left-3 rounded-full px-2.5 py-1 text-label font-medium tabular-nums">
+          {!list && project.duration > 0 && (
+            <span className="scrim absolute bottom-2 left-2 rounded-sm px-1.5 py-0.5 text-label font-medium tabular-nums">
               {formatDuration(project.duration)}
             </span>
           )}
         </div>
-        <div className="pt-2">
-          <p className="truncate font-semibold">{project.name}</p>
+        <div className={list ? 'min-w-0 flex-1' : 'pt-2'}>
+          <p className="truncate text-small font-semibold" title={project.name}>
+            {project.name}
+          </p>
           <p
             className="truncate text-xs text-muted tabular-nums"
             title={formatRelative(project.updatedAt)}
           >
+            {list && project.duration > 0 && formatDuration(project.duration) + ' · '}
             {formatAgo(project.updatedAt)}
           </p>
         </div>
@@ -64,7 +85,12 @@ export function ProjectCard({ project }: { project: ProjectSummary }) {
         aria-label={`Options for ${project.name}`}
         title={`Options for ${project.name}`}
         onClick={() => setMenu(true)}
-        className="pressable absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-black/40 text-white before:absolute before:-inset-1.5 before:content-[''] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+        className={cn(
+          'pressable absolute grid size-11 place-items-center rounded-md',
+          list
+            ? 'top-1/2 right-0 -translate-y-1/2 text-muted hover:bg-surface-2'
+            : 'top-0 right-0 text-white before:absolute before:inset-2 before:rounded-md before:bg-black/50 [&>svg]:relative',
+        )}
       >
         <Ellipsis size={18} aria-hidden />
       </button>

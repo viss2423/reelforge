@@ -49,7 +49,7 @@ export function SettingsScreen() {
   const [advanced, setAdvanced] = useState(false)
   return (
     <AppFrame title="Settings">
-      <div className="mx-auto grid max-w-5xl grid-cols-1 gap-x-10 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
         <div className="min-w-0">
           <Appearance />
           <Install />
@@ -62,13 +62,13 @@ export function SettingsScreen() {
           <Content />
         </div>
       </div>
-      <div className="mx-auto mt-10 max-w-5xl">
+      <div className="mt-8">
         <button
           type="button"
           aria-expanded={advanced}
           aria-controls="settings-advanced"
           onClick={() => setAdvanced((v) => !v)}
-          className="pressable flex h-14 w-full items-center justify-between rounded-card bg-surface px-4 font-medium shadow-card hover:bg-surface-2"
+          className="pressable flex h-14 w-full items-center justify-between rounded-lg border border-line bg-surface px-4 font-semibold hover:bg-surface-2"
         >
           Advanced
           <ChevronDown
@@ -80,7 +80,7 @@ export function SettingsScreen() {
         {advanced && (
           <div
             id="settings-advanced"
-            className="animate-rise grid grid-cols-1 gap-x-10 lg:grid-cols-2"
+            className="animate-rise mt-4 grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2"
           >
             <div className="min-w-0">
               <TrendsAdvanced />
@@ -116,7 +116,7 @@ function Appearance() {
             {
               value: 'dark',
               label: (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 max-[360px]:[&>svg]:hidden">
                   <Moon size={15} aria-hidden /> Dark
                 </span>
               ),
@@ -124,7 +124,7 @@ function Appearance() {
             {
               value: 'light',
               label: (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 max-[360px]:[&>svg]:hidden">
                   <Sun size={15} aria-hidden /> Light
                 </span>
               ),
@@ -132,7 +132,7 @@ function Appearance() {
             {
               value: 'system',
               label: (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 max-[360px]:[&>svg]:hidden">
                   <Monitor size={15} aria-hidden /> Auto
                 </span>
               ),
@@ -198,7 +198,7 @@ function Devices() {
   return (
     <>
       <SectionLabel>Devices</SectionLabel>
-      <Card>
+      <Card className="empty:hidden">
         {devices.isPending ? (
           <div className="p-4">
             <Skeleton className="h-10 w-full" />
@@ -281,9 +281,8 @@ function Devices() {
         )}
       </Card>
       <Card className="mt-3">
-        <Row label="Connection check" hint="Tests the link to your computer and explains any fix">
+        <Row label="Connection check" hint="Test the connection to your computer">
           <Button
-            size="sm"
             variant="secondary"
             icon={<Activity size={15} />}
             onClick={() => void navigate('/connection')}
@@ -331,7 +330,7 @@ function Host() {
           <p className="p-4 text-small text-danger">{sys.error.message}</p>
         ) : (
           <>
-            <Row label="Name" hint="Where your videos are edited and saved">
+            <Row label="Name" hint="Edits and stores your videos">
               {s?.hostname ?? DASH}
             </Row>
             <Row label="Free space">{s?.disk ? formatBytes(s.disk.free) : DASH}</Row>
@@ -568,7 +567,7 @@ function NichePicker({
                   )
                 }
                 className={cn(
-                  'pressable h-9 rounded-full px-4 text-small font-medium',
+                  'pressable min-h-11 rounded-md px-3 text-small font-medium',
                   on ? 'bg-fg text-canvas' : 'bg-surface-2 text-muted hover:text-fg',
                 )}
               >
@@ -688,7 +687,10 @@ function About() {
   const server = health.data?.build
   const installed = useInstallState() === 'installed'
   return (
-    <p className="mt-10 text-center text-small text-muted" data-testid="about-version">
+    <p
+      className="mt-8 border-t border-line pt-6 text-small leading-relaxed text-muted [overflow-wrap:anywhere]"
+      data-testid="about-version"
+    >
       ReelForge {__APP_VERSION__} · {buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
       {health.data?.version && health.data.version !== __APP_VERSION__
         ? ` · server ${health.data.version}`
@@ -697,8 +699,8 @@ function About() {
         ? ` · server ${buildLabel(server.sha, server.date)}`
         : ''}
       <br />
-      {installed && 'Installed on this device · '}Open source and self-hosted: your videos never
-      leave your computer.
+      {installed && 'Installed on this device · '}Open source. Your computer stores your media and
+      exports.
     </p>
   )
 }

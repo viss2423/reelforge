@@ -19,7 +19,7 @@
  * is closed.
  */
 import { FileQuestion, TriangleAlert } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router'
 import { ApiError } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
@@ -75,7 +75,7 @@ function EditorShell() {
   const desktop = useIsDesktop()
   const mode = useEditorMode()
   return (
-    <div className="flex h-full flex-col bg-canvas pt-safe" data-testid="editor">
+    <div className="flex h-full flex-col bg-canvas pt-safe pr-safe pl-safe" data-testid="editor">
       <TopBar />
       <AutoEditResultBar />
       {mode === 'ai' ? (
@@ -105,15 +105,18 @@ function AiLayout({ desktop }: { desktop: boolean }) {
     </div>
   )
   return (
-    <div className={cn('flex min-h-0 flex-1', !desktop && 'flex-col')} data-testid="ai-mode">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+    <div
+      className={cn('flex min-h-0 flex-1', !desktop && 'flex-col short-wide:flex-row')}
+      data-testid="ai-mode"
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas short-wide:pb-safe">
         <PreviewArea className="min-h-0 flex-1" />
         <ShotStrip />
       </div>
       {desktop ? (
         <aside
           className="flex shrink-0 flex-col overflow-y-auto border-l border-line bg-surface pt-3"
-          style={{ width: DESKTOP_CHAT_WIDTH }}
+          style={{ width: `clamp(360px, 36vw, ${DESKTOP_CHAT_WIDTH}px)` }}
           aria-label="Assistant"
         >
           {tool && <Inspector />}
@@ -121,12 +124,18 @@ function AiLayout({ desktop }: { desktop: boolean }) {
         </aside>
       ) : (
         <>
-          {tool && <DockedPanel key={panel} panel={panel!} />}
+          {tool && (
+            <div className="contents short-wide:flex short-wide:w-1/2 short-wide:flex-col short-wide:justify-end">
+              <DockedPanel key={panel} panel={panel!} />
+            </div>
+          )}
           <div
             className={cn(
-              // An open choice (Length, Auto edit) and the first edit take the room they need.
-              'flex h-[42dvh] max-h-[62dvh] shrink-0 flex-col rounded-t-sheet bg-surface pt-5 pb-safe has-[[data-testid=chat-first-edit]]:h-auto has-[[data-testid=chat-tray]]:h-auto',
-              tool && 'hidden',
+              // Leave a usable picture above the transport and shot strip on short phones.
+              // The list and tool trays can scroll independently.
+              'h-[42dvh] max-h-[min(62dvh,max(208px,calc(100dvh-275px)))] shrink-0 flex-col rounded-t-sheet border-t border-line bg-surface pt-3 pb-safe [@media(max-height:640px)]:pt-1 has-[[data-testid=chat-first-edit]]:h-auto has-[[data-testid=chat-tray]]:h-auto',
+              'short-wide:h-full short-wide:max-h-full short-wide:w-1/2 short-wide:rounded-none short-wide:border-l',
+              tool ? 'hidden' : 'flex',
             )}
           >
             {chat}
@@ -146,30 +155,50 @@ function AiLayout({ desktop }: { desktop: boolean }) {
 }
 
 function DesktopLayout() {
+  // The library is already open on desktop. Bring its file picker into view when
+  // the timeline requests Media.
+  const library = useRef<HTMLElement>(null)
+  const panel = useActivePanel()
+  useEffect(() => {
+    if (panel !== MEDIA_PANEL) return
+    const input = library.current?.querySelector<HTMLInputElement>('input[type=file]')
+    if (input) {
+      input.scrollIntoView?.({ block: 'nearest' })
+      input.focus({ preventScroll: true })
+    }
+    closeMedia()
+  }, [panel])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1">
         <aside
-          className="flex shrink-0 flex-col bg-surface"
-          style={{ width: DESKTOP_LIBRARY_WIDTH }}
+          ref={library}
+          className="flex shrink-0 flex-col border-r border-line bg-surface"
+          style={{ width: `clamp(256px, 24vw, ${DESKTOP_LIBRARY_WIDTH}px)` }}
         >
+          <h2 className="flex h-14 shrink-0 items-center border-b border-line px-4 text-headline">
+            Media
+          </h2>
           <MediaLibrary className="flex-1" />
         </aside>
         <PreviewArea className="min-w-0 flex-1" />
         <aside
-          className="shrink-0 overflow-y-auto bg-surface"
-          style={{ width: DESKTOP_INSPECTOR_WIDTH }}
+          className="shrink-0 overflow-y-auto border-l border-line bg-surface"
+          style={{ width: `clamp(308px, 28vw, ${DESKTOP_INSPECTOR_WIDTH}px)` }}
           aria-label="Inspector"
           data-slot="inspector"
         >
           <Inspector />
         </aside>
       </div>
-      <div className="shrink-0 bg-surface pb-safe">
+      <div className="shrink-0 border-t border-line bg-surface pb-safe">
         <div data-slot="tools">
           <ToolPanels variant="desktop" />
         </div>
-        <div style={{ height: DESKTOP_TIMELINE_HEIGHT }} data-slot="timeline">
+        <div
+          style={{ height: `clamp(142px, 32dvh, ${DESKTOP_TIMELINE_HEIGHT}px)` }}
+          data-slot="timeline"
+        >
           <Timeline />
         </div>
       </div>
@@ -183,21 +212,29 @@ function MobileLayout() {
   // its zoom and scroll survive), and the preview keeps the rest of the screen.
   const docked = panelDef(panel) !== undefined
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col short-wide:flex-row">
       {/* "Add media" lives in the timeline (the "+" on the main track) and the empty stage. */}
-      <PreviewArea className="min-h-0 flex-1" />
-      <div
-        className={cn('shrink-0 overflow-hidden bg-surface', docked && 'hidden')}
-        style={{ height: `${MOBILE_TIMELINE_VH * 100}dvh` }}
-        data-slot="timeline"
-      >
-        <Timeline />
-      </div>
-      <div
-        className={cn('relative shrink-0 bg-surface pb-safe', !docked && 'hairline-t')}
-        data-slot="tools"
-      >
-        <ToolPanels variant="mobile" />
+      <PreviewArea className="min-h-0 flex-1 short-wide:pb-safe" />
+      <div className="contents short-wide:flex short-wide:w-1/2 short-wide:flex-col short-wide:justify-end short-wide:border-l short-wide:border-line">
+        <div
+          className={cn(
+            'shrink-0 overflow-hidden border-t border-line bg-surface short-wide:flex-1',
+            docked && 'hidden',
+          )}
+          style={{ height: `${MOBILE_TIMELINE_VH * 100}dvh` }}
+          data-slot="timeline"
+        >
+          <Timeline />
+        </div>
+        <div
+          className={cn(
+            'relative shrink-0 bg-surface pb-safe short-wide:max-h-full short-wide:overflow-y-auto',
+            !docked && 'hairline-t',
+          )}
+          data-slot="tools"
+        >
+          <ToolPanels variant="mobile" />
+        </div>
       </div>
       <Sheet
         open={panel === MEDIA_PANEL}

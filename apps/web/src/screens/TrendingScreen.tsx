@@ -7,6 +7,7 @@
  */
 import {
   ArrowUpRight,
+  ChevronDown,
   Copy,
   Eye,
   Hash,
@@ -226,12 +227,17 @@ export function TrendingScreen() {
               aria-controls="trend-sources-legend"
               onClick={() => setLegend((v) => !v)}
               className={cn(
-                'pressable -ml-2 flex min-h-9 items-center gap-1.5 rounded-full px-2 text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
+                'pressable -ml-2 flex min-h-11 max-w-full items-center gap-1.5 rounded-md px-2 text-left text-small text-muted tabular-nums hover:bg-surface-2 hover:text-fg',
                 t.stale && !busy && 'text-warning',
               )}
             >
               {t.stale && !busy && <TriangleAlert size={14} aria-hidden />}
               {busy ? 'Refreshing…' : <TrendFreshness trends={t} />}
+              <ChevronDown
+                size={15}
+                aria-hidden
+                className={cn('shrink-0 transition-transform', legend && 'rotate-180')}
+              />
               {t.stale && !busy ? <span className="sr-only"> (out of date)</span> : null}
             </button>
             {legend && <SourcesLegend trends={t} />}
@@ -261,7 +267,7 @@ function SourcesLegend({ trends }: { trends: Trends }) {
       id="trend-sources-legend"
       data-testid="trend-sources-legend"
       aria-label="Sources"
-      className="animate-rise mt-3 flex flex-wrap gap-x-4 gap-y-2 rounded-card bg-surface px-4 py-3 text-small text-muted shadow-card"
+      className="animate-rise mt-3 flex flex-wrap gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-4 py-3 text-small text-muted"
     >
       {trends.sources
         .filter((s) => s.state === 'ok')
@@ -334,32 +340,31 @@ function TrendingContent({
       <section className="min-w-0 lg:order-1 lg:row-span-2">
         <SectionTitle className="mt-8 lg:mt-6">Top topics</SectionTitle>
         <ol
-          className="flex flex-col overflow-hidden rounded-card bg-surface shadow-card [&>*+*]:hairline-t"
+          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface [&>*+*]:hairline-t"
           data-testid="trend-topics"
         >
           {top.map((s, i) => (
             <li
               key={s.text}
-              className="flex items-center gap-0.5 pr-2.5 transition-colors duration-100 hover:bg-surface-2"
+              className="flex flex-wrap items-center justify-end gap-x-1 px-3 transition-colors duration-100 hover:bg-surface-2 max-[480px]:pb-2"
             >
               <button
                 type="button"
                 aria-label={`Reel idea for ${s.text}`}
                 onClick={() => onTopic(s.text)}
-                className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left"
+                className="flex min-h-16 min-w-0 flex-1 items-center gap-2 py-2.5 text-left max-[480px]:basis-full"
               >
-                <span
-                  aria-hidden
-                  className="w-5 shrink-0 text-small font-medium text-subtle tabular-nums"
-                >
+                <span aria-hidden className="w-5 shrink-0 text-headline text-muted tabular-nums">
                   {i + 1}
                 </span>
                 {/* The name gets its own line: with the vote and Make buttons a phone-width
                     row had no room left for it beside the lifecycle badge. */}
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">{displayTitle(s.text)}</span>
-                  <span className="flex min-w-0 items-center gap-1.5 empty:hidden">
-                    <LifecycleBadge item={s} />
+                  <span className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">
+                    {displayTitle(s.text)}
+                  </span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 empty:hidden">
+                    <LifecycleBadge item={s} withPlatform={!!s.platforms?.length} />
                     <PlatformBadge item={s} />
                     <SourceDots ids={s.sources} className="hidden sm:inline" />
                   </span>
@@ -375,9 +380,9 @@ function TrendingContent({
                 aria-label={`Make a reel about ${s.text}`}
                 title="Make this reel"
                 onClick={() => make(s.text)}
-                className="pressable ml-1 flex h-9 shrink-0 items-center gap-1 rounded-full bg-surface-2 px-2.5 text-small font-medium text-fg hover:bg-surface-3 sm:px-3.5"
+                className="pressable ml-1 flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md bg-surface-2 px-3 text-small font-medium text-fg hover:bg-surface-3"
               >
-                <span className="hidden sm:inline">Make</span>
+                <span>Make</span>
                 <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden />
               </button>
             </li>
@@ -394,7 +399,7 @@ function TrendingContent({
                   type="button"
                   aria-expanded={allChips}
                   onClick={() => setAllChips((v) => !v)}
-                  className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-accent hover:bg-surface-2"
+                  className="pressable -mr-2.5 flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-small font-medium text-accent hover:bg-surface-2"
                 >
                   {allChips ? 'Show less' : `Show all (${chips.length})`}
                 </button>
@@ -406,12 +411,12 @@ function TrendingContent({
           </SectionTitle>
           <ul className="flex flex-wrap gap-2" data-testid="trend-more-topics">
             {shownChips.map((s) => (
-              <li key={`${s.format ? 'f' : 't'}:${s.text}`}>
+              <li className="max-w-full" key={`${s.format ? 'f' : 't'}:${s.text}`}>
                 <button
                   type="button"
                   aria-label={`Reel idea for ${s.text}`}
                   onClick={() => onTopic(s.text)}
-                  className="pressable flex h-10 max-w-full items-center gap-1.5 rounded-full bg-surface px-4 text-left text-small font-medium shadow-card hover:bg-surface-2"
+                  className="pressable flex min-h-11 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-left text-small font-medium hover:bg-surface-2"
                 >
                   {s.format && (
                     <Clapperboard size={14} aria-hidden className="shrink-0 text-muted" />
@@ -434,7 +439,7 @@ function TrendingContent({
                     type="button"
                     aria-expanded={allTags}
                     onClick={() => setAllTags((v) => !v)}
-                    className="pressable flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
+                    className="pressable flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
                   >
                     {allTags ? 'Less' : `All ${trends.hashtags.length}`}
                   </button>
@@ -444,7 +449,7 @@ function TrendingContent({
                   onClick={() =>
                     void copy(trends.hashtags.map((h) => `#${h}`).join(' '), 'Hashtags')
                   }
-                  className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-accent hover:bg-surface-2"
+                  className="pressable -mr-2.5 flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-small font-medium text-accent hover:bg-surface-2"
                 >
                   <Copy size={14} aria-hidden /> Copy all
                 </button>
@@ -455,15 +460,15 @@ function TrendingContent({
           </SectionTitle>
           <ul className="flex flex-wrap gap-2" aria-label="Hashtags (tap to copy)">
             {(allTags ? trends.hashtags : trends.hashtags.slice(0, TAGS_COLLAPSED)).map((h) => (
-              <li key={h}>
+              <li key={h} className="max-w-full">
                 <button
                   type="button"
                   aria-label={`Copy #${h}`}
-                  className="pressable flex h-10 items-center gap-0.5 rounded-full bg-surface px-4 text-small font-medium text-fg shadow-card hover:bg-surface-2"
+                  className="pressable flex min-h-11 max-w-full items-center gap-0.5 rounded-md bg-surface-2 px-3 text-left text-small font-medium text-fg hover:bg-surface-3"
                   onClick={() => void copy(`#${h}`, `#${h}`)}
                 >
-                  <Hash size={13} aria-hidden className="text-muted" />
-                  {h}
+                  <Hash size={13} aria-hidden className="shrink-0 text-muted" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{h}</span>
                 </button>
               </li>
             ))}
@@ -486,7 +491,7 @@ function TrendingContent({
                 aria-expanded={showHidden}
                 aria-controls="trend-hidden-topics"
                 onClick={() => setShowHidden((v) => !v)}
-                className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
+                className="pressable -mr-2.5 flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-small font-medium text-muted hover:bg-surface-2 hover:text-fg"
               >
                 {showHidden ? 'Less' : `Show (${hidden.length})`}
               </button>
@@ -501,12 +506,12 @@ function TrendingContent({
               data-testid="trend-hidden-topics"
             >
               {hidden.map((h) => (
-                <li key={h}>
+                <li key={h} className="max-w-full">
                   <button
                     type="button"
                     aria-label={`Show ${displayTitle(h)} again`}
                     onClick={() => onVote(h, 'clear')}
-                    className="pressable flex h-10 max-w-full items-center gap-1.5 rounded-full bg-surface px-4 text-left text-small font-medium shadow-card hover:bg-surface-2 text-muted hover:text-fg"
+                    className="pressable flex min-h-11 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-left text-small font-medium hover:bg-surface-2 text-muted hover:text-fg"
                   >
                     <Eye size={14} aria-hidden className="shrink-0" />
                     <span className="truncate">{displayTitle(h)}</span>
@@ -605,22 +610,22 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
       >
         Songs
       </SectionTitle>
-      <ol
-        className="flex flex-col gap-1 lg:grid lg:grid-cols-2 lg:gap-x-10"
-        data-testid="trend-sounds"
-      >
+      <ol className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10" data-testid="trend-sounds">
         {(all ? sounds : sounds.slice(0, SONGS)).map((s, i) => {
           const key = `${s.title}|${s.artist ?? ''}`
           const playing = player.state?.key === key
           return (
-            <li key={key} className="flex min-h-16 items-center gap-3">
+            <li
+              key={key}
+              className="flex min-h-16 min-w-0 items-center gap-2 border-b border-line py-2 sm:gap-3"
+            >
               {previews ? (
                 <button
                   type="button"
                   aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
                   aria-pressed={playing}
                   onClick={() => void player.toggle(key, s)}
-                  className="pressable grid size-12 shrink-0 place-items-center rounded-full bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
+                  className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
                 >
                   {playing && player.state?.loading ? (
                     <Spinner size={16} />
@@ -637,17 +642,17 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                   rel="noreferrer noopener"
                   aria-label={`Listen to ${s.title}`}
                   title="Listen"
-                  className="pressable grid size-12 shrink-0 place-items-center rounded-full bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
+                  className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
                 >
                   {i + 1}
                 </a>
               )}
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{s.title}</p>
-                <p className="flex min-w-0 items-center gap-1.5 text-small text-muted">
+                <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
                   <span className="truncate">{s.artist}</span>
                   <span
-                    className="shrink-0 tabular-nums max-sm:sr-only"
+                    className="shrink-0 tabular-nums"
                     title={s.measured ? undefined : 'Estimated tempo'}
                   >
                     {s.measured ? '' : '~'}
@@ -659,7 +664,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                   ) : null}
                 </p>
               </div>
-              <Button size="sm" onClick={() => make(s)} aria-label={`Make a reel to ${s.title}`}>
+              <Button onClick={() => make(s)} aria-label={`Make a reel to ${s.title}`}>
                 Make a reel
               </Button>
             </li>
@@ -797,7 +802,7 @@ function IdeaBody({
           <button
             type="button"
             onClick={() => void copy(postText(idea), 'Caption')}
-            className="pressable -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium text-accent hover:bg-surface-2"
+            className="pressable -mr-2.5 flex min-h-11 items-center gap-1.5 rounded-md px-2.5 text-small font-medium text-accent hover:bg-surface-2"
           >
             <Copy size={14} aria-hidden /> Copy
           </button>
