@@ -369,3 +369,88 @@ export function planShots(
   })
   return { shots, end: shots.at(-1)?.end ?? 0, ending }
 }
+
+/**
+ * Every request on the reel, however many there are: the time is shared (a little more for
+ * the opening and the closing shot) and each cut goes to the nearest beat, or to a half or
+ * quarter of one when there are more shots than beats. For when `planShots` would have to
+ * leave shots out.
+ */
+export function planEveryShot(
+  requests: readonly ShotRequest[],
+  g: MusicGrid,
+  target: Us,
+): ShotPlan {
+  const n = requests.length
+  const end = Math.min(target, g.times.at(-1) ?? target)
+  if (!n || end <= 0) return { shots: [], end: 0, ending: 'beat' }
+  // The finest grid the shots need, and no finer: cuts stay on the beat when they can.
+  const share = end / n
+  let points = g.times.filter((t) => t <= end)
+  for (let k = 0; k < 6 && (points.length < n + 1 || g.beat / 2 ** k > share * 0.75); k++)
+    points = points.flatMap((t, i) => {
+      const next = points[i + 1]
+      return next === undefined ? [t] : [t, Math.round((t + next) / 2)]
+    })
+  // The opening and the closing shot are read longer, as far as the others can spare it.
+  const extra = share >= 600_000 ? 0.6 : share >= 300_000 ? 0.35 : 0.15
+  const weights = requests.map((r, i) => (i === 0 || i === n - 1 ? 1 + extra : r.hero ? 1.2 : 1))
+  const lengths = weights.map(() => 0)
+  // Footage that is shorter than its share gives the rest of it to the others.
+  let left = end
+  let open = weights.map((_, i) => i)
+  for (let guard = 0; guard < n && open.length; guard++) {
+    const sum = open.reduce((a, i) => a + weights[i]!, 0)
+    const full = open.filter((i) => (requests[i]!.maxLen ?? Infinity) < (left * weights[i]!) / sum)
+    if (!full.length) {
+      for (const i of open) lengths[i] = (left * weights[i]!) / sum
+      break
+    }
+    for (const i of full) {
+      lengths[i] = Math.max(0, requests[i]!.maxLen!)
+      left -= lengths[i]!
+    }
+    open = open.filter((i) => !full.includes(i))
+  }
+  const cuts = [0]
+  let ideal = 0
+  let from = 0
+  for (let i = 0; i < n - 1; i++) {
+    ideal += lengths[i]!
+    const prev = cuts.at(-1)!
+    const latest = prev + (requests[i]!.maxLen ?? Infinity)
+    let best = -1
+    // One point at least is left for each shot that follows.
+    for (let k = from + 1; k < points.length - (n - 1 - i) + 1 && points[k]! < end; k++) {
+      if (points[k]! > latest) break
+      if (best < 0 || Math.abs(points[k]! - ideal) < Math.abs(points[best]! - ideal)) best = k
+      else break
+    }
+    if (best >= 0) {
+      cuts.push(points[best]!)
+      from = best
+    } else cuts.push(Math.round(Math.min(latest, Math.max(prev + share / 3, ideal))))
+  }
+  const last = requests[n - 1]!.maxLen
+  cuts.push(Math.round(Math.min(end, last === undefined ? end : cuts.at(-1)! + last)))
+  const index = (t: Us): number => {
+    let best = 0
+    for (let i = 1; i < g.times.length; i++)
+      if (Math.abs(g.times[i]! - t) < Math.abs(g.times[best]! - t)) best = i
+    return best
+  }
+  const shots = requests.map((r, i): Shot => {
+    const a = index(cuts[i]!)
+    const b = index(cuts[i + 1]!)
+    return {
+      index: i,
+      start: cuts[i]!,
+      end: cuts[i + 1]!,
+      from: a,
+      to: b,
+      energy: meanEnergy(g, a, b),
+      hero: r.hero ?? false,
+    }
+  })
+  return { shots, end: cuts.at(-1)!, ending: 'beat' }
+}

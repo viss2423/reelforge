@@ -203,7 +203,7 @@ function OverlayToolbar({
   safeZones: boolean
 }) {
   const target = useStageActionsTarget()
-  // Cropping: a single glass "Done" pill replaces the menu until the crop is finished.
+  // Cropping: a single glass "Done" replaces the menu until the crop is finished.
   if (crop)
     return (
       <button

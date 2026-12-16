@@ -238,10 +238,13 @@ export class ApiClient {
   revokeDevice(id: string): Promise<void> {
     return this.request('DELETE', `/api/devices/${enc(id)}`)
   }
-  /** Loads the host's local AI model ahead of use (best effort: failures are ignored). */
-  async warmAi(): Promise<void> {
+  /**
+   * Loads the host's local AI model ahead of use, and the speech model when there is footage
+   * to listen to (best effort: failures are ignored).
+   */
+  async warmAi(speech = false): Promise<void> {
     try {
-      await this.request('POST', '/api/ai/warm')
+      await this.request('POST', '/api/ai/warm', { body: { speech } })
     } catch {
       // Optional: the first AI request loads the model anyway.
     }

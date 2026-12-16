@@ -19,6 +19,7 @@ import { FF_PROGRESS, parseProgressLine } from '../media.ts'
 import { gpuLock, type GpuLock } from '../gpu.ts'
 import { resolveProvider, withSession, type ExecutionProvider } from '../onnx.ts'
 import { CancelledError, runChecked } from '../proc.ts'
+import { type Session } from '../session.ts'
 
 export const TRANSNET_FILE = 'transnetv2.onnx'
 export const FRAME_W = 48
@@ -163,7 +164,7 @@ export class TransNetStream {
 
 /** Window inference through the shared session pool. */
 export const transnetInfer =
-  (session: ort.InferenceSession): WindowInfer =>
+  (session: Session): WindowInfer =>
   async (window) => {
     const input = new Float32Array(window.length)
     for (let i = 0; i < window.length; i++) input[i] = window[i]!

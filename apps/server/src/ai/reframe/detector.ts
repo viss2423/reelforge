@@ -12,6 +12,7 @@ import {
   type Face,
   type YunetOutputs,
 } from './yunet.ts'
+import { createSession, type Session } from '../session.ts'
 
 export type ExecutionProvider = 'cpu' | 'dml'
 
@@ -31,13 +32,13 @@ export interface DetectorOptions {
  */
 const AUTO_PROVIDER: ExecutionProvider = 'cpu'
 
-const sessions = new Map<string, Promise<ort.InferenceSession>>()
+const sessions = new Map<string, Promise<Session>>()
 
-const getSession = (model: string, provider: ExecutionProvider): Promise<ort.InferenceSession> => {
+const getSession = (model: string, provider: ExecutionProvider): Promise<Session> => {
   const key = `${provider}\0${model}`
   let s = sessions.get(key)
   if (!s) {
-    s = ort.InferenceSession.create(model, {
+    s = createSession(model, {
       executionProviders: [provider],
       graphOptimizationLevel: 'all',
       // Leave cores for the concurrent FFmpeg decode feeding us frames.
@@ -54,7 +55,7 @@ const getSession = (model: string, provider: ExecutionProvider): Promise<ort.Inf
 /** Face detector bound to one model/provider. */
 export class YunetDetector {
   readonly provider: ExecutionProvider
-  readonly #session: ort.InferenceSession
+  readonly #session: Session
   readonly #score: number
   readonly #nms: number
   #input: Float32Array<ArrayBuffer> = new Float32Array(0)
@@ -62,11 +63,7 @@ export class YunetDetector {
   #padW = 0
   #padH = 0
 
-  private constructor(
-    session: ort.InferenceSession,
-    provider: ExecutionProvider,
-    o: DetectorOptions,
-  ) {
+  private constructor(session: Session, provider: ExecutionProvider, o: DetectorOptions) {
     this.#session = session
     this.provider = provider
     this.#score = o.scoreThreshold ?? 0.6

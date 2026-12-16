@@ -63,7 +63,7 @@ export function LengthPicker({
           <label
             htmlFor={id}
             className={cn(
-              'flex h-11 min-w-0 flex-1 items-center gap-1 rounded-xl bg-surface-2 px-3 focus-within:ring-2 focus-within:ring-accent-line',
+              'flex h-11 min-w-0 flex-1 items-center gap-1 rounded-full bg-surface-2 px-4 focus-within:ring-2 focus-within:ring-accent-line',
               bad && 'ring-2 ring-danger/60',
             )}
           >
@@ -93,9 +93,9 @@ export function LengthPicker({
               aria-pressed={!bad && value === t}
               onClick={() => pick(t)}
               className={cn(
-                'h-11 min-w-11 shrink-0 rounded-xl px-2 text-small font-medium tabular-nums transition-colors duration-100',
+                'h-11 min-w-11 shrink-0 rounded-full px-2 text-small font-medium tabular-nums transition-colors duration-100',
                 !bad && value === t
-                  ? 'bg-accent-soft text-fg'
+                  ? 'bg-accent text-accent-fg'
                   : 'bg-surface-2 text-muted hover:text-fg',
               )}
             >

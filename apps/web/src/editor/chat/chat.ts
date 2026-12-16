@@ -1057,11 +1057,12 @@ const applyIntents = async (
         // Measured, not assumed: the reel is as long as asked, or the reason is given. Another
         // song on its own never changes the length.
         const now = reelLength(d)
-        // Every clip has a length of its own: those count, not a total that says otherwise. A
-        // total they nearly come to is met exactly (transitions overlap the clips a little).
+        // Every clip was given a length ("equally" gives none): those count, not a total that
+        // says otherwise. A total they nearly come to is met exactly (transitions overlap the
+        // clips a little).
         const all = mainMediaClips(d).every((c) => world.pinned.has(c.id))
         const off = goal ? Math.abs(now - goal.seconds * SEC) : 0
-        const other = all && clipLengths.length > 0 && !goal?.atMost && off > 0.7 * SEC
+        const other = all && clipLengths.some((c) => c.value) && !goal?.atMost && off > 0.7 * SEC
         const want =
           goal ??
           (songs.length && !shots.length && !prepared.length && !looks.length

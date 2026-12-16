@@ -12,20 +12,21 @@ const OUT = new URL('../public/icons/', import.meta.url)
 
 /* Geometry in a 512×512 design box. */
 const BOX = 512
-const CORNER = 112
-const FROM = [0x8b, 0x5c, 0xf6] as const // violet
-const TO = [0xff, 0x2d, 0x7a] as const // pink
-const FRAME = { cx: 256, cy: 256, w: 198, h: 352, r: 46, stroke: 30 }
+const CORNER = 124
+const INK = [0x0a, 0x0a, 0x0a] as const
+const PAPER = [0xff, 0xff, 0xff] as const
+const SIGNAL = [0xe8, 0x43, 0x1a] as const
+const FRAME = { cx: 256, cy: 256, w: 198, h: 352, r: 56 }
 const PLAY: readonly [number, number][] = [
-  [228, 198],
-  [228, 314],
-  [322, 256],
+  [226, 192],
+  [226, 320],
+  [326, 256],
 ]
 
 interface Variant {
   /** Rounded background (`any` icons) vs full-bleed (maskable / apple-touch). */
   rounded: boolean
-  /** Scale of the white mark around the centre (maskable keeps it inside the safe zone). */
+  /** Scale of the mark around the centre (maskable keeps it inside the safe zone). */
   markScale: number
 }
 
@@ -55,16 +56,16 @@ const inTriangle = (px: number, py: number, t: readonly [number, number][]) => {
   return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
 }
 
-/** Returns [bgCoverage, markCoverage] at a design-space point. */
-const sample = (x: number, y: number, v: Variant): [number, number] => {
-  const bg = v.rounded ? (sdRoundRect(x, y, 256, 256, 256, 256, CORNER) <= 0 ? 1 : 0) : 1
+/** The colour at a design-space point (undefined outside the icon). */
+const sample = (x: number, y: number, v: Variant): readonly number[] | undefined => {
+  if (v.rounded && sdRoundRect(x, y, 256, 256, 256, 256, CORNER) > 0) return undefined
   // Map into the mark's unscaled space.
   const mx = 256 + (x - 256) / v.markScale
   const my = 256 + (y - 256) / v.markScale
-  const d = sdRoundRect(mx, my, FRAME.cx, FRAME.cy, FRAME.w / 2, FRAME.h / 2, FRAME.r)
-  const onFrame = Math.abs(d) <= FRAME.stroke / 2
-  const mark = onFrame || inTriangle(mx, my, PLAY) ? 1 : 0
-  return [bg, mark]
+  if (inTriangle(mx, my, PLAY)) return SIGNAL
+  return sdRoundRect(mx, my, FRAME.cx, FRAME.cy, FRAME.w / 2, FRAME.h / 2, FRAME.r) <= 0
+    ? PAPER
+    : INK
 }
 
 const render = (size: number, v: Variant): Uint8Array => {
@@ -73,27 +74,19 @@ const render = (size: number, v: Variant): Uint8Array => {
   const k = BOX / size
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let bg = 0
-      let mark = 0
+      const sum = [0, 0, 0]
+      let covered = 0
       for (let sy = 0; sy < ss; sy++) {
         for (let sx = 0; sx < ss; sx++) {
-          const [b, m] = sample((x + (sx + 0.5) / ss) * k, (y + (sy + 0.5) / ss) * k, v)
-          bg += b
-          mark += m * b
+          const c = sample((x + (sx + 0.5) / ss) * k, (y + (sy + 0.5) / ss) * k, v)
+          if (!c) continue
+          covered++
+          for (let i = 0; i < 3; i++) sum[i]! += c[i]!
         }
       }
-      bg /= ss * ss
-      mark /= ss * ss
-      // Diagonal gradient (top-left → bottom-right).
-      const g = Math.min(1, Math.max(0, (x + y) / (2 * size)))
       const i = (y * size + x) * 4
-      for (let c = 0; c < 3; c++) {
-        const base = FROM[c]! + (TO[c]! - FROM[c]!) * g
-        // Mark is white composited over the gradient; coverage already premultiplied by bg.
-        const col = bg > 0 ? (base * (bg - mark) + 255 * mark) / bg : 0
-        px[i + c] = Math.round(col)
-      }
-      px[i + 3] = Math.round(bg * 255)
+      for (let c = 0; c < 3; c++) px[i + c] = covered ? Math.round(sum[c]! / covered) : 0
+      px[i + 3] = Math.round((covered / (ss * ss)) * 255)
     }
   }
   return px
@@ -145,30 +138,20 @@ const encodePng = (size: number, rgba: Uint8Array) => {
 
 const hex = (c: readonly number[]) => `#${c.map((n) => n.toString(16).padStart(2, '0')).join('')}`
 
-const svg = (v: Variant) => {
-  const s = v.markScale
-  const t = `translate(256 256) scale(${s}) translate(-256 -256)`
-  const bg = v.rounded
-    ? `<rect width="512" height="512" rx="${CORNER}" fill="url(#g)"/>`
-    : `<rect width="512" height="512" fill="url(#g)"/>`
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${hex(FROM)}"/><stop offset="1" stop-color="${hex(TO)}"/></linearGradient></defs>
-  ${bg}
-  <g transform="${t}" fill="#fff">
-    <rect x="${FRAME.cx - FRAME.w / 2}" y="${FRAME.cy - FRAME.h / 2}" width="${FRAME.w}" height="${FRAME.h}" rx="${FRAME.r}" fill="none" stroke="#fff" stroke-width="${FRAME.stroke}"/>
-    <path d="M${PLAY.map((p) => p.join(' ')).join('L')}Z"/>
-  </g>
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="${CORNER}" fill="${hex(INK)}"/>
+  <rect x="${FRAME.cx - FRAME.w / 2}" y="${FRAME.cy - FRAME.h / 2}" width="${FRAME.w}" height="${FRAME.h}" rx="${FRAME.r}" fill="${hex(PAPER)}"/>
+  <path d="M${PLAY.map((p) => p.join(' ')).join('L')}Z" fill="${hex(SIGNAL)}"/>
 </svg>
 `
-}
 
 mkdirSync(OUT, { recursive: true })
 const any: Variant = { rounded: true, markScale: 1 }
 const maskable: Variant = { rounded: false, markScale: 0.72 }
 const touch: Variant = { rounded: false, markScale: 0.86 }
 
-writeFileSync(new URL('icon.svg', OUT), svg(any))
-writeFileSync(new URL('../favicon.svg', OUT), svg(any))
+writeFileSync(new URL('icon.svg', OUT), svg)
+writeFileSync(new URL('../favicon.svg', OUT), svg)
 writeFileSync(new URL('icon-192.png', OUT), encodePng(192, render(192, any)))
 writeFileSync(new URL('icon-512.png', OUT), encodePng(512, render(512, any)))
 writeFileSync(new URL('maskable-512.png', OUT), encodePng(512, render(512, maskable)))

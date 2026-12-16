@@ -28,6 +28,8 @@ export interface LlmDeps {
   paths: Pick<DataPaths, 'bin' | 'models' | 'tmp'>
   log?: Logger
   idleMs?: number
+  /** Idle time on an integrated GPU or the CPU (default `idleMs`). */
+  sharedIdleMs?: number
   ctx?: number
   /** Server tuning (slots, prompt cache, KV type, MTP); defaults to `DEFAULT_TUNING`. */
   tuning?: Partial<LlmTuning>
@@ -174,6 +176,7 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
         ...(deps.name ? { name: deps.name } : {}),
         ...(deps.ctx ? { ctx: deps.ctx } : {}),
         ...(deps.idleMs !== undefined ? { idleMs: deps.idleMs } : {}),
+        ...(deps.sharedIdleMs !== undefined ? { sharedIdleMs: deps.sharedIdleMs } : {}),
         ...(deps.log ? { log: deps.log } : {}),
         ...(deps.spawnServer ? { spawnServer: deps.spawnServer } : {}),
         ...(deps.killServer ? { killServer: deps.killServer } : {}),
@@ -213,6 +216,9 @@ export const createLlm = (deps: LlmDeps): ManagedLlm => {
               // The connection dropped (llama-server crashed, e.g. the iGPU ran out of memory
               // under load): relaunch once and retry; cancellations are not retried.
               if (req.signal?.aborted || !(err instanceof TypeError)) throw err
+              // Five minutes without an answer: too slow, not broken. Once more would be as slow.
+              if ((err.cause as { code?: string } | undefined)?.code === 'UND_ERR_HEADERS_TIMEOUT')
+                throw new Error('The local AI took too long to answer', { cause: err })
               deps.log?.warn({ err, crash: srv.lastCrash }, 'LLM connection lost; relaunching once')
               srv.reset()
               try {

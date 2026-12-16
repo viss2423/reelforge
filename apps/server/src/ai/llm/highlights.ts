@@ -328,6 +328,8 @@ export const buildVariants = (segs: readonly Segment[], rank: Ranking, target: U
 /* ------------------------------------------------------------------ orchestration */
 
 export interface HighlightsInput {
+  /** Longest wait for the model's answer (default 20 s). */
+  answerMs?: number
   sources: readonly SourceInput[]
   target: Us
   vibe?: string
@@ -355,7 +357,7 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
     const shown = promptSegments(segs)
     const maxMoments = Math.min(shown.length - 1, Math.max(3, Math.ceil(i.target / 2_000_000)))
     await waitForModel(i.llm, MODEL_WAIT_MS, i.signal)
-    const deadline = AbortSignal.timeout(ANSWER_MS)
+    const deadline = AbortSignal.timeout(i.answerMs ?? ANSWER_MS)
     const signal = i.signal ? AbortSignal.any([i.signal, deadline]) : deadline
     try {
       const r = await i.llm.complete({

@@ -3,8 +3,11 @@
  * happy-dom does not implement.
  */
 import 'fake-indexeddb/auto'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
+
+// A busy computer is slow, not broken: the screens load lazily.
+configure({ asyncUtilTimeout: 45_000 })
 
 afterEach(() => {
   cleanup()

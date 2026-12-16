@@ -19,6 +19,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { chatStore, resetChatForTests, sendChat, type ChatDeps } from '@/editor/chat/chat.ts'
 import { createEditorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { makeAsset, makeProject } from '../fixtures.ts'
+import { makeJob } from './panels/helpers.ts'
 
 const PHOTOS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6']
 const BEATS = Array.from({ length: 140 }, (_, i) => i * 430_000)
@@ -259,4 +260,34 @@ it('does not claim cuts on the beat when no song had one', async () => {
   const r = await ask('Add music and sync to the beats pls')
   expect(r.text).toContain('No clear beat')
   expect(r.text).not.toMatch(/Done:[^.]*beat/)
+})
+
+it('"fill 6 seconds equally" is six seconds, however short the photos were', async () => {
+  // The model's own plan for it: the photos, the total, and "equal" (a clip length of 0).
+  const result = {
+    think: '',
+    steps: [
+      { do: 'keep', clips: [2, 3, 4] },
+      { do: 'length', value: 6, text: 'exact' },
+      { do: 'clip_length', clips: [2, 3, 4], value: 0 },
+    ],
+    reply: '',
+    cannot: '',
+  }
+  deps.jobs = {
+    api: {
+      createJob: async (input) =>
+        makeJob({ id: 'j1', kind: input.kind, status: 'done', progress: 1, result }),
+      job: async (id) => makeJob({ id, status: 'running' }),
+      cancelJob: async () => undefined,
+    },
+    events: { on: () => () => undefined },
+    pollMs: 60_000,
+  }
+  await sendChat('only use photos 2 to 4 and make them fill 6 seconds equally', { llm: true }, deps)
+  expect(shots().map((c) => c.assetId)).toEqual(['p2', 'p3', 'p4'])
+  expect(reelLength(project()) / 1e6).toBeCloseTo(6, 1)
+  const each = shots().map((c) => c.duration)
+  expect(Math.max(...each) - Math.min(...each)).toBeLessThan(100_000)
+  tidy()
 })

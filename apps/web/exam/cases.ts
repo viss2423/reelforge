@@ -749,8 +749,11 @@ const TALK: ExamCase[] = [
     'how long is my reel and what song is on it?',
     one((t) => [
       unchanged(t),
-      !/1[23]/.test(t.reply) && `no length: ${t.reply}`,
-      !/arabian|quincy/i.test(t.reply) && `no song: ${t.reply}`,
+      !t.reply.includes(String(Math.round(t.before.seconds))) && `no length: ${t.reply}`,
+      !t.reply
+        .toLowerCase()
+        .includes((t.before.music?.title ?? '').toLowerCase().split(/ (?:by|–|-) /)[0]!) &&
+        `no song: ${t.reply}`,
     ]),
   ),
   c(

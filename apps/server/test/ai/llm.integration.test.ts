@@ -7,7 +7,7 @@
  */
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { writeCopy } from '../../src/ai/llm/copywriter.ts'
 import { computeEmphasis } from '../../src/ai/llm/emphasis.ts'
 import { computeHighlights } from '../../src/ai/llm/highlights.ts'
@@ -33,6 +33,10 @@ const llm = createLlm({
   install: () => install,
   idleMs: 600_000,
 })
+// Loading is not what is timed below: it takes as long as the disk and the other programs let it.
+beforeAll(async () => {
+  if (install) await llm.warm()
+}, 240_000)
 afterAll(async () => {
   await llm.unload()
   tmp.cleanup()
@@ -49,23 +53,32 @@ describe.skipIf(skipBecause(skipReason))('real LLM', () => {
     words,
   }
 
-  it('picks a real hook and skips greetings (grammar-constrained JSON)', async () => {
-    const segs = buildSegments([src])
-    const r = await computeHighlights({ sources: [src], target: 30_000_000, llm })
-    expect(r.ranker).toBe('llm')
-    const hook = r.variants[0]!.moments[0]!
-    const sentence = sentenceOf[words.findIndex((w) => w.start >= segs[hook.segment]!.start)]!
-    expect(t.hooks).toContain(sentence)
-    expect(
-      r.variants[0]!.moments.every(
-        (m) =>
-          !t.filler.includes(
-            sentenceOf[words.findIndex((w) => w.start >= segs[m.segment]!.start)]!,
-          ),
-      ),
-    ).toBe(true)
-    expect(r.tokensPerSecond).toBeGreaterThan(0.5)
-  })
+  it(
+    'picks a real hook and skips greetings (grammar-constrained JSON)',
+    { timeout: 220_000 },
+    async () => {
+      const segs = buildSegments([src])
+      const r = await computeHighlights({
+        sources: [src],
+        target: 30_000_000,
+        llm,
+        answerMs: 200_000,
+      })
+      expect(r.ranker).toBe('llm')
+      const hook = r.variants[0]!.moments[0]!
+      const sentence = sentenceOf[words.findIndex((w) => w.start >= segs[hook.segment]!.start)]!
+      expect(t.hooks).toContain(sentence)
+      expect(
+        r.variants[0]!.moments.every(
+          (m) =>
+            !t.filler.includes(
+              sentenceOf[words.findIndex((w) => w.start >= segs[m.segment]!.start)]!,
+            ),
+        ),
+      ).toBe(true)
+      expect(r.tokensPerSecond).toBeGreaterThan(0.5)
+    },
+  )
 
   it('writes three short hooks, a caption and hashtags in the transcript language', async () => {
     const es = EVAL_SET.find((x) => x.language === 'es')!

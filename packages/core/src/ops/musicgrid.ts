@@ -185,3 +185,18 @@ export function musicEndFade(bars: readonly Us[], end: Us, beat: Us = 500_000): 
   }
   return Math.round(pick ?? Math.min(1_500_000, Math.max(600_000, 3 * beat)))
 }
+
+/** Repeats a song's beat grid (one preview clip long) across `length` of timeline. */
+export const loopBeats = (
+  g: { beats: readonly Us[]; downbeats: readonly Us[]; duration: Us },
+  length: Us,
+): { beats: Us[]; downbeats: Us[] } => {
+  const beats: Us[] = []
+  const downbeats: Us[] = []
+  if (g.duration <= 0) return { beats, downbeats }
+  for (let off = 0; off < length; off += g.duration) {
+    for (const b of g.beats) if (off + b < length) beats.push(Math.round(off + b))
+    for (const b of g.downbeats) if (off + b < length) downbeats.push(Math.round(off + b))
+  }
+  return { beats, downbeats }
+}

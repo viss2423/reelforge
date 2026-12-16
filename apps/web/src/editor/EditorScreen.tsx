@@ -124,8 +124,8 @@ function AiLayout({ desktop }: { desktop: boolean }) {
           {tool && <DockedPanel key={panel} panel={panel!} />}
           <div
             className={cn(
-              // An open choice (Length, Auto edit) takes the room it needs instead of the messages.
-              'flex h-[46dvh] shrink-0 flex-col rounded-t-3xl bg-surface pt-3 pb-safe shadow-sheet hairline-t has-[[data-testid=chat-tray]]:h-auto',
+              // An open choice (Length, Auto edit) and the first edit take the room they need.
+              'flex h-[42dvh] max-h-[62dvh] shrink-0 flex-col rounded-t-sheet bg-surface pt-5 pb-safe has-[[data-testid=chat-first-edit]]:h-auto has-[[data-testid=chat-tray]]:h-auto',
               tool && 'hidden',
             )}
           >
