@@ -255,6 +255,23 @@ describe('slips of the model', () => {
     ).toEqual({ kind: 'edit', action: { op: 'captions' } })
   })
 
+  it('what is said, typed out as texts, is the captions; words they gave stay a text', () => {
+    const plan = (ask: string, ...texts: string[]) =>
+      planIntents(
+        texts.map((text): EditStep => ({ do: 'add_text', text })),
+        ask,
+      ).map((i) => (i.kind === 'do' ? i.step.text : i.kind === 'edit' ? i.action.op : i.kind))
+    expect(plan('cut the dead air, captions on', 'Most people use', 'boiling water')).toEqual([
+      'captions',
+    ])
+    expect(plan('add captions and a title saying Coffee 101', 'Coffee 101', 'Most people')).toEqual(
+      ['Coffee 101', 'captions'],
+    )
+    expect(plan('no captions, just a title about coffee', 'Better coffee')).toEqual([
+      'Better coffee',
+    ])
+  })
+
   it('a number after a length corrects the length', () => {
     const last = [{ kind: 'fit' as const, seconds: 10 }]
     for (const t of ['hmm no actually 6', 'no, 6s', '6 instead', 'i meant 6 seconds please'])

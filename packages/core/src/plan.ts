@@ -130,9 +130,33 @@ const ONCE: ReadonlySet<string> = new Set(['silences', 'captions', 'translate', 
 const once = (steps: readonly EditStep[]): EditStep[] =>
   steps.filter((s, i) => !ONCE.has(s.do) || steps.findIndex((o) => o.do === s.do) === i)
 
+/**
+ * "Captions on" planned as what is said typed out as texts: the captions themselves, which
+ * follow the voice. A text whose words the creator gave is theirs and stays.
+ */
+const withoutTypedSpeech = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const asks =
+    /\b(sub(title)?s?|captions?)\b/i.test(request) &&
+    !/\b(no|without|remove|delete|hide|off|drop) (?:\w+ ){0,2}(sub(title)?s?|captions?)\b|\b(sub(title)?s?|captions?) off\b/i.test(
+      request,
+    )
+  const has = steps.some((s) =>
+    ['captions', 'style_captions', 'captions_off', 'translate'].includes(s.do),
+  )
+  const said = request.toLowerCase()
+  const typed = (s: EditStep) =>
+    s.do === 'add_text' && !!s.text?.trim() && !said.includes(s.text.trim().toLowerCase())
+  const at = steps.findIndex(typed)
+  if (!asks || has || at < 0) return [...steps]
+  return steps.flatMap((s, i): EditStep[] =>
+    i === at ? [{ do: 'captions' }] : typed(s) ? [] : [s],
+  )
+}
+
 /** "Yellow subtitles" planned as a text without words (or saying "captions"): the captions. */
-const subtitlesAreCaptions = (steps: readonly EditStep[], request: string): EditStep[] =>
-  /\b(sub(title)?s?|captions?)\b/i.test(request)
+const subtitlesAreCaptions = (all: readonly EditStep[], request: string): EditStep[] => {
+  const steps = withoutTypedSpeech(all, request)
+  return /\b(sub(title)?s?|captions?)\b/i.test(request)
     ? steps.map((s) =>
         s.do === 'add_text' &&
         /^(?:(?:(?:auto|add) )?(?:captions?|sub(?:title)?s?))?$/i.test(s.text?.trim() ?? '')
@@ -145,6 +169,7 @@ const subtitlesAreCaptions = (steps: readonly EditStep[], request: string): Edit
           : s,
       )
     : [...steps]
+}
 
 /**
  * "Total 9 sec" planned as "cut 3.6 s off the end" drops shots nobody gave up. Unless they
