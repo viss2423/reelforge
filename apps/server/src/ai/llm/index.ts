@@ -14,6 +14,7 @@
  * All of them take a shared lease on the iGPU (ai/gpu.ts); GPU-heavy jobs wrapped with
  * `exclusiveAi` unload them first. See README.md for models, tuning and benchmarks.
  */
+import os from 'node:os'
 import path from 'node:path'
 import type { DataPaths, JobContext, JobDefinition, Logger } from '../../contracts.ts'
 import { gpuLock } from '../gpu.ts'
@@ -28,8 +29,14 @@ export { createLlmJobs, type LlmResolver } from './jobs.ts'
 
 type Paths = Pick<DataPaths, 'root' | 'bin' | 'models' | 'tmp'>
 
-/** Idle unload of the interactive model (frees ~3 GB of shared memory). */
+/** Idle unload of the interactive model (frees ~3 GB of memory). */
 export const INTERACTIVE_IDLE_MS = 5 * 60_000
+/**
+ * …when it runs in ordinary RAM on a computer with plenty: loading it again is most of the
+ * wait for an answer. (A discrete card's memory is always given back to other programs.)
+ */
+export const sharedMemoryIdleMs = (totalRam = os.totalmem()): number =>
+  totalRam >= 24 * 1024 ** 3 ? 30 * 60_000 : INTERACTIVE_IDLE_MS
 /** The extra instances leave sooner: they only serve bursts. */
 export const SMALL_IDLE_MS = 90_000
 export const BATCH_IDLE_MS = 60_000
@@ -88,7 +95,12 @@ const instancesFor = (paths: Paths, log?: Logger): Instances => {
   if (i) return i
   const base = { paths, gpu: gpuLock, ...(log ? { log } : {}) }
   // The chat reads every clip, the earlier turns and the step list at once.
-  const main = createLlm({ ...base, idleMs: INTERACTIVE_IDLE_MS, ctx: 12_288 })
+  const main = createLlm({
+    ...base,
+    idleMs: INTERACTIVE_IDLE_MS,
+    sharedIdleMs: sharedMemoryIdleMs(),
+    ctx: 12_288,
+  })
   const small = createLlm({
     ...base,
     name: 'small',

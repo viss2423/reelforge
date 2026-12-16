@@ -5,7 +5,7 @@
  * the cache, and DirectML falls back to the CPU provider.
  */
 import os from 'node:os'
-import * as ort from 'onnxruntime-node'
+import { createSession, type Session } from './session.ts'
 
 export type ExecutionProvider = 'cpu' | 'dml'
 
@@ -21,7 +21,7 @@ export interface SessionOptions {
 }
 
 interface Entry {
-  session: Promise<ort.InferenceSession>
+  session: Promise<Session>
   users: number
   timer: NodeJS.Timeout | undefined
 }
@@ -31,8 +31,8 @@ const entries = new Map<string, Entry>()
 const keyOf = (model: string, o: SessionOptions): string =>
   `${o.provider}\0${o.threads ?? 0}\0${model}`
 
-const create = (model: string, o: SessionOptions): Promise<ort.InferenceSession> =>
-  ort.InferenceSession.create(model, {
+const create = (model: string, o: SessionOptions): Promise<Session> =>
+  createSession(model, {
     executionProviders: [o.provider],
     graphOptimizationLevel: 'all',
     intraOpNumThreads: o.threads ?? Math.max(1, Math.floor(os.availableParallelism() / 4)),
@@ -62,7 +62,7 @@ export const resolveProvider = (wanted: ExecutionProvider): ExecutionProvider =>
 export const withSession = async <T>(
   model: string,
   o: SessionOptions,
-  fn: (session: ort.InferenceSession, provider: ExecutionProvider) => Promise<T>,
+  fn: (session: Session, provider: ExecutionProvider) => Promise<T>,
 ): Promise<T> => {
   const provider = resolveProvider(o.provider)
   const opts = { ...o, provider }
@@ -81,7 +81,7 @@ export const withSession = async <T>(
   if (entry.timer) clearTimeout(entry.timer)
   entry.timer = undefined
   try {
-    let session: ort.InferenceSession
+    let session: Session
     try {
       session = await entry.session
     } catch (err) {

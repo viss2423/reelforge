@@ -34,6 +34,7 @@ import {
   type Us,
   type Word,
   type ZoomMoment,
+  withEverySource,
 } from '@reelforge/core'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -430,16 +431,12 @@ export interface AskOptions {
 
 /**
  * Whether a length is reached by playing every shot shorter instead of picking the best
- * moments: when asked to keep them all, when the reel is not longer than that anyway, or
- * for photos that still get 0.6 s each.
+ * moments: when asked to keep them all, when the reel is not longer than that anyway, and
+ * always for photos: a photo is only left out when the creator says so.
  */
 export const keepsShots = (p: Project, a: { seconds: number; keepAll?: boolean }): boolean => {
   const shots = mainMediaClips(p)
-  return (
-    a.keepAll === true ||
-    reelLength(p) <= a.seconds * SEC ||
-    (shots.every((c) => !isVideo(c)) && (a.seconds * SEC) / shots.length >= 600_000)
-  )
+  return a.keepAll === true || reelLength(p) <= a.seconds * SEC || shots.every((c) => !isVideo(c))
 }
 
 /** Whether a length asked for makes the reel longer ("make it 12 seconds" on a 5 s reel). */
@@ -475,7 +472,7 @@ export const prepareSteps = async (
       case 'length': {
         const length = mainMediaClips(p).reduce((s, c) => s + c.duration, 0)
         // Photos (and any reel whose shots must all stay) only play shorter: nothing to rank,
-        // so it needs no host work. One still per 0.6 s reads well; below that, only when asked.
+        // so it needs no host work.
         const shots = mainMediaClips(p)
         if (keepsShots(p, a)) {
           const now = reelLength(p)
@@ -505,7 +502,16 @@ export const prepareSteps = async (
         recipes.push((d) => {
           // Clips removed earlier in the same request do not come back with their moments.
           const left = new Set(mainMediaClips(d).map((c) => c.assetId))
-          const moments = v.moments.filter((m) => left.has(m.assetId))
+          // …and every clip that is still there has at least a moment in it.
+          const moments = withEverySource(
+            v.moments.filter((m) => left.has(m.assetId)),
+            mainMediaClips(d).map((c) => ({
+              assetId: c.assetId,
+              image: !isVideo(c),
+              ...(isVideo(c) ? { start: c.in, end: c.in + Math.round(c.duration * c.speed) } : {}),
+            })),
+            a.seconds * SEC,
+          )
           if (!moments.length) return
           keepCaptions(d, () => assembleAutoEdit(d, { moments }, store.getState().assets))
         })

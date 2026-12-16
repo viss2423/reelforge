@@ -28,6 +28,8 @@ export interface ImportedMusic {
   downbeats?: Us[]
   /** Energetic section (chorus) in source time. */
   section?: { start: Us; end: Us }
+  /** Loudness (dBFS) per 0.1 s. */
+  loudness?: number[]
 }
 
 export interface MusicSuggestRequest {
@@ -57,6 +59,8 @@ export interface MusicSuggestRequest {
   fast?: boolean
   /** Track ids not to suggest. */
   exclude?: string[]
+  /** Track ids to suggest only when nothing else fits (heard lately). */
+  avoid?: string[]
 }
 
 export interface MusicPort {
@@ -244,19 +248,16 @@ const rememberSong = (id: string): void => {
 
 export const httpMusic: MusicPort = {
   async suggest(req, signal) {
-    const ask = async (exclude: string[]) =>
-      parseTracks(
-        await api.request('POST', '/api/music/suggest', {
-          body: { ...req, exclude },
-          ...(signal ? { signal } : {}),
-        }),
-      )
     const asked = req.exclude ?? []
-    const recent = recentSongs().filter((id) => !asked.includes(id))
+    const avoid = recentSongs().filter((id) => !asked.includes(id))
+    const ask = async (body: MusicSuggestRequest) =>
+      parseTracks(
+        await api.request('POST', '/api/music/suggest', { body, ...(signal ? { signal } : {}) }),
+      )
     try {
-      const fresh = await ask([...asked, ...recent])
+      const fresh = await ask({ ...req, avoid })
       // Better one from last week than none.
-      return fresh.length || !recent.length ? fresh : await ask(asked)
+      return fresh.length || !avoid.length ? fresh : await ask(req)
     } catch (err) {
       if (missing(err)) return []
       throw err
@@ -275,6 +276,7 @@ export const httpMusic: MusicPort = {
     rememberSong(track.id)
     const beats = isObj(data) ? us(data.beats) : undefined
     const downbeats = isObj(data) ? us(data.downbeats) : undefined
+    const loudness = isObj(data) ? us(data.loudness) : undefined
     const sec = isObj(data) && isObj(data.section) ? data.section : undefined
     const start = sec ? num(sec.start) : undefined
     const end = sec ? num(sec.end) : undefined
@@ -282,6 +284,7 @@ export const httpMusic: MusicPort = {
       asset: asset as unknown as Asset,
       ...(beats?.length ? { beats } : {}),
       ...(downbeats?.length ? { downbeats } : {}),
+      ...(loudness?.length ? { loudness } : {}),
       ...(start !== undefined && end !== undefined ? { section: { start, end } } : {}),
     }
   },

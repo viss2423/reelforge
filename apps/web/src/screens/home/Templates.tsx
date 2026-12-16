@@ -1,5 +1,5 @@
 import type { Asset } from '@reelforge/core'
-import { Check, Flame, ImagePlus, Music } from 'lucide-react'
+import { Flame, ImagePlus, Music } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -192,7 +192,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
 
   const submit = () =>
     create.mutate(
-      { name: template.name, templateRef: entry.ref, assetIds: selection.slice(0, slots) },
+      { name: template.name, templateRef: entry.ref, assetIds: selection },
       {
         onSuccess: (p) => void navigate(`/p/${p.id}`),
         onError: (e) => toast.error('Could not apply the template', e.message),
@@ -216,7 +216,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
         >
           {uploading.length > 0
             ? `Uploading ${uploading.length}…`
-            : `Use template (${Math.min(selection.length, slots)}/${slots})`}
+            : `Use template${selection.length ? ` · ${selection.length}` : ''}`}
         </Button>
       }
     >
@@ -244,8 +244,8 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
           </div>
         </div>
         <p className="text-small font-medium">
-          Pick up to {slots}, in order{' '}
-          <span className="font-normal text-muted">· fewer is fine</span>
+          Pick your photos and videos, in order{' '}
+          <span className="font-normal text-muted">· all of them are used</span>
         </p>
         <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
           <li>
@@ -293,7 +293,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
                   />
                   {n !== -1 && (
                     <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-fg">
-                      {n < slots ? n + 1 : <Check size={14} />}
+                      {n + 1}
                     </span>
                   )}
                 </button>

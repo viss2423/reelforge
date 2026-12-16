@@ -134,6 +134,7 @@ export {
   type MusicGrids,
   type MusicSection,
   type SectionInput,
+  loopBeats,
 } from './musicgrid.ts'
 export {
   AUTO_TEXT_PREFIX,
@@ -163,6 +164,7 @@ export {
   type ShotPlan,
   type ShotRequest,
 } from './rhythm.ts'
+export { distinctSources, spreadOnBeat, withEverySource, type ReelSource } from './coverage.ts'
 export {
   DEFAULT_FOCUS,
   classifyMove,

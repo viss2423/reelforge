@@ -20,10 +20,8 @@ export function RouteError() {
         description={<span className="tabular-nums text-xs break-all">{message}</span>}
         action={
           <div className="flex gap-2">
-            <Button pill onClick={() => location.reload()}>
-              Reload
-            </Button>
-            <Button pill variant="primary" onClick={() => location.assign('/')}>
+            <Button onClick={() => location.reload()}>Reload</Button>
+            <Button variant="primary" onClick={() => location.assign('/')}>
               Go home
             </Button>
           </div>

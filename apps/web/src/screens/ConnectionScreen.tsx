@@ -132,7 +132,6 @@ export function ConnectionScreen() {
           <div className="flex gap-2">
             <Button
               size="sm"
-              pill
               variant="secondary"
               icon={<RefreshCw size={15} />}
               loading={running}
@@ -142,7 +141,6 @@ export function ConnectionScreen() {
             </Button>
             <Button
               size="sm"
-              pill
               variant="secondary"
               icon={<Copy size={15} />}
               disabled={!report}

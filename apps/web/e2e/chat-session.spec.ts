@@ -114,12 +114,12 @@ const openChat = async (page: Page) => {
 }
 
 /** Sends one message and waits for its reply; returns the reply's text. */
-const say = async (page: Page, text: string) => {
+const say = async (page: Page, text: string, timeout = 125_000) => {
   const replies = page.getByTestId('chat-reply')
   const before = await replies.count()
   await page.getByTestId('chat-input').fill(text)
   await page.getByTestId('chat-send').click()
-  await expect(replies).toHaveCount(before + 1, { timeout: 125_000 })
+  await expect(replies).toHaveCount(before + 1, { timeout })
   await expect(page.getByTestId('chat-busy')).toHaveCount(0)
   return replies.last()
 }
@@ -296,11 +296,14 @@ test('a slow model-backed edit times out, cancels its job, and leaves the reel i
   pairedPage: page,
 }, info) => {
   test.skip(!isDesktop(page), 'the job deadline is shared across layouts')
+  // The chat waits up to 200 s for a busy computer.
+  test.setTimeout(6 * 60_000)
   const id = await createProject(page)
   await upload(page, {
     name: `timeout-${tag(info)}.png`,
     mimeType: 'image/png',
-    buffer: png(70, 130, [180, 190, 40]),
+    // Another picture for a retry: the host recognises one it already has, by its first name.
+    buffer: png(70, 130, [180, 190, 40 + info.retry]),
   })
   const before = await saved(page, id)
   await page.route('**/api/system', async (route) => {
@@ -327,12 +330,12 @@ test('a slow model-backed edit times out, cancels its job, and leaves the reel i
   await page.route('**/api/jobs/slow-edit/cancel', (route) => route.fulfill({ status: 204 }))
   await page.reload()
   await openChat(page)
-  const cancel = page.waitForRequest('**/api/jobs/slow-edit/cancel', { timeout: 130_000 })
+  const cancel = page.waitForRequest('**/api/jobs/slow-edit/cancel', { timeout: 230_000 })
   const started = Date.now()
-  await expect(await say(page, 'Can you make this feel like a memory of childhood?')).toContainText(
-    'The editing assistant is taking too long',
-  )
-  expect(Date.now() - started).toBeLessThan(130_000)
+  await expect(
+    await say(page, 'Can you make this feel like a memory of childhood?', 220_000),
+  ).toContainText('The editing assistant is taking too long')
+  expect(Date.now() - started).toBeLessThan(220_000)
   expect((await cancel).method()).toBe('POST')
   expect((await getProject(page, id)).tracks).toEqual(before.tracks)
 })

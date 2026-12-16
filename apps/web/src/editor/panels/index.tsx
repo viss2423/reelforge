@@ -85,8 +85,8 @@ function ToolButton({
         aria-pressed={tool.panel || tool.pressed ? pressed : undefined}
         data-tool={tool.id}
         className={cn(
-          'relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-small font-medium transition-colors duration-150',
-          pressed ? 'bg-accent-soft text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+          'relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-small font-medium transition-colors duration-150',
+          pressed ? 'bg-accent text-accent-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
         )}
       >
         <Icon size={16} strokeWidth={1.75} aria-hidden />
@@ -115,7 +115,7 @@ function ToolButton({
         aria-hidden
         className={cn(
           'grid h-8 w-12 place-items-center rounded-full transition-colors duration-150',
-          pressed ? 'bg-accent-soft text-fg' : 'group-active:bg-surface-2',
+          pressed ? 'bg-accent text-accent-fg' : 'group-active:bg-surface-2',
         )}
       >
         <Icon size={22} strokeWidth={1.75} />

@@ -1,5 +1,5 @@
 import { Clapperboard, Film, Settings, TrendingUp } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
 import { cn } from '@/lib/cn.ts'
 import { Logo } from './Logo.tsx'
@@ -24,97 +24,75 @@ const GUTTER =
   'pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] md:px-8'
 
 /**
- * Chrome for the non-editor screens: a large, quiet title bar (a hairline appears only once
- * content scrolls under it), a native-style bottom tab bar on phones with a pill behind the
- * current tab, and the same links as a slim top nav on wider screens. Content scrolls inside
- * so the bars never move, and is padded so nothing hides behind the tab bar.
+ * Chrome for the non-editor screens: one large title that scrolls away with the page, and a
+ * black or white pill of links floating over the content (the current one spelled out). Wide
+ * screens have the same links in the title row.
  */
 export function AppFrame({ title, actions, logo = false, children }: AppFrameProps) {
-  const [scrolled, setScrolled] = useState(false)
   return (
-    <div className="relative flex h-full flex-col">
-      <header
-        className={cn(
-          'relative z-10 shrink-0 bg-canvas pt-safe transition-shadow duration-150',
-          scrolled ? 'hairline-b' : 'md:hairline-b',
-        )}
-      >
-        <div className={cn('mx-auto flex h-16 max-w-6xl items-center gap-3', GUTTER)}>
-          {logo && <Logo className="size-8 shrink-0 md:hidden" />}
-          <Logo className="hidden size-8 shrink-0 md:block" />
-          <h1 className="min-w-0 flex-1 truncate text-display md:text-title">{title}</h1>
-          <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
-            {NAV.map(({ to, label, icon: Icon, end }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                className={({ isActive }) =>
-                  cn(
-                    'pressable flex h-10 items-center gap-2 rounded-full px-4 text-small font-medium',
-                    isActive
-                      ? 'bg-surface text-fg shadow-card dark:bg-surface-2'
-                      : 'text-muted hover:text-fg',
-                  )
-                }
-              >
-                <Icon size={16} strokeWidth={1.9} aria-hidden />
-                {label}
-              </NavLink>
-            ))}
-          </nav>
-          {actions && (
-            <div className="-mr-2 flex shrink-0 items-center gap-1 md:ml-2">{actions}</div>
-          )}
-        </div>
-      </header>
-      <main
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-        onScroll={(e) => {
-          const s = e.currentTarget.scrollTop > 2
-          if (s !== scrolled) setScrolled(s)
-        }}
-      >
-        <div className={cn('mx-auto max-w-6xl pb-10 md:pt-4 md:pb-16', GUTTER)}>{children}</div>
-      </main>
-      <nav
-        aria-label="Main"
-        className="hairline-t flex shrink-0 bg-surface pb-safe pl-safe pr-safe md:hidden"
-      >
-        {NAV.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            className={({ isActive }) =>
-              cn(
-                'group flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 text-label transition-colors duration-150',
-                isActive ? 'font-semibold text-fg' : 'font-medium text-muted hover:text-fg',
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <span
-                  aria-hidden
-                  className={cn(
-                    'grid h-8 w-14 place-items-center rounded-full transition-[background-color,transform] duration-200 group-active:scale-95 motion-reduce:group-active:scale-100',
-                    isActive && 'bg-accent-soft',
-                  )}
+    <div className="relative h-full">
+      <main className="h-full overflow-y-auto overscroll-contain pt-safe">
+        <div className={cn('mx-auto max-w-6xl pb-32 md:pb-16', GUTTER)}>
+          <header className="flex min-h-20 items-center gap-3 pt-4 pb-2 md:pt-8 md:pb-6">
+            <Logo className={cn('h-10 w-auto shrink-0', !logo && 'max-md:hidden')} />
+            <h1 className="min-w-0 flex-1 truncate text-display">{title}</h1>
+            <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
+              {NAV.map(({ to, label, end }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={end}
+                  className={({ isActive }) =>
+                    cn(
+                      'pressable flex h-11 items-center rounded-full px-5 font-medium',
+                      isActive ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg',
+                    )
+                  }
                 >
-                  <Icon size={22} strokeWidth={isActive ? 2.1 : 1.75} className="shrink-0" />
-                </span>
-                <span className="truncate">{label}</span>
-              </>
+                  {label}
+                </NavLink>
+              ))}
+            </nav>
+            {actions && (
+              <div className="-mr-2 flex shrink-0 items-center gap-1 md:ml-2">{actions}</div>
             )}
-          </NavLink>
-        ))}
-      </nav>
+          </header>
+          {children}
+        </div>
+      </main>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-safe md:hidden">
+        <nav
+          aria-label="Main"
+          className="pointer-events-auto mb-4 flex gap-1 rounded-full bg-surface-2 p-1.5 shadow-pop"
+        >
+          {NAV.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              aria-label={label}
+              className={({ isActive }) =>
+                cn(
+                  'pressable flex h-12 items-center justify-center gap-2 rounded-full font-semibold',
+                  isActive ? 'bg-accent px-5 text-accent-fg' : 'w-14 text-muted hover:text-fg',
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <Icon size={21} strokeWidth={2} aria-hidden className="shrink-0" />
+                  {isActive && <span>{label}</span>}
+                </>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+      </div>
     </div>
   )
 }
 
-/** Section heading used across screens: sentence case, 17/600, optional action on the right. */
+/** Section heading used across screens: sentence case, optional action on the right. */
 export function SectionTitle({
   children,
   action,
@@ -126,9 +104,9 @@ export function SectionTitle({
 }) {
   return (
     <div
-      className={cn(className ?? 'mt-8', 'mb-3 flex min-h-8 items-center justify-between gap-3')}
+      className={cn(className ?? 'mt-10', 'mb-3 flex min-h-8 items-center justify-between gap-3')}
     >
-      <h2 className="text-headline">{children}</h2>
+      <h2 className="text-title">{children}</h2>
       {action}
     </div>
   )
@@ -136,7 +114,7 @@ export function SectionTitle({
 
 /**
  * Quiet text button for a section's trailing action ("See all", "Copy all"): accent text,
- * pill hover, a 44 px hit area around a compact visual.
+ * hover, a 44 px hit area around a compact visual.
  */
 export function SectionAction({
   children,

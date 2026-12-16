@@ -285,7 +285,6 @@ function Devices() {
           <Button
             size="sm"
             variant="secondary"
-            pill
             icon={<Activity size={15} />}
             onClick={() => void navigate('/connection')}
           >

@@ -147,7 +147,7 @@ export const landingPage = (opts: {
 <meta name="color-scheme" content="dark light">
 <title>Connect to ReelForge</title>
 <style>
-:root{--bg:#0e0e10;--card:#17171a;--fg:#f2f2f3;--muted:#a0a0a8;--accent:#ffb224;--on-accent:#1a1200;--line:#2c2c31;--bad:#ff6b6b;--ok:#3ecf8e}
+:root{--bg:#000;--card:#121212;--fg:#fff;--muted:#a6a6a6;--accent:#fff;--on-accent:#0a0a0a;--line:#2b2b2b;--bad:#ff6b6b;--ok:#3ecf8e}
 @media (prefers-color-scheme:light){:root{--bg:#f7f7f8;--card:#fff;--fg:#111113;--muted:#5c5c66;--line:#e2e2e6;--bad:#c62828;--ok:#1b7f4c}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 32px}
 main{max-width:34rem;margin:0 auto}h1{font-size:1.6rem;margin:.5rem 0 1rem}h2{font-size:1.05rem;margin:0 0 .5rem}

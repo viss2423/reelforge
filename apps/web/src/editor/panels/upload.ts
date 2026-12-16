@@ -4,15 +4,20 @@
  * where recording started) instead of the media library's "append at the end".
  */
 import type { Asset } from '@reelforge/core'
+import { api } from '@/api/index.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { enqueueUploads, whenSettled } from '@/state/uploads.ts'
 import { isAssetPlaceable } from '../actions.ts'
+
+/** How often the host is asked itself, should its message have been lost on the way. */
+const ASK_MS = 5_000
 
 /** Resolves when `assetId` is placeable in the editor store (probe finished). */
 export const whenPlaceable = (
   assetId: string,
   store: EditorStoreApi = editorStore,
   timeoutMs = 180_000,
+  ask: (id: string) => Promise<Asset> = (id) => api.asset(id),
 ): Promise<Asset> =>
   new Promise((resolve, reject) => {
     const check = (): boolean => {
@@ -36,8 +41,17 @@ export const whenPlaceable = (
       done()
       reject(new Error('The host is taking too long to process this file'))
     }, timeoutMs)
+    const asking = setInterval(() => {
+      ask(assetId).then(
+        (a) => {
+          if (isAssetPlaceable(a) || a.proxy === 'failed') store.getState().upsertAsset(a)
+        },
+        () => undefined,
+      )
+    }, ASK_MS)
     const done = () => {
       unsub()
+      clearInterval(asking)
       clearTimeout(timer)
     }
     check()

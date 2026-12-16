@@ -193,6 +193,25 @@ export const dismissUpload = (id: string): void => {
 
 export const markInserted = (id: string): void => patch(id, { inserted: true })
 
+/**
+ * The asset to keep when an upload's reply arrives: `known`, if the host has reported on the
+ * file since. The reply is written before the file is read, but the news that it was read can
+ * overtake it; taking the reply then would leave the app waiting for news it already had.
+ */
+export const afterUpload = (known: Asset | undefined, reply: Asset): Asset => {
+  if (!known) return reply
+  const read = (a: Asset) => a.duration !== undefined || a.width !== undefined
+  const waiting = (a: Asset) =>
+    [a.proxy, a.thumbnails, a.waveform].filter((s) => s === 'pending').length
+  return read(reply) === read(known)
+    ? waiting(reply) < waiting(known)
+      ? reply
+      : known
+    : read(known)
+      ? known
+      : reply
+}
+
 /** Called for every completed upload (e.g. to update the assets query cache). */
 export const onAssetUploaded = (cb: (asset: Asset, task: UploadTask) => void): (() => void) => {
   uploadedListeners.add(cb)

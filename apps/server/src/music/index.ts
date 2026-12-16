@@ -217,15 +217,24 @@ export class MusicService {
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
       ts.filter((t) => !r.exclude.includes(t.id))
+    const fresh = <T extends { id: string }>(ts: T[]) => ts.filter((t) => !r.avoid.includes(t.id))
     if (r.fast) {
       // With no mood asked for, any song on the host will do: the ranking picks.
-      const here = await this.library.searchCached(mood || r.vibe || genre ? tokens(terms) : [])
-      const ready = (await this.library.toWire(allowed(here))).filter(
-        (t) => t.analyzed && t.duration >= r.duration,
-      )
+      const on = async (words: string[]) =>
+        (await this.library.toWire(allowed(await this.library.searchCached(words)))).filter(
+          (t) => t.analyzed && t.duration >= r.duration,
+        )
+      let ready = await on(mood || r.vibe || genre ? tokens(terms) : [])
+      // No song here is in the style of the sound: the nearest one that is, not a long search.
+      if (!ready.length && r.sound) ready = await on([])
+      // One heard lately is better than a minute of searching.
+      const unheard = fresh(ready)
+      if (unheard.length) ready = unheard
       if (ready.length) {
         const tracks = await Promise.all(
           rankTracks(ready, rq)
+            // When all were heard lately, the one longest ago (`avoid` is newest first).
+            .toSorted((x, y) => r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id))
             .slice(0, r.limit)
             .map(async (t) => {
               const section = await this.#section(t.id, r.duration)
@@ -257,7 +266,7 @@ export class MusicService {
     )
     const cached = await this.library.searchCached(tokens(terms))
     let ranked = rankTracks(
-      await this.library.toWire(allowed(dedupeTracks([...tracks, ...cached]))),
+      await this.library.toWire(fresh(allowed(dedupeTracks([...tracks, ...cached])))),
       rq,
     )
     // Words nothing matches ("another song like my uncle plays") still get a song.
@@ -433,6 +442,7 @@ export class MusicService {
       beats: analysis.beats,
       downbeats: analysis.downbeats,
       section: { start: section.start, end: section.end },
+      loudness: analysis.envelope,
     }
   }
 }

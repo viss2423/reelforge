@@ -1,24 +1,29 @@
 /**
- * Presses every button. Opens a reel in AI and Pro mode on a phone and a desktop, taps each
+ * Presses every button. Opens every screen, and a reel in AI and Pro mode, on two phones and
+ * a desktop, taps each
  * control it finds and then each control that appeared because of it, every time from a
  * fresh page, and reports crashes, failed requests, taps that could not land, pages wider
  * than the screen and labels that do not fit. Nothing is saved: project writes are answered
  * by the test itself.
  *
- *   PROJECT=p_… BASE=https://localhost:19444 node exam/buttons.ts [ai|pro] [Pixel 9]
+ *   PROJECT=p_… BASE=https://localhost:19444 node exam/buttons.ts [ai|pro|app] [Pixel 9]
+ *
+ * Without PROJECT it takes the newest reel.
  */
 import process from 'node:process'
 import { chromium, devices, type Page } from '@playwright/test'
 
 const BASE = process.env.BASE ?? 'https://localhost:19444'
-const PROJECT = process.env.PROJECT ?? ''
+let PROJECT = process.env.PROJECT ?? ''
+/** Where each crawl starts: a reel, or the app's own screens. */
+const SCREENS = ['/', '/trending', '/exports', '/settings']
 const CODE = process.env.PAIR_CODE ?? '246810'
 const [onlyMode, onlyDevice] = process.argv.slice(2)
 const PARALLEL = Number(process.env.PARALLEL ?? 4)
 
 /** Leaves the page, starts real work on the host or needs a system dialog. */
 const SKIP =
-  /^(back to projects|export start|start export|delete project|record|upload|choose files?|listen to|open in)/i
+  /^(back to projects|export start|start export|delete project|record|upload|choose files?|listen to|open in|forget|remove (?:t|buttons|exam|playwright)\b|check for updates|restart|refresh trends|check now|delete)/i
 
 interface Control {
   key: string
@@ -37,6 +42,15 @@ const controls = (page: Page): Promise<Control[]> =>
       if (el.matches(':disabled, [aria-disabled=true]') || !el.checkVisibility()) continue
       if (el.closest('[aria-hidden=true], [inert]')) continue
       const r = el.getBoundingClientRect()
+      // On screen but under an open sheet or menu: nobody can press it now.
+      const x = r.left + r.width / 2
+      const y = r.top + r.height / 2
+      const hit = document.elementFromPoint(x, y)
+      if (hit && !el.contains(hit) && !hit.contains(el)) {
+        const over = hit.closest('[role=dialog], [role=menu], [aria-modal=true]')
+        if (over ? !over.contains(el) : hit.matches('[data-state=open], [class*=overlay i]'))
+          continue
+      }
       if (r.width < 2 || r.height < 2) continue
       const name = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 60)
       const id = el.dataset.testid ?? ''
@@ -72,7 +86,7 @@ const browser = await chromium.launch()
 const problems = new Map<string, string>()
 let pressed = 0
 
-const crawl = async (mode: 'ai' | 'pro', device: string): Promise<void> => {
+const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> => {
   const ctx = await browser.newContext({
     ...devices[device],
     baseURL: BASE,
@@ -88,15 +102,19 @@ const crawl = async (mode: 'ai' | 'pro', device: string): Promise<void> => {
       localStorage.setItem('rf.deviceId', deviceId!)
       localStorage.setItem('rf.editorMode', m!)
     },
-    [session.token, session.deviceId, mode],
+    [session.token, session.deviceId, mode === 'app' ? 'ai' : mode],
   )
+  if (!PROJECT) {
+    const list = (await (await ctx.request.get('/api/projects')).json()) as { id: string }[]
+    PROJECT = list[0]?.id ?? ''
+  }
   const label = `${mode} · ${device}`
   const known = new Set<string>()
-  const queue: Control[][] = []
+  const queue: [Control[], string][] = []
 
-  const visit = async (path: Control[]): Promise<void> => {
+  const visit = async (path: Control[], from: string): Promise<void> => {
     const page = await ctx.newPage()
-    const trail = path.map((c) => c.name).join(' → ') || 'start'
+    const trail = [from, ...path.map((c) => c.name)].join(' → ')
     const report = (what: string) => {
       const key = `${label}: ${what}`
       if (!problems.has(key)) problems.set(key, trail)
@@ -107,7 +125,9 @@ const crawl = async (mode: 'ai' | 'pro', device: string): Promise<void> => {
         report(`console: ${m.text().slice(0, 160)}`)
     })
     page.on('response', (r) => {
-      if (r.status() >= 500) report(`${r.status()} from ${new URL(r.url()).pathname}`)
+      // New jobs are refused by this test itself (below).
+      const own = r.status() === 503 && new URL(r.url()).pathname === '/api/jobs'
+      if (r.status() >= 500 && !own) report(`${r.status()} from ${new URL(r.url()).pathname}`)
     })
     let revision = 1000
     await page.route(/\/api\/projects\/[^/]+$/, (route) =>
@@ -125,15 +145,18 @@ const crawl = async (mode: 'ai' | 'pro', device: string): Promise<void> => {
         : route.continue(),
     )
     try {
-      await page.goto(`/p/${PROJECT}`)
-      await page.getByTestId('editor').waitFor({ timeout: 30_000 })
+      await page.goto(from)
+      await page
+        .locator(mode === 'app' ? 'h1' : '[data-testid=editor]')
+        .first()
+        .waitFor({ timeout: 60_000 })
       await page.waitForTimeout(1200)
       for (const step of path) {
         const now = await controls(page)
         if (!now.some((c) => c.key === step.key)) return
         const el = page.locator(`[data-press-key="${CSS_escape(step.key)}"]`).first()
         try {
-          await el.click({ timeout: 4000 })
+          await el.click({ timeout: 15_000 })
         } catch (e) {
           report(`could not press “${step.name}”: ${String(e).split('\n')[0]!.slice(0, 90)}`)
           return
@@ -143,21 +166,24 @@ const crawl = async (mode: 'ai' | 'pro', device: string): Promise<void> => {
       pressed++
       if (/something went wrong|unexpected application error/i.test(await page.innerText('body')))
         report('error screen')
-      if (!page.url().includes(PROJECT)) return
+      if (new URL(page.url()).pathname !== from) return
       for (const l of await layout(page)) report(l)
       if (path.length >= 2) return
       for (const c of await controls(page))
         if (!known.has(c.key) && !SKIP.test(c.name)) {
           known.add(c.key)
-          queue.push([...path, c])
+          queue.push([[...path, c], from])
         }
     } finally {
       await page.close()
     }
   }
 
-  await visit([])
-  while (queue.length) await Promise.all(queue.splice(0, PARALLEL).map(visit))
+  for (const from of mode === 'app' ? SCREENS : [`/p/${PROJECT}`]) {
+    await visit([], from)
+    while (queue.length)
+      await Promise.all(queue.splice(0, PARALLEL).map(([path, at]) => visit(path, at)))
+  }
   await ctx.close()
   console.log(`${label}: ${known.size} controls`)
 }
@@ -167,8 +193,8 @@ function CSS_escape(s: string): string {
   return s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\a ')
 }
 
-for (const device of ['Pixel 9', 'Desktop Chrome'])
-  for (const mode of ['ai', 'pro'] as const)
+for (const device of ['Pixel 9', 'iPhone 15 Pro', 'Desktop Chrome'])
+  for (const mode of ['app', 'ai', 'pro'] as const)
     if ((!onlyMode || onlyMode === mode) && (!onlyDevice || onlyDevice === device))
       await crawl(mode, device)
 await browser.close()

@@ -35,7 +35,7 @@ export function ShotStrip() {
       role="group"
       aria-label="Shots"
       data-testid="shot-strip"
-      className="no-scrollbar relative flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2"
+      className="no-scrollbar relative flex shrink-0 gap-1.5 overflow-x-auto px-4 pt-1 pb-3"
     >
       {shots.map((c, i) => {
         const on = selected.includes(c.id)
@@ -54,12 +54,12 @@ export function ShotStrip() {
               s.select([c.id])
             }}
             className={cn(
-              'relative h-12 w-9 shrink-0 overflow-hidden rounded-lg bg-surface-2 transition-[box-shadow,opacity] duration-150',
+              'relative h-14 w-10 shrink-0 overflow-hidden rounded-lg bg-surface-2 transition-[box-shadow,opacity] duration-150',
               on
                 ? 'ring-2 ring-accent'
                 : i === current
-                  ? 'ring-1 ring-fg/60'
-                  : 'opacity-70 hover:opacity-100',
+                  ? 'ring-2 ring-fg'
+                  : 'opacity-60 hover:opacity-100',
             )}
           >
             {assets[c.assetId] && (
