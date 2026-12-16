@@ -437,6 +437,16 @@ test.describe('preview idle cost', () => {
     page,
   }) => {
     await mockApi(page, makeProject())
+    // Native WebKit media may bypass request routing. Hold its input at the setter.
+    await page.addInitScript(() => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!
+      Object.defineProperty(HTMLVideoElement.prototype, 'src', {
+        ...desc,
+        set(this: HTMLVideoElement, url: string) {
+          if (!url.includes('/api/assets/a1/proxy')) desc.set?.call(this, url)
+        },
+      })
+    })
     // The proxy never answers: the paused frame stays inexact (as during a slow seek decode).
     await page.route(/\/api\/assets\/a1\/proxy/, () => undefined)
     await page.goto(`/p/${PROJECT_ID}`)
