@@ -291,8 +291,18 @@ export function retimeShots(
   return changed
 }
 
-/** Shortest shot when every shot must fit a short reel. */
+/** Shortest shot when every shot must fit a short reel and there is room to choose. */
 const MIN_FIT_SHOT: Us = 250_000
+
+/**
+ * The shortest a shot may get for `n` of them to fit in `target`. Many photos in a few
+ * seconds flash by, but they are all there; two frames is where that stops.
+ */
+const shortestFor = (p: Project, target: Us, n: number): Us =>
+  Math.max(
+    2 * minClipDuration(p.settings.fps),
+    Math.min(MIN_FIT_SHOT, Math.floor((target / Math.max(1, n)) * 0.6)),
+  )
 
 /** The beats of a song in its own time, for a song whose asset does not carry them yet. */
 export interface SongBeats {
@@ -410,8 +420,8 @@ export function fitShotsTo(
   assets: StyleAssets,
   opts: { fill?: boolean; song?: SongBeats } = {},
 ): boolean {
-  const min = Math.max(MIN_FIT_SHOT, minClipDuration(p.settings.fps))
   const n = mainClips(p).length
+  const min = shortestFor(p, target, n)
   if (!n || target < min) return false
   const before = reelLength(p)
   const shrink = (goal: Us) => {
@@ -467,7 +477,7 @@ export function settleLength(
   assets: StyleAssets,
   pinned: ReadonlySet<string> = new Set(),
 ): boolean {
-  const min = Math.max(MIN_FIT_SHOT, minClipDuration(p.settings.fps))
+  const min = shortestFor(p, target, mainClips(p).length)
   const missing = () => target - reelLength(p)
   const resize = (c: MediaClip, want: Us): void => {
     const to = Math.max(Math.min(min, c.duration), Math.round(want))

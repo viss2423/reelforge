@@ -17,7 +17,9 @@ import {
   looksIntegrated,
   nominalRamGb,
   parseLlamaDevices,
+  parseNvidiaLoad,
   pickLlmDevice,
+  takenGpus,
   recommendLlmModel,
   activeModelWasAuto,
   vendorOf,
@@ -284,6 +286,22 @@ describe('LLM offload device', () => {
     expect(pickLlmDevice(two, Q4_4B_MTP, 32 * GiB).device).toBe('Vulkan1')
   })
 
+  it('a card another program has filled is passed over, and used again when it is free', () => {
+    const gpus = parseLlamaDevices(DEV_HOST)
+    const nvidia = gpus.find((g) => g.vendor === 'nvidia')!
+    const load = (free: number) => parseNvidiaLoad(`${nvidia.name}, ${free}, 100\r\nnonsense\r\n`)
+    const pick = (free: number) =>
+      pickLlmDevice(gpus, Q4_4B_MTP, DEV_RAM, takenGpus(gpus, load(free), Q4_4B_MTP))
+    expect(pick(2697).device).not.toBe(nvidia.id)
+    expect(pick(2697).gpu?.integrated).toBe(true)
+    expect(pick(2697).reason).toMatch(/in use by another program/)
+    expect(pick(7181).device).toBe(nvidia.id)
+    // No driver tool (AMD, Intel): nothing is known to be taken.
+    expect(takenGpus(gpus, [], Q4_4B_MTP).size).toBe(0)
+    const all = new Set(gpus.map((g) => g.id))
+    expect(pickLlmDevice(gpus, Q4_4B_MTP, DEV_RAM, all)).toMatchObject({ backend: 'cpu' })
+  })
+
   it('a discrete card too small for the model leaves it to the iGPU', () => {
     const gpus = [
       gpu({ id: 'Vulkan0', name: 'NVIDIA GeForce MX450', totalMiB: 1994 }),
@@ -326,7 +344,9 @@ describe('LLM offload device', () => {
       device: undefined,
       backend: 'default',
     })
-    expect(await llmDeviceFor(base, list, DEV_RAM)).toMatchObject({ device: 'Vulkan0' })
+    expect(await llmDeviceFor(base, list, DEV_RAM, undefined, async () => [])).toMatchObject({
+      device: 'Vulkan0',
+    })
   })
 })
 

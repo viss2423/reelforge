@@ -116,14 +116,18 @@ export const describePlaced = (r: TextPlaced, at: 'start' | 'end'): string =>
 
 /**
  * The texts a request about "the text" / "the title" means: those whose words contain
- * `query` (any text when empty). Throws when the reel has none.
+ * `query` (any text when empty), or that `query` lists ("title one, title two"). Throws when
+ * the reel has none.
  */
 export function textsMatching(p: Project, query?: string): TextClip[] {
   const all = textClips(p)
   if (!all.length) throw new OpError('no_text', 'There is no text on the reel yet')
   const q = query?.trim().toLowerCase()
   if (!q) return all
-  const hits = all.filter((c) => c.text.toLowerCase().includes(q))
+  const says = all.filter((c) => c.text.toLowerCase().includes(q))
+  const hits = says.length
+    ? says
+    : all.filter((c) => c.text.trim().length > 2 && q.includes(c.text.trim().toLowerCase()))
   if (!hits.length) throw new OpError('no_text', `No text says “${query}”`)
   return hits
 }
@@ -201,11 +205,15 @@ export function deleteTexts(p: Project, clips: readonly TextClip[]): string[] {
   return clips.map((c) => `Removed the text “${c.text}”`)
 }
 
+/** A text on screen for less cannot be read: it is not kept by shrinking it. */
+const MIN_SHARE: Us = 500_000
+
 /**
  * After the picture changed length (`before` = the old end): texts and stickers that end
  * past the new end follow it. One that ended at the old end (an end card) moves to stay at
  * the end; the others are trimmed, or moved inside when they would start after the end.
- * Returns how many clips changed.
+ * When that would lose one, they all keep their share of the shorter reel instead: nobody asked
+ * for a text to go. Returns how many clips changed.
  */
 export function fitOverlaysToReel(p: Project, before: Us): number {
   const length = reelLength(p)
@@ -214,6 +222,7 @@ export function fitOverlaysToReel(p: Project, before: Us): number {
   let n = 0
   for (const t of p.tracks) {
     if ((t.kind !== 'text' && t.kind !== 'overlay') || t.locked) continue
+    const all = t.clips.map((c) => ({ clip: c, start: c.start, duration: c.duration }))
     const moved = new Set<string>()
     const cards: typeof t.clips = []
     for (const c of t.clips) {
@@ -249,7 +258,7 @@ export function fitOverlaysToReel(p: Project, before: Us): number {
       moved.add(c.id)
     }
     if (gone.size) t.clips = t.clips.filter((c) => !gone.has(c.id))
-    if (!moved.size) continue
+    if (!moved.size && !gone.size) continue
     // A moved end card may still land on a clip already there: the end card wins, the
     // other clip keeps the part before it (or goes when nothing is left).
     for (const card of t.clips.filter((c) => moved.has(c.id))) {
@@ -262,6 +271,18 @@ export function fitOverlaysToReel(p: Project, before: Us): number {
       })
     }
     t.clips.sort((a, b) => a.start - b.start)
+    const share = length / before
+    const readable = all.every(
+      (c) =>
+        (c.clip.type === 'text' || c.clip.type === 'sticker') && c.duration * share >= MIN_SHARE,
+    )
+    if (t.clips.length < all.length && share < 1 && readable) {
+      for (const c of all) {
+        c.clip.start = Math.round(c.start * share)
+        c.clip.duration = Math.round((c.start + c.duration) * share) - c.clip.start
+      }
+      t.clips = all.map((c) => c.clip)
+    }
   }
   return n
 }

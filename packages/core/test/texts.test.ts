@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
   deleteClips,
+  editText,
   fitOverlaysToReel,
   insertStickerClip,
   insertTextClip,
   keepToPicture,
   placeHookText,
   putText,
+  reelLength,
   placeTexts,
   scaleTexts,
   sec,
   textClips,
+  textsMatching,
   trimClip,
   trimShot,
   trimToPicture,
@@ -63,14 +66,15 @@ describe('texts by request', () => {
     expect(c.transform.y.value).toBe(480)
   })
 
-  it('an end card follows the end when the picture gets shorter; other texts are trimmed', () => {
+  it('an end card follows the end when the picture gets shorter; no other text is lost', () => {
     const { p, clips, assets } = projectWithMain([sec(2), sec(2), sec(2), sec(2)])
     insertTextClip(p, { at: sec(3), duration: sec(2), text: 'middle' })
     putText(p, { text: 'The end', at: 'end' })
     keepToPicture(p, assets, () => deleteClips(p, [clips[3]!.id, clips[2]!.id]))
-    // The end card keeps its 3 s at the new end; the text it lands on keeps what is before it.
+    // Half the reel: the 3 s card would cover the other text, so both keep their share.
     expect(textClips(p).map((c) => [c.text, c.start, c.duration])).toEqual([
-      ['The end', sec(1), sec(3)],
+      ['middle', sec(1.5), sec(1)],
+      ['The end', sec(2.5), sec(1.5)],
     ])
     expect(validateProject(p)).toEqual([])
     for (const c of textClips(p)) expect(c.start + c.duration).toBeLessThanOrEqual(sec(4))
@@ -81,9 +85,11 @@ describe('texts by request', () => {
     putText(p, { text: 'Day 1', at: 'start' })
     putText(p, { text: 'Subscribe', at: 'end' })
     keepToPicture(p, assets, () => deleteClips(p, [clips[2]!.id, clips[1]!.id]))
-    // 3 s left: no room after a 3 s title, so the card takes the end and the title keeps
-    // what is before it.
-    expect(textClips(p).map((c) => c.text)).toEqual(['Subscribe'])
+    // 3 s left: no room after a 3 s title, so both get shorter.
+    expect(textClips(p).map((c) => [c.text, c.start, c.duration])).toEqual([
+      ['Day 1', 0, sec(1)],
+      ['Subscribe', sec(2), sec(1)],
+    ])
 
     const b = projectWithMain([sec(4), sec(4), sec(4)])
     putText(b.p, { text: 'Day 1', at: 'start' })
@@ -131,5 +137,36 @@ describe('texts by request', () => {
     expect(validateProject(p)).toEqual([])
     const stickers = p.tracks.flatMap((t) => t.clips).filter((c) => c.type === 'sticker')
     for (const s of stickers) expect(s.start + s.duration).toBeLessThanOrEqual(2_500_000)
+  })
+
+  it('a list of the texts on the reel means those texts', () => {
+    const { p } = projectWithMain([sec(8)])
+    insertTextClip(p, { at: 0, duration: sec(2), text: 'too much going on' })
+    insertTextClip(p, { at: sec(4), duration: sec(2), text: 'everyone is busy' })
+    const both = 'too much going on, everyone is busy, share'
+    expect(textsMatching(p, both)).toHaveLength(2)
+    editText(p, 'adopt me', both)
+    expect(textClips(p).map((c) => c.text)).toEqual(['adopt me', 'everyone is busy'])
+    expect(() => textsMatching(p, 'something else')).toThrow('No text says')
+  })
+
+  it('a shorter reel keeps every text', () => {
+    const { p, clips, assets } = projectWithMain(Array.from({ length: 10 }, () => sec(1.5)))
+    const at = [
+      [0, 1.8],
+      [5.5, 1],
+      [11.1, 1.8],
+      [13.2, 1.8],
+    ] as const
+    for (const [from, long] of at)
+      insertTextClip(p, { at: sec(from), duration: sec(long), text: `at ${from}` })
+    keepToPicture(p, assets, () => {
+      for (const c of clips) trimShot(p, c.id, 0.87, assets)
+    })
+    expect(textClips(p).map((c) => c.text)).toEqual(at.map(([from]) => `at ${from}`))
+    expect(onScreenTogether(p)).toEqual([])
+    const last = textClips(p).at(-1)!
+    expect(last.start + last.duration).toBeLessThanOrEqual(reelLength(p))
+    expect(validateProject(p)).toEqual([])
   })
 })

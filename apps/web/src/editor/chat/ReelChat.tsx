@@ -5,7 +5,8 @@
  *
  * This is the app's one AI: in AI mode it is the whole editor under the preview, in Pro mode
  * the AI tool opens it. The composer is always at the bottom, under a row of shortcuts (Auto
- * edit, Length, Music, Captions, Tools) that do the usual things without typing. Clips
+ * edit, Length, Music, Captions, Tools) that do the usual things without typing; ideas fill
+ * the room above until the conversation starts. Clips
  * nobody edited yet start with the Auto edit card. A reply that needs an answer (which text?
  * what should it say?) or did nothing offers one-tap chips of its own, and the tool that
  * does the job when chat can't ("Open Stickers").
@@ -170,7 +171,7 @@ function Turn({
   if (m.role === 'user')
     return (
       <li className="flex justify-end" data-testid="chat-user">
-        <p className="max-w-[85%] rounded-2xl rounded-br-md bg-surface-3 px-3.5 py-2 text-fg [overflow-wrap:anywhere]">
+        <p className="max-w-[85%] rounded-3xl rounded-br-md bg-accent px-4 py-2.5 text-accent-fg [overflow-wrap:anywhere]">
           {m.text}
         </p>
       </li>
@@ -251,7 +252,7 @@ function Start({ project }: { project: Project | null }) {
   if (!project || mainMediaClips(project).length === 0)
     return (
       <li className="flex flex-col items-start gap-3 py-1">
-        <p className="text-headline">Add your photos and videos</p>
+        <p className="text-title">Add your photos and videos</p>
         <Button
           variant="primary"
           icon={<Plus size={18} />}
@@ -264,13 +265,13 @@ function Start({ project }: { project: Project | null }) {
     )
   if (isUnedited(project) && !running)
     return (
-      <li className="py-1">
+      <li className="py-1" data-testid="chat-first-edit">
         <AutoEditCard />
       </li>
     )
   return (
     <li className="py-1">
-      <p className="text-headline">What should change?</p>
+      <p className="text-title">What should change?</p>
     </li>
   )
 }
@@ -297,7 +298,7 @@ function Shortcut({
       data-testid={`chat-tool-${label.toLowerCase().replaceAll(' ', '-')}`}
       className={cn(
         'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-small font-medium transition-colors duration-100 disabled:opacity-50',
-        open ? 'bg-accent-soft text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+        open ? 'bg-accent text-accent-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
       )}
     >
       {label}
@@ -320,10 +321,10 @@ function TrayBox({
       role="group"
       aria-label={label}
       data-testid="chat-tray"
-      className="panels-enter relative mx-3 max-h-[60dvh] overflow-y-auto rounded-2xl bg-surface p-3 shadow-card ring-1 ring-line"
+      className="panels-enter relative mx-3 max-h-[60dvh] overflow-y-auto rounded-card bg-surface-2 p-4 [&_[role=radiogroup]]:bg-surface-3"
     >
       <div className="mb-1 flex h-8 items-center justify-between">
-        <h3 className="font-medium">{label}</h3>
+        <h3 className="font-display text-headline">{label}</h3>
         <button
           type="button"
           aria-label="Close"
@@ -477,6 +478,18 @@ export function ReelChat() {
         aria-live="polite"
       >
         {fresh && status !== 'loading' && <Start project={project} />}
+        {fresh && status !== 'loading' && media > 0 && project && !isUnedited(project) && (
+          <li>
+            <Chips
+              chips={suggestions.slice(0, 4)}
+              onChip={chip}
+              disabled={busy}
+              testId="chat-suggestion"
+              className="flex-wrap"
+              label="Suggestions"
+            />
+          </li>
+        )}
         {messages.map((m) => (
           <Turn
             key={m.id}
@@ -502,8 +515,8 @@ export function ReelChat() {
             <LengthTray project={project} onApply={(s) => send(`make it ${s} seconds`)} />
           </TrayBox>
         )}
-        {/* Ideas until the conversation starts, and for whatever is selected. */}
-        {!tray && media > 0 && (fresh || selected) && project && !isUnedited(project) && (
+        {/* Ideas for whatever is selected; before the first message they are above. */}
+        {!tray && media > 0 && !fresh && selected && project && !isUnedited(project) && (
           <Chips
             chips={suggestions}
             onChip={chip}
@@ -538,16 +551,19 @@ export function ReelChat() {
           />
           <Shortcut label="Tools" onClick={() => openPanel(ROOT_PANEL.ai)} />
         </div>
-        <form onSubmit={submit} className="flex items-end gap-2 px-3">
+        <form
+          onSubmit={submit}
+          className="mx-3 flex items-end gap-1 rounded-[28px] bg-surface-2 p-1.5 transition-shadow duration-100 focus-within:ring-2 focus-within:ring-line-strong"
+        >
           <button
             type="button"
             aria-label="Add photos or videos"
             title="Add photos or videos"
             onClick={() => openPanel(MEDIA_PANEL)}
             data-testid="chat-add"
-            className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2 text-fg transition-colors duration-100 hover:bg-surface-3"
+            className="grid size-11 shrink-0 place-items-center rounded-full text-fg transition-colors duration-100 hover:bg-surface-3"
           >
-            <Plus size={20} strokeWidth={2} aria-hidden />
+            <Plus size={22} strokeWidth={2} aria-hidden />
           </button>
           <textarea
             ref={input}
@@ -567,7 +583,7 @@ export function ReelChat() {
             enterKeyHint="send"
             autoComplete="off"
             maxLength={MAX_MESSAGE}
-            className="no-scrollbar min-h-11 min-w-0 flex-1 resize-none rounded-[22px] bg-surface-2 px-4 py-2.5 leading-6 text-fg outline-none transition-shadow duration-100 placeholder:text-subtle focus:ring-2 focus:ring-accent-line"
+            className="no-scrollbar min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 leading-6 text-fg outline-none placeholder:text-muted"
           />
           {busy && !saving ? (
             <button

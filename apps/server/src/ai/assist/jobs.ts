@@ -40,9 +40,13 @@ export const DirectPayloadSchema = z.object({
   captionStyles: Names,
 })
 
-/** Longest wait for the model to load, then to write its plan (a slow laptop needs both). */
+/**
+ * Longest wait for the model to load, then to write its plan. Seconds on a free computer; with
+ * the graphics card taken by another program a long request takes over a minute, and a late
+ * edit beats none (the chat has a Stop button).
+ */
 const LOAD_MS = 45_000
-const PLAN_MS = 60_000
+const PLAN_MS = 150_000
 
 export const TranslatePayloadSchema = z.object({
   phrases: z.array(z.string().max(400)).min(1).max(2000),

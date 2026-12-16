@@ -29,7 +29,7 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
       {compact && !ai && !chatting && (
         <Button
           size="sm"
-          variant="primary"
+          variant="secondary"
           icon={<MessagesSquare size={16} />}
           onClick={() => openReelChat()}
           data-testid="autoedit-chat"
@@ -69,7 +69,7 @@ export function AutoEditResultBar() {
   if (!session || !projectId || dismissed.has(projectId)) return null
   return (
     <div
-      className="flex items-center gap-2 border-b border-line bg-surface px-3 py-1.5"
+      className="mx-3 flex min-h-11 items-center gap-1 rounded-full bg-surface py-1 pr-1.5 pl-4"
       role="status"
       data-testid="autoedit-result"
     >
@@ -77,6 +77,14 @@ export function AutoEditResultBar() {
       <span className="min-w-0 flex-1 truncate text-small font-medium">
         <span data-testid="autoedit-style">{vibeById(session.result.style).label}</span>
         <span className="max-sm:sr-only"> edit is ready</span>
+        {session.result.music && (
+          <span className="text-muted">
+            {' · '}
+            {session.result.music.addWhenPosting
+              ? `cut to ${session.result.music.title}, add it in Instagram`
+              : session.result.music.title}
+          </span>
+        )}
       </span>
       <Button
         size="sm"

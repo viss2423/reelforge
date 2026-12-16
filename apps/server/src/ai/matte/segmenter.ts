@@ -7,6 +7,7 @@ import os from 'node:os'
 import * as ort from 'onnxruntime-node'
 import { clamp01InPlace, resizePlane, rgbToTensor, sigmoidInPlace } from './image.ts'
 import { inputSize, type MatteModelSpec } from './models.ts'
+import { createSession, type Session } from '../session.ts'
 
 export type MatteProvider = 'cpu' | 'dml'
 
@@ -14,15 +15,15 @@ export type MatteProvider = 'cpu' | 'dml'
 export const SESSION_IDLE_MS = 60_000
 
 interface Entry {
-  session: Promise<ort.InferenceSession>
+  session: Promise<Session>
   users: number
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
 const sessions = new Map<string, Entry>()
 
-const createSession = (file: string, provider: MatteProvider): Promise<ort.InferenceSession> =>
-  ort.InferenceSession.create(file, {
+const loadModel = (file: string, provider: MatteProvider): Promise<Session> =>
+  createSession(file, {
     executionProviders: [provider],
     graphOptimizationLevel: 'all',
     // Leave cores for the FFmpeg decode/encode around us and for the editor.
@@ -34,11 +35,11 @@ const createSession = (file: string, provider: MatteProvider): Promise<ort.Infer
       : {}),
   })
 
-const acquire = (file: string, provider: MatteProvider): Promise<ort.InferenceSession> => {
+const acquire = (file: string, provider: MatteProvider): Promise<Session> => {
   const key = `${provider}\0${file}`
   let e = sessions.get(key)
   if (!e) {
-    const session = createSession(file, provider)
+    const session = loadModel(file, provider)
     e = { session, users: 0, timer: undefined }
     sessions.set(key, e)
     // A failed creation must not poison the cache.
@@ -83,7 +84,7 @@ export class Segmenter {
   readonly spec: MatteModelSpec
   readonly provider: MatteProvider
   readonly #file: string
-  readonly #session: ort.InferenceSession
+  readonly #session: Session
   readonly #idleMs: number
   #closed = false
   #inW = 0
@@ -94,7 +95,7 @@ export class Segmenter {
   private constructor(
     spec: MatteModelSpec,
     file: string,
-    session: ort.InferenceSession,
+    session: Session,
     provider: MatteProvider,
     idleMs: number,
   ) {

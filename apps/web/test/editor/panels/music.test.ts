@@ -1,4 +1,5 @@
 import {
+  loopBeats,
   PackManifest,
   sec,
   type Asset,
@@ -19,7 +20,6 @@ import {
 import {
   findSimilarFreeTrack,
   freshness,
-  loopGrid,
   matchCutsToSound,
   postingName,
   soundProfile,
@@ -284,11 +284,11 @@ describe('trending sounds', () => {
 
   it('loops the 30 s beat grid over a longer reel', () => {
     const g = { beats: [0, 10_000_000, 20_000_000], downbeats: [0], duration: 30_000_000 }
-    expect(loopGrid(g, 65_000_000)).toEqual({
+    expect(loopBeats(g, 65_000_000)).toEqual({
       beats: [0, 10_000_000, 20_000_000, 30_000_000, 40_000_000, 50_000_000, 60_000_000],
       downbeats: [0, 30_000_000, 60_000_000],
     })
-    expect(loopGrid({ ...g, duration: 0 }, 10)).toEqual({ beats: [], downbeats: [] })
+    expect(loopBeats({ ...g, duration: 0 }, 10)).toEqual({ beats: [], downbeats: [] })
   })
 
   it('Match cuts re-times main-track cuts to the sound in one undo step', () => {

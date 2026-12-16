@@ -1,8 +1,9 @@
 /**
- * Home → "Auto edit" as a two-step wizard: 1 pick clips → 2 length + style →
- * Go. ReelForge creates the project, uploads in the background and the editor runs Auto
- * edit as soon as the clips have landed. Opened with `?autoedit=1&topic=…&vibe=…` from the
- * trends screen.
+ * A new reel in two steps: 1 pick clips → 2 who edits (AI or you, in Pro), length, style and
+ * song → Go. ReelForge creates the project, uploads in the background and the editor starts
+ * as soon as the clips have landed: the AI makes the whole edit, Pro gets every clip on the
+ * song's beat to work on. Opened with `?autoedit=1&topic=…&vibe=…` from the trends screen,
+ * which also hands over the song that was tapped.
  */
 import type { Asset, MusicMood } from '@reelforge/core'
 import {
@@ -24,7 +25,10 @@ import { Button } from '@/components/Button.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
 import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
+import { SegmentedControl } from '@/components/SegmentedControl.tsx'
+import { setEditorMode, type EditorMode } from '@/editor/mode.ts'
 import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
+import { songName, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
 import { cn } from '@/lib/cn.ts'
@@ -36,7 +40,14 @@ import { newProjectName } from './useImport.ts'
 export interface AutoEditPrefill {
   topic?: string
   vibe?: string
+  /** The trending song to make it to. */
+  song?: Omit<ReelSong, 'use'>
 }
+
+const EDITORS = [
+  { value: 'ai', label: 'AI' },
+  { value: 'pro', label: 'Pro' },
+] as const
 
 type Step = 1 | 2
 
@@ -62,11 +73,20 @@ export function AutoEditSheet({
   const [mood, setMood] = useState<string>('')
   const [startFrom, setStartFrom] = useState<'drop' | 'start'>('drop')
   const [beatSync, setBeatSync] = useState(true)
+  const [by, setBy] = useState<EditorMode>('ai')
+  const [song, setSong] = useState(prefill?.song)
+  const [songUse, setSongUse] = useState<ReelSong['use']>('similar')
 
   // Loads the model while the clips are picked and uploaded.
   useEffect(() => {
     if (open) void api.warmAi()
   }, [open])
+  const footage = clips.some((c) =>
+    c instanceof File ? c.type.startsWith('video/') : c.kind === 'video',
+  )
+  useEffect(() => {
+    if (footage) void api.warmAi(true)
+  }, [footage])
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])
@@ -81,6 +101,8 @@ export function AutoEditSheet({
       queueAutoEdit(project.id, {
         target,
         vibe,
+        by,
+        ...(song && !music ? { song: { ...song, use: songUse } } : {}),
         ...(topic.trim() ? { topic: topic.trim() } : {}),
         music: {
           ...(!music && MOOD_OPTIONS.some((m) => m.value === mood)
@@ -90,6 +112,9 @@ export function AutoEditSheet({
           beatSync,
         },
       })
+      setEditorMode(by)
+      if (song && !music && songUse === 'song')
+        void navigator.clipboard?.writeText(songName(song)).catch(() => undefined)
       // Clips first (pick order = main track order), then the song onto the audio track.
       enqueueUploads(music ? [...clips, music] : clips, {
         projectId: project.id,
@@ -107,7 +132,7 @@ export function AutoEditSheet({
     <AdaptiveModal
       open={open}
       onClose={onClose}
-      title="Auto edit"
+      title="New reel"
       locked={create.isPending}
       footer={
         <Button
@@ -120,11 +145,22 @@ export function AutoEditSheet({
           onClick={() => void start()}
           data-testid="autoedit-start"
         >
-          {n ? `Auto edit ${n} clip${n === 1 ? '' : 's'}` : 'Pick clips first'}
+          {n
+            ? `${by === 'ai' ? 'Make my reel' : 'Open in Pro'} · ${n} clip${n === 1 ? '' : 's'}`
+            : 'Pick clips first'}
         </Button>
       }
     >
       <div className="flex flex-col gap-5">
+        {song && !music && (
+          <SongChoice
+            song={song}
+            use={songUse}
+            onUse={setSongUse}
+            onFile={setMusic}
+            onRemove={() => setSong(undefined)}
+          />
+        )}
         <Steps step={step} clips={n} onStep={setStep} />
 
         {step === 1 ? (
@@ -169,22 +205,33 @@ export function AutoEditSheet({
         ) : (
           <div className="flex flex-col gap-5">
             <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-overline text-muted">Who edits</legend>
+              <SegmentedControl label="Who edits" options={EDITORS} value={by} onChange={setBy} />
+              <p className="text-small text-muted">
+                {by === 'ai'
+                  ? 'The whole edit is made for you. Change it by chatting.'
+                  : 'Every clip on the beat, then the timeline is yours.'}
+              </p>
+            </fieldset>
+            <fieldset className="flex flex-col gap-2">
               <legend className="mb-2 text-overline text-muted">Length</legend>
               <LengthPicker value={target} onChange={setTarget} />
             </fieldset>
-            <fieldset className="flex flex-col gap-2">
-              <legend className="mb-2 text-overline text-muted">Style</legend>
-              <TileGroup
-                label="Style"
-                className="grid-cols-2"
-                options={VIBES.map((v) => ({ value: v.id, label: v.label }))}
-                value={vibe}
-                onChange={setVibe}
-              />
-              <p className="text-small text-muted" data-testid="autoedit-style-blurb">
-                {vibeById(vibe).blurb}
-              </p>
-            </fieldset>
+            {by === 'ai' && (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-2 text-overline text-muted">Style</legend>
+                <TileGroup
+                  label="Style"
+                  className="grid-cols-2"
+                  options={VIBES.map((v) => ({ value: v.id, label: v.label }))}
+                  value={vibe}
+                  onChange={setVibe}
+                />
+                <p className="text-small text-muted" data-testid="autoedit-style-blurb">
+                  {vibeById(vibe).blurb}
+                </p>
+              </fieldset>
+            )}
 
             <div className="rounded-xl bg-surface-2">
               <button
@@ -197,7 +244,7 @@ export function AutoEditSheet({
                   <span className="font-medium">Song & topic</span>
                   <span className="text-muted">
                     {' · '}
-                    {[music ? music.name : 'Auto music', topic.trim() || null]
+                    {[music ? music.name : song ? song.title : 'Auto music', topic.trim() || null]
                       .filter(Boolean)
                       .join(' · ')}
                   </span>
@@ -246,7 +293,7 @@ export function AutoEditSheet({
                       className="h-11 rounded-xl border border-transparent bg-surface px-3 text-body font-normal outline-none focus:border-accent dark:bg-surface-3"
                     />
                   </label>
-                  {!music && (
+                  {!music && !song && (
                     <label className="flex flex-col gap-1.5 text-small font-medium">
                       Music mood
                       <select
@@ -293,6 +340,83 @@ export function AutoEditSheet({
         )}
       </div>
     </AdaptiveModal>
+  )
+}
+
+const SONG_USES = [
+  { value: 'similar', label: 'A song like it' },
+  { value: 'song', label: 'This exact song' },
+] as const
+
+/**
+ * The trending song the reel is for. Chart songs are licensed inside Instagram, so either a
+ * free one like it plays in the reel, or the cuts follow the real one and it is added there.
+ */
+function SongChoice({
+  song,
+  use,
+  onUse,
+  onFile,
+  onRemove,
+}: {
+  song: Omit<ReelSong, 'use'>
+  use: ReelSong['use']
+  onUse: (u: ReelSong['use']) => void
+  onFile: (f: File | null) => void
+  onRemove: () => void
+}) {
+  return (
+    <section
+      aria-label="Song"
+      data-testid="autoedit-song"
+      className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-3"
+    >
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden
+          className="grid size-11 shrink-0 place-items-center rounded-xl bg-surface-3"
+        >
+          <Music size={18} strokeWidth={1.75} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">{song.title}</span>
+          <span className="block truncate text-small text-muted">
+            {[song.artist, song.bpm && `${Math.round(song.bpm)} BPM`].filter(Boolean).join(' · ')}
+          </span>
+        </span>
+        <button
+          type="button"
+          aria-label="No trending song"
+          onClick={onRemove}
+          className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:text-fg"
+        >
+          <X size={18} aria-hidden />
+        </button>
+      </div>
+      <SegmentedControl
+        label="How to use the song"
+        options={SONG_USES}
+        value={use}
+        onChange={onUse}
+        className="bg-surface-3"
+      />
+      <div className="flex items-center gap-3 text-small text-muted">
+        <p className="min-w-0 flex-1">
+          {use === 'similar'
+            ? 'A free song in the same style plays in your reel.'
+            : 'Your cuts follow its beat. No sound here: add the song in Instagram.'}
+        </p>
+        <FileButton
+          testId="autoedit-song-file"
+          accept="audio/*"
+          multiple={false}
+          onFiles={(f) => onFile(f[0] ?? null)}
+          className="pressable h-9 shrink-0 rounded-full bg-surface-3 px-3 text-small font-medium text-fg"
+        >
+          I have the file
+        </FileButton>
+      </div>
+    </section>
   )
 }
 
@@ -404,10 +528,10 @@ function TileGroup({
               onChange(o.value)
             }}
             className={cn(
-              'relative flex items-center gap-3 rounded-xl px-4 text-left font-medium transition-[background-color,box-shadow] duration-150',
+              'relative flex items-center gap-3 rounded-full px-5 text-left font-medium transition-[background-color,box-shadow] duration-150',
               'min-h-11',
               checked
-                ? 'bg-accent-soft text-fg ring-1 ring-accent'
+                ? 'bg-accent text-accent-fg ring-1 ring-transparent'
                 : 'bg-surface-2 text-fg ring-1 ring-transparent hover:bg-surface-3',
             )}
           >
