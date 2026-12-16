@@ -1,10 +1,7 @@
 @import 'tailwindcss';
 
 /*
- * ReelForge design system v4, "black and white, and your pictures": the controls have no
- * colour of their own (white on black, black on paper), big round shapes and few of them, a
- * grotesque with character for headings. The one colour, Signal (a camera's red-orange), is
- * never a fill: it marks what is selected, live or tapped text.
+ * ReelForge uses warm paper and charcoal surfaces, compact controls and a signal accent for focus and selection.
  *
  * Components only use the semantic Tailwind names below (bg-surface, text-fg, text-muted,
  * border-line, bg-accent, text-accent …); the raw values switch with [data-theme].
@@ -15,6 +12,7 @@
  * - No infinite animations other than spinners, progress and skeletons.
  * - No coloured shadows or glows.
  */
+@custom-variant short-wide (@media (min-width: 640px) and (max-height: 540px));
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 /* Inter Variable (OFL-1.1, see /fonts/Inter-OFL.txt), self-hosted so the PWA works offline. */
@@ -129,7 +127,7 @@
   --color-danger-fill: var(--rf-danger-fill);
   --color-info: var(--rf-info);
   --color-scrim: var(--rf-scrim);
-  --color-preview: #000000;
+  --color-preview: #101110;
   /* Timeline track tints (data, not chrome). */
   --color-track-video: var(--rf-track-video);
   --color-track-audio: var(--rf-track-audio);
@@ -156,11 +154,11 @@
     'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   /* Type scale: display / title / headline / body / small / label / overline. */
-  --text-display: 38px;
-  --text-display--line-height: 42px;
+  --text-display: clamp(30px, 4vw, 40px);
+  --text-display--line-height: 1.1;
   --text-display--letter-spacing: -0.035em;
   --text-display--font-weight: 700;
-  --text-title: 24px;
+  --text-title: 22px;
   --text-title--line-height: 28px;
   --text-title--letter-spacing: -0.025em;
   --text-title--font-weight: 700;
@@ -179,19 +177,16 @@
   --text-overline--line-height: 16px;
   --text-overline--font-weight: 600;
 
-  /*
-   * Radii: 4 clips · 10 inputs · 16 tiles · 24 cards/groups · 32 sheets/dialogs
-   * (rounded-sheet). Buttons and chips are fully round.
-   */
+  /* Compact controls, larger radii for sheets. */
   --radius-xs: 2px;
   --radius-sm: 4px;
-  --radius-md: 10px;
+  --radius-md: 8px;
   --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xl: 12px;
   --radius-2xl: 20px;
   --radius-3xl: 28px;
-  --radius-card: 24px;
-  --radius-sheet: 32px;
+  --radius-card: 14px;
+  --radius-sheet: 22px;
 
   /* Motion: 100 press · 160 fade/toggle · 220 panel in · 180 out. */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -232,18 +227,18 @@
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
-  --rf-canvas: #000000;
-  --rf-surface: #121212;
-  --rf-surface-2: #1d1d1d;
-  --rf-surface-3: #2b2b2b;
-  --rf-line: #242424;
-  --rf-line-strong: #3d3d3d;
+  --rf-canvas: #101110;
+  --rf-surface: #1a1b19;
+  --rf-surface-2: #252624;
+  --rf-surface-3: #30312e;
+  --rf-line: #30312d;
+  --rf-line-strong: #494a45;
   --rf-fg: #ffffff;
-  --rf-muted: #a6a6a6;
-  --rf-subtle: #7a7a7a;
+  --rf-muted: #b5b5ad;
+  --rf-subtle: #95958d;
   --rf-accent: #ffffff;
   --rf-accent-hover: #dedede;
-  --rf-accent-fg: #0a0a0a;
+  --rf-accent-fg: #20211e;
   --rf-accent-text: #ff6a45;
   --rf-accent-line: #ff6a45;
   --rf-accent-soft: rgb(255 255 255 / 0.14);
@@ -268,16 +263,16 @@
 
 [data-theme='light'] {
   color-scheme: light;
-  --rf-canvas: #ffffff;
-  --rf-surface: #f4f4f2;
-  --rf-surface-2: #eaeae7;
-  --rf-surface-3: #dededa;
-  --rf-line: #e6e6e3;
-  --rf-line-strong: #cdcdc8;
-  --rf-fg: #0a0a0a;
-  --rf-muted: #575753;
-  --rf-subtle: #82827d;
-  --rf-accent: #0a0a0a;
+  --rf-canvas: #faf9f6;
+  --rf-surface: #efeee9;
+  --rf-surface-2: #e8e7e0;
+  --rf-surface-3: #dfded6;
+  --rf-line: #dfded6;
+  --rf-line-strong: #c6c5bd;
+  --rf-fg: #20211e;
+  --rf-muted: #55554e;
+  --rf-subtle: #75756d;
+  --rf-accent: #20211e;
   --rf-accent-hover: #2e2e2e;
   --rf-accent-fg: #ffffff;
   --rf-accent-text: #c2330c;

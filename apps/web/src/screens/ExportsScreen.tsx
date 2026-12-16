@@ -1,5 +1,5 @@
 import type { Job } from '@reelforge/core'
-import { ChevronDown, CircleAlert, CloudOff, Film } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, CircleAlert, CloudOff, Film } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -25,7 +25,7 @@ export function ExportsScreen() {
 
   return (
     <AppFrame title="Exports">
-      <div className="mx-auto mt-2 max-w-2xl">
+      <div className="mx-auto mt-2 max-w-3xl">
         {jobs.isPending ? (
           <div className="flex flex-col gap-3">
             {[0, 1, 2].map((i) => (
@@ -44,13 +44,13 @@ export function ExportsScreen() {
           <EmptyState
             icon={<Film size={28} />}
             title="No exports yet"
-            description="Finished reels land here, on every device."
+            description="Export a reel from the editor to watch it here or save it to this device."
             action={
               <Link
                 to="/"
-                className="pressable inline-flex h-11 items-center rounded-full bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
+                className="pressable inline-flex h-11 items-center rounded-md bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
               >
-                New project
+                Browse projects
               </Link>
             }
           />
@@ -131,7 +131,7 @@ function ExportRow({
   ].filter(Boolean)
   return (
     <li
-      className={cn('overflow-hidden rounded-card bg-surface shadow-card')}
+      className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface"
       data-status={job.status}
     >
       <button
@@ -139,14 +139,16 @@ function ExportRow({
         onClick={onToggle}
         disabled={!done}
         aria-expanded={done ? expanded : undefined}
-        className="flex w-full items-center gap-3.5 p-3 pr-4 text-left"
+        className="flex w-full items-center gap-3 p-3 text-left enabled:hover:bg-surface-2 sm:gap-4 sm:pr-4"
       >
         <Thumb project={project} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{project?.name ?? 'Deleted project'}</span>
+          <span className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">
+            {project?.name ?? 'Deleted project'}
+          </span>
           <span
             className={cn(
-              'mt-0.5 block truncate text-small tabular-nums',
+              'mt-1 block text-small tabular-nums',
               job.status === 'failed' ? 'text-danger' : 'text-muted',
             )}
           >
@@ -172,13 +174,26 @@ function ExportRow({
       {job.status === 'failed' && job.error && (
         <p className="flex gap-2 px-4 pb-3 text-small text-danger">
           <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span className="line-clamp-2">{job.error}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{job.error}</span>
         </p>
       )}
       {done && expanded && (
-        <div className="animate-rise flex flex-col gap-4 px-3 pb-4 sm:flex-row sm:items-end">
-          <ExportPlayer job={job} className="max-h-[56vh] rounded-xl sm:w-56" />
-          <ExportActions job={job} projectName={project?.name} />
+        <div className="animate-rise flex flex-col gap-4 border-t border-line p-3 sm:flex-row sm:items-center sm:gap-6 sm:p-5">
+          <ExportPlayer
+            job={job}
+            className="mx-auto max-h-[56dvh] rounded-md sm:mx-0 sm:w-56 sm:shrink-0"
+          />
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+            <ExportActions job={job} projectName={project?.name} />
+            {project && (
+              <Link
+                to={`/p/${project.id}`}
+                className="pressable inline-flex min-h-11 items-center gap-1.5 text-small font-medium text-accent-text hover:underline"
+              >
+                Open project <ArrowUpRight size={16} aria-hidden />
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </li>

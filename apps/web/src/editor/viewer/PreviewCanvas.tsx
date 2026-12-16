@@ -4,13 +4,17 @@ import { api } from '@/api/index.ts'
 import { useQueryClient } from '@tanstack/react-query'
 import { qk, usePacks } from '@/api/queries.ts'
 import type { Packs } from '@/api/schemas.ts'
+import { FileButton } from '@/components/FileButton.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
 import { packFonts } from '@/lib/packs.ts'
+import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { createPreviewEngine, type PreviewEngine } from '@/preview/index.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useEditor } from '@/state/selectors.ts'
+import { enqueueUploads } from '@/state/uploads.ts'
 import { MEDIA_PANEL } from '../layout.ts'
+import { useEditorMode } from '../mode.ts'
 import { bindPreviewEngine, startFallbackClock } from './bindEngine.ts'
 import { fitAspect } from './fit.ts'
 import { packLookups } from './packLookups.ts'
@@ -94,7 +98,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     <div ref={boxRef} className={cn('relative grid min-h-0 min-w-0 place-items-center', className)}>
       {/* The overlay sits outside the clipped box so handles stay grabbable past the edges. */}
       <div className="relative" style={{ width: css.width, height: css.height }}>
-        <div className="relative size-full overflow-hidden rounded-xl bg-preview">
+        <div className="relative size-full overflow-hidden rounded-sm bg-preview ring-1 ring-line">
           <canvas
             ref={canvasRef}
             width={1}
@@ -136,23 +140,58 @@ export function PreviewCanvas({ className }: { className?: string }) {
   )
 }
 
-/** An empty project's stage: one "Add clips" action, and Auto edit as the quiet aside. */
+/** On desktop Pro the library is already present, so go straight to the file picker. */
 function EmptyStage() {
-  const s = editorStore.getState
+  const desktop = useIsDesktop()
+  const mode = useEditorMode()
+  const projectId = useEditor((s) => s.project?.id)
+  const action =
+    'pressable inline-flex h-11 shrink-0 items-center gap-2 rounded-md bg-accent px-4 text-small font-semibold text-accent-fg hover:bg-accent-hover @max-[142px]/picture:px-2 @max-[105px]/picture:min-w-11 @max-[105px]/picture:justify-center'
+  const content = (
+    <>
+      <Plus size={19} strokeWidth={2} aria-hidden />
+      <span className="whitespace-nowrap @max-[105px]/picture:sr-only">Add clips</span>
+    </>
+  )
   return (
     <div
-      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 overflow-hidden rounded-xl bg-surface-2 p-4 text-center"
+      className="@container/picture absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 rounded-sm bg-surface-2 text-center"
       data-testid="empty-stage"
     >
-      <button
-        type="button"
-        onClick={() => s().setActivePanel(MEDIA_PANEL)}
-        data-testid="add-media"
-        className="inline-flex h-12 items-center gap-2 rounded-full bg-accent px-6 font-semibold text-accent-fg transition-colors duration-100 hover:bg-accent-hover"
+      <div
+        className="pointer-events-none absolute inset-3 text-subtle @max-[120px]/picture:hidden"
+        aria-hidden
       >
-        <Plus size={20} strokeWidth={2} aria-hidden />
-        Add clips
-      </button>
+        <span className="absolute top-0 left-0 size-3 border-t border-l" />
+        <span className="absolute top-0 right-0 size-3 border-t border-r" />
+        <span className="absolute bottom-0 left-0 size-3 border-b border-l" />
+        <span className="absolute right-0 bottom-0 size-3 border-r border-b" />
+      </div>
+      {desktop && mode === 'pro' && projectId ? (
+        <FileButton
+          label="Add clips"
+          className={action}
+          testId="stage-upload"
+          onFiles={(files) => enqueueUploads(files, { projectId, addToTimeline: true })}
+        >
+          {content}
+        </FileButton>
+      ) : (
+        <button
+          type="button"
+          onClick={() => editorStore.getState().setActivePanel(MEDIA_PANEL)}
+          data-testid="add-media"
+          className={action}
+        >
+          {content}
+        </button>
+      )}
+      <span
+        aria-hidden
+        className="absolute bottom-4 text-label font-medium text-muted tabular-nums @max-[120px]/picture:hidden"
+      >
+        9 : 16
+      </span>
     </div>
   )
 }

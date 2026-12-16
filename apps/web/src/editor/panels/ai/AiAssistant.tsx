@@ -130,12 +130,16 @@ export function AutoEditCard({ onStart }: { onStart?: () => void }) {
   const [vibe, setVibe] = useState<string>(autoEditChoice.vibe)
   const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
-    <section aria-label="Auto edit" className="flex flex-col gap-3">
+    <section
+      aria-label="Auto edit"
+      className="flex flex-col gap-3 [@media(max-height:640px)]:gap-1"
+    >
       <LengthPicker value={target} onChange={setTarget} />
       <Chips label="Style" options={VIBE_OPTIONS} value={vibe} onChange={setVibe} />
       <Button
         variant="primary"
         size="lg"
+        className="[@media(max-height:640px)]:h-11"
         block
         data-autoedit-start
         loading={running}

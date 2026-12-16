@@ -1,5 +1,21 @@
-import { Clapperboard, CloudOff } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import {
+  Clapperboard,
+  CloudOff,
+  Plus,
+  Scissors,
+  FolderOpen,
+  Import,
+  Captions,
+  AudioLines,
+  Scan,
+  Mic,
+  Search,
+  X,
+  LayoutGrid,
+  List,
+  type LucideIcon,
+} from 'lucide-react'
+import { useRef, lazy, Suspense, useEffect, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useProjects } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -18,15 +34,17 @@ import { useStartProject } from './home/useImport.ts'
 
 /** Projects shown before "Show all" (one row on wide screens). */
 const PREVIEW = 6
-const GRID = 'grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 lg:grid-cols-6'
+const GRID = 'grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-6'
 
 /** One-tap tools: pick clips, then the editor opens on that tool. */
-const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string }> = [
-  { tool: 'captions', label: 'Auto captions' },
-  { tool: 'silence', label: 'Remove silences' },
-  { tool: 'reframe', label: 'Reframe' },
-  { tool: 'voice', label: 'Clean audio' },
+const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string; icon: LucideIcon }> = [
+  { tool: 'captions', label: 'Auto captions', icon: Captions },
+  { tool: 'silence', label: 'Remove silences', icon: AudioLines },
+  { tool: 'reframe', label: 'Reframe', icon: Scan },
+  { tool: 'voice', label: 'Clean audio', icon: Mic },
 ]
+
+const focusSearch = (node: HTMLInputElement | null) => node?.focus()
 
 const loadSheet = () => import('./home/AutoEditSheet.tsx')
 const AutoEditSheet = lazy(async () => ({ default: (await loadSheet()).AutoEditSheet }))
@@ -37,14 +55,20 @@ const fetchAhead = () => {
   void import('@/editor/EditorScreen.tsx')
 }
 
-const CHIP =
-  'pressable flex h-11 shrink-0 items-center rounded-full px-4 text-small font-medium text-fg ring-1 ring-line-strong ring-inset hover:bg-surface-2'
+const TOOL =
+  'pressable flex min-h-14 flex-col items-center justify-center gap-1 rounded-md px-1 py-1 text-center text-label font-medium text-fg hover:bg-surface-2 sm:text-small lg:flex-row lg:gap-2'
+const VIEW_BUTTON =
+  'pressable grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-fg'
 
 /** Home: make a reel with the AI or yourself, quick tools, recent projects, templates. */
 export function HomeScreen() {
   const projects = useProjects()
   const { start, pending } = useStartProject()
   const [showAll, setShowAll] = useState(false)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const [searching, setSearching] = useState(false)
+  const [query, setQuery] = useState('')
+  const [list, setList] = useState(false)
   const [library, setLibrary] = useState(false)
   // `?autoedit=1&topic=…&vibe=…` (from the trends screen) opens Auto edit prefilled.
   const [params, setParams] = useSearchParams()
@@ -64,52 +88,57 @@ export function HomeScreen() {
   const sorted = projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? []
   // Projects nothing was ever added to wait behind "Show all".
   const started = sorted.filter((p) => p.duration > 0)
-  const shown = showAll ? sorted : (started.length ? started : sorted).slice(0, PREVIEW)
+  const term = query.trim().toLocaleLowerCase()
+  const shown = term
+    ? sorted.filter((p) => p.name.toLocaleLowerCase().includes(term))
+    : showAll
+      ? sorted
+      : (started.length ? started : sorted).slice(0, PREVIEW)
 
   return (
-    <AppFrame title="Projects" logo>
-      <section
-        aria-label="New reel"
-        className="mt-2 flex flex-col gap-5 rounded-sheet bg-surface p-5 md:flex-row md:items-center md:justify-between md:p-8"
-      >
-        <h2 className="text-display text-balance">Make a reel</h2>
-        <div className="grid grid-cols-2 gap-2 md:w-96">
+    <AppFrame
+      title="Projects"
+      logo
+      actions={
+        <section aria-label="New reel" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
           <Button
             variant="primary"
-            size="lg"
-            block
-            data-testid="auto-edit"
-            aria-label="Auto edit with AI"
-            onClick={openAutoEdit}
-          >
-            With AI
-          </Button>
-          <Button
-            size="lg"
-            block
-            aria-label="New project in Pro"
+            icon={<Plus size={19} aria-hidden />}
+            aria-label="New project"
+            title="Open a blank project in Pro"
             disabled={pending}
+            className="px-2 text-small sm:px-5 sm:text-body"
             onClick={() => {
               setEditorMode('pro')
               void start()
             }}
-            className="bg-surface-3"
           >
-            In Pro
+            New project
           </Button>
-        </div>
-      </section>
+          <Button
+            icon={<Scissors size={17} aria-hidden />}
+            data-testid="auto-edit"
+            aria-label="Auto edit with AI"
+            onClick={openAutoEdit}
+            className="px-2 text-small sm:px-5 sm:text-body"
+          >
+            Auto edit
+          </Button>
+        </section>
+      }
+    >
       <div
         role="group"
         aria-label="Quick tools"
-        className="no-scrollbar -mx-5 mt-3 flex gap-2 overflow-x-auto px-5 py-1 md:mx-0 md:flex-wrap md:px-0"
+        className="grid grid-cols-3 gap-1 border-y border-line py-2 sm:grid-cols-6"
       >
         <FileButton
           testId="import-media"
           onFiles={(files) => void start(files)}
           disabled={pending}
-          className={CHIP}
+          className={TOOL}
         >
+          <Import size={20} strokeWidth={1.7} aria-hidden />
           Import
         </FileButton>
         <button
@@ -117,20 +146,29 @@ export function HomeScreen() {
           data-testid="home-library"
           disabled={pending}
           onClick={() => setLibrary(true)}
-          className={CHIP}
+          className={TOOL}
         >
+          <FolderOpen size={20} strokeWidth={1.7} aria-hidden />
           From library
         </button>
-        {QUICK.map((q) => (
+        {QUICK.map(({ tool, label, icon: Icon }) => (
           <FileButton
-            key={q.tool}
-            testId={`quick-${q.tool}`}
-            label={q.label}
-            onFiles={(files) => void start(files, q.tool)}
+            key={tool}
+            testId={`quick-${tool}`}
+            label={label}
+            onFiles={(files) => void start(files, tool)}
             disabled={pending}
-            className={CHIP}
+            className={TOOL}
           >
-            {q.label}
+            <Icon size={20} strokeWidth={1.7} aria-hidden />
+            {tool === 'silence' ? (
+              <>
+                <span className="sm:hidden">Trim pauses</span>
+                <span className="hidden sm:inline">{label}</span>
+              </>
+            ) : (
+              label
+            )}
           </FileButton>
         ))}
       </div>
@@ -158,16 +196,61 @@ export function HomeScreen() {
       )}
 
       <SectionTitle
+        className="mt-5"
         action={
-          (showAll || sorted.length > shown.length) && (
-            <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
-              {showAll ? 'Show less' : `Show all (${sorted.length})`}
-            </SectionAction>
+          sorted.length > 0 && (
+            <div className="-mr-2 flex items-center">
+              {!term && (showAll || sorted.length > shown.length) && (
+                <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+                  {showAll ? 'Show less' : `Show all (${sorted.length})`}
+                </SectionAction>
+              )}
+              <button
+                type="button"
+                className={VIEW_BUTTON + ' ml-3'}
+                ref={searchButton}
+                aria-label="Search projects"
+                aria-expanded={searching}
+                onClick={() => {
+                  setSearching(!searching)
+                  setQuery('')
+                }}
+              >
+                {searching ? <X size={18} /> : <Search size={18} />}
+              </button>
+              <button
+                type="button"
+                className={VIEW_BUTTON}
+                aria-label={list ? 'Grid view' : 'List view'}
+                onClick={() => setList((v) => !v)}
+              >
+                {list ? <LayoutGrid size={18} /> : <List size={20} />}
+              </button>
+            </div>
           )
         }
       >
-        Recent
+        {term ? 'Results' : showAll ? 'All projects' : 'Recent'}
       </SectionTitle>
+      {searching && (
+        <input
+          ref={focusSearch}
+          type="search"
+          aria-label="Project name search"
+          placeholder="Search all projects"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setQuery('')
+              setSearching(false)
+              searchButton.current?.focus()
+            }
+          }}
+          className="mb-4 h-11 w-full rounded-md border border-line-strong bg-canvas px-3 text-base"
+        />
+      )}
+
       {projects.isPending ? (
         <ul className={GRID} aria-label="Loading projects">
           {[0, 1, 2].map((i) => (
@@ -190,16 +273,21 @@ export function HomeScreen() {
       ) : sorted.length === 0 ? (
         <EmptyProjects />
       ) : (
-        <ul className={GRID} data-testid="projects">
+        <ul className={list ? 'divide-y divide-line' : GRID} data-testid="projects">
+          {shown.length === 0 && (
+            <li className="col-span-full py-5 text-muted" role="status">
+              No matching projects
+            </li>
+          )}
           {shown.map((p) => (
             <li key={p.id}>
-              <ProjectCard project={p} />
+              <ProjectCard project={p} list={list} />
             </li>
           ))}
         </ul>
       )}
 
-      <TemplateCarousel />
+      {!term && <TemplateCarousel />}
     </AppFrame>
   )
 }
@@ -217,7 +305,7 @@ function EmptyProjects() {
       <div className="min-w-0">
         <p className="font-medium">No reels yet</p>
         <p className="mt-0.5 text-small text-muted">
-          Your photos and videos, cut to a song in about a minute.
+          Import photos or clips to start your first edit.
         </p>
       </div>
     </div>

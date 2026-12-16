@@ -1,6 +1,6 @@
 import type { Asset } from '@reelforge/core'
-import { Flame, ImagePlus, Music } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Flame, ImagePlus, Music } from 'lucide-react'
+import { useEffect, useRef, type Ref, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
 import { useAssets, useCreateProject, usePacks, useTrends } from '@/api/queries.ts'
@@ -105,13 +105,16 @@ export function TemplateRail({
   entries,
   onPick,
   testId,
+  railRef,
 }: {
+  railRef?: Ref<HTMLUListElement>
   entries: readonly TemplateEntry[]
   onPick: (entry: TemplateEntry) => void
   testId?: string
 }) {
   return (
     <ul
+      ref={railRef}
       className="no-scrollbar -mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pt-1 pb-2 md:-mx-8 md:scroll-px-8 md:px-8"
       data-testid={testId}
     >
@@ -131,6 +134,30 @@ export function TemplateCarousel() {
   const templates = useMemo(() => listTemplates(packs.data, trends.data), [packs.data, trends.data])
   const [chosen, setChosen] = useState<TemplateEntry | null>(null)
 
+  const rail = useRef<HTMLUListElement>(null)
+  const [edges, setEdges] = useState({ start: true, end: false })
+  useEffect(() => {
+    const el = rail.current
+    if (!el || packs.isPending || !templates.length) return undefined
+    const update = () => {
+      const start = el.scrollLeft <= 1
+      const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+      setEdges((old) => (old.start === start && old.end === end ? old : { start, end }))
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(el)
+    el.addEventListener('scroll', update, { passive: true })
+    update()
+    return () => {
+      resize.disconnect()
+      el.removeEventListener('scroll', update)
+    }
+  }, [templates.length, packs.isPending])
+  const step = (direction: number) => {
+    const el = rail.current
+    if (el) el.scrollBy({ left: direction * el.clientWidth * 0.82 })
+  }
+
   if (packs.isPending) {
     return (
       <>
@@ -147,8 +174,38 @@ export function TemplateCarousel() {
 
   return (
     <>
-      <SectionTitle>Trending templates</SectionTitle>
-      <TemplateRail entries={templates} onPick={setChosen} testId="template-carousel" />
+      <SectionTitle
+        action={
+          <div className="-mr-2 flex">
+            <button
+              className="pressable grid size-11 place-items-center rounded-md hover:bg-surface-2 disabled:opacity-30"
+              aria-label="Previous templates"
+              type="button"
+              disabled={edges.start}
+              onClick={() => step(-1)}
+            >
+              <ChevronLeft size={19} />
+            </button>
+            <button
+              className="pressable grid size-11 place-items-center rounded-md hover:bg-surface-2 disabled:opacity-30"
+              aria-label="Next templates"
+              type="button"
+              disabled={edges.end}
+              onClick={() => step(1)}
+            >
+              <ChevronRight size={19} />
+            </button>
+          </div>
+        }
+      >
+        Trending templates
+      </SectionTitle>
+      <TemplateRail
+        railRef={rail}
+        entries={templates}
+        onPick={setChosen}
+        testId="template-carousel"
+      />
       {chosen && <TemplateSheet entry={chosen} onClose={() => setChosen(null)} />}
     </>
   )

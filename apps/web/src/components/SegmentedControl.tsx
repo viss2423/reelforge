@@ -55,7 +55,7 @@ export function SegmentedControl<T extends string | number>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={cn('flex gap-0.5 rounded-full bg-surface-2 p-1', className)}
+      className={cn('flex gap-0.5 rounded-lg bg-surface-2 p-1', className)}
     >
       {options.map((o, i) => {
         const checked = o.value === value
@@ -73,7 +73,7 @@ export function SegmentedControl<T extends string | number>({
             onClick={() => select(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              'flex-1 rounded-full px-2.5 font-medium whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] duration-150 disabled:opacity-40',
+              'flex-1 rounded-md px-2 font-medium whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] duration-150 disabled:opacity-40',
               size === 'md' ? 'min-h-10 text-small' : 'min-h-8 text-xs',
               checked ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg',
             )}

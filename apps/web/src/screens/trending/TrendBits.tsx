@@ -36,12 +36,11 @@ export function TrendFilters({
   const niches = trends.niches ?? []
   if (regions.length < 2 && niches.length === 0) return null
   return (
-    <div className="mt-4 flex flex-col gap-3" data-testid="trend-filters">
+    <div className="mt-2 flex min-w-0 flex-col gap-3" data-testid="trend-filters">
       {regions.length > 1 && (
         <SegmentedControl
           label="Region"
-          size="sm"
-          className="self-start"
+          className="max-w-full self-start overflow-x-auto"
           value={region}
           onChange={onRegion}
           options={regions.map((r) => ({ value: r.code, label: regionLabel(r.code) }))}
@@ -50,7 +49,7 @@ export function TrendFilters({
       {niches.length > 0 && (
         <ul
           aria-label="Niche"
-          className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 py-1 md:-mx-8 md:px-8"
+          className="flex gap-1 overflow-x-auto border-b border-line sm:flex-wrap"
         >
           {['', ...niches].map((n) => (
             <li key={n || 'all'}>
@@ -59,10 +58,10 @@ export function TrendFilters({
                 aria-pressed={niche === n}
                 onClick={() => onNiche(n)}
                 className={cn(
-                  'pressable flex h-9 shrink-0 items-center gap-1 rounded-full px-4 text-small font-medium whitespace-nowrap',
+                  'pressable flex min-h-11 shrink-0 items-center gap-1 border-b-2 px-3 text-small font-medium whitespace-nowrap',
                   niche === n
-                    ? 'bg-fg text-canvas'
-                    : 'bg-surface text-muted shadow-card hover:text-fg',
+                    ? 'border-accent-line text-fg'
+                    : 'border-transparent text-muted hover:text-fg',
                 )}
               >
                 {n ? nicheLabel(n) : 'All niches'}
@@ -102,6 +101,7 @@ export const velocityText = (x: {
 /** Lifecycle badge (nothing for steady items) with velocity when known. */
 export function LifecycleBadge({
   item,
+  withPlatform = false,
   className,
 }: {
   item: {
@@ -110,12 +110,15 @@ export function LifecycleBadge({
     rankDelta?: number | undefined
     climb?: number | undefined
   }
+  withPlatform?: boolean
   className?: string
 }) {
   const l = item.lifecycle ? LIFECYCLE[item.lifecycle] : undefined
   if (!l) return null
   const v =
     item.lifecycle === 'rising' || item.lifecycle === 'fading' ? velocityText(item) : undefined
+  // The adjacent platform label already says "Rising on ...".
+  const repeated = withPlatform && item.lifecycle === 'rising'
   const Icon =
     item.lifecycle === 'rising'
       ? ArrowUpRight
@@ -135,8 +138,10 @@ export function LifecycleBadge({
       )}
     >
       {Icon && <Icon size={11} aria-hidden />}
-      {l.label}
-      {v ? <span className="font-medium opacity-80 max-sm:sr-only"> {v}</span> : null}
+      <span aria-hidden={repeated || undefined} className={repeated ? 'sr-only' : undefined}>
+        {l.label}
+      </span>
+      {v ? <span className={cn('font-medium', !repeated && 'max-sm:sr-only')}> {v}</span> : null}
     </span>
   )
 }
@@ -228,7 +233,7 @@ export function VoteButtons({
   return (
     <div role="group" aria-label={`Feedback on ${name}`} className={cn('flex shrink-0', className)}>
       <IconButton
-        size="sm"
+        size="md"
         label={`More like ${name}`}
         pressed={vote === 'up'}
         className={vote === 'up' ? undefined : 'text-muted hover:text-fg'}
@@ -236,7 +241,7 @@ export function VoteButtons({
         onClick={() => onVote(vote === 'up' ? 'clear' : 'up')}
       />
       <IconButton
-        size="sm"
+        size="md"
         label={`Not interested in ${name}`}
         pressed={vote === 'down'}
         className={vote === 'down' ? undefined : 'text-muted hover:text-fg'}
