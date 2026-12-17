@@ -43,7 +43,11 @@ export const canStreamSave = (): boolean =>
   typeof (window as SaveFilePickerWindow).showSaveFilePicker === 'function'
 
 /** Opens the native share sheet with the exported video. Resolves false if the user cancelled. */
-export const shareExport = async (jobId: string, fileName: string): Promise<boolean> => {
+export const shareExport = async (
+  jobId: string,
+  fileName: string,
+  credits?: string,
+): Promise<boolean> => {
   const res = await fetch(api.exportFileUrl(jobId), {
     credentials: 'include',
     headers: api.authHeaders(),
@@ -51,7 +55,9 @@ export const shareExport = async (jobId: string, fileName: string): Promise<bool
   if (!res.ok) throw new Error(`Download failed (${res.status})`)
   const file = new File([await res.blob()], fileName, { type: 'video/mp4' })
   try {
-    await navigator.share({ files: [file], title: fileName })
+    const data = { files: [file], title: fileName }
+    const withCredit = { ...data, text: credits ?? '' }
+    await navigator.share(credits && navigator.canShare?.(withCredit) ? withCredit : data)
     return true
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return false

@@ -149,6 +149,32 @@ describe('insertMusicClip', () => {
 })
 
 describe('musicCredits', () => {
+  it('credits only the audio included in the export and keeps source and licence links', () => {
+    const { p, assets } = projectWithMain([sec(20)])
+    const by = musicAsset({
+      music: meta({
+        pageUrl: 'https://example.org/song',
+        licence: {
+          name: 'CC BY',
+          code: 'by',
+          url: 'https://creativecommons.org/licenses/by/4.0/',
+          attributionRequired: true,
+        },
+      }),
+    })
+    assets[by.id] = by
+    const c = insertAudioClip(p, { asset: by, at: sec(5), role: 'music' })
+    expect(musicCredits(p, assets, { range: { start: 0, end: sec(5) } })).toEqual([])
+    expect(musicCredits(p, assets, { omitMusic: true })).toEqual([])
+    expect(musicCredits(p, assets, { forPost: true })[0]).toContain(
+      'https://example.org/song https://creativecommons.org/licenses/by/4.0/',
+    )
+    c.audio.volume = 0
+    expect(musicCredits(p, assets)).toEqual([])
+    c.audio.volume = 1
+    p.tracks.find((t) => t.clips.some((item) => item.id === c.id))!.muted = true
+    expect(musicCredits(p, assets)).toEqual([])
+  })
   it('lists required attributions once, in timeline order, skipping muted and CC0', () => {
     const { p, assets } = projectWithMain([sec(30)])
     const by = musicAsset({ music: meta({ attribution: '"Night Drive" by Someone, CC BY 4.0' }) })

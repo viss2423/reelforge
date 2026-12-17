@@ -10,7 +10,8 @@ import {
   saveExportSettings,
   videoMbps,
 } from '@/editor/export/estimate.ts'
-import { exportFileName } from '@/exports/share.ts'
+import { exportCredits } from '@/exports/credits.ts'
+import { exportFileName, shareExport } from '@/exports/share.ts'
 import { backoffDelay, isAbortError, sleep } from '@/lib/backoff.ts'
 import { formatBytes, formatDuration, formatEta, formatRelative } from '@/lib/format.ts'
 import { idbDelete, idbGet, idbKeys, idbSet } from '@/lib/idb.ts'
@@ -133,6 +134,35 @@ describe('pairing helpers', () => {
     expect(safeNext('https://evil.com')).toBe('/')
     expect(safeNext(null)).toBe('/')
   })
+})
+
+describe('sharing a rendered video', () => {
+  it('uses only the saved credit list', () => {
+    expect(exportCredits({ file: 'old.mp4' })).toEqual([])
+    expect(exportCredits({ musicCredits: ['Music A', 'Music A', '', 42, 'Music B'] })).toEqual([
+      'Music A',
+      'Music B',
+    ])
+  })
+  it.each([true, false])(
+    'includes attribution only when sharing video with text is supported (%s)',
+    async (supportsText) => {
+      const share = vi.fn<(data: ShareData) => Promise<void>>().mockResolvedValue(undefined)
+      vi.stubGlobal('navigator', {
+        share,
+        canShare: (data: ShareData) => !data.text || supportsText,
+      })
+      vi.stubGlobal('fetch', async () => new Response('video'))
+      try {
+        await expect(shareExport('j1', 'reel.mp4', 'Music credit')).resolves.toBe(true)
+        expect(share).toHaveBeenCalledTimes(1)
+        expect(share.mock.calls[0]?.[0].text).toBe(supportsText ? 'Music credit' : undefined)
+        expect(share.mock.calls[0]?.[0].files?.[0]?.name).toBe('reel.mp4')
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
 })
 
 describe('exportFileName', () => {
