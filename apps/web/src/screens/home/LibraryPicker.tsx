@@ -5,8 +5,8 @@
  * order), filter by type and search by file name.
  */
 import type { Asset } from '@reelforge/core'
-import { Check, Image as ImageIcon, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight, X, Check, Image as ImageIcon, Search } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useAssetUsage, useAssets } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -21,17 +21,23 @@ import { haptic } from '@/lib/haptics.ts'
 type Kind = 'all' | 'video' | 'image'
 type Group = 'date' | 'project'
 
-const dayLabel = (iso: string, now = new Date()): string => {
-  const d = new Date(iso)
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+const dateFormats = new Map<boolean, Intl.DateTimeFormat>()
+const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+const dayLabel = (d: Date, now: Date): string => {
   const diff = Math.round((day(now) - day(d)) / 86_400_000)
   if (diff === 0) return 'Today'
   if (diff === 1) return 'Yesterday'
-  return d.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
-  })
+  const withYear = d.getFullYear() !== now.getFullYear()
+  let formatter = dateFormats.get(withYear)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, {
+      day: 'numeric',
+      month: 'short',
+      ...(withYear ? { year: 'numeric' } : {}),
+    })
+    dateFormats.set(withYear, formatter)
+  }
+  return formatter.format(d)
 }
 
 export interface LibraryGroup {
@@ -56,6 +62,8 @@ export const groupLibrary = (
     .filter((a) => !q || a.name.toLowerCase().includes(q))
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
   const groups = new Map<string, LibraryGroup>()
+  const labels = new Map<number, string>()
+  const now = new Date()
   const add = (key: string, label: string, a: Asset) => {
     const g = groups.get(key)
     if (g) g.assets.push(a)
@@ -63,7 +71,13 @@ export const groupLibrary = (
   }
   for (const a of list) {
     if (o.group === 'date') {
-      const label = dayLabel(a.createdAt)
+      const d = new Date(a.createdAt)
+      const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate()
+      let label = labels.get(key)
+      if (!label) {
+        label = dayLabel(d, now)
+        labels.set(key, label)
+      }
       add(label, label, a)
       continue
     }
@@ -77,40 +91,74 @@ export const groupLibrary = (
     : out
 }
 
-export function LibraryPicker({
-  open,
-  onClose,
-  onPick,
-  confirmLabel = (n: number) => `Use ${n} item${n === 1 ? '' : 's'}`,
-}: {
+const PAGE = 60
+interface LibraryProps {
   open: boolean
   onClose: () => void
   onPick: (assets: Asset[]) => void
   confirmLabel?: (n: number) => string
-}) {
+}
+
+export function LibraryPicker(props: LibraryProps) {
+  return props.open ? <OpenLibrary {...props} /> : null
+}
+function OpenLibrary({
+  open,
+  onClose,
+  onPick,
+  confirmLabel = (n: number) => `Use ${n} item${n === 1 ? '' : 's'}`,
+}: LibraryProps) {
   const assets = useAssets()
   const usage = useAssetUsage(open)
   const [kind, setKind] = useState<Kind>('all')
   const [group, setGroup] = useState<Group>('date')
   const [query, setQuery] = useState('')
+  const [focused, setFocused] = useState<string>()
   const [picked, setPicked] = useState<string[]>([])
 
+  const [limit, setLimit] = useState(PAGE)
   const groups = useMemo(
     () => groupLibrary(assets.data ?? [], usage.data ?? {}, { kind, query, group }),
     [assets.data, usage.data, kind, query, group],
   )
   const byId = useMemo(() => new Map((assets.data ?? []).map((a) => [a.id, a])), [assets.data])
-  const toggle = (id: string) => {
+  const orders = useMemo(() => new Map(picked.map((id, i) => [id, i + 1])), [picked])
+  const visible = useMemo(() => {
+    let remaining = limit
+    const result: LibraryGroup[] = []
+    for (const group of groups) {
+      if (remaining <= 0) break
+      result.push({ ...group, assets: group.assets.slice(0, remaining) })
+      remaining -= group.assets.length
+    }
+    return result
+  }, [groups, limit])
+  const total = groups.reduce((sum, g) => sum + g.assets.length, 0)
+  const more = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = more.current
+    if (limit >= total || !node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          observer.disconnect()
+          setLimit((v) => v + PAGE)
+        }
+      },
+      { rootMargin: '200px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [limit, total])
+  const toggle = useCallback((id: string) => {
     haptic(5)
+    setFocused(undefined)
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
-  }
+  }, [])
+  const selection = picked.flatMap((id) => byId.get(id) ?? [])
   const confirm = () => {
-    const list = picked.flatMap((id) => {
-      const a = byId.get(id)
-      return a ? [a] : []
-    })
-    if (!list.length) return
-    onPick(list)
+    if (!selection.length) return
+    onPick(selection)
     setPicked([])
   }
 
@@ -122,16 +170,27 @@ export function LibraryPicker({
       snapPoints={[0.92]}
       fit={false}
       footer={
-        <Button
-          variant="primary"
-          size="lg"
-          block
-          disabled={!picked.length}
-          onClick={confirm}
-          data-testid="library-confirm"
-        >
-          {picked.length ? confirmLabel(picked.length) : 'Pick photos and videos'}
-        </Button>
+        <div className="grid min-w-0 w-full grid-cols-1 gap-2">
+          {selection.length > 0 && (
+            <SelectionStrip
+              focused={focused}
+              setFocused={setFocused}
+              items={selection}
+              onRemove={toggle}
+              onOrder={setPicked}
+            />
+          )}
+          <Button
+            variant="primary"
+            size="lg"
+            block
+            disabled={!selection.length}
+            onClick={confirm}
+            data-testid="library-confirm"
+          >
+            {selection.length ? confirmLabel(selection.length) : 'Pick photos and videos'}
+          </Button>
+        </div>
       }
     >
       <div className="flex flex-col gap-3" data-testid="library-picker">
@@ -139,7 +198,10 @@ export function LibraryPicker({
           <Search size={16} aria-hidden className="shrink-0 text-muted" />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setLimit(PAGE)
+            }}
             placeholder="Search by file name"
             aria-label="Search by file name"
             data-testid="library-search"
@@ -151,7 +213,10 @@ export function LibraryPicker({
             size="sm"
             label="Media type"
             value={kind}
-            onChange={setKind}
+            onChange={(v) => {
+              setKind(v)
+              setLimit(PAGE)
+            }}
             options={[
               { value: 'all', label: 'All' },
               { value: 'video', label: 'Videos' },
@@ -162,7 +227,10 @@ export function LibraryPicker({
             size="sm"
             label="Group by"
             value={group}
-            onChange={setGroup}
+            onChange={(v) => {
+              setGroup(v)
+              setLimit(PAGE)
+            }}
             options={[
               { value: 'date', label: 'Recent' },
               { value: 'project', label: 'By reel' },
@@ -180,7 +248,7 @@ export function LibraryPicker({
             {query ? 'No file names match.' : 'Nothing in your library yet.'}
           </p>
         ) : (
-          groups.map((g) => (
+          visible.map((g) => (
             <section key={g.key} aria-label={g.label} className="flex flex-col gap-1.5">
               <h3 className="text-overline text-muted">{g.label}</h3>
               <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
@@ -188,7 +256,7 @@ export function LibraryPicker({
                   <PickTile
                     key={`${g.key}-${a.id}`}
                     asset={a}
-                    order={picked.indexOf(a.id) + 1}
+                    order={orders.get(a.id) ?? 0}
                     reels={usage.data?.[a.id]?.length ?? 0}
                     onToggle={toggle}
                   />
@@ -197,12 +265,118 @@ export function LibraryPicker({
             </section>
           ))
         )}
+        {total > limit && (
+          <div ref={more}>
+            <Button block variant="secondary" onClick={() => setLimit((v) => v + PAGE)}>
+              Show more · {total - limit} remaining
+            </Button>
+          </div>
+        )}
       </div>
     </AdaptiveModal>
   )
 }
 
-function PickTile({
+function SelectionStrip({
+  focused,
+  setFocused,
+  items,
+  onRemove,
+  onOrder,
+}: {
+  focused: string | undefined
+  setFocused: (id: string) => void
+  items: Asset[]
+  onRemove: (id: string) => void
+  onOrder: (ids: string[]) => void
+}) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  const found = items.findIndex((a) => a.id === focused)
+  const index = found < 0 ? items.length - 1 : found
+  const item = items[index]!
+  useEffect(() => {
+    const row = rowRef.current
+    const el = row?.children.item(index)
+    if (el instanceof HTMLElement && row)
+      row.scrollLeft = el.offsetLeft - (row.clientWidth - el.clientWidth) / 2
+  }, [index])
+  const move = (step: number) => {
+    const ids = items.map((a) => a.id)
+    ids.splice(index, 1)
+    ids.splice(index + step, 0, item.id)
+    setFocused(item.id)
+    onOrder(ids)
+  }
+  const action =
+    'grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 disabled:opacity-30'
+  return (
+    <div role="group" aria-label="Reel order" className="flex min-w-0 items-center gap-1">
+      <div ref={rowRef} className="relative flex min-w-0 flex-1 gap-1 overflow-x-auto py-1">
+        {items.map((a, i) => (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => setFocused(a.id)}
+            aria-label={`Position ${i + 1}, ${a.name}`}
+            aria-pressed={i === index}
+            title={a.name}
+            className={cn(
+              'relative grid h-11 w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-2',
+              i === index && 'outline-2 -outline-offset-2 outline-accent',
+            )}
+          >
+            <span className="max-w-full truncate px-1 text-[10px] text-muted">{a.name}</span>
+            {a.thumbnails === 'ready' && (
+              <img
+                src={api.posterUrl(a.id)}
+                loading="lazy"
+                alt=""
+                onError={(e) => {
+                  e.currentTarget.hidden = true
+                }}
+                className="absolute inset-0 size-full object-cover"
+              />
+            )}
+            <span className="absolute left-1 bottom-1 rounded bg-black/70 px-1 text-[10px] text-white">
+              {i + 1}
+            </span>
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className={action}
+        aria-label="Move earlier"
+        title="Move earlier"
+        disabled={index === 0}
+        onClick={() => move(-1)}
+      >
+        <ChevronLeft size={18} />
+      </button>
+      <button
+        type="button"
+        className={action}
+        aria-label="Move later"
+        title="Move later"
+        disabled={index === items.length - 1}
+        onClick={() => move(1)}
+      >
+        <ChevronRight size={18} />
+      </button>
+      <button
+        type="button"
+        className={action}
+        aria-label={`Remove ${item.name}`}
+        title="Remove from selection"
+        onClick={() => onRemove(item.id)}
+      >
+        <X size={16} />
+      </button>
+    </div>
+  )
+}
+
+const PickTile = memo(function PickTile({
   asset,
   order,
   reels,
@@ -272,4 +446,4 @@ function PickTile({
       <p className="mt-1 truncate text-xs text-muted">{asset.name}</p>
     </li>
   )
-}
+})
