@@ -936,6 +936,34 @@ describe('highlights', () => {
     expect(parseCopy({ hooks: ['待って', 'wait'], ...rest }).hooks).toEqual(['待って'])
   })
 
+  it('keeps equipment adjustments out of the prompt and rejects them even if returned', async () => {
+    const { src } = evalSource(1)
+    const all = buildSegments([src])
+    const aside = all.find((s) => s.text.includes('camera'))!
+    expect(aside).toBeDefined()
+    const result = await computeHighlights({
+      sources: [src],
+      target: 60 * SEC,
+      llm: {
+        available: async () => true,
+        complete: async (req) => {
+          expect(req.prompt).not.toContain('move the camera')
+          return {
+            text: '',
+            tokensPerSecond: 10,
+            json: {
+              hook: { id: 1, why: 'hook' },
+              moments: [{ id: aside.id, score: 10, why: 'action' }],
+            },
+          }
+        },
+      },
+    })
+    expect(result.ranker).toBe('llm')
+    expect(result.variants.flatMap((v) => v.moments).some((m) => m.segment === aside.id)).toBe(
+      false,
+    )
+  })
   it('runs heuristically without an LLM and with one when available', async () => {
     const plain = await computeHighlights({ sources: [src], target: 30 * SEC })
     expect(plain.ranker).toBe('heuristic')

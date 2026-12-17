@@ -60,6 +60,13 @@ export const upsertById = <T extends { id: string }>(
   return next
 }
 
+/** A single change must never turn an incomplete or stale snapshot into a fresh library. */
+export function patchAssets(qc: QueryClient, patch: (list: Asset[]) => Asset[] | undefined) {
+  const stale = qc.getQueryState(qk.assets)?.isInvalidated
+  qc.setQueryData<Asset[]>(qk.assets, (list) => list && patch(list))
+  if (stale) void qc.invalidateQueries({ queryKey: qk.assets, exact: true, refetchType: 'none' })
+}
+
 /** Folds a realtime event into the query cache. */
 export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
   switch (e.type) {
@@ -69,7 +76,7 @@ export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
         void qc.invalidateQueries({ queryKey: qk.trends })
       return
     case 'asset':
-      qc.setQueryData<Asset[]>(qk.assets, (l) => upsertById(l, e.asset))
+      patchAssets(qc, (l) => upsertById(l, e.asset))
       return
     case 'project':
       void qc.invalidateQueries({ queryKey: qk.projects })
@@ -246,8 +253,7 @@ export const useDeleteAsset = () => {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => api.deleteAsset(id),
-    onSuccess: (_v, id) =>
-      qc.setQueryData<Asset[]>(qk.assets, (l) => l?.filter((a) => a.id !== id)),
+    onSuccess: (_v, id) => patchAssets(qc, (l) => l.filter((a) => a.id !== id)),
   })
 }
 
