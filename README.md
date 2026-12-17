@@ -30,6 +30,11 @@ phone, tablet and laptop get the same installable app and edit in sync.
   artist, song, style or tempo. Download the original, copy its credit or start an AI or Pro reel.
   In the editor, Trending → More → Find full track checks the music catalogue for a matching title
   and artist. Chart previews are separate and never used as downloads.
+- **Music credits** are saved with each new export. Copy the caption in the post kit to include
+  required credits, then check the text in Instagram. Some apps ignore text shared with videos.
+  Attribution does not grant music rights. For a song available in Instagram, export with
+  Include music off and choose the recording in Instagram’s audio picker. Check the video’s
+  original sound as well, since background music in the footage stays audible.
 - **One-tap AI**: remove silences and filler words (with a review step), neural beat-sync
   cuts to your music (Beat This!, on beats or bars), split at scene changes, auto-reframe landscape clips to 9:16 (people, active speaker and group tracking),
   **remove / blur / replace the background** (AI subject matting) and put text **behind the subject**,

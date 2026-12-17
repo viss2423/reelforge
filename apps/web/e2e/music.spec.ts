@@ -449,6 +449,8 @@ test.describe('auto music', () => {
     expect(await page.evaluate(() => (window as { __copied?: string }).__copied)).toContain(
       'Music: "Night Drive"',
     )
+    await page.getByRole('switch', { name: 'Include music' }).click()
+    await expect(credits).toHaveCount(0)
   })
 })
 

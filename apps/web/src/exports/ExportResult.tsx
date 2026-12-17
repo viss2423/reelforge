@@ -1,6 +1,7 @@
 import type { Job } from '@reelforge/core'
 import { Download, HardDriveDownload, Share2, X } from 'lucide-react'
 import { useState } from 'react'
+import { creditsCaption, exportCredits } from './credits.ts'
 import { api } from '@/api/index.ts'
 import { useCancelJob } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -26,6 +27,7 @@ export function ExportActions({
 }) {
   const [busy, setBusy] = useState<'share' | 'save' | null>(null)
   const name = exportFileName(projectName, job.id)
+  const credits = creditsCaption(exportCredits(job.result))
   const share = canShareFiles()
   const save = canStreamSave()
 
@@ -33,7 +35,9 @@ export function ExportActions({
     setBusy(kind)
     try {
       const ok =
-        kind === 'share' ? await shareExport(job.id, name) : await saveExportToDisk(job.id, name)
+        kind === 'share'
+          ? await shareExport(job.id, name, credits)
+          : await saveExportToDisk(job.id, name)
       if (ok && kind === 'save') toast.success('Saved', name)
     } catch (err) {
       toast.error(
@@ -55,6 +59,20 @@ export function ExportActions({
           onClick={() => void run('share')}
         >
           Share
+        </Button>
+      )}
+      {credits && (
+        <Button
+          onClick={() =>
+            void Promise.resolve()
+              .then(() => navigator.clipboard.writeText(credits))
+              .then(
+                () => toast.success('Music credits copied'),
+                () => toast.error('Copy the credits manually', credits),
+              )
+          }
+        >
+          Copy credits
         </Button>
       )}
       {save && (

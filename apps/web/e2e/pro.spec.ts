@@ -262,6 +262,26 @@ test.describe('pro features', () => {
     await expect(done).toBeHidden()
   })
 
+  test('one copy combines the caption with the rendered music credit once', async ({ page }) => {
+    const credit = 'Night Drive by DJ X (CC BY 4.0)'
+    await mockApi(page, {
+      project: baseProject(),
+      assets: [video('v1')],
+      llm: true,
+      results: { export: { file: 'reel.mp4', musicCredits: [credit, credit] } },
+    })
+    await page.goto(`/p/${PROJECT_ID}`)
+    await page.getByTestId('export-open').click()
+    await page.getByTestId('export-start').click()
+    await expect(page.getByTestId('music-credits')).toContainText(credit)
+    await expect(page.getByTestId('share-sound')).toHaveCount(0)
+    await page.getByTestId('share-write-caption').click()
+    await page.getByTestId('share-copy-caption').click()
+    expect(await page.evaluate(() => Reflect.get(window, '__copied'))).toBe(
+      `This changes everything\n\nMusic: ${credit} — mixed for this reel.\n\n#news #fyp`,
+    )
+  })
+
   test('cover picker: frame + title, saved in the project, rendered and offered on share', async ({
     page,
   }) => {
