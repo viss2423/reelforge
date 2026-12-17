@@ -12,6 +12,7 @@ import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   buildAss,
+  musicCredits,
   hasBehindText,
   compileLoudnessAnalysis,
   compileRender,
@@ -64,6 +65,8 @@ export interface RenderRequest {
 }
 
 export interface RenderOutcome {
+  /** Credits from the rendered revision, retained when the timeline later changes. */
+  musicCredits?: string[]
   file: string
   size: number
   /** Output duration (us). */
@@ -318,6 +321,7 @@ export async function renderProject(
     ctx.progress(1, 'Done')
     return {
       file: req.output,
+      musicCredits: musicCredits(project, assets, { range: settings.range, forPost: true }),
       size: bytes,
       duration,
       width: size.width,

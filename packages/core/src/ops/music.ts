@@ -429,10 +429,29 @@ export function applyMusicSetting(
  * Credit lines for the music used in a project, for the post caption (licences such as
  * CC BY require them). Deduplicated, in timeline order.
  */
-export function musicCredits(p: Project, assets: Readonly<Record<string, Asset>>): string[] {
+export function musicCredits(
+  p: Project,
+  assets: Readonly<Record<string, Asset>>,
+  options: {
+    range?: { start: number; end: number } | undefined
+    omitMusic?: boolean
+    forPost?: boolean
+  } = {},
+): string[] {
   const clips: AudioClipT[] = []
-  for (const t of p.tracks)
-    for (const c of t.clips) if (c.type === 'audio' && !c.audio.muted) clips.push(c)
+  for (const t of p.tracks) {
+    if (t.muted) continue
+    for (const c of t.clips) {
+      if (c.type !== 'audio' || c.audio.muted || c.audio.volume <= 0) continue
+      if (options.omitMusic && c.role === 'music') continue
+      if (
+        options.range &&
+        (c.start >= options.range.end || c.start + c.duration <= options.range.start)
+      )
+        continue
+      clips.push(c)
+    }
+  }
   clips.sort((a, b) => a.start - b.start)
   const out: string[] = []
   for (const c of clips) {
@@ -443,7 +462,14 @@ export function musicCredits(p: Project, assets: Readonly<Record<string, Asset>>
       (m.licence.attributionRequired
         ? `"${m.title}" by ${m.artist || 'unknown artist'} (${m.licence.name})`
         : undefined)
-    if (line && !out.includes(line)) out.push(line)
+    if (!line) continue
+    const links = options.forPost
+      ? [...new Set([m.pageUrl, m.licence.url])].filter(
+          (url) => url && /^https?:\/\//i.test(url) && !line.includes(url),
+        )
+      : []
+    const credit = [line, ...links].join(' ')
+    if (!out.includes(credit)) out.push(credit)
   }
   return out
 }

@@ -8,13 +8,19 @@ import { Button } from '@/components/Button.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { useAssetsMap, useProject } from '@/state/selectors.ts'
 
-export const creditsCaption = (lines: readonly string[]): string =>
-  lines.length === 0 ? '' : `Music: ${lines.join(' | ')}`
-
-export function MusicCredits() {
+import { creditsCaption } from '@/exports/credits.ts'
+export { creditsCaption }
+export function MusicCredits({
+  saved,
+  omitMusic = false,
+}: {
+  saved?: readonly string[]
+  omitMusic?: boolean
+}) {
   const project = useProject()
   const assets = useAssetsMap()
-  const lines = project ? musicCredits(project, assets) : []
+  const lines =
+    saved ?? (project ? musicCredits(project, assets, { omitMusic, forPost: true }) : [])
   if (lines.length === 0) return null
   const text = creditsCaption(lines)
   const copy = async () => {
@@ -32,7 +38,7 @@ export function MusicCredits() {
     >
       <Music size={16} className="shrink-0 text-muted" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-xs text-muted">Music credit for your caption</span>
+        <span className="text-xs text-muted">Music credit · check it before posting</span>
         <span className="truncate text-small" title={text}>
           {text}
         </span>

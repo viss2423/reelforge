@@ -289,7 +289,7 @@ export const startAutoEdit = (
     void addWords(result, ctx.store)
     const added = result.music?.addWhenPosting
     // The export then leaves the music out: Instagram adds it.
-    if (added) soundPreviewStore.getState().pick()
+    if (added) soundPreviewStore.getState().pick(o.song)
     const bits = [
       everyClip(ctx.store.getState().project),
       seconds(stats.duration),

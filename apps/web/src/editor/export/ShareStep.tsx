@@ -29,20 +29,38 @@ import { useAiTask } from '../panels/ai/tasks.ts'
 import { useAutoEditSession } from '../panels/ai/autoedit/session.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useSoundPreview } from '../soundPreview.ts'
+import { creditsCaption, exportCredits } from '@/exports/credits.ts'
 import { MusicCredits } from './MusicCredits.tsx'
 
 /** Caption + hashtags as one paste-ready block. */
-export const postText = (caption: string, hashtags: readonly string[]): string =>
-  [caption.trim(), hashtags.join(' ')].filter(Boolean).join('\n\n')
+export const postText = (caption: string, hashtags: readonly string[], credits = ''): string =>
+  [caption.trim(), credits && !caption.includes(credits) ? credits : '', hashtags.join(' ')]
+    .filter(Boolean)
+    .join('\n\n')
 
-/** The trending sound to name: the one previewed, else Auto edit's pick, else the top trend. */
+/** Prefer an explicit Instagram selection or the omitted timeline song over a suggestion. */
 const useTrendingSound = (): string | undefined => {
   const projectId = useEditor((s) => s.project?.id)
-  const previewed = useSoundPreview((s) => s.postingSong ?? s.sound)
+  const chosen = useSoundPreview((s) => s.postingSong)
+  const previewed = useSoundPreview((s) => s.sound)
+  const omitted = useEditor((s) => {
+    for (const t of s.project?.tracks ?? []) {
+      if (t.muted) continue
+      for (const c of t.clips) {
+        if (c.type !== 'audio' || c.role !== 'music' || c.audio.muted || c.audio.volume <= 0)
+          continue
+        const asset = s.assets[c.assetId]
+        if (asset?.music) return [asset.music.title, asset.music.artist].filter(Boolean).join(' — ')
+        return (asset?.name ?? c.name)?.replace(/\.[a-z0-9]{2,5}$/i, '')
+      }
+    }
+    return undefined
+  })
   const auto = useAutoEditSession(projectId)?.result.trendingSound
   const trends = useTrends()
   const top = trends.data?.sounds[0]
-  const pick = previewed ?? auto ?? top
+  if (!chosen && omitted) return omitted
+  const pick = chosen ?? previewed ?? auto ?? top
   if (!pick) return undefined
   const artist = 'artist' in pick ? pick.artist : undefined
   const name = 'title' in pick ? pick.title : (pick as { name: string }).name
@@ -57,17 +75,19 @@ function Row({ children, testId }: { children: ReactNode; testId: string }) {
   )
 }
 
-function CaptionRow() {
+function CaptionRow({ credits }: { credits: string }) {
   const projectId = useEditor((s) => s.project?.id)
   const copy = useCopyResult(projectId)
   const llm = useLlmInstalled()
   const writing = useAiTask('copy')?.status === 'running'
   const trends = useTrends()
   if (copy) {
-    const text = postText(copy.caption, copy.hashtags)
+    const text = postText(copy.caption, copy.hashtags, credits)
     return (
       <Row testId="share-caption">
-        <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg">{text}</p>
+        <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
+          {text}
+        </p>
         <Button
           size="sm"
           icon={<ClipboardCopy size={16} />}
@@ -95,17 +115,23 @@ function CaptionRow() {
     )
   const tags = (trends.data?.hashtags ?? []).slice(0, 8)
   if (!tags.length) return null
-  const text = tags.map((t) => (t.startsWith('#') ? t : `#${t}`)).join(' ')
+  const text = postText(
+    '',
+    tags.map((t) => (t.startsWith('#') ? t : `#${t}`)),
+    credits,
+  )
   return (
     <Row testId="share-caption">
-      <p className="min-w-0 flex-1 text-small text-fg">{text}</p>
+      <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
+        {text}
+      </p>
       <Button
         size="sm"
         icon={<ClipboardCopy size={16} />}
         onClick={() => void copyText(text, 'Hashtags')}
         data-testid="share-copy-caption"
       >
-        Copy hashtags
+        {credits ? 'Copy credit + hashtags' : 'Copy hashtags'}
       </Button>
     </Row>
   )
@@ -118,9 +144,7 @@ function SoundRow() {
     <Row testId="share-sound">
       <Music size={18} className="shrink-0 text-muted" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-small text-muted">
-          Add this trending sound in Instagram or TikTok
-        </span>
+        <span className="text-small text-muted">In Instagram, tap Add audio and search for</span>
         <span className="truncate font-medium text-fg">{sound}</span>
       </span>
       <Button
@@ -198,7 +222,15 @@ function CoverRow({ onClose }: { onClose: () => void }) {
 }
 
 /** Share / Download / Save for the exported file. */
-function FileActions({ job, projectName }: { job: Job; projectName: string }) {
+function FileActions({
+  job,
+  projectName,
+  credits,
+}: {
+  job: Job
+  projectName: string
+  credits: string
+}) {
   const [busy, setBusy] = useState<'share' | 'save' | null>(null)
   const name = exportFileName(projectName, job.id)
   const share = canShareFiles()
@@ -207,7 +239,9 @@ function FileActions({ job, projectName }: { job: Job; projectName: string }) {
     setBusy(kind)
     try {
       const ok =
-        kind === 'share' ? await shareExport(job.id, name) : await saveExportToDisk(job.id, name)
+        kind === 'share'
+          ? await shareExport(job.id, name, credits)
+          : await saveExportToDisk(job.id, name)
       if (ok && kind === 'save') toast.success('Saved', name)
     } catch (err) {
       toast.error(
@@ -272,19 +306,27 @@ export function ShareStep({
   projectName: string
   onClose: () => void
 }) {
+  const lines = exportCredits(job.result)
+  const credits = creditsCaption(lines)
   return (
     <div className="flex flex-col gap-4" data-testid="export-done">
       <div className="flex justify-center">
         <ExportPlayer job={job} className="max-h-[38vh] w-auto" />
       </div>
-      <FileActions job={job} projectName={projectName} />
+      <FileActions job={job} projectName={projectName} credits={credits} />
       <section aria-label="Post kit" className="flex flex-col gap-2" data-testid="share-kit">
         <h3 className="text-overline text-muted">For your post</h3>
-        <CaptionRow />
-        {!musicIncluded && <SoundRow />}
+        <CaptionRow credits={credits} />
+        {!musicIncluded && !credits && <SoundRow />}
         <CoverRow onClose={onClose} />
       </section>
-      <MusicCredits />
+      <MusicCredits saved={lines} />
+      {credits && (
+        <p className="text-xs text-muted">
+          Credits are included when you copy the caption. Some apps skip shared text. Check the
+          caption in Instagram before posting.
+        </p>
+      )}
       <Button variant="ghost" onClick={onClose} data-testid="export-back-to-edit">
         Back to edit
       </Button>

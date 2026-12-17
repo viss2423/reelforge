@@ -114,7 +114,7 @@ export const layOutReel = async (
   if (o.song?.use === 'song') {
     beats = (await songBeats(deps, o.song, target + 5_000_000, ctx.signal))?.beats ?? []
     title = songName(o.song)
-    soundPreviewStore.getState().pick()
+    soundPreviewStore.getState().pick(o.song)
   } else {
     // The creator's own song is on the timeline already.
     const own = musicClips(project)[0]
