@@ -58,7 +58,7 @@ import {
   type HighlightMoment,
   type Highlights,
 } from '../results.ts'
-import type { MusicPort, MusicTrack, Trends, TrendingSound, TrendsPort } from './ports.ts'
+import type { MusicPort, MusicTrack, TrendingSound, TrendsPort } from './ports.ts'
 import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
@@ -413,13 +413,8 @@ export const planAutoEdit = async (
   ])
   const transcripts = speech.results
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
-  const trends: Trends | undefined = await trendsP
-
   // 2. Music: the user's track, else one from the library matched to the vibe. Found while the
   // moments and the words are chosen; neither depends on it.
-  const trendingSound: TrendingSound | undefined = o.song
-    ? { ...songProfile(o.song), name: o.song.title }
-    : trends?.sounds[0]
   let music: PlanInput['music']
   let musicInfo: AutoEditResult['music']
   let musicChoices: MusicTrack[] | undefined
@@ -524,8 +519,25 @@ export const planAutoEdit = async (
       }
     }
   }
-  const musicP = findMusic()
-  musicP.catch(() => undefined)
+  // Waveform and trend metadata don't depend on ranking or copywriting.
+  // Let them finish under those jobs rather than after the slowest one.
+  const energyP = findMusic().then(async () => {
+    const musicAsset = existingMusic?.assetId ?? music?.asset?.id
+    const energy =
+      loudness?.length && music
+        ? beatEnergy(
+            // As the waveform has it: the low and the high peak of every bucket.
+            loudness.flatMap((db) => [10 ** (db / 20), 10 ** (db / 20)]),
+            100_000,
+            music.beats,
+          )
+        : music && musicAsset
+          ? await musicEnergy(deps, musicAsset, music.beats, ctx.signal)
+          : undefined
+
+    return energy
+  })
+  energyP.catch(() => undefined)
 
   // 3. Moments (+ hook copy).
   ctx.report(0.58, o.llm ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
@@ -608,21 +620,11 @@ export const planAutoEdit = async (
   copyP.catch(() => undefined)
   const copy = o.wordsLater ? undefined : await copyP
 
-  await musicP
-
+  const [trends, energy] = await Promise.all([trendsP, energyP])
+  const trendingSound: TrendingSound | undefined = o.song
+    ? { ...songProfile(o.song), name: o.song.title }
+    : trends?.sounds[0]
   // 4. Plans.
-  const musicAsset = existingMusic?.assetId ?? music?.asset?.id
-  const energy =
-    loudness?.length && music
-      ? beatEnergy(
-          // As the waveform has it: the low and the high peak of every bucket.
-          loudness.flatMap((db) => [10 ** (db / 20), 10 ** (db / 20)]),
-          100_000,
-          music.beats,
-        )
-      : music && musicAsset
-        ? await musicEnergy(deps, musicAsset, music.beats, ctx.signal)
-        : undefined
   const seed = o.seed ?? hashSeed(p.id)
   const current = p.captions
     ? { style: p.captions.style, ...(p.captions.styleRef ? { ref: p.captions.styleRef } : {}) }

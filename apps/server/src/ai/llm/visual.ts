@@ -3,7 +3,7 @@
  * footage without speech can still be ranked: exposure, contrast, detail and motion
  * between neighbouring tiles. One tiny FFmpeg decode (gray, ≤ 960 px wide) per asset.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { statSync, readFileSync } from 'node:fs'
 import type { Asset } from '@reelforge/core'
 import type { DataPaths } from '../../contracts.ts'
 import { assetFile } from '../../paths.ts'
@@ -88,6 +88,13 @@ export const spriteStats = (
   return out
 }
 
+// Retain only numeric scores across re-edits, never decoded frames.
+const recent = new Map<string, { version: string; stats: ReturnType<typeof spriteStats> }>()
+const versionOf = (file: string) => {
+  const s = statSync(file, { throwIfNoEntry: false })
+  return s && [s.ino, s.ctimeMs, s.mtimeMs, s.size].join(':')
+}
+
 /** Decodes the asset's thumbnail sprite and returns per-tile stats (undefined if absent). */
 export const assetVisualStats = async (
   ffmpeg: string,
@@ -97,9 +104,20 @@ export const assetVisualStats = async (
 ): Promise<Array<{ t: number } & VisualStats> | undefined> => {
   const jpg = assetFile(paths, asset, 'thumbs')
   const json = assetFile(paths, asset, 'thumbsIndex')
-  if (!existsSync(jpg) || !existsSync(json)) return undefined
+  if (signal?.aborted) return undefined
   let ix: ThumbsIndex
+  let version: string
   try {
+    const sprite = versionOf(jpg)
+    const index = versionOf(json)
+    if (!sprite || !index) return undefined
+    version = sprite + '/' + index
+    const hit = recent.get(jpg)
+    if (hit?.version === version) {
+      recent.delete(jpg)
+      recent.set(jpg, hit)
+      return hit.stats
+    }
     ix = JSON.parse(readFileSync(json, 'utf8')) as ThumbsIndex
   } catch {
     return undefined
@@ -125,8 +143,13 @@ export const assetVisualStats = async (
     ],
     { ...(signal ? { signal } : {}), onStdoutData: (c) => void chunks.push(c) },
   )
-  if (r.code !== 0) return undefined
+  if (signal?.aborted || r.code !== 0) return undefined
   const gray = new Uint8Array(Buffer.concat(chunks))
   if (gray.length < w * ix.rows * ix.tileHeight) return undefined
-  return spriteStats(gray, w, ix)
+  const stats = spriteStats(gray, w, ix)
+  if (stats.length <= 200) {
+    recent.set(jpg, { version, stats })
+    if (recent.size > 64) recent.delete(recent.keys().next().value!)
+  }
+  return stats
 }

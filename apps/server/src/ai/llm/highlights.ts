@@ -346,10 +346,26 @@ const MODEL_WAIT_MS = 10_000
  */
 const ANSWER_MS = 20_000
 
+const isSetupAside = (text: string): boolean => {
+  const line = text
+    .toLowerCase()
+    .replace(/[,.!?…]/g, ' ')
+    .replace(/\b(?:um+|uh+|erm+)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return /^(?:let me|lemme|i need to) (?:just )?(?:move|adjust|reset|fix) (?:the|my) (?:camera|mic|microphone|tripod|lights?)(?: (?:a bit|a little|real quick|for a second))?$/.test(
+    line,
+  )
+}
+
 /** Segments → ranking (LLM, else heuristic) → variants. */
 export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsResult> => {
   const started = performance.now()
-  const segs = buildSegments(i.sources)
+  const all = buildSegments(i.sources)
+  // A model can misread an aside about resetting equipment as a useful action.
+  // Match standalone asides only, preserving instructions and original segment IDs.
+  const usable = all.filter((s) => s.kind !== 'speech' || !isSetupAside(s.text))
+  const segs = usable.length ? usable : all
   if (!segs.length) throw new Error('There is nothing long enough to cut a reel from')
   let rank: Ranking | undefined
   let stats: Pick<HighlightsResult, 'model' | 'tokensPerSecond'> = {}

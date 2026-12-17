@@ -147,3 +147,46 @@ test('search reaches older projects and the list stays usable on compact screens
     }
   }
 })
+
+test('Home defers the library and retains selection while searching beyond the initial page', async ({
+  pairedPage: page,
+}) => {
+  const files = Array.from({ length: 180 }, (_, i) => ({
+    id: 'photo-' + i,
+    kind: 'image',
+    name: 'Photo ' + i + '.jpg',
+    mime: 'image/jpeg',
+    size: 4300,
+    width: 720,
+    height: 1080,
+    proxy: 'ready',
+    createdAt: new Date(Date.UTC(2026, 10, 28) - i * 60000).toISOString(),
+  }))
+  let requests = 0
+  await page.route('**/api/assets', (route) => {
+    requests++
+    return route.fulfill({ json: files })
+  })
+  await page.goto('/')
+  const button = page.getByTestId('home-library')
+  await expect(button).toBeVisible()
+  expect(requests).toBe(0)
+  await button.click()
+  const tiles = page.getByTestId('library-item')
+  await expect(tiles.first()).toBeVisible()
+  expect(await tiles.count()).toBeLessThan(files.length)
+  await tiles.first().click()
+  await page.getByTestId('library-search').fill('Photo 179.jpg')
+  await expect(tiles).toHaveCount(1)
+  await tiles.first().click()
+  await expect(tiles.first()).toHaveAccessibleName('2. Photo 179.jpg')
+  const order = page.getByRole('group', { name: 'Reel order' })
+  await order.getByRole('button', { name: 'Move earlier' }).click()
+  await expect(tiles.first()).toHaveAccessibleName('1. Photo 179.jpg')
+  await page.getByTestId('library-search').clear()
+  await expect(tiles.first()).toHaveAccessibleName('2. Photo 0.jpg')
+  await order.getByRole('button', { name: 'Remove Photo 179.jpg' }).click()
+  await expect(tiles.first()).toHaveAccessibleName('1. Photo 0.jpg')
+  await expect(tiles.first()).toHaveAttribute('aria-pressed', 'true')
+  expect(requests).toBe(1)
+})

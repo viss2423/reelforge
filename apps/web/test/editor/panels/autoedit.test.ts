@@ -467,6 +467,31 @@ describe('Auto edit flow', () => {
     expect(mainOf(project()).map((c) => c.id)).toEqual(['v1', 'v2'])
   })
 
+  it('starts ranking and beat energy without waiting for trend metadata', async () => {
+    let release!: () => void
+    const gate = new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined)
+    })
+    const waveform = vi.fn<NonNullable<AutoEditDeps['waveform']>>(async () => ({
+      bucketUs: 100000,
+      peaks: [],
+    }))
+    const plan = planAutoEdit(
+      ctx(),
+      { target: 15, vibe: 'story', language: 'en', llm: false },
+      { trends: { get: () => gate }, waveform },
+    )
+    try {
+      await vi.waitFor(() => {
+        expect(host.kinds()).toContain('highlights')
+        expect(waveform).toHaveBeenCalled()
+      })
+    } finally {
+      release()
+    }
+    await plan
+  })
+
   it('reads the music loudness from its waveform for the rhythm', async () => {
     const waveform = vi.fn<NonNullable<AutoEditDeps['waveform']>>(async () => ({
       bucketUs: 10_000,

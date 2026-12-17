@@ -19,7 +19,7 @@ import {
   timelineEnd,
   useDuration,
   useHistoryFlags,
-  usePlayhead,
+  useEditor,
   usePlaying,
 } from '@/state/selectors.ts'
 import { stepFrames } from '../actions.ts'
@@ -29,10 +29,12 @@ const LONG_PRESS_MS = 450
 /** The frame stepper hides itself after this long without use. */
 const STEPPER_IDLE_MS = 4000
 
-/** "0:02 / 0:11". Isolated so 60 fps playhead updates re-render only this. */
+/** The readout changes once per second, except for the exact end of the reel. */
 function Timecode() {
-  const t = usePlayhead()
   const total = useDuration()
+  const t = useEditor((s) =>
+    s.playhead >= total ? total : Math.floor(s.playhead / 1_000_000) * 1_000_000,
+  )
   // Rounded like the project card and the export sheet, so a reel has one length everywhere.
   const length = formatDuration(total)
   return (

@@ -661,7 +661,9 @@ export class OverlayController {
     if (
       s.project !== prev.project ||
       s.selection !== prev.selection ||
-      s.playhead !== prev.playhead ||
+      // A hidden selection has nothing to repaint as playback advances.
+      (s.playhead !== prev.playhead &&
+        (this.#gesture || this.cropMode || (this.framed && s.selection.clipIds.length === 1))) ||
       s.assets !== prev.assets ||
       s.activePanel !== prev.activePanel
     )
@@ -701,7 +703,7 @@ export class OverlayController {
       shown = this.selectedNow(preview) ?? this.#poseIn(preview, g.placed)
     } else {
       if (g?.kind === 'crop') this.#update()
-      shown = this.selectedNow()
+      if (g || this.cropMode || this.framed) shown = this.selectedNow()
     }
     this.#paintFrame(
       g?.kind === 'crop' || this.cropMode || (!g && !this.framed) ? undefined : shown,

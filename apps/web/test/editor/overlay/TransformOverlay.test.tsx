@@ -99,6 +99,27 @@ afterEach(() => {
 })
 
 describe('selection', () => {
+  it('skips hidden selection frames during playback but follows a visible selection', async () => {
+    await mount()
+    act(() => s().select(['st']))
+    await frame()
+    const raf = vi.spyOn(window, 'requestAnimationFrame')
+    try {
+      act(() => {
+        for (let i = 1; i <= 60; i++) s().setPlayhead(sec(1) + i * 10000)
+      })
+      expect(raf).not.toHaveBeenCalled()
+    } finally {
+      raf.mockRestore()
+    }
+    down(540, 960)
+    up(540, 960)
+    await frame()
+    expect(screen.getByTestId('transform-frame').hidden).toBe(false)
+    act(() => s().setPlayhead(sec(4)))
+    await frame()
+    expect(screen.getByTestId('transform-frame').hidden).toBe(true)
+  })
   it('selects the top-most clip under a tap and frames it', async () => {
     await mount()
     down(540, 960)

@@ -1,9 +1,15 @@
-import type { Asset, Job } from '@reelforge/core'
+import type { Job } from '@reelforge/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 import { events } from '@/api/index.ts'
-import { applyServerEvent, qk, refetchAfterReconnect, upsertById } from '@/api/queries.ts'
+import {
+  applyServerEvent,
+  patchAssets,
+  qk,
+  refetchAfterReconnect,
+  upsertById,
+} from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isExportWatched } from '@/exports/watch.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -28,11 +34,11 @@ export function Realtime() {
     })
     const offReconnect = events.onReconnect(() => refetchAfterReconnect(qc))
     const offUploaded = onAssetUploaded((asset) => {
-      qc.setQueryData<Asset[]>(qk.assets, (l) =>
+      patchAssets(qc, (l) =>
         upsertById(
           l,
           afterUpload(
-            l?.find((a) => a.id === asset.id),
+            l.find((a) => a.id === asset.id),
             asset,
           ),
         ),
