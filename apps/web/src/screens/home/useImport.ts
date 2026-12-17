@@ -1,6 +1,6 @@
 import type { Asset } from '@reelforge/core'
 import { useNavigate } from 'react-router'
-import { useCreateProject } from '@/api/queries.ts'
+import { useCreateProject, usePrepareEditor } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { enqueueUploads } from '@/state/uploads.ts'
 
@@ -16,11 +16,13 @@ export const newProjectName = (now = new Date()): string =>
  * library") are placed straight away, in pick order, without uploading anything.
  */
 export const useStartProject = () => {
+  const prepare = usePrepareEditor()
   const create = useCreateProject()
   const navigate = useNavigate()
   /** `tool` opens the editor on that AI tool (Home's quick tools). */
   const start = async (files: ReadonlyArray<File | Asset> = [], tool?: string): Promise<void> => {
     try {
+      prepare()
       const project = await create.mutateAsync({ name: newProjectName() })
       if (files.length) enqueueUploads(files, { projectId: project.id, addToTimeline: true })
       void navigate(`/p/${project.id}${tool ? `?tool=${encodeURIComponent(tool)}` : ''}`)

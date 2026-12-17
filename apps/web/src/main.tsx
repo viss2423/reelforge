@@ -5,8 +5,7 @@ import '@/app/install.ts'
 import { App } from '@/app/App.tsx'
 import { recordServiceWorkerError } from '@/app/serviceWorker.ts'
 import { applyTheme, watchSystemTheme } from '@/app/theme.ts'
-import { setUpdateChecker, UPDATE_CHECK_MS } from '@/app/updates.ts'
-import { toast } from '@/components/Toast.tsx'
+import { offerUpdate, setUpdateChecker, UPDATE_CHECK_MS } from '@/app/updates.ts'
 import './styles.css'
 
 applyTheme()
@@ -23,23 +22,28 @@ createRoot(root).render(
 // Service worker: precached shell + share target. A new deploy waits until the user agrees,
 // so an edit session is never reloaded under their fingers.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  let prompted = false
+  let accepted = false
   const update = registerSW({
     // Typically an untrusted certificate (see app/serviceWorker.ts); the Connection check
     // explains it.
     onRegisterError: recordServiceWorkerError,
     onNeedRefresh() {
-      if (prompted) return
-      prompted = true
-      toast('Update available', {
-        duration: 0,
-        action: { label: 'Reload', onClick: () => void update(true) },
+      offerUpdate(() => {
+        accepted = true
+        void update(true)
       })
+    },
+    // The worker may have been activated by a different tab. Never interrupt
+    // an edit in this tab unless the user explicitly asked it to reload.
+    onNeedReload() {
+      if (accepted) location.reload()
+      else offerUpdate(() => location.reload())
     },
     onRegisteredSW(_url, registration) {
       if (!registration) return
-      const check = async (): Promise<void> => {
+      const check = async (): Promise<'installing' | void> => {
         await registration.update()
+        if (registration.installing || registration.waiting) return 'installing'
       }
       setUpdateChecker(check)
       setInterval(() => void check().catch(() => undefined), UPDATE_CHECK_MS)

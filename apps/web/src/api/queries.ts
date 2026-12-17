@@ -108,12 +108,25 @@ export const useHealth = () =>
 export const useProjects = () =>
   useQuery({ queryKey: qk.projects, queryFn: ({ signal }) => api.projects(signal) })
 
+const assetListOptions = {
+  queryKey: qk.assets,
+  queryFn: ({ signal }: { signal: AbortSignal }) => api.assets(signal),
+  staleTime: Number.POSITIVE_INFINITY,
+}
+
+/** Start fetching clip metadata alongside the editor chunk, only on an actual open. */
+export function usePrepareEditor() {
+  const qc = useQueryClient()
+  return () => {
+    void qc.prefetchQuery(assetListOptions)
+    void import('@/editor/EditorScreen.tsx').catch(() => undefined)
+  }
+}
+
 /** Assets are event-driven; never consider them stale on their own. */
 export const useAssets = <T = Asset[]>(select?: (a: Asset[]) => T): UseQueryResult<T> =>
   useQuery({
-    queryKey: qk.assets,
-    queryFn: ({ signal }) => api.assets(signal),
-    staleTime: Number.POSITIVE_INFINITY,
+    ...assetListOptions,
     select,
   })
 

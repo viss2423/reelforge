@@ -1,8 +1,9 @@
-import { Clapperboard, Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
+import { ClipFrames } from '@/components/ClipFrames.tsx'
+import { ArrowUpRight, Clapperboard, Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
-import { useDeleteProject, useDuplicateProject } from '@/api/queries.ts'
+import { usePrepareEditor, useDeleteProject, useDuplicateProject } from '@/api/queries.ts'
 import type { ProjectSummary } from '@/api/schemas.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
@@ -18,15 +19,18 @@ const RemakeSheet = lazy(async () => ({
 export function ProjectCard({
   project,
   list = false,
+  featured = false,
 }: {
   project: ProjectSummary
   list?: boolean
+  featured?: boolean
 }) {
   const [menu, setMenu] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [posterFailed, setPosterFailed] = useState(false)
   const [remake, setRemake] = useState(false)
   const [dropMedia, setDropMedia] = useState(false)
+  const prepare = usePrepareEditor()
   const remove = useDeleteProject()
   const duplicate = useDuplicateProject()
 
@@ -39,6 +43,9 @@ export function ProjectCard({
       data-testid="project-card"
     >
       <Link
+        onClick={(e) => {
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) prepare()
+        }}
         to={`/p/${project.id}`}
         className={cn(
           'pressable rounded-md',
@@ -47,8 +54,12 @@ export function ProjectCard({
       >
         <div
           className={cn(
-            'relative overflow-hidden rounded-md bg-surface-2',
-            list ? 'h-15 w-12 shrink-0' : 'aspect-[4/5] rounded-lg',
+            'relative overflow-hidden',
+            list
+              ? 'h-15 w-12 shrink-0 rounded-md bg-surface-2'
+              : featured
+                ? 'h-[clamp(10rem,44vw,15rem)] rounded-2xl bg-neutral-800 lg:h-64'
+                : 'aspect-[4/5] rounded-xl bg-surface-2',
           )}
         >
           {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
@@ -59,7 +70,8 @@ export function ProjectCard({
                   : api.posterUrl(project.thumbAssetId!)
               }
               alt=""
-              loading="lazy"
+              loading={featured ? 'eager' : 'lazy'}
+              fetchPriority={featured ? 'high' : 'auto'}
               decoding="async"
               onError={() => setPosterFailed(true)}
               className={cn(
@@ -70,45 +82,78 @@ export function ProjectCard({
             />
           ) : (
             <div className="absolute inset-0 grid place-items-center text-subtle">
-              <Clapperboard size={24} strokeWidth={1.75} aria-hidden />
+              {featured ? (
+                <ClipFrames className="absolute right-[12%] w-28 -rotate-6 opacity-90 sm:w-40" />
+              ) : (
+                <Clapperboard size={24} strokeWidth={1.75} aria-hidden />
+              )}
             </div>
           )}
-          {!list && project.duration > 0 && (
+          {featured && (
+            <div className="absolute inset-0 flex flex-col justify-between bg-linear-to-t from-black/85 via-black/15 to-black/25 p-4 text-white sm:p-6">
+              <span className="inline-flex w-fit items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium">
+                <span className="size-1.5 rounded-full bg-[#ff764d]" aria-hidden />
+                Continue editing
+              </span>
+              <div className="flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <p
+                    className="truncate font-display text-[clamp(1.4rem,5vw,2rem)] leading-tight font-bold tracking-tight"
+                    title={project.name}
+                  >
+                    {project.name}
+                  </p>
+                  <p className="mt-1 text-xs text-white/90 tabular-nums">
+                    {formatDuration(project.duration)} · {formatAgo(project.updatedAt)}
+                  </p>
+                </div>
+                <span
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-white text-black motion-safe:transition-transform motion-safe:group-hover:-translate-y-1"
+                  aria-hidden
+                >
+                  <ArrowUpRight size={22} />
+                </span>
+              </div>
+            </div>
+          )}
+          {!featured && !list && project.duration > 0 && (
             <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 to-transparent px-2.5 pt-6 pb-2 text-xs font-medium text-white tabular-nums">
               {formatDuration(project.duration)}
             </span>
           )}
         </div>
-        <div
-          className={
-            list
-              ? 'min-w-0 flex-1 sm:grid sm:grid-cols-[minmax(0,1fr)_5rem_8rem] sm:items-center sm:gap-4'
-              : 'pt-2'
-          }
-        >
-          <p className="truncate text-sm font-semibold tracking-tight" title={project.name}>
-            {project.name}
-          </p>
-          {list && (
-            <span className="hidden text-right text-small text-muted tabular-nums sm:block">
-              {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
-            </span>
-          )}
-          <p
-            className={cn(
-              'truncate text-xs text-muted tabular-nums',
-              list && 'sm:text-right sm:text-small',
-            )}
-            title={formatRelative(project.updatedAt)}
+        {!featured && (
+          <div
+            className={
+              list
+                ? 'min-w-0 flex-1 sm:grid sm:grid-cols-[minmax(0,1fr)_5rem_8rem] sm:items-center sm:gap-4'
+                : 'pt-2'
+            }
           >
+            <p className="truncate text-sm font-semibold tracking-tight" title={project.name}>
+              {project.name}
+            </p>
             {list && (
-              <span className="sm:hidden">
-                {project.duration > 0 ? formatDuration(project.duration) : 'Empty'} ·{' '}
+              <span className="hidden text-right text-small text-muted tabular-nums sm:block">
+                {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
               </span>
             )}
-            {formatAgo(project.updatedAt)}
-          </p>
-        </div>
+            <p
+              className={cn(
+                'truncate text-xs text-muted tabular-nums',
+                list && 'sm:text-right sm:text-small',
+              )}
+              title={formatRelative(project.updatedAt)}
+            >
+              {list && (
+                <span className="sm:hidden">
+                  {project.duration > 0 ? formatDuration(project.duration) : 'Empty'} ·{' '}
+                </span>
+              )}
+              {formatAgo(project.updatedAt)}
+            </p>
+          </div>
+        )}
       </Link>
       {/* Over the poster's corner so the name below gets the full width. */}
       <button
@@ -121,6 +166,7 @@ export function ProjectCard({
           list
             ? 'top-1/2 right-0 -translate-y-1/2 text-muted hover:bg-surface-2'
             : 'top-0 right-0 text-white before:absolute before:inset-2 before:rounded-full before:bg-black/55 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 motion-safe:transition-opacity [&>svg]:relative',
+          featured && 'top-2 right-2',
         )}
       >
         <Ellipsis size={18} aria-hidden />

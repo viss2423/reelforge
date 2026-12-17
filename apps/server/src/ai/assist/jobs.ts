@@ -13,9 +13,9 @@
 import { LANGUAGES } from '@reelforge/core'
 import { z } from 'zod'
 import type { JobDefinition } from '../../contracts.ts'
-import type { LlmResolver } from '../llm/jobs.ts'
+import { addSourceVisuals, type LlmResolver } from '../llm/jobs.ts'
 import { LlmUnavailableError, waitForModel } from '../llm/types.ts'
-import { assetVisualStats } from '../llm/visual.ts'
+import type { SourceInput } from '../llm/segments.ts'
 import { parsePayload } from '../payloads.ts'
 import { direct } from './director.ts'
 import { computeShorts } from './shorts.ts'
@@ -122,24 +122,22 @@ export const createAssistJobs = (llmOf: LlmResolver): JobDefinition[] => [
       if (!asset) throw new Error(`asset ${o.assetId} not found`)
       if (asset.kind !== 'video') throw new Error('Pick a video to cut shorts from')
       ctx.progress(0.05, 'Reading the footage')
-      const visual = await assetVisualStats(ctx.tools.ffmpeg, ctx.paths, asset, ctx.signal).catch(
-        () => undefined,
-      )
       const dur = asset.duration ?? 0
       const start = Math.min(o.start ?? 0, dur)
       const end = Math.max(start, Math.min(o.end ?? dur, dur))
+      const source: SourceInput = {
+        assetId: asset.id,
+        kind: 'video',
+        start,
+        end,
+        ...(asset.transcript ? { words: asset.transcript } : {}),
+        ...(asset.scenes ? { scenes: asset.scenes } : {}),
+      }
+      await addSourceVisuals(ctx, [source], new Map([[asset.id, asset]]))
       const llm = o.useLlm === false ? undefined : llmOf(ctx)
       ctx.progress(0.2, 'Finding the best clips')
       const result = await computeShorts({
-        source: {
-          assetId: asset.id,
-          kind: 'video',
-          start,
-          end,
-          ...(asset.transcript ? { words: asset.transcript } : {}),
-          ...(asset.scenes ? { scenes: asset.scenes } : {}),
-          ...(visual ? { visual } : {}),
-        },
+        source,
         target: o.target,
         count: o.count,
         ...(llm ? { llm } : {}),

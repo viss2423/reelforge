@@ -10,13 +10,14 @@
  *
  * `highlights` works without the LLM (heuristic ranker); the other two need it.
  */
+import type { Asset } from '@reelforge/core'
 import { z } from 'zod'
 import type { JobContext, JobDefinition } from '../../contracts.ts'
 import { parsePayload } from '../payloads.ts'
 import { writeCopy } from './copywriter.ts'
 import { computeEmphasis } from './emphasis.ts'
 import { computeHighlights } from './highlights.ts'
-import type { SourceInput } from './segments.ts'
+import { isSpeechSource, type SourceInput } from './segments.ts'
 import { LlmUnavailableError, type LlmPort } from './types.ts'
 import { assetVisualStats } from './visual.ts'
 
@@ -62,25 +63,53 @@ const requireLlm = async (llm: LlmPort): Promise<LlmPort> => {
   return llm
 }
 
+/** Fill only the visuals the ranker needs. Speech scoring and prompts use the
+ * transcript alone. Decide per cut, since a talking clip can also contain B-roll. */
+export async function addSourceVisuals(
+  ctx: JobContext,
+  sources: SourceInput[],
+  assets: ReadonlyMap<string, Asset>,
+): Promise<void> {
+  const pending = new Map<string, SourceInput[]>()
+  for (const source of sources) {
+    if (source.kind === 'video' && isSpeechSource(source)) continue
+    const group = pending.get(source.assetId)
+    if (group) group.push(source)
+    else pending.set(source.assetId, [source])
+  }
+  // Share one iterator so two workers can never claim the same asset. The original
+  // source array stays in timeline order regardless of decoding order.
+  const queue = pending.entries()
+  const worker = async () => {
+    for (const [id, group] of queue) {
+      if (ctx.signal.aborted) return
+      const stats = await assetVisualStats(
+        ctx.tools.ffmpeg,
+        ctx.paths,
+        assets.get(id)!,
+        ctx.signal,
+      ).catch(() => undefined)
+      if (stats) for (const source of group) source.visual = stats
+    }
+  }
+  await Promise.all(
+    ctx.tools.cpuThreads >= 4 && pending.size > 1 ? [worker(), worker()] : [worker()],
+  )
+  ctx.signal.throwIfAborted()
+}
+
 /** Builds the per-source inputs from cached analysis on the assets. */
 const loadSources = async (
   ctx: JobContext,
   sources: z.infer<typeof HighlightsPayloadSchema>['sources'],
 ): Promise<SourceInput[]> => {
-  const visualCache = new Map<string, Awaited<ReturnType<typeof assetVisualStats>>>()
+  const assets = new Map<string, Asset>()
   const out: SourceInput[] = []
   for (const s of sources) {
-    const asset = ctx.store.getAsset(s.assetId)
+    const asset = assets.get(s.assetId) ?? ctx.store.getAsset(s.assetId)
     if (!asset) throw new Error(`asset ${s.assetId} not found`)
     if (asset.kind === 'audio') continue
-    if (!visualCache.has(asset.id))
-      visualCache.set(
-        asset.id,
-        await assetVisualStats(ctx.tools.ffmpeg, ctx.paths, asset, ctx.signal).catch(
-          () => undefined,
-        ),
-      )
-    const visual = visualCache.get(asset.id)
+    assets.set(asset.id, asset)
     const dur = asset.duration ?? 0
     const start = Math.min(s.start ?? 0, dur)
     const end = Math.min(s.end ?? dur, dur || Number.MAX_SAFE_INTEGER)
@@ -91,10 +120,10 @@ const loadSources = async (
       end: Math.max(start, end),
       ...(asset.transcript ? { words: asset.transcript } : {}),
       ...(asset.scenes ? { scenes: asset.scenes } : {}),
-      ...(visual ? { visual } : {}),
     })
   }
   if (!out.length) throw new Error('Add video clips or photos to cut a reel from')
+  await addSourceVisuals(ctx, out, assets)
   return out
 }
 
