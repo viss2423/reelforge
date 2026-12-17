@@ -63,6 +63,7 @@ export function Timeline() {
   const contentRef = useRef<HTMLDivElement>(null)
   const rulerRef = useRef<HTMLCanvasElement>(null)
   const headersRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
   const playheadRef = useRef<HTMLDivElement>(null)
   const guideRef = useRef<HTMLDivElement>(null)
   const indicatorRef = useRef<HTMLDivElement>(null)
@@ -78,6 +79,7 @@ export function Timeline() {
         content: contentRef.current!,
         ruler: rulerRef.current!,
         headers: headersRef.current,
+        laneActions: actionsRef.current,
         playhead: playheadRef.current!,
         guide: guideRef.current!,
         indicator: indicatorRef.current!,
@@ -105,6 +107,8 @@ export function Timeline() {
   // Headers live outside the viewport but scroll with it vertically.
   useLayoutEffect(() => {
     view.els.headers = headersRef.current
+    if (headersRef.current)
+      headersRef.current.style.transform = `translate3d(0,${-view.scrollY}px,0)`
     view.scrollTo(view.scrollX, view.scrollY)
   }, [view, expanded, desktop])
 
@@ -192,9 +196,7 @@ export function Timeline() {
                       win={win}
                       pinned={pinned}
                     />
-                  ) : row.type === 'placeholder' ? (
-                    <PlaceholderLane key={row.key} row={row} />
-                  ) : row.type === 'captions' ? (
+                  ) : row.type === 'placeholder' ? null : row.type === 'captions' ? (
                     <CaptionLane
                       key={row.key}
                       row={row}
@@ -256,17 +258,21 @@ export function Timeline() {
               <div className="absolute inset-y-0 -left-px w-0.5 bg-fg" />
               <div className="absolute top-0 -left-[5px] h-3 w-2.5 bg-fg [clip-path:polygon(0_0,100%_0,100%_60%,50%_100%,0_60%)]" />
             </div>
-            {!desktop && (
-              // Scrolls vertically with the lanes (the view moves it like the header column).
-              <div
-                className="pointer-events-none absolute inset-x-0 bottom-0 z-20 overflow-hidden"
-                style={{ top: RULER_HEIGHT }}
-              >
-                <div ref={headersRef} className="absolute inset-x-0 top-0">
-                  {mainRow && !empty && <AddToMain top={mainRow.y} height={mainRow.height} />}
-                </div>
+            {/* Keep empty lane actions in view even at the far end of a long edit. */}
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-20 overflow-hidden"
+              style={{ top: RULER_HEIGHT }}
+            >
+              <div ref={actionsRef} className="absolute inset-x-0 top-0">
+                {layout.rows.map(
+                  (row) =>
+                    row.type === 'placeholder' && <PlaceholderLane key={row.key} row={row} />,
+                )}
+                {!desktop && mainRow && !empty && (
+                  <AddToMain top={mainRow.y} height={mainRow.height} />
+                )}
               </div>
-            )}
+            </div>
             <TimelineOptions
               view={view}
               desktop={desktop}
@@ -281,7 +287,7 @@ export function Timeline() {
 }
 
 /**
- * Muted "+ Add audio" / "+ Add text" row under the main track while those tracks are empty
+ * Muted "Add audio" / "Add text" row under the main track while those tracks are empty
  * (CapCut): the whole row is the button, and it runs the dock's Audio / Text tool.
  */
 function PlaceholderLane({ row }: { row: Extract<Row, { type: 'placeholder' }> }) {
@@ -296,12 +302,12 @@ function PlaceholderLane({ row }: { row: Extract<Row, { type: 'placeholder' }> }
         const tool = ROOT_TOOLS.find((t) => t.id === row.kind)
         if (tool) activateTool(tool, editorStore)
       }}
-      className="absolute left-0 flex min-w-full items-center gap-1.5 rounded-sm border border-dashed border-line-strong px-3 text-small text-muted transition-colors duration-100 hover:bg-surface-2 hover:text-fg"
-      style={{ top: row.y, height: row.height, width: '100%' }}
+      className="pointer-events-auto absolute inset-x-1 flex items-center gap-2 rounded-md bg-surface-2/60 pr-3 pl-6 text-xs font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
+      style={{ top: row.y, height: row.height }}
     >
-      <Plus size={14} strokeWidth={2} aria-hidden />
       <Icon size={14} strokeWidth={1.75} aria-hidden />
       {label}
+      <Plus className="ml-auto" size={14} strokeWidth={1.75} aria-hidden />
     </button>
   )
 }

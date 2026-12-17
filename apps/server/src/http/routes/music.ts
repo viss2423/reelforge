@@ -2,6 +2,7 @@
  * Music library: sources, search/browse, suggestions (runs the `music.suggest` job and
  * waits for it), 10 s chorus previews streamed from the host, and import as an asset.
  */
+import path from 'node:path'
 import type { Job } from '@reelforge/core'
 import { MusicSearchQuery, MusicSuggestRequest } from '@reelforge/core'
 import type { FastifyInstance, FastifyReply } from 'fastify'
@@ -62,6 +63,12 @@ export const musicRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.get('/api/music/sources', async () => music().sources())
 
+  // A local-only catalogue, available even when the upstream providers are offline.
+  app.get('/api/music/available', async () => {
+    const { library } = music()
+    return library.toWire(await library.searchCached([]))
+  })
+
   app.get('/api/music/search', async (req, reply) => {
     const q = parse(MusicSearchQuery, req.query)
     return music().search(q, clientGone(reply))
@@ -101,6 +108,33 @@ export const musicRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const t = await music().library.describe(id)
     if (!t) throw notFound('track')
     return t
+  })
+
+  // Only known full recordings from the music library. Chart preview IDs and
+  // arbitrary source URLs are never accepted here. No project asset is created.
+  app.get('/api/music/tracks/:id/download', async (req, reply) => {
+    const { id } = parse(TrackParams, req.params)
+    const { library } = music()
+    const track = await library.get(id)
+    if (!track) throw notFound('track')
+    let file: string
+    try {
+      file = await library.ensureAudio(id, clientGone(reply))
+    } catch {
+      throw new HttpError(502, 'download_failed', 'The provider could not supply this recording')
+    }
+    const name =
+      [track.artist, track.title]
+        .filter(Boolean)
+        .join(' - ')
+        .replace(/[^\p{L}\p{M}\p{N} ._()-]/gu, '_')
+        .slice(0, 140)
+        .trim() || 'Music'
+    return sendFile(req, reply, file, {
+      cache: 'no-store',
+      type: 'application/octet-stream',
+      downloadName: name + path.extname(file),
+    })
   })
 
   app.get('/api/music/tracks/:id/preview', async (req, reply) => {

@@ -280,6 +280,8 @@ const mockApi = async (page: Page): Promise<Mock> => {
         section: { start: sec(30), end: sec(38) },
       })
     }
+    if (pathname === '/api/music/available')
+      return json([track('openverse:night', 'Night Drive'), track('ccmixter:7', 'Sunday Lofi')])
     if (pathname === '/api/music/search') {
       mock.searches.push(searchParams.get('mood'))
       return json({
@@ -309,6 +311,32 @@ const openAudioPanel = async (page: Page, tab = 'Free songs') => {
 test.use({ serviceWorkers: 'block' })
 
 test.describe('auto music', () => {
+  test('downloads offer full recordings and add the selected track', async ({ page }) => {
+    const mock = await mockApi(page)
+    await openAudioPanel(page, 'Downloads')
+    const panel = page.getByTestId('ready-music')
+    await expect(panel.getByTestId('music-track')).toHaveCount(2)
+    await panel.getByRole('searchbox').fill('night dj')
+    await expect(panel.getByTestId('music-track')).toHaveCount(1)
+    await expect(panel.getByRole('link', { name: 'Download Night Drive' })).toHaveAttribute(
+      'href',
+      /openverse%3Anight\/download/,
+    )
+    expect(mock.imports).toHaveLength(0)
+    await panel.getByRole('button', { name: 'Add Night Drive' }).click()
+    await expect.poll(() => mock.imports[0]).toMatchObject({ trackId: 'openverse:night' })
+    await expect
+      .poll(() =>
+        mock.saves
+          .at(-1)
+          ?.tracks.some((t) =>
+            t.clips.some(
+              (c) => c.type === 'audio' && c.role === 'music' && c.assetId === musicAsset.id,
+            ),
+          ),
+      )
+      .toBe(true)
+  })
   test('one tap adds music from the chorus, trimmed to the reel, with credit and undo', async ({
     page,
   }) => {
@@ -425,6 +453,31 @@ test.describe('auto music', () => {
 })
 
 test.describe('trending sounds', () => {
+  test('full track lookup distinguishes a cover from a title and artist match', async ({
+    page,
+  }) => {
+    const mock = await mockApi(page)
+    await openAudioPanel(page, 'Trending')
+    const row = page.getByTestId('trending-sound').first()
+    await row.getByRole('button', { name: 'More for Club Hit' }).click()
+    const lookup = row.getByRole('button', { name: 'Find full track' })
+    await page.route('**/api/music/search*', (route) =>
+      route.fulfill({ json: { tracks: [track('openverse:cover', 'Club Hit')], warnings: [] } }),
+    )
+    await lookup.click()
+    await expect(row).toContainText('No matching download')
+    await page.route('**/api/music/search*', (route) =>
+      route.fulfill({
+        json: { tracks: [track('openverse:match', 'Club Hit', { artist: 'DJ Y' })], warnings: [] },
+      }),
+    )
+    await lookup.click()
+    await expect(row.getByRole('link', { name: 'Download Club Hit' })).toBeVisible()
+    expect(mock.imports).toHaveLength(0)
+    await row.getByRole('button', { name: 'Add Club Hit', exact: true }).click()
+    await expect.poll(() => mock.imports[0]).toMatchObject({ trackId: 'openverse:match' })
+  })
+
   test('copy the name, insert a similar free track (trend-matched)', async ({ page }) => {
     const mock = await mockApi(page)
     await openAudioPanel(page, 'Trending')

@@ -38,6 +38,7 @@ import { LibraryPicker } from './LibraryPicker.tsx'
 import { newProjectName } from './useImport.ts'
 
 export interface AutoEditPrefill {
+  recording?: { id: string; title: string; artist: string }
   topic?: string
   vibe?: string
   /** The trending song to make it to. */
@@ -65,7 +66,14 @@ export function AutoEditSheet({
   const [step, setStep] = useState<Step>(1)
   const [clips, setClips] = useState<Array<File | Asset>>([])
   const [library, setLibrary] = useState(false)
-  const [music, setMusic] = useState<File | null>(null)
+  const [recording, setRecording] = useState(prefill?.recording)
+  const [importing, setImporting] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
+  const music = file ?? (recording ? { name: recording.title } : null)
+  const setMusic = (f: File | null) => {
+    setRecording(undefined)
+    setFile(f)
+  }
   const [target, setTarget] = useState(15)
   const [vibe, setVibe] = useState<string>(vibeById(prefill?.vibe).id)
   const [topic, setTopic] = useState(prefill?.topic ?? '')
@@ -95,8 +103,12 @@ export function AutoEditSheet({
   }
 
   const start = async (): Promise<void> => {
-    if (!clips.length) return
+    if (!clips.length || importing || create.isPending) return
+    setImporting(true)
     try {
+      const audio = recording
+        ? (await api.musicImport(recording.id, target * 1_000_000)).asset
+        : file
       const project = await create.mutateAsync({ name: topic.trim() || newProjectName() })
       queueAutoEdit(project.id, {
         target,
@@ -116,14 +128,17 @@ export function AutoEditSheet({
       if (song && !music && songUse === 'song')
         void navigator.clipboard?.writeText(songName(song)).catch(() => undefined)
       // Clips first (pick order = main track order), then the song onto the audio track.
-      enqueueUploads(music ? [...clips, music] : clips, {
+      enqueueUploads(audio ? [...clips, audio] : clips, {
         projectId: project.id,
         addToTimeline: true,
+        ...(audio ? { soundtrack: { length: target * 1_000_000, start: startFrom } } : {}),
       })
       onClose()
       void navigate(`/p/${project.id}`)
     } catch (err) {
       toast.error('Could not create the project', err instanceof Error ? err.message : undefined)
+    } finally {
+      setImporting(false)
     }
   }
 
@@ -133,7 +148,7 @@ export function AutoEditSheet({
       open={open}
       onClose={onClose}
       title="New reel"
-      locked={create.isPending}
+      locked={importing || create.isPending}
       footer={
         <Button
           variant="primary"
@@ -141,7 +156,7 @@ export function AutoEditSheet({
           block
           icon={n ? <Clapperboard size={18} strokeWidth={1.75} /> : undefined}
           disabled={!n}
-          loading={create.isPending}
+          loading={importing || create.isPending}
           onClick={() => void start()}
           data-testid="autoedit-start"
         >
@@ -152,6 +167,26 @@ export function AutoEditSheet({
       }
     >
       <div className="flex flex-col gap-5">
+        {recording && (
+          <div
+            className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2"
+            data-testid="chosen-recording"
+          >
+            <Music size={18} aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-small font-semibold">{recording.title}</p>
+              <p className="truncate text-xs text-muted">{recording.artist} · Full track</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Remove chosen recording"
+              className="grid size-11 place-items-center rounded-full hover:bg-surface-3"
+              onClick={() => setMusic(null)}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         {song && !music && (
           <SongChoice
             song={song}

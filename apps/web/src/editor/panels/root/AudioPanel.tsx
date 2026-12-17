@@ -12,7 +12,9 @@ import {
   type AudioClip,
   type Us,
 } from '@reelforge/core'
-import { Mic, Music, Square, Upload, X } from 'lucide-react'
+import { Download, Mic, Music, Square, Upload, X } from 'lucide-react'
+import { api } from '@/api/index.ts'
+import { ReadyMusic } from './ReadyMusic.tsx'
 import { Tabs } from '@/components/Tabs.tsx'
 import { cn } from '@/lib/cn.ts'
 import { useEffect, useRef, useState } from 'react'
@@ -207,11 +209,11 @@ function MineTab() {
         <Section title="Your music">
           <ul className="flex flex-col gap-1" aria-label="Audio library">
             {music.map((a) => (
-              <li key={a.id}>
+              <li key={a.id} className="flex items-center">
                 <button
                   type="button"
                   onClick={() => addAudio(a, editorStore.getState().playhead, 'music')}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-surface-2"
+                  className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left hover:bg-surface-2"
                 >
                   <span className="grid size-10 place-items-center rounded-md bg-surface-2 text-muted">
                     <Music size={18} strokeWidth={1.75} />
@@ -223,6 +225,14 @@ function MineTab() {
                     </span>
                   )}
                 </button>
+                <a
+                  download={a.name}
+                  href={api.mediaUrl(a.id, 'original')}
+                  aria-label={`Download ${a.name}`}
+                  className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
+                >
+                  <Download size={17} />
+                </a>
               </li>
             ))}
           </ul>
@@ -232,9 +242,10 @@ function MineTab() {
   )
 }
 
-type AudioTab = 'trending' | 'library' | 'mine'
+type AudioTab = 'trending' | 'library' | 'mine' | 'ready'
 const AUDIO_TABS = [
   { id: 'trending', label: 'Trending' },
+  { id: 'ready', label: 'Downloads' },
   { id: 'library', label: 'Free songs' },
   { id: 'mine', label: 'Mine' },
 ] as const
@@ -258,6 +269,8 @@ export function AudioPanel() {
       />
       {tab === 'trending' ? (
         <TrendingSounds />
+      ) : tab === 'ready' ? (
+        <ReadyMusic />
       ) : tab === 'library' ? (
         <>
           <AutoMusicSection />

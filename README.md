@@ -26,6 +26,10 @@ phone, tablet and laptop get the same installable app and edit in sync.
   Audius, Incompetech, Jamendo) ranked by similarity to today's trending sounds; "Trending sounds today"
   with Add file for your own recording, a similar free track, or Cut for Instagram to match
   the beat and add the song when posting. Copying or previewing keeps timeline music in exports.
+- **Full-track downloads** in Trending and the audio panel. Search tracks stored on the host by
+  artist, song, style or tempo. Download the original, copy its credit or start an AI or Pro reel.
+  In the editor, Trending → More → Find full track checks the music catalogue for a matching title
+  and artist. Chart previews are separate and never used as downloads.
 - **One-tap AI**: remove silences and filler words (with a review step), neural beat-sync
   cuts to your music (Beat This!, on beats or bars), split at scene changes, auto-reframe landscape clips to 9:16 (people, active speaker and group tracking),
   **remove / blur / replace the background** (AI subject matting) and put text **behind the subject**,
