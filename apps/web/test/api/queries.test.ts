@@ -38,6 +38,19 @@ describe('upsertById', () => {
 })
 
 describe('applyServerEvent', () => {
+  it('keeps a cold library unfetched until the complete list arrives', () => {
+    const qc = createQueryClient()
+    applyServerEvent(qc, { type: 'asset', asset: makeAsset({ id: 'new' }) })
+    expect(qc.getQueryData(qk.assets)).toBeUndefined()
+  })
+  it('preserves the need to refetch a stale library after a delta', async () => {
+    const qc = createQueryClient()
+    qc.setQueryData(qk.assets, [makeAsset({ id: 'old' })])
+    await qc.invalidateQueries({ queryKey: qk.assets, refetchType: 'none' })
+    applyServerEvent(qc, { type: 'asset', asset: makeAsset({ id: 'new' }) })
+    expect(qc.getQueryData(qk.assets)).toHaveLength(2)
+    expect(qc.getQueryState(qk.assets)?.isInvalidated).toBe(true)
+  })
   it('folds job and asset events into cached lists', () => {
     const qc = createQueryClient()
     qc.setQueryData<Job[]>(qk.jobs, [job('j1')])

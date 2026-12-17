@@ -1,5 +1,5 @@
 import { Clapperboard, Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
 import { useDeleteProject, useDuplicateProject } from '@/api/queries.ts'
@@ -7,9 +7,12 @@ import type { ProjectSummary } from '@/api/schemas.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { toast } from '@/components/Toast.tsx'
-import { RemakeSheet } from '@/editor/chat/RemakeSheet.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
+
+const RemakeSheet = lazy(async () => ({
+  default: (await import('@/editor/chat/RemakeSheet.tsx')).RemakeSheet,
+}))
 
 /** A project poster in the recent grid or compact library list. */
 export function ProjectCard({
@@ -175,12 +178,14 @@ export function ProjectCard({
       </AdaptiveModal>
 
       {remake && (
-        <RemakeSheet
-          open
-          projectId={project.id}
-          projectName={project.name}
-          onClose={() => setRemake(false)}
-        />
+        <Suspense>
+          <RemakeSheet
+            open
+            projectId={project.id}
+            projectName={project.name}
+            onClose={() => setRemake(false)}
+          />
+        </Suspense>
       )}
 
       <AdaptiveModal
