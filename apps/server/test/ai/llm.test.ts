@@ -73,6 +73,7 @@ import {
   type Segment,
   type SourceInput,
 } from '../../src/ai/llm/segments.ts'
+import * as visual from '../../src/ai/llm/visual.ts'
 import { spriteStats } from '../../src/ai/llm/visual.ts'
 import {
   LlmUnavailableError,
@@ -1193,6 +1194,83 @@ describe('LLM jobs', () => {
     }
   })
 
+  it('skips speech sprites and decodes only once for silent cuts of the same video', async () => {
+    const scan = vi.spyOn(visual, 'assetVisualStats').mockResolvedValue(undefined)
+    try {
+      const run = (sources: Array<{ assetId: string; start?: number }>) =>
+        jobs(false).highlights!.handler(
+          makeContext('highlights', { sources, target: 20 * SEC }, paths, store),
+        )
+      const clip = { assetId: 'v1' }
+      await run([clip])
+      expect(scan).not.toHaveBeenCalled()
+      const end = { ...clip, start: words.at(-1)!.end }
+      await run([clip, end, end])
+      expect(scan).toHaveBeenCalledTimes(1)
+    } finally {
+      scan.mockRestore()
+    }
+  })
+  it.each([
+    [2, 1],
+    [8, 2],
+  ])(
+    'limits cold decodes on %i threads to %i and keeps timeline order',
+    async (cpuThreads, limit) => {
+      const local = new MemoryStore()
+      const sources = ['a', 'b', 'c', 'd'].map((assetId) => {
+        local.putAsset(makeAsset(assetId, assetId + '.jpg', { kind: 'image' }))
+        return { assetId }
+      })
+      let active = 0,
+        peak = 0
+      const scan = vi.spyOn(visual, 'assetVisualStats').mockImplementation(async () => {
+        active++
+        peak = Math.max(peak, active)
+        await Promise.resolve()
+        active--
+        return undefined
+      })
+      try {
+        const r = (await jobs(false).highlights!.handler(
+          makeContext('highlights', { sources, target: 10 * SEC }, paths, local, { cpuThreads }),
+        )) as { variants: Array<{ moments: Array<{ assetId: string; segment: number }> }> }
+        expect(peak).toBe(limit)
+        expect(scan).toHaveBeenCalledTimes(sources.length)
+        expect(r.variants.length).toBeGreaterThan(0)
+        for (const m of r.variants.flatMap((v) => v.moments))
+          expect(m.assetId).toBe(sources[m.segment]!.assetId)
+      } finally {
+        scan.mockRestore()
+      }
+    },
+  )
+  it('stops loading further thumbnails and never ranks a cancelled edit', async () => {
+    const controller = new AbortController()
+    const local = new MemoryStore()
+    const sources = ['a', 'b', 'c'].map((assetId) => {
+      local.putAsset(makeAsset(assetId, assetId + '.jpg', { kind: 'image' }))
+      return { assetId }
+    })
+    const scan = vi.spyOn(visual, 'assetVisualStats').mockImplementation(async () => {
+      controller.abort(new Error('Cancelled by editor'))
+      return undefined
+    })
+    try {
+      const ctx = makeContext(
+        'highlights',
+        { sources, target: 10 * SEC },
+        paths,
+        local,
+        { cpuThreads: 2 },
+        controller.signal,
+      )
+      await expect(jobs(false).highlights!.handler(ctx)).rejects.toThrow('Cancelled by editor')
+      expect(scan).toHaveBeenCalledTimes(1)
+    } finally {
+      scan.mockRestore()
+    }
+  })
   it('validates payloads', async () => {
     const ctx = makeContext('highlights', { sources: [], target: 1 }, paths, store)
     await expect(jobs(true).highlights!.handler(ctx)).rejects.toThrow(/invalid payload/)

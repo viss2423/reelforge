@@ -131,6 +131,12 @@ export const assetVisualStats = async (
       '-nostdin',
       '-loglevel',
       'error',
+      // A JPEG sprite needs no frame-thread pool. Bound each CPU decoder even on
+      // large hosts, including the rawvideo output encoder.
+      '-threads',
+      '1',
+      '-filter_threads',
+      '1',
       '-i',
       jpg,
       '-vf',
@@ -139,6 +145,8 @@ export const assetVisualStats = async (
       'rawvideo',
       '-pix_fmt',
       'gray',
+      '-threads',
+      '1',
       '-',
     ],
     { ...(signal ? { signal } : {}), onStdoutData: (c) => void chunks.push(c) },

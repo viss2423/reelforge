@@ -59,7 +59,18 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
         <div className={cn('mx-auto max-w-6xl pb-8 md:pb-16', GUTTER)}>
           <header className="flex flex-wrap items-center gap-x-3 gap-y-3 pt-5 pb-4 md:pt-9 md:pb-6">
             {logo && <Logo className="h-8 w-auto md:hidden" />}
-            <h1 className="min-w-0 flex-1 text-display">{title}</h1>
+            <h1 className="min-w-0 flex-1 text-display" aria-label={logo ? title : undefined}>
+              {logo ? (
+                <>
+                  <span className="font-display text-[1.625rem] font-bold tracking-[-.045em] md:hidden">
+                    ReelForge
+                  </span>
+                  <span className="hidden md:inline">{title}</span>
+                </>
+              ) : (
+                title
+              )}
+            </h1>
             {actions}
           </header>
           {children}
@@ -77,12 +88,14 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
             aria-label={label}
             className={({ isActive }) =>
               cn(
-                'pressable flex min-h-15 flex-col items-center justify-center gap-1 text-label font-medium',
+                'pressable flex min-h-16 flex-col items-center justify-center gap-0.5 text-label font-medium',
                 isActive ? 'text-accent' : 'text-muted hover:text-fg',
               )
             }
           >
-            <Icon size={20} strokeWidth={1.8} aria-hidden />
+            <span className="grid h-7 w-12 place-items-center rounded-full [a[aria-current=page]_&]:bg-accent-soft">
+              <Icon size={20} strokeWidth={1.8} aria-hidden />
+            </span>
             {label}
           </NavLink>
         ))}

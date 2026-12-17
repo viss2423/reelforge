@@ -68,9 +68,15 @@ export const IMAGE_SEGMENT: Us = 2_000_000
 const SPEECH_WPM = 40
 
 export const isSpeechSource = (s: SourceInput): boolean => {
-  const words = s.words?.filter((w) => w.start >= s.start && w.end <= s.end && !w.filler) ?? []
+  if (!s.words) return false
   const minutes = Math.max(1, s.end - s.start) / 60_000_000
-  return words.length >= 3 && words.length / minutes >= SPEECH_WPM
+  let count = 0
+  for (const word of s.words) {
+    if (word.start < s.start || word.end > s.end || word.filler) continue
+    count++
+    if (count >= 3 && count / minutes >= SPEECH_WPM) return true
+  }
+  return false
 }
 
 /** Groups words into sentence-like runs. */

@@ -190,3 +190,51 @@ test('Home defers the library and retains selection while searching beyond the i
   await expect(tiles.first()).toHaveAttribute('aria-pressed', 'true')
   expect(requests).toBe(1)
 })
+
+test('Home gives the latest populated project its own editable cover and separate menu', async ({
+  pairedPage: page,
+}) => {
+  const name = 'A weekend in the mountains '.repeat(4)
+  const files = [0, 1, 2].map((i) => ({
+    id: 'p' + i,
+    name: i === 1 ? name : 'Other ' + i,
+    duration: i === 0 ? 0 : 7200000,
+    createdAt: new Date(2026, 11, 12 - i).toISOString(),
+    updatedAt: new Date(2026, 11, 12 - i).toISOString(),
+  }))
+  await page.route('**/api/projects', (route) => route.fulfill({ json: files }))
+  await page.goto('/')
+  const featured = page.getByTestId('project-card').filter({ hasText: 'Continue editing' })
+  await expect(featured).toHaveCount(1)
+  await expect(featured.getByRole('link')).toHaveAttribute('href', '/p/p1')
+  await expect(page.getByTestId('project-card')).toHaveCount(2)
+  for (const width of [360, 412]) {
+    await page.setViewportSize({ width, height: 740 })
+    await expect(featured).toBeInViewport({ ratio: 0.99 })
+    await expect(page.getByTestId('home-library')).toBeInViewport({ ratio: 0.99 })
+    expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await featured.getByRole('button', { name: /Options for/ }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page).toHaveURL(/\/$/)
+})
+test('Settings checks this device against the host without forcing a reload', async ({
+  pairedPage: page,
+}) => {
+  let count = 0
+  await page.route('**/api/health', (route) => {
+    count++
+    return route.fulfill({
+      json: { ok: true, version: '0.1.0', web: { sha: 'different-build', date: '' } },
+    })
+  })
+  await page.goto('/settings')
+  const panel = page.getByTestId('device-update')
+  await expect(panel).toContainText('ReelForge')
+  await expect(panel).toContainText('different version')
+  const before = count
+  await panel.getByRole('button', { name: 'Check app version' }).click()
+  await expect(panel.getByRole('button', { name: 'Reload app' })).toBeVisible()
+  expect(count).toBeGreaterThan(before)
+  await expect(page).toHaveURL(/\/settings$/)
+})
