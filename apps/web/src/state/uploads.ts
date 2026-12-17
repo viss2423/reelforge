@@ -30,6 +30,8 @@ export interface UploadTask {
   asset?: Asset
   projectId?: string
   addToTimeline: boolean
+  /** Chosen soundtrack in a new reel, positioned from timeline zero. */
+  soundtrack?: { length: number; start: 'start' | 'drop' }
   /** Set by the editor once the asset was placed on the timeline. */
   inserted: boolean
   /** A failed upload that may work later (lost connection, host busy): retried when back online. */
@@ -116,7 +118,7 @@ const isFile = (x: File | Asset): x is File => typeof Blob !== 'undefined' && x 
  */
 export const enqueueUploads = (
   list: Iterable<File | Asset>,
-  opts: { projectId?: string; addToTimeline?: boolean } = {},
+  opts: { projectId?: string; addToTimeline?: boolean; soundtrack?: UploadTask['soundtrack'] } = {},
 ): string[] => {
   const batchId = crypto.randomUUID()
   const tasks: UploadTask[] = []
@@ -136,6 +138,7 @@ export const enqueueUploads = (
         asset: file,
         ...(opts.projectId ? { projectId: opts.projectId } : {}),
         addToTimeline: opts.addToTimeline ?? false,
+        ...(opts.soundtrack ? { soundtrack: opts.soundtrack } : {}),
         inserted: false,
       })
       continue
@@ -152,6 +155,7 @@ export const enqueueUploads = (
       status: 'queued',
       ...(opts.projectId ? { projectId: opts.projectId } : {}),
       addToTimeline: opts.addToTimeline ?? false,
+      ...(opts.soundtrack ? { soundtrack: opts.soundtrack } : {}),
       inserted: false,
     })
   }

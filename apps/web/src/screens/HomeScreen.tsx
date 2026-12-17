@@ -13,9 +13,10 @@ import {
   X,
   LayoutGrid,
   List,
+  ArrowDownWideNarrow,
   type LucideIcon,
 } from 'lucide-react'
-import { useRef, lazy, Suspense, useEffect, useState } from 'react'
+import { useRef, lazy, Suspense, useEffect, useState, useMemo } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useProjects } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -34,7 +35,17 @@ import { useStartProject } from './home/useImport.ts'
 
 /** Projects shown before "Show all" (one row on wide screens). */
 const PREVIEW = 6
-const GRID = 'grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:gap-x-4 lg:grid-cols-6'
+const GRID = 'grid grid-cols-2 gap-x-3 gap-y-5 min-[540px]:grid-cols-3 md:gap-x-4 lg:grid-cols-6'
+const VIEW_KEY = 'reelforge.projects.view'
+const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function prefersList() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list'
+  } catch {
+    return false
+  }
+}
 
 /** One-tap tools: pick clips, then the editor opens on that tool. */
 const QUICK: ReadonlyArray<{ tool: QuickToolId; label: string; icon: LucideIcon }> = [
@@ -56,7 +67,7 @@ const fetchAhead = () => {
 }
 
 const TOOL =
-  'pressable flex min-h-14 flex-col items-center justify-center gap-1 rounded-md px-1 py-1 text-center text-label font-medium text-fg hover:bg-surface-2 sm:text-small lg:flex-row lg:gap-2'
+  'pressable flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-md px-1 py-1 text-center text-xs font-medium text-fg hover:bg-surface-2 sm:text-small lg:min-h-11 lg:flex-row lg:gap-2 [&>svg]:shrink-0'
 const VIEW_BUTTON =
   'pressable grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-fg'
 
@@ -68,7 +79,16 @@ export function HomeScreen() {
   const searchButton = useRef<HTMLButtonElement>(null)
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
-  const [list, setList] = useState(false)
+  const [list, setList] = useState(prefersList)
+  const [order, setOrder] = useState('updated')
+  const toggleView = () => {
+    setList(!list)
+    try {
+      localStorage.setItem(VIEW_KEY, list ? 'grid' : 'list')
+    } catch {
+      // Private browsing may allow the change only for this visit.
+    }
+  }
   const [library, setLibrary] = useState(false)
   // `?autoedit=1&topic=…&vibe=…` (from the trends screen) opens Auto edit prefilled.
   const [params, setParams] = useSearchParams()
@@ -78,22 +98,32 @@ export function HomeScreen() {
   const topic = params.get('topic') ?? undefined
   const vibe = params.get('vibe') ?? undefined
   // The song tapped on the trends screen.
-  const song = (useLocation().state as { song?: AutoEditPrefill['song'] } | null)?.song
+  const { song, recording } = (useLocation().state as AutoEditPrefill | null) ?? {}
 
   useEffect(() => {
     const t = setTimeout(fetchAhead, 1500)
     return () => clearTimeout(t)
   }, [])
 
-  const sorted = projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? []
+  const sorted = useMemo(
+    () => projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? [],
+    [projects.data],
+  )
   // Projects nothing was ever added to wait behind "Show all".
   const started = sorted.filter((p) => p.duration > 0)
   const term = query.trim().toLocaleLowerCase()
-  const shown = term
+  const browsing = showAll || searching
+  const matches = term
     ? sorted.filter((p) => p.name.toLocaleLowerCase().includes(term))
-    : showAll
+    : browsing
       ? sorted
       : (started.length ? started : sorted).slice(0, PREVIEW)
+  const shown =
+    !browsing || order === 'updated'
+      ? matches
+      : matches.toSorted((a, b) =>
+          order === 'title' ? titles.compare(a.name, b.name) : b.duration - a.duration,
+        )
 
   return (
     <AppFrame
@@ -130,7 +160,7 @@ export function HomeScreen() {
       <div
         role="group"
         aria-label="Quick tools"
-        className="grid grid-cols-3 gap-1 border-y border-line py-2 sm:grid-cols-6"
+        className="grid grid-cols-3 gap-1 border-y border-line py-1.5 sm:grid-cols-6 lg:py-2"
       >
         <FileButton
           testId="import-media"
@@ -190,17 +220,18 @@ export function HomeScreen() {
               ...(topic ? { topic } : {}),
               ...(vibe ? { vibe } : {}),
               ...(song ? { song } : {}),
+              ...(recording ? { recording } : {}),
             }}
           />
         </Suspense>
       )}
 
       <SectionTitle
-        className="mt-5"
+        className="mt-4 flex-wrap gap-y-0 md:mt-6"
         action={
           sorted.length > 0 && (
             <div className="-mr-2 flex items-center">
-              {!term && (showAll || sorted.length > shown.length) && (
+              {!searching && (showAll || sorted.length > shown.length) && (
                 <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
                   {showAll ? 'Show less' : `Show all (${sorted.length})`}
                 </SectionAction>
@@ -210,6 +241,7 @@ export function HomeScreen() {
                 className={VIEW_BUTTON + ' ml-3'}
                 ref={searchButton}
                 aria-label="Search projects"
+                title={searching ? 'Close search' : 'Search projects'}
                 aria-expanded={searching}
                 onClick={() => {
                   setSearching(!searching)
@@ -222,7 +254,8 @@ export function HomeScreen() {
                 type="button"
                 className={VIEW_BUTTON}
                 aria-label={list ? 'Grid view' : 'List view'}
-                onClick={() => setList((v) => !v)}
+                title={list ? 'Grid view' : 'List view'}
+                onClick={toggleView}
               >
                 {list ? <LayoutGrid size={18} /> : <List size={20} />}
               </button>
@@ -230,25 +263,56 @@ export function HomeScreen() {
           )
         }
       >
-        {term ? 'Results' : showAll ? 'All projects' : 'Recent'}
+        {term ? 'Results' : browsing ? 'All projects' : 'Recent'}
       </SectionTitle>
-      {searching && (
-        <input
-          ref={focusSearch}
-          type="search"
-          aria-label="Project name search"
-          placeholder="Search all projects"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setQuery('')
-              setSearching(false)
-              searchButton.current?.focus()
+      {browsing && sorted.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          {searching ? (
+            <label className="flex h-11 min-w-0 flex-[1_1_16rem] items-center gap-2 rounded-lg border border-line bg-surface px-3 focus-within:border-accent-line">
+              <Search size={16} className="shrink-0 text-muted" aria-hidden />
+              <input
+                ref={focusSearch}
+                type="search"
+                aria-label="Project name search"
+                placeholder="Search all projects"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setQuery('')
+                    setSearching(false)
+                    searchButton.current?.focus()
+                  }
+                }}
+                className="h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
+              />
+            </label>
+          ) : null}
+          <div
+            className={
+              searching
+                ? 'flex flex-[1_0_auto] items-center justify-between gap-3 text-small text-muted sm:flex-none'
+                : 'flex w-full items-center justify-between gap-3 text-small text-muted'
             }
-          }}
-          className="mb-4 h-11 w-full rounded-md border border-line-strong bg-canvas px-3 text-base"
-        />
+          >
+            <span role="status" className="tabular-nums">
+              {shown.length} {shown.length === 1 ? 'project' : 'projects'}
+            </span>
+            <label className="flex min-h-11 items-center gap-1 rounded-md px-1 text-fg hover:bg-surface-2">
+              <ArrowDownWideNarrow size={16} className="text-muted" aria-hidden />
+              <select
+                aria-label="Sort projects"
+                value={order}
+                onChange={(e) => setOrder(e.target.value)}
+                className="min-h-11 cursor-pointer bg-transparent px-1 text-small font-medium"
+              >
+                <option value="updated">Last edited</option>
+                <option value="title">Name A–Z</option>
+                <option value="duration">Longest first</option>
+              </select>
+            </label>
+          </div>
+        </div>
       )}
 
       {projects.isPending ? (

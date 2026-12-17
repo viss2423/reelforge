@@ -20,6 +20,8 @@ import {
   Scissors,
   TrendingUp,
 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { TrackRow } from './AutoMusic.tsx'
 import { useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useRefreshTrends, useTrends } from '@/api/queries.ts'
@@ -36,7 +38,7 @@ import { useProject } from '@/state/selectors.ts'
 import { PREVIEW_CLIP_US, soundPreviewStore, useSoundPreview } from '../../soundPreview.ts'
 import { uploadAndWait } from '../upload.ts'
 import { edit, describeError } from '../model/commands.ts'
-import { detectSpeech, musicLength } from '../model/music.ts'
+import { detectSpeech, musicLength, placeTrack } from '../model/music.ts'
 import {
   findSimilarFreeTrack,
   freshness,
@@ -48,6 +50,8 @@ import {
 import { Section } from '../ui.tsx'
 
 const FIRST_SOUNDS = 10
+const identity = (value: string) =>
+  value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 
 const same = (a: { title: string; artist?: string | undefined } | undefined, b: TrendSound) =>
   !!a && a.title === b.title && (a.artist ?? '') === (b.artist ?? '')
@@ -96,8 +100,8 @@ export function TrendingSounds({
       ) : (
         <>
           <p className="text-xs text-muted">
-            Add your audio file to hear the song in your reel. More options include a similar free
-            track or matching cuts for Instagram. Adding audio replaces the current music.
+            Add your file or open More to find a full recording. Adding a song replaces the current
+            music.
           </p>
           <ul className="flex flex-col" aria-label="Trending sounds" data-testid="trending-sounds">
             {sounds.map((s) => (
@@ -143,7 +147,9 @@ function SoundRow({
 }) {
   const project = useProject()
   const previewing = useSoundPreview((s) => same(s.sound, sound))
-  const [busy, setAction] = useState<'file' | 'use' | 'similar' | 'preview' | 'cuts' | undefined>()
+  const [busy, setAction] = useState<
+    'match' | 'file' | 'use' | 'similar' | 'preview' | 'cuts' | undefined
+  >()
   const setBusy = (action: typeof busy) => {
     setAction(action)
     onPending(action !== undefined)
@@ -151,6 +157,46 @@ function SoundRow({
   const [noPreview, setNoPreview] = useState(false)
   const [open, setOpen] = useState(false)
   const abort = useRef<AbortController | undefined>(undefined)
+
+  const [lookup, setLookup] = useState(false)
+  const match = useQuery({
+    queryKey: ['music', 'recording', sound.title, sound.artist],
+    enabled: lookup && open && !!sound.artist,
+    staleTime: 600000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const result = await api.musicSearch(
+        { q: postingName(sound).slice(0, 200), limit: 50 },
+        signal,
+      )
+      // A related track, remix or cover should never appear as the original.
+      return {
+        track: result.tracks.find(
+          (t) =>
+            identity(t.title) === identity(sound.title) &&
+            identity(t.artist) === identity(sound.artist ?? ''),
+        ),
+        partial: result.warnings.length > 0,
+      }
+    },
+  })
+  const addMatch = async () => {
+    const track = match.data?.track
+    const current = editorStore.getState()
+    if (!track || !project || current.project?.id !== project.id) return
+    setBusy('match')
+    try {
+      const result = await placeTrack(api, track, { duck: detectSpeech(project, current.assets) })
+      if (result.clipId) {
+        onAdded?.()
+        toast.success('Music added', track.title)
+      }
+    } catch (err) {
+      toast.error("Couldn't add music", describeError(err))
+    } finally {
+      setBusy(undefined)
+    }
+  }
 
   const copy = async () => {
     const name = postingName(sound)
@@ -387,7 +433,21 @@ function SoundRow({
         />
       </div>
       {open && (
-        <div className="panels-enter flex flex-wrap gap-1 pt-1 pl-[3.375rem]">
+        <div className="panels-enter flex flex-wrap gap-1 pt-1">
+          {sound.artist && (
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={match.isFetching}
+              disabled={pending}
+              onClick={() => {
+                setLookup(true)
+                if (lookup) void match.refetch()
+              }}
+            >
+              Find full track
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -416,6 +476,32 @@ function SoundRow({
             </Button>
           )}
           {!compact && !previewEnabled && matchCuts}
+          {lookup && !match.isFetching && (
+            <div
+              className="w-full min-w-0 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted"
+              role="status"
+            >
+              {match.data?.track ? (
+                <>
+                  <span>Same title and artist. Preview to check the version.</span>
+                  <ul>
+                    <TrackRow
+                      track={match.data.track}
+                      busy={busy === 'match'}
+                      disabled={pending}
+                      onAdd={() => void addMatch()}
+                    />
+                  </ul>
+                </>
+              ) : match.isError ? (
+                'Couldn’t reach the music library. Try again.'
+              ) : match.data?.partial ? (
+                'Some sources are offline. No match found in the available catalogues.'
+              ) : (
+                'No matching download found. Add your own file or choose a similar free song.'
+              )}
+            </div>
+          )}
         </div>
       )}
       {noPreview && (

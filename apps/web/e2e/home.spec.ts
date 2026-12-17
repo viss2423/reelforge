@@ -109,6 +109,8 @@ test('search reaches older projects and the list stays usable on compact screens
   const cards = page.getByTestId('project-card')
   await expect(cards).toHaveCount(6)
   await page.getByRole('button', { name: 'List view' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Grid view' })).toBeVisible()
   const search = page.getByRole('button', { name: 'Search projects' })
   await search.click()
   const field = page.getByRole('searchbox')
@@ -124,6 +126,11 @@ test('search reaches older projects and the list stays usable on compact screens
   await page.getByRole('button', { name: 'Grid view' }).click()
   await page.getByRole('button', { name: /Show all/ }).click()
   await expect(cards).toHaveCount(9)
+  const sort = page.getByLabel('Sort projects')
+  await sort.selectOption('title')
+  await expect(cards.first()).toContainText('Coastal walk')
+  await sort.selectOption('duration')
+  await expect(cards.last()).toContainText('Coastal walk')
   for (const width of [320, 390, 768, 1024]) {
     await page.setViewportSize({ width, height: 640 })
     await expect

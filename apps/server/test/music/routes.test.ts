@@ -159,6 +159,24 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     expect(h.store.getJob(body.jobId)).toMatchObject({ kind: 'music.suggest', status: 'done' })
   })
 
+  it('lists cached music locally and downloads the original bytes with a useful name', async () => {
+    const url = '/api/music/tracks/fake%3A2/download'
+    expect((await h.app.inject({ url })).statusCode).toBe(401)
+    const { headers } = h
+    const available = await h.app.inject({ url: '/api/music/available', headers })
+    expect(available.json()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'fake:2', cached: true })]),
+    )
+    expect(available.body).not.toContain('audioUrl')
+    const res = await h.app.inject({ url, headers })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-disposition']).toContain('Party Starter.mp3')
+    expect(res.rawPayload.equals(readFileSync(path.join(tmp.dir, 'song.mp3')))).toBe(true)
+    expect(
+      (await h.app.inject({ url: '/api/music/tracks/fake:missing/download', headers })).statusCode,
+    ).toBe(404)
+  })
+
   it('answers a waiting creator from the songs on the host, without those already used', async () => {
     const ask = async (payload: object) =>
       (
