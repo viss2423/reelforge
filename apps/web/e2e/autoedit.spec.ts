@@ -305,6 +305,12 @@ test.describe('Auto edit', () => {
     await autoEditClips(page)
     await expect.poll(() => mainClips(lastSave(mock)).length, { timeout: 30_000 }).toBe(3)
     expect(mock.jobKinds).not.toContain('copywriter') // no model on this host
+    await expect(page.getByTestId('autoedit-style')).toHaveText('Natural')
+    expect(
+      lastSave(mock)
+        ?.tracks.flatMap((t) => t.clips)
+        .filter((c) => c.type === 'text'),
+    ).toEqual([])
     await expect(page.getByTestId('chat-first-edit')).toHaveCount(0)
     await page.getByTestId('chat-tool-auto-edit').click()
     const versions = page.getByTestId('autoedit-variants')

@@ -94,58 +94,81 @@ test('template fonts load lazily, a couple at a time, and Home keeps rendering',
   await expect(page.getByTestId('editor')).toBeVisible()
 })
 
-test('search reaches older projects and the list stays usable on compact screens', async ({
+test('search reopens a saved project after a reload against the real host', async ({
   pairedPage: page,
 }) => {
-  const items = Array.from({ length: 9 }, (_, i) => ({
-    id: 'project-' + i,
-    name: i === 8 ? 'Coastal walk' : 'Sunday ' + i,
-    duration: i === 8 ? 0 : 4_000_000,
-    createdAt: new Date(2026, 1, 12 - i).toISOString(),
-    updatedAt: new Date(2026, 1, 12 - i).toISOString(),
-  }))
-  await page.route('**/api/projects', (route) => route.fulfill({ json: items }))
+  const name = 'Coastal walk ' + Date.now()
+  const created = await page.request.post('/api/projects', { data: { name } })
+  expect(created.ok()).toBe(true)
   await page.goto('/')
-  const cards = page.getByTestId('project-card')
-  await expect(cards).toHaveCount(6)
-  await page.getByRole('button', { name: 'List view' }).click()
+  await expect(page.getByTestId('project-card').first()).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Grid view' })).toBeVisible()
-  const search = page.getByRole('button', { name: 'Search projects' })
-  await search.click()
-  const field = page.getByRole('searchbox')
-  await expect(field).toBeFocused()
-  await field.fill('coAST')
+  await page.getByRole('button', { name: 'Search projects' }).click()
+  await page.getByRole('searchbox').fill(name.toUpperCase())
+  const cards = page.getByTestId('project-card')
   await expect(cards).toHaveCount(1)
-  await expect(cards.first()).toContainText('Coastal walk')
-  await field.fill('absent')
-  await expect(page.getByText('No matching projects')).toBeVisible()
-  await field.press('Escape')
-  await expect(search).toBeFocused()
-  await expect(cards).toHaveCount(6)
-  await page.getByRole('button', { name: 'Grid view' }).click()
-  await page.getByRole('button', { name: /Show all/ }).click()
-  await expect(cards).toHaveCount(9)
-  const sort = page.getByLabel('Sort projects')
-  await sort.selectOption('title')
-  await expect(cards.first()).toContainText('Coastal walk')
-  await sort.selectOption('duration')
-  await expect(cards.last()).toContainText('Coastal walk')
-  for (const width of [320, 390, 768, 1024]) {
-    await page.setViewportSize({ width, height: 640 })
-    await expect
-      .poll(() => page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth))
-      .toBe(true)
-    for (const button of [
-      page.getByRole('button', { name: 'New project' }),
-      page.getByTestId('auto-edit'),
-      page.getByTestId('home-library'),
-    ]) {
-      const box = await button.boundingBox()
-      expect(box?.height).toBeGreaterThanOrEqual(44)
-      expect(box!.x + box!.width).toBeLessThanOrEqual(width)
+  await expect(cards).toContainText(name)
+  await cards.getByRole('link').click()
+  await expect(page.getByTestId('editor')).toBeVisible()
+})
+
+// Playwright cannot route requests intercepted by a worker after page.reload().
+// Keep the fixed nine-project fixture isolated from the host's real project list.
+test.describe('mock library', () => {
+  test.use({ serviceWorkers: 'block' })
+  test('search reaches older projects and the list stays usable on compact screens', async ({
+    pairedPage: page,
+  }) => {
+    const items = Array.from({ length: 9 }, (_, i) => ({
+      id: 'project-' + i,
+      name: i === 8 ? 'Coastal walk' : 'Sunday ' + i,
+      duration: i === 8 ? 0 : 4_000_000,
+      createdAt: new Date(2026, 1, 12 - i).toISOString(),
+      updatedAt: new Date(2026, 1, 12 - i).toISOString(),
+    }))
+    await page.route('**/api/projects', (route) => route.fulfill({ json: items }))
+    await page.goto('/')
+    const cards = page.getByTestId('project-card')
+    await expect(cards).toHaveCount(6)
+    await page.getByRole('button', { name: 'List view' }).click()
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Grid view' })).toBeVisible()
+    const search = page.getByRole('button', { name: 'Search projects' })
+    await search.click()
+    const field = page.getByRole('searchbox')
+    await expect(field).toBeFocused()
+    await field.fill('coAST')
+    await expect(cards).toHaveCount(1)
+    await expect(cards.first()).toContainText('Coastal walk')
+    await field.fill('absent')
+    await expect(page.getByText('No matching projects')).toBeVisible()
+    await field.press('Escape')
+    await expect(search).toBeFocused()
+    await expect(cards).toHaveCount(6)
+    await page.getByRole('button', { name: 'Grid view' }).click()
+    await page.getByRole('button', { name: /Show all/ }).click()
+    await expect(cards).toHaveCount(9)
+    const sort = page.getByLabel('Sort projects')
+    await sort.selectOption('title')
+    await expect(cards.first()).toContainText('Coastal walk')
+    await sort.selectOption('duration')
+    await expect(cards.last()).toContainText('Coastal walk')
+    for (const width of [320, 390, 768, 1024]) {
+      await page.setViewportSize({ width, height: 640 })
+      await expect
+        .poll(() => page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth))
+        .toBe(true)
+      for (const button of [
+        page.getByRole('button', { name: 'New project' }),
+        page.getByTestId('auto-edit'),
+        page.getByTestId('home-library'),
+      ]) {
+        const box = await button.boundingBox()
+        expect(box?.height).toBeGreaterThanOrEqual(44)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width)
+      }
     }
-  }
+  })
 })
 
 test('Home defers the library and retains selection while searching beyond the initial page', async ({
