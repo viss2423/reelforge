@@ -1,22 +1,57 @@
 /**
  * App updates. The service worker is registered with `registerType: 'prompt'`: a new deploy
- * waits until the user taps "Reload" on the "Update available" toast, so an edit session is
+ * waits until the user taps Reload in the notification or Settings, so an edit session is
  * never reloaded under their fingers. Updates are looked for
  * - when the page loads (the browser does that itself),
  * - every 30 minutes and whenever the app comes back to the foreground,
  * - at once when the server says (WebSocket hello) it serves a different web build than
  *   this one — i.e. right after the host deployed.
  */
+import { useSyncExternalStore } from 'react'
 import { toast } from '@/components/Toast.tsx'
 
 /** Periodic check while the app stays open. */
 export const UPDATE_CHECK_MS = 30 * 60_000
 
-let checkFn: (() => Promise<void>) | undefined
-let prompted = false
+type Checker = () => Promise<'installing' | void>
+let checkFn: Checker | undefined
+let reload: (() => void) | undefined
+const listeners = new Set<() => void>()
+
+/** Keep the action in Settings, even if the toast is dismissed or displaced. */
+export function offerUpdate(action: () => void) {
+  const first = !reload
+  reload = action
+  for (const listener of listeners) listener()
+  if (first)
+    toast('Update available', {
+      duration: 0,
+      action: { label: 'Reload', onClick: () => reload?.() },
+    })
+}
+
+export const useUpdateAction = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    () => reload,
+  )
+
+/** A manual check must not treat a failed or missing version lookup as success. */
+export async function checkDeviceUpdate(
+  served: string | undefined,
+): Promise<'unknown' | 'current' | 'installing' | 'reload'> {
+  if (!served || served === 'dev' || __APP_BUILD__ === 'dev') return 'unknown'
+  if (served === __APP_BUILD__) return 'current'
+  if ((await checkFn?.()) === 'installing') return 'installing'
+  // Plain HTTP, or another tab already activated the replacement worker.
+  return 'reload'
+}
 
 /** Registered by main.tsx once the service worker is (the workbox registration's update). */
-export const setUpdateChecker = (fn: (() => Promise<void>) | undefined): void => {
+export const setUpdateChecker = (fn: Checker | undefined): void => {
   checkFn = fn
 }
 
@@ -43,12 +78,8 @@ export const onServedBuild = (served: string | undefined, mine: string = __APP_B
     void checkForUpdate()
     return
   }
-  if (prompted || !import.meta.env.PROD) return
-  prompted = true
-  toast('Update available', {
-    duration: 0,
-    action: { label: 'Reload', onClick: () => location.reload() },
-  })
+  if (!reload && import.meta.env.PROD && !navigator.serviceWorker?.controller)
+    offerUpdate(() => location.reload())
 }
 
 /** "build 1a2b3c4 (28 Nov 2026)" — or "dev build". */

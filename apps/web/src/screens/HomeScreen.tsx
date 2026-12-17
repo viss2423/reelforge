@@ -1,5 +1,5 @@
+import { ClipFrames } from '@/components/ClipFrames.tsx'
 import {
-  Clapperboard,
   CloudOff,
   Plus,
   Scissors,
@@ -16,7 +16,7 @@ import {
   ArrowDownWideNarrow,
   type LucideIcon,
 } from 'lucide-react'
-import { useRef, lazy, Suspense, useEffect, useState, useMemo } from 'react'
+import { memo, useRef, lazy, Suspense, useEffect, useState, useMemo } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useProjects } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -33,9 +33,12 @@ import { ProjectCard } from './home/ProjectCard.tsx'
 import { TemplateCarousel } from './home/Templates.tsx'
 import { useStartProject } from './home/useImport.ts'
 
+const Templates = memo(TemplateCarousel)
+
 /** Projects shown before "Show all" (one row on wide screens). */
 const PREVIEW = 6
-const GRID = 'grid grid-cols-2 gap-x-3 gap-y-5 min-[540px]:grid-cols-3 md:gap-x-4 lg:grid-cols-6'
+const GRID_BASE = 'grid grid-cols-2 gap-x-3 gap-y-5 min-[540px]:grid-cols-3 md:gap-x-4'
+const GRID = GRID_BASE + ' lg:grid-cols-6'
 const VIEW_KEY = 'reelforge.projects.view'
 const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -62,12 +65,12 @@ const AutoEditSheet = lazy(async () => ({ default: (await loadSheet()).AutoEditS
 
 /** What the next tap needs, fetched once this screen is done: it then opens at once. */
 const fetchAhead = () => {
-  void loadSheet()
-  void import('@/editor/EditorScreen.tsx')
+  void loadSheet().catch(() => undefined)
+  void import('@/editor/EditorScreen.tsx').catch(() => undefined)
 }
 
 const TOOL =
-  'pressable flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-md px-1 py-1 text-center text-xs font-medium text-fg hover:bg-surface-2 sm:text-small lg:min-h-11 lg:flex-row lg:gap-2 [&>svg]:shrink-0'
+  'pressable flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg text-center text-xs font-medium text-fg hover:bg-surface-2 [&>svg]:shrink-0 [&>svg]:size-9 [&>svg]:rounded-xl [&>svg]:bg-surface [&>svg]:p-2'
 const VIEW_BUTTON =
   'pressable grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-surface-2 hover:text-fg'
 
@@ -125,82 +128,105 @@ export function HomeScreen() {
           order === 'title' ? titles.compare(a.name, b.name) : b.duration - a.duration,
         )
 
+  const featured = !browsing && !list ? started[0] : undefined
+  const rest = featured ? shown.slice(1) : shown
   return (
     <AppFrame
       title="Projects"
       logo
       actions={
-        <section aria-label="New reel" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
-          <Button
-            variant="primary"
-            icon={<Plus size={19} aria-hidden />}
-            aria-label="New project"
-            title="Open a blank project in Pro"
-            disabled={pending}
-            className="px-2 text-small sm:px-5 sm:text-body"
+        sorted.length > 0 && (
+          <button
+            type="button"
+            className={VIEW_BUTTON + ' bg-surface rounded-full!'}
+            ref={searchButton}
+            aria-label="Search projects"
+            title={searching ? 'Close search' : 'Search projects'}
+            aria-expanded={searching}
             onClick={() => {
-              setEditorMode('pro')
-              void start()
+              setSearching(!searching)
+              setQuery('')
             }}
           >
-            New project
-          </Button>
-          <Button
-            icon={<Scissors size={17} aria-hidden />}
-            data-testid="auto-edit"
-            aria-label="Auto edit with AI"
-            onClick={openAutoEdit}
-            className="px-2 text-small sm:px-5 sm:text-body"
-          >
-            Auto edit
-          </Button>
-        </section>
+            {searching ? <X size={18} /> : <Search size={18} />}
+          </button>
+        )
       }
     >
-      <div
-        role="group"
-        aria-label="Quick tools"
-        className="grid grid-cols-3 gap-1 border-y border-line py-1.5 sm:grid-cols-6 lg:py-2"
-      >
-        <FileButton
-          testId="import-media"
-          onFiles={(files) => void start(files)}
-          disabled={pending}
-          className={TOOL}
-        >
-          <Import size={20} strokeWidth={1.7} aria-hidden />
-          Import
-        </FileButton>
-        <button
-          type="button"
-          data-testid="home-library"
-          disabled={pending}
-          onClick={() => setLibrary(true)}
-          className={TOOL}
-        >
-          <FolderOpen size={20} strokeWidth={1.7} aria-hidden />
-          From library
-        </button>
-        {QUICK.map(({ tool, label, icon: Icon }) => (
-          <FileButton
-            key={tool}
-            testId={`quick-${tool}`}
-            label={label}
-            onFiles={(files) => void start(files, tool)}
-            disabled={pending}
-            className={TOOL}
+      <div className={featured ? 'grid items-center gap-4 lg:grid-cols-[1.25fr_1fr] lg:gap-8' : ''}>
+        {featured && <ProjectCard key={featured.id} project={featured} featured />}
+        <div className="min-w-0">
+          <section aria-label="New reel" className="grid w-full grid-cols-2 gap-3">
+            <Button
+              variant="primary"
+              icon={<Plus size={20} aria-hidden />}
+              aria-label="New project"
+              title="Open a blank project in Pro"
+              disabled={pending}
+              className="h-13 rounded-xl! px-1! text-small whitespace-nowrap sm:text-body"
+              onClick={() => {
+                setEditorMode('pro')
+                void start()
+              }}
+            >
+              New project
+            </Button>
+            <Button
+              icon={<Scissors size={17} aria-hidden />}
+              data-testid="auto-edit"
+              aria-label="Auto edit with AI"
+              onClick={openAutoEdit}
+              className="h-13 rounded-xl! px-1! text-small whitespace-nowrap sm:text-body"
+            >
+              Auto edit
+            </Button>
+          </section>
+          <div
+            role="group"
+            aria-label="Quick tools"
+            className="mt-4 grid grid-cols-3 gap-x-1 gap-y-2 sm:grid-cols-6 lg:mt-5 lg:grid-cols-3"
           >
-            <Icon size={20} strokeWidth={1.7} aria-hidden />
-            {tool === 'silence' ? (
-              <>
-                <span className="sm:hidden">Trim pauses</span>
-                <span className="hidden sm:inline">{label}</span>
-              </>
-            ) : (
-              label
-            )}
-          </FileButton>
-        ))}
+            <FileButton
+              testId="import-media"
+              onFiles={(files) => void start(files)}
+              disabled={pending}
+              className={TOOL}
+            >
+              <Import size={20} strokeWidth={1.7} aria-hidden />
+              Import
+            </FileButton>
+            <button
+              type="button"
+              data-testid="home-library"
+              disabled={pending}
+              onClick={() => setLibrary(true)}
+              className={TOOL}
+            >
+              <FolderOpen size={20} strokeWidth={1.7} aria-hidden />
+              From library
+            </button>
+            {QUICK.map(({ tool, label, icon: Icon }) => (
+              <FileButton
+                key={tool}
+                testId={`quick-${tool}`}
+                label={label}
+                onFiles={(files) => void start(files, tool)}
+                disabled={pending}
+                className={TOOL}
+              >
+                <Icon size={20} strokeWidth={1.7} aria-hidden />
+                {tool === 'silence' ? (
+                  <>
+                    <span className="sm:hidden">Trim pauses</span>
+                    <span className="hidden sm:inline">{label}</span>
+                  </>
+                ) : (
+                  label
+                )}
+              </FileButton>
+            ))}
+          </div>
+        </div>
       </div>
       <LibraryPicker
         open={library}
@@ -212,7 +238,16 @@ export function HomeScreen() {
         }}
       />
       {autoEditOpen && (
-        <Suspense>
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              className="fixed inset-x-0 top-1/2 z-50 mx-auto w-fit rounded-xl bg-accent px-4 py-3 text-small text-accent-fg shadow-lg"
+            >
+              Opening Auto edit…
+            </div>
+          }
+        >
           <AutoEditSheet
             open
             onClose={closeAutoEdit}
@@ -226,45 +261,34 @@ export function HomeScreen() {
         </Suspense>
       )}
 
-      <SectionTitle
-        className="mt-4 flex-wrap gap-y-0 md:mt-6"
-        action={
-          sorted.length > 0 && (
-            <div className="-mr-2 flex items-center">
-              {!searching && (showAll || sorted.length > shown.length) && (
-                <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
-                  {showAll ? 'Show less' : `Show all (${sorted.length})`}
-                </SectionAction>
-              )}
-              <button
-                type="button"
-                className={VIEW_BUTTON + ' ml-3'}
-                ref={searchButton}
-                aria-label="Search projects"
-                title={searching ? 'Close search' : 'Search projects'}
-                aria-expanded={searching}
-                onClick={() => {
-                  setSearching(!searching)
-                  setQuery('')
-                }}
-              >
-                {searching ? <X size={18} /> : <Search size={18} />}
-              </button>
-              <button
-                type="button"
-                className={VIEW_BUTTON}
-                aria-label={list ? 'Grid view' : 'List view'}
-                title={list ? 'Grid view' : 'List view'}
-                onClick={toggleView}
-              >
-                {list ? <LayoutGrid size={18} /> : <List size={20} />}
-              </button>
-            </div>
-          )
-        }
-      >
-        {term ? 'Results' : browsing ? 'All projects' : 'Recent'}
-      </SectionTitle>
+      {(!featured || rest.length > 0 || sorted.length > 1) && (
+        <SectionTitle
+          className="mt-4 flex-wrap gap-y-0 border-t border-line pt-3 md:mt-6"
+          action={
+            sorted.length > 0 && (
+              <div className="-mr-2 flex items-center">
+                {!searching && (showAll || sorted.length > shown.length) && (
+                  <SectionAction onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+                    {showAll ? 'Show less' : `Show all (${sorted.length})`}
+                  </SectionAction>
+                )}
+
+                <button
+                  type="button"
+                  className={VIEW_BUTTON + ' ml-2'}
+                  aria-label={list ? 'Grid view' : 'List view'}
+                  title={list ? 'Grid view' : 'List view'}
+                  onClick={toggleView}
+                >
+                  {list ? <LayoutGrid size={18} /> : <List size={20} />}
+                </button>
+              </div>
+            )
+          }
+        >
+          {term ? 'Results' : browsing ? 'All projects' : 'Recent'}
+        </SectionTitle>
+      )}
       {browsing && sorted.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           {searching ? (
@@ -337,13 +361,18 @@ export function HomeScreen() {
       ) : sorted.length === 0 ? (
         <EmptyProjects />
       ) : (
-        <ul className={list ? 'divide-y divide-line' : GRID} data-testid="projects">
+        <ul
+          className={
+            list ? 'divide-y divide-line' : featured ? GRID_BASE + ' lg:grid-cols-5' : GRID
+          }
+          data-testid="projects"
+        >
           {shown.length === 0 && (
             <li className="col-span-full py-5 text-muted" role="status">
               No matching projects
             </li>
           )}
-          {shown.map((p) => (
+          {rest.map((p) => (
             <li key={p.id}>
               <ProjectCard project={p} list={list} />
             </li>
@@ -351,7 +380,7 @@ export function HomeScreen() {
         </ul>
       )}
 
-      {!term && <TemplateCarousel />}
+      {!term && <Templates />}
     </AppFrame>
   )
 }
@@ -360,11 +389,8 @@ export function HomeScreen() {
 function EmptyProjects() {
   return (
     <div className="flex items-center gap-4 rounded-card bg-surface p-4 shadow-card">
-      <div
-        aria-hidden
-        className="grid h-16 w-10 shrink-0 place-items-center rounded-md bg-surface-2 text-muted"
-      >
-        <Clapperboard size={18} strokeWidth={1.75} />
+      <div aria-hidden className="grid w-20 shrink-0 place-items-center">
+        <ClipFrames className="w-20 shrink-0" />
       </div>
       <div className="min-w-0">
         <p className="font-medium">No reels yet</p>

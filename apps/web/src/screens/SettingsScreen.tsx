@@ -10,7 +10,7 @@ import {
   Smartphone,
   Sun,
 } from 'lucide-react'
-import { buildLabel } from '@/app/updates.ts'
+import { buildLabel, checkDeviceUpdate, isNewerBuild, useUpdateAction } from '@/app/updates.ts'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { auth, deviceId, type SystemInfo } from '@/api/index.ts'
@@ -52,7 +52,7 @@ export function SettingsScreen() {
       <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
         <div className="min-w-0">
           <Appearance />
-          <Install />
+          <DeviceUpdate />
           <Devices />
         </div>
         <div className="min-w-0">
@@ -148,34 +148,27 @@ function Appearance() {
 function Install() {
   const state = useInstallState()
   if (state === 'unsupported' || state === 'installed') return null
-  return (
-    <>
-      <SectionLabel>App</SectionLabel>
-      <Card>
-        {state === 'available' ? (
-          <Row label="Install the app" hint="Full screen, works like a native app">
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<Download size={16} />}
-              onClick={() => void promptInstall()}
-            >
-              Install
-            </Button>
-          </Row>
-        ) : (
-          <Row
-            label="Add to Home Screen"
-            hint={
-              <>
-                In Safari, tap <Share size={12} className="inline align-[-1px]" /> Share, then Add
-                to Home Screen
-              </>
-            }
-          />
-        )}
-      </Card>
-    </>
+  return state === 'available' ? (
+    <Row label="Install the app" hint="Full screen, works like a native app">
+      <Button
+        size="sm"
+        variant="primary"
+        icon={<Download size={16} />}
+        onClick={() => void promptInstall()}
+      >
+        Install
+      </Button>
+    </Row>
+  ) : (
+    <Row
+      label="Add to Home Screen"
+      hint={
+        <>
+          In Safari, tap <Share size={12} className="inline align-[-1px]" /> Share, then Add to Home
+          Screen
+        </>
+      }
+    />
   )
 }
 
@@ -682,23 +675,79 @@ function Storage() {
   )
 }
 
-function About() {
+const deviceMessages = {
+  idle: '',
+  checking: 'Checking your computer\u2026',
+  current: 'Up to date with your computer.',
+  unknown: 'Version unavailable. Check your connection and try again.',
+  installing: 'Downloading the update. You can keep editing.',
+  reload: 'Update ready. Save your work before reloading.',
+}
+
+/** The local app can lag behind the host, even when host auto-updates are on. */
+function DeviceUpdate() {
   const health = useHealth()
   const server = health.data?.build
+  const apply = useUpdateAction()
+  const [result, setResult] = useState<keyof typeof deviceMessages>('idle')
+  const reload = apply ?? (result === 'reload' ? () => location.reload() : undefined)
+  const different = isNewerBuild(health.data?.web?.sha)
+  const message = reload
+    ? deviceMessages.reload
+    : different && (result === 'idle' || result === 'current')
+      ? 'Your computer has a different version.'
+      : deviceMessages[result]
+
+  const check = async () => {
+    if (!navigator.onLine) return setResult('unknown')
+    setResult('checking')
+    try {
+      const fresh = await health.refetch({ throwOnError: true })
+      setResult(await checkDeviceUpdate(fresh.data?.web?.sha))
+    } catch {
+      setResult('unknown')
+    }
+  }
+
+  return (
+    <>
+      <SectionLabel>App on this device</SectionLabel>
+      <Card>
+        <div className="p-4" data-testid="device-update">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div data-testid="about-version">
+              <div className="font-medium">ReelForge {__APP_VERSION__}</div>
+              <div className="text-small text-muted">
+                {buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
+              </div>
+              {server && server.sha !== __APP_BUILD__ && (
+                <div className="text-small text-muted">
+                  Computer {health.data?.version} {buildLabel(server.sha, server.date)}
+                </div>
+              )}
+            </div>
+            <Button
+              variant={reload ? 'primary' : 'secondary'}
+              loading={!reload && result === 'checking'}
+              onClick={reload ?? (() => void check())}
+            >
+              {reload ? 'Reload app' : 'Check app version'}
+            </Button>
+          </div>
+          <div role="status" className="text-small text-muted empty:hidden mt-2">
+            {message}
+          </div>
+        </div>
+        <Install />
+      </Card>
+    </>
+  )
+}
+
+function About() {
   const installed = useInstallState() === 'installed'
   return (
-    <p
-      className="mt-8 border-t border-line pt-6 text-small leading-relaxed text-muted [overflow-wrap:anywhere]"
-      data-testid="about-version"
-    >
-      ReelForge {__APP_VERSION__} · {buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
-      {health.data?.version && health.data.version !== __APP_VERSION__
-        ? ` · server ${health.data.version}`
-        : ''}
-      {server && server.sha !== __APP_BUILD__
-        ? ` · server ${buildLabel(server.sha, server.date)}`
-        : ''}
-      <br />
+    <p className="mt-8 border-t border-line pt-6 text-small leading-relaxed text-muted [overflow-wrap:anywhere]">
       {installed && 'Installed on this device · '}Open source. Your computer stores your media and
       exports.
     </p>
