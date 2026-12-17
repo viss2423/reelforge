@@ -90,9 +90,27 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   // Only an explicit Instagram choice should default to omitting timeline music.
   const hasMusic = useEditor(
     (s) =>
-      s.project?.tracks.some((t) =>
-        t.clips.some((c) => c.type === 'audio' && c.role === 'music'),
+      s.project?.tracks.some(
+        (t) =>
+          !t.muted &&
+          t.clips.some(
+            (c) => c.type === 'audio' && c.role === 'music' && !c.audio.muted && c.audio.volume > 0,
+          ),
       ) ?? false,
+  )
+  const unverified = useEditor((s) =>
+    s.project?.tracks.some(
+      (t) =>
+        !t.muted &&
+        t.clips.some(
+          (c) =>
+            c.type === 'audio' &&
+            c.role === 'music' &&
+            !c.audio.muted &&
+            c.audio.volume > 0 &&
+            !s.assets[c.assetId]?.music?.licence,
+        ),
+    ),
   )
   const soundPicked = useSoundPreview((s) => s.soundPicked)
   const [musicChoice, setMusicChoice] = useState<Music>()
@@ -217,6 +235,20 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
                 : 'Music on the timeline will be included.'}
             </p>
           </div>
+          {music === 'keep' && unverified && (
+            <div
+              className="space-y-1 rounded-lg bg-surface-2 p-3 text-small"
+              data-testid="music-rights"
+            >
+              <p>
+                This recording has no licence information. Credit alone doesn’t clear it for
+                posting.
+              </p>
+              <Button size="sm" variant="secondary" onClick={() => setMusicChoice('none')}>
+                Add music in Instagram instead
+              </Button>
+            </div>
+          )}
           {music === 'none' && (
             <TrendingSounds
               compact
@@ -225,7 +257,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             />
           )}
 
-          <MusicCredits />
+          <MusicCredits omitMusic={music === 'none'} />
 
           <Advanced id="export">
             <Field label="Bitrate">
