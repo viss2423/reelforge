@@ -28,7 +28,7 @@ export const TRACK_ROW_HEIGHT: Readonly<Record<TrackKind, number>> = {
 }
 
 /** Track header column widths. Phones start collapsed (icons only). */
-export const HEADER_WIDTH_EXPANDED = 128
+export const HEADER_WIDTH_EXPANDED = 168
 export const HEADER_WIDTH_COLLAPSED = 40
 
 /** Clip trim handle: visible bar width and hit slop (each side of the edge). */

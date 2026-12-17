@@ -61,7 +61,10 @@ const flushOnce = (store: EditorStoreApi, projectId: string): void => {
   }
   for (const { task, asset } of insert) {
     store.getState().upsertAsset(asset)
-    const r = addAssetToTimeline(store, asset, { position: 'end' })
+    const r = addAssetToTimeline(store, asset, {
+      position: 'end',
+      ...(task.soundtrack ? { soundtrack: task.soundtrack } : {}),
+    })
     // Auto Edit listens for this flag and must see the clip already on the timeline.
     markInserted(task.id)
     if (!r.ok) toast.error(`Couldn't add ${task.name}`, r.reason)

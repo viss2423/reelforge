@@ -11,7 +11,7 @@ import { RemakeSheet } from '@/editor/chat/RemakeSheet.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
 
-/** 9:16 project tile with poster, duration and an actions menu. */
+/** A project poster in the recent grid or compact library list. */
 export function ProjectCard({
   project,
   list = false,
@@ -28,18 +28,24 @@ export function ProjectCard({
   const duplicate = useDuplicateProject()
 
   return (
-    <div className="group relative" data-testid="project-card">
+    <div
+      className={cn(
+        'group relative',
+        list && 'rounded-md hover:bg-surface-2 focus-within:bg-surface-2',
+      )}
+      data-testid="project-card"
+    >
       <Link
         to={`/p/${project.id}`}
         className={cn(
           'pressable rounded-md',
-          list ? 'flex items-center gap-4 py-2 pr-12' : 'block',
+          list ? 'flex items-center gap-3 py-2 pr-12 sm:gap-4 sm:pl-2 sm:pr-16' : 'block',
         )}
       >
         <div
           className={cn(
             'relative overflow-hidden rounded-md bg-surface-2',
-            list ? 'h-16 w-14 shrink-0' : 'aspect-[4/5]',
+            list ? 'h-15 w-12 shrink-0' : 'aspect-[4/5] rounded-lg',
           )}
         >
           {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
@@ -53,7 +59,11 @@ export function ProjectCard({
               loading="lazy"
               decoding="async"
               onError={() => setPosterFailed(true)}
-              className="absolute inset-0 size-full object-cover"
+              className={cn(
+                'absolute inset-0 size-full object-cover',
+                !list &&
+                  'motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.035]',
+              )}
             />
           ) : (
             <div className="absolute inset-0 grid place-items-center text-subtle">
@@ -61,20 +71,38 @@ export function ProjectCard({
             </div>
           )}
           {!list && project.duration > 0 && (
-            <span className="scrim absolute bottom-2 left-2 rounded-sm px-1.5 py-0.5 text-label font-medium tabular-nums">
+            <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 to-transparent px-2.5 pt-6 pb-2 text-xs font-medium text-white tabular-nums">
               {formatDuration(project.duration)}
             </span>
           )}
         </div>
-        <div className={list ? 'min-w-0 flex-1' : 'pt-2'}>
-          <p className="truncate text-small font-semibold" title={project.name}>
+        <div
+          className={
+            list
+              ? 'min-w-0 flex-1 sm:grid sm:grid-cols-[minmax(0,1fr)_5rem_8rem] sm:items-center sm:gap-4'
+              : 'pt-2'
+          }
+        >
+          <p className="truncate text-sm font-semibold tracking-tight" title={project.name}>
             {project.name}
           </p>
+          {list && (
+            <span className="hidden text-right text-small text-muted tabular-nums sm:block">
+              {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
+            </span>
+          )}
           <p
-            className="truncate text-xs text-muted tabular-nums"
+            className={cn(
+              'truncate text-xs text-muted tabular-nums',
+              list && 'sm:text-right sm:text-small',
+            )}
             title={formatRelative(project.updatedAt)}
           >
-            {list && project.duration > 0 && formatDuration(project.duration) + ' · '}
+            {list && (
+              <span className="sm:hidden">
+                {project.duration > 0 ? formatDuration(project.duration) : 'Empty'} ·{' '}
+              </span>
+            )}
             {formatAgo(project.updatedAt)}
           </p>
         </div>
@@ -89,7 +117,7 @@ export function ProjectCard({
           'pressable absolute grid size-11 place-items-center rounded-md',
           list
             ? 'top-1/2 right-0 -translate-y-1/2 text-muted hover:bg-surface-2'
-            : 'top-0 right-0 text-white before:absolute before:inset-2 before:rounded-md before:bg-black/50 [&>svg]:relative',
+            : 'top-0 right-0 text-white before:absolute before:inset-2 before:rounded-full before:bg-black/55 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 motion-safe:transition-opacity [&>svg]:relative',
         )}
       >
         <Ellipsis size={18} aria-hidden />
@@ -137,6 +165,7 @@ export function ProjectCard({
             icon={<Trash2 size={18} />}
             onClick={() => {
               setMenu(false)
+              setDropMedia(false)
               setConfirm(true)
             }}
           >

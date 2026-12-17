@@ -6,6 +6,8 @@
 import type { Page } from '@playwright/test'
 import { mainTrackLayout, Project, reelLength } from '@reelforge/core'
 import { expect, test } from './fixtures.ts'
+import { FLOW_MEDIA } from './env.ts'
+import { mp4Fixture } from './media-fixture.ts'
 
 test.use({ serviceWorkers: 'block' })
 test.setTimeout(300_000)
@@ -33,13 +35,22 @@ const photos = async (page: Page, n: number) => {
   }))
 }
 
-const makeReel = async (page: Page, o: { n: number; seconds: number; by: 'AI' | 'Pro' }) => {
+const makeReel = async (
+  page: Page,
+  o: { n: number; seconds: number; by: 'AI' | 'Pro'; soundtrack?: boolean },
+) => {
   await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, o.n))
   await page
     .getByRole('radiogroup', { name: 'Who edits' })
     .getByRole('radio', { name: o.by })
     .click()
   await page.getByRole('radio', { name: `${o.seconds} s`, exact: true }).click()
+  if (o.soundtrack) {
+    await page.getByRole('button', { name: /Song & topic/ }).click()
+    await page
+      .getByTestId('autoedit-music')
+      .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, 'chosen-song.m4a', 'audio/mp4'))
+  }
   await page.getByTestId('autoedit-start').click()
   await expect(page.getByText(new RegExp(`All ${o.n} clips`)).first()).toBeVisible({
     timeout: 200_000,
@@ -72,6 +83,19 @@ for (const [n, seconds] of [
     await page.getByTestId('auto-edit').click()
     await makeReel(page, { n, seconds, by: 'AI' })
   })
+
+test('Pro keeps the chosen song under the pictures after shortening a reel', async ({
+  pairedPage: page,
+}) => {
+  await page.goto('/')
+  await page.getByTestId('auto-edit').click()
+  const project = await makeReel(page, { n: 6, seconds: 5, by: 'Pro', soundtrack: true })
+  const music = project.tracks.flatMap((t) =>
+    t.clips.filter((c) => c.type === 'audio' && c.role === 'music'),
+  )
+  expect(music).toHaveLength(1)
+  expect(music[0]).toMatchObject({ start: 0, duration: 5_000_000 })
+})
 
 const song = {
   title: 'Dracula',

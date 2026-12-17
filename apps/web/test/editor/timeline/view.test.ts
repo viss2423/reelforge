@@ -43,6 +43,7 @@ beforeEach(() => {
     content: div(),
     ruler: document.body.appendChild(document.createElement('canvas')),
     headers: div(),
+    laneActions: div(),
     playhead: div(),
     guide: div(),
     indicator: div(),
@@ -68,6 +69,7 @@ describe('layout and scroll', () => {
     view.flush()
     expect(els.content.style.transform).toBe('translate3d(-500px,-50px,0)')
     expect(els.headers!.style.transform).toBe('translate3d(0,-50px,0)')
+    expect(els.laneActions!.style.transform).toBe('translate3d(0,-50px,0)')
   })
 
   it('clamps scroll to the content (+ tail space) and the rows height', () => {
