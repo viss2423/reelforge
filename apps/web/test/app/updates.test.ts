@@ -1,6 +1,15 @@
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyServerEvent, createQueryClient } from '@/api/queries.ts'
-import { buildLabel, isNewerBuild, onServedBuild, setUpdateChecker } from '@/app/updates.ts'
+import {
+  buildLabel,
+  checkDeviceUpdate,
+  offerUpdate,
+  useUpdateAction,
+  isNewerBuild,
+  onServedBuild,
+  setUpdateChecker,
+} from '@/app/updates.ts'
 
 afterEach(() => setUpdateChecker(undefined))
 
@@ -25,6 +34,33 @@ describe('app updates', () => {
       webBuild: 'ffffffffffff',
     })
     expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  it('compares the device to a known web build before offering a reload', async () => {
+    const check = vi.fn<() => Promise<'installing' | void>>(async () => 'installing' as const)
+    setUpdateChecker(check)
+    expect(await checkDeviceUpdate(undefined)).toBe('unknown')
+    expect(await checkDeviceUpdate('test00000000')).toBe('current')
+    expect(check).not.toHaveBeenCalled()
+    expect(await checkDeviceUpdate('ffffffffffff')).toBe('installing')
+    check.mockRejectedValueOnce(new Error('offline'))
+    await expect(checkDeviceUpdate('ffffffffffff')).rejects.toThrow('offline')
+    setUpdateChecker(undefined)
+    expect(await checkDeviceUpdate('ffffffffffff')).toBe('reload')
+  })
+
+  it('keeps the action available after opening Settings later without applying it automatically', () => {
+    const apply = vi.fn<() => void>()
+    const otherTabActivated = vi.fn<() => void>()
+    offerUpdate(apply)
+    const hook = renderHook(useUpdateAction)
+    expect(hook.result.current).toBe(apply)
+    act(() => offerUpdate(otherTabActivated))
+    expect(apply).not.toHaveBeenCalled()
+    expect(otherTabActivated).not.toHaveBeenCalled()
+    hook.result.current?.()
+    expect(otherTabActivated).toHaveBeenCalledOnce()
+    hook.unmount()
   })
 
   it('labels builds', () => {
