@@ -247,7 +247,9 @@ export const isUntouched = (p: Project): boolean =>
   !p.captions?.words.length &&
   p.tracks.every((t) => t.kind === 'main' || t.clips.length === 0) &&
   mainTrack(p).clips.every(
-    (c) => !isMediaClip(c) || (!c.filter && !c.effects.length && !c.transitionIn),
+    (c) =>
+      !isMediaClip(c) ||
+      (c.origin?.by !== 'autoedit' && !c.filter && !c.effects.length && !c.transitionIn),
   )
 
 /** The reel in plain lines: its length, every clip, the song, the words on it, the look. */

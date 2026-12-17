@@ -294,7 +294,8 @@ test.describe('Reel chat', () => {
       ],
     })
     await page.goto(`/p/${PROJECT_ID}`)
-    await autoEditClips(page)
+    // This test edits a generated title. Natural deliberately has no automatic title.
+    await autoEditClips(page, 'Energetic')
     const bar = page.getByTestId('autoedit-result')
     await expect(bar).toBeVisible({ timeout: 30_000 })
     // The chat is open already; with it closed, the bar leads back to it.

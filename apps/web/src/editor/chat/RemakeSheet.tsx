@@ -34,7 +34,7 @@ export function RemakeSheet({
 }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const [vibe, setVibe] = useState<string>(VIBES[1]?.id ?? 'energetic')
+  const [vibe, setVibe] = useState<string>('natural')
   const [target, setTarget] = useState(15)
   const [busy, setBusy] = useState(false)
 

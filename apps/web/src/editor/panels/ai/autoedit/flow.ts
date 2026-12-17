@@ -309,7 +309,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     // The copywriter's alternatives: "Try another" may pick another hook.
     ...(i.copy?.hooks.length && i.hookText === i.copy.hooks[0] ? { hooks: i.copy.hooks } : {}),
     ...(i.copy?.lines?.length ? { lines: i.copy.lines } : {}),
-    ...(i.copy?.ending ? { ending: i.copy.ending } : {}),
+    ending: i.copy?.ending?.trim() || false,
     ...(i.style.effects ? { effects: i.style.effects } : {}),
   },
 })
@@ -584,8 +584,11 @@ export const planAutoEdit = async (
   }
   const highlights = videoAssets.length ? await rank() : inOrder()
 
+  // Keep the creator's own topic verbatim on a Natural edit. Otherwise let the
+  // footage and captions carry it, without a late copywriter job replacing the cut.
+  const natural = vibe.id === 'natural'
   const writeCopy = async (): Promise<Copy | undefined> => {
-    if (!o.llm || (highlights.ranker !== 'llm' && hasSpeech)) return undefined
+    if (natural || !o.llm || (highlights.ranker !== 'llm' && hasSpeech)) return undefined
     if (!o.wordsLater) ctx.report(0.8, 'Writing the hook')
     try {
       const [c] = await runJobs(
@@ -637,8 +640,10 @@ export const planAutoEdit = async (
     moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
   }))
   const planned = (copy: Copy | undefined): AutoEditVariant[] => {
-    const hookText =
-      copy?.hooks[0] ?? fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic)
+    const hookText = natural
+      ? o.topic?.trim()
+      : (copy?.hooks[0] ??
+        fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic))
     return complete.map((v) => ({
       id: v.id,
       label: v.label,
@@ -659,9 +664,10 @@ export const planAutoEdit = async (
       }),
     }))
   }
-  const words = o.wordsLater
-    ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
-    : undefined
+  const words =
+    o.wordsLater && !natural
+      ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
+      : undefined
   words?.catch(() => undefined)
   ctx.report(0.96, 'Cleaning voices')
   const cleaned = (await cleanP).filter(

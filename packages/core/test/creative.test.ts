@@ -5,6 +5,7 @@
  * texts on screen at once and a 9.97 s music bed over an 8 s picture.
  */
 import { describe, expect, it } from 'vitest'
+import { isUntouched } from '../src/director.ts'
 import {
   EDIT_STYLE_IDS,
   assembleAutoEdit,
@@ -105,6 +106,7 @@ const plan = (
     target: 15 * SEC,
     energy: e.energy,
     lines: ['soft mornings', 'slow city'],
+    ...(style === 'natural' ? { ending: 'the long way home' } : {}),
     effects: { flash: 'fx/flash', shake: 'fx/shake', glow: 'fx/glow' },
   },
   ...extra,
@@ -167,7 +169,49 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
       }
   })
 
-  it('moves every photo, never the same move twice in a row', () => {
+  it('keeps Natural quiet, with no automatic tag line, repeated photos or drop punches', () => {
+    for (let seed = 0; seed < 12; seed++) {
+      const e = evidence()
+      const input = plan(e, 'natural', seed)
+      delete input.hookText
+      delete input.filter
+      delete input.creative!.ending
+      delete input.creative!.lines
+      input.transition = { type: 'whip', duration: 300000 }
+      assembleAutoEdit(e.p, input, e.assets)
+      const clips = mains(e.p)
+      expect(clips.map((c) => c.assetId)).toEqual(e.photos.map((a) => a.id))
+      expect(
+        textSpans(e.p)
+          .map((s) => s.clip.text)
+          .sort(),
+      ).toEqual(['quiet luxury edit', 'watch till the end'])
+      for (const clip of clips) {
+        expect(clip.effects).toHaveLength(0)
+        expect(clip.filter?.ref).toBe('trending-2026-11/warm-400-film')
+        expect(clip.transform.scale.keyframes).toHaveLength(2)
+        expect(clip.transform.scale.keyframes.every((k) => k.value <= 1.055)).toBe(true)
+        expect(clip.transitionIn?.type ?? 'cut').toMatch(/^(cut|fade)$/)
+      }
+    }
+  })
+  it('holds an off-centre subject at the same screen position during a Natural push', () => {
+    const motion = photoMotion({
+      move: 'in',
+      width: 1920,
+      height: 1080,
+      focus: { x: 0.72, y: 0.5 },
+      lockFocus: true,
+      duration: 3000000,
+      zoom: 0.05,
+      travel: 0,
+      easing: 'linear',
+    })
+    const { w } = coverSize(1920, 1080)
+    for (const [i, x] of motion.x.entries())
+      expect(Math.abs(x.value + 0.22 * w * motion.scale[i]!.value - 540)).toBeLessThan(1)
+  })
+  it('varies camera moves without repeating the same move twice in a row', () => {
     for (const style of EDIT_STYLE_IDS)
       for (let seed = 0; seed < 12; seed++) {
         const r = run(style, seed)
@@ -402,6 +446,32 @@ describe('rhythm and motion building blocks', () => {
   })
 })
 
+it('recognises an assembled cut without text, music, effects or transitions after saving', () => {
+  const p = project()
+  const a = asset()
+  const b = asset()
+  const assets = { [a.id]: a, [b.id]: b }
+  for (const source of [a, b])
+    insertMediaClip(p, { trackId: mainTrack(p).id, asset: source, duration: 2 * SEC })
+  expect(isUntouched(p)).toBe(true)
+  assembleAutoEdit(
+    p,
+    {
+      moments: [a, b].map((source) => ({ assetId: source.id, start: 0, end: 2 * SEC })),
+      creative: { style: 'natural', seed: 5, target: 4 * SEC },
+    },
+    assets,
+  )
+  expect(isUntouched(structuredClone(p))).toBe(false)
+  expect(
+    mains(p).every(
+      (c) =>
+        !c.transitionIn && !c.effects.length && !c.filter && !c.transform.scale.keyframes.length,
+    ),
+  ).toBe(true)
+  expect(validateProject(p, assets)).toEqual([])
+})
+
 describe('legacy paths keep the invariants', () => {
   it('a re-assembly without music still trims the music bed to the picture (chat "make it 7 s")', () => {
     const e = evidence()
@@ -416,7 +486,7 @@ describe('legacy paths keep the invariants', () => {
     expect(varietyReport(e.p).musicEndsWithPicture).toBe(true)
   })
 
-  it('talking footage keeps bar cuts and at most one transition', () => {
+  it.each(['story', 'natural'] as const)('talking footage keeps bar cuts with %s', (style) => {
     const p = project()
     const a = asset()
     const b = asset()
@@ -445,12 +515,12 @@ describe('legacy paths keep the invariants', () => {
           language: 'en',
         },
         hookText: { text: 'Here is the thing' },
-        creative: { style: 'story', seed: 3, lines: ['never shown with captions'] },
+        creative: { style, seed: 3, lines: ['never shown with captions'] },
       },
       assets,
     )
     expect(stats.beatUnit).toBe('bar')
-    expect(stats.transitions).toBeLessThanOrEqual(1)
+    expect(stats.transitions).toBeLessThanOrEqual(style === 'natural' ? 0 : 1)
     expect(textSpans(p).some((s) => s.clip.text === 'never shown with captions')).toBe(false)
     expect(textOverlaps(p)).toEqual([])
     expect(varietyReport(p).musicEndsWithPicture).toBe(true)

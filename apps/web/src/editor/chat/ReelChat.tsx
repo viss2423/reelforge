@@ -457,10 +457,11 @@ export function ReelChat() {
   useEffect(() => {
     if (projectId) void loadChat(projectId)
   }, [projectId])
-  // Loads the model while the creator types, so the first free-form request does not wait.
+  // Opening a photo edit shouldn't load a multi-GB model. Warm it as typing starts.
+  const composing = q.length > 0
   useEffect(() => {
-    if (llm) void api.warmAi()
-  }, [llm])
+    if (llm && composing) void api.warmAi()
+  }, [llm, composing])
   // The box grows with the message, up to five lines.
   useLayoutEffect(() => {
     const el = input.current

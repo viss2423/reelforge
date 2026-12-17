@@ -43,6 +43,8 @@ export interface PhotoMotionInput {
   width?: number
   height?: number
   focus?: Focus
+  /** Frame the subject from the start instead of drifting from the image centre. */
+  lockFocus?: boolean
   /** Zoom change of in/out (e.g. 0.1 = 10 %). */
   zoom: number
   /** Pan travel in canvas px. */
@@ -152,12 +154,12 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
   let b: Frame
   switch (i.move) {
     case 'in':
-      a = onFocus(base, 0.35)
+      a = onFocus(base, i.lockFocus ? 1 : 0.35)
       b = onFocus(tight)
       break
     case 'out':
       a = onFocus(tight)
-      b = onFocus(base, 0.35)
+      b = onFocus(base, i.lockFocus ? 1 : 0.35)
       break
     case 'left':
     case 'right': {
@@ -187,7 +189,7 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
       break
     }
     case 'still':
-      a = onFocus(base, 0.6)
+      a = onFocus(base, i.lockFocus ? 1 : 0.6)
       b = a
       break
   }

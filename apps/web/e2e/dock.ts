@@ -29,11 +29,16 @@ export const openAiTools = async (page: Page): Promise<void> => {
   await expect(tools).toBeVisible()
 }
 
-/** Runs Auto edit with its defaults on the clips of the open project. */
-export const autoEditClips = async (page: Page): Promise<void> => {
+/** Runs Auto edit with defaults unless a specific style is under test. */
+export const autoEditClips = async (page: Page, style?: string): Promise<void> => {
   await openAiChat(page)
   const run = page.getByRole('button', { name: 'Edit my reel' })
   if (!(await run.isVisible())) await page.getByTestId('chat-tool-auto-edit').click()
+  if (style)
+    await page
+      .getByRole('radiogroup', { name: 'Style', exact: true })
+      .getByRole('radio', { name: style, exact: true })
+      .click()
   await run.click()
 }
 
