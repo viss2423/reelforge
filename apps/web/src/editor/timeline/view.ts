@@ -35,6 +35,8 @@ export interface ViewElements {
   ruler: HTMLCanvasElement
   /** Track header column content (vertical scroll only). */
   headers: HTMLElement | null
+  /** Empty lane controls follow the rows vertically, staying visible while scrubbing. */
+  laneActions?: HTMLElement | null
   playhead: HTMLElement
   guide: HTMLElement
   indicator: HTMLElement
@@ -456,10 +458,12 @@ export class TimelineView {
   }
 
   #write(): void {
-    const { content, headers } = this.els
+    const { content, headers, laneActions } = this.els
     if (this.#dirtyScroll) {
       content.style.transform = `translate3d(${-this.scrollX}px,${-this.scrollY}px,0)`
-      if (headers) headers.style.transform = `translate3d(0,${-this.scrollY}px,0)`
+      const vertical = `translate3d(0,${-this.scrollY}px,0)`
+      if (headers) headers.style.transform = vertical
+      if (laneActions) laneActions.style.transform = vertical
       this.#dirtyRuler = true
       this.#dirtyPlayhead = true
       if (this.session) this.#dirtySession = true

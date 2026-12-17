@@ -512,6 +512,15 @@ export class ApiClient {
       signal,
     })
   }
+  musicAvailable(signal?: AbortSignal): Promise<LibraryTrack[]> {
+    return this.request('GET', '/api/music/available', {
+      schema: import.meta.env.DEV && z.array(LibraryTrack),
+      signal,
+    })
+  }
+  musicDownloadUrl(trackId: string): string {
+    return this.url(`/api/music/tracks/${enc(trackId)}/download`)
+  }
   musicPreviewUrl(trackId: string): string {
     return this.url(`/api/music/tracks/${enc(trackId)}/preview`)
   }

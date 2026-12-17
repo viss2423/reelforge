@@ -12,12 +12,14 @@ import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
+import { cn } from '@/lib/cn.ts'
 import { formatDuration } from '@/lib/format.ts'
 import { useAssetsMap, useProject } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { describeError } from '../model/commands.ts'
 import { MOOD_OPTIONS, autoMusic, detectSpeech, placeTrack, trendingHint } from '../model/music.ts'
 import { Advanced, Chips, Hint, Section, Toggle } from '../ui.tsx'
+import { TrackDownload } from './TrackDownload.tsx'
 
 /* ------------------------------------------------------------------ preview player */
 
@@ -49,41 +51,60 @@ const togglePreview = (trackId: string) => {
   player.src = api.musicPreviewUrl(trackId)
   player.load()
   setPlaying(trackId)
-  void player.play().catch(() => setPlaying(undefined))
+  void player.play().catch((error: unknown) => {
+    // Swapping sources interrupts the last play promise. Leave the new one alone.
+    if (playingId !== trackId || (error instanceof DOMException && error.name === 'AbortError'))
+      return
+    setPlaying(undefined)
+    toast.error("Couldn't play the preview", describeError(error))
+  })
 }
 
-const usePreviewing = (): string | undefined => {
+const usePreviewing = (trackId: string): string | undefined => {
   const [id, setId] = useState(playingId)
   useEffect(() => {
     listeners.add(setId)
     return () => {
       listeners.delete(setId)
-      // Leaving the panel stops the preview.
-      if (listeners.size === 0) {
-        player?.pause()
-        playingId = undefined
-      }
+      // Filtering a playing row out of the list must silence it too.
+      if (playingId === trackId) stopMusicPreview()
     }
-  }, [])
+  }, [trackId])
   return id
 }
 
 /* ------------------------------------------------------------------ track row */
 
-function LicenceBadge({ track }: { track: Pick<LibraryTrack, 'licence'> }) {
+function LicenceBadge({ track }: { track: LibraryTrack }) {
+  const { licence, attribution } = track
+  const caption = licence.attributionRequired ? 'Credit required' : 'No credit needed'
+  if (!attribution || !licence.attributionRequired)
+    return (
+      <span title={caption}>
+        {licence.name}
+        {licence.attributionRequired && ' · Credit required'}
+      </span>
+    )
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(attribution)
+      toast.success('Credit copied', 'Paste it in your caption')
+    } catch {
+      toast.error("Couldn't copy credit", attribution)
+    }
+  }
   return (
-    <span
-      className={
-        track.licence.attributionRequired
-          ? 'rounded-sm bg-surface-3 px-1.5 py-0.5 text-label font-medium text-muted'
-          : 'rounded-sm bg-surface-3 px-1.5 py-0.5 text-label font-medium text-muted'
-      }
-      title={
-        track.licence.attributionRequired ? 'Credit the artist in your caption' : 'No credit needed'
-      }
+    <button
+      type="button"
+      title={attribution}
+      aria-label={`Copy credit for ${track.title}`}
+      className="inline-flex min-h-8 items-center gap-1.5 text-xs text-muted hover:text-fg"
+      onClick={() => void copy()}
     >
-      {track.licence.name}
-    </span>
+      {licence.name}
+      <Copy size={12} aria-hidden />
+      Credit
+    </button>
   )
 }
 
@@ -91,57 +112,82 @@ function LicenceBadge({ track }: { track: Pick<LibraryTrack, 'licence'> }) {
 const isNew = (t: LibraryTrack): boolean =>
   !!t.releasedAt && Date.now() - Date.parse(t.releasedAt) < 62 * 86_400_000
 
-function TrackRow({
+export function TrackRow({
   track,
   onAdd,
   busy,
+  disabled = false,
+  addLabel = 'Add',
 }: {
   track: LibraryTrack
   onAdd: () => void
   busy: boolean
+  disabled?: boolean
+  addLabel?: string
 }) {
-  const previewing = usePreviewing() === track.id
+  const previewing = usePreviewing(track.id) === track.id
+  const meta = [
+    formatDuration(track.duration),
+    track.bpm ? `${Math.round(track.bpm)} BPM` : '',
+    track.key,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
     <li
-      className="flex min-h-14 items-center gap-2"
+      className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-line py-2 last:border-b-0"
       data-testid="music-track"
       data-track-id={track.id}
     >
       <button
         type="button"
         aria-label={previewing ? `Stop preview of ${track.title}` : `Preview ${track.title}`}
+        aria-pressed={previewing}
         onClick={() => togglePreview(track.id)}
-        className="grid size-10 shrink-0 place-items-center rounded-md bg-surface-2 text-fg hover:bg-surface-3"
+        className={cn(
+          'pressable grid size-11 place-items-center rounded-full transition-colors',
+          previewing ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-fg hover:bg-surface-3',
+        )}
       >
-        {previewing ? <Pause size={18} /> : <Play size={18} />}
+        {previewing ? (
+          <Pause size={16} fill="currentColor" />
+        ) : (
+          <Play size={16} fill="currentColor" className="ml-0.5" />
+        )}
       </button>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex items-center gap-1.5 text-small font-medium">
-          <span className="truncate">{track.title}</span>
-          {isNew(track) && (
-            <span className="shrink-0 rounded-sm bg-accent-soft px-1.5 text-label font-medium">
-              New
-            </span>
-          )}
+      <div className="min-w-0">
+        <p className="truncate text-small font-medium" title={track.title}>
+          {track.title}
+        </p>
+        <p className="truncate text-xs text-muted" title={track.artist}>
+          {track.artist || track.source}
+        </p>
+      </div>
+      <div className="flex items-center gap-0.5">
+        <TrackDownload track={track} disabled={busy} />
+        <Button
+          size="sm"
+          className="min-h-10"
+          variant="secondary"
+          icon={addLabel === 'Add' ? <Plus size={14} /> : undefined}
+          loading={busy}
+          disabled={disabled}
+          onClick={() => {
+            stopMusicPreview()
+            onAdd()
+          }}
+          aria-label={`${addLabel} ${track.title}`}
+        >
+          {addLabel}
+        </Button>
+      </div>
+      <div className="col-span-3 flex min-h-7 flex-wrap items-center justify-between gap-x-2 text-xs text-muted">
+        <span className="flex items-center gap-2 tabular-nums">
+          {isNew(track) && <span className="font-medium text-fg">New</span>}
+          {meta}
         </span>
-        <span className="flex items-center gap-1.5 truncate text-xs text-muted">
-          <span className="truncate">{track.artist || track.source}</span>
-          {track.bpm !== undefined && (
-            <span className="tabular-nums">· {Math.round(track.bpm)} BPM</span>
-          )}
-          <span className="tabular-nums">· {formatDuration(track.duration)}</span>
-        </span>
-      </span>
-      <Button
-        size="sm"
-        variant="secondary"
-        icon={<Plus size={14} />}
-        loading={busy}
-        onClick={onAdd}
-        aria-label={`Add ${track.title}`}
-      >
-        Add
-      </Button>
+        <LicenceBadge track={track} />
+      </div>
     </li>
   )
 }
@@ -166,13 +212,15 @@ export function AutoMusicSection() {
   const hint = trendingHint(project, packs?.manifests)
 
   const run = async (next?: RankedTrack) => {
+    stopMusicPreview()
     abort.current?.abort()
     const ac = new AbortController()
     abort.current = ac
     try {
       if (next && result) {
         setStatus(`Adding “${next.title}”…`)
-        await placeTrack(api, next, { duck: ducking, signal: ac.signal })
+        const { clipId } = await placeTrack(api, next, { duck: ducking, signal: ac.signal })
+        if (!clipId) return
         setResult({ ...result, pick: next })
       } else {
         const r = await autoMusic(api, {
@@ -182,6 +230,7 @@ export function AutoMusicSection() {
           signal: ac.signal,
           onStatus: setStatus,
         })
+        if (!r.clipId) return
         setResult({ pick: r.pick, suggestions: r.suggestions })
         if (r.warnings.length)
           toast('Some music sources were skipped', { description: r.warnings[0]! })
@@ -203,17 +252,20 @@ export function AutoMusicSection() {
 
   return (
     <section aria-label="Auto music" className="flex flex-col gap-3" data-testid="auto-music-card">
-      <h3 className="text-headline">Pick one for me</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-headline">Match my reel</h3>
+        <Button
+          variant="primary"
+          size="sm"
+          className="min-h-10 shrink-0"
+          loading={status !== undefined}
+          onClick={() => void run()}
+          data-testid="auto-music"
+        >
+          Add music
+        </Button>
+      </div>
       <Chips label="Vibe" options={MOOD_OPTIONS} value={mood} onChange={setMood} />
-      <Button
-        variant="primary"
-        block
-        loading={status !== undefined}
-        onClick={() => void run()}
-        data-testid="auto-music"
-      >
-        Add music
-      </Button>
       {status && (
         <p
           className="truncate text-xs text-muted"
@@ -238,7 +290,7 @@ export function AutoMusicSection() {
                   .join(' · ')}
               </span>
             </span>
-            <LicenceBadge track={result.pick} />
+            <TrackDownload track={result.pick} disabled={status !== undefined} />
             {nextPick && nextPick.id !== result.pick.id && (
               <IconButton
                 size="sm"
@@ -249,13 +301,16 @@ export function AutoMusicSection() {
               />
             )}
           </div>
+          <div className="text-xs text-muted">
+            <LicenceBadge track={result.pick} />
+          </div>
           {result.pick.attribution && (
             <p
               className="truncate text-xs text-muted"
               title={result.pick.attribution}
               data-testid="auto-music-credit"
             >
-              Credit: {result.pick.attribution}
+              {result.pick.attribution}
             </p>
           )}
         </div>
@@ -266,13 +321,15 @@ export function AutoMusicSection() {
           value={vibe}
           onChange={(e) => setVibe(e.target.value)}
           maxLength={200}
-          placeholder="Describe it: summer road trip, gym…"
+          placeholder="Summer road trip, late night drive…"
           aria-label="Describe the vibe"
           className="h-11 rounded-lg bg-surface-2 px-3 outline-none focus:ring-2 focus:ring-accent-line"
         />
         <Toggle
           label="Duck under speech"
-          description={detected ? 'Speech found: instrumentals first' : 'Quieter while people talk'}
+          description={
+            detected ? 'Prioritize instrumentals for this voice track' : 'Quieter while people talk'
+          }
           checked={ducking}
           onChange={setDuck}
         />
@@ -351,7 +408,8 @@ export function MusicLibrarySection() {
   const add = async (track: LibraryTrack) => {
     setAdding(track.id)
     try {
-      await placeTrack(api, track, { duck: detectSpeech(project, assets) })
+      const { clipId } = await placeTrack(api, track, { duck: detectSpeech(project, assets) })
+      if (!clipId) return
       toast.success('Music added', track.title)
     } catch (err) {
       toast.error("Couldn't add music", describeError(err))
@@ -362,13 +420,17 @@ export function MusicLibrarySection() {
 
   return (
     <Section title="New and popular">
-      <div className="flex h-12 items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 focus-within:ring-2 focus-within:ring-accent-line">
+      <p className="text-xs text-muted">
+        Download the full song or add it to replace the current music.
+      </p>
+      <div className="flex h-12 items-center gap-2 rounded-lg bg-surface-2 pr-1 pl-3 focus-within:ring-2 focus-within:ring-accent-line">
         <Search size={16} className="shrink-0 text-muted" />
         <input
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search title, genre…"
+          maxLength={200}
+          placeholder="Search songs…"
           aria-label="Search music"
           className="h-full min-w-0 flex-1 bg-transparent outline-none"
         />
@@ -398,21 +460,32 @@ export function MusicLibrarySection() {
           <Spinner />
         </div>
       ) : search.isError ? (
-        <Hint>The music library is unreachable: {describeError(search.error)}</Hint>
+        <div className="flex flex-col gap-2">
+          <Hint>Music could not load. {describeError(search.error)}</Hint>
+          <Button onClick={() => void search.refetch()} loading={search.isFetching}>
+            Try again
+          </Button>
+        </div>
       ) : search.data.tracks.length === 0 ? (
         <Hint>
           No tracks found.
           {search.data.warnings[0] ? ` ${search.data.warnings[0]}` : ' Try another search.'}
         </Hint>
       ) : (
-        <ul className="flex flex-col gap-1" aria-label="Music library results">
+        <ul className="flex min-w-0 flex-col" aria-label="Music library results">
           {search.data.tracks.map((t) => (
-            <TrackRow key={t.id} track={t} busy={adding === t.id} onAdd={() => void add(t)} />
+            <TrackRow
+              key={t.id}
+              track={t}
+              busy={adding === t.id}
+              disabled={adding !== undefined}
+              onAdd={() => void add(t)}
+            />
           ))}
         </ul>
       )}
       <p className="text-small text-muted">
-        Free to use: CC0 and CC BY. Credits go in your caption.
+        For CC BY songs, copy the artist credit into your caption.
       </p>
     </Section>
   )

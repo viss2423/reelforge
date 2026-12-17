@@ -90,9 +90,8 @@ Owner rule: **no AI-generated music anywhere**; music follows what is trending t
   the trend-matched royalty-free pick with core `insertMusicClip`; **Match cuts to this
   sound** re-times the main-track cuts to the sound's grid (bars when the downbeats are
   clear).
-- **Export → Music: "No music — add the sound in Instagram"** leaves the music bed out
-  (`ExportSettings.music: 'none'`, core `withoutMusic`); it is the default once a trending
-  sound was copied or previewed. "Free track baked in" mixes the royalty-free bed.
+- **Downloads** lists full recordings stored by the host via authenticated GET `/api/music/available`. GET `/api/music/tracks/:id/download` streams a known library recording as an attachment without creating a project asset. Artist credits remain available in the library. The cache can evict older tracks under pressure.
+- **Include music** defaults to on unless the creator explicitly chose Instagram cuts. Copying or previewing does not mute the export. Adding new music clears that posting choice. A chosen new-reel soundtrack starts at timeline zero and is trimmed to the requested length.
 - **Auto Edit** shows the suggested trending sound with Copy in its result.
 
 ### "Preview with my reel" and the providers' terms (checked 27 Nov 2026)

@@ -37,6 +37,7 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
+import { ReadyMusic } from '@/editor/panels/root/ReadyMusic.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import type { ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
@@ -332,11 +333,9 @@ function TrendingContent({
   // Phones read top to bottom; wide screens put the ranked list beside the chips.
   return (
     <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
-      {trends.sounds.length > 0 && (
-        <section className="min-w-0 lg:order-0 lg:col-span-2">
-          <Songs sounds={trends.sounds} previews={trends.soundPreview === true} />
-        </section>
-      )}
+      <section className="min-w-0 lg:order-0 lg:col-span-2">
+        <Songs sounds={trends.sounds} previews={trends.soundPreview === true} />
+      </section>
       <section className="min-w-0 lg:order-1 lg:row-span-2">
         <SectionTitle className="mt-8 lg:mt-6">Top topics</SectionTitle>
         <ol
@@ -581,7 +580,7 @@ function usePreviewPlayer() {
       }
     }
   }
-  return { state, toggle }
+  return { state, toggle, stop }
 }
 
 /** Songs shown before "Show all". */
@@ -591,6 +590,7 @@ const SONGS = 5
 function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boolean }) {
   const navigate = useNavigate()
   const player = usePreviewPlayer()
+  const [downloads, setDownloads] = useState(!sounds.length)
   const [all, setAll] = useState(false)
   const make = (s: Sound) => {
     const song: Omit<ReelSong, 'use'> = soundProfile(s)
@@ -601,6 +601,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
       <SectionTitle
         className="mt-6"
         action={
+          !downloads &&
           sounds.length > SONGS && (
             <SectionAction onClick={() => setAll((v) => !v)} aria-expanded={all}>
               {all ? 'Show less' : `Show all (${sounds.length})`}
@@ -610,67 +611,103 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
       >
         Songs
       </SectionTitle>
-      <ol className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10" data-testid="trend-sounds">
-        {(all ? sounds : sounds.slice(0, SONGS)).map((s, i) => {
-          const key = `${s.title}|${s.artist ?? ''}`
-          const playing = player.state?.key === key
-          return (
-            <li
-              key={key}
-              className="flex min-h-16 min-w-0 items-center gap-2 border-b border-line py-2 sm:gap-3"
+      <div className="flex flex-wrap items-center gap-3">
+        <div
+          role="group"
+          aria-label="Song source"
+          className="inline-flex rounded-xl bg-surface-2 p-1"
+        >
+          {[false, true].map((local) => (
+            <button
+              type="button"
+              key={String(local)}
+              disabled={!local && !sounds.length}
+              aria-pressed={local === downloads}
+              onClick={() => {
+                player.stop()
+                setDownloads(local)
+              }}
+              className="min-h-10 rounded-lg px-4 text-small font-medium text-muted aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-sm disabled:opacity-50"
             >
-              {previews ? (
-                <button
-                  type="button"
-                  aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
-                  aria-pressed={playing}
-                  onClick={() => void player.toggle(key, s)}
-                  className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
-                >
-                  {playing && player.state?.loading ? (
-                    <Spinner size={16} />
-                  ) : playing ? (
-                    <Pause size={18} />
-                  ) : (
-                    <Play size={18} />
-                  )}
-                </button>
-              ) : (
-                <a
-                  href={s.link}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  aria-label={`Listen to ${s.title}`}
-                  title="Listen"
-                  className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
-                >
-                  {i + 1}
-                </a>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{s.title}</p>
-                <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
-                  <span className="truncate">{s.artist}</span>
-                  <span
-                    className="shrink-0 tabular-nums"
-                    title={s.measured ? undefined : 'Estimated tempo'}
+              {local ? 'Downloads' : 'Charts'}
+            </button>
+          ))}
+        </div>
+        {!downloads && (
+          <p className="text-xs text-muted">
+            For chart songs, add your recording or match the beat for Instagram.
+          </p>
+        )}
+      </div>
+      {downloads ? (
+        <ReadyMusic
+          make={({ id, title, artist }) =>
+            void navigate('/?autoedit=1', { state: { recording: { id, title, artist } } })
+          }
+        />
+      ) : (
+        <ol className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10" data-testid="trend-sounds">
+          {(all ? sounds : sounds.slice(0, SONGS)).map((s, i) => {
+            const key = `${s.title}|${s.artist ?? ''}`
+            const playing = player.state?.key === key
+            return (
+              <li
+                key={key}
+                className="flex min-h-16 min-w-0 items-center gap-2 border-b border-line py-2 sm:gap-3"
+              >
+                {previews ? (
+                  <button
+                    type="button"
+                    aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
+                    aria-pressed={playing}
+                    onClick={() => void player.toggle(key, s)}
+                    className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
                   >
-                    {s.measured ? '' : '~'}
-                    {Math.round(s.bpm)} BPM
-                  </span>
-                  <LifecycleBadge item={s} />
-                  {s.platforms?.length ? (
-                    <PlatformBadge item={s} className="shrink-0 max-sm:sr-only" />
-                  ) : null}
-                </p>
-              </div>
-              <Button onClick={() => make(s)} aria-label={`Make a reel to ${s.title}`}>
-                Make a reel
-              </Button>
-            </li>
-          )
-        })}
-      </ol>
+                    {playing && player.state?.loading ? (
+                      <Spinner size={16} />
+                    ) : playing ? (
+                      <Pause size={18} />
+                    ) : (
+                      <Play size={18} />
+                    )}
+                  </button>
+                ) : (
+                  <a
+                    href={s.link}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    aria-label={`Listen to ${s.title}`}
+                    title="Listen"
+                    className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
+                  >
+                    {i + 1}
+                  </a>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold">{s.title}</p>
+                  <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
+                    <span className="truncate">{s.artist}</span>
+                    <span
+                      className="shrink-0 tabular-nums"
+                      title={s.measured ? undefined : 'Estimated tempo'}
+                    >
+                      {s.measured ? '' : '~'}
+                      {Math.round(s.bpm)} BPM
+                    </span>
+                    <LifecycleBadge item={s} />
+                    {s.platforms?.length ? (
+                      <PlatformBadge item={s} className="shrink-0 max-sm:sr-only" />
+                    ) : null}
+                  </p>
+                </div>
+                <Button onClick={() => make(s)} aria-label={`Make a reel to ${s.title}`}>
+                  Make a reel
+                </Button>
+              </li>
+            )
+          })}
+        </ol>
+      )}
     </>
   )
 }

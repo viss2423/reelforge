@@ -156,6 +156,7 @@ function TrackRow({
 }) {
   const Icon = KIND_ICON[track.kind]
   const label = trackLabel(track)
+  const shortLabel = track.name || label.replace(/ track$/, '')
   if (!expanded) {
     const flagged = track.muted || track.hidden || track.locked
     return (
@@ -186,7 +187,7 @@ function TrackRow({
         title={label}
       >
         <Icon size={14} className="shrink-0" aria-hidden />
-        <span className="truncate">{label}</span>
+        <span className="truncate">{shortLabel}</span>
       </span>
       {FLAGS[track.kind].map((flag) => (
         <FlagToggle key={flag} track={track} flag={flag} />
@@ -233,11 +234,11 @@ function Toggle({
       title={label}
       onClick={onClick}
       className={cn(
-        'relative flex size-6 shrink-0 items-center justify-center rounded before:absolute before:-inset-1 before:content-[""]',
-        on ? 'text-warning' : 'text-subtle hover:text-fg',
+        'relative flex size-6 shrink-0 items-center justify-center rounded-md transition-colors before:absolute before:-inset-0.5 before:content-[""]',
+        on ? 'bg-warning/15 text-warning' : 'text-muted hover:bg-surface-3 hover:text-fg',
       )}
     >
-      <Icon size={13} />
+      <Icon size={14} strokeWidth={1.75} />
     </button>
   )
 }
@@ -418,7 +419,7 @@ function Timecode() {
     <span
       ref={ref}
       data-testid="timeline-timecode"
-      className="text-[10px] text-muted tabular-nums"
+      className="pl-1.5 font-mono text-[11px] font-medium text-fg tabular-nums"
       aria-label="Playhead time"
     />
   )

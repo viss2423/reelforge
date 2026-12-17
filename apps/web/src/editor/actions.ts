@@ -9,6 +9,7 @@ import {
   duplicateClip,
   fromFrame,
   insertAudioClip,
+  insertMusicClip,
   insertMediaClip,
   splitClip,
   toFrame,
@@ -74,6 +75,7 @@ export interface AddAssetOptions {
   /** Explicit track (e.g. a drop target); otherwise main for visuals, audio track for audio. */
   trackId?: string
   at?: Us
+  soundtrack?: { length: Us; start: 'start' | 'drop' }
 }
 
 /** Places an asset on the timeline: visuals on the main track, audio on an audio track. */
@@ -89,6 +91,13 @@ export const addAssetToTimeline = (
   try {
     const clip = store.getState().dispatch(`Add ${asset.kind}`, (d) => {
       if (asset.kind === 'audio') {
+        if (opts.soundtrack)
+          return insertMusicClip(d, {
+            asset,
+            length: opts.soundtrack.length,
+            ...(opts.soundtrack.start === 'start' ? { sourceStart: 0 } : {}),
+            replaceExisting: false,
+          })
         return insertAudioClip(d, {
           asset,
           // Computed on the draft directly: the cached selector is keyed by frozen projects.
