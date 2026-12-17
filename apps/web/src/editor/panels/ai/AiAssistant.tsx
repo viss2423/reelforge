@@ -120,14 +120,16 @@ export function AutoEditCard({ onStart }: { onStart?: () => void }) {
   const packs = usePacksData()
   const llm = useLlmInstalled()
   const cleanVoice = useCleanVoiceInstalled()
-  // Opening the AI panel starts loading the models, so the first AI tap does not wait.
-  useEffect(() => {
-    if (llm) void api.warmAi()
-  }, [llm])
   const language = useEditor((s) => spokenLanguage(s.project))
   const running = useAiTask('autoedit')?.status === 'running'
   const [target, setTarget] = useState(autoEditChoice.seconds)
   const [vibe, setVibe] = useState<string>(autoEditChoice.vibe)
+  const hasVideo = useEditor((s) =>
+    s.project?.tracks.some((t) => t.kind === 'main' && t.clips.some((c) => c.type === 'video')),
+  )
+  useEffect(() => {
+    if (llm && (vibe !== 'natural' || hasVideo)) void api.warmAi()
+  }, [llm, vibe, hasVideo])
   const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
     <section

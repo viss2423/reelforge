@@ -46,8 +46,16 @@ const vibe = (id: EditStyleId, v: Omit<Vibe, 'id' | 'label' | 'blurb'>): Vibe =>
   ...v,
 })
 
-/** Picker order: index 0 / 1 (energetic / cinematic) are the defaults some sheets open on. */
+/** The first option is the default for a new edit. */
 export const VIBES: readonly Vibe[] = [
+  vibe('natural', {
+    tags: ['clean', 'subtle', 'simple', 'documentary'],
+    mood: 'chill',
+    bpm: 104,
+    every: 4,
+    transitions: false,
+    filter: 0,
+  }),
   vibe('energetic', {
     tags: ['beat', 'fast', 'energy', 'kinetic', 'bold', 'impact', 'flash', 'zoom', 'whip'],
     mood: 'energetic',
@@ -147,7 +155,8 @@ const VIBE_ALIASES: Readonly<Record<string, EditStyleId>> = {
 
 export const vibeById = (id: string | undefined): Vibe => {
   const key = VIBE_ALIASES[id ?? ''] ?? id
-  return VIBES.find((v) => v.id === key) ?? VIBES[0]!
+  if (!key) return VIBES[0]!
+  return VIBES.find((v) => v.id === key) ?? VIBES.find((v) => v.id === 'energetic')!
 }
 
 export interface AutoStyle {
@@ -238,14 +247,14 @@ export const pickStyle = (
   }
   const hits = Object.fromEntries(Object.entries(fx).filter(([, v]) => v)) as AutoStyle['effects']
   return {
-    ...(hits && Object.keys(hits).length ? { effects: hits } : {}),
+    ...(vibe.id !== 'natural' && hits && Object.keys(hits).length ? { effects: hits } : {}),
     // A project that already has captions keeps its look.
     caption:
       current ??
       (caption
         ? { style: caption.item.style, ref: caption.ref }
         : { style: DEFAULT_CAPTION_STYLE }),
-    ...(hook ? { hookText: { item: hook.item, ref: hook.ref } } : {}),
+    ...(hook && vibe.id !== 'natural' ? { hookText: { item: hook.item, ref: hook.ref } } : {}),
     ...(filter ? { filter: { ref: filter.ref, intensity: vibe.filter } } : {}),
     ...(transition
       ? {
