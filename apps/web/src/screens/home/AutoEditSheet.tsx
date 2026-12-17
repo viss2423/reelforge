@@ -85,16 +85,14 @@ export function AutoEditSheet({
   const [song, setSong] = useState(prefill?.song)
   const [songUse, setSongUse] = useState<ReelSong['use']>('similar')
 
-  // Loads the model while the clips are picked and uploaded.
-  useEffect(() => {
-    if (open) void api.warmAi()
-  }, [open])
   const footage = clips.some((c) =>
     c instanceof File ? c.type.startsWith('video/') : c.kind === 'video',
   )
+  // Natural photo edits need neither speech analysis nor generated copy.
+  const needsModel = by === 'ai' && (footage || vibe !== 'natural')
   useEffect(() => {
-    if (footage) void api.warmAi(true)
-  }, [footage])
+    if (open && needsModel) void api.warmAi(footage)
+  }, [open, needsModel, footage])
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])
@@ -319,7 +317,7 @@ export function AutoEditSheet({
                     )}
                   </div>
                   <label className="flex flex-col gap-1.5 text-small font-medium">
-                    Topic
+                    {by === 'ai' && vibe === 'natural' ? 'Opening title (optional)' : 'Topic'}
                     <input
                       value={topic}
                       maxLength={80}

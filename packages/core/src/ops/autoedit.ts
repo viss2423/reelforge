@@ -360,10 +360,14 @@ export function assembleAutoEdit(
   // 2. Look: one grade for the whole reel (+ legacy transitions).
   const mediaMain = (): MediaClip[] =>
     main.clips.filter((c): c is MediaClip => c.type === 'video' || c.type === 'image')
-  const grade = plan.filter ?? (creative ? mediaMain().find((c) => c.filter)?.filter : undefined)
+  const grade =
+    plan.filter ??
+    (creative && style?.id !== 'natural' ? mediaMain().find((c) => c.filter)?.filter : undefined)
   mediaMain().forEach((c, i) => {
+    // A cut-only edit is still an edit. Persist the assembly origin across reopen.
+    if (creative) c.origin = clone(generated)
     if (grade) c.filter = clone(grade)
-    else if (creative) delete c.filter
+    else if (creative && style?.id !== 'natural') delete c.filter
     // The style's light grade, unless the user graded the clip themselves.
     if (style && isAutoGrade(c.adjustments)) c.adjustments = { ...NEUTRAL, ...style.grade }
     delete c.transitionIn
@@ -715,7 +719,9 @@ export function assembleAutoEdit(
       speech,
       lines: (creative.lines ?? []).filter((l) => l.trim() && l.trim() !== hookLine),
       ending:
-        creative.ending === false ? undefined : creative.ending?.trim() || rng.pick(style.endings),
+        creative.ending === false
+          ? undefined
+          : creative.ending?.trim() || (style.endings.length ? rng.pick(style.endings) : undefined),
       typeset,
       placeY,
       animate: (clip) => animate(clip, true),
@@ -932,6 +938,20 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
+    // Let a change of scene breathe at a musical release. Cut directly on a rise,
+    // through dialogue, and between takes from the same recording.
+    if (style.id === 'natural') {
+      const previous = layout[k - 1]!
+      if (
+        speech ||
+        grid.synthetic ||
+        previous.clip.assetId === e.clip.assetId ||
+        Math.min(previous.clip.duration, e.clip.duration) < 1.4 * SEC ||
+        rise > 0.08 ||
+        (!grid.phrases.has(gi) && rise > -0.2)
+      )
+        continue
+    }
     // Fast styles only mark phrase changes and drops; calm styles may dissolve on a bar.
     const needed = speech || !style.transitions.phrasesOnly ? 1 : 2
     if (score >= needed) cand.push({ k, score: score + rng.next() * 0.5, rise })
@@ -950,7 +970,10 @@ function placeTransitions(
   if (!chosen.length || !style.transitions.types.length) return 0
   const palette = [
     ...new Set([
-      ...(preferred && style.transitions.types.length && styleAccepts(style, preferred)
+      ...(preferred &&
+      style.id !== 'natural' &&
+      style.transitions.types.length &&
+      styleAccepts(style, preferred)
         ? [preferred]
         : []),
       ...style.transitions.types,
@@ -1056,7 +1079,7 @@ function moveShots(
       (t) => t - e.start > c.duration * 0.3 && e.end - t > c.duration * 0.25,
     )
     const punchAt =
-      inner.length && (c === drop || rng.chance(style.motion.punch))
+      inner.length && style.motion.punch > 0 && (c === drop || rng.chance(style.motion.punch))
         ? inner[0]! - e.start
         : undefined
     if (c.type === 'video') {
@@ -1084,8 +1107,26 @@ function moveShots(
     // The subject from the host's analysis (or the caller's override) frames every move.
     const f = focusOfAsset(asset, focus)
     let move: PhotoMove
-    if (punched.has(c)) move = 'still'
-    else {
+    if (punched.has(c) || (style.id === 'natural' && c.duration < 900_000)) move = 'still'
+    else if (style.id === 'natural') {
+      // Keep the eye travelling in one direction. Separate opposite pushes and pans
+      // with a locked frame or a sideways drift. Settle after a dissolve.
+      const suited = movesFor(asset?.width, asset?.height, f)
+      const pan = suited.find((m) => m !== 'in' && m !== 'out')
+      // On a frame-filling portrait only drift within the 4% safety margin.
+      const drifting =
+        c.fit === 'cover' &&
+        !f?.box &&
+        c !== hero &&
+        (suited[0] === pan || (c.duration >= 1.6 * SEC && c.duration <= 2.3 * SEC))
+          ? pan
+          : undefined
+      const zooming = prev === 'in' || prev === 'out'
+      if (prev !== 'still' && (c.transitionIn || (prev && c.duration < 1.25 * SEC))) move = 'still'
+      else if (drifting && (zooming || (!prev && rng.chance(0.45)))) move = drifting
+      else if (zooming) move = 'still'
+      else move = c === hero || rng.chance(0.72) ? 'in' : 'out'
+    } else {
       // The moves that suit the photo, in the style's vocabulary.
       const suits = movesFor(asset?.width, asset?.height, f)
       const vocab = style.motion.moves
@@ -1101,6 +1142,7 @@ function moveShots(
     }
     const motion = photoMotion({
       move,
+      lockFocus: style.id === 'natural',
       duration: c.duration,
       ...(asset?.width ? { width: asset.width } : {}),
       ...(asset?.height ? { height: asset.height } : {}),

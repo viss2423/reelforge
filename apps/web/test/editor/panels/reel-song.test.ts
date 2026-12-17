@@ -163,6 +163,18 @@ it('still makes the reel when no song can be found', async () => {
   expect(shown()).toBe(PHOTOS)
 })
 
+it.each(['', 'The Wicklow coast'])(
+  'Natural uses only the supplied opening title "%s" and does not request late copy',
+  async (topic) => {
+    const writer = vi.fn<() => Promise<unknown>>(async () => ({ hooks: ['not requested'] }))
+    writeCopy = writer
+    startAutoEdit({ ...ai, vibe: 'natural', topic, llm: true }, deps, tasks)
+    await done()
+    expect(writer).not.toHaveBeenCalled()
+    expect(shown()).toBe(PHOTOS)
+    expect(texts()).toEqual(topic ? [topic] : [])
+  },
+)
 describe('hook text that comes later', () => {
   let finish: (v: unknown) => void
   beforeEach(() => {

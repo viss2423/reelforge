@@ -6,6 +6,7 @@ import type { Adjustments, Easing, TransitionType, Us } from '../schema.ts'
 import type { PhotoMove } from './kenburns.ts'
 
 export type EditStyleId =
+  | 'natural'
   | 'energetic'
   | 'hype'
   | 'beatdrop'
@@ -18,8 +19,9 @@ export type EditStyleId =
   | 'minimal'
   | 'story'
 
-/** Picker order: the two classics first, then loud to calm, then the plain ones. */
+/** Default first, followed by the more stylised choices. */
 export const EDIT_STYLE_IDS: readonly EditStyleId[] = [
+  'natural',
   'energetic',
   'cinematic',
   'hype',
@@ -126,6 +128,49 @@ export interface EditStyle {
 const SEC = 1_000_000
 
 export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
+  natural: {
+    id: 'natural',
+    label: 'Natural',
+    blurb: 'Clean cuts, gentle photo movement and original colours. No added slogans.',
+    bpm: 104,
+    beats: { low: [6, 8], mid: [3, 4, 4, 6], high: [2, 3, 4] },
+    minShot: 1.1 * SEC,
+    maxShot: 4.2 * SEC,
+    hookMin: 1.65 * SEC,
+    hookMax: 3 * SEC,
+    phraseBars: 4,
+    punchCut: 0,
+    transitions: {
+      types: ['fade'],
+      duration: 300_000,
+      every: 4,
+      max: 2,
+      feel: 'soft',
+      phrasesOnly: true,
+    },
+    motion: {
+      zoomRate: 0.018,
+      zoomMin: 0.008,
+      zoomMax: 0.055,
+      panRate: 23,
+      easing: 'linear',
+      punch: 0,
+    },
+    dropHit: false,
+    heroGlow: false,
+    kickers: 1,
+    endings: [],
+    text: {
+      size: 0.72,
+      font: 'Inter',
+      fontWeight: 600,
+      softShadow: true,
+      hookY: 1280,
+      lineY: 1320,
+      endY: 1320,
+    },
+    grade: {},
+  },
   energetic: {
     id: 'energetic',
     label: 'Energetic',

@@ -1216,7 +1216,7 @@ const autoRecipe = async (
     ctx,
     {
       target: seconds,
-      vibe: i.style ?? 'energetic',
+      vibe: i.style ?? 'natural',
       language: spokenLanguage(p),
       llm: o.llm,
       ...(mood ? { music: { mood } } : {}),
