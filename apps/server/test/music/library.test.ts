@@ -58,6 +58,43 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     expect(JSON.stringify(await lib.toWire(stale.tracks))).not.toContain('audioUrl')
   })
 
+  it('a feed that is still warming up can return results on the very next request', async () => {
+    const { source, lib } = setup('warming')
+    source.tracks = []
+    expect((await lib.search(q)).tracks).toEqual([])
+    source.tracks = [sourceTrack({ id: 'fake:one' })]
+    expect((await lib.search(q)).tracks).toHaveLength(1)
+  })
+  it('replaces an expired link after a new search until the recording is on disk', async () => {
+    let now = 0
+    const { source, lib } = setup('renew', { now: () => now })
+    await lib.search(q)
+    source.tracks[0] = { ...source.tracks[0]!, audioUrl: CDN + 'working.mp3' }
+    now += 2 * 86400000
+    await lib.search(q)
+    expect((await lib.get('fake:1'))?.audioUrl).toBe(CDN + 'working.mp3')
+  })
+  it('returns working providers when another search reaches its deadline', async () => {
+    const quick = new FakeSource('quick', [sourceTrack({ id: 'quick:1' })])
+    const slow = {
+      id: 'slow',
+      name: 'Slow',
+      homepage: 'https://example.org',
+      unavailable: () => undefined,
+      search: async (_q: unknown, signal?: AbortSignal) =>
+        new Promise<never>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+        }),
+    }
+    const lib = new MusicLibrary({
+      dir: path.join(tmp.dir, 'stuck'),
+      sources: [slow, quick],
+      ffmpeg: FFMPEG_BIN,
+    })
+    const result = await lib.search(q, { timeoutMs: 20 })
+    expect(result.tracks.map((t) => t.id)).toEqual(['quick:1'])
+    expect(result.warnings).toEqual(['Slow: timed out'])
+  })
   it('downloads once, analyses once, survives a restart and renders a 10 s preview', async () => {
     const { lib, net } = setup('dl')
     await lib.search(q)

@@ -9,7 +9,7 @@ import {
 } from '../../src/music/net.ts'
 import { AudiusSource, mapAudius } from '../../src/music/sources/audius.ts'
 import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
-import { mapIncompetech } from '../../src/music/sources/incompetech.ts'
+import { IncompetechSource, mapIncompetech } from '../../src/music/sources/incompetech.ts'
 import { JamendoSource } from '../../src/music/sources/jamendo.ts'
 import { mapOpenverse, OpenverseSource } from '../../src/music/sources/openverse.ts'
 import { fixture, scriptedFetch } from './helpers.ts'
@@ -180,6 +180,19 @@ describe('AudiusSource', () => {
 })
 
 describe('IncompetechSource', () => {
+  it('does not truncate the entire single-artist catalogue to three recordings', async () => {
+    const list = Array.from({ length: 38 }, (_, i) => ({
+      title: 'Bright ' + i,
+      filename: 'song' + i + '.mp3',
+      feel: 'Bright',
+      length: '00:01:20',
+    }))
+    const net = scriptedFetch({ 'https://incompetech.com/': list })
+    const src = new IncompetechSource({ fetch: net.fetch })
+    expect(await src.search({ ...query, limit: 25 })).toHaveLength(25)
+    expect(await src.search({ ...query, limit: 4 })).toHaveLength(4)
+    expect(net.calls).toHaveLength(1)
+  })
   it('reads a piece: credit, tempo, feel as our mood words, download address', () => {
     const t = mapIncompetech({
       title: 'The Britons',

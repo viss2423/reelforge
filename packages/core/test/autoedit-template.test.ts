@@ -36,7 +36,10 @@ const run = (media: Asset[], extra: Partial<AutoEditPlan> = {}) => {
   )
   expect(validateProject(p, assets)).toEqual([])
   const layout = mainTrackLayout(p)
-  expect(layout.map((e) => e.clip.assetId)).toEqual(media.map((a) => a.id))
+  expect(layout.map((e) => e.clip.assetId)).toEqual([
+    ...media.map((a) => a.id),
+    ...(extra.creative?.wrapOpening ? [media[0]!.id] : []),
+  ])
   return { stats, p, layout, cuts: layout.map((e) => e.start + e.overlap / 2) }
 }
 
@@ -72,6 +75,41 @@ describe('Template timing on Auto edit', () => {
       })
       expect(cuts.every((c) => c % 250000 === 0)).toBe(true)
       expect(layout.at(-1)!.end).toBe(5 * SEC)
+    }
+  })
+  it('starts the opening camera move on the last beat without changing source timing', () => {
+    const { layout } = run(photos(5), {
+      creative: {
+        style: 'natural',
+        seed: 1,
+        target: 12 * SEC,
+        template: reveal,
+        wrapOpening: true,
+      },
+    })
+    const first = layout[0]!,
+      last = layout.at(-1)!
+    expect(last.start).toBe(11500000)
+    expect(last.end).toBe(12 * SEC)
+    expect(first.clip.transform.scale.keyframes[0]?.value).toBeDefined()
+    for (const k of ['x', 'y', 'scale'] as const)
+      expect(first.clip.transform[k].keyframes[0]?.value).toBe(
+        last.clip.transform[k].keyframes.at(-1)?.value,
+      )
+  })
+  it('moves the reveal when the song changes and keeps both sections in proportion', () => {
+    for (const at of [4, 8]) {
+      const { cuts } = run(photos(5), {
+        creative: {
+          style: 'natural',
+          seed: 1,
+          target: 12 * SEC,
+          template: reveal,
+          revealAt: 3,
+          energy: beats.map((t) => (t < at * SEC ? 0.05 : 1)),
+        },
+      })
+      expect(cuts[3]).toBe(at * SEC)
     }
   })
   it('keeps the proportions with beat sync off, despite a different song grid', () => {

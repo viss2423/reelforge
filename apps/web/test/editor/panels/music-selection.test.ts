@@ -139,6 +139,35 @@ describe('music for Auto Edit', () => {
     }
     expect((await importFirst({ music }, tracks, signal, 15_000_000))?.track.id).toBe('ok')
   })
+  it('retries a stalled automatic import but preserves the full timeout for the last pick', async () => {
+    const stall = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stall.signal)
+    try {
+      const tracks = [
+        { id: 'stuck', title: 'Stalled' },
+        { id: 'ok', title: 'Local' },
+      ]
+      const calls: AbortSignal[] = []
+      const music: MusicPort = {
+        suggest: async () => tracks,
+        import: async (t, s) => {
+          calls.push(s!)
+          if (t.id === 'stuck')
+            return new Promise<never>((_, reject) =>
+              s!.addEventListener('abort', () => reject(s!.reason), { once: true }),
+            )
+          return { asset: makeAsset({ id: t.id, kind: 'audio', duration: 30_000_000 }) }
+        },
+      }
+      const pending = importFirst({ music }, tracks, signal, 15_000_000)
+      stall.abort()
+      expect((await pending)?.track.id).toBe('ok')
+      expect(calls[1]).toBe(signal)
+      expect(timeout).toHaveBeenCalledOnce()
+    } finally {
+      timeout.mockRestore()
+    }
+  })
   it('falls back on a slow feed and cancels without starting library work', async () => {
     vi.useFakeTimers()
     try {

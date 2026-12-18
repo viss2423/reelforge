@@ -231,6 +231,7 @@ const mockApi = async (page: Page, awaitingGeneration = false) => {
         index: { version: '1', updatedAt: '2026-11-20', packs: [], fonts: [] },
         manifests,
       })
+    if (pathname === '/api/music/available') return json([])
     if (pathname === '/api/devices') return json([])
     if (pathname === '/api/system') return json({ version: 'e2e', toolchain: {} })
     if (['/api/projects', '/api/jobs', '/api/assets'].includes(pathname)) return json([])
@@ -413,4 +414,89 @@ test('Trending: last-updated line, platform badges; Settings shows each source�
   await expect
     .poll(() => calls.settings)
     .toContainEqual({ enabledOptIn: ['tiktok-songs', 'shazam', 'x-trends'] })
+})
+
+test('Chart rows use a local full title and artist match in one catalogue lookup', async ({
+  page,
+}) => {
+  await mockApi(page)
+  let lookups = 0
+  await page.route('**/api/music/available', (route) => {
+    lookups++
+    return route.fulfill({
+      json: [
+        { id: 'local:one', title: 'Dracula (Live)', artist: 'Tame Impala' },
+        { id: 'local:two', title: 'Dracula', artist: 'Tame Impala' },
+      ],
+    })
+  })
+  await page.goto('/trending')
+  const chart = page.getByTestId('trend-sounds')
+  await expect(chart).toContainText('Full track')
+  await chart.getByRole('button', { name: 'Make a reel to Dracula' }).click()
+  await expect(page.getByTestId('chosen-recording')).toContainText('Dracula')
+  await expect(page.getByTestId('chosen-recording')).not.toContainText('Live')
+  expect(lookups).toBe(1)
+})
+
+test('A missing preview still offers listening and saved audio for the reel', async ({ page }) => {
+  await mockApi(page)
+  await page.route(
+    (u) => u.pathname === '/api/trends',
+    (route) => route.fulfill({ json: { ...trends, soundPreview: true } }),
+  )
+  await page.route(
+    (u) => u.pathname === '/api/trends/sounds/preview-info',
+    (route) => route.fulfill({ json: { available: false } }),
+  )
+  await page.route('**/api/assets', (route) =>
+    route.fulfill({
+      json: [{ id: 'own', name: 'recording.mp3', kind: 'audio', duration: 30000000 }],
+    }),
+  )
+  await page.goto('/trending')
+  const chart = page.getByTestId('trend-sounds')
+  await chart.getByRole('button', { name: 'Play Dracula' }).click()
+  await expect(chart.getByRole('status')).toContainText('Preview unavailable')
+  await expect(chart.getByRole('link', { name: 'Listen externally' })).toHaveAttribute(
+    'href',
+    /deezer/,
+  )
+  await chart.getByRole('button', { name: 'Make a reel to Dracula' }).click()
+  await page.getByRole('button', { name: 'Use saved audio' }).click()
+  await page.getByLabel('Saved audio', { exact: true }).selectOption('own')
+  await expect(page.getByTestId('chosen-audio')).toContainText('recording.mp3')
+})
+
+test('Play a named alternative and take its full recording into Auto edit', async ({ page }) => {
+  await mockApi(page)
+  await page.route('**/api/music/available', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 'local:blue',
+          title: 'Blue Road',
+          artist: 'Violet',
+          duration: 120000000,
+          bpm: 118,
+          genres: ['pop'],
+          tags: [],
+        },
+      ],
+    }),
+  )
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.play = async function () {
+      document.body.dataset.audioSrc = this.src
+    }
+  })
+  await page.goto('/trending')
+  const row = page.getByTestId('chart-similar')
+  await expect(row).toContainText('Similar · Blue Road · Violet')
+  await row.getByRole('button', { name: 'Play Blue Road by Violet' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-audio-src', /local%3Ablue\/preview/i)
+  await row.getByRole('button', { name: 'Stop Blue Road by Violet' }).click()
+  await row.getByRole('button', { name: 'Use Blue Road by Violet' }).click()
+  await expect(page.getByTestId('chosen-recording')).toContainText('Blue Road')
+  await expect(page.getByTestId('chosen-recording')).toContainText('Violet')
 })

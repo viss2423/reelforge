@@ -19,7 +19,7 @@ import {
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
-import { useCreateProject, usePacks } from '@/api/queries.ts'
+import { useAssets, useCreateProject, usePacks } from '@/api/queries.ts'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Button } from '@/components/Button.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
@@ -45,6 +45,8 @@ export interface AutoEditPrefill {
   clips?: Asset[]
   seconds?: number
   recording?: { id: string; title: string; artist: string }
+  /** From the chart row, passed in memory without uploading twice. */
+  audioFile?: File
   topic?: string
   vibe?: string
   /** The trending song to make it to. */
@@ -74,9 +76,9 @@ export function AutoEditSheet({
   const [library, setLibrary] = useState(false)
   const [recording, setRecording] = useState(prefill?.recording)
   const [importing, setImporting] = useState(false)
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<File | Asset | null>(prefill?.audioFile ?? null)
   const music = file ?? (recording ? { name: recording.title } : null)
-  const setMusic = (f: File | null) => {
+  const setMusic = (f: File | Asset | null) => {
     setRecording(undefined)
     setFile(f)
   }
@@ -190,19 +192,23 @@ export function AutoEditSheet({
             />
           </label>
         )}
-        {recording && (
+        {music && (
           <div
             className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2"
-            data-testid="chosen-recording"
+            data-testid={recording ? 'chosen-recording' : 'chosen-audio'}
           >
             <Music size={18} aria-hidden />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-small font-semibold">{recording.title}</p>
-              <p className="truncate text-xs text-muted">{recording.artist} · Full track</p>
+              <p className="truncate text-small font-semibold">{music.name}</p>
+              <p className="truncate text-xs text-muted">
+                {recording
+                  ? `${recording.artist} · Full track`
+                  : 'Your audio · Included in the reel'}
+              </p>
             </div>
             <button
               type="button"
-              aria-label="Remove chosen recording"
+              aria-label={recording ? 'Remove chosen recording' : 'Remove selected audio'}
               className="grid size-11 place-items-center rounded-full hover:bg-surface-3"
               onClick={() => setMusic(null)}
             >
@@ -341,6 +347,7 @@ export function AutoEditSheet({
                       </span>
                     )}
                   </div>
+                  {!song && !music && <SavedAudio onPick={setMusic} />}
                   <label className="flex flex-col gap-1.5 text-small font-medium">
                     {by === 'ai' && vibe === 'natural' ? 'Opening title (optional)' : 'Topic'}
                     <input
@@ -445,7 +452,7 @@ function SongChoice({
   song: Omit<ReelSong, 'use'>
   use: ReelSong['use']
   onUse: (u: ReelSong['use']) => void
-  onFile: (f: File | null) => void
+  onFile: (f: File | Asset | null) => void
   onRemove: () => void
 }) {
   return (
@@ -494,12 +501,78 @@ function SongChoice({
           accept="audio/*"
           multiple={false}
           onFiles={(f) => onFile(f[0] ?? null)}
-          className="pressable h-9 shrink-0 rounded-full bg-surface-3 px-3 text-small font-medium text-fg"
+          className="pressable h-11 shrink-0 rounded-full bg-surface-3 px-3 text-small font-medium text-fg"
         >
           Add audio file
         </FileButton>
       </div>
+      <SavedAudio onPick={onFile} />
     </section>
+  )
+}
+
+/** Fetch the asset list only if the creator asks to reuse a previous upload. */
+function SavedAudio({ onPick }: { onPick: (asset: Asset) => void }) {
+  const [show, setShow] = useState(false)
+  if (!show)
+    return (
+      <button
+        type="button"
+        onClick={() => setShow(true)}
+        className="pressable flex min-h-11 items-center gap-2 rounded-lg text-left text-small font-medium"
+      >
+        <FolderOpen size={16} aria-hidden />
+        Use saved audio
+      </button>
+    )
+  return <SavedAudioPicker onPick={onPick} />
+}
+
+function SavedAudioPicker({ onPick }: { onPick: (asset: Asset) => void }) {
+  const assets = useAssets((list) =>
+    list.filter((a) => a.kind === 'audio' && (a.duration ?? 0) > 0),
+  )
+  if (assets.isPending)
+    return (
+      <p role="status" className="text-small text-muted">
+        Loading audio…
+      </p>
+    )
+  if (assets.isError)
+    return (
+      <button
+        type="button"
+        onClick={() => void assets.refetch()}
+        className="min-h-11 text-left text-small"
+      >
+        Couldn’t load saved audio. Retry
+      </button>
+    )
+  if (!assets.data.length)
+    return (
+      <p role="status" className="text-small text-muted">
+        No saved audio yet. Add an audio file to use it again later.
+      </p>
+    )
+  return (
+    <select
+      aria-label="Saved audio"
+      value=""
+      className="h-11 w-full min-w-0 truncate rounded-lg bg-surface px-3 text-small"
+      onChange={(e) => {
+        const selected = assets.data.find((a) => a.id === e.target.value)
+        if (selected) onPick(selected)
+      }}
+    >
+      <option value="" disabled>
+        Choose saved audio
+      </option>
+      {assets.data.map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.name}
+        </option>
+      ))}
+    </select>
   )
 }
 

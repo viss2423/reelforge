@@ -23,13 +23,20 @@ export const FORMATS: Lexicon = [
   ['photo dump', /photo ?dump|camera roll/],
   ['grwm', /\bgrwm\b|get ready with me/],
   ['day in my life', /day in (my|the) life|\bditl\b|a day with me/],
-  ['storytime', /story ?time/],
+  ['storytime', /\bstory ?time\b|\banimated story\b/],
   ['outfit transition', /outfit (transition|change|check)|\bootd\b/],
-  ['before and after', /before (and|&|n) after/],
+  [
+    'before and after',
+    /\bbefore (?:and|&|n) after\b|\bthen (?:and|vs|&) now\b|\bold photo\b.{0,65}\b(?:new|recent|current) (?:one|photo)\b/,
+  ],
+  ['skit', /\bskits?\b|\bparod(?:y|ies)\b/],
+  ['reveal', /\b(?:reveal|soft launch|big reveal)\b/],
+  ['lip sync', /\blip ?sync(?:s|ing)?\b/],
+  ['text overlay', /\b(?:open|start)s? with text\b|\btext overlay\b/],
   ['glow up', /glow ?up|transformation/],
   ['tutorial', /tutorial|how to\b|step by step/],
   ['recipe', /recipe|what i eat|cooking/],
-  ['unboxing', /unboxing|haul/],
+  ['unboxing', /\bunbox(?:ing)?\b|\bhaul\b|#\w*haul\b/],
   ['routine', /(morning|night|skincare|gym) routine/],
   ['tier list', /tier list|ranking (every|all)/],
   ['reaction', /reacting to|reaction/],
@@ -45,7 +52,7 @@ export const FORMATS: Lexicon = [
   ['product', /review\b|must ?haves?|amazon finds|product/],
   ['recap', /recap|year in review|wrapped/],
   ['carousel', /carousel|slideshow/],
-  ['beat sync', /beat ?sync|on beat|edit\b/],
+  ['beat sync', /\bbeat ?sync|\bon (?:the )?beat\b|\b(?:beat|rhythm|velocity) edit\b/],
 ]
 
 export const AESTHETICS: Lexicon = [
@@ -300,10 +307,18 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
       if (SOUND_ONLY_SOURCES.has(source)) continue
       const raw = `${item.title} ${item.text ?? ''} ${(item.meta?.tags ?? []).map((t) => `#${t.replace(/\s+/g, '')}`).join(' ')}`
       const text = normalize(raw)
-      if (item.kind === 'topic') {
-        const verdict = classifyTopic(item.title, item.text ?? '', item.category, {
-          requireCue: NEWS_PRONE_SOURCES.has(source),
-        })
+      // Instagram's curated Formats section uses video entries, including already
+      // cached batches. Retain their named ideas and context alongside technique tags.
+      const roundup = source === 'instagram-roundup' && item.kind === 'video'
+      if (item.kind === 'topic' || roundup) {
+        const verdict = classifyTopic(
+          item.title,
+          item.text ?? '',
+          roundup ? 'creator-trend' : item.category,
+          {
+            requireCue: NEWS_PRONE_SOURCES.has(source),
+          },
+        )
         if (!verdict.reelable) {
           filtered.push({
             text: normalize(item.title),
@@ -327,7 +342,9 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
         if (blocked) filtered.push({ text: tag, reason: blocked, source })
         else add('hashtag', tag, w, source, { niches: nichesOf(tag), ...velocity })
       }
-      for (const f of lexiconHits(FORMATS, text)) add('format', f, w, source, { stage: item.stage })
+      const formatNiches = nichesOf(text, item.category)
+      for (const f of lexiconHits(FORMATS, text))
+        add('format', f, w, source, { stage: item.stage, niches: formatNiches })
       for (const f of lexiconHits(AESTHETICS, text)) add('aesthetic', f, w, source)
       for (const f of lexiconHits(CAPTION_CUES, text)) add('caption', f, w * 0.8, source)
     }
