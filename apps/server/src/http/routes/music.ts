@@ -98,7 +98,7 @@ export const musicRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         enqueue: (kind, payload, opts) => deps.queue.enqueue(kind, payload, opts ?? {}),
       },
       body.trackId,
-      body.length !== undefined ? { length: body.length } : {},
+      { signal: clientGone(reply), ...(body.length !== undefined ? { length: body.length } : {}) },
     )
     return reply.code(201).send(result)
   })

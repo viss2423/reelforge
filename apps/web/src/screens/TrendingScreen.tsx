@@ -20,9 +20,22 @@ import {
   TriangleAlert,
   TrendingUp,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type TouchEvent,
+} from 'react'
 import { useNavigate } from 'react-router'
-import { displayTitle } from '@reelforge/core'
+import { displayTitle, type LibraryTrack } from '@reelforge/core'
+import { useQuery } from '@tanstack/react-query'
+import { FileButton } from '@/components/FileButton.tsx'
+import type { AutoEditPrefill } from './home/AutoEditSheet.tsx'
+import { chartRecordings } from './trending/chartKey.ts'
 import { api } from '@/api/index.ts'
 import {
   usePacks,
@@ -532,6 +545,7 @@ function usePreviewPlayer() {
   const url = useRef<string | null>(null)
   const ac = useRef<AbortController | null>(null)
   const [state, setState] = useState<{ key: string; loading: boolean } | null>(null)
+  const [failed, setFailed] = useState<string>()
 
   const stop = () => {
     ac.current?.abort()
@@ -550,38 +564,55 @@ function usePreviewPlayer() {
     [],
   )
 
-  const toggle = async (key: string, sound: Sound) => {
+  const toggle = async (key: string, sound: Sound, localId?: string) => {
     const same = state?.key === key
     stop()
     if (same) return
     const ctrl = new AbortController()
     ac.current = ctrl
     setState({ key, loading: true })
-    try {
-      const ref = { title: sound.title, ...(sound.artist ? { artist: sound.artist } : {}) }
-      const info = await api.soundPreviewInfo(ref, ctrl.signal)
-      if (!info.available) {
-        toast('No preview for this one')
-        setState(null)
-        return
-      }
-      const buf = await api.soundPreviewAudio(ref, ctrl.signal)
+    setFailed(undefined)
+    const fail = () => {
       if (ctrl.signal.aborted) return
-      url.current = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }))
-      const el = new Audio(url.current)
-      audio.current = el
-      el.addEventListener('ended', () => setState(null), { once: true })
-      await el.play()
-      setState({ key, loading: false })
-    } catch (err) {
-      if (!ctrl.signal.aborted) {
-        toast.error("Couldn't play the preview", err instanceof Error ? err.message : undefined)
-        setState(null)
+      stop()
+      setFailed(key)
+    }
+    try {
+      let source: string
+      if (localId) {
+        source = api.musicPreviewUrl(localId)
+      } else {
+        const ref = { title: sound.title, ...(sound.artist ? { artist: sound.artist } : {}) }
+        const info = await api.soundPreviewInfo(ref, ctrl.signal)
+        if (ctrl.signal.aborted) return
+        if (!info.available) return fail()
+        const buf = await api.soundPreviewAudio(ref, ctrl.signal)
+        if (ctrl.signal.aborted) return
+        source = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }))
+        url.current = source
       }
+      const el = new Audio(source)
+      audio.current = el
+      el.addEventListener(
+        'ended',
+        () => {
+          if (!ctrl.signal.aborted) stop()
+        },
+        { once: true },
+      )
+      el.addEventListener('error', fail, { once: true })
+      await el.play()
+      if (!ctrl.signal.aborted) setState({ key, loading: false })
+    } catch {
+      fail()
     }
   }
-  return { state, toggle, stop }
+  return { state, toggle, stop, failed }
 }
+
+const AutoEditSheet = lazy(async () => ({
+  default: (await import('./home/AutoEditSheet.tsx')).AutoEditSheet,
+}))
 
 /** Songs shown before "Show all". */
 const SONGS = 5
@@ -592,9 +623,25 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
   const player = usePreviewPlayer()
   const [downloads, setDownloads] = useState(!sounds.length)
   const [all, setAll] = useState(false)
-  const make = (s: Sound) => {
+  // Share the Downloads query. Never make one provider request per chart row.
+  const library = useQuery({
+    queryKey: ['music', 'available'],
+    queryFn: ({ signal }) => api.musicAvailable(signal),
+    staleTime: 15000,
+    enabled: sounds.length > 0,
+    retry: false,
+  })
+  const available = useMemo(
+    () => chartRecordings(sounds, library.data ?? []),
+    [sounds, library.data],
+  )
+  // Keep a chosen File in memory, out of browser history and the URL.
+  const [custom, setCustom] = useState<AutoEditPrefill>()
+  const make = (s: Sound, track?: LibraryTrack) => {
+    player.stop()
     const song: Omit<ReelSong, 'use'> = soundProfile(s)
-    void navigate(`/?autoedit=1&vibe=${vibeForSound(s)}`, { state: { song } })
+    const recording = track ? { id: track.id, title: track.title, artist: track.artist } : undefined
+    void navigate(`/?autoedit=1&vibe=${vibeForSound(s)}`, { state: { song, recording } })
   }
   return (
     <>
@@ -635,7 +682,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
         </div>
         {!downloads && (
           <p className="text-xs text-muted">
-            For chart songs, add your recording or match the beat for Instagram.
+            Full tracks play in your edit. For other songs, add your file or choose a similar track.
           </p>
         )}
       </div>
@@ -649,64 +696,152 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
         <ol className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10" data-testid="trend-sounds">
           {(all ? sounds : sounds.slice(0, SONGS)).map((s, i) => {
             const key = `${s.title}|${s.artist ?? ''}`
+            const { match: local, similar } = available[i] ?? {}
+            const altKey = similar && key + '|' + similar.id
+            const altPlaying = player.state?.key === altKey
             const playing = player.state?.key === key
             return (
-              <li
-                key={key}
-                className="flex min-h-16 min-w-0 items-center gap-2 border-b border-line py-2 sm:gap-3"
-              >
-                {previews ? (
-                  <button
-                    type="button"
-                    aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
-                    aria-pressed={playing}
-                    onClick={() => void player.toggle(key, s)}
-                    className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
-                  >
-                    {playing && player.state?.loading ? (
-                      <Spinner size={16} />
-                    ) : playing ? (
-                      <Pause size={18} />
-                    ) : (
-                      <Play size={18} />
-                    )}
-                  </button>
-                ) : (
-                  <a
-                    href={s.link}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    aria-label={`Listen to ${s.title}`}
-                    title="Listen"
-                    className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
-                  >
-                    {i + 1}
-                  </a>
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold">{s.title}</p>
-                  <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
-                    <span className="truncate">{s.artist}</span>
-                    <span
-                      className="shrink-0 tabular-nums"
-                      title={s.measured ? undefined : 'Estimated tempo'}
+              <li key={key} className="min-w-0 border-b border-line py-2">
+                <div className="flex min-h-12 min-w-0 items-center gap-1.5 sm:gap-3">
+                  {previews || local ? (
+                    <button
+                      type="button"
+                      aria-label={playing ? `Stop ${s.title}` : `Play ${s.title}`}
+                      aria-pressed={playing}
+                      onClick={() => void player.toggle(key, s, local?.id)}
+                      className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 hover:bg-surface-3 aria-pressed:bg-accent aria-pressed:text-accent-fg"
                     >
-                      {s.measured ? '' : '~'}
-                      {Math.round(s.bpm)} BPM
+                      {playing && player.state?.loading ? (
+                        <Spinner size={16} />
+                      ) : playing ? (
+                        <Pause size={18} />
+                      ) : (
+                        <Play size={18} />
+                      )}
+                    </button>
+                  ) : (
+                    <a
+                      href={s.link}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      aria-label={`Listen to ${s.title}`}
+                      title="Listen"
+                      className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
+                    >
+                      {i + 1}
+                    </a>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{s.title}</p>
+                    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
+                      <span className="truncate">{s.artist}</span>
+                      <span
+                        className="shrink-0 tabular-nums"
+                        title={s.measured ? undefined : 'Estimated tempo'}
+                      >
+                        {s.measured ? '' : '~'}
+                        {Math.round(s.bpm)} BPM
+                      </span>
+                      <LifecycleBadge item={s} />
+                      {s.platforms?.length ? (
+                        <PlatformBadge item={s} className="shrink-0 max-sm:sr-only" />
+                      ) : null}
+                    </p>
+                  </div>
+                  {local ? (
+                    <span className="shrink-0 rounded-md bg-accent-soft px-2 py-1 text-xs font-medium">
+                      Full track
                     </span>
-                    <LifecycleBadge item={s} />
-                    {s.platforms?.length ? (
-                      <PlatformBadge item={s} className="shrink-0 max-sm:sr-only" />
-                    ) : null}
-                  </p>
+                  ) : (
+                    <FileButton
+                      accept="audio/*"
+                      multiple={false}
+                      label={`Use my audio file for ${s.title}`}
+                      testId="chart-audio-file"
+                      className="h-11 shrink-0 rounded-lg px-1.5 text-small font-medium text-muted hover:bg-surface-2"
+                      onFiles={([audioFile]) => {
+                        if (!audioFile) return
+                        player.stop()
+                        setCustom({ song: soundProfile(s), audioFile, vibe: vibeForSound(s) })
+                      }}
+                    >
+                      My file
+                    </FileButton>
+                  )}
+                  <Button
+                    className="shrink-0 px-3!"
+                    onClick={() => make(s, local)}
+                    aria-label={`Make a reel to ${s.title}`}
+                  >
+                    <span className="sm:hidden">Create</span>
+                    <span className="hidden sm:inline">Make a reel</span>
+                  </Button>
                 </div>
-                <Button onClick={() => make(s)} aria-label={`Make a reel to ${s.title}`}>
-                  Make a reel
-                </Button>
+                {similar && altKey && (
+                  <div
+                    data-testid="chart-similar"
+                    className="mt-1 flex items-center gap-1 rounded-lg bg-surface-2 pr-1"
+                  >
+                    <button
+                      type="button"
+                      aria-label={`${altPlaying ? 'Stop' : 'Play'} ${similar.title} by ${similar.artist}`}
+                      aria-pressed={altPlaying}
+                      onClick={() => void player.toggle(altKey, s, similar.id)}
+                      className="pressable flex min-h-11 min-w-0 flex-1 items-center text-left text-small"
+                    >
+                      <span className="grid size-11 shrink-0 place-items-center">
+                        {altPlaying && player.state?.loading ? (
+                          <Spinner size={14} />
+                        ) : altPlaying ? (
+                          <Pause size={15} />
+                        ) : (
+                          <Play size={15} />
+                        )}
+                      </span>
+                      <span className="truncate">
+                        <span className="text-muted">Similar · </span>
+                        <b className="font-semibold">{similar.title}</b> · {similar.artist}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => make(s, similar)}
+                      aria-label={`Use ${similar.title} by ${similar.artist}`}
+                      className="pressable min-h-11 shrink-0 rounded-lg px-3 text-small font-semibold hover:bg-surface-3"
+                    >
+                      Use
+                    </button>
+                  </div>
+                )}
+                {altKey && player.failed === altKey && (
+                  <p role="status" className="pt-1 text-small text-muted">
+                    Couldn’t play this track. Try another download or add your file.
+                  </p>
+                )}
+                {player.failed === key && (
+                  <p role="status" className="pl-12 text-small text-muted">
+                    Preview unavailable.{' '}
+                    {s.link && (
+                      <a
+                        href={s.link}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="font-medium text-fg underline"
+                      >
+                        Listen externally
+                      </a>
+                    )}
+                  </p>
+                )}
               </li>
             )
           })}
         </ol>
+      )}
+      {custom && (
+        <Suspense fallback={<p role="status">Opening Auto edit…</p>}>
+          <AutoEditSheet open prefill={custom} onClose={() => setCustom(undefined)} />
+        </Suspense>
       )}
     </>
   )

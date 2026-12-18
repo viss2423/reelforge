@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { trendsConfig } from '../../src/config.ts'
@@ -210,6 +210,52 @@ describe('TrendsService', () => {
       for (const tpl of live.templates) expect(tpl.musicHint?.bpm).toBeGreaterThan(0)
       expect(state.ideas.length).toBeGreaterThan(0)
       expect(state.ideas[0]!.hooks).toHaveLength(3)
+    } finally {
+      await t.cleanup()
+    }
+  })
+
+  it('adapts cached social formats on restart without changing the published pack or contacting GitHub', async () => {
+    let calls = 0
+    const t = await setup({
+      llm: noLlm,
+      exec: async () => {
+        calls++
+        throw new Error('unexpected publication')
+      },
+    })
+    try {
+      await t.service.refresh()
+      const original = path.join(t.packs.overlay.dir!, 'pack.json')
+      const disk = await readFile(original, 'utf8')
+      expect(disk).not.toContain('"social-')
+      const cache = new SnapshotStore(path.join(t.paths.root, 'trends', 'snapshots.sqlite'))
+      try {
+        cache.recordBatch({
+          source: 'instagram-roundup',
+          region: 'GLOBAL',
+          at: t.clock.now.getTime() + 1,
+          items: [
+            {
+              kind: 'video',
+              title: 'Friends reunited',
+              text: 'Fade from an old photo to a new one',
+              weight: 1,
+            },
+          ],
+        })
+      } finally {
+        cache.close()
+      }
+      const restarted = t.make({ publish: 'github' })
+      await restarted.init()
+      const templates = t.packs.overlay.manifest!.templates
+      const social = templates.find((t) => t.name === 'Friends Reunited')!
+      expect(social?.id).toMatch(/^social-/)
+      expect(social.tags).toContain('before-and-after')
+      expect(social.slots.every((s) => !s.text && !s.filter && !s.effects.length)).toBe(true)
+      expect(await readFile(original, 'utf8')).toEqual(disk)
+      expect(calls).toBe(0)
     } finally {
       await t.cleanup()
     }

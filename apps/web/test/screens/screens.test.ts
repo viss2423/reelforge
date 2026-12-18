@@ -1,6 +1,7 @@
-import { PackManifest } from '@reelforge/core'
+import { LibraryTrack, PackManifest } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import type { Packs } from '@/api/schemas.ts'
+import { chartKey, chartRecordings } from '@/screens/trending/chartKey.ts'
 import { templateLook } from '@/screens/home/templateLook.ts'
 import { shortAgo, vibeForSound } from '@/screens/TrendingScreen.tsx'
 
@@ -67,4 +68,43 @@ describe('Trending helpers', () => {
     expect(vibeForSound({ bpm: 100, genre: 'Dance' })).toBe('fun')
     expect(vibeForSound({ bpm: 128 })).toBe('energetic')
   })
+})
+
+describe('chart recordings', () => {
+  it('matches complete title and artist credits, keeping edition qualifiers', () => {
+    const key = chartKey({ title: 'Night Drive', artist: 'DJ Neon' })
+    expect(key).toBeDefined()
+    expect(chartKey({ title: '  NIGHT   DRIVE ', artist: 'ＤＪ Neon' })).toBe(key)
+    expect(chartKey({ title: 'Night Drive (Live)', artist: 'DJ Neon' })).not.toBe(key)
+    expect(chartKey({ title: 'Night Drive', artist: 'Neon' })).not.toBe(key)
+    expect(chartKey({ title: 'Night Drive' })).toBeUndefined()
+    expect(chartKey({ title: '  ', artist: 'DJ Neon' })).toBeUndefined()
+  })
+})
+
+it('diversifies near-tempo choices and reserves matching credits for the song itself', () => {
+  const track = (title: string, bpm: number, genre: string) =>
+    LibraryTrack.parse({
+      title,
+      id: title,
+      bpm,
+      artist: 'DJ',
+      genres: [genre],
+      duration: 30000000,
+      source: 'demo',
+      licence: { name: 'CC0', code: 'cc0', attributionRequired: false },
+    })
+  const tracks = [
+    track('Fast', 162, 'ambient'),
+    track('Blue', 118, 'dance'),
+    track('Red', 116, 'dance'),
+  ]
+  const song = { title: 'Dream', artist: 'DJ', bpm: 118, genre: 'dance' }
+  const picks = chartRecordings(
+    [song, { ...song, title: 'Other' }, { ...song, title: 'Blue' }],
+    tracks,
+  )
+  expect(picks.map((p) => p.similar?.title)).toEqual(['Blue', 'Red', undefined])
+  expect(picks[2]?.match?.title).toBe('Blue')
+  expect(chartRecordings([song], [])[0]?.similar).toBeUndefined()
 })
