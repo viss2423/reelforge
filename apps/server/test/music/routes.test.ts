@@ -28,6 +28,29 @@ const fakeProbe: JobDefinition = {
 }
 
 describe.skipIf(skipBecause(NO_FFMPEG))('slow song sources', () => {
+  it('gives a cold automatic edit alternate providers before retrying the same one', async () => {
+    const tmp = makeTempDir('rf-music-alternatives-')
+    try {
+      const svc = new MusicService({
+        dir: tmp.dir,
+        ffmpeg: FFMPEG_BIN,
+        sources: [
+          new FakeSource(
+            'one',
+            Array.from({ length: 5 }, (_, i) =>
+              sourceTrack({ id: 'one:' + i, tags: ['energetic'], bpm: 130 }),
+            ),
+          ),
+          new FakeSource('two', [sourceTrack({ id: 'two:1' })]),
+        ],
+      })
+      const r = await svc.suggest({ fast: true, mood: 'energetic', limit: 3, analyze: 0 })
+      expect(r.tracks.map((t) => t.source)).toEqual(['one', 'two', 'one'])
+      expect(svc.library.stats.downloads).toBe(0)
+    } finally {
+      tmp.cleanup()
+    }
+  })
   it('a song that takes forever does not hold up one that is ready', async () => {
     const tmp = makeTempDir('rf-music-slow-')
     const song = readFileSync(synthSong(path.join(tmp.dir, 'song.mp3')))
@@ -196,6 +219,9 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     expect(here.tracks[0]!.section).toBeDefined()
     expect(stats.downloads).toBe(before.downloads)
     // Already used: the other song is searched for.
+    const previous = source.calls.length
+    expect((await ask({ genre: 'not-in-any-tags' })).tracks[0]!.id).toBe('fake:2')
+    expect(source.calls).toHaveLength(previous)
     const other = await ask({ exclude: ['fake:2'] })
     expect(other.tracks.map((t) => t.id)).toEqual(['fake:1'])
     // Both heard lately: the one heard longest ago comes first, and nothing is searched for.

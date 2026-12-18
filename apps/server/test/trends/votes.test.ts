@@ -96,6 +96,24 @@ const idea = (topic: string, ai?: boolean): ReelIdea => ({
 })
 
 describe('ideas stored before the ai flag', () => {
+  it('hides ideas that lost their source but preserves direct access to their cache', async () => {
+    const t = await setup({
+      state: {
+        ideas: [idea('old match results'), idea('winter recap')],
+        signals: [
+          { kind: 'topic', text: 'winter recap', sources: ['instagram-roundup'], weight: 1 },
+        ],
+      },
+    })
+    try {
+      expect(t.service.summary().ideas.map((i) => i.topic)).toEqual(['winter recap'])
+      expect(
+        (await t.service.ideaFor('old match results', new AbortController().signal)).title,
+      ).toBe('Idea for old match results')
+    } finally {
+      await t.cleanup()
+    }
+  })
   it('opening one keeps it (no model call); a known template idea is still rewritten', async () => {
     const calls: string[] = []
     const t = await setup({

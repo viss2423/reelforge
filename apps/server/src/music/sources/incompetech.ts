@@ -89,6 +89,8 @@ export const mapIncompetech = (raw: unknown): SourceTrack | undefined => {
 }
 
 export class IncompetechSource extends CatalogueSource {
+  // Kevin MacLeod is the only artist. Let the requested page size limit results.
+  protected override readonly artistLimit = Infinity
   readonly id = 'incompetech'
   readonly name = 'Incompetech'
   readonly homepage = 'https://incompetech.com'

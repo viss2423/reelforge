@@ -12,6 +12,8 @@
  */
 import {
   displayTitle,
+  hashSeed,
+  type PackManifest,
   type CaptionStylePreset,
   type TemplatePreset,
   type TextPreset,
@@ -34,7 +36,7 @@ import {
   uniqueId,
   type Catalogue,
 } from './catalogue.ts'
-import { normalize, topOf } from './extract.ts'
+import { FORMATS, normalize, topOf } from './extract.ts'
 import type { LlmPort } from './llm-port.ts'
 import { bestMatches } from './rank.ts'
 import type { TrendSignal } from './types.ts'
@@ -84,6 +86,101 @@ const freshScore = (weight: number): number => Math.round(85 + 12 * Math.min(1, 
 
 /* ------------------------------------------------------------------ remix (no LLM) */
 
+/** Pack vocabulary for common ways to shoot a social format. No calendar terms
+ * here: a seasonal colour must not outweigh the actual structure of the edit. */
+const FORMAT_TAGS: Readonly<Record<string, readonly string[]>> = {
+  'before and after': ['then-and-now', 'comparison', 'transformation'],
+  unboxing: ['haul', 'product', 'reveal'],
+  recap: ['photo-dump', 'year-in-review', 'montage'],
+  skit: ['comedy', 'reaction'],
+  vlog: ['day-in-my-life', 'lifestyle'],
+  recipe: ['food', 'tutorial'],
+  'text overlay': ['text-zoom', 'quote'],
+  reveal: ['soft-launch', 'teaser'],
+  'lip sync': ['lip-sync', 'comedy'],
+}
+
+/** Prefer templates matching the format named in this topic or its source's
+ * description. Keep the broader ranking as fallback for unfamiliar formats. */
+function formatMatches(
+  pool: ReadonlyArray<{ ref: string; item: TemplatePreset }>,
+  formats: readonly string[],
+) {
+  const cues: TrendSignal[] = formats.flatMap((text) => [
+    { kind: 'format' as const, text, weight: 1, sources: [] },
+    ...(FORMAT_TAGS[text] ?? []).map((tag) => ({
+      kind: 'format' as const,
+      text: normalize(tag),
+      weight: 0.45,
+      sources: [],
+    })),
+  ])
+  return cues.length ? bestMatches(pool, cues, 1).find((x) => x.match > 0) : undefined
+}
+
+/** A local adaptation of a named social format using an installed cut pattern.
+ * These are view-only items. No downloaded media, chart sound, stock text or
+ * cross-pack effect refs are copied into the live manifest. */
+export function socialTemplates(
+  packs: readonly PackManifest[],
+  signals: readonly TrendSignal[],
+  taken: Set<string>,
+): TemplatePreset[] {
+  const pool = packs
+    .filter((m) => m.id !== LIVE_PACK)
+    .flatMap((m) =>
+      m.templates
+        .filter((t) => t.slots.length >= 2)
+        .map((item) => ({ ref: m.id + '/' + item.id, item })),
+    )
+  const out: TemplatePreset[] = []
+  const seen = new Set<string>()
+  for (const topic of signals) {
+    if (
+      topic.kind !== 'topic' ||
+      !topic.context ||
+      !topic.sources.some((id) => id === 'instagram-roundup' || id === 'tiktok-roundup')
+    )
+      continue
+    const cue = normalize(topic.text + ' ' + topic.context)
+    const formats = FORMATS.filter(([, re]) => re.test(cue)).map(([id]) => id)
+    const match = formatMatches(pool, formats)
+    if (!match || seen.has(match.ref)) continue
+    const t = match.item
+    const id = 'social-' + hashSeed(topic.text + '|' + match.ref).toString(36)
+    if (taken.has(id)) continue
+    const bpm = t.musicHint?.bpm ?? 120
+    const name = displayTitle(topic.text).slice(0, 60)
+    const tags = [
+      ...new Set([
+        ...formats.map(slugify),
+        ...t.tags.filter((tag) => tag !== 'new'),
+        ...topic.sources.filter((s) => s.endsWith('-roundup')).map((s) => s.split('-')[0]!),
+      ]),
+    ]
+    out.push({
+      id,
+      name,
+      tags,
+      description: 'Adapted from ' + t.name + '. ' + t.slots.length + ' shots at ' + bpm + ' BPM.',
+      trendScore: freshScore(topic.weight),
+      fps: t.fps,
+      slots: t.slots.map((s) => ({
+        kind: s.kind,
+        duration: s.duration,
+        speed: 1,
+        effects: [],
+        ...(s.transitionIn ? { transitionIn: { ...s.transitionIn } } : {}),
+      })),
+      musicHint: { title: 'Any track at ~' + bpm + ' BPM', bpm },
+    })
+    taken.add(id)
+    seen.add(match.ref)
+    if (out.length >= 8) break
+  }
+  return out
+}
+
 /**
  * For each of the top sounds, take the existing template that best matches today's formats
  * and aesthetics, and re-cut it on that sound's beat (same number of beats per slot).
@@ -99,10 +196,20 @@ export const remixTemplates = (
   )
   const style = signals.filter((s) => s.kind === 'format' || s.kind === 'aesthetic')
   const picks = bestMatches(pool, style, count * 2)
+  const formats = signals.filter((s) => s.kind === 'format')
+  const used = new Set<string>()
   const out: Array<{ item: TemplatePreset; origin: Origin }> = []
   for (const [i, sound] of soundsOf(signals, count).entries()) {
-    const pick = picks[i % Math.max(1, picks.length)]
+    const format = formats[i]?.text
+    const direct =
+      format &&
+      formatMatches(
+        pool.filter((t) => !used.has(t.ref)),
+        [format],
+      )
+    const pick = direct || picks.find((t) => !used.has(t.ref)) || picks[0]
     if (!pick) break
+    used.add(pick.ref)
     const t = pick.item
     const oldBpm = t.musicHint?.bpm ?? 120
     const beatsPer = t.slots.map((s) => Math.max(1, Math.round((s.duration * oldBpm) / 60_000_000)))
@@ -131,7 +238,14 @@ export const remixTemplates = (
             200,
           ),
         trendScore: freshScore(sound.weight),
-        tags: [...new Set([...t.tags, 'remix', 'beat-sync'])],
+        tags: [
+          ...new Set([
+            ...(direct && format ? [slugify(format)] : []),
+            ...t.tags,
+            'remix',
+            'beat-sync',
+          ]),
+        ],
         slots,
         musicHint: { title: musicTitle(sound, sound.bpm), bpm: sound.bpm },
       },
@@ -245,6 +359,60 @@ export const templateFocuses = (signals: readonly TrendSignal[], n: number): str
   return out
 }
 
+/** The local model sometimes returns a slug, an empty "trend" placeholder
+ * or a running count instead of per-shot lengths. Keep usable creative choices. */
+function groundSpec(raw: TemplateSpec, focus: string | undefined): TemplateSpec {
+  const name = raw.name
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+  const text = normalize([name, raw.description, raw.trend, ...raw.tags].join(' '))
+  const formats = FORMATS.filter(([, re]) => re.test(text)).map(([id]) => id)
+  const format = formats[0] ?? focus
+  const generic = /^(?:new |today s |daily )?(?:trend|trending|reel|template|edit|format)s?$/i
+  const title = (!name || generic.test(name)) && format ? displayTitle(format) : name || raw.name
+  const tags = [
+    ...new Set(
+      [
+        ...formats,
+        ...(!formats.length && focus ? [focus] : []),
+        ...raw.tags,
+        ...(format ? (FORMAT_TAGS[format] ?? []) : []),
+      ].map(slugify),
+    ),
+  ].slice(0, 6)
+  const ramp = raw.slots.length >= 4 && raw.slots.every((s, i) => s.beats === i + 1)
+  // Allow two longer holds around shorter beats, aiming for a 14 s cut.
+  const unit = Math.max(
+    1,
+    Math.min(8, Math.round((editTempo(raw.bpm) * 0.23) / (raw.slots.length + 2))),
+  )
+  const slots = ramp
+    ? raw.slots.map((s, i) => ({
+        ...s,
+        beats: i === 0 || i === raw.slots.length - 1 ? 2 * unit : unit,
+      }))
+    : raw.slots
+  return {
+    ...raw,
+    slots,
+    name: title.slice(0, 40),
+    tags,
+    description:
+      raw.description.trim().length > 16
+        ? raw.description
+        : (
+            displayTitle(format ?? title) +
+            ' \u00b7 ' +
+            slots.length +
+            ' shots, ' +
+            slots.map((s) => s.beats).join(' / ') +
+            ' beats'
+          ).slice(0, 160),
+    trend: raw.trend && !generic.test(raw.trend) ? raw.trend : (format ?? ''),
+  }
+}
+
 export interface LlmGenerateOptions {
   llm: LlmPort
   cat: Catalogue
@@ -298,7 +466,7 @@ export const llmGenerate = async (o: LlmGenerateOptions): Promise<Generated> => 
             llm,
             z.object({ items: z.array(TemplateSpec) }),
             listSchema(TemplateSpec, 1),
-            `${brief}\n\n${refsBlock}\n\nCreate 1 reel template for today's formats${focus ? `, built for "${focus}"` : ''}. Use a listed sound name and its BPM when one fits (else sound ""). Slots are whole beats (1-16); 4-12 slots; total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
+            `${brief}\n\n${refsBlock}\n\nCreate 1 reel template for today's formats${focus ? `, built for "${focus}"` : ''}. Use a listed sound name and its BPM when one fits (else sound ""). Use a readable name and two useful format tags. Each slot's beats is its own length (1-16), not its position. Mix short cuts with a longer closing shot. Use 4-12 slots, total 8-30 seconds. "trend" names the format/aesthetic/topic it is built for.`,
             signal,
             tps,
             TEMPLATE_TOKENS,
@@ -371,7 +539,7 @@ Suggest 15 hashtags (without #) a creator could add today; mix broad and niche; 
   const liveCaptions = out.captionStyles.map((c) => `${LIVE_PACK}/${c.item.id}`)
   const hookRefs = [...liveHooks, ...cat.textPresets]
   const captionRefs = [...liveCaptions, ...cat.captionStyles]
-  const templates = perCall.flat()
+  const templates = perCall.flatMap((items, i) => items.map((item) => groundSpec(item, focuses[i])))
   for (const raw of templates.slice(0, counts.templates)) {
     const spec = {
       ...raw,
@@ -437,14 +605,23 @@ export const fallbackIdea = (
   templates: ReadonlyArray<{ ref: string; item: TemplatePreset }>,
   signals: readonly TrendSignal[],
 ): ReelIdea => {
-  const pick = bestMatches(
-    templates,
-    [
-      ...signals.filter((s) => s.kind !== 'topic'),
-      { kind: 'topic', text: topic, weight: 1, sources: [] },
-    ],
-    1,
-  )[0]
+  const context = signals.find(
+    (s) => s.kind === 'topic' && normalize(s.text) === normalize(topic),
+  )?.context
+  const cue = normalize(topic + ' ' + (context ?? ''))
+  const pick =
+    formatMatches(
+      templates,
+      FORMATS.filter(([, re]) => re.test(cue)).map(([id]) => id),
+    ) ??
+    bestMatches(
+      templates,
+      [
+        ...signals.filter((s) => s.kind !== 'topic'),
+        { kind: 'topic', text: topic, weight: 1, sources: [] },
+      ],
+      1,
+    )[0]
   const t = pick?.item
   let seed = 7
   for (let i = 0; i < topic.length; i++) seed = (seed * 31 + topic.charCodeAt(i)) >>> 0
@@ -607,9 +784,10 @@ export const microGenerate = async (o: {
       o.trend.kind === 'sound'
         ? sounds.find((s) => normalize(s.title) === normalize(o.trend.text))
         : sounds.find((s) => normalize(s.title) === normalize(spec.template.sound))
-    const tplId = uniqueId(spec.template.name, o.taken)
+    const grounded = groundSpec(spec.template, o.trend.kind === 'format' ? o.trend.text : undefined)
+    const tplId = uniqueId(grounded.name, o.taken)
     const tpl = compileTemplate(
-      spec.template,
+      grounded,
       o.cat,
       { textPresets: o.cat.textPresets, captionStyles: o.cat.captionStyles },
       tplId,

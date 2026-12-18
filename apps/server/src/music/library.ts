@@ -200,7 +200,7 @@ export class MusicLibrary {
    */
   async search(
     q: SourceQuery,
-    opts: { only?: string; signal?: AbortSignal } = {},
+    opts: { only?: string; signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<SearchOutcome> {
     await this.#load()
     const warnings: string[] = []
@@ -216,8 +216,10 @@ export class MusicLibrary {
           const cached = await readFile(file, 'utf8')
             .then((txt) => JSON.parse(txt) as { at: number; tracks: SourceTrack[] })
             .catch(() => undefined)
-          const ttl = this.#opts.searchTtlMs ?? DAY
-          if (cached && this.#now() - cached.at < ttl) {
+          // The old Incompetech cache returned at most three titles. Search
+          // the on-disk catalogue directly to expose the full selection immediately.
+          const ttl = s.id === 'incompetech' ? 0 : (this.#opts.searchTtlMs ?? DAY)
+          if (cached?.tracks.length && this.#now() - cached.at < ttl) {
             this.stats.searchCacheHits++
             return cached.tracks
           }
@@ -227,15 +229,27 @@ export class MusicLibrary {
               warnings.push(`${s.name}: ${why}`)
             return cached?.tracks ?? []
           }
+          const timeout =
+            opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs)
+          const signal =
+            timeout && opts.signal
+              ? AbortSignal.any([timeout, opts.signal])
+              : (timeout ?? opts.signal)
           try {
             this.stats.searches++
-            const tracks = await s.search(q, opts.signal)
+            const tracks = await s.search(q, signal)
+            signal?.throwIfAborted()
+            // Empty responses during first catalogue refresh must not poison a whole day.
+            if (!tracks.length) return cached?.tracks ?? []
+            if (s.id === 'incompetech') return tracks
             await mkdir(path.dirname(file), { recursive: true })
             await writeFile(file, JSON.stringify({ at: this.#now(), tracks }))
             return tracks
           } catch (err) {
             if (opts.signal?.aborted) throw err
-            warnings.push(`${s.name}: ${err instanceof Error ? err.message : String(err)}`)
+            warnings.push(
+              `${s.name}: ${timeout?.aborted ? 'timed out' : err instanceof Error ? err.message : String(err)}`,
+            )
             return cached?.tracks ?? []
           }
         }),
@@ -244,7 +258,9 @@ export class MusicLibrary {
     const tracks: SourceTrack[] = []
     for (let i = 0; lists.some((l) => i < l.length); i++)
       for (const l of lists) if (i < l.length) tracks.push(l[i]!)
-    for (const t of tracks) if (!this.#known.has(t.id)) this.#known.set(t.id, t)
+    // Signed audio URLs can rotate. Keep downloaded metadata, but use
+    // fresh provider links for songs that are not yet on disk.
+    for (const t of tracks) if (!this.isCached(t.id)) this.#known.set(t.id, t)
     return { tracks, warnings }
   }
 
@@ -324,6 +340,7 @@ export class MusicLibrary {
           limit,
           createWriteStream(tmp),
         )
+        if (!bytes) throw new Error('empty recording')
       } catch (err) {
         await rm(tmp, { force: true })
         throw err

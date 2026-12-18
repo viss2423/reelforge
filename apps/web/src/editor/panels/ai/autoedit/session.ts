@@ -37,6 +37,7 @@ import {
   type AutoEditMusicOptions,
   type TargetSeconds,
 } from './flow.ts'
+import { sampleFilmstrips } from './filmstrip.ts'
 import { shapeVariant } from './creative.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
 import { layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
@@ -292,6 +293,7 @@ export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (asset
 }
 
 export const autoEditDeps: AutoEditDeps = {
+  sampleFilmstrips,
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,

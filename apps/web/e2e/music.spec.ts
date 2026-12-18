@@ -7,6 +7,7 @@
  * track, previews the official clip with the reel, matches cuts to it and makes the export
  * default to "No music".
  */
+import { silentWav } from './media-fixture.ts'
 import type { Page } from '@playwright/test'
 import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type MusicSuggestResult, type RankedTrack } from '@reelforge/core'
@@ -103,25 +104,6 @@ interface Mock {
   imports: Array<Record<string, unknown>>
   jobs: Array<Record<string, unknown>>
   previews: string[]
-}
-
-/** A short silent mono WAV the browser can decode (stands in for the 30 s preview clip). */
-const silentWav = (seconds = 2, rate = 8000): Buffer => {
-  const n = seconds * rate
-  const b = Buffer.alloc(44 + n * 2)
-  b.write('RIFF', 0)
-  b.writeUInt32LE(36 + n * 2, 4)
-  b.write('WAVEfmt ', 8)
-  b.writeUInt32LE(16, 16)
-  b.writeUInt16LE(1, 20)
-  b.writeUInt16LE(1, 22)
-  b.writeUInt32LE(rate, 24)
-  b.writeUInt32LE(rate * 2, 28)
-  b.writeUInt16LE(2, 32)
-  b.writeUInt16LE(16, 34)
-  b.write('data', 36)
-  b.writeUInt32LE(n * 2, 40)
-  return b
 }
 
 const trends = {

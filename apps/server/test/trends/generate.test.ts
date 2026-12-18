@@ -84,6 +84,112 @@ describe('remix (no LLM)', () => {
   })
 })
 
+describe('weekly social formats', () => {
+  it('keeps named Instagram formats and uses the source description to match a before/after edit', async () => {
+    const { manifests } = await setup()
+    const signals = extractSignals(
+      [
+        {
+          source: 'instagram-roundup',
+          items: [
+            {
+              kind: 'video',
+              title: 'Year wrapped',
+              text: 'A recap from the camera roll',
+              weight: 1,
+            },
+            { kind: 'video', title: 'Breaking news election results', weight: 1 },
+          ],
+        },
+        {
+          source: 'tiktok-roundup',
+          items: [
+            {
+              kind: 'topic',
+              title: 'Growing up together',
+              text: 'Fade from an old photo of two friends to a new one',
+              weight: 1,
+            },
+            {
+              kind: 'topic',
+              title: 'Credit for my holiday finds',
+              text: '#holidayhaul',
+              weight: 0.7,
+            },
+          ],
+        },
+      ],
+      NOV,
+    )
+    expect(signals.find((s) => s.kind === 'topic' && s.text === 'year wrapped')).toMatchObject({
+      platforms: ['instagram'],
+      context: 'A recap from the camera roll',
+    })
+    expect(signals.find((s) => s.text === 'breaking news election results')).toBeUndefined()
+    const formats = signals.filter((s) => s.kind === 'format').map((s) => s.text)
+    expect(formats).toEqual(
+      expect.arrayContaining(['before and after', 'photo dump', 'recap', 'unboxing']),
+    )
+    expect(formats).not.toContain('beat sync')
+    const pool = manifests.flatMap((m) =>
+      m.templates.map((item) => ({ item, ref: m.id + '/' + item.id })),
+    )
+    expect(fallbackIdea('growing up together', pool, signals).template).toMatch(/then-and-now/)
+  })
+  it('keeps social formats ahead of seasonal colours when remixing songs', async () => {
+    const { cat } = await setup()
+    const result = remixTemplates(
+      cat,
+      [
+        { kind: 'aesthetic', text: 'holiday', sources: ['calendar'], weight: 1 },
+        { kind: 'format', text: 'skit', weight: 0.1, sources: ['tiktok-roundup'] },
+        { kind: 'sound', text: 'test beat', weight: 1, sources: ['instagram-roundup'] },
+      ],
+      new Set(),
+    )
+    expect(result[0]?.item.tags).toEqual(expect.arrayContaining(['skit', 'comedy']))
+  })
+  it('repairs placeholder names, missing tags and beat numbers returned as shot lengths', async () => {
+    const { cat, signals } = await setup()
+    const llm = fakeLlm()
+    const fallback = llm.complete.bind(llm)
+    llm.complete = async (req) =>
+      req.prompt.includes('reel template')
+        ? {
+            text: '',
+            tokensPerSecond: 32,
+            json: {
+              items: [
+                {
+                  name: 'trend',
+                  description: 'unboxing',
+                  trend: 'trend',
+                  bpm: 120,
+                  hookText: '',
+                  hookPreset: '',
+                  slots: Array.from({ length: 12 }, (_, i) => ({ beats: i + 1 })),
+                },
+              ],
+            },
+          }
+        : fallback(req)
+    const result = await llmGenerate({
+      llm,
+      cat,
+      signals,
+      taken: new Set(),
+      signal: new AbortController().signal,
+      counts: { templates: 1 },
+    })
+    const t = result.templates[0]!.item
+    expect(t.name).toMatch(/unboxing/i)
+    expect(t.tags).toEqual(expect.arrayContaining(['unboxing', 'haul', 'product']))
+    expect(t.description).toContain('12 shots')
+    expect(t.slots.reduce((sum, s) => s.duration + sum, 0)).toBeLessThanOrEqual(30_000_000)
+    expect(t.slots.at(-1)!.duration).toBeGreaterThan(t.slots[2]!.duration)
+  })
+})
+
 describe('LLM generation (fake port)', () => {
   it('compiles specs into valid items and keeps only valid ones', async () => {
     const { cat, signals } = await setup()

@@ -171,9 +171,18 @@ test('Remix previews another template and idea, then restores the previous combi
   const selectedIdea = sheet.locator('[data-testid="remix-idea"][aria-pressed=true]')
   await expect(sheet).toBeVisible()
   await expect(applied).toBeDisabled()
+  const originalIdea = await selectedIdea.innerText()
+  const shots = sheet.getByTestId('remix-order').getByRole('listitem')
+  await expect(shots).toHaveCount(7)
+  await sheet.getByRole('button', { name: 'Loop the opening' }).click()
+  await expect(shots).toHaveCount(8)
+  await expect(shots.last().locator('img')).toHaveAttribute(
+    'src',
+    (await shots.first().locator('img').getAttribute('src'))!,
+  )
+  await sheet.getByRole('button', { name: originalIdea, exact: true }).click()
   await expect(template.locator('option:checked')).toHaveText(title)
   const originalTemplate = await template.inputValue()
-  const originalIdea = await selectedIdea.innerText()
   await sheet.getByRole('button', { name: 'Next template' }).click()
   await expect(template).not.toHaveValue(originalTemplate)
   const nextTemplate = await template.inputValue()
@@ -198,4 +207,40 @@ test('Remix previews another template and idea, then restores the previous combi
   await open.click()
   await expect(template).toHaveValue(originalTemplate)
   await expect(selectedIdea).toHaveText(originalIdea)
+})
+
+test('My file on an unmatched chart song makes a real music bed in AI mode', async ({
+  pairedPage: page,
+}) => {
+  await page.route(
+    (u) => u.pathname === '/api/trends',
+    async (route) => {
+      const real = (await (await route.fetch()).json()) as object
+      await route.fulfill({
+        json: {
+          ...real,
+          generatedAt: new Date().toISOString(),
+          sounds: [{ ...song, title: 'My unmatched title' }],
+        },
+      })
+    },
+  )
+  await page.goto('/trending')
+  await page
+    .getByTestId('chart-audio-file')
+    .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, 'own-audio.m4a', 'audio/mp4'))
+  await expect(page.getByTestId('chosen-audio')).toContainText('own-audio.m4a')
+  const project = await makeReel(page, { n: 5, seconds: 5, by: 'AI' })
+  const tracks = project.tracks.flatMap((t) =>
+    t.clips.filter((c) => c.type === 'audio' && c.role === 'music'),
+  )
+  expect(tracks).toHaveLength(1)
+  expect(tracks[0]).toMatchObject({ start: 0, duration: 5000000 })
+  const assets = (await (await page.request.get('/api/assets')).json()) as {
+    name: string
+    id: string
+  }[]
+  expect(assets.find((a) => a.name === 'own-audio.m4a')?.id).toBe(
+    (tracks[0] as { assetId: string }).assetId,
+  )
 })
