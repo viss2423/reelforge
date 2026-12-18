@@ -5,6 +5,7 @@
  * lists generated templates first with a "New today" badge; Settings shows the Trends
  * section with source status and the refresh button.
  */
+import { silentWav } from './media-fixture.ts'
 import type { Page } from '@playwright/test'
 import { expect, test } from './throttle.ts'
 import { PackManifest } from '@reelforge/core'
@@ -468,7 +469,10 @@ test('A missing preview still offers listening and saved audio for the reel', as
   await expect(page.getByTestId('chosen-audio')).toContainText('recording.mp3')
 })
 
-test('Play a named alternative and take its full recording into Auto edit', async ({ page }) => {
+test('Play a named alternative and take its full recording into Auto edit', async ({
+  page,
+  browserName,
+}) => {
   await mockApi(page)
   await page.route('**/api/music/available', (route) =>
     route.fulfill({
@@ -485,11 +489,24 @@ test('Play a named alternative and take its full recording into Auto edit', asyn
       ],
     }),
   )
-  await page.addInitScript(() => {
-    HTMLMediaElement.prototype.play = async function () {
-      document.body.dataset.audioSrc = this.src
-    }
-  })
+  await page.route('**/api/music/tracks/*/preview', (route) =>
+    route.fulfill({ contentType: 'audio/wav', body: silentWav(12) }),
+  )
+  // The Windows Playwright WebKit build does not fetch audio. Observe the
+  // assigned URL there, and wait for decoded playback on Chromium.
+  await page.addInitScript((webkit: boolean) => {
+    window.Audio = new Proxy(window.Audio, {
+      construct(Audio, args: [string?]) {
+        const audio = new Audio(...args)
+        const observe = () => {
+          document.body.dataset.audioSrc = audio.src
+        }
+        if (webkit) observe()
+        else audio.addEventListener('playing', observe, { once: true })
+        return audio
+      },
+    })
+  }, browserName === 'webkit')
   await page.goto('/trending')
   const row = page.getByTestId('chart-similar')
   await expect(row).toContainText('Similar · Blue Road · Violet')
