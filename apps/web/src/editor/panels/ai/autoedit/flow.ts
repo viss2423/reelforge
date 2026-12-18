@@ -60,6 +60,14 @@ import {
 } from '../results.ts'
 import type { MusicPort, MusicTrack, TrendingSound, TrendsPort } from './ports.ts'
 import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
+import {
+  chooseCut,
+  rankBrief,
+  selectedPreset,
+  shapeVariant,
+  type CreativeChoices,
+} from './creative.ts'
+import { suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 const METADATA_BUDGET_MS = 2_000
@@ -78,6 +86,8 @@ export type TargetSeconds = number
 export interface AutoEditOptions {
   target: TargetSeconds
   vibe: string
+  templateRef?: string
+  trendHook?: string
   topic?: string
   language: string
   /** Whether the host has the language model (hook text needs it). */
@@ -131,12 +141,14 @@ export interface AutoEditDeps {
 export interface AutoEditVariant {
   id: string
   label: string
+  originalMoments?: AutoEditPlan['moments']
   plan: AutoEditPlan
   /** Total length of the moments (µs) before beat sync. */
   duration: Us
 }
 
 export interface AutoEditResult {
+  creativeChoices?: CreativeChoices
   /** Edit style and the seed the variants were planned with. */
   style: EditStyleId
   seed: number
@@ -150,6 +162,7 @@ export interface AutoEditResult {
   music?: {
     title: string
     imported: boolean
+    exactMatch?: boolean
     trendMatch?: { title: string; artist?: string }
     /** Library id of the imported track. */
     id?: string
@@ -413,6 +426,18 @@ export const planAutoEdit = async (
   ])
   const transcripts = speech.results
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
+  const seed = o.seed ?? hashSeed(p.id)
+  const choices = chooseCut(
+    o,
+    distinctSources(clips)
+      .map((c) => assets[c.assetId])
+      .filter((a): a is Asset => !!a),
+    seed,
+    o.song?.bpm ?? vibe.bpm,
+  )
+  const preset = selectedPreset(choices)
+  if (o.templateRef && choices.templateRef !== o.templateRef) notes.push('template unavailable')
+  let selectedSound: TrendingSound | undefined
   // 2. Music: the user's track, else one from the library matched to the vibe. Found while the
   // moments and the words are chosen; neither depends on it.
   let music: PlanInput['music']
@@ -447,21 +472,22 @@ export const planAutoEdit = async (
             AbortSignal.timeout(o.song ? CHOSEN_MUSIC_BUDGET_MS : MUSIC_BUDGET_MS),
           ])
       try {
-        // Royalty-free only, ranked by similarity to today's trending sounds (host default
-        // `order: 'trend'`) and fit to the mood (the style's unless the creator picked one), the
-        // reel's length and speech. Never generated, never the chart song. A few good matches
-        // come back so the creator can swap the song.
         const tracks: MusicTrack[] = mo.track
           ? []
-          : await deps.music.suggest(
+          : await suggestMusic(
+              deps.music,
               {
-                ...(o.song ? { sound: songProfile(o.song) } : { mood: mo.mood ?? vibe.mood }),
-                order: 'trend',
-                duration: target,
+                target,
                 hasSpeech,
-                limit: 5,
-                fast: true,
-                analyze: 0,
+                vibe,
+                mood: mo.mood,
+                song: o.song,
+                musicHint: preset?.musicHint,
+                trends: trendsP,
+                topic: o.topic,
+                onReference: (sound) => {
+                  selectedSound = sound
+                },
               },
               signal,
             )
@@ -510,6 +536,7 @@ export const planAutoEdit = async (
             title: track.title,
             id: track.id,
             imported: true,
+            ...(track.exactMatch ? { exactMatch: true } : {}),
             ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
           }
         } else notes.push('no matching music found')
@@ -569,7 +596,7 @@ export const planAutoEdit = async (
           payload: {
             sources: rankable(clips),
             target,
-            vibe: vibe.label.toLowerCase(),
+            vibe: rankBrief(vibe.label.toLowerCase(), hasSpeech ? undefined : preset),
             useLlm: o.llm,
             ...(o.topic ? { topic: o.topic } : {}),
           },
@@ -626,9 +653,16 @@ export const planAutoEdit = async (
   const [trends, energy] = await Promise.all([trendsP, energyP])
   const trendingSound: TrendingSound | undefined = o.song
     ? { ...songProfile(o.song), name: o.song.title }
-    : trends?.sounds[0]
+    : musicInfo?.trendMatch && !musicInfo.exactMatch
+      ? {
+          name: musicInfo.trendMatch.title,
+          ...(musicInfo.trendMatch.artist ? { artist: musicInfo.trendMatch.artist } : {}),
+        }
+      : musicInfo || o.autoMusic === false
+        ? undefined
+        : (selectedSound ?? trends?.sounds[0])
   // 4. Plans.
-  const seed = o.seed ?? hashSeed(p.id)
+
   const current = p.captions
     ? { style: p.captions.style, ...(p.captions.styleRef ? { ref: p.captions.styleRef } : {}) }
     : undefined
@@ -640,29 +674,37 @@ export const planAutoEdit = async (
     moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
   }))
   const planned = (copy: Copy | undefined): AutoEditVariant[] => {
-    const hookText = natural
-      ? o.topic?.trim()
-      : (copy?.hooks[0] ??
-        fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic))
-    return complete.map((v) => ({
-      id: v.id,
-      label: v.label,
-      duration: v.duration,
-      plan: buildPlan({
-        moments: v.moments,
-        style,
-        vibe,
-        transcripts,
-        hasSpeech,
-        language: o.language,
-        ...(hookText ? { hookText } : {}),
-        ...(music ? { music } : {}),
-        seed,
-        target,
-        ...(copy ? { copy } : {}),
-        ...(energy ? { energy } : {}),
-      }),
-    }))
+    const hookText =
+      o.trendHook?.trim().slice(0, 100) ||
+      (natural
+        ? o.topic?.trim()
+        : (copy?.hooks[0] ??
+          fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic)))
+    return complete.map((v) =>
+      shapeVariant(
+        {
+          id: v.id,
+          label: v.label,
+          duration: v.duration,
+          plan: buildPlan({
+            moments: v.moments,
+            style,
+            vibe,
+            transcripts,
+            hasSpeech,
+            language: o.language,
+            ...(hookText ? { hookText } : {}),
+            ...(music ? { music } : {}),
+            seed,
+            target,
+            ...(copy ? { copy } : {}),
+            ...(energy ? { energy } : {}),
+          }),
+        },
+        choices,
+        assets,
+      ),
+    )
   }
   const words =
     o.wordsLater && !natural
@@ -679,6 +721,7 @@ export const planAutoEdit = async (
     style: vibe.id,
     seed,
     ranker: highlights.ranker,
+    ...(!hasSpeech && (complete[0]?.moments.length ?? 0) > 1 ? { creativeChoices: choices } : {}),
     variants: planned(copy),
     ...(words ? { words } : {}),
     assets,

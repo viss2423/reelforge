@@ -249,13 +249,16 @@ export class MusicLibrary {
   }
 
   /** Cached (downloaded) tracks matching any of `words` — works fully offline. */
-  async searchCached(words: readonly string[]): Promise<SourceTrack[]> {
+  async searchCached(
+    words: readonly string[],
+    include?: (track: SourceTrack) => boolean,
+  ): Promise<SourceTrack[]> {
     await this.#load()
     const out: SourceTrack[] = []
     for (const t of this.#known.values()) {
       if (!this.isCached(t.id)) continue
       const hay = `${t.title} ${t.artist} ${t.tags.join(' ')} ${t.genres.join(' ')}`.toLowerCase()
-      if (words.length === 0 || words.some((w) => hay.includes(w))) out.push(t)
+      if (words.length === 0 || include?.(t) || words.some((w) => hay.includes(w))) out.push(t)
     }
     return out
   }

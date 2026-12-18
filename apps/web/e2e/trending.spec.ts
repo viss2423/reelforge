@@ -287,6 +287,8 @@ test('Trending Now: topics, sounds, idea → Make this reel, refresh', async ({ 
   await idea.getByRole('button', { name: 'Make this reel' }).click()
   await expect(page).toHaveURL(/[?&]autoedit=1&topic=oklahoma\+state\+basketball&vibe=\w+/)
   await expect(page.getByTestId('autoedit-start')).toBeVisible()
+  await expect(page.getByTestId('autoedit-template')).toContainText('Snow Day Dump')
+  await expect(page.getByTestId('autoedit-hook')).toHaveValue('POV: you were in the arena')
   await page.goto('/trending')
 
   // The arrow on a top topic skips the idea and opens Auto Edit straight away.

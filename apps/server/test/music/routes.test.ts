@@ -207,6 +207,25 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
       expect(again.tracks[0]!.id).toBe(avoid[1])
     }
     expect((await ask({ avoid: ['fake:2'] })).tracks[0]!.id).toBe('fake:1')
+    // A trend link names an already licensed recording. Include it despite
+    // conflicting tags and recent use, while honouring explicit exclusions.
+    const named = {
+      mood: 'energetic',
+      sound: { title: ' CALM  Thing ', artist: 'artist' },
+      avoid: ['fake:1'],
+      limit: 1,
+    }
+    const downloads = stats.downloads
+    expect((await ask(named)).tracks[0]).toMatchObject({
+      id: 'fake:1',
+      cached: true,
+      analyzed: true,
+    })
+    expect((await ask({ ...named, exclude: ['fake:1'] })).tracks[0]!.id).toBe('fake:2')
+    expect(
+      (await ask({ ...named, sound: { title: 'Calm Thing', artist: 'Another' } })).tracks[0]!.id,
+    ).toBe('fake:2')
+    expect(stats.downloads).toBe(downloads)
   })
 
   it('imports a pick as an audio asset with licence, beats and chorus', async () => {

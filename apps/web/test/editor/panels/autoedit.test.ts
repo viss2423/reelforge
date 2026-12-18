@@ -4,7 +4,7 @@
  * analysed, what the host is asked, the resulting timeline, one undo step, variants, music
  * fallbacks, and the vibe → pack style mapping.
  */
-import { sec, type Asset, type Job, type Project } from '@reelforge/core'
+import { TemplatePreset, sec, type Asset, type Job, type Project } from '@reelforge/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyAutoEdit,
@@ -17,6 +17,7 @@ import {
 import { parseTracks, parseTrends, type MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import {
   autoEditSessions,
+  remixAutoEdit,
   switchVariant,
   tryAnother,
   uploadsLanded,
@@ -134,6 +135,83 @@ beforeEach(() => {
 })
 
 describe('Auto edit flow', () => {
+  it('applies a matching live template and its song, then recuts and restores without more jobs', async () => {
+    const packs = packsFixture()
+    const live = packs.manifests[0]!
+    live.id = 'trending-live'
+    live.templates = ['portrait', 'coast'].map((id, i) =>
+      TemplatePreset.parse({
+        id,
+        name: id,
+        tags: [id],
+        musicHint: { title: i ? 'Sun — Bay' : 'Other — Artist', bpm: 120 },
+        slots: (i ? [1, 3] : [3, 1]).map((d) => ({ duration: sec(d) })),
+      }),
+    )
+    const ids = ['a1', 'a2']
+    store = createEditorStore()
+    store.getState().load(
+      makeProject({
+        tracks: [
+          {
+            id: 'main',
+            kind: 'main',
+            clips: ids.map((assetId, i) => videoClip(sec(4 * i), sec(4), { assetId, id: 'v' + i })),
+          },
+          { id: 'audio', kind: 'audio', clips: [] },
+        ],
+      }),
+      ids.map((id) => makeAsset({ id, duration: sec(12), hasAudio: false })),
+    )
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [
+      { id: 'song', title: 'Sun', artist: 'Bay', license: 'CC0' },
+    ])
+    const { result } = await autoEdit(
+      ctx(),
+      { target: 6, vibe: 'natural', topic: 'coast', language: 'auto', llm: true, packs },
+      {
+        music: {
+          suggest,
+          import: async () => ({
+            asset: makeAsset({ id: 'bed', kind: 'audio', duration: sec(30), hasVideo: false }),
+            beats: Array.from({ length: 60 }, (_, i) => i * 500000),
+          }),
+        },
+      },
+    )
+    expect(result.creativeChoices?.templateRef).toBe('trending-live/coast')
+    expect(suggest).toHaveBeenCalledWith(
+      expect.objectContaining({ sound: expect.objectContaining({ title: 'Sun', artist: 'Bay' }) }),
+      expect.anything(),
+    )
+    expect(result.music?.exactMatch).toBe(true)
+    expect(host.inputs.find((j) => j.kind === 'highlights')?.payload).toMatchObject({
+      vibe: expect.stringContaining('save strongest reveal'),
+    })
+    autoEditSessions.setState({ session: { projectId: project().id, result, active: 0 } })
+    const order = () =>
+      mainOf(project()).flatMap((c) => (c.type === 'video' ? [[c.assetId, c.duration]] : []))
+    const before = order()
+    expect(remixAutoEdit({ templateRef: 'missing' }, store)).toBe(false)
+    expect(remixAutoEdit({ templateRef: 'trending-live/portrait', ideaId: 'reveal' }, store)).toBe(
+      true,
+    )
+    expect(order().map((row) => row[0])).toEqual(['a1', 'a2'])
+    expect(order()).not.toEqual(before)
+    expect(allClips(project()).filter((c) => c.type === 'audio')).toMatchObject([
+      { assetId: 'bed' },
+    ])
+    expect(remixAutoEdit(autoEditSessions.getState().session!.previousCombination!, store)).toBe(
+      true,
+    )
+    expect(order()).toEqual(before)
+    expect(suggest).toHaveBeenCalledTimes(1)
+    store.getState().dispatch('Manual trim', (d) => {
+      d.tracks[0]!.clips[0]!.duration -= 100000
+    })
+    expect(remixAutoEdit({ ideaId: 'contrast' }, store)).toBe(false)
+    expect(store.getState().history.undoLabel).toBe('Manual trim')
+  })
   it('preserves a manual change made while highlights are being prepared', async () => {
     host = fakeHost({
       ...baseResults(),

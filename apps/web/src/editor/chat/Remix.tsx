@@ -1,0 +1,280 @@
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  GalleryVerticalEnd,
+  Music,
+  SlidersHorizontal,
+} from 'lucide-react'
+import { useState } from 'react'
+import { usePacks } from '@/api/queries.ts'
+import { Button } from '@/components/Button.tsx'
+import { AdaptiveModal } from '@/components/Dialog.tsx'
+import { IconButton } from '@/components/IconButton.tsx'
+import { cn } from '@/lib/cn.ts'
+import { templateLook } from '@/screens/home/templateLook.ts'
+import { useEditor } from '@/state/selectors.ts'
+import { AUTO_EDIT_LABEL, type AutoEditResult } from '../panels/ai/autoedit/flow.ts'
+import { remixAutoEdit, swapSong, type AutoEditSession } from '../panels/ai/autoedit/session.ts'
+import { PackText } from '../panels/PackText.tsx'
+import { useAiTask } from '../panels/ai/tasks.ts'
+
+type Choices = NonNullable<AutoEditResult['creativeChoices']>
+
+export function RemixButton({
+  session,
+  compact = false,
+}: {
+  session: AutoEditSession
+  compact?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const choices = session.result.creativeChoices
+  if (!choices) return null
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="tonal"
+        aria-haspopup="dialog"
+        icon={<SlidersHorizontal size={15} aria-hidden />}
+        className="shrink-0 max-md:min-h-11"
+        data-testid={compact ? 'autoedit-remix' : 'autoedit-remix-panel'}
+        onClick={() => setOpen(true)}
+      >
+        Remix
+      </Button>
+      {open && <RemixSheet session={session} choices={choices} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+/** A small timing strip in the template's colours. Widths follow its actual slot lengths. */
+function TemplateSwatch({ preset }: { preset?: Choices['templates'][number]['preset'] }) {
+  const packs = usePacks().data
+  const look = preset && templateLook(preset, packs)
+  return (
+    <div
+      aria-hidden
+      className="grid h-14 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-3"
+      style={{ backgroundImage: look?.background }}
+    >
+      {preset && look ? (
+        <div className="flex h-full w-full flex-col justify-end gap-2 p-1.5 text-white">
+          <PackText
+            textStyle={look.style}
+            scale={14 / (look.style?.fontSize || 70)}
+            className="self-center text-base font-semibold tracking-tight drop-shadow"
+          >
+            Aa
+          </PackText>
+          <span className="flex h-2 gap-px overflow-hidden">
+            {preset.slots.map((slot, i) => (
+              <span key={i} className="rounded-[1px] bg-white/80" style={{ flex: slot.duration }} />
+            ))}
+          </span>
+        </div>
+      ) : (
+        <GalleryVerticalEnd size={18} className="text-muted" />
+      )}
+    </div>
+  )
+}
+
+function RemixSheet({
+  session,
+  choices,
+  onClose,
+}: {
+  session: AutoEditSession
+  choices: Choices
+  onClose: () => void
+}) {
+  const { music, musicChoices } = session.result
+  const templates = [
+    { ref: 'none', name: 'No template' },
+    ...choices.templates.filter((t) => t.ref !== 'none'),
+  ]
+  const initial = choices.templateRef ?? 'none'
+  const [templateRef, setTemplate] = useState(initial)
+  const [ideaId, setIdea] = useState(choices.ideaId)
+  const [songId, setSong] = useState(music?.id)
+  const changed = templateRef !== initial || ideaId !== choices.ideaId
+  const song = musicChoices?.find((t) => t.id === songId && t.id !== music?.id)
+  const selectedMusic = song ?? music
+  const prior = session.previousCombination
+  const selected = templates.findIndex((t) => t.ref === templateRef)
+  const move = (by: number) =>
+    setTemplate(templates[(selected + by + templates.length) % templates.length]!.ref)
+  const idea = choices.ideas.find((i) => i.id === ideaId)
+  const running = useAiTask('autoedit')?.status === 'running'
+  const edited = useEditor((s) => s.history.undoLabel !== AUTO_EDIT_LABEL || !!s.transaction)
+  const locked = running || edited
+  const apply = () => {
+    if (changed && !remixAutoEdit({ templateRef, ideaId })) return
+    if (song) swapSong(song)
+    onClose()
+  }
+  return (
+    <AdaptiveModal
+      open
+      title="Remix"
+      onClose={onClose}
+      footer={
+        <div className="w-full">
+          {locked && (
+            <p className="mb-2 text-small text-muted" role="status">
+              {running
+                ? 'Finishing your edit…'
+                : 'Undo edits made since Auto edit to change this cut.'}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              className="flex-1"
+              data-testid="remix-apply"
+              onClick={apply}
+              disabled={locked || (!changed && !song)}
+            >
+              Apply remix
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-5" data-testid="remix-sheet">
+        {prior && (
+          <button
+            type="button"
+            disabled={locked}
+            data-testid="remix-previous"
+            onClick={() => {
+              if (remixAutoEdit(prior)) onClose()
+            }}
+            className="pressable flex min-h-12 items-center gap-3 rounded-lg bg-accent-soft px-3 py-2 text-left disabled:opacity-50"
+          >
+            <ArrowLeftRight size={18} className="shrink-0" aria-hidden />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-small font-semibold">Previous combination</span>
+              <span className="line-clamp-2 text-small text-muted [overflow-wrap:anywhere]">
+                {templates.find((t) => t.ref === prior.templateRef)?.name} ·{' '}
+                {choices.ideas.find((i) => i.id === prior.ideaId)?.name}
+              </span>
+            </span>
+          </button>
+        )}
+        <section>
+          <h3 className="mb-2 text-small font-semibold">Template</h3>
+          <div className="flex items-center gap-2 rounded-xl border border-line py-2 pr-1 pl-2">
+            <TemplateSwatch preset={choices.templates.find((t) => t.ref === templateRef)?.preset} />
+            <label className="relative flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-md focus-within:ring-2 focus-within:ring-accent">
+              <span className="min-w-0 flex-1 text-small font-medium [overflow-wrap:anywhere]">
+                {templates[selected]?.name}
+              </span>
+              <ChevronDown size={15} aria-hidden className="shrink-0 text-muted" />
+              <select
+                aria-label="Template"
+                data-testid="remix-template"
+                value={templateRef}
+                onChange={(e) => setTemplate(e.target.value)}
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
+              >
+                {templates.map((t) => (
+                  <option key={t.ref} value={t.ref}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {templates.length > 1 && (
+              <div className="flex shrink-0 border-l border-line">
+                <IconButton
+                  label="Previous template"
+                  icon={<ChevronLeft size={17} />}
+                  onClick={() => move(-1)}
+                />
+                <IconButton
+                  label="Next template"
+                  icon={<ChevronRight size={17} />}
+                  onClick={() => move(1)}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+        <section>
+          <h3 className="mb-2 text-small font-semibold">Edit idea</h3>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Edit idea">
+            {choices.ideas.map((i) => (
+              <button
+                type="button"
+                key={i.id}
+                aria-pressed={i.id === ideaId}
+                onClick={() => setIdea(i.id)}
+                data-testid="remix-idea"
+                className={cn(
+                  'pressable inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-3 text-small font-medium [overflow-wrap:anywhere]',
+                  i.id === ideaId ? 'bg-accent text-accent-fg' : 'bg-surface-2 hover:bg-surface-3',
+                )}
+              >
+                <Check
+                  size={14}
+                  className={cn('shrink-0', i.id !== ideaId && 'invisible')}
+                  aria-hidden
+                />
+                {i.name}
+              </button>
+            ))}
+          </div>
+          {idea && (
+            <p aria-live="polite" className="mt-2 text-small text-muted">
+              {idea.description}
+            </p>
+          )}
+        </section>
+        {music && (
+          <section>
+            <h3 className="mb-2 text-small font-semibold">Music</h3>
+            <div className="flex min-h-11 items-center gap-2">
+              <Music size={16} aria-hidden className="shrink-0 text-muted" />
+              {music.imported && musicChoices && musicChoices.length > 1 ? (
+                <select
+                  aria-label="Swap song"
+                  data-testid="remix-song"
+                  value={songId ?? ''}
+                  onChange={(e) => setSong(e.target.value)}
+                  className="h-11 min-w-0 flex-1 truncate rounded-lg border border-line bg-surface-2 px-2 text-small"
+                >
+                  {musicChoices.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.title}
+                      {t.artist ? ' · ' + t.artist : ''}
+                      {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-small [overflow-wrap:anywhere]">{music.title}</span>
+              )}
+            </div>
+            {(music.addWhenPosting || selectedMusic?.trendMatch || selectedMusic?.exactMatch) && (
+              <p className="mt-1 text-small text-muted">
+                {music.addWhenPosting
+                  ? 'Add this song when posting to Instagram.'
+                  : selectedMusic?.exactMatch
+                    ? 'Title and artist match the requested song.'
+                    : `Similar in style to ${selectedMusic?.trendMatch?.title}.`}
+              </p>
+            )}
+          </section>
+        )}
+      </div>
+    </AdaptiveModal>
+  )
+}

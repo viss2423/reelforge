@@ -94,6 +94,14 @@ export interface AutoEditMoment {
 export interface AutoEditCreative {
   style: EditStyleId
   seed: number
+  /** Follow a pack's shot lengths and cut accents, without copying its text or effects. */
+  template?: {
+    slots: readonly {
+      duration: Us
+      transitionIn?: { type: TransitionType; duration: Us } | undefined
+    }[]
+    musicHint?: { bpm?: number | undefined } | undefined
+  }
   /** Wanted reel length (default 30 s); the ending snaps to a phrase near it. */
   target?: Us
   /** Energy 0..1 per entry of `music.beats` (e.g. from the waveform), else a typical arc. */
@@ -409,6 +417,8 @@ export function assembleAutoEdit(
   const speech =
     !!plan.captions &&
     Object.values(plan.captions.transcripts).some((w) => w.some((x) => !x.filler))
+  const template =
+    !speech && creative?.template?.slots.some((s) => s.duration > 0) ? creative.template : undefined
   let beatUnit: AutoEditStats['beatUnit']
   let timeline: { beats: Us[]; downbeats: Us[]; energy?: number[]; end?: Us } | undefined
   if (musicClip && music) {
@@ -468,6 +478,8 @@ export function assembleAutoEdit(
     const target = creative.target ?? 30 * SEC
     const clips = mediaMain()
     const length = clips.reduce((n, c) => n + c.duration, 0)
+    const slots = template ? adaptSlots(template.slots, clips.length) : undefined
+    const bpm = template?.musicHint?.bpm
     grid = musicGrid(
       {
         ...(timeline?.beats.length ? { beats: timeline.beats } : {}),
@@ -480,10 +492,10 @@ export function assembleAutoEdit(
         ...(timeline?.end !== undefined ? { end: timeline.end } : {}),
         length: speech ? length : Math.min(target, Math.max(length, target * 0.5)),
       },
-      style,
+      bpm && bpm >= 40 && bpm <= 240 ? { bpm, phraseBars: style.phraseBars } : style,
     )
     if (!speech) {
-      const r = planCreative(p, clips, grid, style, rng, assets, momentOf, target)
+      const r = planCreative(p, clips, grid, style, rng, assets, momentOf, target, slots)
       ending = r.ending
       beatSynced = !grid.synthetic
       beatUnit = 'beat'
@@ -502,6 +514,7 @@ export function assembleAutoEdit(
       punched,
       speech,
       assets,
+      slots,
     )
   }
 
@@ -546,8 +559,20 @@ export function assembleAutoEdit(
 
   // 7. Motion and effects.
   if (creative && style && rng && grid) {
-    moveShots(p, grid, style, rng, assets, creative.focus ?? {}, punched, hero, drop, generated)
-    addHits(p, style, creative.effects ?? {}, hero, drop)
+    moveShots(
+      p,
+      grid,
+      style,
+      rng,
+      assets,
+      creative.focus ?? {},
+      punched,
+      hero,
+      drop,
+      generated,
+      !!template,
+    )
+    if (!template) addHits(p, style, creative.effects ?? {}, hero, drop)
   }
 
   // 8. Text: hook over the opening (replacing an earlier hook), lines, ending. What the
@@ -721,7 +746,8 @@ export function assembleAutoEdit(
       ending:
         creative.ending === false
           ? undefined
-          : creative.ending?.trim() || (style.endings.length ? rng.pick(style.endings) : undefined),
+          : creative.ending?.trim() ||
+            (!creative.template && style.endings.length ? rng.pick(style.endings) : undefined),
       typeset,
       placeY,
       animate: (clip) => animate(clip, true),
@@ -792,6 +818,21 @@ const withEncore = (clips: MediaClip[], style: EditStyle, target: Us): MediaClip
   return [...clips, ...again]
 }
 
+type Slots = NonNullable<AutoEditCreative['template']>['slots']
+
+/** Keep the opener and payoff when compressing a template. For a longer reel
+ * repeat its middle rhythm, never the media, and keep the final hold for last. */
+function adaptSlots(input: Slots, count: number): Slots {
+  const slots = input.filter((s) => s.duration > 0)
+  const last = slots.length - 1
+  return Array.from({ length: count }, (_, i) => {
+    if (i === 0 || !last) return slots[0]!
+    if (i === count - 1) return slots[last]!
+    if (count <= slots.length) return slots[Math.round((i * last) / (count - 1))]!
+    return slots[last === 1 ? 0 : 1 + ((i - 1) % (last - 1))]!
+  })
+}
+
 function planCreative(
   p: Project,
   shown: MediaClip[],
@@ -801,6 +842,7 @@ function planCreative(
   assets: Readonly<Record<string, Asset>>,
   momentOf: Map<MediaClip, AutoEditMoment>,
   target: Us,
+  slots?: Slots,
 ): {
   ending: 'phrase' | 'bar' | 'beat'
   punched: MediaClip[]
@@ -808,7 +850,7 @@ function planCreative(
   drop: MediaClip | undefined
 } {
   const main = mainTrack(p)
-  let clips = withEncore(shown, style, target)
+  let clips = slots ? shown : withEncore(shown, style, target)
   const heroAt = heroIndex(clips, momentOf)
   const ask = (list: readonly MediaClip[]): ShotRequest[] =>
     list.map((c, i) => {
@@ -826,7 +868,12 @@ function planCreative(
       ? style.encore! * SEC * 0.7
       : ((style.minShot + style.maxShot) / 2) * 0.8
   const minTotal = Math.min(target, photos * hold)
-  let plan = planShots(ask(clips), grid, style, rng, { target, minTotal })
+  let plan = slots
+    ? planEveryShot(ask(clips), grid, target, {
+        durations: slots.map((s) => s.duration),
+        min: minClipDuration(p.settings.fps),
+      })
+    : planShots(ask(clips), grid, style, rng, { target, minTotal })
   // The style's pace has no room for all of them: a faster pace, never fewer photos.
   if (plan.shots.length < clips.length) {
     clips = shown
@@ -908,6 +955,7 @@ function placeTransitions(
   punched: ReadonlySet<MediaClip>,
   speech: boolean,
   assets: Readonly<Record<string, Asset>>,
+  slots?: Slots,
 ): number {
   const layout = mainTrackLayout(p)
   if (layout.length < 3) return 0
@@ -938,6 +986,21 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
+    if (slots) {
+      const hint = slots[k]?.transitionIn
+      const before = layout[k - 1]!.clip
+      // A slot is permission for a transition, never a demand. Preserve the first
+      // cut, rapid runs and adjacent takes of the same footage as straight cuts.
+      if (
+        !hint ||
+        before.assetId === e.clip.assetId ||
+        Math.min(before.duration, e.clip.duration) < 900_000
+      )
+        continue
+      if (style.id === 'natural' && rise > 0.12) continue
+      cand.push({ k, score: score + (k === layout.length - 1 ? 2 : 0), rise })
+      continue
+    }
     // Let a change of scene breathe at a musical release. Cut directly on a rise,
     // through dialogue, and between takes from the same recording.
     if (style.id === 'natural') {
@@ -958,7 +1021,9 @@ function placeTransitions(
   }
   const max = Math.min(
     style.transitions.max,
-    Math.floor((layout.length - 1) / style.transitions.every),
+    slots
+      ? Math.floor(layout.length / 4)
+      : Math.floor((layout.length - 1) / style.transitions.every),
     speech ? 1 : Infinity,
   )
   const chosen: typeof cand = []
@@ -982,6 +1047,20 @@ function placeTransitions(
   let prevType: TransitionType | undefined
   const types = new Map<number, TransitionType>()
   for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
+    const hint = slots?.[c.k]?.transitionIn
+    if (hint) {
+      types.set(
+        c.k,
+        style.id !== 'natural' &&
+          styleAccepts(style, hint.type) &&
+          ['fade', 'dissolve', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown'].includes(
+            hint.type,
+          )
+          ? hint.type
+          : 'fade',
+      )
+      continue
+    }
     // Fast styles meet a rise with the punchiest move; otherwise vary, never twice running.
     let type: TransitionType =
       c.rise >= 0.2 && style.transitions.feel === 'fast'
@@ -1000,6 +1079,7 @@ function placeTransitions(
     if (!type) return 0
     const d = Math.min(
       style.transitions.duration,
+      slots?.[k]?.transitionIn?.duration ?? Infinity,
       0.45 * shots[k - 1]!,
       0.45 * shots[k]!,
       grid.beat * 2,
@@ -1061,6 +1141,7 @@ function moveShots(
   hero: MediaClip | undefined,
   drop: MediaClip | undefined,
   generated: Origin,
+  template: boolean,
 ): void {
   const layout = mainTrackLayout(p)
   let prev: PhotoMove | undefined
@@ -1079,7 +1160,10 @@ function moveShots(
       (t) => t - e.start > c.duration * 0.3 && e.end - t > c.duration * 0.25,
     )
     const punchAt =
-      inner.length && style.motion.punch > 0 && (c === drop || rng.chance(style.motion.punch))
+      !template &&
+      inner.length &&
+      style.motion.punch > 0 &&
+      (c === drop || rng.chance(style.motion.punch))
         ? inner[0]! - e.start
         : undefined
     if (c.type === 'video') {
@@ -1107,7 +1191,21 @@ function moveShots(
     // The subject from the host's analysis (or the caller's override) frames every move.
     const f = focusOfAsset(asset, focus)
     let move: PhotoMove
-    if (punched.has(c) || (style.id === 'natural' && c.duration < 900_000)) move = 'still'
+    if (template) {
+      // Carry the camera direction across adjacent photos. Keep the subject pinned
+      // through a push, settle at a dissolve and avoid pans when a face fills the frame.
+      const suited = movesFor(asset?.width, asset?.height, f)
+      const drift = suited.find((m) => m !== 'in' && m !== 'out')
+      if (
+        c.duration < 550_000 ||
+        c.transitionIn ||
+        (f?.box && (f.box.w >= 0.95 || f.box.h >= 0.95))
+      )
+        move = 'still'
+      else if (c.fit === 'cover' && !f && drift && c !== hero) {
+        move = prev && suited.includes(prev) && prev !== 'in' && prev !== 'out' ? prev : drift
+      } else move = 'in'
+    } else if (punched.has(c) || (style.id === 'natural' && c.duration < 900_000)) move = 'still'
     else if (style.id === 'natural') {
       // Keep the eye travelling in one direction. Separate opposite pushes and pans
       // with a locked frame or a sideways drift. Settle after a dissolve.
@@ -1142,14 +1240,14 @@ function moveShots(
     }
     const motion = photoMotion({
       move,
-      lockFocus: style.id === 'natural',
+      lockFocus: template || style.id === 'natural',
       duration: c.duration,
       ...(asset?.width ? { width: asset.width } : {}),
       ...(asset?.height ? { height: asset.height } : {}),
       ...(f ? { focus: f } : {}),
-      zoom: c === hero ? zoom * 0.8 : zoom,
-      travel,
-      easing: style.motion.easing,
+      zoom: template ? Math.min(zoom, secs * 0.035, 0.08) : c === hero ? zoom * 0.8 : zoom,
+      travel: template ? Math.min(travel, secs * 38, style.id === 'natural' ? 42 : 80) : travel,
+      easing: template ? 'linear' : style.motion.easing,
       // The second half of a punch-in double cut starts tighter.
       ...(punched.has(c) ? { base: 1 + Math.max(0.12, zoom) } : {}),
       ...(punchAt !== undefined && move !== 'still' && c.fit === 'cover' ? { punchAt } : {}),

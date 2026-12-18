@@ -15,6 +15,8 @@ export interface MusicTrack {
   /** Where the energetic section starts (µs into the track). */
   startAt?: Us
   license?: string
+  /** Licensed library entry with the requested title and artist (metadata match). */
+  exactMatch?: boolean
   /** The trending sound this free track resembles (trend-matched ordering). */
   trendMatch?: { title: string; artist?: string }
   /** Short reasons for the pick ("128 BPM", "instrumental"). */
@@ -83,6 +85,8 @@ export interface TrendStyleRef {
 
 export interface TrendTemplate extends TrendStyleRef {
   name: string
+  trend?: string
+  collection?: string
   captionStyle?: string
   filter?: string
   transition?: string
@@ -105,6 +109,15 @@ export interface Trends {
   topics: { name: string; vibe?: string }[]
   templates: TrendTemplate[]
   sounds: TrendingSound[]
+  ideas?: Array<{
+    topic: string
+    title: string
+    template: string
+    hooks: string[]
+    shots: string[]
+    caption: string
+    hashtags: string[]
+  }>
 }
 
 export interface TrendsPort {
@@ -165,7 +178,7 @@ export const parseTrends = (data: unknown): Trends | undefined => {
     .map((t) => {
       if (typeof t === 'string') return { name: t }
       if (!isObj(t)) return undefined
-      const name = str(t.name) ?? str(t.title)
+      const name = str(t.name) ?? str(t.title) ?? str(t.text)
       const vibe = str(t.vibe)
       return name ? { name, ...(vibe ? { vibe } : {}) } : undefined
     })
@@ -189,6 +202,8 @@ export const parseTrends = (data: unknown): Trends | undefined => {
       ref,
       name: str(t.name) ?? ref,
       tags: tags(t.tags),
+      ...(pick('trend') ? { trend: pick('trend')! } : {}),
+      ...(pick('collection') ? { collection: pick('collection')! } : {}),
       ...(createdAt ? { createdAt } : {}),
       ...(pick('captionStyle') ? { captionStyle: pick('captionStyle')! } : {}),
       ...(pick('filter') ? { filter: pick('filter')! } : {}),
@@ -198,7 +213,12 @@ export const parseTrends = (data: unknown): Trends | undefined => {
     })
   }
   const sounds: TrendingSound[] = []
-  for (const x of Array.isArray(data.sounds) ? data.sounds : []) {
+  const chart = Array.isArray(data.sounds)
+    ? data.sounds
+    : Array.isArray(data.tracks)
+      ? data.tracks
+      : []
+  for (const x of chart) {
     if (!isObj(x)) continue
     const name = str(x.name) ?? str(x.title)
     if (!name) continue
@@ -216,7 +236,22 @@ export const parseTrends = (data: unknown): Trends | undefined => {
       ...(energy !== undefined ? { energy: Math.min(1, Math.max(0, energy)) } : {}),
     })
   }
-  return { topics, templates, sounds }
+  const ideas: NonNullable<Trends['ideas']> = []
+  for (const item of Array.isArray(data.ideas) ? data.ideas : []) {
+    if (!isObj(item)) continue
+    const topic = str(item.topic)
+    if (!topic) continue
+    ideas.push({
+      topic,
+      title: str(item.title) ?? topic,
+      template: str(item.template) ?? '',
+      hooks: tags(item.hooks),
+      shots: tags(item.shots),
+      caption: str(item.caption) ?? '',
+      hashtags: tags(item.hashtags),
+    })
+  }
+  return { topics, templates, sounds, ...(ideas.length ? { ideas } : {}) }
 }
 
 /** 404/501 → the host does not offer the feature. */
