@@ -37,9 +37,9 @@ const photos = async (page: Page, n: number) => {
 
 const makeReel = async (
   page: Page,
-  o: { n: number; seconds: number; by: 'AI' | 'Pro'; soundtrack?: boolean },
+  o: { n: number; seconds: number; by: 'AI' | 'Pro'; soundtrack?: boolean; picked?: boolean },
 ) => {
-  await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, o.n))
+  if (!o.picked) await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, o.n))
   await page
     .getByRole('radiogroup', { name: 'Who edits' })
     .getByRole('radio', { name: o.by })
@@ -133,3 +133,69 @@ for (const by of ['AI', 'Pro'] as const)
     const onBeat = cuts.filter((t) => Math.abs(t - Math.round(t * 4) / 4) < 0.04)
     expect(onBeat.length / cuts.length, `cuts ${cuts.join(' ')}`).toBeGreaterThan(0.75)
   })
+
+test('Remix previews another template and idea, then restores the previous combination', async ({
+  pairedPage: page,
+}) => {
+  await page.goto('/')
+  const card = page
+    .getByTestId('template-carousel')
+    .getByRole('button', { name: /^Use template / })
+    .first()
+  await expect(card).toBeAttached()
+  const title = (await card.getAttribute('aria-label'))!.slice('Use template '.length)
+  await card.click()
+  await page.getByTestId('template-clips').setInputFiles(await photos(page, 7))
+  const autoEdit = page.getByTestId('template-autoedit')
+  await expect(autoEdit).toContainText('7', { timeout: 60000 })
+  await expect(page.getByTestId('template-manual')).toBeEnabled()
+  await autoEdit.click()
+  await expect(page.getByTestId('autoedit-template')).toContainText(title)
+  await expect(page.getByTestId('autoedit-start')).toContainText('7 clips')
+  const original = await makeReel(page, { n: 7, seconds: 10, by: 'AI', picked: true })
+  const saved = async () =>
+    Project.parse(await (await page.request.get(`/api/projects/${original.id}`)).json())
+  const cuts = (p: Project) =>
+    mainTrackLayout(p).map(({ clip, start }) => [start, clip.duration, clip.transitionIn?.type])
+  const photoIds = (p: Project) =>
+    p.tracks
+      .find((t) => t.kind === 'main')!
+      .clips.flatMap((c) => (c.type === 'image' ? [c.assetId] : []))
+      .toSorted()
+  const open = page.getByTestId('autoedit-remix')
+  await expect(open).toBeInViewport({ ratio: 0.95 })
+  await open.click()
+  const sheet = page.getByTestId('remix-sheet')
+  const applied = page.getByTestId('remix-apply')
+  const template = sheet.getByTestId('remix-template')
+  const selectedIdea = sheet.locator('[data-testid="remix-idea"][aria-pressed=true]')
+  await expect(sheet).toBeVisible()
+  await expect(applied).toBeDisabled()
+  await expect(template.locator('option:checked')).toHaveText(title)
+  const originalTemplate = await template.inputValue()
+  const originalIdea = await selectedIdea.innerText()
+  await sheet.getByRole('button', { name: 'Next template' }).click()
+  await expect(template).not.toHaveValue(originalTemplate)
+  const nextTemplate = await template.inputValue()
+  await sheet.locator('[data-testid="remix-idea"][aria-pressed=false]').first().click()
+  const nextIdea = await selectedIdea.innerText()
+  expect(nextIdea).not.toBe(originalIdea)
+  await expect(applied).toBeEnabled()
+  await expect(applied).toBeInViewport({ ratio: 0.95 })
+  expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await applied.click()
+  await expect(sheet).toBeHidden()
+  await expect.poll(async () => cuts(await saved()), { timeout: 30000 }).not.toEqual(cuts(original))
+  const changed = await saved()
+  expect(photoIds(changed)).toEqual(photoIds(original))
+  expect(Math.abs(reelLength(changed) - reelLength(original))).toBeLessThan(100000)
+  await open.click()
+  await expect(template).toHaveValue(nextTemplate)
+  await expect(selectedIdea).toHaveText(nextIdea)
+  await sheet.getByTestId('remix-previous').click()
+  await expect(sheet).toBeHidden()
+  await expect.poll(async () => cuts(await saved()), { timeout: 30000 }).toEqual(cuts(original))
+  await open.click()
+  await expect(template).toHaveValue(originalTemplate)
+  await expect(selectedIdea).toHaveText(originalIdea)
+})

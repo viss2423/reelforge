@@ -56,11 +56,12 @@ const useTrendingSound = (): string | undefined => {
     }
     return undefined
   })
-  const auto = useAutoEditSession(projectId)?.result.trendingSound
+  const edit = useAutoEditSession(projectId)?.result
   const trends = useTrends()
   const top = trends.data?.sounds[0]
   if (!chosen && omitted) return omitted
-  const pick = chosen ?? previewed ?? auto ?? top
+  const pick =
+    chosen ?? previewed ?? (edit ? (edit.music?.imported ? undefined : edit.trendingSound) : top)
   if (!pick) return undefined
   const artist = 'artist' in pick ? pick.artist : undefined
   const name = 'title' in pick ? pick.title : (pick as { name: string }).name

@@ -100,6 +100,8 @@ export function HomeScreen() {
   const closeAutoEdit = () => setParams({}, { replace: true })
   const topic = params.get('topic') ?? undefined
   const vibe = params.get('vibe') ?? undefined
+  const templateRef = params.get('template')
+  const trendHook = params.get('hook')
   // The song tapped on the trends screen.
   const { song, recording } = (useLocation().state as AutoEditPrefill | null) ?? {}
 
@@ -254,6 +256,8 @@ export function HomeScreen() {
             prefill={{
               ...(topic ? { topic } : {}),
               ...(vibe ? { vibe } : {}),
+              ...(templateRef ? { templateRef } : {}),
+              ...(trendHook ? { trendHook } : {}),
               ...(song ? { song } : {}),
               ...(recording ? { recording } : {}),
             }}
