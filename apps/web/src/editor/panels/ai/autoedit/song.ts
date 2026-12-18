@@ -60,9 +60,17 @@ export const importFirst = async (
   if (!deps.music) return undefined
   for (const [i, track] of tracks.entries())
     try {
+      signal.throwIfAborted()
       const imported = await deps.music.import(track, signal, length)
       let { asset } = imported
       if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
+      signal.throwIfAborted()
+      // Match insertMusicClip's input requirements before committing to this pick.
+      if (
+        !asset.duration ||
+        (asset.kind !== 'audio' && !(asset.kind === 'video' && asset.hasAudio))
+      )
+        throw new Error('The recording could not be played')
       return { track, imported, asset }
     } catch (err) {
       if (signal.aborted || i === tracks.length - 1) throw err

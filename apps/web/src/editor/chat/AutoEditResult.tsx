@@ -13,12 +13,14 @@ import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useEditorMode } from '../mode.ts'
 import { openReelChat } from './chat.ts'
+import { RemixButton } from './Remix.tsx'
 import { RemakeSheet } from './RemakeSheet.tsx'
 
 /** Buttons shared by the bar and the AI panel's Auto edit card. */
 export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
   const id = useEditor((s) => s.project?.id)
   const name = useEditor((s) => s.project?.name ?? '')
+  const session = useAutoEditSession(id)
   const [remake, setRemake] = useState(false)
   const ai = useEditorMode() === 'ai'
   const chatting = useActivePanel() === ROOT_PANEL.chat
@@ -26,6 +28,7 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
   const project = { id, name }
   return (
     <>
+      {!compact && session && <RemixButton session={session} />}
       {compact && !ai && !chatting && (
         <Button
           size="sm"
@@ -85,10 +88,15 @@ export function AutoEditResultBar() {
             {' · '}
             {session.result.music.addWhenPosting
               ? `cut to ${session.result.music.title}, add it in Instagram`
-              : session.result.music.title}
+              : session.result.music.exactMatch
+                ? `title and artist match · ${session.result.music.title}`
+                : session.result.music.trendMatch
+                  ? `similar track · ${session.result.music.title}`
+                  : session.result.music.title}
           </span>
         )}
       </span>
+      <RemixButton compact session={session} />
       <Button
         size="sm"
         variant="ghost"
@@ -100,7 +108,6 @@ export function AutoEditResultBar() {
         <span className="max-md:sr-only">Try another</span>
       </Button>
       {session.result.music?.imported && (session.result.musicChoices?.length ?? 0) > 1 && (
-        // On a phone the list opens from a note icon: the names do not fit the bar.
         <span className="relative shrink-0 max-md:grid max-md:size-11 max-md:place-items-center">
           <Music size={16} aria-hidden className="md:hidden" />
           <select

@@ -91,7 +91,8 @@ function Variants() {
 /** The trending sound to add when posting (copy the name; nothing is bundled or generated). */
 function TrendingSoundCard() {
   const projectId = useEditor((s) => s.project?.id)
-  const sound = useAutoEditSession(projectId)?.result.trendingSound
+  const edit = useAutoEditSession(projectId)?.result
+  const sound = edit?.music?.imported ? undefined : edit?.trendingSound
   if (!sound) return null
   const label = sound.artist ? `${sound.name} — ${sound.artist}` : sound.name
   return (

@@ -1,6 +1,15 @@
 import type { Asset } from '@reelforge/core'
 import { ChevronLeft, ChevronRight, Flame, ImagePlus, Music } from 'lucide-react'
-import { useEffect, useRef, type Ref, useMemo, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  type Ref,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
 import { useAssets, useCreateProject, usePacks, useTrends } from '@/api/queries.ts'
@@ -16,6 +25,7 @@ import { formatDuration } from '@/lib/format.ts'
 import { listTemplates, type TemplateEntry } from '@/lib/packs.ts'
 import { enqueueUploads, useUploads } from '@/state/uploads.ts'
 import { SectionTitle } from '../AppFrame.tsx'
+import type { AutoEditPrefill } from './AutoEditSheet.tsx'
 import { templateLook } from './templateLook.ts'
 
 /** Canvas px → card px for hook text (cards are ~150 px wide; the canvas is 1080). */
@@ -211,11 +221,15 @@ export function TemplateCarousel() {
   )
 }
 
+const AutoEditSheet = lazy(async () => ({
+  default: (await import('./AutoEditSheet.tsx')).AutoEditSheet,
+}))
+
 const isVisual = (a: Asset) => a.kind === 'video' || a.kind === 'image'
 
 /**
- * "Use template": pick media for the template's slots (from the library or freshly
- * uploaded), then the host builds the project (`POST /api/projects` with templateRef).
+ * Pick once for either Auto edit or manual placement. The selected assets stay here
+ * while the creator reviews AI options, so backing out keeps their selection.
  */
 export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClose: () => void }) {
   const { template } = entry
@@ -223,6 +237,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
   const assets = useAssets((l) => l.filter(isVisual))
   const create = useCreateProject()
   const navigate = useNavigate()
+  const [automatic, setAutomatic] = useState<AutoEditPrefill>()
   const [picked, setPicked] = useState<readonly string[]>([])
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set())
   const [uploadIds, setUploadIds] = useState<readonly string[]>([])
@@ -247,6 +262,37 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
     }
   }
 
+  const editWithAI = () => {
+    const ready = new Map((assets.data ?? []).map((a) => [a.id, a]))
+    for (const task of uploads)
+      if (task.status === 'done' && task.asset) ready.set(task.asset.id, task.asset)
+    const clips = selection.flatMap((id) => ready.get(id) ?? [])
+    if (clips.length !== selection.length) {
+      toast.error('A selected clip is unavailable', 'Please choose your clips again.')
+      return
+    }
+    const trendHook = template.slots.find((s) => s.text?.text.trim())?.text?.text
+    setAutomatic({
+      templateRef: entry.ref,
+      topic: entry.trend,
+      clips,
+      trendHook,
+      seconds: Math.round(entry.duration / 100_000) / 10,
+    })
+  }
+  if (automatic)
+    return (
+      <Suspense
+        fallback={
+          <AdaptiveModal open title="Auto edit" onClose={() => setAutomatic(undefined)}>
+            <p role="status">Opening Auto edit…</p>
+          </AdaptiveModal>
+        }
+      >
+        <AutoEditSheet open prefill={automatic} onClose={() => setAutomatic(undefined)} />
+      </Suspense>
+    )
+
   const submit = () =>
     create.mutate(
       { name: template.name, templateRef: entry.ref, assetIds: selection },
@@ -263,18 +309,29 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
       title={template.name}
       locked={create.isPending}
       footer={
-        <Button
-          block
-          variant="primary"
-          size="lg"
-          loading={create.isPending}
-          disabled={selection.length === 0 || uploading.length > 0}
-          onClick={submit}
-        >
-          {uploading.length > 0
-            ? `Uploading ${uploading.length}…`
-            : `Use template${selection.length ? ` · ${selection.length}` : ''}`}
-        </Button>
+        <div className="flex w-full flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            loading={create.isPending}
+            className="flex-1 whitespace-nowrap px-2!"
+            disabled={!selection.length || uploading.length > 0}
+            onClick={submit}
+            data-testid="template-manual"
+          >
+            Use template
+          </Button>
+          <Button
+            variant="primary"
+            className="flex-1 whitespace-nowrap px-2!"
+            disabled={create.isPending || uploading.length > 0}
+            onClick={editWithAI}
+            data-testid="template-autoedit"
+          >
+            {uploading.length
+              ? 'Uploading…'
+              : `Auto edit${selection.length ? ' · ' + selection.length : ''}`}
+          </Button>
+        </div>
       }
     >
       <div className="flex flex-col gap-4">
@@ -307,6 +364,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
         <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
           <li>
             <FileButton
+              testId="template-clips"
               accept="video/*,image/*"
               onFiles={(files) => setUploadIds((ids) => [...ids, ...enqueueUploads(files)])}
               className="aspect-[9/16] w-full flex-col gap-1 rounded-xl border border-dashed border-line-strong text-small text-muted"

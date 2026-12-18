@@ -37,6 +37,7 @@ import {
   type AutoEditMusicOptions,
   type TargetSeconds,
 } from './flow.ts'
+import { shapeVariant } from './creative.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
 import { layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
@@ -45,6 +46,7 @@ import { layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 export interface AutoEditSession {
   projectId: string
   result: AutoEditResult
+  previousCombination?: { templateRef: string; ideaId: string }
   active: number
 }
 
@@ -72,6 +74,53 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
   store.getState().undo()
   applyAutoEdit(store, s.result, variant)
   autoEditSessions.setState({ session: { ...s, active: index } })
+  return true
+}
+
+/** Rebuild from the original take, keeping the current song, beat analysis and seed. */
+export function remixAutoEdit(
+  change: { templateRef?: string; ideaId?: string },
+  store: EditorStoreApi = editorStore,
+): boolean {
+  const s = autoEditSessions.getState().session
+  const before = s?.result.creativeChoices
+  const { project, history, transaction } = store.getState()
+  if (
+    !s ||
+    !before ||
+    s.projectId !== project?.id ||
+    transaction ||
+    history.undoLabel !== AUTO_EDIT_LABEL
+  )
+    return false
+  const choices = { ...before, ...change }
+  if (
+    !choices.ideas.some((i) => i.id === choices.ideaId) ||
+    (choices.templateRef !== 'none' &&
+      !choices.templates.some((t) => t.ref === choices.templateRef))
+  )
+    return false
+  if (before.templateRef === choices.templateRef && before.ideaId === choices.ideaId) return false
+  const variants = s.result.variants.map((v) => shapeVariant(v, choices, s.result.assets))
+  const variant = variants[s.active]
+  if (!variant) return false
+  const result = { ...s.result, creativeChoices: choices, variants }
+  store.getState().undo()
+  try {
+    applyAutoEdit(store, result, variant)
+  } catch {
+    store.getState().redo()
+    toast.error('Could not remix', 'Your previous edit is still here.')
+    return false
+  }
+  store.getState().setPlayhead(0)
+  autoEditSessions.setState({
+    session: {
+      ...s,
+      result,
+      previousCombination: { templateRef: before.templateRef, ideaId: before.ideaId },
+    },
+  })
   return true
 }
 
@@ -193,10 +242,12 @@ export const swapSong = (
         title: track.title,
         id: track.id,
         imported: true,
+        ...(track.exactMatch ? { exactMatch: true } : {}),
         ...(track.trendMatch ? { trendMatch: track.trendMatch } : {}),
       },
       variants,
     }
+    delete result.trendingSound
     store.getState().undo()
     let stats
     try {
@@ -320,6 +371,8 @@ export const startProReel = (
 export interface PendingAutoEdit {
   target: TargetSeconds
   vibe: string
+  templateRef?: string
+  trendHook?: string
   topic?: string
   /** Music mood, where the song starts, beat sync (Home sheet "Song & topic"). */
   music?: AutoEditMusicOptions
@@ -351,10 +404,10 @@ export const uploadsLanded = (projectId: string, project: Project | null): boole
 
 /** Editor hook: starts a queued Auto edit as soon as the project's clips are in place. */
 export const useAutoEditLauncher = (projectId: string): void => {
-  const packs = usePacks().data
+  const { data: packs, isPending: waitingForPacks } = usePacks()
   const system = useSystem()
   const llm = system.data?.llm?.installed ?? false
-  const ready = !system.isPending
+  const ready = !system.isPending && !waitingForPacks
   useEffect(() => {
     if (!ready || !pending.has(projectId)) return
     const check = (): void => {

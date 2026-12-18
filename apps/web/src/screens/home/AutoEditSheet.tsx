@@ -19,11 +19,11 @@ import {
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
-import { useCreateProject } from '@/api/queries.ts'
+import { useCreateProject, usePacks } from '@/api/queries.ts'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Button } from '@/components/Button.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
-import { LengthPicker } from '@/components/LengthPicker.tsx'
+import { LengthPicker, MAX_SECONDS, MIN_SECONDS } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { setEditorMode, type EditorMode } from '@/editor/mode.ts'
@@ -31,6 +31,7 @@ import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { songName, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
+import { listTemplates } from '@/lib/packs.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { enqueueUploads } from '@/state/uploads.ts'
@@ -38,6 +39,11 @@ import { LibraryPicker } from './LibraryPicker.tsx'
 import { newProjectName } from './useImport.ts'
 
 export interface AutoEditPrefill {
+  templateRef?: string
+  trendHook?: string
+  /** Assets already picked or uploaded in the template browser. */
+  clips?: Asset[]
+  seconds?: number
   recording?: { id: string; title: string; artist: string }
   topic?: string
   vibe?: string
@@ -63,8 +69,8 @@ export function AutoEditSheet({
 }) {
   const create = useCreateProject()
   const navigate = useNavigate()
-  const [step, setStep] = useState<Step>(1)
-  const [clips, setClips] = useState<Array<File | Asset>>([])
+  const [step, setStep] = useState<Step>(prefill?.clips?.length ? 2 : 1)
+  const [clips, setClips] = useState<Array<File | Asset>>(prefill?.clips ?? [])
   const [library, setLibrary] = useState(false)
   const [recording, setRecording] = useState(prefill?.recording)
   const [importing, setImporting] = useState(false)
@@ -74,7 +80,10 @@ export function AutoEditSheet({
     setRecording(undefined)
     setFile(f)
   }
-  const [target, setTarget] = useState(15)
+  const [target, setTarget] = useState(
+    Math.max(MIN_SECONDS, Math.min(MAX_SECONDS, prefill?.seconds ?? 15)),
+  )
+  const [trendHook, setTrendHook] = useState(prefill?.trendHook ?? '')
   const [vibe, setVibe] = useState<string>(vibeById(prefill?.vibe).id)
   const [topic, setTopic] = useState(prefill?.topic ?? '')
   const [extras, setExtras] = useState(false)
@@ -112,6 +121,8 @@ export function AutoEditSheet({
         target,
         vibe,
         by,
+        ...(by === 'ai' && prefill?.templateRef ? { templateRef: prefill.templateRef } : {}),
+        ...(by === 'ai' && trendHook.trim() ? { trendHook: trendHook.trim() } : {}),
         ...(song && !music ? { song: { ...song, use: songUse } } : {}),
         ...(topic.trim() ? { topic: topic.trim() } : {}),
         music: {
@@ -165,6 +176,20 @@ export function AutoEditSheet({
       }
     >
       <div className="flex flex-col gap-5">
+        {prefill?.templateRef && <ChosenTemplate templateRef={prefill.templateRef} by={by} />}
+        {by === 'ai' && prefill?.trendHook && (
+          <label className="flex flex-col gap-1 text-small font-medium">
+            Opening line
+            <input
+              value={trendHook}
+              data-testid="autoedit-hook"
+              onChange={(e) => setTrendHook(e.target.value)}
+              maxLength={100}
+              placeholder="Let AI choose"
+              className="h-11 min-w-0 rounded-lg border border-line bg-surface-2 px-3 text-body font-normal"
+            />
+          </label>
+        )}
         {recording && (
           <div
             className="flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2"
@@ -376,8 +401,33 @@ export function AutoEditSheet({
   )
 }
 
+function ChosenTemplate({ templateRef, by }: { templateRef: string; by: EditorMode }) {
+  const packs = usePacks()
+  const entry = listTemplates(packs.data).find((t) => t.ref === templateRef)
+  return (
+    <div
+      data-testid="autoedit-template"
+      className="flex items-center gap-3 rounded-xl bg-surface-2 p-3"
+    >
+      <Film size={18} aria-hidden className="shrink-0 text-muted" />
+      <div className="min-w-0">
+        <p className="truncate text-small font-semibold">
+          {entry?.template.name ?? 'Selected template'}
+        </p>
+        <p className="text-small text-muted">
+          {by === 'pro'
+            ? 'Choose AI to use the template.'
+            : !entry && !packs.isPending
+              ? 'Template unavailable. AI will choose the timing.'
+              : 'AI follows the template’s timing for visual cuts and preserves spoken lines.'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 const SONG_USES = [
-  { value: 'similar', label: 'Similar track' },
+  { value: 'similar', label: 'Library match' },
   { value: 'song', label: 'Add in Instagram' },
 ] as const
 
@@ -436,7 +486,7 @@ function SongChoice({
       <div className="flex items-center gap-3 text-small text-muted">
         <p className="min-w-0 flex-1">
           {use === 'similar'
-            ? 'A free song in the same style plays in your reel.'
+            ? 'Use a licensed match when available, otherwise a similar track.'
             : 'Cuts only. Add the song when posting, or choose your audio file to include it here.'}
         </p>
         <FileButton
