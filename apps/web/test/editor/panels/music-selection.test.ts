@@ -1,0 +1,160 @@
+import { importFirst } from '@/editor/panels/ai/autoedit/song.ts'
+import { makeAsset } from '../../fixtures.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  parseTrends,
+  type MusicPort,
+  type Trends,
+  type TrendingSound,
+} from '@/editor/panels/ai/autoedit/ports.ts'
+import { suggestMusic } from '@/editor/panels/ai/autoedit/selection.ts'
+import { vibeById } from '@/editor/panels/ai/autoedit/style.ts'
+
+const options = { target: 15_000_000, hasSpeech: false, vibe: vibeById('chill') }
+const song = {
+  title: 'Almost Home',
+  artist: 'Ellis',
+  bpm: 99,
+  mood: 'chill',
+  energy: 0.48,
+  genre: 'jazz',
+}
+const feed = parseTrends({
+  topics: [{ text: 'Coast road' }],
+  items: [
+    {
+      ref: 'live/coast',
+      trend: 'Coast road',
+      collection: 'templates',
+      musicHint: { title: 'Almost Home \u2014 Ellis', bpm: 102 },
+    },
+  ],
+  ideas: [
+    {
+      topic: 'Coast road',
+      title: 'Sea views',
+      template: 'live/coast',
+      hooks: ['My route'],
+      shots: ['One', 'Two'],
+    },
+  ],
+  sounds: [
+    { title: 'First', mood: 'energetic', bpm: 99 },
+    { title: 'Slow', mood: 'chill', bpm: 70 },
+    song,
+  ],
+})!
+const signal = new AbortController().signal
+
+describe('music for Auto Edit', () => {
+  it('uses the idea template tempo, enriching its named song from the actual chart feed', async () => {
+    expect(feed.topics).toEqual([{ name: 'Coast road' }])
+    expect(feed.templates[0]).toMatchObject({ trend: 'Coast road', collection: 'templates' })
+    expect(feed.ideas?.[0]).toMatchObject({ template: 'live/coast', shots: ['One', 'Two'] })
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const onReference = vi.fn<(s: TrendingSound) => void>()
+    await suggestMusic(
+      { suggest },
+      { ...options, topic: 'Sea views', trends: Promise.resolve(feed), onReference },
+      signal,
+    )
+    expect(suggest).toHaveBeenCalledWith(
+      expect.objectContaining({ sound: { ...song, bpm: 102 }, fast: true, analyze: 0 }),
+      signal,
+    )
+    expect(onReference).toHaveBeenCalledWith(
+      expect.objectContaining({ name: song.title, artist: song.artist, bpm: 102 }),
+    )
+  })
+  it('picks the closest tempo in the selected mood, never blindly the top chart song', async () => {
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    await suggestMusic({ suggest }, { ...options, trends: Promise.resolve(feed) }, signal)
+    expect(suggest.mock.calls[0]![0].sound).toEqual(song)
+  })
+  it('keeps a licensed title and artist match ahead of different artists or remixes', async () => {
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [
+      { id: 'other', title: song.title, artist: 'Someone else', license: 'CC BY' },
+      { id: 'mix', title: song.title + ' Remix', artist: song.artist, license: 'CC BY' },
+      { id: 'match', title: '  Almost  home ', artist: 'ELLIS', license: 'CC BY' },
+    ])
+    const found = await suggestMusic({ suggest }, { ...options, musicHint: song }, signal)
+    expect(found.map((t) => t.id)).toEqual(['match', 'other', 'mix'])
+    expect(found.filter((t) => t.exactMatch)).toHaveLength(1)
+  })
+  it('preserves an explicit mood or song ahead of automatic matching', async () => {
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const input = { ...options, musicHint: song, trends: new Promise<Trends>(() => {}) }
+    await suggestMusic({ suggest }, { ...input, mood: 'romantic' }, signal)
+    expect(suggest.mock.calls[0]![0].mood).toBe('romantic')
+    expect(suggest.mock.calls[0]![0].sound).toBeUndefined()
+    await suggestMusic(
+      { suggest },
+      { ...input, song: { title: 'One', artist: 'Three', bpm: 137, use: 'similar' } },
+      signal,
+    )
+    expect(suggest.mock.calls[1]![0].sound).toEqual({ title: 'One', artist: 'Three', bpm: 137 })
+  })
+  it('treats a tempo-only template as a tempo request without inventing a recording', async () => {
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const onReference = vi.fn<(s: TrendingSound) => void>()
+    await suggestMusic(
+      { suggest },
+      { ...options, musicHint: { title: 'Any track at ~100 BPM', bpm: 100 }, onReference },
+      signal,
+    )
+    expect(suggest.mock.calls[0]![0]).toMatchObject({ mood: 'chill', targetBpm: 100 })
+    expect(suggest.mock.calls[0]![0].sound).toBeUndefined()
+    expect(onReference).not.toHaveBeenCalled()
+  })
+  it('maps descriptive tempo cues to a nearby chart sound and preserves the template tempo', async () => {
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const onReference = vi.fn<(s: TrendingSound) => void>()
+    await suggestMusic(
+      { suggest },
+      {
+        ...options,
+        musicHint: { title: 'Soft jazz, ~101 BPM' },
+        trends: Promise.resolve(feed),
+        onReference,
+      },
+      signal,
+    )
+    expect(suggest.mock.calls[0]![0].sound).toEqual({ ...song, bpm: 101 })
+    expect(onReference).toHaveBeenCalledWith(expect.objectContaining({ name: 'Almost Home' }))
+  })
+  it('tries another recording if the first import is unplayable', async () => {
+    const tracks = [
+      { id: 'bad', title: 'Invalid' },
+      { id: 'ok', title: 'Real audio' },
+    ]
+    const music: MusicPort = {
+      suggest: async () => tracks,
+      import: async (track) => ({
+        asset: makeAsset({
+          id: track.id,
+          kind: track.id === 'bad' ? 'image' : 'audio',
+          duration: 30_000_000,
+        }),
+      }),
+    }
+    expect((await importFirst({ music }, tracks, signal, 15_000_000))?.track.id).toBe('ok')
+  })
+  it('falls back on a slow feed and cancels without starting library work', async () => {
+    vi.useFakeTimers()
+    try {
+      const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+      const input = { ...options, trends: new Promise<Trends>(() => {}) }
+      const pending = suggestMusic({ suggest }, input, signal)
+      await vi.advanceTimersByTimeAsync(125)
+      await pending
+      expect(suggest.mock.calls[0]![0]).toMatchObject({ mood: 'chill', order: 'trend', limit: 5 })
+      const stop = new AbortController()
+      const next = suggestMusic({ suggest }, input, stop.signal)
+      stop.abort(new Error('Stopped'))
+      await expect(next).rejects.toThrow('Stopped')
+      expect(suggest).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

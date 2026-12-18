@@ -380,13 +380,35 @@ export function planEveryShot(
   requests: readonly ShotRequest[],
   g: MusicGrid,
   target: Us,
+  pattern?: { durations: readonly Us[]; min: Us },
 ): ShotPlan {
   const n = requests.length
-  const end = Math.min(target, g.times.at(-1) ?? target)
+  // A template uses the full requested duration even if the beat tracker missed the
+  // end of the song. Reserve enough footage for the tail when videos are short.
+  const remaining: number[] = []
+  const min = pattern?.min ?? 0
+  if (pattern) {
+    remaining[n] = 0
+    for (let i = n - 1; i >= 0; --i)
+      remaining[i] = remaining[i + 1]! + (requests[i]!.maxLen ?? Infinity)
+  }
+  const end = pattern
+    ? Math.min(Math.max(target, n * min), remaining[0]!)
+    : Math.min(target, g.times.at(-1) ?? target)
   if (!n || end <= 0) return { shots: [], end: 0, ending: 'beat' }
   // The finest grid the shots need, and no finer: cuts stay on the beat when they can.
   const share = end / n
-  let points = g.times.filter((t) => t <= end)
+  // Leave enough room for each remaining shot, except where a short source itself
+  // limits the hold. This prevents a beat snap from reducing a shot to one frame.
+  const reserve: number[] = []
+  if (pattern) {
+    const hold = Math.max(min, Math.min(300_000, Math.floor(share * 0.5)))
+    reserve[n] = 0
+    for (let i = n - 1; i >= 0; --i)
+      reserve[i] = reserve[i + 1]! + Math.min(hold, requests[i]!.maxLen ?? Infinity)
+  }
+  // With no measured music, retain the exact proportions of the template.
+  let points = pattern && g.synthetic ? [] : g.times.filter((t) => t <= end)
   for (let k = 0; k < 6 && (points.length < n + 1 || g.beat / 2 ** k > share * 0.75); k++)
     points = points.flatMap((t, i) => {
       const next = points[i + 1]
@@ -394,7 +416,9 @@ export function planEveryShot(
     })
   // The opening and the closing shot are read longer, as far as the others can spare it.
   const extra = share >= 600_000 ? 0.6 : share >= 300_000 ? 0.35 : 0.15
-  const weights = requests.map((r, i) => (i === 0 || i === n - 1 ? 1 + extra : r.hero ? 1.2 : 1))
+  const weights =
+    pattern?.durations ??
+    requests.map((r, i) => (i === 0 || i === n - 1 ? 1 + extra : r.hero ? 1.2 : 1))
   const lengths = weights.map(() => 0)
   // Footage that is shorter than its share gives the rest of it to the others.
   let left = end
@@ -412,24 +436,40 @@ export function planEveryShot(
     }
     open = open.filter((i) => !full.includes(i))
   }
+  // A full grid can reserve one subdivision per remaining shot. If analysis
+  // stops early, allow the last few shots to follow the unquantized pattern.
+  const fullGrid = points.length >= n + 1 && points.at(-1)! >= end
   const cuts = [0]
   let ideal = 0
   let from = 0
   for (let i = 0; i < n - 1; i++) {
     ideal += lengths[i]!
     const prev = cuts.at(-1)!
-    const latest = prev + (requests[i]!.maxLen ?? Infinity)
+    const earliest = pattern
+      ? Math.max(prev + reserve[i]! - reserve[i + 1]!, end - remaining[i + 1]!)
+      : prev
+    const latest = Math.min(prev + (requests[i]!.maxLen ?? Infinity), end - (reserve[i + 1] ?? 0))
     let best = -1
     // One point at least is left for each shot that follows.
-    for (let k = from + 1; k < points.length - (n - 1 - i) + 1 && points[k]! < end; k++) {
+    const aim = pattern ? Math.max(earliest, Math.min(latest, ideal)) : ideal
+    const limit =
+      pattern && !fullGrid ? points.length : points.length - (n - 1 - i) + (pattern ? 0 : 1)
+    for (let k = from + 1; k < limit && points[k]! < end; k++) {
+      if (points[k]! < earliest) continue
       if (points[k]! > latest) break
-      if (best < 0 || Math.abs(points[k]! - ideal) < Math.abs(points[best]! - ideal)) best = k
+      // Do not pull a whole montage backwards to a distant beat after the grid ends.
+      if (pattern && !fullGrid && points[k]! > aim + g.beat * 0.51) break
+      if (pattern && !fullGrid && points[k]! < aim - g.beat * 0.51) continue
+      if (best < 0 || Math.abs(points[k]! - aim) < Math.abs(points[best]! - aim)) best = k
       else break
     }
     if (best >= 0) {
       cuts.push(points[best]!)
       from = best
-    } else cuts.push(Math.round(Math.min(latest, Math.max(prev + share / 3, ideal))))
+    } else
+      cuts.push(
+        Math.round(Math.min(latest, Math.max(pattern ? earliest : prev + share / 3, ideal))),
+      )
   }
   const last = requests[n - 1]!.maxLen
   cuts.push(Math.round(Math.min(end, last === undefined ? end : cuts.at(-1)! + last)))

@@ -220,8 +220,17 @@ export class MusicService {
     const fresh = <T extends { id: string }>(ts: T[]) => ts.filter((t) => !r.avoid.includes(t.id))
     if (r.fast) {
       // With no mood asked for, any song on the host will do: the ranking picks.
+      // The requested recording can be tagged differently from the template.
+      // Include its title + artist match in this same cache scan, then retain
+      // the usual licence, exclusion, analysis and duration constraints.
+      const key = (s?: string) =>
+        s?.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase() ?? ''
+      const title = key(r.sound?.title)
+      const artist = key(r.sound?.artist)
+      const named = (t: { title: string; artist: string }) =>
+        !!title && !!artist && key(t.title) === title && key(t.artist) === artist
       const on = async (words: string[]) =>
-        (await this.library.toWire(allowed(await this.library.searchCached(words)))).filter(
+        (await this.library.toWire(allowed(await this.library.searchCached(words, named)))).filter(
           (t) => t.analyzed && t.duration >= r.duration,
         )
       let ready = await on(mood || r.vibe || genre ? tokens(terms) : [])
@@ -229,12 +238,16 @@ export class MusicService {
       if (!ready.length && r.sound) ready = await on([])
       // One heard lately is better than a minute of searching.
       const unheard = fresh(ready)
-      if (unheard.length) ready = unheard
+      if (unheard.length) ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
       if (ready.length) {
         const tracks = await Promise.all(
           rankTracks(ready, rq)
             // When all were heard lately, the one longest ago (`avoid` is newest first).
-            .toSorted((x, y) => r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id))
+            .toSorted(
+              (x, y) =>
+                Number(named(y)) - Number(named(x)) ||
+                r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id),
+            )
             .slice(0, r.limit)
             .map(async (t) => {
               const section = await this.#section(t.id, r.duration)
