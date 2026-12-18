@@ -42,6 +42,7 @@ import {
   microGenerate,
   reelIdeas,
   remixTemplates,
+  socialTemplates,
   soundsOf,
   type Generated,
   type Origin,
@@ -321,6 +322,25 @@ export class TrendsService {
     return src.optIn ? s.enabledOptIn.includes(src.id) : !s.disabledSources.includes(src.id)
   }
 
+  // Keep the on-disk pack separate. Only its original entries can ever be
+  // carried into a future build or published by the daily job.
+  #diskLive: PackManifest | undefined
+  #social: TemplatePreset[] = []
+  #viewOfLive(signals: readonly TrendSignal[]): PackManifest | undefined {
+    const live = this.#diskLive
+    if (!live || !this.#o.config.enabled) return live
+    const active = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.id))
+    const taken = new Set(
+      [...live.templates, ...live.textPresets, ...live.captionStyles].map((t) => t.id),
+    )
+    this.#social = socialTemplates(
+      this.#o.packs.base.manifests,
+      signals.filter((s) => s.sources.some((id) => active.has(id) && id.endsWith('-roundup'))),
+      taken,
+    )
+    return this.#social.length ? { ...live, templates: [...this.#social, ...live.templates] } : live
+  }
+
   /** Loads persisted state and the last live pack into the packs overlay. */
   async init(): Promise<void> {
     try {
@@ -357,9 +377,31 @@ export class TrendsService {
     if (this.#state.feedback) this.#state.feedback = clampVotes(this.#state.feedback, this.#now())
     const dir = await activeLocalDir(localPacksRoot(this.#o.dataRoot))
     const manifest = dir ? await readLocalPack(dir, LIVE_PACK, this.#o.log) : undefined
+    this.#diskLive = manifest
+    const social: TrendSignal[] = this.#state.signals.filter((s) => !s.decaying)
+    if (manifest && this.#o.config.enabled) {
+      // Re-read cached roundup entries with the current parser, even when an
+      // older release kept only format keywords. No network, model or publish.
+      const now = this.#now()
+      try {
+        const batches = this.#snapshots()
+          .latestBatches()
+          .filter(
+            (b) =>
+              b.region === 'GLOBAL' &&
+              b.source.endsWith('-roundup') &&
+              now.getTime() - b.at <= BATCH_MAX_AGE,
+          )
+        const topics = new Set(social.filter((s) => s.kind === 'topic').map((s) => s.text))
+        const cached = applyScreen(extractDetailed(batches, now), screened).signals
+        social.push(...cached.filter((s) => s.kind === 'topic' && !topics.has(s.text)))
+      } catch (err) {
+        this.#o.log.warn({ err }, 'cached social formats unavailable')
+      }
+    }
     this.#o.packs.setOverlay(
       {
-        manifest,
+        manifest: this.#viewOfLive(social),
         dir: manifest && dir ? path.join(dir, LIVE_PACK) : undefined,
         scores: new Map(this.#state.scores),
       },
@@ -761,7 +803,10 @@ export class TrendsService {
       !overlay.scores ||
       overlay.scores.size !== scores.size ||
       [...scores].some(([k, v]) => overlay.scores?.get(k) !== v)
-    if (changed) this.#o.packs.setOverlay({ manifest: overlay.manifest, dir: overlay.dir, scores })
+    const previous = JSON.stringify(this.#social)
+    const manifest = this.#viewOfLive(signals.filter((s) => !s.decaying))
+    if (changed || previous !== JSON.stringify(this.#social))
+      this.#o.packs.setOverlay({ manifest, dir: overlay.dir, scores })
     this.#state = {
       ...this.#state,
       rerankedAt: now.toISOString(),
@@ -966,7 +1011,7 @@ export class TrendsService {
   ): Promise<{ manifest: PackManifest; dir: string; ms: Record<string, number> }> {
     const base = this.#o.packs.base
     const baseManifests = base.manifests.filter((m) => m.id !== LIVE_PACK)
-    const previous = this.#o.packs.overlay.manifest
+    const previous = this.#diskLive
     const iso = now.toISOString()
     const createdAt = new Map(this.#state.items.map((i) => [i.ref, i.createdAt]))
     const fresh: NewItems = {
@@ -1014,8 +1059,9 @@ export class TrendsService {
           })
         else if (prev) items.push(prev)
       }
+    this.#diskLive = built.manifest
     this.#o.packs.setOverlay({
-      manifest: built.manifest,
+      manifest: this.#viewOfLive(this.#state.signals.filter((s) => !s.decaying)),
       dir: built.dir,
       scores: new Map(this.#state.scores),
     })
@@ -1390,6 +1436,11 @@ export class TrendsService {
     )
     const soundSignals = withPlatforms(reelFirst(pool.filter((x) => x.kind === 'sound')), SOUNDS)
     const nicheHashtags = niche ? new Set(ranked('hashtag').map((x) => x.text)) : undefined
+    // Preserve the idea cache for direct lookups. Only publish ideas that still have a
+    // supporting signal in this region and niche, including after a source is disabled.
+    const activeIdeas = new Set(
+      [...ranked('topic'), ...ranked('format')].map((x) => normalize(x.text)),
+    )
     return {
       enabled: this.#o.config.enabled,
       generatedAt: s.generatedAt ?? null,
@@ -1447,7 +1498,7 @@ export class TrendsService {
       items: s.items
         .filter((i) => liveIds.has(i.ref))
         .map((i) => ({ ...i, fresh: fresh(i.createdAt) })),
-      ideas: s.ideas.filter((i) => !me.hidden.has(normalize(i.topic))),
+      ideas: s.ideas.filter((i) => activeIdeas.has(normalize(i.topic))),
       feedback: this.feedback(now),
       llm: s.llm,
       llmBudget: {

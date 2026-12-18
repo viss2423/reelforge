@@ -61,10 +61,14 @@ export const importFirst = async (
   for (const [i, track] of tracks.entries())
     try {
       signal.throwIfAborted()
-      const imported = await deps.music.import(track, signal, length)
+      // Leave time in Auto Edit's overall budget for another provider.
+      // A single explicit recording always gets the full caller budget.
+      const attempt =
+        i + 1 < tracks.length ? AbortSignal.any([signal, AbortSignal.timeout(2200)]) : signal
+      const imported = await deps.music.import(track, attempt, length)
       let { asset } = imported
-      if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, signal)
-      signal.throwIfAborted()
+      if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, attempt)
+      attempt.throwIfAborted()
       // Match insertMusicClip's input requirements before committing to this pick.
       if (
         !asset.duration ||

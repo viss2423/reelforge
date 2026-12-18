@@ -1,8 +1,26 @@
 import { hashSeed, type Asset, type AutoEditPlan, type TemplatePreset } from '@reelforge/core'
+import { sequence, type Footage } from './visual.ts'
 import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
 import type { AutoEditOptions, AutoEditVariant } from './flow.ts'
 
 const ideas = [
+  {
+    id: 'loop',
+    name: 'Match loop',
+    description: 'Follow colour and framing, then return to a shot that echoes the opening.',
+  },
+  {
+    id: 'drop',
+    name: 'Beat reveal',
+    description:
+      'Build tension with shorter cuts and land the standout shot on a rise in the music.',
+  },
+  {
+    id: 'wrap',
+    name: 'Loop the opening',
+    description:
+      'Use the last beat to start the opening camera move, so playback flows across the repeat.',
+  },
   {
     id: 'story',
     name: 'Story cut',
@@ -26,6 +44,7 @@ const ideas = [
 ]
 
 export interface CreativeChoices {
+  frames?: Footage
   templates: { ref: string; name: string; preset: TemplatePreset }[]
   ideas: typeof ideas
   templateRef: string
@@ -47,6 +66,7 @@ export function chooseCut(
   const tags = new Set(
     words([o.topic, o.vibe, ...media.flatMap((a) => a.subject?.labels ?? [])].join(' ')),
   )
+  const subject = [...tags].join(' ')
   const photos = media.filter((a) => a.kind === 'image').length
   const count = Math.max(1, media.length)
   const templates = listTemplates(o.packs)
@@ -60,8 +80,28 @@ export function chooseCut(
       const matches = new Set(words([t.name, ...t.tags].join(' ')).filter((w) => tags.has(w))).size
       const fit = Math.min(n, count) / Math.max(n, count)
       const tempo = t.musicHint?.bpm
+      // Fresh seasonal and niche formats only win when the footage supports them.
+      const cue = [t.name, ...t.tags].join(' ').toLowerCase()
+      const offTopic = [
+        /holiday|christmas|festive|snowman|xmas|winter/,
+        /recipe|cook|food|kitchen|pizza|cake/,
+        /workout|gym|fitness/,
+        /unbox|product|review/,
+        /wedding|bride|groom/,
+        /makeup|beauty|skincare/,
+      ].some((re) => re.test(cue) && !re.test(subject))
+      const formatFit =
+        photos === count && /recap|photo.dump|travel|montage/.test(cue)
+          ? 2
+          : photos === count && /skit|dialogue|comedy|reaction/.test(cue)
+            ? -6
+            : 0
       const score =
+        formatFit +
+        (offTopic ? -12 : 0) +
+        (/^trend$|^untitled$/i.test(t.name) ? -9 : 0) +
         (e.packId === LIVE_PACK ? 4 : 0) +
+        (t.tags.some((tag) => tag === 'instagram' || tag === 'tiktok') ? 2.5 : 0) +
         (e.fresh ? 1 : 0) +
         matches * 4 +
         fit * 4 -
@@ -92,7 +132,16 @@ export function chooseCut(
     else if (ds[0]! < avg * 0.8) ideaId = 'rush'
     else if (media.every((a) => a.subject)) ideaId = 'contrast'
   }
-  return { templates, ideas, templateRef: chosen?.ref ?? 'none', ideaId }
+  return {
+    templates,
+    ideas: ideas.filter(
+      (i) =>
+        (i.id !== 'wrap' || (photos === count && count >= 3 && o.target / count >= 0.9)) &&
+        ((i.id !== 'drop' && i.id !== 'loop') || count >= 3),
+    ),
+    templateRef: chosen?.ref ?? 'none',
+    ideaId,
+  }
 }
 
 export const selectedPreset = (c: CreativeChoices) =>
@@ -101,6 +150,13 @@ export const selectedPreset = (c: CreativeChoices) =>
 /** Send only structural cues to the ranker. Pack copy never becomes an instruction. */
 export function rankBrief(vibe: string, t?: TemplatePreset): string {
   if (!t || t.slots.length < 2) return vibe
+  const format = [t.name, ...t.tags].join(' ').toLowerCase()
+  if (/then.and.now|before.and.after/.test(format))
+    return (vibe + ', preserve chronology, setup then visual transformation').slice(0, 80)
+  if (/reaction|skit/.test(format))
+    return (vibe + ', establish the setup, cut to response, hold the reaction').slice(0, 80)
+  if (/recap|photo.dump/.test(format))
+    return (vibe + ', lead with a highlight, alternate detail and action, end wide').slice(0, 80)
   const ds = t.slots.map((s) => s.duration)
   const avg = ds.reduce((sum, d) => sum + d, 0) / ds.length
   const opening = ds[0]! < avg ? 'quick hook' : 'establish scene'
@@ -108,6 +164,22 @@ export function rankBrief(vibe: string, t?: TemplatePreset): string {
   return `${vibe}, ${ds.length} shots, ${opening}, ${finish}`.slice(0, 80)
 }
 
+function shotWeight(id: string, index: number, x: number): number {
+  switch (id) {
+    case 'wrap':
+      return x === 1 ? 1.15 : index === 0 ? 0.82 : 1
+    case 'loop':
+      return index === 0 || x === 1 ? 0.88 : 1 + 0.28 * Math.sin(2 * Math.PI * x)
+    case 'drop':
+      return x < 0.55 ? 1.2 - x : x < 0.78 ? 1.65 : 0.85
+    case 'reveal':
+      return x === 1 ? 2.4 : 1.15 - 0.65 * x
+    case 'rush':
+      return index === 0 ? 0.72 : 1.85 - 1.4 * x
+    default:
+      return x === 1 ? 1.35 : index % 2 ? 0.65 : 1.25
+  }
+}
 type Moment = AutoEditPlan['moments'][number]
 
 /** Always work from the ranked take, so switching back restores the original order. */
@@ -122,8 +194,16 @@ export function shapeVariant(
   const preset = selectedPreset(c)
   if (preset) creative.template = preset
   else delete creative.template
-  const moments = [...original]
   const id = c.ideaId
+  delete creative.revealAt
+  delete creative.wrapOpening
+  if (id === 'wrap') creative.wrapOpening = true
+  const directed = id === 'loop' || id === 'drop' || id === 'wrap'
+  const moments = directed
+    ? sequence(original, c.frames ?? {}, assets, id === 'drop')
+    : [...original]
+  if (id === 'drop' && moments.length >= 3)
+    creative.revealAt = Math.min(moments.length - 2, Math.round((moments.length - 1) * 0.6))
   if (id !== 'story' && moments.length > 1) {
     const strength = (m: Moment) => m.score ?? assets[m.assetId]?.subject?.confidence ?? 0
     const area = (m: Moment) => {
@@ -134,7 +214,7 @@ export function shapeVariant(
       const sorted = moments.toSorted((a, b) => area(a) - area(b))
       for (let i = 0; i < sorted.length; i++)
         moments[i] = sorted[i % 2 === 0 ? i / 2 : sorted.length - (i + 1) / 2]!
-    } else {
+    } else if (!directed) {
       const best = moments.reduce((a, b) => (strength(b) > strength(a) ? b : a))
       moments.splice(moments.indexOf(best), 1)
       if (id === 'rush') moments.unshift(best)
@@ -145,25 +225,23 @@ export function shapeVariant(
       preset && preset.slots.length > 1
         ? preset.slots
         : Array.from({ length: moments.length }, () => ({ duration: 1_000_000 }))
+    const mean = base.reduce((n, s) => n + s.duration, 0) / base.length
     creative.template = {
       ...creative.template,
       slots: base.map((slot, i) => {
         const x = i / (base.length - 1)
-        const weight =
-          id === 'reveal'
-            ? x === 1
-              ? 2.4
-              : 1.15 - 0.65 * x
-            : id === 'rush'
-              ? i === 0
-                ? 0.72
-                : 1.85 - 1.4 * x
-              : x === 1
-                ? 1.35
-                : i % 2
-                  ? 0.65
-                  : 1.25
-        return { ...slot, duration: Math.max(1, Math.round(slot.duration * weight)) }
+        const weight = shotWeight(id, i, x)
+        return {
+          ...slot,
+          duration: Math.max(
+            1,
+            Math.round(
+              (directed
+                ? mean * Math.sqrt(Math.min(1.85, Math.max(0.3, slot.duration / mean)))
+                : slot.duration) * weight,
+            ),
+          ),
+        }
       }),
     }
   }

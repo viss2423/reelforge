@@ -67,6 +67,7 @@ import {
   shapeVariant,
   type CreativeChoices,
 } from './creative.ts'
+import type { Footage } from './visual.ts'
 import { suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
@@ -122,6 +123,7 @@ export interface AutoEditMusicOptions {
 }
 
 export interface AutoEditDeps {
+  sampleFilmstrips?: (media: Asset[], signal: AbortSignal) => Promise<Footage>
   music?: MusicPort
   trends?: TrendsPort
   /** One preview's worth of a trending song's beat. */
@@ -374,6 +376,15 @@ export const planAutoEdit = async (
   const speechAssets = videoAssets.filter((id) => assets[id]?.hasAudio !== false)
   const existingMusic = musicClips(p)[0]
 
+  const media = distinctSources(clips)
+    .map((c) => assets[c.assetId])
+    .filter((a): a is Asset => !!a)
+  const filmController = new AbortController()
+  const filmSignal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
+  const film =
+    media.length >= 3 && media.length <= 40 && deps.sampleFilmstrips
+      ? deps.sampleFilmstrips(media, filmSignal).catch(() => undefined)
+      : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
   const parts = [0, 0, 0]
   const sub = (k: number, label: string): FlowContext => ({
@@ -427,14 +438,7 @@ export const planAutoEdit = async (
   const transcripts = speech.results
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
   const seed = o.seed ?? hashSeed(p.id)
-  const choices = chooseCut(
-    o,
-    distinctSources(clips)
-      .map((c) => assets[c.assetId])
-      .filter((a): a is Asset => !!a),
-    seed,
-    o.song?.bpm ?? vibe.bpm,
-  )
+  const choices = chooseCut(o, media, seed, o.song?.bpm ?? vibe.bpm)
   const preset = selectedPreset(choices)
   if (o.templateRef && choices.templateRef !== o.templateRef) notes.push('template unavailable')
   let selectedSound: TrendingSound | undefined
@@ -568,7 +572,7 @@ export const planAutoEdit = async (
 
   // 3. Moments (+ hook copy).
   ctx.report(0.58, o.llm ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
-  // Photos say nothing to rank: they keep their order, and the host is not asked.
+  // The visual pass works from the photo sequence locally.
   const inOrder = (): Highlights => ({
     ranker: 'heuristic',
     variants: [
@@ -673,6 +677,36 @@ export const planAutoEdit = async (
     ...v,
     moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
   }))
+  if (
+    film &&
+    !hasSpeech &&
+    !Object.values(transcripts).some((words) => words.some((w) => !w.filler))
+  ) {
+    // Do not stall the preview behind an unfinished filmstrip.
+    const samples = await Promise.race([
+      film,
+      new Promise<undefined>((resolve) => setTimeout(resolve, 180)),
+    ])
+    filmController.abort()
+    if (samples && Object.keys(samples).length >= Math.max(2, Math.ceil(media.length * 0.65))) {
+      choices.frames = samples
+      if (
+        !o.templateRef &&
+        preset &&
+        media.length >= 3 &&
+        !o.trendHook &&
+        !o.topic?.match(/before|after|chronolog|tutorial|step|order/i)
+      ) {
+        const hint = [preset.name, ...preset.tags].join(' ')
+        if (!/recipe|tutorial|then.and.now|before|after|step.by.step|skit|reaction/i.test(hint)) {
+          choices.ideaId =
+            energy?.length && music?.beatSync !== false && !/loop|match.cut/i.test(hint)
+              ? 'drop'
+              : 'loop'
+        }
+      }
+    }
+  }
   const planned = (copy: Copy | undefined): AutoEditVariant[] => {
     const hookText =
       o.trendHook?.trim().slice(0, 100) ||

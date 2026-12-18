@@ -8,7 +8,9 @@ import {
   Music,
   SlidersHorizontal,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { api } from '@/api/index.ts'
+import { shapeVariant } from '../panels/ai/autoedit/creative.ts'
 import { usePacks } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
@@ -109,6 +111,14 @@ function RemixSheet({
   const move = (by: number) =>
     setTemplate(templates[(selected + by + templates.length) % templates.length]!.ref)
   const idea = choices.ideas.find((i) => i.id === ideaId)
+  const preview = useMemo(() => {
+    const v = session.result.variants[session.active]
+    if (!v) return []
+    const plan = shapeVariant(v, { ...choices, ideaId, templateRef }, session.result.assets).plan
+    const shots = plan.moments.map((m) => m.assetId)
+    if (plan.creative?.wrapOpening && shots.length) shots.push(shots[0]!)
+    return shots
+  }, [session, choices, ideaId, templateRef])
   const running = useAiTask('autoedit')?.status === 'running'
   const edited = useEditor((s) => s.history.undoLabel !== AUTO_EDIT_LABEL || !!s.transaction)
   const locked = running || edited
@@ -230,6 +240,30 @@ function RemixSheet({
                 />
                 {i.name}
               </button>
+            ))}
+          </div>
+          <div
+            className="mt-3 flex gap-0.5 overflow-x-auto rounded-lg bg-surface-2"
+            data-testid="remix-order"
+            aria-label="Planned shot order"
+            role="list"
+          >
+            {preview.map((assetId, index) => (
+              <div
+                key={assetId + '-' + index}
+                role="listitem"
+                className="relative h-16 min-w-9 flex-1 overflow-hidden"
+              >
+                <img
+                  loading="lazy"
+                  className="size-full object-cover"
+                  src={api.posterUrl(assetId)}
+                  alt={session.result.assets[assetId]?.name ?? 'Shot ' + (index + 1)}
+                />
+                <span className="absolute bottom-0 left-0 rounded-tr bg-black/60 px-1 text-xs text-white">
+                  {index + 1}
+                </span>
+              </div>
             ))}
           </div>
           {idea && (

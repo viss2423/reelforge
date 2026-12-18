@@ -161,13 +161,16 @@ export class MusicService {
     const query: SourceQuery = {
       terms,
       tags: [...(q.genre ? [q.genre.toLowerCase()] : []), ...(profile?.tags.slice(0, 2) ?? [])],
-      limit: 20,
+      limit: Math.max(20, q.limit),
     }
     const { tracks, warnings } = await this.library.search(query, {
+      timeoutMs: 4500,
       ...(q.source ? { only: q.source } : {}),
       ...(signal ? { signal } : {}),
     })
-    const cached = q.source ? [] : await this.library.searchCached(tokens(terms))
+    const cached = (await this.library.searchCached(tokens(terms))).filter(
+      (t) => !q.source || t.source === q.source,
+    )
     let wire = await this.library.toWire(dedupeTracks([...tracks, ...cached]))
     if (q.bpmMin !== undefined || q.bpmMax !== undefined)
       wire = wire.filter(
@@ -235,7 +238,7 @@ export class MusicService {
         )
       let ready = await on(mood || r.vibe || genre ? tokens(terms) : [])
       // No song here is in the style of the sound: the nearest one that is, not a long search.
-      if (!ready.length && r.sound) ready = await on([])
+      if (!ready.length && (mood || r.vibe || genre)) ready = await on([])
       // One heard lately is better than a minute of searching.
       const unheard = fresh(ready)
       if (unheard.length) ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
@@ -275,7 +278,7 @@ export class MusicService {
         bpm: r.targetBpm ?? (r.sound?.bpm || undefined),
         limit: 20,
       },
-      opts.signal ? { signal: opts.signal } : {},
+      { ...(opts.signal ? { signal: opts.signal } : {}), ...(r.fast ? { timeoutMs: 2200 } : {}) },
     )
     const cached = await this.library.searchCached(tokens(terms))
     let ranked = rankTracks(
@@ -355,6 +358,18 @@ export class MusicService {
       r.analyze > 0
         ? [...ranked.filter((t) => t.analyzed), ...ranked.filter((t) => !t.analyzed)]
         : ranked
+    // On a cold host each provider may have several tracks behind the same
+    // unavailable CDN. Give Auto Edit independent alternatives before importing.
+    if (r.fast) {
+      const sources = new Set<string>()
+      const first = order.filter((t) => {
+        if (sources.has(t.source)) return false
+        sources.add(t.source)
+        return true
+      })
+      const rest = order.filter((t) => !first.includes(t))
+      order.splice(0, order.length, ...first, ...rest)
+    }
     const out = await Promise.all(
       order.slice(0, r.limit).map(async (t) => {
         const section = await this.#section(t.id, r.duration)
@@ -444,6 +459,7 @@ export class MusicService {
         downbeats: analysis.downbeats,
       },
     }
+    opts.signal?.throwIfAborted()
     await mkdir(assetDir(ctx.paths, asset.id), { recursive: true })
     await copyFile(file, assetFile(ctx.paths, asset, 'original'))
     ctx.store.putAsset(asset)

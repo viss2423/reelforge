@@ -53,6 +53,7 @@ import {
 } from './textfit.ts'
 import { insertMusicClip, reelLength } from './music.ts'
 import { musicEndFade } from './musicgrid.ts'
+import { scaleClipContent, subClip } from './slice.ts'
 import { normalizeMainTrack } from './main.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
 import {
@@ -102,6 +103,9 @@ export interface AutoEditCreative {
     }[]
     musicHint?: { bpm?: number | undefined } | undefined
   }
+  /** Index of the reveal that should land on the music's strongest rise. */
+  revealAt?: number
+  wrapOpening?: boolean
   /** Wanted reel length (default 30 s); the ending snaps to a phrase near it. */
   target?: Us
   /** Energy 0..1 per entry of `music.beats` (e.g. from the waveform), else a typical arc. */
@@ -456,6 +460,9 @@ export function assembleAutoEdit(
     // A song the creator adds when posting: its beat sets the cuts, the reel has no file of it.
     timeline = {
       beats: music.beats.filter((t) => t > 0),
+      ...(creative?.energy?.length === music.beats.length
+        ? { energy: creative.energy.filter((_, i) => music.beats![i]! > 0) }
+        : {}),
       downbeats: [...(music.downbeats ?? [])],
     }
   }
@@ -495,7 +502,18 @@ export function assembleAutoEdit(
       bpm && bpm >= 40 && bpm <= 240 ? { bpm, phraseBars: style.phraseBars } : style,
     )
     if (!speech) {
-      const r = planCreative(p, clips, grid, style, rng, assets, momentOf, target, slots)
+      const r = planCreative(
+        p,
+        clips,
+        grid,
+        style,
+        rng,
+        assets,
+        momentOf,
+        target,
+        slots,
+        creative.revealAt,
+      )
       ending = r.ending
       beatSynced = !grid.synthetic
       beatUnit = 'beat'
@@ -572,6 +590,7 @@ export function assembleAutoEdit(
       generated,
       !!template,
     )
+    if (creative.wrapOpening && !speech) wrapOpening(p, grid)
     if (!template) addHits(p, style, creative.effects ?? {}, hero, drop)
   }
 
@@ -780,6 +799,34 @@ const sourceLeft = (c: MediaClip, assets: Readonly<Record<string, Asset>>): Us |
   return Math.max(0, Math.floor((total - c.in) / c.speed))
 }
 
+/** Split one continuous photo move across playback's end and start.
+ * Leave existing cuts on their beats and preserve the last source. */
+function wrapOpening(p: Project, g: MusicGrid) {
+  const main = mainTrack(p)
+  const layout = mainTrackLayout(p)
+  const first = layout[0]?.clip
+  const end = layout.at(-1)
+  if (layout.length < 3 || first?.type !== 'image' || !end || end.clip.type !== 'image') return
+  const last = end.clip
+  const room = last.duration - end.overlap - Math.max(320_000, minClipDuration(p.settings.fps))
+  const beat = g.times.findLast(
+    (t) => t <= end.end - 250_000 && t >= end.end - Math.min(room, 900_000),
+  )
+  const tail = beat === undefined ? Math.min(room, Math.round(g.beat * 0.75)) : end.end - beat
+  if (tail < Math.max(180_000, minClipDuration(p.settings.fps))) return
+  const whole = clone(first)
+  scaleClipContent(whole, (whole.duration + tail) / whole.duration)
+  whole.duration += tail
+  main.clips[0] = subClip(whole, tail, whole.duration, { keepId: true, head: false, tail: true })
+  main.clips[main.clips.length - 1] = subClip(last, 0, last.duration - tail, {
+    keepId: true,
+    head: true,
+    tail: false,
+  })
+  main.clips.push(subClip(whole, 0, tail, { keepId: false, head: true, tail: false }))
+  normalizeMainTrack(p)
+}
+
 /** The strongest later moment (by score; else ~60 % through the reel). */
 const heroIndex = (
   clips: readonly MediaClip[],
@@ -833,6 +880,30 @@ function adaptSlots(input: Slots, count: number): Slots {
   })
 }
 
+/** Time the setup and release independently so the reveal actually hits the rise.
+ * Within each section preserve the original slot proportions. */
+function revealWeights(slots: Slots, grid: MusicGrid, target: Us, at?: number): number[] {
+  const weights = slots.map((s) => s.duration)
+  if (!at || at >= slots.length || grid.synthetic) return weights
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+  const lead = sum(weights.slice(0, at)),
+    tail = sum(weights.slice(at))
+  const goal = (target * lead) / (lead + tail)
+  let hit = goal,
+    best = 0.1
+  for (let i = 2; i < grid.times.length; i++) {
+    const t = grid.times[i]!
+    if (t < target * 0.28 || t > target * 0.8) continue
+    const delta = grid.energy[i]! - (grid.energy[i - 1]! + grid.energy[i - 2]!) / 2
+    const score = delta + (grid.bars.has(i) ? 0.08 : 0) - (0.3 * Math.abs(t - goal)) / target
+    if (score > best) {
+      best = score
+      hit = t
+    }
+  }
+  return weights.map((w, i) => w * (i < at ? hit / lead : (target - hit) / tail))
+}
+
 function planCreative(
   p: Project,
   shown: MediaClip[],
@@ -843,6 +914,7 @@ function planCreative(
   momentOf: Map<MediaClip, AutoEditMoment>,
   target: Us,
   slots?: Slots,
+  revealAt?: number,
 ): {
   ending: 'phrase' | 'bar' | 'beat'
   punched: MediaClip[]
@@ -851,7 +923,7 @@ function planCreative(
 } {
   const main = mainTrack(p)
   let clips = slots ? shown : withEncore(shown, style, target)
-  const heroAt = heroIndex(clips, momentOf)
+  const heroAt = revealAt ?? heroIndex(clips, momentOf)
   const ask = (list: readonly MediaClip[]): ShotRequest[] =>
     list.map((c, i) => {
       const left = sourceLeft(c, assets)
@@ -870,7 +942,7 @@ function planCreative(
   const minTotal = Math.min(target, photos * hold)
   let plan = slots
     ? planEveryShot(ask(clips), grid, target, {
-        durations: slots.map((s) => s.duration),
+        durations: revealWeights(slots, grid, target, revealAt),
         min: minClipDuration(p.settings.fps),
       })
     : planShots(ask(clips), grid, style, rng, { target, minTotal })

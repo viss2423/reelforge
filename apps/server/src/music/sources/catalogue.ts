@@ -12,7 +12,7 @@ import { MOODS, tokens } from '../types.ts'
 const REFRESH_MS = 12 * 3_600_000
 /** Longest a search waits for the first list ever. */
 const FIRST_MS = 8_000
-/** One artist never fills the list. */
+/** Multi-artist catalogues spread their first results across creators. */
 const PER_ARTIST = 3
 
 /** The words our moods are searched by, for a catalogue's own mood names. */
@@ -34,6 +34,7 @@ export const searchCatalogue = (
   tracks: readonly SourceTrack[],
   q: SourceQuery,
   now: number,
+  artistLimit = PER_ARTIST,
 ): SourceTrack[] => {
   const words = [...new Set([...tokens(q.terms), ...q.tags.map((t) => t.toLowerCase())])].filter(
     (w) => w !== 'background' && w !== 'music',
@@ -53,7 +54,7 @@ export const searchCatalogue = (
   const out: SourceTrack[] = []
   for (const { t } of scored) {
     const n = by.get(t.artist) ?? 0
-    if (n >= PER_ARTIST) continue
+    if (n >= artistLimit) continue
     by.set(t.artist, n + 1)
     out.push(t)
     if (out.length >= q.limit) break
@@ -76,6 +77,8 @@ export abstract class CatalogueSource implements MusicSource {
   #list: { at: number; tracks: SourceTrack[] } | undefined
   #read: Promise<void> | undefined
   #refreshing: Promise<void> | undefined
+
+  protected readonly artistLimit: number = PER_ARTIST
 
   constructor(o: CatalogueOptions) {
     this.#file = o.file
@@ -135,6 +138,7 @@ export abstract class CatalogueSource implements MusicSource {
         }),
       ])
     else if (this.#now() - this.#list.at > REFRESH_MS) void this.refresh().catch(() => undefined)
-    return searchCatalogue(this.#list?.tracks ?? [], q, this.#now())
+    signal?.throwIfAborted()
+    return searchCatalogue(this.#list?.tracks ?? [], q, this.#now(), this.artistLimit)
   }
 }
