@@ -3,6 +3,9 @@
  * photo put in is in the reel, at the length asked for, however tight. The same from a song
  * picked in Trending, edited by AI and laid out in Pro.
  */
+import { writeFile } from 'node:fs/promises'
+import { probe, integratedLoudness, grayFrameAt } from './media.ts'
+import { execFileSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
 import { mainTrackLayout, Project, reelLength } from '@reelforge/core'
 import { expect, test } from './fixtures.ts'
@@ -243,4 +246,75 @@ test('My file on an unmatched chart song makes a real music bed in AI mode', asy
   expect(assets.find((a) => a.name === 'own-audio.m4a')?.id).toBe(
     (tracks[0] as { assetId: string }).assetId,
   )
+})
+
+test('A real reference video supplies cuts without entering the picture or soundtrack', async ({
+  pairedPage: page,
+}, info) => {
+  const buffer = execFileSync(process.env.FFMPEG ?? 'ffmpeg', [
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:s=160x256:r=30:d=1[a];color=white:s=160x256:r=30:d=3[b];color=black:s=160x256:r=30:d=1[c];[a][b][c]concat=n=3:v=1:a=0',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '1',
+    '-movflags',
+    'frag_keyframe+empty_moov',
+    '-f',
+    'mp4',
+    'pipe:1',
+  ])
+  await page.goto('/')
+  await page.getByTestId('auto-edit').click()
+  await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, 3))
+  await page.getByTestId('reference-toggle').click()
+  await page
+    .getByTestId('reference-file')
+    .setInputFiles({ name: 'editor-example.mp4', mimeType: 'video/mp4', buffer })
+  await expect(page.getByTestId('reference-ready')).toContainText('3 shots', { timeout: 60000 })
+  await page.getByRole('button', { name: 'Save timing on device' }).click()
+  const p = await makeReel(page, { n: 3, seconds: 10, by: 'AI', picked: true, soundtrack: true })
+  const layout = mainTrackLayout(p)
+  expect(layout.map((e) => e.clip.type)).toEqual(['image', 'image', 'image'])
+  expect(layout[1]!.start / 1e6).toBeCloseTo(2, 0)
+  expect(layout[2]!.start / 1e6).toBeCloseTo(8, 0)
+  const audio = p.tracks.flatMap((t) =>
+    t.clips.filter((c) => c.type === 'audio' && c.role === 'music'),
+  )
+  expect(audio).toHaveLength(1)
+  await page.getByTestId('autoedit-remix').click()
+  const sheet = page.getByTestId('remix-sheet')
+  await expect(sheet.getByTestId('remix-template').locator('option:checked')).toContainText(
+    'editor-example',
+  )
+  await sheet.getByTestId('reference-toggle').click()
+  await expect(sheet.getByRole('button', { name: 'editor-example · 3 shots' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByTestId('export-open').click()
+  await page.getByRole('button', { name: 'Advanced', expanded: false }).click()
+  await page.getByRole('radiogroup', { name: 'Resolution' }).getByText('720p').click()
+  await page
+    .getByRole('radiogroup', { name: 'Encoder' })
+    .getByRole('radio', { name: 'CPU' })
+    .click()
+  await page.getByTestId('export-start').click()
+  await expect(page.getByTestId('export-done')).toBeVisible({ timeout: 120000 })
+  const href = await page.getByTestId('export-download').getAttribute('href')
+  const response = await page.request.get(href!)
+  expect(response.status()).toBe(200)
+  const mp4 = info.outputPath('reference.mp4')
+  await writeFile(mp4, await response.body())
+  const meta = await probe(mp4)
+  expect(meta.video).toMatchObject({ width: 720, height: 1280, codec: 'h264' })
+  expect(meta.audio?.codec).toBe('aac')
+  expect(meta.duration).toBeCloseTo(10, 1)
+  expect(await integratedLoudness(mp4)).toBeGreaterThan(-35)
+  const frames = await Promise.all([1, 5, 9].map((t) => grayFrameAt(mp4, t, 720, 1280)))
+  const means = frames.map((f) => f.data.reduce((sum, v) => sum + v, 0) / f.data.length)
+  expect(means.every((mean) => mean > 12 && mean < 242)).toBe(true)
+  expect(Math.max(...means) - Math.min(...means)).toBeGreaterThan(10)
 })

@@ -14,7 +14,7 @@
  * Worker would add a VideoFrame transfer per frame and a second copy of the sample tables
  * for no measurable gain.
  */
-import { frameRankAt, type Mp4Track, type SampleTable } from './mp4.ts'
+import { frameRankAt, keyframeBefore, type Mp4Track, type SampleTable } from './mp4.ts'
 import { planDecode, type DecodePlan, type DecodeRun } from './decodePlan.ts'
 import { SampleFetcher } from './prefetch.ts'
 import type { MediaFile } from './mediaFile.ts'
@@ -117,7 +117,14 @@ export class WebCodecsSource implements PixelSource {
   }
 
   want(t: number, playing: boolean, rate: number): void {
-    if (t !== this.#wantT) this.#waiter?.resolve()
+    if (t !== this.#wantT) {
+      this.#waiter?.resolve()
+      const s = this.#samples
+      if (!playing && s && this.#pumping) {
+        const target = s.presentation[frameRankAt(s, t)]!
+        this.#fetcher?.supersede(keyframeBefore(s, target), target)
+      }
+    }
     this.#wantT = t
     this.#playing = playing
     this.#rate = rate
@@ -205,7 +212,11 @@ export class WebCodecsSource implements PixelSource {
       try {
         do {
           this.#again = false
-          await this.#step()
+          try {
+            await this.#step()
+          } catch (e) {
+            if (!this.#again || !(e instanceof DOMException && e.name === 'AbortError')) throw e
+          }
         } while (this.#again && !this.#closed)
       } catch (e) {
         if (!this.#closed && !(e instanceof DOMException && e.name === 'AbortError')) this.#fail(e)

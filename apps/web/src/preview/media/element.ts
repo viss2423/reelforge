@@ -84,7 +84,7 @@ export class ElementSource implements PixelSource {
     const forward = playing && rate > 0
     if (forward) {
       const drift = v.currentTime - target
-      if (Math.abs(drift) > RESEEK_S) v.currentTime = target
+      if (!v.seeking && Math.abs(drift) > RESEEK_S) v.currentTime = target
       // proportional correction, bounded so pitch-less video never visibly races
       v.playbackRate = Math.min(
         16,
@@ -99,7 +99,9 @@ export class ElementSource implements PixelSource {
 
   frame(t: number): FrameHandle | null {
     const v = this.#video
-    if (v.readyState < 2) return null
+    // During a seek currentTime already points to the destination even though
+    // the element may still expose pixels from the previous scene.
+    if (v.readyState < 2 || (v.seeking && this.#presented < 0)) return null
     const h = this.#handle
     if (this.#presented < 0 && v.currentTime !== this.#lastTime) {
       this.#lastTime = v.currentTime

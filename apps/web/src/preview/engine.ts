@@ -65,6 +65,8 @@ const PLAY_HORIZON_US = 1_000_000
 const PAUSE_HORIZON_US = 300_000
 /** Consecutive starved frames before playback stalls and emits 'waiting'. */
 const STALL_FRAMES = 8
+/** A nearby frame can bridge decoder jitter. A frame from an old seek cannot. */
+const MAX_VIDEO_DRIFT_US = 120_000
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
 /** Running AudioContexts can report a frozen clock when their output device is unavailable. */
@@ -317,7 +319,7 @@ class Engine implements PreviewEngine {
     return asset.thumbnails === 'ready' ? this.#opts.posterUrl(asset.id) : ''
   }
 
-  /** True when a clip's media is a video still waiting for its proxy (never stalls playback). */
+  /** Overlay videos may be skipped while their proxy is pending. */
   #waitingForProxy(clip: VisualClip): boolean {
     if (clip.type === 'sticker') return false
     const a = this.#assets[clip.assetId]
@@ -807,7 +809,7 @@ class Engine implements PreviewEngine {
       this.#pictureUnavailable = unavailable
       this.#emit('picture-status')
     }
-    this.#picturePending = !!(a || b)
+    this.#picturePending = unavailable || a === 'loading' || b === 'loading'
     if (this.#picturePending) {
       this.#complete = false
       this.stats.frameExact = false
@@ -842,7 +844,12 @@ class Engine implements PreviewEngine {
       plan.progress,
     )
     this.#text?.render(frameTime)
-    if (this.#playing && !this.#waiting) this.#audio?.schedule(t)
+    // A poster is useful immediately on import, but advancing the clock here
+    // would play a music bed over one static frame until proxy processing ends.
+    if (this.#playing && (a === 'poster' || b === 'poster')) {
+      this.#picturePending = true
+      this.#complete = false
+    } else if (this.#playing && !this.#waiting) this.#audio?.schedule(t)
     const s = this.stats
     s.framesComposited++
     if (this.#playing && !this.#waiting && !this.#complete) s.inexactFrames++
@@ -887,14 +894,19 @@ class Engine implements PreviewEngine {
     this.#subjectShown = true
   }
 
-  #pictureStatus(slot: Slot): 'loading' | 'unavailable' | undefined {
+  #pictureStatus(slot: Slot): 'loading' | 'unavailable' | 'poster' | undefined {
     const clip = slot.clip
     if (!clip || clip.type === 'sticker') return
     const asset = this.#assets[clip.assetId]
     if (clip.type === 'video' && asset?.kind !== 'image') {
       const src = this.#pool.get(clip)
       // A decoder can have dimensions long before its first usable frame.
-      if (src?.info && src.frame(sourceTimeAt(clip, slot.local))) return
+      const target = sourceTimeAt(clip, slot.local)
+      const frame = src?.info && src.frame(target)
+      if (frame) {
+        if (src?.kind === 'image') return 'poster'
+        if (frame.exact || Math.abs(frame.timestamp - target) <= MAX_VIDEO_DRIFT_US) return
+      }
       if (asset && !proxyPending(asset) && this.#pool.failed(clip)) return 'unavailable'
       return 'loading'
     }
