@@ -27,6 +27,8 @@ import { LengthPicker, MAX_SECONDS, MIN_SECONDS } from '@/components/LengthPicke
 import { toast } from '@/components/Toast.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { setEditorMode, type EditorMode } from '@/editor/mode.ts'
+import { ReferencePicker } from '@/editor/panels/ai/autoedit/ReferencePicker.tsx'
+import type { ReferenceTiming } from '@/editor/panels/ai/autoedit/reference.ts'
 import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { songName, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
@@ -71,6 +73,8 @@ export function AutoEditSheet({
 }) {
   const create = useCreateProject()
   const navigate = useNavigate()
+  const [reference, setReference] = useState<ReferenceTiming>()
+  const [reading, setReading] = useState(false)
   const [step, setStep] = useState<Step>(prefill?.clips?.length ? 2 : 1)
   const [clips, setClips] = useState<Array<File | Asset>>(prefill?.clips ?? [])
   const [library, setLibrary] = useState(false)
@@ -112,7 +116,7 @@ export function AutoEditSheet({
   }
 
   const start = async (): Promise<void> => {
-    if (!clips.length || importing || create.isPending) return
+    if (!clips.length || reading || importing || create.isPending) return
     setImporting(true)
     try {
       const audio = recording
@@ -123,7 +127,10 @@ export function AutoEditSheet({
         target,
         vibe,
         by,
-        ...(by === 'ai' && prefill?.templateRef ? { templateRef: prefill.templateRef } : {}),
+        ...(by === 'ai' && reference ? { reference } : {}),
+        ...(by === 'ai' && !reference && prefill?.templateRef
+          ? { templateRef: prefill.templateRef }
+          : {}),
         ...(by === 'ai' && trendHook.trim() ? { trendHook: trendHook.trim() } : {}),
         ...(song && !music ? { song: { ...song, use: songUse } } : {}),
         ...(topic.trim() ? { topic: topic.trim() } : {}),
@@ -166,7 +173,7 @@ export function AutoEditSheet({
           size="lg"
           block
           icon={n ? <Clapperboard size={18} strokeWidth={1.75} /> : undefined}
-          disabled={!n}
+          disabled={!n || reading}
           loading={importing || create.isPending}
           onClick={() => void start()}
           data-testid="autoedit-start"
@@ -178,7 +185,9 @@ export function AutoEditSheet({
       }
     >
       <div className="flex flex-col gap-5">
-        {prefill?.templateRef && <ChosenTemplate templateRef={prefill.templateRef} by={by} />}
+        {prefill?.templateRef && (!reference || by !== 'ai') && (
+          <ChosenTemplate templateRef={prefill.templateRef} by={by} />
+        )}
         {by === 'ai' && prefill?.trendHook && (
           <label className="flex flex-col gap-1 text-small font-medium">
             Opening line
@@ -277,6 +286,9 @@ export function AutoEditSheet({
                   : 'Every clip on the beat, then the timeline is yours.'}
               </p>
             </fieldset>
+            {by === 'ai' && (
+              <ReferencePicker value={reference} onChange={setReference} onBusy={setReading} />
+            )}
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-2 text-overline text-muted">Length</legend>
               <LengthPicker value={target} onChange={setTarget} />

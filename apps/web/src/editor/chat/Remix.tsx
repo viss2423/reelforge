@@ -10,7 +10,9 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api } from '@/api/index.ts'
-import { shapeVariant } from '../panels/ai/autoedit/creative.ts'
+import { ReferencePicker } from '../panels/ai/autoedit/ReferencePicker.tsx'
+import type { ReferenceTiming } from '../panels/ai/autoedit/reference.ts'
+import { shapeVariant, withReference } from '../panels/ai/autoedit/creative.ts'
 import { usePacks } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
@@ -94,10 +96,13 @@ function RemixSheet({
   choices: Choices
   onClose: () => void
 }) {
+  const [reference, setReference] = useState<ReferenceTiming>()
+  const [reading, setReading] = useState(false)
+  const catalog = useMemo(() => withReference(choices, reference), [choices, reference])
   const { music, musicChoices } = session.result
   const templates = [
     { ref: 'none', name: 'No template' },
-    ...choices.templates.filter((t) => t.ref !== 'none'),
+    ...catalog.templates.filter((t) => t.ref !== 'none'),
   ]
   const initial = choices.templateRef ?? 'none'
   const [templateRef, setTemplate] = useState(initial)
@@ -114,16 +119,16 @@ function RemixSheet({
   const preview = useMemo(() => {
     const v = session.result.variants[session.active]
     if (!v) return []
-    const plan = shapeVariant(v, { ...choices, ideaId, templateRef }, session.result.assets).plan
+    const plan = shapeVariant(v, { ...catalog, ideaId, templateRef }, session.result.assets).plan
     const shots = plan.moments.map((m) => m.assetId)
     if (plan.creative?.wrapOpening && shots.length) shots.push(shots[0]!)
     return shots
-  }, [session, choices, ideaId, templateRef])
+  }, [session, catalog, ideaId, templateRef])
   const running = useAiTask('autoedit')?.status === 'running'
   const edited = useEditor((s) => s.history.undoLabel !== AUTO_EDIT_LABEL || !!s.transaction)
   const locked = running || edited
   const apply = () => {
-    if (changed && !remixAutoEdit({ templateRef, ideaId })) return
+    if (changed && !remixAutoEdit({ templateRef, ideaId, reference })) return
     if (song) swapSong(song)
     onClose()
   }
@@ -150,7 +155,7 @@ function RemixSheet({
               className="flex-1"
               data-testid="remix-apply"
               onClick={apply}
-              disabled={locked || (!changed && !song)}
+              disabled={locked || reading || (!changed && !song)}
             >
               Apply remix
             </Button>
@@ -182,7 +187,7 @@ function RemixSheet({
         <section>
           <h3 className="mb-2 text-small font-semibold">Template</h3>
           <div className="flex items-center gap-2 rounded-xl border border-line py-2 pr-1 pl-2">
-            <TemplateSwatch preset={choices.templates.find((t) => t.ref === templateRef)?.preset} />
+            <TemplateSwatch preset={catalog.templates.find((t) => t.ref === templateRef)?.preset} />
             <label className="relative flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-md focus-within:ring-2 focus-within:ring-accent">
               <span className="min-w-0 flex-1 text-small font-medium [overflow-wrap:anywhere]">
                 {templates[selected]?.name}
@@ -219,7 +224,16 @@ function RemixSheet({
           </div>
         </section>
         <section>
-          <h3 className="mb-2 text-small font-semibold">Edit idea</h3>
+          <ReferencePicker
+            value={reference}
+            onBusy={setReading}
+            onChange={(t) => {
+              setReference(t)
+              setTemplate(withReference(choices, t).templateRef)
+              setIdea(t ? 'story' : choices.ideaId)
+            }}
+          />
+          <h3 className="mb-2 mt-4 text-small font-semibold">Edit idea</h3>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Edit idea">
             {choices.ideas.map((i) => (
               <button

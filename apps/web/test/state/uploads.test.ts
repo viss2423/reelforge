@@ -9,6 +9,7 @@ import {
   enqueueUploads,
   onAssetUploaded,
   resetUploadsForTests,
+  soundtrackFailure,
   retryUpload,
   uploadsStore,
   whenSettled,
@@ -132,6 +133,39 @@ describe('upload queue', () => {
     expect(tasks()).toEqual([])
   })
 
+  it('reports an uploaded soundtrack failure after dismissal and clears it on replacement', async () => {
+    const opts = {
+      projectId: 'p1',
+      addToTimeline: true,
+      soundtrack: { length: 5000000, start: 'start' as const },
+    }
+    const ids = enqueueUploads([makeAsset(), file('music.mp3')], opts)
+    expect(tasks()[0]?.soundtrack).toBeUndefined()
+    expect(tasks()[1]?.soundtrack).toEqual(opts.soundtrack)
+    up.calls[0]!.reject(new Error('File not supported'))
+    await tick()
+    expect(soundtrackFailure('p1')).toBe('File not supported')
+    expect(soundtrackFailure('other')).toBeUndefined()
+    dismissUpload(ids[1]!)
+    expect(soundtrackFailure('p1')).toBe('File not supported')
+    enqueueUploads([file('replacement.mp3')], opts)
+    expect(soundtrackFailure('p1')).toBeUndefined()
+  })
+  it('does not upload an in-flight soundtrack twice after a repeated retry', async () => {
+    const [id] = enqueueUploads([file('sound.mp3')], {
+      projectId: 'p1',
+      addToTimeline: true,
+      soundtrack: { start: 'drop', length: 10000000 },
+    })
+    up.calls[0]!.reject(new Error('Network lost'))
+    await tick()
+    retryUpload(id!)
+    retryUpload(id!)
+    expect(up.calls).toHaveLength(2)
+    up.calls[1]!.resolve(makeAsset({ kind: 'audio' }))
+    await tick()
+    expect(soundtrackFailure('p1')).toBeUndefined()
+  })
   it('whenSettled resolves once every task finished', async () => {
     const ids = enqueueUploads([file('a'), file('b')])
     const settled = whenSettled(ids)

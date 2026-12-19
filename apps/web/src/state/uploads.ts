@@ -32,8 +32,9 @@ export interface UploadTask {
   addToTimeline: boolean
   /** Chosen soundtrack in a new reel, positioned from timeline zero. */
   soundtrack?: { length: number; start: 'start' | 'drop' }
-  /** Set by the editor once the asset was placed on the timeline. */
+  /** Set by the editor once timeline placement has finished. */
   inserted: boolean
+  placementError?: string
   /** A failed upload that may work later (lost connection, host busy): retried when back online. */
   retryable?: boolean
 }
@@ -90,6 +91,7 @@ const run = async (id: string): Promise<void> => {
         if (!raf) raf = requestAnimationFrame(flush)
       },
     })
+    ctrl.signal.throwIfAborted()
     cancelAnimationFrame(raf)
     patch(id, { status: 'done', loaded: file.size, asset })
     files.delete(id)
@@ -138,7 +140,6 @@ export const enqueueUploads = (
         asset: file,
         ...(opts.projectId ? { projectId: opts.projectId } : {}),
         addToTimeline: opts.addToTimeline ?? false,
-        ...(opts.soundtrack ? { soundtrack: opts.soundtrack } : {}),
         inserted: false,
       })
       continue
@@ -155,9 +156,15 @@ export const enqueueUploads = (
       status: 'queued',
       ...(opts.projectId ? { projectId: opts.projectId } : {}),
       addToTimeline: opts.addToTimeline ?? false,
-      ...(opts.soundtrack ? { soundtrack: opts.soundtrack } : {}),
       inserted: false,
     })
+  }
+  // Home appends the chosen song after the visuals. Never treat a video
+  // with its own sound as the song just because they share an upload batch.
+  const last = tasks.at(-1)
+  if (opts.soundtrack && last) {
+    last.soundtrack = opts.soundtrack
+    if (last.projectId) dismissedSoundtracks.delete(last.projectId)
   }
   uploadsStore.setState((s) => ({ tasks: [...s.tasks, ...tasks] }))
   pump()
@@ -171,7 +178,8 @@ export const cancelUpload = (id: string): void => {
 }
 
 export const retryUpload = (id: string): void => {
-  if (!files.has(id)) return
+  const task = uploadsStore.getState().tasks.find((t) => t.id === id)
+  if (!files.has(id) || !task || (task.status !== 'cancelled' && task.status !== 'error')) return
   patch(id, { status: 'queued', error: undefined })
   pump()
 }
@@ -189,13 +197,36 @@ export const retryFailedUploads = (): void => {
 
 if (typeof window !== 'undefined') window.addEventListener('online', retryFailedUploads)
 
+// Dismissing an upload error while the other clips are pending must not
+// silently grant permission to substitute a different recording.
+const dismissedSoundtracks = new Map<string, string>()
+export const soundtrackFailure = (projectId: string): string | undefined => {
+  const t = uploadsStore
+    .getState()
+    .tasks.findLast((t) => t.projectId === projectId && t.addToTimeline && !!t.soundtrack)
+  if (!t) return dismissedSoundtracks.get(projectId)
+  if (t.status === 'cancelled') return 'Soundtrack upload cancelled'
+  if (t.status === 'error') return t.error || 'Soundtrack upload failed'
+  return t.placementError
+}
+
 /** Removes finished/cancelled/failed tasks from the list. */
 export const dismissUpload = (id: string): void => {
+  const task = uploadsStore.getState().tasks.find((t) => t.id === id)
+  if (task?.soundtrack && task.projectId) {
+    const error = soundtrackFailure(task.projectId)
+    if (error) {
+      dismissedSoundtracks.set(task.projectId, error)
+      if (dismissedSoundtracks.size > 32)
+        dismissedSoundtracks.delete(dismissedSoundtracks.keys().next().value!)
+    }
+  }
   files.delete(id)
   uploadsStore.setState((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }))
 }
 
-export const markInserted = (id: string): void => patch(id, { inserted: true })
+export const markInserted = (id: string, placementError?: string): void =>
+  patch(id, { inserted: true, ...(placementError ? { placementError } : {}) })
 
 /**
  * The asset to keep when an upload's reply arrives: `known`, if the host has reported on the
@@ -204,7 +235,7 @@ export const markInserted = (id: string): void => patch(id, { inserted: true })
  */
 export const afterUpload = (known: Asset | undefined, reply: Asset): Asset => {
   if (!known) return reply
-  const read = (a: Asset) => a.duration !== undefined || a.width !== undefined
+  const read = (a: Asset) => (a.duration ?? 0) > 0 || (a.kind === 'image' && a.width !== undefined)
   const waiting = (a: Asset) =>
     [a.proxy, a.thumbnails, a.waveform].filter((s) => s === 'pending').length
   return read(reply) === read(known)
@@ -248,6 +279,7 @@ export const useUploads = <T>(selector: (s: UploadsState) => T): T =>
 /** Test hook: clears all tasks and swaps the uploader. */
 export const resetUploadsForTests = (u?: Uploader): void => {
   for (const c of controllers.values()) c.abort()
+  dismissedSoundtracks.clear()
   files.clear()
   controllers.clear()
   uploadedListeners.clear()
