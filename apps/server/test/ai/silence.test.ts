@@ -99,6 +99,19 @@ describe('detectSilence', () => {
     ])
   })
 
+  it('recovers only the silent interior when soft speech makes the estimated noise floor too high', () => {
+    const l = levels([
+      [1_000_000, -16],
+      [350_000, -38],
+      [1_500_000, -95],
+      [350_000, -38],
+      [1_000_000, -16],
+    ])
+    const result = detectSilence(l, 4_200_000)
+    expect(result.thresholdDb).toBeGreaterThan(-38)
+    expect(result.ranges).toEqual([{ start: 1_450_000, end: 2_750_000 }])
+    expect(detectSilence(l, 4_200_000, { thresholdDb: -100 }).ranges).toEqual([])
+  })
   it('never cuts a quiet but moving passage (music)', () => {
     const l = levels([
       [4_000_000, -18],
