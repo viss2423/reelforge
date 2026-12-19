@@ -283,6 +283,11 @@ test.describe('full flow on real media', () => {
         return clips.length === 1 && clips[0]?.type === 'text' && !!clips[0].presetRef
       })
       expect(allClips(p, 'text')[0]).toMatchObject({ start: 0, presetRef: expect.any(String) })
+      // Leaving the default placeholder untouched discards the draft on close.
+      await page.getByRole('textbox', { name: 'Text', exact: true }).fill('First take')
+      await until(page, id, 'title saved', (q) =>
+        allClips(q, 'text').some((c) => c.type === 'text' && c.text === 'First take'),
+      )
       await deselect(page)
 
       const a = mainClips(p)[1]!
@@ -459,6 +464,7 @@ test.describe('full flow on real media', () => {
         const speech = spansOf(final, assetIds.speech)
         const overSpeech = (t: number) =>
           speech.some((e) => t > e.start + 0.25 * US && t < e.end - 0.25 * US)
+        expect(allClips(final, 'text')).toMatchObject([{ text: 'First take' }])
         const textClip = allClips(final, 'text')[0]!
         const inText = (t: number) => t >= textClip.start && t < end(textClip)
         // A caption word over the black speech picture, clear of the text clip.

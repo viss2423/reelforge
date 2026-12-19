@@ -21,7 +21,7 @@ import { usePacks, useSystem } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { sleep } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
-import { uploadsStore } from '@/state/uploads.ts'
+import { uploadsStore, soundtrackFailure } from '@/state/uploads.ts'
 import type { EditorMode } from '../../../mode.ts'
 import { soundPreviewStore } from '../../../soundPreview.ts'
 import { mainMediaClips } from '../../model/draft.ts'
@@ -38,7 +38,7 @@ import {
   type TargetSeconds,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
-import { shapeVariant } from './creative.ts'
+import { shapeVariant, withReference } from './creative.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
 import { layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
@@ -80,7 +80,7 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
 
 /** Rebuild from the original take, keeping the current song, beat analysis and seed. */
 export function remixAutoEdit(
-  change: { templateRef?: string; ideaId?: string },
+  change: { templateRef?: string; ideaId?: string; reference?: AutoEditOptions['reference'] },
   store: EditorStoreApi = editorStore,
 ): boolean {
   const s = autoEditSessions.getState().session
@@ -94,7 +94,8 @@ export function remixAutoEdit(
     history.undoLabel !== AUTO_EDIT_LABEL
   )
     return false
-  const choices = { ...before, ...change }
+  const { reference, ...selection } = change
+  const choices = { ...withReference(before, reference), ...selection }
   if (
     !choices.ideas.some((i) => i.id === choices.ideaId) ||
     (choices.templateRef !== 'none' &&
@@ -373,6 +374,7 @@ export const startProReel = (
 export interface PendingAutoEdit {
   target: TargetSeconds
   vibe: string
+  reference?: AutoEditOptions['reference']
   templateRef?: string
   trendHook?: string
   topic?: string
@@ -416,9 +418,16 @@ export const useAutoEditLauncher = (projectId: string): void => {
       const o = pending.get(projectId)
       if (!o || !uploadsLanded(projectId, editorStore.getState().project)) return
       pending.delete(projectId)
-      if (o.by === 'pro') return startProReel(o)
+      const failure = soundtrackFailure(projectId)
+      if (failure)
+        toast.error(
+          'Your soundtrack could not be added',
+          failure + '. The picture will be edited without replacement music.',
+        )
+      if (o.by === 'pro') return startProReel(o, failure ? {} : autoEditDeps)
       startAutoEdit({
         ...o,
+        ...(failure ? { autoMusic: false } : {}),
         language: spokenLanguage(editorStore.getState().project),
         llm,
         ...(packs ? { packs } : {}),

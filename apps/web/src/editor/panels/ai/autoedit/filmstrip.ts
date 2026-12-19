@@ -5,8 +5,11 @@ import { describeFrame, type Footage } from './visual.ts'
 
 /** Best effort, bounded preview reads in parallel with speech, music and rank.
  * No full video decoding and no requests for originals. */
-export async function sampleFilmstrips(media: Asset[], signal: AbortSignal): Promise<Footage> {
-  const out: Footage = {}
+export async function sampleFilmstrips(
+  media: Asset[],
+  signal: AbortSignal,
+  out: Footage = {},
+): Promise<Footage> {
   if (typeof createImageBitmap !== 'function') return out
   const remaining = media.slice(0, 40)
   async function worker() {
@@ -18,7 +21,7 @@ export async function sampleFilmstrips(media: Asset[], signal: AbortSignal): Pro
       const a = remaining.shift()!
       if (a.thumbnails === 'failed') continue
       try {
-        const [res, index] = await Promise.all([
+        const [sprite, index] = await Promise.all([
           fetch(api.thumbsUrl(a.id), { signal, credentials: 'include' }),
           a.kind === 'image'
             ? undefined
@@ -28,6 +31,11 @@ export async function sampleFilmstrips(media: Asset[], signal: AbortSignal): Pro
                 { signal },
               ),
         ])
+        // Fresh uploads can have a poster before the filmstrip has landed.
+        const res =
+          !sprite.ok && a.kind === 'image' && a.thumbnails === 'pending'
+            ? await fetch(api.posterUrl(a.id), { signal, credentials: 'include' })
+            : sprite
         if (!res.ok) continue
         const bitmap = await createImageBitmap(await res.blob())
         try {

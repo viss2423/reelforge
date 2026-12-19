@@ -1,5 +1,6 @@
 import { hashSeed, type Asset, type AutoEditPlan, type TemplatePreset } from '@reelforge/core'
 import { sequence, type Footage } from './visual.ts'
+import { referenceTemplate, type ReferenceTiming } from './reference.ts'
 import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
 import type { AutoEditOptions, AutoEditVariant } from './flow.ts'
 
@@ -141,6 +142,20 @@ export function chooseCut(
     ),
     templateRef: chosen?.ref ?? 'none',
     ideaId,
+  }
+}
+
+export function withReference(
+  choices: CreativeChoices,
+  reference?: ReferenceTiming,
+): CreativeChoices {
+  if (!reference) return choices
+  const entry = referenceTemplate(reference)
+  return {
+    ...choices,
+    templateRef: entry.ref,
+    ideaId: 'story',
+    templates: [entry, ...choices.templates.filter((t) => t.ref !== entry.ref)],
   }
 }
 
