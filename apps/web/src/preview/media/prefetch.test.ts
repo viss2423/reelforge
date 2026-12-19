@@ -81,6 +81,36 @@ describe('windowEnd', () => {
 })
 
 describe('SampleFetcher', () => {
+  it('keeps useful in-flight bytes but cancels a request on a distant seek', async () => {
+    const { s, src, f } = setup()
+    const pending = f.bytes(0, false)
+    f.supersede(0, 14)
+    expect(src.reads[0]!.aborted()).toBe(false)
+    f.supersede(120, 130)
+    expect(src.reads[0]!.aborted()).toBe(true)
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect((await f.bytes(120, false))[0]).toBe(s.offset[120]! & 0xff)
+  })
+
+  it('does not retry a promoted read-ahead after a distant seek', async () => {
+    const { src, f } = setup()
+    await f.bytes(0, true)
+    await f.bytes(40, true)
+    const pending = f.bytes(60, true)
+    f.supersede(600, 601)
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(src.reads).toHaveLength(2)
+    expect(src.reads[1]!.aborted()).toBe(true)
+  })
+
+  it('cancels a foreground read on close', async () => {
+    const { src, f } = setup()
+    const pending = f.bytes(0, false)
+    f.close()
+    expect(src.reads[0]!.aborted()).toBe(true)
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('returns the exact bytes of each sample', async () => {
     const { s, f } = setup()
     for (const i of [0, 5, 61, 400]) {

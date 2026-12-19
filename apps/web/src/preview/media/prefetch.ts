@@ -75,6 +75,7 @@ export class SampleFetcher {
   readonly #now: () => number
   #cur: Window | undefined
   #next: Pending | undefined
+  #reading: Pending | undefined
   #windowUs = START_WINDOW_US
   #closed = false
 
@@ -95,15 +96,35 @@ export class SampleFetcher {
     return this.#windowUs
   }
 
+  /** Abandon only a foreground read that cannot help decode the new seek. */
+  supersede(first: number, target: number): void {
+    const current = this.#reading
+    if (current && (current.first > target || current.last < first)) current.ctl.abort()
+  }
+
+  async #read(pending: Pending): Promise<Window | undefined> {
+    this.#reading = pending
+    try {
+      const w = await pending.promise
+      // A promoted prefetch suppresses errors for retry. An obsolete one should
+      // instead return control to the decoder so it plans the latest seek.
+      pending.ctl.signal.throwIfAborted()
+      return w
+    } finally {
+      if (this.#reading === pending) this.#reading = undefined
+    }
+  }
+
   /** Bytes of decode-index `i`. `playing` enables read-ahead of the following window. */
   async bytes(i: number, playing: boolean): Promise<Uint8Array> {
+    if (this.#closed) throw new DOMException('closed', 'AbortError')
     const s = this.#s
     let w = this.#cur
     if (!w || i < w.first || i > w.last) {
       const n = this.#next
       if (n && i >= n.first && i <= n.last) {
         this.#next = undefined
-        w = await n.promise
+        w = await this.#read(n)
       } else {
         w = undefined
       }
@@ -111,7 +132,9 @@ export class SampleFetcher {
         // a seek (or a failed read-ahead): drop the read-ahead, fetch from i
         this.#cancelNext()
         const us = playing ? this.#windowUs : MIN_WINDOW_US
-        w = await this.#fetch(i, windowEnd(s, i, us, MAX_WINDOW_BYTES), undefined)
+        const last = windowEnd(s, i, us, MAX_WINDOW_BYTES)
+        const ctl = new AbortController()
+        w = await this.#read({ first: i, last, ctl, promise: this.#fetch(i, last, ctl.signal) })
         if (!w) throw new DOMException('closed', 'AbortError')
       }
       this.#cur = w
@@ -135,7 +158,7 @@ export class SampleFetcher {
     this.#next = undefined
   }
 
-  async #fetch(first: number, last: number, signal: AbortSignal | undefined): Promise<Window> {
+  async #fetch(first: number, last: number, signal: AbortSignal): Promise<Window> {
     const s = this.#s
     let start = Number.POSITIVE_INFINITY
     let end = 0
@@ -148,6 +171,7 @@ export class SampleFetcher {
     const t0 = this.#now()
     const data = await this.#src.read(start, end - start, signal)
     if (this.#closed) throw new DOMException('closed', 'AbortError')
+    signal.throwIfAborted()
     this.#stats.bytesFetched += data.byteLength
     this.#stats.requests = (this.#stats.requests ?? 0) + 1
     this.#adapt(this.#now() - t0, s.dts[last]! + s.duration[last]! - s.dts[first]!)
@@ -164,6 +188,7 @@ export class SampleFetcher {
 
   close(): void {
     this.#closed = true
+    this.#reading?.ctl.abort()
     this.#cancelNext()
     this.#cur = undefined
   }
