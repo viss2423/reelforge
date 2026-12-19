@@ -144,38 +144,39 @@ export const detectSilence = (
   const minNoiseFrames = Math.round((opts.minNoise ?? 20_000) / FRAME_US)
   const n = levels.length
 
-  // Silent mask, then bridge short non-silent blips that sit between silent frames.
-  const silent = new Uint8Array(n)
-  for (let i = 0; i < n; i++) silent[i] = (levels[i] ?? 0) < thresholdDb ? 1 : 0
-  for (let i = 0; i < n;) {
-    if (silent[i]) {
-      i++
-      continue
-    }
-    let j = i
-    while (j < n && !silent[j]) j++
-    if (i > 0 && j < n && j - i <= minNoiseFrames) silent.fill(1, i, j)
-    i = j
-  }
-
   const ranges: Range[] = []
-  for (let i = 0; i < n;) {
-    if (!silent[i]) {
-      i++
-      continue
+  // A speech recording can contain digital silence. Those frames do not enter
+  // the noise-floor estimate, so soft consonants can look like room noise.
+  // If the candidate isn't steady, keep its edges and recheck only the very
+  // quiet interior. Never lower the bar for music or override a manual gate.
+  const scan = (from: number, until: number, threshold: number, checkNoise: boolean): void => {
+    let start = -1
+    let last = -1
+    const finish = () => {
+      if (start < 0) return
+      const end = last + 1
+      const a = start * FRAME_US
+      const b = end >= n ? durationUs : Math.min(durationUs, end * FRAME_US)
+      if (b - a >= minSilence) {
+        if (checkNoise && !isSteady(levels.subarray(start, end))) {
+          scan(start, end, Math.min(quiet, -60), false)
+        } else {
+          const lo = start === 0 ? 0 : a + (checkNoise ? tail : pad)
+          const hi = end >= n ? durationUs : b - pad
+          if (hi > lo) ranges.push({ start: Math.round(lo), end: Math.round(hi) })
+        }
+      }
+      start = -1
     }
-    let j = i
-    while (j < n && silent[j]) j++
-    const s = i * FRAME_US
-    const e = j >= n ? durationUs : Math.min(durationUs, j * FRAME_US)
-    if (e - s >= minSilence && (!noisy || isSteady(levels.subarray(i, j)))) {
-      // No breath is needed before the first or after the last sound of the file.
-      const start = i === 0 ? 0 : s + tail
-      const end = j >= n ? durationUs : e - pad
-      if (end > start) ranges.push({ start: Math.round(start), end: Math.round(end) })
+    for (let i = from; i < until; i++) {
+      if (levels[i]! < threshold) {
+        if (start < 0) start = i
+        last = i
+      } else if (start >= 0 && i - last > minNoiseFrames) finish()
     }
-    i = j
+    finish()
   }
+  scan(0, n, thresholdDb, noisy)
   return speechDb === undefined ? { ranges, thresholdDb } : { ranges, thresholdDb, speechDb }
 }
 

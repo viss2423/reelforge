@@ -62,11 +62,13 @@ import type { MusicPort, MusicTrack, TrendingSound, TrendsPort } from './ports.t
 import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
 import {
   chooseCut,
+  withReference,
   rankBrief,
   selectedPreset,
   shapeVariant,
   type CreativeChoices,
 } from './creative.ts'
+import { compatibleTempo, type ReferenceTiming } from './reference.ts'
 import type { Footage } from './visual.ts'
 import { suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
@@ -87,6 +89,7 @@ export type TargetSeconds = number
 export interface AutoEditOptions {
   target: TargetSeconds
   vibe: string
+  reference?: ReferenceTiming
   templateRef?: string
   trendHook?: string
   topic?: string
@@ -123,7 +126,7 @@ export interface AutoEditMusicOptions {
 }
 
 export interface AutoEditDeps {
-  sampleFilmstrips?: (media: Asset[], signal: AbortSignal) => Promise<Footage>
+  sampleFilmstrips?: (media: Asset[], signal: AbortSignal, partial: Footage) => Promise<Footage>
   music?: MusicPort
   trends?: TrendsPort
   /** One preview's worth of a trending song's beat. */
@@ -379,11 +382,12 @@ export const planAutoEdit = async (
   const media = distinctSources(clips)
     .map((c) => assets[c.assetId])
     .filter((a): a is Asset => !!a)
+  const partial: Footage = {}
   const filmController = new AbortController()
   const filmSignal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
   const film =
     media.length >= 3 && media.length <= 40 && deps.sampleFilmstrips
-      ? deps.sampleFilmstrips(media, filmSignal).catch(() => undefined)
+      ? deps.sampleFilmstrips(media, filmSignal, partial).catch(() => undefined)
       : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
   const parts = [0, 0, 0]
@@ -438,9 +442,14 @@ export const planAutoEdit = async (
   const transcripts = speech.results
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
   const seed = o.seed ?? hashSeed(p.id)
-  const choices = chooseCut(o, media, seed, o.song?.bpm ?? vibe.bpm)
+  const choices = withReference(chooseCut(o, media, seed, o.song?.bpm ?? vibe.bpm), o.reference)
   const preset = selectedPreset(choices)
-  if (o.templateRef && choices.templateRef !== o.templateRef) notes.push('template unavailable')
+  if (!o.reference && o.templateRef && choices.templateRef !== o.templateRef)
+    notes.push('template unavailable')
+  const tempo =
+    o.reference && o.music?.beatSync !== false && !hasSpeech
+      ? compatibleTempo(o.reference, o.target, vibe.bpm)
+      : undefined
   let selectedSound: TrendingSound | undefined
   // 2. Music: the user's track, else one from the library matched to the vibe. Found while the
   // moments and the words are chosen; neither depends on it.
@@ -486,7 +495,9 @@ export const planAutoEdit = async (
                 vibe,
                 mood: mo.mood,
                 song: o.song,
-                musicHint: preset?.musicHint,
+                musicHint: tempo
+                  ? { title: 'Any track at ~' + tempo + ' BPM', bpm: tempo }
+                  : preset?.musicHint,
                 trends: trendsP,
                 topic: o.topic,
                 onReference: (sound) => {
@@ -685,12 +696,12 @@ export const planAutoEdit = async (
     // Do not stall the preview behind an unfinished filmstrip.
     const samples = await Promise.race([
       film,
-      new Promise<undefined>((resolve) => setTimeout(resolve, 180)),
+      new Promise<Footage>((resolve) => setTimeout(() => resolve({ ...partial }), 180)),
     ])
-    filmController.abort()
     if (samples && Object.keys(samples).length >= Math.max(2, Math.ceil(media.length * 0.65))) {
       choices.frames = samples
       if (
+        !o.reference &&
         !o.templateRef &&
         preset &&
         media.length >= 3 &&
@@ -707,6 +718,8 @@ export const planAutoEdit = async (
       }
     }
   }
+  // Stop optional thumbnail work when the cut is ready, including speech.
+  filmController.abort()
   const planned = (copy: Copy | undefined): AutoEditVariant[] => {
     const hookText =
       o.trendHook?.trim().slice(0, 100) ||
