@@ -7,7 +7,7 @@ import { writeFile } from 'node:fs/promises'
 import { probe, integratedLoudness, grayFrameAt } from './media.ts'
 import { execFileSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
-import { mainTrackLayout, Project, reelLength } from '@reelforge/core'
+import { mainTrackLayout, PackManifest, Project, reelLength } from '@reelforge/core'
 import { expect, test } from './fixtures.ts'
 import { FLOW_MEDIA } from './env.ts'
 import { mp4Fixture } from './media-fixture.ts'
@@ -317,4 +317,64 @@ test('A real reference video supplies cuts without entering the picture or sound
   const means = frames.map((f) => f.data.reduce((sum, v) => sum + v, 0) / f.data.length)
   expect(means.every((mean) => mean > 12 && mean < 242)).toBe(true)
   expect(Math.max(...means) - Math.min(...means)).toBeGreaterThan(10)
+})
+
+test('Auto applies a social format and Try another changes the cut but keeps the song', async ({
+  pairedPage: page,
+}) => {
+  await page.route('**/api/packs', async (route) => {
+    const response = await route.fetch()
+    const data: { manifests: Record<string, { id: string }> } = await response.json()
+    const live = PackManifest.parse({
+      id: 'trending-live',
+      version: '1',
+      name: 'Live',
+      curatedAt: '2026-12-18',
+      templates: [
+        {
+          id: 'social-year',
+          name: 'Year in review',
+          trendScore: 91,
+          tags: ['instagram', 'cut-recap', 'year-in-review', 'photo-dump'],
+          slots: [2, 4, 2, 2, 4, 1, 1, 2, 4, 2, 2, 6].map((d) => ({ duration: d * 500000 })),
+        },
+        {
+          id: 'social-busy',
+          name: 'December really said',
+          trendScore: 98,
+          tags: ['instagram', 'cut-chaos', 'montage'],
+          slots: [6, 3, 2, 1, 1, 3, 2, 1, 1, 4].map((d) => ({ duration: d * 500000 })),
+        },
+      ],
+    })
+    await route.fulfill({
+      response,
+      json: {
+        ...data,
+        manifests: [live, ...Object.values(data.manifests).filter((m) => m.id !== live.id)],
+      },
+    })
+  })
+  await page.goto('/')
+  await page.getByTestId('auto-edit').click()
+  const p = await makeReel(page, { n: 7, seconds: 15, by: 'AI', soundtrack: true })
+  await expect(page.getByTestId('applied-format')).toContainText('Instagram · Year in review')
+  const bands = (q: Project) => q.tracks.filter((t) => t.kind === 'overlay').flatMap((t) => t.clips)
+  const song = (q: Project) =>
+    q.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === 'audio' ? [c.assetId] : [])))
+  expect(bands(p)).toHaveLength(2)
+  expect(song(p)).toHaveLength(1)
+  await page.getByRole('button', { name: 'Try another edit in this style' }).click()
+  await expect(page.getByTestId('applied-format')).toContainText('December really said')
+  const saved = async () =>
+    Project.parse(await (await page.request.get('/api/projects/' + p.id)).json())
+  await expect.poll(async () => bands(await saved()).length).toBe(0)
+  const next = await saved()
+  expect(song(next)).toEqual(song(p))
+  expect(mainTrackLayout(next).map((e) => e.start)).not.toEqual(
+    mainTrackLayout(p).map((e) => e.start),
+  )
+  expect(reelLength(next)).toBe(15e6)
+  await page.getByTestId('autoedit-remix').click()
+  await expect(page.getByTestId('remix-source')).toContainText('Instagram')
 })

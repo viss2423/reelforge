@@ -13,6 +13,7 @@ import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useEditorMode } from '../mode.ts'
 import { openReelChat } from './chat.ts'
+import { selectedPreset, trendSource } from '../panels/ai/autoedit/creative.ts'
 import { RemixButton } from './Remix.tsx'
 import { RemakeSheet } from './RemakeSheet.tsx'
 
@@ -73,6 +74,9 @@ export function AutoEditResultBar() {
   const session = useAutoEditSession(projectId)
   const [, force] = useState(0)
   if (!session || !projectId || dismissed.has(projectId)) return null
+  const choices = session.result.creativeChoices
+  const preset = choices && selectedPreset(choices)
+  const source = trendSource(preset)
   return (
     <div
       className="flex min-h-11 shrink-0 items-center gap-1 border-b border-line bg-surface py-1 pr-1.5 pl-3"
@@ -81,6 +85,11 @@ export function AutoEditResultBar() {
     >
       <CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />
       <span className="min-w-0 flex-1 truncate text-small font-medium">
+        {source && (
+          <span className="block truncate text-xs text-accent" data-testid="applied-format">
+            {source} · {preset?.name}
+          </span>
+        )}
         <span data-testid="autoedit-style">{vibeById(session.result.style).label}</span>
         <span className="max-md:sr-only"> edit is ready</span>
         {session.result.music && (

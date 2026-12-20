@@ -16,7 +16,12 @@
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { MusicMood, PackManifest, TemplatePreset, TrendSoundProfile } from '@reelforge/core'
+import {
+  type MusicMood,
+  PackManifest,
+  type TemplatePreset,
+  type TrendSoundProfile,
+} from '@reelforge/core'
 import type { JobDefinition, Logger } from '../contracts.ts'
 import type { JobQueue } from '../jobs/queue.ts'
 import { activeLocalDir, localPacksRoot, readLocalPack } from '../packs/local.ts'
@@ -39,6 +44,7 @@ import {
 import {
   fallbackIdea,
   llmGenerate,
+  matchesSocialTopic,
   microGenerate,
   reelIdeas,
   remixTemplates,
@@ -327,8 +333,18 @@ export class TrendsService {
   #diskLive: PackManifest | undefined
   #social: TemplatePreset[] = []
   #viewOfLive(signals: readonly TrendSignal[]): PackManifest | undefined {
-    const live = this.#diskLive
-    if (!live || !this.#o.config.enabled) return live
+    if (!this.#o.config.enabled) return this.#diskLive
+    // A new installation may have fresh signals before its first pack build.
+    // These timing-only templates require no generated files or model.
+    const live =
+      this.#diskLive ??
+      this.#o.packs.base.manifests.find((m) => m.id === LIVE_PACK) ??
+      PackManifest.parse({
+        id: LIVE_PACK,
+        name: 'Social formats',
+        version: '1',
+        curatedAt: this.#now().toISOString().slice(0, 10),
+      })
     const active = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.id))
     const taken = new Set(
       [...live.templates, ...live.textPresets, ...live.captionStyles].map((t) => t.id),
@@ -338,7 +354,9 @@ export class TrendsService {
       signals.filter((s) => s.sources.some((id) => active.has(id) && id.endsWith('-roundup'))),
       taken,
     )
-    return this.#social.length ? { ...live, templates: [...this.#social, ...live.templates] } : live
+    return this.#social.length
+      ? { ...live, templates: [...this.#social, ...live.templates] }
+      : this.#diskLive
   }
 
   /** Loads persisted state and the last live pack into the packs overlay. */
@@ -379,7 +397,7 @@ export class TrendsService {
     const manifest = dir ? await readLocalPack(dir, LIVE_PACK, this.#o.log) : undefined
     this.#diskLive = manifest
     const social: TrendSignal[] = this.#state.signals.filter((s) => !s.decaying)
-    if (manifest && this.#o.config.enabled) {
+    if (this.#o.config.enabled) {
       // Re-read cached roundup entries with the current parser, even when an
       // older release kept only format keywords. No network, model or publish.
       const now = this.#now()
@@ -1249,6 +1267,13 @@ export class TrendsService {
 
   /* ------------------------------------------------------------------ on-demand ideas */
 
+  // The social overlay is rebuilt on refresh or restart. Keep cached copy, but
+  // bind the card to the current edit for this exact topic when one is available.
+  #currentIdea(idea: ReelIdea): ReelIdea {
+    const item = this.#social.find((t) => matchesSocialTopic(t, idea.topic))
+    return item ? { ...idea, template: LIVE_PACK + '/' + item.id } : idea
+  }
+
   /** A reel idea for any topic (cached; LLM when available, else template-based). */
   async ideaFor(topic: string, signal: AbortSignal): Promise<ReelIdea> {
     const key = normalize(topic)
@@ -1256,7 +1281,7 @@ export class TrendsService {
     const llmOk = await this.#o.llm.available().catch(() => false)
     // A template-based idea is rewritten by the model once it can (written while it was off).
     // One stored before the `ai` flag may be the model's: it is kept, never silently redone.
-    if (cached && (cached.ai !== false || !llmOk)) return cached
+    if (cached && (cached.ai !== false || !llmOk)) return this.#currentIdea(cached)
     const snap = this.#o.packs.snapshot
     const templates = snap.manifests
       .flatMap((m) => m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })))
@@ -1498,7 +1523,9 @@ export class TrendsService {
       items: s.items
         .filter((i) => liveIds.has(i.ref))
         .map((i) => ({ ...i, fresh: fresh(i.createdAt) })),
-      ideas: s.ideas.filter((i) => activeIdeas.has(normalize(i.topic))),
+      ideas: s.ideas
+        .filter((i) => activeIdeas.has(normalize(i.topic)))
+        .map((i) => this.#currentIdea(i)),
       feedback: this.feedback(now),
       llm: s.llm,
       llmBudget: {

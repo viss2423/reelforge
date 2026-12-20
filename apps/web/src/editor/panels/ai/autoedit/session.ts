@@ -150,6 +150,15 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
     toast.error('You edited after Auto edit', 'Undo your changes first, or run Auto edit again.')
     return false
   }
+  // A new seed alone cannot change a prescribed template rhythm. Rotate
+  // through compatible formats, keeping the song, length and undo history.
+  const choices = s.result.creativeChoices
+  const options = choices?.alternatives
+  if (choices && choices.ideaId === 'story' && options && options.length > 1) {
+    const current = options.indexOf(choices.templateRef)
+    if (current >= 0)
+      return remixAutoEdit({ templateRef: options[(current + 1) % options.length]! }, store)
+  }
   const shown = editLook(project)
   store.getState().undo()
   const base = store.getState().project
