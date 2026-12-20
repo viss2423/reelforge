@@ -72,3 +72,11 @@ it('visits different camera shots before returning to unsampled portions of a st
   expect(order.slice(2, 5).map((s) => s.start / sec)).toEqual([3, 15, 27])
   expect(new Set(order).size).toBe(spans.length - 1)
 })
+
+it('uses detected camera takes even if the filmstrip has not arrived', async () => {
+  const source = { ...video, end: 32 * sec, scenes: [8, 12, 16, 20, 24, 28].map((s) => s * sec) }
+  const h = await computeHighlights({ sources: [source], target: 5 * sec, sample: async () => [] })
+  expect(h.variants[0]!.moments.map((m) => m.start / sec)).toEqual([0, 8, 12, 16])
+  const long = await computeHighlights({ sources: [source], target: 15 * sec })
+  expect(long.variants[0]!.moments.slice(0, 4).map((m) => m.start / sec)).toEqual([0, 8, 12, 16])
+})
