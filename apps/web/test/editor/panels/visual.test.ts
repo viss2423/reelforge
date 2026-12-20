@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { TemplatePreset } from '@reelforge/core'
 import { describeFrame, sequence } from '@/editor/panels/ai/autoedit/visual.ts'
-import { chooseCut } from '@/editor/panels/ai/autoedit/creative.ts'
+import { chooseCut, footageRoute, shapeVariant } from '@/editor/panels/ai/autoedit/creative.ts'
 import { packsFixture } from './helpers.ts'
 import { makeAsset } from '../../fixtures.ts'
 
@@ -57,4 +57,46 @@ it('keeps seasonal recipe noise out of unrelated footage but honors explicit sel
   expect(chooseCut({ ...opts, templateRef: 'trending-live/t0' }, media, 1, 100).templateRef).toBe(
     'trending-live/t0',
   )
+})
+
+it('only routes by visual context when a majority of distinct assets agree', () => {
+  const a = makeAsset({ id: 'one', sceneHint: 'city' })
+  const b = makeAsset({ id: 'two', sceneHint: 'landscape' })
+  const c = makeAsset({ id: 'three', sceneHint: 'sport' })
+  expect(footageRoute([a, a, c])).toBeUndefined()
+  expect(footageRoute([a, b, c])).toMatchObject({ mood: 'cinematic' })
+  expect(footageRoute([a, b, c, makeAsset({ id: 'four' })])).toBeUndefined()
+})
+it('bookends a travel cut with views while keeping a manual template and topic in charge', () => {
+  const packs = packsFixture()
+  const m = packs.manifests[0]!
+  m.id = 'trending-live'
+  m.templates = ['recap', 'travel'].map((tag) =>
+    TemplatePreset.parse({
+      id: 'social-' + tag,
+      name: tag,
+      tags: ['cut-' + tag, 'tiktok'],
+      trendScore: 90,
+      slots: [{ duration: 1e6 }, { duration: 2e6 }],
+    }),
+  )
+  const media = [
+    makeAsset({ id: 'one', sceneHint: 'food' }),
+    makeAsset({ id: 'two', sceneHint: 'landscape' }),
+    makeAsset({ id: 'three', sceneHint: 'city' }),
+  ]
+  const opts = { packs, target: 10, vibe: 'natural', llm: true, language: 'auto' }
+  const choices = chooseCut(opts, media, 1, 100)
+  expect(choices.templateRef).toBe('trending-live/social-travel')
+  const plan = {
+    moments: media.map((a) => ({ assetId: a.id, start: 0, end: 1e6 })),
+    creative: { style: 'natural' as const, seed: 1 },
+  }
+  const assets = Object.fromEntries(media.map((a) => [a.id, a]))
+  const result = shapeVariant({ id: 'a', label: 'cut', duration: 1e7, plan }, choices, assets)
+  expect(result.plan.moments.map((m) => m.assetId)).toEqual(['three', 'one', 'two'])
+  expect(chooseCut({ ...opts, topic: 'birthday' }, media, 1, 100).context).toBeUndefined()
+  expect(
+    chooseCut({ ...opts, templateRef: 'trending-live/social-recap' }, media, 1, 100).templateRef,
+  ).toBe('trending-live/social-recap')
 })

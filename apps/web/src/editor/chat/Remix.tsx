@@ -224,6 +224,11 @@ function RemixSheet({
               </div>
             )}
           </div>
+          {catalog.context && templateRef === catalog.templates[0]?.ref && (
+            <p className="mt-2 text-small text-muted" data-testid="remix-context">
+              Matched to your footage · {catalog.context.label}
+            </p>
+          )}
           {source && (
             <p className="mt-2 text-small leading-5 text-muted" data-testid="remix-source">
               <span className="font-medium text-fg">{source} · SocialPilot</span>{' '}

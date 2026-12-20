@@ -46,6 +46,18 @@ export const OBJECT_MODEL: PinnedFile = {
   description: 'D-FINE small (COCO) — person and object detector (Apache-2.0)',
 }
 
+/** TinyCLIP ViT-8M/16 + text 3M, YFCC15M (MIT). CPU-only scene routing. */
+export const SCENE_MODEL: PinnedFile = {
+  id: 'tinyclip-int8',
+  url:
+    HF +
+    '/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX/resolve/9463a9c508a344c837ffefe9d724f3827bf2dc79/onnx/model_quantized.onnx',
+  sha256: '10921310ddef06557ec1598d1260470a0a4db53f70ffe0deb60b946dcad6d27a',
+  size: 24281512,
+  dest: 'models/scene/tinyclip-int8.onnx',
+  description: 'TinyCLIP (MIT) — visual context for Auto edit',
+}
+
 export const SALIENCY_MODEL: PinnedFile = {
   id: 'u2netp',
   url: `${HF}/BritishWerewolf/U-2-Netp/resolve/7112208dbac3a3642496c8d54e2f0f9bb3dc1dc8/onnx/model.onnx`,
@@ -132,6 +144,7 @@ export const AI_MODELS: readonly PinnedFile[] = [
   BEAT_MODEL,
   BEAT_FILTERBANK,
   OBJECT_MODEL,
+  SCENE_MODEL,
   SALIENCY_MODEL,
   SHOT_MODEL,
   DENOISE_MODEL,

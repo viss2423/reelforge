@@ -367,3 +367,20 @@ End to end on a 60 s clip of Tears of Steel: fast mode 5.7 s
 realtime at 3 fps; 1.9 analysed frames/s), subject found in 50 % of samples, 15 group-framed
 samples, 78 centred (shots without a subject). Smart mode is therefore a deliberate "analyse
 once, ~1x realtime" job; use `mode: 'fast'` for a quick pass.
+
+## Visual context in Auto edit
+
+The optional [TinyCLIP ViT-8M/16](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX)
+model (MIT, 24.3 MB int8) runs locally on two CPU threads. Bootstrap verifies the pinned
+weights in `models/scene/tinyclip-int8.onnx`. For photos it reuses the subject detector's
+RGB frame. For video it samples the poster. Earlier uploads with thumbnails use a
+low-priority poster pass. Reusing an asset reuses its scene hint.
+
+The fixed prompts in `sceneHint.ts` use the tokenizer from the same revision.
+A single frame cannot describe a whole video. Scene hints only influence automatic
+choices when at least two distinct sources form a majority. Ambiguous frames
+can abstain. No scene guesses are inserted into titles or sent to a remote service.
+
+In Auto edit the language model ranks clips when there is transcript text or an
+explicit topic. For silent clips without a brief the visual ranker uses measured
+sharpness, exposure, contrast and movement. Copywriting remains independent.
