@@ -12,7 +12,7 @@ import { useMemo, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { ReferencePicker } from '../panels/ai/autoedit/ReferencePicker.tsx'
 import type { ReferenceTiming } from '../panels/ai/autoedit/reference.ts'
-import { shapeVariant, withReference } from '../panels/ai/autoedit/creative.ts'
+import { shapeVariant, trendSource, withReference } from '../panels/ai/autoedit/creative.ts'
 import { usePacks } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
@@ -115,6 +115,8 @@ function RemixSheet({
   const selected = templates.findIndex((t) => t.ref === templateRef)
   const move = (by: number) =>
     setTemplate(templates[(selected + by + templates.length) % templates.length]!.ref)
+  const preset = catalog.templates.find((t) => t.ref === templateRef)?.preset
+  const source = trendSource(preset)
   const idea = choices.ideas.find((i) => i.id === ideaId)
   const preview = useMemo(() => {
     const v = session.result.variants[session.active]
@@ -187,7 +189,7 @@ function RemixSheet({
         <section>
           <h3 className="mb-2 text-small font-semibold">Template</h3>
           <div className="flex items-center gap-2 rounded-xl border border-line py-2 pr-1 pl-2">
-            <TemplateSwatch preset={catalog.templates.find((t) => t.ref === templateRef)?.preset} />
+            <TemplateSwatch preset={preset} />
             <label className="relative flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-md focus-within:ring-2 focus-within:ring-accent">
               <span className="min-w-0 flex-1 text-small font-medium [overflow-wrap:anywhere]">
                 {templates[selected]?.name}
@@ -222,6 +224,12 @@ function RemixSheet({
               </div>
             )}
           </div>
+          {source && (
+            <p className="mt-2 text-small leading-5 text-muted" data-testid="remix-source">
+              <span className="font-medium text-fg">{source} · SocialPilot</span>{' '}
+              {preset?.description}
+            </p>
+          )}
         </section>
         <section>
           <ReferencePicker

@@ -62,6 +62,7 @@ import type { MusicPort, MusicTrack, TrendingSound, TrendsPort } from './ports.t
 import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
 import {
   chooseCut,
+  montageOf,
   withReference,
   rankBrief,
   selectedPreset,
@@ -704,6 +705,7 @@ export const planAutoEdit = async (
         !o.reference &&
         !o.templateRef &&
         preset &&
+        !montageOf(preset) &&
         media.length >= 3 &&
         !o.trendHook &&
         !o.topic?.match(/before|after|chronolog|tutorial|step|order/i)

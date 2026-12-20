@@ -32,6 +32,7 @@ import {
   type Us,
   type Word,
 } from '../schema.ts'
+import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
@@ -106,6 +107,7 @@ export interface AutoEditCreative {
   /** Index of the reveal that should land on the music's strongest rise. */
   revealAt?: number
   wrapOpening?: boolean
+  montage?: Montage
   /** Wanted reel length (default 30 s); the ending snaps to a phrase near it. */
   target?: Us
   /** Energy 0..1 per entry of `music.beats` (e.g. from the waveform), else a typical arc. */
@@ -313,6 +315,7 @@ export function assembleAutoEdit(
   const generated = origin('autoedit', run)
   // The shots are cut anew: a look's pacing is no longer in them (its colour is).
   if (p.look) delete p.look.pace
+  clearBands(p)
   const lengthBefore = reelLength(p)
   const min = minClipDuration(p.settings.fps)
   const creative = plan.creative
@@ -485,7 +488,9 @@ export function assembleAutoEdit(
     const target = creative.target ?? 30 * SEC
     const clips = mediaMain()
     const length = clips.reduce((n, c) => n + c.duration, 0)
-    const slots = template ? adaptSlots(template.slots, clips.length) : undefined
+    const baseSlots = template ? adaptSlots(template.slots, clips.length) : undefined
+    const montage = !speech ? creative.montage : undefined
+    const slots = baseSlots && montage ? chapterWeights(baseSlots, target, montage) : baseSlots
     const bpm = template?.musicHint?.bpm
     grid = musicGrid(
       {
@@ -533,6 +538,7 @@ export function assembleAutoEdit(
       speech,
       assets,
       slots,
+      montage,
     )
   }
 
@@ -775,6 +781,7 @@ export function assembleAutoEdit(
     })
   }
 
+  if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
   return {
     clips: main.clips.length,
     duration: projectDuration(p),
@@ -1028,9 +1035,12 @@ function placeTransitions(
   speech: boolean,
   assets: Readonly<Record<string, Asset>>,
   slots?: Slots,
+  montage?: Montage,
 ): number {
   const layout = mainTrackLayout(p)
-  if (layout.length < 3) return 0
+  const paired = montage === 'then-now'
+  if (layout.length < (paired ? 2 : 3)) return 0
+  if (montage === 'chaos' || montage === 'recap') return 0
   const T = grid.times
   const indexOf = (t: Us): number => {
     let best = -1
@@ -1104,7 +1114,10 @@ function placeTransitions(
     if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
     chosen.push(c)
   }
-  if (!chosen.length || !style.transitions.types.length) return 0
+  if (paired || montage === 'travel') {
+    chosen.length = 0
+    chosen.push({ k: layout.length - 1, score: 1, rise: 0 })
+  } else if (!chosen.length || !style.transitions.types.length) return 0
   const palette = [
     ...new Set([
       ...(preferred &&
@@ -1119,6 +1132,10 @@ function placeTransitions(
   let prevType: TransitionType | undefined
   const types = new Map<number, TransitionType>()
   for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
+    if (paired || montage === 'travel') {
+      types.set(c.k, paired ? 'fade' : 'dissolve')
+      continue
+    }
     const hint = slots?.[c.k]?.transitionIn
     if (hint) {
       types.set(
@@ -1150,7 +1167,7 @@ function placeTransitions(
     const type = types.get(k)
     if (!type) return 0
     const d = Math.min(
-      style.transitions.duration,
+      paired ? 750_000 : montage === 'travel' ? 450_000 : style.transitions.duration,
       slots?.[k]?.transitionIn?.duration ?? Infinity,
       0.45 * shots[k - 1]!,
       0.45 * shots[k]!,
