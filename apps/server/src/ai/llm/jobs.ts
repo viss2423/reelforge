@@ -122,6 +122,7 @@ const loadSources = async (
       end: Math.max(start, end),
       ...(asset.transcript ? { words: asset.transcript } : {}),
       ...(asset.scenes ? { scenes: asset.scenes } : {}),
+      ...(asset.blackRanges?.length ? { blackRanges: asset.blackRanges } : {}),
     })
   }
   if (!out.length) throw new Error('Add video clips or photos to cut a reel from')

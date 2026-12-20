@@ -41,14 +41,18 @@ export interface SceneOptions {
   threshold?: number
   signal?: AbortSignal
   onTime?: (us: number) => void
+  onBlackRanges?: (ranges: NonNullable<Asset['blackRanges']>) => void
 }
 
 /** Detect shot cuts in a video file. */
 export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
   let cuts: number[] = []
+  const gaps: NonNullable<Asset['blackRanges']> = []
+  const detectBlack = o.onBlackRanges ? 'blackdetect=d=0.18:pix_th=0.10,' : ''
   const hw = await analysisHwaccelArgs(o.ffmpeg)
   // A hardware-decode device failure retries once in software (see media/hwdecode.ts).
   await withHwDecodeFallback(hw, (hwArgs) => {
+    gaps.length = 0
     cuts = []
     return runChecked(
       'ffmpeg scdet',
@@ -70,7 +74,7 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
         '-sn',
         '-dn',
         '-vf',
-        `scale=320:-2:flags=fast_bilinear,scdet=threshold=${o.threshold ?? 10}`,
+        `scale=320:-2:flags=fast_bilinear,${detectBlack}scdet=threshold=${o.threshold ?? 10}`,
         '-f',
         'null',
         '-',
@@ -78,6 +82,14 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
       {
         ...(o.signal ? { signal: o.signal } : {}),
         onStderrLine: (line) => {
+          if (o.onBlackRanges && line.includes('black_start:')) {
+            const gap = /black_start:([\d.]+)\s+black_end:([\d.]+)/.exec(line)
+            if (gap) {
+              const start = Math.round(Number(gap[1]) * 1e6)
+              const end = Math.round(Number(gap[2]) * 1e6)
+              if (end > start) gaps.push({ start, end })
+            }
+          }
           const cut = parseScdetLine(line)
           if (cut !== undefined) {
             cuts.push(cut)
@@ -89,6 +101,7 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
       },
     )
   })
+  o.onBlackRanges?.(gaps)
   return cleanCuts(cuts)
 }
 
@@ -148,9 +161,25 @@ export const scenesJob: JobDefinition = {
     let result: ScenesResult | undefined
     let fallback: string | undefined
     let scan: number[] | undefined
-    if (model && opts.quick && opts.engine !== 'transnet' && total >= 3_000_000) {
+    let blackRanges: Asset['blackRanges']
+    const collect = opts.quick
+      ? {
+          onBlackRanges: (ranges: NonNullable<Asset['blackRanges']>) => {
+            // Keep a frame of clearance for timebase conversion during retiming.
+            const frame = Math.ceil(1e6 / (asset.fps || 24))
+            blackRanges = ranges
+              .map(({ start, end }) => ({
+                start: Math.max(0, start - frame),
+                end: Math.min(total || Infinity, end + frame),
+              }))
+              .filter((g) => g.end > g.start)
+          },
+        }
+      : {}
+    if (model && opts.quick && opts.engine !== 'transnet') {
       try {
         scan = await detectScenes({
+          ...collect,
           ffmpeg: ctx.tools.ffmpeg,
           file: analysisFile(ctx, asset, file),
           signal: ctx.signal,
@@ -183,6 +212,7 @@ export const scenesJob: JobDefinition = {
       scenes:
         scan ??
         (await detectScenes({
+          ...collect,
           ffmpeg: ctx.tools.ffmpeg,
           file,
           signal: ctx.signal,
@@ -192,7 +222,21 @@ export const scenesJob: JobDefinition = {
       engine: 'scdet',
       ...(fallback ? { fallback } : {}),
     }
-    cacheOnAsset(ctx, asset.id, { scenes: result.scenes })
+    if (blackRanges?.length) {
+      // Include the edges as stops for beat alignment. A model cut inside
+      // a fade must not displace the first black frame.
+      const edges = blackRanges
+        .flatMap((g) => [g.start, g.end])
+        .filter((t) => t > 0 && (!total || t < total))
+      const gaps = blackRanges
+      let i = 0
+      const visibleCuts = result.scenes.filter((t) => {
+        while (i < gaps.length && gaps[i]!.end + MIN_SHOT_US <= t) i++
+        return !gaps[i] || t <= gaps[i]!.start - MIN_SHOT_US
+      })
+      result.scenes = [...new Set([...visibleCuts, ...edges])].toSorted((a, b) => a - b)
+    }
+    cacheOnAsset(ctx, asset.id, { scenes: result.scenes, ...(blackRanges ? { blackRanges } : {}) })
     ctx.progress(1, `${result.scenes.length} cuts`)
     return result
   },

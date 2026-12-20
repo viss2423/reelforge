@@ -32,6 +32,7 @@ export interface SourceInput {
   words?: readonly Word[]
   /** Shot cuts in source time. */
   scenes?: readonly Us[]
+  blackRanges?: readonly { start: Us; end: Us }[]
   /** Visual stats sampled along the source (`t` in source µs). */
   visual?: ReadonlyArray<{ t: Us } & VisualStats>
 }
@@ -226,15 +227,27 @@ const speechSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
 }
 
 const visualSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
+  const gaps = s.blackRanges ?? []
   const cuts = [
     s.start,
     ...(s.scenes ?? []).filter((t) => t > s.start + MIN_SEGMENT && t < s.end - MIN_SEGMENT),
     s.end,
   ]
+  if (gaps.length) {
+    // Include partial gaps at either end of a user-trimmed recording.
+    for (const g of gaps) {
+      if (g.start > s.start && g.start < s.end) cuts.push(g.start)
+      if (g.end > s.start && g.end < s.end) cuts.push(g.end)
+    }
+    cuts.sort((a, b) => a - b)
+  }
+  let gap = 0
   const out: Omit<Segment, 'id'>[] = []
   for (let i = 0; i + 1 < cuts.length; i++) {
     const a = cuts[i]!
     const b = cuts[i + 1]!
+    while (gap < gaps.length && gaps[gap]!.end <= a) gap++
+    if (b <= a || (gaps[gap] && gaps[gap]!.start < b)) continue
     const pieces = Math.max(1, Math.round((b - a) / SHOT_CHUNK))
     const len = (b - a) / pieces
     for (let k = 0; k < pieces; k++) {
