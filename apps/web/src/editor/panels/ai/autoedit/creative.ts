@@ -156,6 +156,10 @@ export function chooseCut(
         /recipe|cook|food|kitchen|pizza|cake/,
         /workout|gym|fitness/,
         /unbox|product|review/,
+        /chatgpt/,
+        /spotify/,
+        /duolingo/,
+        /strava/,
         /wedding|bride|groom/,
         /makeup|beauty|skincare/,
       ].some((re) => re.test(cue.replace(/year.in.review/g, '')) && !re.test(subject))

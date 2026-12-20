@@ -391,6 +391,10 @@ sharpness, exposure, contrast and movement. Copywriting remains independent.
 Auto edit can use FFmpeg's fast cut scan for montages with at least two cuts
 where all shots last between 0.6 and 10 seconds. Sparse or ambiguous results
 still use TransNetV2 when installed. Explicit engine choices are respected.
+On Windows, DirectML shot detection runs in a separate process. A native exit
+or a 30-second stall without progress triggers a CPU retry. Setting
+`CUDA_VISIBLE_DEVICES=-1` selects CPU by default. An explicit
+`REELFORGE_SHOTS_PROVIDER` takes precedence.
 Beat alignment and duration adjustments respect the next detected cut and the
 next selected start in the same recording. With insufficient usable footage,
 an edit can end early.

@@ -136,3 +136,27 @@ it('detects a journey within one file and retains its real asset ID and every ch
     chooseCut({ ...opts, topic: 'recipe in order' }, [movie], 12, 104, shots).context,
   ).toBeUndefined()
 })
+
+it('prefers a general recap to a branded trend unless the creator requests it', () => {
+  const packs = packsFixture()
+  const pack = packs.manifests[0]!
+  pack.id = 'trending-live'
+  pack.templates = ['ChatGPT Wrapped', 'Recap'].map((name, i) =>
+    TemplatePreset.parse({
+      name,
+      id: 'social-' + i,
+      tags: ['instagram', 'cut-recap'],
+      trendScore: 100 - i,
+      slots: [{ duration: 1e6 }, { duration: 2e6 }],
+    }),
+  )
+  const opts = { packs, target: 30, vibe: 'natural', llm: false, language: 'auto' }
+  const clips = ['a', 'b', 'c'].map((id) => makeAsset({ id, kind: 'video' }))
+  expect(chooseCut(opts, clips, 1, 100).templateRef).toBe('trending-live/social-1')
+  expect(chooseCut({ ...opts, topic: 'ChatGPT' }, clips, 1, 100).templateRef).toBe(
+    'trending-live/social-0',
+  )
+  expect(
+    chooseCut({ ...opts, templateRef: 'trending-live/social-0' }, clips, 1, 100).templateRef,
+  ).toBe('trending-live/social-0')
+})
