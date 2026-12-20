@@ -59,7 +59,16 @@ export function diverseOrder(rest: Segment[], hook: Segment) {
   const seen: SceneSample[] = hook.sample ? [hook.sample] : []
   const represented = new Set<Asset['sceneHint']>(seen.map((s) => s.hint))
   const pool = rest.filter((s) => s.sample)
-  if (pool.length + seen.length < 2) return undefined
+  if (pool.length + seen.length < 2) {
+    // The thumbnail job can still be decoding, or the model may be absent.
+    // Physical boundaries alone are enough to spread multi-window takes.
+    const all = [hook, ...rest]
+    if (
+      all.some((s) => s.kind === 'speech') ||
+      !all.some((s) => s.shotStart !== undefined && s.start !== s.shotStart)
+    )
+      return undefined
+  }
   const ordered: Segment[] = []
   const deferred: Segment[] = []
   while (pool.length) {

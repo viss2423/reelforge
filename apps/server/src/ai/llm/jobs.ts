@@ -133,7 +133,7 @@ const loadSources = async (
   if (!out.some(isSpeechSource)) {
     for (
       let retry = 0;
-      retry < 12 && pending.some((s) => ctx.store.getAsset(s.assetId)?.thumbnails === 'pending');
+      retry < 32 && pending.some((s) => ctx.store.getAsset(s.assetId)?.thumbnails === 'pending');
       retry++
     ) {
       // oxlint-disable-next-line no-await-in-loop

@@ -314,7 +314,8 @@ export const buildVariants = (segs: readonly Segment[], rank: Ranking, target: U
     !speech &&
     target >= 3_000_000 &&
     target <= 10_000_000 &&
-    segs.filter((s) => s.sample).length >= 4
+    (segs.filter((s) => s.sample).length >= 4 ||
+      segs.filter((s) => s.shotStart === s.start).length >= 4)
   const defs: Array<{ id: Variant['id']; label: string; o: FitOptions }> = [
     {
       id: 'story',
