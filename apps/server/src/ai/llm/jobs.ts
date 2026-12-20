@@ -10,6 +10,7 @@
  *
  * `highlights` works without the LLM (heuristic ranker); the other two need it.
  */
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Asset } from '@reelforge/core'
 import { z } from 'zod'
 import type { JobContext, JobDefinition } from '../../contracts.ts'
@@ -19,6 +20,7 @@ import { computeEmphasis } from './emphasis.ts'
 import { computeHighlights } from './highlights.ts'
 import { isSpeechSource, type SourceInput } from './segments.ts'
 import { LlmUnavailableError, type LlmPort } from './types.ts'
+import { sceneSamples } from './sceneSamples.ts'
 import { assetVisualStats } from './visual.ts'
 
 const AssetId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'invalid assetId')
@@ -123,6 +125,21 @@ const loadSources = async (
     })
   }
   if (!out.length) throw new Error('Add video clips or photos to cut a reel from')
+  // A quick scene scan can beat the filmstrip on a new upload. Share one
+  // short wait across all sources. Never block speech or wait on failed jobs.
+  const pending = out.filter(
+    (s) => s.kind === 'video' && s.end - s.start >= 4_500_000 && !isSpeechSource(s),
+  )
+  if (!out.some(isSpeechSource)) {
+    for (
+      let retry = 0;
+      retry < 12 && pending.some((s) => ctx.store.getAsset(s.assetId)?.thumbnails === 'pending');
+      retry++
+    ) {
+      // oxlint-disable-next-line no-await-in-loop
+      await delay(100, undefined, { signal: ctx.signal })
+    }
+  }
   await addSourceVisuals(ctx, out, assets)
   return out
 }
@@ -147,6 +164,13 @@ export const createLlmJobs = (
       ctx.progress(0.1, smart ? 'Finding the best moments (AI)' : 'Finding the best moments')
       const result = await computeHighlights({
         sources,
+        sample: async (assetId, targets) => {
+          const asset = ctx.store.getAsset(assetId)
+          if (!asset) return []
+          return sceneSamples(ctx.tools.ffmpeg, ctx.paths, asset, targets, ctx.signal).catch(
+            () => [],
+          )
+        },
         target: o.target,
         ...(o.vibe ? { vibe: o.vibe } : {}),
         ...(o.topic ? { topic: o.topic } : {}),

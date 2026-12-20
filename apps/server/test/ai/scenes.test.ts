@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  clearMontage,
   cleanCuts,
   detectScenes,
   MIN_SHOT_US,
@@ -117,4 +118,11 @@ describe.skipIf(skipBecause(NO_FFMPEG))('scene detection (FFmpeg scdet)', () => 
     ac.abort()
     await expect(p).rejects.toThrow(/cancel/i)
   })
+})
+
+it('accepts clear montage cuts while routing flashes, sparse cuts and long gaps to the model', () => {
+  expect(clearMontage([8e6, 12e6, 16e6, 20e6, 24e6, 28e6], 32e6)).toBe(true)
+  expect(clearMontage([2e6], 4e6)).toBe(false)
+  expect(clearMontage([1e6, 1.25e6], 3e6)).toBe(false)
+  expect(clearMontage([1e6, 5e6], 17e6)).toBe(false)
 })

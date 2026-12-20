@@ -37,6 +37,8 @@ export interface SourceInput {
 }
 
 export interface Segment {
+  /** Internal only. Never serialize the embedding in an edit result. */
+  sample?: import('./sceneSamples.ts').SceneSample
   id: number
   assetId: string
   kind: 'speech' | 'visual' | 'image'

@@ -87,7 +87,10 @@ export function footageRoute(media: Asset[]) {
   return undefined
 }
 
+type TimedHint = { assetId: string; start: number; sceneHint?: NonNullable<Asset['sceneHint']> }
+
 export interface CreativeChoices {
+  shots?: readonly TimedHint[]
   context?: ReturnType<typeof footageRoute>
   frames?: Footage
   sourceOrder?: string[]
@@ -107,10 +110,24 @@ const words = (s: string) =>
 
 export function chooseCut(
   o: AutoEditOptions,
-  media: Asset[],
+  sources: Asset[],
   seed: number,
   bpm: number,
+  shots?: readonly TimedHint[],
 ): CreativeChoices {
+  // Rank formats against the selected shots, including changes within a
+  // single recording. These temporary keys never become timeline IDs.
+  const media = shots
+    ? sources.flatMap((a) => {
+        const picks = shots.filter((m) => m.assetId === a.id)
+        if (!picks.some((m) => m.sceneHint)) return [a]
+        return picks.map((m) => ({
+          ...a,
+          id: a.id + ':' + m.start,
+          sceneHint: m.sceneHint ?? 'other',
+        }))
+      })
+    : sources
   const context =
     o.topic?.trim() || o.trendHook || o.templateRef || o.reference ? undefined : footageRoute(media)
   const tags = new Set(
@@ -224,10 +241,11 @@ export function chooseCut(
     preserveOrder:
       !!o.templateRef ||
       /chronolog|in order|before|after|tutorial|step.by.step/i.test(o.topic ?? ''),
-    sourceOrder: media.map((a) => a.id),
+    ...(shots ? { shots } : {}),
+    sourceOrder: sources.map((a) => a.id),
     ideas: ideas.filter(
       (i) =>
-        (i.id !== 'strip' || (count >= 3 && o.target >= 3)) &&
+        (i.id !== 'strip' || (sources.length >= 3 && o.target >= 3)) &&
         (i.id !== 'wrap' || (photos === count && count >= 3 && o.target / count >= 0.9)) &&
         ((i.id !== 'drop' && i.id !== 'loop') || count >= 3),
     ),
@@ -321,9 +339,16 @@ export function shapeVariant(
     creative.revealAt = Math.min(moments.length - 2, Math.round((moments.length - 1) * 0.6))
   if (id === 'story' && (mode === 'then-now' || c.preserveOrder) && c.sourceOrder) {
     const order = c.sourceOrder
-    moments.sort((a, b) => order.indexOf(a.assetId) - order.indexOf(b.assetId))
+    moments.sort((a, b) => order.indexOf(a.assetId) - order.indexOf(b.assetId) || a.start - b.start)
   }
-  if (id === 'story' && !c.preserveOrder && mode === 'recap' && c.frames && moments.length >= 3) {
+  if (
+    id === 'story' &&
+    !c.preserveOrder &&
+    mode === 'recap' &&
+    !c.shots &&
+    c.frames &&
+    moments.length >= 3
+  ) {
     // Let the strongest frame close the recap after a run of colour matches.
     const [hero, ...others] = sequence(original, c.frames, assets, false)
     moments.splice(0, moments.length, ...others, hero!)
@@ -332,10 +357,13 @@ export function shapeVariant(
     // Keep detail shots inside the journey. Reserve two different vistas
     // for the opening and the landing, retaining all intermediate material.
     const wide = moments
-      .filter((m) => ['city', 'landscape'].includes(assets[m.assetId]?.sceneHint ?? ''))
+      .filter((m) => {
+        const shot = c.shots?.find((s) => s.assetId === m.assetId && s.start === m.start)
+        return ['city', 'landscape'].includes(shot?.sceneHint ?? assets[m.assetId]?.sceneHint ?? '')
+      })
       .toSorted((a, b) => (b.score ?? 0) - (a.score ?? 0))
     const last = wide[0]
-    const first = wide.find((m) => m.assetId !== last?.assetId)
+    const first = wide.find((m) => m.assetId !== last?.assetId) ?? wide[1]
     if (first && last)
       moments.splice(
         0,
