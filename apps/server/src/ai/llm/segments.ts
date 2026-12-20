@@ -39,6 +39,8 @@ export interface SourceInput {
 export interface Segment {
   /** Internal only. Never serialize the embedding in an edit result. */
   sample?: import('./sceneSamples.ts').SceneSample
+  /** Source cut shared by consecutive windows from one continuous camera take. */
+  shotStart?: Us
   id: number
   assetId: string
   kind: 'speech' | 'visual' | 'image'
@@ -243,6 +245,7 @@ const visualSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
       out.push({
         assetId: s.assetId,
         kind: 'visual',
+        ...(cuts.length > 2 ? { shotStart: a } : {}),
         start,
         end,
         text: `[no speech · shot ${i + 1}${pieces > 1 ? ` part ${k + 1}` : ''} · ${describeVisual(v)}]`,
