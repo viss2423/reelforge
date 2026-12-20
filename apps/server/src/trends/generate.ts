@@ -118,9 +118,48 @@ function formatMatches(
   return cues.length ? bestMatches(pool, cues, 1).find((x) => x.match > 0) : undefined
 }
 
-/** A local adaptation of a named social format using an installed cut pattern.
- * These are view-only items. No downloaded media, chart sound, stock text or
- * cross-pack effect refs are copied into the live manifest. */
+// The roundups describe the action, without supplying cut times. These are original
+// beat maps for those actions. Keep the cue tests narrow, e.g. a product comparison
+// should not turn into a childhood photo fade just because it contains "before".
+const socialCuts = [
+  {
+    cue: /\bold photo\b.{0,65}\b(?:new|recent|current) (?:one|photo)\b|\bthen (?:and|vs|&) now\b/,
+    tag: 'cut-then-now',
+    tags: ['then-and-now', 'before-and-after', 'comparison'],
+    description: 'Hold the earlier photo, fade into the new one and let it settle.',
+    beats: [7, 9],
+    bpm: 96,
+    transition: { type: 'fade', duration: 750_000 },
+  },
+  {
+    cue: /\bbusiest (?:month|week|day)\b|\bshow (?:the |my )?chaos\b/,
+    tag: 'cut-chaos',
+    tags: ['montage', 'beat-sync', 'day-in-my-life'],
+    description: 'A calm setup gives way to two runs of faster cuts, then a final pause.',
+    beats: [6, 3, 2, 1, 1, 3, 2, 1, 1, 4],
+    bpm: 128,
+  },
+  {
+    cue: /\bwrapped (?:style|recap)\b|\b(?:year|month) (?:in review|recap)\b|\brecap of (?:my|the|their|your) year\b/,
+    tag: 'cut-recap',
+    tags: ['recap', 'photo-dump', 'year-in-review'],
+    description: 'Start with a glimpse, group the memories in bursts and hold the favourite.',
+    beats: [2, 4, 2, 2, 4, 1, 1, 2, 4, 2, 2, 6],
+    bpm: 120,
+  },
+  {
+    cue: /\b(?:holiday|weekend|summer|winter|travel) getaways?\b|\b(?:holiday|vacation|travel|trip) (?:recap|diary|dump|vlog)\b/,
+    tag: 'cut-travel',
+    tags: ['travel', 'vlog', 'montage'],
+    description: 'Open wide, cut to details in pairs and dissolve into the destination.',
+    beats: [6, 2, 2, 4, 2, 2, 6],
+    bpm: 112,
+    transition: { type: 'dissolve', duration: 400_000 },
+  },
+] as const
+
+/** Prioritise named formats with an explicit edit. For unfamiliar cues borrow an
+ * installed cut pattern. No media, stock text or external effects are imported. */
 export function socialTemplates(
   packs: readonly PackManifest[],
   signals: readonly TrendSignal[],
@@ -135,6 +174,7 @@ export function socialTemplates(
     )
   const out: TemplatePreset[] = []
   const seen = new Set<string>()
+  const candidates = []
   for (const topic of signals) {
     if (
       topic.kind !== 'topic' ||
@@ -143,18 +183,22 @@ export function socialTemplates(
     )
       continue
     const cue = normalize(topic.text + ' ' + topic.context)
+    candidates.push({ topic, cue, cut: socialCuts.find((c) => c.cue.test(cue)) })
+  }
+  candidates.sort((a, b) => Number(!!b.cut) - Number(!!a.cut))
+  for (const { topic, cue, cut } of candidates) {
     const formats = FORMATS.filter(([, re]) => re.test(cue)).map(([id]) => id)
-    const match = formatMatches(pool, formats)
-    if (!match || seen.has(match.ref)) continue
-    const t = match.item
-    const id = 'social-' + hashSeed(topic.text + '|' + match.ref).toString(36)
+    const match = cut ? undefined : formatMatches(pool, formats)
+    const ref = cut?.tag ?? match?.ref
+    if (!ref || seen.has(ref)) continue
+    const id = 'social-' + hashSeed(topic.text + '|' + ref).toString(36)
     if (taken.has(id)) continue
-    const bpm = t.musicHint?.bpm ?? 120
+    const bpm = cut?.bpm ?? match?.item.musicHint?.bpm ?? 120
     const name = displayTitle(topic.text).slice(0, 60)
     const tags = [
       ...new Set([
         ...formats.map(slugify),
-        ...t.tags.filter((tag) => tag !== 'new'),
+        ...(cut ? [cut.tag, ...cut.tags] : match!.item.tags.filter((tag) => tag !== 'new')),
         ...topic.sources.filter((s) => s.endsWith('-roundup')).map((s) => s.split('-')[0]!),
       ]),
     ]
@@ -162,20 +206,38 @@ export function socialTemplates(
       id,
       name,
       tags,
-      description: 'Adapted from ' + t.name + '. ' + t.slots.length + ' shots at ' + bpm + ' BPM.',
+      description:
+        cut?.description ??
+        'Adapted from ' +
+          match!.item.name +
+          '. ' +
+          match!.item.slots.length +
+          ' shots at ' +
+          bpm +
+          ' BPM.',
       trendScore: freshScore(topic.weight),
-      fps: t.fps,
-      slots: t.slots.map((s) => ({
-        kind: s.kind,
-        duration: s.duration,
-        speed: 1,
-        effects: [],
-        ...(s.transitionIn ? { transitionIn: { ...s.transitionIn } } : {}),
-      })),
+      fps: match?.item.fps ?? 30,
+      slots: cut
+        ? cut.beats.map((beats, i) => ({
+            kind: cut.tag === 'cut-then-now' ? 'image' : 'any',
+            duration: Math.round((beats * 60_000_000) / bpm),
+            speed: 1,
+            effects: [],
+            ...(i === cut.beats.length - 1 && 'transition' in cut
+              ? { transitionIn: { ...cut.transition } }
+              : {}),
+          }))
+        : match!.item.slots.map((s) => ({
+            kind: s.kind,
+            duration: s.duration,
+            speed: 1,
+            effects: [],
+            ...(s.transitionIn ? { transitionIn: { ...s.transitionIn } } : {}),
+          })),
       musicHint: { title: 'Any track at ~' + bpm + ' BPM', bpm },
     })
     taken.add(id)
-    seen.add(match.ref)
+    seen.add(ref)
     if (out.length >= 8) break
   }
   return out
@@ -599,6 +661,10 @@ const HOOKS = [
   'Rating every {t} take so you don’t have to',
 ]
 
+export const matchesSocialTopic = (item: TemplatePreset, topic: string) =>
+  item.id.startsWith('social-') &&
+  normalize(item.name) === normalize(displayTitle(topic).slice(0, 60))
+
 /** LLM-free ideas: hook formulas + the best-matching template's own structure. */
 export const fallbackIdea = (
   topic: string,
@@ -610,6 +676,7 @@ export const fallbackIdea = (
   )?.context
   const cue = normalize(topic + ' ' + (context ?? ''))
   const pick =
+    templates.find(({ item }) => matchesSocialTopic(item, topic)) ??
     formatMatches(
       templates,
       FORMATS.filter(([, re]) => re.test(cue)).map(([id]) => id),
@@ -716,7 +783,10 @@ export const reelIdeas = async (o: {
       ...llmIdea,
       topic,
       ai: true,
-      template: resolveRef(llmIdea.template, refs) ?? fb.template,
+      template:
+        o.templates.find(({ item }) => matchesSocialTopic(item, topic))?.ref ??
+        resolveRef(llmIdea.template, refs) ??
+        fb.template,
       hashtags: llmIdea.hashtags.map((h) => h.replace(/^#/, '')),
     }
   })
