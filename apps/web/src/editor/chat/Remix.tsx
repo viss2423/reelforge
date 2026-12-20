@@ -226,7 +226,8 @@ function RemixSheet({
           </div>
           {catalog.context && templateRef === catalog.templates[0]?.ref && (
             <p className="mt-2 text-small text-muted" data-testid="remix-context">
-              Matched to your footage · {catalog.context.label}
+              {catalog.shots ? 'Matched to scenes' : 'Matched to your footage'} ·{' '}
+              {catalog.context.label}
             </p>
           )}
           {source && (

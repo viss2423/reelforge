@@ -23,6 +23,7 @@ import type {
 } from '../schema.ts'
 import { OpError, clamp } from './errors.ts'
 import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edit.ts'
+import { sourceEnds } from './sourceEnds.ts'
 import { editMain } from './main.ts'
 import { musicBed, reelLength, setBeatMarkers, timelineGrid } from './music.ts'
 import { freezeMotion, isMoving, origin } from './origin.ts'
@@ -153,7 +154,10 @@ export interface StyleResult {
 export type StyleAssets = Readonly<
   Record<
     string,
-    Pick<Asset, 'duration' | 'width' | 'height' | 'rotation' | 'name' | 'kind' | 'beats' | 'music'>
+    Pick<
+      Asset,
+      'duration' | 'width' | 'height' | 'rotation' | 'name' | 'kind' | 'beats' | 'music' | 'scenes'
+    >
   >
 >
 
@@ -479,11 +483,20 @@ export function settleLength(
 ): boolean {
   const min = shortestFor(p, target, mainClips(p).length)
   const missing = () => target - reelLength(p)
+  // Length correction runs after Auto edit. It must respect the same
+  // source boundaries as the beat planner when stretching a generated shot.
+  const limits =
+    missing() > 0 && mainClips(p).some((c) => c.type === 'video' && c.origin?.by === 'autoedit')
+      ? sourceEnds(mainClips(p), assets, minClipDuration(p.settings.fps))
+      : undefined
   const resize = (c: MediaClip, want: Us): void => {
     const to = Math.max(Math.min(min, c.duration), Math.round(want))
     if (to > c.duration) {
       if (c.type === 'image') c.duration = to
-      else extendClip(c, 0, to - c.duration, assets[c.assetId]?.duration)
+      else {
+        const limit = c.origin?.by === 'autoedit' ? limits?.get(c.id) : undefined
+        extendClip(c, 0, to - c.duration, limit ?? assets[c.assetId]?.duration)
+      }
     } else if (to < c.duration) sliceInPlace(c, 0, to, true, true)
   }
   const last = mainClips(p).at(-1)

@@ -107,6 +107,19 @@ const analysisFile = (ctx: JobContext, asset: Asset, original: string): string =
   return asset.proxy === 'ready' && existsSync(proxy) ? proxy : original
 }
 
+/** Auto edit may finish on clear hard cuts. Sparse cuts or flashes need the model. */
+export function clearMontage(cuts: readonly number[], duration: number) {
+  if (cuts.length < 2 || duration <= 0) return false
+  let previous = 0
+  for (const t of [...cuts, duration]) {
+    const gap = t - previous
+    // Close flashes and long scenes with possible dissolves need the network.
+    if (gap < 600_000 || gap > 10_000_000) return false
+    previous = t
+  }
+  return true
+}
+
 /**
  * Shot cuts of a video asset: TransNetV2 (finds dissolves and fades, ignores flashes and fast
  * pans; see shots/transnet.ts) when the model is installed, FFmpeg `scdet` otherwise or when
@@ -134,7 +147,21 @@ export const scenesJob: JobDefinition = {
     ctx.progress(0, 'Detecting scenes')
     let result: ScenesResult | undefined
     let fallback: string | undefined
-    if (model) {
+    let scan: number[] | undefined
+    if (model && opts.quick && opts.engine !== 'transnet' && total >= 3_000_000) {
+      try {
+        scan = await detectScenes({
+          ffmpeg: ctx.tools.ffmpeg,
+          file: analysisFile(ctx, asset, file),
+          signal: ctx.signal,
+        })
+        if (clearMontage(scan, total)) result = { scenes: scan, engine: 'scdet' }
+      } catch (err) {
+        if (ctx.signal.aborted) throw err
+        ctx.log.warn({ err }, 'Fast scene scan unavailable, using TransNetV2')
+      }
+    }
+    if (model && !result) {
       try {
         const r = await detectShots({
           ffmpeg: ctx.tools.ffmpeg,
@@ -153,13 +180,15 @@ export const scenesJob: JobDefinition = {
       }
     }
     result ??= {
-      scenes: await detectScenes({
-        ffmpeg: ctx.tools.ffmpeg,
-        file,
-        signal: ctx.signal,
-        ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
-        onTime,
-      }),
+      scenes:
+        scan ??
+        (await detectScenes({
+          ffmpeg: ctx.tools.ffmpeg,
+          file,
+          signal: ctx.signal,
+          ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
+          onTime,
+        })),
       engine: 'scdet',
       ...(fallback ? { fallback } : {}),
     }

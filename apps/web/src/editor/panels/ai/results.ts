@@ -3,7 +3,7 @@
  * malformed result becomes a clear error instead of a crash deep inside an op. Shapes match
  * the server's AI handlers (apps/server/src/ai).
  */
-import type { Range, Us, Word } from '@reelforge/core'
+import { Asset, type Range, type Us, type Word } from '@reelforge/core'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const isUs = (v: unknown): v is Us => typeof v === 'number' && Number.isFinite(v) && v >= 0
@@ -81,6 +81,7 @@ export const readReframe = (result: unknown): { t: Us; x: number; w?: number }[]
 
 /** One chosen moment of a highlights variant (source time). */
 export interface HighlightMoment {
+  sceneHint?: NonNullable<Asset['sceneHint']>
   assetId: string
   start: Us
   end: Us
@@ -114,7 +115,9 @@ export const readHighlights = (result: unknown): Highlights => {
     for (const m of v.moments) {
       if (!isObj(m) || typeof m.assetId !== 'string' || !isUs(m.start) || !isUs(m.end)) continue
       if (m.end <= m.start) continue
+      const sceneHint = Asset.shape.sceneHint.safeParse(m.sceneHint).data
       moments.push({
+        ...(sceneHint ? { sceneHint } : {}),
         assetId: m.assetId,
         start: Math.round(m.start),
         end: Math.round(m.end),
