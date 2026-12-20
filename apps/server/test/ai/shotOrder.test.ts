@@ -57,3 +57,18 @@ it('limits decoder count and inferences per job, and preserves speech and cancel
     sampleShots(segs, samples, AbortSignal.abort(new Error('cancelled'))),
   ).rejects.toThrow('cancelled')
 })
+
+it('visits different camera shots before returning to unsampled portions of a strong shot', async () => {
+  const spans = buildSegments([{ ...video, end: 36 * sec, scenes: [12 * sec, 24 * sec] }])
+  // Several three-second candidates come from each unbroken camera take.
+  // Only the first two have thumbnails and these look different.
+  const hook = spans[0]!
+  await sampleShots(spans, async () => [
+    { t: sec, hint: 'other', embedding: [1, 0] },
+    { t: 4 * sec, hint: 'other', embedding: [0, 1] },
+  ])
+  const order = diverseOrder(spans.slice(1), hook)!
+  expect(order.slice(0, 2).map((s) => s.start / sec)).toEqual([12, 24])
+  expect(order.slice(2, 5).map((s) => s.start / sec)).toEqual([3, 15, 27])
+  expect(new Set(order).size).toBe(spans.length - 1)
+})

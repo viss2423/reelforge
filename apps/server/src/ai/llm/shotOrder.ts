@@ -93,5 +93,21 @@ export function diverseOrder(rest: Segment[], hook: Segment) {
     while (other[next] && other[next]!.score > s.score + 0.12) result.push(other[next++]!)
     result.push(s)
   }
-  return [...result, ...other.slice(next), ...deferred]
+  // A sampled view and an unsampled neighbour can belong to the same take.
+  // Visit each usable camera angle before making a second pass. Very dark
+  // or weak windows should never jump ahead merely because they are new.
+  const visits = new Map<string, number>()
+  const rounds: Segment[][] = []
+  const weak: Segment[] = []
+  for (const s of [hook, ...result, ...other.slice(next)]) {
+    if (s !== hook && s.score < 0.35) {
+      weak.push(s)
+      continue
+    }
+    const key = s.assetId + ':' + s.shotStart
+    const round = s.shotStart === undefined ? 0 : (visits.get(key) ?? 0)
+    visits.set(key, round + 1)
+    if (s !== hook) (rounds[round] ??= []).push(s)
+  }
+  return [...rounds.flat(), ...weak, ...deferred]
 }
