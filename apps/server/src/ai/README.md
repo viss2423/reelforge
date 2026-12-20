@@ -377,10 +377,29 @@ RGB frame. For video it samples the poster. Earlier uploads with thumbnails use 
 low-priority poster pass. Reusing an asset reuses its scene hint.
 
 The fixed prompts in `sceneHint.ts` use the tokenizer from the same revision.
-A single frame cannot describe a whole video. Scene hints only influence automatic
-choices when at least two distinct sources form a majority. Ambiguous frames
+For silent video, Auto edit can also sample the timeline filmstrip inside selected
+shot boundaries (up to 16 frames total across four recordings). The ranker defers
+near-duplicates when other footage is available. The vectors stay in memory. Only
+the scene labels travel with the selected moments. Distinct shots in the same
+recording count toward the majority needed to match a template. Ambiguous frames
 can abstain. No scene guesses are inserted into titles or sent to a remote service.
 
 In Auto edit the language model ranks clips when there is transcript text or an
 explicit topic. For silent clips without a brief the visual ranker uses measured
 sharpness, exposure, contrast and movement. Copywriting remains independent.
+
+Auto edit can use FFmpeg's fast cut scan for montages with at least two cuts
+where all shots last between 0.6 and 10 seconds. Sparse or ambiguous results
+still use TransNetV2 when installed. Explicit engine choices are respected.
+On Windows, DirectML shot detection runs in a separate process. A native exit
+or a 30-second stall without progress triggers a CPU retry. Setting
+`CUDA_VISIBLE_DEVICES=-1` selects CPU by default. An explicit
+`REELFORGE_SHOTS_PROVIDER` takes precedence.
+Beat alignment and duration adjustments respect the next detected cut and the
+next selected start in the same recording. With insufficient usable footage,
+an edit can end early.
+
+For new Auto edit scans FFmpeg also marks sustained black intervals of at
+least 180 ms. The visual ranker skips those intervals and leaves one source
+frame on either side for rounding. Speech ranking still follows the transcript.
+Existing cached scans are reused without retroactive gap detection.

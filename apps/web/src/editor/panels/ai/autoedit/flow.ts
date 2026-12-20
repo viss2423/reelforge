@@ -415,7 +415,7 @@ export const planAutoEdit = async (
         )
       : Promise.resolve([] as string[])
   cleanP.catch(() => undefined)
-  const [speech, , beats] = await Promise.all([
+  const [speech, cuts, beats] = await Promise.all([
     speechAssets.length
       ? transcribe(sub(0, label), speechAssets, o.language)
       : Promise.resolve({ results: {} as Record<string, Word[]> }),
@@ -423,7 +423,12 @@ export const planAutoEdit = async (
       ? analyze(
           sub(1, label),
           videoAssets,
-          (assetId) => ({ kind: 'scenes', assetId, projectId: p.id, payload: { assetId } }),
+          (assetId) => ({
+            kind: 'scenes',
+            assetId,
+            projectId: p.id,
+            payload: { assetId, quick: true },
+          }),
           readScenes,
           (a) => a?.scenes,
           label,
@@ -447,11 +452,13 @@ export const planAutoEdit = async (
   const readMedia = () =>
     media.map((a) => {
       const updated = ctx.store.getState().assets[a.id]
-      if (updated?.sceneHint || updated?.subject) assets[a.id] = updated
+      const scenes = cuts?.results[a.id]
+      if (scenes || updated?.sceneHint || updated?.subject)
+        assets[a.id] = { ...a, ...updated, ...(scenes ? { scenes } : {}) }
       return assets[a.id] ?? a
     })
-  const choose = () =>
-    withReference(chooseCut(o, readMedia(), seed, o.song?.bpm ?? vibe.bpm), o.reference)
+  const choose = (shots?: HighlightMoment[]) =>
+    withReference(chooseCut(o, readMedia(), seed, o.song?.bpm ?? vibe.bpm, shots), o.reference)
   let choices = choose()
   let preset = selectedPreset(choices)
   if (!o.reference && o.templateRef && choices.templateRef !== o.templateRef)
@@ -706,6 +713,11 @@ export const planAutoEdit = async (
     ...v,
     moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
   }))
+  const selected = complete[0]?.moments
+  if (!hasSpeech && selected?.some((m) => m.sceneHint)) {
+    choices = choose(selected)
+    preset = selectedPreset(choices)
+  }
   if (
     film &&
     !hasSpeech &&
@@ -717,6 +729,7 @@ export const planAutoEdit = async (
       new Promise<Footage>((resolve) => setTimeout(() => resolve({ ...partial }), 180)),
     ])
     if (
+      !choices.shots &&
       !choices.context &&
       !o.templateRef &&
       !o.reference &&
@@ -731,6 +744,7 @@ export const planAutoEdit = async (
         !o.reference &&
         !o.templateRef &&
         preset &&
+        !choices.shots &&
         !montageOf(preset) &&
         media.length >= 3 &&
         !o.trendHook &&
@@ -837,6 +851,11 @@ export const applyAutoEdit = (
 ): AutoEditStats =>
   store.getState().dispatch(AUTO_EDIT_LABEL, (d: Project) => {
     const assets = { ...result.assets, ...store.getState().assets }
+    // The scenes job can finish before its asset event reaches this device.
+    for (const a of Object.values(result.assets)) {
+      const latest = assets[a.id]
+      if (a.scenes && latest && !latest.scenes) assets[a.id] = { ...latest, scenes: a.scenes }
+    }
     const stats = assembleToLength(d, variant.plan, assets)
     const clean = new Set(result.cleanVoice ?? [])
     if (clean.size)

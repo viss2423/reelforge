@@ -33,6 +33,7 @@ import {
   type Word,
 } from '../schema.ts'
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
+import { sourceEnds } from './sourceEnds.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
@@ -486,7 +487,10 @@ export function assembleAutoEdit(
   let drop: MediaClip | undefined
   if (creative && style && rng) {
     const target = creative.target ?? 30 * SEC
-    const clips = mediaMain()
+    const selected = mediaMain()
+    const limits = speech ? new Map<string, Us>() : sourceEnds(selected, assets, min)
+    // Keep the first pick when two proposed moments begin on the same frame.
+    const clips = selected.filter((c) => (limits.get(c.id) ?? Infinity) - c.in >= min)
     const length = clips.reduce((n, c) => n + c.duration, 0)
     const baseSlots = template ? adaptSlots(template.slots, clips.length) : undefined
     const montage = !speech ? creative.montage : undefined
@@ -513,7 +517,7 @@ export function assembleAutoEdit(
         grid,
         style,
         rng,
-        assets,
+        limits,
         momentOf,
         target,
         slots,
@@ -798,14 +802,6 @@ export function assembleAutoEdit(
 
 /* ------------------------------------------------------------------ creative timing */
 
-/** Seconds a video moment can still play from its in-point. */
-const sourceLeft = (c: MediaClip, assets: Readonly<Record<string, Asset>>): Us | undefined => {
-  if (c.type !== 'video') return undefined
-  const total = assets[c.assetId]?.duration
-  if (!total) return c.duration
-  return Math.max(0, Math.floor((total - c.in) / c.speed))
-}
-
 /** Split one continuous photo move across playback's end and start.
  * Leave existing cuts on their beats and preserve the last source. */
 function wrapOpening(p: Project, g: MusicGrid) {
@@ -917,7 +913,7 @@ function planCreative(
   grid: MusicGrid,
   style: EditStyle,
   rng: Rng,
-  assets: Readonly<Record<string, Asset>>,
+  limits: ReadonlyMap<string, Us>,
   momentOf: Map<MediaClip, AutoEditMoment>,
   target: Us,
   slots?: Slots,
@@ -933,7 +929,8 @@ function planCreative(
   const heroAt = revealAt ?? heroIndex(clips, momentOf)
   const ask = (list: readonly MediaClip[]): ShotRequest[] =>
     list.map((c, i) => {
-      const left = sourceLeft(c, assets)
+      const end = limits.get(c.id)
+      const left = end === undefined ? undefined : Math.floor((end - c.in) / c.speed)
       return {
         ...(left !== undefined ? { maxLen: left } : {}),
         hero: i === heroAt,
@@ -959,6 +956,20 @@ function planCreative(
     plan = planEveryShot(ask(clips), grid, target)
   }
   const min = minClipDuration(p.settings.fps)
+  // A scene can end before the next beat. Refit all the shots instead of
+  // overflowing that scene or holding the last frame to reach the beat.
+  if (
+    !slots &&
+    plan.shots.some((shot) => {
+      const c = clips[shot.index]!
+      return c.in + (shot.end - shot.start) * c.speed > (limits.get(c.id) ?? Infinity)
+    })
+  ) {
+    plan = planEveryShot(ask(clips), grid, target, {
+      min,
+      durations: plan.shots.map((s) => Math.max(min, s.end - s.start)),
+    })
+  }
   const out: MediaClip[] = []
   const punched: MediaClip[] = []
   let drop: MediaClip | undefined
@@ -1175,10 +1186,19 @@ function placeTransitions(
     )
     return d >= TRANSITION_MIN ? Math.round(d / 2) * 2 : 0
   })
-  // A video only stretches as far as its source allows: else that cut stays hard.
+  // Punch cuts may have split a selected shot. Include their new in-points
+  // when checking that the transition handles still fit the original scene.
+  const limits = speech
+    ? undefined
+    : sourceEnds(
+        layout.map((e) => e.clip),
+        assets,
+        minClipDuration(p.settings.fps),
+      )
   layout.forEach((e, k) => {
     const c = e.clip
-    const total = c.type === 'video' ? assets[c.assetId]?.duration : undefined
+    const total =
+      c.type === 'video' ? (limits?.get(c.id) ?? assets[c.assetId]?.duration) : undefined
     if (total === undefined) return
     const fits = (): boolean =>
       c.in + (shots[k]! + ov[k]! / 2 + (ov[k + 1] ?? 0) / 2) * c.speed <= total

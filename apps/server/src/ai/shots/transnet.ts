@@ -16,6 +16,7 @@ import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../../contracts.ts'
 import { analysisHwaccelArgs, withHwDecodeFallback } from '../../media/hwdecode.ts'
 import { FF_PROGRESS, parseProgressLine } from '../media.ts'
+import { isolatedShots, ShotProcessError } from './isolated.ts'
 import { gpuLock, type GpuLock } from '../gpu.ts'
 import { resolveProvider, withSession, type ExecutionProvider } from '../onnx.ts'
 import { CancelledError, runChecked } from '../proc.ts'
@@ -212,6 +213,8 @@ export interface ShotDetectOptions {
 export const defaultShotProvider = (env: NodeJS.ProcessEnv = process.env): ExecutionProvider => {
   const v = env.REELFORGE_SHOTS_PROVIDER?.trim().toLowerCase()
   if (v === 'cpu' || v === 'dml') return resolveProvider(v)
+  // A hidden CUDA adapter can crash the native Windows provider during setup.
+  if (env.CUDA_VISIBLE_DEVICES?.trim() === '-1') return 'cpu'
   return resolveProvider('dml')
 }
 
@@ -227,11 +230,23 @@ export interface ShotDetection {
 /** Decode → TransNetV2 → shot starts. */
 export const detectShots = async (o: ShotDetectOptions): Promise<ShotDetection> => {
   const provider = o.provider ?? defaultShotProvider()
-  const run = (): Promise<ShotDetection> => runShots(o, provider)
-  return provider === 'dml' ? (o.gpu ?? gpuLock).shared(run, o.signal) : run()
+  if (provider !== 'dml') return runShots(o, provider)
+  return (o.gpu ?? gpuLock).shared(async () => {
+    try {
+      return await isolatedShots(o)
+    } catch (err) {
+      if (o.signal?.aborted) throw new CancelledError()
+      if (!(err instanceof ShotProcessError)) throw err
+      // A native driver crash must never take the editor down with it.
+      return runShots(o, 'cpu')
+    }
+  }, o.signal)
 }
 
-const runShots = (o: ShotDetectOptions, wanted: ExecutionProvider): Promise<ShotDetection> => {
+export const runShots = (
+  o: ShotDetectOptions,
+  wanted: ExecutionProvider,
+): Promise<ShotDetection> => {
   const fps = analysisFps(o.fps)
   return withSession(o.model, { provider: wanted }, async (session, provider) => {
     const hw = await analysisHwaccelArgs(o.ffmpeg)

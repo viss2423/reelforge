@@ -648,6 +648,8 @@ export const Asset = z.object({
   /** Bar starts (a subset of `beats`), from the same analysis. */
   downbeats: z.array(Us).optional(),
   scenes: z.array(Us).optional(),
+  /** Sustained black video intervals, in source time, skipped by visual Auto edit. */
+  blackRanges: z.array(z.object({ start: Us, end: Us })).optional(),
   /** Subject matte from the `matte` job (files `matte.mkv` + `matte-proxy.mp4` next to it). */
   matte: AssetMatte.optional(),
   /** Clean-voice rendering from the `denoise` job (file `voice-clean.flac` next to it). */

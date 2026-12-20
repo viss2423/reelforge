@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
+  clearMontage,
   cleanCuts,
   detectScenes,
   MIN_SHOT_US,
@@ -62,6 +63,29 @@ describe.skipIf(skipBecause(NO_FFMPEG))('scene detection (FFmpeg scdet)', () => 
   })
   afterAll(() => tmp.cleanup())
 
+  it('marks sustained black frames during the quick scan and protects both sides', async () => {
+    const clip = path.join(tmp.dir, 'gap.mp4')
+    const s = 's=320x180:r=25:d=1'
+    ffmpeg([
+      '-filter_complex',
+      `color=c=red:${s}[a];color=c=black:${s}[b];color=c=blue:${s}[c];[a][b][c]concat=n=3:v=1:a=0,format=yuv420p`,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      clip,
+    ])
+    const paths = makePaths(tmp.dir)
+    const store = new MemoryStore()
+    addAssetFile(paths, store, makeAsset('fade', 'gap.mp4', { duration: 3_000_000, fps: 25 }), clip)
+    await scenesJob.handler(
+      makeContext('scenes', { assetId: 'fade', quick: true, engine: 'scdet' }, paths, store),
+    )
+    const asset = store.getAsset('fade')
+    expect(asset?.blackRanges).toEqual([{ start: 960000, end: 2040000 }])
+    expect(asset?.scenes).toEqual([960000, 2040000])
+  })
+
   it('finds every cut within one frame', async () => {
     const cuts = await detectScenes({ ffmpeg: FFMPEG_BIN, file })
     const expected = [2, 4, 6, 8]
@@ -117,4 +141,11 @@ describe.skipIf(skipBecause(NO_FFMPEG))('scene detection (FFmpeg scdet)', () => 
     ac.abort()
     await expect(p).rejects.toThrow(/cancel/i)
   })
+})
+
+it('accepts clear montage cuts while routing flashes, sparse cuts and long gaps to the model', () => {
+  expect(clearMontage([8e6, 12e6, 16e6, 20e6, 24e6, 28e6], 32e6)).toBe(true)
+  expect(clearMontage([2e6], 4e6)).toBe(false)
+  expect(clearMontage([1e6, 1.25e6], 3e6)).toBe(false)
+  expect(clearMontage([1e6, 5e6], 17e6)).toBe(false)
 })
