@@ -443,8 +443,17 @@ export const planAutoEdit = async (
   const transcripts = speech.results
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
   const seed = o.seed ?? hashSeed(p.id)
-  const choices = withReference(chooseCut(o, media, seed, o.song?.bpm ?? vibe.bpm), o.reference)
-  const preset = selectedPreset(choices)
+  // Consume poster hints arriving during analysis without waiting for extra jobs.
+  const readMedia = () =>
+    media.map((a) => {
+      const updated = ctx.store.getState().assets[a.id]
+      if (updated?.sceneHint || updated?.subject) assets[a.id] = updated
+      return assets[a.id] ?? a
+    })
+  const choose = () =>
+    withReference(chooseCut(o, readMedia(), seed, o.song?.bpm ?? vibe.bpm), o.reference)
+  let choices = choose()
+  let preset = selectedPreset(choices)
   if (!o.reference && o.templateRef && choices.templateRef !== o.templateRef)
     notes.push('template unavailable')
   const tempo =
@@ -493,7 +502,10 @@ export const planAutoEdit = async (
               {
                 target,
                 hasSpeech,
-                vibe,
+                vibe:
+                  !hasSpeech && vibe.id === 'natural' && choices.context && !mo.mood && !o.song
+                    ? { ...vibe, mood: choices.context.mood }
+                    : vibe,
                 mood: mo.mood,
                 song: o.song,
                 musicHint: tempo
@@ -583,7 +595,12 @@ export const planAutoEdit = async (
   energyP.catch(() => undefined)
 
   // 3. Moments (+ hook copy).
-  ctx.report(0.58, o.llm ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
+  // The text model never sees pixels. With no transcript or user brief
+  // the visual ranker already has the exact measurements it would paraphrase.
+  const languageRanking =
+    o.llm &&
+    (!!o.topic?.trim() || Object.values(transcripts).some((words) => words.some((w) => !w.filler)))
+  ctx.report(0.58, languageRanking ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
   // The visual pass works from the photo sequence locally.
   const inOrder = (): Highlights => ({
     ranker: 'heuristic',
@@ -613,7 +630,7 @@ export const planAutoEdit = async (
             sources: rankable(clips),
             target,
             vibe: rankBrief(vibe.label.toLowerCase(), hasSpeech ? undefined : preset),
-            useLlm: o.llm,
+            useLlm: languageRanking,
             ...(o.topic ? { topic: o.topic } : {}),
           },
         },
@@ -699,6 +716,15 @@ export const planAutoEdit = async (
       film,
       new Promise<Footage>((resolve) => setTimeout(() => resolve({ ...partial }), 180)),
     ])
+    if (
+      !choices.context &&
+      !o.templateRef &&
+      !o.reference &&
+      media.some((a) => !a.sceneHint && ctx.store.getState().assets[a.id]?.sceneHint)
+    ) {
+      choices = choose()
+      preset = selectedPreset(choices)
+    }
     if (samples && Object.keys(samples).length >= Math.max(2, Math.ceil(media.length * 0.65))) {
       choices.frames = samples
       if (
