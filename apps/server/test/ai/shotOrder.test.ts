@@ -80,3 +80,22 @@ it('uses detected camera takes even if the filmstrip has not arrived', async () 
   const long = await computeHighlights({ sources: [source], target: 15 * sec })
   expect(long.variants[0]!.moments.slice(0, 4).map((m) => m.start / sec)).toEqual([0, 8, 12, 16])
 })
+
+it('never ranks the black section of a fade, including user trims inside a gap', () => {
+  const s = {
+    ...video,
+    scenes: [4e6],
+    end: 9e6,
+    blackRanges: [
+      { start: 3e6, end: 5e6 },
+      { start: 8e6, end: 10e6 },
+    ],
+  }
+  const ranges = (start: number) => buildSegments([{ ...s, start }]).map((m) => [m.start, m.end])
+  expect(ranges(0)).toEqual([
+    [0, 3e6],
+    [5e6, 8e6],
+  ])
+  expect(ranges(4e6)).toEqual([[5e6, 8e6]])
+  expect(ranges(8e6)).toEqual([])
+})

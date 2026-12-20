@@ -398,3 +398,8 @@ or a 30-second stall without progress triggers a CPU retry. Setting
 Beat alignment and duration adjustments respect the next detected cut and the
 next selected start in the same recording. With insufficient usable footage,
 an edit can end early.
+
+For new Auto edit scans FFmpeg also marks sustained black intervals of at
+least 180 ms. The visual ranker skips those intervals and leaves one source
+frame on either side for rounding. Speech ranking still follows the transcript.
+Existing cached scans are reused without retroactive gap detection.
