@@ -87,7 +87,7 @@ export function AutoEditResultBar() {
       <span className="min-w-0 flex-1 truncate text-small font-medium">
         {source && (
           <span className="block truncate text-xs text-accent" data-testid="applied-format">
-            {source} · {preset?.name}
+            {preset?.name.startsWith(source + ' ') ? preset.name : source + ' · ' + preset?.name}
           </span>
         )}
         <span data-testid="autoedit-style">{vibeById(session.result.style).label}</span>
