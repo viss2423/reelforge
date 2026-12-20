@@ -30,7 +30,9 @@ it('keeps a related closing colour and reserves the high detail shot for the dro
   expect(loop.at(-1)?.assetId).toBe('peach')
   const drop = sequence(moments, frames, {}, true)
   expect(drop[2]?.assetId).toBe('hero')
-  expect(drop.map((m) => m.assetId).toSorted()).toEqual(moments.map((m) => m.assetId).toSorted())
+  expect(drop.map((m) => m.assetId).toSorted()).toEqual(
+    moments.map((moment) => moment.assetId).toSorted(),
+  )
 })
 it('keeps seasonal recipe noise out of unrelated footage but honors explicit selections', () => {
   const packs = packsFixture()
@@ -94,9 +96,67 @@ it('bookends a travel cut with views while keeping a manual template and topic i
   }
   const assets = Object.fromEntries(media.map((a) => [a.id, a]))
   const result = shapeVariant({ id: 'a', label: 'cut', duration: 1e7, plan }, choices, assets)
-  expect(result.plan.moments.map((m) => m.assetId)).toEqual(['three', 'one', 'two'])
+  expect(result.plan.moments.map((moment) => moment.assetId)).toEqual(['three', 'one', 'two'])
   expect(chooseCut({ ...opts, topic: 'birthday' }, media, 1, 100).context).toBeUndefined()
   expect(
     chooseCut({ ...opts, templateRef: 'trending-live/social-recap' }, media, 1, 100).templateRef,
   ).toBe('trending-live/social-recap')
+})
+
+it('detects a journey within one file and retains its real asset ID and every chosen interval', () => {
+  const packs = packsFixture()
+  const m = packs.manifests[0]!
+  m.id = 'trending-live'
+  m.templates = ['recap', 'travel'].map((tag) =>
+    TemplatePreset.parse({
+      id: 'social-' + tag,
+      name: tag,
+      tags: ['cut-' + tag, 'tiktok'],
+      trendScore: 90,
+      slots: [{ duration: 1e6 }, { duration: 2e6 }],
+    }),
+  )
+  const movie = makeAsset({ id: 'movie', kind: 'video', sceneHint: 'food' })
+  const opts = { packs, target: 10, vibe: 'natural', llm: false, language: 'auto' }
+  const hints = ['food', 'landscape', 'city', 'landscape'] as const
+  const shots = hints.map((sceneHint, i) => ({
+    assetId: 'movie',
+    start: 3e6 * i,
+    end: 3e6 * (i + 1),
+    sceneHint,
+  }))
+  const choices = chooseCut(opts, [movie], 12, 104, shots)
+  expect(choices.templateRef).toBe('trending-live/social-travel')
+  expect(choices.sourceOrder).toEqual(['movie'])
+  const plan = { moments: shots, creative: { style: 'natural' as const, seed: 1 } }
+  const edit = shapeVariant({ id: 'a', label: 'story', duration: 1e7, plan }, choices, { movie })
+  expect(edit.plan.moments.map((moment) => moment.start)).toEqual([6e6, 0, 9e6, 3e6])
+  expect(edit.plan.moments.every((moment) => moment.assetId === 'movie')).toBe(true)
+  expect(
+    chooseCut({ ...opts, topic: 'recipe in order' }, [movie], 12, 104, shots).context,
+  ).toBeUndefined()
+})
+
+it('prefers a general recap to a branded trend unless the creator requests it', () => {
+  const packs = packsFixture()
+  const pack = packs.manifests[0]!
+  pack.id = 'trending-live'
+  pack.templates = ['ChatGPT Wrapped', 'Recap'].map((name, i) =>
+    TemplatePreset.parse({
+      name,
+      id: 'social-' + i,
+      tags: ['instagram', 'cut-recap'],
+      trendScore: 100 - i,
+      slots: [{ duration: 1e6 }, { duration: 2e6 }],
+    }),
+  )
+  const opts = { packs, target: 30, vibe: 'natural', llm: false, language: 'auto' }
+  const clips = ['a', 'b', 'c'].map((id) => makeAsset({ id, kind: 'video' }))
+  expect(chooseCut(opts, clips, 1, 100).templateRef).toBe('trending-live/social-1')
+  expect(chooseCut({ ...opts, topic: 'ChatGPT' }, clips, 1, 100).templateRef).toBe(
+    'trending-live/social-0',
+  )
+  expect(
+    chooseCut({ ...opts, templateRef: 'trending-live/social-0' }, clips, 1, 100).templateRef,
+  ).toBe('trending-live/social-0')
 })

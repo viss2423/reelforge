@@ -42,6 +42,8 @@ export const BeatsPayloadSchema = z.object({
 
 export const ScenesPayloadSchema = z.object({
   assetId: AssetId,
+  /** Auto edit may use a confident hard-cut pass without waiting on neural detection. */
+  quick: z.boolean().optional(),
   /** 'auto' (default): TransNetV2 when installed, else FFmpeg scdet. */
   engine: z.enum(['auto', 'transnet', 'scdet']).optional(),
   /** scdet threshold in percent (FFmpeg default 10). Selects scdet in auto mode. */

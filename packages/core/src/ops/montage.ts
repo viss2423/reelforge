@@ -1,6 +1,7 @@
 import type { Asset, Origin, Project } from '../schema.ts'
 import { insertMediaClip } from './insert.ts'
-import { addTrack, mainTrackLayout } from './project.ts'
+import { sourceEnds } from './sourceEnds.ts'
+import { addTrack, mainTrackLayout, minClipDuration } from './project.ts'
 import type { MusicGrid } from './rhythm.ts'
 import { clone } from './errors.ts'
 
@@ -77,6 +78,11 @@ export function filmStrips(
   if (p.tracks.some((t) => t.kind === 'overlay' && t.clips.length && !t.hidden)) return
   const layout = mainTrackLayout(p)
   const length = layout.at(-1)?.end ?? 0
+  const ends = sourceEnds(
+    layout.map((e) => e.clip),
+    assets,
+    minClipDuration(p.settings.fps),
+  )
   const chapters = Math.max(
     1,
     Math.min(Math.round(length / (16 * SEC)), Math.floor(layout.length / 4)),
@@ -115,7 +121,7 @@ export function filmStrips(
       if (!asset?.width || !asset.height || src.reverse || src.speed !== 1) continue
       const at = k ? second : start
       const duration = shot.end - at
-      if (src.type === 'video' && (!asset.duration || src.in + duration > asset.duration)) continue
+      if (src.type === 'video' && src.in + duration > (ends.get(src.id) ?? 0)) continue
       lanes[k] ??= addTrack(p, 'overlay', { name: k ? 'Lower frame' : 'Upper frame' }).id
       const c = insertMediaClip(p, { asset, at, duration, trackId: lanes[k] })
       c.name = band

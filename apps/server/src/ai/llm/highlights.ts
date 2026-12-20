@@ -5,7 +5,8 @@
  * without an LLM a heuristic ranker (speech density, attention words, visual quality) is
  * used. Fitting to the target length, variants and boundaries are deterministic code.
  */
-import type { Us } from '@reelforge/core'
+import { diverseOrder, sampleShots, type Sampler } from './shotOrder.ts'
+import type { Asset, Us } from '@reelforge/core'
 import { z } from 'zod'
 import { buildSegments, isCta, type Segment, type SourceInput } from './segments.ts'
 import { waitForModel, type LlmPort } from './types.ts'
@@ -13,6 +14,7 @@ import { waitForModel, type LlmPort } from './types.ts'
 export type MomentRole = 'hook' | 'value' | 'payoff'
 
 export interface Moment {
+  sceneHint?: NonNullable<Asset['sceneHint']>
   assetId: string
   start: Us
   end: Us
@@ -161,14 +163,12 @@ export const heuristicRanking = (segs: readonly Segment[]): Ranking => {
     s.score > best.score ? s : best,
   )
   const rest = segs.filter((s) => s.id !== hook.id).toSorted((a, b) => b.score - a.score)
-  const moments = rest
-    .slice(0, 40)
-    .toSorted((a, b) => a.id - b.id)
-    .map((s) => ({
-      id: s.id,
-      score: s.score,
-      why: s.kind === 'speech' ? 'clear, dense speech' : 'strong visual',
-    }))
+  const diverse = diverseOrder(rest, hook)
+  const moments = (diverse ?? rest.slice(0, 40).toSorted((a, b) => a.id - b.id)).map((s) => ({
+    id: s.id,
+    score: s.score,
+    why: s.kind === 'speech' ? 'clear, dense speech' : 'strong visual',
+  }))
   return {
     ranker: 'heuristic',
     hook: {
@@ -223,6 +223,7 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
   const out: Moment[] = [
     {
       assetId: hookSeg.assetId,
+      ...(hookSeg.sample ? { sceneHint: hookSeg.sample.hint } : {}),
       ...hookRange,
       role: 'hook',
       reason: rank.hook.why,
@@ -231,12 +232,13 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
     },
   ]
   let total = hookRange.end - hookRange.start
+  const sampled = segs.some((s) => s.sample)
   const slack = Math.max(1_000_000, o.target * 0.08)
   const reasons = new Map(rank.moments.map((m) => [m.id, m]))
   // Ranked picks first; the heuristic's best (never weak segments the model left out) only
   // tops up a reel the model left far too short.
-  const ranked = rank.moments.map((m) => m.id)
-  const rankedLen = ranked.reduce((n, id) => {
+  const rankedIds = rank.moments.map((m) => m.id)
+  const rankedLen = rankedIds.reduce((n, id) => {
     const s = byId.get(id)
     return n + (s ? Math.min(len(s), o.maxMoment ?? Infinity) : 0)
   }, total)
@@ -247,13 +249,13 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
           .toSorted((a, b) => b.score - a.score)
           .map((s) => s.id)
       : []
-  const order = [...ranked, ...topUp]
+  const order = [...rankedIds, ...topUp]
   const chosen: Array<{ seg: Segment; range: { start: Us; end: Us } }> = []
   for (const id of order) {
     if (id === hookSeg.id) continue
     const seg = byId.get(id)
     if (!seg) continue
-    if (total >= o.target - 500_000) break
+    if (total >= o.target - (sampled ? 0 : 500_000)) break
     const range = trimSegment(seg, o.maxMoment ?? Infinity)
     const d = range.end - range.start
     if (total + d > o.target + slack) {
@@ -287,6 +289,7 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
     const r = reasons.get(c.seg.id)
     out.push({
       assetId: c.seg.assetId,
+      ...(c.seg.sample ? { sceneHint: c.seg.sample.hint } : {}),
       ...c.range,
       role: i === chosen.length - 1 && chosen.length > 1 ? 'payoff' : 'value',
       reason: r?.why ?? (c.seg.kind === 'speech' ? 'supporting moment' : 'visual variety'),
@@ -304,8 +307,21 @@ const key = (ms: readonly Moment[]): string =>
 /** Story (ranked order), Fast & punchy (short moments), In order (chronological). */
 export const buildVariants = (segs: readonly Segment[], rank: Ranking, target: Us): Variant[] => {
   const speech = segs.some((s) => s.kind === 'speech')
+  // A five-second edit needs a sequence, not one opener and one long
+  // take. Keep the extra cuts only when there are enough different views.
+  const short =
+    rank.ranker === 'heuristic' &&
+    !speech &&
+    target >= 3_000_000 &&
+    target <= 10_000_000 &&
+    (segs.filter((s) => s.sample).length >= 4 ||
+      segs.filter((s) => s.shotStart === s.start).length >= 4)
   const defs: Array<{ id: Variant['id']; label: string; o: FitOptions }> = [
-    { id: 'story', label: 'Story', o: { target } },
+    {
+      id: 'story',
+      label: 'Story',
+      o: short ? { target, maxMoment: Math.ceil(target / 4) } : { target },
+    },
     {
       id: 'punchy',
       label: 'Fast & punchy',
@@ -330,6 +346,7 @@ export const buildVariants = (segs: readonly Segment[], rank: Ranking, target: U
 export interface HighlightsInput {
   /** Longest wait for the model's answer (default 20 s). */
   answerMs?: number
+  sample?: Sampler
   sources: readonly SourceInput[]
   target: Us
   vibe?: string
@@ -362,6 +379,7 @@ const isSetupAside = (text: string): boolean => {
 export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsResult> => {
   const started = performance.now()
   const all = buildSegments(i.sources)
+  if (i.sample) await sampleShots(all, i.sample, i.signal)
   // A model can misread an aside about resetting equipment as a useful action.
   // Match standalone asides only, preserving instructions and original segment IDs.
   const usable = all.filter((s) => s.kind !== 'speech' || !isSetupAside(s.text))

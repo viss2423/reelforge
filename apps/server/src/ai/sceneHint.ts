@@ -3,6 +3,7 @@ import path from 'node:path'
 import * as ort from 'onnxruntime-node'
 import type { Asset } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
+import { rgbToTensor } from './matte/image.ts'
 import { withSession } from './onnx.ts'
 import type { RgbFrame } from './reframe/frames.ts'
 
@@ -53,20 +54,33 @@ export function sceneVote(logits: ArrayLike<number>): Hint {
     scores.set(key, (scores.get(key) ?? 0) + weight)
     sum += weight
   })
-  const [best, next] = [...scores.entries()].sort((a, b) => b[1] - a[1])
+  const [best, next] = [...scores.entries()].toSorted((a, b) => b[1] - a[1])
   return best && best[1] >= 0.55 * sum && best[1] - (next?.[1] ?? 0) >= 0.2 * sum
     ? best[0]
     : 'other'
 }
 
 const side = 224
-const mean = [0.48145466, 0.4578275, 0.40821073]
-const std = [0.26862954, 0.26130258, 0.27577711]
+const mean = [0.48145466, 0.4578275, 0.40821073] as const
+const std = [0.26862954, 0.26130258, 0.27577711] as const
 /** Centre square in RGB, sampled from the thumbnail worker's decoded frame. */
 export function scenePixels(frame: RgbFrame) {
   const { width, height, data } = frame
   const span = Math.min(width, height)
   const values = new Float32Array(3 * side * side)
+  // Filmstrip tiles are small. Nearest-neighbour enlargement leaves a visible
+  // grid that biases the model towards textures and abstract patterns.
+  if (span < side) {
+    const crop = new Uint8Array(3 * span * span)
+    const x = Math.floor((width - span) / 2),
+      y = Math.floor((height - span) / 2)
+    for (let i = 0; i < span; i++) {
+      const start = ((y + i) * width + x) * 3
+      crop.set(data.subarray(start, start + 3 * span), i * span * 3)
+    }
+    rgbToTensor(crop, span, span, side, side, mean, std, values)
+    return values
+  }
   for (let y = 0; y < side; y++) {
     const row = Math.floor((height - span) / 2 + ((y + 0.5) * span) / side) * width
     for (let x = 0; x < side; x++) {
@@ -78,6 +92,11 @@ export function scenePixels(frame: RgbFrame) {
   return values
 }
 export async function inferScene(file: string, frame: RgbFrame): Promise<Hint> {
+  return (await inferSceneSample(file, frame)).hint
+}
+
+/** Keep the model's existing image vector for within-video comparisons. */
+export async function inferSceneSample(file: string, frame: RgbFrame) {
   return withSession(file, { provider: 'cpu', threads: 2 }, async (s) => {
     const tensors = {
       input_ids: new ort.Tensor('int64', ids, shape),
@@ -89,7 +108,12 @@ export async function inferScene(file: string, frame: RgbFrame): Promise<Hint> {
       try {
         const data = r.logits_per_image?.data
         if (!(data instanceof Float32Array)) throw new Error('Unexpected TinyCLIP output')
-        return sceneVote(data)
+        const vector = r.image_embeds?.data
+        if (!(vector instanceof Float32Array) || vector.length !== 512)
+          throw new Error('Unexpected TinyCLIP image vector')
+        const norm = Math.hypot(...vector)
+        if (!Number.isFinite(norm) || !norm) throw new Error('Empty TinyCLIP image vector')
+        return { hint: sceneVote(data), embedding: Array.from(vector, (value) => value / norm) }
       } finally {
         for (const t of Object.values(r)) t.dispose()
       }

@@ -41,14 +41,18 @@ export interface SceneOptions {
   threshold?: number
   signal?: AbortSignal
   onTime?: (us: number) => void
+  onBlackRanges?: (ranges: NonNullable<Asset['blackRanges']>) => void
 }
 
 /** Detect shot cuts in a video file. */
 export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
   let cuts: number[] = []
+  const gaps: NonNullable<Asset['blackRanges']> = []
+  const detectBlack = o.onBlackRanges ? 'blackdetect=d=0.18:pix_th=0.10,' : ''
   const hw = await analysisHwaccelArgs(o.ffmpeg)
   // A hardware-decode device failure retries once in software (see media/hwdecode.ts).
   await withHwDecodeFallback(hw, (hwArgs) => {
+    gaps.length = 0
     cuts = []
     return runChecked(
       'ffmpeg scdet',
@@ -70,7 +74,7 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
         '-sn',
         '-dn',
         '-vf',
-        `scale=320:-2:flags=fast_bilinear,scdet=threshold=${o.threshold ?? 10}`,
+        `scale=320:-2:flags=fast_bilinear,${detectBlack}scdet=threshold=${o.threshold ?? 10}`,
         '-f',
         'null',
         '-',
@@ -78,6 +82,14 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
       {
         ...(o.signal ? { signal: o.signal } : {}),
         onStderrLine: (line) => {
+          if (o.onBlackRanges && line.includes('black_start:')) {
+            const gap = /black_start:([\d.]+)\s+black_end:([\d.]+)/.exec(line)
+            if (gap) {
+              const start = Math.round(Number(gap[1]) * 1e6)
+              const end = Math.round(Number(gap[2]) * 1e6)
+              if (end > start) gaps.push({ start, end })
+            }
+          }
           const cut = parseScdetLine(line)
           if (cut !== undefined) {
             cuts.push(cut)
@@ -89,6 +101,7 @@ export const detectScenes = async (o: SceneOptions): Promise<number[]> => {
       },
     )
   })
+  o.onBlackRanges?.(gaps)
   return cleanCuts(cuts)
 }
 
@@ -105,6 +118,19 @@ export interface ScenesResult {
 const analysisFile = (ctx: JobContext, asset: Asset, original: string): string => {
   const proxy = assetFile(ctx.paths, asset, 'proxy')
   return asset.proxy === 'ready' && existsSync(proxy) ? proxy : original
+}
+
+/** Auto edit may finish on clear hard cuts. Sparse cuts or flashes need the model. */
+export function clearMontage(cuts: readonly number[], duration: number) {
+  if (cuts.length < 2 || duration <= 0) return false
+  let previous = 0
+  for (const t of [...cuts, duration]) {
+    const gap = t - previous
+    // Close flashes and long scenes with possible dissolves need the network.
+    if (gap < 600_000 || gap > 10_000_000) return false
+    previous = t
+  }
+  return true
 }
 
 /**
@@ -134,7 +160,37 @@ export const scenesJob: JobDefinition = {
     ctx.progress(0, 'Detecting scenes')
     let result: ScenesResult | undefined
     let fallback: string | undefined
-    if (model) {
+    let scan: number[] | undefined
+    let blackRanges: Asset['blackRanges']
+    const collect = opts.quick
+      ? {
+          onBlackRanges: (ranges: NonNullable<Asset['blackRanges']>) => {
+            // Keep a frame of clearance for timebase conversion during retiming.
+            const frame = Math.ceil(1e6 / (asset.fps || 24))
+            blackRanges = ranges
+              .map(({ start, end }) => ({
+                start: Math.max(0, start - frame),
+                end: Math.min(total || Infinity, end + frame),
+              }))
+              .filter((g) => g.end > g.start)
+          },
+        }
+      : {}
+    if (model && opts.quick && opts.engine !== 'transnet') {
+      try {
+        scan = await detectScenes({
+          ...collect,
+          ffmpeg: ctx.tools.ffmpeg,
+          file: analysisFile(ctx, asset, file),
+          signal: ctx.signal,
+        })
+        if (clearMontage(scan, total)) result = { scenes: scan, engine: 'scdet' }
+      } catch (err) {
+        if (ctx.signal.aborted) throw err
+        ctx.log.warn({ err }, 'Fast scene scan unavailable, using TransNetV2')
+      }
+    }
+    if (model && !result) {
       try {
         const r = await detectShots({
           ffmpeg: ctx.tools.ffmpeg,
@@ -153,17 +209,34 @@ export const scenesJob: JobDefinition = {
       }
     }
     result ??= {
-      scenes: await detectScenes({
-        ffmpeg: ctx.tools.ffmpeg,
-        file,
-        signal: ctx.signal,
-        ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
-        onTime,
-      }),
+      scenes:
+        scan ??
+        (await detectScenes({
+          ...collect,
+          ffmpeg: ctx.tools.ffmpeg,
+          file,
+          signal: ctx.signal,
+          ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
+          onTime,
+        })),
       engine: 'scdet',
       ...(fallback ? { fallback } : {}),
     }
-    cacheOnAsset(ctx, asset.id, { scenes: result.scenes })
+    if (blackRanges?.length) {
+      // Include the edges as stops for beat alignment. A model cut inside
+      // a fade must not displace the first black frame.
+      const edges = blackRanges
+        .flatMap((g) => [g.start, g.end])
+        .filter((t) => t > 0 && (!total || t < total))
+      const gaps = blackRanges
+      let i = 0
+      const visibleCuts = result.scenes.filter((t) => {
+        while (i < gaps.length && gaps[i]!.end + MIN_SHOT_US <= t) i++
+        return !gaps[i] || t <= gaps[i]!.start - MIN_SHOT_US
+      })
+      result.scenes = [...new Set([...visibleCuts, ...edges])].toSorted((a, b) => a - b)
+    }
+    cacheOnAsset(ctx, asset.id, { scenes: result.scenes, ...(blackRanges ? { blackRanges } : {}) })
     ctx.progress(1, `${result.scenes.length} cuts`)
     return result
   },
