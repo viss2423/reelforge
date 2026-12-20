@@ -215,6 +215,38 @@ describe('TrendsService', () => {
     }
   })
 
+  it('serves an Instagram timing template before the first local pack is generated', async () => {
+    const t = await setup({ llm: noLlm })
+    try {
+      const cache = new SnapshotStore(path.join(t.paths.root, 'trends', 'snapshots.sqlite'))
+      try {
+        cache.recordBatch({
+          source: 'instagram-roundup',
+          region: 'GLOBAL',
+          at: t.clock.now.getTime(),
+          items: [
+            {
+              kind: 'video',
+              title: 'Annual highlights',
+              text: 'A wrapped style recap of your year',
+              weight: 1,
+            },
+          ],
+        })
+      } finally {
+        cache.close()
+      }
+      const restarted = t.make({})
+      await restarted.init()
+      expect(t.packs.overlay.dir).toBeUndefined()
+      expect(
+        t.packs.snapshot.manifests.find((m) => m.id === 'trending-live')?.templates[0]?.tags,
+      ).toContain('cut-recap')
+    } finally {
+      await t.cleanup()
+    }
+  })
+
   it('adapts cached social formats on restart without changing the published pack or contacting GitHub', async () => {
     let calls = 0
     const t = await setup({
@@ -226,6 +258,8 @@ describe('TrendsService', () => {
     })
     try {
       await t.service.refresh()
+      const signal = new AbortController().signal
+      const prior = await t.service.ideaFor('Friends reunited', signal)
       const original = path.join(t.packs.overlay.dir!, 'pack.json')
       const disk = await readFile(original, 'utf8')
       expect(disk).not.toContain('"social-')
@@ -253,6 +287,9 @@ describe('TrendsService', () => {
       const social = templates.find((t) => t.name === 'Friends Reunited')!
       expect(social?.id).toMatch(/^social-/)
       expect(social.tags).toContain('before-and-after')
+      const updated = await restarted.ideaFor('Friends reunited', signal)
+      expect(updated.template).toBe('trending-live/' + social.id)
+      expect(updated.hooks).toEqual(prior.hooks)
       expect(social.slots.every((s) => !s.text && !s.filter && !s.effects.length)).toBe(true)
       expect(await readFile(original, 'utf8')).toEqual(disk)
       expect(calls).toBe(0)

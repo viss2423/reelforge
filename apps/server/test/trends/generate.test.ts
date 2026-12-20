@@ -1,3 +1,4 @@
+import { TemplatePreset } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import {
   buildCatalogue,
@@ -13,6 +14,7 @@ import {
   llmGenerate,
   reelIdeas,
   remixTemplates,
+  socialTemplates,
   soundsOf,
   templateFocuses,
   resolveNewRef,
@@ -428,5 +430,84 @@ describe('compact ref lists', () => {
     expect(resolveRef('', refs)).toBeUndefined()
     // Ambiguous bare names are not guessed.
     expect(resolveRef('a', [...refs, 'other/a'])).toBeUndefined()
+  })
+})
+
+describe('social cut patterns', () => {
+  const signals = extractSignals(
+    [
+      {
+        source: 'instagram-roundup',
+        items: [
+          {
+            kind: 'video',
+            title: 'ChatGPT Wrapped',
+            text: 'A Wrapped-style recap of their year.',
+            weight: 1,
+          },
+          {
+            kind: 'video',
+            title: 'December really said',
+            text: 'The busiest-month-of-the-year format. Show the chaos.',
+            weight: 0.7,
+          },
+        ],
+      },
+      {
+        source: 'tiktok-roundup',
+        items: [
+          {
+            kind: 'topic',
+            title: 'Losing our baby faces together',
+            text: 'A template that fades from an old photo of two people to a new one.',
+            category: 'creator-trend',
+            weight: 0.8,
+          },
+          {
+            kind: 'topic',
+            title: 'TikTok GO Holiday Getaways',
+            text: 'Travel deals for the holiday season.',
+            category: 'creator-trend',
+            weight: 0.4,
+          },
+        ],
+      },
+    ],
+    NOV,
+  )
+  it('maps named formats to edit rhythms even without a matching installed pattern', () => {
+    const templates = socialTemplates([], signals, new Set())
+    expect(templates).toHaveLength(4)
+    for (const t of templates) {
+      expect(TemplatePreset.parse(t)).toEqual(t)
+      expect(t.tags.filter((tag) => tag.startsWith('cut-'))).toHaveLength(1)
+    }
+    const find = (tag: string) => templates.find((t) => t.tags.includes(tag))!
+    expect(find('cut-then-now').slots).toMatchObject([
+      { kind: 'image' },
+      { kind: 'image', transitionIn: { type: 'fade', duration: 750000 } },
+    ])
+    expect(find('cut-travel').slots.at(-1)?.transitionIn?.type).toBe('dissolve')
+    expect(find('cut-travel').tags).toContain('tiktok')
+    expect(find('cut-recap').tags).toContain('instagram')
+    expect(find('cut-recap').slots).toHaveLength(12)
+    const chaos = find('cut-chaos')
+    expect(chaos.slots.map((s) => s.duration)).toEqual(
+      [6, 3, 2, 1, 1, 3, 2, 1, 1, 4].map((n) => n * 468750),
+    )
+    const pool = templates.map((item) => ({ item, ref: 'trending-live/' + item.id }))
+    expect(fallbackIdea('december really said', pool, signals).template).toBe(
+      'trending-live/' + chaos.id,
+    )
+    expect(
+      socialTemplates(
+        [],
+        signals.map((s) => ({ ...s, sources: ['calendar'] })),
+        new Set(),
+      ),
+    ).toEqual([])
+    expect(
+      socialTemplates([], [...signals, ...signals], new Set(templates.map((t) => t.id))),
+    ).toEqual([])
   })
 })

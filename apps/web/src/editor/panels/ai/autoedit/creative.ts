@@ -4,7 +4,26 @@ import { referenceTemplate, type ReferenceTiming } from './reference.ts'
 import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
 import type { AutoEditOptions, AutoEditVariant } from './flow.ts'
 
+export function montageOf(t?: TemplatePreset) {
+  return (['then-now', 'recap', 'chaos', 'travel'] as const).find((id) =>
+    t?.tags.includes('cut-' + id),
+  )
+}
+export function trendSource(t?: TemplatePreset) {
+  if (!t?.id.startsWith('social-')) return undefined
+  return t.tags.includes('instagram')
+    ? 'Instagram'
+    : t.tags.includes('tiktok')
+      ? 'TikTok'
+      : undefined
+}
 const ideas = [
+  {
+    id: 'strip',
+    name: 'Film strip',
+    description:
+      'Layer the previous and next shots around the centre frame, then cut back to full screen.',
+  },
   {
     id: 'loop',
     name: 'Match loop',
@@ -46,6 +65,9 @@ const ideas = [
 
 export interface CreativeChoices {
   frames?: Footage
+  sourceOrder?: string[]
+  preserveOrder?: boolean
+  alternatives?: string[]
   templates: { ref: string; name: string; preset: TemplatePreset }[]
   ideas: typeof ideas
   templateRef: string
@@ -90,16 +112,46 @@ export function chooseCut(
         /unbox|product|review/,
         /wedding|bride|groom/,
         /makeup|beauty|skincare/,
-      ].some((re) => re.test(cue) && !re.test(subject))
+      ].some((re) => re.test(cue.replace(/year.in.review/g, '')) && !re.test(subject))
       const formatFit =
         photos === count && /recap|photo.dump|travel|montage/.test(cue)
           ? 2
           : photos === count && /skit|dialogue|comedy|reaction/.test(cue)
             ? -6
             : 0
+      // Specific roundup formats beat generic remixes only when the material fits.
+      const mode = montageOf(t)
+      const travel =
+        /travel|trip|vacation|coast|beach|city|landscape|mountain|holiday|getaway/.test(subject)
+      const ordered = /recipe|tutorial|steps|chronolog|skit|dialogue/.test(subject)
+      const energy = /chaos|fast|busy|workout|rush|hype|sport|party/.test(subject)
+      const priority = ordered
+        ? -12
+        : mode === 'then-now'
+          ? photos === 2 && count === 2
+            ? 16
+            : -28
+          : mode === 'travel'
+            ? travel && count >= 3
+              ? 19
+              : -20
+            : mode === 'chaos'
+              ? count < 4
+                ? -16
+                : energy
+                  ? 17
+                  : photos < count && o.target <= 15
+                    ? 10
+                    : 2
+              : mode === 'recap'
+                ? count >= 3
+                  ? 9
+                  : -12
+                : 0
       const score =
+        (mode ? priority : 0) +
         formatFit +
-        (offTopic ? -12 : 0) +
+        (offTopic && !(mode === 'travel' && travel) ? -12 : 0) +
         (/^trend$|^untitled$/i.test(t.name) ? -9 : 0) +
         (e.packId === LIVE_PACK ? 4 : 0) +
         (t.tags.some((tag) => tag === 'instagram' || tag === 'tiktok') ? 2.5 : 0) +
@@ -111,7 +163,7 @@ export function chooseCut(
         (tempo ? Math.max(0, 2 - Math.abs(tempo - bpm) / 15) : 0) +
         (new Set(t.slots.map((s) => s.duration)).size > 1 ? 1 : 0) +
         (hashSeed(seed + '|' + e.ref) >>> 0) / 4294967296
-      return { ref: e.ref, name: t.name, preset: t, score }
+      return { ref: e.ref, name: t.name, preset: t, score, compatible: !!mode && priority > 0 }
     })
     .toSorted((a, b) => b.score - a.score)
   const chosen =
@@ -122,6 +174,7 @@ export function chooseCut(
   let ideaId = 'story'
   if (
     chosen &&
+    !montageOf(chosen.preset) &&
     !o.templateRef &&
     photos === count &&
     count >= 3 &&
@@ -135,8 +188,16 @@ export function chooseCut(
   }
   return {
     templates,
+    ...(!o.templateRef && !o.reference && chosen?.compatible && !o.trendHook
+      ? { alternatives: templates.filter((t) => t.compatible).map((t) => t.ref) }
+      : {}),
+    preserveOrder:
+      !!o.templateRef ||
+      /chronolog|in order|before|after|tutorial|step.by.step/i.test(o.topic ?? ''),
+    sourceOrder: media.map((a) => a.id),
     ideas: ideas.filter(
       (i) =>
+        (i.id !== 'strip' || (count >= 3 && o.target >= 3)) &&
         (i.id !== 'wrap' || (photos === count && count >= 3 && o.target / count >= 0.9)) &&
         ((i.id !== 'drop' && i.id !== 'loop') || count >= 3),
     ),
@@ -153,6 +214,7 @@ export function withReference(
   const entry = referenceTemplate(reference)
   return {
     ...choices,
+    preserveOrder: true,
     templateRef: entry.ref,
     ideaId: 'story',
     templates: [entry, ...choices.templates.filter((t) => t.ref !== entry.ref)],
@@ -210,8 +272,15 @@ export function shapeVariant(
   if (preset) creative.template = preset
   else delete creative.template
   const id = c.ideaId
+  const mode = id === 'strip' ? 'recap' : montageOf(preset)
+  if (mode) creative.montage = mode
+  else delete creative.montage
   delete creative.revealAt
   delete creative.wrapOpening
+  if (id === 'strip' && !creative.template)
+    creative.template = {
+      slots: original.map((_, i) => ({ duration: i % 2 ? 1_500_000 : 1_000_000 })),
+    }
   if (id === 'wrap') creative.wrapOpening = true
   const directed = id === 'loop' || id === 'drop' || id === 'wrap'
   const moments = directed
@@ -219,7 +288,16 @@ export function shapeVariant(
     : [...original]
   if (id === 'drop' && moments.length >= 3)
     creative.revealAt = Math.min(moments.length - 2, Math.round((moments.length - 1) * 0.6))
-  if (id !== 'story' && moments.length > 1) {
+  if (id === 'story' && (mode === 'then-now' || c.preserveOrder) && c.sourceOrder) {
+    const order = c.sourceOrder
+    moments.sort((a, b) => order.indexOf(a.assetId) - order.indexOf(b.assetId))
+  }
+  if (id === 'story' && !c.preserveOrder && mode === 'recap' && c.frames && moments.length >= 3) {
+    // Let the strongest frame close the recap after a run of colour matches.
+    const [hero, ...others] = sequence(original, c.frames, assets, false)
+    moments.splice(0, moments.length, ...others, hero!)
+  }
+  if (id !== 'story' && id !== 'strip' && moments.length > 1) {
     const strength = (m: Moment) => m.score ?? assets[m.assetId]?.subject?.confidence ?? 0
     const area = (m: Moment) => {
       const a = assets[m.assetId]
