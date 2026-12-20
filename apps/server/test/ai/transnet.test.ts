@@ -4,9 +4,10 @@
  * real-model part is skipped when `models/shots/transnetv2.onnx` is absent.
  */
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { GpuLock } from '../../src/ai/gpu.ts'
 import { releaseIdleSessions } from '../../src/ai/onnx.ts'
+import * as isolated from '../../src/ai/shots/isolated.ts'
 import { scenesJob } from '../../src/ai/scenes.ts'
 import {
   analysisFps,
@@ -103,6 +104,7 @@ describe('analysisFps / endPadding', () => {
 
   it('defaults to DirectML on Windows and honours REELFORGE_SHOTS_PROVIDER', () => {
     expect(defaultShotProvider({ REELFORGE_SHOTS_PROVIDER: 'cpu' })).toBe('cpu')
+    expect(defaultShotProvider({ CUDA_VISIBLE_DEVICES: '-1' })).toBe('cpu')
     expect(defaultShotProvider({})).toBe(process.platform === 'win32' ? 'dml' : 'cpu')
   })
 })
@@ -133,6 +135,22 @@ describe('TransNetStream', () => {
     const stream = new TransNetStream(() => Promise.reject(new Error('unused')))
     await expect(stream.push(new Uint8Array(10))).rejects.toThrow(/48x27/)
   })
+})
+
+it('cancels an isolated job without starting a CPU retry', async () => {
+  const ac = new AbortController()
+  const gpu = new GpuLock()
+  const job = detectShots({
+    ffmpeg: 'unused',
+    file: 'unused',
+    model: 'unused',
+    provider: 'dml',
+    signal: ac.signal,
+    gpu,
+  })
+  ac.abort()
+  await expect(job).rejects.toThrow(/cancel/i)
+  expect(gpu.sharedHolders).toBe(0)
 })
 
 const tmp = makeTempDir('transnet')
@@ -184,6 +202,26 @@ describe.skipIf(skipBecause(NO_FFMPEG || (!model && 'TransNetV2 missing (run `pn
       expect(s[1]!).toBeGreaterThanOrEqual(3.92)
       expect(s[1]!).toBeLessThanOrEqual(4.68)
       expect(Math.abs(s[2]! - 6.6)).toBeLessThanOrEqual(0.08)
+    })
+
+    it('finishes on CPU when a native GPU process exits without a result', async () => {
+      const child = vi
+        .spyOn(isolated, 'isolatedShots')
+        .mockRejectedValueOnce(new isolated.ShotProcessError('driver stopped'))
+      try {
+        const r = await detectShots({
+          ffmpeg: FFMPEG_BIN,
+          file,
+          model: model!,
+          fps: 25,
+          provider: 'dml',
+        })
+        expect(child).toHaveBeenCalledOnce()
+        expect(r.provider).toBe('cpu')
+        expect(r.cuts).toHaveLength(3)
+      } finally {
+        child.mockRestore()
+      }
     })
 
     it('runs on DirectML under a shared GPU lease (waits for an exclusive holder)', async () => {
