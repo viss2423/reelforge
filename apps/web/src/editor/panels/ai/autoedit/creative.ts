@@ -63,7 +63,32 @@ const ideas = [
   },
 ]
 
+const routes = {
+  landscape: { cue: 'travel landscape', mood: 'cinematic', label: 'Outdoor scenery' },
+  city: { cue: 'travel city', mood: 'upbeat', label: 'City scenes' },
+  food: { cue: 'food', mood: 'lofi', label: 'Food and drink' },
+  sport: { cue: 'sport workout', mood: 'energetic', label: 'Sport and fitness' },
+  concert: { cue: 'concert party', mood: 'energetic', label: 'Live music' },
+  pets: { cue: 'animals pets', mood: 'upbeat', label: 'Pets' },
+} as const
+
+/** A single poster is weak evidence. Require two different assets and
+ * a strict majority of the whole set, including unclassified uploads. */
+export function footageRoute(media: Asset[]) {
+  const unique = [...new Map(media.map((a) => [a.id, a])).values()]
+  if (unique.length < 2) return undefined
+  for (const [key, route] of Object.entries(routes)) {
+    const votes = unique.filter((a) => a.sceneHint === key).length
+    if (votes > unique.length / 2) return route
+  }
+  const vistas = unique.filter((a) => a.sceneHint === 'landscape' || a.sceneHint === 'city')
+  if (vistas.length > unique.length / 2)
+    return { ...routes.landscape, label: 'City and outdoor views' }
+  return undefined
+}
+
 export interface CreativeChoices {
+  context?: ReturnType<typeof footageRoute>
   frames?: Footage
   sourceOrder?: string[]
   preserveOrder?: boolean
@@ -86,8 +111,12 @@ export function chooseCut(
   seed: number,
   bpm: number,
 ): CreativeChoices {
+  const context =
+    o.topic?.trim() || o.trendHook || o.templateRef || o.reference ? undefined : footageRoute(media)
   const tags = new Set(
-    words([o.topic, o.vibe, ...media.flatMap((a) => a.subject?.labels ?? [])].join(' ')),
+    words(
+      [o.topic, context?.cue, o.vibe, ...media.flatMap((a) => a.subject?.labels ?? [])].join(' '),
+    ),
   )
   const subject = [...tags].join(' ')
   const photos = media.filter((a) => a.kind === 'image').length
@@ -187,6 +216,7 @@ export function chooseCut(
     else if (media.every((a) => a.subject)) ideaId = 'contrast'
   }
   return {
+    ...(context ? { context } : {}),
     templates,
     ...(!o.templateRef && !o.reference && chosen?.compatible && !o.trendHook
       ? { alternatives: templates.filter((t) => t.compatible).map((t) => t.ref) }
@@ -214,6 +244,7 @@ export function withReference(
   const entry = referenceTemplate(reference)
   return {
     ...choices,
+    context: undefined,
     preserveOrder: true,
     templateRef: entry.ref,
     ideaId: 'story',
@@ -296,6 +327,23 @@ export function shapeVariant(
     // Let the strongest frame close the recap after a run of colour matches.
     const [hero, ...others] = sequence(original, c.frames, assets, false)
     moments.splice(0, moments.length, ...others, hero!)
+  }
+  if (id === 'story' && mode === 'travel' && c.context && !c.preserveOrder && moments.length >= 3) {
+    // Keep detail shots inside the journey. Reserve two different vistas
+    // for the opening and the landing, retaining all intermediate material.
+    const wide = moments
+      .filter((m) => ['city', 'landscape'].includes(assets[m.assetId]?.sceneHint ?? ''))
+      .toSorted((a, b) => (b.score ?? 0) - (a.score ?? 0))
+    const last = wide[0]
+    const first = wide.find((m) => m.assetId !== last?.assetId)
+    if (first && last)
+      moments.splice(
+        0,
+        moments.length,
+        first,
+        ...moments.filter((m) => m !== first && m !== last),
+        last,
+      )
   }
   if (id !== 'story' && id !== 'strip' && moments.length > 1) {
     const strength = (m: Moment) => m.score ?? assets[m.assetId]?.subject?.confidence ?? 0

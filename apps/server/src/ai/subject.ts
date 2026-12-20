@@ -521,6 +521,8 @@ export const analyzeSubject = async (o: {
   saliencyModel?: string
   /** D-FINE model path (what the photo shows); absent → not looked at. */
   objectModel?: string
+  /** Optional analysis that reuses this decode. */
+  onFrame?: (frame: RgbFrame) => Promise<void>
   /** Seconds into a video. */
   seek?: number
   signal?: AbortSignal
@@ -529,6 +531,7 @@ export const analyzeSubject = async (o: {
     ...(o.seek !== undefined ? { seek: o.seek } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
   })
+  await o.onFrame?.(frame)
   let detector: YunetDetector | undefined
   if (o.faceModel && existsSync(o.faceModel)) {
     try {

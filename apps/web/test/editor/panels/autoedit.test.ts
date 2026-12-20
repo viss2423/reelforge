@@ -292,6 +292,54 @@ describe('Auto edit flow', () => {
     expect(r.variants[0]!.plan.hookText?.text).toBe('a23 a24 a25 a26')
   })
 
+  it('uses the visual ranker on silent video and keeps language ranking for an explicit topic', async () => {
+    store = createEditorStore()
+    store.getState().load(
+      makeProject({
+        tracks: [{ id: 'main', kind: 'main', clips: [videoClip(0, sec(4), { assetId: 'a1' })] }],
+      }),
+      [makeAsset({ id: 'a1', duration: sec(10), hasAudio: false })],
+    )
+    host = fakeHost({ ...baseResults(), highlights: () => highlightResult('a1', 'a1') })
+    const opts = { target: 5, vibe: 'natural', language: 'en', llm: true }
+    await planAutoEdit(ctx(), opts)
+    await planAutoEdit(ctx(), { ...opts, topic: 'a weekend away' })
+    expect(host.inputs.filter((i) => i.kind === 'highlights').map((i) => i.payload)).toMatchObject([
+      { useLlm: false },
+      { useLlm: true },
+    ])
+  })
+
+  it('uses the scene consensus for automatic music while preserving a manual mood', async () => {
+    const ids = ['a1', 'a2', 'a3']
+    store = createEditorStore()
+    store.getState().load(
+      makeProject({
+        tracks: [
+          {
+            id: 'main',
+            kind: 'main',
+            clips: ids.map((assetId, i) => videoClip(i * sec(4), sec(4), { assetId, id: 'v' + i })),
+          },
+        ],
+      }),
+      ids.map((id) => makeAsset({ id, duration: sec(10), hasAudio: false, sceneHint: 'sport' })),
+    )
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const deps = {
+      music: {
+        suggest,
+        import: async () => {
+          throw Error('no track')
+        },
+      },
+    }
+    const opts = { target: 10, vibe: 'natural', language: 'en', llm: true }
+    await planAutoEdit(ctx(), opts, deps)
+    await planAutoEdit(ctx(), { ...opts, music: { mood: 'lofi' } }, deps)
+    expect(suggest.mock.calls.map(([request]) => request.mood)).toEqual(['energetic', 'lofi'])
+  })
+
   it('adds music from the library when the project has none (vibe mood, energetic section)', async () => {
     store = createEditorStore()
     const a1 = makeAsset({ id: 'a1', duration: sec(10), hasAudio: false })

@@ -654,6 +654,8 @@ export const Asset = z.object({
   cleanVoice: AssetCleanVoice.optional(),
   /** Photo subject (faces / salient region) from the `subject` analysis. */
   subject: AssetSubject.optional(),
+  /** Broad visual context for Auto edit, never presented as caption text. */
+  sceneHint: z.enum(['landscape', 'city', 'food', 'pets', 'sport', 'concert', 'other']).optional(),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
   /**

@@ -6,7 +6,9 @@ import { mkdir } from 'node:fs/promises'
 import type { Asset } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
-import { analyzeSubject, faceModel, saliencyModel } from '../ai/subject.ts'
+import type { RgbFrame } from '../ai/reframe/frames.ts'
+import { inferScene, sceneModel } from '../ai/sceneHint.ts'
+import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { makeProxy } from './proxy.ts'
@@ -122,15 +124,35 @@ const proxy = define<{ assetId: string }>({
 })
 
 /**
- * Photos: where the subject is (faces / saliency, ai/subject.ts), so Auto edit frames its
- * moves and keeps text off it. Best effort: a failure leaves the photo without a subject.
+ * A scene hint is optional. A missing or damaged model must never prevent thumbnail
+ * generation, subject framing, or subsequent edits.
  */
+const analyseScene = async (ctx: JobContext, asset: Asset, frame?: RgbFrame) => {
+  if (asset.kind === 'audio' || asset.sceneHint || ctx.signal.aborted) return
+  const model = sceneModel(ctx.paths)
+  if (!model) return
+  try {
+    // Old uploads and video use the already scaled, tone-mapped poster.
+    const sample =
+      frame ??
+      (await decodeFrame(ctx.tools.ffmpeg, assetFile(ctx.paths, asset, 'poster'), {
+        signal: ctx.signal,
+      }))
+    if (ctx.signal.aborted) return
+    const sceneHint = await inferScene(model, sample)
+    if (!ctx.signal.aborted) update(ctx, asset.id, { sceneHint })
+  } catch (err) {
+    if (!ctx.signal.aborted) ctx.log.warn({ err, assetId: asset.id }, 'scene hint unavailable')
+  }
+}
+
 const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
   try {
     const objects = objectModel(ctx.paths)
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
       file: assetFile(ctx.paths, asset, 'original'),
+      onFrame: (frame) => analyseScene(ctx, asset, frame),
       faceModel: faceModel(ctx.paths),
       saliencyModel: saliencyModel(ctx.paths),
       ...(objects ? { objectModel: objects } : {}),
@@ -143,12 +165,17 @@ const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
   }
 }
 
-const thumbnails = define<{ assetId: string }>({
+const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
   kind: 'thumbnails',
   resource: 'cpu',
   defaultPriority: PRIORITY.thumbnails,
   handler: async (ctx) => {
     const asset = loadAsset(ctx)
+    if (ctx.payload.sceneOnly && asset.thumbnails === 'ready') {
+      await analyseScene(ctx, asset)
+      return { sceneOnly: true }
+    }
+    let videoScene: Promise<void> | undefined
     const layout = await tracked(ctx, asset, 'thumbnails', (info) =>
       makeThumbnails({
         tools: ctx.tools,
@@ -159,29 +186,44 @@ const thumbnails = define<{ assetId: string }>({
         poster: assetFile(ctx.paths, asset, 'poster'),
         signal: ctx.signal,
         // re-broadcast the asset: previews waiting for this clip's proxy retry the poster
-        onPoster: () => void update(ctx, asset.id, {}),
+        onPoster: () => {
+          update(ctx, asset.id, {})
+          if (asset.kind === 'video') videoScene = analyseScene(ctx, asset)
+        },
       }),
     )
     if (asset.kind === 'image') await analysePhoto(ctx, asset)
+    await videoScene
     return layout
   },
 })
 
 /**
- * Photos uploaded before subject analysis existed: their thumbnails job runs again (cheap
- * for a photo) in the background, which adds `Asset.subject`. Returns how many were queued.
+ * Earlier photos missing subject data use the full photo pipeline. Other assets
+ * missing scene context only need their existing poster, at background priority.
  */
 export const backfillSubjects = (
   assets: readonly Asset[],
-  enqueue: (kind: 'thumbnails', payload: { assetId: string }, opts: object) => unknown,
+  enqueue: (
+    kind: 'thumbnails',
+    payload: { assetId: string; sceneOnly?: boolean },
+    opts: object,
+  ) => unknown,
   /** The host can tell what photos show: those never looked at run again too. */
   labels = false,
+  scenes = false,
 ): number => {
   let n = 0
   for (const a of assets) {
     const done = a.subject && (!labels || a.subject.labels)
-    if (a.kind !== 'image' || done || a.thumbnails !== 'ready') continue
-    enqueue('thumbnails', { assetId: a.id }, { assetId: a.id, priority: 60 })
+    if (a.kind === 'audio' || a.thumbnails !== 'ready') continue
+    const sceneOnly = a.kind === 'video' || !!done
+    if (sceneOnly && (!scenes || a.sceneHint)) continue
+    enqueue(
+      'thumbnails',
+      { assetId: a.id, ...(sceneOnly ? { sceneOnly: true } : {}) },
+      { assetId: a.id, priority: 60 },
+    )
     n++
   }
   return n
