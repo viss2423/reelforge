@@ -5,7 +5,8 @@
  * - Heartbeat: sends `{"type":"ping"}` every `heartbeatMs`; any inbound message counts as
  *   liveness. A socket that stays silent for 2 heartbeats is considered dead (common after
  *   a phone sleeps or switches network) and is recycled.
- * - Reconnects immediately when the browser comes back online or the tab becomes visible.
+ * - Hidden pages stop client heartbeats and retries. An existing socket can still
+ *   deliver job and project events. On return, probe it or reconnect immediately.
  * - Dispatches typed `ServerEvent`s; payloads are zod-validated in development.
  * - `onReconnect` fires after a dropped connection is restored so callers can refetch
  *   whatever they might have missed.
@@ -36,8 +37,9 @@ export class EventSocket {
   private attempt = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
+  private probeTimer: ReturnType<typeof setTimeout> | undefined
   private lastMessageAt = 0
-  private wasOpen = false
+  private needsCatchUp = false
   private running = false
   private readonly listeners = new Map<string, Set<(e: ServerEvent) => void>>()
   private readonly anyListeners = new Set<(e: ServerEvent) => void>()
@@ -82,7 +84,7 @@ export class EventSocket {
       ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null
       ws.close(1000, 'client stop')
     }
-    this.wasOpen = false
+    this.needsCatchUp = false
     this.setState('closed')
   }
 
@@ -115,10 +117,15 @@ export class EventSocket {
   }
 
   private readonly wake = (): void => {
-    if (!this.running || this.opts.doc?.visibilityState === 'hidden') return
+    if (!this.running) return
+    if (this.opts.doc?.visibilityState === 'hidden') {
+      clearTimeout(this.reconnectTimer)
+      this.stopHeartbeat()
+      return
+    }
     if (this._state === 'open') {
-      // Coming back from background: the socket may be a zombie; probe it now.
-      this.ping()
+      this.startHeartbeat()
+      this.ping(true)
       return
     }
     if (this._state !== 'connecting') {
@@ -136,18 +143,24 @@ export class EventSocket {
 
   private connect(): void {
     if (!this.running) return
+    if (this.opts.doc?.visibilityState === 'hidden') {
+      // The first visible connection also needs to catch up on changes.
+      this.needsCatchUp = true
+      return
+    }
     this.setState('connecting')
     let ws: WebSocket
     try {
       ws = new this.opts.WebSocketImpl(this.opts.url())
     } catch {
+      this.setState('closed')
       this.scheduleReconnect()
       return
     }
     this.ws = ws
     ws.onopen = () => {
-      const reconnected = this.wasOpen
-      this.wasOpen = true
+      const reconnected = this.needsCatchUp
+      this.needsCatchUp = true
       this.attempt = 0
       this.lastMessageAt = Date.now()
       this.setState('open')
@@ -155,6 +168,7 @@ export class EventSocket {
       if (reconnected) for (const l of this.reconnectListeners) l()
     }
     ws.onmessage = (msg: MessageEvent) => {
+      clearTimeout(this.probeTimer)
       this.lastMessageAt = Date.now()
       if (typeof msg.data === 'string') this.handle(msg.data)
     }
@@ -197,7 +211,7 @@ export class EventSocket {
   }
 
   private scheduleReconnect(): void {
-    if (!this.running) return
+    if (!this.running || this.opts.doc?.visibilityState === 'hidden') return
     clearTimeout(this.reconnectTimer)
     const delay = backoffDelay(this.attempt++, {
       base: this.opts.backoffBaseMs,
@@ -206,12 +220,17 @@ export class EventSocket {
     this.reconnectTimer = setTimeout(() => this.connect(), delay)
   }
 
-  private ping(): void {
+  private ping(waking = false): void {
     const ws = this.ws
-    if (!ws || ws.readyState !== 1) return
+    if (!ws || ws.readyState !== 1 || this.opts.doc?.visibilityState === 'hidden') return
     if (Date.now() - this.lastMessageAt > this.opts.heartbeatMs * 2) {
-      this.recycle(ws)
-      return
+      if (!waking) {
+        this.recycle(ws)
+        return
+      }
+      // A long sleep is normal silence. Give a healthy socket a chance to
+      // answer before forcing a new connection and refetching every project.
+      this.probeTimer = setTimeout(() => this.recycle(ws), 3_000)
     }
     try {
       ws.send('{"type":"ping"}')
@@ -239,10 +258,12 @@ export class EventSocket {
 
   private startHeartbeat(): void {
     this.stopHeartbeat()
+    if (this.opts.doc?.visibilityState === 'hidden') return
     this.heartbeatTimer = setInterval(() => this.ping(), this.opts.heartbeatMs)
   }
 
   private stopHeartbeat(): void {
+    clearTimeout(this.probeTimer)
     clearInterval(this.heartbeatTimer)
     this.heartbeatTimer = undefined
   }

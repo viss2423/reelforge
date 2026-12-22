@@ -46,11 +46,11 @@ let win: EventTarget
 let doc: EventTarget & { visibilityState: DocumentVisibilityState }
 let sock: EventSocket
 
-const create = (validate = true) => {
+const create = (validate = true, heartbeatMs: number | 'default' = HEARTBEAT) => {
   sock = new EventSocket({
     url: () => 'wss://host/api/events?token=t',
     WebSocketImpl: FakeWS as unknown as typeof WebSocket,
-    heartbeatMs: HEARTBEAT,
+    ...(heartbeatMs === 'default' ? {} : { heartbeatMs }),
     backoffBaseMs: 500,
     backoffMaxMs: 4000,
     validate,
@@ -205,6 +205,109 @@ describe('EventSocket', () => {
     doc.visibilityState = 'visible'
     doc.dispatchEvent(new Event('visibilitychange'))
     expect(latest().sent).toEqual(['{"type":"ping"}'])
+  })
+
+  it('suspends app pings while hidden, still delivers jobs and probes once on return', async () => {
+    create().start()
+    const ws = latest()
+    ws.open()
+    const receive = vi.fn<() => void>()
+    sock.on('job', receive)
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    ws.message(job)
+    expect(receive).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ws.sent).toHaveLength(0)
+    expect(ws.closed).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(ws.sent).toEqual(['{"type":"ping"}'])
+    ws.message({ type: 'pong' })
+    await vi.advanceTimersByTimeAsync(HEARTBEAT)
+    expect(ws.sent).toHaveLength(2)
+    expect(FakeWS.instances).toHaveLength(1)
+  })
+
+  it('defers a pending retry and online events until foreground, then syncs once', async () => {
+    const restored = vi.fn<() => void>()
+    create().onReconnect(restored)
+    sock.start()
+    latest().open()
+    latest().drop()
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    win.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(FakeWS.instances).toHaveLength(1)
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    latest().open()
+    expect(FakeWS.instances).toHaveLength(2)
+    expect(restored).toHaveBeenCalledOnce()
+  })
+
+  it('stays quiet when a handshake finishes and fails in the background', async () => {
+    create().start()
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    latest().open()
+    await vi.advanceTimersByTimeAsync(HEARTBEAT * 2)
+    expect(latest().sent).toHaveLength(0)
+    latest().drop()
+    expect(vi.getTimerCount()).toBe(0)
+    sock.stop()
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(FakeWS.instances).toHaveLength(1)
+  })
+
+  it('replaces a socket which no longer responds when the screen wakes', async () => {
+    create().start()
+    const first = latest()
+    first.open()
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(first.closed).toBeNull()
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(first.closed).toMatchObject({ code: 4000 })
+    expect(FakeWS.instances).toHaveLength(2)
+  })
+
+  it('does not connect a hidden launch until first visible', () => {
+    doc.visibilityState = 'hidden'
+    const catchUp = vi.fn<() => void>()
+    create().onReconnect(catchUp)
+    sock.start()
+    expect(FakeWS.instances).toHaveLength(0)
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(FakeWS.instances).toHaveLength(1)
+    latest().open()
+    expect(catchUp).toHaveBeenCalledOnce()
+  })
+
+  it('eliminates the default 144 application ping requests per simulated hidden hour', () => {
+    create(true, 'default').start()
+    const ws = latest()
+    ws.open()
+    const send = ws.send.bind(ws)
+    ws.send = (data) => {
+      send(data)
+      ws.message({ type: 'pong' })
+    }
+    vi.advanceTimersByTime(3_600_000)
+    expect(ws.sent).toHaveLength(144)
+    ws.sent.length = 0
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(3_600_000)
+    expect(ws.sent).toHaveLength(0)
   })
 
   it('stop closes the socket and prevents reconnects', async () => {

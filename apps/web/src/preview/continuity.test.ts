@@ -7,6 +7,9 @@ import { asset, mainTrack, project, video } from './test/model.ts'
 const fake = vi.hoisted(() => ({
   play: vi.fn<(t: number) => void>(),
   stop: vi.fn<() => void>(),
+  closed: vi.fn<() => void>(),
+  idle: vi.fn<(immediate?: boolean) => void>(),
+  wake: vi.fn<() => void>(),
   present: vi.fn<() => void>(),
   lag: 0,
 }))
@@ -31,6 +34,8 @@ vi.mock('./audio/engine.ts', () => ({
   AudioEngine: class {
     ctx = { currentTime: 0 }
     unlock() {}
+    idle = fake.idle
+    wake = fake.wake
     setVoices() {}
     prefetch() {}
     play = fake.play
@@ -48,7 +53,7 @@ class Source {
     const lag = this.url === 'b' ? fake.lag : 0
     return { image: {}, exact: lag === 0, timestamp: t + lag, version: 0 }
   }
-  close() {}
+  close = fake.closed
 }
 vi.mock('./media/element.ts', () => ({
   get ElementSource() {
@@ -69,13 +74,21 @@ function noFrame() {
 }
 function harness() {
   let tick: FrameRequestCallback = noFrame
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-    tick = cb
-    return 1
-  })
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    vi.fn<typeof requestAnimationFrame>((cb) => {
+      tick = cb
+      return 1
+    }),
+  )
   vi.stubGlobal('cancelAnimationFrame', vi.fn<typeof cancelAnimationFrame>())
   vi.stubGlobal('AudioContext', function FakeContext() {})
-  const canvas = Object.assign(new EventTarget(), { style: {}, getContext: () => ({}) })
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() })
+  const canvas = Object.assign(new EventTarget(), {
+    ownerDocument: doc,
+    style: {},
+    getContext: () => ({}),
+  })
   const engine = createPreviewEngine(canvas as unknown as HTMLCanvasElement, {
     mediaUrl: (id) => id,
     posterUrl: (id) => 'poster/' + id,
@@ -84,7 +97,7 @@ function harness() {
     fonts: [],
     decoder: 'element',
   })
-  return { engine, frame: () => tick(performance.now()) }
+  return { engine, doc, frame: (time = performance.now()) => tick(time) }
 }
 afterEach(() => {
   fake.lag = 0
@@ -161,4 +174,67 @@ it('does not upload old pixels or restart an in-flight element seek', async () =
   src.want(4_000_000, true, 1)
   expect(el.currentTime).toBe(4)
   expect(src.frame(4_000_000)?.exact).toBe(true)
+})
+
+it.each([24, 25, 30, 50, 60] as const)(
+  'limits a 120 Hz touch display to the %i fps project rate without throttling seeks',
+  (fps) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const { engine, frame } = harness()
+    try {
+      engine.setProject(
+        project([mainTrack([video({ duration: 5_000_000 })])], { settings: { fps } }),
+        { a1: asset() },
+      )
+      engine.play()
+      const t = performance.now()
+      for (let i = 0; i < 120; i++) frame(t + (i * 1000) / 120)
+      expect(fake.present).toHaveBeenCalledTimes(fps)
+      expect(engine.stats?.qualityLevel).toBe(0)
+      engine.seek(2_000_000)
+      frame(t + 995)
+      expect(fake.present).toHaveBeenCalledTimes(fps + 1)
+      expect(engine.time).toBe(2_000_000)
+    } finally {
+      engine.destroy()
+    }
+  },
+)
+
+it('pauses a hidden touch preview, cancels redraws, and resumes only on explicit play', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const { engine, doc, frame } = harness()
+  try {
+    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+    engine.play()
+    frame()
+    expect(fake.wake).toHaveBeenCalledOnce()
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(engine.playing).toBe(false)
+    expect(fake.idle).toHaveBeenLastCalledWith(true)
+    expect(fake.closed).toHaveBeenCalledOnce()
+    expect(cancelAnimationFrame).toHaveBeenCalled()
+    const calls = vi.mocked(requestAnimationFrame).mock.calls.length
+    engine.resize()
+    engine.play()
+    expect(engine.playing).toBe(false)
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(calls)
+    doc.hidden = false
+    doc.dispatchEvent(new Event('visibilitychange'))
+    frame()
+    expect(engine.playing).toBe(false)
+    engine.play()
+    frame()
+    expect(fake.wake).toHaveBeenCalledTimes(2)
+    doc.defaultView.dispatchEvent(new Event('pagehide'))
+    expect(engine.playing).toBe(false)
+    doc.defaultView.dispatchEvent(new Event('pageshow'))
+    expect(engine.playing).toBe(false)
+  } finally {
+    engine.destroy()
+  }
+  fake.idle.mockClear()
+  doc.defaultView.dispatchEvent(new Event('pagehide'))
+  expect(fake.idle).not.toHaveBeenCalled()
 })
