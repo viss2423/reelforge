@@ -168,7 +168,7 @@ export const bestTrendMatch = (
 export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   const reasons: string[] = []
   const words = wanted(q)
-  const hay = new Set([...t.tags, ...t.genres, ...tokens(t.title)])
+  const hay = new Set([...t.tags, ...t.genres, ...tokens(t.title), ...tokens(t.artist)])
   let match = 0.5
   if (words.length > 0) {
     const hits = words.filter((w) => hay.has(w)).length
@@ -267,8 +267,9 @@ export const rankTracks = (tracks: readonly LibraryTrack[], q: RankQuery): Ranke
 
 const norm = (s: string) =>
   s
+    .normalize('NFKC')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\p{S}]+/gu, ' ')
     .trim()
 
 /** Drops the same recording found through two sources (keeps the first, i.e. best source). */
@@ -276,9 +277,10 @@ export const dedupeTracks = <T extends LibraryTrack>(tracks: readonly T[]): T[] 
   const seen = new Set<string>()
   const out: T[] = []
   for (const t of tracks) {
-    const key = `${norm(t.title)}|${norm(t.artist)}`
-    if (seen.has(key) || seen.has(t.id)) continue
-    seen.add(key)
+    const title = norm(t.title)
+    const key = JSON.stringify([title, norm(t.artist)])
+    if ((title && seen.has(key)) || seen.has(t.id)) continue
+    if (title) seen.add(key)
     seen.add(t.id)
     out.push(t)
   }

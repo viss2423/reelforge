@@ -40,7 +40,7 @@ import {
 import { sampleFilmstrips } from './filmstrip.ts'
 import { shapeVariant, withReference } from './creative.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
-import { layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
+import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
 /* ------------------------------------------------------------------ variants */
 
@@ -217,14 +217,21 @@ export const swapSong = (
     }
     ensureCurrentEdit()
     const length = plan.creative?.target ?? variant.duration
-    const imported = await deps.music.import(track, ctx.signal, length)
-    let asset = imported.asset
-    if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, ctx.signal)
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)])
+    const picked = await importFirst(deps, [track], signal, length).catch((err: unknown) => {
+      if (ctx.signal.aborted || !signal.aborted) throw err
+      throw new Error('The song took too long to load. Your original music is still in place.')
+    })
+    if (!picked) throw new OpError('no_music', 'This song is unavailable')
+    const { imported, asset } = picked
     const beats = imported.beats ?? asset.beats ?? []
     let energy: number[] | undefined
     if (deps.waveform && beats.length >= 8) {
       try {
-        const w = await deps.waveform(asset.id, ctx.signal)
+        const w = await deps.waveform(
+          asset.id,
+          AbortSignal.any([signal, AbortSignal.timeout(2_000)]),
+        )
         energy = beatEnergy(w.peaks, w.bucketUs, beats)
       } catch (err) {
         if (ctx.signal.aborted) throw err

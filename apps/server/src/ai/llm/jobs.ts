@@ -160,7 +160,13 @@ export const createLlmJobs = (
       const o = parsePayload(HighlightsPayloadSchema, ctx.payload)
       ctx.progress(0.02, 'Reading the footage')
       const sources = await loadSources(ctx, o.sources)
-      const llm = o.useLlm === false ? undefined : llmOf(ctx)
+      // Only resolve the language model when the prompt has a creator brief
+      // or actual speech inside a selected cut. Match buildSegments so sparse
+      // lyrics and off-cut words stay with the visual ranker.
+      const needsLanguageModel =
+        o.useLlm !== false &&
+        (!!o.topic || sources.some((s) => s.kind === 'video' && isSpeechSource(s)))
+      const llm = needsLanguageModel ? llmOf(ctx) : undefined
       const smart = llm ? await llm.available() : false
       ctx.progress(0.1, smart ? 'Finding the best moments (AI)' : 'Finding the best moments')
       const result = await computeHighlights({

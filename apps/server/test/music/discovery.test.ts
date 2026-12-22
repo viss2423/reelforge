@@ -1,0 +1,104 @@
+import { MusicMood } from '@reelforge/core'
+import { describe, expect, it, vi } from 'vitest'
+import { MusicService } from '../../src/music/index.ts'
+import { dedupeTracks, rankTracks } from '../../src/music/rank.ts'
+import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
+import { makeTempDir } from '../ai/helpers.ts'
+import { FakeSource, sourceTrack } from './helpers.ts'
+
+const song = (id: string, title: string, artist = 'संगीत') => sourceTrack({ id, title, artist })
+
+describe('finding a recording', () => {
+  const songs = [
+    song('one:1', 'दिल'),
+    song('two:1', 'दाल'),
+    song('two:2', 'दिल!'),
+    song('three:1', 'दिल', 'गीत'),
+    song('four:1', '夜', '山'),
+    song('four:2', '海', '山'),
+    song('five:1', 'Cafe\u0301'),
+    song('five:2', 'Café'),
+    song('six:1', '🌙'),
+    song('six:2', '🔥'),
+  ]
+  it('keeps distinct titles, vowel marks and artists, and collapses equivalent spellings', () => {
+    expect(dedupeTracks(songs).map((t) => t.id)).toEqual([
+      'one:1',
+      'two:1',
+      'three:1',
+      'four:1',
+      'four:2',
+      'five:1',
+      'six:1',
+      'six:2',
+    ])
+  })
+  it.each([
+    ['दाल', 'two:1'],
+    ['海', 'four:2'],
+    ['गीत', 'three:1'],
+  ])('looks up %s by title or artist', (terms, id) => {
+    expect(
+      searchCatalogue(songs, { terms, limit: 20, tags: [] }, Date.now()).map((t) => t.id),
+    ).toEqual([id])
+    expect(rankTracks(songs, { vibe: terms, duration: 30_000_000, hasSpeech: false })[0]?.id).toBe(
+      id,
+    )
+  })
+})
+
+describe('background music stocking', () => {
+  it('stops at the target without downloading extra tracks after each restart', async () => {
+    const tmp = makeTempDir('rf-stock-')
+    try {
+      const source = new FakeSource('fake', [])
+      const search = vi
+        .spyOn(source, 'search')
+        .mockImplementation(async (q) =>
+          Array.from({ length: 6 }, (_, i) => sourceTrack({ id: 'fake:' + q.terms + ':' + i })),
+        )
+      let now = Date.UTC(2026, 10, 2)
+      const setup = () => {
+        const svc = new MusicService({
+          dir: tmp.dir,
+          ffmpeg: 'unused',
+          sources: [source],
+          now: () => now,
+        })
+        const cached = vi
+          .spyOn(svc.library, 'searchCached')
+          .mockResolvedValue([sourceTrack({ id: 'local:a', analyzed: true })])
+        vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) => ts.map((t) => ({ ...t })))
+        const analyze = vi.spyOn(svc.library, 'analyze').mockResolvedValue({
+          bpm: 120,
+          beats: [],
+          downbeats: [],
+          envelope: [],
+          energy: 0.6,
+          ms: 1,
+        })
+        return { svc, analyze, cached }
+      }
+      const first = setup()
+      first.analyze.mockRejectedValueOnce(new Error('upstream unavailable'))
+      expect(await first.svc.stock(undefined, 1)).toBe(MusicMood.options.length)
+      expect(first.analyze).toHaveBeenCalledTimes(MusicMood.options.length + 1)
+      expect(new Set(first.analyze.mock.calls.map(([id]) => id)).size).toBe(
+        MusicMood.options.length + 1,
+      )
+      const restart = setup()
+      expect(await restart.svc.stock(undefined, 1)).toBe(0)
+      expect(restart.analyze).not.toHaveBeenCalled()
+      expect(search).toHaveBeenCalledTimes(MusicMood.options.length)
+      now += 86_400_000
+      expect(await restart.svc.stock(undefined, 1)).toBe(MusicMood.options.length)
+      const short = setup()
+      short.cached.mockResolvedValue([
+        sourceTrack({ id: 'local:short', analyzed: true, duration: 5_000_000 }),
+      ])
+      expect(await short.svc.stock(undefined, 1)).toBe(MusicMood.options.length)
+    } finally {
+      tmp.cleanup()
+    }
+  })
+})
