@@ -9,6 +9,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './throttle.ts'
 import { Asset, Project, sec, type Clip } from '@reelforge/core'
 import { enableEditMode, openTool, stageOption } from './dock.ts'
+import { brightFraction, grayPng } from './media.ts'
 import { doubleTap, isTouch, pointer } from './pointer.ts'
 
 const PROJECT_ID = 'edit-e2e'
@@ -113,18 +114,31 @@ const mockApi = async (page: Page, project: Project, perf = false): Promise<Mock
 
 test.use({ serviceWorkers: 'block' })
 
-for (const [label, missingPoster, missingOriginal] of [
-  ['uses the poster', false, false],
-  ['falls back to the original', true, false],
-  ['reports a failed photo load', true, true],
+for (const [label, missingPoster, missingOriginal, heif] of [
+  ['large mobile photo preview uses the poster', false, false],
+  ['large mobile photo preview falls back to the original', true, false],
+  ['large mobile photo preview reports a failed photo load', true, true],
+  [
+    'small HEIC photo preview uses the poster',
+    false,
+    true,
+    { name: 'camera.HEIC', mime: 'application/octet-stream' },
+  ],
+  [
+    'HEIF photo preview uses the poster without a file extension',
+    false,
+    true,
+    { name: 'still', mime: 'image/heif' },
+  ],
 ] as const) {
-  test(`large mobile photo preview ${label}`, async ({ page }) => {
-    test.skip(!isTouch(page), 'touch-device photo preview')
+  test(label, async ({ page }) => {
+    test.skip(!heif && !isTouch(page), 'touch-device photo preview')
     const photo = Asset.parse({
       ...asset,
       kind: 'image',
       mime: 'image/jpeg',
-      size: 6 * 1024 * 1024,
+      size: heif ? 320_000 : 6 * 1024 * 1024,
+      ...heif,
       width: 3072,
       height: 4096,
       proxy: 'not-needed',
@@ -142,6 +156,9 @@ for (const [label, missingPoster, missingOriginal] of [
     })
     const jpeg = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#ffcc55'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
       return canvas.toDataURL('image/jpeg').split(',')[1]!
     })
     await mockApi(page, project)
@@ -157,7 +174,7 @@ for (const [label, missingPoster, missingOriginal] of [
       return route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64') })
     })
     await page.goto(`/p/${PROJECT_ID}`)
-    if (missingOriginal) {
+    if (missingOriginal && missingPoster) {
       await expect(page.getByText('Picture unavailable')).toBeVisible()
       await page.getByTestId('play-toggle').click()
       await expect(page.getByTestId('play-toggle')).toHaveAccessibleName('Play')
@@ -173,6 +190,21 @@ for (const [label, missingPoster, missingOriginal] of [
         ),
       )
       .toBe(true)
+    if (heif?.name === 'camera.HEIC' && isTouch(page)) {
+      // A WebKit canvas can report exact GPU pixels while the visible surface
+      // is black after rotation. Check the screen itself in both orientations.
+      const preview = page.getByTestId('preview-canvas')
+      for (const viewport of [
+        { width: 440, height: 956 },
+        { width: 956, height: 440 },
+        { width: 440, height: 780 },
+      ]) {
+        await page.setViewportSize(viewport)
+        await expect
+          .poll(async () => brightFraction(await grayPng(await preview.screenshot(), 32, 64)))
+          .toBeGreaterThan(0.6)
+      }
+    }
     expect(originals).toBe(missingPoster ? 1 : 0)
   })
 }

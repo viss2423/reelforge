@@ -34,6 +34,8 @@ export const LOOKAHEAD_US = 1_000_000
 const START_LEAD_S = 0.05
 /** Fade applied when stopping, to avoid clicks (s). */
 const STOP_FADE_S = 0.015
+/** Let the stop fade finish and brief transport taps reuse the hardware. */
+const IDLE_MS = 1000
 
 interface VoiceNode {
   gain: GainNode
@@ -63,6 +65,11 @@ export class AudioEngine {
   #sources = new Set<AudioBufferSourceNode>()
   #anchor: AudioAnchor | undefined
   #playing = false
+  #idleTimer: ReturnType<typeof setTimeout> | undefined
+  #rest: 'paused' | 'hidden' | undefined
+  #suspending = false
+  #resuming: Promise<void> | undefined
+  #destroyed = false
   #unlockCleanup: (() => void) | undefined
   #overlay: { buffer: AudioBuffer; gain: GainNode } | undefined
   #overlaySrc: AudioBufferSourceNode | undefined
@@ -102,18 +109,19 @@ export class AudioEngine {
    * autoplay policy). Safe to call repeatedly.
    */
   unlock(target: EventTarget = window): void {
-    if (this.running || this.#unlockCleanup) return
+    if (this.#destroyed || this.running || this.#unlockCleanup) return
     const events = ['pointerdown', 'touchend', 'keydown', 'click'] as const
     const onGesture = (): void => {
       void this.ctx.resume().then(
         () => {
+          if (this.#destroyed || this.#unlockCleanup !== cleanup || !this.running) return
           const b = this.ctx.createBuffer(1, 1, this.ctx.sampleRate)
           const s = this.ctx.createBufferSource()
           s.buffer = b
           s.connect(this.ctx.destination)
           s.start()
           cleanup()
-          this.onUnlock?.()
+          this.#ready()
         },
         () => undefined,
       )
@@ -126,7 +134,63 @@ export class AudioEngine {
     this.#unlockCleanup = cleanup
   }
 
-  /** Called after a gesture unlocked the context (engine re-anchors a running playback). */
+  /** Only the transport knows whether stop() means pause or just a frame wait. */
+  idle(immediate = false): void {
+    if (this.#destroyed || this.#playing) return
+    this.#rest = immediate ? 'hidden' : 'paused'
+    clearTimeout(this.#idleTimer)
+    if (immediate) this.#suspend()
+    else this.#idleTimer = setTimeout(() => this.#suspend(), IDLE_MS)
+  }
+
+  #suspend(): void {
+    if (
+      this.#destroyed ||
+      !this.#rest ||
+      this.#playing ||
+      this.#suspending ||
+      this.ctx.state === 'suspended' ||
+      this.ctx.state === 'closed'
+    )
+      return
+    this.#suspending = true
+    const settled = () => {
+      this.#suspending = false
+      if (this.#destroyed || this.#rest) return
+      // A tap can arrive before suspend() has changed the reported state.
+      if (this.running) this.#ready()
+      else this.#resume()
+    }
+    void this.ctx.suspend().then(settled, settled)
+  }
+
+  /** Called synchronously in the play gesture, before waiting for the picture. */
+  wake(): void {
+    if (this.#destroyed) return
+    clearTimeout(this.#idleTimer)
+    this.#rest = undefined
+    if (!this.running || this.#suspending) this.#resume()
+  }
+
+  #resume(): void {
+    const pending = this.ctx.resume()
+    this.#resuming = pending
+    const settled = () => {
+      if (this.#resuming !== pending) return
+      this.#resuming = undefined
+      this.#ready()
+    }
+    void pending.then(settled, settled)
+  }
+
+  #ready(): void {
+    if (this.#destroyed || this.#suspending || !this.running) return
+    // A late resume or the initial WebKit gesture can finish after pause.
+    if (this.#rest) this.idle(this.#rest === 'hidden')
+    else if (this.#playing && !this.#anchor) this.onUnlock?.()
+  }
+
+  /** Called when the engine needs to anchor running playback to the latest playhead. */
   onUnlock: (() => void) | undefined
 
   /** Replace the mix (project changed). Running playback is rescheduled seamlessly. */
@@ -166,11 +230,13 @@ export class AudioEngine {
    * heard (the master-clock anchor), or undefined when the context is locked.
    */
   play(t: number): number | undefined {
+    if (this.#destroyed) return undefined
     this.#stopSources(false)
     this.#playing = true
-    if (!this.running) {
+    if (this.#rest) this.wake()
+    if (!this.running || this.#suspending) {
       this.#anchor = undefined
-      void this.ctx.resume().catch(() => undefined)
+      if (!this.#resuming && !this.#suspending) this.#resume()
       return undefined
     }
     this.#master.gain.cancelScheduledValues(this.ctx.currentTime)
@@ -351,6 +417,11 @@ export class AudioEngine {
   }
 
   destroy(): void {
+    if (this.#destroyed) return
+    this.#destroyed = true
+    clearTimeout(this.#idleTimer)
+    this.#resuming = undefined
+    this.onUnlock = undefined
     this.stop()
     this.#overlay?.gain.disconnect()
     this.#overlay = undefined
