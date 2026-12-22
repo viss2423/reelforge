@@ -80,7 +80,7 @@ function deviceBudget(): {
   elementDecoders: number
   audioBytes: number
   imageBytes: number
-  usePhotoPreviews: boolean
+  touch: boolean
 } {
   const nav = globalThis.navigator as Navigator & { deviceMemory?: number }
   const mem = nav?.deviceMemory ?? 8
@@ -91,7 +91,7 @@ function deviceBudget(): {
     elementDecoders: small ? 2 : 4,
     audioBytes: (small ? 48 : 128) * 1024 * 1024,
     imageBytes: (small ? 96 : 256) * 1024 * 1024,
-    usePhotoPreviews: coarse,
+    touch: coarse,
   }
 }
 
@@ -132,7 +132,7 @@ class Engine implements PreviewEngine {
   #overlayToken = 0
   readonly #files: MediaFiles
   readonly #images: ImageCache
-  readonly #usePhotoPreviews: boolean
+  readonly #touch: boolean
   readonly #pool: SourcePool
   /** Subject mattes (AI background), one decoder per clip like `#pool`. */
   readonly #mattes: SourcePool
@@ -165,6 +165,8 @@ class Engine implements PreviewEngine {
   #starved = 0
   #raf = 0
   #lastFrameAt = 0
+  #nextPaint = 0
+  #hidden = false
   #audioClockCheckAt = 0
   #audioClockTime = 0
   #audioClockFallback = false
@@ -205,7 +207,7 @@ class Engine implements PreviewEngine {
     const open = opts.openMedia ?? ((url: string) => new HttpByteSource(url))
     this.#files = new MediaFiles(open)
     this.#images = new ImageCache(budget.imageBytes)
-    this.#usePhotoPreviews = budget.usePhotoPreviews
+    this.#touch = budget.touch
     this.#images.onLoad = this.#wake
     this.#mediaStats.wake = this.#wake
     this.#useWebCodecs =
@@ -230,6 +232,13 @@ class Engine implements PreviewEngine {
       this.#audio.onUnlock = () => {
         if (this.#playing && !this.#waiting) this.#startClock(this.#time)
       }
+    }
+    if (this.#touch) {
+      this.#hidden = canvas.ownerDocument.hidden
+      canvas.ownerDocument.addEventListener('visibilitychange', this.#visibility)
+      canvas.ownerDocument.defaultView?.addEventListener('pagehide', this.#hide)
+      canvas.ownerDocument.defaultView?.addEventListener('pageshow', this.#visibility)
+      this.#audio?.idle(this.#hidden)
     }
     this.stats = {
       fps: 0,
@@ -304,17 +313,15 @@ class Engine implements PreviewEngine {
     return this.#opts.posterUrl?.(a.id)
   }
 
-  /** Use the host's oriented JPEG preview for large photos on touch devices. */
+  /** HEIF decoding varies by browser, even for small iPhone stills. The
+   * host has already decoded the photo for the timeline. Reuse its JPEG. */
   #photoPreviewOf(asset: Asset | undefined): string | undefined {
-    if (
-      !this.#usePhotoPreviews ||
-      !this.#opts.posterUrl ||
-      asset?.kind !== 'image' ||
-      asset.mime !== 'image/jpeg' ||
-      asset.size <= 1024 * 1024 ||
-      asset.thumbnails === 'failed'
-    )
+    if (!this.#opts.posterUrl || asset?.kind !== 'image' || asset.thumbnails === 'failed')
       return undefined
+    const heif =
+      /^image\/hei[cf](?:-sequence)?(?:;|$)/i.test(asset.mime) || /\.hei[cf]$/i.test(asset.name)
+    const largeJpeg = this.#touch && asset.mime === 'image/jpeg' && asset.size > 1024 * 1024
+    if (!heif && !largeJpeg) return undefined
     // An empty string means the thumbnail job is still preparing the photo.
     return asset.thumbnails === 'ready' ? this.#opts.posterUrl(asset.id) : ''
   }
@@ -575,7 +582,7 @@ class Engine implements PreviewEngine {
     this.#clock.seek(tt, performance.now())
     this.stats.waiting = false
     if (this.#playing) this.#startWhenReady()
-    this.#audio?.prefetch(tt)
+    if (!this.#hidden) this.#audio?.prefetch(tt)
     this.#emit('time')
     if (this.#playing && this.#lost) this.#buffer()
     this.#invalidate()
@@ -585,8 +592,39 @@ class Engine implements PreviewEngine {
     this.#invalidate()
   }
 
+  // Pause at the last displayed frame. Returning from another app must not
+  // jump the playhead, restart music, or hold a timer while Safari is hidden.
+  readonly #hide = (): void => {
+    if (this.#hidden) return
+    this.#hidden = true
+    this.pause()
+    this.#audio?.idle(true)
+    // Muted video elements can decode on their own clock even without rAF.
+    // Release them here, then reopen the visible clips on the first paint back.
+    this.#pool.closeAll()
+    this.#mattes.closeAll()
+    cancelAnimationFrame(this.#raf)
+    this.#raf = 0
+    clearTimeout(this.#recheckTimer)
+    this.#recheckTimer = undefined
+    this.#lastFrameAt = 0
+  }
+
+  readonly #visibility = (): void => {
+    if (this.#canvas.ownerDocument.hidden) this.#hide()
+    else if (this.#hidden) {
+      this.#hidden = false
+      this.#invalidate()
+    }
+  }
+
   play(): void {
     if (this.#playing) return
+    if (this.#hidden) {
+      this.#emit('pause')
+      return
+    }
+    if (this.#touch) this.#audio?.wake()
     if (this.#pictureUnavailable) {
       for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
       this.#pool.retryFailed()
@@ -606,6 +644,7 @@ class Engine implements PreviewEngine {
     this.stats.waiting = false
     this.#clock.stop()
     this.#audio?.stop()
+    if (this.#touch && !this.#hidden) this.#audio?.idle()
     this.#emit('time')
     this.#emit('pause')
     this.#invalidate()
@@ -681,7 +720,7 @@ class Engine implements PreviewEngine {
 
   #invalidate(): void {
     this.#dirty = true
-    if (!this.#raf && !this.#destroyed && !this.#lost)
+    if (!this.#raf && !this.#destroyed && !this.#lost && !this.#hidden)
       this.#raf = requestAnimationFrame(this.#frame)
   }
 
@@ -692,7 +731,19 @@ class Engine implements PreviewEngine {
 
   readonly #frame = (now: number): void => {
     this.#raf = 0
-    if (this.#destroyed || this.#lost) return
+    if (this.#destroyed || this.#lost || this.#hidden) return
+    // Match the project cadence on touch screens. A 30 fps edit on a 120 Hz
+    // display only needs a quarter of the composites. Seeks and edits bypass
+    // the deadline. Advance from the previous deadline to avoid refresh jitter.
+    if (this.#touch && this.#playing) {
+      const interval = 1000 / (this.#project?.settings.fps ?? 30)
+      if (!this.#waiting && !this.#dirty && now + 0.5 < this.#nextPaint) {
+        this.#raf = requestAnimationFrame(this.#frame)
+        return
+      }
+      const reset = this.#dirty || this.#waiting || now - this.#nextPaint >= interval
+      this.#nextPaint = (reset ? now : this.#nextPaint) + interval
+    }
     const dt = this.#lastFrameAt ? now - this.#lastFrameAt : 0
     this.#lastFrameAt = now
     if (this.#playing && !this.#waiting) {
@@ -732,6 +783,7 @@ class Engine implements PreviewEngine {
         this.#playing = false
         this.#clock.stop()
         this.#audio?.stop()
+        if (this.#touch) this.#audio?.idle()
         this.#emit('pause')
         this.#emit('ended')
       }
@@ -750,7 +802,8 @@ class Engine implements PreviewEngine {
     s.frameMs = s.frameMs === 0 ? cost : s.frameMs * 0.9 + cost * 0.1
     if (dt > 0) s.fps = s.fps === 0 ? 1000 / dt : s.fps * 0.9 + (1000 / dt) * 0.1
     // the browser missing vsync while playing means the GPU is the bottleneck: count it
-    const overloaded = this.#playing && !this.#waiting && dt > 1000 / 40
+    const expected = this.#touch ? 1000 / (this.#project?.settings.fps ?? 30) : 1000 / 60
+    const overloaded = this.#playing && !this.#waiting && dt > expected * 1.5
     if (this.#quality.record(overloaded ? Math.max(cost, 1000 / 40) : cost)) this.#dirty = true
     const m = this.#mediaStats
     s.framesDecoded = m.framesDecoded
@@ -770,12 +823,17 @@ class Engine implements PreviewEngine {
     const dpr = globalThis.devicePixelRatio || 1
     const cssWidth = c.clientWidth || 540
     const cssHeight = c.clientHeight || 960
-    const { width, height } = this.#quality.renderSize(cssWidth, cssHeight, dpr, 'high')
+    // Resizing a live WebGL canvas can leave a black surface in WebKit even
+    // when readPixels returns the right frame. Keep a stable phone surface,
+    // and adjust only the internal render resolution as the layout changes.
+    const { width, height } = this.#touch
+      ? { width: 720, height: 1280 }
+      : this.#quality.renderSize(cssWidth, cssHeight, dpr, 'high')
     if (c.width !== width || c.height !== height) {
       c.width = width
       c.height = height
     }
-    const render = this.#quality.renderSize(cssWidth, cssHeight, dpr)
+    const render = this.#quality.renderSize(Math.min(cssWidth, width / dpr), cssHeight, dpr)
     return [render.width, render.height]
   }
 
@@ -1157,6 +1215,12 @@ class Engine implements PreviewEngine {
   destroy(): void {
     if (this.#destroyed) return
     this.#destroyed = true
+    if (this.#touch) {
+      const doc = this.#canvas.ownerDocument
+      doc.removeEventListener('visibilitychange', this.#visibility)
+      doc.defaultView?.removeEventListener('pagehide', this.#hide)
+      doc.defaultView?.removeEventListener('pageshow', this.#visibility)
+    }
     cancelAnimationFrame(this.#raf)
     clearTimeout(this.#assTimer)
     clearTimeout(this.#recheckTimer)
