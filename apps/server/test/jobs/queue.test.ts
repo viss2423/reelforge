@@ -205,6 +205,44 @@ describe('JobQueue', () => {
     expect(store.getJob(user.id)?.status).toBe('done')
   })
 
+  it.each([
+    ['proxy', 'gpu-proxy'],
+    ['export', 'gpu-encode'],
+  ] as const)(
+    'protects %s jobs from background trend generation, then resumes it',
+    async (kind, resource) => {
+      const c = controllable()
+      const { queue, store } = await setup([
+        { ...def('trends', 'ai', c.handler, 200), preemptible: true, yieldDuringMedia: true },
+        def(kind, resource, c.handler, 40),
+        def('scenes', 'cpu', c.handler, 50),
+        def('highlights', 'ai', c.handler, 40),
+      ])
+      queue.start()
+      const bg = queue.enqueue('trends', { name: 'trends' })
+      await waitFor(() => c.gates.has(bg.id))
+      const media = queue.enqueue(kind, { name: kind })
+      const scenes = queue.enqueue('scenes', { name: 'scenes' })
+      await waitFor(
+        () =>
+          c.gates.has(media.id) &&
+          c.gates.has(scenes.id) &&
+          store.getJob(bg.id)?.status === 'queued',
+      )
+      const cut = queue.enqueue('highlights', { name: 'cut' })
+      await waitFor(() => c.gates.has(cut.id))
+      c.release(cut.id)
+      c.release(scenes.id)
+      await waitFor(() => store.getJob(cut.id)?.status === 'done')
+      expect(c.started.filter((n) => n === 'trends')).toHaveLength(1)
+      c.release(media.id)
+      await waitFor(() => c.started.filter((n) => n === 'trends').length === 2)
+      c.release(bg.id)
+      await queue.idle()
+      expect(store.getJob(bg.id)?.status).toBe('done')
+    },
+  )
+
   it('never preempts jobs that are not preemptible, or for equal/lower priority work', async () => {
     const c = controllable()
     const { queue } = await setup([

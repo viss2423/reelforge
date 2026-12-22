@@ -423,14 +423,20 @@ describe('Auto edit flow', () => {
       const deps: AutoEditDeps = {
         music: {
           suggest: async () => [
+            { id: 'missing', title: 'Gone' },
+            { id: 'silent', title: 'No audio' },
             { id: 't1', title: 'Hype', bpm: 120 },
             { id: 't2', title: 'Calm', bpm: 90 },
           ],
-          import: async (t) => ({
-            asset: songs[t.id]!,
-            beats,
-            section: t.id === 't1' ? { start: 0, end: sec(15) } : { start: sec(6), end: sec(21) },
-          }),
+          import: async (t) => {
+            if (t.id === 'missing') throw new Error('No longer available')
+            if (t.id === 'silent') return { asset: makeAsset({ kind: 'video', hasAudio: false }) }
+            return {
+              asset: songs[t.id]!,
+              beats,
+              section: t.id === 't1' ? { start: 0, end: sec(15) } : { start: sec(6), end: sec(21) },
+            }
+          },
         },
       }
       const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
@@ -442,7 +448,37 @@ describe('Auto edit flow', () => {
       )
       await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull())
       const s = autoEditSessions.getState().session!
+      // Only the playable winner and the untried option remain after two failed imports.
       expect(s.result.musicChoices?.map((t) => t.id)).toEqual(['t1', 't2'])
+      const before = project()
+      const stall = new AbortController()
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(stall.signal)
+      try {
+        swapSong(
+          s.result.musicChoices![1]!,
+          store,
+          {
+            ...deps,
+            music: {
+              suggest: vi.fn<MusicPort['suggest']>(),
+              import: (_track, signal) =>
+                new Promise<never>((_, reject) =>
+                  signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }),
+                ),
+            },
+          },
+          tasks,
+        )
+        await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(30_000))
+        stall.abort()
+        await vi.waitFor(() =>
+          expect(tasks.store.getState().tasks.autoedit?.error).toMatch(/too long/),
+        )
+        expect(project()).toBe(before)
+        expect(autoEditSessions.getState().session).toBe(s)
+      } finally {
+        timeout.mockRestore()
+      }
       swapSong(s.result.musicChoices![1]!, store, deps, tasks)
       await vi.waitFor(() =>
         expect(autoEditSessions.getState().session?.result.music?.id).toBe('t2'),

@@ -117,9 +117,14 @@ export const MOODS: Readonly<Record<MusicMood, MoodProfile>> = {
   },
 }
 
-/** Lower-cased word tokens of a free-text string. */
+/** Keep vowel marks attached to letters. A single ideograph can be a title. */
 export const tokens = (s: string | undefined): string[] =>
   (s ?? '')
+    .normalize('NFKC')
     .toLowerCase()
-    .split(/[^a-z0-9_-]+/)
-    .filter((w) => w.length > 1)
+    .split(/[^\p{L}\p{N}\p{M}_-]+/u)
+    .filter(
+      (w) =>
+        w.length > 1 ||
+        /\p{Script=Han}|\p{Script=Hangul}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(w),
+    )

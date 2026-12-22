@@ -70,7 +70,7 @@ import {
   type CreativeChoices,
 } from './creative.ts'
 import { compatibleTempo, type ReferenceTiming } from './reference.ts'
-import type { Footage } from './visual.ts'
+import { distinctViews, type Footage } from './visual.ts'
 import { suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
@@ -385,11 +385,11 @@ export const planAutoEdit = async (
     .filter((a): a is Asset => !!a)
   const partial: Footage = {}
   const filmController = new AbortController()
-  const filmSignal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
-  const film =
-    media.length >= 3 && media.length <= 40 && deps.sampleFilmstrips
-      ? deps.sampleFilmstrips(media, filmSignal, partial).catch(() => undefined)
-      : undefined
+  const sample = () => {
+    const signal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
+    return deps.sampleFilmstrips?.(media, signal, partial).catch(() => undefined)
+  }
+  let film = media.length >= 3 && media.length <= 40 ? sample() : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
   const parts = [0, 0, 0]
   const sub = (k: number, label: string): FlowContext => ({
@@ -532,13 +532,11 @@ export const planAutoEdit = async (
           signal,
           target,
         )
-        const track = found?.track ?? tracks[0]
-        musicChoices = (track ? [track, ...tracks.filter((t) => t.id !== track.id)] : tracks).slice(
-          0,
-          5,
-        )
-        if (found && track) {
-          const { imported, asset } = found
+        if (found) {
+          const { imported, asset, track } = found
+          // importFirst tries suggestions in order. Anything before the winner
+          // already failed or timed out, so don't offer it for an immediate swap.
+          musicChoices = mo.track ? [track] : tracks.slice(found.index, found.index + 5)
           loudness = imported.loudness
           assets[asset.id] = asset
           let times = imported.beats?.length
@@ -650,6 +648,16 @@ export const planAutoEdit = async (
     return readHighlights(hl!.result)
   }
   const highlights = videoAssets.length ? await rank() : inOrder()
+  const visualOnly = !Object.values(transcripts).some((words) => words.some((w) => !w.filler))
+  // Wait for the ranker before requesting a strip from one or two cameras.
+  // Most short inputs don't yield three windows, and fresh thumbnails can
+  // become available while the host is finding the scenes.
+  const recordings =
+    visualOnly &&
+    media.length <= 2 &&
+    media.every((a) => a.kind === 'video') &&
+    (highlights.variants[0]?.moments.length ?? 0) >= 3
+  if (recordings) film = sample()
 
   // Keep the creator's own topic verbatim on a Natural edit. Otherwise let the
   // footage and captions carry it, without a late copywriter job replacing the cut.
@@ -718,11 +726,7 @@ export const planAutoEdit = async (
     choices = choose(selected)
     preset = selectedPreset(choices)
   }
-  if (
-    film &&
-    !hasSpeech &&
-    !Object.values(transcripts).some((words) => words.some((w) => !w.filler))
-  ) {
+  if (film && visualOnly) {
     // Do not stall the preview behind an unfinished filmstrip.
     const samples = await Promise.race([
       film,
@@ -738,22 +742,47 @@ export const planAutoEdit = async (
       choices = choose()
       preset = selectedPreset(choices)
     }
-    if (samples && Object.keys(samples).length >= Math.max(2, Math.ceil(media.length * 0.65))) {
+    const views = recordings && samples && selected && distinctViews(selected, samples)
+    if (views && !choices.shots) {
+      choices = choose(selected)
+      preset = selectedPreset(choices)
+    }
+    if (
+      samples &&
+      (views ||
+        (!recordings && Object.keys(samples).length >= Math.max(2, Math.ceil(media.length * 0.65))))
+    ) {
       choices.frames = samples
+      const mode = montageOf(preset)
       if (
         !o.reference &&
         !o.templateRef &&
         preset &&
-        !choices.shots &&
-        !montageOf(preset) &&
-        media.length >= 3 &&
+        (views ? !mode || mode === 'recap' : !choices.shots && !mode) &&
         !o.trendHook &&
-        !o.topic?.match(/before|after|chronolog|tutorial|step|order/i)
+        !o.topic?.match(/before|after|chronolog|tutorial|step|order|recipe|skit|dialogue|reaction/i)
       ) {
         const hint = [preset.name, ...preset.tags].join(' ')
         if (!/recipe|tutorial|then.and.now|before|after|step.by.step|skit|reaction/i.test(hint)) {
+          // Match the assembler's reveal window. A rise outside the selected
+          // part of the soundtrack cannot motivate a change in the picture.
+          const start = music?.in ?? existingMusic?.in ?? music?.asset?.music?.section?.start ?? 0
+          const rise =
+            views &&
+            energy?.some((e, i) => {
+              const t = (music?.beats[i] ?? 0) - start
+              return (
+                t >= target * 0.28 &&
+                t <= target * 0.8 &&
+                (music?.beats[i - 2] ?? 0) > start &&
+                e - (energy[i - 1]! + energy[i - 2]!) / 2 > 0.1
+              )
+            })
           choices.ideaId =
-            energy?.length && music?.beatSync !== false && !/loop|match.cut/i.test(hint)
+            energy?.length &&
+            music?.beatSync !== false &&
+            !/loop|match.cut/i.test(hint) &&
+            (!views || rise)
               ? 'drop'
               : 'loop'
         }
@@ -790,7 +819,7 @@ export const planAutoEdit = async (
             ...(energy ? { energy } : {}),
           }),
         },
-        choices,
+        v.id === 'chrono' ? { ...choices, ideaId: 'story', preserveOrder: true } : choices,
         assets,
       ),
     )

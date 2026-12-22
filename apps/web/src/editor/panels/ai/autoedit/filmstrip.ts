@@ -40,7 +40,10 @@ export async function sampleFilmstrips(
         const bitmap = await createImageBitmap(await res.blob())
         try {
           if (signal.aborted) break
-          const step = Math.max(1, Math.ceil((index?.count ?? 1) / 36))
+          // On long recordings, a uniform 36-frame strip can miss entire
+          // selected scenes. Spend up to three strips' work across 1–2 files.
+          const limit = media.length <= 2 ? Math.floor(108 / media.length) : 36
+          const step = Math.max(1, Math.ceil((index?.count ?? 1) / limit))
           const frames = []
           for (let j = 0; j < (index?.count ?? 1); j += step) {
             const w = index?.tileWidth ?? bitmap.width,

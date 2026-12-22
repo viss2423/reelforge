@@ -13,7 +13,7 @@
  * Insert the imported asset with core `insertMusicClip` (trim to the reel, chorus start,
  * fades, beat markers, duck under speech).
  */
-import { copyFile, mkdir, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   type Asset,
@@ -236,19 +236,29 @@ export class MusicService {
         (await this.library.toWire(allowed(await this.library.searchCached(words, named)))).filter(
           (t) => t.analyzed && t.duration >= r.duration,
         )
-      let ready = await on(mood || r.vibe || genre ? tokens(terms) : [])
+      const words = mood || r.vibe || genre ? tokens(terms) : []
+      let ready = await on(words)
+      const hasMatches = words.length > 0 && ready.length > 0
       // No song here is in the style of the sound: the nearest one that is, not a long search.
-      if (!ready.length && (mood || r.vibe || genre)) ready = await on([])
+      if (!ready.length && words.length) ready = await on([])
       // One heard lately is better than a minute of searching.
       const unheard = fresh(ready)
       if (unheard.length) ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
       if (ready.length) {
+        // A single tag hit used to remove the song selector from Remix. Keep
+        // that first choice, then fill spare slots from unheard local tracks.
+        const matches = new Set(ready.map((t) => t.id))
+        if (hasMatches && ready.length < r.limit) {
+          const others = fresh(await on([])).filter((t) => !matches.has(t.id))
+          ready = dedupeTracks([...ready, ...others])
+        }
         const tracks = await Promise.all(
           rankTracks(ready, rq)
             // When all were heard lately, the one longest ago (`avoid` is newest first).
             .toSorted(
               (x, y) =>
                 Number(named(y)) - Number(named(x)) ||
+                Number(matches.has(y.id)) - Number(matches.has(x.id)) ||
                 r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id),
             )
             .slice(0, r.limit)
@@ -381,26 +391,69 @@ export class MusicService {
 
   /**
    * Keeps a few analysed songs of every mood on the host, so a request for music is
-   * answered at once. One mood at a time; a mood that has enough is skipped. Best effort.
+   * answered at once. Refresh a full mood at most once a day, even across restarts.
+   * A user may be editing, so only download one recording at a time here.
    */
   async stock(signal?: AbortSignal, perMood = STOCK_PER_MOOD): Promise<number> {
+    const file = path.join(this.library.dir, 'stock.json')
+    const previous = await readFile(file, 'utf8')
+      .then((s) => JSON.parse(s) as Partial<Record<MusicMood, number>>)
+      .catch(() => undefined)
+    const refreshed: Partial<Record<MusicMood, number>> = {}
     let added = 0
     for (const mood of MusicMood.options) {
       signal?.throwIfAborted()
+      const last = previous?.[mood]
+      if (typeof last === 'number') refreshed[mood] = last
       const have = await this.library.toWire(
         await this.library.searchCached(tokens(MOODS[mood].terms)),
       )
-      // Songs already on a reel do not count: the next request should hear something else.
-      // And one new song a day per mood even then, so the choice keeps moving.
       const used = this.#usedTracks()
-      const ready = have.filter((t) => t.analyzed && !used.has(t.id)).length
-      const missing = Math.max(1, perMood - ready)
-      const ids = have.map((t) => t.id)
+      const ready = have.filter(
+        (t) => t.analyzed && t.duration >= STOCK_REEL && !used.has(t.id),
+      ).length
+      const now = this.#now()
+      if (ready >= perMood && typeof last === 'number' && now >= last && now - last < 86_400_000)
+        continue
+      const missing = Math.min(6, Math.max(1, perMood - ready))
+      const ids = have.filter((t) => t.analyzed).map((t) => t.id)
+      // Only fetch the shortlist. The foreground path races spare downloads
+      // to reduce user wait time, which wastes bandwidth during maintenance.
       const r = await this.suggest(
-        { mood, duration: STOCK_REEL, analyze: Math.min(6, missing), exclude: ids.slice(0, 50) },
+        {
+          mood,
+          duration: STOCK_REEL,
+          analyze: 0,
+          limit: missing + SPARES,
+          exclude: ids.slice(0, 1000),
+        },
         signal ? { signal } : {},
       )
-      added += r.tracks.filter((t) => t.analyzed).length
+      let filled = 0
+      for (const t of r.tracks) {
+        signal?.throwIfAborted()
+        if (
+          used.has(t.id) ||
+          (t.duration > 0 && t.duration < STOCK_REEL) ||
+          (t.cached && t.analyzed)
+        )
+          continue
+        try {
+          await this.library.analyze(t.id, signal)
+          filled++
+          if (filled >= missing) break
+        } catch (err) {
+          signal?.throwIfAborted()
+          this.#log?.warn({ err, track: t.id }, 'music analysis failed')
+        }
+      }
+      if (filled) refreshed[mood] = this.#now()
+      added += filled
+    }
+    if (added) {
+      await writeFile(file, JSON.stringify(refreshed)).catch((err: unknown) =>
+        this.#log?.warn({ err }, 'could not save music refresh times'),
+      )
     }
     return added
   }

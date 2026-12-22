@@ -125,12 +125,9 @@ export function AutoEditCard({ onStart }: { onStart?: () => void }) {
   const running = useAiTask('autoedit')?.status === 'running'
   const [target, setTarget] = useState(autoEditChoice.seconds)
   const [vibe, setVibe] = useState<string>(autoEditChoice.vibe)
-  const hasVideo = useEditor((s) =>
-    s.project?.tracks.some((t) => t.kind === 'main' && t.clips.some((c) => c.type === 'video')),
-  )
   useEffect(() => {
-    if (llm && (vibe !== 'natural' || hasVideo)) void api.warmAi()
-  }, [llm, vibe, hasVideo])
+    if (llm && vibe !== 'natural') void api.warmAi()
+  }, [llm, vibe])
   const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
     <section

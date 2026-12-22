@@ -24,15 +24,36 @@ export function isolatedShots(o: ShotDetectOptions): Promise<ShotDetection> {
   return new Promise((resolve, reject) => {
     let result: ShotDetection | undefined
     let error: Error | undefined
-    const stop = () => killTree(worker)
+    let reap: ReturnType<typeof setTimeout> | undefined
+    const ensureExit = () => {
+      if (reap) return
+      // Windows taskkill can itself stall or exit unsuccessfully. Do not
+      // leave the single-use decoder holding its GPU lease indefinitely.
+      reap = setTimeout(() => {
+        if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL')
+      }, 2000)
+      reap.unref()
+    }
+    const stop = () => {
+      if (reap) return
+      killTree(worker)
+      ensureExit()
+    }
     // Bound unresponsive driver startup and stalls, not total recording length.
     const timer = setTimeout(stop, 30_000)
     o.signal?.addEventListener('abort', stop, { once: true })
     worker.on('message', (m: ShotReply) => {
-      timer.refresh()
-      if ('time' in m) o.onTime?.(m.time)
-      else if ('error' in m) error = new Error(m.error)
+      if ('time' in m) {
+        timer.refresh()
+        o.onTime?.(m.time)
+        return
+      }
+      clearTimeout(timer)
+      if ('error' in m) error = new Error(m.error)
       else result = m.result
+      // The final message means FFmpeg and inference have finished. Allow
+      // normal teardown, but don't wait on a stuck native provider destructor.
+      ensureExit()
     })
     worker.on('error', (err) => {
       error = new ShotProcessError(err.message)
@@ -40,6 +61,7 @@ export function isolatedShots(o: ShotDetectOptions): Promise<ShotDetection> {
     })
     worker.once('close', (code) => {
       clearTimeout(timer)
+      clearTimeout(reap)
       o.signal?.removeEventListener('abort', stop)
       if (o.signal?.aborted) reject(new CancelledError())
       else if (error) reject(error)
