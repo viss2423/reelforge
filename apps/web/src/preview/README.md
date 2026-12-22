@@ -146,6 +146,17 @@ Pieces are scheduled 1 s ahead on the AudioContext timeline. Speed uses `playbac
 clip presence (the export reacts to speech level). iOS: the context is resumed on the first
 user gesture.
 
+## Touch devices
+
+- The host supplies JPEG posters for HEIC and HEIF stills. This keeps the
+  preview usable in browsers without a native decoder. Exports use originals.
+- A fixed 720×1280 WebGL surface avoids a blank preview when rotating in WebKit.
+  Internal resolution adapts to the visible area. Playback composites at most
+  the project frame rate during steady playback. User edits and seeks draw immediately.
+- Pausing for a second suspends the preview audio context. Hiding the page stops
+  playback, releases decoders and requests suspension immediately. On return
+  the editor redraws the held frame and waits for Play. Exports run on the host.
+
 ## Quality & performance
 
 - `quality.ts` — `'high'` = device resolution capped at 1080×1920, `'low'` = 540 wide, `'auto'`
