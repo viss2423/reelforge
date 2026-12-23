@@ -32,8 +32,8 @@ import type { DataPaths, JobDefinition, Logger, Store, Toolchain } from '../cont
 import { assetDir, assetFile } from '../paths.ts'
 import { MusicLibrary, type TrackAnalysis } from './library.ts'
 import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
-import type { FetchLike } from './net.ts'
-import { dedupeTracks, rankTracks } from './rank.ts'
+import { type FetchLike, RateGate } from './net.ts'
+import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
 import { freshness } from './sources/catalogue.ts'
 import { AudiusSource } from './sources/audius.ts'
 import { IncompetechSource } from './sources/incompetech.ts'
@@ -104,7 +104,12 @@ const safeName = (s: string) =>
 
 const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
   const score = (t: LibraryTrack) => freshness(t.releasedAt, now) + 0.8 * (t.popularity ?? 0)
-  return tracks.toSorted((a, b) => score(b) - score(a))
+  return spreadArtists(
+    tracks
+      .map((t) => ({ t, artist: t.artist, score: score(t) }))
+      .toSorted((a, b) => b.score - a.score),
+    0.25,
+  ).map((x) => x.t)
 }
 
 export class MusicService {
@@ -121,12 +126,19 @@ export class MusicService {
       (opts.online === false
         ? []
         : [
-            new AudiusSource({ ...f, file: path.join(opts.dir, 'catalogues', 'audius.json') }),
+            new AudiusSource({ ...f, file: path.join(opts.dir, 'catalogues', 'audius-2.json') }),
             new IncompetechSource({
               ...f,
               file: path.join(opts.dir, 'catalogues', 'incompetech.json'),
             }),
-            new OpenverseSource(f),
+            new OpenverseSource({
+              ...f,
+              gate: new RateGate(
+                4_000,
+                opts.now,
+                path.join(opts.dir, 'catalogues', 'openverse.wait'),
+              ),
+            }),
             new JamendoSource({ clientId: opts.jamendoClientId, ...f }),
           ])
     this.#log = opts.log
@@ -156,6 +168,14 @@ export class MusicService {
         homepage: s.homepage,
       }
     })
+  }
+
+  /** Reads the song lists of a new host before anyone asks for music (a no-op later on). */
+  async warm(signal?: AbortSignal): Promise<void> {
+    const q: SourceQuery = { terms: '', tags: [], limit: 1 }
+    await Promise.allSettled(
+      this.library.sources.filter((s) => s.searchTtlMs === 0).map((s) => s.search(q, signal)),
+    )
   }
 
   /** Browse/search the library (metadata only; nothing is downloaded). */

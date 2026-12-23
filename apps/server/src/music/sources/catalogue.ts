@@ -13,7 +13,7 @@ const REFRESH_MS = 12 * 3_600_000
 /** Longest a search waits for the first list ever. */
 const FIRST_MS = 8_000
 /** Songs that make a list still being read worth searching. */
-const ENOUGH = 8
+const ENOUGH = 5
 /** Multi-artist catalogues spread their first results across creators. */
 const PER_ARTIST = 3
 

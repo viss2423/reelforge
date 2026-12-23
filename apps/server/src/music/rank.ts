@@ -168,11 +168,16 @@ export const bestTrendMatch = (
 export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   const reasons: string[] = []
   const words = wanted(q)
-  const hay = new Set([...t.tags, ...t.genres, ...tokens(t.title), ...tokens(t.artist)])
+  const style = new Set([...t.tags, ...t.genres])
+  const hay = new Set([...style, ...tokens(t.title), ...tokens(t.artist)])
+  // A genre is what the song is, not a word in its title ("Gingerbread House").
+  const genre = new Set(tokens(q.genre).filter((w) => !tokens(q.vibe).includes(w)))
   let match = 0.5
   if (words.length > 0) {
     const near = related([...tokens(q.vibe), ...tokens(q.genre)])
-    const hits = words.filter((w) => hay.has(w)).length + (near.some((w) => hay.has(w)) ? 0.5 : 0)
+    const hits =
+      words.filter((w) => (genre.has(w) ? style : hay).has(w)).length +
+      (near.some((w) => hay.has(w)) ? 0.5 : 0)
     // A couple of hits is a strong match: saturate at 3.
     match = Math.min(1, hits / Math.min(3, words.length))
     if (hits > 0) reasons.push(q.mood ?? 'matches')
@@ -268,16 +273,19 @@ const SAME_ARTIST_MAX = 3
  * The best by score, but another artist goes before the third equally good song of one: the
  * free catalogues are a few prolific people, and a list of one of them is no choice.
  */
-const spreadArtists = (ranked: readonly RankedTrack[]): RankedTrack[] => {
+export const spreadArtists = <T extends { artist: string; score: number }>(
+  ranked: readonly T[],
+  cost = SAME_ARTIST,
+): T[] => {
   const left = [...ranked]
   const seen = new Map<string, number>()
-  const out: RankedTrack[] = []
+  const out: T[] = []
   while (left.length) {
     let pick = 0
     let best = -Infinity
     for (const [i, r] of left.entries()) {
       if (r.score <= best) break // sorted: nothing further down can win
-      const s = r.score - SAME_ARTIST * Math.min(SAME_ARTIST_MAX, seen.get(norm(r.artist)) ?? 0)
+      const s = r.score - cost * Math.min(SAME_ARTIST_MAX, seen.get(norm(r.artist)) ?? 0)
       if (s > best) {
         best = s
         pick = i

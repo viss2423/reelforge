@@ -229,6 +229,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
             (err: unknown) => stopped.signal.aborted || log.warn({ err }, 'stocking songs failed'),
           )
       }
+      // The song lists of a new host, so its first reel need not wait for them.
+      void musicServiceFor(paths, tools).warm(stopped.signal)
       const first = setTimeout(stock, STOCK_DELAY_MS)
       const daily = setInterval(stock, DAY_MS)
       first.unref()
