@@ -1,4 +1,4 @@
-import { EffectPreset, type AnimationPreset, type Easing } from '@reelforge/core'
+import { EffectPreset, SHAKE_WAVES, type AnimationPreset, type Easing } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import { applyEffect, createEffectState, evaluateEffects } from '../effects/effects.ts'
 import { image, sticker, video } from '../test/model.ts'
@@ -197,6 +197,34 @@ describe('effects', () => {
     }
     expect(max).toBeLessThanOrEqual(5 + 1e-9)
     expect(max).toBeGreaterThan(3)
+  })
+
+  it('shake is deterministic: the same time gives the same offset in any order', () => {
+    const p = preset('shake')
+    const times = [0.4, 0.73, 1, 1.37]
+    const forward = times.map((t) => at(p, t, 1, 2))
+    const back = times.toReversed().map((t) => at(p, t, 1, 2))
+    expect(back.toReversed()).toEqual(forward)
+    // At 1 s the start and end easing is over: 18 px at 14 Hz.
+    const { x, y } = SHAKE_WAVES
+    const wave = ([k1, p1, k2, p2]: readonly [number, number, number, number]) =>
+      18 *
+      (0.65 * Math.sin(2 * Math.PI * k1 * 14 + p1) + 0.35 * Math.sin(2 * Math.PI * k2 * 14 + p2))
+    expect(forward[2]!.dx).toBeCloseTo(wave(x), 6)
+    expect(forward[2]!.dy).toBeCloseTo(wave(y), 6)
+  })
+
+  it('flash fades out and strobe dims and comes back', () => {
+    const f = preset('flash', { amount: 1, decay: 0.15 })
+    const [start, later, gone] = [at(f, 0), at(f, 0.15), at(f, 1.5)]
+    expect(start.gain).toBeCloseTo(1.6)
+    expect(later.gain).toBeCloseTo(1 + 0.6 / Math.E)
+    expect(later.lift).toBeCloseTo(start.lift / Math.E)
+    expect(gone.gain).toBeCloseTo(1, 3)
+    const st = preset('strobe', { amount: 1, frequency: 2 })
+    expect(at(st, 0).gain).toBeCloseTo(1)
+    expect(at(st, 0.25).gain).toBeCloseTo(0.5)
+    expect(at(st, 0.5).gain).toBeCloseTo(1)
   })
 
   it('zooms peak on time and blurIn clears', () => {
