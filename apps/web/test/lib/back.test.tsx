@@ -1,18 +1,21 @@
 /** The back gesture with a sheet open: the sheet closes, the page stays. */
 import { act, cleanup, render } from '@testing-library/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, it } from 'vitest'
 import { Sheet } from '@/components/Sheet.tsx'
 import { installBack } from '@/lib/back.ts'
 
 let uninstall = () => undefined as void
-let set: (name: 'one' | 'two', open: boolean) => void
+const page: { set: (name: 'one' | 'two', open: boolean) => void } = { set: () => undefined }
 let locked = false
 
 function Page() {
   const [open, setOpen] = useState({ one: false, two: false })
-  set = (name, v) => setOpen((o) => ({ ...o, [name]: v }))
+  const set = (name: 'one' | 'two', v: boolean) => setOpen((o) => ({ ...o, [name]: v }))
+  useEffect(() => {
+    page.set = set
+  })
   return (
     <>
       <Sheet open={open.one} onClose={() => set('one', false)} title="One" dismissible={!locked}>
@@ -41,7 +44,7 @@ const start = async () => {
       history.back()
       await new Promise((r) => setTimeout(r, 60))
     })
-  const open = (name: 'one' | 'two', v = true) => act(async () => set(name, v))
+  const open = (name: 'one' | 'two', v = true) => act(async () => page.set(name, v))
   return { router, back, open, shown: () => container.querySelector('output')?.textContent }
 }
 
@@ -80,7 +83,7 @@ it('a navigation right after closing a sheet is kept, and back returns to the pa
   const p = await start()
   await p.open('one')
   await act(async () => {
-    set('one', false)
+    page.set('one', false)
     await p.router.navigate('/other')
   })
   await act(() => new Promise((r) => setTimeout(r, 60)))

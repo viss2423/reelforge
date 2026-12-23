@@ -47,7 +47,7 @@ describe('job registry', () => {
     const thumbnails = of('thumbnails')
     for (const kind of ['beats', 'scenes', 'music.suggest']) {
       expect(of(kind).resource).toBe(thumbnails.resource)
-      expect(of(kind).defaultPriority, kind).toBeLessThan(thumbnails.defaultPriority)
+      expect(of(kind).defaultPriority).toBeLessThan(thumbnails.defaultPriority)
     }
   })
 

@@ -560,12 +560,15 @@ describe('Auto edit flow', () => {
   })
 
   it('edits on without the speech of a clip the host could not transcribe, and says so', async () => {
-    const createJob = host.deps.api.createJob
-    host.deps.api.createJob = async (input) => {
-      const job = await createJob(input)
-      return input.kind === 'transcribe' && input.assetId === 'a2'
-        ? { ...job, status: 'failed', error: 'no whisper model installed — run `pnpm bootstrap`' }
-        : job
+    const { api } = host.deps
+    host.deps.api = {
+      ...api,
+      createJob: async (input) => {
+        const job = await api.createJob(input)
+        return input.kind === 'transcribe' && input.assetId === 'a2'
+          ? { ...job, status: 'failed', error: 'no whisper model installed — run `pnpm bootstrap`' }
+          : job
+      },
     }
     const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
     const { startAutoEdit } = await import('@/editor/panels/ai/autoedit/session.ts')
@@ -587,12 +590,15 @@ describe('Auto edit flow', () => {
   })
 
   it('edits when no speech, shots or beats can be read at all', async () => {
-    const createJob = host.deps.api.createJob
-    host.deps.api.createJob = async (input) => {
-      const job = await createJob(input)
-      return ['transcribe', 'scenes', 'beats'].includes(input.kind)
-        ? { ...job, status: 'failed', error: 'x is not installed — run `pnpm bootstrap`' }
-        : job
+    const { api } = host.deps
+    host.deps.api = {
+      ...api,
+      createJob: async (input) => {
+        const job = await api.createJob(input)
+        return ['transcribe', 'scenes', 'beats'].includes(input.kind)
+          ? { ...job, status: 'failed', error: 'x is not installed — run `pnpm bootstrap`' }
+          : job
+      },
     }
     const { result } = await autoEdit(ctx(), {
       target: 30,
