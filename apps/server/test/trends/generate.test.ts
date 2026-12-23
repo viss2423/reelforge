@@ -51,6 +51,20 @@ describe('catalogue', () => {
     expect(cat.fonts.get('Montserrat')?.length).toBeGreaterThan(2)
   })
 
+  it('offers the current looks and none of the retired ones', async () => {
+    const { cat } = await setup()
+    expect(cat.filters).toContain('essentials/true-tone')
+    expect(cat.textPresets).toContain('essentials/title-editorial')
+    const retired = cat.packs.flatMap((m) =>
+      [...m.filters, ...m.effects, ...m.textPresets, ...m.captionStyles]
+        .filter((i) => i.retired)
+        .map((i) => `${m.id}/${i.id}`),
+    )
+    expect(retired.length).toBeGreaterThan(10)
+    const offered = [...cat.filters, ...cat.effects, ...cat.textPresets, ...cat.captionStyles]
+    expect(offered.filter((r) => retired.includes(r))).toEqual([])
+  })
+
   it('snaps fonts to shipped families and weights', async () => {
     const { cat } = await setup()
     expect(snapFont(cat, 'poppins', 850)).toEqual({ fontFamily: 'Poppins', fontWeight: 800 })

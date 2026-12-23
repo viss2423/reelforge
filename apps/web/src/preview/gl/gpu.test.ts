@@ -26,16 +26,13 @@ if (!HAS_CHROMIUM) {
 
 /**
  * Allowed fraction of samples off by more than 2 LSB. Everything else must agree (to within
- * 0.2 % edge pixels). Exceptions, both invisible in playback:
+ * 0.2 % edge pixels). Exception, invisible in playback:
  * - pixelize: block edges land exactly on integer pixels and GLSL division is not IEEE-exact
- *   (2.5 ULP), so a whole column/row of blocks may start one pixel earlier than in xfade;
- * - spin: at the half-turn cos/sin of π are not exactly −1/0 on the GPU, which moves samples
- *   lying exactly on a pixel boundary by one pixel.
+ *   (2.5 ULP), so a whole column/row of blocks may start one pixel earlier than in xfade.
  */
 const LIMITS: Record<string, number> = {
   default: 0.002,
   pixelize: 0.12,
-  spin: 0.02,
 }
 
 const limitFor = (name: string): number => {

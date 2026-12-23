@@ -41,7 +41,9 @@ export interface FontFile {
 
 /**
  * URLs of every file of the given families that are not loaded yet (all weights/styles of a
- * family are loaded together — libass picks the face by weight/italic itself).
+ * family are loaded together — libass picks the face by weight/italic itself). By file name, as
+ * libass reads the export's font folder: of two faces equally near the wanted weight (bold Inter,
+ * which ships 600 and 800) it takes the one added first.
  */
 export function fontUrlsToLoad(
   families: readonly string[],
@@ -53,5 +55,6 @@ export function fontUrlsToLoad(
   for (const f of fonts) {
     if (want.has(f.family.toLowerCase()) && !loaded.has(f.url)) out.push(f.url)
   }
-  return out
+  const name = (url: string): string => url.slice(url.lastIndexOf('/') + 1)
+  return out.toSorted((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0))
 }

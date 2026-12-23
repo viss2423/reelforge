@@ -112,8 +112,8 @@ uniform vec3 uLutMin;
 uniform vec3 uLutScale;     // 1 / (max - min)
 uniform bool uKeyOn;
 uniform vec4 uKey;          // key U, key V (8-bit), similarity, blend
-uniform vec4 uFx0;          // rgb split (quad units), white mix, desaturate, scanline depth
-uniform vec4 uFx1;          // noise amplitude, seed, glow strength, scanline period (target px)
+uniform vec4 uFx0;          // colour fringe (quad units), exposure gain, desaturate, exposure lift
+uniform vec4 uFx1;          // noise amplitude, seed, glow strength, glow threshold
 uniform sampler2D uGlow;
 uniform int uBlend;
 uniform sampler2D uDst;
@@ -256,8 +256,14 @@ void main() {
   vec4 src = texture(uTex, uv);
   vec3 c = src.rgb;
   if (uFx0.x != 0.0) {
-    c.r = texture(uTex, texUV(q - vec2(uFx0.x, 0.0))).r;
-    c.b = texture(uTex, texUV(q + vec2(uFx0.x, 0.0))).b;
+    // the export's chromashift: Cr moves right, Cb moves left, luma stays put
+    vec3 cr = texture(uTex, texUV(q - vec2(uFx0.x, 0.0))).rgb;
+    vec3 cb = texture(uTex, texUV(q + vec2(uFx0.x, 0.0))).rgb;
+    float y0 = luma(c);
+    c.r = y0 + cr.r - luma(cr);
+    c.b = y0 + cb.b - luma(cb);
+    c.g = (y0 - K709.r * c.r - K709.b * c.b) / K709.g;
+    c = clamp(c, 0.0, 1.0);
   }
   float a = src.a * uOpacity;
   if (uKeyOn) a *= keyAlpha(uv);
@@ -279,10 +285,15 @@ void main() {
       c = mix(b, c, m);
     }
   }
-  if (uFx1.z > 0.0) c = min(c + texture(uGlow, uv).rgb * uFx1.z, 1.0);
+  if (uFx1.z > 0.0) {
+    // luma screen blend of the blurred highlights, in the export's code values
+    float b = clamp((219.0 * luma(lookOf(texture(uGlow, uv).rgb)) - 219.0 * uFx1.w)
+      / (1.0 - uFx1.w), 0.0, 255.0) / 255.0;
+    float y = (16.0 + 219.0 * luma(c)) / 255.0;
+    c = min(c + uFx1.z * b * (1.0 - y) * 255.0 / 219.0, 1.0);
+  }
   if (uFx0.z > 0.0) c = mix(c, vec3(luma(c)), uFx0.z);
-  if (uFx0.y > 0.0) c = mix(c, vec3(1.0), uFx0.y);
-  if (uFx0.w > 0.0) c *= 1.0 - uFx0.w * (0.5 + 0.5 * cos(6.283185307 * gl_FragCoord.y / uFx1.w));
+  c = clamp(c * uFx0.y + uFx0.w, 0.0, 1.0);
   if (uFx1.x > 0.0) c = clamp(c + (hash(gl_FragCoord.xy, uFx1.y) - 0.5) * 2.0 * uFx1.x, 0.0, 1.0);
   if (uAdjOn && uAdj.y > 0.0) {
     // vf_vignette (natural, aspect 1) over the drawn layer

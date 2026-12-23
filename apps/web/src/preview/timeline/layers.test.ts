@@ -1,4 +1,4 @@
-import { EffectPreset, type AnimationPreset, type Easing } from '@reelforge/core'
+import { EffectPreset, SHAKE_WAVES, type AnimationPreset, type Easing } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import { applyEffect, createEffectState, evaluateEffects } from '../effects/effects.ts'
 import { image, sticker, video } from '../test/model.ts'
@@ -181,35 +181,79 @@ describe('effects', () => {
   const preset = (effect: EffectPreset['effect'], params: Record<string, number> = {}) =>
     EffectPreset.parse({ id: effect, name: effect, effect, params })
 
-  it('shake is deterministic, bounded and zero at t=0 phase', () => {
+  const at = (p: EffectPreset, t: number, intensity = 1, len?: number) => {
     const s = createEffectState()
-    applyEffect(preset('shake'), 0, 1, s)
-    expect(s.dx).toBeCloseTo(0.4 * 24 * Math.sin(1.3))
+    applyEffect(p, t, intensity, s, len)
+    return s
+  }
+
+  it('shake is bounded, starts and ends still, and hides its edges with zoom', () => {
+    expect(at(preset('shake'), 0, 1, 2)).toMatchObject({ dx: 0, dy: 0, scale: 1 })
     let max = 0
     for (let t = 0; t < 2; t += 0.01) {
-      const st = createEffectState()
-      applyEffect(preset('shake', { amplitude: 10 }), t, 0.5, st)
+      const st = at(preset('shake', { amplitude: 10 }), t, 0.5, 2)
       max = Math.max(max, Math.abs(st.dx), Math.abs(st.dy))
+      expect(540 * (st.scale - 1)).toBeGreaterThanOrEqual(Math.abs(st.dx) - 1e-9)
     }
     expect(max).toBeLessThanOrEqual(5 + 1e-9)
+    expect(max).toBeGreaterThan(3)
   })
 
-  it('zoomPulse/beatZoom scale, flash/strobe white, blurIn decays', () => {
-    const s = createEffectState()
-    applyEffect(preset('zoomPulse'), 0.25, 1, s) // f=2 → peak at 0.25s
-    expect(s.scale).toBeCloseTo(1.08)
-    const b = createEffectState()
-    applyEffect(preset('beatZoom', { bpm: 60 }), 1, 1, b) // on the beat
-    expect(b.scale).toBeCloseTo(1.1)
-    const f = createEffectState()
-    applyEffect(preset('flash'), 0.15, 1, f)
-    expect(f.white).toBeCloseTo(0.5)
-    const st = createEffectState()
-    applyEffect(preset('strobe'), 0.1, 1, st) // 8 Hz: second half-cycle is off
-    expect(st.white).toBe(0)
-    const bi = createEffectState()
-    applyEffect(preset('blurIn'), 0.25, 1, bi)
-    expect(bi.blur).toBeCloseTo(15)
+  it('shake is deterministic: the same time gives the same offset in any order', () => {
+    const p = preset('shake')
+    const times = [0.4, 0.73, 1, 1.37]
+    const forward = times.map((t) => at(p, t, 1, 2))
+    const back = times.toReversed().map((t) => at(p, t, 1, 2))
+    expect(back.toReversed()).toEqual(forward)
+    // At 1 s the start and end easing is over: 18 px at 14 Hz.
+    const { x, y } = SHAKE_WAVES
+    const wave = ([k1, p1, k2, p2]: readonly [number, number, number, number]) =>
+      18 *
+      (0.65 * Math.sin(2 * Math.PI * k1 * 14 + p1) + 0.35 * Math.sin(2 * Math.PI * k2 * 14 + p2))
+    expect(forward[2]!.dx).toBeCloseTo(wave(x), 6)
+    expect(forward[2]!.dy).toBeCloseTo(wave(y), 6)
+  })
+
+  it('flash fades out and strobe dims and comes back', () => {
+    const f = preset('flash', { amount: 1, decay: 0.15 })
+    const [start, later, gone] = [at(f, 0), at(f, 0.15), at(f, 1.5)]
+    expect(start.gain).toBeCloseTo(1.6)
+    expect(later.gain).toBeCloseTo(1 + 0.6 / Math.E)
+    expect(later.lift).toBeCloseTo(start.lift / Math.E)
+    expect(gone.gain).toBeCloseTo(1, 3)
+    const st = preset('strobe', { amount: 1, frequency: 2 })
+    expect(at(st, 0).gain).toBeCloseTo(1)
+    expect(at(st, 0.25).gain).toBeCloseTo(0.5)
+    expect(at(st, 0.5).gain).toBeCloseTo(1)
+  })
+
+  it('zooms peak on time and blurIn clears', () => {
+    expect(at(preset('zoomPulse'), 0.25).scale).toBeCloseTo(1.08) // 2 Hz
+    expect(at(preset('beatZoom', { bpm: 60 }), 1).scale).toBeCloseTo(1.12) // on the beat
+    expect(at(preset('blurIn'), 0).blur).toBeCloseTo(30)
+    expect(at(preset('blurIn'), 0.25).blur).toBeCloseTo(7.5)
+    expect(at(preset('blurIn'), 0.5).blur).toBe(0)
+  })
+
+  it('flash and strobe never reach white or black, nor exceed three changes a second', () => {
+    const f = at(preset('flash', { amount: 1 }), 0)
+    expect(0.46 * f.gain + f.lift).toBeLessThan(0.95)
+    for (const p of [preset('strobe', { frequency: 8 }), preset('flash', { frequency: 12 })]) {
+      const gains = Array.from({ length: 121 }, (_, i) => at(p, i / 60).gain)
+      expect(Math.min(...gains)).toBeGreaterThanOrEqual(0.45)
+      let peaks = 0
+      for (let i = 1; i < 120; i++)
+        if (gains[i]! > gains[i - 1]! && gains[i]! >= gains[i + 1]!) peaks++
+      expect(peaks / 2).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('reads the names and units packs use', () => {
+    expect(at(preset('zoomPulse', { scale: 1.06, period: 1_000_000 }), 0.5).scale).toBeCloseTo(1.06)
+    const soft = at(preset('beatZoom', { scale: 1.06, decay: 180_000 }), 0.4)
+    expect(soft.scale).toBeLessThan(1.01) // the punch lets go between beats
+    expect(at(preset('filmGrain', { amount: 0.6 }), 0).grain).toBeGreaterThan(0.02)
+    expect(at(preset('blurIn', { radius: 24, duration: 400_000 }), 0.4).blur).toBe(0)
   })
 
   it('evaluateEffects honours windows, intensity and unknown refs', () => {
@@ -224,11 +268,11 @@ describe('effects', () => {
       { id: 'e3', ref: 'p/missing', start: 0, intensity: 1 },
     ]
     evaluateEffects(effects, S / 2, 3 * S, (r) => presets[r], s)
-    expect(s.rgbSplit).toBe(6)
+    expect(s.rgbSplit).toBe(5)
     expect(s.grain).toBe(0)
     evaluateEffects(effects, 2 * S, 3 * S, (r) => presets[r], s)
     expect(s.rgbSplit).toBe(0)
-    expect(s.grain).toBeCloseTo(0.12)
+    expect(s.grain).toBeCloseTo(18 / 438)
     evaluateEffects(effects, 2 * S, 3 * S, undefined, s)
     expect(s.grain).toBe(0)
   })
