@@ -10,17 +10,21 @@
  * the caller (`StyleResult.musicMood`).
  */
 import type { MusicMood } from '../music.ts'
-import type {
-  Adjustments,
-  Asset,
-  AudioClip,
-  FilterRef,
-  Keyframe,
-  MediaClip,
-  Project,
-  TransitionType,
-  Us,
+import {
+  LookName,
+  type Adjustments,
+  type Asset,
+  type AudioClip,
+  type FilterRef,
+  type Keyframe,
+  type LookType,
+  type MediaClip,
+  type Project,
+  type TextClip,
+  type TransitionType,
+  type Us,
 } from '../schema.ts'
+import { newId } from '../ids.ts'
 import { OpError, clamp } from './errors.ts'
 import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edit.ts'
 import { sourceEnds } from './sourceEnds.ts'
@@ -37,8 +41,8 @@ import {
 import { sliceInPlace } from './slice.ts'
 import { applyAutoZoom, zoomMoments } from './zoom.ts'
 
-export const LOOK_IDS = ['cinematic', 'energetic', 'calm', 'vintage'] as const
-export type LookId = (typeof LOOK_IDS)[number]
+export const LOOK_IDS = LookName.options
+export type LookId = LookName
 
 type AdjustKey = keyof Adjustments
 
@@ -53,8 +57,12 @@ export interface LookPreset {
   pace: number
   /** Transition put between main clips, on every `every`-th cut. */
   transition: { type: TransitionType; duration: Us; every: number }
-  /** Motion: slow push-in, punch-ins on key moments, or none. */
-  zoom: 'gentle' | 'punch' | 'none'
+  /** Motion: slow push-in, punch-ins on key moments, a different move per shot, or none. */
+  zoom: 'gentle' | 'punch' | 'mix' | 'none'
+  /** How the words on the reel are set (their size, colour and place stay). */
+  type: LookType
+  /** Pack effect tags that belong to the look, with its strength (the caller resolves it). */
+  effect?: { tags: readonly string[]; intensity: number }
   /** Music mood asked of the royalty-free library (never generated). */
   music: MusicMood
   /** Pack filter tags that fit the look (the caller resolves a ref from its packs). */
@@ -79,6 +87,7 @@ export const LOOKS: Readonly<Record<LookId, LookPreset>> = {
     pace: 1.2,
     transition: { type: 'dissolve', duration: 600_000, every: 1 },
     zoom: 'gentle',
+    type: { fontFamily: 'Bebas Neue', fontWeight: 400, uppercase: true, letterSpacing: 6 },
     music: 'cinematic',
     filterTags: ['cinematic', 'film', 'moody', 'teal', 'orange'],
     filterIntensity: 0.6,
@@ -91,6 +100,7 @@ export const LOOKS: Readonly<Record<LookId, LookPreset>> = {
     pace: 0.8,
     transition: { type: 'whip', duration: 250_000, every: 2 },
     zoom: 'punch',
+    type: { fontFamily: 'Anton', fontWeight: 400, uppercase: true, letterSpacing: 0 },
     music: 'energetic',
     filterTags: ['vivid', 'pop', 'bold', 'energy', 'punchy'],
     filterIntensity: 0.5,
@@ -103,6 +113,7 @@ export const LOOKS: Readonly<Record<LookId, LookPreset>> = {
     pace: 1.25,
     transition: { type: 'fade', duration: 800_000, every: 1 },
     zoom: 'gentle',
+    type: { fontFamily: 'Poppins', fontWeight: 600, letterSpacing: 1 },
     music: 'chill',
     filterTags: ['soft', 'pastel', 'aesthetic', 'minimal', 'calm'],
     filterIntensity: 0.5,
@@ -115,11 +126,176 @@ export const LOOKS: Readonly<Record<LookId, LookPreset>> = {
     pace: 1,
     transition: { type: 'fadeblack', duration: 500_000, every: 2 },
     zoom: 'none',
+    type: { fontFamily: 'Permanent Marker', fontWeight: 400, letterSpacing: 1 },
+    effect: { tags: ['nostalgia', 'retro'], intensity: 0.5 },
     music: 'lofi',
     filterTags: ['vintage', 'retro', 'analog', 'film', 'grain'],
     filterIntensity: 0.7,
   },
+  summer: {
+    id: 'summer',
+    label: 'summer',
+    adjust: { temperature: 18, saturation: 14, vibrance: 12, brightness: 6, shadows: 8 },
+    letterbox: false,
+    pace: 0.88,
+    transition: { type: 'slideleft', duration: 300_000, every: 2 },
+    zoom: 'mix',
+    type: { fontFamily: 'Pacifico', fontWeight: 400, letterSpacing: 0 },
+    music: 'upbeat',
+    filterTags: ['sunset', 'summer', 'golden'],
+    filterIntensity: 0.5,
+  },
+  dreamy: {
+    id: 'dreamy',
+    label: 'dreamy',
+    adjust: { contrast: -14, highlights: 10, saturation: -6, temperature: 6, brightness: 6 },
+    letterbox: false,
+    pace: 1.2,
+    transition: { type: 'dissolve', duration: 800_000, every: 1 },
+    zoom: 'gentle',
+    type: { fontFamily: 'Playfair Display', fontWeight: 400, italic: true, letterSpacing: 2 },
+    effect: { tags: ['glow', 'aesthetic', 'dreamy'], intensity: 0.6 },
+    music: 'chill',
+    filterTags: ['pastel', 'soft', 'dreamy'],
+    filterIntensity: 0.55,
+  },
+  party: {
+    id: 'party',
+    label: 'party',
+    adjust: { contrast: 14, saturation: 20, vibrance: 14, sharpen: 8 },
+    letterbox: false,
+    pace: 0.7,
+    transition: { type: 'flash', duration: 200_000, every: 2 },
+    zoom: 'punch',
+    type: { fontFamily: 'Bangers', fontWeight: 400, uppercase: true, letterSpacing: 2 },
+    effect: { tags: ['beat', 'subtle'], intensity: 0.6 },
+    music: 'energetic',
+    filterTags: ['vibrant', 'party', 'pop'],
+    filterIntensity: 0.6,
+  },
+  sad: {
+    id: 'sad',
+    label: 'sad',
+    adjust: { saturation: -28, temperature: -12, contrast: -4, brightness: -4, vignette: 16 },
+    letterbox: false,
+    pace: 1.35,
+    transition: { type: 'fadeblack', duration: 700_000, every: 2 },
+    zoom: 'gentle',
+    type: { fontFamily: 'Playfair Display', fontWeight: 400, letterSpacing: 2 },
+    music: 'emotional',
+    filterTags: ['moody', 'cool'],
+    filterIntensity: 0.4,
+  },
+  moody: {
+    id: 'moody',
+    label: 'moody',
+    adjust: { brightness: -8, contrast: 16, saturation: -18, shadows: -12, vignette: 24 },
+    letterbox: false,
+    pace: 1.12,
+    transition: { type: 'fadeblack', duration: 450_000, every: 2 },
+    zoom: 'gentle',
+    type: { fontFamily: 'Oswald', fontWeight: 600, uppercase: true, letterSpacing: 6 },
+    music: 'dark',
+    filterTags: ['gritty', 'desaturated', 'moody'],
+    filterIntensity: 0.4,
+  },
+  luxury: {
+    id: 'luxury',
+    label: 'luxury',
+    adjust: { contrast: 12, saturation: -14, temperature: 6, highlights: -6, vignette: 14 },
+    letterbox: false,
+    pace: 1.18,
+    transition: { type: 'dissolve', duration: 500_000, every: 1 },
+    zoom: 'mix',
+    type: { fontFamily: 'Playfair Display', fontWeight: 400, uppercase: true, letterSpacing: 8 },
+    music: 'inspiring',
+    filterTags: ['matte', 'luxury'],
+    filterIntensity: 0.5,
+  },
+  cozy: {
+    id: 'cozy',
+    label: 'cozy',
+    adjust: { temperature: 20, contrast: -6, saturation: 4, highlights: -10, vignette: 12 },
+    letterbox: false,
+    pace: 1.14,
+    transition: { type: 'fade', duration: 600_000, every: 1 },
+    zoom: 'mix',
+    type: { fontFamily: 'Caveat', fontWeight: 700, letterSpacing: 0 },
+    music: 'lofi',
+    filterTags: ['warm', 'holiday', 'autumn', 'cozy'],
+    filterIntensity: 0.5,
+  },
+  romantic: {
+    id: 'romantic',
+    label: 'romantic',
+    adjust: { temperature: 10, tint: 8, contrast: -8, highlights: 6, saturation: 4 },
+    letterbox: false,
+    pace: 1.2,
+    transition: { type: 'dissolve', duration: 700_000, every: 1 },
+    zoom: 'gentle',
+    type: { fontFamily: 'Pacifico', fontWeight: 400, letterSpacing: 1 },
+    music: 'romantic',
+    filterTags: ['pink', 'faded', 'romantic'],
+    filterIntensity: 0.4,
+  },
 }
+
+/** What a request says to leave alone while the look changes the rest. */
+export type LookPart = 'text' | 'length' | 'transitions' | 'movement' | 'colour'
+
+/** Which looks set the words in type of their own: hand-picked fonts stay. */
+const DEFAULT_FONT = 'Montserrat'
+
+/** Sets the words in the look's type and remembers how they were. Returns texts changed. */
+const setType = (p: Project, type: LookType): number => {
+  const was: Record<string, LookType> = { ...p.look?.type }
+  let n = 0
+  for (const c of texts(p)) {
+    if (!was[c.id] && c.style.fontFamily !== DEFAULT_FONT && !c.origin) continue
+    const s = c.style
+    was[c.id] ??= {
+      fontFamily: s.fontFamily,
+      fontWeight: s.fontWeight,
+      italic: s.italic,
+      uppercase: s.uppercase,
+      letterSpacing: s.letterSpacing,
+    }
+    if (s.fontFamily !== type.fontFamily) n++
+    Object.assign(s, { italic: false, uppercase: false }, type)
+  }
+  if (p.look && Object.keys(was).length) p.look.type = was
+  return n
+}
+
+/** Puts the type back that `setType` changed (a font picked since stays). */
+const resetType = (p: Project): void => {
+  const look = p.look
+  if (!look?.type) return
+  for (const c of texts(p)) {
+    const was = look.type[c.id]
+    if (was && c.style.fontFamily === LOOKS[look.id].type.fontFamily) Object.assign(c.style, was)
+  }
+  delete look.type
+}
+
+const texts = (p: Project): TextClip[] =>
+  p.tracks.flatMap((t) => (t.locked ? [] : t.clips.filter((c) => c.type === 'text')))
+
+const MOVES = ['zoomIn', 'panLeft', 'zoomOut', 'panRight'] as const
+
+/** A different slow move on every photo that stands still; videos push in gently. */
+export function mixMotion(p: Project, run?: string): number {
+  let n = 0
+  mainClips(p).forEach((c, i) => {
+    if (c.type !== 'image' || isMoving(c)) return
+    c.autoMotion = MOVES[i % MOVES.length]!
+    c.motionOrigin = origin('chat', run)
+    n++
+  })
+  return n + gentleZoom(p)
+}
+/** Run id of the moves a look made, so that taking it off leaves the ones asked for. */
+const LOOK_RUN = 'look'
 
 /** Brighter (+) / darker (-) per step. */
 export const BRIGHTNESS_STEP: Partial<Record<AdjustKey, number>> = {
@@ -644,7 +820,8 @@ export function gentleZoom(p: Project): number {
 export function removeGentleZoom(p: Project): number {
   let n = 0
   for (const c of mainClips(p)) {
-    if (c.type === 'image' && c.autoMotion === 'zoomIn' && c.motionOrigin?.by !== 'autoedit') {
+    const move = c.autoMotion === 'zoomIn' || c.motionOrigin?.run === LOOK_RUN
+    if (c.type === 'image' && move && c.motionOrigin?.by !== 'autoedit') {
       c.autoMotion = 'none'
       delete c.motionOrigin
       n++
@@ -722,6 +899,10 @@ export interface LookOptions {
    * each request is a step ("more cinematic" strengthens it).
    */
   set?: boolean
+  /** The pack effect that belongs to this look, when the packs have one. */
+  effect?: FilterRef | null
+  /** What stays as it is ("more cinematic but keep the length"). */
+  keep?: ReadonlySet<LookPart>
 }
 
 /**
@@ -751,11 +932,12 @@ export function applyLook(p: Project, look: LookId, amount: number, o: LookOptio
   }
   const up = step > 0
 
-  if (shiftAdjustments(p, preset.adjust, step) > 0) {
+  const keep = o.keep ?? new Set<LookPart>()
+  if (!keep.has('colour') && shiftAdjustments(p, preset.adjust, step) > 0) {
     const words = describeAdjust(preset.adjust, step)
     if (words) changes.push(words)
   }
-  const f = stepFilter(p, up ? o.filter : null, step)
+  const f = keep.has('colour') ? 0 : stepFilter(p, up ? o.filter : null, step)
   if (f > 0)
     changes.push(up ? `${capital(preset.label)} colour filter` : 'Toned the colour filter down')
   if (preset.letterbox) {
@@ -763,20 +945,26 @@ export function applyLook(p: Project, look: LookId, amount: number, o: LookOptio
     if (bars) changes.push(bars)
   }
   let paced = 1
-  if (preset.pace !== 1) {
+  if (preset.pace !== 1 && !keep.has('length')) {
     const factor = preset.pace ** step
     if (retimeShots(p, factor, o.assets) > 0) {
       paced = factor
       changes.push(factor > 1 ? 'Longer shots, slower pacing' : 'Shorter shots, quicker pacing')
     }
   }
-  if (target > 0) {
+  if (keep.has('transitions')) {
+    // They stay as they are.
+  } else if (target > 0) {
     const n = setTransitions(p, preset.transition)
     if (n > 0 && now === 0) changes.push(`${transitionName(preset.transition.type)} between shots`)
   } else if (removeTransitions(p, preset.transition.type) > 0) changes.push('Back to hard cuts')
-  if (preset.zoom === 'gentle') {
-    const n = target > 0 ? gentleZoom(p) : removeGentleZoom(p)
-    if (n > 0) changes.push(target > 0 ? 'Gentle push-in on each shot' : 'Removed the slow zooms')
+  if (keep.has('movement')) {
+    // It stays as it is.
+  } else if (preset.zoom === 'gentle' || preset.zoom === 'mix') {
+    const mix = preset.zoom === 'mix'
+    const n = target > 0 ? (mix ? mixMotion(p, LOOK_RUN) : gentleZoom(p)) : removeGentleZoom(p)
+    const on = mix ? 'A slow move on each shot' : 'Gentle push-in on each shot'
+    if (n > 0) changes.push(target > 0 ? on : 'Removed the slow zooms')
   } else if (preset.zoom === 'punch') {
     const n = target > 0 ? punchZoom(p, clamp(0.35 + 0.15 * target, 0.2, 0.9)) : removeGentleZoom(p)
     if (n > 0) changes.push(target > 0 ? 'Punch-in zooms on key moments' : 'Removed the zooms')
@@ -784,15 +972,44 @@ export function applyLook(p: Project, look: LookId, amount: number, o: LookOptio
 
   if (target > 0) {
     const pace = (p.look?.id === look ? (p.look.pace ?? 1) : 1) * paced
-    const filter = up ? o.filter?.ref : p.look?.filter
+    const filter = up && !keep.has('colour') ? o.filter?.ref : p.look?.filter
+    const effect =
+      p.look?.effect ?? (up && !keep.has('colour') ? addEffect(p, o.effect) : undefined)
+    if (effect && !p.look?.effect) changes.push(`${capital(preset.label)} effect`)
+    const type = p.look?.type
     p.look = {
       id: look,
       level: target,
       ...(filter ? { filter } : {}),
+      ...(effect ? { effect } : {}),
+      ...(type ? { type } : {}),
       ...(Math.abs(pace - 1) > 0.001 ? { pace: Math.round(pace * 1000) / 1000 } : {}),
     }
-  } else if (p.look?.id === look) delete p.look
+    if (!keep.has('text') && setType(p, preset.type) > 0)
+      changes.push(`Text in ${preset.type.fontFamily}`)
+  } else if (p.look?.id === look) {
+    resetType(p)
+    removeEffect(p, p.look.effect)
+    delete p.look
+  }
   return { changes, ...(up ? { musicMood: preset.music } : {}) }
+}
+
+/** Puts the look's effect on every clip without it; returns its ref when any got it. */
+const addEffect = (p: Project, effect: FilterRef | null | undefined): string | undefined => {
+  let n = 0
+  if (effect)
+    for (const c of mainClips(p)) {
+      if (c.effects.some((e) => e.ref === effect.ref)) continue
+      c.effects.push({ id: newId('e_'), ref: effect.ref, start: 0, intensity: effect.intensity })
+      n++
+    }
+  return n ? effect!.ref : undefined
+}
+const removeEffect = (p: Project, ref: string | undefined): void => {
+  if (ref)
+    for (const c of mainClips(p))
+      if (c.effects.some((e) => e.ref === ref)) c.effects = c.effects.filter((e) => e.ref !== ref)
 }
 
 /**
@@ -809,6 +1026,8 @@ export function dropLook(p: Project, assets: StyleAssets): string[] {
   if (cur.pace) retimeShots(p, 1 / cur.pace, assets)
   removeTransitions(p)
   removeGentleZoom(p)
+  resetType(p)
+  removeEffect(p, cur.effect)
   delete p.look
   return [`The ${preset.label} look comes off first`]
 }
@@ -819,6 +1038,8 @@ const transitionName = (t: TransitionType): string =>
     fade: 'Slow fades',
     whip: 'Quick whip transitions',
     fadeblack: 'Dips to black',
+    slideleft: 'Quick slides',
+    flash: 'Flashes',
   })[t as 'dissolve'] ?? `${capital(t)} transitions`
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
