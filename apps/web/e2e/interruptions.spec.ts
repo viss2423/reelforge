@@ -145,3 +145,33 @@ test('choosing another of my songs changes the song', async ({ pairedPage: page 
     .toEqual(['two.m4a'])
   expect((await music())[0]!.id).not.toBe(first!.id)
 })
+
+test('several items of the media sheet are added together, and back closes the sheet', async ({
+  page,
+}) => {
+  await createProject(page)
+  const sheet = page.getByRole('dialog', { name: 'Media' })
+  const openMedia = async () => {
+    await page.getByTestId('add-media').click()
+    await expect(sheet).toBeVisible()
+  }
+  await openMedia()
+  const files = await photos(page, 3, 'several')
+  await page.getByTestId('library-upload').setInputFiles(files)
+  // Back closes the sheet, not the reel.
+  await page.goBack()
+  await expect(sheet).toBeHidden()
+  await expect(page.getByTestId('editor')).toBeVisible()
+
+  await openMedia()
+  const tile = (n: number) => sheet.locator(`[aria-label*="several-${n}.jpg"][data-ready=true]`)
+  for (const n of [1, 2, 3]) await expect(tile(n)).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('library-select').click()
+  for (const n of [3, 1, 2]) await tile(n).click()
+  const add = page.getByTestId('library-add-picked')
+  // In reach without scrolling the sheet.
+  await expect(add).toBeInViewport({ ratio: 1 })
+  await add.click()
+  await expect(sheet).toBeHidden()
+  await expect.poll(() => kept(page)).toEqual([3, 3])
+})
