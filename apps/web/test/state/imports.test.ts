@@ -1,7 +1,9 @@
 /** An import cut short by closing the app: what arrived is placed, what did not is reported. */
 import type { Asset } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createStore } from 'zustand/vanilla'
 import type { Uploader, UploadFileOptions } from '@/api/uploader.ts'
+import type { EditorStoreApi } from '@/state/editorStore.ts'
 import {
   hasOpenImport,
   lostClips,
@@ -41,12 +43,23 @@ const uploads = (n: number) => {
   } as unknown as Uploader
 }
 
+/** The reel on the host: what the resume finds already placed. */
+const reel =
+  (...ids: string[]) =>
+  () =>
+    new Set(ids)
+const editor = createStore(() => ({ project: { id: 'p1' }, sync: { status: 'saved' } }))
+const save = () => {
+  editor.setState({ sync: { status: 'saving' } })
+  editor.setState({ sync: { status: 'saved' } })
+}
+
 let stop = () => undefined as void
 const openApp = (n = 0) => {
   stop()
   resetUploadsForTests(uploads(n))
   resetImportsForTests()
-  stop = watchImports()
+  stop = watchImports(editor as unknown as EditorStoreApi)
 }
 
 beforeEach(() => {
@@ -65,10 +78,11 @@ describe('interrupted imports', () => {
     enqueueUploads(files(5), { projectId: 'p1', addToTimeline: true })
     await tick()
     markInserted(tasks()[0]!.id)
+    save()
 
     openApp()
     expect(hasOpenImport('p1')).toBe(true)
-    await resumeImport('p1', asset)
+    await resumeImport('p1', reel('a0'), asset)
     expect(tasks().map((t) => [t.asset?.id, t.status, t.addToTimeline])).toEqual([
       ['a1', 'done', true],
       ['a2', 'done', true],
@@ -78,8 +92,9 @@ describe('interrupted imports', () => {
 
     // Closed once more before anything was decided: still two missing, nothing twice.
     for (const t of tasks()) markInserted(t.id)
+    save()
     openApp()
-    await resumeImport('p1', asset)
+    await resumeImport('p1', reel('a0', 'a1', 'a2'), asset)
     expect(tasks()).toEqual([])
     expect(lostClips('p1')).toBe(2)
 
@@ -88,11 +103,26 @@ describe('interrupted imports', () => {
     expect(hasOpenImport('p1')).toBe(false)
   })
 
+  it('places a clip again when the app was closed before the reel was saved', async () => {
+    openApp(2)
+    enqueueUploads(files(2), { projectId: 'p1', addToTimeline: true })
+    await tick()
+    for (const t of tasks()) markInserted(t.id)
+
+    openApp()
+    // The first one did reach the host; only its answer was missed.
+    await resumeImport('p1', reel('a0'), asset)
+    expect(tasks().map((t) => t.asset?.id)).toEqual(['a1'])
+    expect(lostClips('p1')).toBe(0)
+  })
+
   it('leaves nothing behind after an import that finished', async () => {
     openApp(2)
     enqueueUploads(files(2), { projectId: 'p1', addToTimeline: true })
     await tick()
     for (const t of tasks()) markInserted(t.id)
+    expect(hasOpenImport('p1')).toBe(true)
+    save()
     expect(hasOpenImport('p1')).toBe(false)
   })
 
@@ -100,7 +130,7 @@ describe('interrupted imports', () => {
     openApp(1)
     enqueueUploads(files(3), { projectId: 'p1', addToTimeline: true })
     await tick()
-    await resumeImport('p1', asset)
+    await resumeImport('p1', reel(), asset)
     expect(tasks()).toHaveLength(3)
     expect(lostClips('p1')).toBe(0)
   })
