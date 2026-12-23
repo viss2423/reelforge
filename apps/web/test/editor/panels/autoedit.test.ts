@@ -24,7 +24,12 @@ import {
 } from '@/editor/panels/ai/autoedit/session.ts'
 import { pickStyle, trendBoosts, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import type { FlowContext } from '@/editor/panels/ai/flows.ts'
-import { JobFailedError, type JobApi, type JobDeps, type JobInput } from '@/editor/panels/ai/jobs.ts'
+import {
+  JobFailedError,
+  type JobApi,
+  type JobDeps,
+  type JobInput,
+} from '@/editor/panels/ai/jobs.ts'
 import {
   copyResults,
   insertHookText,
