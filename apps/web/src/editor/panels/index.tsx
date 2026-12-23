@@ -12,6 +12,7 @@
 import { Check, ChevronLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/cn.ts'
+import { useKeyboardOpen } from '@/lib/keyboard.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { locateClip, useActivePanel, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { useAnyAiRunning } from './ai/tasks.ts'
@@ -208,42 +209,6 @@ function ToolBar({ compact }: { compact: boolean }) {
       </div>
     </div>
   )
-}
-
-const EDITABLE =
-  'textarea, [contenteditable=""], [contenteditable="true"], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=color]):not([type=file])'
-
-/**
- * True while the on-screen keyboard is up (phones): a text field has focus and the viewport
- * shrank (the app asks for `interactive-widget=resizes-content`). Focus alone is not
- * enough: Android's back gesture hides the keyboard but leaves the field focused.
- */
-export const useKeyboardOpen = (): boolean => {
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    let tallest = window.innerHeight
-    let width = window.innerWidth
-    const check = () => {
-      if (window.innerWidth !== width) {
-        // Rotation or a new window size: start over.
-        width = window.innerWidth
-        tallest = window.innerHeight
-      }
-      tallest = Math.max(tallest, window.innerHeight)
-      const el = document.activeElement
-      const typing = el instanceof Element && el.matches(EDITABLE)
-      setOpen(typing && window.innerHeight < tallest * 0.8)
-    }
-    window.addEventListener('resize', check)
-    document.addEventListener('focusin', check)
-    document.addEventListener('focusout', check)
-    return () => {
-      window.removeEventListener('resize', check)
-      document.removeEventListener('focusin', check)
-      document.removeEventListener('focusout', check)
-    }
-  }, [])
-  return open
 }
 
 /** The open panel, docked between the preview and the tool rail (phones). */

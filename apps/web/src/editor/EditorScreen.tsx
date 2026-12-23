@@ -125,7 +125,7 @@ function AiLayout({ desktop }: { desktop: boolean }) {
       ) : (
         <>
           {tool && (
-            <div className="contents short-wide:flex short-wide:w-1/2 short-wide:flex-col short-wide:justify-end">
+            <div className="shrink-0 bg-surface pb-safe short-wide:flex short-wide:w-1/2 short-wide:flex-col short-wide:justify-end short-wide:bg-transparent">
               <DockedPanel key={panel} panel={panel!} />
             </div>
           )}
@@ -133,7 +133,7 @@ function AiLayout({ desktop }: { desktop: boolean }) {
             className={cn(
               // Leave a usable picture above the transport and shot strip on short phones.
               // The list and tool trays can scroll independently.
-              'h-[42dvh] max-h-[min(62dvh,max(208px,calc(100dvh-275px)))] shrink-0 flex-col rounded-t-sheet border-t border-line bg-surface pt-3 pb-safe [@media(max-height:640px)]:pt-1 has-[[data-testid=chat-first-edit]]:h-auto has-[[data-testid=chat-tray]]:h-auto',
+              'h-[calc(var(--rf-app-h,100dvh)*0.42)] max-h-[min(calc(var(--rf-app-h,100dvh)*0.62),max(208px,calc(var(--rf-app-h,100dvh)-275px)))] shrink-0 flex-col rounded-t-sheet border-t border-line bg-surface pt-3 pb-safe [@media(max-height:640px)]:pt-1 has-[[data-testid=chat-first-edit]]:h-auto has-[[data-testid=chat-tray]]:h-auto',
               'short-wide:h-full short-wide:max-h-full short-wide:w-1/2 short-wide:rounded-none short-wide:border-l',
               tool ? 'hidden' : 'flex',
             )}
@@ -221,7 +221,7 @@ function MobileLayout() {
             'shrink-0 overflow-hidden border-t border-line bg-surface short-wide:flex-1',
             docked && 'hidden',
           )}
-          style={{ height: `${MOBILE_TIMELINE_VH * 100}dvh` }}
+          style={{ height: `calc(var(--rf-app-h, 100dvh) * ${MOBILE_TIMELINE_VH})` }}
           data-slot="timeline"
         >
           <Timeline />

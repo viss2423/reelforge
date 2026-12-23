@@ -25,7 +25,7 @@ const isStandalone = (): boolean =>
   (matchMedia('(display-mode: standalone)').matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true)
 
-const isIos = (): boolean =>
+export const isIos = (): boolean =>
   typeof navigator !== 'undefined' &&
   (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
     // iPadOS reports itself as a Mac with touch.

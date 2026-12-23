@@ -59,6 +59,8 @@ export interface SliderProps {
 }
 
 const DOUBLE_TAP_MS = 300
+/** Sideways travel before a finger on the track moves the value. */
+const TOUCH_SLOP_PX = 4
 
 /**
  * Touch-first slider: relative drag with fine-scrub precision, double-tap reset, a numeric
@@ -85,6 +87,8 @@ export function Slider({
   /** Active drag: last pointer x/y, unquantized value and the last value emitted. */
   const drag = useRef<{ x: number; y: number; v: number; last: number; width: number } | null>(null)
   const lastTap = useRef(0)
+  /** A finger that is down but has not yet slid or lifted: it may be scrolling the panel. */
+  const touch = useRef<{ x: number; y: number; thumb: boolean } | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
 
@@ -117,20 +121,36 @@ export function Slider({
       return
     }
     lastTap.current = now
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const at = {
+      x: e.clientX,
+      y: e.clientY,
+      thumb: (e.target as HTMLElement).dataset.thumb !== undefined,
+    }
+    if (e.pointerType === 'touch') touch.current = at
+    else begin(at)
+  }
+
+  const begin = (at: { x: number; y: number; thumb: boolean }) => {
     const rect = trackRef.current?.getBoundingClientRect()
     const width = rect?.width || 1
-    e.currentTarget.setPointerCapture(e.pointerId)
     onChangeStart?.()
     // Tapping the track jumps there (unless the thumb itself was grabbed).
     let start = value
-    if (rect && !(e.target as HTMLElement).dataset.thumb) {
-      start = quantize(min + ((e.clientX - rect.left) / width) * range, min, max, step)
+    if (rect && !at.thumb) {
+      start = quantize(min + ((at.x - rect.left) / width) * range, min, max, step)
       emit(start, value)
     }
-    drag.current = { x: e.clientX, y: e.clientY, v: start, last: start, width }
+    drag.current = { x: at.x, y: at.y, v: start, last: start, width }
   }
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const t = touch.current
+    if (t) {
+      if (Math.abs(e.clientX - t.x) < TOUCH_SLOP_PX) return
+      touch.current = null
+      begin(t)
+    }
     const d = drag.current
     if (!d) return
     const scale = precisionScale(e.clientY - d.y)
@@ -144,6 +164,10 @@ export function Slider({
   }
 
   const onPointerUp = () => {
+    if (touch.current) {
+      begin(touch.current)
+      touch.current = null
+    }
     const d = drag.current
     if (!d) return
     drag.current = null
@@ -215,7 +239,7 @@ export function Slider({
               type="button"
               disabled={disabled}
               aria-label={`Edit ${label} value`}
-              className="min-h-7 rounded-md px-1.5 text-small font-medium tabular-nums hover:bg-surface-2"
+              className="relative min-h-7 rounded-md px-1.5 before:absolute before:-inset-x-1 before:-top-2.5 before:-bottom-1.5 before:content-[''] text-small font-medium tabular-nums hover:bg-surface-2"
               onClick={() => {
                 setDraft(String(quantize(value, min, max, step)))
                 setEditing(true)
@@ -227,13 +251,18 @@ export function Slider({
       </div>
       <div
         className={cn(
-          'relative flex h-11 touch-none items-center select-none',
+          // Up and down scrolls the panel, sideways slides.
+          'relative flex h-11 touch-pan-y items-center select-none',
           !disabled && 'cursor-pointer',
         )}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={() => {
+          // The browser took the finger to scroll: nothing was changed.
+          touch.current = null
+          onPointerUp()
+        }}
       >
         <div ref={trackRef} className="relative h-1 w-full rounded-full bg-surface-3">
           <div

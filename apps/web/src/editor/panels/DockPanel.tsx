@@ -20,6 +20,7 @@ import {
 import { resolveSnap } from '@/components/Sheet.tsx'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
+import { useAppHeight } from '@/lib/keyboard.ts'
 
 /** The dock never takes more than this share of the screen: the preview stays in view. */
 export const DOCK_MAX = 0.72
@@ -72,7 +73,7 @@ export function DockPanel({
   children,
   className,
 }: DockPanelProps) {
-  const [vh, setVh] = useState(() => (typeof window === 'undefined' ? 800 : window.innerHeight))
+  const vh = useAppHeight()
   const [snap, setSnap] = useState(0)
   const [dragH, setDragH] = useState<number | null>(null)
   const [chromeH, setChromeH] = useState(56)
@@ -91,12 +92,6 @@ export function DockPanel({
   const heights = dockHeights(snapPoints, vh, fit ? fitH : null)
   const settled = heights[Math.min(snap, heights.length - 1)] ?? DOCK_MIN_PX
   const maxH = Math.round(DOCK_MAX * vh)
-
-  useEffect(() => {
-    const onResize = () => setVh(window.innerHeight)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
 
   // Header height, and in fit mode the content's natural height (tabs and steps change it).
   useLayoutEffect(() => {

@@ -20,9 +20,9 @@ const VARIANTS: Record<ButtonVariant, string> = {
   danger: 'bg-danger-fill text-white font-semibold hover:brightness-110 disabled:opacity-50',
 }
 
-// md/lg keep the 44 px minimum touch target; sm is for dense desktop toolbars.
+// md/lg are 44 px or more; sm looks compact and reaches 44 px with an invisible hit area.
 const SIZES: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-small gap-1.5',
+  sm: 'h-8 px-3 text-small gap-1.5 before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[""]',
   md: 'h-11 px-4 text-body gap-2',
   lg: 'h-14 px-6 text-body gap-2',
 }
