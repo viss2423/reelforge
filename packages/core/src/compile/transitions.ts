@@ -8,19 +8,18 @@
  * - whip      eased slide with a sideways blur;
  * - flash     cut under a short exposure lift, never a white frame;
  * - fadewhite crossfade through a soft white veil;
- * - glitch    cut with torn bands and a colour fringe;
+ * - glitch    cut with displaced blocks and a colour fringe;
  * - spin      cut inside a small, fast turn;
  * - zoomin    push in, cut, settle.
  */
 import type { TransitionType } from '../schema.ts'
 import { exposureEq } from '../effectparams.ts'
 import {
-  evenPx,
   FLASH_CUT,
-  GLITCH_BANDS,
   GLITCH_FRINGE,
-  GLITCH_SHIFTS,
+  GLITCH_SWAPS,
   glitchStep,
+  glitchSwapPx,
   SPIN_ANGLE,
   WHITE_DIP,
   whipBlur,
@@ -203,7 +202,7 @@ function exposure(
   )[0]!
 }
 
-/** Bands of the picture pushed sideways, with a colour fringe, stepping a few times. */
+/** Blocks of the picture trade places in held steps, with a colour fringe. */
 function glitch(
   g: Graph,
   label: string,
@@ -222,25 +221,19 @@ function glitch(
     }
     return expr
   }
-  let cur = label
-  GLITCH_BANDS.forEach(([top, height], i) => {
-    const y = evenPx(top * h)
-    const bandH = Math.max(2, evenPx(height * h))
-    const [main, src] = g.pair(cur)
-    const band = g.chain(src, [`crop=${w}:${bandH}:0:${y}`])
-    cur = g.add(
-      [main, band],
-      [
-        filter('overlay', {
-          x: byStep(GLITCH_SHIFTS.map((row) => evenPx(row[i]! * w))),
-          y,
-          eval: 'frame',
-          format: 'auto',
-          enable,
-        }),
-      ],
-    )[0]!
-  })
+  const swap = (i: 0 | 1): string => {
+    const rects = GLITCH_SWAPS.map((_, step) => glitchSwapPx(step, i, w, h))
+    const at = (k: number): string => byStep(rects.map((r) => r[k]!))
+    return filter('swaprect', {
+      w: at(4),
+      h: at(5),
+      x1: at(0),
+      y1: at(1),
+      x2: at(2),
+      y2: at(3),
+      enable,
+    })
+  }
   const id = `chromashift@${g.label('tr')}`
   // One chroma step is two luma pixels.
   const px = (p: number): number => Math.max(1, Math.round((GLITCH_FRINGE[glitchStep(p)]! * w) / 2))
@@ -259,7 +252,9 @@ function glitch(
       offsetUs: (offset * 1e6) / fps,
       format: (v) => String(v),
     })
-  return g.chain(cur, [
+  return g.chain(label, [
+    swap(0),
+    swap(1),
     sendcmdFilter([...commands('cbh', -1), ...commands('crh', 1)]),
     filter(id, {
       cbh: -px(0),
