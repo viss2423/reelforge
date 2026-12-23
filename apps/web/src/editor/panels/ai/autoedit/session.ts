@@ -28,6 +28,7 @@ import {
   rememberEdit,
   waitingToResume,
 } from '@/state/imports.ts'
+import { useEditor } from '@/state/selectors.ts'
 import { uploadsStore, soundtrackFailure } from '@/state/uploads.ts'
 import type { EditorMode } from '../../../mode.ts'
 import { soundPreviewStore } from '../../../soundPreview.ts'
@@ -38,6 +39,7 @@ import {
   AUTO_EDIT_LABEL,
   autoEdit,
   reseed,
+  speechNote,
   type AutoEditDeps,
   type AutoEditOptions,
   type AutoEditResult,
@@ -64,6 +66,13 @@ export const autoEditSessions = createStore<{ session: AutoEditSession | null }>
 
 export const useAutoEditSession = (projectId: string | undefined): AutoEditSession | null =>
   useStore(autoEditSessions, (s) => (s.session?.projectId === projectId ? s.session : null))
+
+/**
+ * Whether the Auto edit can still be swapped for another take: once something was edited on
+ * top, "Try another" would lose it, so it is not offered (undoing brings it back).
+ */
+export const useAutoEditOnTop = (): boolean =>
+  useEditor((s) => s.history.undoLabel === AUTO_EDIT_LABEL)
 
 /**
  * Swaps in another variant: undoes the Auto edit step and applies the other one, so the
@@ -384,6 +393,7 @@ export const startAutoEdit = (
       added ? `cut to ${result.music?.title}` : stats.beatSynced && 'on the beat',
       stats.captionWords > 0 && 'captioned',
       result.notes.includes('music library unavailable') && 'song unavailable',
+      speechNote(result),
     ].filter(Boolean)
     return { kind: 'done', message: bits.join(' · ') }
   })

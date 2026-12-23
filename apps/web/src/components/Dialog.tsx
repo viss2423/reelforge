@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
+import { useBackCloses } from '@/lib/back.ts'
 import { cn } from '@/lib/cn.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { IconButton } from './IconButton.tsx'
@@ -32,6 +33,7 @@ export function Dialog({
   locked,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  useBackCloses(open, locked ? undefined : onClose)
 
   useEffect(() => {
     const el = ref.current
