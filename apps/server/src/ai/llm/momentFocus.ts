@@ -121,7 +121,7 @@ export const focusOf = (
     // Half out of the picture and not large: a hand, or somebody passing by.
     .filter((d) => (d.x > 0.01 && d.x + d.w < 0.99) || d.w * d.h >= PARTLY_IN)
     // Filmed from inside it: the view is the subject, not the vehicle around it.
-    .filter((d) => d.label === PERSON || isAnimal(d.label) || d.w * d.h < 0.6)
+    .filter((d) => d.label === PERSON || isAnimal(d.label) || d.w < 0.6)
     .toSorted((a, b) => b.weight - a.weight)
   const main = things[0]
   if (!main) return undefined
