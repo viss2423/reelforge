@@ -110,7 +110,7 @@ function ToolButton({
       aria-pressed={tool.panel || tool.pressed ? pressed : undefined}
       data-tool={tool.id}
       className={cn(
-        'group relative flex h-13 w-[var(--rf-tool,4.25rem)] shrink-0 snap-start flex-col items-center justify-center gap-0.5 text-label font-medium transition-colors duration-150',
+        'group relative flex self-stretch w-[var(--rf-tool,4.25rem)] shrink-0 snap-start flex-col items-center justify-center gap-0.5 text-label font-medium transition-colors duration-150',
         pressed ? 'text-fg' : 'text-muted hover:text-fg',
       )}
     >
