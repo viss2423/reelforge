@@ -261,6 +261,13 @@ export const pendingChatText: { value: string } = { value: '' }
 
 let controller: AbortController | null = null
 
+/** `list` and what else there is (left from before, or said while the list was loading). */
+const withMissing = (list: ChatMessage[], more: readonly ChatMessage[]): ChatMessage[] => {
+  const all = new Map(list.map((m) => [m.id, m]))
+  for (const m of more) if (!all.has(m.id)) all.set(m.id, m)
+  return [...all.values()]
+}
+
 /** Loads the conversation of `projectId` (once per project). */
 export const loadChat = async (
   projectId: string,
@@ -274,21 +281,18 @@ export const loadChat = async (
     (await outboxOf(deps)
       .get(projectId)
       .catch(() => undefined)) ?? []
-  const unsent = [...(owed.get(projectId) ?? []), ...left].filter(
-    (m, i, all) => all.findIndex((x) => x.id === m.id) === i,
-  )
+  const unsent = withMissing(owed.get(projectId) ?? [], left)
   try {
     const messages = await deps.host.load(projectId)
     if (chatStore.getState().projectId !== projectId) return
-    const known = new Set(messages.map((m) => m.id))
-    chatStore.setState({
-      messages: [...messages, ...unsent.filter((m) => !known.has(m.id))],
+    chatStore.setState((s) => ({
+      messages: withMissing(messages, [...unsent, ...s.messages]),
       status: 'ready',
-    })
+    }))
   } catch {
     if (chatStore.getState().projectId !== projectId) return
     // The chat still works; history just could not be read.
-    chatStore.setState({ messages: unsent, status: 'error' })
+    chatStore.setState((s) => ({ messages: withMissing(unsent, s.messages), status: 'error' }))
   }
   if (!unsent.length) return
   owed.set(projectId, unsent)

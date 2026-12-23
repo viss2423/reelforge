@@ -151,6 +151,20 @@ describe('reel chat', () => {
     expect(saved).toHaveLength(4)
   })
 
+  it.each([true, false])(
+    'keeps a message sent while the history loads (it loads: %s)',
+    async (ok) => {
+      const history = Promise.withResolvers<ChatMessage[]>()
+      const host: ChatHost = { ...deps.host, load: () => history.promise }
+      const loading = loadChat(store.getState().project!.id, { ...deps, host })
+      await sendChat('make it brighter', { llm: false }, { ...deps, host })
+      if (ok) history.resolve([])
+      else history.reject(new ApiError(0, 'offline'))
+      await loading
+      expect(chatStore.getState().messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    },
+  )
+
   it('keeps the request when the app is closed before the reply', async () => {
     const never: ChatHost = { ...deps.host, append: () => new Promise(() => undefined) }
     void sendChat('make it brighter', { llm: false }, { ...deps, host: never })
