@@ -157,6 +157,29 @@ describe('parseProbe', () => {
   })
 })
 
+describe('mirrored footage', () => {
+  const withMatrix = (displaymatrix: string) =>
+    parseProbe({
+      streams: [
+        {
+          index: 0,
+          codec_type: 'video',
+          codec_name: 'hevc',
+          width: 3840,
+          height: 2160,
+          side_data_list: [{ side_data_type: 'Display Matrix', displaymatrix, rotation: -90 }],
+        },
+      ],
+      format: { format_name: 'mov,mp4', duration: '2.0' },
+    }).mirrored
+
+  it('tells a mirrored display matrix from a plain rotation', () => {
+    const row = (n: number, a: number, b: number): string => `0000000${n}: ${a} ${b} 0\n`
+    expect(withMatrix(`\n${row(0, 0, 65536)}${row(1, -65536, 0)}`)).toBeUndefined()
+    expect(withMatrix(`\n${row(0, 0, 65536)}${row(1, 65536, 0)}`)).toBe(true)
+  })
+})
+
 describe('streamRotation', () => {
   it.each([
     [{ side_data_list: [{ rotation: 90 }] }, 270],
@@ -313,6 +336,8 @@ describe('encoders and filters', () => {
   it('spriteArgs decodes keyframes only when asked to', () => {
     const layout = thumbsLayout(10_000_000, 1080, 1920)
     expect(spriteArgs(baseInfo, 'i', 'o', layout, true)).toContain('nokey')
+    const gpu = spriteArgs(baseInfo, 'i', 'o', layout, true, ['-hwaccel', 'd3d11va'])
+    expect(gpu.indexOf('-hwaccel')).toBeLessThan(gpu.indexOf('-i'))
     const full = spriteArgs(baseInfo, 'i', 'o', layout, false)
     expect(full).not.toContain('nokey')
     expect(full.join(' ')).toContain(`tile=${layout.columns}x${layout.rows}`)
