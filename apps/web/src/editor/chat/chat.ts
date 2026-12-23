@@ -216,9 +216,9 @@ export interface ChatOutbox {
 
 const outboxKey = (projectId: string) => `chat:${projectId}`
 const idbOutbox: ChatOutbox = {
-  get: (id) => idbGet<ChatMessage[]>('cache', outboxKey(id)),
+  get: (id) => idbGet<ChatMessage[]>('drafts', outboxKey(id)),
   set: (id, m) =>
-    m.length ? idbSet('cache', outboxKey(id), m) : idbDelete('cache', outboxKey(id)),
+    m.length ? idbSet('drafts', outboxKey(id), m) : idbDelete('drafts', outboxKey(id)),
 }
 
 /** The host side of the chat (swapped in tests). */

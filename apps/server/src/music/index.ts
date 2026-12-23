@@ -355,7 +355,10 @@ export class MusicService {
     // Analyse the best few. Some sources send a song in 3 s and others take a minute, so a
     // few more than needed are started. The best are waited for a moment; after that the first
     // that is ready wins, and the slow ones finish in the background for the next request.
-    const runners = r.analyze > 0 ? ranked.slice(0, r.analyze + SPARES) : []
+    // Songs from a server that is not answering are tried only when there are no others.
+    const answering = ranked.filter((t) => !this.library.resting(t.id))
+    const runners =
+      r.analyze > 0 ? (answering.length ? answering : ranked).slice(0, r.analyze + SPARES) : []
     let ready = 0
     let ended = 0
     /** How many of the best-ranked are still on their way. */
@@ -478,7 +481,8 @@ export class MusicService {
         if (
           used.has(t.id) ||
           (t.duration > 0 && t.duration < STOCK_REEL) ||
-          (t.cached && t.analyzed)
+          (t.cached && t.analyzed) ||
+          this.library.resting(t.id)
         )
           continue
         try {

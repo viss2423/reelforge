@@ -11,8 +11,6 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 import { api, events, type SocketState } from '@/api/index.ts'
 import { toast } from '@/components/Toast.tsx'
-import { blockingProblems, runConnectionCheck } from '@/lib/connectionCheck.ts'
-import { browserCheckEnv } from './connectionEnv.ts'
 
 export const CHECK_PATH = '/connection'
 const AFTER_PAIR_KEY = 'rf.checkAfterPair'
@@ -110,6 +108,10 @@ export function ConnectionWatch() {
     const ctrl = new AbortController()
     const afterPair = async () => {
       if (!takePairedFlag()) return
+      const [{ blockingProblems, runConnectionCheck }, { browserCheckEnv }] = await Promise.all([
+        import('@/lib/connectionCheck.ts'),
+        import('./connectionEnv.ts'),
+      ])
       const report = await runConnectionCheck(browserCheckEnv(), { pings: 3 })
       const problems = blockingProblems(report.results)
       if (ctrl.signal.aborted || problems.length === 0 || location.pathname === CHECK_PATH) return

@@ -72,7 +72,8 @@ export const authRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const { id } = parse(IdParams, req.params)
     const me = deviceOf(req)
     if (!deps.auth.revoke(id)) throw notFound('device')
-    if (id === me.id) void reply.header('set-cookie', clearTokenCookie())
+    if (id === me.id)
+      void reply.header('set-cookie', clearTokenCookie()).header('clear-site-data', '"cache"')
     return reply.code(204).send()
   })
 }

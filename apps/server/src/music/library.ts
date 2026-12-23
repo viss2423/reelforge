@@ -24,7 +24,7 @@ import { analyzeBeats, analyzeBeatsNeural, type NeuralBeatModel } from '../ai/be
 import { BEAT_SAMPLE_RATE } from '../ai/beats/tracker.ts'
 import { FF_BASE, streamPcm } from '../ai/media.ts'
 import { runChecked } from '../ai/proc.ts'
-import { assertPublicHttps, type FetchLike, USER_AGENT } from './net.ts'
+import { assertPublicHttps, type FetchLike, HostRest, USER_AGENT } from './net.ts'
 import {
   EnergyEnvelope,
   findBestSection,
@@ -40,6 +40,9 @@ const DAY = 24 * 3600 * 1000
 const ENOUGH_TRACKS = 4
 const GRACE_MS = 1_500
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024
+/** A download that sends nothing for this long is given up; a slow one that moves is not. */
+const STALL_MS = 15_000
+const DOWNLOAD_MAX_MS = 120_000
 
 export interface TrackAnalysis {
   bpm: number
@@ -75,6 +78,8 @@ export interface MusicLibraryOptions {
   /** Audio cache budget (default 1 GiB). */
   maxCacheBytes?: number
   now?: () => number
+  /** Give up a download that is silent for this long (default 15 s). */
+  stallMs?: number
 }
 
 export interface SearchOutcome {
@@ -122,12 +127,18 @@ const toWire = (t: SourceTrack | StoredMeta, cached: boolean, a?: TrackAnalysis)
   return out
 }
 
+const isDiskError = (err: unknown): boolean => err instanceof Error && 'syscall' in err
+
+/** The server answered, with something that is not the song. */
+class RefusedDownload extends Error {}
+
 export class MusicLibrary {
   readonly dir: string
   readonly sources: readonly MusicSource[]
   readonly #opts: MusicLibraryOptions
   readonly #fetch: FetchLike
   readonly #now: () => number
+  readonly #rest: HostRest
   /** Every track seen in a search or on disk, by id. */
   readonly #known = new Map<string, SourceTrack>()
   readonly #analysis = new Map<string, TrackAnalysis>()
@@ -148,6 +159,13 @@ export class MusicLibrary {
     this.sources = opts.sources
     this.#fetch = opts.fetch ?? fetch
     this.#now = opts.now ?? Date.now
+    this.#rest = new HostRest(this.#now)
+  }
+
+  /** The song would come from a server that gave no answer lately (see HostRest). */
+  resting(id: string): boolean {
+    const url = this.#known.get(id)?.audioUrl
+    return url !== undefined && !this.isCached(id) && this.#rest.resting(url)
   }
 
   #trackDir(id: string): string {
@@ -354,50 +372,85 @@ export class MusicLibrary {
       const url = assertPublicHttps(track.audioUrl)
       await mkdir(dir, { recursive: true })
       this.stats.downloads++
-      const timeout = AbortSignal.timeout(120_000)
-      const res = await this.#fetch(url, {
-        headers: { 'user-agent': USER_AGENT, accept: 'audio/*' },
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        redirect: 'follow',
-      })
-      if (!res.ok || !res.body) throw new Error(`download failed (HTTP ${res.status})`)
-      if (res.url) assertPublicHttps(res.url)
-      const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
-      if (type && !type.startsWith('audio/') && type !== 'application/octet-stream')
-        throw new Error(`not an audio file (${type})`)
-      const declared = Number(res.headers.get('content-length') ?? 0)
-      if (declared > MAX_DOWNLOAD_BYTES) throw new Error('track is too large')
-      const ext = EXT_BY_TYPE[type] ?? '.mp3'
-      const tmp = path.join(dir, `audio.download`)
-      let bytes = 0
-      const limit = new Transform({
-        transform(chunk: Buffer, _enc, cb) {
-          bytes += chunk.length
-          cb(bytes > MAX_DOWNLOAD_BYTES ? new Error('track is too large') : null, chunk)
-        },
-      })
-      try {
-        await pipeline(
-          Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
-          limit,
-          createWriteStream(tmp),
-        )
-        if (!bytes) throw new Error('empty recording')
-      } catch (err) {
-        await rm(tmp, { force: true })
-        throw err
-      }
-      const file = path.join(dir, `audio${ext}`)
-      await rename(tmp, file)
-      const meta: StoredMeta = { ...track, ext, lastUsedAt: new Date(this.#now()).toISOString() }
-      await writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta))
-      this.#known.set(id, meta)
-      if (this.#pruning) this.#pruneAgain = true
-      void this.prune().catch((err: unknown) =>
-        this.#opts.log?.warn({ err }, 'music cache prune failed'),
+      const stalled = new AbortController()
+      const stall = setTimeout(
+        () => stalled.abort(new DOMException('the song server stopped answering', 'TimeoutError')),
+        this.#opts.stallMs ?? STALL_MS,
       )
-      return file
+      const limits = [stalled.signal, AbortSignal.timeout(DOWNLOAD_MAX_MS)]
+      try {
+        const file = await this.#download(
+          track,
+          url,
+          dir,
+          AbortSignal.any(signal ? [signal, ...limits] : limits),
+          () => stall.refresh(),
+        )
+        this.#rest.answered(track.audioUrl)
+        return file
+      } catch (err) {
+        // Stopped by the caller: says nothing about the server.
+        if (!signal?.aborted && !(err instanceof RefusedDownload) && !isDiskError(err))
+          this.#rest.failed(track.audioUrl)
+        throw err
+      } finally {
+        clearTimeout(stall)
+      }
     })
+  }
+
+  async #download(
+    track: SourceTrack,
+    url: URL,
+    dir: string,
+    signal: AbortSignal,
+    moving: () => void,
+  ): Promise<string> {
+    const { id } = track
+    const res = await this.#fetch(url, {
+      headers: { 'user-agent': USER_AGENT, accept: 'audio/*' },
+      signal,
+      redirect: 'follow',
+    })
+    moving()
+    if (!res.ok || !res.body) throw new RefusedDownload(`download failed (HTTP ${res.status})`)
+    if (res.url) assertPublicHttps(res.url)
+    const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+    if (type && !type.startsWith('audio/') && type !== 'application/octet-stream')
+      throw new RefusedDownload(`not an audio file (${type})`)
+    const declared = Number(res.headers.get('content-length') ?? 0)
+    if (declared > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
+    const ext = EXT_BY_TYPE[type] ?? '.mp3'
+    const tmp = path.join(dir, `audio.download`)
+    let bytes = 0
+    const limit = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        moving()
+        bytes += chunk.length
+        cb(bytes > MAX_DOWNLOAD_BYTES ? new RefusedDownload('track is too large') : null, chunk)
+      },
+    })
+    try {
+      await pipeline(
+        Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
+        limit,
+        createWriteStream(tmp),
+      )
+      if (!bytes) throw new Error('empty recording')
+    } catch (err) {
+      await rm(tmp, { force: true })
+      throw err
+    }
+    const file = path.join(dir, `audio${ext}`)
+    await rename(tmp, file)
+    const meta: StoredMeta = { ...track, ext, lastUsedAt: new Date(this.#now()).toISOString() }
+    await writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta))
+    this.#known.set(id, meta)
+    if (this.#pruning) this.#pruneAgain = true
+    void this.prune().catch((err: unknown) =>
+      this.#opts.log?.warn({ err }, 'music cache prune failed'),
+    )
+    return file
   }
 
   async #touch(id: string): Promise<void> {

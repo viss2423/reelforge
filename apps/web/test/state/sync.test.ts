@@ -548,6 +548,35 @@ describe('offline tolerance', () => {
     }
   })
 
+  it('nor when it is reopened from a copy older than that save', async () => {
+    const copy = host.project
+    const sent = await closeMidSave()
+    host.project = { ...sent, revision: 2, updatedAt: '2026-02-02T00:00:00.000Z' }
+    for (const compare of [() => sync.refresh(), () => Promise.resolve()]) {
+      const draft = drafts.map.get('p1')!
+      store = createEditorStore()
+      s().load(copy)
+      start()
+      await sync.recoverDraft()
+      // The comparison behind the editor, or without it the next save, finds the host ahead.
+      await compare()
+      await vi.runAllTimersAsync()
+      expect(texts(s().project)).toEqual(['last words'])
+      expect(texts(host.project)).toEqual(['last words'])
+      sync.dispose()
+      drafts.map.set('p1', draft)
+    }
+  })
+
+  it('refresh applies what changed on the host and reports a deleted project', async () => {
+    start()
+    host.remoteEdit((d) => void (d.name = 'from the laptop'))
+    await sync.refresh()
+    expect(s().project?.name).toBe('from the laptop')
+    host.api.project.mockRejectedValueOnce(new ApiError(404, 'not found'))
+    await expect(sync.refresh()).rejects.toMatchObject({ status: 404 })
+  })
+
   it('recoverDraft is a no-op without a draft', async () => {
     start()
     await expect(sync.recoverDraft()).resolves.toBe(false)
