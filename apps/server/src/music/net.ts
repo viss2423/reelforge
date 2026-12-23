@@ -101,6 +101,51 @@ export class RateGate {
   }
 }
 
+const REST_FIRST_MS = 5 * 60_000
+const REST_MAX_MS = 6 * 3_600_000
+
+/**
+ * Hosts that recently gave no answer at all. Work nobody waits for skips them, so one dead
+ * download server costs one timeout and not one per song; each further failure doubles the rest.
+ */
+export class HostRest {
+  readonly #now: () => number
+  readonly #hosts = new Map<string, { failures: number; until: number }>()
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now
+  }
+
+  resting(url: string): boolean {
+    return (this.#hosts.get(hostOf(url))?.until ?? 0) > this.#now()
+  }
+
+  failed(url: string): void {
+    const host = hostOf(url)
+    const now = this.#now()
+    const last = this.#hosts.get(host)
+    // Songs fetched at the same time fail together: that is one failure.
+    if (last && last.until > now) return
+    const failures = (last?.failures ?? 0) + 1
+    this.#hosts.set(host, {
+      failures,
+      until: now + Math.min(REST_MAX_MS, REST_FIRST_MS * 2 ** (failures - 1)),
+    })
+  }
+
+  answered(url: string): void {
+    this.#hosts.delete(hostOf(url))
+  }
+}
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
 const abortableDelay = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason)

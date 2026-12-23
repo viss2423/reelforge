@@ -3,6 +3,8 @@
  * without listening, so tests drive it with `app.inject()` / `app.injectWS()` and `index.ts`
  * passes TLS material to serve it over HTTPS.
  */
+import { createHash } from 'node:crypto'
+import type { Http2SecureServer } from 'node:http2'
 import { constants as zlib } from 'node:zlib'
 import compress from '@fastify/compress'
 import websocket from '@fastify/websocket'
@@ -30,6 +32,13 @@ import { securityHeaders } from './security.ts'
 
 export type { AppDeps } from './deps.ts'
 
+/**
+ * How much a phone may send ahead of our acknowledgement over HTTP/2. Node's 64 KB allows one
+ * such window per round trip: at most 4 Mbit/s of upload over a relayed 120 ms link, however
+ * fast the link is.
+ */
+const UPLOAD_WINDOW = 4 * 1024 * 1024
+
 const EVENTS_ROUTE = '/api/events'
 
 /** Request header carrying the web build the client runs (Settings → Devices shows it). */
@@ -50,7 +59,7 @@ const COMPRESSIBLE =
 
 export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   const options: FastifyServerOptions & {
-    https?: import('node:tls').SecureContextOptions & { allowHTTP1?: boolean }
+    https?: import('node:http2').SecureServerOptions
     http2?: boolean
   } = {
     loggerInstance: deps.log,
@@ -66,7 +75,12 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
     // WebSocket upgrades (and old clients) use HTTP/1.1 on the same port.
     ...(deps.https
       ? {
-          https: { ...deps.https, minVersion: 'TLSv1.2', allowHTTP1: true },
+          https: {
+            ...deps.https,
+            minVersion: 'TLSv1.2',
+            allowHTTP1: true,
+            settings: { initialWindowSize: UPLOAD_WINDOW },
+          },
           ...(deps.http2 === false ? {} : { http2: true }),
         }
       : {}),
@@ -82,6 +96,9 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   if (options.http2) {
     raw.keepAliveTimeout = options.keepAliveTimeout!
     raw.requestTimeout = 0
+    ;(app.server as unknown as Http2SecureServer).on('session', (session) =>
+      session.setLocalWindowSize(UPLOAD_WINDOW),
+    )
   }
   app.decorateRequest('device', null)
   app.setErrorHandler(errorHandler)
@@ -96,22 +113,44 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
     // Browsers cannot set headers on a WebSocket, so the event socket also takes ?token=.
     // Only there: tokens in other URLs would end up in history and proxy logs.
     const events = route === EVENTS_ROUTE
-    const device = deps.auth.authenticate(
-      tokenFromRequest(req.headers) ?? (events ? queryParam(req.query, 'token') : undefined),
-      {
-        // (No socket on injected WebSocket upgrades in tests.)
-        ...clientAddress((req.socket as typeof req.socket | undefined)?.remoteAddress, req.headers),
-        build:
-          header(req.headers[BUILD_HEADER]) ??
-          (events ? queryParam(req.query, 'build') : undefined),
-      },
-    )
-    if (!device)
+    const token =
+      tokenFromRequest(req.headers) ?? (events ? queryParam(req.query, 'token') : undefined)
+    const device = deps.auth.authenticate(token, {
+      // (No socket on injected WebSocket upgrades in tests.)
+      ...clientAddress((req.socket as typeof req.socket | undefined)?.remoteAddress, req.headers),
+      build:
+        header(req.headers[BUILD_HEADER]) ?? (events ? queryParam(req.query, 'build') : undefined),
+    })
+    if (!device) {
+      // A device that was unpaired: the pictures it kept go too (its own code clears the rest).
+      if (token) reply.header('clear-site-data', '"cache"')
       return reply
         .code(401)
         .header('cache-control', 'no-store')
         .send({ error: { code: 'unauthorized', message: 'pair this device first' } })
+    }
     req.device = device
+  })
+
+  // Lists the app refreshes on every start (projects, assets, trends…) mostly have not changed:
+  // the browser then revalidates its copy and the answer is a header, not the list again.
+  // Registered before compression, so the tag is of the JSON itself.
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (
+      req.method !== 'GET' ||
+      reply.statusCode !== 200 ||
+      typeof payload !== 'string' ||
+      payload.length < 512 ||
+      !req.routeOptions.url?.startsWith('/api/') ||
+      reply.hasHeader('etag') ||
+      reply.hasHeader('cache-control')
+    )
+      return payload
+    const etag = `W/"${createHash('sha1').update(payload).digest('base64url')}"`
+    reply.header('etag', etag).header('cache-control', 'private, no-cache')
+    if (req.headers['if-none-match'] !== etag) return payload
+    reply.code(304).removeHeader('content-length')
+    return null
   })
 
   await app.register(compress, {
