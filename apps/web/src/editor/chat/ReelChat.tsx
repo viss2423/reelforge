@@ -667,8 +667,6 @@ export function ReelChat({
           'flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-4 empty:hidden',
           grow && !dragging ? 'shrink' : 'flex-1',
           grow && fresh && !busy ? 'gap-2 pt-3' : 'pt-1 pb-3',
-          // Older messages fade out under the grabber instead of being cut by it.
-          talking && '[mask-image:linear-gradient(transparent,black_12px)]',
           tray && 'max-lg:hidden',
           talking && !dragging && reach === 'low' && 'hidden',
         )}
