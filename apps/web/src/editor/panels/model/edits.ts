@@ -10,13 +10,13 @@ import {
   chooseTextY,
   insertStickerClip,
   insertTextClip,
-  isGenerated,
   placeHookText,
   moveClip,
   newId,
   normalizeMainTrack,
   OpError,
   origin,
+  originOf,
   setClipSpeed,
   subjectRects,
   textBlock,
@@ -405,7 +405,7 @@ export const setText = (d: Project, clipId: string, text: string): void => {
   if (c.text === text) return
   c.text = text
   // Auto edit's line in the creator's words is theirs, as when the chat rewords it.
-  if (!isGenerated(c, 'autoedit')) return
+  if (originOf(c) !== 'autoedit') return
   if (c.name?.startsWith(AUTO_TEXT_PREFIX)) delete c.name
   c.origin = origin('chat')
 }
