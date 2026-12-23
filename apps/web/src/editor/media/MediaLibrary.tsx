@@ -11,6 +11,7 @@ import {
 import { useMemo, useState, type DragEvent } from 'react'
 import { api } from '@/api/index.ts'
 import { useAssets } from '@/api/queries.ts'
+import { Button } from '@/components/Button.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
@@ -32,7 +33,7 @@ import {
   type UploadTask,
 } from '@/state/uploads.ts'
 import { settleLostClips } from '@/state/imports.ts'
-import { addAssetToTimeline, isAssetPlaceable } from '../actions.ts'
+import { addAssetToTimeline, addAssetsToTimeline, isAssetPlaceable } from '../actions.ts'
 
 /** MIME type carried by library drags; the timeline reads the asset id from it on drop. */
 export const ASSET_DRAG_MIME = 'application/x-reelforge-asset'
@@ -69,18 +70,32 @@ export function MediaLibrary({
   const usedSet = useMemo(() => new Set(used), [used])
   const shown = (assets.data ?? []).filter((a) => filter === 'all' || a.kind === filter)
 
-  const add = (asset: Asset) => {
-    const r = addAssetToTimeline(editorStore, asset)
+  /** Ids picked to be added together, in the order they were tapped; null: a tap adds. */
+  const [picked, setPicked] = useState<string[] | null>(null)
+  const add = (list: Asset[]) => {
+    const r =
+      list.length === 1
+        ? addAssetToTimeline(editorStore, list[0]!)
+        : addAssetsToTimeline(editorStore, list)
     if (r.ok) {
       haptic(8)
+      setPicked(null)
       onAdded?.()
     } else toast(r.reason)
   }
+  const tap = (asset: Asset) => {
+    if (!picked) add([asset])
+    else if (picked.includes(asset.id)) setPicked(picked.filter((id) => id !== asset.id))
+    else if (isAssetPlaceable(asset)) setPicked([...picked, asset.id])
+    else toast(`${asset.name} is still being processed`)
+  }
+  const pickedAssets = (picked ?? []).flatMap((id) => assets.data?.find((a) => a.id === id) ?? [])
 
   return (
     <section aria-label="Media" className={cn('flex min-h-0 flex-col', className)}>
-      <div className="px-3 pt-3">
+      <div className="flex items-center gap-2 px-3 pt-3">
         <SegmentedControl<Filter>
+          className="min-w-0 flex-1"
           size="sm"
           label="Media type"
           value={filter}
@@ -92,6 +107,17 @@ export function MediaLibrary({
             { value: 'audio', label: 'Audio' },
           ]}
         />
+        {(picked || shown.length > 1) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            data-testid="library-select"
+            onClick={() => setPicked(picked ? null : [])}
+          >
+            {picked ? 'Cancel' : 'Select'}
+          </Button>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -128,7 +154,13 @@ export function MediaLibrary({
                 </FileButton>
               </li>
               {shown.map((a) => (
-                <AssetTile key={a.id} asset={a} used={usedSet.has(a.id)} onAdd={add} />
+                <AssetTile
+                  key={a.id}
+                  asset={a}
+                  used={usedSet.has(a.id)}
+                  picked={picked ? picked.indexOf(a.id) + 1 : undefined}
+                  onAdd={tap}
+                />
               ))}
             </ul>
             {shown.length === 0 && active.length === 0 && (
@@ -139,6 +171,18 @@ export function MediaLibrary({
               </p>
             )}
           </>
+        )}
+        {pickedAssets.length > 0 && (
+          <div className="sticky bottom-0 mt-3">
+            <Button
+              block
+              variant="primary"
+              onClick={() => add(pickedAssets)}
+              data-testid="library-add-picked"
+            >
+              Add {pickedAssets.length}
+            </Button>
+          </div>
         )}
       </div>
     </section>
@@ -187,10 +231,13 @@ function UploadRow({ task }: { task: UploadTask }) {
 export function AssetTile({
   asset,
   used,
+  picked,
   onAdd,
 }: {
   asset: Asset
   used: boolean
+  /** Choosing several: this one's place in the order, 0 while it is not chosen. */
+  picked?: number
   onAdd: (a: Asset) => void
 }) {
   const [posterFailed, setPosterFailed] = useState(false)
@@ -209,7 +256,8 @@ export function AssetTile({
         draggable={ready}
         onDragStart={onDragStart}
         onClick={() => onAdd(asset)}
-        aria-label={`Add ${asset.name} to timeline`}
+        aria-label={picked === undefined ? `Add ${asset.name} to timeline` : `Choose ${asset.name}`}
+        aria-pressed={picked === undefined ? undefined : picked > 0}
         data-testid="media-item"
         data-asset-id={asset.id}
         data-proxy={asset.proxy}
@@ -242,7 +290,18 @@ export function AssetTile({
             {formatDuration(asset.duration)}
           </span>
         )}
-        {used && (
+        {picked !== undefined && (
+          <span
+            aria-hidden
+            className={cn(
+              'absolute top-1 right-1 grid size-6 place-items-center rounded-full border-2 border-white text-xs font-semibold tabular-nums',
+              picked ? 'bg-accent text-accent-fg' : 'bg-black/40',
+            )}
+          >
+            {picked || ''}
+          </span>
+        )}
+        {used && picked === undefined && (
           <CircleCheck
             size={18}
             className="absolute top-1 right-1 rounded-full bg-black/40 text-white"
