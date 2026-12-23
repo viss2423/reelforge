@@ -153,16 +153,22 @@ describe('framing', () => {
     const a = clip()
     const seen = focus(0.6, 0.1)
     const moments = windows(a, [0, 10, 20], 2)
-    const sightings = [0.7, 10.7, 20.7].map((t) => ({ assetId: a.id, at: t * SEC, focus: seen }))
+    const sightings = [0.7, 1.7, 10.7, 11.7, 20.7, 21.7].map((t) => ({
+      assetId: a.id,
+      at: t * SEC,
+      focus: seen,
+    }))
     const { clips } = cut([a], moments, { slots: [2, 2, 2], sightings })
     expect(clips.map((c) => c.transform.scale.value > 1)).toEqual([false, true, false])
     for (const c of clips) {
       expect(at(c, 0.6)).toBeGreaterThanOrEqual(0)
       expect(at(c, 0.7)).toBeLessThanOrEqual(1080)
     }
-    // Nor does it come closer to somebody only seen in another shot.
-    const once = cut([a], moments, { slots: [2, 2, 2], sightings: sightings.slice(0, 1) }).clips
-    expect(once.every((c) => c.transform.scale.value === 1)).toBe(true)
+    // Nor does it come closer to somebody only seen in another shot, or only as this one starts.
+    for (const n of [2, 3]) {
+      const few = cut([a], moments, { slots: [2, 2, 2], sightings: sightings.slice(0, n) }).clips
+      expect(few.every((c) => c.transform.scale.value === 1)).toBe(true)
+    }
     // Footage without the pixels for it stays wide.
     const small = asset({ width: 1280, height: 720, duration: 60 * SEC })
     const soft = cut([small], windows(small, [0, 10, 20], 2), { slots: [2, 2, 2] }).clips

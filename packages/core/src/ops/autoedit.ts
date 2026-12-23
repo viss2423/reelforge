@@ -1428,11 +1428,11 @@ function moveShots(
           known ? focusAt(known, time, asset.scenes) : own
         const wide = wides.get(c.assetId) ?? 0
         const [begin, end] = [at(c.in + edge), at(c.in + span - edge)]
-        // Somebody is in this recording but was not seen in this shot: closer could miss them.
+        // Somebody is in this recording: closer could miss them unless both ends were looked at.
         const seen = known?.filter((s) => s.focus)
         const lost =
           !!seen?.length &&
-          !seen.some((s) => s.at >= c.in - 0.5 * SEC && s.at <= c.in + span + 0.5 * SEC)
+          ![c.in, c.in + span].every((t) => seen.some((s) => Math.abs(s.at - t) <= SEC))
         const framing = frameShot(asset, begin, end, c.duration, {
           // Neighbouring cuts of one take differ in size; long shots stay wide.
           close:

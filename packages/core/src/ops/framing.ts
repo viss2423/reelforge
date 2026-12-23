@@ -104,8 +104,8 @@ export function frameShot(
     return { fit: 'cover', scale: s, from: middle, to: middle }
   }
   if (known.cut && o.whole && known.box) {
-    // Whole, as large as its width allows.
-    const scale = Math.round(Math.max(1, Math.min(w / CANVAS_W, 0.94 / known.box.w)) * 100) / 100
+    // Whole, and only a little larger: it moves, and its head must not leave the picture.
+    const scale = Math.round(Math.max(1, Math.min(1.15, 0.94 / known.box.w)) * 100) / 100
     const room = (CANVAS_W * (scale - 1)) / 2
     const dx = -(known.box.x + known.box.w / 2 - 0.5) * CANVAS_W * scale
     const at = {
