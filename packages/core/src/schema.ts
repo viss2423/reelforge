@@ -294,10 +294,11 @@ export type CaptionStyle = z.infer<typeof CaptionStyle>
  * Who generated an element: an Auto edit run, or a chat / Ask request. Absent = placed by
  * hand. A later run of the same kind replaces what the earlier one generated instead of
  * adding a second layer on top (two hooks, two music beds, motion on motion). `run` names
- * the run (one Auto edit, one chat turn) that made it.
+ * the run (one Auto edit, one chat turn) that made it; on a template's text it is the text's
+ * own print, which tells whether it was changed since (ops/origin.ts).
  */
 export const Origin = z.object({
-  by: z.enum(['autoedit', 'chat']),
+  by: z.enum(['autoedit', 'chat', 'template']),
   run: z.string().max(40).optional(),
 })
 export type Origin = z.infer<typeof Origin>

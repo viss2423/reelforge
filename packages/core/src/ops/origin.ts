@@ -8,7 +8,8 @@
  * `originOf` still recognises them (no rewrite of stored projects is needed).
  */
 import { newId } from '../ids.ts'
-import type { Clip, MediaClip, Origin } from '../schema.ts'
+import type { Clip, MediaClip, Origin, TextClip } from '../schema.ts'
+import { hashSeed } from './seed.ts'
 
 /** Name prefix of the texts Auto edit placed (before origins, the only mark they had). */
 export const AUTO_TEXT_PREFIX = 'Auto edit'
@@ -32,6 +33,30 @@ export const isGenerated = (c: Clip, by?: Origin['by']): boolean => {
   const o = originOf(c)
   return o !== undefined && (by === undefined || o === by)
 }
+
+/** The clip as it is now, its id and origin aside: any change by anyone gives another print. */
+const printOf = (c: TextClip): string => {
+  const { id: _, origin: __, ...rest } = c
+  return hashSeed(
+    JSON.stringify(rest, (_key, v: unknown) =>
+      v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+        : v,
+    ),
+  ).toString(36)
+}
+
+/** Marks a text as the template's, as it stands. */
+export const signTemplateText = (c: TextClip): void => {
+  c.origin = origin('template', printOf(c))
+}
+
+/**
+ * True for a text a template put on the reel and nobody has changed since: the next template
+ * may replace it. Reworded, restyled, moved or copied, it is the creator's.
+ */
+export const isUntouchedTemplateText = (c: Clip): boolean =>
+  c.type === 'text' && c.origin?.by === 'template' && c.origin.run === printOf(c)
 
 /** True when the clip's motion (keyframes / autoMotion / auto zoom) was generated. */
 export const hasGeneratedMotion = (c: MediaClip): boolean => !!c.motionOrigin || !!c.autoZoom
