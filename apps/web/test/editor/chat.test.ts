@@ -133,7 +133,8 @@ describe('reel chat', () => {
     undoTurn(said[3]!.id, { ...deps, host })
     await vi.waitFor(async () =>
       expect(
-        (await idbGet<ChatMessage[]>('drafts', `chat:${store.getState().project!.id}`))?.[3]?.undone,
+        (await idbGet<ChatMessage[]>('drafts', `chat:${store.getState().project!.id}`))?.[3]
+          ?.undone,
       ).toBe(true),
     )
 
