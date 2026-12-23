@@ -170,8 +170,16 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
       // Camera moves right → the photo slides left: dx falls over the shot. End on the
       // subject; when the edge is in the way, keep the travel and end as close as it allows.
       let end = onFocus(s).dx
-      const start = clampX(end + dir * i.travel, s)
+      let start = clampX(end + dir * i.travel, s)
       if (Math.abs(start - end) < i.travel * 0.9) end = clampX(start - dir * i.travel, s)
+      const over = box ? box.w * w * s - CANVAS_W : 0
+      if (box && over > 0) {
+        // A subject wider than the canvas: travel along it, from one end toward the other.
+        const mid = -(box.x + box.w / 2 - 0.5) * w * s
+        const half = Math.min(over / 2 + SUBJECT_MARGIN, ((i.duration / 1_000_000) * 600) / 2)
+        start = clampX(mid + dir * half, s)
+        end = clampX(mid - dir * half, s)
+      }
       a = { s, dx: start, dy: onFocus(s).dy }
       b = { s, dx: end, dy: onFocus(s).dy }
       break

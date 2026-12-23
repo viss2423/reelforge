@@ -38,7 +38,7 @@ import {
   type TargetSeconds,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
-import { shapeVariant, withReference } from './creative.ts'
+import { nextIdea, shapeVariant, withReference } from './creative.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
 import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
@@ -82,6 +82,7 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
 export function remixAutoEdit(
   change: { templateRef?: string; ideaId?: string; reference?: AutoEditOptions['reference'] },
   store: EditorStoreApi = editorStore,
+  another = false,
 ): boolean {
   const s = autoEditSessions.getState().session
   const before = s?.result.creativeChoices
@@ -103,7 +104,11 @@ export function remixAutoEdit(
   )
     return false
   if (before.templateRef === choices.templateRef && before.ideaId === choices.ideaId) return false
-  const variants = s.result.variants.map((v) => shapeVariant(v, choices, s.result.assets))
+  // Another take also moves on to the copywriter's next line.
+  const variants = s.result.variants.map((v, i) => {
+    const seed = ((v.plan.creative?.seed ?? s.result.seed) + 1) >>> 0
+    return shapeVariant(another && i === s.active ? reseed(v, seed) : v, choices, s.result.assets)
+  })
   const variant = variants[s.active]
   if (!variant) return false
   const result = { ...s.result, creativeChoices: choices, variants }
@@ -159,6 +164,12 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
     if (current >= 0)
       return remixAutoEdit({ templateRef: options[(current + 1) % options.length]! }, store)
   }
+  // Otherwise another structure: the same shots built up, looped, saved for last …
+  const ideaId =
+    choices && variant.id !== 'chrono' && variant.plan.moments.length >= 4
+      ? nextIdea(choices)
+      : undefined
+  if (ideaId && remixAutoEdit({ ideaId }, store, true)) return true
   const shown = editLook(project)
   store.getState().undo()
   const base = store.getState().project
