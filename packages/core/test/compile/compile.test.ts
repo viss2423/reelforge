@@ -8,6 +8,7 @@ import { TransitionType } from '../../src/schema.ts'
 import {
   CompileError,
   compileLoudnessAnalysis,
+  isLinearLoudness,
   compileRender,
   exportSize,
   type CompileContext,
@@ -1032,6 +1033,21 @@ describe('compileLoudnessAnalysis', () => {
     expect(plan.duration).toBe(2_000_000)
     const final = plan.args[plan.args.indexOf('-map') + 1]!.slice(1, -1)
     validateGraph(plan.filterGraph, 2, [final])
+  })
+
+  it('measures the same mix with ebur128 for a quick pass', () => {
+    const p = project([main([{ duration: 2_000_000 }])])
+    const plan = compileLoudnessAnalysis(p, ctx(), 'quick')!
+    expect(filtersNamed(plan.filterGraph, 'loudnorm')).toHaveLength(0)
+    expect(filtersNamed(plan.filterGraph, 'ebur128')[0]!.options.peak).toBe('true')
+  })
+
+  it('needs the full pass only when one constant gain would clip or nothing was measured', () => {
+    const m = { I: -20, TP: -9, LRA: 5, thresh: -30, offset: 0 }
+    expect(isLinearLoudness(m, -14)).toBe(true) // +6 dB → -3 dBTP
+    expect(isLinearLoudness({ ...m, TP: -7 }, -14)).toBe(false) // +6 dB → -1 dBTP
+    expect(isLinearLoudness({ ...m, LRA: 0 }, -14)).toBe(false)
+    expect(isLinearLoudness({ ...m, I: -70 }, -14)).toBe(false)
   })
 
   it('returns undefined when nothing is audible', () => {
