@@ -63,8 +63,7 @@ test('full screen covers the timeline controls', async ({ pairedPage: page }) =>
   await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible()
   expect(
     await page.evaluate(
-      ([x, y]) =>
-        !!document.elementFromPoint(x!, y!)?.closest('[data-testid="timeline-options"]'),
+      ([x, y]) => !!document.elementFromPoint(x!, y!)?.closest('[data-testid="timeline-options"]'),
       [at.x + at.width / 2, at.y + at.height / 2],
     ),
   ).toBe(false)
