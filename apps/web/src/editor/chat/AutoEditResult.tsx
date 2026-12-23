@@ -129,6 +129,8 @@ export function AutoEditResultTools() {
         label="Try another edit in this style"
         icon={<Shuffle size={18} strokeWidth={1.75} />}
         onClick={() => tryAnother()}
+        // Also in the Auto edit tray; the smallest phones have no room for it here.
+        className="max-[389px]:hidden"
         data-testid="autoedit-another-bar"
       />
     </div>

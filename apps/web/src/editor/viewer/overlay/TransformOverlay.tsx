@@ -230,7 +230,7 @@ function OverlayToolbar({
       icon={<Ellipsis size={tone === 'plain' ? 20 : 18} />}
       triggerTestId="stage-more"
       className={tone === 'plain' ? 'relative' : 'absolute top-2 right-2 z-10'}
-      {...(tone === 'plain' ? { triggerClassName: 'size-11 rounded-md' } : {})}
+      {...(tone === 'plain' ? { triggerClassName: 'size-11 rounded-md before:hidden' } : {})}
     >
       {(close) => (
         <>

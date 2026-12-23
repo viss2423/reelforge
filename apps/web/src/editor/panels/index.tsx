@@ -17,6 +17,7 @@ import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { locateClip, useActivePanel, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { useAnyAiRunning } from './ai/tasks.ts'
 import { PHONE } from '../layout.ts'
+import { useChat } from '../chat/chat.ts'
 import { DockPanel } from './DockPanel.tsx'
 import { isClipPanel, ROOT_PANEL } from './panelIds.ts'
 import { SheetHeaderSlot } from './ui.tsx'
@@ -286,15 +287,18 @@ function Rail({
 export function DockedPanel({ panel, rows = 0 }: { panel: string; rows?: number }) {
   const def = panelDef(panel)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
-  if (!def) return null
   const chat = panel === ROOT_PANEL.chat
+  // An empty chat takes the height of its field and shortcuts; a conversation fills the panel.
+  const talking = useChat((s) => s.messages.length > 0 || !!s.busy)
+  if (!def) return null
+  const fill = def.fill && talking
   return (
     <DockPanel
       title={def.title}
       rows={rows}
       snapPoints={def.snap}
-      fit={!def.fill}
-      fill={def.fill}
+      fit={!fill}
+      {...(fill && { fill })}
       onClose={() => closePanel()}
       closeLabel={chat ? 'Close chat' : 'Close panel'}
       // CapCut-style confirm: changes are live, so the check just closes the panel.

@@ -13,6 +13,11 @@
  * - No coloured shadows or glows.
  */
 @custom-variant short-wide (@media (min-width: 640px) and (max-height: 540px));
+/*
+ * A big phone in a browser tab: wide, but its toolbars leave little height. A 9:16 picture
+ * leaves room beside it there, so the shots stand at its side instead of taking a row.
+ */
+@custom-variant beside (@media (min-width: 430px) and (max-width: 639px) and (max-height: 800px));
 /* iPhone keyboard up: only the part above it is laid out (lib/keyboard.ts). */
 @custom-variant keyboard (html[data-keyboard] &);
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));

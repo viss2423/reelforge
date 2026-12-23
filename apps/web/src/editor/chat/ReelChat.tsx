@@ -84,7 +84,7 @@ import { MAX_MESSAGE } from './director.ts'
 import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
 const CHIP =
-  'inline-flex min-h-10 max-w-full shrink-0 items-center rounded-md border border-line-strong px-3 py-1.5 text-left text-small text-fg [overflow-wrap:anywhere] transition-colors duration-100 hover:bg-surface-2 disabled:opacity-50'
+  'inline-flex min-h-11 max-w-full shrink-0 items-center rounded-md border border-line-strong px-3 py-1.5 text-left text-small text-fg [overflow-wrap:anywhere] transition-colors duration-100 hover:bg-surface-2 disabled:opacity-50'
 
 function Chips({
   chips,
@@ -245,7 +245,7 @@ function Turn({
               type="button"
               onClick={() => onAlternative(alternative)}
               data-testid="chat-alternative"
-              className="inline-flex min-h-10 max-w-full shrink-0 items-center gap-1.5 rounded-md bg-accent-soft px-3 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
+              className="inline-flex min-h-11 max-w-full shrink-0 items-center gap-1.5 rounded-md bg-accent-soft px-3 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-3"
             >
               <CornerDownRight size={15} aria-hidden />
               {alternative.label}
@@ -404,13 +404,13 @@ function TrayBox({
       data-testid="chat-tray"
       className="panels-enter relative mx-3 min-h-0 max-h-[calc(var(--rf-app-h,100dvh)*0.6)] shrink-0 overflow-y-auto overscroll-contain rounded-2xl bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
     >
-      <div className="mb-1 flex h-8 items-center justify-between">
+      <div className="-mt-1 mb-1 flex h-11 items-center justify-between">
         <h3 className="font-display text-headline">{label}</h3>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="relative grid size-8 place-items-center rounded-full text-muted before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-2 hover:text-fg"
+          className="-mr-2 grid size-11 place-items-center rounded-full text-muted hover:text-fg"
         >
           <X size={18} aria-hidden />
         </button>

@@ -33,12 +33,11 @@ export const openAiTools = async (page: Page): Promise<void> => {
 export const autoEditClips = async (page: Page, style?: string): Promise<void> => {
   await openAiChat(page)
   const run = page.getByRole('button', { name: 'Edit my reel' })
-  if (!(await run.isVisible())) await page.getByTestId('chat-tool-auto-edit').click()
-  if (style)
-    await page
-      .getByRole('radiogroup', { name: 'Style', exact: true })
-      .getByRole('radio', { name: style, exact: true })
-      .click()
+  const styles = page.getByRole('radiogroup', { name: 'Style', exact: true })
+  // A phone keeps the styles behind the Auto edit tool; a wide window shows them at once.
+  const missing = style ? !(await styles.isVisible()) : !(await run.isVisible())
+  if (missing) await page.getByTestId('chat-tool-auto-edit').click()
+  if (style) await styles.getByRole('radio', { name: style, exact: true }).click()
   await run.click()
 }
 

@@ -104,8 +104,11 @@ export function DockPanel({
     h: number
   } | null>(null)
 
-  const room = rows === undefined || beside ? undefined : dockRoom(innerWidth, vh, rows)
-  const heights = dockHeights(snapPoints, vh, fit ? fitH : null, room)
+  const room = rows === undefined ? undefined : dockRoom(innerWidth, vh, rows)
+  const heights =
+    beside && room
+      ? [room.beside]
+      : dockHeights(snapPoints, vh, fit ? fitH : null, room)
   const settled = heights[Math.min(snap, heights.length - 1)] ?? DOCK_MIN_PX
 
   // Header height, and in fit mode the content's natural height (tabs and steps change it).
@@ -201,7 +204,7 @@ export function DockPanel({
         data-snap={snap}
         data-testid="dock-panel"
         className={cn(
-          'animate-slide-up absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden rounded-t-sheet bg-surface shadow-sheet outline-none hairline-t',
+          'animate-slide-up absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden rounded-t-sheet bg-surface shadow-sheet outline-none hairline-t short-wide:rounded-none short-wide:shadow-none',
           dragH === null && 'transition-[height] duration-200 ease-[var(--ease-spring)]',
           className,
         )}

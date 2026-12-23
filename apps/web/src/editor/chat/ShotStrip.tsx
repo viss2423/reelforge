@@ -29,6 +29,7 @@ export function ShotStrip() {
     if (el instanceof HTMLElement && row.current)
       row.current.scrollTo({
         left: el.offsetLeft - row.current.clientWidth / 2 + el.offsetWidth / 2,
+        top: el.offsetTop - row.current.clientHeight / 2 + el.offsetHeight / 2,
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
           ? 'instant'
           : 'smooth',
@@ -41,7 +42,7 @@ export function ShotStrip() {
       role="group"
       aria-label="Shots"
       data-testid="shot-strip"
-      className="no-scrollbar relative flex shrink-0 gap-1.5 keyboard:hidden overflow-x-auto px-3 pt-0.5 pb-1.5 [@media(max-height:800px)]:pb-0.5"
+      className="no-scrollbar relative flex shrink-0 gap-1.5 keyboard:hidden overflow-x-auto px-3 pt-0.5 pb-1.5 [@media(max-height:800px)]:pb-0.5 beside:absolute beside:top-2 beside:bottom-13 beside:left-1 beside:flex-col beside:overflow-x-hidden beside:overflow-y-auto beside:px-1.5 beside:py-0.5"
     >
       {shots.map((c, i) => {
         const on = selected.includes(c.id)
@@ -62,7 +63,7 @@ export function ShotStrip() {
               s.select([c.id])
             }}
             className={cn(
-              'relative h-12 w-11 shrink-0 overflow-hidden rounded-md bg-surface-2 transition-[box-shadow,opacity] duration-150 first:ml-auto last:mr-auto [@media(max-height:800px)]:h-11',
+              'relative h-12 w-11 shrink-0 overflow-hidden rounded-md bg-surface-2 transition-[box-shadow,opacity] duration-150 first:ml-auto last:mr-auto beside:mx-0! beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
               on
                 ? 'ring-2 ring-accent'
                 : i === current
