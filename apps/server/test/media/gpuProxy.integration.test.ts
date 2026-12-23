@@ -53,8 +53,16 @@ describe.skipIf(!tools)('GPU-scaled proxies', () => {
     await Promise.all(
       [90, 180, 270].map((deg) =>
         run(t.ffmpeg, [
-          ...['-v', 'error', '-y', '-display_rotation', String(-deg), '-i', file('0.mp4')],
-          ...['-c', 'copy', file(`${deg}.mp4`)],
+          '-v',
+          'error',
+          '-y',
+          '-display_rotation',
+          String(-deg),
+          '-i',
+          file('0.mp4'),
+          '-c',
+          'copy',
+          file(`${deg}.mp4`),
         ]),
       ),
     )
@@ -71,8 +79,19 @@ describe.skipIf(!tools)('GPU-scaled proxies', () => {
       await run(
         t.ffmpeg,
         [
-          ...['-v', 'error', '-i', video, '-frames:v', '1', '-vf', 'scale=2:2:flags=area'],
-          ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+          '-v',
+          'error',
+          '-i',
+          video,
+          '-frames:v',
+          '1',
+          '-vf',
+          'scale=2:2:flags=area',
+          '-f',
+          'rawvideo',
+          '-pix_fmt',
+          'rgb24',
+          '-',
         ],
         { captureStdout: true },
       )
