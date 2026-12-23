@@ -38,6 +38,8 @@ export type {
   RenderPlan,
 } from './types.ts'
 export { CompileError } from './errors.ts'
+export { Graph } from './graph.ts'
+export { joinTransition } from './transitions.ts'
 export { ADJUSTMENT_MAPPING, chromaCurve, lumaCurve, lutyuvFilter } from './adjustments.ts'
 export { AUTO_MOTION, BACKGROUND_BLUR_SIGMA, MATTE_FEATHER_SIGMA, STICKER_BOX } from './visual.ts'
 export { LOUDNESS, isLinearLoudness, type LoudnessPass } from './audio.ts'

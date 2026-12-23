@@ -3,7 +3,8 @@
  * own style, stacked on consecutive layers:
  *
  * - `box`    BorderStyle 3 (opaque box): the glyph fill is fully transparent, the "outline"
- *            is a per-line box padded by `backgroundPadding` in `backgroundColor`.
+ *            is a per-line box padded by `backgroundPadding` in `backgroundColor`. Boxes with
+ *            rounded corners are drawings instead (plate.ts).
  * - `shadow` a blurred, offset copy of fill + stroke in the shadow colour. libass derives
  *            native shadows from the (blurred) outline, which would also soften the stroke,
  *            so soft shadows get their own pass; hard shadows use native `\xshad`/`\yshad`.
@@ -115,6 +116,24 @@ export class StyleRegistry {
       this.lines.push(`Style: ${name},${fields}`)
     }
     return name
+  }
+
+  /** Style of a rounded box (a drawing filled with `color`). */
+  plate(s: TextStyle, color: string): string {
+    return this.get(
+      {
+        ...s,
+        color,
+        fontWeight: 400,
+        italic: false,
+        letterSpacing: 0,
+        strokeWidth: 0,
+        strokeColor: '#00000000',
+        shadowColor: '#00000000',
+        align: 'center',
+      },
+      'main',
+    )
   }
 
   /** The complete `[V4+ Styles]` section. */
