@@ -208,7 +208,7 @@ function CoverRow({ onClose }: { onClose: () => void }) {
           href={api.coverUrl(projectId, { download: true, v: render.version })}
           download
           data-testid="share-cover-download"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg bg-surface-2 hover:bg-surface-3"
+          className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg bg-surface-2 hover:bg-surface-3"
         >
           <Download size={16} />
           Download cover

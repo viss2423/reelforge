@@ -12,10 +12,23 @@ import type { ProjectSummary } from '@/api/schemas.ts'
 import { qk, useAssets } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { editorStore } from '@/state/editorStore.ts'
-import { createProjectSync, type ProjectSync, type SyncNotice } from '@/state/sync.ts'
+import { resumeImport, watchSaved } from '@/state/imports.ts'
+import {
+  createProjectSync,
+  idbDraftStore,
+  type ProjectSync,
+  type SyncNotice,
+} from '@/state/sync.ts'
 import { afterUpload, onAssetUploaded } from '@/state/uploads.ts'
 
 let current: ProjectSync | null = null
+
+const placedAssets = (project: Project | null): Set<string> =>
+  new Set(
+    project?.tracks.flatMap((t) =>
+      t.clips.flatMap((c) => ('assetId' in c && c.assetId ? [c.assetId] : [])),
+    ),
+  )
 
 /**
  * Makes sure the host has every local edit (e.g. before exporting or running an AI job on
@@ -73,7 +86,10 @@ export const useProjectSession = (projectId: string): SessionState => {
       const listed = qc
         .getQueryData<ProjectSummary[]>(qk.projects)
         ?.find((p) => p.id === projectId)?.revision
-      return openProject(projectId, listed, signal)
+      // Unsent edits belong on the revision they were made on: an older copy does not do.
+      const draft = await idbDraftStore.get(projectId).catch(() => undefined)
+      const least = listed && Math.max(listed, draft?.baseRevision ?? 0)
+      return openProject(projectId, least, signal)
     },
     // The editor owns the project once loaded; background refetches would fight local edits.
     // Dropped when the editor closes so reopening always starts from the host's latest.
@@ -104,16 +120,34 @@ export const useProjectSession = (projectId: string): SessionState => {
       },
     })
     current = sync
-    void sync.recoverDraft()
+    const recovered = sync.recoverDraft().catch(() => false)
     const copies = keepCopies(sync)
+    // False while this is a copy the host has not confirmed.
+    let compared = Promise.resolve(true)
     if (isCopy(loaded))
-      sync.refresh().catch((err: unknown) => {
-        // Deleted on another device. (Out of reach: the next reconnect compares them.)
-        if (!(err instanceof ApiError) || err.status !== 404) return
-        void dropCopy(loaded.id)
-        setGone({ id: loaded.id, error: err })
-      })
+      compared = sync.refresh().then(
+        () => true,
+        (err: unknown) => {
+          // Deleted on another device. (Out of reach: the next reconnect compares them.)
+          if (!(err instanceof ApiError) || err.status !== 404) return false
+          void dropCopy(loaded.id)
+          setGone({ id: loaded.id, error: err })
+          return false
+        },
+      )
     else void writeCopy(loaded)
+    // With the unsaved edits back, clips of an import that was cut short go in as well. A copy
+    // may lack clips the host has already placed: they are only looked for once it is compared.
+    const resume = () => {
+      if (editorStore.getState().sessionToken !== sessionToken) return
+      return resumeImport(
+        projectId,
+        () => placedAssets(editorStore.getState().project),
+        (id) => api.asset(id),
+      )
+    }
+    void Promise.all([recovered, compared]).then(([, ok]) => (ok ? resume() : undefined))
+    const offSavedClips = watchSaved(editorStore)
     const offAssets = events.on('asset', (e) => editorStore.getState().upsertAsset(e.asset))
     const offUploaded = onAssetUploaded((asset) => {
       const s = editorStore.getState()
@@ -125,7 +159,7 @@ export const useProjectSession = (projectId: string): SessionState => {
     // Missed events while disconnected: ask for the latest revision on reconnect.
     const offReconnect = events.onReconnect(() => {
       sync.retry()
-      void sync.onRemoteRevision(Number.MAX_SAFE_INTEGER, '')
+      void sync.refresh().then(resume, () => undefined)
     })
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (sync.pending) e.preventDefault()
@@ -148,6 +182,7 @@ export const useProjectSession = (projectId: string): SessionState => {
       // persisted as a draft by dispose() and recovered next time.
       const finish = () => {
         copies.now()
+        offSavedClips()
         sync.dispose()
         if (editorStore.getState().sessionToken === sessionToken) editorStore.getState().unload()
       }

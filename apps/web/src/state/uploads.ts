@@ -204,6 +204,11 @@ export const retryFailedUploads = (): void => {
 }
 
 if (typeof window !== 'undefined') window.addEventListener('online', retryFailedUploads)
+// A phone that was put away mid-upload never went "offline".
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') retryFailedUploads()
+  })
 
 // Dismissing an upload error while the other clips are pending must not
 // silently grant permission to substitute a different recording.

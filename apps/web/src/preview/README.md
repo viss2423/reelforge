@@ -104,24 +104,24 @@ neighbourhood before the curve lookup.
 
 ### Effects
 
-Closed-form functions of `t` = seconds since the effect window started and `I` = intensity, so
-the render compiler can write the same expressions as FFmpeg filter expressions. Parameters
-(defaults) can be overridden by the preset's `params`.
+Closed-form functions of `t` = seconds since the effect window started. Parameters, their pack
+spellings and their defaults are resolved by core's `effectParams` (`packages/core/src/effectparams.ts`),
+and the FFmpeg compiler uses the same functions, so preview and export draw the same picture.
 
-| Effect      | Params (default)                                         | Formula                                                               |
-| ----------- | -------------------------------------------------------- | --------------------------------------------------------------------- |
-| `shake`     | amplitude 24 px, frequency 12 Hz                         | dx = A(0.6 sin 2πft + 0.4 sin(2π·1.7ft + 1.3)); dy likewise (1.3/2.1) |
-| `zoomPulse` | amount 0.08, frequency 2 Hz                              | scale ×= 1 + a(½ − ½ cos 2πft)                                        |
-| `beatZoom`  | bpm 120, amount 0.1, decay 8 /s                          | scale ×= 1 + a·e^(−k·(t mod 60/bpm))                                  |
-| `rgbSplit`  | amount 12 px                                             | red +amount, blue −amount (horizontal)                                |
-| `flash`     | fade 0.3 s                                               | white = I·max(0, 1 − t/fade)                                          |
-| `strobe`    | frequency 8 Hz, mix 0.7                                  | white = mix·I while ⌊2ft⌋ is even                                     |
-| `blurIn`    | duration 0.5 s, sigma 30 px                              | σ = sigma·I·max(0, 1 − t/duration)                                    |
-| `vhs`       | offset 4 px, scanlines 0.15, noise 0.08, desaturate 0.25 | rgbSplit + scanline darkening + noise + desaturation                  |
-| `glow`      | sigma 12 px, strength 0.6                                | additive blurred copy                                                 |
-| `filmGrain` | amount 0.12                                              | luma noise amplitude                                                  |
+| Effect      | Picture                                                                          |
+| ----------- | -------------------------------------------------------------------------------- |
+| `shake`     | sum of two sines per axis, zoomed in so no edge shows, 100 ms attack and release |
+| `zoomPulse` | scale ×= 1 + a(½ − ½ cos 2πft)                                                   |
+| `beatZoom`  | scale ×= 1 + a·e^(−(t mod 60/bpm) / decay)                                       |
+| `rgbSplit`  | red and blue fringes, horizontal                                                 |
+| `flash`     | exposure lift that falls off; never a white frame, at most 3 a second            |
+| `strobe`    | smooth dimming to half brightness, at most 3 a second                            |
+| `blurIn`    | sigma falls to 0 within its own duration                                         |
+| `vhs`       | fringe, grain and a little less colour                                           |
+| `glow`      | blurred copy of the highlights, screened                                         |
+| `filmGrain` | luma noise                                                                       |
 
-Translations add, scales multiply, white mixes take the max.
+Translations add, scales multiply, exposure gains multiply.
 
 ## Text & captions
 
@@ -206,6 +206,6 @@ against the real core.
 
 ## Known differences from the export
 
-- The trend transitions (whip, flash, glitch, spin) and the effects are closed-form GLSL
-  approximations of the export's FFmpeg chains (`packages/core/src/compile/transitions.ts`,
-  `visual.ts`); timing matches, pixel parity does not.
+- Transitions and effects use the same curves as the export (`transitionparams.ts` and
+  `effectparams.ts` in core). What still differs is sampling: grain is another random pattern,
+  the colour fringe moves by whole chroma samples in the export, and blurs use fewer taps here.

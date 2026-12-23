@@ -7,6 +7,8 @@
 import {
   insertAudioClip,
   minClipDuration,
+  musicClips,
+  OpError,
   reelLength,
   type Asset,
   type AudioClip,
@@ -33,10 +35,33 @@ import { TrendingSounds } from './TrendingSounds.tsx'
 import { PanelBody, Section } from '../ui.tsx'
 import { canRecord, startRecording, type ActiveRecording } from './recorder.ts'
 
-/** Inserts an audio asset at `at` with `role` and selects it. Returns the new clip id. */
+/** Shorter than this is a sound to lay over the music, not another song. */
+const SONG_MIN: Us = 8_000_000
+
+/**
+ * Inserts an audio asset at `at` with `role` and selects it. Returns the new clip id. A song
+ * takes the place of the one that would play under it: two songs at once are never wanted.
+ */
 export const addAudio = (asset: Asset, at: Us, role: AudioClip['role']): string | undefined => {
   const clip = edit(role === 'voiceover' ? 'Add voiceover' : 'Add music', (d) => {
-    const c = insertAudioClip(d, { asset, at, role })
+    const until = at + (asset.duration ?? 0)
+    const old =
+      role === 'music' && (asset.duration ?? 0) >= SONG_MIN
+        ? musicClips(d).filter(
+            (m) => m.duration >= SONG_MIN / 2 && m.start < until && m.start + m.duration > at,
+          )
+        : []
+    if (d.tracks.some((t) => t.locked && t.clips.some((c) => old.some((o) => o.id === c.id))))
+      throw new OpError('track_locked', 'The music is on a locked track: unlock it to change it')
+    const [first] = old
+    for (const t of d.tracks) t.clips = t.clips.filter((c) => !old.some((o) => o.id === c.id))
+    const c = insertAudioClip(d, { asset, at: first?.start ?? at, role })
+    if (first) {
+      c.audio.volume = first.audio.volume
+      c.duckUnderVoice = first.duckUnderVoice
+      // The beat marks were the old song's.
+      d.markers = d.markers.filter((m) => m.kind !== 'beat')
+    }
     // A song longer than the picture would run on over black frames in the export: the
     // music ends with the last shot (drag its edge to change that).
     const end = reelLength(d)

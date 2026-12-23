@@ -13,6 +13,7 @@ import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { createPreviewEngine, type PreviewEngine } from '@/preview/index.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useEditor } from '@/state/selectors.ts'
+import { useImporting } from '../ImportBar.tsx'
 import { enqueueUploads } from '@/state/uploads.ts'
 import { MEDIA_PANEL } from '../layout.ts'
 import { useEditorMode } from '../mode.ts'
@@ -146,6 +147,7 @@ function EmptyStage() {
   const desktop = useIsDesktop()
   const mode = useEditorMode()
   const projectId = useEditor((s) => s.project?.id)
+  const importing = useImporting(projectId)
   const action =
     'pressable inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent px-4 text-small font-semibold text-accent-fg hover:bg-accent-hover @max-[142px]/picture:px-2 @max-[105px]/picture:min-w-11 @max-[105px]/picture:justify-center'
   const content = (
@@ -169,7 +171,7 @@ function EmptyStage() {
         <span className="absolute right-0 bottom-0 size-3 border-r border-b" />
       </div>
       <ClipFrames className="pointer-events-none w-[52%] max-w-36 @max-[145px]/picture:hidden" />
-      {desktop && mode === 'pro' && projectId ? (
+      {importing ? null : desktop && mode === 'pro' && projectId ? (
         <FileButton
           label="Add clips"
           className={action}
