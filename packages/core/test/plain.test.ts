@@ -164,3 +164,26 @@ describe('corrections and limits', () => {
     expect(bringsBack('put the dog back')).toBe(false)
   })
 })
+
+describe('clauses that lean on the one before', () => {
+  it.each<[string, EditStep[]]>([
+    ['i dont like this song, give me another one', [{ do: 'music' }]],
+    ['music is too loud, half the volume', [{ do: 'music_volume', value: 40 }]],
+    [
+      'cut out the pauses and all the ums',
+      [{ do: 'silences', text: 'natural' }, { do: 'fillers' }],
+    ],
+    ['i dont like the transitions, just hard cuts', [{ do: 'transition', text: 'none' }]],
+    ['delete photo 2 and the 5th pics', [{ do: 'remove', clips: [2, 5] }]],
+  ])('%s', (q, steps) => {
+    expect(all(q)).toEqual(steps)
+  })
+  it('does not take a length out of a clause it did not understand', () => {
+    expect(read('let the opening shot breathe, like 4 seconds').steps).toEqual([])
+  })
+  it('does not turn the story behind a reel into a wish', () => {
+    expect(all('its for my cats birthday, 9 seconds')).toEqual([
+      { do: 'length', value: 9, text: 'exact' },
+    ])
+  })
+})
