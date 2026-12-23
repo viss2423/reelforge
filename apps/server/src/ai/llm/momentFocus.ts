@@ -120,6 +120,8 @@ export const focusOf = (
     .filter((d) => d.w * d.h >= MIN_AREA)
     // Half out of the picture and not large: a hand, or somebody passing by.
     .filter((d) => (d.x > 0.01 && d.x + d.w < 0.99) || d.w * d.h >= PARTLY_IN)
+    // Filmed from inside it: the view is the subject, not the vehicle around it.
+    .filter((d) => d.label === PERSON || isAnimal(d.label) || d.w * d.h < 0.6)
     .toSorted((a, b) => b.weight - a.weight)
   const main = things[0]
   if (!main) return undefined
@@ -214,13 +216,16 @@ const upright = (a: Asset): boolean => !a.width || !a.height || a.width / a.heig
 export const subjectLocator = (
   ctx: JobContext,
   assetIds: readonly string[],
-): { locate?: Locator } => {
+): { locate?: Locator; wide?: ReadonlySet<string> } => {
   const model = objectModel(ctx.paths)
-  const wide = assetIds.some((id) => {
-    const a = ctx.store.getAsset(id)
-    return a?.kind === 'video' && !upright(a)
-  })
-  if (!model || !wide) return {}
+  // An upright recording already fills the canvas.
+  const wide = new Set(
+    assetIds.filter((id) => {
+      const a = ctx.store.getAsset(id)
+      return a?.kind === 'video' && !upright(a)
+    }),
+  )
+  if (!model || !wide.size) return {}
   const face = faceModel(ctx.paths)
   const detector = existsSync(face)
     ? YunetDetector.create(face, { provider: 'cpu', scoreThreshold: FACE_SCORE })
@@ -229,13 +234,13 @@ export const subjectLocator = (
   const blank = { data: Buffer.alloc(12), width: 2, height: 2, index: 0 }
   detectThings(model, blank, SIZE).catch(() => undefined)
   return {
+    wide,
     locate: async (assetId, at, signal) => {
       const key = `${assetId}:${at}`
       const known = recent.get(key)
       if (known !== undefined) return known ?? undefined
       const asset = ctx.store.getAsset(assetId)
-      // An upright recording already fills the canvas.
-      if (asset?.kind !== 'video' || upright(asset)) return undefined
+      if (!asset || !wide.has(assetId)) return undefined
       const proxy = assetFile(ctx.paths, asset, 'proxy')
       const file = existsSync(proxy) ? proxy : assetFile(ctx.paths, asset, 'original')
       const frame = await decodeFrame(ctx.tools.ffmpeg, file, { seek: at / 1_000_000, signal })

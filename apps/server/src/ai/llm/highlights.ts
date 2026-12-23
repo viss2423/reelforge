@@ -415,6 +415,8 @@ export interface HighlightsInput {
   sample?: Sampler
   /** Finds the subject at a source time (optional, within a time budget). */
   locate?: Locator
+  /** The recordings worth looking at with it (default all): the budget is for them. */
+  wide?: ReadonlySet<string>
   sources: readonly SourceInput[]
   target: Us
   vibe?: string
@@ -506,7 +508,7 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
         ...best,
         ...others.flat(),
         ...variants.slice(1).flatMap((v) => v.moments),
-      ],
+      ].filter((m) => !i.wide || i.wide.has(m.assetId)),
       locate,
       i.signal,
     )
