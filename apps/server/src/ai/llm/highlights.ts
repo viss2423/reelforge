@@ -367,6 +367,22 @@ const standIns = (segs: readonly Segment[], b: BestPart): BestPart[] => {
     .map((s) => ({ assetId: s.assetId, start: s.start, end: s.end }))
 }
 
+/** Swaps an empty part of a recording for a nearly as good one with somebody in it. */
+const preferSubjects = (v: Variant, others: readonly BestPart[]): void => {
+  for (const [i, m] of v.moments.entries()) {
+    if (m.focus) continue
+    const other = others.find(
+      (o) =>
+        o.focus &&
+        o.assetId === m.assetId &&
+        !v.moments.some((x) => x.assetId === o.assetId && x.start < o.end && x.end > o.start),
+    )
+    if (!other) continue
+    const end = Math.min(other.end, other.start + m.end - m.start)
+    v.moments[i] = { ...m, start: other.start, end, focus: other.focus! }
+  }
+}
+
 /** The best-looking part of each silent video. */
 const bestParts = (segs: readonly Segment[]): BestPart[] => {
   const best = new Map<string, Segment>()
@@ -476,6 +492,7 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
     best.forEach((b, k) => {
       const seen = b.focus ? undefined : others[k]!.find((o) => o.focus)
       if (seen) best[k] = seen
+      for (const v of variants) preferSubjects(v, others[k]!)
     })
   }
   return {

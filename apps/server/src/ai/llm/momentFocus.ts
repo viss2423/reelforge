@@ -38,9 +38,9 @@ const MIN_SCORE = 0.45
 const MIN_AREA = 0.003
 /** Share of a 16:9 frame's width that a 9:16 crop shows. */
 const CROP = 0.316
-/** The whole pass may add this much to an edit. */
-const BUDGET_MS = 2_500
-const MAX_FRAMES = 24
+/** The most the whole pass may add to an edit (16 frames took 2.6 s with the model loaded). */
+const BUDGET_MS = 4_000
+const MAX_FRAMES = 16
 
 const r3 = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000
 
@@ -107,10 +107,15 @@ export const locateSubjects = async (
       const at = m.start + Math.min(700_000, Math.round((m.end - m.start) / 2))
       // oxlint-disable-next-line no-await-in-loop
       const focus = await locate(m.assetId, at, stop).catch(() => undefined)
-      if (focus) for (const x of group) x.focus = focus
+      if (focus && !stop.aborted) for (const x of group) x.focus = focus
     }
   }
-  await Promise.all([worker(), worker(), worker(), worker()])
+  // A detection already running finishes on its own; the edit does not wait for it.
+  const over = new Promise<void>((resolve) => {
+    if (stop.aborted) resolve()
+    else stop.addEventListener('abort', () => resolve(), { once: true })
+  })
+  await Promise.race([Promise.all([worker(), worker(), worker(), worker()]), over])
   signal?.throwIfAborted()
 }
 
