@@ -223,3 +223,17 @@ describe('one thing in the place of another', () => {
     expect(planIntents(plan, 'swap the first two and drop the bridge for good')).toHaveLength(1)
   })
 })
+
+describe('a wish with an exception', () => {
+  it.each([
+    'make it brighter except the first clip',
+    'everything darker but not the last one',
+    'make it warmer apart from the dog',
+  ])('is not read as one for every shot: %s', (q) => {
+    expect(read(q).steps).toEqual([])
+    expect(read(q).rest).toHaveLength(2)
+  })
+  it('leaves the other wishes of the message alone', () => {
+    expect(read('9 seconds, brighter except the dog').steps.map((x) => x.do)).toEqual(['length'])
+  })
+})

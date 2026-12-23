@@ -1019,6 +1019,10 @@ const SPLIT =
 /** A question or a story is for the model, however many words of it are known. */
 const ASKING = /^(?:what|why|how|when|where|who|which|is|are|does|do|did|should|will|was)\b|\?\s*$/
 
+/** "… except the first clip", "… but not the last one": the wish before it is not for all. */
+const EXCEPTION =
+  /^(?:except|besides|apart from|other than|(?:not|only) (?:for |on |in )?(?:the|clip|photo|pic|video)\b)/
+
 export function readPlain(message: string, reel: PlainReel): PlainRead {
   const quotes: string[] = []
   const marked = message.replace(QUOTE, (_all, a?: string, b?: string, c?: string) => {
@@ -1051,15 +1055,25 @@ export function readPlain(message: string, reel: PlainReel): PlainRead {
   if (ASKING.test(q) && !/^(?:can|could|would) (?:you|we)\b/.test(q))
     return { steps: [], keeps: s.keeps, rest: [q] }
   const rest: string[] = []
+  let before: { clause: string; steps: number } | undefined
   for (const raw of q.split(SPLIT)) {
     const c = strip(raw ?? '')
     if (EMPTY.test(c)) continue
+    const steps = s.steps.length
     if (!readClause(c, s)) {
+      if (before && EXCEPTION.test(c)) {
+        s.steps.length = Math.min(steps, before.steps)
+        rest.push(before.clause)
+      }
+      before = undefined
       rest.push(c)
       s.unread = true
       s.broken = true
       delete s.last
-    } else s.broken = false
+    } else {
+      s.broken = false
+      before = { clause: c, steps }
+    }
   }
   // Two lengths in one message ("faster but 16 seconds") want weighing up.
   if (s.steps.filter((x) => x.do === 'length').length > 1) {
