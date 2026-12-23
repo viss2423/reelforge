@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import * as prettier from 'prettier'
 import { PackIndex, PackManifest } from '../packages/core/src/index.ts'
+import { advancesModule } from './lib-packs/advances.mjs'
 import { verifyFontsWithLibass } from './lib-packs/fontcheck.mjs'
 import { allJobs, generateAll } from './lib-packs/generate.mjs'
 import { readPngHeader } from './lib-packs/png.mjs'
@@ -328,6 +329,13 @@ if (!parsedIndex.success)
   for (const issue of parsedIndex.error.issues)
     errors.push(`index.json ${issue.path.join('.')}: ${issue.message}`)
 outputs.set(indexPath, await formatJson(index))
+outputs.set(
+  path.join(ROOT, 'packages/core/src/ass/advances.ts'),
+  await prettier.format(await advancesModule(fonts, PACKS), {
+    ...prettierConfig,
+    parser: 'typescript',
+  }),
+)
 
 if (errors.length) fail(errors)
 
