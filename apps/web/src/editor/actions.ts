@@ -20,6 +20,9 @@ import {
 } from '@reelforge/core'
 import { mainTrackOf, timelineEnd } from '@/state/selectors.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
+import { isAssetPlaceable } from './placeable.ts'
+
+export { isAssetPlaceable }
 
 export type CommandResult = { ok: true } | { ok: false; reason: string }
 
@@ -50,10 +53,6 @@ const draftEnd = (p: Project): Us => {
   for (const t of p.tracks) for (const c of t.clips) end = Math.max(end, c.start + c.duration)
   return end
 }
-
-/** True once the host has probed the asset enough to place it on a timeline. */
-export const isAssetPlaceable = (a: Asset): boolean =>
-  a.kind === 'image' || (a.duration !== undefined && a.duration > 0)
 
 /**
  * Main-track insertion index for the playhead: before the clip that starts at/after it, or

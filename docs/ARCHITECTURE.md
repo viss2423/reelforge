@@ -269,6 +269,15 @@ src/preview/                 PreviewEngine (WebGL2 compositor, JASSUB overlay, W
 src/components/              design system primitives
 ```
 
+Over a slow link (a phone on a relayed connection, ~120 ms per round trip) a start costs as few
+round trips as possible: the page names Home's chunks and asks for the project list with them;
+Home shows its last known lists (`api/persist.ts`) and a project opened before its last known
+state (`api/projectCopy.ts`), and both are compared with the host behind the screen. The event
+socket is probed on every wake and network change; when it had to be replaced, hanging requests
+are sent again. The service worker downloads the app for offline use only while no screen is
+loading (`app/background.ts`). Unpairing clears all of it except edits the host never received.
+`bench/link.mjs` measures starts over such a link.
+
 Preview engine interface (consumed by the editor):
 
 ```ts

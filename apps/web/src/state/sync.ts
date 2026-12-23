@@ -76,6 +76,10 @@ export interface ProjectSync {
   flush(): Promise<void>
   /** Handles a WebSocket `project` event. */
   onRemoteRevision(revision: number, origin: string): Promise<void>
+  /** Compares with the host now; rejects when the project can't be fetched. */
+  refresh(): Promise<void>
+  /** Sends unsaved edits now instead of after the current backoff. */
+  retry(): void
   /** Re-applies edits persisted by a previous offline session. Resolves true if any. */
   recoverDraft(): Promise<boolean>
   /** True while there are local changes the server doesn't have yet. */
@@ -301,12 +305,12 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       queuedRemote = Math.max(queuedRemote, revision)
       return
     }
-    let server: Project
-    try {
-      server = await api.project(projectId)
-    } catch {
-      return // The next save will hit a 409 and rebase then.
-    }
+    // When it fails, the next save will hit a 409 and rebase then.
+    await refresh().catch(() => undefined)
+  }
+
+  const refresh = async (): Promise<void> => {
+    const server = await api.project(projectId)
     if (!isCurrent() || server.revision <= base.revision) return
     if (store.getState().project?.id !== projectId) return
     if (inflight || store.getState().transaction !== null) {
@@ -340,8 +344,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     }
   })
 
-  const onOnline = () => {
-    if (unsaved.length) {
+  const retry = () => {
+    if (unsaved.length && !inflight) {
       retryAttempt = 0
       schedule(0)
     }
@@ -351,9 +355,9 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     if (doc?.visibilityState === 'hidden' && unsaved.length + sending.length > 0) {
       persistDraft()
       void save()
-    }
+    } else if (doc?.visibilityState === 'visible') retry()
   }
-  win?.addEventListener('online', onOnline)
+  win?.addEventListener('online', retry)
   doc?.addEventListener('visibilitychange', onHide)
 
   return {
@@ -377,6 +381,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     },
 
     onRemoteRevision,
+    refresh,
+    retry,
 
     async recoverDraft() {
       const draft = await drafts.get(projectId)
@@ -405,7 +411,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       clearTimeout(retryTimer)
       unsubChanges()
       unsubStore()
-      win?.removeEventListener('online', onOnline)
+      win?.removeEventListener('online', retry)
       doc?.removeEventListener('visibilitychange', onHide)
     },
   }

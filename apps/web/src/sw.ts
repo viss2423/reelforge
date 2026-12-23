@@ -20,17 +20,28 @@
 import { clientsClaim } from 'workbox-core'
 import { CacheExpiration, ExpirationPlugin } from 'workbox-expiration'
 import {
+  addPlugins,
   cleanupOutdatedCaches,
   createHandlerBoundToURL,
   precacheAndRoute,
 } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
-import { isProxyUrl, ProxyCache } from '@/lib/proxyCache.ts'
+import { foregroundIdle } from '@/app/background.ts'
+import { isProxyUrl, PROXY_CACHE, ProxyCache } from '@/lib/proxyCache.ts'
 import { putSharedBatch } from '@/lib/shareInbox.ts'
 
 declare const self: ServiceWorkerGlobalScope
 
+// One file at a time, and none while somebody waits for a screen to load.
+addPlugins([
+  {
+    requestWillFetch: async ({ request }) => {
+      await foregroundIdle()
+      return request
+    },
+  },
+])
 precacheAndRoute(self.__WB_MANIFEST)
 cleanupOutdatedCaches()
 
@@ -52,7 +63,6 @@ registerRoute(
   }),
 )
 
-const PROXY_CACHE = 'rf-proxies'
 /** ~40 proxies (≈ 6.5 MB per minute each) and 30 days unused; quota errors purge the cache. */
 const proxyExpiration = new CacheExpiration(PROXY_CACHE, {
   maxEntries: 40,
@@ -117,7 +127,13 @@ self.addEventListener('fetch', (event) => {
 
 // The page shows an "Update available" toast and posts SKIP_WAITING when the user accepts.
 self.addEventListener('message', (event) => {
-  if ((event.data as { type?: string } | null)?.type === 'SKIP_WAITING') void self.skipWaiting()
+  const type = (event.data as { type?: string } | null)?.type
+  if (type === 'SKIP_WAITING') void self.skipWaiting()
+  // The device was unpaired.
+  if (type === 'FORGET') {
+    proxies.stop()
+    event.waitUntil(caches.delete(PROXY_CACHE))
+  }
 })
 
 clientsClaim()

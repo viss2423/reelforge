@@ -23,7 +23,7 @@ import {
   type ChatHost,
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
-import { idbGet } from '@/lib/idb.ts'
+import { idbClear, idbGet } from '@/lib/idb.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import type { JobInput } from '@/editor/panels/ai/jobs.ts'
 import { makeAsset } from '../fixtures.ts'
@@ -133,10 +133,12 @@ describe('reel chat', () => {
     undoTurn(said[3]!.id, { ...deps, host })
     await vi.waitFor(async () =>
       expect(
-        (await idbGet<ChatMessage[]>('cache', `chat:${store.getState().project!.id}`))?.[3]?.undone,
+        (await idbGet<ChatMessage[]>('drafts', `chat:${store.getState().project!.id}`))?.[3]?.undone,
       ).toBe(true),
     )
 
+    // Unpairing the phone clears what it kept of the host, not what the host never got.
+    await idbClear('cache')
     // Still away: the conversation is there to read.
     await reopen({ ...deps, host })
     expect(chatStore.getState().messages.map((m) => m.id)).toEqual(said.map((m) => m.id))
@@ -170,7 +172,7 @@ describe('reel chat', () => {
     void sendChat('make it brighter', { llm: false }, { ...deps, host: never })
     await vi.waitFor(() => expect(chatStore.getState().busy?.saving).toBe(true))
     await vi.waitFor(async () =>
-      expect(await idbGet('cache', `chat:${store.getState().project!.id}`)).toHaveLength(2),
+      expect(await idbGet('drafts', `chat:${store.getState().project!.id}`)).toHaveLength(2),
     )
     await reopen(deps)
     expect(saved.map((m) => m.role)).toEqual(['user', 'assistant'])

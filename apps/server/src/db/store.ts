@@ -109,7 +109,7 @@ export class SqliteStore implements Store {
       getProject: p('SELECT data FROM projects WHERE id = ?'),
       projectRevision: p('SELECT revision FROM projects WHERE id = ?'),
       listProjects: p(
-        'SELECT id, name, created_at, updated_at, duration, thumb_asset_id FROM projects ORDER BY updated_at DESC',
+        'SELECT id, name, revision, created_at, updated_at, duration, thumb_asset_id FROM projects ORDER BY updated_at DESC',
       ),
       upsertProject:
         p(`INSERT INTO projects (id, name, revision, created_at, updated_at, duration, thumb_asset_id, data)
@@ -218,6 +218,7 @@ export class SqliteStore implements Store {
         name: String(r.name),
         createdAt: String(r.created_at),
         updatedAt: String(r.updated_at),
+        revision: Number(r.revision),
         duration: Number(r.duration),
       }
       const thumb = str(r.thumb_asset_id)

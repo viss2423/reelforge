@@ -305,3 +305,44 @@ describe('URLs', () => {
     )
   })
 })
+
+describe('renewConnections', () => {
+  /** Hangs like a request on a network the phone has left. */
+  const hanging = (init: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error))
+    })
+
+  it('sends a hanging read again, once, and answers its caller', async () => {
+    let calls = 0
+    const { client, fetchMock } = setup((_, init) =>
+      ++calls === 1 ? hanging(init) : json(200, []),
+    )
+    const list = client.projects()
+    client.renewConnections(false) // too young: it is on the new connection
+    expect(calls).toBe(1)
+    client.renewConnections(false, Date.now() + 5_000)
+    await expect(list).resolves.toEqual([])
+    expect(calls).toBe(2)
+    // Not on the browser's shared connection, which is the dead one.
+    expect(fetchMock.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'omit'])
+  })
+
+  it('keeps off a connection that is known to be dead before anything waits on it', async () => {
+    const { client, fetchMock } = setup(() => json(200, []))
+    client.renewConnections(true)
+    await client.projects()
+    expect(fetchMock.mock.calls[0]![1]?.credentials).toBe('omit')
+  })
+
+  it('fails a hanging save, which its caller retries, and leaves other changes alone', async () => {
+    const { client, fetchMock } = setup((_, init) => hanging(init))
+    const save = client.saveProject(makeProject(), 1, 'dev')
+    const settled = vi.fn<() => void>()
+    void client.createProject({ name: 'x' }).then(settled, settled)
+    client.renewConnections(false, Date.now() + 5_000)
+    await expect(save).rejects.toMatchObject({ status: 0 })
+    expect(settled).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
