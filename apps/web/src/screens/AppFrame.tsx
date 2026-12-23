@@ -97,7 +97,7 @@ export function AppFrame({ title, actions, logo = false, dock, children }: AppFr
       </div>
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-safe md:pt-0">
         <div className={cn('mx-auto max-w-6xl pb-8 md:pb-16', GUTTER)}>
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-3 pt-2 pb-4 md:pt-9 md:pb-6">
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-3 pt-2 pb-4 md:pt-9 md:pb-6 short-wide:pt-3 short-wide:pb-3">
             {logo && <Logo className="h-8 w-auto md:hidden" />}
             <h1 className="min-w-0 flex-1 text-display" aria-label={logo ? title : undefined}>
               {logo ? (

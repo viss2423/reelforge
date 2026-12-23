@@ -58,7 +58,7 @@ export function ProjectCard({
             list
               ? 'h-15 w-12 shrink-0 rounded-md bg-surface-2'
               : featured
-                ? 'h-[clamp(10rem,64vw,18rem)] md:h-60 rounded-2xl bg-neutral-800 lg:h-64'
+                ? 'h-[clamp(10rem,64vw,18rem)] md:h-60 short-wide:h-44 rounded-2xl bg-neutral-800 lg:h-64'
                 : 'aspect-[4/5] rounded-xl bg-surface-2',
           )}
         >
