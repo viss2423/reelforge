@@ -70,7 +70,7 @@ const MAX_VIDEO_DRIFT_US = 120_000
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
 /** Play holds the first frame this long at most for its sound (the device starting, decoding). */
-const SOUND_HOLD_MS = 600
+const SOUND_HOLD_MS = 1000
 /** Running AudioContexts can report a frozen clock when their output device is unavailable. */
 const AUDIO_CLOCK_CHECK_MS = 500
 /** ASS regeneration debounce (ms). */
@@ -715,10 +715,20 @@ class Engine implements PreviewEngine {
   }
 
   #startClock(t: number): void {
-    const anchor = this.#audio?.play(t)
+    const audio = this.#audio
+    if (audio?.running && !audio.ticking) {
+      // The device is still starting: the picture goes ahead and the sound joins it.
+      audio.stop()
+      this.#audioClockCheckAt = 0
+      this.#audioClockTime = 0
+      this.#audioClockFallback = true
+      this.#clock.start(t, performance.now())
+      return
+    }
+    const anchor = audio?.play(t)
     const now = performance.now()
     this.#audioClockCheckAt = now + AUDIO_CLOCK_CHECK_MS
-    this.#audioClockTime = this.#audio?.ctx?.currentTime ?? 0
+    this.#audioClockTime = audio?.ctx?.currentTime ?? 0
     this.#audioClockFallback = false
     this.#clock.start(t, now, anchor)
   }

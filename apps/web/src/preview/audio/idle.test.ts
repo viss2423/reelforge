@@ -218,6 +218,8 @@ it('opens no audio device until something is to be heard, then in the tap itself
   expect(ctx.started).toHaveLength(1)
   expect(audio.starting(0)).toBe(true)
   await vi.advanceTimersByTimeAsync(0)
+  expect(audio.starting(0)).toBe(true) // "running", but nothing has come out yet
+  ctx.currentTime = 0.01
   expect(audio.starting(0)).toBe(false)
   expect(ready).not.toHaveBeenCalled() // Play has not started the sound yet
 

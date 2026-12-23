@@ -152,10 +152,16 @@ export class AudioEngine {
     return this.#out?.ctx.state === 'running'
   }
 
+  /** A new context reports `running` before the device has played anything (up to seconds). */
+  get ticking(): boolean {
+    return this.running && this.#out!.ctx.currentTime > 0
+  }
+
   /** True while sound for time t is on its way: the device starting, or a piece decoding. */
   starting(t: number): boolean {
     if (this.#destroyed || !this.#out) return false
     if (!this.running || this.#suspending) return this.#suspending || !!this.#resuming
+    if (!this.ticking) return true
     return this.#voices.some((v) => {
       if (t < v.start || t >= v.end) return false
       const p = this.#pieceAt(v, t)
