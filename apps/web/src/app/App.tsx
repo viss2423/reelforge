@@ -4,10 +4,13 @@ import { createBrowserRouter, RouterProvider } from 'react-router'
 import { api, auth } from '@/api/index.ts'
 import { startPersistence } from '@/api/persist.ts'
 import { createQueryClient, prefetchRoute } from '@/api/queries.ts'
+import { installBack } from '@/lib/back.ts'
 import { yieldBackground } from './background.ts'
 import { forgetHost } from './forget.ts'
 import { routes } from './routes.tsx'
 
+// Listens before the router does: the history entries of open sheets are not its business.
+installBack(() => router.state.location.key)
 const router = createBrowserRouter(routes)
 
 // A 401 anywhere means the token was revoked or expired: drop it; RequireAuth re-pairs.
