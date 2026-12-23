@@ -78,4 +78,9 @@ it('offers the best part of every recording, preferring one with somebody in sho
     locate,
   })
   expect(r.best).toEqual([{ assetId: 'a', start: 6e6, end: 9e6, focus: expect.anything() }])
+  // The cut itself uses the part with somebody in it, once.
+  for (const v of r.variants) {
+    expect(v.moments.some((m) => m.focus)).toBe(true)
+    expect(new Set(v.moments.map((m) => m.start)).size).toBe(v.moments.length)
+  }
 })

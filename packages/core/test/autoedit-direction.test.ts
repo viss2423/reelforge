@@ -66,9 +66,8 @@ describe('camera moves in a template', () => {
     const { p, clips } = run(media, 'natural', { focus })
     const moves = varietyReport(p).moves
     expect(new Set(moves).size).toBeGreaterThanOrEqual(3)
-    moves.forEach((m, i) => {
-      if (m === 'in' || m === 'out') expect(moves[i + 1]).not.toBe(m)
-    })
+    const repeats = moves.filter((m, i) => m === moves[i + 1] && (m === 'in' || m === 'out'))
+    expect(repeats).toEqual([])
     const zoom = clips[0]!.transform.scale.keyframes.map((k) => k.value)
     expect(Math.abs(zoom[1]! - zoom[0]!)).toBeGreaterThanOrEqual(0.06)
   })
@@ -86,6 +85,12 @@ describe('camera moves in a template', () => {
     // Together they show clearly more of it than one crop could.
     expect(right - left).toBeGreaterThan((1080 / w) * 1.5)
     expect(left).toBeGreaterThanOrEqual(0)
+    // The shot ends at the end the focus is on.
+    const tail = { ...wide, x: 0.35 }
+    const other = run(media, 'natural', { focus: { [media[0]!.id]: tail } }).clips[0]!
+    const slid = other.transform.x.keyframes.map((k) => k.value)
+    expect(x.keyframes[1]!.value).toBeLessThan(x.keyframes[0]!.value)
+    expect(slid[1]!).toBeGreaterThan(slid[0]!)
     expect(right).toBeLessThanOrEqual(1)
   })
 })

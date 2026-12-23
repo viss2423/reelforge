@@ -905,11 +905,14 @@ function revealWeights(slots: Slots, grid: MusicGrid, target: Us, at?: number): 
   const lead = sum(weights.slice(0, at)),
     tail = sum(weights.slice(at))
   const goal = (target * lead) / (lead + tail)
+  const floor = Math.min(240_000, (0.9 * target) / slots.length)
   let hit = goal,
     best = 0.1
   for (let i = 2; i < grid.times.length; i++) {
     const t = grid.times[i]!
     if (t < target * 0.28 || t > target * 0.8) continue
+    // A rise so early that the shots before it would strobe is not worth hitting.
+    if (t / at < floor) continue
     const delta = grid.energy[i]! - (grid.energy[i - 1]! + grid.energy[i - 2]!) / 2
     const score = delta + (grid.bars.has(i) ? 0.08 : 0) - (0.8 * Math.abs(t - goal)) / target
     if (score > best) {
@@ -1261,12 +1264,12 @@ const styleAccepts = (style: EditStyle, t: TransitionType): boolean =>
 const directedMove = (
   suited: readonly PhotoMove[],
   roomy: boolean,
-  wide: boolean,
+  along: PhotoMove | undefined,
   prev: PhotoMove | undefined,
+  prev2: PhotoMove | undefined,
   lastPan: PhotoMove | undefined,
   lastZoom: PhotoMove | undefined,
 ): PhotoMove => {
-  const sideways = suited.filter((m) => m === 'left' || m === 'right')
   const pans = suited.filter((m) => m !== 'in' && m !== 'out')
   // Neighbouring pans carry on the same way; after a push the camera may turn round.
   const pan = (from: readonly PhotoMove[]): PhotoMove | undefined =>
@@ -1276,8 +1279,8 @@ const directedMove = (
         : (from.find((m) => m !== lastPan) ?? lastPan)
       : from[0]
   // The canvas cannot hold the subject: travel along it instead of cropping an end off.
-  const along = wide ? pan(sideways) : undefined
-  if (along) return along
+  // Two in a row are a move, a third is a conveyor belt.
+  if (along && !(prev === along && prev2 === along)) return along
   const next = roomy && (prev === 'in' || prev === 'out') ? pan(pans) : undefined
   return next ?? (lastZoom === 'in' ? 'out' : 'in')
 }
@@ -1429,8 +1432,10 @@ function moveShots(
         move = directedMove(
           suited,
           size.w > 1080 * 1.15 && c !== hero,
-          wide,
+          // Ends on the side the subject's focus is on, never on its tail.
+          wide && f?.box ? (f.x >= f.box.x + f.box.w / 2 ? 'right' : 'left') : undefined,
           prev,
+          prev2,
           lastPan,
           lastZoom,
         )
@@ -1528,7 +1533,7 @@ function addHits(
     if (e) {
       const at = Math.round(e.overlap / 2)
       // Bright enough to feel, never a blank white frame.
-      if (refs.flash) fx(drop, refs.flash, at, 220_000, 0.45)
+      if (refs.flash) fx(drop, refs.flash, at, 220_000, 0.35)
       if (refs.shake) fx(drop, refs.shake, at, 450_000, 0.6)
     }
   }
