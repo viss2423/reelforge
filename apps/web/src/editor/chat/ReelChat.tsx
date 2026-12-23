@@ -460,7 +460,7 @@ export function ReelChat() {
   // Opening a photo edit shouldn't load a multi-GB model. Warm it as typing starts.
   const composing = q.length > 0
   useEffect(() => {
-    if (llm && composing) void api.warmAi()
+    if (llm && composing) void api.warmAi(false, true)
   }, [llm, composing])
   // The box grows with the message, up to five lines.
   useLayoutEffect(() => {

@@ -18,6 +18,7 @@ import {
   type EditStep,
   type StepName,
 } from '@reelforge/core'
+import { systemPrompt } from '../llm/port.ts'
 import type { LlmPort } from '../llm/types.ts'
 
 export interface DirectorInput {
@@ -210,6 +211,21 @@ const EXAMPLES = [
 ].join('\n\n')
 
 export const DIRECTOR_SYSTEM = `${SYSTEM}\n\n${EXAMPLES}`
+
+/**
+ * Has the model read the director's instructions ahead of the first message. They are the same
+ * every time and by far the longest part of a request, so the model keeps them (its prompt
+ * cache) and the first answer starts as fast as the later ones. One token when it has them.
+ */
+export const warmDirector = async (llm: LlmPort, signal?: AbortSignal): Promise<void> => {
+  const system = systemPrompt({ system: DIRECTOR_SYSTEM, schema: DIRECTOR_SCHEMA })
+  await llm.complete({
+    ...(system ? { system } : {}),
+    prompt: '',
+    maxTokens: 1,
+    ...(signal ? { signal } : {}),
+  })
+}
 
 export const directorPrompt = (i: DirectorInput): string =>
   [

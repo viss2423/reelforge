@@ -252,11 +252,11 @@ export class ApiClient {
   }
   /**
    * Loads the host's local AI model ahead of use, and the speech model when there is footage
-   * to listen to (best effort: failures are ignored).
+   * to listen to (best effort: failures are ignored). `chat`: about to send a message.
    */
-  async warmAi(speech = false): Promise<void> {
+  async warmAi(speech = false, chat = false): Promise<void> {
     try {
-      await this.request('POST', '/api/ai/warm', { body: { speech } })
+      await this.request('POST', '/api/ai/warm', { body: { speech, chat } })
     } catch {
       // Optional: the first AI request loads the model anyway.
     }
