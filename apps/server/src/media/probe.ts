@@ -25,6 +25,8 @@ export interface MediaInfo {
   codedHeight?: number
   /** Clockwise display rotation in degrees: 0, 90, 180 or 270. */
   rotation: number
+  /** The display matrix also mirrors the picture (not only a rotation). */
+  mirrored?: boolean
   fps?: number
   /** Average frame rate as an exact rational ("30000/1001"). */
   fpsRational?: string
@@ -69,7 +71,7 @@ interface ProbeStream {
   sample_rate?: string
   disposition?: Record<string, number>
   tags?: Record<string, string>
-  side_data_list?: Array<{ side_data_type?: string; rotation?: number }>
+  side_data_list?: Array<{ side_data_type?: string; rotation?: number; displaymatrix?: string }>
 }
 
 export interface ProbeJson {
@@ -113,6 +115,18 @@ export const streamRotation = (s: ProbeStream): number => {
   const deg = matrix ? -matrix.rotation! : Number(s.tags?.rotate ?? 0)
   const snapped = Math.round((Number.isFinite(deg) ? deg : 0) / 90) * 90
   return ((snapped % 360) + 360) % 360
+}
+
+/** True when the display matrix flips the picture: its 2×2 part has a negative determinant. */
+const isMirrored = (s: ProbeStream): boolean => {
+  const text = s.side_data_list?.find((d) => typeof d.displaymatrix === 'string')?.displaymatrix
+  // ffprobe prints three "00000000:  a  b  u" rows.
+  const [r0, r1] = (text ?? '')
+    .split('\n')
+    .filter((l) => l.includes(':'))
+    .map((l) => l.slice(l.indexOf(':') + 1).trim().split(/\s+/).map(Number))
+  if (!r0 || !r1) return false
+  return r0[0]! * r1[1]! - r0[1]! * r1[0]! < 0
 }
 
 const hdrOf = (transfer: string | undefined): HdrKind | undefined =>
@@ -167,6 +181,7 @@ export const parseProbe = (json: ProbeJson, mime = ''): MediaInfo => {
       videoCodec: video.codec_name,
       pixFmt: video.pix_fmt,
     })
+    if (isMirrored(video)) info.mirrored = true
     const depth = bitDepthOf(video)
     if (depth !== undefined) info.bitDepth = depth
     if (video.color_transfer) info.colorTransfer = video.color_transfer

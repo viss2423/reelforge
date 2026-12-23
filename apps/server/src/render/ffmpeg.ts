@@ -224,3 +224,23 @@ export function parseLoudnorm(
   }
   return Object.values(m).every(Number.isFinite) ? m : undefined
 }
+
+/**
+ * Loudness from the summary `ebur128=peak=true` prints when it ends. Undefined when absent or
+ * not finite (digital silence has a true peak of "-inf"). `offset` only matters to loudnorm's
+ * dynamic mode, which this measurement is not used for.
+ */
+export function parseEbur128(
+  stderr: string,
+): { I: number; TP: number; LRA: number; thresh: number; offset: number } | undefined {
+  const summary = stderr.slice(Math.max(0, stderr.lastIndexOf('Summary:')))
+  const field = (re: RegExp): number => Number(re.exec(summary)?.[1] ?? Number.NaN)
+  const m = {
+    I: field(/\bI:\s*(\S+) LUFS/),
+    TP: field(/\bPeak:\s*(\S+) dBFS/),
+    LRA: field(/\bLRA:\s*(\S+) LU\b/),
+    thresh: field(/\bThreshold:\s*(\S+) LUFS/),
+    offset: 0,
+  }
+  return Object.values(m).every(Number.isFinite) ? m : undefined
+}
