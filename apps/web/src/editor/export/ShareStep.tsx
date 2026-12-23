@@ -20,6 +20,7 @@ import { editorStore } from '@/state/editorStore.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { renderCover, sameCover, useCoverRender } from '../cover/cover.ts'
 import { useLlmInstalled, copyText } from '../panels/ai/AiAssistant.tsx'
+import { mainMediaClips } from '../panels/model/draft.ts'
 import { startCopywriter, useCopyResult } from '../panels/ai/llmtools.ts'
 import { useAiTask } from '../panels/ai/tasks.ts'
 import { useAutoEditSession } from '../panels/ai/autoedit/session.ts'
@@ -142,7 +143,7 @@ function SoundRow() {
       <Music size={18} className="shrink-0 text-muted" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-small text-muted">In Instagram, tap Add audio and search for</span>
-        <span className="truncate font-medium text-fg">{sound}</span>
+        <span className="font-medium text-fg [overflow-wrap:anywhere]">{sound}</span>
       </span>
       <Button
         size="sm"
@@ -299,12 +300,16 @@ export function ShareStep({
   projectName: string
   onClose: () => void
 }) {
+  const poster = useEditor((s) => {
+    const first = s.project ? mainMediaClips(s.project)[0] : undefined
+    return first && api.posterUrl(first.assetId)
+  })
   const lines = exportCredits(job.result)
   const credits = creditsCaption(lines)
   return (
     <div className="flex flex-col gap-4" data-testid="export-done">
       <div className="flex justify-center">
-        <ExportPlayer job={job} className="max-h-[38vh] w-auto" />
+        <ExportPlayer job={job} poster={poster} className="h-[44dvh]" />
       </div>
       <FileActions job={job} projectName={projectName} credits={credits} />
       <section aria-label="Post kit" className="flex flex-col gap-2" data-testid="share-kit">
@@ -320,9 +325,6 @@ export function ShareStep({
           caption in Instagram before posting.
         </p>
       )}
-      <Button variant="ghost" onClick={onClose} data-testid="export-back-to-edit">
-        Back to edit
-      </Button>
     </div>
   )
 }

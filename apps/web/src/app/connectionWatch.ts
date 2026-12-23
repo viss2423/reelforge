@@ -11,6 +11,7 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 import { api, events, type SocketState } from '@/api/index.ts'
 import { toast } from '@/components/Toast.tsx'
+import { setNotice } from './notice.ts'
 
 export const CHECK_PATH = '/connection'
 const AFTER_PAIR_KEY = 'rf.checkAfterPair'
@@ -115,9 +116,8 @@ export function ConnectionWatch() {
       const report = await runConnectionCheck(browserCheckEnv(), { pings: 3 })
       const problems = blockingProblems(report.results)
       if (ctrl.signal.aborted || problems.length === 0 || location.pathname === CHECK_PATH) return
-      toast('This device is not fully set up', {
-        tone: 'error',
-        duration: 0,
+      setNotice({
+        title: 'This device is not fully set up',
         description: problems[0]!.summary,
         action: { label: 'Fix', onClick: open },
       })
