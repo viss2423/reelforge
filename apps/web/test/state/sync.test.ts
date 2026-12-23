@@ -1,4 +1,4 @@
-import { sec, type Project } from '@reelforge/core'
+import { insertTextClip, sec, type Project } from '@reelforge/core'
 import { produce } from 'immer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, RevisionConflict, type ApiClient } from '@/api/client.ts'
@@ -407,6 +407,145 @@ describe('offline tolerance', () => {
     expect(s().project?.name).toBe('recovered')
     await vi.runAllTimersAsync()
     expect(host.project.name).toBe('recovered')
+  })
+
+  /** An added clip: applying the same patches twice would show it twice. */
+  const addText = (text: string) =>
+    s().dispatch('Add text', (d) => {
+      insertTextClip(d, { at: 0, text })
+    })
+  const texts = (p: Project | null | undefined) =>
+    p?.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === 'text' ? [c.text] : [])))
+
+  it('a save whose answer got lost is not applied a second time', async () => {
+    start()
+    const real = host.api.saveProject.getMockImplementation()!
+    host.api.saveProject.mockImplementationOnce(async (...args) => {
+      await real(...args)
+      throw new ApiError(0, 'connection lost')
+    })
+    addText('once')
+    await vi.advanceTimersByTimeAsync(600)
+    addText('meanwhile')
+    await vi.runAllTimersAsync()
+    expect(texts(s().project)).toEqual(['once', 'meanwhile'])
+    expect(texts(host.project)).toEqual(['once', 'meanwhile'])
+  })
+
+  it('nor when another device edited in between', async () => {
+    start()
+    const real = host.api.saveProject.getMockImplementation()!
+    host.api.saveProject.mockImplementationOnce(async (...args) => {
+      await real(...args)
+      host.remoteEdit((d) => {
+        d.name = 'theirs'
+      })
+      throw new ApiError(0, 'connection lost')
+    })
+    addText('once')
+    await vi.runAllTimersAsync()
+    expect(texts(host.project)).toEqual(['once'])
+    expect(host.project.name).toBe('theirs')
+  })
+
+  /** The phone is put away while a save is under way, and the app is closed there. */
+  const closeMidSave = async () => {
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' as const })
+    sync = createProjectSync({
+      store,
+      api: host.api,
+      deviceId: DEVICE,
+      drafts,
+      win: win as unknown as Window,
+      doc: doc as unknown as Document,
+    })
+    host.hold()
+    addText('last words')
+    await vi.advanceTimersByTimeAsync(600)
+    expect(host.saves).toHaveLength(1)
+    Object.assign(doc, { visibilityState: 'hidden' })
+    doc.dispatchEvent(new Event('visibilitychange'))
+    // Closed: nothing of this session runs any more.
+    const sent = host.saves[0]!.project
+    store = createEditorStore()
+    return sent
+  }
+
+  it('an edit in a save that never arrived survives closing the app', async () => {
+    await closeMidSave()
+    s().load(host.project)
+    start()
+    await expect(sync.recoverDraft()).resolves.toBe(true)
+    await vi.runAllTimersAsync()
+    expect(texts(host.project)).toEqual(['last words'])
+  })
+
+  it('an edit in a save that did arrive is not there twice after reopening', async () => {
+    const sent = await closeMidSave()
+    host.project = { ...sent, revision: 2, updatedAt: '2026-02-02T00:00:00.000Z' }
+    s().load(host.project)
+    start()
+    await expect(sync.recoverDraft()).resolves.toBe(false)
+    await vi.runAllTimersAsync()
+    expect(texts(s().project)).toEqual(['last words'])
+    expect(drafts.map.has('p1')).toBe(false)
+  })
+
+  it('nor when that save lands only after reopening', async () => {
+    const sent = await closeMidSave()
+    s().load(host.project)
+    start()
+    const late = { ...sent, revision: 2, updatedAt: '2026-02-02T00:00:00.000Z' }
+    await expect(sync.recoverDraft()).resolves.toBe(true)
+    host.project = late
+    await vi.runAllTimersAsync()
+    expect(texts(s().project)).toEqual(['last words'])
+    expect(texts(host.project)).toEqual(['last words'])
+  })
+
+  it('nor when the app closed as that save left, whatever the edit was', async () => {
+    s().dispatch('Add texts', (d) => {
+      for (const [i, text] of ['one', 'two', 'three'].entries())
+        insertTextClip(d, { at: i * 10_000_000, text })
+    })
+    host.project = { ...s().project!, revision: 1 }
+    s().load(host.project)
+    start()
+    s().dispatch('Delete', (d) => {
+      const track = d.tracks.find((t) => t.clips.some((c) => c.type === 'text'))!
+      track.clips.splice(0, 1)
+    })
+    // The last thing the phone managed to write; the save itself gets through.
+    const written = structuredClone(drafts.map.get('p1')!)
+    await vi.advanceTimersByTimeAsync(600)
+    sync.dispose()
+    expect(texts(host.project)).toEqual(['two', 'three'])
+    drafts.map.set('p1', written)
+    store = createEditorStore()
+    s().load(host.project)
+    start()
+    await expect(sync.recoverDraft()).resolves.toBe(false)
+    await vi.runAllTimersAsync()
+    expect(texts(host.project)).toEqual(['two', 'three'])
+  })
+
+  it('nor is an edit lost when the page goes without being hidden first', async () => {
+    for (const waited of [600, 100]) {
+      // Killed with the save under way, or before it had even started.
+      s().load(host.project)
+      drafts.map.clear()
+      host.saves.length = 0
+      start()
+      host.hold()
+      addText(`after ${waited}`)
+      await vi.advanceTimersByTimeAsync(waited)
+      expect(host.saves).toHaveLength(waited > 500 ? 1 : 0)
+      const before = drafts.map.get('p1')!.patches.length
+      expect(before).toBeGreaterThan(0)
+      addText('and one more')
+      expect(drafts.map.get('p1')!.patches.length).toBeGreaterThan(before)
+      sync.dispose()
+    }
   })
 
   it('recoverDraft is a no-op without a draft', async () => {

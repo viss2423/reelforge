@@ -609,7 +609,7 @@ function Steps({ step, clips, onStep }: { step: Step; clips: number; onStep: (s:
               disabled={it.n === 2 && clips === 0}
               onClick={() => onStep(it.n)}
               className={cn(
-                'flex h-10 flex-1 items-center gap-2 rounded-lg pr-3 pl-1.5 text-small font-medium transition-colors duration-150 disabled:opacity-50',
+                'flex h-11 flex-1 items-center gap-2 rounded-lg pr-3 pl-1.5 text-small font-medium transition-colors duration-150 disabled:opacity-50',
                 current ? 'bg-surface-2 text-fg' : 'text-muted hover:text-fg',
               )}
             >
