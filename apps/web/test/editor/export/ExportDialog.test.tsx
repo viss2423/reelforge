@@ -53,12 +53,14 @@ it('shows the export that is running, and its result when it finishes', async ()
 
 it('starts no second export when the job list was not loaded yet', async () => {
   // The list never answers; the question asked before starting does.
-  vi.spyOn(api, 'jobs').mockImplementation((filter) =>
-    filter?.active ? Promise.resolve([job()]) : new Promise(() => undefined),
-  )
+  const jobs = vi
+    .spyOn(api, 'jobs')
+    .mockImplementation((filter) =>
+      filter?.active ? Promise.resolve([job()]) : new Promise(() => undefined),
+    )
   const qc = open()
   fireEvent.click(await screen.findByTestId('export-start'))
-  await waitFor(() => expect(api.jobs).toHaveBeenCalledWith({ projectId: 'p1', active: true }))
+  await waitFor(() => expect(jobs).toHaveBeenCalledWith({ projectId: 'p1', active: true }))
   await waitFor(() => expect(screen.queryByTestId('export-start')).toBeNull())
   expect(start).not.toHaveBeenCalled()
   qc.clear()
