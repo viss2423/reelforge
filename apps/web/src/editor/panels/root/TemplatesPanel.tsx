@@ -130,10 +130,11 @@ export function TemplatesPanel() {
       toast('Add your clips first', { description: 'Templates fill their slots with your media.' })
       return
     }
-    const ok = edit(`Template: ${entry.template.name}`, (d) =>
-      applyTemplateInPlace(d, entry, m, packs?.manifests ?? [], editorStore.getState().assets),
-    )
-    if (ok !== undefined) {
+    const done = edit(`Template: ${entry.template.name}`, (d) => {
+      applyTemplateInPlace(d, entry, m, packs?.manifests ?? [], editorStore.getState().assets)
+      return true
+    })
+    if (done) {
       setPicked(null)
       toast.success(`Applied ${entry.template.name}`)
     }

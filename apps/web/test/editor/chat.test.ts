@@ -23,6 +23,7 @@ import {
   type ChatHost,
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
+import { idbClear, idbGet } from '@/lib/idb.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import type { JobInput } from '@/editor/panels/ai/jobs.ts'
 import { makeAsset } from '../fixtures.ts'
@@ -107,6 +108,75 @@ describe('reel chat', () => {
     expect(stored).toHaveLength(1)
     expect(stored[0]!.map((m) => m.id)).toEqual(chatStore.getState().messages.map((m) => m.id))
     expect(stored[0]![1]).toMatchObject({ id: said[1]!.id, undone: true })
+  })
+
+  /** The app closed and opened again: only what is stored on the device is left. */
+  const reopen = async (d: ChatDeps) => {
+    const id = store.getState().project!.id
+    resetChatForTests()
+    await loadChat(id, d)
+  }
+
+  it('keeps what was said offline when the app is closed, and stores it once back', async () => {
+    let away = true
+    const offline = () => {
+      if (away) throw new ApiError(0, 'offline')
+    }
+    const host: ChatHost = {
+      load: async (p) => (offline(), deps.host.load(p)),
+      append: async (p, m) => (offline(), deps.host.append(p, m)),
+      patch: async (p, id, x) => (offline(), deps.host.patch(p, id, x)),
+    }
+    await sendChat('make it brighter', { llm: false }, { ...deps, host })
+    await sendChat('make it 1:1', { llm: false }, { ...deps, host })
+    const said = chatStore.getState().messages
+    undoTurn(said[3]!.id, { ...deps, host })
+    await vi.waitFor(async () =>
+      expect(
+        (await idbGet<ChatMessage[]>('drafts', `chat:${store.getState().project!.id}`))?.[3]
+          ?.undone,
+      ).toBe(true),
+    )
+
+    // Unpairing the phone clears what it kept of the host, not what the host never got.
+    await idbClear('cache')
+    // Still away: the conversation is there to read.
+    await reopen({ ...deps, host })
+    expect(chatStore.getState().messages.map((m) => m.id)).toEqual(said.map((m) => m.id))
+
+    away = false
+    await reopen({ ...deps, host })
+    expect(chatStore.getState().messages.map((m) => m.id)).toEqual(said.map((m) => m.id))
+    expect(saved.map((m) => [m.id, !!m.undone])).toEqual(said.map((m, i) => [m.id, i === 3]))
+
+    // Nothing is left to send a second time.
+    await reopen({ ...deps, host })
+    expect(saved).toHaveLength(4)
+  })
+
+  it.each([true, false])(
+    'keeps a message sent while the history loads (it loads: %s)',
+    async (ok) => {
+      const history = Promise.withResolvers<ChatMessage[]>()
+      const host: ChatHost = { ...deps.host, load: () => history.promise }
+      const loading = loadChat(store.getState().project!.id, { ...deps, host })
+      await sendChat('make it brighter', { llm: false }, { ...deps, host })
+      if (ok) history.resolve([])
+      else history.reject(new ApiError(0, 'offline'))
+      await loading
+      expect(chatStore.getState().messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    },
+  )
+
+  it('keeps the request when the app is closed before the reply', async () => {
+    const never: ChatHost = { ...deps.host, append: () => new Promise(() => undefined) }
+    void sendChat('make it brighter', { llm: false }, { ...deps, host: never })
+    await vi.waitFor(() => expect(chatStore.getState().busy?.saving).toBe(true))
+    await vi.waitFor(async () =>
+      expect(await idbGet('drafts', `chat:${store.getState().project!.id}`)).toHaveLength(2),
+    )
+    await reopen(deps)
+    expect(saved.map((m) => m.role)).toEqual(['user', 'assistant'])
   })
 
   it('"make it more cinematic" applies a look as ONE undo step and lists the changes', async () => {

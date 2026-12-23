@@ -24,7 +24,12 @@ import {
 } from '@/editor/panels/ai/autoedit/session.ts'
 import { pickStyle, trendBoosts, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import type { FlowContext } from '@/editor/panels/ai/flows.ts'
-import type { JobApi, JobDeps, JobInput } from '@/editor/panels/ai/jobs.ts'
+import {
+  JobFailedError,
+  type JobApi,
+  type JobDeps,
+  type JobInput,
+} from '@/editor/panels/ai/jobs.ts'
 import {
   copyResults,
   insertHookText,
@@ -34,6 +39,7 @@ import {
 } from '@/editor/panels/ai/llmtools.ts'
 import { readCopy, readEmphasis, readHighlights } from '@/editor/panels/ai/results.ts'
 import { createAiTasks, type AiTasks } from '@/editor/panels/ai/tasks.ts'
+import { toast } from '@/components/Toast.tsx'
 import { createEditorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { flushMicrotasks, makeAsset, makeProject, videoClip } from '../../fixtures.ts'
 import { makeJob, packsFixture, richStore } from './helpers.ts'
@@ -551,6 +557,68 @@ describe('Auto edit flow', () => {
     )
     expect(result.notes).toContain('music library unavailable')
     expect(mainOf(project())).toHaveLength(2)
+  })
+
+  it('edits on without the speech of a clip the host could not transcribe, and says so', async () => {
+    const { api } = host.deps
+    host.deps.api = {
+      ...api,
+      createJob: async (input) => {
+        const job = await api.createJob(input)
+        return input.kind === 'transcribe' && input.assetId === 'a2'
+          ? { ...job, status: 'failed', error: 'no whisper model installed — run `pnpm bootstrap`' }
+          : job
+      },
+    }
+    const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
+    const { startAutoEdit } = await import('@/editor/panels/ai/autoedit/session.ts')
+    startAutoEdit({ target: 30, vibe: 'natural', language: 'en', llm: false }, {}, tasks)
+    await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull())
+    expect(store.getState().history.undoLabel).toBe('Auto edit')
+    expect(new Set(mainOf(project()).map((c) => c.type === 'video' && c.assetId))).toEqual(
+      new Set(['a1', 'a2']),
+    )
+    // The clip that could be read keeps its captions.
+    expect(project().captions?.words.length).toBeGreaterThan(0)
+    await vi.waitFor(() =>
+      expect(vi.mocked(toast)).toHaveBeenLastCalledWith(
+        expect.stringContaining('speech in 1 of 2 videos could not be read, so no captions there'),
+        expect.anything(),
+      ),
+    )
+    expect(tasks.store.getState().tasks.autoedit).toBeUndefined()
+  })
+
+  it('edits when no speech, shots or beats can be read at all', async () => {
+    const { api } = host.deps
+    host.deps.api = {
+      ...api,
+      createJob: async (input) => {
+        const job = await api.createJob(input)
+        return ['transcribe', 'scenes', 'beats'].includes(input.kind)
+          ? { ...job, status: 'failed', error: 'x is not installed — run `pnpm bootstrap`' }
+          : job
+      },
+    }
+    const { result } = await autoEdit(ctx(), {
+      target: 30,
+      vibe: 'natural',
+      language: 'en',
+      llm: false,
+    })
+    expect(result.notes).toContain('speech could not be read, so no captions')
+    expect(store.getState().history.undoLabel).toBe('Auto edit')
+  })
+
+  it('never tells the person on the phone to run a command', () => {
+    const said = (error: string) => new JobFailedError(makeJob({ status: 'failed', error })).message
+    expect(said('no whisper model installed — run `pnpm bootstrap`')).toBe(
+      'No whisper model installed on the computer that runs ReelForge',
+    )
+    expect(
+      said('The local AI model is not installed — run `pnpm bootstrap` on the host computer'),
+    ).toBe('The local AI model is not installed on the computer that runs ReelForge')
+    expect(said('ffmpeg exited with code 1')).toBe('ffmpeg exited with code 1')
   })
 
   it('refuses an empty timeline', async () => {
