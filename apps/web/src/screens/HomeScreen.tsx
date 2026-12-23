@@ -16,9 +16,10 @@ import {
   ArrowDownWideNarrow,
   type LucideIcon,
 } from 'lucide-react'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { memo, useRef, lazy, Suspense, useEffect, useState, useMemo } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
-import { useProjects } from '@/api/queries.ts'
+import { prefetchAssets, useProjects } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
@@ -64,7 +65,8 @@ const loadSheet = () => import('./home/AutoEditSheet.tsx')
 const AutoEditSheet = lazy(async () => ({ default: (await loadSheet()).AutoEditSheet }))
 
 /** What the next tap needs, fetched once this screen is done: it then opens at once. */
-const fetchAhead = () => {
+const fetchAhead = (qc: QueryClient) => {
+  void prefetchAssets(qc)
   void loadSheet().catch(() => undefined)
   void import('@/editor/EditorScreen.tsx').catch(() => undefined)
 }
@@ -77,6 +79,7 @@ const VIEW_BUTTON =
 /** Home: make a reel with the AI or yourself, quick tools, recent projects, templates. */
 export function HomeScreen() {
   const projects = useProjects()
+  const qc = useQueryClient()
   const { start, pending } = useStartProject()
   const [showAll, setShowAll] = useState(false)
   const searchButton = useRef<HTMLButtonElement>(null)
@@ -106,9 +109,9 @@ export function HomeScreen() {
   const { song, recording } = (useLocation().state as AutoEditPrefill | null) ?? {}
 
   useEffect(() => {
-    const t = setTimeout(fetchAhead, 1500)
+    const t = setTimeout(() => fetchAhead(qc), 1500)
     return () => clearTimeout(t)
-  }, [])
+  }, [qc])
 
   const sorted = useMemo(
     () => projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? [],
@@ -353,7 +356,7 @@ export function HomeScreen() {
             </li>
           ))}
         </ul>
-      ) : projects.isError ? (
+      ) : projects.isError && !projects.data ? (
         <EmptyState
           tone="danger"
           icon={<CloudOff />}

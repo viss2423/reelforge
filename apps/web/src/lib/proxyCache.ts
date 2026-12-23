@@ -30,6 +30,8 @@ export interface ProxyCacheOptions {
   saveData?: () => boolean
 }
 
+/** Cache Storage bucket of the service worker. */
+export const PROXY_CACHE = 'rf-proxies'
 export const PROXY_CACHE_MAX_BYTES = 96 * 1024 * 1024
 const WAIT_AHEAD = 2 * 1024 * 1024
 const WAIT_TIMEOUT_MS = 20_000
@@ -46,6 +48,7 @@ interface Download {
   failed: boolean
   waiters: Set<() => void>
   finished: Promise<void>
+  ctl: AbortController
 }
 
 /** Inclusive byte range of a `Range: bytes=a-b` header (explicit end only), else undefined. */
@@ -125,6 +128,11 @@ export class ProxyCache {
     return this.#o.fetch(request)
   }
 
+  /** Gives up running downloads: nothing of them is stored. */
+  stop(): void {
+    for (const dl of this.#downloads.values()) dl.ctl.abort()
+  }
+
   #start(url: string, request: Request): Download | undefined {
     const dl: Download = {
       chunks: [],
@@ -135,6 +143,7 @@ export class ProxyCache {
       failed: false,
       waiters: new Set(),
       finished: Promise.resolve(),
+      ctl: new AbortController(),
     }
     const wake = (): void => {
       for (const w of dl.waiters) w()
@@ -152,6 +161,7 @@ export class ProxyCache {
       try {
         const res = await this.#o.fetch(url, {
           credentials: request.credentials,
+          signal: dl.ctl.signal,
           // background fill: let the page's own requests go first
           priority: 'low',
         } as RequestInit)
@@ -175,6 +185,7 @@ export class ProxyCache {
           fail()
           return
         }
+        dl.ctl.signal.throwIfAborted()
         dl.done = true
         wake()
         const blob = new Blob(dl.chunks as BlobPart[], { type: dl.type })

@@ -14,6 +14,8 @@ import {
 import { ApiError, type CreateProjectInput } from './client.ts'
 import { onServedBuild } from '@/app/updates.ts'
 import { api } from './index.ts'
+import { requestProject } from './projectCopy.ts'
+import { yieldBackground } from '@/app/background.ts'
 import { undoVote, withVote } from '@/lib/trends.ts'
 import type { Trends, TrendSettings, TrendVote } from './schemas.ts'
 
@@ -93,7 +95,14 @@ export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
 
 /** After a reconnect we may have missed events: refetch everything event-driven. */
 export const refetchAfterReconnect = (qc: QueryClient): void => {
+  // Reads still waiting on the connection that died go out again on the new one.
+  api.renewConnections()
   for (const key of [qk.jobs, qk.assets, qk.projects]) void qc.invalidateQueries({ queryKey: key })
+  // And whatever could not be loaded while the host was out of reach.
+  void qc.refetchQueries({
+    type: 'active',
+    predicate: (q) => q.state.status === 'error' && q.state.fetchStatus === 'idle',
+  })
 }
 
 /* ------------------------------------------------------------------ queries */
@@ -105,8 +114,12 @@ export const useHealth = () =>
     staleTime: 5 * 60_000,
   })
 
-export const useProjects = () =>
-  useQuery({ queryKey: qk.projects, queryFn: ({ signal }) => api.projects(signal) })
+const projectsOptions = {
+  queryKey: qk.projects,
+  queryFn: ({ signal }: { signal: AbortSignal }) => api.projects(signal),
+}
+
+export const useProjects = () => useQuery(projectsOptions)
 
 const assetListOptions = {
   queryKey: qk.assets,
@@ -114,13 +127,31 @@ const assetListOptions = {
   staleTime: Number.POSITIVE_INFINITY,
 }
 
-/** Start fetching clip metadata alongside the editor chunk, only on an actual open. */
+/** Clip metadata, unless it is here already (the socket keeps it current). */
+export const prefetchAssets = (qc: QueryClient): Promise<void> => qc.prefetchQuery(assetListOptions)
+
+/** Start fetching the project and clip metadata alongside the editor chunk, on an actual open. */
 export function usePrepareEditor() {
   const qc = useQueryClient()
-  return () => {
-    void qc.prefetchQuery(assetListOptions)
+  return (projectId?: string) => {
+    yieldBackground()
+    if (projectId) requestProject(projectId)
+    void prefetchAssets(qc)
     void import('@/editor/EditorScreen.tsx').catch(() => undefined)
   }
+}
+
+/**
+ * What the first screen needs, asked for while its code is still loading: on a slow link the
+ * two would otherwise wait for each other.
+ */
+export const prefetchRoute = (qc: QueryClient, pathname: string): void => {
+  const project = /^\/p\/([^/]+)$/.exec(pathname)?.[1]
+  if (project) {
+    requestProject(decodeURIComponent(project))
+    void prefetchAssets(qc)
+    void qc.prefetchQuery(packsOptions)
+  } else if (pathname === '/') void qc.prefetchQuery(projectsOptions)
 }
 
 /** Assets are event-driven; never consider them stale on their own. */
@@ -152,12 +183,13 @@ export const isActiveJob = (j: Job): boolean => j.status === 'queued' || j.statu
 export const selectExports = (jobs: Job[]): Job[] =>
   jobs.filter((j) => j.kind === 'export').sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
-export const usePacks = () =>
-  useQuery({
-    queryKey: qk.packs,
-    queryFn: ({ signal }) => api.packs(signal),
-    staleTime: 10 * 60_000,
-  })
+const packsOptions = {
+  queryKey: qk.packs,
+  queryFn: ({ signal }: { signal: AbortSignal }) => api.packs(signal),
+  staleTime: 10 * 60_000,
+}
+
+export const usePacks = () => useQuery(packsOptions)
 
 /** Trending Now (optionally one region / one niche); every variant refreshes together. */
 export const useTrends = (opts: { region?: string; niche?: string } = {}) =>
