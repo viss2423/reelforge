@@ -18,10 +18,16 @@ import {
   beatEnergy,
   distinctSources,
   hashSeed,
+  HOOK_MIN,
+  HOOK_WINDOW,
+  isGenerated,
   keepToPicture,
   meetGoal,
   OpError,
   reelLength,
+  textsIn,
+  textSpans,
+  type AudioClip,
   type EditStyleId,
   type Asset,
   type AutoEditPlan,
@@ -30,6 +36,7 @@ import {
   type MusicMood,
   type Project,
   type Sighting,
+  type Track,
   type Us,
   type Word,
   withEverySource,
@@ -929,23 +936,83 @@ export const applyAutoEdit = (
     return stats
   })
 
-/** Plans then applies the first variant if the timeline used for analysis is still current. */
+/** How the reel was changed while an Auto edit was being planned for it. */
+type Meanwhile = 'same' | 'over' | 'other clips' | 'reworked'
+
+/**
+ * What the change means for the plan. Texts, stickers and other layers over the pictures are
+ * kept by any Auto edit ('over'). Clips added or taken out and another song need a plan of
+ * the reel as it now is ('other clips'). Anything done to the clips or the song (order, length,
+ * colours…) or taking the song off, a new edit would undo ('reworked').
+ */
+export const changedMeanwhile = (was: Project, now: Project): Meanwhile => {
+  if (was.tracks === now.tracks) return 'same'
+  const lanes = (p: Project, kind: Track['kind']) => p.tracks.filter((t) => t.kind === kind)
+  const same = (kind: Track['kind']): boolean => {
+    const [a, b] = [lanes(was, kind), lanes(now, kind)]
+    return a.length === b.length && a.every((t, i) => t === b[i])
+  }
+  // One title asked for in the chat keeps its words; the hook takes the place of any other
+  // text over the opening (core `placeHookText`).
+  const known = new Set(textSpans(was).map((s) => s.clip))
+  const opening = textsIn(now, 0, HOOK_MIN).filter((s) => !isGenerated(s.clip, 'autoedit'))
+  const title = opening.find((s) => s.start < HOOK_WINDOW && isGenerated(s.clip, 'chat'))
+  if (opening.some((s) => s !== title && !known.has(s.clip))) return 'reworked'
+  if (same('main') && same('audio')) return 'over'
+  const [songs, played] = [musicClips(was), musicClips(now)]
+  if (songs.length && !played.length) return 'reworked'
+  // Its end follows the picture by itself: that alone does not count either.
+  const sound = (c: AudioClip) =>
+    JSON.stringify({ ...c, duration: 0, audio: { ...c.audio, fadeOut: 0 } })
+  if (
+    songs.some((s) =>
+      played.some((c) => c.id === s.id && c.assetId === s.assetId && sound(c) !== sound(s)),
+    )
+  )
+    return 'reworked'
+  // Taking a clip out moves the ones after it: that alone does not count.
+  const cuts = (p: Project) =>
+    mainMediaClips(p).map((c) => [c.id, JSON.stringify({ ...c, start: 0 })] as const)
+  const [before, after] = [cuts(was), cuts(now)]
+  const [had, has] = [new Map(before), new Map(after)]
+  const stayed = after.filter(([id]) => had.has(id))
+  const untouched =
+    stayed.every(([id, cut]) => had.get(id) === cut) &&
+    before.filter(([id]) => has.has(id)).every(([id], i) => id === stayed[i]![0])
+  // A second copy of a clip would be cut down to one again.
+  const used = new Set(mainMediaClips(was).map((c) => c.assetId))
+  const copied = mainMediaClips(now).some((c) => !had.has(c.id) && used.has(c.assetId))
+  return untouched && !copied && after.length ? 'other clips' : 'reworked'
+}
+
+/** How often a reel that keeps changing is planned anew. */
+const MAX_PLANS = 3
+
+/**
+ * Plans then applies the first variant. A reel edited in the meantime is edited as it now is,
+ * unless that would undo what the creator did (`changedMeanwhile`).
+ */
 export const autoEdit = async (
   ctx: FlowContext,
   o: AutoEditOptions,
   deps: AutoEditDeps = {},
 ): Promise<{ result: AutoEditResult; stats: AutoEditStats }> => {
-  const { id: projectId, tracks } = projectOf(ctx.store)
-  const result = await planAutoEdit(ctx, o, deps)
-  const first = result.variants[0]
-  if (!first) throw new OpError('no_moments', 'No usable moments were found')
-  const stats = ensureSameProject(ctx, projectId, () => {
-    if (projectOf(ctx.store).tracks !== tracks)
-      throw new OpError(
-        'timeline_changed',
-        'The timeline changed while Auto Edit was running. Run it again to use the latest edit.',
-      )
-    return applyAutoEdit(ctx.store, result, first)
-  })
-  return { result, stats }
+  const { id: projectId } = projectOf(ctx.store)
+  for (let plans = 1; ; plans++) {
+    const planned = projectOf(ctx.store)
+    const result = await planAutoEdit(ctx, o, deps)
+    const first = result.variants[0]
+    if (!first) throw new OpError('no_moments', 'No usable moments were found')
+    const stats = ensureSameProject(ctx, projectId, () => {
+      const change = changedMeanwhile(planned, projectOf(ctx.store))
+      if (change === 'other clips' && plans < MAX_PLANS) return undefined
+      if (change === 'other clips' || change === 'reworked')
+        throw new OpError(
+          'timeline_changed',
+          'The timeline changed while Auto Edit was running. Run it again to use the latest edit.',
+        )
+      return applyAutoEdit(ctx.store, result, first)
+    })
+    if (stats) return { result, stats }
+  }
 }
