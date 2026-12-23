@@ -2,7 +2,13 @@
 import { captionPhrases, translatedWords, Word, type Us } from '@reelforge/core'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createAssistJobs } from '../../src/ai/assist/jobs.ts'
-import { DIRECTOR_SCHEMA, type DirectorPlan } from '../../src/ai/assist/director.ts'
+import {
+  direct,
+  DIRECTOR_SCHEMA,
+  warmDirector,
+  type DirectorPlan,
+} from '../../src/ai/assist/director.ts'
+import { systemPrompt } from '../../src/ai/llm/port.ts'
 import { candidateWindows, computeShorts, pickShorts } from '../../src/ai/assist/shorts.ts'
 import {
   parseLines,
@@ -91,6 +97,16 @@ describe('the director (chat plans)', () => {
       /not installed|model/i,
     )
     await expect(run(fakeLlm(() => ({})).llm, { request: 'hi' })).rejects.toThrow(/reel/i)
+  })
+})
+
+describe('reading the instructions ahead', () => {
+  it('sends exactly the system text of a real request, so the model has it already', async () => {
+    const { llm, calls } = fakeLlm(() => ({}))
+    await warmDirector(llm)
+    await direct(llm, { request: 'faster', reel: 'Length 5 s, 2 clips.' })
+    expect(calls[0]).toMatchObject({ maxTokens: 1 })
+    expect(systemPrompt(calls[0]!)).toBe(systemPrompt(calls[1]!))
   })
 })
 
