@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from 'react'
 import { resolveSnap } from '@/components/Sheet.tsx'
+import { useBackCloses } from '@/lib/back.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { useAppHeight } from '@/lib/keyboard.ts'
@@ -119,6 +120,8 @@ export function DockPanel({
     const el = panelRef.current
     if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true })
   }, [])
+
+  useBackCloses(true, onClose)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
