@@ -59,6 +59,8 @@ const PackItemBase = z.object({
   trendScore: z.number().min(0).max(100).default(50),
   tags: z.array(z.string()).default([]),
   thumb: z.string().optional(),
+  /** No longer offered in galleries or automatic picks; projects that use it still resolve it. */
+  retired: z.boolean().optional(),
 })
 
 export const CaptionStylePreset = PackItemBase.extend({ style: CaptionStyle })
@@ -68,6 +70,10 @@ export const TextPreset = PackItemBase.extend({
   animationOut: z.string().optional(),
   animationLoop: z.string().optional(),
   sampleText: z.string().default('Your text'),
+  /** Preferred height on the canvas (centre, px); faces and other text still win. */
+  y: z.number().min(0).max(1920).optional(),
+  /** Made to sit behind the person (`TextClip.behindSubject`). */
+  behindSubject: z.boolean().optional(),
 })
 export const FilterPreset = PackItemBase.extend({
   /** Path to a .cube 3D LUT relative to pack dir. */
