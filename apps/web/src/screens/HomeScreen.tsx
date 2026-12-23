@@ -1,3 +1,4 @@
+import { useMediaQuery } from '@/lib/useMediaQuery.ts'
 import { ClipFrames } from '@/components/ClipFrames.tsx'
 import {
   CloudOff,
@@ -39,6 +40,8 @@ const Templates = memo(TemplateCarousel)
 
 /** Projects shown before "Show all" (one row on wide screens). */
 const PREVIEW = 6
+/** The same on phones: the last one large, then two rows of two. */
+const PHONE_PREVIEW = 5
 const GRID_BASE = 'grid grid-cols-2 gap-x-3 gap-y-5 min-[540px]:grid-cols-3 md:gap-x-4'
 const GRID = GRID_BASE + ' lg:grid-cols-6'
 const VIEW_KEY = 'reelforge.projects.view'
@@ -80,6 +83,7 @@ const VIEW_BUTTON =
 /** Home: make a reel with the AI or yourself, quick tools, recent projects, templates. */
 export function HomeScreen() {
   const projects = useProjects()
+  const phone = useMediaQuery('(max-width: 767px)')
   const qc = useQueryClient()
   const { start, pending } = useStartProject()
   const [showAll, setShowAll] = useState(false)
@@ -127,7 +131,7 @@ export function HomeScreen() {
     ? sorted.filter((p) => p.name.toLocaleLowerCase().includes(term))
     : browsing
       ? sorted
-      : (started.length ? started : sorted).slice(0, PREVIEW)
+      : (started.length ? started : sorted).slice(0, phone ? PHONE_PREVIEW : PREVIEW)
   const shown =
     !browsing || order === 'updated'
       ? matches
@@ -137,10 +141,85 @@ export function HomeScreen() {
 
   const featured = !browsing && !list ? started[0] : undefined
   const rest = featured ? shown.slice(1) : shown
+  const newReel = (
+    <section aria-label="New reel" className="grid w-full grid-cols-2 gap-3">
+      <Button
+        variant="primary"
+        icon={<Plus size={20} aria-hidden />}
+        aria-label="New project"
+        title="Open a blank project in Pro"
+        disabled={pending}
+        className="h-13 rounded-xl! px-1! text-small whitespace-nowrap sm:text-body"
+        onClick={() => {
+          setEditorMode('pro')
+          void start()
+        }}
+      >
+        New project
+      </Button>
+      <Button
+        icon={<Scissors size={17} aria-hidden />}
+        data-testid="auto-edit"
+        aria-label="Auto edit with AI"
+        onClick={openAutoEdit}
+        className="h-13 rounded-xl! px-1! text-small whitespace-nowrap sm:text-body"
+      >
+        Auto edit
+      </Button>
+    </section>
+  )
+  const tools = (
+    <div
+      role="group"
+      aria-label="Quick tools"
+      className="mt-6 grid grid-cols-3 md:mt-4 gap-x-1 gap-y-2 sm:grid-cols-6 lg:mt-5 lg:grid-cols-3"
+    >
+      <FileButton
+        testId="import-media"
+        onFiles={(files) => void start(files)}
+        disabled={pending}
+        className={TOOL}
+      >
+        <Import size={20} strokeWidth={1.7} aria-hidden />
+        Import
+      </FileButton>
+      <button
+        type="button"
+        data-testid="home-library"
+        disabled={pending}
+        onClick={() => setLibrary(true)}
+        className={TOOL}
+      >
+        <FolderOpen size={20} strokeWidth={1.7} aria-hidden />
+        From library
+      </button>
+      {QUICK.map(({ tool, label, icon: Icon }) => (
+        <FileButton
+          key={tool}
+          testId={`quick-${tool}`}
+          label={label}
+          onFiles={(files) => void start(files, tool)}
+          disabled={pending}
+          className={TOOL}
+        >
+          <Icon size={20} strokeWidth={1.7} aria-hidden />
+          {tool === 'silence' ? (
+            <>
+              <span className="sm:hidden">Trim pauses</span>
+              <span className="hidden sm:inline">{label}</span>
+            </>
+          ) : (
+            label
+          )}
+        </FileButton>
+      ))}
+    </div>
+  )
   return (
     <AppFrame
       title="Projects"
       logo
+      dock={phone && newReel}
       actions={
         sorted.length > 0 && (
           <button
@@ -163,76 +242,8 @@ export function HomeScreen() {
       <div className={featured ? 'grid items-center gap-4 lg:grid-cols-[1.25fr_1fr] lg:gap-8' : ''}>
         {featured && <ProjectCard key={featured.id} project={featured} featured />}
         <div className="min-w-0">
-          <section aria-label="New reel" className="grid w-full grid-cols-2 gap-3">
-            <Button
-              variant="primary"
-              icon={<Plus size={20} aria-hidden />}
-              aria-label="New project"
-              title="Open a blank project in Pro"
-              disabled={pending}
-              className="h-13 rounded-xl! px-1! text-small whitespace-nowrap sm:text-body"
-              onClick={() => {
-                setEditorMode('pro')
-                void start()
-              }}
-            >
-              New project
-            </Button>
-            <Button
-              icon={<Scissors size={17} aria-hidden />}
-              data-testid="auto-edit"
-              aria-label="Auto edit with AI"
-              onClick={openAutoEdit}
-              className="h-13 rounded-xl! px-1! text-small whitespace-nowrap sm:text-body"
-            >
-              Auto edit
-            </Button>
-          </section>
-          <div
-            role="group"
-            aria-label="Quick tools"
-            className="mt-4 grid grid-cols-3 gap-x-1 gap-y-2 sm:grid-cols-6 lg:mt-5 lg:grid-cols-3"
-          >
-            <FileButton
-              testId="import-media"
-              onFiles={(files) => void start(files)}
-              disabled={pending}
-              className={TOOL}
-            >
-              <Import size={20} strokeWidth={1.7} aria-hidden />
-              Import
-            </FileButton>
-            <button
-              type="button"
-              data-testid="home-library"
-              disabled={pending}
-              onClick={() => setLibrary(true)}
-              className={TOOL}
-            >
-              <FolderOpen size={20} strokeWidth={1.7} aria-hidden />
-              From library
-            </button>
-            {QUICK.map(({ tool, label, icon: Icon }) => (
-              <FileButton
-                key={tool}
-                testId={`quick-${tool}`}
-                label={label}
-                onFiles={(files) => void start(files, tool)}
-                disabled={pending}
-                className={TOOL}
-              >
-                <Icon size={20} strokeWidth={1.7} aria-hidden />
-                {tool === 'silence' ? (
-                  <>
-                    <span className="sm:hidden">Trim pauses</span>
-                    <span className="hidden sm:inline">{label}</span>
-                  </>
-                ) : (
-                  label
-                )}
-              </FileButton>
-            ))}
-          </div>
+          {!phone && newReel}
+          {!phone && tools}
         </div>
       </div>
       <LibraryPicker
@@ -272,7 +283,7 @@ export function HomeScreen() {
 
       {(!featured || rest.length > 0 || sorted.length > 1) && (
         <SectionTitle
-          className="mt-4 flex-wrap gap-y-0 border-t border-line pt-3 md:mt-6"
+          className="mt-4 flex-wrap gap-y-0 md:mt-6 md:border-t md:border-line md:pt-3"
           action={
             sorted.length > 0 && (
               <div className="-mr-2 flex items-center">
@@ -389,6 +400,7 @@ export function HomeScreen() {
         </ul>
       )}
 
+      {phone && !browsing && tools}
       {!term && <Templates />}
     </AppFrame>
   )

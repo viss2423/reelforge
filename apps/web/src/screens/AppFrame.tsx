@@ -1,6 +1,7 @@
-import { Clapperboard, Film, Settings, TrendingUp } from 'lucide-react'
+import { CircleAlert, Clapperboard, Film, Settings, TrendingUp, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { NavLink } from 'react-router'
+import { setNotice, useNotice } from '@/app/notice.ts'
 import { cn } from '@/lib/cn.ts'
 import { Logo } from './Logo.tsx'
 
@@ -17,14 +18,53 @@ export interface AppFrameProps {
   actions?: ReactNode
   /** Show the ReelForge mark before the title on phones (Home only). */
   logo?: boolean
+  /** The screen's main actions, always in thumb reach above the tab bar (phones). */
+  dock?: ReactNode
   children: ReactNode
 }
 
 const GUTTER =
   'pr-[max(1.25rem,var(--rf-safe-right))] pl-[max(1.25rem,var(--rf-safe-left))] md:pr-[max(2rem,var(--rf-safe-right))] md:pl-[max(2rem,var(--rf-safe-left))]'
 
+/** The standing notice, in a row of its own. */
+function NoticeRow() {
+  const notice = useNotice()
+  if (!notice) return null
+  return (
+    <div
+      role="status"
+      data-testid="notice"
+      className="mb-4 flex items-center gap-3 rounded-xl bg-surface py-1.5 pr-1 pl-3"
+    >
+      <CircleAlert size={18} className="shrink-0 text-danger" aria-hidden />
+      <div className="min-w-0 flex-1 py-1.5">
+        <p className="text-small font-medium">{notice.title}</p>
+        <p className="text-xs text-muted">{notice.description}</p>
+      </div>
+      <button
+        type="button"
+        className="min-h-11 shrink-0 rounded-lg px-3 text-small font-semibold hover:bg-surface-2"
+        onClick={() => {
+          setNotice(null)
+          notice.action.onClick()
+        }}
+      >
+        {notice.action.label}
+      </button>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:text-fg"
+        onClick={() => setNotice(null)}
+      >
+        <X size={16} />
+      </button>
+    </div>
+  )
+}
+
 /** Keep navigation outside the scroll area so no project or action is obscured. */
-export function AppFrame({ title, actions, logo = false, children }: AppFrameProps) {
+export function AppFrame({ title, actions, logo = false, dock, children }: AppFrameProps) {
   return (
     <div className="flex h-full flex-col">
       <div className="hidden border-b border-line pt-safe md:block">
@@ -57,7 +97,7 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
       </div>
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-safe md:pt-0">
         <div className={cn('mx-auto max-w-6xl pb-8 md:pb-16', GUTTER)}>
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-3 pt-5 pb-4 md:pt-9 md:pb-6">
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-3 pt-2 pb-4 md:pt-9 md:pb-6">
             {logo && <Logo className="h-8 w-auto md:hidden" />}
             <h1 className="min-w-0 flex-1 text-display" aria-label={logo ? title : undefined}>
               {logo ? (
@@ -73,12 +113,21 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
             </h1>
             {actions}
           </header>
+          <NoticeRow />
           {children}
         </div>
       </main>
+      {dock && (
+        <div className={cn('shrink-0 border-t border-line bg-canvas py-2 md:hidden', GUTTER)}>
+          {dock}
+        </div>
+      )}
       <nav
         aria-label="Main"
-        className="grid shrink-0 grid-cols-4 border-t border-line bg-canvas pb-safe pl-[var(--rf-safe-left)] pr-[var(--rf-safe-right)] md:hidden"
+        className={cn(
+          'grid shrink-0 grid-cols-4 bg-canvas pr-[var(--rf-safe-right)] pb-safe pl-[var(--rf-safe-left)] md:hidden',
+          !dock && 'border-t border-line',
+        )}
       >
         {NAV.map(({ to, label, end, icon: Icon }) => (
           <NavLink
@@ -88,7 +137,7 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
             aria-label={label}
             className={({ isActive }) =>
               cn(
-                'pressable flex min-h-16 flex-col items-center justify-center gap-0.5 text-label font-medium',
+                'pressable flex min-h-13 flex-col items-center justify-center gap-0.5 text-label font-medium',
                 isActive ? 'text-accent' : 'text-muted hover:text-fg',
               )
             }
