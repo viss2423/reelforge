@@ -100,6 +100,9 @@ export interface GestureDeps {
   rows: () => readonly Row[]
 }
 
+/** Width of the strip along the screen's edge where iOS watches for its back swipe. */
+const EDGE_SWIPE_PX = 32
+
 const isIgnored = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[data-tl-ignore]') !== null
 
@@ -137,6 +140,7 @@ export class TimelineGestures {
     on(vp, 'pointerup', this.#onUp)
     on(vp, 'pointercancel', this.#onCancel)
     on(vp, 'lostpointercapture', this.#onLost)
+    on(vp, 'touchstart', this.#onTouchStart, { passive: false })
     on(vp, 'wheel', this.#onWheel, { passive: false })
     on(vp, 'scroll', this.#onNativeScroll, { capture: true })
     on(vp, 'contextmenu', this.#onContextMenu)
@@ -582,6 +586,18 @@ export class TimelineGestures {
   #onLost = (e: PointerEvent): void => {
     // Capture lost without pointerup (element removed, OS gesture): treat as cancel.
     if (this.#pointers.has(e.pointerId)) this.#onCancel(e)
+  }
+
+  /**
+   * iOS goes back a page when a swipe starts at the screen's edge, whatever `touch-action`
+   * says: trimming a clip there would leave the editor. Refusing the touch keeps the gesture
+   * here; pointer events still arrive.
+   */
+  #onTouchStart = (e: TouchEvent): void => {
+    if (isIgnored(e.target)) return
+    const x = e.changedTouches[0]?.clientX ?? 0
+    if (e.cancelable && (x < EDGE_SWIPE_PX || x > window.innerWidth - EDGE_SWIPE_PX))
+      e.preventDefault()
   }
 
   #onContextMenu = (e: Event): void => {

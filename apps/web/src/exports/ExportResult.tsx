@@ -9,13 +9,9 @@ import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatEta } from '@/lib/format.ts'
-import {
-  canShareFiles,
-  canStreamSave,
-  exportFileName,
-  saveExportToDisk,
-  shareExport,
-} from './share.ts'
+import { canShareFiles, canStreamSave, exportFileName, saveExportToDisk } from './share.ts'
+import { shareLabels } from './shareLabels.ts'
+import { useShareExport } from './useShareExport.ts'
 
 /** Download / Share / Save actions for a finished export. */
 export function ExportActions({
@@ -25,27 +21,22 @@ export function ExportActions({
   job: Job
   projectName?: string | undefined
 }) {
-  const [busy, setBusy] = useState<'share' | 'save' | null>(null)
+  const [saving, setSaving] = useState(false)
   const name = exportFileName(projectName, job.id)
   const credits = creditsCaption(exportCredits(job.result))
   const share = canShareFiles()
   const save = canStreamSave()
+  const sharing = useShareExport(job, name, credits)
+  const labels = shareLabels(share, sharing.tapAgain)
 
-  const run = async (kind: 'share' | 'save') => {
-    setBusy(kind)
+  const saveToDisk = async () => {
+    setSaving(true)
     try {
-      const ok =
-        kind === 'share'
-          ? await shareExport(job.id, name, credits)
-          : await saveExportToDisk(job.id, name)
-      if (ok && kind === 'save') toast.success('Saved', name)
+      if (await saveExportToDisk(job.id, name)) toast.success('Saved', name)
     } catch (err) {
-      toast.error(
-        kind === 'share' ? 'Could not share' : 'Could not save',
-        err instanceof Error ? err.message : undefined,
-      )
+      toast.error('Could not save', err instanceof Error ? err.message : undefined)
     } finally {
-      setBusy(null)
+      setSaving(false)
     }
   }
 
@@ -55,10 +46,11 @@ export function ExportActions({
         <Button
           variant="primary"
           icon={<Share2 size={18} />}
-          loading={busy === 'share'}
-          onClick={() => void run('share')}
+          loading={sharing.busy}
+          onClick={sharing.share}
+          data-testid="export-share"
         >
-          Share
+          {labels.share}
         </Button>
       )}
       {credits && (
@@ -78,8 +70,8 @@ export function ExportActions({
       {save && (
         <Button
           icon={<HardDriveDownload size={18} />}
-          loading={busy === 'save'}
-          onClick={() => void run('save')}
+          loading={saving}
+          onClick={() => void saveToDisk()}
         >
           Save to device
         </Button>
@@ -96,7 +88,7 @@ export function ExportActions({
         )}
       >
         <Download size={18} />
-        Download
+        {labels.download}
       </a>
     </div>
   )

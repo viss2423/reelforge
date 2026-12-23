@@ -555,19 +555,27 @@ function usePreviewPlayer() {
     url.current = null
     setState(null)
   }
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Leaving the app stops the sample, as it does the editor's preview.
+    const hide = () => {
+      if (document.hidden) stop()
+    }
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      document.removeEventListener('visibilitychange', hide)
       ac.current?.abort()
       audio.current?.pause()
       if (url.current) URL.revokeObjectURL(url.current)
-    },
-    [],
-  )
+    }
+  }, [])
 
   const toggle = async (key: string, sound: Sound, localId?: string) => {
     const same = state?.key === key
     stop()
     if (same) return
+    // Made and loaded in the tap: iOS refuses play() on an element first touched after a fetch.
+    const el = new Audio()
+    el.load()
     const ctrl = new AbortController()
     ac.current = ctrl
     setState({ key, loading: true })
@@ -591,7 +599,7 @@ function usePreviewPlayer() {
         source = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }))
         url.current = source
       }
-      const el = new Audio(source)
+      el.src = source
       audio.current = el
       el.addEventListener(
         'ended',

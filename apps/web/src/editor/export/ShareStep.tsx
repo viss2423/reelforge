@@ -12,13 +12,9 @@ import { Button } from '@/components/Button.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { ExportPlayer } from '@/exports/ExportResult.tsx'
-import {
-  canShareFiles,
-  canStreamSave,
-  exportFileName,
-  saveExportToDisk,
-  shareExport,
-} from '@/exports/share.ts'
+import { canShareFiles, canStreamSave, exportFileName, saveExportToDisk } from '@/exports/share.ts'
+import { shareLabels } from '@/exports/shareLabels.ts'
+import { useShareExport } from '@/exports/useShareExport.ts'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useEditor } from '@/state/selectors.ts'
@@ -232,25 +228,21 @@ function FileActions({
   projectName: string
   credits: string
 }) {
-  const [busy, setBusy] = useState<'share' | 'save' | null>(null)
+  const [saving, setSaving] = useState(false)
   const name = exportFileName(projectName, job.id)
   const share = canShareFiles()
   const save = !share && canStreamSave()
-  const run = async (kind: 'share' | 'save') => {
-    setBusy(kind)
+  // Just exported: sharing is what comes next, so a small video is fetched ahead of the tap.
+  const sharing = useShareExport(job, name, credits, { prefetch: true })
+  const labels = shareLabels(share, sharing.tapAgain)
+  const saveToDisk = async () => {
+    setSaving(true)
     try {
-      const ok =
-        kind === 'share'
-          ? await shareExport(job.id, name, credits)
-          : await saveExportToDisk(job.id, name)
-      if (ok && kind === 'save') toast.success('Saved', name)
+      if (await saveExportToDisk(job.id, name)) toast.success('Saved', name)
     } catch (err) {
-      toast.error(
-        kind === 'share' ? 'Could not share' : 'Could not save',
-        err instanceof Error ? err.message : undefined,
-      )
+      toast.error('Could not save', err instanceof Error ? err.message : undefined)
     } finally {
-      setBusy(null)
+      setSaving(false)
     }
   }
   return (
@@ -261,11 +253,11 @@ function FileActions({
           size="lg"
           className="flex-1"
           icon={<Share2 size={20} />}
-          loading={busy === 'share'}
-          onClick={() => void run('share')}
+          loading={sharing.busy}
+          onClick={sharing.share}
           data-testid="export-share"
         >
-          Share
+          {labels.share}
         </Button>
       )}
       <a
@@ -278,7 +270,7 @@ function FileActions({
         )}
       >
         <Download size={20} />
-        {share ? 'Save video' : 'Download'}
+        {labels.download}
       </a>
       {save && (
         <Button
@@ -286,8 +278,8 @@ function FileActions({
           size="lg"
           className="flex-1"
           icon={<HardDriveDownload size={20} />}
-          loading={busy === 'save'}
-          onClick={() => void run('save')}
+          loading={saving}
+          onClick={() => void saveToDisk()}
         >
           Save as…
         </Button>

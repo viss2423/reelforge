@@ -9,6 +9,7 @@ import {
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
+import { useAppHeight } from '@/lib/keyboard.ts'
 
 export interface SnapInput {
   /** Snap heights in px, ascending. */
@@ -89,7 +90,7 @@ export function Sheet({
 }: SheetProps) {
   const [mounted, setMounted] = useState(open)
   const [closing, setClosing] = useState(false)
-  const [vh, setVh] = useState(() => (typeof window === 'undefined' ? 800 : window.innerHeight))
+  const vh = useAppHeight()
   const [snap, setSnap] = useState(initialSnap)
   const [dragY, setDragY] = useState<number | null>(null)
   const [entered, setEntered] = useState(false)
@@ -167,12 +168,6 @@ export function Sheet({
     return () => ro.disconnect()
   }, [fit, mounted])
 
-  useEffect(() => {
-    const onResize = () => setVh(window.innerHeight)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-
   // Capture the opener before children can focus their own controls.
   useLayoutEffect(() => {
     if (!open) return
@@ -245,12 +240,18 @@ export function Sheet({
   return createPortal(
     // A closing sheet lets taps through at once: the tool bar under it must respond during
     // the exit animation (tap a tool right after swiping a panel away).
-    <div className={cn('fixed inset-0 z-50', (!modal || closing) && 'pointer-events-none')}>
+    <div
+      className={cn(
+        // Above the keyboard on iPhones, where it covers the page (lib/keyboard.ts).
+        'fixed inset-x-0 top-[var(--rf-app-top,0px)] z-50 h-[var(--rf-app-h,100%)]',
+        (!modal || closing) && 'pointer-events-none',
+      )}
+    >
       {modal && (
         <div
           aria-hidden
           className={cn(
-            'absolute inset-0 bg-scrim transition-opacity duration-200',
+            'fixed inset-0 bg-scrim transition-opacity duration-200',
             entered && !closing ? 'opacity-100' : 'opacity-0',
           )}
           onClick={dismissible ? onClose : undefined}
@@ -264,7 +265,7 @@ export function Sheet({
         tabIndex={-1}
         data-snap={snap}
         className={cn(
-          'absolute inset-x-0 bottom-0 flex flex-col bg-surface shadow-sheet outline-none',
+          'absolute inset-x-0 bottom-0 flex flex-col bg-surface pr-safe pl-safe shadow-sheet outline-none',
           modal ? 'rounded-t-sheet' : 'rounded-t-2xl',
           closing ? 'pointer-events-none' : 'pointer-events-auto',
           dragY === null && 'transition-transform duration-300 ease-[var(--ease-spring)]',

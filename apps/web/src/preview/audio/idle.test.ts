@@ -4,6 +4,7 @@ import { AudioEngine } from './engine.ts'
 
 class Output {
   state = 'running'
+  onstatechange: (() => void) | null = null
   currentTime = 0
   suspend = vi.fn<() => Promise<void>>(async () => {
     this.state = 'suspended'
@@ -134,4 +135,40 @@ it('handles Play arriving before suspension finishes and cleans up idle work', a
   await vi.advanceTimersByTimeAsync(1200)
   expect(ctx.suspend).toHaveBeenCalledOnce()
   expect(ctx.close).toHaveBeenCalledOnce()
+})
+
+it('reports a call or Siri once while playing, and rests again when WebKit restarts it', async () => {
+  const { ctx, audio } = harness()
+  const interrupted = vi.fn<() => void>(() => {
+    audio.stop()
+    audio.idle()
+  })
+  audio.onInterrupted = interrupted
+  audio.wake()
+  audio.play(0)
+  ctx.state = 'interrupted'
+  ctx.onstatechange?.()
+  expect(interrupted).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1100)
+  ctx.suspend.mockClear()
+  ctx.state = 'running'
+  ctx.onstatechange?.()
+  await vi.advanceTimersByTimeAsync(1100)
+  expect(ctx.suspend).toHaveBeenCalledOnce()
+  expect(ctx.state).toBe('suspended')
+  audio.destroy()
+})
+it('claims the playback audio session only while sound can play', async () => {
+  const session = { type: 'auto' }
+  vi.stubGlobal('navigator', { audioSession: session })
+  const { audio } = harness()
+  expect(session.type).toBe('auto')
+  audio.wake()
+  audio.play(0)
+  expect(session.type).toBe('playback')
+  audio.stop()
+  audio.idle()
+  await vi.advanceTimersByTimeAsync(1100)
+  expect(session.type).toBe('auto')
+  audio.destroy()
 })
