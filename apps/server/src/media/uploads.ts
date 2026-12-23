@@ -7,6 +7,7 @@
  * buffering of whole chunks, no reassembly pass. A per-upload bitmap in SQLite records which
  * chunks arrived, so an interrupted upload (phone locked, Wi-Fi drop) resumes where it left off.
  */
+import { existsSync } from 'node:fs'
 import { mkdir, open, rename, rm, statfs } from 'node:fs/promises'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
@@ -21,6 +22,8 @@ export const CHUNK_SIZE = 8 * 1024 * 1024
 export const MIN_CLIENT_CHUNK = 1024 * 1024
 /** Coalesce socket reads into ~1 MiB writes to keep syscalls (and threadpool hops) low. */
 const WRITE_BATCH = 1024 * 1024
+/** Finished uploads remembered for a repeated "complete". */
+const REMEMBER_COMPLETED = 500
 /** Free space we always leave on the disk. */
 const DISK_HEADROOM = 512 * 1024 * 1024
 
@@ -121,7 +124,9 @@ const defaultFreeBytes = async (dir: string): Promise<number> => {
 export class Uploads {
   readonly #deps: UploadsDeps
   readonly #chunkSize: number
-  readonly #completing = new Set<string>()
+  readonly #completing = new Map<string, Promise<{ asset: Asset; duplicate: boolean }>>()
+  /** Upload id → asset id of recent completions, for clients that ask again. */
+  readonly #completed = new Map<string, string>()
   /** Last chunk/creation time per upload (ms): "is anyone uploading right now?". */
   readonly #touched = new Map<string, number>()
 
@@ -275,6 +280,9 @@ export class Uploads {
     const flush = async (): Promise<void> => {
       if (batchBytes === 0) return
       const { bytesWritten } = await fh.writev(batch, position)
+      // A nearly full disk can take part of a write; marking that chunk would corrupt the file.
+      if (bytesWritten !== batchBytes)
+        throw new UploadError(507, 'insufficient_storage', 'the disk is full')
       position += bytesWritten
       batch = []
       batchBytes = 0
@@ -325,8 +333,31 @@ export class Uploads {
   /**
    * Like `complete`, but says whether the file turned out to be one already in the library
    * (same content fingerprint): then the new copy is dropped and the existing asset returned.
+   *
+   * Safe to repeat: a phone that lost the reply asks again and gets the same asset (reported
+   * as a duplicate, so its processing is not started twice).
    */
   async completeUpload(id: string): Promise<{ asset: Asset; duplicate: boolean }> {
+    const running = this.#completing.get(id)
+    if (running) return { asset: (await running).asset, duplicate: true }
+    const assetId = this.#completed.get(id)
+    const done = assetId === undefined ? undefined : this.#deps.store.getAsset(assetId)
+    if (done) return { asset: done, duplicate: true }
+    const work = this.#finish(id)
+    this.#completing.set(id, work)
+    try {
+      const result = await work
+      this.#completed.set(id, result.asset.id)
+      if (this.#completed.size > REMEMBER_COMPLETED)
+        this.#completed.delete(this.#completed.keys().next().value!)
+      return result
+    } finally {
+      this.#completing.delete(id)
+      this.#touched.delete(id)
+    }
+  }
+
+  async #finish(id: string): Promise<{ asset: Asset; duplicate: boolean }> {
     const u = this.#get(id)
     const missing = u.chunks - bitmapIndices(u.received, u.chunks).length
     if (missing > 0) {
@@ -335,60 +366,59 @@ export class Uploads {
       for (let i = 0; i < u.chunks && list.length < 1000; i++) if (!have.has(i)) list.push(i)
       throw new UploadError(409, 'incomplete', `${missing} chunk(s) missing`, { missing: list })
     }
-    if (this.#completing.has(id))
-      throw new UploadError(409, 'completing', 'upload is already completing')
-    this.#completing.add(id)
-    try {
-      const asset: Asset = {
-        id: newId('a'),
-        kind: kindFor(u.mime, u.name) ?? 'video',
-        name: u.name,
-        size: u.size,
-        mime: u.mime,
-        createdAt: new Date().toISOString(),
-        hasAudio: false,
-        hasVideo: false,
-        proxy: 'pending',
-        thumbnails: 'pending',
-        waveform: 'pending',
-      }
-      const { store, paths } = this.#deps
-      await mkdir(assetDir(paths, asset.id), { recursive: true })
-      const file = assetFile(paths, asset, 'original')
-      const temp = uploadTempFile(paths, id)
-      await rename(temp, file)
-      let existing: Asset | undefined
-      try {
-        const fingerprint = await fileFingerprint(file, u.size).catch(() => undefined)
-        if (fingerprint) {
-          asset.fingerprint = fingerprint
-          await findDuplicate(store, paths, fingerprint, u.size)
-        }
-        existing = store.transaction(() => {
-          // Another upload may have registered these bytes while we checked legacy assets.
-          const already = fingerprint
-            ? indexedDuplicate(store, paths, fingerprint, u.size)
-            : undefined
-          if (!already) store.putAsset(asset)
-          store.deleteUpload(id)
-          return already
-        })
-      } catch (err) {
-        // Nothing was registered: the bytes go back where the upload expects them, so a
-        // retried "complete" works instead of failing forever on a missing temp file.
-        await rename(file, temp).catch(() => undefined)
-        await rm(assetDir(paths, asset.id), { recursive: true, force: true })
-        throw err
-      }
-      if (existing) {
-        await rm(assetDir(paths, asset.id), { recursive: true, force: true })
-        return { asset: existing, duplicate: true }
-      }
-      return { asset, duplicate: false }
-    } finally {
-      this.#completing.delete(id)
-      this.#touched.delete(id)
+    const { store, paths } = this.#deps
+    const asset: Asset = {
+      id: newId('a'),
+      kind: kindFor(u.mime, u.name) ?? 'video',
+      name: u.name,
+      size: u.size,
+      mime: u.mime,
+      createdAt: new Date().toISOString(),
+      hasAudio: false,
+      hasVideo: false,
+      proxy: 'pending',
+      thumbnails: 'pending',
+      waveform: 'pending',
     }
+    const temp = uploadTempFile(paths, id)
+    if (!existsSync(temp)) {
+      // Moved or cleaned up without being registered (a crash half-way): nothing to finish.
+      store.deleteUpload(id)
+      throw new UploadError(404, 'not_found', 'upload not found')
+    }
+    // Hashing a long video takes seconds. It happens before the file moves, so a restart
+    // meanwhile leaves an upload that can simply be completed again.
+    const fingerprint = await fileFingerprint(temp, u.size).catch(() => undefined)
+    if (fingerprint) {
+      asset.fingerprint = fingerprint
+      await findDuplicate(store, paths, fingerprint, u.size)
+    }
+    await mkdir(assetDir(paths, asset.id), { recursive: true })
+    const file = assetFile(paths, asset, 'original')
+    await rename(temp, file)
+    let existing: Asset | undefined
+    try {
+      existing = store.transaction(() => {
+        // Another upload may have registered these bytes while we checked legacy assets.
+        const already = fingerprint
+          ? indexedDuplicate(store, paths, fingerprint, u.size)
+          : undefined
+        if (!already) store.putAsset(asset)
+        store.deleteUpload(id)
+        return already
+      })
+    } catch (err) {
+      // Nothing was registered: the bytes go back where the upload expects them, so a
+      // retried "complete" works instead of failing forever on a missing temp file.
+      await rename(file, temp).catch(() => undefined)
+      await rm(assetDir(paths, asset.id), { recursive: true, force: true })
+      throw err
+    }
+    if (existing) {
+      await rm(assetDir(paths, asset.id), { recursive: true, force: true })
+      return { asset: existing, duplicate: true }
+    }
+    return { asset, duplicate: false }
   }
 
   /** Abandons an upload and deletes its temp file. */

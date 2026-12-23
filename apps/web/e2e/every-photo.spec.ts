@@ -3,7 +3,7 @@
  * photo put in is in the reel, at the length asked for, however tight. The same from a song
  * picked in Trending, edited by AI and laid out in Pro.
  */
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { probe, integratedLoudness, grayFrameAt } from './media.ts'
 import { execFileSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
@@ -104,6 +104,7 @@ const song = {
   title: 'Dracula',
   artist: 'Tame Impala',
   bpm: 120,
+  measured: true,
   weight: 1,
   sources: ['tiktok-songs'],
   platforms: ['tiktok'],
@@ -135,6 +136,72 @@ for (const by of ['AI', 'Pro'] as const)
       .map((e) => (e.start + e.overlap / 2) / 1e6)
     const onBeat = cuts.filter((t) => Math.abs(t - Math.round(t * 4) / 4) < 0.04)
     expect(onBeat.length / cuts.length, `cuts ${cuts.join(' ')}`).toBeGreaterThan(0.75)
+  })
+
+/** Sends a file through the app's own upload API and returns the asset the host made of it. */
+const upload = async (page: Page, file: string, name: string): Promise<object> => {
+  const body = await readFile(file)
+  const made = await page.request.post('/api/uploads', {
+    data: { name, size: body.length, mime: 'audio/mp4' },
+  })
+  expect(made.ok()).toBe(true)
+  const { uploadId: id } = (await made.json()) as { uploadId: string }
+  await page.request.put(`/api/uploads/${id}/chunks/0`, {
+    data: body,
+    headers: { 'content-type': 'application/octet-stream' },
+  })
+  return (await (await page.request.post(`/api/uploads/${id}/complete`)).json()) as object
+}
+
+for (const by of ['AI', 'Pro'] as const)
+  test(`A recording picked in Trending is the music of the reel, ${by}`, async ({
+    pairedPage: page,
+  }) => {
+    await page.route(
+      (u) => u.pathname === '/api/trends',
+      async (route) => {
+        const real = (await (await route.fetch()).json()) as object
+        await route.fulfill({
+          json: { ...real, generatedAt: new Date().toISOString(), sounds: [song] },
+        })
+      },
+    )
+    // The catalogues are online, so the list and the download are stood in for; the song
+    // itself is a real asset on the host.
+    await page.route('**/api/music/available', (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: 'x:1',
+            title: 'Blue Road',
+            artist: 'Violet',
+            duration: 16e6,
+            bpm: 120,
+            genres: [],
+            tags: [],
+          },
+        ],
+      }),
+    )
+    let assetId = ''
+    await page.route('**/api/music/import', async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ trackId: 'x:1' })
+      const asset = (await upload(page, FLOW_MEDIA.music, `blue-road-${by}.m4a`)) as { id: string }
+      assetId = asset.id
+      await route.fulfill({
+        status: 201,
+        json: { asset, bpm: 120, beats: [0], downbeats: [0], section: { start: 0, end: 5e6 } },
+      })
+    })
+    await page.goto('/trending')
+    await page.getByRole('button', { name: 'Use Blue Road by Violet' }).click()
+    await expect(page.getByTestId('chosen-recording')).toContainText('Blue Road')
+    const p = await makeReel(page, { n: 6, seconds: 5, by })
+    const music = p.tracks.flatMap((t) =>
+      t.clips.filter((c) => c.type === 'audio' && c.role === 'music'),
+    )
+    expect(music).toHaveLength(1)
+    expect(music[0]).toMatchObject({ assetId, start: 0, duration: 5_000_000 })
   })
 
 test('Remix previews another template and idea, then restores the previous combination', async ({

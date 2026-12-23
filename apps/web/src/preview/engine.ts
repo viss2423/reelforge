@@ -232,6 +232,8 @@ class Engine implements PreviewEngine {
       this.#audio.onUnlock = () => {
         if (this.#playing && !this.#waiting) this.#startClock(this.#time)
       }
+      // Pause like any video app; running on in silence would lose the user's place.
+      this.#audio.onInterrupted = () => this.pause()
     }
     if (this.#touch) {
       this.#hidden = canvas.ownerDocument.hidden

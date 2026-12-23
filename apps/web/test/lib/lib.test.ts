@@ -11,7 +11,7 @@ import {
   videoMbps,
 } from '@/editor/export/estimate.ts'
 import { exportCredits } from '@/exports/credits.ts'
-import { exportFileName, shareExport } from '@/exports/share.ts'
+import { exportFileName, shareFile } from '@/exports/share.ts'
 import { backoffDelay, isAbortError, sleep } from '@/lib/backoff.ts'
 import { formatBytes, formatDuration, formatEta, formatRelative } from '@/lib/format.ts'
 import { idbDelete, idbGet, idbKeys, idbSet } from '@/lib/idb.ts'
@@ -144,6 +144,13 @@ describe('sharing a rendered video', () => {
       'Music B',
     ])
   })
+  it.each([
+    ['AbortError', 'cancelled'],
+    ['NotAllowedError', 'blocked'],
+  ])('tells a closed sheet from an expired tap (%s)', async (name, outcome) => {
+    vi.stubGlobal('navigator', { share: () => Promise.reject(new DOMException('', name)) })
+    await expect(shareFile(new File([], 'reel.mp4'))).resolves.toBe(outcome)
+  })
   it.each([true, false])(
     'includes attribution only when sharing video with text is supported (%s)',
     async (supportsText) => {
@@ -152,9 +159,9 @@ describe('sharing a rendered video', () => {
         share,
         canShare: (data: ShareData) => !data.text || supportsText,
       })
-      vi.stubGlobal('fetch', async () => new Response('video'))
+      const file = new File(['video'], 'reel.mp4', { type: 'video/mp4' })
       try {
-        await expect(shareExport('j1', 'reel.mp4', 'Music credit')).resolves.toBe(true)
+        await expect(shareFile(file, 'Music credit')).resolves.toBe('shared')
         expect(share).toHaveBeenCalledTimes(1)
         expect(share.mock.calls[0]?.[0].text).toBe(supportsText ? 'Music credit' : undefined)
         expect(share.mock.calls[0]?.[0].files?.[0]?.name).toBe('reel.mp4')

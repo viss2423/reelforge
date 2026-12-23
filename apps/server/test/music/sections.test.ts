@@ -134,3 +134,27 @@ describe('trackEnergy', () => {
     }
   })
 })
+
+describe('drops', () => {
+  it('starts on the drop, not on a build-up that is just as loud, and exactly on its beat', () => {
+    // 0-20 s verse, 20-30 s loud riser without bass, 30-45 s drop, 45-60 s verse again.
+    const pcm = new Float32Array(60 * SR)
+    const rand = rng(3)
+    for (let i = 0; i < pcm.length; i++) {
+      const t = i / SR
+      const bass = Math.sin(2 * Math.PI * 55 * t)
+      if (t < 20 || t >= 45) pcm[i] = 0.12 * Math.sin(2 * Math.PI * 300 * t) + 0.05 * bass
+      else if (t < 30) pcm[i] = 0.9 * (rand() - 0.5) + 0.3 * Math.sin(2 * Math.PI * 900 * t)
+      else pcm[i] = 0.4 * bass + 0.2 * Math.sin(2 * Math.PI * 300 * t)
+    }
+    const e = new EnergyEnvelope(SR)
+    e.push(pcm)
+    const env = e.finish()
+    // Bars that do not fall on a 100 ms frame.
+    const candidates = Array.from({ length: 30 }, (_, i) => 30_030_000 + (i - 15) * 1_935_000)
+    const loud = findBestSection(env, { length: s(10), candidates })
+    const drop = findBestSection(env, { length: s(10), candidates, low: e.low })
+    expect(loud.start).toBeLessThan(s(29))
+    expect(drop.start).toBe(30_030_000)
+  })
+})

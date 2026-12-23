@@ -54,7 +54,7 @@ import { ReadyMusic } from '@/editor/panels/root/ReadyMusic.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import type { ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
-import { soundProfile } from '@/editor/panels/model/trendSounds.ts'
+import { soundProfile, tempoKnown } from '@/editor/panels/model/trendSounds.ts'
 import { cn } from '@/lib/cn.ts'
 import { latestMatchingTemplate, listTemplates, type TemplateEntry } from '@/lib/packs.ts'
 import { autoEditUrl, hiddenTopics, postText, sourceLabel, voteOf } from '@/lib/trends.ts'
@@ -555,19 +555,27 @@ function usePreviewPlayer() {
     url.current = null
     setState(null)
   }
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Leaving the app stops the sample, as it does the editor's preview.
+    const hide = () => {
+      if (document.hidden) stop()
+    }
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      document.removeEventListener('visibilitychange', hide)
       ac.current?.abort()
       audio.current?.pause()
       if (url.current) URL.revokeObjectURL(url.current)
-    },
-    [],
-  )
+    }
+  }, [])
 
   const toggle = async (key: string, sound: Sound, localId?: string) => {
     const same = state?.key === key
     stop()
     if (same) return
+    // Made and loaded in the tap: iOS refuses play() on an element first touched after a fetch.
+    const el = new Audio()
+    el.load()
     const ctrl = new AbortController()
     ac.current = ctrl
     setState({ key, loading: true })
@@ -591,7 +599,7 @@ function usePreviewPlayer() {
         source = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }))
         url.current = source
       }
-      const el = new Audio(source)
+      el.src = source
       audio.current = el
       el.addEventListener(
         'ended',
@@ -735,13 +743,15 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                     <p className="truncate font-semibold">{s.title}</p>
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
                       <span className="truncate">{s.artist}</span>
-                      <span
-                        className="shrink-0 tabular-nums"
-                        title={s.measured ? undefined : 'Estimated tempo'}
-                      >
-                        {s.measured ? '' : '~'}
-                        {Math.round(s.bpm)} BPM
-                      </span>
+                      {tempoKnown(s) && (
+                        <span
+                          className="shrink-0 tabular-nums"
+                          title={s.measured ? undefined : 'Estimated tempo'}
+                        >
+                          {s.measured ? '' : '~'}
+                          {Math.round(s.bpm)} BPM
+                        </span>
+                      )}
                       <LifecycleBadge item={s} />
                       {s.platforms?.length ? (
                         <PlatformBadge item={s} className="shrink-0 max-sm:sr-only" />

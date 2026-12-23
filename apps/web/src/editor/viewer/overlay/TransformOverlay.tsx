@@ -26,6 +26,9 @@ import { setPreviewOverride } from '../previewOverride.ts'
 import { OverlayController } from './controller.ts'
 import { SAFE_ZONE_RECTS, textBlockSize, CANVAS_H, CANVAS_W } from './geometry.ts'
 
+/** Smallest text an iOS field can have without the page zooming into it. */
+const MIN_FIELD_PX = 16
+
 const CORNERS = ['nw', 'ne', 'se', 'sw'] as const
 const CORNER_POS: Record<(typeof CORNERS)[number], string> = {
   nw: '-top-2 -left-2 cursor-nwse-resize',
@@ -365,6 +368,9 @@ function InlineTextEditor({
   const tr = clip.transform
   const size = textBlockSize(clip)
   const k = scale * tr.scale.value
+  // iOS zooms the page into a field with text under 16 px: lay small text out at 16 px and
+  // shrink the whole box to the size it has in the picture.
+  const shrink = Math.min(1, (st.fontSize * k) / MIN_FIELD_PX)
   return (
     <textarea
       ref={ref}
@@ -380,13 +386,13 @@ function InlineTextEditor({
       style={{
         left: tr.x.value * scale,
         top: tr.y.value * scale,
-        width: Math.max(80, size.width * k + 16),
-        height: Math.max(32, size.height * k + 8),
-        transform: `translate(-50%,-50%) rotate(${tr.rotation.value}deg)`,
+        width: Math.max(80, size.width * k + 16) / shrink,
+        height: Math.max(32, size.height * k + 8) / shrink,
+        transform: `translate(-50%,-50%) rotate(${tr.rotation.value}deg) scale(${shrink})`,
         fontFamily: st.fontFamily,
         fontWeight: st.fontWeight,
         fontStyle: st.italic ? 'italic' : undefined,
-        fontSize: st.fontSize * k,
+        fontSize: (st.fontSize * k) / shrink,
         lineHeight: st.lineHeight,
         textTransform: st.uppercase ? 'uppercase' : undefined,
         textAlign: st.align,

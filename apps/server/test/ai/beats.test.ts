@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { fMeasure, STYLES, SYNTH_RATE, synthesize } from './music-synth.ts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { analyzeBeats, beatsJob } from '../../src/ai/beats/index.ts'
 import {
@@ -281,4 +282,35 @@ describe.skipIf(skipBecause(NO_FFMPEG))('beats job (FFmpeg + worker thread)', ()
     expect(Math.abs(r.bpm - 128)).toBeLessThanOrEqual(1)
     expect(ms).toBeLessThan(10_000)
   }, 60_000)
+})
+
+describe('beats sit on the kick', () => {
+  /** 44.1 kHz interleaved stereo → mono at the analyser rate. */
+  const track = (name: string) => {
+    const t = synthesize(
+      STYLES.find((s) => s.name === name)!,
+      40,
+    )
+    const step = 2 * (SYNTH_RATE / SR)
+    const x = new Float32Array(Math.floor(t.samples.length / step))
+    for (let i = 0; i < x.length; i++) {
+      for (let k = 0; k < step; k++) x[i]! += t.samples[i * step + k]! / step
+    }
+    return { x, beats: t.beats }
+  }
+
+  // Each was half a beat off, or at half the tempo, before the kick was looked at.
+  it.each(['edm-128', 'funk-ramp-100-116-humanized', 'reggaeton-95-noisy', 'offbeat-hats-120'])(
+    '%s',
+    (name) => {
+      const { x, beats } = track(name)
+      const r = analyse(x)
+      expect(
+        fMeasure(
+          beats,
+          r.beats.map((t) => t / 1e6),
+        ),
+      ).toBeGreaterThan(0.95)
+    },
+  )
 })

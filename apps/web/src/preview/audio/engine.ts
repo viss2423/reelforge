@@ -16,7 +16,9 @@
  *
  * iOS: an AudioContext starts suspended until a user gesture; {@link AudioEngine.unlock}
  * resumes it (and plays a 1-sample buffer, which WebKit requires) on the first gesture.
+ * A call or Siri puts it in WebKit's own `interrupted` state; {@link AudioEngine.onInterrupted}.
  */
+import { setAudioPlaying } from '../../lib/audioSession.ts'
 import type { MediaFiles } from '../media/mediaFile.ts'
 import {
   gainBreakpoints,
@@ -68,6 +70,7 @@ export class AudioEngine {
   #idleTimer: ReturnType<typeof setTimeout> | undefined
   #rest: 'paused' | 'hidden' | undefined
   #suspending = false
+  #interrupted = false
   #resuming: Promise<void> | undefined
   #destroyed = false
   #unlockCleanup: (() => void) | undefined
@@ -77,6 +80,7 @@ export class AudioEngine {
   constructor(opts: AudioEngineOptions) {
     this.#opts = opts
     this.ctx = new AudioContext({ latencyHint: 'interactive' })
+    this.ctx.onstatechange = this.#onState
     const limiter = this.ctx.createDynamicsCompressor()
     limiter.threshold.value = -1
     limiter.knee.value = 0
@@ -156,7 +160,8 @@ export class AudioEngine {
     this.#suspending = true
     const settled = () => {
       this.#suspending = false
-      if (this.#destroyed || this.#rest) return
+      if (this.#destroyed) return
+      if (this.#rest) return setAudioPlaying(false)
       // A tap can arrive before suspend() has changed the reported state.
       if (this.running) this.#ready()
       else this.#resume()
@@ -169,6 +174,7 @@ export class AudioEngine {
     if (this.#destroyed) return
     clearTimeout(this.#idleTimer)
     this.#rest = undefined
+    setAudioPlaying(true)
     if (!this.running || this.#suspending) this.#resume()
   }
 
@@ -189,6 +195,21 @@ export class AudioEngine {
     if (this.#rest) this.idle(this.#rest === 'hidden')
     else if (this.#playing && !this.#anchor) this.onUnlock?.()
   }
+
+  readonly #onState = (): void => {
+    const state = this.ctx.state as AudioContextState | 'interrupted'
+    if (state === 'interrupted') {
+      this.#interrupted = true
+      if (this.#playing) this.onInterrupted?.()
+    } else if (state === 'running' && this.#interrupted) {
+      // WebKit restarts the output by itself afterwards, playing or not.
+      this.#interrupted = false
+      this.#ready()
+    }
+  }
+
+  /** The system took the sound away (a call, Siri, an alarm) while playing. */
+  onInterrupted: (() => void) | undefined
 
   /** Called when the engine needs to anchor running playback to the latest playhead. */
   onUnlock: (() => void) | undefined
@@ -422,6 +443,9 @@ export class AudioEngine {
     clearTimeout(this.#idleTimer)
     this.#resuming = undefined
     this.onUnlock = undefined
+    this.onInterrupted = undefined
+    this.ctx.onstatechange = null
+    setAudioPlaying(false)
     this.stop()
     this.#overlay?.gain.disconnect()
     this.#overlay = undefined

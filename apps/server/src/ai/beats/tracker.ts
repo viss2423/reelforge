@@ -23,6 +23,8 @@ const FINE = 128
 /** log(1 + γ·|X|) compression constant. */
 const GAMMA = 100
 const LOW_BAND_HZ = 150
+/** Kick and the body of a snare: what the beat sits on. */
+const DRUM_BAND_HZ = 250
 /**
  * Frames whose window overlaps the zero padding of the centred STFT (plus the first full
  * window, whose predecessor is padded). Audio that starts abruptly would otherwise produce
@@ -70,12 +72,16 @@ export class BeatAnalyzer {
   readonly #scratchRe = new Float64Array(N_FFT / 2 + 1)
   readonly #scratchIm = new Float64Array(N_FFT / 2 + 1)
   readonly #lowBins: number
+  readonly #drumBins: number
   /** Pending samples not yet consumed by a full frame (starts with N/2 zeros: centred frames). */
   #pending = new Float32Array(N_FFT * 2)
   #pendingLen = N_FFT / 2
   #frames = 0
   readonly #flux = new FloatList(8192)
   readonly #lowFlux = new FloatList(8192)
+  /** Uncompressed low-band rise: a kick stands far above a bass note, unlike in `#lowFlux`. */
+  readonly #kick = new FloatList(8192)
+  readonly #prevLow = new Float32Array(N_FFT / 2 + 1)
   readonly #fine = new FloatList(32768)
   #fineAcc = 0
   #fineN = 0
@@ -83,6 +89,7 @@ export class BeatAnalyzer {
 
   constructor(sampleRate = BEAT_SAMPLE_RATE) {
     this.sampleRate = sampleRate
+    this.#drumBins = Math.max(2, Math.round((DRUM_BAND_HZ * N_FFT) / sampleRate))
     this.#lowBins = Math.max(2, Math.round((LOW_BAND_HZ * N_FFT) / sampleRate))
   }
 
@@ -116,6 +123,7 @@ export class BeatAnalyzer {
       this.#fine.view(),
       this.sampleRate,
       this.#samples,
+      this.#kick.view(),
     )
   }
 
@@ -154,6 +162,12 @@ export class BeatAnalyzer {
     const norm = 4 / N_FFT
     let flux = 0
     let low = 0
+    let kick = 0
+    for (let k = 1; k <= this.#drumBins; k++) {
+      const v = (mag[k] ?? 0) * norm
+      kick += Math.max(0, v - (this.#prevLow[k] ?? 0))
+      this.#prevLow[k] = v
+    }
     for (let k = 1; k < mag.length; k++) {
       const v = Math.log1p(GAMMA * (mag[k] ?? 0) * norm)
       const d = v - (prev[k] ?? 0)
@@ -167,6 +181,7 @@ export class BeatAnalyzer {
     const edge = this.#frames < EDGE_FRAMES
     this.#flux.push(edge ? 0 : flux)
     this.#lowFlux.push(edge ? 0 : low)
+    this.#kick.push(edge ? 0 : kick)
     this.#frames++
   }
 }
@@ -376,6 +391,71 @@ export const removeFloor = (flux: Float32Array, radius: number): Float32Array =>
   return out
 }
 
+/** Beats further apart than this (72 BPM) are checked for a missed beat in between. */
+const SLOW_BPM = 72
+/** Slower than this is not a tempo to cut to: any clear pulse in between is a beat. */
+const TOO_SLOW_BPM = 60
+
+/**
+ * Onset strength cannot tell a loud off-beat hi-hat from the beat, or every beat from every
+ * second one. The kick can: beats go where the low band hits.
+ *
+ * - Half tempo: a slow grid with a kick (or, under 60 BPM, any clear onset) halfway between
+ *   its beats is tracked again at twice the tempo.
+ * - Off-beat: a grid that is a quarter, half or three quarters of a beat off the kicks moves
+ *   onto them. It takes a clear difference: syncopated bass lines do not move a good grid.
+ */
+export const fixMetre = (
+  env: Float32Array,
+  kick: Float32Array,
+  frames: number[],
+  period: number,
+): number[] => {
+  if (frames.length < 8) return frames
+  const fps = BEAT_SAMPLE_RATE / HOP
+  const peak = (x: Float32Array, t: number): number => {
+    let v = 0
+    for (let k = Math.max(0, t - 2); k <= Math.min(x.length - 1, t + 2); k++)
+      v = Math.max(v, x[k] ?? 0)
+    return v
+  }
+  /** The grid moved by a fraction of each beat; the first and last beat keep their length. */
+  const moved = (xs: readonly number[], by: number): number[] => {
+    const out = xs.map((t, i) => {
+      const step = i + 1 < xs.length ? (xs[i + 1] ?? t) - t : t - (xs[i - 1] ?? t)
+      return Math.round(t + by * step)
+    })
+    const before = Math.round((xs[0] ?? 0) - (1 - by) * ((xs[1] ?? 0) - (xs[0] ?? 0)))
+    return [before, ...out].filter((t) => t >= 0 && t < env.length)
+  }
+  const strength = (x: Float32Array, at: readonly number[]): number =>
+    mean(at.map((t) => peak(x, t)))
+
+  let beats = frames
+  const bpm = (60 * fps) / period
+  const mid = moved(beats, 0.5)
+  if (
+    (bpm < SLOW_BPM && strength(kick, mid) >= 0.5 * strength(kick, beats)) ||
+    (bpm < TOO_SLOW_BPM && strength(env, mid) >= 0.25 * strength(env, beats))
+  ) {
+    const twice = dpBeats(env, period / 2)
+    if (twice.length > beats.length * 1.5) beats = twice
+  }
+  let best = beats
+  let most = 1.5 * strength(kick, beats)
+  for (const by of [0.5, 0.25, 0.75]) {
+    const grid = moved(beats, by)
+    const s = strength(kick, grid)
+    if (s > most) {
+      most = s
+      best = grid
+    }
+  }
+  if (best === beats) return beats
+  // Added at the start for the step it was missing: silence there is not a beat.
+  return peak(kick, best[0] ?? 0) >= 0.3 * strength(kick, best) ? best : best.slice(1)
+}
+
 /** Full analysis from precomputed envelopes (exported for tests). */
 export const trackBeats = (
   flux: Float32Array,
@@ -383,6 +463,7 @@ export const trackBeats = (
   fine: Float32Array,
   sr: number,
   totalSamples: number,
+  kick: Float32Array = lowFlux,
 ): BeatResult => {
   const fps = sr / HOP
   if (flux.length < 8) return { bpm: 0, beats: [], downbeats: [] }
@@ -392,7 +473,7 @@ export const trackBeats = (
   for (let i = 0; i < env.length; i++) env[i] = (env[i] ?? 0) / sd
   const tempo = estimateTempo(env, fps)
   if (tempo <= 0) return { bpm: 0, beats: [], downbeats: [] }
-  const frames = dpBeats(env, (60 * fps) / tempo)
+  const frames = fixMetre(env, kick, dpBeats(env, (60 * fps) / tempo), (60 * fps) / tempo)
   const duration = totalSamples / sr
   const times = frames.map((f) => Math.min(duration, refine(f / fps, fine, sr)))
   // Refinement could, in pathological cases, reorder neighbours; keep the grid monotonic.
@@ -403,7 +484,7 @@ export const trackBeats = (
   const accents = frames.map((f) => {
     let a = 0
     for (let k = Math.max(0, f - 1); k <= Math.min(flux.length - 1, f + 1); k++) {
-      a = Math.max(a, (env[k] ?? 0) + (lowFlux[k] ?? 0) / lowSd)
+      a = Math.max(a, (lowFlux[k] ?? 0) / lowSd + 0.25 * (env[k] ?? 0))
     }
     return a
   })

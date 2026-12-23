@@ -115,3 +115,28 @@ describe('trend order', () => {
     expect(scoreTrack(t, { ...q, trend: [] })).toEqual(scoreTrack(t, q))
   })
 })
+
+describe('choice', () => {
+  const song = (id: string, artist: string, over = {}) =>
+    track({ id, artist, tags: ['dark'], genres: ['metal'], ...over })
+
+  it('does not fill the top with one artist when another fits as well', () => {
+    const r = rankTracks(
+      [song('a:1', 'One'), song('a:2', 'One'), song('a:3', 'One'), song('a:4', 'Two')],
+      { ...q, mood: 'dark' },
+    )
+    expect(r.slice(0, 2).map((t) => t.artist)).toEqual(['One', 'Two'])
+    expect(r).toHaveLength(4)
+  })
+
+  it('reads a genre from what the song is, not from its title', () => {
+    const r = rankTracks(
+      [
+        song('a:1', 'One', { title: 'Gingerbread House', tags: [], genres: ['rock'] }),
+        song('a:2', 'Two', { title: 'Tonight', tags: [], genres: ['house'] }),
+      ],
+      { ...q, genre: 'house' },
+    )
+    expect(r[0]!.id).toBe('a:2')
+  })
+})

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
@@ -225,6 +225,34 @@ describe('Uploads', () => {
     fail = false
     const asset = await uploads.complete(s.uploadId)
     expect(await readFile(assetFile(paths, asset, 'original'))).toEqual(data)
+  })
+
+  it('answers a repeated completion with the same asset (the first reply was lost)', async () => {
+    const data = randomBytes(CHUNK + 5)
+    const s = await uploads.create({ name: 'clip.mp4', size: data.length, mime: 'video/mp4' })
+    await uploads.writeChunk(s.uploadId, 0, body(chunkOf(data, 0)))
+    await uploads.writeChunk(s.uploadId, 1, body(chunkOf(data, 1)))
+    // Two at once (the phone gave up waiting and asked again), then one more later.
+    const [a, b] = await Promise.all([
+      uploads.completeUpload(s.uploadId),
+      uploads.completeUpload(s.uploadId),
+    ])
+    const c = await uploads.completeUpload(s.uploadId)
+    expect(b.asset.id).toBe(a.asset.id)
+    expect(c.asset.id).toBe(a.asset.id)
+    // Exactly one of them starts the processing.
+    expect([a, b, c].filter((r) => !r.duplicate)).toHaveLength(1)
+    expect(store.listAssets()).toHaveLength(1)
+  })
+
+  it('forgets an upload whose file is gone, so the client starts it over', async () => {
+    const data = randomBytes(CHUNK)
+    const s = await uploads.create({ name: 'clip.mp4', size: data.length, mime: 'video/mp4' })
+    await uploads.writeChunk(s.uploadId, 0, body(data))
+    await rm(uploadTempFile(paths, s.uploadId))
+    await expect(uploads.completeUpload(s.uploadId)).rejects.toMatchObject({ status: 404 })
+    expect(store.getUpload(s.uploadId)).toBeUndefined()
+    expect(store.listAssets()).toHaveLength(0)
   })
 
   it('abort removes the upload and its temp file', async () => {

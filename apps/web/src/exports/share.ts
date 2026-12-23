@@ -5,9 +5,10 @@
  *   the browser's download manager — no memory cost, works for any size.
  * - Save to device (desktop Chromium): File System Access picker + streaming `pipeTo`, so a
  *   2 GB 4K export never sits in memory.
- * - Share (phones): Web Share Level 2 needs an in-memory `File`; that's the only way into
- *   Instagram/TikTok's share targets and iOS "Save Video". Exports are short reels, so the
- *   blob is a few tens of MB.
+ * - Share (phones): Web Share Level 2 needs a `File`; that's the only way into
+ *   Instagram/TikTok's share targets and iOS "Save Video" (a download lands in Files, not
+ *   Photos). It also needs a tap from the last few seconds, which fetching a big export
+ *   outlives: see useShareExport.ts.
  */
 import { api } from '@/api/index.ts'
 
@@ -42,25 +43,34 @@ export const canStreamSave = (): boolean =>
   typeof window !== 'undefined' &&
   typeof (window as SaveFilePickerWindow).showSaveFilePicker === 'function'
 
-/** Opens the native share sheet with the exported video. Resolves false if the user cancelled. */
-export const shareExport = async (
+/** The finished video as a file the share sheet accepts. Fetched whole: Web Share needs it. */
+export const fetchExportFile = async (
   jobId: string,
   fileName: string,
-  credits?: string,
-): Promise<boolean> => {
+  signal?: AbortSignal,
+): Promise<File> => {
   const res = await fetch(api.exportFileUrl(jobId), {
     credentials: 'include',
     headers: api.authHeaders(),
+    ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw new Error(`Download failed (${res.status})`)
-  const file = new File([await res.blob()], fileName, { type: 'video/mp4' })
+  return new File([await res.blob()], fileName, { type: 'video/mp4' })
+}
+
+/** `blocked`: the browser wants a fresh tap, because the one that asked has expired. */
+export type ShareOutcome = 'shared' | 'cancelled' | 'blocked'
+
+/** Opens the native share sheet. Nothing may be awaited between the tap and this call. */
+export const shareFile = async (file: File, credits?: string): Promise<ShareOutcome> => {
+  const data = { files: [file], title: file.name }
+  const withCredit = { ...data, text: credits ?? '' }
   try {
-    const data = { files: [file], title: fileName }
-    const withCredit = { ...data, text: credits ?? '' }
     await navigator.share(credits && navigator.canShare?.(withCredit) ? withCredit : data)
-    return true
+    return 'shared'
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') return false
+    if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled'
+    if (err instanceof DOMException && err.name === 'NotAllowedError') return 'blocked'
     throw err
   }
 }

@@ -123,6 +123,7 @@ const trends = {
       artist: 'Tame Impala',
       bpm: 118,
       measured: false,
+      genre: 'Alternative',
       weight: 1,
       sources: ['deezer', 'tiktok-songs', 'instagram-roundup'],
       platforms: ['tiktok', 'instagram'],
@@ -493,7 +494,7 @@ test('Play a named alternative and take its full recording into Auto edit', asyn
     route.fulfill({ contentType: 'audio/wav', body: silentWav(12) }),
   )
   // The Windows Playwright WebKit build does not fetch audio. Observe the
-  // assigned URL there, and wait for decoded playback on Chromium.
+  // URL given to play() there, and wait for decoded playback on Chromium.
   await page.addInitScript((webkit: boolean) => {
     window.Audio = new Proxy(window.Audio, {
       construct(Audio, args: [string?]) {
@@ -501,8 +502,13 @@ test('Play a named alternative and take its full recording into Auto edit', asyn
         const observe = () => {
           document.body.dataset.audioSrc = audio.src
         }
-        if (webkit) observe()
-        else audio.addEventListener('playing', observe, { once: true })
+        if (webkit) {
+          const play = audio.play.bind(audio)
+          audio.play = () => {
+            observe()
+            return play()
+          }
+        } else audio.addEventListener('playing', observe, { once: true })
         return audio
       },
     })

@@ -23,7 +23,7 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack, TrendSoundProfile } from '@reelforge/core'
 import { freshness } from './sources/catalogue.ts'
-import { MOODS, tokens } from './types.ts'
+import { MOODS, related, tokens } from './types.ts'
 
 export interface RankQuery {
   mood?: MusicMood | undefined
@@ -168,10 +168,16 @@ export const bestTrendMatch = (
 export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   const reasons: string[] = []
   const words = wanted(q)
-  const hay = new Set([...t.tags, ...t.genres, ...tokens(t.title), ...tokens(t.artist)])
+  const style = new Set([...t.tags, ...t.genres])
+  const hay = new Set([...style, ...tokens(t.title), ...tokens(t.artist)])
+  // A genre is what the song is, not a word in its title ("Gingerbread House").
+  const genre = new Set(tokens(q.genre).filter((w) => !tokens(q.vibe).includes(w)))
   let match = 0.5
   if (words.length > 0) {
-    const hits = words.filter((w) => hay.has(w)).length
+    const near = related([...tokens(q.vibe), ...tokens(q.genre)])
+    const hits =
+      words.filter((w) => (genre.has(w) ? style : hay).has(w)).length +
+      (near.some((w) => hay.has(w)) ? 0.5 : 0)
     // A couple of hits is a strong match: saturate at 3.
     match = Math.min(1, hits / Math.min(3, words.length))
     if (hits > 0) reasons.push(q.mood ?? 'matches')
@@ -242,6 +248,7 @@ const MONTH = 31 * 86_400_000
 const current = (r: RankedTrack, q: RankQuery): RankedTrack => {
   const used = q.used?.get(r.id) ?? 0
   if (q.now === undefined && !used) return r
+  // Not capped at 1 here: the best matches would all tie and fall back to source order.
   const now = q.now ?? Date.now()
   const fresh = freshness(r.releasedAt, now)
   const score =
@@ -253,17 +260,53 @@ const current = (r: RankedTrack, q: RankQuery): RankedTrack => {
   const isNew = now - Date.parse(r.releasedAt ?? '') <= 2 * MONTH
   return {
     ...r,
-    score: Math.round(Math.min(1, Math.max(0, score)) * 1000) / 1000,
+    score,
     reasons: isNew ? ['new', ...r.reasons] : r.reasons,
   }
 }
 
+/** What each song further down by the same artist costs, and for how many of them. */
+const SAME_ARTIST = 0.09
+const SAME_ARTIST_MAX = 3
+
+/**
+ * The best by score, but another artist goes before the third equally good song of one: the
+ * free catalogues are a few prolific people, and a list of one of them is no choice.
+ */
+export const spreadArtists = <T extends { artist: string; score: number }>(
+  ranked: readonly T[],
+  cost = SAME_ARTIST,
+): T[] => {
+  const left = [...ranked]
+  const seen = new Map<string, number>()
+  const out: T[] = []
+  while (left.length) {
+    let pick = 0
+    let best = -Infinity
+    for (const [i, r] of left.entries()) {
+      if (r.score <= best) break // sorted: nothing further down can win
+      const s = r.score - cost * Math.min(SAME_ARTIST_MAX, seen.get(norm(r.artist)) ?? 0)
+      if (s > best) {
+        best = s
+        pick = i
+      }
+    }
+    const [r] = left.splice(pick, 1)
+    const artist = norm(r!.artist)
+    if (artist) seen.set(artist, (seen.get(artist) ?? 0) + 1)
+    out.push(r!)
+  }
+  return out
+}
+
 /** Ranks tracks best-first; ties keep the input (source relevance) order. */
 export const rankTracks = (tracks: readonly LibraryTrack[], q: RankQuery): RankedTrack[] =>
-  tracks
-    .map((t, i) => ({ r: current(scoreTrack(t, q), q), i }))
-    .toSorted((a, b) => b.r.score - a.r.score || a.i - b.i)
-    .map((x) => x.r)
+  spreadArtists(
+    tracks
+      .map((t, i) => ({ r: current(scoreTrack(t, q), q), i }))
+      .toSorted((a, b) => b.r.score - a.r.score || a.i - b.i)
+      .map((x) => x.r),
+  ).map((r) => ({ ...r, score: Math.round(Math.min(1, Math.max(0, r.score)) * 1000) / 1000 }))
 
 const norm = (s: string) =>
   s

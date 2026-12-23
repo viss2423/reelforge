@@ -6,6 +6,9 @@
  */
 
 const GENRE_BPM: ReadonlyArray<readonly [RegExp, number]> = [
+  [/devotional|bhajan|sufi|ghazal/i, 84],
+  [/punjabi|bhangra/i, 100],
+  [/bollywood|indian|tamil|telugu|malayalam|kannada|hindi|desi/i, 104],
   [/hip.?hop|rap|trap|drill/i, 92],
   [/r&b|soul/i, 96],
   [/reggaeton|latin|afro/i, 96],

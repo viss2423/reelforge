@@ -101,4 +101,36 @@ describe('background music stocking', () => {
       tmp.cleanup()
     }
   })
+
+  it('gives stocked songs better beats, but not while the host has work', async () => {
+    const tmp = makeTempDir('rf-refine-')
+    try {
+      let busy = true
+      const svc = new MusicService({
+        dir: tmp.dir,
+        ffmpeg: 'unused',
+        sources: [new FakeSource('fake', [])],
+        busy: () => busy,
+      })
+      const songs = ['a', 'b'].map((x) => sourceTrack({ id: `local:${x}`, analyzed: true }))
+      vi.spyOn(svc.library, 'searchCached').mockResolvedValue(songs)
+      vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) => ts.map((t) => ({ ...t })))
+      vi.spyOn(svc.library, 'refined').mockImplementation(async (id) => id === 'local:a')
+      const refine = vi.spyOn(svc.library, 'refine').mockResolvedValue({
+        bpm: 120,
+        beats: [],
+        downbeats: [],
+        envelope: [],
+        energy: 0.6,
+        ms: 1,
+      })
+      await svc.stock(undefined, 1)
+      expect(refine).not.toHaveBeenCalled()
+      busy = false
+      await svc.stock(undefined, 1)
+      expect(refine.mock.calls.map(([id]) => id)).toEqual(['local:b'])
+    } finally {
+      tmp.cleanup()
+    }
+  })
 })

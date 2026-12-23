@@ -39,7 +39,7 @@ export function ShotStrip() {
       role="group"
       aria-label="Shots"
       data-testid="shot-strip"
-      className="no-scrollbar relative flex shrink-0 gap-1.5 overflow-x-auto px-3 py-1.5"
+      className="no-scrollbar relative flex shrink-0 gap-1.5 keyboard:hidden overflow-x-auto px-3 py-1.5"
     >
       {shots.map((c, i) => {
         const on = selected.includes(c.id)
