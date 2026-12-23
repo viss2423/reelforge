@@ -706,8 +706,13 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
     }
     case 'order': {
       needClips(s)
+      const order = () =>
+        mainClips(p)
+          .map((c) => c.id)
+          .join()
+      const was = order()
       reorder(p, ids())
-      return ['New order']
+      return [order() === was ? 'The clips are already in that order' : 'New order']
     }
     case 'reverse_order':
       reorder(

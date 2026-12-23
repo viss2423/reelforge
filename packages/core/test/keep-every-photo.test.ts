@@ -198,7 +198,10 @@ describe('the chat', () => {
   it('still removes what it is told to', () => {
     expect(kinds('remove the last 4 and make it 5 seconds', [drop, five])).toContain('remove')
     expect(kinds('only the first 8 photos, 5 seconds', [drop, five])).toContain('remove')
-    expect(kinds('and the one after it', [drop])).toEqual(['remove'])
+    // Right after a removal it goes on; on its own it names nothing to remove.
+    const next = 'and the one after it'
+    expect(planIntents([drop], next, { seconds: 24, goesOn: true })).toHaveLength(1)
+    expect(kinds(next, [drop])).toEqual([])
     expect(kinds('delete photo 2, then fit all the photos in 5 seconds', [drop, five])).toContain(
       'remove',
     )

@@ -10,6 +10,7 @@ import {
   resetChatForTests,
   sendChat,
   undoTurn,
+  withoutClaims,
   type ChatDeps,
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
@@ -74,7 +75,13 @@ const photoStore = (): EditorStoreApi => {
       {
         id: 'text',
         kind: 'text',
-        clips: [textClip(0, 1_500_000, { id: 'hook', text: 'quiet luxury edit' })],
+        clips: [
+          textClip(0, 1_500_000, {
+            id: 'hook',
+            text: 'quiet luxury edit',
+            origin: { by: 'autoedit' },
+          }),
+        ],
       },
       { id: 'audio', kind: 'audio', clips: [audioClip(0, sec(8))] },
     ],
@@ -313,6 +320,83 @@ describe('text by chat', () => {
     expect(last().error).toBe(true)
     expect(last().chips?.length).toBeGreaterThan(0)
     expect(last().chips!.length).toBeLessThanOrEqual(3)
+  })
+})
+
+describe('nothing is lost or claimed', () => {
+  const plan = (p: object) =>
+    fakeJobs({ assistant: { think: '', steps: [], reply: '', cannot: '', ranker: 'llm', ...p } })
+      .jobs
+  const order = (store: EditorStoreApi) =>
+    store
+      .getState()
+      .project!.tracks.find((t) => t.kind === 'main')!
+      .clips.map((c) => c.id)
+
+  it('a hook goes beside a title the creator typed, and replaces only an earlier hook', async () => {
+    const store = photoStore()
+    const hook = (words: string) =>
+      withStore(store, fakeJobs({ copywriter: { hooks: [words] } }).jobs)
+    await sendChat('add a title saying our trip', { llm: false }, withStore(store))
+    await sendChat('add a hook', { llm: true }, hook('wait for it'))
+    expect(
+      texts(store.getState().project)
+        .map((t) => t.text)
+        .toSorted(),
+    ).toEqual(['our trip', 'wait for it'].toSorted())
+    await sendChat('add a hook', { llm: true }, hook('watch this'))
+    expect(
+      texts(store.getState().project)
+        .map((t) => t.text)
+        .toSorted(),
+    ).toEqual(['our trip', 'watch this'].toSorted())
+  })
+
+  it('a plan that drops clips nobody gave up leaves them all, in the order asked', async () => {
+    const store = photoStore()
+    const jobs = plan({
+      steps: [{ do: 'order', clips: [3] }, { do: 'keep', clips: [3, 1] }, { do: 'remove_text' }],
+    })
+    await sendChat(
+      'the third one opens it, whatever after that',
+      { llm: true },
+      withStore(store, jobs),
+    )
+    expect(order(store)).toEqual(['p3', 'p1', 'p2', 'p4'])
+    expect(texts(store.getState().project)).toHaveLength(1)
+  })
+
+  it('says that nothing changed when the model claims a change it did not plan', async () => {
+    const store = photoStore()
+    const before = store.getState().project
+    const jobs = plan({ reply: "I've made the colours pop and kept the rest." })
+    await sendChat('give the colours some pop maybe', { llm: true }, withStore(store, jobs))
+    expect(store.getState().project).toBe(before)
+    expect(last().text).toMatch(/nothing in the reel has changed/i)
+    expect(last().text).not.toMatch(/pop/)
+    expect(last().changes ?? []).toEqual([])
+  })
+
+  it('does not call the same order a new one', async () => {
+    const store = photoStore()
+    const jobs = plan({ steps: [{ do: 'order', clips: [1, 2, 3, 4] }] })
+    await sendChat('can the clips go in whatever way flows', { llm: true }, withStore(store, jobs))
+    expect(last().text).toMatch(/nothing needed changing/i)
+    expect(last().text).not.toMatch(/new order/i)
+    expect(last().changes ?? []).toEqual([])
+  })
+
+  it('passes answers and advice on as they are', () => {
+    for (const s of [
+      'Your reel is 8 s long with 4 photos.',
+      'Cut the first photo shorter and start on the market.',
+      "I can't add a famous song.",
+    ])
+      expect(withoutClaims(s)).toBe(s)
+    expect(withoutClaims("I can't do that, so I added a sticker instead.")).toBe("I can't do that.")
+    expect(withoutClaims('Done! The music has been swapped. It is 8 s long.')).toBe(
+      'It is 8 s long.',
+    )
   })
 })
 
