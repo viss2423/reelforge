@@ -89,6 +89,12 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
         ],
       ),
       lavfi(t, f('tone.m4a'), ['-f', 'lavfi', '-i', 'sine=f=220:d=3'], ['-c:a', 'aac']),
+      lavfi(
+        t,
+        f('blink.mp4'),
+        ['-f', 'lavfi', '-i', 'testsrc2=s=180x320:r=30:d=0.5'],
+        ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
+      ),
       lavfi(t, f('still.png'), ['-f', 'lavfi', '-i', 'testsrc2=s=400x300'], ['-frames:v', '1']),
       // Long enough that the filmstrip must cap at 200 tiles (keyframe every second).
       lavfi(
@@ -253,6 +259,13 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
     })
     const poster = await ffprobe(t, assetFile(paths, asset, 'poster'), ['-show_streams'])
     expect(poster.streams[0]).toMatchObject({ codec_name: 'mjpeg', width: 192, height: 108 })
+  })
+
+  it('has a picture for a clip of half a second', async () => {
+    const asset = await ingest('blink.mp4', 'video/mp4')
+    expect(asset.thumbnails).toBe('ready')
+    const sprite = await ffprobe(t, assetFile(paths, asset, 'thumbs'), ['-show_streams'])
+    expect(sprite.streams[0]).toMatchObject({ codec_name: 'mjpeg', width: 96 })
   })
 
   it('handles audio-only assets: waveform peaks, waveform poster, no proxy', async () => {

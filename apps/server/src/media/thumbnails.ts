@@ -134,7 +134,9 @@ export const spriteArgs = (
 ): string[] => {
   const tonemap = tonemapFilter(info)
   const vf = [
-    `fps=${(1_000_000 / layout.interval).toFixed(6)}`,
+    // A clip of up to a second has one keyframe: without `pass` the rate filter drops it and
+    // there is no picture at all.
+    `fps=${(1_000_000 / layout.interval).toFixed(6)}:eof_action=pass`,
     `scale=${layout.tileWidth}:${layout.tileHeight}:flags=fast_bilinear`,
     tonemap,
     'format=yuv420p',
