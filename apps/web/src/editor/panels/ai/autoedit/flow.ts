@@ -39,6 +39,7 @@ import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { isVideo, mainMediaClips } from '../../model/draft.ts'
 import {
   analyze,
+  analyzeEach,
   beatsJob,
   cachedBeats,
   distinct,
@@ -425,35 +426,33 @@ export const planAutoEdit = async (
   cleanP.catch(() => undefined)
   const [speech, cuts, beats] = await Promise.all([
     speechAssets.length
-      ? transcribe(sub(0, label), speechAssets, o.language)
-      : Promise.resolve({ results: {} as Record<string, Word[]> }),
+      ? analyzeEach(sub(0, label), speechAssets, (c, ids) => transcribe(c, ids, o.language))
+      : Promise.resolve({ results: {} as Record<string, Word[]>, missing: [] }),
     videoAssets.length
-      ? analyze(
-          sub(1, label),
-          videoAssets,
-          (assetId) => ({
-            kind: 'scenes',
-            assetId,
-            projectId: p.id,
-            payload: { assetId, quick: true },
-          }),
-          readScenes,
-          (a) => a?.scenes,
-          label,
+      ? analyzeEach(sub(1, label), videoAssets, (c, ids) =>
+          analyze(
+            c,
+            ids,
+            (assetId) => ({
+              kind: 'scenes',
+              assetId,
+              projectId: p.id,
+              payload: { assetId, quick: true },
+            }),
+            readScenes,
+            (a) => a?.scenes,
+            label,
+          ),
         )
       : Promise.resolve(undefined),
     existingMusic
-      ? analyze(
-          sub(2, label),
-          [existingMusic.assetId],
-          beatsJob(p.id),
-          readBeatTimes,
-          cachedBeats,
-          label,
+      ? analyzeEach(sub(2, label), [existingMusic.assetId], (c, ids) =>
+          analyze(c, ids, beatsJob(p.id), readBeatTimes, cachedBeats, label),
         )
       : Promise.resolve(undefined),
   ])
   const transcripts = speech.results
+  if (speech.missing.length) notes.push(speechUnread(speech.missing.length, videoAssets.length))
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
   const seed = o.seed ?? hashSeed(p.id)
   // Consume poster hints arriving during analysis without waiting for extra jobs.
@@ -876,6 +875,16 @@ export const planAutoEdit = async (
     notes,
   }
 }
+
+/** Said when the host could not listen to some of the videos: those have no captions. */
+const speechUnread = (n: number, of: number): string =>
+  n < of
+    ? `speech in ${n} of ${of} videos could not be read, so no captions there`
+    : 'speech could not be read, so no captions'
+
+/** The notes of a result the creator should hear about, in plain words. */
+export const speechNote = (r: Pick<AutoEditResult, 'notes'>): string | undefined =>
+  r.notes.find((n) => n.startsWith('speech '))
 
 export const AUTO_EDIT_LABEL = 'Auto edit'
 

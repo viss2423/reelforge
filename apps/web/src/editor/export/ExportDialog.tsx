@@ -2,7 +2,7 @@ import type { ExportSettings, Job } from '@reelforge/core'
 import { CircleAlert, Clapperboard, Cpu, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/api/index.ts'
-import { useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
+import { isRunningExport, useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
@@ -13,7 +13,7 @@ import { keepAwake, letSleep } from '@/lib/keepAwake.ts'
 import { formatBytes, formatDuration, formatEta } from '@/lib/format.ts'
 import { ProjectName } from '../ProjectName.tsx'
 import { editorStore } from '@/state/editorStore.ts'
-import { useDuration, useEditor, useFps, useProjectName } from '@/state/selectors.ts'
+import { useDuration, useEditor, useFps, useProjectId, useProjectName } from '@/state/selectors.ts'
 import { mainMediaClips } from '../panels/model/draft.ts'
 import { TrendingSounds } from '../panels/root/TrendingSounds.tsx'
 import { Advanced, Toggle } from '../panels/ui.tsx'
@@ -70,7 +70,13 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [jobId, setJobId] = useState<string | null>(null)
   const [addingMusic, setAddingMusic] = useState(false)
   const [preparing, setPreparing] = useState(false)
-  const job = useJobs((l) => (jobId ? l.find((j) => j.id === jobId) : undefined)).data
+  const projectId = useProjectId()
+  const job = useJobs((l) =>
+    jobId ? l.find((j) => j.id === jobId) : l.find((j) => isRunningExport(j, projectId)),
+  ).data
+  // An export that was already running (the app was reloaded, another device started it) is
+  // shown like one started here, and stays on screen when it finishes.
+  if (open && !jobId && job) setJobId(job.id)
   const start = useStartExport()
   const system = useSystem()
   const duration = useDuration()
@@ -144,8 +150,8 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
       // The host renders what it has stored: make sure it has every edit first.
       await flushProject()
       saveExportSettings(settings)
-      const created = await start.mutateAsync({ projectId, settings: { ...settings, music } })
-      setJobId(created.id)
+      const shown = await start.mutateAsync({ projectId, settings: { ...settings, music } })
+      setJobId(shown.id)
     } catch (err) {
       toast.error('Could not start the export', err instanceof Error ? err.message : undefined)
     } finally {

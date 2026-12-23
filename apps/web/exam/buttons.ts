@@ -122,7 +122,9 @@ const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> 
     const trail = [from, ...path.map((c) => c.name)].join(' → ')
     const report = (what: string) => {
       const key = `${label}: ${what}`
-      if (!problems.has(key)) problems.set(key, trail)
+      if (problems.has(key)) return
+      problems.set(key, trail)
+      console.log(`${pressed} pressed · ${key} (after ${trail})`)
     }
     page.on('pageerror', (e) => report(`crash: ${e.message.slice(0, 160)}`))
     page.on('console', (m) => {

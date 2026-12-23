@@ -32,11 +32,20 @@ export interface JobDeps {
   pollMs?: number
 }
 
+/** Host errors name the command that fixes them; the person holding the phone can't run it. */
+const forPhone = (error: string): string => {
+  const said = error.replace(/\s*[—–-]\s*run `?pnpm bootstrap.*$/is, '')
+  if (said === error) return error
+  const where = said.includes('computer') ? '' : ' on the computer that runs ReelForge'
+  return said.charAt(0).toUpperCase() + said.slice(1) + where
+}
+
 export class JobFailedError extends Error {
   readonly job: Job
   constructor(job: Job) {
     super(
-      job.error ?? (job.status === 'cancelled' ? 'Cancelled on the host' : 'The host job failed'),
+      (job.error && forPhone(job.error)) ??
+        (job.status === 'cancelled' ? 'Cancelled on the host' : 'The host job failed'),
     )
     this.name = 'JobFailedError'
     this.job = job
