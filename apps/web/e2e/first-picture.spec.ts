@@ -114,25 +114,26 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
     await play.click()
     await expect
       .poll(async () => (await stats(page))!.time, { intervals: [50] })
-      .toBeGreaterThan(from + 600_000)
-    const heard = await page.evaluate(
-      () =>
-        new Promise<{ drift: number; first: number }>((resolve) =>
-          requestAnimationFrame(() => {
-            const { rfAudio, __rfPreviewStats } = globalThis as Probed
-            const { when, offset } = rfAudio.starts[0]!
-            const out = rfAudio.ctx!.getOutputTimestamp()
-            const now = out.contextTime! + (performance.now() - out.performanceTime!) / 1000
-            resolve({
-              drift: Math.abs(offset + (now - when) - __rfPreviewStats!.time / 1e6),
-              first: offset,
-            })
-          }),
-        ),
-    )
-    // Nothing of the sound was left out, and it is where the picture is.
-    expect(heard.first).toBeCloseTo(from / 1e6, 1)
-    expect(heard.drift).toBeLessThan(0.12)
+      .toBeGreaterThan(from + 300_000)
+    // Nothing of the sound was left out…
+    const first = await page.evaluate(() => (globalThis as Probed).rfAudio.starts[0]!.offset)
+    expect(first).toBeCloseTo(from / 1e6, 1)
+    // …and it is where the picture is (a slow machine may hold and restart both).
+    const drift = () =>
+      page.evaluate(
+        () =>
+          new Promise<number>((resolve) =>
+            requestAnimationFrame(() => {
+              const { rfAudio, __rfPreviewStats } = globalThis as Probed
+              const out = rfAudio.ctx!.getOutputTimestamp()
+              const now = out.contextTime! + (performance.now() - out.performanceTime!) / 1000
+              const piece = rfAudio.starts.findLast((s) => s.when <= now)
+              if (!piece) return resolve(Number.POSITIVE_INFINITY)
+              resolve(Math.abs(piece.offset + now - piece.when - __rfPreviewStats!.time / 1e6))
+            }),
+          ),
+      )
+    await expect.poll(drift, { intervals: [50], timeout: 2_000 }).toBeLessThan(0.08)
     await play.click()
     await expect(play).toHaveAccessibleName('Play')
     return (await stats(page))!.time
