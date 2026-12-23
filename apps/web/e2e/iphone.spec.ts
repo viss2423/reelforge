@@ -121,6 +121,8 @@ test('fields are never small enough for iOS to zoom, and large ones stay large',
 }) => {
   const size = (selector: string) =>
     page.locator(selector).evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize))
+  // The browser runs on the host, which pairs without a code: take the phone's path.
+  await page.route('**/api/pair/local', (r) => r.fulfill({ status: 403, json: { error: 'off' } }))
   await page.goto('/pair')
   expect(await size('#pair-code')).toBeGreaterThanOrEqual(24)
   // Every small text class, and a field with none.
