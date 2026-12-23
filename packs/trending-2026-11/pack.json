@@ -209,8 +209,8 @@
     },
     {
       "path": "thumbs/caption-red-box-pop.webp",
-      "sha256": "830b4d6a024e9bee82afab2160529f761d3a87e52f2f0f4ffe8ef332b37cf09e",
-      "size": 4526
+      "sha256": "a669d49c8c61f44a047cfd0a5ea4fbd2f91e8c22d563fc2c2831993295283f5c",
+      "size": 4552
     },
     {
       "path": "thumbs/caption-sunset-sweep.webp",
@@ -755,7 +755,7 @@
           "backgroundPadding": 8,
           "backgroundRadius": 18,
           "strokeColor": "#00000066",
-          "shadowBlur": 22,
+          "shadowBlur": 12,
           "shadowX": 0
         },
         "mode": "word-by-word",

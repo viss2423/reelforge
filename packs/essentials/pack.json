@@ -169,8 +169,8 @@
     },
     {
       "path": "thumbs/caption-boxed-word.webp",
-      "sha256": "a409154a889929289713d4cc64fc533db3df8dbd2b4ecba6c13393fc491ae796",
-      "size": 3688
+      "sha256": "ea77ee4e98c5e80585ae33f57b9f7394e9c83394a1452a79431df18df46f70e6",
+      "size": 3786
     },
     {
       "path": "thumbs/caption-bubbly.webp",
@@ -530,7 +530,7 @@
           "backgroundPadding": 8,
           "backgroundRadius": 20,
           "strokeColor": "#00000066",
-          "shadowBlur": 22,
+          "shadowBlur": 12,
           "shadowX": 0
         },
         "mode": "pop",
