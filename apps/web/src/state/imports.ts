@@ -7,6 +7,7 @@
 import type { Asset } from '@reelforge/core'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
+import { editorStore, type EditorStoreApi } from './editorStore.ts'
 import { enqueueUploads, uploadsStore, type UploadTask } from './uploads.ts'
 
 const KEY = 'rf.imports'
@@ -78,8 +79,14 @@ export const rememberEdit = (projectId: string, edit: unknown): void =>
   })
 export const rememberedEdit = (projectId: string): unknown => read()[projectId]?.edit
 
+/** Placed clips whose place in the reel the host has saved. */
+const saved = new Set<string>()
+
 const isOpen = (t: UploadTask): boolean =>
-  t.addToTimeline && !!t.projectId && !t.inserted && t.status !== 'cancelled'
+  t.addToTimeline &&
+  !!t.projectId &&
+  t.status !== 'cancelled' &&
+  !(t.inserted && (saved.has(t.id) || t.placementError !== undefined))
 
 const owed = (tasks: readonly UploadTask[], projectId: string): OwedFile[] => [
   ...Array.from({ length: lostClips(projectId) }, () => ({})),
@@ -104,48 +111,59 @@ const note = (projectId: string): void => {
   })
 }
 
-/** Keeps the record in step with the upload queue. Progress alone writes nothing. */
-export const watchImports = (): (() => void) =>
-  uploadsStore.subscribe((s) => {
+/**
+ * Keeps the record in step with the upload queue (progress alone writes nothing). A clip is
+ * owed until the reel holding it is saved: the app can be closed right after placing it.
+ */
+export const watchImports = (editor: EditorStoreApi = editorStore): (() => void) => {
+  const offUploads = uploadsStore.subscribe((s) => {
     const ids = new Set(written.keys())
     for (const t of s.tasks) if (isOpen(t)) ids.add(t.projectId!)
     for (const id of ids) note(id)
   })
+  const offEditor = editor.subscribe((s, prev) => {
+    const id = s.project?.id
+    if (!id || s.sync.status !== 'saved' || prev.sync.status === 'saved') return
+    for (const t of uploadsStore.getState().tasks)
+      if (t.projectId === id && t.inserted) saved.add(t.id)
+    if (written.has(id)) note(id)
+  })
+  return () => {
+    offUploads()
+    offEditor()
+  }
+}
+
+/** True until `resumeImport` has looked at what an earlier visit left behind. */
+export const waitingToResume = (projectId: string): boolean =>
+  !written.has(projectId) && !!read()[projectId]?.files.length
 
 /**
  * Picks an interrupted import up again: clips the host has go into the reel, the others are
- * reported by `useLostClips`. Does nothing for an import this page is still running.
+ * reported by `useLostClips`. Does nothing for an import this page is still running. Call it
+ * with the project open, `placed` being the assets already in it.
  */
-export const resumeImport = (
+export const resumeImport = async (
   projectId: string,
+  placed: () => ReadonlySet<string>,
   asset: (id: string) => Promise<Asset>,
 ): Promise<void> => {
-  let run = resuming.get(projectId)
-  if (!run) {
-    run = resume(projectId, asset).finally(() => resuming.delete(projectId))
-    resuming.set(projectId, run)
-  }
-  return run
-}
-
-const resuming = new Map<string, Promise<void>>()
-
-const resume = async (projectId: string, asset: (id: string) => Promise<Asset>): Promise<void> => {
-  const rec = read()[projectId]
-  if (!rec?.files.length || written.has(projectId)) return
+  if (!waitingToResume(projectId)) return
   const found = await Promise.all(
-    rec.files.map(async (f) => ({
+    read()[projectId]!.files.map(async (f) => ({
       ...f,
       asset: f.assetId ? await asset(f.assetId).catch(() => undefined) : undefined,
     })),
   )
-  if (written.has(projectId)) return
-  const lost = found.filter((f) => !f.asset).length
-  lostStore.setState({ [projectId]: lost })
-  const clips = found.flatMap((f) => (f.asset && !f.soundtrack ? [f.asset] : []))
+  if (!waitingToResume(projectId)) return
+  written.set(projectId, '')
+  const there = placed()
+  const open = found.filter((f) => !f.assetId || !there.has(f.assetId))
+  lostStore.setState({ [projectId]: open.filter((f) => !f.asset).length })
+  const clips = open.flatMap((f) => (f.asset && !f.soundtrack ? [f.asset] : []))
   const o = { projectId, addToTimeline: true }
   if (clips.length) enqueueUploads(clips, o)
-  for (const f of found)
+  for (const f of open)
     if (f.asset && f.soundtrack) enqueueUploads([f.asset], { ...o, soundtrack: f.soundtrack })
   note(projectId)
 }
@@ -153,5 +171,6 @@ const resume = async (projectId: string, asset: (id: string) => Promise<Asset>):
 /** Test hook. */
 export const resetImportsForTests = (): void => {
   written.clear()
+  saved.clear()
   lostStore.setState({}, true)
 }

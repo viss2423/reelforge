@@ -26,7 +26,7 @@ import {
   onLostClips,
   rememberedEdit,
   rememberEdit,
-  resumeImport,
+  waitingToResume,
 } from '@/state/imports.ts'
 import { uploadsStore, soundtrackFailure } from '@/state/uploads.ts'
 import type { EditorMode } from '../../../mode.ts'
@@ -438,7 +438,7 @@ export const uploadsLanded = (projectId: string, project: Project | null): boole
     .getState()
     .tasks.filter((t) => t.projectId === projectId && t.addToTimeline)
   // Clips that can still arrive are waited for: an edit without them would leave them out.
-  if (lostClips(projectId) > 0) return false
+  if (lostClips(projectId) > 0 || waitingToResume(projectId)) return false
   const open = tasks.some(
     (t) => !t.inserted && t.status !== 'cancelled' && (t.status !== 'error' || t.retryable),
   )
@@ -473,25 +473,12 @@ export const useAutoEditLauncher = (projectId: string): void => {
         ...(packs ? { packs } : {}),
       })
     }
-    const offs: (() => void)[] = []
-    const watch = (): void => {
-      check()
-      offs.push(uploadsStore.subscribe(check), editorStore.subscribe(check), onLostClips(check))
-    }
-    let left = false
-    if (pending.has(projectId)) watch()
-    else {
-      // Asked for before the app was closed: it still goes ahead once the clips are in.
-      const owed = rememberedEdit(projectId) as PendingAutoEdit | undefined
-      if (owed)
-        void resumeImport(projectId, (id) => api.asset(id)).then(() => {
-          if (left) return
-          pending.set(projectId, owed)
-          watch()
-        })
-    }
+    // Asked for before the app was closed: it still goes ahead once the clips are in.
+    const owed = rememberedEdit(projectId) as PendingAutoEdit | undefined
+    if (owed && !pending.has(projectId)) pending.set(projectId, owed)
+    check()
+    const offs = [uploadsStore.subscribe(check), editorStore.subscribe(check), onLostClips(check)]
     return () => {
-      left = true
       for (const off of offs) off()
     }
   }, [projectId, packs, llm, ready])

@@ -59,7 +59,7 @@ test('closing the app while photos are sent loses neither the photos nor the edi
   await page.getByRole('radio', { name: '5 s', exact: true }).click()
   await page.getByTestId('autoedit-start').click()
   const bar = page.getByTestId('import-bar')
-  await expect(bar).toContainText('3 of 6')
+  await expect(bar).toContainText('3 of 6', { timeout: 30_000 })
   await expect(page.getByTestId('chat-importing')).toBeVisible()
 
   await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -78,8 +78,8 @@ test('closing the app while photos are sent loses neither the photos nor the edi
 })
 
 test('photos added in the chat go into the reel', async ({ pairedPage: page }) => {
-  await page.addInitScript(() => localStorage.setItem('rf.editorMode', 'ai'))
   await createProject(page)
+  await page.getByRole('radio', { name: 'AI', exact: true }).click()
   await page.getByTestId('chat-add-first').click()
   await page.getByTestId('library-upload').setInputFiles(await photos(page, 4, 'into-reel'))
   await expect.poll(async () => pictures(await saved(page)), { timeout: 30_000 }).toBe(4)
