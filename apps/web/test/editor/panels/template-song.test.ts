@@ -62,7 +62,11 @@ it.each(listTemplates(packs).map((t) => [t.template.name, t] as const))(
         .getState()
         .project!.tracks.flatMap((t) => t.clips)
         .flatMap((c) =>
-          c.type === 'sticker' ? 'sticker' : c.type === 'text' && c.text.startsWith('MY') ? c.text : [],
+          c.type === 'sticker'
+            ? 'sticker'
+            : c.type === 'text' && c.text.startsWith('MY')
+              ? c.text
+              : [],
         )
         .toSorted()
     // Twice: the second time over the first one's result.
