@@ -7,7 +7,7 @@
 import type { Asset } from '@reelforge/core'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import { editorStore, type EditorStoreApi } from './editorStore.ts'
+import type { EditorStoreApi } from './editorStore.ts'
 import { enqueueUploads, uploadsStore, type UploadTask } from './uploads.ts'
 
 const KEY = 'rf.imports'
@@ -115,24 +115,22 @@ const note = (projectId: string): void => {
  * Keeps the record in step with the upload queue (progress alone writes nothing). A clip is
  * owed until the reel holding it is saved: the app can be closed right after placing it.
  */
-export const watchImports = (editor: EditorStoreApi = editorStore): (() => void) => {
-  const offUploads = uploadsStore.subscribe((s) => {
+export const watchImports = (): (() => void) =>
+  uploadsStore.subscribe((s) => {
     const ids = new Set(written.keys())
     for (const t of s.tasks) if (isOpen(t)) ids.add(t.projectId!)
     for (const id of ids) note(id)
   })
-  const offEditor = editor.subscribe((s, prev) => {
+
+/** The other half, for the open editor (whose code is not part of the first screen). */
+export const watchSaved = (editor: EditorStoreApi): (() => void) =>
+  editor.subscribe((s, prev) => {
     const id = s.project?.id
     if (!id || s.sync.status !== 'saved' || prev.sync.status === 'saved') return
     for (const t of uploadsStore.getState().tasks)
       if (t.projectId === id && t.inserted) saved.add(t.id)
     if (written.has(id)) note(id)
   })
-  return () => {
-    offUploads()
-    offEditor()
-  }
-}
 
 /** True until `resumeImport` has looked at what an earlier visit left behind. */
 export const waitingToResume = (projectId: string): boolean =>

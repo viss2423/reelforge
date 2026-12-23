@@ -53,6 +53,9 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     onRegisteredSW(_url, registration) {
       if (!registration) return
       const check = async (): Promise<'installing' | void> => {
+        // The first worker of a device is still downloading, which update() would wait for. It
+        // replaces nothing: a reload already brings the host's build.
+        if (!registration.active) return
         await registration.update()
         if (registration.installing || registration.waiting) return 'installing'
       }

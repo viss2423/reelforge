@@ -87,6 +87,7 @@ export class MemoryStore implements Store {
       name: p.name,
       updatedAt: p.updatedAt,
       createdAt: p.createdAt,
+      revision: p.revision,
       duration: 0,
     }))
   }

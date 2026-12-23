@@ -66,6 +66,10 @@ export const idbDelete = async (store: IdbStore, key: string): Promise<void> => 
   await run(store, 'readwrite', (s) => s.delete(key))
 }
 
+export const idbClear = async (store: IdbStore): Promise<void> => {
+  await run(store, 'readwrite', (s) => s.clear())
+}
+
 export const idbKeys = async (store: IdbStore): Promise<string[]> =>
   (await run(store, 'readonly', (s) => s.getAllKeys())).map(String)
 

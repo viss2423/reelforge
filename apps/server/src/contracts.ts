@@ -57,7 +57,7 @@ export interface Logger {
 export interface Store {
   getProject(id: string): Project | undefined
   listProjects(): Array<
-    Pick<Project, 'id' | 'name' | 'updatedAt' | 'createdAt'> & {
+    Pick<Project, 'id' | 'name' | 'updatedAt' | 'createdAt' | 'revision'> & {
       thumbAssetId?: string
       duration: number
     }
