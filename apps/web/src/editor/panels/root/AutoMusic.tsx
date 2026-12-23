@@ -5,14 +5,14 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack } from '@reelforge/core'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, Pause, Play, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react'
+import { Copy, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react'
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
-import { cn } from '@/lib/cn.ts'
+import { MusicPreviewButton, stopMusicPreview } from '../MusicPreviewButton.tsx'
 import { formatDuration } from '@/lib/format.ts'
 import { useAssetsMap, useProject } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
@@ -21,57 +21,7 @@ import { MOOD_OPTIONS, autoMusic, detectSpeech, placeTrack, trendingHint } from 
 import { Advanced, Chips, Hint, Section, Toggle } from '../ui.tsx'
 import { TrackDownload } from './TrackDownload.tsx'
 
-/* ------------------------------------------------------------------ preview player */
-
-/** One shared <audio> so starting a preview stops the previous one. */
-let player: HTMLAudioElement | undefined
-const listeners = new Set<(id: string | undefined) => void>()
-let playingId: string | undefined
-const setPlaying = (id: string | undefined) => {
-  playingId = id
-  for (const l of listeners) l(id)
-}
-
-const togglePreview = (trackId: string) => {
-  if (!player) {
-    player = new Audio()
-    player.addEventListener('ended', () => setPlaying(undefined))
-    player.addEventListener('error', () => {
-      if (!playingId) return
-      setPlaying(undefined)
-      toast.error("Couldn't play the preview", 'The host could not fetch this track')
-    })
-  }
-  if (playingId === trackId) {
-    player.pause()
-    setPlaying(undefined)
-    return
-  }
-  player.preload = 'auto'
-  player.src = api.musicPreviewUrl(trackId)
-  player.load()
-  setPlaying(trackId)
-  void player.play().catch((error: unknown) => {
-    // Swapping sources interrupts the last play promise. Leave the new one alone.
-    if (playingId !== trackId || (error instanceof DOMException && error.name === 'AbortError'))
-      return
-    setPlaying(undefined)
-    toast.error("Couldn't play the preview", describeError(error))
-  })
-}
-
-const usePreviewing = (trackId: string): string | undefined => {
-  const [id, setId] = useState(playingId)
-  useEffect(() => {
-    listeners.add(setId)
-    return () => {
-      listeners.delete(setId)
-      // Filtering a playing row out of the list must silence it too.
-      if (playingId === trackId) stopMusicPreview()
-    }
-  }, [trackId])
-  return id
-}
+export { stopMusicPreview }
 
 /* ------------------------------------------------------------------ track row */
 
@@ -125,7 +75,6 @@ export function TrackRow({
   disabled?: boolean
   addLabel?: string
 }) {
-  const previewing = usePreviewing(track.id) === track.id
   const meta = [
     formatDuration(track.duration),
     track.bpm ? `${Math.round(track.bpm)} BPM` : '',
@@ -139,22 +88,7 @@ export function TrackRow({
       data-testid="music-track"
       data-track-id={track.id}
     >
-      <button
-        type="button"
-        aria-label={previewing ? `Stop preview of ${track.title}` : `Preview ${track.title}`}
-        aria-pressed={previewing}
-        onClick={() => togglePreview(track.id)}
-        className={cn(
-          'pressable grid size-11 place-items-center rounded-full transition-colors',
-          previewing ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-fg hover:bg-surface-3',
-        )}
-      >
-        {previewing ? (
-          <Pause size={16} fill="currentColor" />
-        ) : (
-          <Play size={16} fill="currentColor" className="ml-0.5" />
-        )}
-      </button>
+      <MusicPreviewButton track={track} />
       <div className="min-w-0">
         <p className="truncate text-small font-medium" title={track.title}>
           {track.title}
@@ -489,10 +423,4 @@ export function MusicLibrarySection() {
       </p>
     </Section>
   )
-}
-
-/** Exposed for tests: stop any preview. */
-export const stopMusicPreview = () => {
-  player?.pause()
-  setPlaying(undefined)
 }

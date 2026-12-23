@@ -7,7 +7,8 @@
  * - Within a class: lowest `priority` first, FIFO (insertion sequence) among equals.
  * - Preemption: a running `preemptible` job yields its slot to a more urgent queued job of
  *   its class (aborted and requeued without counting the attempt), so a long background
- *   run never makes the user wait for background removal or Auto Edit.
+ *   run never makes the user wait for background removal or Auto Edit. Trend generation
+ *   also yields during footage preparation, before the first AI edit job is enqueued.
  * - Cancellation through `AbortController`; handlers must honour `ctx.signal`.
  * - Progress is throttled (emit when ≥ `progressIntervalMs` passed or progress moved ≥ 1 %,
  *   with a trailing flush so the latest value is never lost) and persisted on every emit.
@@ -353,17 +354,43 @@ export class JobQueue {
     if (!this.#started || this.#stopped) return
     for (const c of CLASSES) {
       const list = this.#pending.get(c)!
-      while (list.length > 0 && this.#active.get(c)! < this.#limits[c]) this.#run(list.shift()!)
+      // Media preparation and exports run in different pools from the LLM,
+      // but contend for the same laptop's compute and memory. Their slots have
+      // already been filled by the time the AI pool is considered.
+      const prep =
+        c === 'ai'
+          ? [...this.#running.values()]
+              .map((r) => r.entry)
+              .filter(
+                (e) =>
+                  e.job.kind === 'proxy' ||
+                  e.job.kind === 'scenes' ||
+                  e.job.kind === 'thumbnails' ||
+                  e.job.kind === 'export',
+              )
+              .sort((a, b) => a.priority - b.priority)[0]
+          : undefined
+      if (prep) this.#preemptFor(prep, true)
+      while (list.length > 0 && this.#active.get(c)! < this.#limits[c]) {
+        const i = prep
+          ? list.findIndex(
+              (e) => !e.def.yieldDuringMedia || !e.def.preemptible || e.priority <= prep.priority,
+            )
+          : 0
+        if (i === -1) break
+        this.#run(list.splice(i, 1)[0]!)
+      }
       if (list.length > 0) this.#preemptFor(list[0]!)
     }
   }
 
   /** Asks the least urgent preemptible job of the class to yield to `waiting`, if any. */
-  #preemptFor(waiting: Entry): void {
+  #preemptFor(waiting: Entry, mediaOnly = false): void {
     let victim: Running | undefined
     for (const r of this.#running.values()) {
       const e = r.entry
-      if (e.def.resource !== waiting.def.resource || !e.def.preemptible) continue
+      if (!e.def.preemptible) continue
+      if (mediaOnly ? !e.def.yieldDuringMedia : e.def.resource !== waiting.def.resource) continue
       if (r.preempted || r.shutdown || e.priority <= waiting.priority) continue
       if (!victim || e.priority > victim.entry.priority) victim = r
     }

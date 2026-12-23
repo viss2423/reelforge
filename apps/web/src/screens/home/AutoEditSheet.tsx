@@ -103,8 +103,10 @@ export function AutoEditSheet({
   const footage = clips.some((c) =>
     c instanceof File ? c.type.startsWith('video/') : c.kind === 'video',
   )
-  // Natural photo edits need neither speech analysis nor generated copy.
-  const needsModel = by === 'ai' && (footage || vibe !== 'natural')
+  // A file picker cannot tell whether video contains speech. Avoid racing
+  // the first visual scan with a multi-GB model load. Speech jobs load on
+  // demand once the host has probed the clip.
+  const needsModel = by === 'ai' && (Boolean(topic.trim()) || vibe !== 'natural')
   useEffect(() => {
     if (open && needsModel) void api.warmAi(footage)
   }, [open, needsModel, footage])

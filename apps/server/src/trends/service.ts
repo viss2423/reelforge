@@ -1648,6 +1648,7 @@ export const trendsJob = (service: () => TrendsService | undefined): JobDefiniti
   defaultPriority: 200,
   // Local-LLM work: yield to the user's AI jobs, finish when it is quiet.
   preemptible: true,
+  yieldDuringMedia: true,
   handler: async (ctx) => {
     const s = service()
     if (!s) throw new Error('trend engine is not running')

@@ -224,6 +224,20 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     expect(source.calls).toHaveLength(previous)
     const other = await ask({ exclude: ['fake:2'] })
     expect(other.tracks.map((t) => t.id)).toEqual(['fake:1'])
+    // A single tag hit remains first, but Remix should still offer a
+    // second playable song without another download or provider request.
+    const beforeSwaps = { ...stats }
+    const beforeQueries = source.calls.length
+    const swaps = await ask({ mood: 'energetic', limit: 3 })
+    expect(swaps.tracks.map((t) => t.id)).toEqual(['fake:2', 'fake:1'])
+    expect((await ask({ mood: 'energetic', exclude: ['fake:1'] })).tracks.map((t) => t.id)).toEqual(
+      ['fake:2'],
+    )
+    expect((await ask({ mood: 'energetic', avoid: ['fake:1'] })).tracks.map((t) => t.id)).toEqual([
+      'fake:2',
+    ])
+    expect(source.calls.length).toBe(beforeQueries)
+    expect(stats.downloads).toBe(beforeSwaps.downloads)
     // Both heard lately: the one heard longest ago comes first, and nothing is searched for.
     for (const avoid of [
       ['fake:1', 'fake:2'],

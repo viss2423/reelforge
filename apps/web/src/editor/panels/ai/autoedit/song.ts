@@ -56,7 +56,9 @@ export const importFirst = async (
   tracks: readonly MusicTrack[],
   signal: AbortSignal,
   length: Us,
-): Promise<{ track: MusicTrack; imported: ImportedMusic; asset: Asset } | undefined> => {
+): Promise<
+  { track: MusicTrack; imported: ImportedMusic; asset: Asset; index: number } | undefined
+> => {
   if (!deps.music) return undefined
   for (const [i, track] of tracks.entries())
     try {
@@ -75,7 +77,7 @@ export const importFirst = async (
         (asset.kind !== 'audio' && !(asset.kind === 'video' && asset.hasAudio))
       )
         throw new Error('The recording could not be played')
-      return { track, imported, asset }
+      return { track, imported, asset, index: i }
     } catch (err) {
       if (signal.aborted || i === tracks.length - 1) throw err
     }

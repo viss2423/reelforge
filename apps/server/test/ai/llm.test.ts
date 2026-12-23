@@ -1194,6 +1194,40 @@ describe('LLM jobs', () => {
     }
   })
 
+  it.each([
+    ['one stray word', 1, 0, 8, undefined, true, false],
+    ['speech outside the trim', 8, 5, 15, undefined, true, false],
+    ['sparse background lyrics', 8, 0, 60, '   ', true, false],
+    ['an explicit topic on silent footage', 0, 0, 8, 'seaside', true, true],
+    ['a short spoken trim', 8, 0, 4, undefined, true, true],
+    ['an explicit opt-out with speech and topic', 8, 0, 4, 'seaside', false, false],
+  ] as const)('routes highlights for %s', async (_, count, start, end, topic, useLlm, expected) => {
+    const local = new MemoryStore()
+    const transcript = 'Watch the storm arrive. Wait for the rainbow.'
+      .split(' ')
+      .slice(0, count)
+      .map((text, i) => w(text, i * 500_000, i * 500_000 + 400_000))
+    local.putAsset(
+      makeAsset('take', 'take.mp4', { duration: 60 * SEC, transcript, thumbnails: 'failed' }),
+    )
+    const resolve = vi.fn<() => LlmPort>(() => fakeLlm(true))
+    const job = createLlmJobs(resolve).find((j) => j.kind === 'highlights')!
+    const ctx = makeContext(
+      'highlights',
+      {
+        sources: [{ assetId: 'take', start: start * SEC, end: end * SEC }],
+        target: 6 * SEC,
+        topic,
+        useLlm,
+      },
+      paths,
+      local,
+    )
+    const result = await job.handler(ctx)
+    expect(resolve).toHaveBeenCalledTimes(expected ? 1 : 0)
+    expect(result).toMatchObject({ ranker: expected ? 'llm' : 'heuristic' })
+  })
+
   it('skips speech sprites and decodes only once for silent cuts of the same video', async () => {
     const scan = vi.spyOn(visual, 'assetVisualStats').mockResolvedValue(undefined)
     try {
