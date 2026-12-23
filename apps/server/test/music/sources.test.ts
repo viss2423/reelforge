@@ -321,7 +321,7 @@ describe('free catalogue hygiene', () => {
       sourceTrack({ id: 'x:1', tags: ['sitar'] }),
       sourceTrack({ id: 'x:2', tags: ['guitar'] }),
     ]
-    expect(searchCatalogue(t, { terms: 'hindi', tags: [], limit: 5 }).map((x) => x.id)).toEqual([
+    expect(searchCatalogue(t, { terms: 'hindi', tags: [], limit: 5 }, 0).map((x) => x.id)).toEqual([
       'x:1',
     ])
   })

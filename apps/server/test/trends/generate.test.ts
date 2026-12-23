@@ -1,3 +1,4 @@
+import type { TrendSignal } from '../../src/trends/types.ts'
 import { TemplatePreset } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import {
@@ -216,15 +217,17 @@ describe('LLM generation (fake port)', () => {
     expect(unknown!.style.fontFamily).toBe('Montserrat')
     expect(unknown!.animationIn).toBe(cat.animations.in[0]) // unknown ref → safe default
     const t = gen.templates[0]!.item
-    expect(t.musicHint).toEqual({ title: 'Dracula — Tame Impala', bpm: 120 })
+    const beat = 60_000_000 / 118
+    // 118: the tempo of its genre, which another chart in the fixtures publishes.
+    expect(t.musicHint).toEqual({ title: 'Dracula — Tame Impala', bpm: 118 })
     expect(t.slots[0]!.text).toEqual({
       text: 'snow day photo dump',
       preset: 'trending-live/cozy-pov-hook',
     })
     expect(t.slots[0]!.transitionIn).toBeUndefined()
-    expect(t.slots[1]!.transitionIn).toEqual({ type: 'whip', duration: 125_000 }) // ¼ beat
+    expect(t.slots[1]!.transitionIn).toEqual({ type: 'whip', duration: Math.round(beat / 4) }) // ¼ beat
     expect(t.slots[1]!.effects).toEqual(['trending-2026-11/beat-punch'])
-    expect(t.slots[4]!.transitionIn?.duration).toBe(250_000) // ½ beat
+    expect(t.slots[4]!.transitionIn?.duration).toBe(Math.round(beat / 2))
     expect(t.captionStyle).toBe('trending-live/frosted-karaoke')
     expect(gen.templates[0]!.origin.trend).toBe('photo dump')
     expect(gen.hashtags).toEqual(['winterphotodump', 'cozyseason', 'snowday'])
@@ -509,5 +512,98 @@ describe('social cut patterns', () => {
     expect(
       socialTemplates([], [...signals, ...signals], new Set(templates.map((t) => t.id))),
     ).toEqual([])
+  })
+})
+
+describe('formats change the edit, not only its label', () => {
+  const NEW = [
+    'clap-cuts',
+    'midnight-countdown',
+    'every-season',
+    'one-word-a-shot',
+    'when-i-leave',
+    'two-characters',
+    'fresh-start',
+    'slow-to-fast',
+  ]
+  /** Share of the reel at which each cut falls. */
+  const cuts = (t: { slots: ReadonlyArray<{ duration: number }> }): string => {
+    const total = t.slots.reduce((a, s) => a + s.duration, 0)
+    let at = 0
+    return t.slots.map((s) => ((at += s.duration) / total).toFixed(2)).join(' ')
+  }
+
+  it('gives every new pack format its own timing, on whole beats', async () => {
+    const { manifests } = await setup()
+    const all = manifests.flatMap((m) => m.templates)
+    const fresh = NEW.map((id) => all.find((t) => t.id === id)!)
+    expect(new Set(fresh.map(cuts)).size).toBe(NEW.length)
+    for (const t of fresh) {
+      expect(new Set(t.slots.map((s) => s.duration)).size, t.id).toBeGreaterThan(2)
+      for (const s of t.slots) {
+        const beats = (s.duration * t.musicHint!.bpm!) / 60_000_000
+        expect(Math.abs(beats - Math.round(beats)), t.id).toBeLessThan(0.001)
+      }
+    }
+  })
+
+  const topic = (text: string, context: string): TrendSignal => ({
+    kind: 'topic',
+    text,
+    context,
+    weight: 1,
+    sources: ['tiktok-roundup'],
+  })
+
+  it('cuts a punchline, a two-sided skit and a daily vlog each in their own way', () => {
+    const out = socialTemplates(
+      [],
+      [
+        topic('in my hood', 'Everybody ___, except me, and then the punchline plays out.'),
+        topic('boss vs. new guy skit', 'Short workplace skits with a nervous new hire.'),
+        topic('vlogmas', 'A daily December vlog, numbered day 1, day 2.'),
+      ],
+      new Set(),
+    )
+    expect(out.map((t) => t.tags.find((x) => x.startsWith('cut-')))).toEqual([
+      'cut-punchline',
+      'cut-two-sides',
+      'cut-diary',
+    ])
+    expect(new Set(out.map(cuts)).size).toBe(3)
+  })
+
+  it('stops offering formats that are past their date', async () => {
+    const { cat, manifests, signals } = await setup()
+    const later = new Date('2027-06-01')
+    const expired = new Set(
+      manifests.flatMap((m) => m.templates.filter((t) => t.expiresAt).map((t) => t.name)),
+    )
+    expect(expired.size).toBeGreaterThan(10)
+    const names = remixTemplates(cat, signals, new Set(), 3, later).map(
+      (r) => r.item.name.split(' · ')[0]!,
+    )
+    expect(names).toHaveLength(3)
+    for (const n of names) expect(expired.has(n)).toBe(false)
+  })
+
+  it('names a remix in whole words and leaves Christmas songs for last', async () => {
+    const { cat } = await setup()
+    const sound = (text: string, weight: number): TrendSignal => ({
+      kind: 'sound',
+      text,
+      weight,
+      sources: ['kworb'],
+    })
+    const [first] = remixTemplates(
+      cat,
+      [sound('driving home for christmas', 1), sound('a very long song title about summer', 0.4)],
+      new Set(),
+      1,
+    )
+    expect(first!.origin.trend).toMatch(/summer/i)
+    expect(first!.item.name.length).toBeLessThanOrEqual(40)
+    const last = first!.item.name.split(' ').at(-1)!.toLowerCase()
+    expect('a very long song title about summer'.split(' ')).toContain(last)
   })
 })

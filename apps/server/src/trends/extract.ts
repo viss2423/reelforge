@@ -217,7 +217,48 @@ const CONTEXT_CHARS = 200
 
 /** A song title without "(feat. …)" / " - Remix" noise, for cross-chart matching. */
 export const soundKey = (title: string): string =>
-  normalize(title.replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/\s+-\s+.*$/, ''))
+  normalize(
+    title
+      .replace(/[\u2018\u2019\u02bc]/g, "'")
+      .replace(/\s*[([].*?[)\]]\s*/g, ' ')
+      .replace(/\s+-\s+.*$/, ''),
+  )
+
+const artistsOf = (s: string): string[] =>
+  s
+    .split(/,|&| x | feat\.? /i)
+    .map((x) => normalize(x))
+    .filter(Boolean)
+
+/**
+ * Genres by song and by artist from the charts that publish them (an artist's most listed
+ * one). Most lists give a name and nothing else, which made nearly every sound the same
+ * "120 BPM, upbeat".
+ */
+const genreBook = (bySource: readonly SourceBatch[]) => {
+  const songs = new Map<string, string>()
+  const artists = new Map<string, Map<string, number>>()
+  for (const { items } of bySource)
+    for (const { kind, title, meta } of items) {
+      if (kind !== 'sound' || !meta?.genre || !meta.artist) continue
+      const names = artistsOf(meta.artist)
+      if (names[0]) songs.set(`${soundKey(title)}|${names[0]}`, meta.genre)
+      for (const n of names) {
+        const g = artists.get(n) ?? new Map<string, number>()
+        artists.set(n, g.set(meta.genre, (g.get(meta.genre) ?? 0) + 1))
+      }
+    }
+  return (song: string, artist: string): string | undefined => {
+    const names = artistsOf(artist)
+    const own = songs.get(`${song}|${names[0]}`)
+    if (own) return own
+    const known = names.map((n) => artists.get(n)).find((g) => g)
+    // A Christmas song in December says nothing about the artist's other songs.
+    return [...(known ?? [])]
+      .filter(([g]) => !/holiday|christmas/i.test(g))
+      .toSorted((a, b) => b[1] - a[1])[0]?.[0]
+  }
+}
 
 /** One source's items for one region; `factor` scales them (region weight). */
 export interface SourceBatch {
@@ -364,11 +405,18 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     for (const s of a.sources) filtered.push({ text: f.text, reason: f.reason, source: s })
   }
 
+  const genreOf = genreBook(bySource)
+  for (const a of acc.values()) {
+    if (a.kind !== 'sound' || a.meta.genre || !a.meta.artist) continue
+    const genre = genreOf(a.text, a.meta.artist)
+    if (genre) a.meta.genre = genre
+  }
+
   // A topic that is a charting artist ("duran duran" on X) is music.
   const artists = new Set(
     [...acc.values()]
       .filter((a) => a.kind === 'sound' && a.meta.artist)
-      .flatMap((a) => a.meta.artist!.split(/,|&| x | feat\.? /i).map((x) => normalize(x))),
+      .flatMap((a) => artistsOf(a.meta.artist!)),
   )
   for (const a of acc.values()) if (a.kind === 'topic' && artists.has(a.text)) a.niches.add('music')
 

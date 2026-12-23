@@ -735,13 +735,15 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                     <p className="truncate font-semibold">{s.title}</p>
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
                       <span className="truncate">{s.artist}</span>
-                      <span
-                        className="shrink-0 tabular-nums"
-                        title={s.measured ? undefined : 'Estimated tempo'}
-                      >
-                        {s.measured ? '' : '~'}
-                        {Math.round(s.bpm)} BPM
-                      </span>
+                      {(s.measured || s.genre || s.mood) && (
+                        <span
+                          className="shrink-0 tabular-nums"
+                          title={s.measured ? undefined : 'Estimated tempo'}
+                        >
+                          {s.measured ? '' : '~'}
+                          {Math.round(s.bpm)} BPM
+                        </span>
+                      )}
                       <LifecycleBadge item={s} />
                       {s.platforms?.length ? (
                         <PlatformBadge item={s} className="shrink-0 max-sm:sr-only" />

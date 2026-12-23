@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { bpmGrid } from '../../src/trends/sound-beats.ts'
+import { extractSignals } from '../../src/trends/extract.ts'
+import { parseAppleMusic } from '../../src/trends/sources/apple-music.ts'
 import {
+  feelTags,
   SoundPreviews,
   isPreviewHost,
   sameSong,
@@ -136,5 +139,74 @@ describe('sound beat grid', () => {
     expect(g.beats.length).toBe(60)
     expect(g.downbeats.length).toBe(15)
     expect(g.duration).toBe(30_000_000)
+  })
+})
+
+describe('what a chart name is known to sound like', () => {
+  const at = new Date('2026-12-23')
+  const sound = (title: string, meta: object) => ({
+    kind: 'sound' as const,
+    title,
+    weight: 1,
+    meta,
+  })
+
+  it('takes a genre from the chart that publishes it, by song and then by artist', () => {
+    const signals = extractSignals(
+      [
+        {
+          source: 'kworb',
+          items: [
+            sound('Kesariya', { artist: 'Arijit Singh' }),
+            sound('New One', { artist: 'Arijit Singh, Pritam' }),
+            sound('Nobody Knows', { artist: 'Someone' }),
+          ],
+        },
+        {
+          source: 'apple-music',
+          items: [
+            { ...sound('Kesariya', { artist: 'Arijit Singh', genre: 'Bollywood' }), weight: 0 },
+          ],
+        },
+      ],
+      at,
+    )
+    const of = (t: string) => signals.find((s) => s.kind === 'sound' && s.text === t)
+    expect(of('kesariya')?.meta?.genre).toBe('Bollywood')
+    expect(of('new one')?.meta?.genre).toBe('Bollywood')
+    expect(of('nobody knows')?.meta?.genre).toBeUndefined()
+  })
+
+  it('counts only the top 25 of the Apple chart as trending', () => {
+    const results = Array.from({ length: 100 }, (_, i) => ({ name: `S${i}`, artistName: 'A' }))
+    const items = parseAppleMusic(JSON.stringify({ feed: { results } }))
+    expect(items.filter((i) => i.weight > 0)).toHaveLength(25)
+    const signals = extractSignals([{ source: 'apple-music', items }], at)
+    expect(signals.filter((s) => s.kind === 'sound')).toHaveLength(25)
+  })
+
+  it('reads the feel out of an editor’s sentence', () => {
+    expect(feelTags('A soft indie folk track, warm and emotional.')).toEqual([
+      'soft',
+      'indie',
+      'folk',
+      'warm',
+      'emotional',
+    ])
+    expect(soundFeel({ bpm: 120, tags: ['soft', 'indie', 'folk', 'emotional'] }).mood).toBe(
+      'emotional',
+    )
+  })
+
+  it('invents no tempo or mood for a sound nothing is known about', () => {
+    const p = soundProfile({ title: 'X', bpm: 120, measured: false, weight: 1 })
+    expect(p).toEqual({ title: 'X', weight: 1 })
+  })
+
+  it('keeps an apostrophe in a name', () => {
+    const [s] = extractSignals([{ source: 'kworb', items: [sound('Shotta’s', {})] }], at).filter(
+      (x) => x.kind === 'sound',
+    )
+    expect(s!.text).toBe("shotta's")
   })
 })
