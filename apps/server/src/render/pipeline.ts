@@ -17,10 +17,12 @@ import {
   compileLoudnessAnalysis,
   compileRender,
   exportSize,
+  isLinearLoudness,
   type AssContext,
   type CompileContext,
   type ExportSettings,
   type LoudnessMeasurement,
+  type LoudnessPass,
   type Project,
 } from '@reelforge/core'
 import type { JobContext } from '../contracts.ts'
@@ -39,6 +41,7 @@ import { cpuEncoder, pickEncoder, type EncoderPick } from './encoders.ts'
 import {
   FfmpegAbortError,
   FfmpegError,
+  parseEbur128,
   parseLoudnorm,
   runFfmpeg,
   type FfmpegProgress,
@@ -238,13 +241,18 @@ export async function renderProject(
     let loudness: LoudnessMeasurement | undefined
     let effective = settings
     if (settings.normalizeLoudness && !req.preview) {
-      const analysis = compileLoudnessAnalysis(project, {
-        ...base,
-        encoder: { video: 'none', args: [] },
-        filterGraphPath: path.join(work, 'loudness.txt'),
-        output: '-',
-      })
-      if (analysis) {
+      const measure = async (pass: LoudnessPass): Promise<string | undefined> => {
+        const analysis = compileLoudnessAnalysis(
+          project,
+          {
+            ...base,
+            encoder: { video: 'none', args: [] },
+            filterGraphPath: path.join(work, 'loudness.txt'),
+            output: '-',
+          },
+          pass,
+        )
+        if (!analysis) return undefined
         encodeFrom = 0.1
         await writeFile(analysis.filterGraphPath, analysis.filterGraph)
         const { stderr } = await runFfmpeg({
@@ -253,7 +261,15 @@ export async function renderProject(
           signal: ctx.signal,
           onProgress: passProgress(ctx, analysis.duration, 0, encodeFrom, 'Analysing audio'),
         })
-        loudness = parseLoudnorm(stderr)
+        return stderr
+      }
+      // Most mixes only need one constant gain, for which the quick measurement is enough.
+      // The slow loudnorm pass runs when the export has to use its dynamic mode.
+      const quick = await measure('quick')
+      if (quick !== undefined) {
+        loudness = parseEbur128(quick)
+        if (!loudness || !isLinearLoudness(loudness, settings.loudnessTarget))
+          loudness = parseLoudnorm((await measure('full')) ?? '')
         // Unmeasurable (digital silence): normalising would only amplify noise.
         if (!loudness) effective = { ...settings, normalizeLoudness: false }
       }

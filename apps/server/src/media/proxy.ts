@@ -8,11 +8,16 @@
  * 2160×3840 HEVC 10-bit HLG → ~1.5× realtime (decode-bound; hardware decode is used for
  * sources above 1080p where it measurably helps — for 1080p the frame download costs more
  * than software decoding saves).
+ *
+ * Copying full 4K frames back from the GPU is most of that time, so where Vulkan video decode
+ * works the frames are also shrunk on the GPU and only small ones are copied (see
+ * {@link gpuScaleArgs}): a 20 s 2160×3840 HLG clip took 5–10 s instead of 16–27 s on a busy
+ * RTX 4070 laptop. Any failure there falls back to the paths above.
  */
 import { rename, rm } from 'node:fs/promises'
 import type { Toolchain } from '../contracts.ts'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
-import { hwaccelInputArgs, withHwDecodeFallback } from './hwdecode.ts'
+import { gpuScale, hwaccelInputArgs, withHwDecodeFallback } from './hwdecode.ts'
 import { BT709_TAGS, fitEven, proxyEncoders, tonemapFilter, type VideoEncoder } from './filters.ts'
 import type { MediaInfo } from './probe.ts'
 
@@ -25,7 +30,61 @@ export const MATTE_PREVIEW_LONG_SIDE = 960
 /** Proxy audio bitrate (preview only; the export always reads the original). */
 export const PROXY_AUDIO_BITRATE = '96k'
 /** Pixel count above which hardware decoding pays off (see module docs). */
-const HW_DECODE_MIN_PIXELS = 1920 * 1080 * 1.5
+export const HW_DECODE_MIN_PIXELS = 1920 * 1080 * 1.5
+
+/** 4:2:0 formats Vulkan decodes, and the layout their frames are downloaded in. */
+const GPU_DOWNLOAD: Readonly<Record<string, string>> = { yuv420p: 'nv12', yuv420p10le: 'p010le' }
+
+/** Filters that turn a decoded frame upright, as FFmpeg's own auto-rotation does. */
+const UPRIGHT: Readonly<Record<number, string | undefined>> = {
+  0: undefined,
+  90: 'transpose=clock',
+  180: 'hflip,vflip',
+  270: 'transpose=cclock',
+}
+
+/**
+ * Input args and leading filters that decode and shrink on the GPU (Vulkan), or undefined when
+ * the source does not suit it. The GPU scales to twice the proxy size and the CPU does the last
+ * halving, which keeps fine detail from shimmering. Hardware frames are not auto-rotated, so
+ * the rotation is applied here and its metadata removed: a player would apply it again.
+ */
+export const gpuScaleArgs = (
+  info: MediaInfo,
+  size: { width: number; height: number },
+): { input: string[]; filters: string[] } | undefined => {
+  const download = GPU_DOWNLOAD[info.pixFmt ?? '']
+  if (!download || info.mirrored || !(info.rotation in UPRIGHT)) return undefined
+  if (info.videoCodec !== 'hevc' && info.videoCodec !== 'h264') return undefined
+  if (!info.width || !info.height || info.width * info.height < HW_DECODE_MIN_PIXELS)
+    return undefined
+  const sideways = info.rotation % 180 !== 0
+  const [w, h] = sideways ? [size.height, size.width] : [size.width, size.height]
+  return {
+    input: [
+      '-xerror',
+      '-init_hw_device',
+      'vulkan=rf',
+      '-filter_hw_device',
+      'rf',
+      '-hwaccel',
+      'vulkan',
+      '-hwaccel_output_format',
+      'vulkan',
+      '-noautorotate',
+    ],
+    filters: [
+      `scale_vulkan=w=${w * 2}:h=${h * 2}`,
+      'hwdownload',
+      `format=${download}`,
+      'sidedata=mode=delete:type=DISPLAYMATRIX',
+      `scale=${w}:${h}:flags=bilinear`,
+      ...(UPRIGHT[info.rotation] ? [UPRIGHT[info.rotation]!] : []),
+    ],
+  }
+}
+
+type GpuScale = NonNullable<ReturnType<typeof gpuScaleArgs>>
 
 /** Toolchain with the optional platform extras detected by src/toolchain.ts. */
 export type ToolchainExtras = Toolchain & { hwDecode?: string }
@@ -39,13 +98,15 @@ export const proxyArgs = (
   /** Decode API (`d3d11va` → `-hwaccel d3d11va`) or the exact input args to use. */
   hwDecode?: string | readonly string[],
   windowsThreads?: number,
+  /** Decode and shrink on the GPU instead (from {@link gpuScaleArgs}). */
+  gpu?: GpuScale,
 ): string[] => {
   if (info.videoStreamIndex === undefined || !info.width || !info.height)
     throw new Error('proxy requires a video stream')
   const size = fitEven(info.width, info.height, PROXY_MAX_LONG_SIDE)
   const tonemap = tonemapFilter(info)
   const vf = [
-    `scale=${size.width}:${size.height}:flags=bilinear`,
+    ...(gpu?.filters ?? [`scale=${size.width}:${size.height}:flags=bilinear`]),
     tonemap,
     'format=yuv420p',
     'setsar=1',
@@ -62,7 +123,8 @@ export const proxyArgs = (
       '-filter_threads',
       String(Math.min(windowsThreads, 2)),
     )
-  if (hwDecode && info.width * info.height >= HW_DECODE_MIN_PIXELS)
+  if (gpu) args.push(...gpu.input)
+  else if (hwDecode && info.width * info.height >= HW_DECODE_MIN_PIXELS)
     args.push(...(typeof hwDecode === 'string' ? ['-hwaccel', hwDecode] : hwDecode))
   args.push('-i', input, '-map', `0:${info.videoStreamIndex}`)
   if (info.audioStreamIndex !== undefined) args.push('-map', `0:${info.audioStreamIndex}`)
@@ -133,25 +195,48 @@ export const makeProxy = async (opts: {
   const encoders = proxyEncoders(tools)
   const windowsThreads =
     process.platform === 'win32' ? Math.max(1, Math.min(tools.cpuThreads, 3)) : undefined
+  const encode = async (encoder: VideoEncoder, hw: readonly string[], gpu?: GpuScale) => {
+    let started = false
+    await rm(part, { force: true })
+    try {
+      await run(tools.ffmpeg, proxyArgs(info, input, part, encoder, hw, windowsThreads, gpu), {
+        signal,
+        lowPriority: windowsThreads === undefined,
+        // A driver that hangs must not hold the only proxy slot forever.
+        ...(gpu ? { timeoutMs: 30_000 + (duration / 1000) * 2 } : {}),
+        onProgress: ({ outTimeUs, speed }) => {
+          started ||= outTimeUs > 0
+          if (!onProgress || duration <= 0) return
+          const fraction = Math.min(1, outTimeUs / duration)
+          const eta = speed && speed > 0 ? (duration - outTimeUs) / speed : undefined
+          onProgress(fraction, eta)
+        },
+      })
+    } catch (err) {
+      // Failing before the first frame means the GPU path does not work on this host at all.
+      if (gpu && !signal.aborted) gpuScale.failed(err, !started)
+      throw err
+    }
+  }
+  const proxySize = fitEven(info.width ?? 0, info.height ?? 0, PROXY_MAX_LONG_SIDE)
+  const gpu = gpuScale.available(tools.hwDecode) ? gpuScaleArgs(info, proxySize) : undefined
   let lastError: unknown
+  if (gpu) {
+    try {
+      await encode(encoders[0]!, [], gpu)
+      await rename(part, output)
+      return { encoder: encoders[0]!.name, ...proxySize }
+    } catch (err) {
+      await rm(part, { force: true })
+      if (signal.aborted) throw err
+    }
+  }
   for (const encoder of encoders) {
     try {
       // A hardware-decode device failure retries this encoder with software decode.
-      await withHwDecodeFallback(hwaccelInputArgs(tools.hwDecode), async (hw) => {
-        await rm(part, { force: true })
-        await run(tools.ffmpeg, proxyArgs(info, input, part, encoder, hw, windowsThreads), {
-          signal,
-          lowPriority: windowsThreads === undefined,
-          onProgress: ({ outTimeUs, speed }) => {
-            if (!onProgress || duration <= 0) return
-            const fraction = Math.min(1, outTimeUs / duration)
-            const eta = speed && speed > 0 ? (duration - outTimeUs) / speed : undefined
-            onProgress(fraction, eta)
-          },
-        })
-      })
+      await withHwDecodeFallback(hwaccelInputArgs(tools.hwDecode), (hw) => encode(encoder, hw))
       await rename(part, output)
-      return { encoder: encoder.name, ...fitEven(info.width!, info.height!, PROXY_MAX_LONG_SIDE) }
+      return { encoder: encoder.name, ...proxySize }
     } catch (err) {
       await rm(part, { force: true })
       if (signal.aborted) throw err

@@ -87,6 +87,8 @@ const brokenArgs = (platform: NodeJS.Platform): string[] =>
 interface State {
   probes: Map<string, Promise<HwDecodeProbe>>
   disabled?: string
+  /** Why the Vulkan decode-and-shrink path is off for this session. */
+  gpuScaleOff?: string
   log?: Logger
 }
 const state: State = { probes: new Map() }
@@ -224,8 +226,28 @@ export const withHwDecodeFallback = async <T>(
   }
 }
 
+/**
+ * Vulkan decode + scale, used for proxies of large sources (media/proxy.ts). There is no startup
+ * probe: the first proxy tries it, and a host where it cannot start uses the other decode paths
+ * for the rest of the session.
+ */
+export const gpuScale = {
+  /** Only next to a verified D3D11 device: that is a real GPU with a driver, not a CI runner. */
+  available: (api: string | undefined): boolean =>
+    api === 'd3d11va' &&
+    state.gpuScaleOff === undefined &&
+    state.disabled === undefined &&
+    hwaccelMode() === 'auto',
+  failed: (err: unknown, unusable: boolean): void => {
+    const reason = err instanceof Error ? err.message : String(err)
+    if (unusable) state.gpuScaleOff = reason
+    state.log?.warn({ reason, unusable }, 'GPU proxy scaling failed; using the standard path')
+  },
+}
+
 /** Test seam: forget probes and the runtime switch-off. */
 export const resetHwDecodeForTests = (): void => {
   state.probes.clear()
   state.disabled = undefined
+  state.gpuScaleOff = undefined
 }

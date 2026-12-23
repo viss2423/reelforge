@@ -4,6 +4,7 @@ import {
   FfmpegError,
   ProgressParser,
   RingBuffer,
+  parseEbur128,
   parseLoudnorm,
   runFfmpeg,
   summarizeStderr,
@@ -83,6 +84,39 @@ describe('summarizeStderr / FfmpegError', () => {
     expect(e.message).toBe('ffmpeg failed (exit 1): x | Error opening output')
     expect(e.exitCode).toBe(1)
     expect(new FfmpegError(null, '').message).toContain('exit signal')
+  })
+})
+
+describe('parseEbur128', () => {
+  const summary = `[Parsed_ebur128_0 @ 0000] Summary:
+
+  Integrated loudness:
+    I:         -25.6 LUFS
+    Threshold: -35.7 LUFS
+
+  Loudness range:
+    LRA:         4.1 LU
+    Threshold: -45.6 LUFS
+    LRA low:   -27.6 LUFS
+    LRA high:  -23.5 LUFS
+
+  True peak:
+    Peak:      -12.2 dBFS
+[out#0/null @ 0000] video:0KiB audio:938KiB`
+
+  it('reads the summary', () => {
+    expect(parseEbur128(summary)).toEqual({
+      I: -25.6,
+      TP: -12.2,
+      LRA: 4.1,
+      thresh: -35.7,
+      offset: 0,
+    })
+  })
+
+  it('rejects silence and missing output', () => {
+    expect(parseEbur128(summary.replace('-12.2', '-inf'))).toBeUndefined()
+    expect(parseEbur128('nothing here')).toBeUndefined()
   })
 })
 

@@ -51,6 +51,12 @@ export const idbResumeStore: ResumeStore = {
   delete: (fp) => idbDelete('uploads', fp).catch(() => undefined),
 }
 
+/**
+ * A chunk that neither sends nor is answered for this long is on a dead connection. When a
+ * phone changes network the old one gives no error for minutes, so the chunk is sent again.
+ */
+const STALL_MS = 45_000
+
 /** Byte-accurate progress via XMLHttpRequest (fetch has no upload progress). */
 export const xhrChunkSender: ChunkSender = ({ url, blob, headers, signal, onProgress }) =>
   new Promise<void>((resolve, reject) => {
@@ -61,12 +67,27 @@ export const xhrChunkSender: ChunkSender = ({ url, blob, headers, signal, onProg
     const xhr = new XMLHttpRequest()
     const onAbort = () => xhr.abort()
     signal.addEventListener('abort', onAbort, { once: true })
-    const done = () => signal.removeEventListener('abort', onAbort)
+    let stalled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const alive = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        stalled = true
+        xhr.abort()
+      }, STALL_MS)
+    }
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
     xhr.open('PUT', url)
     xhr.withCredentials = true
     xhr.setRequestHeader('content-type', 'application/octet-stream')
     for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
-    xhr.upload.onprogress = (e) => onProgress(e.loaded)
+    xhr.upload.onprogress = (e) => {
+      alive()
+      onProgress(e.loaded)
+    }
     xhr.onload = () => {
       done()
       if (xhr.status >= 200 && xhr.status < 300) resolve()
@@ -76,11 +97,15 @@ export const xhrChunkSender: ChunkSender = ({ url, blob, headers, signal, onProg
       done()
       reject(new ApiError(0, 'network error during chunk upload'))
     }
-    xhr.ontimeout = xhr.onerror
     xhr.onabort = () => {
       done()
-      reject(new DOMException('Aborted', 'AbortError'))
+      reject(
+        stalled
+          ? new ApiError(0, 'the connection stopped responding')
+          : new DOMException('Aborted', 'AbortError'),
+      )
     }
+    alive()
     xhr.send(blob)
   })
 
@@ -188,6 +213,12 @@ class AlreadyUploaded extends Error {
 }
 
 class UploadExpired extends Error {}
+
+/** Throws `UploadExpired` when the host's reply means it no longer knows the upload. */
+const expired = (err: unknown): void => {
+  if (err instanceof ApiError && (err.status === 404 || err.status === 410))
+    throw new UploadExpired()
+}
 
 export class Uploader {
   private readonly api: ApiClient
@@ -305,7 +336,12 @@ export class Uploader {
     signal?.throwIfAborted()
     // What the link really carried (outages included): sizes the next upload's chunks.
     this.link.record(sent, this.now() - started)
-    const asset = await this.api.completeUpload(uploadId, signal)
+    // Repeating this is safe: the host answers with the asset it already registered.
+    const asset = await this.retrying(
+      () => this.api.completeUpload(uploadId, signal),
+      signal,
+      expired,
+    )
     await this.resume.delete(fp)
     return asset
   }
@@ -357,8 +393,7 @@ export class Uploader {
       () => this.sendChunk(req),
       req.signal,
       (err) => {
-        if (err instanceof ApiError && (err.status === 404 || err.status === 410))
-          throw new UploadExpired()
+        expired(err)
         onRetry()
       },
     )

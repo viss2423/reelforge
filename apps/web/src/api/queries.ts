@@ -247,7 +247,7 @@ export const useStartExport = () => {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (v: { projectId: string; settings: ExportSettings }) =>
-      api.exportProject(v.projectId, v.settings),
+      api.startExport(v.projectId, v.settings),
     onSuccess: (job) => {
       qc.setQueryData<Job[]>(qk.jobs, (l) => upsertById(l, job) ?? [job])
     },
