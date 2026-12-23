@@ -92,6 +92,15 @@ describe.skipIf(!HAVE_FFMPEG)('cover render', { timeout: 120_000 }, () => {
     expect((await readdir(path.dirname(full))).filter((n) => n.endsWith('.part'))).toEqual([])
   })
 
+  it('draws the title on frames between two hundredths of a second', async () => {
+    const p = project({ t: 666_667, title: 'My cover', style: 'box', position: 'middle' })
+    env.store.saveProject(p, 0)
+    await runCover(fakeJob(env, 'cover', { projectId: p.id }).ctx)
+    const f = await pixels(coverFile(env.paths, p.id))
+    const [r, g, b] = meanRgb(f, { x0: 0.3, y0: 0.47, x1: 0.7, y1: 0.53 })
+    expect(Math.min(r, g, b)).toBeGreaterThan(170)
+  })
+
   it('without a title shows just the frame at the cover time', async () => {
     const p = project({ t: 3_000_000, style: 'bold', position: 'top' })
     env.store.saveProject(p, 0)
