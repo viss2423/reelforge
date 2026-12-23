@@ -366,6 +366,18 @@ describe('nothing is lost or claimed', () => {
     expect(texts(store.getState().project)).toHaveLength(1)
   })
 
+  it.each([
+    'dont remove anything, just make it fun',
+    'koi photo mat hatao, thoda fun karo',
+    'never drop a photo',
+  ])('%s: every photo stays, whatever is planned', async (q) => {
+    const store = photoStore()
+    const jobs = plan({ steps: [{ do: 'remove', clips: [3, 4] }, { do: 'remove_text' }] })
+    await sendChat(q, { llm: true }, withStore(store, jobs))
+    expect(order(store)).toEqual(['p1', 'p2', 'p3', 'p4'])
+    expect(texts(store.getState().project)).toHaveLength(1)
+  })
+
   it('says that nothing changed when the model claims a change it did not plan', async () => {
     const store = photoStore()
     const before = store.getState().project

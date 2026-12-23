@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   bringsBack,
+  givesUpShots,
   correctedClip,
   outOfReach,
   planIntents,
@@ -345,5 +346,93 @@ describe('nothing leaves the reel unasked, whatever is planned', () => {
       expect({ q, n: gone(q, off, other) }).toEqual({ q, n: 0 })
     for (const q of ['remove the title', 'take the words off', 'get rid of it', 'no text please'])
       expect({ q, n: gone(q, off) }).toEqual({ q, n: 1 })
+  })
+})
+
+describe('what a message forbids to take out', () => {
+  const zoo: PlainReel = {
+    seconds: 8,
+    clips: [clip('river'), clip('cat'), clip('dog'), clip('market')],
+    texts: ['Lisbon'],
+    music: true,
+    captions: false,
+  }
+  const run = (q: string, ...steps: EditStep[]) =>
+    planIntents(steps, q, { seconds: 8, reel: zoo }).map((i) =>
+      i.kind === 'do' ? [i.step.do, ...(i.step.clips ?? [])] : [i.kind],
+    )
+  const drop = (...clips: number[]): EditStep => ({ do: 'remove', clips })
+
+  it.each([
+    'dont remove anything, just make it fun',
+    'never drop a photo',
+    'no photo should be removed',
+    'make it fun without removing anything',
+    'nothing should be deleted',
+    'please dont take out any photos',
+    'koi photo mat hatao',
+    'make it faster, not deleting anything',
+    "don't throw away any",
+    "i don't want to lose the dog",
+    'the market should not be cut',
+    "don't leave the river out",
+    "warmer, and don't you dare delete the cat",
+    'hatana nahi kuch bhi',
+    'bitte keine fotos löschen',
+    "don't want anything removed",
+    'dont remove the dog or the cat',
+    'dont drop the dog, the cat or the river',
+    'instead of cutting the dog make it shorter',
+    'make sure nothing is left out',
+  ])('%s: gives nothing up', (q) => {
+    expect(givesUpShots(q)).toBe(false)
+    expect(run(q, drop(3, 4), { do: 'keep', clips: [1] })).toEqual([])
+    expect(read(q, zoo).steps.filter((x) => /^(?:remove|keep)/.test(x.do))).toEqual([])
+    // Not even right after a removal.
+    expect(planIntents([drop(3)], q, { seconds: 8, reel: zoo, goesOn: true })).toEqual([])
+  })
+  it.each([
+    'remove the last two',
+    'only keep the cat',
+    'delete the blurry ones',
+    'dont use the last photo',
+    'drop the cat but dont remove the dog',
+    'lose the second one',
+    'keep only the best 5',
+    'get rid of photo 3',
+    "why don't you remove the dog",
+    "don't forget to remove the dog",
+    "don't remove anything except the dog",
+    'dont remove the cat, remove the dog',
+    'ye photo nahi chahiye, hata do',
+    'last wali hata do na',
+    'no, remove the dog',
+  ])('%s: gives something up', (q) => expect(givesUpShots(q)).toBe(true))
+
+  it('a figure of speech gives nothing up either', () => {
+    expect(givesUpShots('take it out of the park')).toBe(false)
+    expect(run('take it out of the park', drop(3))).toEqual([])
+  })
+
+  it('keeps what must stay even when the plan drops it', () => {
+    expect(run('drop the cat but dont remove the dog', drop(2, 3))).toEqual([['remove', 2]])
+    expect(run('drop the cat, not the dog', drop(2, 3))).toEqual([['remove', 2]])
+    expect(run('drop the last two but never the river', drop(1, 3, 4))).toEqual([['remove', 3, 4]])
+    expect(run('only keep the cat but dont delete the dog', { do: 'keep', clips: [2] })).toEqual([
+      ['remove', 1, 4],
+    ])
+    // Nothing on the reel is known to be her: only what was asked for by name goes.
+    expect(run('drop the cat but dont remove my grandma', drop(2, 4))).toEqual([['remove', 2]])
+    expect(run('remove the dog but dont remove the music', drop(3))).toEqual([['remove', 3]])
+  })
+  it('texts and the ends of the reel too', () => {
+    const text: EditStep = { do: 'remove_text' }
+    expect(run('dont remove the text, just make it fun', text)).toEqual([])
+    expect(run('remove the dog but dont delete the title', drop(3), text)).toEqual([['remove', 3]])
+    expect(run('remove the title', text)).toEqual([['remove_text']])
+    const start: EditStep = { do: 'cut_start', value: 1 }
+    const end: EditStep = { do: 'cut_end', value: 1 }
+    expect(run("don't cut the end", end)).toEqual([])
+    expect(run("cut the start but don't cut the end", start, end)).toEqual([['cutEdge']])
   })
 })

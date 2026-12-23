@@ -250,6 +250,26 @@ export function clipsNamed(phrase: string, reel: PlainReel): number[] | undefine
   return hits.length === 1 ? hits : undefined
 }
 
+/**
+ * Every clip a sentence could be naming, by place or by what is on it, however it is put:
+ * for what must stay, one too many is the safe side.
+ */
+export function clipsMentioned(text: string, reel: PlainReel): number[] {
+  const w = text
+    .split(/[^\p{L}\p{N}']+/u)
+    .filter(Boolean)
+    .map((x) => (x === 'one' ? x : (NUMBERS[x] ?? x)))
+  const hits = new Set<number>()
+  for (let i = 0; i < w.length; i++) {
+    for (let n = 1; n <= 5 && i + n <= w.length; n++)
+      for (const c of clipsNamed(w.slice(i, i + n).join(' '), reel) ?? []) hits.add(c)
+    if (w[i]!.length > 2)
+      for (const [k, c] of reel.clips.entries())
+        if (c.words.some((x) => stemmed(x) === stemmed(w[i]!))) hits.add(k + 1)
+  }
+  return [...hits].toSorted((a, b) => a - b)
+}
+
 const EVERY =
   /^(?:(?:each|every|all|all of|every single)(?: the| of the| my)?(?: photos?| pics?| pictures?| images?| clips?| shots?| ones?)?|everything|the photos|the pics|the pictures|the clips|them all|them|it|this|the whole thing|the reel|the video)$/
 

@@ -9,6 +9,8 @@ import { MusicMood } from './music.ts'
 import { LOOK_IDS } from './ops/style.ts'
 import { EDIT_STYLE_IDS, type EditStyleId } from './ops/editstyle.ts'
 import { colorOf, MAX_STEPS, type EditStep } from './director.ts'
+import { forbidden, namesOne } from './forbids.ts'
+import { clipsMentioned, type PlainReel } from './plain.ts'
 import { normalizeRequest } from './spelling.ts'
 
 const wordIn = <T extends string>(text: string, options: readonly T[]): T | undefined => {
@@ -356,13 +358,15 @@ export const correctedLength = (text: string, last: readonly ChatIntent[]): numb
 export function planIntents(
   steps: readonly EditStep[],
   request = '',
-  now: { seconds: number; clips?: readonly number[]; goesOn?: boolean } = { seconds: 0 },
+  now: { seconds: number; clips?: readonly number[]; goesOn?: boolean; reel?: PlainReel } = {
+    seconds: 0,
+  },
 ): ChatIntent[] {
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
   fixed = sizeAsSaid(nothingWrittenUnasked(fixed, request), request)
   fixed = equalSharesOfTotal(othersStay(orderKeptUnasked(fixed, request), request))
   // (After a cut that is really a length has become one.)
-  fixed = nothingLostUnasked(totalsAreLengths(fixed, request, now.seconds), request, now.goesOn)
+  fixed = nothingLostUnasked(totalsAreLengths(fixed, request, now.seconds), request, now)
   fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
   // Where the song starts sets its fades anew, so a fade asked for comes after it.
@@ -387,6 +391,7 @@ const NOT_SHOTS = new RegExp(
     // "Keep the dog longer", "put the best photo first", "end with the nicest shot".
     String.raw`\bkeep (?:\S+ ){1,3}(?:longer|shorter|brighter|darker|as (?:is|it is|they are)|where)\b`,
     String.raw`\b(?:put|move|start|open|begin|lead|end|finish|close) (?:\S+ ){0,3}(?:best|top|nicest|strongest|favou?rite)(?: (?:\w+ )?(?:photo|pic|picture|clip|video|shot|one)s?)?\b`,
+    String.raw`\btake (?:it|this) out of the park\b`,
     // "The text off", "at the drop".
     String.raw`\btake (?:the |that |this |my )?${TEXTS} (?:off|out|away)\b`,
     String.raw`\b(?:the|beat|bass|at|before|after) drop\b`,
@@ -408,38 +413,72 @@ const TEXT_GOES =
 const POINTED =
   /\b(?:it|that|this|them|those|these)\b(?! (?:one|photos?|pics?|pictures?|clips?|videos?|shots?|songs?|music)\b)/i
 
+const asksShots = (asks: string): boolean =>
+  GIVES_UP.test((keepsEveryShot(asks) ? withoutKeepAll(asks) : asks).replace(NOT_SHOTS, ' '))
+
 /** Whether a message asks for shots to leave the reel (and not only for a text, a song…). */
-export const givesUpShots = (request: string): boolean => {
-  const q = normalizeRequest(request)
-  return GIVES_UP.test((keepsEveryShot(q) ? withoutKeepAll(q) : q).replace(NOT_SHOTS, ' '))
+export const givesUpShots = (request: string): boolean =>
+  asksShots(forbidden(normalizeRequest(request)).asks)
+
+/** A removal without the clips the message says must stay; undefined when that is unclear. */
+const sparing = (
+  s: EditStep,
+  asks: string,
+  stays: readonly string[],
+  reel: PlainReel | undefined,
+): EditStep | undefined => {
+  const named = stays.map((x) => x.replace(NOT_SHOTS, ' ')).filter(namesOne)
+  if (!named.length) return s
+  if (!reel) return undefined
+  const found = named.map((x) => clipsMentioned(x, reel))
+  const stay = new Set(found.flat())
+  // Something must stay that cannot be told on the reel: only what is asked for by name goes.
+  const sure = found.every((x) => x.length) ? undefined : new Set(clipsMentioned(asks, reel))
+  const all = reel.clips.map((_, i) => i + 1)
+  const said = (s.clips ?? []).map((n) => (n < 0 ? all.length + n + 1 : n))
+  const kept = s.do === 'keep_matching' ? clipsMentioned(s.text || s.match || '', reel) : said
+  if (!kept.length) return undefined
+  const gone = (s.do === 'remove' ? said : all.filter((n) => !kept.includes(n))).filter(
+    (n) => !stay.has(n) && (!sure || sure.has(n)),
+  )
+  return gone.length ? { do: 'remove', clips: gone } : undefined
 }
 
 /**
  * Nothing leaves the reel unasked, whatever is planned: a shot only when the message gives one
- * up, a text only when it is about a text that goes. `goesOn`: the message before removed
- * something, so "and the one after it" does too.
+ * up, a text only when it is about a text that goes, and never what it says must stay.
+ * `goesOn`: the message before removed something, so "and the one after it" does too.
  */
 const nothingLostUnasked = (
   steps: readonly EditStep[],
   request: string,
-  goesOn = false,
+  now: { goesOn?: boolean; reel?: PlainReel },
 ): EditStep[] => {
   if (!request) return [...steps]
   const q = normalizeRequest(request)
-  const shots = goesOn || givesUpShots(request)
-  const named = (s: EditStep) => {
-    const words = s.match?.trim().toLowerCase()
-    return !!words && q.includes(words)
-  }
+  const { asks, stays } = forbidden(q)
+  const goesOn = !!now.goesOn && !stays.length
+  const shots = goesOn || asksShots(asks)
+  const kept = stays.join(' . ')
+  const says = (where: string, words: string | undefined) =>
+    !!words?.trim() && where.includes(words.trim().toLowerCase())
+  const textStays = (s: EditStep) =>
+    says(kept, s.match) ||
+    (!s.match && (TEXT_SAID.test(kept) || (TEXT_SAID.test(asks) && POINTED.test(kept))))
   const texts = (s: EditStep) =>
-    goesOn || (TEXT_GOES.test(q) && (TEXT_SAID.test(request) || named(s) || POINTED.test(q)))
-  return steps.filter((s) => {
-    if (DROPS.has(s.do)) return shots
-    if (s.do === 'cut_start' || s.do === 'cut_end') return goesOn || CUTS_AN_END.test(q)
-    if (s.do === 'remove_text') return texts(s)
+    goesOn ||
+    (!textStays(s) &&
+      TEXT_GOES.test(asks) &&
+      (TEXT_SAID.test(asks) || says(asks, s.match) || POINTED.test(asks)))
+  const cut = (side: RegExp) => goesOn || (CUTS_AN_END.test(asks) && !side.test(kept))
+  return steps.flatMap((s) => {
+    if (DROPS.has(s.do)) return shots ? (sparing(s, asks, stays, now.reel) ?? []) : []
+    if (s.do === 'cut_start') return cut(/\b(?:start|beginning|intro|opening|front)\b/) ? s : []
+    if (s.do === 'cut_end') return cut(/\b(?:end|ending|outro|finish|back)\b/) ? s : []
+    if (s.do === 'remove_text') return texts(s) ? s : []
     if (s.do === 'edit_text')
-      return TEXT_SAID.test(request) || named(s) || q.includes(s.text?.trim().toLowerCase() || '\n')
-    return true
+      return TEXT_SAID.test(request) || says(q, s.match) || says(q, s.text) ? s : []
+    return s
   })
 }
 
