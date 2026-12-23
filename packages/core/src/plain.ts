@@ -425,6 +425,13 @@ const readClause = (c: string, s: State): boolean => {
     s.keeps.add(two[0]).add(two[1])
     return true
   }
+  // What is said of the others only tells what was meant for the ones before.
+  if (
+    /^(?:the )?(?:others?|other ones|rest)(?: (?:can|should|must))? (?:stays?|remains?|keeps?)(?: (?:in|the|as|how|like|same|is|it|they|are|was|were|color|there|exactly|way|normal|alone))*$|^(?:keep|leave) the (?:others|other ones|rest)(?: (?:alone|exactly|as|how|like|it|they|is|are|the|same|way))*$/.test(
+      c,
+    )
+  )
+    return true
   m =
     /^(?:keep|leave|don't (?:touch|change|lose|remove|delete|cut|mess with|edit|swap)|do not (?:touch|change|lose|remove|delete|cut)|without (?:changing|losing|touching|cutting)) (?:the |my |any |all |every |same |any of the |all the |the same |this )*([a-z]+)(?: (?:the same|same|as it is|as is|like that|alone|like this|how it is|unchanged|in|in there))?$/.exec(
       c,
@@ -505,6 +512,9 @@ const readClause = (c: string, s: State): boolean => {
   m ??= new RegExp(
     `^(?:make |show |keep |give |have )?(?:it |them )?(?:exactly )?${SEC} (?:for )?(?:each|per)(?: photos?| pics?| pictures?| images?| clips?| shots?)?$`,
   ).exec(c)
+  m ??= new RegExp(
+    `^(?:make )?(?:what is left|whats left|what's left|the rest|the others)(?: (?:should|can|to|run|last|be|get|for))* ${SEC} each$`,
+  ).exec(c)
   if (m) {
     s.last = 'each'
     return add({ do: 'clip_length', value: Number(m[1]) })
@@ -532,6 +542,13 @@ const readClause = (c: string, s: State): boolean => {
     if (who) return add({ do: 'clip_length', clips: who, value: Number(m[2]) })
   }
 
+  m = new RegExp(
+    `^(?:make )?(.+?)(?: (?:quick|quickly|short|fast|long|only|just|like|for|at|about|should|be))+ ${SEC}$`,
+  ).exec(c)
+  if (m) {
+    const who = named(m[1]!)
+    if (who) return add({ do: 'clip_length', clips: who, value: Number(m[2]) })
+  }
   m = /^(?:make |keep |show )?(.+?) (?:(?:a )?(?:bit|little|lot|much) )?(longer|shorter)$/.exec(c)
   if (m) {
     const who = named(m[1]!)

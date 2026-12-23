@@ -481,7 +481,11 @@ export function ReelChat() {
     if (document.documentElement.hasAttribute('data-keyboard')) input.current?.blur()
     setQ('')
     setTray(null)
-    void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
+    void sendChat(text, {
+      // (Not known yet is not "no": asking a host without the model falls back by itself.)
+      llm: llm !== false,
+      ...(packs ? { packs } : {}),
+    })
   }
   const chip = (c: ChatChip) => {
     const start = c.fill

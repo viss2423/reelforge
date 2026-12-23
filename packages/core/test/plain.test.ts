@@ -187,3 +187,30 @@ describe('clauses that lean on the one before', () => {
     ])
   })
 })
+
+describe('what is said of the others', () => {
+  it.each<[string, EditStep[]]>([
+    [
+      'first two photos quick like half a second, the others can stay how they are',
+      [{ do: 'clip_length', clips: [1, 2], value: 0.5 }],
+    ],
+    [
+      'lose the 2nd and 5th pics, whats left should run 1.5 sec each',
+      [
+        { do: 'remove', clips: [2, 5] },
+        { do: 'clip_length', value: 1.5 },
+      ],
+    ],
+    ['photo 3 only in black n white, rest stays in colour', [{ do: 'black_white', clips: [3] }]],
+  ])('%s', (q, steps) => {
+    expect(all(q)).toEqual(steps)
+  })
+  it('gives them no length of their own', () => {
+    const plan: EditStep[] = [
+      { do: 'clip_length', clips: [1], value: 0.5 },
+      { do: 'clip_length', clips: [2, 3, 4, 5], value: 2 },
+    ]
+    expect(planIntents(plan, 'flash the river, keep the rest as it is')).toHaveLength(1)
+    expect(planIntents(plan, 'river half a sec and 2 sec for the rest')).toHaveLength(2)
+  })
+})
