@@ -13,6 +13,7 @@ import {
   resumeImport,
   settleLostClips,
   watchImports,
+  watchSaved,
 } from '@/state/imports.ts'
 import {
   enqueueUploads,
@@ -59,7 +60,8 @@ const openApp = (n = 0) => {
   stop()
   resetUploadsForTests(uploads(n))
   resetImportsForTests()
-  stop = watchImports(editor as unknown as EditorStoreApi)
+  const offs = [watchImports(), watchSaved(editor as unknown as EditorStoreApi)]
+  stop = () => offs.forEach((off) => off())
 }
 
 beforeEach(() => {

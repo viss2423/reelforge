@@ -792,6 +792,22 @@ describe('result readers', () => {
       ],
     })
     expect(() => readHighlights({ variants: [] })).toThrow(/unexpected highlights/)
+    const box = { x: 0.1, y: 0.1, w: 0.6, h: 0.8 }
+    const looks = readHighlights({
+      variants: [{ moments: [{ assetId: 'a', start: 0, end: 5 }] }],
+      seen: [
+        { assetId: 'a', at: 1, focus: { x: 0.4, y: 0.5, box, head: box, cut: true, extra: 1 } },
+        { assetId: 'a', at: 2, focus: { x: 0.4, y: 0.5, box, head: { x: 7 } } },
+        { assetId: 'a', at: 3 },
+        { at: 4 },
+        { assetId: 'a', at: 'late' },
+      ],
+    }).seen
+    expect(looks).toEqual([
+      { assetId: 'a', at: 1, focus: { x: 0.4, y: 0.5, box, head: box, cut: true } },
+      { assetId: 'a', at: 2, focus: { x: 0.4, y: 0.5, box } },
+      { assetId: 'a', at: 3 },
+    ])
     expect(readCopy({ hooks: ['a', 3, ''], caption: 1, hashtags: ['#x'] })).toEqual({
       hooks: ['a'],
       caption: '',

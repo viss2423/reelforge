@@ -45,6 +45,38 @@ const buildInfo = (): Plugin => ({
   },
 })
 
+/**
+ * Home is a lazy chunk, which the browser would ask for only after it has downloaded and run the
+ * entry: one more round trip before the first screen. Nearly every start is Home, so the page
+ * names its chunks up front.
+ */
+const preloadHome = (): Plugin => ({
+  name: 'reelforge-preload-home',
+  apply: 'build',
+  transformIndexHtml: {
+    order: 'post',
+    handler(html, { bundle }) {
+      const chunks = Object.values(bundle ?? {}).filter((c) => c.type === 'chunk')
+      const home = chunks.find((c) => c.facadeModuleId?.endsWith('/screens/HomeScreen.tsx'))
+      if (!home) throw new Error('no chunk for HomeScreen.tsx to preload')
+      const files = new Set<string>()
+      const add = (file: string) => {
+        if (files.has(file)) return
+        files.add(file)
+        chunks.find((c) => c.fileName === file)?.imports.forEach(add)
+      }
+      add(home.fileName)
+      return [...files]
+        .filter((file) => !html.includes(file))
+        .map((file) => ({
+          tag: 'link',
+          attrs: { rel: 'modulepreload', crossorigin: true, href: `/${file}` },
+          injectTo: 'head' as const,
+        }))
+    },
+  },
+})
+
 /** Backend the dev server proxies `/api` (HTTP + WebSocket) to. */
 const apiTarget = process.env.REELFORGE_API ?? 'https://localhost:8443'
 
@@ -67,6 +99,7 @@ const config: UserConfig = {
   },
   plugins: [
     buildInfo(),
+    preloadHome(),
     react(),
     // React Compiler (stable Babel build): automatic memoisation keeps the editor's
     // re-render cost proportional to what actually changed.
@@ -91,6 +124,26 @@ const config: UserConfig = {
         ],
         globIgnores: ['assets/jassub-worker-!(modern)*'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        // The fonts a first visit just loaded are taken from the browser's cache, not again.
+        dontCacheBustURLsMatching: /^(?:assets|fonts)\//,
+        // Fetched one by one, in this order: what a start needs, the editor, then the rest;
+        // the text renderer (most of the bytes) last.
+        manifestTransforms: [
+          (entries) => {
+            const rank = (url: string) =>
+              /jassub|\.wasm$/.test(url)
+                ? 3
+                : /^index\.html$|^theme\.js$|^fonts\/|\/(?:index|vendor|HomeScreen)-/.test(url)
+                  ? 0
+                  : /\/EditorScreen-/.test(url)
+                    ? 1
+                    : 2
+            return {
+              manifest: entries.toSorted((a, b) => rank(a.url) - rank(b.url)),
+              warnings: [],
+            }
+          },
+        ],
       },
       devOptions: { enabled: false },
     }),

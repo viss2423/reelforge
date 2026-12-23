@@ -801,6 +801,31 @@ describe('REST API', () => {
       })
     })
 
+    it('answers an unchanged list with a 304, for every encoding, and a changed one in full', async () => {
+      for (let i = 0; i < 10; i++) await addAsset(randomBytes(10), { name: `clip-${i}.mp4` })
+      const full = await api('GET', '/api/assets', undefined, { 'accept-encoding': 'br' })
+      const etag = full.headers.etag as string
+      expect(full.headers['cache-control']).toBe('private, no-cache')
+      expect((await api('GET', '/api/assets')).headers.etag).toBe(etag)
+      const again = await api('GET', '/api/assets', undefined, {
+        'accept-encoding': 'br',
+        'if-none-match': etag,
+      })
+      expect(again.statusCode).toBe(304)
+      expect(again.rawPayload).toHaveLength(0)
+      await addAsset(randomBytes(10), { name: 'new.mp4' })
+      const changed = await api('GET', '/api/assets', undefined, { 'if-none-match': etag })
+      expect(changed.statusCode).toBe(200)
+      expect(changed.json()).toHaveLength(11)
+      // Never for a device that is not paired (any more): it is told to drop what it kept.
+      const out = await h.app.inject({
+        url: '/api/assets',
+        headers: { authorization: 'Bearer revoked', 'if-none-match': etag },
+      })
+      expect(out.statusCode).toBe(401)
+      expect(out.headers['clear-site-data']).toBe('"cache"')
+    })
+
     it('compresses JSON (not media) for clients that accept it', async () => {
       for (let i = 0; i < 30; i++)
         await addAsset(randomBytes(10), { name: `clip-${i}-${'x'.repeat(40)}.mp4` })
