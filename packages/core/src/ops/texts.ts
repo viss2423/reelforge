@@ -162,9 +162,11 @@ export function editText(p: Project, text: string, query?: string): string {
   if (!words) throw new OpError('no_text', 'What should the text say?')
   const all = textClips(p)
   if (!all.length) return describePlaced(putText(p, { text: words, at: 'start' }), 'start')
+  // "The text" is the title at the opening: with two there, theirs before Auto edit's.
+  const opening = all.filter((c) => c.start < HOOK_WINDOW)
   const target = query
     ? textsMatching(p, query)[0]!
-    : (all.find((c) => c.start < HOOK_WINDOW) ?? all[0]!)
+    : (opening.findLast((c) => !isGenerated(c, 'autoedit')) ?? opening[0] ?? all[0]!)
   const before = target.text
   if (before === words) return `The text already says “${words}”`
   target.text = words

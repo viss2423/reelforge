@@ -175,7 +175,12 @@ describe('chat after Auto edit', () => {
     const n = textSpans(project()).length
     await ask('change the text to Day 1 in Goa')
     expect(textSpans(project())).toHaveLength(n)
-    expect(opening().map((s) => s.clip.text)).toContain('Day 1 in Goa')
+    // The one just added, not Auto edit's own.
+    expect(
+      opening()
+        .map((s) => s.clip.text)
+        .toSorted(),
+    ).toEqual([...hook, 'Day 1 in Goa'].toSorted())
   })
 
   it('"change the text it added" asks for the words instead of adding a text', async () => {
