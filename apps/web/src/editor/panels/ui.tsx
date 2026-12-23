@@ -344,7 +344,7 @@ export function Chips<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+      className="-mx-4 flex gap-2 overflow-x-auto bg-transparent! px-4 pb-1"
     >
       {options.map((o) => (
         <button
@@ -505,9 +505,7 @@ export function ChoiceTiles<T extends string>({
               {o.label}
             </span>
             {o.meta !== undefined && (
-              <span className="max-w-full truncate text-xs text-muted tabular-nums">
-                {o.meta}
-              </span>
+              <span className="max-w-full truncate text-xs text-muted tabular-nums">{o.meta}</span>
             )}
           </button>
         )

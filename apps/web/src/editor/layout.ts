@@ -73,12 +73,17 @@ export const dockRoom = (
   }
 }
 
-/** CSS height of the timeline: what its rows need, less when the picture needs it more. */
+/**
+ * CSS height of the timeline: what its rows need, less when the picture needs it more. It gives
+ * way a row at a time, so the last one showing is never sliced through its label.
+ */
 export const timelineHeight = (need: number): string => {
   const rest = PHONE.header + PHONE.transport + PHONE.stage + PHONE.rail
   const free = `calc(var(--rf-app-h, 100dvh) - var(--rf-bar-top) - var(--rf-bar-bottom) - ${rest}px - ${(FREE * 100).toFixed(2)}vw)`
-  return `min(${need}px, max(${MIN_TIMELINE}px, ${free}))`
+  const rows = `round(down, ${free} - ${MIN_TIMELINE}px, ${TIMELINE_ROW}px)`
+  return `min(${need}px, ${MIN_TIMELINE}px + max(0px, ${rows}))`
 }
+
 /**
  * Most of the screen the conversation may take in AI mode (CSS): 'fit' leaves the picture its
  * full width share, or the docked one where the window is too short for that; 'high' (pulled
@@ -93,6 +98,8 @@ export const chatListHeight = (reach: 'fit' | 'high'): string => {
 }
 /** Ruler and main track. */
 const MIN_TIMELINE = 92
+/** The add row and the gap above it. */
+const TIMELINE_ROW = 48
 
 /** Maximum chat column width in AI mode on desktop (px). */
 export const DESKTOP_CHAT_WIDTH = 420

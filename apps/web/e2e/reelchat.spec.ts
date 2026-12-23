@@ -9,7 +9,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { Asset, Project, sec, textSpans, type ChatMessage } from '@reelforge/core'
-import { openAiChat, autoEditClips } from './dock.ts'
+import { autoEditClips, openAiChat, openTool } from './dock.ts'
 
 const PROJECT_ID = 'chat-e2e'
 const NEW_ID = 'chat-new'

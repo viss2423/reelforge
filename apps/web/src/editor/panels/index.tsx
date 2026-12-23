@@ -150,7 +150,7 @@ function DoneButton({ compact }: { compact: boolean }) {
       }}
       className={cn(
         'group grid shrink-0 place-items-center text-fg transition-colors duration-100',
-        compact ? 'size-9 rounded-lg hover:bg-surface-2' : 'h-13 w-12',
+        compact ? 'size-9 rounded-lg hover:bg-surface-2' : 'h-full w-12',
       )}
     >
       {compact ? (
@@ -199,7 +199,7 @@ function ToolBar({ compact }: { compact: boolean }) {
   // tools with "‹" (Done) pinned at the left.
   return (
     <Rail
-      key={hasSelection ? 'clip' : 'root'}
+      tools={hasSelection ? 'clip' : 'root'}
       leading={hasSelection && <DoneButton compact={false} />}
       count={dock.primary.length + rest.length}
     >
@@ -221,10 +221,13 @@ const TOOL_MIN_PX = 66
  * end that goes through the rest (it scrolls and snaps by whole tools too).
  */
 function Rail({
+  tools,
   leading,
   count,
   children,
 }: {
+  /** Which set is showing: a new one starts at its first tool. */
+  tools: string
   leading: ReactNode
   count: number
   children: ReactNode
@@ -249,7 +252,7 @@ function Rail({
       ro.disconnect()
       el.removeEventListener('scroll', measure)
     }
-  }, [count])
+  }, [tools, count])
   const page = () => {
     const el = ref.current
     if (!el) return
@@ -263,6 +266,7 @@ function Rail({
     <div className="flex h-13 items-stretch border-t border-line" role="toolbar" aria-label="Tools">
       {leading}
       <div
+        key={tools}
         ref={ref}
         className="no-scrollbar flex min-w-0 flex-1 snap-x snap-mandatory items-center overflow-x-auto"
       >

@@ -138,9 +138,7 @@ function RowLabel({
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted" title={label}>
       <Icon size={small ? 11 : 14} className="shrink-0" aria-hidden />
-      {expanded && (
-        <span className={cn('truncate', small ? 'text-xs' : 'text-xs')}>{label}</span>
-      )}
+      {expanded && <span className={cn('truncate', small ? 'text-xs' : 'text-xs')}>{label}</span>}
     </span>
   )
 }

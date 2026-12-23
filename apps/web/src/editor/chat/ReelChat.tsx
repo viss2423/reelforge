@@ -318,7 +318,9 @@ function Start({
   if (importing || (queued && (owed || isUnedited(project))))
     return (
       <li className="py-1" data-testid="chat-importing">
-        <p className={compact ? 'text-headline' : 'text-title'}>{queued ? 'Your reel is next' : 'Adding your clips'}</p>
+        <p className={compact ? 'text-headline' : 'text-title'}>
+          {queued ? 'Your reel is next' : 'Adding your clips'}
+        </p>
       </li>
     )
   if (!project || mainMediaClips(project).length === 0)
@@ -402,9 +404,9 @@ function TrayBox({
       role="group"
       aria-label={label}
       data-testid="chat-tray"
-      className="panels-enter relative mx-3 min-h-0 max-h-[calc(var(--rf-app-h,100dvh)*0.6)] shrink-0 overflow-y-auto overscroll-contain rounded-2xl bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
+      className="panels-enter relative mx-3 min-h-0 max-h-[calc(var(--rf-app-h,100dvh)*0.6)] shrink-0 overflow-y-auto overscroll-contain rounded-2xl bg-surface-2 p-3 [@media(max-height:800px)]:py-2 [&_[role=radiogroup]]:bg-surface-3"
     >
-      <div className="-mt-1 mb-1 flex h-11 items-center justify-between">
+      <div className="-mt-1 mb-1 flex h-11 [@media(max-height:800px)]:mb-0 items-center justify-between">
         <h3 className="font-display text-headline">{label}</h3>
         <button
           type="button"
@@ -502,6 +504,10 @@ function useChatDrag(reach: Reach, setReach: (r: Reach) => void) {
 /** How much of the conversation shows (phones): none, as fits the picture, most of it. */
 type Reach = 'low' | 'fit' | 'high'
 
+/** An on-screen keyboard is up. */
+const typing = (): boolean => document.documentElement.hasAttribute('data-keyboard')
+const onButton = (t: EventTarget): boolean => t instanceof Element && !!t.closest('button')
+
 export function ReelChat({
   grow = false,
   onTray,
@@ -585,7 +591,7 @@ export function ReelChat({
   const send = (text: string) => {
     if (!text.trim() || busy) return
     // On an iPhone the keyboard covers half the app: put it away to show the edit.
-    if (document.documentElement.hasAttribute('data-keyboard')) input.current?.blur()
+    if (typing()) input.current?.blur()
     setQ('')
     setTray(null)
     // The answer should be seen, however far the conversation was put away.
@@ -636,12 +642,21 @@ export function ReelChat({
       )}
       style={sheetStyle}
       data-testid="reel-chat"
+      // With the keyboard up, pressing a button would take the focus from the field, the
+      // keyboard would go and the button would move away under the finger. The press leaves the
+      // focus alone; the tap, once it has landed, puts the keyboard away.
+      onMouseDown={(e) => {
+        if (typing() && onButton(e.target)) e.preventDefault()
+      }}
+      onClickCapture={(e) => {
+        if (typing() && onButton(e.target)) input.current?.blur()
+      }}
     >
       {talking && (
         <div
           {...handle}
           data-testid="chat-handle"
-          className="relative h-4 shrink-0 cursor-grab touch-none select-none before:absolute before:inset-x-0 before:-top-3 before:-bottom-4 before:z-10 before:mx-auto before:w-40 before:content-[''] active:cursor-grabbing"
+          className="relative h-4 shrink-0 cursor-grab touch-none select-none before:absolute before:inset-x-0 before:top-0 before:-bottom-7 before:z-10 before:mx-auto before:w-40 before:content-[''] active:cursor-grabbing"
         >
           <span aria-hidden className="mx-auto mt-2 block h-1 w-9 rounded-full bg-line-strong" />
         </div>
@@ -652,6 +667,8 @@ export function ReelChat({
           'flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-4 empty:hidden',
           grow && !dragging ? 'shrink' : 'flex-1',
           grow && fresh && !busy ? 'gap-2 pt-3' : 'pt-1 pb-3',
+          // Older messages fade out under the grabber instead of being cut by it.
+          talking && '[mask-image:linear-gradient(transparent,black_12px)]',
           tray && 'max-lg:hidden',
           talking && !dragging && reach === 'low' && 'hidden',
         )}
@@ -715,7 +732,9 @@ export function ReelChat({
             label="Suggestions"
           />
         )}
-        <div role="group" aria-label="Shortcuts"
+        <div
+          role="group"
+          aria-label="Shortcuts"
           className="grid shrink-0 grid-cols-5 px-2 keyboard:hidden"
         >
           <Shortcut
