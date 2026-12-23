@@ -21,7 +21,7 @@ export interface AppFrameProps {
 }
 
 const GUTTER =
-  'pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] md:px-8'
+  'pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] md:pr-[max(2rem,env(safe-area-inset-right))] md:pl-[max(2rem,env(safe-area-inset-left))]'
 
 /** Keep navigation outside the scroll area so no project or action is obscured. */
 export function AppFrame({ title, actions, logo = false, children }: AppFrameProps) {

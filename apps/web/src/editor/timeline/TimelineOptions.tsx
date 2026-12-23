@@ -123,7 +123,7 @@ export function TimelineOptions({
             data-testid="timeline-options"
             onClick={() => setSheet(true)}
             className={cn(
-              'relative grid size-7 place-items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[""] hover:bg-surface-2',
+              'relative grid size-7 place-items-center rounded-full transition-colors before:absolute before:-inset-2 before:-right-1.5 before:content-[""] hover:bg-surface-2',
               modes ? 'text-accent' : 'text-muted hover:text-fg',
             )}
           >

@@ -13,6 +13,7 @@ import { api } from '@/api/index.ts'
 import { ApiError } from '@/api/client.ts'
 import { Uploader } from '@/api/uploader.ts'
 import { isAbortError } from '@/lib/backoff.ts'
+import { keepAwake, letSleep } from '@/lib/keepAwake.ts'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled'
 
@@ -59,8 +60,13 @@ const patch = (id: string, p: Partial<UploadTask>) =>
 const pump = () => {
   while (running < MAX_CONCURRENT_FILES) {
     const next = uploadsStore.getState().tasks.find((t) => t.status === 'queued')
-    if (!next) return
+    if (!next) {
+      if (running === 0) letSleep('upload')
+      return
+    }
     running++
+    // Phones stop sending when the screen locks.
+    keepAwake('upload')
     patch(next.id, { status: 'uploading', loaded: 0 })
     void run(next.id).finally(() => {
       running--
@@ -81,7 +87,9 @@ const run = async (id: string): Promise<void> => {
   let raf = 0
   const flush = () => {
     raf = 0
-    if (pendingLoaded >= 0) patch(id, { loaded: pendingLoaded })
+    if (pendingLoaded < 0) return
+    keepAwake('upload')
+    patch(id, { loaded: pendingLoaded })
   }
   try {
     const asset = await uploader.upload(file, {

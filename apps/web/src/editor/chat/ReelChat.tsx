@@ -370,7 +370,7 @@ function TrayBox({
       role="group"
       aria-label={label}
       data-testid="chat-tray"
-      className="panels-enter relative mx-3 min-h-0 max-h-[60dvh] overflow-y-auto overscroll-contain rounded-lg bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
+      className="panels-enter relative mx-3 min-h-0 max-h-[calc(var(--rf-app-h,100dvh)*0.6)] overflow-y-auto overscroll-contain rounded-lg bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
     >
       <div className="mb-1 flex h-8 items-center justify-between">
         <h3 className="font-display text-headline">{label}</h3>
@@ -477,6 +477,8 @@ export function ReelChat() {
 
   const send = (text: string) => {
     if (!text.trim() || busy) return
+    // On an iPhone the keyboard covers half the app: put it away to show the edit.
+    if (document.documentElement.hasAttribute('data-keyboard')) input.current?.blur()
     setQ('')
     setTray(null)
     void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
