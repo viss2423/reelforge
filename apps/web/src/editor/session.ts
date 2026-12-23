@@ -5,11 +5,15 @@
 import type { Asset, Project } from '@reelforge/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { api, deviceId, events } from '@/api/index.ts'
+import { api, ApiError, deviceId, events } from '@/api/index.ts'
+import { cacheRestored } from '@/api/persist.ts'
+import { dropCopy, isCopy, latestProject, openProject, writeCopy } from '@/api/projectCopy.ts'
+import type { ProjectSummary } from '@/api/schemas.ts'
 import { qk, useAssets } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { editorStore } from '@/state/editorStore.ts'
 import { createProjectSync, type ProjectSync, type SyncNotice } from '@/state/sync.ts'
+import { afterUpload, onAssetUploaded } from '@/state/uploads.ts'
 
 let current: ProjectSync | null = null
 
@@ -32,14 +36,25 @@ const NOTICES: Record<SyncNotice, string | null> = {
 export type SessionState =
   { status: 'loading' } | { status: 'error'; error: Error } | { status: 'ready'; projectId: string }
 
+/** The host's saved state is kept for the next time this project is opened (projectCopy.ts). */
+const COPY_DELAY_MS = 1_000
+
 /**
- * Opens `projectId` in the editor store. The project is fetched once; after that the store
+ * Opens `projectId` in the editor store: from this device's copy when that is as new as the
+ * project list says (then compared with the host's), else fetched once. After that the store
  * is the source of truth and the sync engine (autosave + live sync) keeps the host in step.
  */
 export const useProjectSession = (projectId: string): SessionState => {
+  const qc = useQueryClient()
   const query = useQuery({
     queryKey: qk.project(projectId),
-    queryFn: ({ signal }) => api.project(projectId, signal),
+    queryFn: async ({ signal }) => {
+      await cacheRestored()
+      const listed = qc
+        .getQueryData<ProjectSummary[]>(qk.projects)
+        ?.find((p) => p.id === projectId)?.revision
+      return openProject(projectId, listed, signal)
+    },
     // The editor owns the project once loaded; background refetches would fight local edits.
     // Dropped when the editor closes so reopening always starts from the host's latest.
     staleTime: Number.POSITIVE_INFINITY,
@@ -47,8 +62,8 @@ export const useProjectSession = (projectId: string): SessionState => {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  const qc = useQueryClient()
   const assets = useAssets()
+  const [gone, setGone] = useState<{ id: string; error: Error } | null>(null)
   const [readyId, setReadyId] = useState<string | null>(null)
   const loaded: Project | undefined = query.data
 
@@ -58,7 +73,10 @@ export const useProjectSession = (projectId: string): SessionState => {
     const { sessionToken } = editorStore.getState()
     const sync = createProjectSync({
       store: editorStore,
-      api,
+      api: {
+        saveProject: (...args) => api.saveProject(...args),
+        project: (id) => latestProject(id),
+      },
       deviceId: deviceId(),
       onNotice: (n) => {
         const msg = NOTICES[n]
@@ -67,13 +85,38 @@ export const useProjectSession = (projectId: string): SessionState => {
     })
     current = sync
     void sync.recoverDraft()
+    let copyTimer: ReturnType<typeof setTimeout> | undefined
+    const keepCopy = () => {
+      const s = editorStore.getState()
+      if (s.sessionToken === sessionToken && s.project && !sync.pending && !s.transaction)
+        void writeCopy(s.project)
+    }
+    if (isCopy(loaded))
+      sync.refresh().catch((err: unknown) => {
+        // Deleted on another device. (Out of reach: the next reconnect compares them.)
+        if (!(err instanceof ApiError) || err.status !== 404) return
+        void dropCopy(loaded.id)
+        setGone({ id: loaded.id, error: err })
+      })
+    else void writeCopy(loaded)
+    const offSaved = editorStore.subscribe((s, prev) => {
+      if (s.sync.revision === prev.sync.revision || s.sessionToken !== sessionToken) return
+      clearTimeout(copyTimer)
+      copyTimer = setTimeout(keepCopy, COPY_DELAY_MS)
+    })
+    const offAssets = events.on('asset', (e) => editorStore.getState().upsertAsset(e.asset))
+    const offUploaded = onAssetUploaded((asset) => {
+      const s = editorStore.getState()
+      s.upsertAsset(afterUpload(s.assets[asset.id], asset))
+    })
     const offProject = events.on('project', (e) => {
       if (e.projectId === projectId) void sync.onRemoteRevision(e.revision, e.origin)
     })
     // Missed events while disconnected: ask for the latest revision on reconnect.
-    const offReconnect = events.onReconnect(
-      () => void sync.onRemoteRevision(Number.MAX_SAFE_INTEGER, ''),
-    )
+    const offReconnect = events.onReconnect(() => {
+      sync.retry()
+      void sync.onRemoteRevision(Number.MAX_SAFE_INTEGER, '')
+    })
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (sync.pending) e.preventDefault()
     }
@@ -84,6 +127,10 @@ export const useProjectSession = (projectId: string): SessionState => {
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload)
       offProject()
+      offAssets()
+      offUploaded()
+      offSaved()
+      clearTimeout(copyTimer)
       offReconnect()
       if (current === sync) current = null
       setReadyId(null)
@@ -91,6 +138,7 @@ export const useProjectSession = (projectId: string): SessionState => {
       // sync engine ignores it once another project is loaded). Anything still unsent is
       // persisted as a draft by dispose() and recovered next time.
       const finish = () => {
+        keepCopy()
         sync.dispose()
         if (editorStore.getState().sessionToken === sessionToken) editorStore.getState().unload()
       }
@@ -108,6 +156,7 @@ export const useProjectSession = (projectId: string): SessionState => {
     if (assets.data && editorStore.getState().project) editorStore.getState().setAssets(assets.data)
   }, [assets.data, readyId])
 
+  if (gone?.id === projectId) return { status: 'error', error: gone.error }
   if (query.isError) return { status: 'error', error: query.error }
   if (readyId === projectId) return { status: 'ready', projectId }
   return { status: 'loading' }

@@ -5,6 +5,8 @@
  * - Heartbeat: sends `{"type":"ping"}` every `heartbeatMs`; any inbound message counts as
  *   liveness. A socket that stays silent for 2 heartbeats is considered dead (common after
  *   a phone sleeps or switches network) and is recycled.
+ * - Waking (page shown again, back online) asks the socket for a sign of life and replaces it
+ *   within seconds when there is none; a connect that gets no answer is given up and retried.
  * - Hidden pages stop client heartbeats and retries. An existing socket can still
  *   deliver job and project events. On return, probe it or reconnect immediately.
  * - Dispatches typed `ServerEvent`s; payloads are zod-validated in development.
@@ -13,6 +15,13 @@
  */
 import { ServerEvent } from '@reelforge/core'
 import { backoffDelay } from '@/lib/backoff.ts'
+
+/** A socket asked for a sign of life on waking has this long to answer (peak round trip × 10). */
+const PROBE_MS = 2_500
+/** Four round trips on a slow relay are about a second; without an answer it is a dead route. */
+const CONNECT_MS = 8_000
+/** A connect older than this when the network changes belongs to the old network. */
+const STALE_CONNECT_MS = 1_500
 
 export type SocketState = 'idle' | 'connecting' | 'open' | 'closed'
 type EventOf<K extends ServerEvent['type']> = Extract<ServerEvent, { type: K }>
@@ -38,6 +47,8 @@ export class EventSocket {
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
   private probeTimer: ReturnType<typeof setTimeout> | undefined
+  private connectTimer: ReturnType<typeof setTimeout> | undefined
+  private connectingSince = 0
   private lastMessageAt = 0
   private needsCatchUp = false
   private running = false
@@ -68,6 +79,7 @@ export class EventSocket {
     if (this.running) return
     this.running = true
     this.opts.win?.addEventListener('online', this.wake)
+    this.opts.win?.addEventListener('pageshow', this.wake)
     this.opts.doc?.addEventListener('visibilitychange', this.wake)
     this.connect()
   }
@@ -75,8 +87,10 @@ export class EventSocket {
   stop(): void {
     this.running = false
     this.opts.win?.removeEventListener('online', this.wake)
+    this.opts.win?.removeEventListener('pageshow', this.wake)
     this.opts.doc?.removeEventListener('visibilitychange', this.wake)
     clearTimeout(this.reconnectTimer)
+    clearTimeout(this.connectTimer)
     this.stopHeartbeat()
     const ws = this.ws
     this.ws = undefined
@@ -120,6 +134,7 @@ export class EventSocket {
     if (!this.running) return
     if (this.opts.doc?.visibilityState === 'hidden') {
       clearTimeout(this.reconnectTimer)
+      clearTimeout(this.connectTimer)
       this.stopHeartbeat()
       return
     }
@@ -128,11 +143,14 @@ export class EventSocket {
       this.ping(true)
       return
     }
-    if (this._state !== 'connecting') {
-      clearTimeout(this.reconnectTimer)
-      this.attempt = 0
-      this.connect()
+    if (this._state === 'connecting' && this.ws) {
+      if (Date.now() - this.connectingSince > STALE_CONNECT_MS) this.replace(this.ws)
+      else this.limitConnect(this.ws)
+      return
     }
+    clearTimeout(this.reconnectTimer)
+    this.attempt = 0
+    this.connect()
   }
 
   private setState(s: SocketState): void {
@@ -158,7 +176,10 @@ export class EventSocket {
       return
     }
     this.ws = ws
+    this.connectingSince = Date.now()
+    this.limitConnect(ws)
     ws.onopen = () => {
+      clearTimeout(this.connectTimer)
       const reconnected = this.needsCatchUp
       this.needsCatchUp = true
       this.attempt = 0
@@ -175,6 +196,9 @@ export class EventSocket {
     ws.onclose = () => {
       if (this.ws !== ws) return
       this.ws = undefined
+      // Never opened: what changed meanwhile was missed as well.
+      this.needsCatchUp = true
+      clearTimeout(this.connectTimer)
       this.stopHeartbeat()
       this.setState('closed')
       this.scheduleReconnect()
@@ -223,14 +247,14 @@ export class EventSocket {
   private ping(waking = false): void {
     const ws = this.ws
     if (!ws || ws.readyState !== 1 || this.opts.doc?.visibilityState === 'hidden') return
-    if (Date.now() - this.lastMessageAt > this.opts.heartbeatMs * 2) {
-      if (!waking) {
-        this.recycle(ws)
-        return
-      }
-      // A long sleep is normal silence. Give a healthy socket a chance to
-      // answer before forcing a new connection and refetching every project.
-      this.probeTimer = setTimeout(() => this.recycle(ws), 3_000)
+    if (waking) {
+      // However recent the last message: the phone may be on another network now. A long sleep
+      // is normal silence, so a healthy socket gets the chance to answer first.
+      clearTimeout(this.probeTimer)
+      this.probeTimer = setTimeout(() => this.replace(ws), PROBE_MS)
+    } else if (Date.now() - this.lastMessageAt > this.opts.heartbeatMs * 2) {
+      this.recycle(ws)
+      return
     }
     try {
       ws.send('{"type":"ping"}')
@@ -239,8 +263,28 @@ export class EventSocket {
     }
   }
 
+  /** Gives up a connect that gets no answer, which a dead route otherwise takes minutes to do. */
+  private limitConnect(ws: WebSocket): void {
+    clearTimeout(this.connectTimer)
+    this.connectTimer = setTimeout(() => {
+      if (this.ws !== ws || this._state !== 'connecting') return
+      this.needsCatchUp = true
+      this.recycle(ws)
+    }, CONNECT_MS)
+  }
+
+  /** The user is looking and the socket is dead: a new one now, not after a backoff. */
+  private replace(ws: WebSocket): void {
+    if (this.ws !== ws) return
+    this.needsCatchUp = true
+    this.recycle(ws)
+    clearTimeout(this.reconnectTimer)
+    this.attempt = 0
+    this.connect()
+  }
+
   /**
-   * Abandons a dead socket and reconnects right away. We don't wait for `onclose`: on a
+   * Abandons a dead socket and schedules the next one. We don't wait for `onclose`: on a
    * half-open TCP connection the close handshake can hang for minutes.
    */
   private recycle(ws: WebSocket): void {
@@ -251,6 +295,7 @@ export class EventSocket {
       // Already closing.
     }
     if (this.ws === ws) this.ws = undefined
+    clearTimeout(this.connectTimer)
     this.stopHeartbeat()
     this.setState('closed')
     this.scheduleReconnect()

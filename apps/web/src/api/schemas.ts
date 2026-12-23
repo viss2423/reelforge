@@ -61,6 +61,7 @@ export const ProjectSummary = z.looseObject({
   name: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  revision: z.number().optional(),
   thumbAssetId: z.string().optional(),
   duration: z.number(),
   /** When the rendered cover was last written (ms); absent without a cover. */

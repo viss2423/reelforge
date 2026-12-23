@@ -409,6 +409,60 @@ describe('offline tolerance', () => {
     expect(host.project.name).toBe('recovered')
   })
 
+  /** The host stores the save, but the phone never hears of it. */
+  const loseAnswer = () => {
+    host.api.saveProject.mockImplementationOnce(async (project, expectedRevision) => {
+      host.project = { ...project, revision: expectedRevision + 1 }
+      throw new ApiError(0, 'Network error')
+    })
+  }
+  const addText = (id: string) =>
+    s().dispatch('Add', (d) => {
+      d.tracks.push({ ...s().project!.tracks[0]!, id, clips: [] })
+    })
+
+  it('a save whose answer was lost is not applied a second time', async () => {
+    start()
+    loseAnswer()
+    online = false
+    const before = s().project!.tracks.length
+    addText('t-new')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(s().sync.status).toBe('offline')
+    rename('typed while waiting')
+    await vi.runAllTimersAsync()
+    expect(host.project.tracks).toHaveLength(before + 1)
+    expect(host.project.name).toBe('typed while waiting')
+    expect(s().project?.tracks).toHaveLength(before + 1)
+    expect(s().sync.status).toBe('saved')
+    expect(notices).toEqual([])
+    expect(drafts.map.has('p1')).toBe(false)
+  })
+
+  it('a draft whose save did arrive is dropped, not added again', async () => {
+    start()
+    loseAnswer()
+    addText('t-new')
+    await vi.advanceTimersByTimeAsync(500)
+    const draft = drafts.map.get('p1')!
+    sync.dispose()
+    drafts.map.set('p1', draft)
+    s().load(host.project)
+    start()
+    await expect(sync.recoverDraft()).resolves.toBe(false)
+    expect(s().project?.tracks).toHaveLength(host.project.tracks.length)
+    expect(drafts.map.has('p1')).toBe(false)
+  })
+
+  it('refresh applies what changed on the host and reports a deleted project', async () => {
+    start()
+    host.remoteEdit((d) => void (d.name = 'from the laptop'))
+    await sync.refresh()
+    expect(s().project?.name).toBe('from the laptop')
+    host.api.project.mockRejectedValueOnce(new ApiError(404, 'not found'))
+    await expect(sync.refresh()).rejects.toMatchObject({ status: 404 })
+  })
+
   it('recoverDraft is a no-op without a draft', async () => {
     start()
     await expect(sync.recoverDraft()).resolves.toBe(false)

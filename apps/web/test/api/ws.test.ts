@@ -191,8 +191,8 @@ describe('EventSocket', () => {
     latest().drop()
     win.dispatchEvent(new Event('online'))
     expect(FakeWS.instances).toHaveLength(2)
-    // The pending backoff timer was cleared.
-    await vi.advanceTimersByTimeAsync(10_000)
+    // The pending backoff timer (at most 4 s) was cleared.
+    await vi.advanceTimersByTimeAsync(5_000)
     expect(FakeWS.instances).toHaveLength(2)
   })
 
@@ -277,6 +277,45 @@ describe('EventSocket', () => {
     await vi.advanceTimersByTimeAsync(3500)
     expect(first.closed).toMatchObject({ code: 4000 })
     expect(FakeWS.instances).toHaveLength(2)
+  })
+
+  it('replaces a socket of the old network at once, however recent its last message', async () => {
+    create(true, 'default').start()
+    const first = latest()
+    first.open()
+    first.message(job)
+    win.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(2_400)
+    expect(FakeWS.instances).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(first.closed).toMatchObject({ code: 4000 })
+    expect(FakeWS.instances).toHaveLength(2)
+  })
+
+  it('keeps a socket that answers when the page comes back', async () => {
+    create(true, 'default').start()
+    latest().open()
+    win.dispatchEvent(new Event('pageshow'))
+    expect(latest().sent).toEqual(['{"type":"ping"}'])
+    latest().message({ type: 'pong' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(FakeWS.instances).toHaveLength(1)
+  })
+
+  it('gives up a connect without an answer, and catches up once connected', async () => {
+    const restored = vi.fn<() => void>()
+    create().onReconnect(restored)
+    sock.start()
+    await vi.advanceTimersByTimeAsync(8_000)
+    expect(latest().closed).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(FakeWS.instances).toHaveLength(2)
+    // Back online while that one hangs as well: a new one right away.
+    await vi.advanceTimersByTimeAsync(2_000)
+    win.dispatchEvent(new Event('online'))
+    expect(FakeWS.instances).toHaveLength(3)
+    latest().open()
+    expect(restored).toHaveBeenCalledOnce()
   })
 
   it('does not connect a hidden launch until first visible', () => {
