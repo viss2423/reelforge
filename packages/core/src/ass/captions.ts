@@ -70,6 +70,9 @@ function scaleSteps(steps: ReadonlyArray<readonly [number, number]>, target: num
 
 const HIDDEN: PassAlphas = { fill: 0, outline: 0, shadow: 0 }
 
+const hasActiveBox = (style: CaptionStyle): boolean =>
+  style.activeBackgroundColor !== undefined && parseHex(style.activeBackgroundColor).a > 0
+
 interface WordState {
   visible: boolean
   active: boolean
@@ -169,7 +172,8 @@ class LineWriter {
           }
           alphas = { fill: 0, outline: parseHex(box).a, shadow: 0 }
         }
-      } else {
+      } else if (pass === 'main' || !(st.active && hasActiveBox(style))) {
+        // A word on its own box casts no soft shadow: it would only smudge the box.
         alphas = passAlphas(style.base, pass)
         if (pass === 'main') {
           const color = st.active
@@ -310,8 +314,7 @@ export function emitCaptions(
   const pages = groupCaptionPages(words, style)
   if (pages.length === 0) return
 
-  const activeBox =
-    style.activeBackgroundColor !== undefined && parseHex(style.activeBackgroundColor).a > 0
+  const activeBox = hasActiveBox(style)
   const passes: Pass[] = []
   const boxed = hasBox(base) || activeBox
   if (hasSoftShadow(base)) passes.push('shadow')

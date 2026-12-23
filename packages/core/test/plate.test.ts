@@ -79,5 +79,13 @@ describe('rounded boxes', () => {
       },
     })
     expect(buildAss(p, { resolveAnimation: () => undefined }).match(DRAWING)).toHaveLength(2)
+    // Its soft shadow would smudge the box: only the other word casts one.
+    p.captions.style.base = { ...p.captions.style.base, shadowBlur: 12, shadowColor: '#000000B3' }
+    const shadows = buildAss(p, { resolveAnimation: () => undefined })
+      .split('\n')
+      .filter((l) => l.startsWith('Dialogue') && l.includes('\\blur'))
+    expect(shadows).toHaveLength(2)
+    expect(shadows[0]).toMatch(/\\3a&HFF&\\4a&HFF&\}good/i)
+    expect(shadows[1]).not.toMatch(/\\3a&HFF&\\4a&HFF&\}good/i)
   })
 })
