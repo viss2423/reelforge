@@ -721,6 +721,7 @@ const directedTurn = async (
     clips: mainMediaClips(reel).map((c) => c.duration / SEC),
     // "And the one after it", right after a removal.
     goesOn: lastIntents(chatStore.getState().messages).some(gaveUp),
+    reel: plainReel(reel, deps.store.getState().assets, chatStore.getState().messages),
   })
     .filter((i) => !(keepSong && i.kind === 'music'))
     // What a voice should have said is not written on the picture instead.
