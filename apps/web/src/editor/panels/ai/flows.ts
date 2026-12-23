@@ -147,6 +147,35 @@ export const analyze = async <T>(
   return { results }
 }
 
+/**
+ * `analyze` for work an edit can do without: each asset is read on its own, and one the
+ * host could not read is listed in `missing` instead of stopping the rest.
+ */
+export const analyzeEach = async <T>(
+  ctx: FlowContext,
+  assetIds: readonly string[],
+  run: (ctx: FlowContext, assetIds: string[]) => Promise<Analysis<T>>,
+): Promise<Analysis<T> & { missing: string[] }> => {
+  const results: Record<string, T> = {}
+  const missing: string[] = []
+  const done = assetIds.map(() => 0)
+  await Promise.all(
+    assetIds.map(async (id, i) => {
+      const report: FlowContext['report'] = (v, label) => {
+        done[i] = v
+        ctx.report(done.reduce((sum, x) => sum + x, 0) / done.length, label)
+      }
+      try {
+        Object.assign(results, (await run({ ...ctx, report }, [id])).results)
+      } catch (err) {
+        if (ctx.signal.aborted) throw err
+        missing.push(id)
+      }
+    }),
+  )
+  return { results, missing }
+}
+
 const transcribeJob =
   (projectId: string, language: string) =>
   (assetId: string): JobInput => ({
