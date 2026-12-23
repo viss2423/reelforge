@@ -142,7 +142,8 @@ export function clearMontage(cuts: readonly number[], duration: number) {
 export const scenesJob: JobDefinition = {
   kind: 'scenes',
   resource: 'cpu',
-  defaultPriority: 30,
+  // Before the thumbnails, like beats: an edit waits for it.
+  defaultPriority: 12,
   handler: async (ctx): Promise<ScenesResult> => {
     const opts = parsePayload(ScenesPayloadSchema, ctx.payload)
     const { asset, file } = resolveAsset(ctx, opts.assetId)
