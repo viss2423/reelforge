@@ -185,8 +185,8 @@ class Engine implements PreviewEngine {
   #audioClockFallback = false
   /** Sound around the playhead is fetched once its picture is there. */
   #soundDue = false
-  /** Until then Play waits for the sound to be ready too. */
-  #soundUntil = 0
+  /** Play was just asked for: once the picture is there, wait until then for the sound too. */
+  #soundUntil: number | undefined
   /** Something of this project's footage has been drawn: posters no longer stand in. */
   #pictured = false
   #standIn = false
@@ -658,7 +658,7 @@ class Engine implements PreviewEngine {
     // Synchronously, in the tap: iPhones start sound only from there.
     if (this.#touch) this.#audio?.wake()
     else this.#audio?.prime()
-    this.#soundUntil = performance.now() + SOUND_HOLD_MS
+    this.#soundUntil = Number.POSITIVE_INFINITY
     if (this.#pictureUnavailable) {
       for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
       this.#pool.retryFailed()
@@ -703,6 +703,15 @@ class Engine implements PreviewEngine {
       this.stats.waiting = true
       this.#emit('waiting')
     }
+  }
+
+  #holdForSound(): boolean {
+    if (this.#soundUntil === undefined) return false
+    const now = performance.now()
+    this.#soundUntil = Math.min(this.#soundUntil, now + SOUND_HOLD_MS)
+    if (now < this.#soundUntil && this.#audio?.starting(this.#time)) return true
+    this.#soundUntil = undefined
+    return false
   }
 
   #startClock(t: number): void {
@@ -803,11 +812,7 @@ class Engine implements PreviewEngine {
     }
     if (this.#playing) {
       if (this.#waiting) {
-        if (
-          this.#complete &&
-          this.#audio?.starting(this.#time) &&
-          performance.now() < this.#soundUntil
-        ) {
+        if (this.#complete && this.#holdForSound()) {
           this.#dirty = true // look again next frame
         } else if (this.#complete) {
           this.#waiting = false
@@ -914,7 +919,6 @@ class Engine implements PreviewEngine {
     }
     this.#picturePending = unavailable || a === 'loading' || b === 'loading'
     this.#standIn =
-      !unavailable &&
       !this.#pictured &&
       this.#picturePending &&
       this.#canStandIn(a, plan!.mainA) &&
@@ -1021,9 +1025,10 @@ class Engine implements PreviewEngine {
     return s
   }
 
-  /** Whether a main clip that is not `loading`, or whose poster is here, can be drawn. */
+  /** Whether a main clip can be drawn: from its own pixels, or its poster is here. */
   #canStandIn(status: PictureStatus, slot: Slot): boolean {
-    return status !== 'loading' || (!!slot.clip && !!this.#standInOf(slot.clip)?.info)
+    const own = status !== 'loading' && status !== 'unavailable'
+    return own || (!!slot.clip && !!this.#standInOf(slot.clip)?.info)
   }
 
   /** What to draw a clip from. */
