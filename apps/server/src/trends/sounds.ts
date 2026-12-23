@@ -29,8 +29,37 @@ interface GenreFeel {
   energy: number
 }
 
+/** Words editors and listeners describe a song with: they say more than its genre. */
+const MOOD_WORDS: readonly GenreFeel[] = [
+  { re: /\b(sad|melanchol\w*|heartbreak|emotional|bittersweet|tender|nostalgic)\b/i, mood: 'emotional', energy: 0.35 }, // prettier-ignore
+  { re: /\b(romantic|love|sensual|flirty|intimate)\b/i, mood: 'romantic', energy: 0.45 },
+  { re: /\b(dark|eerie|moody|haunting|ominous)\b/i, mood: 'dark', energy: 0.5 },
+  { re: /\b(chill|calm|mellow|soft|relaxed|dreamy|smooth|warm|cozy|laid.?back)\b/i, mood: 'chill', energy: 0.35 }, // prettier-ignore
+  { re: /\b(epic|cinematic|dramatic|magical|orchestral)\b/i, mood: 'cinematic', energy: 0.55 },
+  { re: /\b(energetic|hype|high.?energy|aggressive|hard.?hitting|fast)\b/i, mood: 'energetic', energy: 0.85 }, // prettier-ignore
+  { re: /\b(funny|comedic|silly|quirky|goofy)\b/i, mood: 'funny', energy: 0.6 },
+  { re: /\b(inspiring|uplifting|hopeful|motivational)\b/i, mood: 'inspiring', energy: 0.6 },
+  { re: /\b(upbeat|happy|fun|playful|bright|cheerful|joyful|festive|celebratory|bouncy)\b/i, mood: 'upbeat', energy: 0.7 }, // prettier-ignore
+]
+
+/** Genres worth reading out of a sentence about a song. */
+const GENRE_WORDS =
+  /\b(hip.?hop|rap|drill|house|techno|edm|r&b|soul|indie|folk|country|rock|punk|metal|pop|k-?pop|reggaeton|latin|afrobeats?|amapiano|jazz|doo.?wop|ballad|acoustic|lo-?fi|bollywood|punjabi|bhangra)\b/gi
+
+/** The mood and genre words of an editor's sentence about a song, as tags (at most 6). */
+export const feelTags = (text: string): string[] => {
+  const all = [
+    ...MOOD_WORDS.flatMap((m) => [...text.matchAll(new RegExp(m.re.source, 'gi'))]),
+    ...text.matchAll(GENRE_WORDS),
+  ].toSorted((a, b) => a.index - b.index)
+  return [...new Set(all.map((m) => m[0].toLowerCase()))].slice(0, 6)
+}
+
 /** Typical feel of a chart genre (first match wins; pop last because it is the catch-all). */
 const GENRE_FEEL: readonly GenreFeel[] = [
+  { re: /devotional|bhajan|sufi|ghazal/i, mood: 'chill', energy: 0.4 },
+  { re: /punjabi|bhangra/i, mood: 'energetic', energy: 0.8 },
+  { re: /bollywood|indian|tamil|telugu|malayalam|kannada|hindi|desi/i, mood: 'upbeat', energy: 0.65 }, // prettier-ignore
   { re: /hip.?hop|rap|trap|drill/i, mood: 'energetic', energy: 0.75 },
   { re: /dance|electronic|edm|house|techno/i, mood: 'energetic', energy: 0.85 },
   { re: /reggaeton|latin|afro/i, mood: 'upbeat', energy: 0.75 },
@@ -62,8 +91,11 @@ export const soundFeel = (
   s: Pick<TrendSound, 'bpm' | 'genre' | 'tags'>,
 ): { mood: MusicMood; energy: number } => {
   // Listener tags (Last.fm: "dance", "chill", "sad") say more than a store genre.
-  const text = [...(s.tags ?? []), s.genre ?? ''].join(' ').trim()
-  const g = text ? GENRE_FEEL.find((f) => f.re.test(text)) : undefined
+  const tags = (s.tags ?? []).join(' ')
+  const text = `${tags} ${s.genre ?? ''}`.trim()
+  const g = text
+    ? (MOOD_WORDS.find((f) => f.re.test(tags)) ?? GENRE_FEEL.find((f) => f.re.test(text)))
+    : undefined
   if (g) {
     // Fast songs of a calm genre still feel livelier (and vice versa).
     const nudge = s.bpm >= 128 ? 0.1 : s.bpm <= 80 ? -0.1 : 0
@@ -72,18 +104,25 @@ export const soundFeel = (
   return tempoFeel(s.bpm)
 }
 
+/**
+ * Something is known about how the song sounds. Without a measured tempo, a genre or a word on
+ * its mood, the 120 BPM it is listed with is a placeholder: matching songs to that gave every
+ * unknown sound the same stand-in.
+ */
+export const feelKnown = (s: Pick<TrendSound, 'measured' | 'genre' | 'tags'>): boolean =>
+  s.measured || Boolean(s.genre) || Boolean(s.tags?.length)
+
 /** The profile the music library ranks against. */
 export const soundProfile = (s: TrendSound): TrendSoundProfile => {
-  const feel = soundFeel(s)
+  const feel = feelKnown(s) ? soundFeel(s) : undefined
   return {
     title: s.title.slice(0, 300),
     ...(s.artist ? { artist: s.artist.slice(0, 300) } : {}),
-    ...(s.bpm > 0 ? { bpm: s.bpm } : {}),
+    ...(s.bpm > 0 && feel ? { bpm: s.bpm } : {}),
     ...(s.genre ? { genre: s.genre.slice(0, 60) } : {}),
     ...(s.key ? { key: s.key.slice(0, 4) } : {}),
     ...(s.tags?.length ? { tags: s.tags.slice(0, 12).map((t) => t.slice(0, 40)) } : {}),
-    mood: feel.mood,
-    energy: feel.energy,
+    ...feel,
     weight: Math.min(1, Math.max(0, s.weight)),
   }
 }

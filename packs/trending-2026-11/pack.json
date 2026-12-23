@@ -1,11 +1,11 @@
 {
   "id": "trending-2026-11",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Trending · November 2026",
   "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up; plus the late-November formats: year recap by month, then and now, the Christmas switch, SD-card dumps, soft launches, add-to-cart, chore waltz and more.",
   "author": "ReelForge community",
   "license": "CC0-1.0",
-  "curatedAt": "2026-11-28",
+  "curatedAt": "2026-12-23",
   "files": [
     {
       "path": "luts/autumn-amber.cube",
@@ -323,6 +323,11 @@
       "size": 3764
     },
     {
+      "path": "thumbs/template-clap-cuts.webp",
+      "sha256": "26b72d082fd473134aff3efbc83fc400860fa9809a2bfa53e1b6836c05cc02cd",
+      "size": 3304
+    },
+    {
       "path": "thumbs/template-confetti-drop.webp",
       "sha256": "26b72d082fd473134aff3efbc83fc400860fa9809a2bfa53e1b6836c05cc02cd",
       "size": 3304
@@ -343,6 +348,11 @@
       "size": 3636
     },
     {
+      "path": "thumbs/template-every-season.webp",
+      "sha256": "1fde959f8a57aa11b6f2d94133bd8b5cd7b425c9e2a3c6c4b8768f7f298f9f21",
+      "size": 3530
+    },
+    {
       "path": "thumbs/template-everybody-except-me.webp",
       "sha256": "fb980992cbb8b67a87956157058be1bb9f62b77df5b18943702e49fd71630868",
       "size": 3942
@@ -351,6 +361,11 @@
       "path": "thumbs/template-festive-walkthrough.webp",
       "sha256": "2568f3c57e70d5c917c25ac5becede1836f050d82947bf2ecb8d220dfe681d85",
       "size": 4054
+    },
+    {
+      "path": "thumbs/template-fresh-start.webp",
+      "sha256": "a499a88afca6f74a7a79d852fe48a3a0af089a74e1607a5987f161c71180b440",
+      "size": 3736
     },
     {
       "path": "thumbs/template-game-loading-intro.webp",
@@ -383,6 +398,11 @@
       "size": 3464
     },
     {
+      "path": "thumbs/template-midnight-countdown.webp",
+      "sha256": "801a6d4e71b4e0c274fff5a7c2747731bef128ff2224cd1edf1be4bd305fe667",
+      "size": 3436
+    },
+    {
       "path": "thumbs/template-month-dump-soft.webp",
       "sha256": "9e9fe819db14ec136a5a1c3ce9470f788b38f7e868a37620ab5ae08889563924",
       "size": 3192
@@ -391,6 +411,11 @@
       "path": "thumbs/template-nonchalant-throwback.webp",
       "sha256": "0ae42916b3dc683649e6d0eec4c462db93801033e3b613056bb500cd8f0d849b",
       "size": 4750
+    },
+    {
+      "path": "thumbs/template-one-word-a-shot.webp",
+      "sha256": "71a246bd16f498dd5d625d602cb7bb96c3c7458d3ccc41399912d6f3afe08b67",
+      "size": 3318
     },
     {
       "path": "thumbs/template-outfit-transition.webp",
@@ -448,6 +473,11 @@
       "size": 3868
     },
     {
+      "path": "thumbs/template-slow-to-fast.webp",
+      "sha256": "26b72d082fd473134aff3efbc83fc400860fa9809a2bfa53e1b6836c05cc02cd",
+      "size": 3304
+    },
+    {
       "path": "thumbs/template-soft-launch-reveal.webp",
       "sha256": "3b7fabf309e67fc967c7498e73fb759bccdd1e91534d262a3ffc4ece8598863d",
       "size": 3802
@@ -481,6 +511,16 @@
       "path": "thumbs/template-travel-montage.webp",
       "sha256": "2550c3de4b1158aa0020ecfe3c54bdd305a85424c7bb2dc5319a8075a79cb093",
       "size": 3706
+    },
+    {
+      "path": "thumbs/template-two-characters.webp",
+      "sha256": "d6f8f28d36ac5d5d564aa34392ebfcea771f055370ec3535a2a43aef91191266",
+      "size": 3642
+    },
+    {
+      "path": "thumbs/template-when-i-leave.webp",
+      "sha256": "e27c0bd0e3201baa84d8689a5f5fc1b2a415bd54e392660945d925b1504b3b9b",
+      "size": 3868
     },
     {
       "path": "thumbs/template-wish-ironic-result.webp",
@@ -3779,6 +3819,301 @@
       "musicHint": { "title": "Moody synthwave, ~120 BPM", "bpm": 120 },
       "expiresAt": "2026-12-31",
       "thumb": "thumbs/template-game-loading-intro.webp"
+    },
+    {
+      "id": "clap-cuts",
+      "name": "Clap Cuts",
+      "trendScore": 90,
+      "tags": ["beat-sync", "montage", "dance", "new"],
+      "description": "A held opener, then pairs of one-beat cuts that land on the claps, each followed by a breath.",
+      "fps": 30,
+      "slots": [
+        { "duration": 1875000, "kind": "any" },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        { "duration": 468750, "kind": "any" },
+        { "duration": 937500, "kind": "any" },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        { "duration": 468750, "kind": "any" },
+        { "duration": 937500, "kind": "any" },
+        {
+          "duration": 468750,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        { "duration": 468750, "kind": "any" },
+        { "duration": 937500, "kind": "any" },
+        { "duration": 3750000, "kind": "any" }
+      ],
+      "musicHint": { "title": "Song with a clear clap, ~128 BPM", "bpm": 128 },
+      "thumb": "thumbs/template-clap-cuts.webp"
+    },
+    {
+      "id": "midnight-countdown",
+      "name": "Midnight Countdown",
+      "trendScore": 93,
+      "tags": ["new-year", "countdown", "party", "holiday", "new"],
+      "description": "Slow build, five one-beat cuts counting down and a long hold on midnight.",
+      "fps": 30,
+      "slots": [
+        { "duration": 3000000, "kind": "any" },
+        { "duration": 2000000, "kind": "any" },
+        { "duration": 1000000, "kind": "any" },
+        {
+          "duration": 500000,
+          "kind": "any",
+          "text": { "text": "5", "preset": "trending-2026-11/title-kinetic" }
+        },
+        {
+          "duration": 500000,
+          "kind": "any",
+          "text": { "text": "4", "preset": "trending-2026-11/title-kinetic" }
+        },
+        {
+          "duration": 500000,
+          "kind": "any",
+          "text": { "text": "3", "preset": "trending-2026-11/title-kinetic" }
+        },
+        {
+          "duration": 500000,
+          "kind": "any",
+          "text": { "text": "2", "preset": "trending-2026-11/title-kinetic" }
+        },
+        {
+          "duration": 500000,
+          "kind": "any",
+          "text": { "text": "1", "preset": "trending-2026-11/title-kinetic" }
+        },
+        {
+          "duration": 500000,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 },
+          "text": { "text": "2027", "preset": "trending-2026-11/title-kinetic" }
+        },
+        { "duration": 3000000, "kind": "any" }
+      ],
+      "musicHint": { "title": "Build into a drop, ~120 BPM", "bpm": 120 },
+      "expiresAt": "2027-01-04",
+      "thumb": "thumbs/template-midnight-countdown.webp"
+    },
+    {
+      "id": "every-season",
+      "name": "Through Every Season",
+      "trendScore": 89,
+      "tags": ["montage", "recap", "couple", "photo-dump", "new"],
+      "description": "Four seasons, each opening on a long shot with two short ones behind it.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "text": { "text": "spring", "preset": "trending-2026-11/label-day" }
+        },
+        { "duration": 1200000, "kind": "any" },
+        { "duration": 1200000, "kind": "any" },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "transitionIn": { "type": "dissolve", "duration": 300000 },
+          "text": { "text": "summer", "preset": "trending-2026-11/label-day" }
+        },
+        { "duration": 1200000, "kind": "any" },
+        { "duration": 1200000, "kind": "any" },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "transitionIn": { "type": "dissolve", "duration": 300000 },
+          "text": { "text": "autumn", "preset": "trending-2026-11/label-day" }
+        },
+        { "duration": 1200000, "kind": "any" },
+        { "duration": 1200000, "kind": "any" },
+        {
+          "duration": 2400000,
+          "kind": "any",
+          "transitionIn": { "type": "dissolve", "duration": 300000 },
+          "text": { "text": "winter", "preset": "trending-2026-11/label-day" }
+        },
+        { "duration": 1200000, "kind": "any" },
+        { "duration": 3600000, "kind": "any" }
+      ],
+      "musicHint": { "title": "Warm, slow-building song, ~100 BPM", "bpm": 100 },
+      "thumb": "thumbs/template-every-season.webp"
+    },
+    {
+      "id": "one-word-a-shot",
+      "name": "One Word a Shot",
+      "trendScore": 87,
+      "tags": ["text-zoom", "quote", "teaser", "reveal", "new"],
+      "description": "The sentence arrives one word per cut and the last shot holds the answer.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 1636364,
+          "kind": "any",
+          "text": { "text": "i", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 1090909,
+          "kind": "any",
+          "text": { "text": "finally", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 1090909,
+          "kind": "any",
+          "text": { "text": "did", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 1090909,
+          "kind": "any",
+          "text": { "text": "the", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 545455,
+          "kind": "any",
+          "text": { "text": "thing", "preset": "trending-2026-11/title-minimal" }
+        },
+        { "duration": 4363636, "kind": "any" }
+      ],
+      "musicHint": { "title": "Sparse beat, ~110 BPM", "bpm": 110 },
+      "thumb": "thumbs/template-one-word-a-shot.webp"
+    },
+    {
+      "id": "when-i-leave",
+      "name": "When I Leave the House",
+      "trendScore": 86,
+      "tags": ["pov", "comedy", "day-in-my-life", "new"],
+      "description": "Quiet indoors, a burst outside, quiet again: the cut speed tells the joke.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3870968,
+          "kind": "any",
+          "text": {
+            "text": "how my life sounds at home",
+            "preset": "trending-2026-11/title-minimal"
+          }
+        },
+        {
+          "duration": 483871,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        { "duration": 483871, "kind": "any" },
+        { "duration": 483871, "kind": "any" },
+        { "duration": 483871, "kind": "any" },
+        { "duration": 967742, "kind": "any" },
+        {
+          "duration": 3870968,
+          "kind": "any",
+          "text": { "text": "and back home", "preset": "trending-2026-11/title-minimal" }
+        },
+        {
+          "duration": 483871,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        },
+        { "duration": 483871, "kind": "any" },
+        { "duration": 483871, "kind": "any" },
+        { "duration": 483871, "kind": "any" },
+        { "duration": 1935484, "kind": "any" }
+      ],
+      "musicHint": { "title": "Song that switches from quiet to loud, ~124 BPM", "bpm": 124 },
+      "thumb": "thumbs/template-when-i-leave.webp"
+    },
+    {
+      "id": "two-characters",
+      "name": "Two Characters",
+      "trendScore": 85,
+      "tags": ["skit", "comedy", "pov", "reaction", "new"],
+      "description": "Two people in turn, each reply shorter than the last, and a pause for the look at the end.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3600000,
+          "kind": "video",
+          "text": { "text": "boss", "preset": "trending-2026-11/label-tip" }
+        },
+        {
+          "duration": 3000000,
+          "kind": "video",
+          "text": { "text": "new guy", "preset": "trending-2026-11/label-tip" }
+        },
+        { "duration": 2400000, "kind": "video" },
+        { "duration": 1800000, "kind": "video" },
+        { "duration": 1200000, "kind": "video" },
+        { "duration": 600000, "kind": "video" },
+        { "duration": 600000, "kind": "video" },
+        { "duration": 3600000, "kind": "video" }
+      ],
+      "musicHint": { "title": "Light, bouncy bed under speech, ~100 BPM", "bpm": 100 },
+      "thumb": "thumbs/template-two-characters.webp"
+    },
+    {
+      "id": "fresh-start",
+      "name": "First Week of the Year",
+      "trendScore": 88,
+      "tags": ["new-year", "routine", "vlog", "motivation", "new"],
+      "description": "A calm morning, details in threes and a last wide shot: the January reset.",
+      "fps": 30,
+      "slots": [
+        {
+          "duration": 3103448,
+          "kind": "any",
+          "text": { "text": "first week of the year", "preset": "trending-2026-11/title-minimal" }
+        },
+        { "duration": 1034483, "kind": "any" },
+        { "duration": 517241, "kind": "any" },
+        { "duration": 517241, "kind": "any" },
+        { "duration": 2068966, "kind": "any" },
+        { "duration": 1034483, "kind": "any" },
+        { "duration": 517241, "kind": "any" },
+        { "duration": 517241, "kind": "any" },
+        { "duration": 2068966, "kind": "any" },
+        { "duration": 1034483, "kind": "any" },
+        { "duration": 517241, "kind": "any" },
+        { "duration": 517241, "kind": "any" },
+        {
+          "duration": 4137931,
+          "kind": "any",
+          "transitionIn": { "type": "dissolve", "duration": 200000 }
+        }
+      ],
+      "musicHint": { "title": "Fresh, light song, ~116 BPM", "bpm": 116 },
+      "expiresAt": "2027-01-31",
+      "thumb": "thumbs/template-fresh-start.webp"
+    },
+    {
+      "id": "slow-to-fast",
+      "name": "Slow to Fast",
+      "trendScore": 88,
+      "tags": ["beat-sync", "transformation", "travel", "build-up", "new"],
+      "description": "Every shot is half as long as the one before until the drop, then everything stops on one.",
+      "fps": 30,
+      "slots": [
+        { "duration": 3809524, "kind": "any" },
+        { "duration": 1904762, "kind": "any" },
+        { "duration": 1904762, "kind": "any" },
+        { "duration": 952381, "kind": "any" },
+        { "duration": 952381, "kind": "any" },
+        { "duration": 476190, "kind": "any" },
+        { "duration": 476190, "kind": "any" },
+        { "duration": 476190, "kind": "any" },
+        { "duration": 476190, "kind": "any" },
+        {
+          "duration": 3809524,
+          "kind": "any",
+          "transitionIn": { "type": "flash", "duration": 120000 }
+        }
+      ],
+      "musicHint": { "title": "Build-up with a clean drop, ~126 BPM", "bpm": 126 },
+      "thumb": "thumbs/template-slow-to-fast.webp"
     }
   ]
 }

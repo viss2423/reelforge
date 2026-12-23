@@ -40,7 +40,8 @@ const MOODS: ReadonlySet<string> = new Set<MusicMood>([
 export const soundProfile = (s: TrendSound): NonNullable<MusicSuggestRequest['sound']> => ({
   title: s.title,
   ...(s.artist ? { artist: s.artist } : {}),
-  ...(s.bpm > 0 ? { bpm: s.bpm } : {}),
+  // Without a genre or a mood the tempo is a placeholder, not something to match.
+  ...(s.bpm > 0 && (s.measured || s.genre || s.mood) ? { bpm: s.bpm } : {}),
   ...(s.genre ? { genre: s.genre } : {}),
   ...(s.mood && MOODS.has(s.mood) ? { mood: s.mood as MusicMood } : {}),
   ...(s.energy !== undefined ? { energy: Math.min(1, Math.max(0, s.energy)) } : {}),

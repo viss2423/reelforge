@@ -65,7 +65,7 @@ import { applyScreen, pruneScreen, screenSignals, type ScreenCache } from './scr
 import { SnapshotStore } from './snapshots.ts'
 import { ALL_SOURCES } from './sources/index.ts'
 import { DEFAULT_REGIONS, type RegionWeight } from './sources/regions.ts'
-import { SoundPreviews, soundFeel, soundProfile } from './sounds.ts'
+import { feelKnown, SoundPreviews, soundFeel, soundProfile } from './sounds.ts'
 import {
   NICHES,
   type Lifecycle,
@@ -353,6 +353,7 @@ export class TrendsService {
       this.#o.packs.base.manifests,
       signals.filter((s) => s.sources.some((id) => active.has(id) && id.endsWith('-roundup'))),
       taken,
+      this.#now(),
     )
     return this.#social.length
       ? { ...live, templates: [...this.#social, ...live.templates] }
@@ -942,7 +943,13 @@ export class TrendsService {
     }
     if (trend.kind === 'sound')
       gen.templates.push(
-        ...remixTemplates(cat, [trend, ...signals.filter((s) => s.kind !== 'sound')], taken, 1),
+        ...remixTemplates(
+          cat,
+          [trend, ...signals.filter((s) => s.kind !== 'sound')],
+          taken,
+          1,
+          now,
+        ),
       )
     const llmMs = Math.round(performance.now() - t0)
     progress(0.5, 'Validating')
@@ -1151,7 +1158,7 @@ export class TrendsService {
       const baseManifests = base.manifests.filter((m) => m.id !== LIVE_PACK)
       const cat = buildCatalogue(baseManifests, base.index)
       const taken = this.#takenIds()
-      const remixed = remixTemplates(cat, signals, taken)
+      const remixed = remixTemplates(cat, signals, taken, 3, now)
       progress(0.3, 'Writing new presets')
       let llmUsed = false
       let gen = undefined as Awaited<ReturnType<typeof llmGenerate>> | undefined
@@ -1506,7 +1513,7 @@ export class TrendsService {
         const sig = soundSignals.find((y) => normalize(y.text) === normalize(x.title))
         return {
           ...x,
-          ...soundFeel(x),
+          ...(feelKnown(x) ? soundFeel(x) : {}),
           ...(sig?.firstSeen ? { firstSeen: sig.firstSeen } : {}),
           fresh: sig?.firstSeen ? fresh(sig.firstSeen) : false,
           sources: sig?.sources ?? [],
@@ -1610,8 +1617,9 @@ export interface TrendsSummary {
     genre?: string | undefined
     key?: string | undefined
     tags?: string[] | undefined
-    mood: MusicMood
-    energy: number
+    /** Absent when nothing is known about how the song sounds. */
+    mood?: MusicMood
+    energy?: number
     /** First seen on a chart (ISO) and whether that was within 36 h. */
     firstSeen?: string
     fresh: boolean

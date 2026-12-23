@@ -123,6 +123,7 @@ const trends = {
       artist: 'Tame Impala',
       bpm: 118,
       measured: false,
+      genre: 'Alternative',
       weight: 1,
       sources: ['deezer', 'tiktok-songs', 'instagram-roundup'],
       platforms: ['tiktok', 'instagram'],
