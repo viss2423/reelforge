@@ -167,7 +167,7 @@ const QUOTE = /"([^"]{1,120})"|“([^”]{1,120})”|(?<![\p{L}\p{N}])'([^']{1,1
 
 /** Said around what is asked, meaning nothing for the edit. */
 const FILL =
-  /^(?:(?:can|could|would|will) (?:you|we|i)|please|hey|hi|yo|bro|bhai|so|ok|okay|now|just|also|and|then|but|maybe|actually|basically|really|kinda|kind of|like|i want(?: you)?(?: it)? to|i want(?: it)?|i'd like(?: you)?(?: to)?|i would like(?: to)?|i need(?: it)?|let's|let us|try to|try|go ahead and|if you can|for me|btw|oh|umm?|uhh?|hmm+|idk|i think|i feel like|it's a bit|lol|pls|thanks|thank you|first of all|\d\)) (?=\S)/
+  /^(?:first(?= (?:make|delete|remove|cut|put|add|take|start)\b)|\d+ things:?|(?:can|could|would|will) (?:you|we|i)|please|hey|hi|yo|bro|bhai|so|ok|okay|now|just|also|and|then|but|maybe|actually|basically|really|kinda|kind of|like|i want(?: you)?(?: it)? to|i want(?: it)?|i'd like(?: you)?(?: to)?|i would like(?: to)?|i need(?: it)?|let's|let us|try to|try|go ahead and|if you can|for me|btw|oh|umm?|uhh?|hmm+|idk|i think|i feel like|it's a bit|lol|pls|thanks|thank you|first of all|\d\)) (?=\S)/
 const FILL_END =
   / (?:please|pls|thanks|thank you|now|though|tho|for me|lol|ok|okay|if you can|if possible|too|as well|instead|bro|man|right|yeah|at all|on it|there)$/
 
@@ -181,7 +181,7 @@ const strip = (clause: string): string => {
 }
 
 const EMPTY =
-  /^(?:please|pls|thanks|thank you|ok|okay|hey|hi|hello|yo|bro|so|now|and|also|then|but|hmm+|umm?|lol|idk|instead|perfect|great|nice|cool|good|looks good|love it|can you|could you|that's it|thats it|nothing else|)$/
+  /^(?:please|pls|thanks|thank you|ok|okay|hey|hi|hello|yo|bro|so|now|and|also|then|but|hmm+|umm?|lol|idk|instead|i|perfect|great|nice|cool|good|looks good|love it|can you|could you|that's it|thats it|nothing else|)$/
 
 /* ------------------------------------------------------------------ which clips */
 
@@ -222,7 +222,7 @@ export function clipsNamed(phrase: string, reel: PlainReel): number[] | undefine
     )
   if (m) return range(Number(m[1]), Number(m[2]))
   m = /^(?:photo|pic|picture|image|clip|video|shot|number|#) ?#?(\d+)$/.exec(p)
-  m ??= /^(\d+)(?:st|nd|rd|th)(?: (?:photo|pic|picture|image|clip|video|shot|one))?$/.exec(p)
+  m ??= /^(\d+)(?:st|nd|rd|th)(?: (?:photo|pic|picture|image|clip|video|shot|one)s?)?$/.exec(p)
   if (m) {
     const n = ok(Number(m[1]))
     return n ? [n] : undefined
@@ -381,6 +381,8 @@ interface State {
   quotes: string[]
   /** The message as typed. */
   typed: string
+  /** The clause right before was not understood, so a bare "4 seconds" may be about it. */
+  broken?: boolean
   /** A clause before was not understood: one that only goes on may be about that. */
   unread?: boolean
   steps: EditStep[]
@@ -389,7 +391,7 @@ interface State {
   front: number[]
   back: number[]
   /** What the clause before was about, for one that only goes on ("…and the city one"). */
-  last?: 'front' | 'back' | 'remove' | 'text' | 'each' | 'write'
+  last?: 'front' | 'back' | 'remove' | 'text' | 'each' | 'write' | 'cut' | 'song'
 }
 
 const round = (n: number) => Math.round(n * 100) / 100
@@ -401,7 +403,7 @@ const readClause = (c: string, s: State): boolean => {
   const { reel } = s
   const named = (t: string) => clipsNamed(t, reel)
   const add = (step: EditStep): true => {
-    s.steps.push(step)
+    if (!s.steps.some((x) => JSON.stringify(x) === JSON.stringify(step))) s.steps.push(step)
     return true
   }
   const said = s.last
@@ -411,9 +413,7 @@ const readClause = (c: string, s: State): boolean => {
   let m =
     /^(?:it's|its|it is|this is|that's) (?:for|from) (?:my|our|a|an|the|his|her) .{2,60}$/.exec(c)
   if (m) {
-    // What it is for: a mood, or only the story behind it.
-    const told = LOOK_WORDS.find(([re]) => c.search(re) >= 0 && !/\b(?:trip|weekend)\b/.test(c))
-    if (told && !s.steps.some((x) => x.do === 'look')) add({ do: 'look', text: told[1], value: 1 })
+    // The story behind it: what they want done about it is said in other words.
     return true
   }
   const pair =
@@ -468,10 +468,16 @@ const readClause = (c: string, s: State): boolean => {
     })
 
   /* How long */
-  const reelIt = String.raw`(?:(?:make|cut|get|keep|edit|trim|stretch|fit|bring|shorten|extend|have)? ?(?:it|this|that|the reel|the video|the whole thing|everything|the clip|be)? ?(?:down |up |all )?(?:should be |to be |be )?(?:to|at|in|within|into)? ?)`
+  const reelIt = String.raw`(?:(?:make|cut|get|keep|edit|trim|stretch|fit|bring|shorten|extend|have)? ?(?:it|this|that|the reel|the video|the whole thing|everything|the clip|what is left|whats left|what's left|be)? ?(?:down |up |all )?(?:should be |to be |be )?(?:to|at|in|within|into)? ?)`
   m = new RegExp(
     `^${reelIt}(?:exactly |about |around |like |only |just |a total of |total )*${SEC}(?: (?:long|total|in total|overall|exactly|reel|flat|sharp|video|total length))*$`,
   ).exec(c)
+  if (
+    m &&
+    s.broken &&
+    !/^(?:make|cut|get|keep|edit|trim|stretch|fit|total)\b|total|overall/.test(c)
+  )
+    return false
   if (m && Number(m[1]) >= 1 && said !== 'each')
     return add({ do: 'length', value: Number(m[1]), text: 'exact' })
   m = new RegExp(
@@ -479,6 +485,9 @@ const readClause = (c: string, s: State): boolean => {
   ).exec(c)
   m ??= new RegExp(`^${reelIt}${SEC} (?:max|maximum|tops|or less|at most)$`).exec(c)
   if (m && Number(m[1]) >= 1) return add({ do: 'length', value: Number(m[1]), text: 'under' })
+  m = /^(?:keep|leave|make) it (?:at|to) (\d+(?:\.\d+)?)$/.exec(c)
+  if (m && Number(m[1]) >= 3 && Number(m[1]) <= 180)
+    return add({ do: 'length', value: Number(m[1]), text: 'exact' })
   m = new RegExp(
     `^(?:make it |add )?${SEC} (longer|more|shorter|less)$|^add ${SEC}(?: more)?$`,
   ).exec(c)
@@ -619,6 +628,7 @@ const readClause = (c: string, s: State): boolean => {
     const spot = /^(?:the )?(top|middle|bottom|center|centre)(?: of (.+))?$/.exec(w)
     if (spot) {
       const who = spot[2] ? named(spot[2]) : undefined
+      if (spot[2] === 'it' && (s.broken || s.steps.some((x) => x.clips?.length))) return undefined
       if (spot[2] && !who && !/^(?:it|the screen|the reel|the video)$/.test(spot[2]))
         return undefined
       return {
@@ -722,6 +732,16 @@ const readClause = (c: string, s: State): boolean => {
   }
 
   /* Sound */
+  // "I don't like this song, give me another one"; "the music is too loud, half the volume".
+  if (said === 'song') {
+    if (/^(?:(?:give|get|find) me |try |use )?(?:another|a different|a new)(?: one)?$/.test(c))
+      return true
+    const level = s.steps.findLast((x) => x.do === 'music_volume')
+    if (level && /^(?:make it |to )?half (?:the volume|as loud)$/.test(c)) {
+      level.value = Math.round((reel.musicVolume ?? 1) * 50)
+      return true
+    }
+  }
   if (
     /\b(?:song|songs|music|track|soundtrack|tune|bgm)\b/.test(c) ||
     (said === undefined &&
@@ -735,6 +755,10 @@ const readClause = (c: string, s: State): boolean => {
       )
     )
       return add({ do: 'music_remove' })
+    if (/^don't like (?:the|this|that) (?:song|music|track)$/.test(c)) {
+      s.last = 'song'
+      return add({ do: 'music' })
+    }
     const vol = Math.round((reel.musicVolume ?? 1) * 100)
     const pct = /\b(\d+) ?(?:%|percent)/.exec(c)
     const LEVEL = words(
@@ -748,6 +772,7 @@ const readClause = (c: string, s: State): boolean => {
       ) &&
       only(c, GLUE, MUSIC_WORD, LEVEL)
     ) {
+      s.last = 'song'
       const down = /\b(?:quieter|softer|down|lower|reduce|too loud|half|halve)\b/.test(c)
       const little = /\b(?:bit|little|slightly)\b/.test(c)
       const f = /\bhalf\b|\bhalve\b/.test(c)
@@ -830,11 +855,13 @@ const readClause = (c: string, s: State): boolean => {
         'pauses pause silences silence gaps gap silent dead air bits bit parts part boring awkward long quiet moments between',
       ),
     )
-  )
+  ) {
+    s.last = 'cut'
     return add({ do: 'silences', text: 'natural' })
+  }
   if (
     /\b(?:ums?|uhs?|umms?|filler)\b/.test(c) &&
-    [...CUT].some((w) => c.split(' ').includes(w)) &&
+    (said === 'cut' || [...CUT].some((w) => c.split(' ').includes(w))) &&
     only(c, GLUE, CUT, words('um ums uh uhs umm umms filler fillers words'))
   )
     return add({ do: 'fillers' })
@@ -855,7 +882,7 @@ const readClause = (c: string, s: State): boolean => {
     if (who) return add({ do: 'black_white', ...who })
   }
   m =
-    /^(?:make |turn )?(.*?) ?(?:(?:a |much |way )?(bit|little|lot|slightly|much|way|more)? ?)(brighter|darker|warmer|cooler|colder|sharper)$/.exec(
+    /^(?:make |turn )?(.*?) ?(?:(?:a |much |way )?(bit|little|lot|slightly|much|way|more)? ?)(brighter|darker|warmer|cooler|colder|sharper)(?: colors?| look| picture| tones?)?$/.exec(
       c,
     )
   if (m) {
@@ -1013,8 +1040,9 @@ export function readPlain(message: string, reel: PlainReel): PlainRead {
     if (!readClause(c, s)) {
       rest.push(c)
       s.unread = true
+      s.broken = true
       delete s.last
-    }
+    } else s.broken = false
   }
   // Two lengths in one message ("faster but 16 seconds") want weighing up.
   if (s.steps.filter((x) => x.do === 'length').length > 1) {
