@@ -21,6 +21,13 @@ import { usePacks, useSystem } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { sleep } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
+import {
+  lostClips,
+  onLostClips,
+  rememberedEdit,
+  rememberEdit,
+  resumeImport,
+} from '@/state/imports.ts'
 import { uploadsStore, soundtrackFailure } from '@/state/uploads.ts'
 import type { EditorMode } from '../../../mode.ts'
 import { soundPreviewStore } from '../../../soundPreview.ts'
@@ -418,6 +425,7 @@ const pending = new Map<string, PendingAutoEdit>()
 /** Remembers an Auto edit to run when the new project's uploads have landed. */
 export const queueAutoEdit = (projectId: string, o: PendingAutoEdit): void => {
   pending.set(projectId, o)
+  rememberEdit(projectId, o)
 }
 
 export const pendingAutoEdit = (projectId: string): PendingAutoEdit | undefined =>
@@ -429,7 +437,11 @@ export const uploadsLanded = (projectId: string, project: Project | null): boole
   const tasks = uploadsStore
     .getState()
     .tasks.filter((t) => t.projectId === projectId && t.addToTimeline)
-  const open = tasks.some((t) => !t.inserted && t.status !== 'error' && t.status !== 'cancelled')
+  // Clips that can still arrive are waited for: an edit without them would leave them out.
+  if (lostClips(projectId) > 0) return false
+  const open = tasks.some(
+    (t) => !t.inserted && t.status !== 'cancelled' && (t.status !== 'error' || t.retryable),
+  )
   return !open && mainMediaClips(project).length > 0
 }
 
@@ -440,11 +452,12 @@ export const useAutoEditLauncher = (projectId: string): void => {
   const llm = system.data?.llm?.installed ?? false
   const ready = !system.isPending && !waitingForPacks
   useEffect(() => {
-    if (!ready || !pending.has(projectId)) return
+    if (!ready) return
     const check = (): void => {
       const o = pending.get(projectId)
       if (!o || !uploadsLanded(projectId, editorStore.getState().project)) return
       pending.delete(projectId)
+      rememberEdit(projectId, undefined)
       const failure = soundtrackFailure(projectId)
       if (failure)
         toast.error(
@@ -460,12 +473,26 @@ export const useAutoEditLauncher = (projectId: string): void => {
         ...(packs ? { packs } : {}),
       })
     }
-    check()
-    const a = uploadsStore.subscribe(check)
-    const b = editorStore.subscribe(check)
+    const offs: (() => void)[] = []
+    const watch = (): void => {
+      check()
+      offs.push(uploadsStore.subscribe(check), editorStore.subscribe(check), onLostClips(check))
+    }
+    let left = false
+    if (pending.has(projectId)) watch()
+    else {
+      // Asked for before the app was closed: it still goes ahead once the clips are in.
+      const owed = rememberedEdit(projectId) as PendingAutoEdit | undefined
+      if (owed)
+        void resumeImport(projectId, (id) => api.asset(id)).then(() => {
+          if (left) return
+          pending.set(projectId, owed)
+          watch()
+        })
+    }
     return () => {
-      a()
-      b()
+      left = true
+      for (const off of offs) off()
     }
   }, [projectId, packs, llm, ready])
 }

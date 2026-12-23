@@ -10,6 +10,7 @@ import { useEffect } from 'react'
 import { api } from '@/api/index.ts'
 import { toast } from '@/components/Toast.tsx'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
+import { resumeImport } from '@/state/imports.ts'
 import { afterUpload, markInserted, uploadsStore, type UploadTask } from '@/state/uploads.ts'
 import { addAssetToTimeline, isAssetPlaceable } from './actions.ts'
 
@@ -190,5 +191,9 @@ export const useAutoInsertUploads = (
   projectId: string,
   store: EditorStoreApi = editorStore,
 ): void => {
-  useEffect(() => watchTimelineUploads(projectId, store), [projectId, store])
+  useEffect(() => {
+    // Clips that arrived before the app was closed, but never reached the reel.
+    void resumeImport(projectId, (id) => api.asset(id))
+    return watchTimelineUploads(projectId, store)
+  }, [projectId, store])
 }
