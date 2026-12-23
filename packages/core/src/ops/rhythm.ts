@@ -370,6 +370,103 @@ export function planShots(
   return { shots, end: shots.at(-1)?.end ?? 0, ending }
 }
 
+/** Shorter shots than this strobe, when there is a choice. */
+const MIN_HOLD: Us = 130_000
+/** What a cut costs on a beat, half a beat, a quarter, and anywhere else. */
+const OFF_BEAT = [0, 0.3, 0.42, 0.75]
+
+/**
+ * Improves `cuts` (0 and the start of every later shot) as a whole: as many as possible on a
+ * beat, each shot close to its wanted length, no shot longer than its source. A cut snapped
+ * on its own can take the only beat its neighbours could have reached. In place; the cuts
+ * given are always one of the options, so the result is never worse.
+ */
+function settleOnBeats(
+  cuts: number[],
+  requests: readonly ShotRequest[],
+  want: readonly number[],
+  g: MusicGrid,
+  end: Us,
+  hold: Us,
+): void {
+  const n = requests.length
+  const onBeat = new Set(g.times)
+  if (n < 2 || cuts.slice(1).every((t) => onBeat.has(t))) return
+  const beats = g.times.filter((t) => t > 0 && t < end)
+  const points = new Map<number, number>()
+  const add = (t: number, level: number): void => {
+    if (!points.has(t)) points.set(t, level)
+  }
+  for (const t of beats) add(t, 0)
+  // Halves and quarters only where shots are that short: a slow cut off the beat is a miss.
+  const short = end / n < g.beat * 1.2
+  if (short)
+    for (const [k, level] of [
+      [2, 1],
+      [4, 2],
+    ] as const)
+      beats.concat(end).forEach((t, i) => {
+        const from = beats[i - 1] ?? 0
+        if (t - from > g.beat * 1.6) return
+        for (let q = 1; q < k; q++) add(Math.round(from + ((t - from) * q) / k), level)
+      })
+  let ideal = 0
+  const goal = want.map((d) => (ideal += d))
+  for (const [i, t] of cuts.entries()) if (i) add(t, 3)
+  for (const t of goal.slice(0, -1)) if (t < end) add(Math.round(t), 3)
+  const at = [...points.keys()].toSorted((a, b) => a - b)
+  const level = at.map((t) => points.get(t)!)
+  const fits = (i: number, d: number): boolean => {
+    const most = requests[i]!.maxLen ?? Infinity
+    return d <= most && d >= Math.min(hold, most, cutLength(i))
+  }
+  const cutLength = (i: number): number => (cuts[i + 1] ?? end) - cuts[i]!
+  const off = (i: number, d: number): number => Math.log(d / Math.max(1, want[i]!)) ** 2 * 0.6
+  // best[k]: the cheapest way to have cut `i` at point k.
+  let best = at.map((t, k) =>
+    fits(0, t) ? off(0, t) + OFF_BEAT[level[k]!]! + drift(0, t) : Infinity,
+  )
+  function drift(i: number, t: number): number {
+    return Math.min(4, ((t - goal[i]!) / g.beat) ** 2) * (requests[i + 1]?.hero ? 0.2 : 0.03)
+  }
+  const from: number[][] = []
+  for (let i = 1; i < n - 1; i++) {
+    const next = at.map(() => Infinity)
+    const back = at.map(() => -1)
+    for (let k = i; k < at.length; k++) {
+      const here = OFF_BEAT[level[k]!]! + drift(i, at[k]!)
+      for (let j = k - 1; j >= 0; j--) {
+        const d = at[k]! - at[j]!
+        if (d > want[i]! * 5) break
+        if (best[j] === Infinity || !fits(i, d)) continue
+        const c = best[j]! + off(i, d) + here
+        if (c < next[k]!) {
+          next[k] = c
+          back[k] = j
+        }
+      }
+    }
+    from.push(back)
+    best = next
+  }
+  let k = -1
+  let least = Infinity
+  best.forEach((c, j) => {
+    const d = end - at[j]!
+    if (c === Infinity || !fits(n - 1, d)) return
+    const total = c + off(n - 1, d)
+    if (total < least) {
+      least = total
+      k = j
+    }
+  })
+  if (k < 0) return
+  for (let i = n - 1; i >= 1; i--) {
+    cuts[i] = at[k]!
+    k = from[i - 2]?.[k] ?? -1
+  }
+}
+
 /**
  * Every request on the reel, however many there are: the time is shared (a little more for
  * the opening and the closing shot) and each cut goes to the nearest beat, or to a half or
@@ -470,6 +567,10 @@ export function planEveryShot(
       cuts.push(
         Math.round(Math.min(latest, Math.max(pattern ? earliest : prev + share / 3, ideal))),
       )
+  }
+  if (pattern && !g.synthetic) {
+    const hold = Math.max(min, Math.min(MIN_HOLD, share * 0.45))
+    settleOnBeats(cuts, requests, lengths, g, end, hold)
   }
   const last = requests[n - 1]!.maxLen
   cuts.push(Math.round(Math.min(end, last === undefined ? end : cuts.at(-1)! + last)))

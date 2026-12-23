@@ -21,6 +21,10 @@ export interface Focus {
    * as the canvas allows, and zoom-ins stop before cropping into it.
    */
   box?: { x: number; y: number; w: number; h: number }
+  /** The face, when one was found. */
+  head?: { x: number; y: number; w: number; h: number }
+  /** An animal too wide for an upright frame, its head not found. */
+  cut?: boolean
 }
 
 /** A focus from an asset's subject analysis (weak saliency results lean to the centre). */
