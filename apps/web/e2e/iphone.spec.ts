@@ -6,6 +6,7 @@
  * stays, and `navigator.share` refuses a tap that is too old.
  */
 import type { Page } from '@playwright/test'
+import { Project, reelLength } from '@reelforge/core'
 import { createProject, expect, test } from './fixtures.ts'
 import { openTool } from './dock.ts'
 import { png } from './media-fixture.ts'
@@ -294,4 +295,28 @@ test('a docked panel can be pulled taller and scrolls inside itself', async ({
   await expect.poll(height).toBeGreaterThan(rest + 80)
   await expect(page.getByTestId('preview-canvas')).toBeInViewport()
   expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
+})
+
+test('Edit my reel uses the length and style chosen in the tray', async ({ pairedPage: page }) => {
+  const id = await createProject(page)
+  await page.getByRole('radio', { name: 'AI', exact: true }).click()
+  await addPictures(page, 4)
+  const row = page.getByTestId('autoedit-options')
+  await expect(row).toHaveText('15 s · Natural')
+  await row.click()
+  const tray = page.getByTestId('chat-tray')
+  await tray.getByRole('radio', { name: '10 s', exact: true }).click()
+  await tray.getByRole('radio', { name: 'Cinematic', exact: true }).click()
+  await tray.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(tray).toBeHidden()
+  await expect(row).toHaveText('10 s · Cinematic')
+
+  await page.getByRole('button', { name: 'Edit my reel' }).click()
+  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 60_000 })
+  await expect
+    .poll(async () =>
+      reelLength(Project.parse(await (await page.request.get(`/api/projects/${id}`)).json())),
+    )
+    .toBe(10_000_000)
+  await expect(page.getByTestId('autoedit-style')).toHaveText('Cinematic')
 })

@@ -54,6 +54,7 @@ import { Button } from '@/components/Button.tsx'
 import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
+import { useKeyboardOpen } from '@/lib/keyboard.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -443,6 +444,32 @@ function LengthTray({ project, onApply }: { project: Project; onApply: (s: numbe
 
 const NO_MESSAGES: ChatMessage[] = []
 
+/**
+ * Scrolls to the newest messages. Where the list is only as tall as it needs to be (`trim`) it
+ * gives up what would show a slice of an older message, so it starts with a whole one; an
+ * answer longer than the list starts at its first line.
+ */
+const showLatest = (el: HTMLElement, trim: boolean) => {
+  el.scrollTop = el.scrollHeight
+  const room = el.clientHeight
+  if (!room || !trim || el.scrollHeight <= room + 1) return
+  const items = [...el.children].filter((c) => c.clientHeight > 0)
+  const box = el.getBoundingClientRect()
+  /** How far an item's top is above the end of the list, with a little air. */
+  const fromEnd = (c: Element) =>
+    el.scrollHeight - (c.getBoundingClientRect().top - box.top + el.scrollTop) + 4
+  const reply = items.findLast(
+    (c) => c.querySelector('[data-testid=chat-reply]') ?? c.matches('[data-testid=chat-reply]'),
+  )
+  if (reply && fromEnd(reply) > room) {
+    el.scrollTop = el.scrollHeight - fromEnd(reply)
+    return
+  }
+  const first = items.find((c) => fromEnd(c) <= room)
+  if (first) el.style.setProperty('--rf-turn', `${Math.ceil(fromEnd(first))}px`)
+  el.scrollTop = el.scrollHeight
+}
+
 const LIST_MAX = { low: undefined, fit: chatListHeight('fit'), high: chatListHeight('high') }
 const REACHES: readonly Reach[] = ['low', 'fit', 'high']
 /** Travel (px) that takes the conversation one step further up or down. */
@@ -583,10 +610,14 @@ export function ReelChat({
     el.style.height = `${Math.min(el.scrollHeight, 136)}px`
   }, [q])
   // Keep the newest message in view.
+  const keyboard = useKeyboardOpen()
   useLayoutEffect(() => {
     const el = list.current
-    if (el) el.scrollTop = messages.length || busy ? el.scrollHeight : 0
-  }, [messages.length, busy])
+    if (!el) return
+    el.style.removeProperty('--rf-turn')
+    el.scrollTop = 0
+    if (messages.length || busy) showLatest(el, grow)
+  }, [messages.length, busy, grow, reach, keyboard, dragging, tray])
 
   const send = (text: string) => {
     if (!text.trim() || busy) return
@@ -670,7 +701,11 @@ export function ReelChat({
           tray && 'max-lg:hidden',
           talking && !dragging && reach === 'low' && 'hidden',
         )}
-        style={talking && !dragging ? { maxHeight: LIST_MAX[reach] } : undefined}
+        style={
+          talking && !dragging
+            ? { maxHeight: `min(${LIST_MAX[reach] ?? '0px'}, var(--rf-turn, 100dvh))` }
+            : undefined
+        }
         aria-live="polite"
       >
         {fresh && status !== 'loading' && (

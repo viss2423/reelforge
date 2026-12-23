@@ -5,7 +5,9 @@
  */
 import { spokenLanguage } from '@reelforge/core'
 import { ClipboardCopy, Info, Plus, Shuffle, SlidersHorizontal } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
+import { useStore } from 'zustand'
+import { createStore } from 'zustand/vanilla'
 import { api } from '@/api/index.ts'
 import { useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -27,7 +29,10 @@ import { useAiTask } from './tasks.ts'
 import { AutoEditFollowUps } from '../../chat/AutoEditResult.tsx'
 
 /** The last choice, kept while the app is open ("again, but 5 s"). */
-const autoEditChoice = { seconds: 15, vibe: VIBES[0]!.id as string }
+const autoEditChoice = createStore<{ seconds: number; vibe: string }>()(() => ({
+  seconds: 15,
+  vibe: VIBES[0]!.id,
+}))
 const VIBE_OPTIONS = VIBES.map((v) => ({ value: v.id, label: v.label }))
 
 /** Whether the host has the language model (undefined while loading). */
@@ -125,7 +130,7 @@ function TrendingSoundCard() {
 
 /** One row on phones: what Auto edit will do (tap to change it), and the button that does it. */
 export function AutoEditRow({ onOptions }: { onOptions: () => void }) {
-  const { seconds, vibe } = autoEditChoice
+  const { seconds, vibe } = useStore(autoEditChoice)
   return (
     <section aria-label="Auto edit" className="flex gap-2">
       <Button
@@ -137,21 +142,17 @@ export function AutoEditRow({ onOptions }: { onOptions: () => void }) {
       >
         {seconds} s · {vibeById(vibe).label}
       </Button>
-      <StartButton target={seconds} vibe={vibe} className="flex-1 rounded-lg!" />
+      <StartButton className="flex-1 rounded-lg!" />
     </section>
   )
 }
 
-/** Runs Auto edit with these choices and remembers them. */
+/** Runs Auto edit with the chosen length and style. */
 function StartButton({
-  target,
-  vibe,
   onStart,
   className,
   size = 'md',
 }: {
-  target: number
-  vibe: string
   onStart?: (() => void) | undefined
   className?: string
   size?: 'md' | 'lg'
@@ -169,11 +170,11 @@ function StartButton({
       data-autoedit-start
       loading={running}
       onClick={() => {
-        autoEditChoice.seconds = target
-        autoEditChoice.vibe = vibe
+        // Read at the tap: always what was chosen last.
+        const { seconds, vibe } = autoEditChoice.getState()
         onStart?.()
         startAutoEdit({
-          target,
+          target: seconds,
           vibe,
           language,
           llm: llm === true,
@@ -191,8 +192,7 @@ function StartButton({
 /** Auto edit, in the chat: length, style and one button. */
 export function AutoEditCard({ onStart }: { onStart?: () => void }) {
   const llm = useLlmInstalled()
-  const [target, setTarget] = useState(autoEditChoice.seconds)
-  const [vibe, setVibe] = useState<string>(autoEditChoice.vibe)
+  const { seconds, vibe } = useStore(autoEditChoice)
   useEffect(() => {
     if (llm && vibe !== 'natural') void api.warmAi()
   }, [llm, vibe])
@@ -202,29 +202,14 @@ export function AutoEditCard({ onStart }: { onStart?: () => void }) {
       aria-label="Auto edit"
       className="flex flex-col gap-3 [@media(max-height:640px)]:gap-1"
     >
-      <LengthPicker
-        value={target}
-        onChange={(n) => {
-          setTarget(n)
-          autoEditChoice.seconds = n
-        }}
-      />
+      <LengthPicker value={seconds} onChange={(n) => autoEditChoice.setState({ seconds: n })} />
       <Chips
         label="Style"
         options={VIBE_OPTIONS}
         value={vibe}
-        onChange={(v) => {
-          setVibe(v)
-          autoEditChoice.vibe = v
-        }}
+        onChange={(v) => autoEditChoice.setState({ vibe: v })}
       />
-      <StartButton
-        target={target}
-        vibe={vibe}
-        onStart={onStart}
-        size="lg"
-        className="w-full max-lg:h-12"
-      />
+      <StartButton onStart={onStart} size="lg" className="w-full max-lg:h-12" />
       <Variants />
       {hasSession && (
         <div className="flex flex-wrap gap-2" data-testid="autoedit-followups">

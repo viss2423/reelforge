@@ -18,9 +18,10 @@ import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { cn } from '@/lib/cn.ts'
 import { useIsPhone } from '@/lib/useMediaQuery.ts'
 import { AutoEditResultTools } from './chat/AutoEditResult.tsx'
+import { useAutoEditSession } from './panels/ai/autoedit/session.ts'
 import { formatEta } from '@/lib/format.ts'
 import { editorStore } from '@/state/editorStore.ts'
-import { useSyncInfo } from '@/state/selectors.ts'
+import { useEditor, useSyncInfo } from '@/state/selectors.ts'
 import { useUploads } from '@/state/uploads.ts'
 import { ExportDialog, RESOLUTION_LABEL } from './export/ExportDialog.tsx'
 import { loadExportSettings } from './export/estimate.ts'
@@ -111,6 +112,8 @@ function SyncBadge() {
         ? 'Saved'
         : ''
   const visible = problem || saving || fresh
+  // On a phone the actions of an Auto edit have the room of the quiet marks; trouble still shows.
+  const room = !useAutoEditSession(useEditor((s) => s.project?.id))
   return (
     <span
       role="status"
@@ -128,13 +131,13 @@ function SyncBadge() {
         ) : (
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
         ))}
-      {saving && (
+      {saving && room && (
         <span
           aria-hidden
           className="size-1.5 rounded-full bg-accent-line max-[360px]:hidden sm:hidden"
         />
       )}
-      {fresh && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
+      {fresh && room && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
       <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
     </span>
   )
