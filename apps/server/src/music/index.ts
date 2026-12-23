@@ -56,12 +56,14 @@ export interface MusicServiceOptions {
   fetch?: FetchLike
   maxCacheBytes?: number
   now?: () => number
-  /** The neural beat model, where it is installed (beats of stocked and imported songs). */
+  /** The neural beat model, where it is installed (beats of stocked songs). */
   beatModel?: () => NeuralBeatModel | undefined
   /** Today's trending sounds (from the trend engine), best first; [] when unknown. */
   trendSounds?: () => readonly TrendSoundProfile[]
   /** How many reels use each track id already. */
   usedTracks?: () => ReadonlyMap<string, number>
+  /** The host is working for somebody: better beats for stocked songs wait for another day. */
+  busy?: () => boolean
 }
 
 /** How many of today's top sounds trend order compares against. */
@@ -74,9 +76,8 @@ const ANALYZE_MAX_MS = 45_000
 /** Songs of each mood `stock` keeps ready, and the reel length they must cover. */
 const STOCK_PER_MOOD = 6
 const STOCK_REEL = 30_000_000
-/** Songs a `stock` run gives better beats, and how long an import waits for them. */
+/** Songs a `stock` run gives better beats: 3 to 6 s on several cores each. */
 const REFINE_PER_RUN = 24
-const REFINE_WAIT_MS = 1_500
 
 /** What import needs from the host (a JobContext or the HTTP deps both fit). */
 export interface ImportContext {
@@ -117,6 +118,7 @@ export class MusicService {
   readonly #log: Logger | undefined
   readonly #trendSounds: () => readonly TrendSoundProfile[]
   readonly #usedTracks: () => ReadonlyMap<string, number>
+  readonly #busy: () => boolean
   readonly #now: () => number
 
   constructor(opts: MusicServiceOptions) {
@@ -144,6 +146,7 @@ export class MusicService {
     this.#log = opts.log
     this.#trendSounds = opts.trendSounds ?? (() => [])
     this.#usedTracks = opts.usedTracks ?? (() => new Map())
+    this.#busy = opts.busy ?? (() => false)
     this.#now = opts.now ?? Date.now
     this.library = new MusicLibrary({
       dir: opts.dir,
@@ -503,31 +506,11 @@ export class MusicService {
   async #refineStock(signal?: AbortSignal): Promise<void> {
     let left = REFINE_PER_RUN
     for (const t of await this.library.toWire(await this.library.searchCached([]))) {
-      if (left <= 0) return
+      if (left <= 0 || this.#busy()) return
       signal?.throwIfAborted()
       if (!t.analyzed || (await this.library.refined(t.id))) continue
       await this.library.refine(t.id, signal)
       left--
-    }
-  }
-
-  /**
-   * The best beats there are without keeping the creator waiting: the neural pass gets a
-   * moment, and when it needs longer it is there for the next reel with this song.
-   */
-  async #beatsFor(id: string, signal?: AbortSignal): Promise<TrackAnalysis> {
-    const now = await this.library.analyze(id, signal)
-    if (await this.library.refined(id)) return now
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      return await Promise.race([
-        this.library.refine(id),
-        new Promise<TrackAnalysis>((done) => {
-          timer = setTimeout(done, REFINE_WAIT_MS, now)
-        }),
-      ])
-    } finally {
-      clearTimeout(timer)
     }
   }
 
@@ -551,7 +534,7 @@ export class MusicService {
   ): Promise<MusicImportResult> {
     const track = await this.library.get(trackId)
     if (!track) throw new Error(`unknown track ${trackId} — search again`)
-    const analysis = await this.#beatsFor(trackId, opts.signal)
+    const analysis = await this.library.analyze(trackId, opts.signal)
     const file = await this.library.ensureAudio(trackId, opts.signal)
     const ext = path.extname(file).toLowerCase() || '.mp3'
     const section = MusicLibrary.section(analysis, opts.length ?? 30_000_000)
