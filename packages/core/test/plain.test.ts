@@ -300,6 +300,19 @@ describe('nothing leaves the reel unasked, whatever is planned', () => {
     'start the song at the drop',
     'no transitions please',
     'only the title in red',
+    'cut on the beat',
+    'make the best reel you can',
+    'choose a nicer font',
+    'just use a different song',
+    'i only want it brighter',
+    'it needs to go faster',
+    'put the best photo first',
+    'end with the nicest shot',
+    'open with my favourite photo',
+    'i want only black and white',
+    'no more than 10 seconds',
+    'the bad lighting needs fixing',
+    'keep the dog longer',
   ])('%s: every shot stays', (q) => {
     for (const s of drops) expect({ q, do: s.do, n: gone(q, s) }).toEqual({ q, do: s.do, n: 0 })
   })
@@ -314,6 +327,11 @@ describe('nothing leaves the reel unasked, whatever is planned', () => {
     'use everything except the bridge',
     'remove the text and the dog photo',
     'keep 2 photos',
+    'use only 2 photos',
+    'start with the best one and remove the rest',
+    'remove photo 3 and the music',
+    'keep the first and last',
+    'the market has to go',
   ])('%s: shots may go', (q) => expect(gone(q, drops[0]!)).toBe(1))
   it('texts neither', () => {
     const off: EditStep = { do: 'remove_text' }
