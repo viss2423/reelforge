@@ -69,7 +69,13 @@ describe('text clips', () => {
 
   it('emits box, soft shadow and main passes on consecutive layers', () => {
     const { p } = textProject({
-      style: { backgroundColor: '#000000AA', shadowBlur: 6, shadowX: 3, shadowY: 3 },
+      style: {
+        backgroundColor: '#000000AA',
+        backgroundRadius: 0,
+        shadowBlur: 6,
+        shadowX: 3,
+        shadowY: 3,
+      },
     })
     const out = ass(p)
     const ds = dialogues(out)
@@ -187,13 +193,13 @@ describe('text clips', () => {
     expect(dialogues(ass(p))).toHaveLength(1)
   })
 
-  it.each(BUILTIN_ANIMATIONS.map((a) => a.id))(
-    'builtin/%s produces a valid animated document',
-    (id) => {
+  it.each(BUILTIN_ANIMATIONS.flatMap((a) => [0, 24].map((radius) => [a.id, radius] as const)))(
+    'builtin/%s produces a valid animated document (box radius %i)',
+    (id, backgroundRadius) => {
       const preset = BUILTIN_ANIMATIONS.find((a) => a.id === id)!
       const { p, clip } = textProject({
         text: 'Make it pop\nline two',
-        style: { backgroundColor: '#00000080' },
+        style: { backgroundColor: '#00000080', backgroundRadius },
       })
       const anim = { ref: `builtin/${id}`, duration: 500_000 }
       if (preset.kind === 'loop') clip.animationLoop = anim
@@ -204,7 +210,8 @@ describe('text clips', () => {
       const out = ass(p)
       expect(checkAss(out)).toEqual([])
       const ds = dialogues(out)
-      expect(ds.length).toBeGreaterThan(3)
+      // Two lines of text, and a box for each line or one rounded box for both.
+      expect(ds.length).toBeGreaterThanOrEqual(backgroundRadius ? 3 : 4)
       // Slices of one layer are either the same interval (another line) or disjoint, and stay
       // inside the clip.
       const byLayer = new Map<number, Array<[number, number]>>()

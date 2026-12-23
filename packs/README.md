@@ -98,6 +98,8 @@ PR checklist:
 - [ ] Styles use only font families and weights shipped in `packs/fonts` (see `index.json`).
 - [ ] `node scripts/build-packs.mjs --check` and the core tests pass; the regenerated
       thumbnails look right.
+- [ ] Never delete a shipped item: saved projects refer to it. Set `"retired": true`, which hides
+      it from the galleries and automatic picks but keeps it working.
 - [ ] Times are integer microseconds; ids are lowercase slugs and never reused for
       something different.
 
@@ -117,10 +119,13 @@ normalised to the same legacy family name (name ID 1) with the weight in
 | Roboto, Rubik                                                                     | 400, 700, 900                 |
 | Playfair Display                                                                  | 400, 700 (upright and italic) |
 | Caveat                                                                            | 400, 700                      |
+| Instrument Serif                                                                  | 400 (upright and italic)      |
 | Anton, Archivo Black, Bangers, Bebas Neue, Lilita One, Pacifico, Permanent Marker | 400                           |
+| DM Mono, Covered By Your Grace                                                    | 400                           |
 
 To add a weight or family, extend `scripts/lib-packs/fonts.py`, run it, and keep the total
-under 20 MB.
+under 20 MB. The build also writes the glyph widths to `packages/core/src/ass/advances.ts`,
+which rounded text boxes are sized from.
 
 ## Licensing
 

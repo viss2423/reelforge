@@ -185,7 +185,7 @@ export const fakeLlm = (
             sound: 'Dracula',
             bpm: 110,
             trend: 'photo dump',
-            filter: 'trending-2026-11/winter-frost',
+            filter: 'trending-2026-11/cozy-holiday',
             // Placeholders for the presets written in the same run (mapped to their live refs).
             captionStyle: 'new/caption-1',
             hookText: 'snow day photo dump',

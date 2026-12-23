@@ -37,14 +37,14 @@ export interface Catalogue {
   packs: PackManifest[]
 }
 
-const refsOf = <T extends { id: string }>(
+const refsOf = <T extends { id: string; retired?: boolean | undefined }>(
   packs: readonly PackManifest[],
   pick: (m: PackManifest) => readonly T[],
   keep: (item: T) => boolean = () => true,
 ): string[] =>
   packs.flatMap((m) =>
     pick(m)
-      .filter(keep)
+      .filter((i) => !i.retired && keep(i))
       .map((i) => `${m.id}/${i.id}`),
   )
 

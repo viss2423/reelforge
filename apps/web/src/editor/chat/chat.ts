@@ -85,7 +85,7 @@ import {
 import { applyPatches, type Patch } from 'immer'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import { api, events } from '@/api/index.ts'
+import { api, ApiError, events } from '@/api/index.ts'
 import type { Packs } from '@/api/schemas.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isAbortError } from '@/lib/backoff.ts'
@@ -285,6 +285,9 @@ export const loadChat = async (
 export const resetChatForTests = (): void => {
   controller?.abort()
   controller = null
+  owed.clear()
+  offReconnect?.()
+  offReconnect = undefined
   chatStore.setState({ projectId: null, messages: [], status: 'idle', busy: null })
 }
 
@@ -296,10 +299,29 @@ const replace = (m: ChatMessage) =>
 const message = (role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}) =>
   ({ id: newId('m'), role, text, createdAt: new Date().toISOString(), ...extra }) as ChatMessage
 
-const persist = (deps: ChatDeps, projectId: string, msgs: ChatMessage[]) =>
-  deps.host.append(projectId, msgs).catch(() => {
-    toast.error('Chat not saved', 'The conversation could not be stored on the host.')
-  })
+/** Messages the host could not be reached for, by project: sent with the next ones. */
+const owed = new Map<string, ChatMessage[]>()
+let offReconnect: (() => void) | undefined
+
+const persist = async (deps: ChatDeps, projectId: string, msgs: ChatMessage[]): Promise<void> => {
+  // As they are now: a turn may have been undone since.
+  const shown = new Map(chatStore.getState().messages.map((m) => [m.id, m]))
+  const all = [...(owed.get(projectId) ?? []), ...msgs].map((m) => shown.get(m.id) ?? m)
+  owed.delete(projectId)
+  if (!all.length) return
+  try {
+    await deps.host.append(projectId, all)
+  } catch (err) {
+    if (!(err instanceof ApiError && err.retryable)) {
+      toast.error('Chat not saved', 'The conversation could not be stored on the host.')
+      return
+    }
+    owed.set(projectId, [...all, ...(owed.get(projectId) ?? [])])
+    offReconnect ??= events.onReconnect(() => {
+      for (const id of owed.keys()) void persist(deps, id, [])
+    })
+  }
+}
 
 /** Turns that edited and are not undone yet, oldest first. */
 export const activeTurns = (messages: readonly ChatMessage[]): ChatMessage[] =>

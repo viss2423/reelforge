@@ -99,7 +99,21 @@ export class TextLayer {
     const urls = fontUrlsToLoad(assFontFamilies(ass), this.#fonts, this.#loaded)
     if (urls.length > 0) {
       for (const u of urls) this.#loaded.add(u)
-      await this.#jassub.renderer.addFonts(urls)
+      // As bytes: given URLs, JASSUB adds each font as its download ends, in any order.
+      const files = await Promise.allSettled(
+        urls.map(async (u) => {
+          const res = await fetch(u)
+          if (!res.ok) throw new Error(`${res.status} ${u}`)
+          return new Uint8Array(await res.arrayBuffer())
+        }),
+      )
+      const bytes = files.flatMap((f) => {
+        if (f.status === 'fulfilled') return [f.value]
+        console.warn('[preview] font not loaded', f.reason)
+        return []
+      })
+      if (this.#destroyed) return
+      await this.#jassub.renderer.addFonts(bytes)
     }
     if (gen !== this.#gen || this.#destroyed) return
     await this.#jassub.renderer.setTrack(ass)

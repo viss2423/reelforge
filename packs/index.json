@@ -1,11 +1,11 @@
 {
-  "version": "2026.12.23+0fdc27115dd2",
+  "version": "2026.12.23+b9f91fdfedf2",
   "updatedAt": "2026-12-23",
   "minAppVersion": "0.1.0",
   "packs": [
     {
       "id": "essentials",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "name": "Essentials",
       "description": "Timeless basics: clean captions, titles, labels, classic looks, every transition and the annotation stickers every creator reaches for.",
       "curatedAt": "2026-11-06",
@@ -13,7 +13,7 @@
     },
     {
       "id": "trending-2026-11",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "name": "Trending · November 2026",
       "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up; plus the late-November formats: year recap by month, then and now, the Christmas switch, SD-card dumps, soft launches, add-to-cart, chore waltz and more.",
       "curatedAt": "2026-12-23",
@@ -90,6 +90,52 @@
           "size": 266448,
           "weight": 700,
           "italic": false
+        }
+      ]
+    },
+    {
+      "family": "Covered By Your Grace",
+      "license": "OFL-1.1",
+      "files": [
+        {
+          "path": "fonts/Covered By Your Grace/CoveredByYourGrace-Regular.ttf",
+          "sha256": "8a7e5687a4f9aad95243eb28cdc624009a335e0de5175113bc5f1348a4d67fd7",
+          "size": 57040,
+          "weight": 400,
+          "italic": false
+        }
+      ]
+    },
+    {
+      "family": "DM Mono",
+      "license": "OFL-1.1",
+      "files": [
+        {
+          "path": "fonts/DM Mono/DMMono-Regular.ttf",
+          "sha256": "55b4c98f123daebb3ed27947ba47b2af00554fc6284d639a540bcef5e6258ad2",
+          "size": 49744,
+          "weight": 400,
+          "italic": false
+        }
+      ]
+    },
+    {
+      "family": "Instrument Serif",
+      "license": "OFL-1.1",
+      "files": [
+        {
+          "path": "fonts/Instrument Serif/InstrumentSerif-Regular.ttf",
+          "sha256": "498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88",
+          "size": 70012,
+          "weight": 400,
+          "italic": false
+        },
+        {
+          "path": "fonts/Instrument Serif/InstrumentSerif-Italic.ttf",
+          "sha256": "08939b8bdf534afec24ae0ef5e03f948940cd9a8fe08e7fecbad040e62327385",
+          "size": 71592,
+          "weight": 400,
+          "italic": true
         }
       ]
     },

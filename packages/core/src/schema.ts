@@ -257,8 +257,11 @@ export const TextStyle = z.object({
   letterSpacing: z.number().min(-20).max(60).default(0),
   lineHeight: z.number().min(0.6).max(3).default(1.1),
   uppercase: z.boolean().default(false),
-  /** Max text box width in px; text wraps beyond it. */
-  maxWidth: z.number().min(100).max(1080).default(900),
+  /**
+   * Text wraps beyond this width, measured with the layout estimate (`measureText`): condensed
+   * fonts set far narrower than it, so their styles may go past the canvas width.
+   */
+  maxWidth: z.number().min(100).max(3000).default(900),
 })
 export type TextStyle = z.infer<typeof TextStyle>
 
