@@ -247,8 +247,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
         const refused =
           err instanceof RevisionConflict ||
           (err instanceof ApiError && err.status >= 400 && err.status < 500)
-        if (!refused)
-          unanswered = [...unanswered.slice(-4), { project, patches: sending.length }]
+        if (!refused) unanswered = [...unanswered.slice(-4), { project, patches: sending.length }]
         unsaved = [...sending, ...unsaved]
         sending = []
         sent = undefined

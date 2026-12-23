@@ -40,6 +40,7 @@ import {
   MEDIA_PANEL,
   MOBILE_TIMELINE_VH,
 } from './layout.ts'
+import { ImportBar } from './ImportBar.tsx'
 import { MediaLibrary } from './media/MediaLibrary.tsx'
 import { useEditorMode } from './mode.ts'
 import { DockedPanel, ToolPanels, watchPanelSelection } from './panels/index.tsx'
@@ -77,6 +78,7 @@ function EditorShell() {
   return (
     <div className="flex h-full flex-col bg-canvas pt-safe pr-safe pl-safe" data-testid="editor">
       <TopBar />
+      <ImportBar />
       <AutoEditResultBar />
       {mode === 'ai' ? (
         <AiLayout desktop={desktop} />
@@ -148,7 +150,7 @@ function AiLayout({ desktop }: { desktop: boolean }) {
         title="Media"
         snapPoints={[0.55, 0.92]}
       >
-        <MediaLibrary onAdded={closeMedia} className="h-full" />
+        <MediaLibrary intoReel onAdded={closeMedia} className="h-full" />
       </AdaptiveModal>
     </div>
   )
