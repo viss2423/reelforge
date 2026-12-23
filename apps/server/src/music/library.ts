@@ -20,9 +20,9 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LibraryTrack } from '@reelforge/core'
 import type { Logger } from '../contracts.ts'
-import { analyzeBeats } from '../ai/beats/index.ts'
+import { analyzeBeats, analyzeBeatsNeural, type NeuralBeatModel } from '../ai/beats/index.ts'
 import { BEAT_SAMPLE_RATE } from '../ai/beats/tracker.ts'
-import { FF_BASE } from '../ai/media.ts'
+import { FF_BASE, streamPcm } from '../ai/media.ts'
 import { runChecked } from '../ai/proc.ts'
 import { assertPublicHttps, type FetchLike, USER_AGENT } from './net.ts'
 import {
@@ -45,6 +45,10 @@ export interface TrackAnalysis {
   energy: number
   /** dBFS per 100 ms frame (rounded to 0.1 dB). */
   envelope: number[]
+  /** The same below 150 Hz: where the bass is, which tells a drop from its build-up. */
+  low?: number[]
+  /** Which tracker found the beats; analyses without one are from the DSP tracker. */
+  engine?: 'dsp' | 'neural'
   /** Analysis wall time (ms), for measurements. */
   ms: number
 }
@@ -61,6 +65,8 @@ export interface MusicLibraryOptions {
   sources: readonly MusicSource[]
   log?: Logger
   fetch?: FetchLike
+  /** The installed neural beat model, asked for each time (it may be installed later). */
+  beatModel?: () => NeuralBeatModel | undefined
   /** Search cache lifetime (default 24 h). */
   searchTtlMs?: number
   /** Audio cache budget (default 1 GiB). */
@@ -86,6 +92,8 @@ const EXT_BY_TYPE: Record<string, string> = {
   'audio/mp4': '.m4a',
   'audio/aac': '.m4a',
 }
+
+const tenth = (v: number): number => Math.round(v * 10) / 10
 
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex')
 
@@ -126,6 +134,8 @@ export class MusicLibrary {
   #protectedDirs = new Set<string>()
   #pruneAgain = false
   #loaded: Promise<void> | undefined
+  /** Neural passes run one at a time: each takes several seconds of CPU. */
+  #refining: Promise<unknown> = Promise.resolve()
   /** Network requests made (searches + downloads), for cache measurements/tests. */
   readonly stats = { searches: 0, searchCacheHits: 0, downloads: 0, analyses: 0 }
 
@@ -220,9 +230,8 @@ export class MusicLibrary {
           const cached = await readFile(file, 'utf8')
             .then((txt) => JSON.parse(txt) as { at: number; tracks: SourceTrack[] })
             .catch(() => undefined)
-          // The old Incompetech cache returned at most three titles. Search
-          // the on-disk catalogue directly to expose the full selection immediately.
-          const ttl = s.id === 'incompetech' ? 0 : (this.#opts.searchTtlMs ?? DAY)
+          // Sources with their own list answer from it: a copy would hide its new songs.
+          const ttl = s.searchTtlMs ?? this.#opts.searchTtlMs ?? DAY
           if (cached?.tracks.length && this.#now() - cached.at < ttl) {
             this.stats.searchCacheHits++
             return cached.tracks
@@ -242,10 +251,11 @@ export class MusicLibrary {
           try {
             this.stats.searches++
             const tracks = await s.search(q, signal)
-            signal?.throwIfAborted()
+            // An answer that made it is used, even one that came with the deadline.
+            if (!tracks.length) signal?.throwIfAborted()
             // Empty responses during first catalogue refresh must not poison a whole day.
             if (!tracks.length) return cached?.tracks ?? []
-            if (s.id === 'incompetech') return tracks
+            if (ttl === 0) return tracks
             await mkdir(path.dirname(file), { recursive: true })
             await writeFile(file, JSON.stringify({ at: this.#now(), tracks }))
             return tracks
@@ -295,7 +305,7 @@ export class MusicLibrary {
   /* ------------------------------------------------------------------ download */
 
   /** Single-flight per key. */
-  #once<T>(kind: 'dl' | 'an' | 'pv', id: string, fn: () => Promise<T>): Promise<T> {
+  #once<T>(kind: 'dl' | 'an' | 'nn' | 'pv', id: string, fn: () => Promise<T>): Promise<T> {
     const key = `${kind}:${id}`
     const running = this.#inflight.get(key)
     if (running) return running.task as Promise<T>
@@ -410,18 +420,76 @@ export class MusicLibrary {
         tap: (s) => env.push(s),
         ...(signal ? { signal } : {}),
       })
-      const envelope = env.finish()
-      const a: TrackAnalysis = {
-        bpm: beats.bpm,
-        beats: beats.beats,
-        downbeats: beats.downbeats,
-        energy: trackEnergy(envelope, beats.bpm),
-        envelope: Array.from(envelope, (v) => Math.round(v * 10) / 10),
-        ms: Math.round(performance.now() - started),
+      return this.#keep(id, beats, env, 'dsp', started)
+    })
+  }
+
+  async #keep(
+    id: string,
+    found: { bpm: number; beats: number[]; downbeats: number[] },
+    env: EnergyEnvelope,
+    engine: 'dsp' | 'neural',
+    started: number,
+  ): Promise<TrackAnalysis> {
+    const envelope = env.finish()
+    const a: TrackAnalysis = {
+      bpm: found.bpm,
+      beats: found.beats,
+      downbeats: found.downbeats,
+      energy: trackEnergy(envelope, found.bpm),
+      envelope: Array.from(envelope, tenth),
+      low: Array.from(env.low, tenth),
+      engine,
+      ms: Math.round(performance.now() - started),
+    }
+    const file = path.join(this.#trackDir(id), 'analysis.json')
+    // Written beside and renamed: a reader never sees half of it.
+    await writeFile(`${file}.tmp`, JSON.stringify(a))
+    await rename(`${file}.tmp`, file)
+    this.#analysis.set(id, a)
+    return a
+  }
+
+  /** The beats come from the neural model, or there is no model to do better with. */
+  async refined(id: string): Promise<boolean> {
+    return (await this.#readAnalysis(id))?.engine === 'neural' || !this.#opts.beatModel?.()
+  }
+
+  /**
+   * The song's beats and bars from the neural model, where it is installed: slower than
+   * `analyze` (seconds, not one), and right about bars. One song at a time; a failure keeps
+   * the analysis there is.
+   */
+  async refine(id: string, signal?: AbortSignal): Promise<TrackAnalysis> {
+    const first = await this.analyze(id, signal)
+    const model = this.#opts.beatModel?.()
+    if (!model || first.engine === 'neural') return first
+    return this.#once('nn', id, async () => {
+      const run = this.#refining.then(async () => {
+        signal?.throwIfAborted()
+        const started = performance.now()
+        const file = await this.ensureAudio(id, signal)
+        const env = new EnergyEnvelope(BEAT_SAMPLE_RATE)
+        const beats = await analyzeBeatsNeural({
+          ffmpeg: this.#opts.ffmpeg,
+          file,
+          model,
+          concurrency: 1,
+          tap: (s) => env.push(s),
+          ...(signal ? { signal } : {}),
+        })
+        // Too few beats for a song: the first answer is the better one.
+        const enough = beats.beats.length >= Math.max(8, first.beats.length / 4)
+        return this.#keep(id, enough ? beats : first, env, 'neural', started)
+      })
+      this.#refining = run.catch(() => undefined)
+      try {
+        return await run
+      } catch (err) {
+        signal?.throwIfAborted()
+        this.#opts.log?.warn({ err, track: id }, 'neural beat analysis failed')
+        return first
       }
-      await writeFile(path.join(this.#trackDir(id), 'analysis.json'), JSON.stringify(a))
-      this.#analysis.set(id, a)
-      return a
     })
   }
 
@@ -429,20 +497,39 @@ export class MusicLibrary {
   static section(a: TrackAnalysis, length: number): Section {
     const candidates = a.downbeats.length >= 4 ? a.downbeats : a.beats
     const env = Float32Array.from(a.envelope)
-    const phrases = phraseStarts(env, a.beats, a.downbeats)
-    return findBestSection(env, { length, candidates, phrases })
+    const low = a.low ? Float32Array.from(a.low) : undefined
+    const phrases = phraseStarts(env, a.beats, a.downbeats, low)
+    return findBestSection(env, { length, candidates, phrases, low })
+  }
+
+  async #loudest(file: string, length: number, signal?: AbortSignal): Promise<Section> {
+    const env = new EnergyEnvelope(BEAT_SAMPLE_RATE)
+    await streamPcm({
+      ffmpeg: this.#opts.ffmpeg,
+      file,
+      sampleRate: BEAT_SAMPLE_RATE,
+      onSamples: (s) => env.push(s),
+      ...(signal ? { signal } : {}),
+    })
+    return findBestSection(env.finish(), { length, low: env.low })
   }
 
   /* ------------------------------------------------------------------ preview */
 
-  /** 10 s AAC preview from the chorus (rendered once, then served from disk). */
+  /**
+   * 10 s AAC preview from the chorus (rendered once, then served from disk). Finding the
+   * chorus needs the loudness only, so a song nobody has used yet plays without the wait for
+   * its beats.
+   */
   async preview(id: string, signal?: AbortSignal): Promise<string> {
     return this.#once('pv', id, async () => {
       const out = path.join(this.#trackDir(id), 'preview.m4a')
       if (existsSync(out)) return out
-      const a = await this.analyze(id, signal)
       const file = await this.ensureAudio(id, signal)
-      const { start } = MusicLibrary.section(a, PREVIEW_LENGTH)
+      const a = await this.#readAnalysis(id)
+      const { start } = a
+        ? MusicLibrary.section(a, PREVIEW_LENGTH)
+        : await this.#loudest(file, PREVIEW_LENGTH, signal)
       const tmp = `${out}.tmp.m4a`
       const len = PREVIEW_LENGTH / 1e6
       await runChecked(

@@ -1,8 +1,9 @@
 /**
  * Audius: an open music network with a public API (https://docs.audius.org, no key). Artists
  * set the licence of each upload; only CC BY and CC0 songs are used. This is where the new
- * songs come from: the week's, the month's and the all-time most played of every genre, with
- * the tempo, key and mood the network measured.
+ * songs come from: the week's, the month's and the all-time most played of every genre, then
+ * the other songs of the artists found there (who gives away one song gives away more, and few
+ * of them chart), with the tempo, key and mood the network measured.
  */
 import type { MusicMood } from '@reelforge/core'
 import { z } from 'zod'
@@ -67,7 +68,7 @@ const MOOD: Readonly<Record<string, readonly MusicMood[]>> = {
 const Track = z.object({
   id: z.string(),
   title: z.string(),
-  user: z.object({ name: z.string().nullish() }).nullish(),
+  user: z.object({ id: z.string().nullish(), name: z.string().nullish() }).nullish(),
   genre: z.string().nullish(),
   mood: z.string().nullish(),
   tags: z.string().nullish(),
@@ -95,6 +96,41 @@ const NOT_A_SONG =
  */
 const SOMEONE_ELSES =
   /\b(remix(es|ed)?|rmx|bootleg|flip|mash-?up|cover|rework|re-?edit|vip edit|sped up|slowed|nightcore|unreleased|leak(ed)?|type beat|tribute|prod\.? for)\b/i
+/** No generated music (owner rule), and no loops. */
+const GENERATED =
+  /\b(suno|udio|a\.?i\.?[\s_-]?(music|generated|song|cover|assisted|artist)|(made|generated|created)[\s_-](with|by)[\s_-]a\.?i)\b/i
+const LOOP = /^\s*(loop|beat|untitled)\s*#?\d+\s*$/i
+/** What may follow a dash or stand before "version" in the title of one's own song. */
+const OWN_VERSION =
+  /^(the )?(official|original|extended|instrumental|acoustic|radio|short|long|full|album|single|demo|live|alternate|alternative|piano|orchestral|remaster(ed)?|re-?recorded|pt|part|vol|volume|chapter|act|intro|outro|interlude|prelude|theme|main|day|night|morning|evening|slow|fast|soft|dark|chill|lo-?fi|club|dance|edit|mix|ep|no|bonus)\b|^[\divx]+\b/i
+
+const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+/**
+ * A title that credits somebody else: "Song - Singer" from an uploader who is neither, "(Singer
+ * Version)", "(From Film)". Such uploads are film and chart songs ticked CC BY by a fan.
+ */
+export const creditsAnother = (title: string, uploader: string): boolean => {
+  if (/[([]\s*from\b/i.test(title)) return true
+  const version = /[([]\s*([^)\]]+?)\s+version\s*[)\]]/i.exec(title)?.[1]
+  if (version && !OWN_VERSION.test(version)) return true
+  const parts = title.split(/\s+[-–—]\s+/)
+  if (parts.length < 2) return false
+  const me = plain(uploader)
+  if (me && parts.some((p) => plain(p).includes(me) || (plain(p) && me.includes(plain(p)))))
+    return false
+  const last = parts.at(-1)!.trim()
+  return !OWN_VERSION.test(last)
+}
+
+/** Artists whose other songs are read, and the songs kept of each. */
+const ARTISTS = 40
+const SONGS_PER_ARTIST = 60
+/** More uploads than this in three months is a feed, not releases: only its best are kept. */
+const FLOOD = 20
+const FLOOD_KEEPS = 3
+const QUARTER_MS = 92 * 86_400_000
+
 const MIN_SECONDS = 40
 const MAX_SECONDS = 600
 
@@ -117,6 +153,9 @@ export const mapAudius = (raw: unknown, trending = 0): SourceTrack | undefined =
   if (t.duration < MIN_SECONDS || t.duration > MAX_SECONDS) return undefined
   if (NOT_A_SONG.test(`${t.title} ${t.tags ?? ''}`)) return undefined
   if (SOMEONE_ELSES.test(`${t.title} ${t.tags ?? ''}`)) return undefined
+  if (GENERATED.test(`${t.title} ${t.tags ?? ''} ${t.genre ?? ''}`) || LOOP.test(t.title))
+    return undefined
+  if (creditsAnother(t.title, t.user?.name ?? '')) return undefined
   const title = t.title.trim().slice(0, 200) || 'Untitled'
   const artist = t.user?.name?.trim().slice(0, 200) ?? ''
   const pageUrl = t.permalink ? `https://audius.co${t.permalink}` : undefined
@@ -163,6 +202,8 @@ export class AudiusSource extends CatalogueSource {
   readonly homepage = 'https://audius.co'
   readonly #fetch: FetchLike
   readonly #gate: RateGate
+  /** Answers of the network's own search: the same words are asked once a day. */
+  readonly #asked = new Map<string, { at: number; tracks: SourceTrack[] }>()
 
   constructor(opts: CatalogueOptions & { fetch?: FetchLike; gate?: RateGate } = {}) {
     super(opts)
@@ -182,6 +223,25 @@ export class AudiusSource extends CatalogueSource {
   protected async load(signal?: AbortSignal): Promise<SourceTrack[]> {
     const out = new Map<string, SourceTrack>()
     let failed: unknown
+    const artists = new Map<string, string>()
+    /** Uploaders who passed off someone else's song once: nothing of theirs is used. */
+    const distrusted = new Set<string>()
+    const add = (row: unknown, place: number): void => {
+      const user = Track.safeParse(row).data
+      const id = user?.user?.id
+      if (id && passesOff(user)) distrusted.add(id)
+      const t = mapAudius(row, place)
+      if (!t) return
+      if (id) artists.set(id, t.artist)
+      if ((out.get(t.id)?.popularity ?? -1) < t.popularity!) out.set(t.id, t)
+    }
+    const kept = (): SourceTrack[] => {
+      const bad = new Set([...distrusted].map((id) => artists.get(id)))
+      return withoutFloods(
+        [...out.values()].filter((t) => !bad.has(t.artist)),
+        Date.now(),
+      )
+    }
     // Asked together, sent one after the other by the gate.
     await Promise.all(
       TIMES.flatMap((time) => GENRES.map((genre) => ({ time, genre }))).map(
@@ -196,9 +256,9 @@ export class AudiusSource extends CatalogueSource {
               // High in this week's chart counts more than many plays years ago.
               const place =
                 time === 'allTime' ? 0 : (time === 'week' ? 1 : 0.8) * (1 - i / rows.length)
-              const t = mapAudius(row, place)
-              if (t && (out.get(t.id)?.popularity ?? -1) < t.popularity!) out.set(t.id, t)
+              add(row, place)
             })
+            this.partial(kept())
           } catch (err) {
             if (signal?.aborted) throw err
             failed = err
@@ -207,22 +267,63 @@ export class AudiusSource extends CatalogueSource {
       ),
     )
     if (!out.size && failed) throw failed
-    return [...out.values()]
+    await Promise.all(
+      [...artists.keys()]
+        .filter((id) => !distrusted.has(id))
+        .slice(0, ARTISTS)
+        .map(async (id) => {
+          try {
+            const rows = await this.#list(
+              `${API}/users/${encodeURIComponent(id)}/tracks?sort=date&limit=${SONGS_PER_ARTIST}&${APP}`,
+              signal,
+            )
+            for (const row of rows) add(row, 0)
+          } catch (err) {
+            // The charts are enough of a list.
+            if (signal?.aborted) throw err
+          }
+        }),
+    )
+    return kept()
   }
 
   /** The list first; asked for something it does not have ("sitar"), the network's search. */
   override async search(q: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]> {
     const here = await super.search(q, signal)
     if (here.length >= 6 || !q.terms || q.terms === 'background') return here
-    const rows = await this.#list(
-      `${API}/tracks/search?query=${encodeURIComponent(q.terms)}&limit=100&${APP}`,
-      signal,
-    ).catch((err: unknown) => {
-      if (signal?.aborted) throw err
-      return []
-    })
+    let found = this.#asked.get(q.terms)
+    if (!found || Date.now() - found.at > 86_400_000)
+      try {
+        const rows = await this.#list(
+          `${API}/tracks/search?query=${encodeURIComponent(q.terms)}&limit=100&${APP}`,
+          signal,
+        )
+        found = {
+          at: Date.now(),
+          tracks: rows.map((r) => mapAudius(r)).filter((t) => t !== undefined),
+        }
+        this.#asked.set(q.terms, found)
+        if (this.#asked.size > 200) this.#asked.delete(this.#asked.keys().next().value!)
+      } catch (err) {
+        if (signal?.aborted && !here.length) throw err
+      }
     const ids = new Set(here.map((t) => t.id))
-    const more = rows.map((r) => mapAudius(r)).filter((t) => t !== undefined && !ids.has(t.id))
-    return [...here, ...(more as SourceTrack[])].slice(0, q.limit)
+    return [...here, ...(found?.tracks ?? []).filter((t) => !ids.has(t.id))].slice(0, q.limit)
   }
+}
+
+/** The upload is under a free licence, but the song is somebody else's. */
+const passesOff = (t: z.infer<typeof Track>): boolean =>
+  (t.license === 'Attribution CC BY' || /CC0/i.test(t.license ?? '')) &&
+  creditsAnother(t.title, t.user?.name ?? '')
+
+/** Someone who uploads every day gets their most played songs in, not all of them. */
+const withoutFloods = (tracks: readonly SourceTrack[], now: number): SourceTrack[] => {
+  const by = new Map<string, SourceTrack[]>()
+  for (const t of tracks) by.set(t.artist, [...(by.get(t.artist) ?? []), t])
+  return [...by.values()].flatMap((list) => {
+    const lately = list.filter((t) => now - Date.parse(t.releasedAt ?? '') < QUARTER_MS).length
+    if (lately <= FLOOD) return list
+    return list.toSorted((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0)).slice(0, FLOOD_KEEPS)
+  })
 }
