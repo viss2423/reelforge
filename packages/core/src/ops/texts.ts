@@ -18,6 +18,7 @@ import { sliceInPlace } from './slice.ts'
 
 import {
   HOOK_WINDOW,
+  addTextBeside,
   placeHookText,
   placeText,
   removeTexts,
@@ -59,6 +60,8 @@ export interface TextRequest {
   presetRef?: string
   /** Vertical position (canvas px). */
   y?: number
+  /** Added to the texts that are there: none of them is replaced or cut short. */
+  beside?: boolean
 }
 
 export interface TextPlaced {
@@ -83,6 +86,22 @@ export function putText(p: Project, a: TextRequest): TextPlaced {
     length,
   )
   const start = a.at === 'start' ? 0 : length - duration
+  if (a.beside) {
+    const { clip, y } = addTextBeside(
+      p,
+      {
+        at: start,
+        duration,
+        text,
+        ...(a.style ? { style: a.style } : {}),
+        ...(a.presetRef !== undefined ? { presetRef: a.presetRef } : {}),
+      },
+      a.y ?? (a.at === 'start' ? TEXT_Y.top : TEXT_Y.middle),
+    )
+    clip.transform.y.value = y
+    dropEmptyTracks(p)
+    return { clip, replaced: [] }
+  }
   const old = (
     a.at === 'start'
       ? textSpans(p).filter((s) => s.start < HOOK_WINDOW)

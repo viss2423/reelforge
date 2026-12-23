@@ -29,7 +29,7 @@ import {
   type StyleAssets,
 } from './ops/style.ts'
 import { deleteTexts, editText, TEXT_Y, textClips, textsMatching } from './ops/texts.ts'
-import { clearTextWindow, placeText } from './ops/textlayout.ts'
+import { addTextBeside, clearTextWindow, placeText } from './ops/textlayout.ts'
 import { clipTimeToSource } from './ops/timemap.ts'
 import {
   TransitionType,
@@ -427,6 +427,8 @@ export interface StepWorld {
   sticker?: (name: string) => { ref: string; name: string } | undefined
   /** The reel before one side of it was last changed (`first`: as it was at the very start). */
   past?: (p: Project, side: Aspect, first: boolean) => Project | undefined
+  /** The request is to change a text, so a new one takes the place of what it covers. */
+  replacesText?: boolean
   /** Gives a new text its look (a title from the packs). */
   dressText?: (p: Project, clip: TextClip, opening: boolean) => void
 }
@@ -1001,22 +1003,22 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
           : opening
             ? TEXT_Y.top
             : TEXT_Y.middle
-      const clip = placeText(
-        p,
-        { text: words, at: from, duration: to - from },
-        { mode: 'replace' },
-      )!
-      clip.transform.y.value = y
+      const args = { text: words, at: from, duration: to - from }
+      const added = w.replacesText
+        ? { clip: placeText(p, args, { mode: 'replace' })!, y }
+        : addTextBeside(p, args, y)
+      const clip = added.clip
+      clip.transform.y.value = added.y
       clip.origin = origin('chat')
       w.dressText?.(p, clip, opening)
-      clip.transform.y.value = y
+      clip.transform.y.value = added.y
       const color = colorOf(s.color)
       if (color) clip.style.color = color
       const font = s.font ? fontNamed(s.font) : undefined
       if (font) Object.assign(clip.style, font, { italic: false })
       if (s.value && s.value > 0 && s.value !== 100)
         clip.style.fontSize = clamp(Math.round((clip.style.fontSize * s.value) / 100), 16, 400)
-      return [`Text “${words}” from ${at(from)} to ${at(to)} s`]
+      return [`Text “${words}” from ${at(clip.start)} to ${at(clip.start + clip.duration)} s`]
     }
     case 'edit_text':
       return [editText(p, s.text ?? '', s.match)]

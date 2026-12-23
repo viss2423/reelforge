@@ -121,6 +121,7 @@ import {
   moveTexts,
   nextCaptionStyle,
   reelFacts,
+  replacesText,
   sizeTarget,
   titlesFor,
 } from './textEdits.ts'
@@ -733,6 +734,7 @@ const applyIntents = async (
   const p = projectOf(store)
   const projectId = p.id
   const world = stepWorld(p, o.packs, store)
+  world.replacesText = replacesText(request)
   world.past = (d, side, first) => {
     const was = pastReels(p).filter((r) => aspectKey(r, side) !== aspectKey(d, side))
     return first ? was.at(-1) : was[0]
@@ -1032,7 +1034,7 @@ const applyIntents = async (
         )
         break
       case 'addText':
-        add(i, (d, ch) => ch.push(addTextRecipe(d, i.text, i.at, o.packs)))
+        add(i, (d, ch) => ch.push(addTextRecipe(d, i.text, i.at, o.packs, replacesText(request))))
         break
       case 'textMove':
         add(i, (d, ch) => ch.push(...moveTexts(d, i)))
