@@ -28,6 +28,7 @@ import { formatDuration } from '@/lib/format.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useAssetsMap } from '@/state/selectors.ts'
 import { isAssetPlaceable } from '../../actions.ts'
+import { primeSound } from '../../soundPreview.ts'
 import { describeError, edit } from '../model/commands.ts'
 import { uploadAndWait } from '../upload.ts'
 import { AutoMusicSection, MusicLibrarySection } from './AutoMusic.tsx'
@@ -135,6 +136,7 @@ function MineTab() {
   }
 
   const start = async () => {
+    primeSound() // the reel plays along once the microphone is on
     setState({ status: 'starting' })
     try {
       const rec = await startRecording()

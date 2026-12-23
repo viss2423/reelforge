@@ -3,13 +3,14 @@ import { MediaFiles } from '../media/mediaFile.ts'
 import { AudioEngine } from './engine.ts'
 
 class Output {
-  state = 'running'
+  state = 'suspended'
   onstatechange: (() => void) | null = null
   currentTime = 0
   suspend = vi.fn<() => Promise<void>>(async () => {
     this.state = 'suspended'
   })
   resume = vi.fn<() => Promise<void>>(async () => {
+    await Promise.resolve() // never within the call, as in browsers
     this.state = 'running'
   })
   close = vi.fn<() => Promise<void>>(async () => {
@@ -20,26 +21,45 @@ class Output {
   }
   createGain() {
     return {
-      gain: { cancelScheduledValues() {}, setValueAtTime() {} },
+      gain: {
+        value: 1,
+        cancelScheduledValues() {},
+        setValueAtTime() {},
+        linearRampToValueAtTime() {},
+      },
       connect() {
         return this
       },
+      disconnect() {},
     }
   }
   createBuffer() {
     return {}
   }
+  started: { when: number | undefined; offset: number | undefined }[] = []
   createBufferSource() {
-    return { connect() {}, start() {} }
+    const { started } = this
+    return {
+      playbackRate: {},
+      connect() {},
+      disconnect() {},
+      stop() {},
+      start(when?: number, offset?: number) {
+        started.push({ when, offset })
+      },
+    }
   }
 }
 
 function harness() {
   vi.useFakeTimers()
   const ctx = new Output()
+  const made = vi.fn<() => Output>(() => ctx)
   vi.stubGlobal('AudioContext', function () {
-    return ctx
+    return made()
   })
+  const taps = new EventTarget()
+  vi.stubGlobal('window', taps)
   const audio = new AudioEngine({
     files: new MediaFiles(),
     cacheBytes: 1024,
@@ -47,7 +67,7 @@ function harness() {
   })
   const ready = vi.fn<() => void>()
   audio.onUnlock = ready
-  return { ctx, audio, ready }
+  return { ctx, audio, ready, made, taps }
 }
 afterEach(() => {
   vi.useRealTimers()
@@ -56,6 +76,9 @@ afterEach(() => {
 
 it('keeps a brief pause or seek warm and parks a longer pause', async () => {
   const { ctx, audio } = harness()
+  audio.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  ctx.resume.mockClear()
   audio.idle()
   await vi.advanceTimersByTimeAsync(750)
   audio.wake()
@@ -68,17 +91,16 @@ it('keeps a brief pause or seek warm and parks a longer pause', async () => {
   expect(ctx.suspend).toHaveBeenCalledOnce()
   audio.wake()
   expect(ctx.resume).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(0)
   expect(audio.play(400000)).toBeDefined()
   expect(audio.anchor?.t).toBe(400000)
   audio.destroy()
 })
-it('returns a gesture-unlocked context to sleep if play was never requested', async () => {
+it('returns a context to sleep when the tap that opened it never led to Play', async () => {
   const { ctx, audio, ready } = harness()
-  ctx.state = 'suspended'
-  const target = new EventTarget()
-  audio.unlock(target)
   audio.idle()
-  target.dispatchEvent(new Event('click'))
+  audio.prime()
+  expect(ctx.resume).toHaveBeenCalledOnce()
   await vi.advanceTimersByTimeAsync(1500)
   expect(ctx.suspend).toHaveBeenCalledOnce()
   expect(ready).not.toHaveBeenCalled()
@@ -86,6 +108,8 @@ it('returns a gesture-unlocked context to sleep if play was never requested', as
 })
 it('requests a fresh timeline anchor after asynchronous resume, only while playing', async () => {
   const { ctx, audio, ready } = harness()
+  audio.prime()
+  await vi.advanceTimersByTimeAsync(0)
   audio.idle(true)
   await vi.advanceTimersByTimeAsync(0)
   expect(ctx.state).toBe('suspended')
@@ -111,6 +135,8 @@ it('requests a fresh timeline anchor after asynchronous resume, only while playi
 })
 it('handles Play arriving before suspension finishes and cleans up idle work', async () => {
   const { ctx, audio, ready } = harness()
+  audio.prime()
+  await vi.advanceTimersByTimeAsync(0)
   let finish!: () => void
   ctx.suspend.mockImplementationOnce(
     () =>
@@ -145,6 +171,7 @@ it('reports a call or Siri once while playing, and rests again when WebKit resta
   })
   audio.onInterrupted = interrupted
   audio.wake()
+  await vi.advanceTimersByTimeAsync(0)
   audio.play(0)
   ctx.state = 'interrupted'
   ctx.onstatechange?.()
@@ -171,4 +198,75 @@ it('claims the playback audio session only while sound can play', async () => {
   await vi.advanceTimersByTimeAsync(1100)
   expect(session.type).toBe('auto')
   audio.destroy()
+})
+
+it('opens no audio device until something is to be heard, then in the tap itself', async () => {
+  const { ctx, audio, ready, made } = harness()
+  audio.idle(false)
+  audio.setVoices([])
+  audio.prefetch(0)
+  audio.setOverlay({ duration: 30 } as AudioBuffer)
+  audio.stop()
+  audio.idle(true)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(made).not.toHaveBeenCalled()
+  expect(audio.starting(0)).toBe(false)
+
+  audio.wake() // no await: iPhones allow this only before the tap's handler returns
+  expect(made).toHaveBeenCalledOnce()
+  expect(ctx.resume).toHaveBeenCalledOnce()
+  expect(ctx.started).toHaveLength(1)
+  expect(audio.starting(0)).toBe(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(audio.starting(0)).toBe(false)
+  expect(ready).not.toHaveBeenCalled() // Play has not started the sound yet
+
+  // The song asked for before there was a device plays in step with the picture.
+  ctx.currentTime = 4
+  const at = audio.play(2_500_000)
+  expect(at).toBeCloseTo(4.05)
+  expect(ctx.started.at(-1)).toEqual({ when: at, offset: 2.5 })
+  audio.stop()
+  audio.play(3_000_000)
+  expect(ctx.started.at(-1)?.offset).toBe(3)
+  expect(made).toHaveBeenCalledOnce()
+  audio.destroy()
+})
+it('plays again after the app was in the background, on the same device', async () => {
+  const { ctx, audio, made } = harness()
+  audio.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  audio.play(0)
+  audio.stop()
+  audio.idle(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ctx.state).toBe('suspended')
+  audio.wake()
+  expect(audio.starting(0)).toBe(true)
+  await vi.advanceTimersByTimeAsync(0)
+  ctx.currentTime = 9
+  expect(audio.play(1_000_000)).toBeCloseTo(9.05)
+  expect(made).toHaveBeenCalledOnce()
+  audio.destroy()
+})
+it('starts with the next tap when Play came from code and the browser refused', async () => {
+  const { ctx, audio, ready, taps } = harness()
+  ctx.resume.mockImplementationOnce(() => new Promise<void>(() => {}))
+  expect(audio.play(500_000)).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(ready).not.toHaveBeenCalled()
+  taps.dispatchEvent(new Event('pointerdown'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ready).toHaveBeenCalledOnce()
+  taps.dispatchEvent(new Event('pointerdown'))
+  expect(ctx.resume).toHaveBeenCalledTimes(2)
+  audio.destroy()
+})
+it('closes quietly when nothing was ever played', () => {
+  const { ctx, audio, made } = harness()
+  audio.destroy()
+  audio.wake()
+  audio.prime()
+  expect(made).not.toHaveBeenCalled()
+  expect(ctx.close).not.toHaveBeenCalled()
 })

@@ -29,6 +29,16 @@ export interface SoundPreviewState {
   stop(): void
 }
 
+let primeEngine: (() => void) | undefined
+
+/** The open editor's preview engine (bindEngine.ts). */
+export const onPrimeSound = (prime: (() => void) | undefined): void => {
+  primeEngine = prime
+}
+
+/** Call inside a tap whose sound comes later: iPhones open the audio output only there. */
+export const primeSound = (): void => primeEngine?.()
+
 export const soundPreviewStore = createStore<SoundPreviewState>()((set) => ({
   sound: undefined,
   audio: undefined,

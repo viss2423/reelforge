@@ -35,7 +35,12 @@ import { formatAgo } from '@/lib/format.ts'
 import { sourceLabel } from '@/lib/trends.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useProject } from '@/state/selectors.ts'
-import { PREVIEW_CLIP_US, soundPreviewStore, useSoundPreview } from '../../soundPreview.ts'
+import {
+  PREVIEW_CLIP_US,
+  primeSound,
+  soundPreviewStore,
+  useSoundPreview,
+} from '../../soundPreview.ts'
 import { uploadAndWait } from '../upload.ts'
 import { edit, describeError } from '../model/commands.ts'
 import { detectSpeech, musicLength, placeTrack } from '../model/music.ts'
@@ -252,6 +257,7 @@ function SoundRow({
       soundPreviewStore.getState().stop()
       return
     }
+    primeSound()
     abort.current?.abort()
     const ac = new AbortController()
     abort.current = ac
