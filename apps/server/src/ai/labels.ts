@@ -70,12 +70,17 @@ export const mainThing = (
     .toSorted((a, b) => b.w * b.h * b.score - a.w * a.h * a.score)[0]
 
 /** Everything the detector finds in a frame. */
-export const detectThings = (model: string, frame: RgbFrame): Promise<Detection[]> =>
+export const detectThings = (
+  model: string,
+  frame: RgbFrame,
+  size: number = SIZE,
+  minScore: number = MIN_SCORE,
+): Promise<Detection[]> =>
   withSession(model, { provider: 'cpu', threads: 2 }, async (s) => {
-    const input = new Float32Array(3 * SIZE * SIZE)
-    preprocessDetr(frame.data, frame.width, frame.height, SIZE, input)
+    const input = new Float32Array(3 * size * size)
+    preprocessDetr(frame.data, frame.width, frame.height, size, input)
     const r = await s.run({
-      pixel_values: new ort.Tensor('float32', input, [1, 3, SIZE, SIZE]),
+      pixel_values: new ort.Tensor('float32', input, [1, 3, size, size]),
     })
     try {
       return decodeDetr(
@@ -84,7 +89,7 @@ export const detectThings = (model: string, frame: RgbFrame): Promise<Detection[
         80,
         frame.width,
         frame.height,
-        MIN_SCORE,
+        minScore,
       )
     } finally {
       for (const t of Object.values(r)) t.dispose()

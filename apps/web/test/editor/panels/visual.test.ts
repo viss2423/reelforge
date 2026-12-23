@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest'
 import { TemplatePreset } from '@reelforge/core'
 import { describeFrame, sequence } from '@/editor/panels/ai/autoedit/visual.ts'
-import { chooseCut, footageRoute, shapeVariant } from '@/editor/panels/ai/autoedit/creative.ts'
+import {
+  chooseCut,
+  footageRoute,
+  nextIdea,
+  shapeVariant,
+} from '@/editor/panels/ai/autoedit/creative.ts'
 import { packsFixture } from './helpers.ts'
 import { makeAsset } from '../../fixtures.ts'
 
@@ -159,4 +164,62 @@ it('prefers a general recap to a branded trend unless the creator requests it', 
   expect(
     chooseCut({ ...opts, templateRef: 'trending-live/social-0' }, clips, 1, 100).templateRef,
   ).toBe('trending-live/social-0')
+})
+
+const holds = (ideaId: string, n: number, seconds: number, slots: number[]) => {
+  const ids = Array.from({ length: n }, (_, i) => 's' + i)
+  const assets = Object.fromEntries(ids.map((id) => [id, makeAsset({ id, kind: 'image' })]))
+  const preset = TemplatePreset.parse({
+    id: 't',
+    name: 't',
+    slots: slots.map((d) => ({ duration: d * 1e6 })),
+  })
+  const plan = {
+    moments: ids.map((assetId, i) => ({ assetId, start: 0, end: 1e6, score: i === 2 ? 1 : 0.5 })),
+    creative: { style: 'natural' as const, seed: 1, target: seconds * 1e6 },
+  }
+  const choices = {
+    ideas: [],
+    templates: [{ ref: 't', name: 't', preset }],
+    templateRef: 't',
+    ideaId,
+    sourceOrder: ids,
+  }
+  const { creative } = shapeVariant(
+    { id: 'story', label: '', duration: 0, plan },
+    choices,
+    assets,
+  ).plan
+  const ds = creative!.template!.slots.map((s) => s.duration)
+  const total = ds.reduce((a, b) => a + b, 0)
+  return { at: creative!.revealAt, seconds: ds.map((d) => (d / total) * seconds) }
+}
+
+it('holds only the standout shot of a beat reveal', () => {
+  const { at, seconds } = holds('drop', 10, 15, [1, 1, 1, 1])
+  expect(at).toBeDefined()
+  const rest = seconds.filter((_, i) => i !== at)
+  expect(seconds[at!]).toBeGreaterThan(1.5 * Math.max(...rest))
+})
+
+it('does not freeze the last shot of a reveal, and lets a dense opening be seen', () => {
+  expect(holds('reveal', 8, 15, [1, 1, 1, 4]).seconds.at(-1)).toBeLessThan(4)
+  expect(holds('story', 18, 5, [0.1, 1, 1, 1]).seconds[0]).toBeGreaterThan(0.35)
+})
+
+it('gives an even format a phrase of short and long shots', () => {
+  const { seconds } = holds('story', 8, 16, [1, 1, 1, 1])
+  expect(Math.max(...seconds) / Math.min(...seconds)).toBeGreaterThan(1.8)
+})
+
+it('goes through differently built cuts, unless the order is the creator’s', () => {
+  const ideas = ['story', 'drop', 'loop', 'strip'].map((id) => ({ id, name: id, description: '' }))
+  const choices = { ideas, templates: [], templateRef: 'none', ideaId: 'drop' }
+  const seen = [choices.ideaId]
+  for (let i = 0; i < 3; i++) {
+    choices.ideaId = nextIdea(choices)!
+    seen.push(choices.ideaId)
+  }
+  expect(seen).toEqual(['drop', 'loop', 'strip', 'drop'])
+  expect(nextIdea({ ...choices, preserveOrder: true })).toBeUndefined()
 })

@@ -1,4 +1,10 @@
-import { hashSeed, type Asset, type AutoEditPlan, type TemplatePreset } from '@reelforge/core'
+import {
+  adaptSlots,
+  hashSeed,
+  type Asset,
+  type AutoEditPlan,
+  type TemplatePreset,
+} from '@reelforge/core'
 import { sequence, type Footage } from './visual.ts'
 import { referenceTemplate, type ReferenceTiming } from './reference.ts'
 import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
@@ -297,14 +303,64 @@ export function rankBrief(vibe: string, t?: TemplatePreset): string {
   return `${vibe}, ${ds.length} shots, ${opening}, ${finish}`.slice(0, 80)
 }
 
-function shotWeight(id: string, index: number, x: number): number {
+/** Order in which "Try another" goes through the structures. */
+const ROTATION = ['drop', 'loop', 'reveal', 'strip', 'contrast', 'rush']
+
+/** A differently built cut of the same shots; undefined when their order is the creator's. */
+export function nextIdea(c: CreativeChoices): string | undefined {
+  if (c.preserveOrder) return undefined
+  const usable = ROTATION.filter((id) => c.ideas.some((i) => i.id === id))
+  const next = usable[(usable.indexOf(c.ideaId) + 1) % usable.length]
+  return next === c.ideaId ? undefined : next
+}
+
+/** Longest a closing or standout shot is held in a cut of several shots. */
+const MAX_HOLD = 3_200_000
+/** The opening of a dense photo dump has to be seen before the rush. */
+const OPENING_MIN = 600_000
+const DENSE = 450_000
+
+/** Keeps one shot from freezing the reel and the opening from flashing by. */
+function balance<T extends { duration: number }>(slots: readonly T[], target: number): T[] {
+  const n = slots.length
+  if (n < 4) return [...slots]
+  const longest = Math.max(MAX_HOLD, (1.4 * target) / n)
+  const opening = Math.min(OPENING_MIN, (2.5 * target) / n)
+  const mean = slots.reduce((sum, s) => sum + s.duration, 0) / n
+  // Several shots a second leave no room for a wide range: the short ones would strobe.
+  const dense = target / n < DENSE
+  let out = slots.map((s) => (dense ? Math.sqrt(mean * s.duration) : s.duration))
+  // Every trim hands its time to the other shots, so settle it in a few rounds.
+  for (let round = 0; round < 5; round++) {
+    const scale = target / out.reduce((sum, d) => sum + d, 0)
+    out = out.map((d, i) => Math.max(i ? 1 : opening / scale, Math.min(longest / scale, d)))
+  }
+  return slots.map((s, i) => ({ ...s, duration: Math.max(1, Math.round(out[i]!)) }))
+}
+
+/** A format whose shots are all about as long has no rhythm to keep. */
+const isEven = (slots: readonly { duration: number }[]): boolean => {
+  const mean = slots.reduce((sum, s) => sum + s.duration, 0) / slots.length
+  const spread = slots.reduce((sum, s) => sum + (s.duration - mean) ** 2, 0) / slots.length
+  return Math.sqrt(spread) < mean * 0.25
+}
+
+/** Short-short-long phrases between a brisk opening and a calm last shot. */
+const accented = <T extends { duration: number }>(slots: readonly T[]): T[] =>
+  slots.map((s, i) => ({
+    ...s,
+    duration: s.duration * (i === slots.length - 1 ? 1.4 : [1, 0.65, 0.65, 1.45][i % 4]!),
+  }))
+
+function shotWeight(id: string, index: number, x: number, hero: boolean): number {
   switch (id) {
     case 'wrap':
       return x === 1 ? 1.15 : index === 0 ? 0.82 : 1
     case 'loop':
       return index === 0 || x === 1 ? 0.88 : 1 + 0.28 * Math.sin(2 * Math.PI * x)
     case 'drop':
-      return x < 0.55 ? 1.2 - x : x < 0.78 ? 1.65 : 0.85
+      // Only the standout shot holds; what follows is quick again and lands calmly.
+      return hero ? 2.5 : x === 1 ? 1.3 : x < 0.6 ? 1.15 - 0.8 * x : 0.62
     case 'reveal':
       return x === 1 ? 2.4 : 1.15 - 0.65 * x
     case 'rush':
@@ -380,6 +436,13 @@ export function shapeVariant(
         last,
       )
   }
+  if (id === 'story' && preset && !mode && !c.preserveOrder && moments.length >= 4) {
+    const slots = adaptSlots(preset.slots, moments.length)
+    creative.template = {
+      ...creative.template,
+      slots: balance(isEven(slots) ? accented(slots) : slots, creative.target ?? 30_000_000),
+    }
+  }
   if (id !== 'story' && id !== 'strip' && moments.length > 1) {
     const strength = (m: Moment) => m.score ?? assets[m.assetId]?.subject?.confidence ?? 0
     const area = (m: Moment) => {
@@ -397,28 +460,31 @@ export function shapeVariant(
       else moments.push(best)
     }
     // Retain the template accents and vary how much time the viewer gets at each end.
-    const base =
+    const base: { duration: number }[] =
       preset && preset.slots.length > 1
-        ? preset.slots
+        ? adaptSlots(preset.slots, moments.length)
         : Array.from({ length: moments.length }, () => ({ duration: 1_000_000 }))
     const mean = base.reduce((n, s) => n + s.duration, 0) / base.length
     creative.template = {
       ...creative.template,
-      slots: base.map((slot, i) => {
-        const x = i / (base.length - 1)
-        const weight = shotWeight(id, i, x)
-        return {
-          ...slot,
-          duration: Math.max(
-            1,
-            Math.round(
-              (directed
-                ? mean * Math.sqrt(Math.min(1.85, Math.max(0.3, slot.duration / mean)))
-                : slot.duration) * weight,
+      slots: balance(
+        base.map((slot, i) => {
+          const x = i / (base.length - 1)
+          const weight = shotWeight(id, i, x, i === creative.revealAt)
+          return {
+            ...slot,
+            duration: Math.max(
+              1,
+              Math.round(
+                (directed
+                  ? mean * Math.sqrt(Math.min(1.85, Math.max(0.3, slot.duration / mean)))
+                  : slot.duration) * weight,
+              ),
             ),
-          ),
-        }
-      }),
+          }
+        }),
+        creative.target ?? 30_000_000,
+      ),
     }
   }
   return { ...v, originalMoments: original, plan: { ...v.plan, moments, creative } }

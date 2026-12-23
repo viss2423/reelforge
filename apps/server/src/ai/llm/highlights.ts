@@ -6,6 +6,7 @@
  * used. Fitting to the target length, variants and boundaries are deterministic code.
  */
 import { diverseOrder, sampleShots, type Sampler } from './shotOrder.ts'
+import { locateSubjects, type Locator, type MomentFocus } from './momentFocus.ts'
 import type { Asset, Us } from '@reelforge/core'
 import { z } from 'zod'
 import { buildSegments, isCta, type Segment, type SourceInput } from './segments.ts'
@@ -24,6 +25,16 @@ export interface Moment {
   score: number
   /** Segment id this came from. */
   segment: number
+  /** What the picture is about here, to frame it in 9:16. */
+  focus?: MomentFocus
+}
+
+/** The strongest part of a source, for when the ranking left that source out. */
+export interface BestPart {
+  assetId: string
+  start: Us
+  end: Us
+  focus?: MomentFocus
 }
 
 export interface Variant {
@@ -46,6 +57,7 @@ export interface HighlightsResult {
   target: Us
   segments: number
   variants: Variant[]
+  best?: BestPart[]
   /** LLM stats when the LLM ranked. */
   model?: string
   tokensPerSecond?: number
@@ -341,12 +353,55 @@ export const buildVariants = (segs: readonly Segment[], rank: Ranking, target: U
   return out
 }
 
+/** Another part of a source may stand in for the best one when it scores within this much. */
+const STAND_IN = 0.15
+
+/** The next best parts of the same recording, in case nothing is in shot in the best one. */
+const standIns = (segs: readonly Segment[], b: BestPart): BestPart[] => {
+  const own = segs.filter((s) => s.kind === 'visual' && s.assetId === b.assetId)
+  const top = own.find((s) => s.start === b.start)?.score ?? 0
+  return own
+    .filter((s) => s.start !== b.start && s.score >= top - STAND_IN)
+    .toSorted((x, y) => y.score - x.score)
+    .slice(0, 2)
+    .map((s) => ({ assetId: s.assetId, start: s.start, end: s.end }))
+}
+
+/** Swaps an empty part of a recording for a nearly as good one with somebody in it. */
+const preferSubjects = (v: Variant, others: readonly BestPart[]): void => {
+  for (const [i, m] of v.moments.entries()) {
+    if (m.focus) continue
+    const other = others.find(
+      (o) =>
+        o.focus &&
+        o.assetId === m.assetId &&
+        !v.moments.some((x) => x.assetId === o.assetId && x.start < o.end && x.end > o.start),
+    )
+    if (!other) continue
+    const end = Math.min(other.end, other.start + m.end - m.start)
+    v.moments[i] = { ...m, start: other.start, end, focus: other.focus! }
+  }
+}
+
+/** The best-looking part of each silent video. */
+const bestParts = (segs: readonly Segment[]): BestPart[] => {
+  const best = new Map<string, Segment>()
+  for (const s of segs) {
+    if (s.kind !== 'visual') continue
+    const b = best.get(s.assetId)
+    if (!b || s.score > b.score) best.set(s.assetId, s)
+  }
+  return [...best.values()].map((s) => ({ assetId: s.assetId, start: s.start, end: s.end }))
+}
+
 /* ------------------------------------------------------------------ orchestration */
 
 export interface HighlightsInput {
   /** Longest wait for the model's answer (default 20 s). */
   answerMs?: number
   sample?: Sampler
+  /** Finds the subject at a source time (optional, within a time budget). */
+  locate?: Locator
   sources: readonly SourceInput[]
   target: Us
   vibe?: string
@@ -420,11 +475,32 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
     }
   }
   rank ??= heuristicRanking(segs)
+  const variants = buildVariants(segs, rank, i.target)
+  const best = bestParts(segs)
+  if (i.locate) {
+    const others = best.map((b) => standIns(segs, b))
+    await locateSubjects(
+      [
+        ...(variants[0]?.moments ?? []),
+        ...best,
+        ...others.flat(),
+        ...variants.slice(1).flatMap((v) => v.moments),
+      ],
+      i.locate,
+      i.signal,
+    )
+    best.forEach((b, k) => {
+      const seen = b.focus ? undefined : others[k]!.find((o) => o.focus)
+      if (seen) best[k] = seen
+      for (const v of variants) preferSubjects(v, others[k]!)
+    })
+  }
   return {
     ranker: rank.ranker,
     target: i.target,
     segments: segs.length,
-    variants: buildVariants(segs, rank, i.target),
+    variants,
+    ...(best.length ? { best } : {}),
     ...stats,
     ms: Math.round(performance.now() - started),
   }
