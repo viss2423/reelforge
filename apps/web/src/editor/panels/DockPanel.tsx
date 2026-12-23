@@ -106,9 +106,7 @@ export function DockPanel({
 
   const room = rows === undefined ? undefined : dockRoom(innerWidth, vh, rows)
   const heights =
-    beside && room
-      ? [room.beside]
-      : dockHeights(snapPoints, vh, fit ? fitH : null, room)
+    beside && room ? [room.beside] : dockHeights(snapPoints, vh, fit ? fitH : null, room)
   const settled = heights[Math.min(snap, heights.length - 1)] ?? DOCK_MIN_PX
 
   // Header height, and in fit mode the content's natural height (tabs and steps change it).

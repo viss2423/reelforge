@@ -8,6 +8,7 @@
 import type { Page } from '@playwright/test'
 import { createProject, expect, test } from './fixtures.ts'
 import { openTool } from './dock.ts'
+import { png } from './media-fixture.ts'
 
 test.use({ viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, serviceWorkers: 'block' })
 test.skip(({ browserName, isMobile }) => browserName !== 'webkit' || !isMobile, 'iPhone only')
@@ -136,4 +137,155 @@ test('fields are never small enough for iOS to zoom, and large ones stay large',
     }),
   )
   expect(Math.min(...small)).toBeGreaterThanOrEqual(16)
+})
+
+/**
+ * The editor's layout on this phone. Playwright's safe areas are always 0, so the page gets the
+ * phone's own through the variables the whole app reads (src/styles.css): 62 px of island and
+ * 34 px of home indicator as an app. In a Safari tab the toolbars take that height; 760 px is
+ * an approximation of what they leave.
+ */
+const WINDOWS = [
+  { name: 'home screen app', height: 956, top: 62, bottom: 34 },
+  { name: 'safari tab', height: 760, top: 0, bottom: 34 },
+]
+
+/** Everything that breaks a layout rule: cut labels, small targets, things under the bars. */
+const problems = (page: Page, safe: { top: number; bottom: number }) =>
+  page.evaluate(
+    ({ top, bottom }) => {
+      const out: string[] = []
+      if (document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls sideways')
+      const shown = (el: Element) =>
+        el.checkVisibility({ opacityProperty: true }) && !el.closest('[inert],[aria-hidden=true]')
+      const name = (el: Element) =>
+        el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40) ?? el.tagName
+      // The clips, their handles and the ruler are drawn to scale; they are not buttons to size.
+      const drawn = '[data-testid=timeline], [data-testid=shot-strip]'
+      for (const el of document.querySelectorAll('button, a[href], [role=radio], textarea')) {
+        if (!shown(el) || el.closest(drawn)) continue
+        const r = el.getBoundingClientRect()
+        const x = r.x + r.width / 2
+        const y = r.y + r.height / 2
+        const hit = (dx: number, dy: number) => {
+          const h = document.elementFromPoint(x + dx, y + dy)
+          return !!h && (h === el || el.contains(h))
+        }
+        // Scrolled away inside its list or behind a sheet.
+        if (!hit(0, 0)) continue
+        // The island ends 11 px above the end of the area it reserves.
+        if (r.top < top - 11) out.push(`under the island: ${name(el)}`)
+        if (r.bottom > innerHeight - bottom + 10) out.push(`under the home bar: ${name(el)}`)
+        // Half scrolled out of a row or list is not a small target.
+        const list = el.closest('.overflow-x-auto, .overflow-y-auto')?.getBoundingClientRect()
+        const whole =
+          !list ||
+          (r.left >= list.left &&
+            r.right <= list.right &&
+            r.top >= list.top &&
+            r.bottom <= list.bottom)
+        if (whole && !(hit(-21, 0) && hit(21, 0) && hit(0, -21) && hit(0, 21)))
+          out.push(`smaller than 44 px: ${name(el)}`)
+      }
+      // The labels of the tool rows are whole.
+      for (const el of document.querySelectorAll(
+        '[role=toolbar] button, [aria-label=Shortcuts] button',
+      )) {
+        const label = el.querySelector('span:last-child')
+        if (!shown(el) || !label) continue
+        const r = el.getBoundingClientRect()
+        const inView = r.right > 1 && r.left < innerWidth - 1
+        const row = el.parentElement!.closest('.overflow-x-auto')?.getBoundingClientRect()
+        if (!inView || (row && (r.left >= row.right - 1 || r.right <= row.left + 1))) continue
+        if (label.scrollWidth > label.clientWidth + 1 && label.clientWidth > 0)
+          out.push(`cut off: ${name(el)}`)
+        if (row && (r.left < row.left - 1 || r.right > row.right + 1))
+          out.push(`half in view: ${name(el)}`)
+      }
+      return [...new Set(out)]
+    },
+    { top: safe.top, bottom: safe.bottom },
+  )
+
+/** Adds `n` pictures from the chat's "+"; in AI mode they go straight onto the timeline. */
+const addPictures = async (page: Page, n: number) => {
+  await page.getByTestId('chat-add').click()
+  await page.getByTestId('library-upload').setInputFiles(
+    Array.from({ length: n }, (_, i) => ({
+      name: `layout-${Date.now()}-${i}.png`,
+      mimeType: 'image/png',
+      buffer: png(90 + i, 160, [60 + 40 * i, 120, 160]),
+    })),
+  )
+  await expect(page.getByTestId('shot-strip').getByRole('button')).toHaveCount(n, {
+    timeout: 60_000,
+  })
+  const library = page.getByRole('region', { name: 'Media' })
+  if (await library.isVisible()) await page.keyboard.press('Escape')
+  await expect(library).toBeHidden()
+}
+
+for (const w of WINDOWS)
+  test(`the picture leads and nothing is cut, covered or cramped: ${w.name}`, async ({
+    pairedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 440, height: w.height })
+    await page.addInitScript(({ top, bottom }) => {
+      const style = document.createElement('style')
+      style.textContent = `:root{--rf-safe-top:${top}px;--rf-safe-bottom:${bottom}px}`
+      const add = () => document.head.append(style)
+      if (document.head) add()
+      else addEventListener('DOMContentLoaded', add)
+    }, w)
+    /** Width of the picture as a share of the screen. */
+    const share = async () => (await page.getByTestId('preview-canvas').boundingBox())!.width / 440
+    const check = async (least: number) => {
+      await expect.poll(share).toBeGreaterThanOrEqual(least)
+      await expect.poll(() => problems(page, w)).toEqual([])
+    }
+
+    await createProject(page)
+    await page.getByRole('radio', { name: 'AI', exact: true }).click()
+    await addPictures(page, 4)
+    await expect(page.getByRole('button', { name: 'Edit my reel' })).toBeVisible()
+    await check(0.6)
+    // The message field ends right above the home bar.
+    expect(await bottom(page, 'chat-input')).toBeGreaterThan(w.height - w.bottom - 16)
+
+    // A conversation takes some room, a panel no more than leaves the picture 45 %.
+    await page.getByTestId('chat-input').fill('make it 5 seconds')
+    await page.getByTestId('chat-send').click()
+    await expect(page.getByTestId('chat-reply').first()).toBeVisible()
+    await check(0.45)
+    await page.getByTestId('chat-tool-length').click()
+    await check(0.45)
+    await page.getByTestId('chat-tool-length').click()
+    await page.getByTestId('chat-tool-auto-edit').click()
+    await check(0.45)
+    await page.getByTestId('chat-tool-auto-edit').click()
+
+    await page.getByRole('radio', { name: 'Pro', exact: true }).click()
+    await check(0.6)
+    for (const tool of ['captions', 'effects', 'ai']) {
+      await openTool(page, tool)
+      await expect(page.getByTestId('dock-panel')).toBeVisible()
+      await check(0.45)
+      await page.getByTestId('sheet-done').click()
+      await expect(page.getByTestId('dock-panel')).toHaveCount(0)
+    }
+  })
+
+test('a docked panel can be pulled taller and scrolls inside itself', async ({
+  pairedPage: page,
+}) => {
+  await createProject(page)
+  await openTool(page, 'captions')
+  const panel = page.getByTestId('dock-panel')
+  const height = async () => (await panel.boundingBox())?.height ?? 0
+  await expect.poll(height).toBeGreaterThan(200)
+  const rest = await height()
+  await panel.getByTestId('sheet-handle').click()
+  await expect.poll(height).toBeGreaterThan(rest + 80)
+  await expect(page.getByTestId('preview-canvas')).toBeInViewport()
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0)
 })
