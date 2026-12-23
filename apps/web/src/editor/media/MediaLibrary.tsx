@@ -238,7 +238,7 @@ export function AssetTile({
           />
         )}
         {asset.duration !== undefined && asset.kind !== 'image' && (
-          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-[11px] font-medium text-white tabular-nums">
+          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-xs font-medium text-white tabular-nums">
             {formatDuration(asset.duration)}
           </span>
         )}
@@ -250,12 +250,12 @@ export function AssetTile({
           />
         )}
         {(proxyBusy || !ready) && asset.proxy !== 'failed' && (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-black/70 px-1 py-0.5 text-[10px] font-medium text-white">
+          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-black/70 px-1 py-0.5 text-xs font-medium text-white">
             <Spinner size={10} /> {ready ? 'Optimizing' : 'Processing'}
           </span>
         )}
         {asset.proxy === 'failed' && (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-danger-fill px-1 py-0.5 text-[10px] font-medium text-white">
+          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-danger-fill px-1 py-0.5 text-xs font-medium text-white">
             <CircleAlert size={10} /> Failed
           </span>
         )}

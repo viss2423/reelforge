@@ -1,14 +1,20 @@
 /**
  * The result line after Auto edit: the style it used, "Try another" (same style, new seed),
  * "Change something?" opens the reel chat, "Make another" starts a new reel from the same
- * media. Shown under the top bar until dismissed.
+ * media. Shown under the top bar until dismissed; phones have it in the header and the chat.
  */
 import { MessagesSquare, CircleCheck, Copy, Music, Shuffle, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
+import { useIsPhone } from '@/lib/useMediaQuery.ts'
 import { useActivePanel, useEditor } from '@/state/selectors.ts'
-import { swapSong, tryAnother, useAutoEditSession } from '../panels/ai/autoedit/session.ts'
+import {
+  swapSong,
+  tryAnother,
+  useAutoEditSession,
+  type AutoEditSession,
+} from '../panels/ai/autoedit/session.ts'
 import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useEditorMode } from '../mode.ts'
@@ -67,16 +73,77 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
   )
 }
 
+/** The format Auto edit followed, e.g. "Instagram · Year in review". */
+const formatOf = (session: AutoEditSession): string | undefined => {
+  const choices = session.result.creativeChoices
+  const preset = choices && selectedPreset(choices)
+  const source = trendSource(preset)
+  if (!source || !preset) return undefined
+  return preset.name.startsWith(source + ' ') ? preset.name : `${source} · ${preset.name}`
+}
+
+/** The style and what became of the music. */
+function ResultText({ session }: { session: AutoEditSession }) {
+  const { music, style } = session.result
+  return (
+    <>
+      <span data-testid="autoedit-style">{vibeById(style).label}</span>
+      <span className="max-md:sr-only"> edit is ready</span>
+      {music && (
+        <span className="text-muted">
+          {' · '}
+          {music.addWhenPosting
+            ? `cut to ${music.title}, add it in Instagram`
+            : music.exactMatch
+              ? `title and artist match · ${music.title}`
+              : music.trendMatch
+                ? `similar track · ${music.title}`
+                : music.title}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** What the last Auto edit made, as one quiet line above the chat (phones). */
+export function AutoEditSummary() {
+  const session = useAutoEditSession(useEditor((s) => s.project?.id))
+  if (!session) return null
+  const format = formatOf(session)
+  return (
+    <p className="truncate text-small font-medium" role="status">
+      {format && <span data-testid="applied-format">{format} · </span>}
+      <ResultText session={session} />
+    </p>
+  )
+}
+
+/** Phones have no row to spare for the result: its two actions sit in the header. */
+export function AutoEditResultTools() {
+  const session = useAutoEditSession(useEditor((s) => s.project?.id))
+  if (!session) return null
+  return (
+    <div className="flex shrink-0 items-center" data-testid="autoedit-result">
+      <RemixButton compact session={session} />
+      <IconButton
+        label="Try another edit in this style"
+        icon={<Shuffle size={18} strokeWidth={1.75} />}
+        onClick={() => tryAnother()}
+        data-testid="autoedit-another-bar"
+      />
+    </div>
+  )
+}
+
 const dismissed = new Set<string>()
 
 export function AutoEditResultBar() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
   const [, force] = useState(0)
-  if (!session || !projectId || dismissed.has(projectId)) return null
-  const choices = session.result.creativeChoices
-  const preset = choices && selectedPreset(choices)
-  const source = trendSource(preset)
+  const phone = useIsPhone()
+  if (phone || !session || !projectId || dismissed.has(projectId)) return null
+  const format = formatOf(session)
   return (
     <div
       className="flex min-h-11 shrink-0 items-center gap-1 border-b border-line bg-surface py-1 pr-1.5 pl-3"
@@ -85,25 +152,12 @@ export function AutoEditResultBar() {
     >
       <CircleCheck size={16} aria-hidden className="shrink-0 text-accent" />
       <span className="min-w-0 flex-1 truncate text-small font-medium">
-        {source && (
+        {format && (
           <span className="block truncate text-xs text-accent" data-testid="applied-format">
-            {preset?.name.startsWith(source + ' ') ? preset.name : source + ' · ' + preset?.name}
+            {format}
           </span>
         )}
-        <span data-testid="autoedit-style">{vibeById(session.result.style).label}</span>
-        <span className="max-md:sr-only"> edit is ready</span>
-        {session.result.music && (
-          <span className="text-muted">
-            {' · '}
-            {session.result.music.addWhenPosting
-              ? `cut to ${session.result.music.title}, add it in Instagram`
-              : session.result.music.exactMatch
-                ? `title and artist match · ${session.result.music.title}`
-                : session.result.music.trendMatch
-                  ? `similar track · ${session.result.music.title}`
-                  : session.result.music.title}
-          </span>
-        )}
+        <ResultText session={session} />
       </span>
       <RemixButton compact session={session} />
       <Button

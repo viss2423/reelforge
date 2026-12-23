@@ -172,7 +172,7 @@ export function TransformOverlay({ width, height }: { width: number; height: num
         hidden
         aria-hidden
         data-testid="transform-badge"
-        className="pointer-events-none absolute top-0 left-0 rounded bg-black/80 px-1.5 py-0.5 tabular-nums text-[11px] text-white"
+        className="pointer-events-none absolute top-0 left-0 rounded bg-black/80 px-1.5 py-0.5 tabular-nums text-xs text-white"
       />
       {/* An empty stage shows its own call to action instead of options. */}
       {hasClips && (

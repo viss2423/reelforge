@@ -19,7 +19,7 @@
  * is closed.
  */
 import { FileQuestion, TriangleAlert } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router'
 import { ApiError } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
@@ -28,7 +28,8 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { Sheet } from '@/components/Sheet.tsx'
 import { Splash } from '@/app/Splash.tsx'
 import { cn } from '@/lib/cn.ts'
-import { useIsDesktop } from '@/lib/useMediaQuery.ts'
+import { useAppHeight } from '@/lib/keyboard.ts'
+import { useIsDesktop, useMediaQuery } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useActivePanel } from '@/state/selectors.ts'
 import { Inspector } from './inspector/index.tsx'
@@ -38,7 +39,7 @@ import {
   DESKTOP_LIBRARY_WIDTH,
   DESKTOP_TIMELINE_HEIGHT,
   MEDIA_PANEL,
-  MOBILE_TIMELINE_VH,
+  timelineHeight,
 } from './layout.ts'
 import { ImportBar } from './ImportBar.tsx'
 import { MediaLibrary } from './media/MediaLibrary.tsx'
@@ -48,11 +49,11 @@ import { ROOT_PANEL } from './panels/panelIds.ts'
 import { panelDef } from './panels/registry.tsx'
 import { useProjectSession } from './session.ts'
 import { useEditorShortcuts } from './shortcuts.ts'
-import { Timeline } from './timeline/index.tsx'
+import { Timeline, useTimelineNeed } from './timeline/index.tsx'
 import { TopBar } from './TopBar.tsx'
 import { AutoEditResultBar } from './chat/AutoEditResult.tsx'
 import { ReelChat } from './chat/ReelChat.tsx'
-import { ShotStrip } from './chat/ShotStrip.tsx'
+import { SHOT_STRIP, ShotStrip } from './chat/ShotStrip.tsx'
 import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
 import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
@@ -101,9 +102,13 @@ function AiLayout({ desktop }: { desktop: boolean }) {
   useEffect(() => watchPanelSelection(), [])
   const panel = useActivePanel()
   const tool = panel !== ROOT_PANEL.chat && panelDef(panel) !== undefined
+  const vh = useAppHeight()
+  const landscape = useMediaQuery('(min-width: 640px) and (max-height: 540px)')
+  const [tray, setTray] = useState(false)
+  const open = tool || tray
   const chat = (
-    <div className={cn('flex min-h-0 flex-1 flex-col', tool && 'hidden')}>
-      <ReelChat />
+    <div className={cn('relative flex min-h-0 flex-1 flex-col', tool && 'hidden')}>
+      <ReelChat grow={!desktop && !landscape} onTray={setTray} />
     </div>
   )
   return (
@@ -111,7 +116,13 @@ function AiLayout({ desktop }: { desktop: boolean }) {
       className={cn('flex min-h-0 flex-1', !desktop && 'flex-col short-wide:flex-row')}
       data-testid="ai-mode"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas short-wide:pb-safe">
+      <div
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col bg-canvas short-wide:pb-safe',
+          // Short windows (a Safari tab): an open panel needs the shots' row more.
+          open && '[@media(max-height:800px)]:[&>[data-testid=shot-strip]]:hidden',
+        )}
+      >
         <PreviewArea className="min-h-0 flex-1" />
         <ShotStrip />
       </div>
@@ -127,16 +138,16 @@ function AiLayout({ desktop }: { desktop: boolean }) {
       ) : (
         <>
           {tool && (
-            <div className="shrink-0 bg-surface pb-safe short-wide:flex short-wide:w-1/2 short-wide:flex-col short-wide:justify-end short-wide:bg-transparent">
-              <DockedPanel key={panel} panel={panel!} />
+            <div className="shrink-0 bg-surface pb-safe short-wide:flex short-wide:w-[58%] short-wide:flex-col short-wide:justify-end short-wide:bg-transparent">
+              <DockedPanel key={panel} panel={panel!} rows={vh > 800 ? SHOT_STRIP : 0} />
             </div>
           )}
           <div
             className={cn(
-              // Leave a usable picture above the transport and shot strip on short phones.
-              // The list and tool trays can scroll independently.
-              'h-[calc(var(--rf-app-h,100dvh)*0.42)] max-h-[min(calc(var(--rf-app-h,100dvh)*0.62),max(208px,calc(var(--rf-app-h,100dvh)-275px)))] shrink-0 flex-col rounded-t-sheet border-t border-line bg-surface pt-3 pb-safe [@media(max-height:640px)]:pt-1 has-[[data-testid=chat-first-edit]]:h-auto has-[[data-testid=chat-tray]]:h-auto',
-              'short-wide:h-full short-wide:max-h-full short-wide:w-1/2 short-wide:rounded-none short-wide:border-l',
+              // As tall as what is in it: the field and the shortcuts, then the conversation,
+              // which scrolls once the picture would get too small (ReelChat).
+              'shrink-0 flex-col rounded-t-sheet bg-surface hairline-t',
+              'short-wide:h-full short-wide:max-h-full short-wide:w-[58%] short-wide:rounded-none short-wide:border-l short-wide:border-line short-wide:pb-safe',
               tool ? 'hidden' : 'flex',
             )}
           >
@@ -213,17 +224,18 @@ function MobileLayout() {
   // An open tool panel docks in the timeline's place (the timeline stays mounted, hidden, so
   // its zoom and scroll survive), and the preview keeps the rest of the screen.
   const docked = panelDef(panel) !== undefined
+  const need = useTimelineNeed()
   return (
     <div className="flex min-h-0 flex-1 flex-col short-wide:flex-row">
       {/* "Add media" lives in the timeline (the "+" on the main track) and the empty stage. */}
       <PreviewArea className="min-h-0 flex-1 short-wide:pb-safe" />
-      <div className="contents short-wide:flex short-wide:w-1/2 short-wide:flex-col short-wide:justify-end short-wide:border-l short-wide:border-line">
+      <div className="contents short-wide:flex short-wide:w-[58%] short-wide:flex-col short-wide:justify-end short-wide:border-l short-wide:border-line">
         <div
           className={cn(
-            'shrink-0 overflow-hidden border-t border-line bg-surface short-wide:flex-1',
+            'shrink-0 overflow-hidden border-t border-line bg-surface short-wide:h-auto! short-wide:flex-1',
             docked && 'hidden',
           )}
-          style={{ height: `calc(var(--rf-app-h, 100dvh) * ${MOBILE_TIMELINE_VH})` }}
+          style={{ height: timelineHeight(need) }}
           data-slot="timeline"
         >
           <Timeline />
@@ -231,7 +243,6 @@ function MobileLayout() {
         <div
           className={cn(
             'relative shrink-0 bg-surface pb-safe short-wide:max-h-full short-wide:overflow-y-auto',
-            !docked && 'hairline-t',
           )}
           data-slot="tools"
         >

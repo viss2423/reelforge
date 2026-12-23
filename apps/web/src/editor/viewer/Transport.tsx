@@ -138,7 +138,7 @@ function PlayButton({ onHold }: { onHold: () => void }) {
         editorStore.getState().togglePlaying()
       }}
       // The one solid control under the video: playback is always obvious.
-      className="pressable grid size-11 shrink-0 place-items-center rounded-full bg-fg text-canvas select-none [-webkit-touch-callout:none] hover:opacity-90"
+      className="pressable relative grid size-9 shrink-0 place-items-center rounded-full bg-fg before:absolute before:-inset-1 before:content-[''] lg:size-11 text-canvas select-none [-webkit-touch-callout:none] hover:opacity-90"
     >
       {playing ? (
         <Pause size={20} strokeWidth={1.5} fill="currentColor" />
@@ -206,7 +206,7 @@ export function Transport({
   return (
     <div
       className={cn(
-        'flex h-14 shrink-0 items-center gap-1 bg-surface px-2 @max-[340px]/stage:gap-0 @max-[340px]/stage:px-1 [@media(max-height:640px)]:h-12 sm:border-t sm:border-line',
+        'flex h-11 shrink-0 items-center gap-1 px-2 @max-[340px]/stage:gap-0 @max-[340px]/stage:px-1 lg:h-14 lg:border-t lg:border-line lg:bg-surface',
         className,
       )}
     >

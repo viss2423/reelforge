@@ -46,6 +46,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import { api } from '@/api/index.ts'
@@ -53,13 +54,15 @@ import { Button } from '@/components/Button.tsx'
 import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
+import { haptic } from '@/lib/haptics.ts'
+import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useLostClips } from '@/state/imports.ts'
 import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
-import { MEDIA_PANEL } from '../layout.ts'
+import { chatListHeight, MEDIA_PANEL } from '../layout.ts'
 import { pendingAutoEdit } from '../panels/ai/autoedit/session.ts'
 import { useImporting } from '../ImportBar.tsx'
-import { AutoEditCard, useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
+import { AutoEditCard, AutoEditRow, useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
 import { TaskStrip } from '../panels/ai/TaskStrip.tsx'
 import { useAnyAiRunning } from '../panels/ai/tasks.ts'
 import { requestAiTool } from '../panels/ai/pendingTool.ts'
@@ -76,6 +79,7 @@ import {
   undoTurn,
   useChat,
 } from './chat.ts'
+import { AutoEditSummary } from './AutoEditResult.tsx'
 import { MAX_MESSAGE } from './director.ts'
 import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
@@ -296,7 +300,16 @@ function Busy() {
 export const isUnedited = (p: Project): boolean => mainMediaClips(p).length > 0 && isUntouched(p)
 
 /** What the chat shows before the first message, by how far the reel is. */
-function Start({ project }: { project: Project | null }) {
+function Start({
+  project,
+  compact,
+  onOptions,
+}: {
+  project: Project | null
+  /** One row per state (phones): the picture needs the room. */
+  compact: boolean
+  onOptions: () => void
+}) {
   const running = useAnyAiRunning()
   const importing = useImporting(project?.id)
   const owed = useLostClips(project?.id) > 0
@@ -305,11 +318,11 @@ function Start({ project }: { project: Project | null }) {
   if (importing || (queued && (owed || isUnedited(project))))
     return (
       <li className="py-1" data-testid="chat-importing">
-        <p className="text-title">{queued ? 'Your reel is next' : 'Adding your clips'}</p>
+        <p className={compact ? 'text-headline' : 'text-title'}>{queued ? 'Your reel is next' : 'Adding your clips'}</p>
       </li>
     )
   if (!project || mainMediaClips(project).length === 0)
-    return (
+    return compact ? null : (
       <li className="flex flex-col items-start gap-3 py-1">
         <p className="text-title">Add photos or videos</p>
         <Button
@@ -325,7 +338,13 @@ function Start({ project }: { project: Project | null }) {
   if (isUnedited(project) && !running)
     return (
       <li className="py-1" data-testid="chat-first-edit">
-        <AutoEditCard />
+        {compact ? <AutoEditRow onOptions={onOptions} /> : <AutoEditCard />}
+      </li>
+    )
+  if (compact)
+    return (
+      <li className="empty:hidden [@media(max-height:800px)]:hidden">
+        <AutoEditSummary />
       </li>
     )
   return (
@@ -358,11 +377,11 @@ function Shortcut({
       aria-expanded={open}
       data-testid={`chat-tool-${label.toLowerCase().replaceAll(' ', '-')}`}
       className={cn(
-        'flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-md text-label font-medium transition-colors duration-100 disabled:opacity-50',
+        'flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg text-label font-medium transition-colors duration-100 disabled:opacity-50',
         open ? 'bg-surface-2 text-accent-text' : 'text-muted hover:bg-surface-2 hover:text-fg',
       )}
     >
-      <Icon size={17} strokeWidth={1.75} aria-hidden />
+      <Icon size={20} strokeWidth={1.75} aria-hidden />
       {label}
     </button>
   )
@@ -383,7 +402,7 @@ function TrayBox({
       role="group"
       aria-label={label}
       data-testid="chat-tray"
-      className="panels-enter relative mx-3 min-h-0 max-h-[calc(var(--rf-app-h,100dvh)*0.6)] overflow-y-auto overscroll-contain rounded-lg bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
+      className="panels-enter relative mx-3 min-h-0 max-h-[calc(var(--rf-app-h,100dvh)*0.6)] shrink-0 overflow-y-auto overscroll-contain rounded-2xl bg-surface-2 p-3 [&_[role=radiogroup]]:bg-surface-3"
     >
       <div className="mb-1 flex h-8 items-center justify-between">
         <h3 className="font-display text-headline">{label}</h3>
@@ -422,7 +441,75 @@ function LengthTray({ project, onApply }: { project: Project; onApply: (s: numbe
 
 const NO_MESSAGES: ChatMessage[] = []
 
-export function ReelChat() {
+const LIST_MAX = { low: undefined, fit: chatListHeight('fit'), high: chatListHeight('high') }
+const REACHES: readonly Reach[] = ['low', 'fit', 'high']
+/** Travel (px) that takes the conversation one step further up or down. */
+const STEP_PX = 48
+
+/**
+ * The bar above the conversation: drag it up to read more, down to put the conversation
+ * away, or tap it to go between the two. While a finger is on it the chat lies over the
+ * preview and the layout settles once on release, like the panels do (DockPanel).
+ */
+function useChatDrag(reach: Reach, setReach: (r: Reach) => void) {
+  const sheet = useRef<HTMLElement>(null)
+  const start = useRef<{ y: number; h: number; dy: number } | null>(null)
+  const [height, setHeight] = useState<number | null>(null)
+  const end = () => {
+    const s = start.current
+    start.current = null
+    setHeight(null)
+    const parent = sheet.current?.parentElement
+    if (parent) parent.style.minHeight = ''
+    if (!s) return
+    const at = REACHES.indexOf(reach)
+    if (Math.abs(s.dy) < 4) return setReach(reach === 'fit' ? 'high' : 'fit')
+    if (Math.abs(s.dy) < STEP_PX / 2) return
+    const steps = s.dy < -3 * STEP_PX || s.dy > 3 * STEP_PX ? 2 : 1
+    const next = REACHES[Math.max(0, Math.min(2, at - Math.sign(s.dy) * steps))]!
+    if (next !== reach) {
+      haptic(6)
+      setReach(next)
+    }
+  }
+  const handle = {
+    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+      const el = sheet.current
+      if (e.button !== 0 || !el) return
+      e.currentTarget.setPointerCapture(e.pointerId)
+      start.current = { y: e.clientY, h: el.offsetHeight, dy: 0 }
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
+      const s = start.current
+      const el = sheet.current
+      if (!s || !el) return
+      s.dy = e.clientY - s.y
+      // The room it had stays taken, so the preview keeps its size until the end.
+      if (el.parentElement) el.parentElement.style.minHeight = `${s.h}px`
+      setHeight(Math.max(STEP_PX * 2, Math.min(s.h - s.dy, innerHeight * 0.75)))
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+  }
+  return {
+    handle,
+    sheet,
+    dragging: height !== null,
+    sheetStyle: height === null ? undefined : { height },
+  }
+}
+
+/** How much of the conversation shows (phones): none, as fits the picture, most of it. */
+type Reach = 'low' | 'fit' | 'high'
+
+export function ReelChat({
+  grow = false,
+  onTray,
+}: {
+  /** Takes the height of what is in it, up to what the picture leaves (AI mode on phones). */
+  grow?: boolean
+  onTray?: (open: boolean) => void
+}) {
   const project = useEditor((s) => s.project)
   const assets = useEditor((s) => s.assets)
   const selected = useSelectedClip()
@@ -443,7 +530,14 @@ export function ReelChat() {
   })
   const list = useRef<HTMLUListElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const [tray, setTray] = useState<Tray | null>(null)
+  const [tray, setTrayState] = useState<Tray | null>(null)
+  const setTray = (t: Tray | null) => {
+    setTrayState(t)
+    onTray?.(t !== null)
+  }
+  const phone = !useIsDesktop()
+  const [reach, setReach] = useState<Reach>('fit')
+  const { handle, dragging, sheetStyle, sheet } = useChatDrag(reach, setReach)
   const media = useEditor((x) => (x.project ? mainMediaClips(x.project).length : 0))
   const hasCaptions = (project?.captions?.words.length ?? 0) > 0
   const fresh = messages.length === 0
@@ -494,6 +588,8 @@ export function ReelChat() {
     if (document.documentElement.hasAttribute('data-keyboard')) input.current?.blur()
     setQ('')
     setTray(null)
+    // The answer should be seen, however far the conversation was put away.
+    if (reach === 'low') setReach('fit')
     void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
   }
   const chip = (c: ChatChip) => {
@@ -526,31 +622,54 @@ export function ReelChat() {
     setTray(null)
     editorStore.getState().setActivePanel(panel)
   }
-  const toggle = (t: Tray) => setTray((now) => (now === t ? null : t))
+  const toggle = (t: Tray) => setTray(tray === t ? null : t)
+  const talking = grow && (!fresh || busy) && !tray
 
   return (
     <section
+      ref={sheet}
       aria-label="Reel chat"
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      className={cn(
+        'flex min-h-0 min-w-0 flex-1 flex-col',
+        grow && 'rounded-t-sheet bg-surface pb-safe',
+        dragging && 'absolute inset-x-0 bottom-0 z-30 hairline-t',
+      )}
+      style={sheetStyle}
       data-testid="reel-chat"
     >
+      {talking && (
+        <div
+          {...handle}
+          data-testid="chat-handle"
+          className="relative h-4 shrink-0 cursor-grab touch-none select-none before:absolute before:inset-x-0 before:-top-3 before:-bottom-4 before:z-10 before:mx-auto before:w-40 before:content-[''] active:cursor-grabbing"
+        >
+          <span aria-hidden className="mx-auto mt-2 block h-1 w-9 rounded-full bg-line-strong" />
+        </div>
+      )}
       <ul
         ref={list}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-3',
+          'flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-4 empty:hidden',
+          grow && !dragging ? 'shrink' : 'flex-1',
+          grow && fresh && !busy ? 'gap-2 pt-3' : 'pt-1 pb-3',
           tray && 'max-lg:hidden',
+          talking && !dragging && reach === 'low' && 'hidden',
         )}
+        style={talking && !dragging ? { maxHeight: LIST_MAX[reach] } : undefined}
         aria-live="polite"
       >
-        {fresh && status !== 'loading' && <Start project={project} />}
+        {fresh && status !== 'loading' && (
+          <Start project={project} compact={phone} onOptions={() => setTray('auto')} />
+        )}
         {fresh && status !== 'loading' && media > 0 && project && !isUnedited(project) && (
-          <li>
+          <li className="min-w-0">
             <Chips
               chips={suggestions.slice(0, 4)}
               onChip={chip}
               disabled={busy}
               testId="chat-suggestion"
-              rows
+              rows={!phone}
+              className={phone ? 'no-scrollbar -mx-4 overflow-x-auto px-4' : undefined}
               label="Suggestions"
             />
           </li>
@@ -568,7 +687,12 @@ export function ReelChat() {
         ))}
         <Busy />
       </ul>
-      <div className="flex max-h-full shrink-0 flex-col gap-1.5 overflow-y-auto border-t border-line pt-1.5 pb-2">
+      <div
+        className={cn(
+          'flex max-h-full shrink-0 flex-col gap-1 overflow-y-auto pt-1',
+          grow ? 'pb-1' : 'border-t border-line pb-2',
+        )}
+      >
         <TaskStrip className="px-3" />
         {tray === 'auto' && project && (
           <TrayBox label="Auto edit" onClose={() => setTray(null)}>
@@ -591,7 +715,9 @@ export function ReelChat() {
             label="Suggestions"
           />
         )}
-        <div role="group" aria-label="Shortcuts" className="grid shrink-0 grid-cols-5 gap-0.5 px-2">
+        <div role="group" aria-label="Shortcuts"
+          className="grid shrink-0 grid-cols-5 px-2 keyboard:hidden"
+        >
           <Shortcut
             icon={Clapperboard}
             label="Auto edit"
@@ -621,7 +747,11 @@ export function ReelChat() {
         </div>
         <form
           onSubmit={submit}
-          className="mx-2 flex shrink-0 items-end gap-1 rounded-lg border border-line-strong bg-canvas p-1 transition-colors duration-100 focus-within:border-accent-text"
+          className={cn(
+            'mx-3 flex shrink-0 items-end rounded-[24px] border border-line-strong bg-canvas transition-colors duration-100 focus-within:border-fg lg:mx-2 lg:rounded-lg',
+            // A tray's own buttons are the answer while it is open.
+            tray && 'max-lg:hidden',
+          )}
         >
           <button
             type="button"
@@ -629,7 +759,7 @@ export function ReelChat() {
             title="Add photos or videos"
             onClick={() => openPanel(MEDIA_PANEL)}
             data-testid="chat-add"
-            className="grid size-11 shrink-0 place-items-center rounded-md text-fg transition-colors duration-100 hover:bg-surface-3"
+            className="grid size-11 shrink-0 place-items-center rounded-full text-fg transition-colors duration-100 hover:bg-surface-3 lg:rounded-md"
           >
             <Plus size={22} strokeWidth={2} aria-hidden />
           </button>
@@ -660,7 +790,7 @@ export function ReelChat() {
               aria-label="Stop"
               title="Stop"
               data-testid="chat-stop"
-              className="grid size-11 shrink-0 place-items-center rounded-md bg-surface-3 text-fg transition-colors duration-100 hover:bg-line-strong"
+              className="relative m-1 grid size-9 shrink-0 place-items-center rounded-full bg-surface-3 text-fg transition-colors duration-100 before:absolute before:-inset-1 before:content-[''] hover:bg-line-strong lg:rounded-md"
             >
               <Square size={14} fill="currentColor" aria-hidden />
             </button>
@@ -671,7 +801,7 @@ export function ReelChat() {
               title="Send"
               disabled={busy || q.trim() === ''}
               data-testid="chat-send"
-              className="grid size-11 shrink-0 place-items-center rounded-md bg-accent text-accent-fg transition-colors duration-100 hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
+              className="relative m-1 grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-colors duration-100 before:absolute before:-inset-1 before:content-[''] hover:bg-accent-hover disabled:bg-surface-3 disabled:text-muted lg:rounded-md"
             >
               <ArrowUp size={20} strokeWidth={2.25} aria-hidden />
             </button>

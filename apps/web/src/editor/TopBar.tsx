@@ -16,6 +16,8 @@ import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 
 import { cn } from '@/lib/cn.ts'
+import { useIsPhone } from '@/lib/useMediaQuery.ts'
+import { AutoEditResultTools } from './chat/AutoEditResult.tsx'
 import { formatEta } from '@/lib/format.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useSyncInfo } from '@/state/selectors.ts'
@@ -71,7 +73,7 @@ function ModeSwitch() {
         editorStore.getState().setActiveTool(null)
         setEditorMode(m)
       }}
-      className="w-24 shrink-0 min-[380px]:w-28"
+      className="w-24 shrink-0 min-[430px]:w-28"
     />
   )
 }
@@ -229,10 +231,11 @@ export function TopBar() {
     s().setPlaying(false)
     setExportOpen(true)
   }
+  const phone = useIsPhone()
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-13 shrink-0 items-center border-b border-line bg-surface pr-2 min-[380px]:gap-0.5 min-[380px]:pr-3 sm:h-14 sm:gap-1 sm:pl-2 lg:pr-4">
+    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 sm:border-b sm:border-line sm:bg-surface lg:h-14 lg:pr-4">
       <IconButton
         label="Back to projects"
         icon={<ChevronLeft size={24} strokeWidth={1.75} />}
@@ -249,6 +252,7 @@ export function TopBar() {
         </span>
         <SyncBadge />
       </div>
+      {phone && <AutoEditResultTools />}
       <Activity />
       <div ref={setStageActionsSlot} className="contents" />
       <button

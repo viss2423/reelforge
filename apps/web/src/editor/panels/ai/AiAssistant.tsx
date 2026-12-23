@@ -4,7 +4,7 @@
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
 import { spokenLanguage } from '@reelforge/core'
-import { ClipboardCopy, Info, Plus, Shuffle } from 'lucide-react'
+import { ClipboardCopy, Info, Plus, Shuffle, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useSystem } from '@/api/queries.ts'
@@ -116,13 +116,74 @@ function TrendingSoundCard() {
   )
 }
 
-/** Auto edit, in the chat: length, style and one button. */
-export function AutoEditCard({ onStart }: { onStart?: () => void }) {
+/** One row on phones: what Auto edit will do (tap to change it), and the button that does it. */
+export function AutoEditRow({ onOptions }: { onOptions: () => void }) {
+  const { seconds, vibe } = autoEditChoice
+  return (
+    <section aria-label="Auto edit" className="flex gap-2">
+      <Button
+        className="shrink-0 rounded-lg! px-3! text-small"
+        icon={<SlidersHorizontal size={16} aria-hidden />}
+        aria-label={`Length and style: ${seconds} s, ${vibeById(vibe).label}`}
+        onClick={onOptions}
+        data-testid="autoedit-options"
+      >
+        {seconds} s · {vibeById(vibe).label}
+      </Button>
+      <StartButton target={seconds} vibe={vibe} className="flex-1 rounded-lg!" />
+    </section>
+  )
+}
+
+/** Runs Auto edit with these choices and remembers them. */
+function StartButton({
+  target,
+  vibe,
+  onStart,
+  className,
+  size = 'md',
+}: {
+  target: number
+  vibe: string
+  onStart?: (() => void) | undefined
+  className?: string
+  size?: 'md' | 'lg'
+}) {
   const packs = usePacksData()
   const llm = useLlmInstalled()
   const cleanVoice = useCleanVoiceInstalled()
   const language = useEditor((s) => spokenLanguage(s.project))
   const running = useAiTask('autoedit')?.status === 'running'
+  return (
+    <Button
+      variant="primary"
+      size={size}
+      className={className}
+      data-autoedit-start
+      loading={running}
+      onClick={() => {
+        autoEditChoice.seconds = target
+        autoEditChoice.vibe = vibe
+        onStart?.()
+        startAutoEdit({
+          target,
+          vibe,
+          language,
+          llm: llm === true,
+          // Talking footage gets studio-clean speech when the host has the model.
+          ...(cleanVoice ? { cleanVoice: true } : {}),
+          ...(packs ? { packs } : {}),
+        })
+      }}
+    >
+      Edit my reel
+    </Button>
+  )
+}
+
+/** Auto edit, in the chat: length, style and one button. */
+export function AutoEditCard({ onStart }: { onStart?: () => void }) {
+  const llm = useLlmInstalled()
   const [target, setTarget] = useState(autoEditChoice.seconds)
   const [vibe, setVibe] = useState<string>(autoEditChoice.vibe)
   useEffect(() => {
@@ -134,32 +195,29 @@ export function AutoEditCard({ onStart }: { onStart?: () => void }) {
       aria-label="Auto edit"
       className="flex flex-col gap-3 [@media(max-height:640px)]:gap-1"
     >
-      <LengthPicker value={target} onChange={setTarget} />
-      <Chips label="Style" options={VIBE_OPTIONS} value={vibe} onChange={setVibe} />
-      <Button
-        variant="primary"
-        size="lg"
-        className="[@media(max-height:640px)]:h-11"
-        block
-        data-autoedit-start
-        loading={running}
-        onClick={() => {
-          autoEditChoice.seconds = target
-          autoEditChoice.vibe = vibe
-          onStart?.()
-          startAutoEdit({
-            target,
-            vibe,
-            language,
-            llm: llm === true,
-            // Talking footage gets studio-clean speech when the host has the model.
-            ...(cleanVoice ? { cleanVoice: true } : {}),
-            ...(packs ? { packs } : {}),
-          })
+      <LengthPicker
+        value={target}
+        onChange={(n) => {
+          setTarget(n)
+          autoEditChoice.seconds = n
         }}
-      >
-        Edit my reel
-      </Button>
+      />
+      <Chips
+        label="Style"
+        options={VIBE_OPTIONS}
+        value={vibe}
+        onChange={(v) => {
+          setVibe(v)
+          autoEditChoice.vibe = v
+        }}
+      />
+      <StartButton
+        target={target}
+        vibe={vibe}
+        onStart={onStart}
+        size="lg"
+        className="w-full max-lg:h-12"
+      />
       <Variants />
       {hasSession && (
         <div className="flex flex-wrap gap-2" data-testid="autoedit-followups">
