@@ -51,6 +51,26 @@ interface Instances {
 
 const shared = new Map<string, Instances>()
 
+/**
+ * How long background work leaves the model alone after a chat answer. Taking it over between
+ * two messages makes the next one wait for a new load and for all its instructions again.
+ */
+export const CONVERSATION_MS = 2 * 60_000
+
+const wait = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer)
+      reject(signal!.reason as Error)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop)
+      resolve()
+    }, ms)
+    if (signal?.aborted) stop()
+    else signal?.addEventListener('abort', stop, { once: true })
+  })
+
 /** Before `self` loads, drop `other` (the other big instance) if nothing is using it. */
 const yieldTo = (self: ManagedLlm, other: ManagedLlm): ManagedLlm => ({
   ...self,
@@ -74,18 +94,33 @@ const yieldTo = (self: ManagedLlm, other: ManagedLlm): ManagedLlm => ({
 export const pairInstances = (
   main: ManagedLlm,
   batch: ManagedLlm,
+  quiet = CONVERSATION_MS,
 ): { main: ManagedLlm; batch: ManagedLlm } => {
   const mainFirst = yieldTo(main, batch)
+  const batchLater = yieldTo(batch, main)
+  let last = -Infinity
+  const used = <T>(r: Promise<T>): Promise<T> => {
+    last = Date.now()
+    return r.finally(() => (last = Date.now()))
+  }
   return {
     main: {
       ...mainFirst,
       complete: (req) =>
         batch.busy() && !main.busy()
           ? batch.complete({ ...req, urgent: true })
-          : mainFirst.complete(req),
-      warm: (signal) => (batch.busy() ? Promise.resolve(false) : mainFirst.warm(signal)),
+          : used(mainFirst.complete(req)),
+      warm: (signal) => (batch.busy() ? Promise.resolve(false) : used(mainFirst.warm(signal))),
     },
-    batch: yieldTo(batch, main),
+    batch: {
+      ...batchLater,
+      complete: async (req) => {
+        // (Already loaded: nothing is taken from the chat.)
+        for (let left; !batch.busy() && (left = last + quiet - Date.now()) > 0;)
+          await wait(left, req.signal)
+        return batchLater.complete(req)
+      },
+    },
   }
 }
 
