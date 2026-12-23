@@ -64,7 +64,14 @@ export class RateGate {
     const at = Math.max(now, this.#next)
     this.#next = at + this.#minIntervalMs
     const wait = at - now
-    if (wait > 0) await abortableDelay(wait, signal)
+    if (wait <= 0) return
+    try {
+      await abortableDelay(wait, signal)
+    } catch (err) {
+      // Not used after all: a search typed on past must not make the next one wait.
+      if (this.#next === at + this.#minIntervalMs) this.#next = at
+      throw err
+    }
   }
 
   coolDown(ms: number): void {

@@ -31,6 +31,7 @@ import {
 import type { DataPaths, JobDefinition, Logger, Store, Toolchain } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { MusicLibrary, type TrackAnalysis } from './library.ts'
+import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
 import type { FetchLike } from './net.ts'
 import { dedupeTracks, rankTracks } from './rank.ts'
 import { freshness } from './sources/catalogue.ts'
@@ -39,7 +40,7 @@ import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenverseSource } from './sources/openverse.ts'
 import { MusicMood } from '@reelforge/core'
-import { MOODS, type MusicSource, type SourceQuery, tokens } from './types.ts'
+import { MOODS, type MusicSource, related, type SourceQuery, tokens } from './types.ts'
 
 export { MusicLibrary } from './library.ts'
 export type { MusicSource, SourceTrack } from './types.ts'
@@ -55,6 +56,8 @@ export interface MusicServiceOptions {
   fetch?: FetchLike
   maxCacheBytes?: number
   now?: () => number
+  /** The neural beat model, where it is installed (beats of stocked and imported songs). */
+  beatModel?: () => NeuralBeatModel | undefined
   /** Today's trending sounds (from the trend engine), best first; [] when unknown. */
   trendSounds?: () => readonly TrendSoundProfile[]
   /** How many reels use each track id already. */
@@ -71,6 +74,9 @@ const ANALYZE_MAX_MS = 45_000
 /** Songs of each mood `stock` keeps ready, and the reel length they must cover. */
 const STOCK_PER_MOOD = 6
 const STOCK_REEL = 30_000_000
+/** Songs a `stock` run gives better beats, and how long an import waits for them. */
+const REFINE_PER_RUN = 24
+const REFINE_WAIT_MS = 1_500
 
 /** What import needs from the host (a JobContext or the HTTP deps both fit). */
 export interface ImportContext {
@@ -135,6 +141,7 @@ export class MusicService {
       ...f,
       ...(opts.maxCacheBytes !== undefined ? { maxCacheBytes: opts.maxCacheBytes } : {}),
       ...(opts.now ? { now: opts.now } : {}),
+      ...(opts.beatModel ? { beatModel: opts.beatModel } : {}),
     })
   }
 
@@ -187,6 +194,19 @@ export class MusicService {
       })
     // Nothing asked for: what came out last, the most played of it first.
     else wire = newestFirst(wire, this.#now())
+    // Words that were typed decide before the mood does: "sitar" in Romantic is a sitar.
+    const typed = tokens(q.q)
+    if (typed.length) {
+      const near = related(typed)
+      const fit = new Map(
+        wire.map((t) => {
+          const hay = new Set([t.title, t.artist, ...t.tags, ...t.genres].flatMap((x) => tokens(x)))
+          const hit = typed.filter((w) => hay.has(w)).length
+          return [t.id, hit || (near.some((w) => hay.has(w)) ? 0.5 : 0)]
+        }),
+      )
+      wire = wire.toSorted((a, b) => fit.get(b.id)! - fit.get(a.id)!)
+    }
     return { tracks: wire.slice(0, q.limit), warnings }
   }
 
@@ -455,7 +475,40 @@ export class MusicService {
         this.#log?.warn({ err }, 'could not save music refresh times'),
       )
     }
+    await this.#refineStock(signal)
     return added
+  }
+
+  /** Beats good enough to cut to for the songs on the host, before one is asked for. */
+  async #refineStock(signal?: AbortSignal): Promise<void> {
+    let left = REFINE_PER_RUN
+    for (const t of await this.library.toWire(await this.library.searchCached([]))) {
+      if (left <= 0) return
+      signal?.throwIfAborted()
+      if (!t.analyzed || (await this.library.refined(t.id))) continue
+      await this.library.refine(t.id, signal)
+      left--
+    }
+  }
+
+  /**
+   * The best beats there are without keeping the creator waiting: the neural pass gets a
+   * moment, and when it needs longer it is there for the next reel with this song.
+   */
+  async #beatsFor(id: string, signal?: AbortSignal): Promise<TrackAnalysis> {
+    const now = await this.library.analyze(id, signal)
+    if (await this.library.refined(id)) return now
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        this.library.refine(id),
+        new Promise<TrackAnalysis>((done) => {
+          timer = setTimeout(done, REFINE_WAIT_MS, now)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async #section(id: string, length: number) {
@@ -478,7 +531,7 @@ export class MusicService {
   ): Promise<MusicImportResult> {
     const track = await this.library.get(trackId)
     if (!track) throw new Error(`unknown track ${trackId} — search again`)
-    const analysis = await this.library.analyze(trackId, opts.signal)
+    const analysis = await this.#beatsFor(trackId, opts.signal)
     const file = await this.library.ensureAudio(trackId, opts.signal)
     const ext = path.extname(file).toLowerCase() || '.mp3'
     const section = MusicLibrary.section(analysis, opts.length ?? 30_000_000)
@@ -553,7 +606,12 @@ export const musicServiceFor = (
 ): MusicService => {
   let s = services.get(paths.root)
   if (!s) {
-    s = new MusicService({ ...defaults, dir: path.join(paths.root, 'music'), ffmpeg: tools.ffmpeg })
+    s = new MusicService({
+      beatModel: () => findBeatModel(paths),
+      ...defaults,
+      dir: path.join(paths.root, 'music'),
+      ffmpeg: tools.ffmpeg,
+    })
     services.set(paths.root, s)
   }
   return s
