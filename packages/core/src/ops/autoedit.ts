@@ -963,7 +963,7 @@ function withHeads(
     (n, c) => n + (out.has(c.id) ? (out.get(c.id)! - c.in) / c.speed : Infinity),
     0,
   )
-  return room >= target * 1.05 ? out : limits
+  return room >= target * 1.02 ? out : limits
 }
 
 function planCreative(
