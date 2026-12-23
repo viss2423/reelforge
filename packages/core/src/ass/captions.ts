@@ -18,7 +18,8 @@
  *
  * Keywords (word.emphasis with emphasizeKeywords) use keywordColor when not active. An
  * optional box behind the active word (activeBackgroundColor) and the base background box
- * share the `box` pass. Emojis are appended after their word (libass renders monochrome).
+ * share the `box` pass; with rounded corners they are drawings (plate.ts). Emojis are appended
+ * after their word (libass renders monochrome).
  */
 import type { Captions, CaptionStyle, Us, Word } from '../schema.ts'
 import { alphaTags, bandClip, scaledPassTags, type EventSink } from './events.ts'
@@ -30,6 +31,7 @@ import {
   measureText,
   type CaptionPage,
 } from './layout.ts'
+import { exactWidth, PLATE_SCALE, platePath, type PlateLine } from './plate.ts'
 import {
   PASS_LAYER,
   hasBox,
@@ -56,6 +58,15 @@ const BOUNCE_STEPS: ReadonlyArray<readonly [number, number]> = [
   [240, 1.04],
   [300, 1],
 ]
+
+/** Tags scaling an element through `steps`, as multiples of `target` percent. */
+function scaleSteps(steps: ReadonlyArray<readonly [number, number]>, target: number): string {
+  const at = (k: number): string => num(target * steps[k]![1])
+  let tags = `\\fscx${at(0)}\\fscy${at(0)}`
+  for (let k = 1; k < steps.length; k++)
+    tags += `\\t(${steps[k - 1]![0]},${steps[k]![0]},\\fscx${at(k)}\\fscy${at(k)})`
+  return tags
+}
 
 const HIDDEN: PassAlphas = { fill: 0, outline: 0, shadow: 0 }
 
@@ -183,11 +194,7 @@ class LineWriter {
           ? BOUNCE_STEPS
           : undefined
     if (steps) {
-      tags += `\\fscx${num(target * steps[0]![1])}\\fscy${num(target * steps[0]![1])}`
-      for (let k = 1; k < steps.length; k++) {
-        const s = num(target * steps[k]![1])
-        tags += `\\t(${steps[k - 1]![0]},${steps[k]![0]},\\fscx${s}\\fscy${s})`
-      }
+      tags += scaleSteps(steps, target)
       this.scale = ''
     } else if (num(target) !== this.scale) {
       tags += `\\fscx${num(target)}\\fscy${num(target)}`
@@ -220,6 +227,75 @@ class LineWriter {
   }
 }
 
+interface PlateBoxes {
+  style: CaptionStyle
+  /** Width of a space, and of each caption word (undefined = unknown), at scale 1. */
+  space: number
+  widths: readonly (number | undefined)[]
+  lineHeight: number
+  /** Which boxes the style has: around the visible words, around the active one. */
+  base: boolean
+  active: boolean
+}
+
+/** Rounded boxes of one interval of a page whose word widths are all known. */
+function plates(
+  o: PlateBoxes,
+  page: CaptionPage,
+  active: number,
+  anchorX: number,
+): Array<{ color: string; text: string }> {
+  const { style, space } = o
+  const { base } = style
+  const pad = base.backgroundPadding
+  const rows: PlateLine[] = []
+  let word: PlateLine | undefined
+  let k = 0
+  page.lines.forEach((line, li) => {
+    const cy = style.y + (li - (page.lines.length - 1) / 2) * o.lineHeight
+    const cells = line.map((wi, n) => {
+      const st = stateOf(style.mode, k++, active)
+      const scale = st.active ? style.activeScale : 1
+      const gap = n === line.length - 1 ? 0 : space * scale
+      return { st, scale, gap, w: o.widths[wi]! * scale }
+    })
+    const total = cells.reduce((sum, c) => sum + c.w + c.gap, 0)
+    let x = anchorX - (base.align === 'left' ? 0 : base.align === 'right' ? total : total / 2)
+    let row: PlateLine | undefined
+    for (const c of cells) {
+      if (c.st.visible) {
+        const x1 = x + c.w - base.letterSpacing * c.scale + pad
+        row ??= {
+          x0: x - pad,
+          x1,
+          y0: cy - base.fontSize / 2 - pad,
+          y1: cy + base.fontSize / 2 + pad,
+        }
+        row.x1 = x1
+        if (c.st.active) {
+          const h = (base.fontSize * c.scale) / 2 + pad
+          word = { x0: x - pad, x1, y0: cy - h, y1: cy + h }
+        }
+      }
+      x += c.w + c.gap
+    }
+    if (row) rows.push(row)
+  })
+  const draw = (lines: PlateLine[], tags = ''): string => {
+    const p = platePath(lines, base.backgroundRadius)
+    return `{\\q2\\pos(${num(p.cx)},${num(p.cy)})${tags}\\p${PLATE_SCALE}}${p.path}`
+  }
+  const out: Array<{ color: string; text: string }> = []
+  if (o.base && rows.length > 0) out.push({ color: base.backgroundColor!, text: draw(rows) })
+  if (o.active && word) {
+    const steps =
+      style.mode === 'pop' ? POP_STEPS : style.mode === 'bounce' ? BOUNCE_STEPS : undefined
+    const tags = steps ? scaleSteps(steps, 100) : ''
+    out.push({ color: style.activeBackgroundColor!, text: draw([word], tags) })
+  }
+  return out
+}
+
 /** Emit all caption events on `layerBase`..`layerBase+2`. */
 export function emitCaptions(
   captions: Captions,
@@ -237,13 +313,24 @@ export function emitCaptions(
   const activeBox =
     style.activeBackgroundColor !== undefined && parseHex(style.activeBackgroundColor).a > 0
   const passes: Pass[] = []
-  if (hasBox(base) || activeBox) passes.push('box')
+  const boxed = hasBox(base) || activeBox
   if (hasSoftShadow(base)) passes.push('shadow')
   passes.push('main')
   const hardShadow = hasHardShadow(base)
   const font = fontSpec(base)
   const lineHeight = base.fontSize * base.lineHeight
   const texts = words.map((w) => captionWordText(w, base.uppercase))
+  const space = exactWidth(' ', base) ?? 0
+  const pageBoxes: PlateBoxes = {
+    style,
+    space,
+    widths: texts.map((t) =>
+      boxed && base.backgroundRadius > 0 ? exactWidth(t, base) : undefined,
+    ),
+    lineHeight,
+    base: hasBox(base),
+    active: activeBox,
+  }
 
   for (const page of pages) {
     const flat = page.lines.flat()
@@ -254,12 +341,26 @@ export function emitCaptions(
     const blockWidth = Math.min(base.maxWidth, Math.max(...widths))
     const hx = base.align === 'left' ? -blockWidth / 2 : base.align === 'right' ? blockWidth / 2 : 0
 
+    const rounded = boxed && flat.every((wi) => pageBoxes.widths[wi] !== undefined)
+    const pagePasses: Pass[] = boxed && !rounded ? ['box', ...passes] : passes
+
     for (const iv of intervals(page, words, style.mode)) {
       const start = toCs(iv.start)
       const end = toCs(iv.end)
       if (end <= start) continue
       const startMs = start * 10
-      for (const pass of passes) {
+      if (rounded) {
+        for (const box of plates(pageBoxes, page, iv.active, CANVAS_CENTER_X + hx)) {
+          sink.push({
+            layer: layerBase + PASS_LAYER.box,
+            start,
+            end,
+            style: styles.plate(base, box.color),
+            text: box.text,
+          })
+        }
+      }
+      for (const pass of pagePasses) {
         const ox = pass === 'shadow' ? base.shadowX : 0
         const oy = pass === 'shadow' ? base.shadowY : 0
         const styleName = styles.get(base, pass)
