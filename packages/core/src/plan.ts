@@ -312,6 +312,15 @@ const ABOUT_ORDER =
 const NAMES_A_SHOT =
   /\b(?:first|second|last|1st)\s+(?:(?:and|\d+(?:st|nd|rd|th)?|one|two|three|few)\s+)*(?:photos?|pics?|pictures?|images?|clips?|videos?|shots?|ones?)\b|\b\d+(?:\.\d+)?\s*second\b/gi
 
+/** "The first two half a second, the others can stay" planned with a length for the others too. */
+const othersStay = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const own = steps.filter((s) => s.do === 'clip_length')
+  const stay =
+    /\b(?:others?|rest)\b(?: \w+){0,3} (?:stay|remain|keep|as (?:they|it))\b|\b(?:keep|leave) the (?:others?|rest)\b(?! \w* ?\d)/i
+  if (own.length < 2 || !stay.test(request)) return [...steps]
+  return steps.filter((s) => s.do !== 'clip_length' || s === own[0])
+}
+
 /**
  * "Drop one of the first two and give the last photo 3 seconds" planned with the last photo
  * moved to the front as well: shots stay where they are unless the request is about order.
@@ -352,7 +361,7 @@ export function planIntents(
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
   fixed = nothingLostUnasked(fixed, request)
   fixed = sizeAsSaid(nothingWrittenUnasked(fixed, request), request)
-  fixed = equalSharesOfTotal(orderKeptUnasked(fixed, request))
+  fixed = equalSharesOfTotal(othersStay(orderKeptUnasked(fixed, request), request))
   fixed = totalsAreLengths(fixed, request, now.seconds)
   fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
