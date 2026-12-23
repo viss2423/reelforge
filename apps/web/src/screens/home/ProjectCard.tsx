@@ -44,7 +44,7 @@ export function ProjectCard({
     >
       <Link
         onClick={(e) => {
-          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) prepare()
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) prepare(project.id)
         }}
         to={`/p/${project.id}`}
         className={cn(
