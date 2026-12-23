@@ -8,6 +8,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 import { api, events } from '@/api/index.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isAbortError } from '@/lib/backoff.ts'
+import { PHONE_QUERY } from '@/lib/useMediaQuery.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { describeError } from '../model/commands.ts'
 import type { FlowContext } from './flows.ts'
@@ -134,6 +135,8 @@ export const createAiTasks = (deps: { store: EditorStoreApi; jobs: JobDeps }): A
         toast(outcome.message, {
           tone: 'success',
           ...(outcome.undoable === false ? {} : { action: undoAction() }),
+          // On a phone it lies over the picture it talks about; Undo stays under the picture.
+          ...(matchMedia(PHONE_QUERY).matches && { duration: 2000 }),
         })
       },
       (err: unknown) => {
