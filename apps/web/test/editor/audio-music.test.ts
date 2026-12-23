@@ -23,6 +23,26 @@ describe('addAudio', () => {
     expect(audio.map((c) => [c.start, c.duration])).toEqual([[0, sec(5)]])
   })
 
+  it('another song takes the place of the first, a short sound plays over it', () => {
+    const music = () =>
+      editorStore
+        .getState()
+        .project!.tracks.flatMap((t) => t.clips)
+        .filter((c) => c.type === 'audio')
+        .map((c) => [c.assetId, c.start, c.duration])
+    const next = { ...song, id: 'next' }
+    const ding = { ...song, id: 'ding', duration: sec(1) }
+    editorStore.getState().load(makeProject(), [song, next, ding])
+    addAudio(song, 0, 'music')
+    addAudio(next, sec(2), 'music')
+    expect(music()).toEqual([['next', 0, sec(5)]])
+    addAudio(ding, sec(2), 'music')
+    expect(music().map((c) => c[0])).toEqual(expect.arrayContaining(['next', 'ding']))
+    editorStore.getState().undo()
+    editorStore.getState().undo()
+    expect(music()).toEqual([['song', 0, sec(5)]])
+  })
+
   it('a voiceover keeps its length', () => {
     editorStore.getState().load(makeProject(), [song])
     addAudio(song, 0, 'voiceover')

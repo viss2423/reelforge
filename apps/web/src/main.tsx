@@ -6,10 +6,12 @@ import { App } from '@/app/App.tsx'
 import { recordServiceWorkerError } from '@/app/serviceWorker.ts'
 import { applyTheme, watchSystemTheme } from '@/app/theme.ts'
 import { offerUpdate, setUpdateChecker, UPDATE_CHECK_MS, watchFilePickers } from '@/app/updates.ts'
+import { watchImports } from '@/state/imports.ts'
 import './styles.css'
 
 applyTheme()
 watchSystemTheme()
+watchImports()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('#root missing')

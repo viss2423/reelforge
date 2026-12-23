@@ -9,9 +9,17 @@ import { api, deviceId, events } from '@/api/index.ts'
 import { qk, useAssets } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { editorStore } from '@/state/editorStore.ts'
+import { resumeImport } from '@/state/imports.ts'
 import { createProjectSync, type ProjectSync, type SyncNotice } from '@/state/sync.ts'
 
 let current: ProjectSync | null = null
+
+const placedAssets = (project: Project | null): Set<string> =>
+  new Set(
+    project?.tracks.flatMap((t) =>
+      t.clips.flatMap((c) => ('assetId' in c && c.assetId ? [c.assetId] : [])),
+    ),
+  )
 
 /**
  * Makes sure the host has every local edit (e.g. before exporting or running an AI job on
@@ -66,7 +74,18 @@ export const useProjectSession = (projectId: string): SessionState => {
       },
     })
     current = sync
-    void sync.recoverDraft()
+    // With the unsaved edits back, clips of an import that was cut short go in as well.
+    void sync
+      .recoverDraft()
+      .catch(() => false)
+      .then(() => {
+        if (editorStore.getState().sessionToken !== sessionToken) return
+        return resumeImport(
+          projectId,
+          () => placedAssets(editorStore.getState().project),
+          (id) => api.asset(id),
+        )
+      })
     const offProject = events.on('project', (e) => {
       if (e.projectId === projectId) void sync.onRemoteRevision(e.revision, e.origin)
     })
