@@ -29,7 +29,7 @@ import {
   LAYER_FS,
   LAYER_VS,
 } from './shaders.ts'
-import { dissolveNoise, TRANSITION_GLSL, TRANSITION_ID } from './transitions.ts'
+import { TRANSITION_GLSL } from './transitions.ts'
 
 /** Everything needed to draw one layer. Engine-owned and reused every frame. */
 export interface LayerDraw {
@@ -154,8 +154,6 @@ export class Compositor {
   /** 256×1 Y/U/V adjustment curve table, permanently bound to texture unit 4. */
   readonly #curves: WebGLTexture
   #curvesData: Uint8Array | null = null
-  /** xfade dissolve hash table at the current target size (created on first dissolve). */
-  #noise: WebGLTexture | null = null
   #w = 0
   #h = 0
   #frame = 0
@@ -200,7 +198,6 @@ export class Compositor {
     gl.useProgram(this.#trans.program)
     gl.uniform1i(this.#trans.u('uA'), 0)
     gl.uniform1i(this.#trans.u('uB'), 1)
-    gl.uniform1i(this.#trans.u('uNoise'), 2)
     gl.useProgram(this.#copy.program)
     gl.uniform1i(this.#copy.u('uSrc'), 0)
   }
@@ -222,8 +219,6 @@ export class Compositor {
         if (t) deleteTarget(gl, t)
         this.#targets[k] = null
       }
-      if (this.#noise) gl.deleteTexture(this.#noise)
-      this.#noise = null
       this.#w = w
       this.#h = h
     }
@@ -378,16 +373,15 @@ export class Compositor {
     }
     gl.uniform1i(P.u('uKeyOn'), d.keyOn ? 1 : 0)
     gl.uniform4fv(P.u('uKey'), d.keyParams)
-    const scale = this.#h / 1920
     gl.uniform4f(
       P.u('uFx0'),
       L.width > 0 ? fx.rgbSplit / L.width : 0,
-      fx.white,
+      fx.gain,
       fx.desaturate,
-      fx.scanlines,
+      fx.lift,
     )
-    const noise = (d.adjOn ? d.adj[2]! / 255 : 0) + fx.grain + fx.noise
-    gl.uniform4f(P.u('uFx1'), noise, d.seed, glowPlan ? fx.glowStrength : 0, Math.max(2, 4 * scale))
+    const noise = (d.adjOn ? d.adj[2]! / 255 : 0) + fx.grain
+    gl.uniform4f(P.u('uFx1'), noise, d.seed, glowPlan ? fx.glowStrength : 0, fx.glowThreshold)
     gl.uniform1i(P.u('uBlend'), d.blend)
     this.#bindBackground(bgp, d, src, P)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -466,38 +460,11 @@ export class Compositor {
     gl.bindTexture(gl.TEXTURE_2D, a.tex)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, b.tex)
-    gl.activeTexture(gl.TEXTURE2)
-    gl.bindTexture(
-      gl.TEXTURE_2D,
-      typeId === TRANSITION_ID.dissolve ? this.#noiseTexture() : this.#dummy2d,
-    )
     gl.uniform1i(P.u('uType'), typeId)
     gl.uniform1f(P.u('uProgress'), progress)
     gl.uniform2f(P.u('uSize'), this.#w, this.#h)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     this.stats.draws++
-  }
-
-  /** The dissolve hash table for the current size (≈ 10 ms of CPU once per size at 540p). */
-  #noiseTexture(): WebGLTexture {
-    if (this.#noise) return this.#noise
-    const gl = this.gl
-    // R32F is not filterable without an extension: NEAREST + texelFetch
-    const tex = createTexture(gl, gl.NEAREST)
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.R32F,
-      this.#w,
-      this.#h,
-      0,
-      gl.RED,
-      gl.FLOAT,
-      dissolveNoise(this.#w, this.#h),
-    )
-    this.#noise = tex
-    return tex
   }
 
   /** Copy 'acc' to the display canvas, scaling to its backing size. */
@@ -579,7 +546,6 @@ export class Compositor {
     let n = 0
     for (const s of this.#sources.values()) n += s.width * s.height * 4
     for (const t of Object.values(this.#targets)) if (t) n += t.width * t.height * 4
-    if (this.#noise) n += this.#w * this.#h * 4
     return n
   }
 
@@ -592,7 +558,6 @@ export class Compositor {
     gl.deleteTexture(this.#dummy2d)
     gl.deleteTexture(this.#dummy3d)
     gl.deleteTexture(this.#curves)
-    if (this.#noise) gl.deleteTexture(this.#noise)
     gl.deleteProgram(this.#layer.program)
     gl.deleteProgram(this.#copy.program)
     gl.deleteProgram(this.#trans.program)

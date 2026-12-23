@@ -7,7 +7,7 @@ import { letterboxBar } from '../ops/style.ts'
 import { filter } from './escape.ts'
 import { num } from './expr.ts'
 import { clipWindow, frameSpan, usToFrame, type FrameSpan, type MainLayout } from './layout.ts'
-import { planTransition } from './transitions.ts'
+import { joinTransition } from './transitions.ts'
 import {
   activeBackground,
   ffColor,
@@ -67,13 +67,14 @@ export function buildMainTrack(
     const transition = item.clip.transitionIn
     if (overlap > 0 && transition && (acc !== undefined || pending.length > 0)) {
       flush()
-      const plan = planTransition(
-        transition.type,
-        ((accFrames - overlap) * 1e6) / fps,
-        (overlap * 1e6) / fps,
-        { w: env.W, h: env.H, fps, scale: env.S, uid: g.label('tr') },
-      )
-      acc = g.add([acc!, label], [plan.xfade, ...plan.post])[0]!
+      acc = joinTransition(g, acc!, label, transition.type, {
+        offset: accFrames - overlap,
+        frames: overlap,
+        w: env.W,
+        h: env.H,
+        fps,
+        alpha: env.subject,
+      })
       accFrames += win.frames - overlap
     } else {
       pending.push(label)

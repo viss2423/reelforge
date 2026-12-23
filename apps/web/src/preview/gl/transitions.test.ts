@@ -1,10 +1,9 @@
-import { TransitionType } from '@reelforge/core'
+import { Graph, joinTransition, TransitionType } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import { HAS_FFMPEG, ffmpegRaw } from '../test/ffmpeg.ts'
 import {
   TRANSITION_GLSL,
   TRANSITION_ID,
-  frand,
   hblurApprox,
   transitionRef,
   type TransitionInputs,
@@ -27,9 +26,9 @@ const inputs = (a: Uint8Array, b: Uint8Array): TransitionInputs => ({
   b: (x, y) => b[y * W + x]!,
 })
 
-const STANDARD = TransitionType.options.filter(
-  (t) => !['whip', 'flash', 'glitch', 'spin'].includes(t),
-)
+/** Drawn with our own curves (core transitionparams.ts) instead of a plain xfade. */
+const OWN = ['whip', 'flash', 'fadewhite', 'dissolve', 'zoomin', 'glitch', 'spin'] as const
+const STANDARD = TransitionType.options.filter((t) => !(OWN as readonly string[]).includes(t))
 
 describe('transition reference', () => {
   const A = plane((x, y) => (x * 7 + y * 3) % 256)
@@ -39,7 +38,6 @@ describe('transition reference', () => {
   it('every type is pure A at progress 1 and pure B at progress 0 (where defined)', () => {
     for (const t of TransitionType.options) {
       if (t === 'squeezeh' || t === 'squeezev') continue // xfade divides by progress
-      if (t === 'whip' || t === 'spin' || t === 'glitch') continue // checked below
       for (let y = 1; y < H; y += 7) {
         for (let x = 1; x < W; x += 5) {
           expect(transitionRef(t, I, x, y, 0, 1), `${t} A`).toBeCloseTo(A[y * W + x]!, 6)
@@ -51,20 +49,31 @@ describe('transition reference', () => {
     }
   })
 
-  it('trend transitions start on A and end on B', () => {
-    for (const t of ['whip', 'spin', 'glitch', 'flash'] as const) {
-      expect(transitionRef(t, I, 10, 10, 0, 1)).toBeCloseTo(A[10 * W + 10]!, 6)
-      expect(transitionRef(t, I, 10, 10, 0, 0)).toBeCloseTo(B[10 * W + 10]!, 6)
+  it('no transition blanks the picture to white', () => {
+    // mid-grey clips: a frame near 255 would be a white flash
+    const grey = inputs(
+      plane(() => 118),
+      plane(() => 118),
+    )
+    for (const t of TransitionType.options) {
+      for (let k = 0; k <= 12; k++) {
+        expect(transitionRef(t, grey, 20, 20, 0, 1 - k / 12), `${t} ${k}`).toBeLessThan(245)
+      }
     }
-    // flash peaks at white mid-way
-    expect(transitionRef('flash', I, 3, 3, 0, 0.5)).toBeCloseTo(255, 6)
   })
 
-  it('frand is in [0,1)', () => {
-    for (let i = 0; i < 1000; i++) {
-      const r = frand(i % 97, (i * 13) % 211)
-      expect(r).toBeGreaterThanOrEqual(0)
-      expect(r).toBeLessThan(1)
+  it('spin never uncovers a corner', () => {
+    // an edge sample would repeat the border: mark it
+    const framed = inputs(
+      plane((x, y) => (x === 0 || y === 0 || x === W - 1 || y === H - 1 ? 255 : 0)),
+      plane((x, y) => (x === 0 || y === 0 || x === W - 1 || y === H - 1 ? 255 : 0)),
+    )
+    for (let k = 2; k < 11; k++) {
+      let edge = 0
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++)
+          if (transitionRef('spin', framed, x, y, 0, 1 - k / 12) > 128) edge++
+      expect(edge, `frame ${k}`).toBeLessThan(2 * (W + H))
     }
   })
 
@@ -143,7 +152,59 @@ describe.skipIf(!HAS_FFMPEG)('transition reference vs FFmpeg xfade', () => {
         }
       }
     }
-    // dissolve's float32 sin hash may flip a handful of threshold pixels between libm builds
-    expect(bad / total).toBeLessThanOrEqual(t === 'dissolve' ? 0.01 : 0.001)
+    expect(bad / total).toBeLessThanOrEqual(0.001)
+  })
+
+  /** The compiler's own graph for `t`, in 4:2:0 like an export; luma planes of the overlap. */
+  const exported = (t: TransitionType, n: number): Uint8Array[] => {
+    const g = new Graph()
+    const smooth = (e: string) =>
+      `nullsrc=s=${W}x${H}:r=30:d=1,format=gray,geq=lum='${e}',format=yuv420p,settb=1/30`
+    const a = g.source([smooth('128+90*sin(X/7+Y/11)')])
+    const b = g.source([smooth('120+80*cos(X/9-Y/8)')])
+    const out = joinTransition(g, a, b, t, { offset: 30 - n, frames: n, w: W, h: H, fps: 30 })
+    const raw = ffmpegRaw([
+      '-filter_complex',
+      g.toString(),
+      '-map',
+      `[${out}]`,
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'yuv420p',
+      'pipe:1',
+    ])
+    const size = (W * H * 3) / 2
+    expect(raw.byteLength / size, 'output frames').toBe(60 - n)
+    return Array.from(
+      { length: 60 - n },
+      (_, i) => new Uint8Array(raw.buffer, raw.byteOffset + i * size, W * H),
+    )
+  }
+
+  it.each(OWN)('%s: the export draws what the preview draws', (t) => {
+    for (const n of [12, 7, 1]) {
+      const frames = exported(t, n)
+      const full = (f: Uint8Array) => (x: number, y: number) => ((f[y * W + x]! - 16) * 255) / 219
+      const I: TransitionInputs = {
+        w: W,
+        h: H,
+        max: 255,
+        a: full(frames[0]!),
+        b: full(frames.at(-1)!),
+      }
+      for (let k = 0; k < n; k++) {
+        const out = full(frames[30 - n + k]!)
+        let sum = 0
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            const ref = Math.min(255, Math.max(0, transitionRef(t, I, x, y, 0, 1 - k / n)))
+            sum += Math.abs(ref - Math.min(255, Math.max(0, out(x, y))))
+          }
+        }
+        // the whip's blur is a sampled Gaussian here and a recursive one in FFmpeg
+        expect(sum / (W * H), `${t} frame ${k}/${n}`).toBeLessThan(t === 'whip' ? 6 : 2)
+      }
+    }
   })
 })
