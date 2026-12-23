@@ -2,8 +2,9 @@
  * What happens to a reel on a phone when life gets in the way: the app closed while photos
  * are being sent, and a second song picked for a reel that already has one.
  */
+import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
-import { Project } from '@reelforge/core'
+import { Project, reelLength, sec } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
 import { createProject, expect, isDesktop, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
@@ -33,7 +34,11 @@ const photos = async (page: Page, n: number, tag: string) => {
   return urls.map((u, i) => ({
     name: `${tag}-${i + 1}.jpg`,
     mimeType: 'image/jpeg',
-    buffer: Buffer.from(u.slice(u.indexOf(',') + 1), 'base64'),
+    // Never the same bytes twice: the host does not take a photo it already has.
+    buffer: Buffer.concat([
+      Buffer.from(u.slice(u.indexOf(',') + 1), 'base64'),
+      Buffer.from(randomUUID()),
+    ]),
   }))
 }
 
@@ -42,39 +47,77 @@ const saved = async (page: Page) => {
   return Project.parse(await (await page.request.get(`/api/projects/${id}`)).json())
 }
 const pictures = (p: Project) => p.tracks.find((t) => t.kind === 'main')!.clips.length
+/** [clips, different photos] of the reel on the host. */
+const kept = async (page: Page) => {
+  const { clips } = (await saved(page)).tracks.find((t) => t.kind === 'main')!
+  return [clips.length, new Set(clips.map((c) => 'assetId' in c && c.assetId)).size]
+}
 
-test('closing the app while photos are sent loses neither the photos nor the edit', async ({
-  pairedPage: page,
-}) => {
+/** Auto edit of 6 photos, the app closed when 3 are in, and the other 3 picked again. */
+const cutShort = async (page: Page, tag: string, o: { unsaved?: boolean } = {}) => {
   await page.goto('/')
-  // The first three get through, then the connection crawls.
-  let sent = 0
+  // Photos 1 to 3 get through, the others hang. By name: two are sent side by side.
+  const through = new Set<string>()
+  await page.route(/\/api\/uploads$/, async (route) => {
+    const res = await route.fetch()
+    const { name } = route.request().postDataJSON() as { name: string }
+    const { uploadId } = (await res.json()) as { uploadId?: string }
+    if (uploadId && /-[123]\.jpg$/.test(name)) through.add(uploadId)
+    await route.fulfill({ response: res })
+  })
   await page.route(/\/api\/uploads\/[^/]+\/chunks\//, async (route) => {
-    if (++sent > 3) return
-    await route.continue()
+    const id = /uploads\/([^/]+)/.exec(route.request().url())![1]!
+    if (through.has(id)) await route.continue()
   })
   await page.getByTestId('auto-edit').click()
-  const all = await photos(page, 6, 'cut-short')
+  const all = await photos(page, 6, tag)
   await page.getByTestId('autoedit-clips').setInputFiles(all)
   await page.getByRole('radio', { name: '5 s', exact: true }).click()
   await page.getByTestId('autoedit-start').click()
   const bar = page.getByTestId('import-bar')
-  await expect(bar).toContainText('3 of 6', { timeout: 30_000 })
+  await expect(bar).toContainText('3 of 6', { timeout: 60_000 })
   await expect(page.getByTestId('chat-importing')).toBeVisible()
 
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  // Held until the page is gone: letting go first would send the others after all.
   await page.reload()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   await expect(bar).toContainText('3 clips did not arrive')
   await expect.poll(async () => pictures(await saved(page))).toBe(3)
   await expect(page.getByTestId('autoedit-result')).toBeHidden()
+  // A slow line: the edit has to wait for the last photo.
+  await page.route(/\/api\/uploads\/[^/]+\/chunks\//, async (route) => {
+    await new Promise((r) => setTimeout(r, 700))
+    await route.continue()
+  })
+  if (o.unsaved)
+    await page.route(/\/api\/projects\/[^/]+$/, async (route) => {
+      if (route.request().method() !== 'PUT') await route.continue()
+    })
   await page.getByTestId('import-again').setInputFiles(all.slice(3))
   await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 60_000 })
-  await expect(bar).toBeHidden()
-  const p = await saved(page)
-  const used = p.tracks
-    .find((t) => t.kind === 'main')!
-    .clips.map((c) => 'assetId' in c && c.assetId)
-  expect(new Set(used).size).toBe(6)
+}
+
+test('closing the app while photos are sent loses neither the photos nor the edit', async ({
+  pairedPage: page,
+}) => {
+  await cutShort(page, 'cut-short')
+  await expect(page.getByTestId('import-bar')).toBeHidden()
+  // The result shows at once; the save follows half a second later.
+  await expect.poll(() => kept(page), { timeout: 30_000 }).toEqual([6, 6])
+})
+
+test('closing the app again before the finished edit is saved keeps every photo once', async ({
+  pairedPage: page,
+}) => {
+  // From picking the photos again on, no save reaches the host.
+  await cutShort(page, 'closed-twice', { unsaved: true })
+  expect((await kept(page))[0]).toBe(3)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await page.reload()
+  await expect.poll(() => kept(page), { timeout: 30_000 }).toEqual([6, 6])
+  await expect(page.getByTestId('import-bar')).toBeHidden()
+  // The edit itself is back too, not only its photos.
+  expect(reelLength(await saved(page))).toBe(sec(5))
 })
 
 test('photos added in the chat go into the reel', async ({ pairedPage: page }) => {
