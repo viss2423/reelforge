@@ -7,11 +7,11 @@
  * Semantic tokens only (bg-surface, text-muted, accent), so the design system restyles them.
  */
 import { Check, Copy, QrCode, RefreshCw, Smartphone } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '@/api/index.ts'
 import type { RemotePair } from '@/api/host.ts'
 import { useCheckUpdates, useRemoteAccess, useSetUpdates, useUpdates } from '@/api/queries.ts'
-import { buildLabel } from '@/app/updates.ts'
+import { buildLabel, holdUpdate } from '@/app/updates.ts'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { toast } from '@/components/Toast.tsx'
@@ -22,6 +22,18 @@ import { Card, Row, SectionLabel, Switch } from './kit.tsx'
 const svgSrc = (svg: string): string =>
   `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
+const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/
+
+/** Opened from an address that only answers at home, while one that works anywhere exists. */
+export const isHomeOnly = (
+  remote: { url: string | null; remote: boolean },
+  here: { origin: string; hostname: string } = location,
+): boolean =>
+  remote.remote &&
+  !!remote.url &&
+  !LOOPBACK.test(here.hostname) &&
+  new URL(remote.url).origin !== here.origin
+
 /** Settings → Remote access. */
 export function RemoteAccess() {
   const remote = useRemoteAccess()
@@ -29,6 +41,8 @@ export function RemoteAccess() {
   const [pair, setPair] = useState<RemotePair | null>(null)
   const [qr, setQr] = useState(false)
   const r = remote.data
+  // Someone is scanning or typing the code with another phone.
+  useEffect(() => (pair ? holdUpdate() : undefined), [pair])
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text)
@@ -43,6 +57,13 @@ export function RemoteAccess() {
       setPair(await api.pairRemote())
     } catch (e) {
       toast.error('Could not get a pairing code', e instanceof Error ? e.message : String(e))
+    }
+  }
+  const openAnywhere = async () => {
+    try {
+      location.assign((await api.pairRemote()).url)
+    } catch (e) {
+      toast.error('Could not open the address', e instanceof Error ? e.message : String(e))
     }
   }
   return (
@@ -65,6 +86,17 @@ export function RemoteAccess() {
                     : 'Install Tailscale on this computer and your phone to use ReelForge away from home.'
               }
             />
+            {isHomeOnly(r) && (
+              <div className="flex flex-col gap-3 px-4 py-4" data-testid="home-only">
+                <p className="text-small text-muted">
+                  This copy of the app works on your home Wi-Fi only. With Tailscale on, open the
+                  address below and add it to your Home Screen. Your projects are already there.
+                </p>
+                <Button size="sm" className="self-start" onClick={() => void openAnywhere()}>
+                  Open the address that works anywhere
+                </Button>
+              </div>
+            )}
             {r.url && (
               <div className="flex flex-col gap-3 px-4 py-4">
                 <div className="flex w-full items-center gap-2">

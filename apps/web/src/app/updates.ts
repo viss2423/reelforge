@@ -1,7 +1,8 @@
 /**
  * App updates. The service worker is registered with `registerType: 'prompt'`: a new deploy
- * waits until the user taps Reload in the notification or Settings, so an edit session is
- * never reloaded under their fingers. Updates are looked for
+ * applies by itself on Home and Settings once nothing is going on there (autoUpdate.ts), and
+ * otherwise waits for Reload in the notification or Settings, so an edit session is never
+ * reloaded under the user's fingers. Updates are looked for
  * - when the page loads (the browser does that itself),
  * - every 30 minutes and whenever the app comes back to the foreground,
  * - at once when the server says (WebSocket hello) it serves a different web build than
@@ -13,15 +14,63 @@ import { toast } from '@/components/Toast.tsx'
 /** Periodic check while the app stays open. */
 export const UPDATE_CHECK_MS = 30 * 60_000
 
+/** `reloads`: the step itself reloads the page (the other one activates the new worker). */
+export interface AutoStep {
+  run: () => void
+  reloads: boolean
+}
+
 type Checker = () => Promise<'installing' | void>
 let checkFn: Checker | undefined
 let reload: (() => void) | undefined
 const listeners = new Set<() => void>()
 
-/** Keep the action in Settings, even if the toast is dismissed or displaced. */
-export function offerUpdate(action: () => void) {
+let holds = 0
+/** Keeps an update from applying itself until the returned function is called. */
+export const holdUpdate = (): (() => void) => {
+  let held = true
+  holds++
+  return () => {
+    if (held) holds--
+    held = false
+  }
+}
+export const updateHeld = (): boolean => holds > 0
+
+/**
+ * The system photo picker leaves the page visible and idle behind it: a reload then would
+ * lose what the user is choosing. Held from the tap until the picker reports back.
+ */
+export const watchFilePickers = (doc: Document = document): (() => void) => {
+  let release: (() => void) | undefined
+  const isPicker = (e: Event) => e.target instanceof HTMLInputElement && e.target.type === 'file'
+  const open = (e: Event) => {
+    if (isPicker(e)) release ??= holdUpdate()
+  }
+  const close = (e: Event) => {
+    if (!isPicker(e)) return
+    release?.()
+    release = undefined
+  }
+  doc.addEventListener('click', open, true)
+  doc.addEventListener('change', close, true)
+  doc.addEventListener('cancel', close, true)
+  return () => {
+    doc.removeEventListener('click', open, true)
+    doc.removeEventListener('change', close, true)
+    doc.removeEventListener('cancel', close, true)
+    release?.()
+  }
+}
+
+/**
+ * Keep the action in Settings, even if the toast is dismissed or displaced. `auto` is what
+ * may run without a tap (see autoUpdate.ts).
+ */
+export function offerUpdate(action: () => void, auto?: AutoStep) {
   const first = !reload
   reload = action
+  if (auto) void import('./autoUpdate.ts').then((m) => m.applyWhenIdle(auto)).catch(() => undefined)
   for (const listener of listeners) listener()
   if (first)
     toast('Update available', {
@@ -79,7 +128,7 @@ export const onServedBuild = (served: string | undefined, mine: string = __APP_B
     return
   }
   if (!reload && import.meta.env.PROD && !navigator.serviceWorker?.controller)
-    offerUpdate(() => location.reload())
+    offerUpdate(() => location.reload(), { run: () => location.reload(), reloads: true })
 }
 
 /** "build 1a2b3c4 (28 Nov 2026)" — or "dev build". */
