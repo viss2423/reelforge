@@ -109,6 +109,7 @@ export function AutoEditResultBar() {
       <Button
         size="sm"
         variant="ghost"
+        className="max-md:min-w-11"
         icon={<Shuffle size={16} />}
         onClick={() => tryAnother()}
         aria-label="Try another edit in this style"
