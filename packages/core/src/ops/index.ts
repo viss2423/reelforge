@@ -138,6 +138,7 @@ export {
 } from './musicgrid.ts'
 export {
   AUTO_TEXT_PREFIX,
+  adaptSlots,
   assembleAutoEdit,
   fitMusicToPicture,
   hasClearDownbeats,

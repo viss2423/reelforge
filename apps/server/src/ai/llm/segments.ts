@@ -226,6 +226,21 @@ const speechSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
   return out
 }
 
+/** How sharp this recording is when it is in focus (upper quartile of its samples). */
+const usualSharpness = (s: SourceInput): number => {
+  const inside = (s.visual ?? []).filter((v) => v.t >= s.start && v.t < s.end)
+  if (inside.length < 6) return 0
+  const sorted = inside.map((v) => v.sharpness).toSorted((a, b) => a - b)
+  return sorted[Math.floor(sorted.length * 0.75)]!
+}
+
+/**
+ * Penalty for a window much softer than the rest of its own recording: the camera was still
+ * focusing, or swept past the subject (which reads as "motion" to the score).
+ */
+const softness = (v: VisualStats | undefined, usual: number): number =>
+  v && usual > 0 ? 2 * Math.max(0, 0.9 - v.sharpness / usual) : 0
+
 const visualSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
   const gaps = s.blackRanges ?? []
   const cuts = [
@@ -242,6 +257,7 @@ const visualSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
     cuts.sort((a, b) => a - b)
   }
   let gap = 0
+  const crisp = usualSharpness(s)
   const out: Omit<Segment, 'id'>[] = []
   for (let i = 0; i + 1 < cuts.length; i++) {
     const a = cuts[i]!
@@ -262,7 +278,7 @@ const visualSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
         start,
         end,
         text: `[no speech · shot ${i + 1}${pieces > 1 ? ` part ${k + 1}` : ''} · ${describeVisual(v)}]`,
-        score: scoreVisual(v),
+        score: clamp01(scoreVisual(v) - softness(v, crisp)),
         ...(v ? { visual: v } : {}),
       })
     }
