@@ -29,6 +29,11 @@ export const CLOSE_UPS: readonly number[] = [1.35, 1.2]
 /** Footage enlarged more than this looks soft on a phone. */
 const MAX_ENLARGE = 2.5
 
+/** Share of the canvas height a fitted shot fills: a picture, not a strip between two bars. */
+const WHOLE_H = 0.58
+/** Air left past the head end of a body. */
+const AIR = 0.03
+
 const mix = (a: number, b: number, p: number): number => a + (b - a) * p
 
 /** The subject at source time `t`, from the looks taken around it. */
@@ -68,6 +73,40 @@ export function focusAt(
   return near && Math.abs(near.at - t) <= NEAR ? near.focus : undefined
 }
 
+/** Nobody's face at either end of a shot of an animal too wide for the canvas. */
+export const isHeadless = (start: Focus | undefined, end: Focus | undefined): boolean =>
+  !start?.head && !end?.head && !!(start ?? end)?.cut
+
+/**
+ * Which end of a body its head is likely at (-1 left, 1 right, 0 unknown): the nearest look
+ * that leans to one end.
+ */
+export function headEnd(looks: readonly Sighting[], t: Us): -1 | 0 | 1 {
+  for (const { focus } of looks.toSorted((a, b) => Math.abs(a.at - t) - Math.abs(b.at - t))) {
+    if (!focus?.box) continue
+    const lean =
+      (focus.head ? focus.head.x + focus.head.w / 2 : focus.x) - (focus.box.x + focus.box.w / 2)
+    if (Math.abs(lean) > 0.03) return lean < 0 ? -1 : 1
+  }
+  return 0
+}
+
+/** Centre of a view `visible` wide (share of the frame) on the head end of a body. */
+const atEnd = (box: { x: number; w: number }, end: -1 | 0 | 1, visible: number): number => {
+  if (!end || box.w <= visible) return box.x + box.w / 2
+  return end < 0 ? box.x - AIR + visible / 2 : box.x + box.w + AIR - visible / 2
+}
+
+/**
+ * Enlargement of a fitted shot. One value per footage shape, never 1 nor a close-up's, so a
+ * re-run knows it from a fit the creator chose.
+ */
+export const wholeScale = (asset: Pick<Asset, 'width' | 'height'> | undefined): number => {
+  const strip = CANVAS_W * ((asset?.height || 9) / (asset?.width || 16))
+  const s = Math.round(Math.max(1.05, (CANVAS_H * WHOLE_H) / strip) * 100) / 100
+  return CLOSE_UPS.includes(s) ? s + 0.01 : s
+}
+
 export interface Framing {
   fit: 'cover' | 'contain'
   scale: number
@@ -86,14 +125,15 @@ const closeUp = (asset: Asset | undefined): number | undefined => {
 /**
  * How to show a shot whose subject is at `start` when it begins and at `end` when it ends.
  * `close`: come closer, when the subject and the footage allow it. `whole`: a subject whose
- * head was not found may be shown whole, on a blurred backdrop.
+ * head was not found may be fitted, on a blurred backdrop; otherwise the `end` of it where the
+ * head likely is fills the canvas.
  */
 export function frameShot(
   asset: Asset | undefined,
   start: Focus | undefined,
   end: Focus | undefined,
   duration: Us,
-  o: { close: boolean; whole: boolean },
+  o: { close: boolean; whole: boolean; end?: -1 | 0 | 1 },
 ): Framing {
   const { w, h } = coverSize(asset?.width, asset?.height)
   const middle = { x: CANVAS_W / 2, y: CANVAS_H / 2 }
@@ -103,16 +143,16 @@ export function frameShot(
     const s = o.close && near ? CLOSE_UPS.at(-1)! : 1
     return { fit: 'cover', scale: s, from: middle, to: middle }
   }
-  if (known.cut && o.whole && known.box) {
-    // Whole, and only a little larger: it moves, and its head must not leave the picture.
-    const scale = Math.round(Math.max(1, Math.min(1.15, 0.94 / known.box.w)) * 100) / 100
-    const room = (CANVAS_W * (scale - 1)) / 2
-    const dx = -(known.box.x + known.box.w / 2 - 0.5) * CANVAS_W * scale
+  if (isHeadless(start, end) && known.box) {
+    const scale = o.whole ? wholeScale(asset) : 1
+    const width = (o.whole ? CANVAS_W : w) * scale
+    const room = (width - CANVAS_W) / 2
+    const dx = -(atEnd(known.box, o.end ?? 0, CANVAS_W / width) - 0.5) * width
     const at = {
       x: Math.round(middle.x + Math.max(-room, Math.min(room, dx))),
       y: middle.y,
     }
-    return { fit: 'contain', scale, from: at, to: at }
+    return { fit: o.whole ? 'contain' : 'cover', scale, from: at, to: at }
   }
   const { head, box } = known
   let scale = 1
@@ -175,9 +215,9 @@ export function frameShot(
 }
 
 /** True for a framing an earlier run chose (not one the creator set). */
-export const isOwnFraming = (c: MediaClip): boolean =>
+export const isOwnFraming = (c: MediaClip, asset?: Pick<Asset, 'width' | 'height'>): boolean =>
   c.type === 'video' &&
   c.motionOrigin?.by === 'autoedit' &&
   (c.fit === 'contain'
-    ? c.transform.scale.value > 1
+    ? c.transform.scale.value === wholeScale(asset)
     : [1, ...CLOSE_UPS].includes(c.transform.scale.value))

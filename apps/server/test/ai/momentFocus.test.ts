@@ -103,8 +103,13 @@ it('frames a close animal on its face, and says so when there is none', () => {
   expect(f.x + 0.158).toBeGreaterThan(0.36)
   expect(f.cut).toBeUndefined()
   // Fur that looks a little like a face, or a face elsewhere, is not its head.
-  for (const no of [face(0.22, 0.14, 0.6), face(0.02, 0.1), face(0.2, 0.65)])
+  for (const no of [face(0.22, 0.14, 0.3), face(0.02, 0.1), face(0.2, 0.65)])
     expect(focusOf(cat, 640, 360, [no])).toMatchObject({ cut: true, x: 0.55 })
+  // It may tell the end the head is at, though.
+  const left = focusOf(cat, 640, 360, [face(0.22, 0.14, 0.6)])!
+  const right = focusOf(cat, 640, 360, [face(0.72, 0.14, 0.6)])!
+  expect(left).toMatchObject({ cut: true, x: 0.358 })
+  expect(right).toMatchObject({ cut: true, x: 0.742 })
   expect(focusOf([det(CAT, 0.4, 0.2)], 640, 360)?.cut).toBeUndefined()
   expect(focusOf([det(PERSON, 0.2, 0.7)], 640, 360)?.cut).toBeUndefined()
 })

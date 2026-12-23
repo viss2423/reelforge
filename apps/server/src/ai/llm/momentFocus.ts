@@ -61,6 +61,8 @@ const PARTLY_IN = 0.16
 const isAnimal = (label: number): boolean => label >= 14 && label <= 23
 /** Below this YuNet sees faces in fur. */
 const FACE_SCORE = 0.72
+/** Good enough to tell which end of an animal its head is. */
+const END_SCORE = 0.4
 /** The most the whole pass may add to an edit (16 frames took 2.6 s with the model loaded). */
 export const BUDGET_MS = 4_000
 export const MAX_FRAMES = 16
@@ -78,13 +80,13 @@ export const lookTime = (m: { start: Us; end: Us }): Us =>
   m.start + Math.min(LOOK_AT, Math.round((m.end - m.start) / 2))
 
 /** The clearest face on a subject (frame px), big enough to be its own. */
-const headOf = (faces: readonly Face[], s: Box): Face | undefined =>
+const headOf = (faces: readonly Face[], s: Box, score = FACE_SCORE): Face | undefined =>
   faces
     .filter((f) => {
       const x = f.x + f.w / 2
       const y = f.y + f.h / 2
       return (
-        f.score >= FACE_SCORE &&
+        f.score >= score &&
         x >= s.x &&
         x <= s.x + s.w &&
         y >= s.y &&
@@ -139,20 +141,27 @@ export const focusOf = (
     bottom = Math.max(bottom, d.y + d.h)
   }
   const box = { x: r3(x), y: r3(y), w: r3(right - x), h: r3(bottom - y) }
-  const face = headOf(faces, {
+  const body = {
     x: x * width,
     y: y * height,
     w: (right - x) * width,
     h: (bottom - y) * height,
-  })
+  }
+  const face = headOf(faces, body)
   const middle = (x + right) / 2
-  if (!face)
+  if (!face) {
+    const cut = isAnimal(main.label) && right - x > crop * 1.1
+    const hint = cut ? headOf(faces, body, END_SCORE) : undefined
+    const left = !!hint && (hint.x + hint.w / 2) / width < middle
+    // Leaning to the end of the body where something looks a little like a face.
+    const lean = hint ? (left ? x + crop / 2 : right - crop / 2) : middle
     return {
-      x: r3(middle),
+      x: r3(lean),
       y: r3((y + bottom) / 2),
       box,
-      ...(isAnimal(main.label) && right - x > crop * 1.1 ? { cut: true as const } : {}),
+      ...(cut ? { cut: true as const } : {}),
     }
+  }
   const head = {
     x: r3(face.x / width),
     y: r3(face.y / height),
@@ -228,7 +237,7 @@ export const subjectLocator = (
   if (!model || !wide.size) return {}
   const face = faceModel(ctx.paths)
   const detector = existsSync(face)
-    ? YunetDetector.create(face, { provider: 'cpu', scoreThreshold: FACE_SCORE })
+    ? YunetDetector.create(face, { provider: 'cpu', scoreThreshold: END_SCORE })
     : undefined
   detector?.catch(() => undefined)
   const blank = { data: Buffer.alloc(12), width: 2, height: 2, index: 0 }
