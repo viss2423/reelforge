@@ -80,9 +80,9 @@ describe('live pack', () => {
       // Borrowed items were copied in, LUT file included and hashed.
       expect(m.animations.map((a) => a.id)).toContain('punch-in')
       expect(m.effects.map((e) => e.id)).toContain('beat-punch')
-      const frost = m.filters.find((f) => f.id === 'winter-frost')!
-      expect(frost.lut).toBe('luts/winter-frost.cube')
-      expect(m.files.map((f) => f.path)).toContain('luts/winter-frost.cube')
+      const cozy = m.filters.find((f) => f.id === 'cozy-holiday')!
+      expect(cozy.lut).toBe('luts/cozy-holiday.cube')
+      expect(m.files.map((f) => f.path)).toContain('luts/cozy-holiday.cube')
       // On disk behind the pointer, loadable like any pack.
       const active = await activeLocalDir(root)
       expect(active && res.dir.startsWith(active)).toBe(true)
@@ -93,12 +93,12 @@ describe('live pack', () => {
       // The export pipeline resolves live refs through the local tree.
       const resolvers = await loadPackResolvers(
         BUNDLED,
-        ['trending-live/winter-frost'],
+        ['trending-live/cozy-holiday'],
         undefined,
         [active!],
       )
-      expect(resolvers.resolveLut('trending-live/winter-frost')).toBe(
-        path.join(res.dir, 'luts', 'winter-frost.cube'),
+      expect(resolvers.resolveLut('trending-live/cozy-holiday')).toBe(
+        path.join(res.dir, 'luts', 'cozy-holiday.cube'),
       )
       expect(resolvers.resolveEffect('trending-live/beat-punch')?.effect).toBe('beatZoom')
 

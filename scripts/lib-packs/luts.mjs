@@ -198,6 +198,20 @@ export const selectiveColor =
     const w = 1 - smooth(width * 0.5, width, Math.abs(hueDelta(h, keep)))
     return saturation(mix(rest, 1.15, w))(c)
   }
+/** Keep a look off skin: colours around the skin hue take only `1 − amount` of `ops`. */
+export const keepSkin =
+  (ops, amount = 0.6) =>
+  (c) => {
+    const [h, s, v] = rgbToHsv(c)
+    const hue = 1 - smooth(14, 34, Math.abs(hueDelta(h, 22)))
+    const w =
+      amount * hue * smooth(0.12, 0.28, s) * (1 - smooth(0.7, 0.9, s)) * smooth(0.15, 0.35, v)
+    const o = applyLook(ops, c)
+    // The tone may follow the look; only the colour is held back.
+    const y = luma(o)
+    const y0 = luma(c) || 1
+    return o.map((x, i) => mix(x, clamp01((c[i] * y) / y0), w))
+  }
 /** Blend a look with the identity (mix strength 0..1). */
 export const blend = (op, amount) => (c) => {
   const o = op(c)
@@ -270,6 +284,43 @@ export const LOOKS = {
     rolloff(0.82),
   ],
   'essentials/teal-orange': tealOrange,
+
+  // Everyday grades: skin keeps its colour, blacks stay neutral.
+  'essentials/true-tone': [vibrance(0.18), contrast(0.1), rolloff(0.86)],
+  'essentials/soft-film': [
+    keepSkin([
+      splitTone('#7c8084', '#ffe6c4', 0.14, 0.1),
+      hueShift(110, 88, 55, 0.35, 0.8),
+      hueShift(215, 205, 40, 0.4, 0.88),
+      saturation(0.94),
+    ]),
+    curves({
+      master: [
+        [0, 0.03],
+        [0.25, 0.235],
+        [0.6, 0.63],
+        [1, 0.965],
+      ],
+    }),
+  ],
+  'essentials/daylight': [
+    exposure(0.14),
+    keepSkin([whiteBalance(0.12), vibrance(0.22)], 0.4),
+    contrast(-0.04),
+    rolloff(0.82),
+  ],
+  'essentials/clean-cool': [
+    keepSkin([whiteBalance(-0.2), saturation(0.86), splitTone('#7a8086', '#eef4fa', 0.12)], 0.55),
+    contrast(0.1),
+    rolloff(0.84),
+  ],
+  'essentials/deep-neutral': [
+    keepSkin([saturation(0.78), hueShift(210, 200, 60, 0.4, 0.95)], 0.55),
+    exposure(-0.1),
+    contrast(0.2, 0.4),
+    rolloff(0.8),
+    fade(0.012),
+  ],
 
   /* trending-2026-11 — curated for the season and current feeds */
   'trending-2026-11/phone-cinematic': [

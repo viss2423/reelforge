@@ -350,6 +350,15 @@ describe('catalog', () => {
     expect(stickerPath(catalog(packs, 'stickers')[0]!)).toBe('trend/stickers/fire.webp')
   })
 
+  it('stops offering a retired item but still finds it for the projects that use it', () => {
+    const packs = structuredClone(packsFixture())
+    const film = findRef(packs, 'filters', 'extra/film')!
+    film.item.retired = true
+    const later = { ...packs }
+    expect(catalog(later, 'filters').map((f) => f.ref)).toEqual(['trend/warm', 'trend/cold'])
+    expect(findRef(later, 'filters', 'extra/film')?.item.name).toBe(film.item.name)
+  })
+
   it('lists font families with their upright weights', () => {
     expect(fontFamilies(packsFixture())).toEqual([
       { family: 'Anton', weights: [400] },

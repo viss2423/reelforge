@@ -8,25 +8,32 @@
  * - PIXEL effects are filters on the clip stream with an `enable='between(t,a,b)'` window
  *   (t = clip-local time), bypassed outside their window.
  *
- * Every numeric parameter can be overridden by the pack preset's `params`; `intensity`
- * (0..1) scales the effect strength. Sizes are canvas pixels at 1080 width × export scale.
- * Defaults (and the parameter names packs may set):
+ * Parameters, defaults and curves live in ../effectparams.ts, which the browser preview reads
+ * too. Sizes are canvas pixels at 1080 width × export scale.
  *
- * | effect    | params (default)                                   | implementation                         |
- * | --------- | -------------------------------------------------- | -------------------------------------- |
- * | shake     | amplitude 18 px, frequency 14 Hz                   | geometry offset (+ cover zoom)         |
- * | zoomPulse | amount 0.08, frequency 2 Hz                        | geometry zoom × (1 + a·(1−cos)/2)      |
- * | beatZoom  | amount 0.12, bpm 120, decay 0.12 s                 | geometry zoom × (1 + a·e^(−phase/decay)) |
- * | rgbSplit  | offset 10 px                                       | chromashift                            |
- * | flash     | amount 0.8, decay 0.25 s, frequency 0 (once)       | eq brightness (eval=frame)             |
- * | blurIn    | amount 30 px                                       | gblur, sigma eased out via sendcmd     |
- * | vhs       | amount 1                                           | chromashift + noise + eq + soft blur   |
- * | glow      | amount 0.6, radius 24 px                           | ¼-res blurred copy screen-blended (luma) |
- * | strobe    | amount 0.6, frequency 8 Hz                         | eq brightness square wave              |
- * | filmGrain | amount 18                                          | temporal luma noise                    |
+ * | effect                     | implementation                                             |
+ * | -------------------------- | ---------------------------------------------------------- |
+ * | shake, zoomPulse, beatZoom | geometry offset / zoom                                     |
+ * | rgbSplit                   | chromashift (colour fringes, brightness stays sharp)       |
+ * | flash, strobe              | eq as an exposure change; never white, at most 3 a second  |
+ * | blurIn                     | gblur, sigma eased out via sendcmd                         |
+ * | vhs                        | chromashift + noise + eq saturation                        |
+ * | glow                       | ¼-res blurred highlights, screen-blended (luma)            |
+ * | filmGrain                  | temporal luma noise                                        |
  */
 import type { EffectRef } from '../schema.ts'
 import type { EffectPreset } from '../packs.ts'
+import {
+  blurInSigma,
+  effectParams,
+  exposureEq,
+  FLASH_GAIN,
+  FLASH_LIFT,
+  SHAKE_WAVES,
+  shakeEnvelope,
+  shakeZoom,
+  STROBE_DEPTH,
+} from '../effectparams.ts'
 import { sampledCommands, sendcmdFilter } from './cmd.ts'
 import { num } from './expr.ts'
 import { filter } from './escape.ts'
@@ -60,11 +67,6 @@ export function resolveEffects(
   return out
 }
 
-const param = (e: ResolvedEffect, name: string, fallback: number): number => {
-  const v = e.preset.params[name]
-  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
-}
-
 /** Motion contributions in canvas px (1080 space) and zoom multipliers. */
 export interface Motion {
   dx: Signal
@@ -72,9 +74,6 @@ export interface Motion {
   zoom: Signal
 }
 
-/** 100 ms attack/release so motion effects never pop in. */
-const envelope = (local: number, len: number): number =>
-  Math.max(0, Math.min(1, local / 100_000, (len - local) / 100_000))
 const envelopeExpr = (local: string, len: number): string =>
   `max(0,min(min(1,${local}/0.1),(${num(len / 1e6)}-${local})/0.1))`
 
@@ -102,40 +101,40 @@ export function effectMotion(effects: readonly ResolvedEffect[]): Motion {
   const dy: Signal[] = []
   const zoom: Signal[] = []
   for (const e of effects) {
-    const I = e.ref.intensity
+    const P = effectParams(e.preset, e.ref.intensity)
     const len = e.end - e.start
     switch (e.preset.effect) {
       case 'shake': {
-        const A = param(e, 'amplitude', 18) * I
-        const f = param(e, 'frequency', 14)
-        const wave = (k1: number, p1: number, k2: number, p2: number) => ({
+        const A = P.amplitude
+        const f = P.frequency
+        const wave = ([k1, p1, k2, p2]: readonly [number, number, number, number]) => ({
           expr: (l: string) =>
             `${num(A)}*${envelopeExpr(l, len)}*(0.65*sin(${num(TAU * f * k1)}*${l}+${num(p1)})+0.35*sin(${num(TAU * f * k2)}*${l}+${num(p2)}))`,
           at: (us: number) =>
             A *
-            envelope(us, len) *
+            shakeEnvelope(us / 1e6, len / 1e6) *
             (0.65 * Math.sin(TAU * f * k1 * (us / 1e6) + p1) +
               0.35 * Math.sin(TAU * f * k2 * (us / 1e6) + p2)),
         })
-        const wx = wave(1, 0, 1.73, 1.3)
-        const wy = wave(1.21, 0.7, 2.03, 2.1)
+        const wx = wave(SHAKE_WAVES.x)
+        const wy = wave(SHAKE_WAVES.y)
         dx.push(inWindow(e, 0, wx.expr, wx.at))
         dy.push(inWindow(e, 0, wy.expr, wy.at))
         // Enough extra zoom that a 1080-wide cover frame never shows an edge.
-        const z = (2.2 * A) / 1080
+        const z = shakeZoom(A)
         zoom.push(
           inWindow(
             e,
             1,
             (l) => `(1+${num(z)}*${envelopeExpr(l, len)})`,
-            (us) => 1 + z * envelope(us, len),
+            (us) => 1 + z * shakeEnvelope(us / 1e6, len / 1e6),
           ),
         )
         break
       }
       case 'zoomPulse': {
-        const a = param(e, 'amount', 0.08) * I
-        const w = TAU * param(e, 'frequency', 2)
+        const a = P.amount
+        const w = TAU * P.frequency
         zoom.push(
           inWindow(
             e,
@@ -147,9 +146,9 @@ export function effectMotion(effects: readonly ResolvedEffect[]): Motion {
         break
       }
       case 'beatZoom': {
-        const a = param(e, 'amount', 0.12) * I
-        const period = 60 / Math.max(1, param(e, 'bpm', 120))
-        const decay = Math.max(0.01, param(e, 'decay', 0.12))
+        const a = P.amount
+        const period = 60 / P.bpm
+        const decay = P.decay
         zoom.push(
           inWindow(
             e,
@@ -183,27 +182,29 @@ export function applyPixelEffects(
 ): string {
   let cur = label
   for (const e of effects) {
-    const I = e.ref.intensity
+    const P = effectParams(e.preset, e.ref.intensity)
     const S = o.scale
     const a = e.start / 1e6
     const b = e.end / 1e6
     const enable = `between(t,${num(a)},${num(b)})`
     const local = `(t-${num(a)})`
+    // chromashift moves the half-size chroma planes: 1 step = 2 luma px.
+    const fringe = (): string => {
+      const d = Math.max(1, Math.round((P.offset * S) / 2))
+      return filter('chromashift', { cbh: -d, crh: d, enable })
+    }
+    const grain = (): string =>
+      filter('noise', { c0s: Math.max(1, Math.round(P.grain)), c0f: 't+u', enable })
     switch (e.preset.effect) {
-      case 'rgbSplit': {
-        const d = Math.max(1, Math.round((param(e, 'offset', 10) * I * S) / 2))
-        cur = g.chain(cur, [filter('chromashift', { cbh: -d, crh: d, enable })])
+      case 'rgbSplit':
+        cur = g.chain(cur, [fringe()])
         break
-      }
       case 'flash': {
-        const amt = param(e, 'amount', 0.8) * I
-        const decay = Math.max(0.01, param(e, 'decay', 0.25))
-        const f = param(e, 'frequency', 0)
-        const phase = f > 0 ? `mod(${local},${num(1 / f)})` : local
+        const phase = P.frequency > 0 ? `mod(${local},${num(1 / P.frequency)})` : local
+        const level = `${num(P.amount)}*exp(-${phase}/${num(P.decay)})`
         cur = g.chain(cur, [
           filter('eq', {
-            brightness: `${num(amt)}*exp(-${phase}/${num(decay)})`,
-            eval: 'frame',
+            ...exposureEq(`(1+${num(FLASH_GAIN)}*${level})`, `${num(FLASH_LIFT)}*${level}`),
             enable,
           }),
         ])
@@ -211,75 +212,74 @@ export function applyPixelEffects(
       }
       case 'blurIn': {
         const id = `gblur@${g.label('fx')}`
-        const peak = param(e, 'amount', 30) * I * S
-        const len = e.end - e.start
-        const cmds = sampledCommands({
-          target: id,
-          command: 'sigma',
-          signal: {
-            constant: undefined,
-            expr: () => '0',
-            at: (us) => Math.max(0.01, peak * (1 - Math.min(1, us / len)) ** 2),
-          },
-          fromUs: 0,
-          toUs: len,
-          fps: o.fps,
-          offsetUs: e.start,
-          format: (v) => num(v, 2),
-        })
-        cur = g.chain(cur, [sendcmdFilter(cmds), filter(id, { sigma: peak, steps: 2, enable })])
-        break
-      }
-      case 'vhs': {
-        const k = param(e, 'amount', 1) * I
-        const d = Math.max(1, Math.round(3 * S * k))
-        cur = g.chain(cur, [
-          filter('chromashift', { cbh: -d, crh: d, enable }),
-          filter('noise', { c0s: Math.round(14 * k), c0f: 't', enable }),
-          filter('eq', {
-            saturation: num(1 + 0.25 * k),
-            contrast: num(1 + 0.08 * k),
-            gamma: num(1 + 0.05 * k),
-            enable,
+        const len = Math.min(e.end - e.start, P.decay * 1e6)
+        // gblur keeps the vertical sigma it started with unless it is told as well.
+        const cmds = ['sigma', 'sigmaV'].flatMap((command) =>
+          sampledCommands({
+            target: id,
+            command,
+            signal: {
+              constant: undefined,
+              expr: () => '0',
+              at: (us) => Math.max(0.01, S * blurInSigma(P, us / 1e6)),
+            },
+            fromUs: 0,
+            toUs: len,
+            fps: o.fps,
+            offsetUs: e.start,
+            format: (v) => num(v, 2),
           }),
-          filter('gblur', { sigma: Math.max(0.3, 0.8 * S * k), steps: 1, enable }),
+        )
+        cur = g.chain(cur, [
+          sendcmdFilter(cmds),
+          filter(id, {
+            sigma: Math.max(0.01, P.sigma * S),
+            steps: 2,
+            enable: `between(t,${num(a)},${num(a + len / 1e6)})`,
+          }),
         ])
         break
       }
+      case 'vhs':
+        cur = g.chain(cur, [
+          fringe(),
+          grain(),
+          filter('eq', { saturation: num(P.saturation), enable }),
+        ])
+        break
       case 'glow': {
-        if (!o.size) break
-        const amt = Math.min(1, param(e, 'amount', 0.6) * I)
-        const r = Math.max(1, (param(e, 'radius', 24) * S) / 4)
+        if (!o.size || P.amount <= 0) break
+        const r = Math.max(1, (P.sigma * S) / 4)
         const [main, src] = g.pair(cur)
+        const floor = num(16 + 219 * P.threshold)
         // Blur a quarter-resolution copy: 16× fewer pixels, visually identical for a glow.
         const blurred = g.chain(src, [
           `scale=${Math.max(2, Math.round(o.size.w / 8) * 2)}:${Math.max(2, Math.round(o.size.h / 8) * 2)}:flags=fast_bilinear`,
           filter('gblur', { sigma: r, steps: 2 }),
+          // Only the lights glow, so the shadows keep their depth.
+          filter('lutyuv', { y: `clip((val-${floor})/${num(1 - P.threshold)},0,255)` }),
           `scale=${o.size.w}:${o.size.h}:flags=bilinear`,
         ])
         cur = g.add(
           [main, blurred],
-          [filter('blend', { c0_mode: 'screen', c0_opacity: amt, enable })],
+          [filter('blend', { c0_mode: 'screen', c0_opacity: P.amount, enable })],
         )[0]!
         break
       }
-      case 'strobe': {
-        const amt = param(e, 'amount', 0.6) * I
-        const f = Math.max(0.1, param(e, 'frequency', 8))
+      case 'strobe':
         cur = g.chain(cur, [
           filter('eq', {
-            brightness: `if(lt(mod(${local}*${num(f)},1),0.5),${num(amt)},0)`,
-            eval: 'frame',
+            ...exposureEq(
+              `(1-${num(STROBE_DEPTH * P.amount)}*(0.5-0.5*cos(${num(TAU * P.frequency)}*${local})))`,
+              '0',
+            ),
             enable,
           }),
         ])
         break
-      }
-      case 'filmGrain': {
-        const amt = Math.max(1, Math.round(param(e, 'amount', 18) * I))
-        cur = g.chain(cur, [filter('noise', { c0s: amt, c0f: 't+u', enable })])
+      case 'filmGrain':
+        if (P.grain > 0) cur = g.chain(cur, [grain()])
         break
-      }
       default:
         break
     }

@@ -428,6 +428,7 @@ export const applyTextPreset = (
   const c = need(clipOf(d, clipId, isText), clipId, 'text')
   c.style = { ...preset.style }
   c.presetRef = ref
+  if (preset.behindSubject) c.behindSubject = true
   assignAnimations(c, preset)
 }
 
@@ -500,7 +501,14 @@ export const addText = (
   // Clear of the face or subject on screen, and of text that is already there.
   const { width, height } = textBlock(text, style)
   const subject = subjectRects(d, assets, at, at + DEFAULT_OVERLAY_DURATION)
-  const y = chooseTextY(width, height, subject, 960, others)
+  const y = chooseTextY(
+    width,
+    height,
+    // Text behind the person needs no room beside them.
+    preset?.item.behindSubject ? [] : subject,
+    preset?.item.y ?? 960,
+    others,
+  )
   const clip = insertTextClip(d, {
     at,
     duration: DEFAULT_OVERLAY_DURATION,
@@ -509,6 +517,7 @@ export const addText = (
     ...(preset ? { presetRef: preset.ref } : {}),
   })
   clip.transform.y.value = y
+  if (preset?.item.behindSubject) clip.behindSubject = true
   if (preset) assignAnimations(clip, preset.item)
   return clip
 }
