@@ -275,8 +275,8 @@ function Rail({
       {more !== 'none' && (
         <button
           type="button"
-          aria-label={more === 'next' ? 'More tools' : 'First tools'}
-          title={more === 'next' ? 'More tools' : 'First tools'}
+          aria-label={more === 'next' ? 'Next tools' : 'First tools'}
+          title={more === 'next' ? 'Next tools' : 'First tools'}
           onClick={page}
           className="grid w-11 shrink-0 place-items-center text-muted hover:text-fg"
         >

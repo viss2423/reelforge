@@ -14,7 +14,13 @@ import { toast } from '@/components/Toast.tsx'
 import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { Chips } from '../ui.tsx'
-import { startAutoEdit, switchVariant, tryAnother, useAutoEditSession } from './autoedit/session.ts'
+import {
+  startAutoEdit,
+  switchVariant,
+  tryAnother,
+  useAutoEditOnTop,
+  useAutoEditSession,
+} from './autoedit/session.ts'
 import { VIBES, vibeById } from './autoedit/style.ts'
 import { insertHookText, useCopyResult } from './llmtools.ts'
 import { useAiTask } from './tasks.ts'
@@ -61,7 +67,8 @@ export function NeedsModel({ text = 'Needs the local AI model.' }: { text?: stri
 function Variants() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
-  if (!session) return null
+  const onTop = useAutoEditOnTop()
+  if (!session || !onTop) return null
   return (
     <div className="flex flex-col gap-1.5" data-testid="autoedit-variants">
       <span className="text-overline text-muted">

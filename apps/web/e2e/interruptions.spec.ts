@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { Project, reelLength, sec } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
+import { addFirstClips } from './dock.ts'
 import { createProject, expect, isDesktop, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
 
@@ -123,7 +124,7 @@ test('closing the app again before the finished edit is saved keeps every photo 
 test('photos added in the chat go into the reel', async ({ pairedPage: page }) => {
   await createProject(page)
   await page.getByRole('radio', { name: 'AI', exact: true }).click()
-  await page.getByTestId('chat-add-first').click()
+  await addFirstClips(page)
   await page.getByTestId('library-upload').setInputFiles(await photos(page, 4, 'into-reel'))
   await expect.poll(async () => pictures(await saved(page)), { timeout: 30_000 }).toBe(4)
   await expect(page.getByRole('region', { name: 'Media' })).toBeHidden()
