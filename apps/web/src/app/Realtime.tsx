@@ -12,12 +12,12 @@ import {
 } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isExportWatched } from '@/exports/watch.ts'
-import { editorStore } from '@/state/editorStore.ts'
 import { afterUpload, onAssetUploaded } from '@/state/uploads.ts'
 
 /**
  * Connects the realtime socket for the signed-in app and folds every server event into
- * the query cache (and the open editor's asset map), so screens never poll. Renders nothing.
+ * the query cache, so screens never poll. Renders nothing. The open editor's asset map follows
+ * in editor/session.ts: the editor's code (and the project model) is not part of the start.
  */
 export function Realtime() {
   const qc = useQueryClient()
@@ -29,10 +29,8 @@ export function Realtime() {
       if (e.type === 'job' && e.job.kind === 'export')
         notifyExport(qc, e.job, () => void navigate('/exports'))
       applyServerEvent(qc, e)
-      if (e.type === 'asset' && editorStore.getState().project)
-        editorStore.getState().upsertAsset(e.asset)
     })
-    const offReconnect = events.onReconnect(() => refetchAfterReconnect(qc))
+    const offReconnect = events.onReconnect((silent) => refetchAfterReconnect(qc, silent))
     const offUploaded = onAssetUploaded((asset) => {
       patchAssets(qc, (l) =>
         upsertById(
@@ -43,8 +41,6 @@ export function Realtime() {
           ),
         ),
       )
-      const s = editorStore.getState()
-      if (s.project) s.upsertAsset(afterUpload(s.assets[asset.id], asset))
     })
     return () => {
       offAny()
