@@ -992,7 +992,7 @@ function planCreative(
   const durations = slots
     ? revealWeights(slots, grid, target, revealAt).map(
         // A body without its head is not worth a long look.
-        (d, i) => d * (momentOf.get(clips[i]!)?.focus?.cut ? 0.5 : 1),
+        (d, i) => d * (momentOf.get(clips[i]!)?.focus?.cut ? 0.7 : 1),
       )
     : undefined
   if (durations) {
@@ -1464,7 +1464,7 @@ function moveShots(
           close:
             !speech && !lost && wide > 0 && (c.duration <= 2.6 * SEC || c === hero || wide > 1),
           whole: c === fitted,
-          end: known ? headEnd(known, c.in + span / 2) : 0,
+          end: known ? headEnd(known, c.in + span / 2, asset.scenes) : 0,
         })
         wides.set(c.assetId, framing.fit === 'cover' && framing.scale > 1 ? 0 : wide + 1)
         const { from, to } = framing

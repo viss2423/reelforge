@@ -78,17 +78,20 @@ export const isHeadless = (start: Focus | undefined, end: Focus | undefined): bo
   !start?.head && !end?.head && !!(start ?? end)?.cut
 
 /**
- * Which end of a body its head is likely at (-1 left, 1 right, 0 unknown): the nearest look
- * that leans to one end.
+ * Which end of a body its head is likely at (-1 left, 1 right, 0 unknown). A single look can
+ * take a tail for a head, so all looks at the take vote. A face near the middle of its body, turned to the camera, tells
+ * nothing.
  */
-export function headEnd(looks: readonly Sighting[], t: Us): -1 | 0 | 1 {
-  for (const { focus } of looks.toSorted((a, b) => Math.abs(a.at - t) - Math.abs(b.at - t))) {
-    if (!focus?.box) continue
-    const lean =
-      (focus.head ? focus.head.x + focus.head.w / 2 : focus.x) - (focus.box.x + focus.box.w / 2)
-    if (Math.abs(lean) > 0.03) return lean < 0 ? -1 : 1
+export function headEnd(looks: readonly Sighting[], t: Us, scenes: readonly Us[] = []): -1 | 0 | 1 {
+  let votes = 0
+  for (const { at, focus } of looks) {
+    if (!focus?.box || !(focus.cut || focus.head)) continue
+    if (scenes.some((c) => c > Math.min(at, t) && c <= Math.max(at, t))) continue
+    const x = focus.head ? focus.head.x + focus.head.w / 2 : focus.x
+    const lean = x - (focus.box.x + focus.box.w / 2)
+    if (Math.abs(lean) > focus.box.w * 0.15) votes += Math.sign(lean)
   }
-  return 0
+  return votes < 0 ? -1 : votes > 0 ? 1 : 0
 }
 
 /** Centre of a view `visible` wide (share of the frame) on the head end of a body. */
