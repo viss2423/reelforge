@@ -487,7 +487,7 @@ test.describe('chat sessions on a phone', () => {
       p = await clean(page, id, 'second title')
       expect(
         texts(p)
-          .map((t) => t.type === 'text' && t.text)
+          .map((t) => (t.type === 'text' ? t.text : ''))
           .toSorted(),
       ).toEqual(['quiet luxury edit', 'watch till the end'])
       await say(page, 'remove the text "quiet luxury edit"')
@@ -629,7 +629,7 @@ test.describe('chat sessions on a phone', () => {
     const p = await getProject(page, id)
     expect(
       texts(p)
-        .map((t) => t.type === 'text' && t.text)
+        .map((t) => (t.type === 'text' ? t.text : ''))
         .toSorted(),
     ).toEqual(['Day 1 in Lisbon', 'Day one in Lisbon', 'Subscribe'])
   })
