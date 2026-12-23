@@ -177,13 +177,13 @@ const problems = (page: Page, safe: { top: number; bottom: number }) =>
         if (r.top < top - 11) out.push(`under the island: ${name(el)}`)
         if (r.bottom > innerHeight - bottom + 10) out.push(`under the home bar: ${name(el)}`)
         // Half scrolled out of a row or list is not a small target.
-        const list = el.closest('.overflow-x-auto, .overflow-y-auto')?.getBoundingClientRect()
-        const whole =
-          !list ||
-          (r.left >= list.left &&
-            r.right <= list.right &&
-            r.top >= list.top &&
-            r.bottom <= list.bottom)
+        let whole = true
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          if (getComputedStyle(p).overflow === 'visible') continue
+          const box = p.getBoundingClientRect()
+          whole &&= r.left >= box.left && r.right <= box.right
+          whole &&= r.top >= box.top && r.bottom <= box.bottom
+        }
         if (whole && !(hit(-21, 0) && hit(21, 0) && hit(0, -21) && hit(0, 21)))
           out.push(`smaller than 44 px: ${name(el)}`)
       }
@@ -265,6 +265,12 @@ for (const w of WINDOWS)
     await page.getByTestId('chat-tool-auto-edit').click()
 
     await page.getByRole('radio', { name: 'Pro', exact: true }).click()
+    await check(0.6)
+    // The clip tools, then every tool.
+    await page.getByTestId('shot-strip').waitFor({ state: 'hidden' })
+    const rail = page.getByRole('toolbar', { name: 'Tools' })
+    const done = rail.getByRole('button', { name: 'Done' })
+    if (await done.isVisible()) await done.click()
     await check(0.6)
     for (const tool of ['captions', 'effects', 'ai']) {
       await openTool(page, tool)
