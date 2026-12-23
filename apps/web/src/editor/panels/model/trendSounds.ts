@@ -36,11 +36,15 @@ const MOODS: ReadonlySet<string> = new Set<MusicMood>([
   'lofi',
 ])
 
+/** The host lists a song it knows no tempo or genre of at 120 BPM: nothing to show or match. */
+export const tempoKnown = (s: Pick<TrendSound, 'bpm' | 'measured' | 'genre'>): boolean =>
+  s.bpm > 0 && (s.measured || Boolean(s.genre) || s.bpm !== 120)
+
 /** The sound as a trend profile for the music ranker. */
 export const soundProfile = (s: TrendSound): NonNullable<MusicSuggestRequest['sound']> => ({
   title: s.title,
   ...(s.artist ? { artist: s.artist } : {}),
-  ...(s.bpm > 0 ? { bpm: s.bpm } : {}),
+  ...(tempoKnown(s) ? { bpm: s.bpm } : {}),
   ...(s.genre ? { genre: s.genre } : {}),
   ...(s.mood && MOODS.has(s.mood) ? { mood: s.mood as MusicMood } : {}),
   ...(s.energy !== undefined ? { energy: Math.min(1, Math.max(0, s.energy)) } : {}),

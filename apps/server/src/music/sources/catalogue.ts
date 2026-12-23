@@ -7,11 +7,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { MusicMood } from '@reelforge/core'
 import type { MusicSource, SourceQuery, SourceTrack } from '../types.ts'
-import { MOODS, tokens } from '../types.ts'
+import { MOODS, related, tokens } from '../types.ts'
 
 const REFRESH_MS = 12 * 3_600_000
 /** Longest a search waits for the first list ever. */
 const FIRST_MS = 8_000
+/** Songs that make a list still being read worth searching. */
+const ENOUGH = 5
 /** Multi-artist catalogues spread their first results across creators. */
 const PER_ARTIST = 3
 
@@ -36,15 +38,23 @@ export const searchCatalogue = (
   now: number,
   artistLimit = PER_ARTIST,
 ): SourceTrack[] => {
-  const words = [...new Set([...tokens(q.terms), ...q.tags.map((t) => t.toLowerCase())])].filter(
-    (w) => w !== 'background' && w !== 'music',
+  // A genre is what a song is, not a word in its name: "house" is not "Gingerbread House".
+  const styles = [...new Set(q.tags.flatMap((t) => [t.toLowerCase(), ...tokens(t)]))]
+  const words = [...new Set(tokens(q.terms))].filter(
+    (w) => w !== 'background' && w !== 'music' && !styles.includes(w),
   )
+  const wanted = words.length + styles.length
+  const near = related([...words, ...styles])
   const scored = tracks.flatMap((t) => {
     if (q.instrumental && t.instrumental === false) return []
-    const hay = new Set([...t.tags, ...t.genres, ...tokens(t.title), ...tokens(t.artist)])
-    const hits = words.filter((w) => hay.has(w)).length
-    if (words.length && !hits) return []
-    const fit = words.length ? hits / Math.min(3, words.length) : 1
+    const style = new Set([...t.tags, ...t.genres])
+    const hay = new Set([...style, ...tokens(t.title), ...tokens(t.artist)])
+    const hits =
+      styles.filter((w) => style.has(w)).length +
+      words.filter((w) => hay.has(w)).length +
+      (near.some((w) => hay.has(w)) ? 0.5 : 0)
+    if (wanted && !hits) return []
+    const fit = wanted ? hits / Math.min(3, wanted) : 1
     return [
       { t, s: Math.min(1, fit) + 0.5 * freshness(t.releasedAt, now) + 0.3 * (t.popularity ?? 0) },
     ]
@@ -75,10 +85,15 @@ export abstract class CatalogueSource implements MusicSource {
   readonly #file: string | undefined
   readonly #now: () => number
   #list: { at: number; tracks: SourceTrack[] } | undefined
+  /** What the very first read has so far, and who is waiting for it. */
+  #soFar: SourceTrack[] = []
+  #arrived: Array<() => void> = []
   #read: Promise<void> | undefined
   #refreshing: Promise<void> | undefined
 
   protected readonly artistLimit: number = PER_ARTIST
+  /** The list is on this host already: no second copy of old answers. */
+  readonly searchTtlMs = 0
 
   constructor(o: CatalogueOptions) {
     this.#file = o.file
@@ -87,6 +102,13 @@ export abstract class CatalogueSource implements MusicSource {
 
   /** Reads the whole list from the source. */
   protected abstract load(signal?: AbortSignal): Promise<SourceTrack[]>
+
+  /** A list read in many requests can be searched while the rest of it is still coming. */
+  protected partial(tracks: readonly SourceTrack[]): void {
+    if (this.#list || tracks.length < ENOUGH) return
+    this.#soFar = [...tracks]
+    for (const done of this.#arrived.splice(0)) done()
+  }
 
   unavailable(): string | undefined {
     return undefined
@@ -128,17 +150,20 @@ export abstract class CatalogueSource implements MusicSource {
   async search(q: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]> {
     this.#read ??= this.#fromDisk()
     await this.#read
-    if (!this.#list)
+    if (!this.#list && !this.#soFar.length)
       // The very first time: a moment for the list, then the other sources answer alone.
       await Promise.race([
         this.refresh(),
         new Promise<void>((done) => {
+          this.#arrived.push(done)
           setTimeout(done, FIRST_MS).unref()
           signal?.addEventListener('abort', () => done(), { once: true })
         }),
       ])
-    else if (this.#now() - this.#list.at > REFRESH_MS) void this.refresh().catch(() => undefined)
-    signal?.throwIfAborted()
-    return searchCatalogue(this.#list?.tracks ?? [], q, this.#now(), this.artistLimit)
+    else if (this.#list && this.#now() - this.#list.at > REFRESH_MS)
+      void this.refresh().catch(() => undefined)
+    const tracks = this.#list?.tracks ?? this.#soFar
+    if (!tracks.length) signal?.throwIfAborted()
+    return searchCatalogue(tracks, q, this.#now(), this.artistLimit)
   }
 }

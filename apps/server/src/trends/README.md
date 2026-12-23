@@ -180,7 +180,8 @@ item_key, rank, value, fetched_at)`, hourly signal ranks per scope and first/las
   1.15) × region weight. Items that left every source decay with half-lives of 2 days
   (topics), 10 days (sounds) and 8 days (formats/looks) and drop below 0.05.
 - **Formats expire**: pack templates may carry `expiresAt` (formats saturate in 3–4 weeks);
-  past it their score cools to 70 % — still usable, no longer pushed.
+  past it their score cools to 70 % — still usable, no longer pushed, and not used for remixes
+  or social formats.
 
 ## Ranking (works without an LLM)
 
@@ -194,7 +195,13 @@ never compound and unmatched items only cool off by 10 %. Scores are applied as 
 
 - **Beat remixes** (always, no LLM): the best-matching existing templates are re-cut on the
   tempo of today's top sounds (whole beats per slot) with `musicHint` = sound name + BPM.
-  Tempo comes from Deezer when known, else the genre's typical tempo (`bpm.ts`).
+  Tempo comes from Deezer when known, else the genre's typical tempo (`bpm.ts`). Songs on
+  Instagram and TikTok come first, Christmas songs last.
+- **How a song sounds**: most lists give a name only. Its genre is looked up by song, then by
+  artist, in the charts that publish one (Apple's top 100 is read for this; only its top 25
+  count as trending), and mood words come from the roundups' descriptions (`feelTags`). When
+  nothing is known, no mood or energy is sent, and 120 BPM is a placeholder that is neither
+  shown nor matched.
 - **LLM** (when `LlmPort.available()`): four short calls (caption styles, hook text presets,
   templates, hashtags) plus one for reel ideas. The model fills closed-vocabulary _specs_
   (`catalogue.ts`: shipped fonts, catalogue refs, slots in beats, transitions by name) that

@@ -270,6 +270,14 @@ describe('trending sounds', () => {
     expect(soundProfile({ ...sound, mood: 'weird' }).mood).toBeUndefined()
   })
 
+  it('does not match songs to a placeholder tempo', () => {
+    const { genre: _genre, mood: _mood, ...bare } = sound
+    const unknown = { ...bare, bpm: 120, measured: false }
+    expect(soundProfile(unknown)).not.toHaveProperty('bpm')
+    expect(soundProfile({ ...unknown, measured: true }).bpm).toBe(120)
+    expect(soundProfile({ ...unknown, genre: 'Pop' }).bpm).toBe(120)
+  })
+
   it('Find similar free track asks for that sound in trend order and places the pick', async () => {
     const store = richStore()
     const api = fakeApi([ranked('openverse:9')])
