@@ -148,6 +148,9 @@ export const useJobs = <T = Job[]>(select?: (j: Job[]) => T): UseQueryResult<T> 
 
 export const isActiveJob = (j: Job): boolean => j.status === 'queued' || j.status === 'running'
 
+export const isRunningExport = (j: Job, projectId: string | null): boolean =>
+  j.kind === 'export' && j.projectId === projectId && isActiveJob(j)
+
 /** Export jobs, newest first. */
 export const selectExports = (jobs: Job[]): Job[] =>
   jobs.filter((j) => j.kind === 'export').sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -243,11 +246,17 @@ export const useDuplicateProject = () => {
   })
 }
 
+/**
+ * Starts an export, or returns the one already running for this project: after a reload the
+ * job list may still be loading, and a second identical render would only slow the first.
+ */
 export const useStartExport = () => {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { projectId: string; settings: ExportSettings }) =>
-      api.startExport(v.projectId, v.settings),
+    mutationFn: async (v: { projectId: string; settings: ExportSettings }) =>
+      (await api.jobs({ projectId: v.projectId, active: true })).find((j) =>
+        isRunningExport(j, v.projectId),
+      ) ?? api.startExport(v.projectId, v.settings),
     onSuccess: (job) => {
       qc.setQueryData<Job[]>(qk.jobs, (l) => upsertById(l, job) ?? [job])
     },
