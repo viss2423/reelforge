@@ -199,17 +199,17 @@ describe('background music stocking', () => {
             sourceTrack({ id: 'fake:silent', audioUrl: 'https://b.example.org/silent.mp3' }),
           ]),
         ],
-        stallMs: 200,
+        stallMs: 1_000,
         fetch: async (url, init) => {
           const silent = String(url).includes('silent')
-          const stream = body(silent ? 1 : 5, 80, !silent)
+          const stream = body(silent ? 1 : 5, 250, !silent)
           const piped = stream.pipeThrough(new TransformStream(), { signal: init!.signal! })
           return new Response(piped, { headers: { 'content-type': 'audio/mpeg' } })
         },
       })
       await library.search({ terms: 'x', tags: [], limit: 5 })
       await expect(library.ensureAudio('fake:slow')).resolves.toMatch(/audio\.mp3$/)
-      await expect(library.ensureAudio('fake:silent')).rejects.toThrow()
+      await expect(library.ensureAudio('fake:silent')).rejects.toThrow(/stopped answering/)
       expect([library.resting('fake:slow'), library.resting('fake:silent')]).toEqual([false, true])
     } finally {
       tmp.cleanup()

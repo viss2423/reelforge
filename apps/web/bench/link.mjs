@@ -7,6 +7,8 @@
  * filled with generated clips when empty). Each run is one phone: a first visit, opening a
  * project from it, then the installed app started again and a project opened from that.
  */
+import { createHash, X509Certificate } from 'node:crypto'
+import tls from 'node:tls'
 import { parseArgs } from 'node:util'
 import { chromium, devices, webkit } from 'playwright'
 import { client, pair, seed } from './seed.mjs'
@@ -35,8 +37,21 @@ const link = await slowLink({
   bitsPerSecond: Number(o.mbps) * 1e6,
 })
 const url = `https://localhost:${link.port}`
-const browser = await (o.browser === 'webkit' ? webkit : chromium).launch(
-  o.browser === 'webkit' ? {} : { args: ['--ignore-certificate-errors'] },
+/** The key of the server's certificate: a certificate that is merely ignored disables the cache. */
+const spki = () =>
+  new Promise((resolve, reject) => {
+    const s = tls.connect({ port: Number(o.server), rejectUnauthorized: false }, () => {
+      const { publicKey } = new X509Certificate(s.getPeerCertificate().raw)
+      s.destroy()
+      const der = publicKey.export({ type: 'spki', format: 'der' })
+      resolve(createHash('sha256').update(der).digest('base64'))
+    })
+    s.on('error', reject)
+  })
+
+const isWebkit = o.browser === 'webkit'
+const browser = await (isWebkit ? webkit : chromium).launch(
+  isWebkit ? {} : { args: [`--ignore-certificate-errors-spki-list=${await spki()}`] },
 )
 
 /** Marks the moments a person sees: project cards, their picture, the editor, a video frame. */
@@ -78,7 +93,7 @@ const note = (name, v) => (results[name] ??= []).push(v)
 for (let run = 0; run < Number(o.runs); run++) {
   const ctx = await browser.newContext({
     ...devices[o.browser === 'webkit' ? 'iPhone 16' : 'Pixel 9'],
-    ignoreHTTPSErrors: true,
+    ignoreHTTPSErrors: isWebkit,
     baseURL: url,
   })
   await ctx.addCookies([{ name: 'rf_token', value: session.token, url, httpOnly: true }])
@@ -141,6 +156,8 @@ await browser.close()
 await link.close()
 
 const median = (a) => a.toSorted((x, y) => x - y)[a.length >> 1]
-console.log(`${o.label} ${o.browser}, ${o.runs} runs, ${2 * o.delay} ms round trip, ${o.mbps} Mbit/s`)
+console.log(
+  `${o.label} ${o.browser}, ${o.runs} runs, ${2 * o.delay} ms round trip, ${o.mbps} Mbit/s`,
+)
 for (const [name, v] of Object.entries(results))
   console.log(name.padEnd(28), String(median(v)).padStart(6), `  [${v.join(', ')}]`)

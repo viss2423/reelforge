@@ -36,8 +36,28 @@ const NOTICES: Record<SyncNotice, string | null> = {
 export type SessionState =
   { status: 'loading' } | { status: 'error'; error: Error } | { status: 'ready'; projectId: string }
 
-/** The host's saved state is kept for the next time this project is opened (projectCopy.ts). */
 const COPY_DELAY_MS = 1_000
+
+/** Keeps what the host has saved for the next time this project is opened (projectCopy.ts). */
+const keepCopies = (sync: ProjectSync) => {
+  const { sessionToken } = editorStore.getState()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const now = () => {
+    const s = editorStore.getState()
+    if (s.sessionToken === sessionToken && s.project && !sync.pending && !s.transaction)
+      void writeCopy(s.project)
+  }
+  const off = editorStore.subscribe((s, prev) => {
+    if (s.sync.revision === prev.sync.revision || s.sessionToken !== sessionToken) return
+    clearTimeout(timer)
+    timer = setTimeout(now, COPY_DELAY_MS)
+  })
+  const stop = () => {
+    off()
+    clearTimeout(timer)
+  }
+  return { now, stop }
+}
 
 /**
  * Opens `projectId` in the editor store: from this device's copy when that is as new as the
@@ -85,12 +105,7 @@ export const useProjectSession = (projectId: string): SessionState => {
     })
     current = sync
     void sync.recoverDraft()
-    let copyTimer: ReturnType<typeof setTimeout> | undefined
-    const keepCopy = () => {
-      const s = editorStore.getState()
-      if (s.sessionToken === sessionToken && s.project && !sync.pending && !s.transaction)
-        void writeCopy(s.project)
-    }
+    const copies = keepCopies(sync)
     if (isCopy(loaded))
       sync.refresh().catch((err: unknown) => {
         // Deleted on another device. (Out of reach: the next reconnect compares them.)
@@ -99,11 +114,6 @@ export const useProjectSession = (projectId: string): SessionState => {
         setGone({ id: loaded.id, error: err })
       })
     else void writeCopy(loaded)
-    const offSaved = editorStore.subscribe((s, prev) => {
-      if (s.sync.revision === prev.sync.revision || s.sessionToken !== sessionToken) return
-      clearTimeout(copyTimer)
-      copyTimer = setTimeout(keepCopy, COPY_DELAY_MS)
-    })
     const offAssets = events.on('asset', (e) => editorStore.getState().upsertAsset(e.asset))
     const offUploaded = onAssetUploaded((asset) => {
       const s = editorStore.getState()
@@ -129,8 +139,7 @@ export const useProjectSession = (projectId: string): SessionState => {
       offProject()
       offAssets()
       offUploaded()
-      offSaved()
-      clearTimeout(copyTimer)
+      copies.stop()
       offReconnect()
       if (current === sync) current = null
       setReadyId(null)
@@ -138,7 +147,7 @@ export const useProjectSession = (projectId: string): SessionState => {
       // sync engine ignores it once another project is loaded). Anything still unsent is
       // persisted as a draft by dispose() and recovered next time.
       const finish = () => {
-        keepCopy()
+        copies.now()
         sync.dispose()
         if (editorStore.getState().sessionToken === sessionToken) editorStore.getState().unload()
       }
