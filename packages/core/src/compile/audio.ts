@@ -24,7 +24,7 @@ import {
   type MainLayout,
 } from './layout.ts'
 import { audioRampSegments, tempoFilters, type SpeedMap } from './speed.ts'
-import { hwaccelFor, type CompileContext } from './types.ts'
+import { hwaccelFor, type CompileContext, type LoudnessMeasurement } from './types.ts'
 import { SOURCE_MARGIN_US, sourceWindow } from './visual.ts'
 
 export const SAMPLE_RATE = 48_000
@@ -45,12 +45,27 @@ export const DECLICK = 6_000
 
 export const DUCKING = 'sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350'
 
+/** How a loudness analysis pass measures (see {@link AudioEnv.analysis}). */
+export type LoudnessPass = 'quick' | 'full'
+
+/**
+ * Whether `loudnorm` will apply `m` as one constant gain (its linear mode): everything was
+ * measured and the gain keeps the true peak under the limit. The 0.1 dB margin covers the
+ * rounding of the quick measurement.
+ */
+export const isLinearLoudness = (m: LoudnessMeasurement, target: number): boolean =>
+  m.LRA > 0 && m.I > -70 && m.TP + (target - m.I) <= LOUDNESS.TRUE_PEAK - 0.1
+
 export interface AudioEnv {
   g: Graph
   ctx: CompileContext
   fps: number
-  /** Analysis pass: inputs are opened audio-only and no hwaccel is requested. */
-  analysis: boolean
+  /**
+   * Analysis pass: inputs are opened audio-only and no hwaccel is requested. `quick` measures
+   * with `ebur128` (loudness, range, true peak), `full` runs `loudnorm` itself, which is ~7×
+   * slower but also reports the offset its dynamic mode needs.
+   */
+  analysis: false | LoudnessPass
 }
 
 type Bus = 'voice' | 'duck' | 'other'
@@ -244,7 +259,7 @@ function mix(g: Graph, labels: readonly string[]): string | undefined {
 
 /**
  * Build the audio graph for the output window. Returns the final label (48 kHz stereo,
- * exact length). In analysis mode the chain ends in `loudnorm=print_format=json`.
+ * exact length). In analysis mode the chain ends in the measuring filter.
  */
 export function buildAudio(
   env: AudioEnv,
@@ -279,7 +294,9 @@ export function buildAudio(
   }
   const target = { I: s.loudnessTarget, TP: LOUDNESS.TRUE_PEAK }
   let norm: string | undefined
-  if (env.analysis) {
+  if (env.analysis === 'quick') {
+    norm = filter('ebur128', { peak: 'true', framelog: 'quiet' })
+  } else if (env.analysis) {
     norm = filter('loudnorm', { ...target, LRA: LOUDNESS.LRA, print_format: 'json' })
   } else if (s.normalizeLoudness && ctx.loudness) {
     const m = ctx.loudness

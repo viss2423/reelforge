@@ -10,12 +10,16 @@
  * a tiny fraction of the video. Keyframe spacing is read from the packet index first (demux
  * only, no decoding); sources with sparse keyframes (screen recordings, edited exports with
  * huge GOPs) are fully decoded instead so every tile shows its own moment.
+ *
+ * Sources above 1080p are decoded on the GPU when the host can: their keyframes alone kept a
+ * busy laptop's CPU at work for 9–20 s per 20 s HEVC clip, against 3 s this way.
  */
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
 import { fitEven, tonemapFilter } from './filters.ts'
 import type { MediaInfo } from './probe.ts'
-import type { ToolchainExtras } from './proxy.ts'
+import { hwaccelInputArgs, withHwDecodeFallback } from './hwdecode.ts'
+import { HW_DECODE_MIN_PIXELS, type ToolchainExtras } from './proxy.ts'
 
 /** Layout of `thumbs.jpg`, served as `thumbs.json`. Times in microseconds. */
 export interface ThumbsIndex {
@@ -126,6 +130,7 @@ export const spriteArgs = (
   output: string,
   layout: ThumbsIndex,
   keyframesOnly: boolean,
+  hwDecode: readonly string[] = [],
 ): string[] => {
   const tonemap = tonemapFilter(info)
   const vf = [
@@ -139,6 +144,7 @@ export const spriteArgs = (
     .join(',')
   return [
     ...FFMPEG_BASE,
+    ...hwDecode,
     ...(keyframesOnly ? ['-skip_frame', 'nokey'] : []),
     '-i',
     input,
@@ -242,7 +248,8 @@ export const makeThumbnails = async (opts: {
           signal,
         )) <=
           2 * layout.interval
-      const spriteCmd =
+      const large = info.kind === 'video' && w * h >= HW_DECODE_MIN_PIXELS
+      const spriteCmd = (hw: readonly string[]): string[] =>
         info.kind === 'image'
           ? [
               ...FFMPEG_BASE,
@@ -252,12 +259,14 @@ export const makeThumbnails = async (opts: {
               `scale=${layout.tileWidth}:${layout.tileHeight},format=yuv420p`,
               ...jpegOut(sprite, 5),
             ]
-          : spriteArgs(info, input, sprite, layout, keyframesOnly)
+          : spriteArgs(info, input, sprite, layout, keyframesOnly, hw)
       // Sprite and poster decode different parts of the file; run them concurrently.
       // The poster (one fast-seeked frame) is published as soon as it exists; it is not
       // lowPriority: it is what a phone shows of a new clip until the proxy is ready.
       await Promise.all([
-        run(tools.ffmpeg, spriteCmd, { signal, lowPriority: true }),
+        withHwDecodeFallback(large ? hwaccelInputArgs(tools.hwDecode) : [], (hw) =>
+          run(tools.ffmpeg, spriteCmd(hw), { signal, lowPriority: true }),
+        ),
         run(tools.ffmpeg, posterArgs(info, input, poster), { signal }).then(async () => {
           await rename(poster, opts.poster)
           opts.onPoster?.()
