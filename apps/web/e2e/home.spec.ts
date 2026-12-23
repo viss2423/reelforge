@@ -85,6 +85,8 @@ test('template fonts load lazily, a couple at a time, and Home keeps rendering',
   expect(maxInFlight).toBeLessThanOrEqual(2)
 
   // Mouse and keyboard users can page the rail without a touch gesture.
+  await rail.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }))
+  await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeLessThan(2)
   await page.getByRole('button', { name: 'Next templates' }).click()
   await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Previous templates' }).click()
