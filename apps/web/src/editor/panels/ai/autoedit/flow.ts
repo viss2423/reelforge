@@ -29,6 +29,7 @@ import {
   type MediaClip,
   type MusicMood,
   type Project,
+  type Sighting,
   type Us,
   type Word,
   withEverySource,
@@ -244,6 +245,8 @@ export interface PlanInput {
   copy?: Pick<Copy, 'hooks' | 'lines' | 'ending'>
   /** Energy 0..1 per music beat (same order as `music.beats`). */
   energy?: readonly number[]
+  /** What was in shot at several times of the recordings. */
+  sightings?: readonly Sighting[]
   music?: {
     clipId?: string
     asset?: Asset
@@ -329,6 +332,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     seed: i.seed ?? 0,
     ...(i.target !== undefined ? { target: i.target } : {}),
     ...(i.energy?.length ? { energy: i.energy } : {}),
+    ...(i.sightings?.length ? { sightings: i.sightings } : {}),
     // The copywriter's alternatives: "Try another" may pick another hook.
     ...(i.copy?.hooks.length && i.hookText === i.copy.hooks[0] ? { hooks: i.copy.hooks } : {}),
     ...(i.copy?.lines?.length ? { lines: i.copy.lines } : {}),
@@ -837,6 +841,7 @@ export const planAutoEdit = async (
             target,
             ...(copy ? { copy } : {}),
             ...(energy ? { energy } : {}),
+            ...(highlights.seen ? { sightings: highlights.seen } : {}),
           }),
         },
         v.id === 'chrono' ? { ...choices, ideaId: 'story', preserveOrder: true } : choices,

@@ -35,6 +35,8 @@ import {
 } from '../schema.ts'
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { sourceEnds } from './sourceEnds.ts'
+import { focusAt, frameShot, isOwnFraming, type Sighting } from './framing.ts'
+import { shareWindows } from './windows.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
@@ -118,6 +120,8 @@ export interface AutoEditCreative {
   energy?: readonly number[]
   /** Subject point per asset (0..1 of the frame), from face / saliency analysis. */
   focus?: Readonly<Record<string, Focus>>
+  /** What was in shot at several times of the recordings: their shots follow it. */
+  sightings?: readonly Sighting[]
   /** Hook lines, best first: the first is shown (overrides `hookText.text`); callers rotate it for another take. */
   hooks?: readonly string[]
   /** Short lines shown on the beat across the reel (only without captions). */
@@ -279,6 +283,11 @@ const carryOver = (from: MediaClip, to: MediaClip): void => {
   if (from.motionOrigin?.by === 'autoedit' && t.scale.value === 1) {
     to.transform.x.value = 540
     to.transform.y.value = 960
+  } else if (isOwnFraming(from)) {
+    to.transform.x.value = 540
+    to.transform.y.value = 960
+    to.transform.scale.value = 1
+    to.fit = 'cover'
   }
 }
 
@@ -529,6 +538,8 @@ export function assembleAutoEdit(
         limits,
         momentOf,
         target,
+        assets,
+        creative.sightings ?? [],
         slots,
         creative.revealAt,
       )
@@ -611,6 +622,8 @@ export function assembleAutoEdit(
       momentOf,
       !!musicClip,
       sourceEnds(mediaMain(), assets, min),
+      creative.sightings ?? [],
+      speech,
     )
     if (creative.wrapOpening && !speech) wrapOpening(p, grid)
     if (!template || style.dropHit)
@@ -923,6 +936,36 @@ function revealWeights(slots: Slots, grid: MusicGrid, target: Us, at?: number): 
   return weights.map((w, i) => w * (i < at ? hit / lead : (target - hit) / tail))
 }
 
+/**
+ * Source ends that leave a close shot before its subject turns away: a shot that begins on a
+ * face ends halfway to the look that no longer found one. Only while the rest of the footage
+ * still fills the reel.
+ */
+function withHeads(
+  clips: readonly MediaClip[],
+  limits: ReadonlyMap<string, Us>,
+  sightings: readonly Sighting[],
+  target: Us,
+): ReadonlyMap<string, Us> {
+  const out = new Map(limits)
+  for (const c of clips) {
+    const end = limits.get(c.id)
+    if (end === undefined) continue
+    const looks = sightings
+      .filter((s) => s.assetId === c.assetId && s.at >= c.in && s.at < end)
+      .toSorted((a, b) => a.at - b.at)
+    const gone = looks.findIndex((s) => s.focus?.cut)
+    if (gone < 1 || !looks[gone - 1]!.focus?.head) continue
+    const until = Math.round((looks[gone - 1]!.at + looks[gone]!.at) / 2)
+    out.set(c.id, Math.max(c.in + 1.2 * SEC, until))
+  }
+  const room = clips.reduce(
+    (n, c) => n + (out.has(c.id) ? (out.get(c.id)! - c.in) / c.speed : Infinity),
+    0,
+  )
+  return room >= target * 1.05 ? out : limits
+}
+
 function planCreative(
   p: Project,
   shown: MediaClip[],
@@ -932,6 +975,8 @@ function planCreative(
   limits: ReadonlyMap<string, Us>,
   momentOf: Map<MediaClip, AutoEditMoment>,
   target: Us,
+  assets: Readonly<Record<string, Asset>>,
+  sightings: readonly Sighting[],
   slots?: Slots,
   revealAt?: number,
 ): {
@@ -943,6 +988,17 @@ function planCreative(
   const main = mainTrack(p)
   let clips = slots ? shown : withEncore(shown, style, target)
   const heroAt = revealAt ?? heroIndex(clips, momentOf)
+  const frame = minClipDuration(p.settings.fps)
+  const durations = slots
+    ? revealWeights(slots, grid, target, revealAt).map(
+        // A body without its head is not worth a long look.
+        (d, i) => d * (momentOf.get(clips[i]!)?.focus?.cut ? 0.7 : 1),
+      )
+    : undefined
+  if (durations) {
+    shareWindows(clips, durations, assets, target, frame, Math.round(grid.beat * 0.75))
+    limits = withHeads(clips, sourceEnds(clips, assets, frame), sightings, target)
+  }
   const ask = (list: readonly MediaClip[]): ShotRequest[] =>
     list.map((c, i) => {
       const end = limits.get(c.id)
@@ -960,11 +1016,8 @@ function planCreative(
       ? style.encore! * SEC * 0.7
       : ((style.minShot + style.maxShot) / 2) * 0.8
   const minTotal = Math.min(target, photos * hold)
-  let plan = slots
-    ? planEveryShot(ask(clips), grid, target, {
-        durations: revealWeights(slots, grid, target, revealAt),
-        min: minClipDuration(p.settings.fps),
-      })
+  let plan = durations
+    ? planEveryShot(ask(clips), grid, target, { durations, min: frame })
     : planShots(ask(clips), grid, style, rng, { target, minTotal })
   // The style's pace has no room for all of them: a faster pace, never fewer photos.
   if (plan.shots.length < clips.length) {
@@ -1316,7 +1369,17 @@ function moveShots(
   momentOf: ReadonlyMap<MediaClip, AutoEditMoment>,
   music: boolean,
   limits: ReadonlyMap<string, Us>,
+  sightings: readonly Sighting[],
+  speech: boolean,
 ): void {
+  // Looks at every recording, the ranked moments' own included.
+  const looks = new Map<string, Sighting[]>()
+  for (const s of sightings) looks.set(s.assetId, [...(looks.get(s.assetId) ?? []), s])
+  /** Wide shots of a recording since its last close one. */
+  const wides = new Map<string, number>()
+  // Someone else's fitted clips must not get a new backdrop.
+  const plainCanvas =
+    p.settings.backgroundBlur || mainTrackLayout(p).every((e) => e.clip.fit === 'cover')
   const lively = style.motion.punch >= 0.35
   const layout = mainTrackLayout(p)
   let prev: PhotoMove | undefined
@@ -1348,7 +1411,6 @@ function moveShots(
     if (c.type === 'video') {
       // Videos keep their own motion; energetic edits punch in on a downbeat.
       const t = c.transform
-      const seen = momentOf.get(c)?.focus
       const asset = assets[c.assetId]
       const plain =
         c.fit === 'cover' &&
@@ -1357,21 +1419,40 @@ function moveShots(
         t.y.value === 960 &&
         t.scale.value === 1 &&
         !Object.values(c.crop).some(Boolean)
-      if (seen && plain) {
-        const at = photoMotion({
-          move: 'still',
-          lockFocus: true,
-          duration: c.duration,
-          ...(asset?.width ? { width: asset.width } : {}),
-          ...(asset?.height ? { height: asset.height } : {}),
-          focus: seen,
-          zoom: 0,
-          travel: 0,
-          easing: 'linear',
+      const known = looks.get(c.assetId)
+      const own = momentOf.get(c)?.focus
+      if (plain && asset) {
+        const span = Math.round(c.duration * c.speed)
+        const edge = Math.min(200_000, Math.round(span / 4))
+        const at = (time: Us): Focus | undefined =>
+          known ? focusAt(known, time, asset.scenes) : own
+        const wide = wides.get(c.assetId) ?? 0
+        const [begin, end] = [at(c.in + edge), at(c.in + span - edge)]
+        // Somebody is in other parts of this recording: coming closer here could miss them.
+        const lost = !begin && !end && !!known?.some((s) => s.focus)
+        const framing = frameShot(asset, begin, end, c.duration, {
+          // Neighbouring cuts of one take differ in size; long shots stay wide.
+          close:
+            !speech && !lost && wide > 0 && (c.duration <= 2.6 * SEC || c === hero || wide > 1),
+          whole: !speech && plainCanvas,
         })
-        t.x.value = at.x[0]!.value
-        t.y.value = at.y[0]!.value
-        c.motionOrigin = clone(generated)
+        wides.set(c.assetId, framing.fit === 'cover' && framing.scale > 1 ? 0 : wide + 1)
+        const { from, to } = framing
+        if (framing.fit === 'contain') {
+          c.fit = 'contain'
+          p.settings.backgroundBlur = true
+        }
+        t.scale.value = framing.scale
+        t.x.value = from.x
+        t.y.value = from.y
+        if (from.x !== to.x || from.y !== to.y)
+          for (const axis of ['x', 'y'] as const)
+            t[axis].keyframes = [
+              { t: 0, value: from[axis], easing: 'linear' },
+              { t: c.duration, value: to[axis], easing: 'linear' },
+            ]
+        if (framing.scale > 1 || from.x !== 540 || from.y !== 960 || t.x.keyframes.length)
+          c.motionOrigin = clone(generated)
       }
       // One ramp per reel, on the shot the music lifts.
       const beatAt = grid.times.find(
@@ -1389,7 +1470,7 @@ function moveShots(
         beatAt !== undefined &&
         c.in + c.duration <= (limits.get(c.id) ?? Infinity)
       if (ramped) c.speedRamp = rampOnto(c.duration, beatAt - e.start)
-      if (!ramped && punchAt !== undefined && !t.scale.keyframes.length && !t.x.keyframes.length) {
+      if (!ramped && punchAt !== undefined && !t.scale.keyframes.length && c.fit === 'cover') {
         const s = t.scale.value
         t.scale.keyframes = [
           { t: 0, value: s, easing: 'linear' },

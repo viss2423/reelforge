@@ -3,7 +3,7 @@
  * malformed result becomes a clear error instead of a crash deep inside an op. Shapes match
  * the server's AI handlers (apps/server/src/ai).
  */
-import { Asset, type Focus, type Range, type Us, type Word } from '@reelforge/core'
+import { Asset, type Focus, type Range, type Sighting, type Us, type Word } from '@reelforge/core'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const isUs = (v: unknown): v is Us => typeof v === 'number' && Number.isFinite(v) && v >= 0
@@ -105,18 +105,32 @@ export interface Highlights {
   variants: HighlightVariant[]
   /** The best part of each silent video. */
   best?: { assetId: string; start: Us; end: Us; focus?: Focus }[]
+  /** What was in shot at the times the host looked at. */
+  seen?: Sighting[]
 }
 
 const ROLES = new Set(['hook', 'value', 'payoff'])
 
 const share = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1
 
+const readBox = (b: unknown): Focus['box'] =>
+  isObj(b) && share(b.x) && share(b.y) && share(b.w) && share(b.h)
+    ? { x: b.x, y: b.y, w: b.w, h: b.h }
+    : undefined
+
 /** The subject of a moment (0..1 of the frame); anything malformed is no subject. */
 const readFocus = (v: unknown): Focus | undefined => {
   if (!isObj(v) || !share(v.x) || !share(v.y)) return undefined
-  const b = v.box
-  if (!isObj(b) || !share(b.x) || !share(b.y) || !share(b.w) || !share(b.h)) return undefined
-  return { x: v.x, y: v.y, box: { x: b.x, y: b.y, w: b.w, h: b.h } }
+  const box = readBox(v.box)
+  if (!box) return undefined
+  const head = readBox(v.head)
+  return {
+    x: v.x,
+    y: v.y,
+    box,
+    ...(head ? { head } : {}),
+    ...(v.cut === true ? { cut: true } : {}),
+  }
 }
 
 /** `highlights` → variants of story-ordered moments. */
@@ -159,10 +173,16 @@ export const readHighlights = (result: unknown): Highlights => {
     const focus = readFocus(m.focus)
     return [{ assetId: m.assetId, start: m.start, end: m.end, ...(focus ? { focus } : {}) }]
   })
+  const seen = (Array.isArray(result.seen) ? result.seen : []).flatMap((m: unknown): Sighting[] => {
+    if (!isObj(m) || typeof m.assetId !== 'string' || !isUs(m.at)) return []
+    const focus = readFocus(m.focus)
+    return [{ assetId: m.assetId, at: m.at, ...(focus ? { focus } : {}) }]
+  })
   return {
     ranker: result.ranker === 'llm' ? 'llm' : 'heuristic',
     variants,
     ...(best.length ? { best } : {}),
+    ...(seen.length ? { seen } : {}),
   }
 }
 
