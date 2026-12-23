@@ -35,7 +35,7 @@ import {
 } from '../schema.ts'
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { sourceEnds } from './sourceEnds.ts'
-import { focusAt, frameShot, isOwnFraming, type Sighting } from './framing.ts'
+import { focusAt, frameShot, headEnd, isHeadless, isOwnFraming, type Sighting } from './framing.ts'
 import { shareWindows } from './windows.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
@@ -265,7 +265,7 @@ const isAutoGrade = (a: Adjustments): boolean => {
 }
 
 /** Clip properties that carry over from the user's clip of the same asset. */
-const carryOver = (from: MediaClip, to: MediaClip): void => {
+const carryOver = (from: MediaClip, to: MediaClip, asset: Asset): void => {
   to.fit = from.fit
   to.crop = clone(from.crop)
   to.adjustments = clone(from.adjustments)
@@ -283,7 +283,7 @@ const carryOver = (from: MediaClip, to: MediaClip): void => {
   if (from.motionOrigin?.by === 'autoedit' && t.scale.value === 1) {
     to.transform.x.value = 540
     to.transform.y.value = 960
-  } else if (isOwnFraming(from)) {
+  } else if (isOwnFraming(from, asset)) {
     to.transform.x.value = 540
     to.transform.y.value = 960
     to.transform.scale.value = 1
@@ -366,7 +366,7 @@ export function assembleAutoEdit(
       })
       clip.in = start
       const tpl = templates.get(asset.id)
-      if (tpl?.type === 'video') carryOver(tpl, clip)
+      if (tpl?.type === 'video') carryOver(tpl, clip, asset)
       momentOf.set(clip, m)
     } else {
       const clip = insertMediaClip(p, {
@@ -376,7 +376,7 @@ export function assembleAutoEdit(
         duration: span,
       })
       const tpl = templates.get(asset.id)
-      if (tpl) carryOver(tpl, clip)
+      if (tpl) carryOver(tpl, clip, asset)
       // Creative edits move photos with keyframes chosen per shot (below).
       clip.autoMotion = creative
         ? 'none'
@@ -992,7 +992,7 @@ function planCreative(
   const durations = slots
     ? revealWeights(slots, grid, target, revealAt).map(
         // A body without its head is not worth a long look.
-        (d, i) => d * (momentOf.get(clips[i]!)?.focus?.cut ? 0.7 : 1),
+        (d, i) => d * (momentOf.get(clips[i]!)?.focus?.cut ? 0.5 : 1),
       )
     : undefined
   if (durations) {
@@ -1377,11 +1377,41 @@ function moveShots(
   for (const s of sightings) looks.set(s.assetId, [...(looks.get(s.assetId) ?? []), s])
   /** Wide shots of a recording since its last close one. */
   const wides = new Map<string, number>()
-  // Someone else's fitted clips must not get a new backdrop.
-  const plainCanvas =
-    p.settings.backgroundBlur || mainTrackLayout(p).every((e) => e.clip.fit === 'cover')
   const lively = style.motion.punch >= 0.35
   const layout = mainTrackLayout(p)
+  /** Where the subject is as a shot begins and ends. */
+  const ends = (c: MediaClip): [Focus | undefined, Focus | undefined] => {
+    const known = looks.get(c.assetId)
+    const span = c.type === 'video' ? Math.round(c.duration * c.speed) : 0
+    const edge = Math.min(200_000, Math.round(span / 4))
+    if (c.type !== 'video' || !known) return [momentOf.get(c)?.focus, momentOf.get(c)?.focus]
+    const scenes = assets[c.assetId]?.scenes
+    return [focusAt(known, c.in + edge, scenes), focusAt(known, c.in + span - edge, scenes)]
+  }
+  // One shot of the reel may be fitted on a blurred backdrop: the longest without a head, not
+  // the opening, the closing or half of a split one, nor beside clips the creator fitted.
+  const fitted =
+    speech || layout.some((e) => e.clip.fit !== 'cover')
+      ? undefined
+      : layout
+          .slice(1, -1)
+          .map((e) => e.clip)
+          .filter(
+            (c, i) =>
+              c.type === 'video' &&
+              isHeadless(...ends(c)) &&
+              [layout[i]!.clip, layout[i + 2]!.clip].every(
+                (n) =>
+                  n.type !== 'video' ||
+                  n.assetId !== c.assetId ||
+                  (Math.abs(n.in + n.duration * n.speed - c.in) > 2 &&
+                    Math.abs(c.in + c.duration * c.speed - n.in) > 2),
+              ),
+          )
+          .reduce<MediaClip | undefined>(
+            (a, c) => (a && a.duration >= c.duration ? a : c),
+            undefined,
+          )
   let prev: PhotoMove | undefined
   let prev2: PhotoMove | undefined
   let lastPan: PhotoMove | undefined
@@ -1420,14 +1450,10 @@ function moveShots(
         t.scale.value === 1 &&
         !Object.values(c.crop).some(Boolean)
       const known = looks.get(c.assetId)
-      const own = momentOf.get(c)?.focus
       if (plain && asset) {
         const span = Math.round(c.duration * c.speed)
-        const edge = Math.min(200_000, Math.round(span / 4))
-        const at = (time: Us): Focus | undefined =>
-          known ? focusAt(known, time, asset.scenes) : own
         const wide = wides.get(c.assetId) ?? 0
-        const [begin, end] = [at(c.in + edge), at(c.in + span - edge)]
+        const [begin, end] = ends(c)
         // Somebody is in this recording: closer could miss them unless both ends were looked at.
         const seen = known?.filter((s) => s.focus)
         const lost =
@@ -1437,7 +1463,8 @@ function moveShots(
           // Neighbouring cuts of one take differ in size; long shots stay wide.
           close:
             !speech && !lost && wide > 0 && (c.duration <= 2.6 * SEC || c === hero || wide > 1),
-          whole: !speech && plainCanvas,
+          whole: c === fitted,
+          end: known ? headEnd(known, c.in + span / 2) : 0,
         })
         wides.set(c.assetId, framing.fit === 'cover' && framing.scale > 1 ? 0 : wide + 1)
         const { from, to } = framing

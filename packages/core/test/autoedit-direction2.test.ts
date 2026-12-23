@@ -175,21 +175,91 @@ describe('framing', () => {
     expect(soft.every((c) => c.transform.scale.value === 1)).toBe(true)
   })
 
-  it('shows an animal whole when its head is not found, and full screen again after', () => {
+  /** Five shots of one take of an animal whose face is never found; its head is on the left. */
+  const headless = (shots: number, width = 1920) => {
+    const a = asset({ width, height: 1080, duration: 60 * SEC })
+    const starts = Array.from({ length: shots }, (_, i) => i * 10)
+    const sightings: Sighting[] = starts.map((s) => ({
+      assetId: a.id,
+      at: (s + 0.7) * SEC,
+      focus: { ...focus(0.2, 0.6, { cut: true }), x: 0.36 },
+    }))
+    const o = { slots: starts.map(() => 2), sightings }
+    return { a, sightings, ...cut([a], windows(a, starts, 2), o) }
+  }
+
+  it('fits one headless shot of a reel at most, never the first or the last', () => {
+    for (const shots of [1, 2, 3, 5]) {
+      const { p, clips, target } = headless(shots)
+      const fitted = clips.flatMap((c, i) => (c.fit === 'contain' ? [i] : []))
+      expect(fitted).toHaveLength(shots > 2 ? 1 : 0)
+      expect(fitted).not.toContain(0)
+      expect(fitted).not.toContain(shots - 1)
+      expect(p.settings.backgroundBlur).toBe(shots > 2)
+      expect(clips.reduce((n, c) => n + c.duration, 0)).toBe(target)
+      for (const c of clips) {
+        const width = c.fit === 'contain' ? 1080 * c.transform.scale.value : w
+        const x = (share: number) => c.transform.x.value + (share - 0.5) * width
+        // The head end is in the picture, and the footage covers the canvas width.
+        expect(x(0.2)).toBeGreaterThanOrEqual(0)
+        expect(x(0.3)).toBeLessThan(1080)
+        expect(x(0)).toBeLessThanOrEqual(0)
+        expect(x(1)).toBeGreaterThanOrEqual(1080)
+        if (c.fit === 'contain') {
+          expect((width * 9) / 16 / 1920).toBeGreaterThan(0.55)
+          expect((width * 9) / 16 / 1920).toBeLessThan(0.6)
+        }
+      }
+    }
+  })
+
+  it('gives footage without a head less time when there is other footage', () => {
     const a = clip()
-    const sightings: Sighting[] = [
-      { assetId: a.id, at: 0.7 * SEC, focus: focus(0.2, 0.6, { cut: true }) },
-    ]
-    const o = { slots: [2], sightings }
-    const { p, clips, again } = cut([a], windows(a, [0], 2), o)
-    const [c] = clips
-    expect(c!.fit).toBe('contain')
-    expect(p.settings.backgroundBlur).toBe(true)
-    const wide = 1080 * c!.transform.scale.value
-    expect(c!.transform.x.value + (0.2 - 0.5) * wide).toBeGreaterThanOrEqual(0)
-    expect(c!.transform.x.value + (0.8 - 0.5) * wide).toBeLessThanOrEqual(1080)
-    sightings[0] = { ...sightings[0]!, focus: focus(0.6, 0.1) }
-    expect(again()[0]!.fit).toBe('cover')
+    const b = clip()
+    const cat = focus(0.2, 0.6, { cut: true })
+    const moments = [b, a, b, a, b].map((m, i) => ({
+      assetId: m.id,
+      start: i * 10 * SEC,
+      end: (i * 10 + 4) * SEC,
+      ...(m === a ? { focus: cat } : {}),
+    }))
+    const sightings = [10.7, 30.7].map((t) => ({ assetId: a.id, at: t * SEC, focus: cat }))
+    const { clips, target } = cut([a, b], moments, { slots: [2, 2, 2, 2, 2], sightings })
+    const time = (id: string) =>
+      clips.filter((c) => c.assetId === id).reduce((n, c) => n + c.duration, 0)
+    expect(clips).toHaveLength(5)
+    expect(time(a.id) / 2).toBeLessThan((time(b.id) / 3) * 0.7)
+    expect(time(a.id) + time(b.id)).toBe(target)
+  })
+
+  it('resets a fitted framing of its own on a re-run, and keeps one the creator chose', () => {
+    // Nearly square footage is hardly enlarged when fitted.
+    for (const width of [1920, 1200]) {
+      const { a, sightings, again, clips } = headless(3, width)
+      const fitted = clips[1]!
+      expect(fitted.fit).toBe('contain')
+      expect(fitted.transform.scale.value).toBeGreaterThan(1)
+      for (const s of sightings) s.focus = focus(0.45, 0.1)
+      for (const c of again()) {
+        expect(c.fit).toBe('cover')
+        expect(c.assetId).toBe(a.id)
+      }
+    }
+    // A fit chosen by hand after a run, at full size or on a close-up.
+    for (const scale of [1, 1.2, 1.35, 1.5]) {
+      const a = clip()
+      const { p, again } = cut([a], windows(a, [0], 2), {
+        slots: [2],
+        sightings: [{ assetId: a.id, at: 0.7 * SEC, focus: focus(0.6, 0.1) }],
+      })
+      const c = mainTrackLayout(p)[0]!.clip as MediaClip
+      expect(c.motionOrigin?.by).toBe('autoedit')
+      c.fit = 'contain'
+      c.transform.scale = { value: scale, keyframes: [] }
+      c.transform.x = { value: 540, keyframes: [] }
+      const kept = again()[0]!
+      expect([kept.fit, kept.transform.scale.value]).toEqual(['contain', scale])
+    }
   })
 
   it('leaves a close shot before the face in it turns away', () => {
