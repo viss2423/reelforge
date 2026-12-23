@@ -108,7 +108,7 @@ describe('framing the moment of a video', () => {
     const { clips } = run([clip], 'natural', { moments, slots: [2, 2, 2] })
     const { w } = coverSize(1920, 1080)
     clips.forEach((c, i) => {
-      const at = c.transform.x.value + (moments[i]!.focus.x - 0.5) * w
+      const at = c.transform.x.value + (moments[i]!.focus.x - 0.5) * w * c.transform.scale.value
       expect(at).toBeGreaterThan(200)
       expect(at).toBeLessThan(880)
     })

@@ -5,8 +5,15 @@
  * without an LLM a heuristic ranker (speech density, attention words, visual quality) is
  * used. Fitting to the target length, variants and boundaries are deterministic code.
  */
-import { diverseOrder, sampleShots, type Sampler } from './shotOrder.ts'
-import { locateSubjects, type Locator, type MomentFocus } from './momentFocus.ts'
+import { directShots, diverseOrder, sampleShots, type Sampler } from './shotOrder.ts'
+import {
+  BUDGET_MS,
+  locateSubjects,
+  MAX_FRAMES,
+  type Locator,
+  type MomentFocus,
+  type Sighting,
+} from './momentFocus.ts'
 import type { Asset, Us } from '@reelforge/core'
 import { z } from 'zod'
 import { buildSegments, isCta, type Segment, type SourceInput } from './segments.ts'
@@ -58,6 +65,8 @@ export interface HighlightsResult {
   segments: number
   variants: Variant[]
   best?: BestPart[]
+  /** What was in shot at every time looked at, so a shot can follow its subject. */
+  seen?: Sighting[]
   /** LLM stats when the LLM ranked. */
   model?: string
   tokensPerSecond?: number
@@ -367,13 +376,14 @@ const standIns = (segs: readonly Segment[], b: BestPart): BestPart[] => {
     .map((s) => ({ assetId: s.assetId, start: s.start, end: s.end }))
 }
 
-/** Swaps an empty part of a recording for a nearly as good one with somebody in it. */
+/** Swaps an empty (or headless) part of a recording for one with somebody in it. */
 const preferSubjects = (v: Variant, others: readonly BestPart[]): void => {
   for (const [i, m] of v.moments.entries()) {
-    if (m.focus) continue
+    if (m.focus && !m.focus.cut) continue
     const other = others.find(
       (o) =>
         o.focus &&
+        !o.focus.cut &&
         o.assetId === m.assetId &&
         !v.moments.some((x) => x.assetId === o.assetId && x.start < o.end && x.end > o.start),
     )
@@ -394,6 +404,9 @@ const bestParts = (segs: readonly Segment[]): BestPart[] => {
   return [...best.values()].map((s) => ({ assetId: s.assetId, start: s.start, end: s.end }))
 }
 
+/** Close enough in time that one look serves both. */
+const near = (a: Us, b: Us): boolean => Math.abs(a - b) < 500_000
+
 /* ------------------------------------------------------------------ orchestration */
 
 export interface HighlightsInput {
@@ -402,6 +415,8 @@ export interface HighlightsInput {
   sample?: Sampler
   /** Finds the subject at a source time (optional, within a time budget). */
   locate?: Locator
+  /** The recordings worth looking at with it (default all): the budget is for them. */
+  wide?: ReadonlySet<string>
   sources: readonly SourceInput[]
   target: Us
   vibe?: string
@@ -477,7 +492,15 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
   rank ??= heuristicRanking(segs)
   const variants = buildVariants(segs, rank, i.target)
   const best = bestParts(segs)
+  const seen: Sighting[] = []
   if (i.locate) {
+    const look = i.locate
+    const locate: Locator = async (assetId, at, signal) => {
+      const focus = await look(assetId, at, signal)
+      if (!signal.aborted) seen.push({ assetId, at, ...(focus ? { focus } : {}) })
+      return focus
+    }
+    const since = performance.now()
     const others = best.map((b) => standIns(segs, b))
     await locateSubjects(
       [
@@ -485,8 +508,8 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
         ...best,
         ...others.flat(),
         ...variants.slice(1).flatMap((v) => v.moments),
-      ],
-      i.locate,
+      ].filter((m) => !i.wide || i.wide.has(m.assetId)),
+      locate,
       i.signal,
     )
     best.forEach((b, k) => {
@@ -494,13 +517,26 @@ export const computeHighlights = async (i: HighlightsInput): Promise<HighlightsR
       if (seen) best[k] = seen
       for (const v of variants) preferSubjects(v, others[k]!)
     })
+    // What is left of the budget goes to where the subjects are by the end of their shots.
+    const left = Math.floor(BUDGET_MS - (performance.now() - since))
+    if (left > 200 && seen.length < MAX_FRAMES) {
+      const later = (variants[0]?.moments ?? [])
+        .filter((m) => m.focus && !m.focus.cut && m.end - m.start >= 1_800_000)
+        .map((m) => ({ assetId: m.assetId, start: m.end - 300_000, end: m.end - 300_000 }))
+        .filter((m) => !seen.some((s) => s.assetId === m.assetId && near(s.at, m.start)))
+      await locateSubjects(later, locate, i.signal, left, MAX_FRAMES - seen.length)
+    }
   }
+  // The model orders its own picks; the heuristic only knows which are good.
+  if (rank.ranker === 'heuristic' && !segs.some((s) => s.kind === 'speech'))
+    for (const v of variants) if (v.id !== 'chrono') v.moments = directShots(v.moments, segs)
   return {
     ranker: rank.ranker,
     target: i.target,
     segments: segs.length,
     variants,
     ...(best.length ? { best } : {}),
+    ...(seen.length ? { seen } : {}),
     ...stats,
     ms: Math.round(performance.now() - started),
   }
