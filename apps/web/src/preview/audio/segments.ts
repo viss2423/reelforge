@@ -57,7 +57,7 @@ export function sampleRange(
 }
 
 export class AudioSegments {
-  readonly #ctx: BaseAudioContext
+  readonly #decoder: () => BaseAudioContext
   readonly #files: MediaFiles
   readonly #assets = new Map<string, AssetAudio>()
   readonly #cache: LruCache<string, AudioBuffer>
@@ -65,8 +65,9 @@ export class AudioSegments {
   /** Called when a segment finishes decoding (so the engine can schedule it at once). */
   onReady: (() => void) | undefined
 
-  constructor(ctx: BaseAudioContext, files: MediaFiles, maxBytes: number) {
-    this.#ctx = ctx
+  /** `decoder` is asked for only when there is something to decode. */
+  constructor(decoder: () => BaseAudioContext, files: MediaFiles, maxBytes: number) {
+    this.#decoder = decoder
     this.#files = files
     this.#cache = new LruCache(maxBytes)
   }
@@ -117,7 +118,7 @@ export class AudioSegments {
     if (reversed) {
       const fwd = this.get(url, seg, false)
       if (!fwd) return undefined
-      const rev = reverseBuffer(this.#ctx, fwd)
+      const rev = reverseBuffer(this.#decoder(), fwd)
       this.#cache.set(key, rev, bufferBytes(rev))
       return rev
     }
@@ -138,10 +139,20 @@ export class AudioSegments {
     return undefined
   }
 
+  /** The file has no sound that can be decoded. */
+  failed(url: string): boolean {
+    return this.#asset(url).failed
+  }
+
+  /** True while the segment is on its way: neither decoded nor given up. */
+  pending(url: string, seg: number, reversed: boolean): boolean {
+    return this.get(url, seg, reversed) === undefined && !this.failed(url)
+  }
+
   async #decodeWhole(a: AssetAudio): Promise<AudioBuffer> {
     const res = await fetch(a.file.url, { credentials: 'include' })
     if (!res.ok) throw new Error(`GET ${a.file.url} → HTTP ${res.status}`)
-    return this.#ctx.decodeAudioData(await res.arrayBuffer())
+    return this.#decoder().decodeAudioData(await res.arrayBuffer())
   }
 
   async #decodeSegment(a: AssetAudio, seg: number): Promise<AudioBuffer> {
@@ -149,10 +160,10 @@ export class AudioSegments {
     const s = t.samples
     const t0 = seg * SEGMENT_US
     const t1 = t0 + SEGMENT_US
+    const ctx = this.#decoder()
     const [hitFirst, last] = sampleRange(s.cts, s.duration, s.count, t0, t1)
     const first = Math.max(0, hitFirst - PREROLL_FRAMES)
-    if (last < first)
-      return this.#ctx.createBuffer(Math.max(1, t.channels), 1, this.#ctx.sampleRate)
+    if (last < first) return ctx.createBuffer(Math.max(1, t.channels), 1, ctx.sampleRate)
     const ranges = []
     for (let i = first; i <= last; i++)
       ranges.push({ start: s.offset[i]!, end: s.offset[i]! + s.size[i]! })
@@ -169,9 +180,9 @@ export class AudioSegments {
       frames.push(chunks[ri]!.subarray(off - base, off - base + s.size[i]!))
     }
     const adts = toAdts(parseAsc(t.description!), frames)
-    const decoded = await this.#ctx.decodeAudioData(adts.buffer as ArrayBuffer)
+    const decoded = await ctx.decodeAudioData(adts.buffer as ArrayBuffer)
     // decoded sample 0 corresponds to the cts of the first fed frame
-    return trimBuffer(this.#ctx, decoded, (t0 - s.cts[first]!) / 1e6, SEGMENT_US / 1e6)
+    return trimBuffer(ctx, decoded, (t0 - s.cts[first]!) / 1e6, SEGMENT_US / 1e6)
   }
 
   /** Bytes held by decoded segments. */

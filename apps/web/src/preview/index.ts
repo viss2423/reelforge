@@ -95,6 +95,8 @@ export interface PreviewEngine {
    * timeline in place of the music bed; undefined restores the project's music.
    */
   setSoundPreview?(audio: ArrayBuffer | undefined): Promise<void>
+  /** Call in the tap when the sound it asks for comes later: iPhones open audio only there. */
+  primeSound?(): void
   /** Live counters for overlays and e2e tests. */
   readonly stats?: Readonly<PreviewStats>
 }
