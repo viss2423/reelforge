@@ -146,12 +146,19 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   const persistDraft = () => {
     const patches = [...sending, ...unsaved]
     if (patches.length === 0) return
-    const open = sent ? [...unanswered, { project: sent, patches: sending.length }] : unanswered
+    const open = sent
+      ? [...unanswered, { project: sent, patches: sending.length }]
+      : [...unanswered]
+    // The next save holds exactly this. The app may be closed between that save leaving and a
+    // new draft being written, so what it would hold is noted beforehand.
+    const now = store.getState().project
+    if (now && now !== sent && now.id === projectId && isCurrent())
+      open.push({ project: now, patches: patches.length })
     void drafts.set(projectId, {
       baseRevision: base.revision,
       patches,
       savedAt: Date.now(),
-      ...(open.length ? { unanswered: open } : {}),
+      unanswered: open,
     })
   }
 
@@ -218,6 +225,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     sending = unsaved
     sent = project
     unsaved = []
+    persistDraft()
     setSync({ status: 'saving' })
     inflight = (async () => {
       try {
@@ -313,6 +321,9 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     // Revision bumps are bookkeeping, never user edits.
     for (const p of change.patches) if (p.path[0] !== 'revision') unsaved.push(p)
     if (unsaved.length === 0) return
+    // On the device at once, until the host has it: the app can be gone without a warning,
+    // and WebKit does not finish a write begun while the page goes away.
+    persistDraft()
     setSync({ status: 'pending' })
     schedule()
   })
@@ -371,8 +382,12 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       const draft = await drafts.get(projectId)
       if (!draft || draft.patches.length === 0 || !isCurrent()) return false
       unsaved = [...draft.patches, ...unsaved]
-      if (draft.baseRevision !== base.revision) unanswered = draft.unanswered ?? []
+      const open = draft.unanswered ?? []
+      const same = draft.baseRevision === base.revision
+      if (!same) unanswered = open
       const notice = rebaseOnto(base)
+      // That save may still be on its way and land after this: then ours are not applied again.
+      if (same && notice === 'merged') unanswered = open
       if (notice === 'local-discarded') {
         onNotice?.(notice)
         return false
