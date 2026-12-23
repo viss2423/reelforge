@@ -34,8 +34,14 @@ export const length = (r: Reel, s: number, tol = 0.15): Problem =>
 export const atMost = (r: Reel, s: number): Problem =>
   r.seconds > s + 0.05 && `length ${r.seconds.toFixed(2)} s, over ${s} s`
 export const allShots = (t: Turn): Problem =>
-  [...t.after.shots.map((s) => s.asset)].sort().join() !==
-    [...t.before.shots.map((s) => s.asset)].sort().join() && `clips are now: ${order(t.after)}`
+  t.after.shots
+    .map((s) => s.asset)
+    .toSorted()
+    .join() !==
+    t.before.shots
+      .map((s) => s.asset)
+      .toSorted()
+      .join() && `clips are now: ${order(t.after)}`
 export const sameOrder = (t: Turn): Problem =>
   order(t.after) !== order(t.before) && `order is now: ${order(t.after)}`
 export const sameLength = (t: Turn): Problem =>

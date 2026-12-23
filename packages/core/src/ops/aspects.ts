@@ -56,7 +56,9 @@ export function aspectKey(p: Project, aspect: Aspect): string {
       return stable(bed && [bed.assetId, bed.in, bed.audio.volume, bed.audio.muted])
     }
     case 'length':
-      return stable(clips.map((c) => [c.id, pick(c, TIMING)]).toSorted())
+      return stable(
+        clips.toSorted((a, b) => (a.id < b.id ? -1 : 1)).map((c) => [c.id, pick(c, TIMING)]),
+      )
     case 'order':
       return clips.map((c) => c.id).join()
     case 'clips':
