@@ -117,11 +117,13 @@ export {
   type MusicStartArgs,
   type SwapMusicArgs,
 } from './music.ts'
+export { recutWith } from './recut.ts'
 export {
   freezeMotion,
   hasGeneratedMotion,
   isGenerated,
   isMoving,
+  isUntouchedTemplateText,
   newRun,
   origin,
   originOf,
