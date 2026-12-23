@@ -41,14 +41,20 @@ export const seed = async (base, token, { clips = 12, projects = 14, seconds = 6
   for (let i = 0; i < clips; i++) {
     const file = path.join(dir, `clip-${i}.mp4`)
     await run('ffmpeg', [
-      ...['-v', 'error', '-y', '-f', 'lavfi', '-i', `${SOURCES[i % SOURCES.length]},hue=h=${i * 30}`],
-      ...['-f', 'lavfi', '-i', `sine=f=${220 + 40 * i}:r=48000`, '-t', String(seconds)],
-      ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p'],
-      ...['-c:a', 'aac', '-movflags', '+faststart', file],
+      ...'-v error -y -f lavfi -i'.split(' '),
+      `${SOURCES[i % SOURCES.length]},hue=h=${i * 30}`,
+      ...`-f lavfi -i sine=f=${220 + 40 * i}:r=48000 -t ${seconds}`.split(' '),
+      ...'-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p'.split(' '),
+      ...'-c:a aac -movflags +faststart'.split(' '),
+      file,
     ])
     const bytes = await readFile(file)
     const size = bytes.length
-    const up = await call('POST', '/api/uploads', { name: `clip-${i}.mp4`, size, mime: 'video/mp4' })
+    const up = await call('POST', '/api/uploads', {
+      name: `clip-${i}.mp4`,
+      size,
+      mime: 'video/mp4',
+    })
     for (let c = 0; c * up.chunkSize < size; c++)
       await call(
         'PUT',
@@ -58,7 +64,7 @@ export const seed = async (base, token, { clips = 12, projects = 14, seconds = 6
     ids.push((await call('POST', `/api/uploads/${up.uploadId}/complete`)).id)
   }
   await rm(dir, { recursive: true, force: true })
-  for (const until = Date.now() + 300_000; ; ) {
+  for (const until = Date.now() + 300_000; ;) {
     const assets = await call('GET', '/api/assets')
     if (!assets.some((a) => a.proxy === 'pending' || a.thumbnails === 'pending')) break
     if (Date.now() > until) throw new Error('proxies took too long')

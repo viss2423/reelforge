@@ -5,7 +5,7 @@ import { FOREGROUND_LOCK, foregroundIdle, yieldBackground } from '@/app/backgrou
 class FakeLocks {
   holders = new Set<Promise<unknown>>()
   request = vi.fn<(...args: unknown[]) => Promise<unknown>>(async (name, opts, cb) => {
-    expect(name).toBe(FOREGROUND_LOCK)
+    if (name !== FOREGROUND_LOCK) throw new Error(`unexpected lock ${String(name)}`)
     const run = cb as () => Promise<unknown>
     if ((opts as { mode?: string }).mode !== 'shared') {
       await Promise.all(this.holders)
@@ -41,9 +41,9 @@ describe('background downloads', () => {
   })
 
   it('run at once when no screen is loading, or without the Web Locks API', async () => {
-    await foregroundIdle()
+    await expect(foregroundIdle()).resolves.toBeUndefined()
     vi.stubGlobal('navigator', {})
     yieldBackground()
-    await foregroundIdle()
+    await expect(foregroundIdle()).resolves.toBeUndefined()
   })
 })

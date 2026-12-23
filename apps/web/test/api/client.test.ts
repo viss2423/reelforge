@@ -315,13 +315,17 @@ describe('renewConnections', () => {
 
   it('sends a hanging read again, once, and answers its caller', async () => {
     let calls = 0
-    const { client } = setup((_, init) => (++calls === 1 ? hanging(init) : json(200, [])))
+    const { client, fetchMock } = setup((_, init) =>
+      ++calls === 1 ? hanging(init) : json(200, []),
+    )
     const list = client.projects()
     client.renewConnections() // too young: it is on the new connection
     expect(calls).toBe(1)
     client.renewConnections(Date.now() + 5_000)
     await expect(list).resolves.toEqual([])
     expect(calls).toBe(2)
+    // Not on the browser's shared connection, which is the dead one.
+    expect(fetchMock.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'omit'])
   })
 
   it('fails a hanging save, which its caller retries, and leaves other changes alone', async () => {

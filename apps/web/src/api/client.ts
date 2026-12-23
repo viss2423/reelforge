@@ -121,6 +121,9 @@ const READ_ANSWER_MS = 20_000
 /** Requests younger than this when a connection comes back are probably on the new one. */
 const RENEW_AFTER_MS = 1_500
 
+/** After that, requests keep off the dead connection for as long as TCP may take to notice. */
+const AVOID_MS = 120_000
+
 /** Why a request was given up: its connection is dead, a new one works. */
 class DeadConnection extends Error {}
 
@@ -159,6 +162,7 @@ export class ApiClient {
   onUnauthorized: (() => void) | undefined
   /** Every request's transport outcome: false = no answer at all (status 0), true = any reply. */
   onNetwork: ((ok: boolean) => void) | undefined
+  #avoidUntil = 0
   readonly #open = new Set<{ at: number; ctl: AbortController }>()
 
   constructor(opts: ApiClientOptions = {}) {
@@ -185,7 +189,18 @@ export class ApiClient {
    * for minutes: reads are sent again, saves fail so that their caller retries.
    */
   renewConnections(now: number = Date.now()): void {
-    for (const r of this.#open) if (now - r.at > RENEW_AFTER_MS) r.ctl.abort(new DeadConnection())
+    const hanging = [...this.#open].filter((r) => now - r.at > RENEW_AFTER_MS)
+    if (hanging.length) this.#avoidUntil = now + AVOID_MS
+    for (const r of hanging) r.ctl.abort(new DeadConnection())
+  }
+
+  /**
+   * A page can't close the browser's shared HTTP/2 connection, and a request sent again would
+   * wait on the dead one like the first. Browsers keep requests without cookies on a connection
+   * of their own; the token in the header authorizes them all the same.
+   */
+  #credentials(headers: Record<string, string>): RequestCredentials {
+    return 'authorization' in headers && Date.now() < this.#avoidUntil ? 'omit' : 'include'
   }
 
   async request<T>(method: string, path: string, opts: RequestOptions<T> = {}): Promise<T> {
@@ -223,7 +238,7 @@ export class ApiClient {
           method,
           headers,
           body: body ?? null,
-          credentials: 'include',
+          credentials: this.#credentials(headers),
           signal: signals.length > 1 ? AbortSignal.any(signals) : ctl.signal,
         })
         clearTimeout(silent)
