@@ -270,15 +270,18 @@ describe('main track', () => {
 
   it('custom transitions post-process only the overlap window', () => {
     const enable = 'between(t,0.6,1)'
-    expect(filtersNamed(transitionGraph('whip'), 'gblur')[0]!.options.enable).toBe(enable)
-    expect(filtersNamed(transitionGraph('whip'), 'sendcmd')).toHaveLength(1)
-    expect(filtersNamed(transitionGraph('flash'), 'eq')[0]!.options).toMatchObject({
-      eval: 'frame',
-      enable,
-    })
-    expect(filtersNamed(transitionGraph('glitch'), 'chromashift')[0]!.options.enable).toBe(enable)
-    expect(filtersNamed(transitionGraph('glitch'), 'xfade')[0]!.options.transition).toBe('hlslice')
-    expect(filtersNamed(transitionGraph('spin'), 'perspective')[0]!.options.enable).toBe(enable)
+    const only = (type: string, name: string) => filtersNamed(transitionGraph(type), name)
+    expect(only('whip', 'gblur')[0]!.options.enable).toBe(enable)
+    expect(only('whip', 'sendcmd')).toHaveLength(1)
+    expect(only('flash', 'eq')[0]!.options).toMatchObject({ eval: 'frame', enable })
+    expect(only('fadewhite', 'eq')[0]!.options.enable).toBe(enable)
+    expect(only('spin', 'perspective')[0]!.options.enable).toBe(enable)
+    expect(only('zoomin', 'perspective')[0]!.options.enable).toBe(enable)
+    for (const f of only('glitch', 'overlay'))
+      expect(f.options.enable).toBe('between(t,0.616667,0.983333)')
+    // the picture cuts on the middle frame of the overlap
+    for (const type of ['flash', 'glitch', 'spin', 'zoomin'])
+      expect(only(type, 'xfade')[0]!.options).toMatchObject({ offset: '0.766667' })
   })
 
   it('pads with the background when a voice-over runs longer', () => {
@@ -608,7 +611,9 @@ describe('effects', () => {
     const g = fx(effect)
     const fs = filtersNamed(g, filterName)
     expect(fs.length).toBeGreaterThan(0)
-    expect(fs.some((f) => f.options.enable === 'between(t,0.5,1.5)')).toBe(true)
+    // blurIn sharpens within half a second and then costs nothing
+    const window = effect === 'blurIn' ? 'between(t,0.5,1)' : 'between(t,0.5,1.5)'
+    expect(fs.some((f) => f.options.enable === window)).toBe(true)
   })
 
   it.each(['shake', 'zoomPulse', 'beatZoom'])('%s is folded into one geometry warp', (effect) => {
