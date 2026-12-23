@@ -9,7 +9,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { Asset, Project, sec, textSpans, type ChatMessage } from '@reelforge/core'
-import { autoEditClips, openAiChat, openTool } from './dock.ts'
+import { addFirstClips, autoEditClips, openAiChat, openTool } from './dock.ts'
 
 const PROJECT_ID = 'chat-e2e'
 const NEW_ID = 'chat-new'
@@ -424,7 +424,7 @@ test.describe('AI mode', () => {
 
   test('an empty reel asks for clips first', async ({ page }) => {
     await open(page, [])
-    await page.getByTestId('chat-add-first').click()
+    await addFirstClips(page)
     await expect(page.getByRole('region', { name: 'Media' })).toBeVisible()
     await expect(page.getByTestId('chat-tool-length')).toBeDisabled()
   })

@@ -3,15 +3,17 @@
  * "Change something?" opens the reel chat, "Make another" starts a new reel from the same
  * media. Shown under the top bar until dismissed; phones have it in the header and the chat.
  */
-import { MessagesSquare, CircleCheck, Copy, Music, Shuffle, X } from 'lucide-react'
+import { MessagesSquare, CircleCheck, Copy, Shuffle, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
+import { cn } from '@/lib/cn.ts'
 import { useIsPhone } from '@/lib/useMediaQuery.ts'
 import { useActivePanel, useEditor } from '@/state/selectors.ts'
 import {
   swapSong,
   tryAnother,
+  useAutoEditOnTop,
   useAutoEditSession,
   type AutoEditSession,
 } from '../panels/ai/autoedit/session.ts'
@@ -23,6 +25,35 @@ import { selectedPreset, trendSource } from '../panels/ai/autoedit/creative.ts'
 import { RemixButton } from './Remix.tsx'
 import { RemakeSheet } from './RemakeSheet.tsx'
 
+/** The song under the edit; choosing another one replaces it. */
+function SwapSong({ session, wide = false }: { session: AutoEditSession; wide?: boolean }) {
+  const { music, musicChoices = [] } = session.result
+  const onTop = useAutoEditOnTop()
+  if (!onTop || !music?.imported || musicChoices.length < 2) return null
+  return (
+    <select
+      aria-label="Swap song"
+      data-testid="autoedit-swap-song"
+      value={music.id ?? ''}
+      onChange={(e) => {
+        const t = musicChoices.find((c) => c.id === e.target.value)
+        if (t) swapSong(t)
+      }}
+      className={cn(
+        'min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small',
+        wide ? 'h-11 w-full' : 'h-8 max-w-40',
+      )}
+    >
+      {musicChoices.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.title}
+          {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 /** Buttons shared by the bar and the AI panel's Auto edit card. */
 export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
   const id = useEditor((s) => s.project?.id)
@@ -31,10 +62,13 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
   const [remake, setRemake] = useState(false)
   const ai = useEditorMode() === 'ai'
   const chatting = useActivePanel() === ROOT_PANEL.chat
+  const phone = useIsPhone()
   if (!id) return null
   const project = { id, name }
   return (
     <>
+      {/* A wide window has the song in its bar. */}
+      {!compact && phone && session && <SwapSong session={session} wide />}
       {!compact && session && <RemixButton session={session} />}
       {compact && !ai && !chatting && (
         <Button
@@ -121,18 +155,21 @@ export function AutoEditSummary() {
 /** Phones have no row to spare for the result: its two actions sit in the header. */
 export function AutoEditResultTools() {
   const session = useAutoEditSession(useEditor((s) => s.project?.id))
+  const onTop = useAutoEditOnTop()
   if (!session) return null
   return (
     <div className="flex shrink-0 items-center" data-testid="autoedit-result">
       <RemixButton compact session={session} />
-      <IconButton
-        label="Try another edit in this style"
-        icon={<Shuffle size={18} strokeWidth={1.75} />}
-        onClick={() => tryAnother()}
-        // Also in the Auto edit tray; the smallest phones have no room for it here.
-        className="max-[389px]:hidden"
-        data-testid="autoedit-another-bar"
-      />
+      {onTop && (
+        <IconButton
+          label="Try another edit in this style"
+          icon={<Shuffle size={18} strokeWidth={1.75} />}
+          onClick={() => tryAnother()}
+          // Also in the Auto edit tray; the smallest phones have no room for it here.
+          className="max-[389px]:hidden"
+          data-testid="autoedit-another-bar"
+        />
+      )}
     </div>
   )
 }
@@ -144,6 +181,7 @@ export function AutoEditResultBar() {
   const session = useAutoEditSession(projectId)
   const [, force] = useState(0)
   const phone = useIsPhone()
+  const onTop = useAutoEditOnTop()
   if (phone || !session || !projectId || dismissed.has(projectId)) return null
   const format = formatOf(session)
   return (
@@ -162,39 +200,19 @@ export function AutoEditResultBar() {
         <ResultText session={session} />
       </span>
       <RemixButton compact session={session} />
-      <Button
-        size="sm"
-        variant="ghost"
-        className="max-md:min-w-11"
-        icon={<Shuffle size={16} />}
-        onClick={() => tryAnother()}
-        aria-label="Try another edit in this style"
-        data-testid="autoedit-another-bar"
-      >
-        <span className="max-md:sr-only">Try another</span>
-      </Button>
-      {session.result.music?.imported && (session.result.musicChoices?.length ?? 0) > 1 && (
-        <span className="relative shrink-0 max-md:grid max-md:size-11 max-md:place-items-center">
-          <Music size={16} aria-hidden className="md:hidden" />
-          <select
-            aria-label="Swap song"
-            data-testid="autoedit-swap-song"
-            value={session.result.music.id ?? ''}
-            onChange={(e) => {
-              const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
-              if (t) swapSong(t)
-            }}
-            className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small max-md:absolute max-md:inset-0 max-md:size-full max-md:opacity-0"
-          >
-            {session.result.musicChoices?.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-                {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
-              </option>
-            ))}
-          </select>
-        </span>
+      {onTop && (
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Shuffle size={16} />}
+          onClick={() => tryAnother()}
+          aria-label="Try another edit in this style"
+          data-testid="autoedit-another-bar"
+        >
+          Try another
+        </Button>
       )}
+      <SwapSong session={session} />
       <AutoEditFollowUps compact />
       <IconButton
         size="sm"

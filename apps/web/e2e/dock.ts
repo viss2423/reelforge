@@ -29,6 +29,14 @@ export const openAiTools = async (page: Page): Promise<void> => {
   await expect(tools).toBeVisible()
 }
 
+/**
+ * Opens the media library from an empty AI chat: the chat's own button, or on a phone the one
+ * on the empty picture (it has room for one).
+ */
+export const addFirstClips = async (page: Page): Promise<void> => {
+  await page.getByRole('button', { name: 'Add clips' }).last().click()
+}
+
 /** Runs Auto edit with defaults unless a specific style is under test. */
 export const autoEditClips = async (page: Page, style?: string): Promise<void> => {
   await openAiChat(page)
