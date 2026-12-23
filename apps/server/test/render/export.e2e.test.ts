@@ -18,6 +18,8 @@ import {
   probeHwDecode,
   resetHwDecodeForTests,
 } from '../../src/media/hwdecode.ts'
+import { probeFile } from '../../src/media/probe.ts'
+import { makeProxy } from '../../src/media/proxy.ts'
 import { EncoderUnavailableError } from '../../src/render/encoders.ts'
 import {
   FIXTURES,
@@ -680,6 +682,40 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     // A tone-mapped testsrc2 is neither black nor clipped white.
     expect(Math.max(...rgb)).toBeGreaterThan(30)
     expect(Math.min(...rgb)).toBeLessThan(230)
+  })
+
+  it('shows HDR in the same colours in the editor proxy and the export', async () => {
+    const hdr = FIXTURES.find((f) => f.id === 'hdr')!
+    const bars =
+      'color=0x303030:s=1080x1920:r=30:d=1,drawbox=h=480:color=0xC04040:t=fill,' +
+      'drawbox=y=480:h=480:color=0x40A040:t=fill,drawbox=y=960:h=480:color=0xD0D0D0:t=fill'
+    const asset = await addFixture(env, {
+      ...hdr,
+      id: 'hdr-bars',
+      name: 'hdr-bars.mp4',
+      args: hdr.args.map((a) => (a.startsWith('testsrc2') ? bars : a)),
+      meta: { ...hdr.meta, width: 1080, height: 1920, duration: 1_000_000 },
+    })
+    const input = path.join(env.paths.media, asset.id, 'original.mp4')
+    const proxy = path.join(env.paths.tmp, 'hdr-bars-proxy.mp4')
+    await makeProxy({
+      tools: env.tools,
+      info: await probeFile(env.tools.ffprobe, input),
+      input,
+      output: proxy,
+      signal: new AbortController().signal,
+    })
+    const { result } = await exportProject(
+      makeProject([
+        { kind: 'main', clips: mainClips([{ duration: 1_000_000, assetId: 'hdr-bars' }]) },
+      ]),
+    )
+    const [a, b] = await Promise.all([frameAt(proxy, 0.5), frameAt(result.file, 0.5)])
+    for (let bar = 0; bar < 4; bar++) {
+      const rect = { x0: 0.2, x1: 0.8, y0: bar / 4 + 0.05, y1: bar / 4 + 0.2 }
+      const [p, e] = [meanRgb(a, rect), meanRgb(b, rect)]
+      for (let c = 0; c < 3; c++) expect(Math.abs(p[c]! - e[c]!)).toBeLessThan(5)
+    }
   })
 
   afterEach(() => {
