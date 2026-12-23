@@ -3,7 +3,7 @@ import { JobKind, type Job } from '@reelforge/core'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { exportFile } from '../../paths.ts'
-import { type AppDeps, parse } from '../deps.ts'
+import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
 import { sendFile } from '../send.ts'
 
@@ -15,6 +15,8 @@ const CreateJob = z.object({
   projectId: z.string().min(1).max(64).optional(),
   assetId: z.string().min(1).max(64).optional(),
   priority: z.number().int().min(0).max(1000).optional(),
+  /** Chosen by the client: repeating it returns the job it already started. */
+  requestId: z.string().min(8).max(64).optional(),
 })
 const ListQuery = z.object({
   active: z.enum(['0', '1', 'true', 'false']).optional(),
@@ -37,8 +39,14 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   /** Prefer the queue's live copy (fresher progress than the throttled persisted one). */
   const fresh = (job: Job): Job => queue.active(job.id) ?? job
 
+  /** Request id → job id, so a phone that lost the reply does not start a second export. */
+  const requests = new Map<string, string>()
+
   app.post('/api/jobs', async (req, reply) => {
     const body = parse(CreateJob, req.body)
+    const key = body.requestId && `${deviceOf(req).id}:${body.requestId}`
+    const earlier = key ? store.getJob(requests.get(key) ?? '') : undefined
+    if (earlier) return reply.code(200).send(fresh(earlier))
     if (!queue.has(body.kind))
       throw new HttpError(400, 'unsupported_job', `job kind not available: ${body.kind}`)
     if (body.projectId && !store.getProject(body.projectId)) throw notFound('project')
@@ -48,6 +56,10 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       ...(body.assetId ? { assetId: body.assetId } : {}),
       ...(body.priority !== undefined ? { priority: body.priority } : {}),
     })
+    if (key) {
+      requests.set(key, job.id)
+      if (requests.size > 200) requests.delete(requests.keys().next().value!)
+    }
     return reply.code(201).send(job)
   })
 

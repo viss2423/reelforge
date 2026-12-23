@@ -646,6 +646,18 @@ describe('REST API', () => {
   })
 
   describe('jobs and exports', () => {
+    it('a repeated request id returns the job it already started', async () => {
+      const project = (await api('POST', '/api/projects', { name: 'P' })).json() as Project
+      const submit = async (requestId: string) =>
+        api('POST', '/api/jobs', { kind: 'export', projectId: project.id, requestId })
+      const first = await submit('request-1')
+      const again = await submit('request-1')
+      const other = await submit('request-2')
+      expect([first.statusCode, again.statusCode, other.statusCode]).toEqual([201, 200, 201])
+      expect((again.json() as Job).id).toBe((first.json() as Job).id)
+      expect((other.json() as Job).id).not.toBe((first.json() as Job).id)
+    })
+
     it('submits, lists, reads and cancels jobs', async () => {
       const project = (await api('POST', '/api/projects', { name: 'P' })).json() as Project
       expect((await api('POST', '/api/jobs', { kind: 'nonsense' })).statusCode).toBe(400)

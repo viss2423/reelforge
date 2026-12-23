@@ -23,6 +23,7 @@ import {
   type MusicSearchQuery,
   type MusicSuggestRequest,
 } from '@reelforge/core'
+import { backoffDelay, sleep } from '@/lib/backoff.ts'
 import { z, type ZodType } from 'zod'
 import { auth } from './auth.ts'
 import type { Diagnostics, RemoteAccess, RemotePair, UpdatesInfo } from './host.ts'
@@ -92,6 +93,8 @@ export interface RequestOptions<T> {
   rawBody?: BodyInit
   schema?: Schema<T>
   signal?: AbortSignal
+  /** Give up waiting after this long (a retryable network error). */
+  timeoutMs?: number
   headers?: Record<string, string>
 }
 
@@ -105,6 +108,8 @@ export interface ApiClientOptions {
 
 /** Tells the host which web build this device runs (Settings → Devices on the host). */
 export const BUILD_HEADER = 'x-reelforge-build'
+
+const EXPORT_RETRIES = 5
 
 /** A timed transfer of the Connection check. */
 export interface Transfer {
@@ -172,22 +177,28 @@ export class ApiClient {
       body = JSON.stringify(opts.body)
     }
     Object.assign(headers, opts.headers)
+    // A phone that changes network keeps requests waiting on the dead connection for a minute
+    // or more unless they are given up here.
+    const timeout = opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs)
+    const signal =
+      timeout && opts.signal ? AbortSignal.any([opts.signal, timeout]) : (timeout ?? opts.signal)
     let res: Response
+    let text: string
     try {
       res = await this.fetchImpl()(this.url(path), {
         method,
         headers,
         body: body ?? null,
         credentials: 'include',
-        signal: opts.signal ?? null,
+        signal: signal ?? null,
       })
+      text = res.status === 204 ? '' : await res.text()
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err
       this.onNetwork?.(false)
       throw new ApiError(0, err instanceof Error ? err.message : 'Network error')
     }
     this.onNetwork?.(true)
-    const text = res.status === 204 ? '' : await res.text()
     let data: unknown = undefined
     if (text) {
       try {
@@ -198,10 +209,11 @@ export class ApiClient {
     }
     if (!res.ok) {
       if (res.status === 401) this.onUnauthorized?.()
+      // The host replies `{ error: { code, message } }`.
+      const wire = data as { error?: { message?: unknown }; message?: unknown } | undefined
+      const said = wire?.error?.message ?? wire?.message
       const msg =
-        (typeof data === 'object' && data && 'message' in data && typeof data.message === 'string'
-          ? data.message
-          : undefined) ?? `${method} ${path} failed (${res.status})`
+        (typeof said === 'string' ? said : undefined) ?? `${method} ${path} failed (${res.status})`
       throw new ApiError(res.status, msg, data)
     }
     if (opts.schema) {
@@ -391,6 +403,7 @@ export class ApiClient {
     return this.request('GET', `/api/uploads/${enc(uploadId)}`, {
       schema: import.meta.env.DEV && UploadStatus,
       signal,
+      timeoutMs: 30_000,
     })
   }
   chunkUrl(uploadId: string, index: number): string {
@@ -400,6 +413,8 @@ export class ApiClient {
     return this.request('POST', `/api/uploads/${enc(uploadId)}/complete`, {
       schema: import.meta.env.DEV && Asset,
       signal,
+      // The host reads the whole file once: seconds for a long 4K clip.
+      timeoutMs: 120_000,
     })
   }
   assets(signal?: AbortSignal): Promise<Asset[]> {
@@ -429,14 +444,44 @@ export class ApiClient {
     payload: unknown
     projectId?: string
     assetId?: string
+    /** Repeating a request with the same id returns the job it already started. */
+    requestId?: string
   }): Promise<Job> {
     if (import.meta.env.DEV) JobKind.parse(input.kind)
-    return this.request('POST', '/api/jobs', { body: input, schema: import.meta.env.DEV && Job })
+    return this.request('POST', '/api/jobs', {
+      body: input,
+      schema: import.meta.env.DEV && Job,
+      ...(input.requestId ? { timeoutMs: 15_000 } : {}),
+    })
   }
   /** Starts an export job for a project. */
-  exportProject(projectId: string, settings: ExportSettings): Promise<Job> {
+  exportProject(projectId: string, settings: ExportSettings, requestId?: string): Promise<Job> {
     if (import.meta.env.DEV) ExportSettings.parse(settings)
-    return this.createJob({ kind: 'export', payload: { projectId, settings }, projectId })
+    return this.createJob({
+      kind: 'export',
+      payload: { projectId, settings },
+      projectId,
+      ...(requestId ? { requestId } : {}),
+    })
+  }
+  /**
+   * `exportProject` over an unreliable connection: when the reply is lost (the phone was locked
+   * or changed network) it asks again, and the host answers with the export it already started.
+   */
+  async startExport(
+    projectId: string,
+    settings: ExportSettings,
+    retryBaseMs?: number,
+  ): Promise<Job> {
+    const requestId = crypto.randomUUID()
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.exportProject(projectId, settings, requestId)
+      } catch (err) {
+        if (!(err instanceof ApiError) || !err.retryable || attempt >= EXPORT_RETRIES) throw err
+        await sleep(backoffDelay(attempt, { base: retryBaseMs ?? 500, max: 8_000 }))
+      }
+    }
   }
   jobs(filter: JobFilter = {}, signal?: AbortSignal): Promise<Job[]> {
     const q = new URLSearchParams()
