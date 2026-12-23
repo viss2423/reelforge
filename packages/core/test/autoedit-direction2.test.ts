@@ -160,6 +160,9 @@ describe('framing', () => {
       expect(at(c, 0.6)).toBeGreaterThanOrEqual(0)
       expect(at(c, 0.7)).toBeLessThanOrEqual(1080)
     }
+    // Nor does it come closer to somebody only seen in another shot.
+    const once = cut([a], moments, { slots: [2, 2, 2], sightings: sightings.slice(0, 1) }).clips
+    expect(once.every((c) => c.transform.scale.value === 1)).toBe(true)
     // Footage without the pixels for it stays wide.
     const small = asset({ width: 1280, height: 720, duration: 60 * SEC })
     const soft = cut([small], windows(small, [0, 10, 20], 2), { slots: [2, 2, 2] }).clips
