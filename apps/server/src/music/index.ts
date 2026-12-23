@@ -650,7 +650,8 @@ export const importMusic = (
 export const musicSuggestJob: JobDefinition = {
   kind: 'music.suggest',
   resource: 'cpu',
-  defaultPriority: 25,
+  // Before the thumbnails, like beats: an edit waits for it, and gives up after a few seconds.
+  defaultPriority: 12,
   handler: async (ctx) => {
     const result = await suggestMusic(
       { paths: ctx.paths, tools: ctx.tools, signal: ctx.signal },

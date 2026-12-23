@@ -92,13 +92,16 @@ export function withCover(p: Project, cover = p.cover, span: Us = 1_000_000): Pr
   const out = clone(p)
   const title = cover?.title?.trim()
   if (!cover || !title) return out
-  const t = clamp(cover.t, 0, Math.max(0, projectDuration(p) - 1))
+  const t = Math.round(clamp(cover.t, 0, Math.max(0, projectDuration(p) - 1)))
+  // Subtitles count in hundredths of a second: a title starting at 0.6667 s would only show
+  // from 0.67 s, after the one frame the cover is made of. It starts on the hundredth before.
+  const start = Math.floor(t / 10_000) * 10_000
   const style = TextStyle.parse(COVER_STYLES[cover.style])
   const clip = TextClip.parse({
     id: newId('cv_'),
     type: 'text',
-    start: Math.round(t),
-    duration: Math.max(1, Math.round(span)),
+    start,
+    duration: Math.max(1, Math.round(span)) + t - start,
     text: title,
     style,
     transform: { y: { value: COVER_Y[cover.position], keyframes: [] } },
