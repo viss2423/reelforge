@@ -1,9 +1,10 @@
 import type { Asset } from '@reelforge/core'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type ApiClient } from '@/api/client.ts'
 import {
   Uploader,
   contentFingerprint,
+  xhrChunkSender,
   fileFingerprint,
   type ChunkRequest,
   type ResumeRecord,
@@ -368,6 +369,26 @@ describe('Uploader', () => {
     expect(api.initUpload).not.toHaveBeenCalled()
   })
 
+  it('asks again when the reply to "complete" is lost', async () => {
+    const { api, resume, uploader } = setup()
+    api.completeUpload.mockRejectedValueOnce(new ApiError(0, 'Load failed'))
+    const asset = await uploader.upload(makeFile(25))
+    expect(asset.id).toBe('asset-u1')
+    expect(api.completeUpload).toHaveBeenCalledTimes(2)
+    expect(api.initUpload).toHaveBeenCalledOnce()
+    expect(resume.map.size).toBe(0)
+  })
+
+  it('starts over when the host no longer knows the upload at "complete"', async () => {
+    const { api, uploader } = setup()
+    // The host restarted after registering the file; its content is recognised.
+    api.completeUpload.mockRejectedValueOnce(new ApiError(404, 'upload not found'))
+    api.initUpload
+      .mockResolvedValueOnce({ uploadId: 'u1', chunkSize: CHUNK })
+      .mockResolvedValueOnce({ duplicate: true, asset: makeAsset({ id: 'kept' }) } as never)
+    expect((await uploader.upload(makeFile(25))).id).toBe('kept')
+  })
+
   it('completes empty files without sending chunks', async () => {
     const { uploader, send, api } = setup()
     await uploader.upload(makeFile(0))
@@ -403,5 +424,65 @@ describe('fileFingerprint', () => {
   it('identifies a file by name, size, mtime and type', () => {
     expect(fileFingerprint(makeFile(3, 'a.mp4'))).toBe('a.mp4|3|1234|video/mp4')
     expect(fileFingerprint(makeFile(3, 'a.mp4'))).not.toBe(fileFingerprint(makeFile(4, 'a.mp4')))
+  })
+})
+
+describe('xhrChunkSender', () => {
+  /** An XHR on a connection that died silently: no error, no progress, no reply. */
+  class DeadXhr {
+    static last: DeadXhr | undefined
+    upload: { onprogress?: (e: { loaded: number }) => void } = {}
+    onabort?: () => void
+    aborted = false
+    constructor() {
+      DeadXhr.last = this
+    }
+    open() {}
+    setRequestHeader() {}
+    send() {}
+    abort() {
+      this.aborted = true
+      this.onabort?.()
+    }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const start = () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('XMLHttpRequest', DeadXhr)
+    const ctrl = new AbortController()
+    let error: unknown
+    void xhrChunkSender({
+      url: '/chunk',
+      blob: new Blob(['x']),
+      headers: {},
+      signal: ctrl.signal,
+      onProgress: () => undefined,
+    }).catch((err: unknown) => (error = err))
+    return { ctrl, error: () => error }
+  }
+
+  it('gives up on a connection that carries nothing, as a retryable network error', async () => {
+    const { error } = start()
+    await vi.advanceTimersByTimeAsync(40_000)
+    DeadXhr.last!.upload.onprogress!({ loaded: 1 })
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(error()).toBeUndefined() // slow, but alive
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(DeadXhr.last!.aborted).toBe(true)
+    expect(error()).toMatchObject({ name: 'ApiError', status: 0, retryable: true })
+  })
+
+  it('a cancelled upload is still an abort, not a network error', async () => {
+    const { ctrl, error } = start()
+    ctrl.abort()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(error()).toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(error()).toMatchObject({ name: 'AbortError' })
   })
 })
