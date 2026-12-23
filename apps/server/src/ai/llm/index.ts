@@ -97,7 +97,6 @@ export const pairInstances = (
   quiet = CONVERSATION_MS,
 ): { main: ManagedLlm; batch: ManagedLlm } => {
   const mainFirst = yieldTo(main, batch)
-  const batchLater = yieldTo(batch, main)
   let last = -Infinity
   const used = <T>(r: Promise<T>): Promise<T> => {
     last = Date.now()
@@ -113,12 +112,22 @@ export const pairInstances = (
       warm: (signal) => (batch.busy() ? Promise.resolve(false) : used(mainFirst.warm(signal))),
     },
     batch: {
-      ...batchLater,
+      ...yieldTo(batch, main),
       complete: async (req) => {
-        // (Already loaded: nothing is taken from the chat.)
-        for (let left; !batch.busy() && (left = last + quiet - Date.now()) > 0;)
-          await wait(left, req.signal)
-        return batchLater.complete(req)
+        // (Already at work: nothing is taken from the chat.)
+        while (!batch.busy()) {
+          const left = last + quiet - Date.now()
+          if (left > 0) {
+            await wait(left, req.signal)
+            continue
+          }
+          if (main.busy()) break
+          await main.unload()
+          // A message that came in while the model was going away is first again.
+          if (last + quiet <= Date.now()) break
+        }
+        req.signal?.throwIfAborted()
+        return batch.complete(req)
       },
     },
   }
