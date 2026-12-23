@@ -126,6 +126,8 @@ export interface JobDefinition<P = unknown> {
    * of the same resource class is waiting, it is aborted, requeued and run again later.
    */
   preemptible?: boolean
+  /** Preemptible AI work that also yields to media preparation and exports. */
+  yieldDuringMedia?: boolean
   handler: JobHandler<P>
 }
 

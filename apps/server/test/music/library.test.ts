@@ -3,15 +3,55 @@
  * analysis (BPM, chorus) persisted across restarts, previews, LRU pruning and URL safety.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { MusicLibrary } from '../../src/music/library.ts'
+import { MusicLibrary, trackKey } from '../../src/music/library.ts'
 import { FFMPEG_BIN, FFPROBE, makeTempDir, NO_FFMPEG, skipBecause } from '../ai/helpers.ts'
 import { execFileSync } from 'node:child_process'
 import { FakeSource, scriptedFetch, SONG_BPM, sourceTrack, synthSong } from './helpers.ts'
 
 const CDN = 'https://cdn.example.org/'
+
+it('keeps an active download without metadata when pruning a full cache', async () => {
+  const tmp = makeTempDir('rf-music-stream-')
+  const old = sourceTrack({ id: 'fake:old' })
+  const fresh = sourceTrack({ id: 'fake:fresh' })
+  const chunk = new Uint8Array(4096).fill(42)
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+  const writer = writable.getWriter()
+  const lib = new MusicLibrary({
+    dir: tmp.dir,
+    sources: [new FakeSource('fake', [old, fresh])],
+    ffmpeg: FFMPEG_BIN,
+    maxCacheBytes: 6144,
+    fetch: scriptedFetch({
+      [old.audioUrl]: () => new Response(chunk),
+      [fresh.audioUrl]: () => new Response(readable),
+    }).fetch,
+  })
+  try {
+    await lib.search({ terms: '', tags: [], limit: 2 })
+    await lib.ensureAudio(old.id)
+    await lib.prune()
+    const download = lib.ensureAudio(fresh.id)
+    const partial = path.join(tmp.dir, 'tracks', trackKey(fresh.id), 'audio.download')
+    await writer.write(chunk)
+    await expect.poll(async () => (await stat(partial)).size).toBe(chunk.length)
+    const pruning = lib.prune()
+    expect(lib.prune()).toBe(pruning)
+    const result = await pruning
+    await writer.close()
+    const file = await download
+    expect(readFileSync(file).equals(chunk)).toBe(true)
+    expect(result.removed).toBe(1)
+    expect(lib.isCached(old.id)).toBe(false)
+    expect(lib.isCached(fresh.id)).toBe(true)
+    await lib.prune()
+  } finally {
+    tmp.cleanup()
+  }
+})
 
 describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
   let tmp: ReturnType<typeof makeTempDir>

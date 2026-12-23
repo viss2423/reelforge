@@ -120,7 +120,11 @@ export class MusicLibrary {
   /** Every track seen in a search or on disk, by id. */
   readonly #known = new Map<string, SourceTrack>()
   readonly #analysis = new Map<string, TrackAnalysis>()
-  readonly #inflight = new Map<string, Promise<unknown>>()
+  readonly #inflight = new Map<string, { dir: string; task: Promise<unknown> }>()
+  readonly #evicting = new Map<string, Promise<void>>()
+  #pruning: Promise<{ removed: number; bytes: number }> | undefined
+  #protectedDirs = new Set<string>()
+  #pruneAgain = false
   #loaded: Promise<void> | undefined
   /** Network requests made (searches + downloads), for cache measurements/tests. */
   readonly stats = { searches: 0, searchCacheHits: 0, downloads: 0, analyses: 0 }
@@ -273,7 +277,9 @@ export class MusicLibrary {
     const out: SourceTrack[] = []
     for (const t of this.#known.values()) {
       if (!this.isCached(t.id)) continue
-      const hay = `${t.title} ${t.artist} ${t.tags.join(' ')} ${t.genres.join(' ')}`.toLowerCase()
+      const hay = `${t.title} ${t.artist} ${t.tags.join(' ')} ${t.genres.join(' ')}`
+        .normalize('NFKC')
+        .toLowerCase()
       if (words.length === 0 || include?.(t) || words.some((w) => hay.includes(w))) out.push(t)
     }
     return out
@@ -289,26 +295,32 @@ export class MusicLibrary {
   /* ------------------------------------------------------------------ download */
 
   /** Single-flight per key. */
-  #once<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const running = this.#inflight.get(key) as Promise<T> | undefined
-    if (running) return running
-    const p = fn().finally(() => this.#inflight.delete(key))
-    this.#inflight.set(key, p)
-    return p
+  #once<T>(kind: 'dl' | 'an' | 'pv', id: string, fn: () => Promise<T>): Promise<T> {
+    const key = `${kind}:${id}`
+    const running = this.#inflight.get(key)
+    if (running) return running.task as Promise<T>
+    const dir = this.#trackDir(id)
+    if (this.#pruning) this.#protectedDirs.add(dir)
+    // Never recreate a directory while an earlier eviction is still removing it.
+    const task = (this.#evicting.get(dir) ?? Promise.resolve())
+      .then(fn)
+      .finally(() => this.#inflight.delete(key))
+    this.#inflight.set(key, { dir, task })
+    return task
   }
 
   /** Downloads the track once; returns the local audio file. */
   async ensureAudio(id: string, signal?: AbortSignal): Promise<string> {
     await this.#load()
-    const track = this.#known.get(id)
-    if (!track) throw new Error(`unknown track ${id} — search again`)
-    const dir = this.#trackDir(id)
-    const known = track as Partial<StoredMeta>
-    if (known.ext && existsSync(path.join(dir, `audio${known.ext}`))) {
-      await this.#touch(id)
-      return path.join(dir, `audio${known.ext}`)
-    }
-    return this.#once(`dl:${id}`, async () => {
+    return this.#once('dl', id, async () => {
+      const track = this.#known.get(id)
+      if (!track) throw new Error(`unknown track ${id} — search again`)
+      const dir = this.#trackDir(id)
+      const known = track as Partial<StoredMeta>
+      if (known.ext && existsSync(path.join(dir, `audio${known.ext}`))) {
+        await this.#touch(id)
+        return path.join(dir, `audio${known.ext}`)
+      }
       const url = assertPublicHttps(track.audioUrl)
       await mkdir(dir, { recursive: true })
       this.stats.downloads++
@@ -350,6 +362,7 @@ export class MusicLibrary {
       const meta: StoredMeta = { ...track, ext, lastUsedAt: new Date(this.#now()).toISOString() }
       await writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta))
       this.#known.set(id, meta)
+      if (this.#pruning) this.#pruneAgain = true
       void this.prune().catch((err: unknown) =>
         this.#opts.log?.warn({ err }, 'music cache prune failed'),
       )
@@ -384,10 +397,10 @@ export class MusicLibrary {
 
   /** Downloads (if needed) and analyses the track once; cached on disk. */
   async analyze(id: string, signal?: AbortSignal): Promise<TrackAnalysis> {
-    const cached = await this.#readAnalysis(id)
-    if (cached) return cached
-    const file = await this.ensureAudio(id, signal)
-    return this.#once(`an:${id}`, async () => {
+    return this.#once('an', id, async () => {
+      const cached = await this.#readAnalysis(id)
+      if (cached) return cached
+      const file = await this.ensureAudio(id, signal)
       const started = performance.now()
       this.stats.analyses++
       const env = new EnergyEnvelope(BEAT_SAMPLE_RATE)
@@ -424,11 +437,11 @@ export class MusicLibrary {
 
   /** 10 s AAC preview from the chorus (rendered once, then served from disk). */
   async preview(id: string, signal?: AbortSignal): Promise<string> {
-    const out = path.join(this.#trackDir(id), 'preview.m4a')
-    if (existsSync(out)) return out
-    const a = await this.analyze(id, signal)
-    const file = await this.ensureAudio(id, signal)
-    return this.#once(`pv:${id}`, async () => {
+    return this.#once('pv', id, async () => {
+      const out = path.join(this.#trackDir(id), 'preview.m4a')
+      if (existsSync(out)) return out
+      const a = await this.analyze(id, signal)
+      const file = await this.ensureAudio(id, signal)
       const { start } = MusicLibrary.section(a, PREVIEW_LENGTH)
       const tmp = `${out}.tmp.m4a`
       const len = PREVIEW_LENGTH / 1e6
@@ -468,8 +481,35 @@ export class MusicLibrary {
 
   /* ------------------------------------------------------------------ cache budget */
 
+  /** Coalesce overlapping scans. Downloads that finish mid-scan need a fresh accounting. */
+  prune(): Promise<{ removed: number; bytes: number }> {
+    this.#pruning ??= this.#runPrune()
+    return this.#pruning
+  }
+
+  async #runPrune(): Promise<{ removed: number; bytes: number }> {
+    let removed = 0
+    let bytes = 0
+    try {
+      do {
+        this.#pruneAgain = false
+        // A download has no meta.json until the final rename. Protect paths
+        // active at any point during this scan, even if a task finishes early.
+        this.#protectedDirs = new Set([...this.#inflight.values()].map((job) => job.dir))
+        // eslint-disable-next-line no-await-in-loop -- the next scan must see completed evictions
+        const result = await this.#prunePass()
+        removed += result.removed
+        bytes = result.bytes
+      } while (this.#pruneAgain)
+      return { removed, bytes }
+    } finally {
+      this.#protectedDirs.clear()
+      this.#pruning = undefined
+    }
+  }
+
   /** Deletes least-recently-used cached tracks until the cache fits its budget. */
-  async prune(): Promise<{ removed: number; bytes: number }> {
+  async #prunePass(): Promise<{ removed: number; bytes: number }> {
     const budget = this.#opts.maxCacheBytes ?? 1024 ** 3
     const root = path.join(this.dir, 'tracks')
     let names: string[] = []
@@ -502,12 +542,7 @@ export class MusicLibrary {
     const victims: typeof entries = []
     for (const e of entries.toSorted((a, b) => a.used - b.used)) {
       if (total <= budget) break
-      if (
-        e.id &&
-        this.#inflight.size > 0 &&
-        [...this.#inflight.keys()].some((k) => k.endsWith(e.id!))
-      )
-        continue
+      if (this.#protectedDirs.has(e.dir)) continue
       victims.push(e)
       total -= e.bytes
       removed++
@@ -521,9 +556,16 @@ export class MusicLibrary {
       }
     }
     await Promise.all(
-      victims.map((e) =>
-        rm(e.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }),
-      ),
+      victims.map((e) => {
+        const deleting = rm(e.dir, {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 100,
+        }).finally(() => this.#evicting.delete(e.dir))
+        this.#evicting.set(e.dir, deleting)
+        return deleting
+      }),
     )
     return { removed, bytes: total }
   }

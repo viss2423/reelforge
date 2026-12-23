@@ -120,7 +120,10 @@ export function chooseCut(
   const media = shots
     ? sources.flatMap((a) => {
         const picks = shots.filter((m) => m.assetId === a.id)
-        if (!picks.some((m) => m.sceneHint)) return [a]
+        // A long recording can have many distinct views even if the scene
+        // classifier abstained. Never repeat a single poster's vote.
+        if (!picks.some((m) => m.sceneHint) && !(sources.length <= 2 && picks.length > 1))
+          return [a]
         return picks.map((m) => ({
           ...a,
           id: a.id + ':' + m.start,
@@ -337,7 +340,7 @@ export function shapeVariant(
   if (id === 'wrap') creative.wrapOpening = true
   const directed = id === 'loop' || id === 'drop' || id === 'wrap'
   const moments = directed
-    ? sequence(original, c.frames ?? {}, assets, id === 'drop')
+    ? sequence(original, c.frames ?? {}, assets, id === 'drop', id !== 'wrap')
     : [...original]
   if (id === 'drop' && moments.length >= 3)
     creative.revealAt = Math.min(moments.length - 2, Math.round((moments.length - 1) * 0.6))
@@ -354,7 +357,7 @@ export function shapeVariant(
     moments.length >= 3
   ) {
     // Let the strongest frame close the recap after a run of colour matches.
-    const [hero, ...others] = sequence(original, c.frames, assets, false)
+    const [hero, ...others] = sequence(original, c.frames, assets, false, false)
     moments.splice(0, moments.length, ...others, hero!)
   }
   if (id === 'story' && mode === 'travel' && c.context && !c.preserveOrder && moments.length >= 3) {
