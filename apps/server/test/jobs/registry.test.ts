@@ -42,6 +42,15 @@ describe('job registry', () => {
       expect(defs).toContain(d)
   })
 
+  it('lets the short jobs an edit waits for go before the thumbnails of an import', () => {
+    const of = (kind: string) => allJobDefinitions().find((d) => d.kind === kind)!
+    const thumbnails = of('thumbnails')
+    for (const kind of ['beats', 'scenes', 'music.suggest']) {
+      expect(of(kind).resource).toBe(thumbnails.resource)
+      expect(of(kind).defaultPriority).toBeLessThan(thumbnails.defaultPriority)
+    }
+  })
+
   it('assigns every job a resource class and a numeric default priority', () => {
     for (const d of allJobDefinitions()) {
       expect(['io', 'cpu', 'gpu-encode', 'gpu-proxy', 'ai']).toContain(d.resource)

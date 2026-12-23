@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useBackCloses } from '@/lib/back.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { useAppHeight } from '@/lib/keyboard.ts'
@@ -182,6 +183,8 @@ export function Sheet({
       panelRef.current?.focus({ preventScroll: true })
     return () => restoreFocus.current?.focus?.({ preventScroll: true })
   }, [open])
+
+  useBackCloses(open, dismissible ? onClose : undefined)
 
   useEffect(() => {
     if (!open) return

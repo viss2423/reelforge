@@ -8,7 +8,12 @@ import { useState } from 'react'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { useActivePanel, useEditor } from '@/state/selectors.ts'
-import { swapSong, tryAnother, useAutoEditSession } from '../panels/ai/autoedit/session.ts'
+import {
+  swapSong,
+  tryAnother,
+  useAutoEditOnTop,
+  useAutoEditSession,
+} from '../panels/ai/autoedit/session.ts'
 import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useEditorMode } from '../mode.ts'
@@ -72,6 +77,7 @@ const dismissed = new Set<string>()
 export function AutoEditResultBar() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
+  const onTop = useAutoEditOnTop()
   const [, force] = useState(0)
   if (!session || !projectId || dismissed.has(projectId)) return null
   const choices = session.result.creativeChoices
@@ -106,39 +112,43 @@ export function AutoEditResultBar() {
         )}
       </span>
       <RemixButton compact session={session} />
-      <Button
-        size="sm"
-        variant="ghost"
-        className="max-md:min-w-11"
-        icon={<Shuffle size={16} />}
-        onClick={() => tryAnother()}
-        aria-label="Try another edit in this style"
-        data-testid="autoedit-another-bar"
-      >
-        <span className="max-md:sr-only">Try another</span>
-      </Button>
-      {session.result.music?.imported && (session.result.musicChoices?.length ?? 0) > 1 && (
-        <span className="relative shrink-0 max-md:grid max-md:size-11 max-md:place-items-center">
-          <Music size={16} aria-hidden className="md:hidden" />
-          <select
-            aria-label="Swap song"
-            data-testid="autoedit-swap-song"
-            value={session.result.music.id ?? ''}
-            onChange={(e) => {
-              const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
-              if (t) swapSong(t)
-            }}
-            className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small max-md:absolute max-md:inset-0 max-md:size-full max-md:opacity-0"
-          >
-            {session.result.musicChoices?.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-                {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
-              </option>
-            ))}
-          </select>
-        </span>
+      {onTop && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="max-md:min-w-11"
+          icon={<Shuffle size={16} />}
+          onClick={() => tryAnother()}
+          aria-label="Try another edit in this style"
+          data-testid="autoedit-another-bar"
+        >
+          <span className="max-md:sr-only">Try another</span>
+        </Button>
       )}
+      {onTop &&
+        session.result.music?.imported &&
+        (session.result.musicChoices?.length ?? 0) > 1 && (
+          <span className="relative shrink-0 max-md:grid max-md:size-11 max-md:place-items-center">
+            <Music size={16} aria-hidden className="md:hidden" />
+            <select
+              aria-label="Swap song"
+              data-testid="autoedit-swap-song"
+              value={session.result.music.id ?? ''}
+              onChange={(e) => {
+                const t = session.result.musicChoices?.find((c) => c.id === e.target.value)
+                if (t) swapSong(t)
+              }}
+              className="h-8 max-w-40 min-w-0 truncate rounded-md border border-line-strong bg-surface-2 px-2 text-small max-md:absolute max-md:inset-0 max-md:size-full max-md:opacity-0"
+            >
+              {session.result.musicChoices?.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                  {t.bpm ? ` · ${Math.round(t.bpm)} BPM` : ''}
+                </option>
+              ))}
+            </select>
+          </span>
+        )}
       <AutoEditFollowUps compact />
       <IconButton
         size="sm"
