@@ -435,14 +435,22 @@
 }
 
 /*
- * iOS zooms the page into any field with text under 16 px and stays zoomed. Unlayered, so it
- * wins over text-small and friends; inline sizes (text edited on the picture) are handled there.
+ * iOS zooms the page into any field with text under 16 px and stays zoomed. Fields without a
+ * size of their own get 16 px; the small text classes are raised to it (unlayered, to win over
+ * them). Larger fields keep their size; text edited on the picture has its own inline size.
  */
+@layer base {
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+}
 @media (pointer: coarse) {
-  textarea,
-  select,
-  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']) {
-    font-size: max(16px, 1rem);
+  :is(input, textarea, select):is(.text-body, .text-small, .text-sm, .text-xs, .text-label) {
+    font-size: 16px;
   }
 }
 

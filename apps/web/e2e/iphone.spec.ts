@@ -115,3 +115,23 @@ test('a slow export still reaches the share sheet, with one more tap', async ({
     .toBe(1)
   expect(downloads).toBe(1)
 })
+
+test('fields are never small enough for iOS to zoom, and large ones stay large', async ({
+  page,
+}) => {
+  const size = (selector: string) =>
+    page.locator(selector).evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize))
+  await page.goto('/pair')
+  expect(await size('#pair-code')).toBeGreaterThanOrEqual(24)
+  // Every small text class, and a field with none.
+  const small = await page.evaluate(() =>
+    ['text-body', 'text-small', 'text-sm', 'text-xs', 'text-label', ''].map((c) => {
+      const el = document.body.appendChild(document.createElement('input'))
+      el.className = c
+      const px = Number.parseFloat(getComputedStyle(el).fontSize)
+      el.remove()
+      return px
+    }),
+  )
+  expect(Math.min(...small)).toBeGreaterThanOrEqual(16)
+})
