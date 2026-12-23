@@ -10,6 +10,7 @@ import {
   type Project,
 } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/index.ts'
 import {
   activeTurns,
   chatStore,
@@ -86,6 +87,26 @@ describe('reel chat', () => {
     await pending
     expect(chatStore.getState().messages.map((entry) => entry.role)).toEqual(['user', 'assistant'])
     expect(chatStore.getState().busy).toBeNull()
+  })
+
+  it('keeps what was said while the host was away and stores it afterwards', async () => {
+    let away = true
+    const stored: ChatMessage[][] = []
+    const host: ChatHost = {
+      ...deps.host,
+      append: async (_p, m) => {
+        if (away) throw new ApiError(0, 'offline')
+        stored.push(m)
+      },
+    }
+    await sendChat('make it brighter', { llm: false }, { ...deps, host })
+    const said = chatStore.getState().messages
+    undoTurn(said[1]!.id, { ...deps, host })
+    away = false
+    await sendChat('make it 1:1', { llm: false }, { ...deps, host })
+    expect(stored).toHaveLength(1)
+    expect(stored[0]!.map((m) => m.id)).toEqual(chatStore.getState().messages.map((m) => m.id))
+    expect(stored[0]![1]).toMatchObject({ id: said[1]!.id, undone: true })
   })
 
   it('"make it more cinematic" applies a look as ONE undo step and lists the changes', async () => {

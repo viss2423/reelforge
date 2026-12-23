@@ -329,6 +329,12 @@ describe('text & stickers', () => {
       style: { color: '#FF00FF' },
     })
     expect(live.animationOut).toBeUndefined()
+    const behind = { ...preset, id: 'behind', behindSubject: true, y: 620 }
+    const under = run('Add text', (d) => addText(d, sec(9), { item: behind, ref: 'trend/behind' }))!
+    expect(clipIn<TextClip>(store, under.id)).toMatchObject({
+      behindSubject: true,
+      transform: { y: { value: 620 } },
+    })
     const plain = run('Add text', (d) => addText(d, 0))!
     expect(clipIn<TextClip>(store, plain.id).text).toBe('Your text')
   })

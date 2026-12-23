@@ -17,10 +17,11 @@
 import { characterReveal, evaluate, evaluatePreset, presetProgress } from '../animation.ts'
 import type { AnimationSlot } from '../animation.ts'
 import type { AnimationPreset } from '../packs.ts'
-import type { TextClip, Us } from '../schema.ts'
+import type { TextClip, TextStyle, Us } from '../schema.ts'
 import { alphaTags, bandClip, scaledPassTags, type EventSink } from './events.ts'
-import { escapeAssText, num, toCs } from './format.ts'
+import { escapeAssText, num, parseHex, toCs } from './format.ts'
 import { fontSpec, measureText, wrapText } from './layout.ts'
+import { exactWidth, PLATE_SCALE, platePath, type Plate, type PlateLine } from './plate.ts'
 import {
   PASS_LAYER,
   hasBox,
@@ -153,6 +154,26 @@ function layoutBlock(clip: TextClip): Block {
   const hx = style.align === 'left' ? -width / 2 : style.align === 'right' ? width / 2 : 0
   const reach = Math.hypot(Math.abs(hx), Math.abs(dy[0] ?? 0))
   return { lines, dy, hx, reach }
+}
+
+/** The rounded box around the block, when its corners are rounded and its width is known. */
+function blockPlate(style: TextStyle, block: Block): Plate | undefined {
+  if (!hasBox(style) || style.backgroundRadius <= 0) return undefined
+  const pad = style.backgroundPadding
+  const rows: PlateLine[] = []
+  for (const [i, line] of block.lines.entries()) {
+    if (line.trim() === '') continue
+    const w = exactWidth(line, style)
+    if (w === undefined) return undefined
+    const x = style.align === 'left' ? block.hx : style.align === 'right' ? block.hx - w : -w / 2
+    rows.push({
+      x0: x - pad,
+      x1: x + w - style.letterSpacing + pad,
+      y0: block.dy[i]! - style.fontSize / 2 - pad,
+      y1: block.dy[i]! + style.fontSize / 2 + pad,
+    })
+  }
+  return rows.length ? platePath(rows, style.backgroundRadius) : undefined
 }
 
 /** Max deviation of the linear interpolation P0→P1 from the true pose at fraction f. */
@@ -327,8 +348,16 @@ export function emitTextClip(
   if (hasSoftShadow(style)) passes.push('shadow')
   passes.push('main')
   const hardShadow = hasHardShadow(style)
-  const styleNames = passes.map((pass) => styles.get(style, pass))
-  const alphas = passes.map((pass) => passAlphas(style, pass))
+  const plate = blockPlate(style, block)
+  const isPlate = (pass: Pass): boolean => pass === 'box' && plate !== undefined
+  const styleNames = passes.map((pass) =>
+    isPlate(pass) ? styles.plate(style, style.backgroundColor!) : styles.get(style, pass),
+  )
+  const alphas = passes.map((pass) =>
+    isPlate(pass)
+      ? { fill: parseHex(style.backgroundColor!).a, outline: 0, shadow: 0 }
+      : passAlphas(style, pass),
+  )
 
   const lineChars = block.lines.map((l) => Array.from(l))
   const firstIndex: number[] = []
@@ -398,17 +427,29 @@ export function emitTextClip(
     passes.forEach((pass, k) => {
       const ox = pass === 'shadow' ? style.shadowX : 0
       const oy = pass === 'shadow' ? style.shadowY : 0
-      block.lines.forEach((line, li) => {
-        if (line.trim() === '') return
+      // A rounded box is one shape for the whole block and appears with its first character.
+      const shape = isPlate(pass) ? plate : undefined
+      const rows = shape
+        ? [{ text: shape.path, chars: [''], hx: shape.cx, dy: shape.cy }]
+        : block.lines.map((text, i) => ({
+            text,
+            chars: lineChars[i]!,
+            hx: block.hx,
+            dy: block.dy[i]!,
+          }))
+      const passTags = (s: number, force?: boolean): string =>
+        shape ? '' : scaledPassTags(style, pass, s, hardShadow, force)
+      rows.forEach((row, li) => {
+        if (row.text.trim() === '') return
         const at = (p: Pose) => ({
-          x: p.x + (block.hx + ox) * p.s,
-          y: p.y + (block.dy[li]! + oy) * p.s,
+          x: p.x + (row.hx + ox) * p.s,
+          y: p.y + (row.dy + oy) * p.s,
         })
         const q0 = at(p0)
         const q1 = at(p1)
         // Per-character reveal tags only where some character of this line changes.
         const still = reveal
-          ? staticReveal(clip, reveal, firstIndex[li]!, lineChars[li]!.length, tauAt(a), tauAt(b))
+          ? staticReveal(clip, reveal, firstIndex[li]!, row.chars.length, tauAt(a), tauAt(b))
           : 1
         const dynamic = still === undefined ? reveal : undefined
         const o0 = p0.o * (still ?? 1)
@@ -421,18 +462,18 @@ export function emitTextClip(
             : `\\move(${num(q0.x)},${num(q0.y)},${num(q1.x)},${num(q1.y)})`
         if (rotated) tags += `\\org(${num(p0.x + ox * p0.s)},${num(p0.y + oy * p0.s)})`
         if (p0.s !== 1 || animS) tags += `\\fscx${pct(p0)}\\fscy${pct(p0)}`
-        tags += scaledPassTags(style, pass, p0.s, hardShadow)
+        tags += passTags(p0.s)
         if (p0.r !== 0) tags += `\\frz${num(-p0.r)}`
         tags += flipTags
         if (o0 !== 1 && !dynamic) tags += alphaTags(alphas[k]!, o0)
         let t = ''
         if (animS) {
           t += `\\fscx${pct(p1)}\\fscy${pct(p1)}`
-          t += scaledPassTags(style, pass, p1.s, hardShadow, true)
+          t += passTags(p1.s, true)
         }
         if (animR) t += `\\frz${num(-p1.r)}`
         if (o1 !== o0 && !dynamic) t += alphaTags(alphas[k]!, o1)
-        if (pass === 'box' && !rotated && block.lines.length > 1) {
+        if (pass === 'box' && !shape && !rotated && block.lines.length > 1) {
           const band = (p: Pose, y: number) =>
             bandClip(y, style.fontSize * style.lineHeight * p.s, li, block.lines.length)
           const c0 = band(p0, q0.y)
@@ -445,18 +486,20 @@ export function emitTextClip(
           ? revealText(
               clip,
               dynamic,
-              lineChars[li]!,
+              row.chars,
               firstIndex[li]!,
               { ta: tauAt(a), tb: tauAt(b), startMs: a * 10, durMs, o0: p0.o, o1: p1.o },
               alphas[k]!,
             )
-          : escapeAssText(line)
+          : shape
+            ? ''
+            : escapeAssText(row.text)
         sink.push({
           layer: layerBase + PASS_LAYER[pass],
           start: a,
           end: b,
           style: styleNames[k]!,
-          text: `{${tags}}${body}`,
+          text: shape ? `{${tags}\\p${PLATE_SCALE}}${body}${shape.path}` : `{${tags}}${body}`,
         })
       })
     })

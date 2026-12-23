@@ -1,21 +1,37 @@
 /**
  * Main-track transitions.
  *
- * The 24 standard types are ports of FFmpeg's `xfade` filter (libavfilter/vf_xfade.c) so the
+ * The standard types are ports of FFmpeg's `xfade` filter (libavfilter/vf_xfade.c) so the
  * preview matches the export pixel-for-pixel up to sampling. Conventions copied from xfade:
  * - `progress` runs 1 → 0 across the transition (1 = only A, the outgoing clip).
  * - Pixel coordinates are integer (x, y) with y down; w, h are the frame size in px.
  * - `mix(a, b, m) = a·m + b·(1 − m)` (note: the REVERSE of GLSL's mix).
  * - `smoothstep` is the clamped Hermite (identical to GLSL's for edge0 < edge1).
  *
- * The four trend types (whip, flash, glitch, spin) have no xfade equivalent; their formulas
- * are defined here and written so they can be expressed with xfade's `custom` expression
- * (A/B sampling functions, X/Y/W/H/P). The render compiler must use the same formulas.
+ * whip, flash, fadewhite, glitch, spin and zoomin are ours: their curves come from core's
+ * transitionparams.ts, which the render compiler uses too.
  *
  * `transitionRef` is the CPU reference used by tests (checked against real FFmpeg output);
  * {@link TRANSITION_GLSL} mirrors it line by line for the GPU.
  */
-import { TransitionType } from '@reelforge/core'
+import {
+  easeInOutCubic,
+  FLASH_CUT,
+  flashCutLevel,
+  GLITCH_FRINGE,
+  GLITCH_SWAPS,
+  glitchStep,
+  glitchSwapPx,
+  SPIN_ANGLE,
+  spinCut,
+  TransitionType,
+  WHIP_BLUR,
+  whipBlur,
+  WHITE_DIP,
+  whiteDip,
+  ZOOM_CUT,
+  zoomCut,
+} from '@reelforge/core'
 
 /** Stable integer id per transition type (shader uniform). */
 export const TRANSITION_ID: Readonly<Record<TransitionType, number>> = Object.fromEntries(
@@ -26,8 +42,8 @@ export const TRANSITION_ID: Readonly<Record<TransitionType, number>> = Object.fr
 export interface TransitionInputs {
   w: number
   h: number
-  a(x: number, y: number, c: number): number
-  b(x: number, y: number, c: number): number
+  a: (x: number, y: number, c: number) => number
+  b: (x: number, y: number, c: number) => number
   /** Full-scale value (255 for 8-bit, 1 for normalised floats). */
   max: number
 }
@@ -37,47 +53,11 @@ const smoothstep = (e0: number, e1: number, x: number): number => {
   return t * t * (3 - 2 * t)
 }
 const ffmix = (a: number, b: number, m: number): number => a * m + b * (1 - m)
-const fract = (x: number): number => x - Math.floor(x)
 const f32 = Math.fround
 
-/** xfade's dissolve hash (float32 like the C code). */
-export function frand(x: number, y: number): number {
-  const r = f32(Math.sin(f32(f32(x * f32(12.9898)) + f32(y * f32(78.233)))) * f32(43758.545))
-  return f32(r - Math.floor(r))
-}
-
-/** Easing used by the trend transitions (cubic in-out). */
-export const easeInOutCubic = (p: number): number =>
-  p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2
-
 /** Number of taps of the whip blur and the hblur approximation on the GPU. */
-export const WHIP_TAPS = 12
+export const WHIP_TAPS = 21
 export const HBLUR_TAPS = 32
-
-/**
- * Hash in [0, 1) used by glitch (Dave Hoskins' "hash without sine"; same constants as the
- * GLSL). Sine-based hashes of large arguments differ completely between GPUs (and from f64),
- * while every intermediate here stays small enough for f32 to agree with f64 to ~1e-4 —
- * and it is plain arithmetic, so FFmpeg expressions can reproduce it for the export.
- */
-export function hash11(n: number): number {
-  let p = fract(n * 0.1031)
-  p *= p + 33.33
-  p *= p + p
-  return fract(p)
-}
-
-/**
- * Values of xfade's dissolve hash for a w×h frame (row-major, y down). GPU `sin()` is far too
- * imprecise for the large arguments of this hash, so the compositor uploads this table as a
- * texture instead of evaluating the hash in GLSL — making the GPU dissolve match xfade exactly.
- */
-export function dissolveNoise(w: number, h: number, out = new Float32Array(w * h)): Float32Array {
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) out[y * w + x] = frand(x, y)
-  }
-  return out
-}
 
 /**
  * CPU reference of one output sample of transition `type` at pixel (x, y), channel c, with
@@ -96,20 +76,20 @@ export function transitionRef(
   const B = (xx: number, yy: number): number => I.b(xx, yy, c)
   switch (type) {
     case 'fade':
+    case 'dissolve':
       return ffmix(A(x, y), B(x, y), progress)
-    case 'fadeblack':
     case 'fadewhite': {
-      const bg = type === 'fadeblack' ? 0 : I.max
+      const k = whiteDip(1 - progress)
+      return ffmix(A(x, y), B(x, y), progress) * (1 - k) + I.max * k
+    }
+    case 'fadeblack': {
+      const bg = 0
       const phase = 0.2
       return ffmix(
         ffmix(A(x, y), bg, smoothstep(1 - phase, 1, progress)),
         ffmix(bg, B(x, y), smoothstep(phase, 1, progress)),
         progress,
       )
-    }
-    case 'dissolve': {
-      const r = frand(x, y)
-      return r * 2 + progress * 2 - 1.5 >= 0.5 ? A(x, y) : B(x, y)
     }
     case 'wipeleft': {
       const z = Math.trunc(progress * w)
@@ -167,12 +147,8 @@ export function transitionRef(
       return ffmix(B(x, y), A(x, y), smoothstep(0, 1, s))
     }
     case 'zoomin': {
-      const zf = smoothstep(0.5, 1, progress)
-      const u = (x / w - 0.5) * zf + 0.5
-      const v = (y / h - 0.5) * zf + 0.5
-      const iu = Math.ceil(u * (w - 1))
-      const iv = Math.ceil(v * (h - 1))
-      return ffmix(A(iu, iv), B(x, y), smoothstep(0, 0.5, progress))
+      const p = 1 - progress
+      return warpRef(I, x, y, c, p, 0, zoomCut(p))
     }
     case 'pixelize': {
       // block edges land exactly on integer pixels, so float32 rounding decides which side
@@ -215,14 +191,17 @@ export function transitionRef(
       return whipRef(I, x, y, c, 1 - progress)
     case 'flash': {
       const p = 1 - progress
-      const k = smoothstep(0, 1, 1 - Math.abs(2 * p - 1))
+      const k = flashCutLevel(p)
       const base = p < 0.5 ? A(x, y) : B(x, y)
-      return base + (I.max - base) * k
+      return base * (1 + FLASH_CUT.gain * k) + I.max * FLASH_CUT.lift * k
     }
     case 'glitch':
       return glitchRef(I, x, y, c, 1 - progress)
-    case 'spin':
-      return spinRef(I, x, y, c, 1 - progress)
+    case 'spin': {
+      const p = 1 - progress
+      const { theta, zoom } = spinCut(p, w, h)
+      return warpRef(I, x, y, c, p, theta, zoom)
+    }
   }
 }
 
@@ -234,51 +213,85 @@ function strip(I: TransitionInputs, xs: number, y: number, c: number): number {
   return xi < I.w ? I.a(clampi(xi, 0, I.w - 1), y, c) : I.b(clampi(xi - I.w, 0, I.w - 1), y, c)
 }
 
-/**
- * whip: A slides out to the left while B slides in (cubic ease), with a horizontal motion
- * blur of up to 15 % of the width that peaks mid-transition. `p` is forward progress 0..1.
- */
+/** Offset in sigmas of whip blur tap `k`, spread over ±2 sigma. */
+const whipTap = (k: number): number => (k / (WHIP_TAPS - 1) - 0.5) * 4
+
+/** whip: A slides out to the left while B follows, eased, with a Gaussian sideways blur. */
 function whipRef(I: TransitionInputs, x: number, y: number, c: number, p: number): number {
-  const shift = easeInOutCubic(p) * I.w
-  const blur = 0.15 * I.w * Math.sin(Math.PI * p)
+  const shift = I.w - Math.floor((1 - easeInOutCubic(p)) * I.w + 1e-3) // whole px, as slideleft
+  const sigma = whipBlur(p) * I.w
   let sum = 0
+  let total = 0
   for (let k = 0; k < WHIP_TAPS; k++) {
-    sum += strip(I, x + shift + (k / (WHIP_TAPS - 1) - 0.5) * blur, y, c)
+    const g = Math.exp(-0.5 * whipTap(k) ** 2)
+    sum += g * strip(I, x + shift + Math.round(whipTap(k) * sigma), y, c)
+    total += g
   }
-  return sum / WHIP_TAPS
+  return sum / total
 }
 
 /**
- * glitch: hard cut at the midpoint, with per-band horizontal tearing (16 bands, re-rolled 20×
- * per transition) and an RGB split, both scaled by sin(π·p).
+ * glitch: cut half-way while blocks trade places in a few held steps, with a colour fringe
+ * (Cr right, Cb left, luma in place).
  */
 function glitchRef(I: TransitionInputs, x: number, y: number, c: number, p: number): number {
-  const g = Math.sin(Math.PI * p)
-  const band = Math.floor((y / I.h) * 16)
-  // f32 like the shader: progress values on a step boundary must pick the same band offsets
-  const step = Math.floor(f32(f32(p) * 20))
-  const d = (hash11(band * 31 + step) - 0.5) * 0.1 * I.w * g
-  const split = (c === 0 ? 0.02 : c === 2 ? -0.02 : 0) * I.w * g
-  const xs = clampi(Math.floor(x + d + split), 0, I.w - 1)
-  return p < 0.5 ? I.a(xs, y, c) : I.b(xs, y, c)
+  if (p <= 0) return I.a(x, y, c)
+  if (p >= 1) return I.b(x, y, c)
+  const S = p < 0.5 ? I.a : I.b
+  const step = glitchStep(p)
+  const swaps = [glitchSwapPx(step, 1, I.w, I.h), glitchSwapPx(step, 0, I.w, I.h)]
+  const at = (xx: number): [number, number, number] => {
+    let xs = clampi(xx, 0, I.w - 1)
+    let ys = y
+    for (const [x1, y1, x2, y2, bw, bh] of swaps) {
+      if (xs >= x1 && xs < x1 + bw && ys >= y1 && ys < y1 + bh) {
+        xs += x2 - x1
+        ys += y2 - y1
+      } else if (xs >= x2 && xs < x2 + bw && ys >= y2 && ys < y2 + bh) {
+        xs += x1 - x2
+        ys += y1 - y2
+      }
+    }
+    return [S(xs, ys, 0), S(xs, ys, 1), S(xs, ys, 2)]
+  }
+  const luma = (v: readonly number[]): number => 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!
+  const fringe = 2 * Math.max(1, Math.round((GLITCH_FRINGE[step]! * I.w) / 2))
+  const mid = luma(at(x))
+  const cr = at(x - fringe)
+  const cb = at(x + fringe)
+  const r = mid + cr[0] - luma(cr)
+  const b = mid + cb[2] - luma(cb)
+  return c === 0 ? r : c === 2 ? b : (mid - 0.2126 * r - 0.0722 * b) / 0.7152
 }
 
 /**
- * spin: rotate one full turn (cubic ease) about the centre while zooming in up to 2.5× at the
- * midpoint, cross-fading A→B between 40 % and 60 %. Out-of-frame samples clamp to the edge.
+ * spin and zoomin: cut half-way inside a turn by `theta` and a zoom by `z` about the centre,
+ * sampled bilinearly like FFmpeg's `perspective`.
  */
-function spinRef(I: TransitionInputs, x: number, y: number, c: number, p: number): number {
-  const theta = easeInOutCubic(p) * Math.PI * 2
-  const z = 1 + 1.5 * Math.sin(Math.PI * p)
-  const cx = I.w / 2
-  const cy = I.h / 2
-  const dx = (x + 0.5 - cx) / z
-  const dy = (y + 0.5 - cy) / z
-  const cos = Math.cos(theta)
-  const sin = Math.sin(theta)
-  const sx = clampi(Math.floor(cx + cos * dx - sin * dy), 0, I.w - 1)
-  const sy = clampi(Math.floor(cy + sin * dx + cos * dy), 0, I.h - 1)
-  return ffmix(I.b(sx, sy, c), I.a(sx, sy, c), smoothstep(0.4, 0.6, p))
+function warpRef(
+  I: TransitionInputs,
+  x: number,
+  y: number,
+  c: number,
+  p: number,
+  theta: number,
+  z: number,
+): number {
+  const S = p < 0.5 ? I.a : I.b
+  const dx = (x - I.w / 2) / z
+  const dy = (y - I.h / 2) / z
+  const sx = I.w / 2 + Math.cos(theta) * dx + Math.sin(theta) * dy
+  const sy = I.h / 2 + Math.cos(theta) * dy - Math.sin(theta) * dx
+  const x0 = Math.floor(sx)
+  const y0 = Math.floor(sy)
+  const at = (xx: number, yy: number): number =>
+    S(clampi(xx, 0, I.w - 1), clampi(yy, 0, I.h - 1), c)
+  const lerp = (a: number, b: number, m: number): number => a + (b - a) * m
+  return lerp(
+    lerp(at(x0, y0), at(x0 + 1, y0), sx - x0),
+    lerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), sx - x0),
+    sy - y0,
+  )
 }
 
 /**
@@ -306,6 +319,9 @@ export function hblurApprox(
   return ffmix(s0 / n, s1 / n, progress)
 }
 
+/** A float literal. */
+const glf = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : String(v))
+
 /**
  * GLSL ES 3.00 fragment shader body. Inputs A/B are full-frame textures of size uSize in
  * which row 0 is the BOTTOM of the picture (FBO convention); pixel (x, y) here is y-down like
@@ -316,7 +332,6 @@ precision highp float;
 precision highp int;
 uniform sampler2D uA;
 uniform sampler2D uB;
-uniform highp sampler2D uNoise; // dissolveNoise() table (R32F, row = picture y)
 uniform int uType;
 uniform float uProgress;
 uniform vec2 uSize;
@@ -338,15 +353,39 @@ vec4 ffmix(vec4 a, vec4 b, float m) { return a * m + b * (1.0 - m); }
 float easeInOutCubic(float p) {
   return p < 0.5 ? 4.0 * p * p * p : 1.0 - pow(-2.0 * p + 2.0, 3.0) / 2.0;
 }
-float hash11(float n) {
-  float p = fract(n * 0.1031);
-  p *= p + 33.33;
-  p *= p + p;
-  return fract(p);
-}
 vec4 strip(float xs, float y) {
   float xi = floor(xs);
   return xi < uSize.x ? tA(xi, y) : tB(xi - uSize.x, y);
+}
+
+float cutEase(float p) { return pow(p < 0.5 ? 2.0 * p : 2.0 - 2.0 * p, 3.0); }
+vec4 tS(float x, float y, float p) { return p < 0.5 ? tA(x, y) : tB(x, y); }
+// turn by th and zoom by z about the centre, sampled bilinearly
+vec4 warp(float x, float y, float p, float th, float z) {
+  vec2 c = uSize / 2.0;
+  vec2 d = (vec2(x, y) - c) / z;
+  vec2 s = c + vec2(cos(th) * d.x + sin(th) * d.y, cos(th) * d.y - sin(th) * d.x);
+  vec2 q = floor(s);
+  vec2 f = s - q;
+  return mix(
+    mix(tS(q.x, q.y, p), tS(q.x + 1.0, q.y, p), f.x),
+    mix(tS(q.x, q.y + 1.0, p), tS(q.x + 1.0, q.y + 1.0, p), f.x), f.y);
+}
+float even(float v) { return floor(v / 2.0 + 0.5) * 2.0; }
+const float SWAPS[${GLITCH_SWAPS.length * 12}] = float[](${GLITCH_SWAPS.flat(2).map(glf).join(', ')});
+const float FRINGE[${GLITCH_FRINGE.length}] = float[](${GLITCH_FRINGE.map(glf).join(', ')});
+vec2 swapped(vec2 q, int k) {
+  vec2 size = max(vec2(2.0), vec2(even(SWAPS[k + 4] * uSize.x), even(SWAPS[k + 5] * uSize.y)));
+  vec2 p1 = min(uSize - size, vec2(even(SWAPS[k] * uSize.x), even(SWAPS[k + 1] * uSize.y)));
+  vec2 p2 = min(uSize - size, vec2(even(SWAPS[k + 2] * uSize.x), even(SWAPS[k + 3] * uSize.y)));
+  if (all(greaterThanEqual(q, p1)) && all(lessThan(q, p1 + size))) return q + p2 - p1;
+  if (all(greaterThanEqual(q, p2)) && all(lessThan(q, p2 + size))) return q + p1 - p2;
+  return q;
+}
+vec3 torn(float x, float y, float p, int step) {
+  vec2 q = vec2(clamp(x, 0.0, uSize.x - 1.0), y);
+  q = swapped(swapped(q, step * 12 + 6), step * 12);
+  return tS(q.x, q.y, p).rgb;
 }
 
 void main() {
@@ -359,14 +398,18 @@ void main() {
   vec4 b = tB(x, y);
   vec4 o = a;
   switch (uType) {
-    case ${TRANSITION_ID.fade}: o = ffmix(a, b, P); break;
-    case ${TRANSITION_ID.fadeblack}:
+    case ${TRANSITION_ID.fade}:
+    case ${TRANSITION_ID.dissolve}: o = ffmix(a, b, P); break;
     case ${TRANSITION_ID.fadewhite}: {
-      vec4 bg = uType == ${TRANSITION_ID.fadeblack} ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(1.0);
+      float k = ${glf(WHITE_DIP)} * pow(sin(PI * (1.0 - P)), 2.0);
+      o = ffmix(a, b, P) * (1.0 - k) + k;
+      break;
+    }
+    case ${TRANSITION_ID.fadeblack}: {
+      vec4 bg = vec4(0.0, 0.0, 0.0, 1.0);
       o = ffmix(ffmix(a, bg, smoothstep(0.8, 1.0, P)), ffmix(bg, b, smoothstep(0.2, 1.0, P)), P);
       break;
     }
-    case ${TRANSITION_ID.dissolve}: o = texelFetch(uNoise, ivec2(x, y), 0).r * 2.0 + P * 2.0 - 1.5 >= 0.5 ? a : b; break;
     case ${TRANSITION_ID.wipeleft}: o = x > floor(P * w) ? b : a; break;
     case ${TRANSITION_ID.wiperight}: o = x > floor(w * (1.0 - P)) ? a : b; break;
     case ${TRANSITION_ID.wipeup}: o = y > floor(P * h) ? b : a; break;
@@ -406,10 +449,8 @@ void main() {
       break;
     }
     case ${TRANSITION_ID.zoomin}: {
-      float zf = smoothstep(0.5, 1.0, P);
-      float u = (x / w - 0.5) * zf + 0.5;
-      float v = (y / h - 0.5) * zf + 0.5;
-      o = ffmix(tA(ceil(u * (w - 1.0)), ceil(v * (h - 1.0))), b, smoothstep(0.0, 0.5, P));
+      float p = 1.0 - P;
+      o = warp(x, y, p, 0.0, 1.0 + (p < 0.5 ? ${glf(ZOOM_CUT.out)} : ${glf(ZOOM_CUT.in)}) * cutEase(p));
       break;
     }
     case ${TRANSITION_ID.pixelize}: {
@@ -448,45 +489,43 @@ void main() {
     }
     case ${TRANSITION_ID.whip}: {
       float p = 1.0 - P;
-      float shift = easeInOutCubic(p) * w;
-      float blur = 0.15 * w * sin(PI * p);
+      float shift = w - floor((1.0 - easeInOutCubic(p)) * w + 1e-3);
+      float sigma = ${glf(WHIP_BLUR)} * pow(sin(PI * p), 2.0) * w;
       vec4 s = vec4(0.0);
+      float total = 0.0;
       for (int k = 0; k < ${WHIP_TAPS}; k++) {
-        s += strip(x + shift + (float(k) / ${WHIP_TAPS - 1}.0 - 0.5) * blur, y);
+        float d = (float(k) / ${WHIP_TAPS - 1}.0 - 0.5) * 4.0;
+        float g = exp(-0.5 * d * d);
+        s += g * strip(x + shift + floor(d * sigma + 0.5), y);
+        total += g;
       }
-      o = s / ${WHIP_TAPS}.0;
+      o = s / total;
       break;
     }
     case ${TRANSITION_ID.flash}: {
       float p = 1.0 - P;
-      float k = smoothstep(0.0, 1.0, 1.0 - abs(2.0 * p - 1.0));
-      vec4 base = p < 0.5 ? a : b;
-      o = base + (vec4(1.0) - base) * k;
+      float k = pow(1.0 - abs(2.0 * p - 1.0), 2.0);
+      o = (p < 0.5 ? a : b) * (1.0 + ${glf(FLASH_CUT.gain)} * k) + ${glf(FLASH_CUT.lift)} * k;
       break;
     }
     case ${TRANSITION_ID.glitch}: {
       float p = 1.0 - P;
-      float g = sin(PI * p);
-      float band = floor(y / h * 16.0);
-      float d = (hash11(band * 31.0 + floor(p * 20.0)) - 0.5) * 0.1 * w * g;
-      float sp = 0.02 * w * g;
-      vec4 base = vec4(0.0);
-      if (p < 0.5) {
-        base = vec4(tA(floor(x + d + sp), y).r, tA(floor(x + d), y).g, tA(floor(x + d - sp), y).b, 1.0);
-      } else {
-        base = vec4(tB(floor(x + d + sp), y).r, tB(floor(x + d), y).g, tB(floor(x + d - sp), y).b, 1.0);
-      }
-      o = base;
+      if (p <= 0.0 || p >= 1.0) { o = p <= 0.0 ? a : b; break; }
+      int step = clamp(int(floor(p * ${GLITCH_SWAPS.length}.0 + 1e-5)), 0, ${GLITCH_SWAPS.length - 1});
+      float fringe = 2.0 * max(1.0, floor(FRINGE[step] * w / 2.0 + 0.5));
+      const vec3 K = vec3(0.2126, 0.7152, 0.0722);
+      float mid = dot(torn(x, y, p, step), K);
+      vec3 cr = torn(x - fringe, y, p, step);
+      vec3 cb = torn(x + fringe, y, p, step);
+      float r = mid + cr.r - dot(cr, K);
+      float bl = mid + cb.b - dot(cb, K);
+      o = vec4(r, (mid - K.r * r - K.b * bl) / K.g, bl, 1.0);
       break;
     }
     case ${TRANSITION_ID.spin}: {
       float p = 1.0 - P;
-      float th = easeInOutCubic(p) * PI * 2.0;
-      float z = 1.0 + 1.5 * sin(PI * p);
-      vec2 c = uSize / 2.0;
-      vec2 dd = (vec2(x, y) + 0.5 - c) / z;
-      vec2 s = floor(c + vec2(cos(th) * dd.x - sin(th) * dd.y, sin(th) * dd.x + cos(th) * dd.y));
-      o = ffmix(tB(s.x, s.y), tA(s.x, s.y), smoothstep(0.4, 0.6, p));
+      float th = ${glf(SPIN_ANGLE)} * cutEase(p) * (p < 0.5 ? 1.0 : -1.0);
+      o = warp(x, y, p, th, cos(th) + max(w, h) / min(w, h) * abs(sin(th)));
       break;
     }
     default: break;

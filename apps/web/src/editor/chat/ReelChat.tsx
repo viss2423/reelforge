@@ -54,8 +54,11 @@ import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
+import { useLostClips } from '@/state/imports.ts'
 import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { MEDIA_PANEL } from '../layout.ts'
+import { pendingAutoEdit } from '../panels/ai/autoedit/session.ts'
+import { useImporting } from '../ImportBar.tsx'
 import { AutoEditCard, useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
 import { TaskStrip } from '../panels/ai/TaskStrip.tsx'
 import { useAnyAiRunning } from '../panels/ai/tasks.ts'
@@ -295,6 +298,16 @@ export const isUnedited = (p: Project): boolean => mainMediaClips(p).length > 0 
 /** What the chat shows before the first message, by how far the reel is. */
 function Start({ project }: { project: Project | null }) {
   const running = useAnyAiRunning()
+  const importing = useImporting(project?.id)
+  const owed = useLostClips(project?.id) > 0
+  const queued = !!project && pendingAutoEdit(project.id) !== undefined
+  // The bar above counts them in. An edit asked for on Home starts by itself after that.
+  if (importing || (queued && (owed || isUnedited(project))))
+    return (
+      <li className="py-1" data-testid="chat-importing">
+        <p className="text-title">{queued ? 'Your reel is next' : 'Adding your clips'}</p>
+      </li>
+    )
   if (!project || mainMediaClips(project).length === 0)
     return (
       <li className="flex flex-col items-start gap-3 py-1">
