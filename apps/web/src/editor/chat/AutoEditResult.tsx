@@ -5,6 +5,8 @@
  */
 import { MessagesSquare, CircleCheck, Copy, Shuffle, X } from 'lucide-react'
 import { useState } from 'react'
+import { useStore } from 'zustand'
+import { createStore } from 'zustand/vanilla'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { cn } from '@/lib/cn.ts'
@@ -174,15 +176,16 @@ export function AutoEditResultTools() {
   )
 }
 
-const dismissed = new Set<string>()
+/** Projects whose result bar was closed (while the app is open). */
+const dismissed = createStore<{ ids: readonly string[] }>()(() => ({ ids: [] }))
 
 export function AutoEditResultBar() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
-  const [, force] = useState(0)
+  const closed = useStore(dismissed, (s) => !!projectId && s.ids.includes(projectId))
   const phone = useIsPhone()
   const onTop = useAutoEditOnTop()
-  if (phone || !session || !projectId || dismissed.has(projectId)) return null
+  if (phone || !session || !projectId || closed) return null
   const format = formatOf(session)
   return (
     <div
@@ -218,10 +221,7 @@ export function AutoEditResultBar() {
         size="sm"
         label="Dismiss"
         icon={<X size={16} />}
-        onClick={() => {
-          dismissed.add(projectId)
-          force((n) => n + 1)
-        }}
+        onClick={() => dismissed.setState((s) => ({ ids: [...s.ids, projectId] }))}
       />
     </div>
   )
