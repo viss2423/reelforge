@@ -124,7 +124,13 @@ const isMirrored = (s: ProbeStream): boolean => {
   const [r0, r1] = (text ?? '')
     .split('\n')
     .filter((l) => l.includes(':'))
-    .map((l) => l.slice(l.indexOf(':') + 1).trim().split(/\s+/).map(Number))
+    .map((l) =>
+      l
+        .slice(l.indexOf(':') + 1)
+        .trim()
+        .split(/\s+/)
+        .map(Number),
+    )
   if (!r0 || !r1) return false
   return r0[0]! * r1[1]! - r0[1]! * r1[0]! < 0
 }
