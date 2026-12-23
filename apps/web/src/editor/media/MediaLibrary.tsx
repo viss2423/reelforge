@@ -175,7 +175,7 @@ export function MediaLibrary({
       </div>
       {/* Outside the list: in a phone's sheet the sheet scrolls, and this stays in view. */}
       {pickedAssets.length > 0 && (
-        <div className="sticky bottom-0 bg-surface px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="sticky bottom-0 bg-surface px-3 pt-2 pb-[max(0.75rem,var(--rf-bar-bottom))]">
           <Button
             block
             variant="primary"
