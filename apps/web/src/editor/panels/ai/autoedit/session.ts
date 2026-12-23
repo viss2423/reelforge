@@ -38,6 +38,7 @@ import {
   AUTO_EDIT_LABEL,
   autoEdit,
   reseed,
+  speechNote,
   type AutoEditDeps,
   type AutoEditOptions,
   type AutoEditResult,
@@ -384,6 +385,7 @@ export const startAutoEdit = (
       added ? `cut to ${result.music?.title}` : stats.beatSynced && 'on the beat',
       stats.captionWords > 0 && 'captioned',
       result.notes.includes('music library unavailable') && 'song unavailable',
+      speechNote(result),
     ].filter(Boolean)
     return { kind: 'done', message: bits.join(' · ') }
   })

@@ -86,7 +86,7 @@ import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
-import { assembleToLength, planAutoEdit } from '../panels/ai/autoedit/flow.ts'
+import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
 import { autoEditDeps } from '../panels/ai/autoedit/session.ts'
 import { bestMatch, vibeById } from '../panels/ai/autoedit/style.ts'
 import { MAGIC_TOOL_LABELS, manualTool, routeAsk } from '../panels/ai/ask.ts'
@@ -1251,15 +1251,19 @@ const autoRecipe = async (
   for (const a of Object.values(result.assets))
     if (!deps.store.getState().assets[a.id]) deps.store.getState().upsertAsset(a)
   const speech = !!variant.plan.captions
+  const unread = speechNote(result)
   return {
     recipe: (d, ch) => {
       assembleToLength(d, variant.plan, { ...result.assets, ...deps.store.getState().assets })
       ch.push(`${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`)
       if (result.music) ch.push(`Music: “${result.music.title}”`)
     },
-    notes: result.notes.includes('music library unavailable')
-      ? ['The music library is not reachable right now']
-      : [],
+    notes: [
+      ...(result.notes.includes('music library unavailable')
+        ? ['The music library is not reachable right now']
+        : []),
+      ...(unread ? [unread.charAt(0).toUpperCase() + unread.slice(1)] : []),
+    ],
     ...(i.seconds ? { goal: { seconds, atMost: speech } } : {}),
   }
 }
