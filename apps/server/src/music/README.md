@@ -13,12 +13,12 @@ core insertMusicClip    ─► trim to reel, enter at chorus, fades, beat marker
 
 ## 1. Royalty-free library
 
-| Source                | Needs                                          | Catalogue / licences kept                    | Limits we respect                                            |
-| --------------------- | ---------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
-| Openverse (default)   | nothing                                        | Jamendo, ccMixter, Wikimedia… · CC0, PDM, BY | anonymous 20 req/min, 200/day: 1 request per 4 s, 24 h cache |
-| Audius (default)      | nothing                                        | this week's most played CC BY / CC0 uploads  | charts read twice a day, 4 requests per second               |
-| Incompetech (default) | nothing                                        | Kevin MacLeod, CC BY 4.0 instrumentals       | one list twice a day                                         |
-| Jamendo (optional)    | free client id (`REELFORGE_JAMENDO_CLIENT_ID`) | CC0/BY with downloads allowed                | 2 requests per second                                        |
+| Source                | Needs                                          | Catalogue / licences kept                               | Limits we respect                                             |
+| --------------------- | ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
+| Openverse (default)   | nothing                                        | Jamendo, ccMixter, Wikimedia… · CC0, PDM, BY            | anonymous 20 req/min, 200/day: 1 request per 4 s, 7-day cache |
+| Audius (default)      | nothing                                        | charting CC BY / CC0 uploads, and their artists' others | charts read twice a day, 4 requests per second                |
+| Incompetech (default) | nothing                                        | Kevin MacLeod, CC BY 4.0 instrumentals                  | one list twice a day                                          |
+| Jamendo (optional)    | free client id (`REELFORGE_JAMENDO_CLIENT_ID`) | CC0/BY with downloads allowed                           | 2 requests per second                                         |
 
 Policy (`licence.ts`): CC0, Public Domain Mark and CC BY are accepted. **NC** (forbids
 sponsored/monetised posts), **ND** (syncing is an adaptation) and **SA** (the reel would have to
@@ -36,7 +36,18 @@ Hardening: sources only fetch `https` URLs to public host names (no IP literals,
 a 429/503 cools the source down for `Retry-After`. Searches fall back to the stale cache and
 to already-downloaded tracks when offline; the UI shows a warning, never an exception.
 
-Cache (`<data>/music`): `search/` (24 h), `tracks/<source>-<hash>/` with the original audio,
+A source's cooldown is kept on disk, so restarting the server does not ask again early. The
+host's own lists (Audius, Incompetech) answer first; when they have at least four songs, a
+catalogue across the network gets 1.5 s more and its answer is kept for the next search.
+
+Whose song it is: an Audius upload whose title credits somebody else ("Song - Singer", "(Singer
+Version)", "(From Film)") is left out together with everything by that uploader, as are remixes,
+covers, loops and music labelled as generated. One artist does not fill the top of a list
+(`spreadArtists`). The free catalogues hold very little Indian music: a search for a language
+also looks for sitar, tabla, raga and similar tags (`related` in `types.ts`), but film songs are
+never there.
+
+Cache (`<data>/music`): `search/` (24 h; Openverse 7 days), `tracks/<source>-<hash>/` with the original audio,
 `meta.json`, `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 1 GiB,
 least-recently-used tracks are removed first.
 
@@ -46,7 +57,13 @@ One FFmpeg decode feeds the existing beat tracker (`analyzeBeats`, now with a `t
 10 Hz loudness envelope. `sections.ts` normalises the envelope (10th-95th percentile), smooths
 it over 1 s and scores every bar start by mean energy over the reel length, the energy of the
 first 8 s (the hook has to land immediately) and the energy rise into it (a chorus enters with
-a jump). Earliest best wins ties. Tested on synthetic songs (intro / chorus / verse / outro).
+a jump). Where the bass (below 150 Hz) is counts for half, so a build-up as loud as the drop
+does not win over it, and the start is the bar line itself. Earliest best wins ties. Tested on synthetic songs (intro / chorus / verse / outro).
+
+The DSP tracker (`analyzeBeats`) answers first. Where the Beat This! model is installed, `refine`
+replaces the beats and bars of songs on the host with the model's: up to 24 per daily run, one at
+a time (3 to 6 s on several cores each), only while the host has no job to do.
+A preview needs the loudness only, so it does not wait for the beats.
 
 Phrases: `phraseStarts` groups the bars into 4-bar phrases, phase chosen where the per-beat
 loudness rises most (core `musicGrids`); a phrase start gets a small bonus, so the bed enters

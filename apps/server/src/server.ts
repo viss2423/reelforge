@@ -171,6 +171,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
           if (a.music) used.set(a.music.trackId, (used.get(a.music.trackId) ?? 0) + 1)
         return used
       },
+      busy: () => queue.busyJobs().length > 0,
     })
     cleanup.push(() => trends.close())
 

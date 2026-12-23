@@ -104,6 +104,7 @@ const song = {
   title: 'Dracula',
   artist: 'Tame Impala',
   bpm: 120,
+  measured: true,
   weight: 1,
   sources: ['tiktok-songs'],
   platforms: ['tiktok'],
@@ -143,7 +144,8 @@ const upload = async (page: Page, file: string, name: string): Promise<object> =
   const made = await page.request.post('/api/uploads', {
     data: { name, size: body.length, mime: 'audio/mp4' },
   })
-  const { id } = (await made.json()) as { id: string }
+  expect(made.ok()).toBe(true)
+  const { uploadId: id } = (await made.json()) as { uploadId: string }
   await page.request.put(`/api/uploads/${id}/chunks/0`, {
     data: body,
     headers: { 'content-type': 'application/octet-stream' },

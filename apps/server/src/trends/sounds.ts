@@ -10,6 +10,7 @@
  * "synchronized with video"). See music/README.md ("Trending sounds") for the terms review.
  */
 import type { MusicMood, TrendSoundProfile } from '@reelforge/core'
+import { DEFAULT_BPM } from './bpm.ts'
 
 /** One sound as listed by `GET /api/trends`. */
 export interface TrendSound {
@@ -112,13 +113,17 @@ export const soundFeel = (
 export const feelKnown = (s: Pick<TrendSound, 'measured' | 'genre' | 'tags'>): boolean =>
   s.measured || Boolean(s.genre) || Boolean(s.tags?.length)
 
+/** The tempo is measured or typical of the genre, not the placeholder. */
+const tempoKnown = (s: TrendSound): boolean =>
+  s.bpm > 0 && (s.measured || Boolean(s.genre) || s.bpm !== DEFAULT_BPM)
+
 /** The profile the music library ranks against. */
 export const soundProfile = (s: TrendSound): TrendSoundProfile => {
   const feel = feelKnown(s) ? soundFeel(s) : undefined
   return {
     title: s.title.slice(0, 300),
     ...(s.artist ? { artist: s.artist.slice(0, 300) } : {}),
-    ...(s.bpm > 0 && feel ? { bpm: s.bpm } : {}),
+    ...(tempoKnown(s) ? { bpm: s.bpm } : {}),
     ...(s.genre ? { genre: s.genre.slice(0, 60) } : {}),
     ...(s.key ? { key: s.key.slice(0, 4) } : {}),
     ...(s.tags?.length ? { tags: s.tags.slice(0, 12).map((t) => t.slice(0, 40)) } : {}),

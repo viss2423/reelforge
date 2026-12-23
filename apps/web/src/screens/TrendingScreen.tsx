@@ -54,7 +54,7 @@ import { ReadyMusic } from '@/editor/panels/root/ReadyMusic.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import type { ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
-import { soundProfile } from '@/editor/panels/model/trendSounds.ts'
+import { soundProfile, tempoKnown } from '@/editor/panels/model/trendSounds.ts'
 import { cn } from '@/lib/cn.ts'
 import { latestMatchingTemplate, listTemplates, type TemplateEntry } from '@/lib/packs.ts'
 import { autoEditUrl, hiddenTopics, postText, sourceLabel, voteOf } from '@/lib/trends.ts'
@@ -735,7 +735,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                     <p className="truncate font-semibold">{s.title}</p>
                     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-small text-muted">
                       <span className="truncate">{s.artist}</span>
-                      {(s.measured || s.genre || s.mood) && (
+                      {tempoKnown(s) && (
                         <span
                           className="shrink-0 tabular-nums"
                           title={s.measured ? undefined : 'Estimated tempo'}

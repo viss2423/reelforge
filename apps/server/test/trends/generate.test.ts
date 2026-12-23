@@ -227,7 +227,7 @@ describe('LLM generation (fake port)', () => {
     expect(t.slots[0]!.transitionIn).toBeUndefined()
     expect(t.slots[1]!.transitionIn).toEqual({ type: 'whip', duration: Math.round(beat / 4) }) // ¼ beat
     expect(t.slots[1]!.effects).toEqual(['trending-2026-11/beat-punch'])
-    expect(t.slots[4]!.transitionIn?.duration).toBe(Math.round(beat / 2))
+    expect(t.slots[4]!.transitionIn?.duration).toBe(Math.round(Math.round(beat) / 2)) // half the slot
     expect(t.captionStyle).toBe('trending-live/frosted-karaoke')
     expect(gen.templates[0]!.origin.trend).toBe('photo dump')
     expect(gen.hashtags).toEqual(['winterphotodump', 'cozyseason', 'snowday'])
@@ -539,10 +539,10 @@ describe('formats change the edit, not only its label', () => {
     const fresh = NEW.map((id) => all.find((t) => t.id === id)!)
     expect(new Set(fresh.map(cuts)).size).toBe(NEW.length)
     for (const t of fresh) {
-      expect(new Set(t.slots.map((s) => s.duration)).size, t.id).toBeGreaterThan(2)
+      expect(new Set(t.slots.map((s) => s.duration)).size).toBeGreaterThan(2)
       for (const s of t.slots) {
         const beats = (s.duration * t.musicHint!.bpm!) / 60_000_000
-        expect(Math.abs(beats - Math.round(beats)), t.id).toBeLessThan(0.001)
+        expect(Math.abs(beats - Math.round(beats))).toBeLessThan(0.001)
       }
     }
   })
