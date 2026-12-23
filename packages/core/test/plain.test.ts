@@ -27,7 +27,7 @@ const reel: PlainReel = {
 const read = (q: string, r = reel) => readPlain(q, r)
 const all = (q: string, r = reel): EditStep[] => {
   const x = read(q, r)
-  expect(x.rest, q).toEqual([])
+  expect({ q, rest: x.rest }).toEqual({ q, rest: [] })
   return x.steps
 }
 
@@ -79,7 +79,7 @@ describe('moods', () => {
   })
   it('does not take a song or a negation for a mood', () => {
     for (const q of ['make it not so sad', 'less dreamy', "don't make it cinematic"])
-      expect(read(q).steps, q).toEqual([])
+      expect({ q, steps: read(q).steps }).toEqual({ q, steps: [] })
     expect(all('a sad song')).toEqual([{ do: 'music', text: 'emotional' }])
   })
 })
@@ -157,7 +157,7 @@ describe('corrections and limits', () => {
       'text on the dog by the end',
       'my voiceover louder',
     ])
-      expect(outOfReach(q), q).toEqual({})
+      expect({ q, no: outOfReach(q) }).toEqual({ q, no: {} })
   })
   it('hears "put it back"', () => {
     expect(bringsBack('actually no put it back')).toBe(true)
