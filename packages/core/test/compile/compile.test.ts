@@ -277,7 +277,7 @@ describe('main track', () => {
     expect(only('fadewhite', 'eq')[0]!.options.enable).toBe(enable)
     expect(only('spin', 'perspective')[0]!.options.enable).toBe(enable)
     expect(only('zoomin', 'perspective')[0]!.options.enable).toBe(enable)
-    for (const f of only('glitch', 'overlay'))
+    for (const f of only('glitch', 'swaprect'))
       expect(f.options.enable).toBe('between(t,0.616667,0.983333)')
     // the picture cuts on the middle frame of the overlap
     for (const type of ['flash', 'glitch', 'spin', 'zoomin'])

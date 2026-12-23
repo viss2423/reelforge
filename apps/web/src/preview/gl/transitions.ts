@@ -16,13 +16,12 @@
  */
 import {
   easeInOutCubic,
-  evenPx,
   FLASH_CUT,
   flashCutLevel,
-  GLITCH_BANDS,
   GLITCH_FRINGE,
-  GLITCH_SHIFTS,
+  GLITCH_SWAPS,
   glitchStep,
+  glitchSwapPx,
   SPIN_ANGLE,
   spinCut,
   TransitionType,
@@ -43,8 +42,8 @@ export const TRANSITION_ID: Readonly<Record<TransitionType, number>> = Object.fr
 export interface TransitionInputs {
   w: number
   h: number
-  a(x: number, y: number, c: number): number
-  b(x: number, y: number, c: number): number
+  a: (x: number, y: number, c: number) => number
+  b: (x: number, y: number, c: number) => number
   /** Full-scale value (255 for 8-bit, 1 for normalised floats). */
   max: number
 }
@@ -232,23 +231,28 @@ function whipRef(I: TransitionInputs, x: number, y: number, c: number, p: number
 }
 
 /**
- * glitch: cut half-way, with bands pushed sideways in a few held steps (a band's uncovered
- * edge shows the picture underneath) and a colour fringe (Cr right, Cb left, luma in place).
+ * glitch: cut half-way while blocks trade places in a few held steps, with a colour fringe
+ * (Cr right, Cb left, luma in place).
  */
 function glitchRef(I: TransitionInputs, x: number, y: number, c: number, p: number): number {
   if (p <= 0) return I.a(x, y, c)
   if (p >= 1) return I.b(x, y, c)
   const S = p < 0.5 ? I.a : I.b
   const step = glitchStep(p)
+  const swaps = [glitchSwapPx(step, 1, I.w, I.h), glitchSwapPx(step, 0, I.w, I.h)]
   const at = (xx: number): [number, number, number] => {
     let xs = clampi(xx, 0, I.w - 1)
-    GLITCH_BANDS.forEach(([top, height], i) => {
-      const y0 = evenPx(top * I.h)
-      if (y < y0 || y >= y0 + Math.max(2, evenPx(height * I.h))) return
-      const moved = xs - evenPx(GLITCH_SHIFTS[step]![i]! * I.w)
-      if (moved >= 0 && moved < I.w) xs = moved
-    })
-    return [S(xs, y, 0), S(xs, y, 1), S(xs, y, 2)]
+    let ys = y
+    for (const [x1, y1, x2, y2, bw, bh] of swaps) {
+      if (xs >= x1 && xs < x1 + bw && ys >= y1 && ys < y1 + bh) {
+        xs += x2 - x1
+        ys += y2 - y1
+      } else if (xs >= x2 && xs < x2 + bw && ys >= y2 && ys < y2 + bh) {
+        xs += x1 - x2
+        ys += y1 - y2
+      }
+    }
+    return [S(xs, ys, 0), S(xs, ys, 1), S(xs, ys, 2)]
   }
   const luma = (v: readonly number[]): number => 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!
   const fringe = 2 * Math.max(1, Math.round((GLITCH_FRINGE[step]! * I.w) / 2))
@@ -368,18 +372,20 @@ vec4 warp(float x, float y, float p, float th, float z) {
     mix(tS(q.x, q.y + 1.0, p), tS(q.x + 1.0, q.y + 1.0, p), f.x), f.y);
 }
 float even(float v) { return floor(v / 2.0 + 0.5) * 2.0; }
-const vec2 BANDS[${GLITCH_BANDS.length}] = vec2[](${GLITCH_BANDS.map(([t, b]) => `vec2(${glf(t)}, ${glf(b)})`).join(', ')});
-const float SHIFTS[${GLITCH_BANDS.length * GLITCH_SHIFTS.length}] = float[](${GLITCH_SHIFTS.flat().map(glf).join(', ')});
+const float SWAPS[${GLITCH_SWAPS.length * 12}] = float[](${GLITCH_SWAPS.flat(2).map(glf).join(', ')});
 const float FRINGE[${GLITCH_FRINGE.length}] = float[](${GLITCH_FRINGE.map(glf).join(', ')});
+vec2 swapped(vec2 q, int k) {
+  vec2 size = max(vec2(2.0), vec2(even(SWAPS[k + 4] * uSize.x), even(SWAPS[k + 5] * uSize.y)));
+  vec2 p1 = min(uSize - size, vec2(even(SWAPS[k] * uSize.x), even(SWAPS[k + 1] * uSize.y)));
+  vec2 p2 = min(uSize - size, vec2(even(SWAPS[k + 2] * uSize.x), even(SWAPS[k + 3] * uSize.y)));
+  if (all(greaterThanEqual(q, p1)) && all(lessThan(q, p1 + size))) return q + p2 - p1;
+  if (all(greaterThanEqual(q, p2)) && all(lessThan(q, p2 + size))) return q + p1 - p2;
+  return q;
+}
 vec3 torn(float x, float y, float p, int step) {
-  float xs = clamp(x, 0.0, uSize.x - 1.0);
-  for (int i = 0; i < ${GLITCH_BANDS.length}; i++) {
-    float y0 = even(BANDS[i].x * uSize.y);
-    if (y < y0 || y >= y0 + max(2.0, even(BANDS[i].y * uSize.y))) continue;
-    float moved = xs - even(SHIFTS[step * ${GLITCH_BANDS.length} + i] * uSize.x);
-    if (moved >= 0.0 && moved < uSize.x) xs = moved;
-  }
-  return tS(xs, y, p).rgb;
+  vec2 q = vec2(clamp(x, 0.0, uSize.x - 1.0), y);
+  q = swapped(swapped(q, step * 12 + 6), step * 12);
+  return tS(q.x, q.y, p).rgb;
 }
 
 void main() {
@@ -505,7 +511,7 @@ void main() {
     case ${TRANSITION_ID.glitch}: {
       float p = 1.0 - P;
       if (p <= 0.0 || p >= 1.0) { o = p <= 0.0 ? a : b; break; }
-      int step = clamp(int(floor(p * ${GLITCH_SHIFTS.length}.0 + 1e-5)), 0, ${GLITCH_SHIFTS.length - 1});
+      int step = clamp(int(floor(p * ${GLITCH_SWAPS.length}.0 + 1e-5)), 0, ${GLITCH_SWAPS.length - 1});
       float fringe = 2.0 * max(1.0, floor(FRINGE[step] * w / 2.0 + 0.5));
       const vec3 K = vec3(0.2126, 0.7152, 0.0722);
       float mid = dot(torn(x, y, p, step), K);
