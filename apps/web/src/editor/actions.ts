@@ -124,6 +124,32 @@ export const addAssetToTimeline = (
   }
 }
 
+/**
+ * Places several assets in the order given, as one step: the visuals one after another where
+ * a single one would go, each sound where the playhead is.
+ */
+export const addAssetsToTimeline = (
+  store: EditorStoreApi,
+  assets: readonly Asset[],
+): CommandResult => {
+  const { project, playhead } = store.getState()
+  if (!project) return fail('No project open')
+  const waiting = assets.find((a) => !isAssetPlaceable(a))
+  if (waiting) return fail(`${waiting.name} is still being processed`)
+  return run(() => {
+    const ids = store.getState().dispatch(`Add ${assets.length} items`, (d) => {
+      const main = mainTrackOf(d)
+      let index = mainInsertIndex(d, playhead)
+      return assets.map((asset) => {
+        if (asset.kind === 'audio') return insertAudioClip(d, { asset, at: playhead }).id
+        if (!main) throw new OpError('no_main_track', 'Project has no main track')
+        return insertMediaClip(d, { trackId: main.id, asset, index: index++ }).id
+      })
+    })
+    store.getState().select(ids)
+  })
+}
+
 /** Ids to act on: the selection, or else the main-track clip under the playhead. */
 const targetsAtPlayhead = (store: EditorStoreApi): string[] => {
   const { project, playhead, selection } = store.getState()
