@@ -377,6 +377,9 @@ export function planIntents(
 const GIVES_UP =
   /\b(remov\w*|delet\w*|rid|drop\w*|without|except|only(?! (?:\d|about|for))|los(?:e|ing)|skip\w*|cut out|tak(?:e|ing) (?:out|off|away)|throw|kick|exclud\w*|don'?t (?:want|like|need|show|use)|no more|no (?:photo|pic|clip|video|shot)\w*|keep|(?:best|top) (?:\w+ ){0,2}(?:photo|pic|clip|video|shot|one)\w*|minus|bad|worst|ugly|blurry|hata\w*|nikal\w*|sirf|quita\w*|elimina\w*|borra\w*|sin|solo|entfern\w*|ohne|nur|supprim\w*|retir\w*|sans|seulement)\b|lösch|enl[eè]v|हटा|निकाल|सिर्फ/iu
 const DROPS = new Set<EditStep['do']>(['remove', 'keep', 'keep_matching'])
+/** One thing in the place of another: when the other is not there, the first one stays. */
+const SWAPS =
+  /\b(?:replac\w*|swap\w*|exchang\w*|switch\w*|turn|change)\b.* (?:with|for|into|to|by) /i
 
 /**
  * A shot only leaves the reel when the creator says so. "15 photos in 5 seconds" planned as
@@ -386,8 +389,9 @@ const DROPS = new Set<EditStep['do']>(['remove', 'keep', 'keep_matching'])
 const nothingLostUnasked = (steps: readonly EditStep[], request: string): EditStep[] => {
   const all = keepsEveryShot(request)
   const said = all ? withoutKeepAll(normalizeRequest(request)) : request
-  const squeezed = all || steps.some((s) => s.do === 'length' || s.do === 'auto_edit')
-  return request && squeezed && !GIVES_UP.test(said)
+  const stays =
+    all || SWAPS.test(said) || steps.some((s) => s.do === 'length' || s.do === 'auto_edit')
+  return request && stays && !GIVES_UP.test(said)
     ? steps.filter((s) => !DROPS.has(s.do))
     : [...steps]
 }
