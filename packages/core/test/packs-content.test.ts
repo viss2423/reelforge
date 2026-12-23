@@ -42,6 +42,9 @@ const REQUIRED_FAMILIES = [
   'Playfair Display',
   'Caveat',
   'Rubik',
+  'Instrument Serif',
+  'DM Mono',
+  'Covered By Your Grace',
 ]
 
 /** Builtin text animations implemented in core (`builtin/<id>`). */

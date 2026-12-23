@@ -67,8 +67,8 @@ const build = <S extends Section>(manifests: readonly PackManifest[], section: S
   )
 }
 
-/** All items of one pack section across packs, most trending first. */
-export const catalog = <S extends Section>(
+/** Every item of a section, the retired ones included. */
+const everything = <S extends Section>(
   packs: Packs | undefined,
   section: S,
 ): readonly CatalogItem<SectionItem[S]>[] => {
@@ -86,13 +86,26 @@ export const catalog = <S extends Section>(
   return list as CatalogItem<SectionItem[S]>[]
 }
 
-/** Finds a catalog item by ref. */
+const offered = new WeakMap<object, readonly CatalogItem<unknown>[]>()
+
+/** The items of one pack section offered to people and automatic picks, most trending first. */
+export const catalog = <S extends Section>(
+  packs: Packs | undefined,
+  section: S,
+): readonly CatalogItem<SectionItem[S]>[] => {
+  const all = everything(packs, section)
+  let list = offered.get(all)
+  if (!list) offered.set(all, (list = all.filter((c) => !c.item.retired)))
+  return list as readonly CatalogItem<SectionItem[S]>[]
+}
+
+/** Finds an item by ref, retired or not. */
 export const findRef = <S extends Section>(
   packs: Packs | undefined,
   section: S,
   ref: string | undefined,
 ): CatalogItem<SectionItem[S]> | undefined =>
-  ref ? catalog(packs, section).find((c) => c.ref === ref) : undefined
+  ref ? everything(packs, section).find((c) => c.ref === ref) : undefined
 
 /** Pack-relative path of a sticker image. */
 export const stickerPath = (entry: CatalogItem<StickerPreset>): string =>

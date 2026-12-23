@@ -1,6 +1,6 @@
 {
   "id": "trending-2026-11",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "name": "Trending · November 2026",
   "description": "What feeds look like right now: bold podcast captions, word-by-word pops, \"2026 is the new 2016\" throwback grades, beat-synced photo dumps, reveal carousels, whip/flash/glitch cuts and the holiday-season warm-up; plus the late-November formats: year recap by month, then and now, the Christmas switch, SD-card dumps, soft launches, add-to-cart, chore waltz and more.",
   "author": "ReelForge community",
@@ -159,73 +159,73 @@
     },
     {
       "path": "thumbs/caption-bold-podcast.webp",
-      "sha256": "06d001a8aa2f59502710c2bbea18ae9b082687286bc45a4e6c690077d22910be",
-      "size": 5404
+      "sha256": "5f6d573c3868c498ef798e70cf6802e03116c22f18905e34803594ee66b2f57d",
+      "size": 4966
     },
     {
       "path": "thumbs/caption-candy-pop.webp",
-      "sha256": "0133051119f4f23ea9905b57d4db3be2207a712bebbf6459242420b47d4eb16a",
-      "size": 5408
+      "sha256": "7dbf61441cac37e4900b65f52e680bae00aebac4c225ea90117bc9905d1c8f5f",
+      "size": 5592
     },
     {
       "path": "thumbs/caption-editorial-serif.webp",
-      "sha256": "8179ce687fca74b23ae88df5bb0883f83484b43f3347f6aa4a23c4a18a42c697",
-      "size": 3852
+      "sha256": "98b48000d5b433d3846d12791a53bfa9153e381dfc6fb0f005146c05549f33d4",
+      "size": 3578
     },
     {
       "path": "thumbs/caption-gamer-yellow.webp",
-      "sha256": "a06c11d6f19bc05be8d5a4bb4dd141453e8563aac21e543368a657b27eb86f25",
-      "size": 5074
+      "sha256": "6a4fe8305b6fa6d5c93d3c651ff868cdeb69277dcb8200935f918d69243abdd0",
+      "size": 5080
     },
     {
       "path": "thumbs/caption-glitch-split.webp",
-      "sha256": "b83ef69e609197cf092cdd038c8420ded06004deeb3f17108cdd47eeb346431c",
-      "size": 4890
+      "sha256": "9a2bf75b71e267391ec8e6706e8fa681f679eaefec5c0a76e9edbf1abd12f499",
+      "size": 5030
     },
     {
       "path": "thumbs/caption-kinetic-bounce.webp",
-      "sha256": "c8105bae5fdd5d5e6557b499169fd6fbec2b05b91c4d342e2b8863606bd9efbd",
-      "size": 4762
+      "sha256": "5acba8740ca127933502d717bc822f706c8123174efc32abe33082474a8ee019",
+      "size": 4848
     },
     {
       "path": "thumbs/caption-marker-highlight.webp",
-      "sha256": "1d8700d7a931ba66a4aa51ca69179c1a57622e57a8902211e154f6a6c6361558",
-      "size": 5434
+      "sha256": "5b29e4a27da6f5485b833b9358c66460c2c5be819ee340efac745c69e74a8135",
+      "size": 5150
     },
     {
       "path": "thumbs/caption-minimal-lowercase.webp",
-      "sha256": "ffc56ec3de297a488906cf2a052fa479b7218e63fabd5e4a477a0c0a2e41d6de",
-      "size": 3834
+      "sha256": "07c0525a03308974276fa6a1a6a6d7d0e72e81109e2bf2db327e51207e08a9f5",
+      "size": 5028
     },
     {
       "path": "thumbs/caption-neon-glow.webp",
-      "sha256": "636b3f4ca903f775ac37a8a98c23c85a5e4864c4ee5ae6023b47f6faf2a05836",
-      "size": 3862
+      "sha256": "354b56d76879b5e577e8a9076549045ccf1c55f6ef9c737fb2475f9ee3558bf9",
+      "size": 3982
     },
     {
       "path": "thumbs/caption-podcast-green.webp",
-      "sha256": "65498e2972108ec82a613705f993a0ad24e271ef6796628cf699b2cdea7b5a5c",
-      "size": 5092
+      "sha256": "fb1e9a2038d037da1e64f939e052bd2c13021848ab1154690ad184bf7610ef71",
+      "size": 4720
     },
     {
       "path": "thumbs/caption-red-box-pop.webp",
-      "sha256": "55493ef2e46926c563f66bc4e3c1435d8ad0ea84c14e6ba3ff4b1abc7ac439f0",
-      "size": 4880
+      "sha256": "c181c3c0c6842b6a2d0d6e1b96869e06bf23582197cd0630774b5441b53a09fa",
+      "size": 4436
     },
     {
       "path": "thumbs/caption-sunset-sweep.webp",
-      "sha256": "af29a1549e6dfa507b5abeac85a3ecffdf911ce313ab66944926216efcbe0b47",
-      "size": 4632
+      "sha256": "c724d5cea5d63f9745356651182b85aa1ef37c993a35f3295ed5c88d0416cca1",
+      "size": 4180
     },
     {
       "path": "thumbs/caption-text-message.webp",
-      "sha256": "ecfedded7ec4ebfb3b2c7735f51cbd984ea46410979688efa5768ff7a9573ddb",
-      "size": 3600
+      "sha256": "0108b240a1dded127a99b5176144028871554ef5482a9793eb049f6d0ff23fc3",
+      "size": 3676
     },
     {
       "path": "thumbs/caption-throwback-bar.webp",
-      "sha256": "68c8cd701830ee87956b37da98511c91daf39f3535324736f04520c0d6713872",
-      "size": 4714
+      "sha256": "d4c02e1d58b291c7a1af7b874093ee96aa0c080fafd891106942f70b61f089a0",
+      "size": 4632
     },
     {
       "path": "thumbs/filter-autumn-amber.webp",
@@ -249,7 +249,7 @@
     },
     {
       "path": "thumbs/filter-cyberpunk.webp",
-      "sha256": "68ddf0ef0a8d800e45b18c2ef14c500c17a9e4dd93bac2b6e981e29a0f5754ec",
+      "sha256": "6d3ada097af80f036965992151d7858f48dc4745d7477433963a45174e49a1d8",
       "size": 3520
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "thumbs/filter-night-neon.webp",
-      "sha256": "217f2dd7c2d33e76061490a2460f2eb2a47f72ad6e34a25b8ac9aa381fddd1b0",
+      "sha256": "aab6b9617f915ddd957ad25b7ee84718fc0ec159118a0b250b29f8739b7bd63f",
       "size": 3552
     },
     {
@@ -304,23 +304,23 @@
     },
     {
       "path": "thumbs/filter-y2k-digicam.webp",
-      "sha256": "735746f0cce3d1d8f8642e38a7a679b868228d8e3e12017e1d0caf5bc332a866",
+      "sha256": "f701bde15517d56c183e65a4b6ccabfbce3b97ede4618024ef40635f763f60ac",
       "size": 3678
     },
     {
       "path": "thumbs/template-add-to-cart.webp",
-      "sha256": "1a519d95be81119fbe2ea7b5576549409bfda3017554d98420e76f312b8eaccd",
-      "size": 4708
+      "sha256": "c1e3813ca985d0b38ee44f1fea705264c02198c919ba66397a611f97fb0c778a",
+      "size": 4626
     },
     {
       "path": "thumbs/template-appointment-timestamps.webp",
-      "sha256": "6d6dbbc5997cabe641bb0fa7c351150de2fe74fab7fe125d2167c910065c0421",
-      "size": 3698
+      "sha256": "5349db2c8b9ff0931042289833650bc2b632f30509b61a6ad571606c98c8c848",
+      "size": 3684
     },
     {
       "path": "thumbs/template-chore-waltz.webp",
-      "sha256": "85cbbda15514515c85eac6e66d1a0890744fd4df98a5fd58be4855783ce79b7c",
-      "size": 3764
+      "sha256": "22496d779aabd42d1153d3e37fcd9c377df371997a93f250dfc54282346b82d7",
+      "size": 4474
     },
     {
       "path": "thumbs/template-clap-cuts.webp",
@@ -334,128 +334,128 @@
     },
     {
       "path": "thumbs/template-day-in-my-life.webp",
-      "sha256": "504412db1035ac5003430bfded5dcf61c454ed90babefd77629f193d29fdba50",
-      "size": 3610
+      "sha256": "ebbe00ff064f9989f11fb55db97e8a35c60ad0a794fc70b99042f1ca24a5d162",
+      "size": 4044
     },
     {
       "path": "thumbs/template-dear-santa.webp",
-      "sha256": "d65e0ad3725f0cbeec3cbeccce7bc3a31fdc5dafa6653adce099debe26c9cbcc",
-      "size": 4346
+      "sha256": "afb9c9028eba8c5a12f998c520ba0420a47d41dc531b0dcb1e12817fc85a3626",
+      "size": 4768
     },
     {
       "path": "thumbs/template-episodic-story.webp",
-      "sha256": "1fc0b3bdb166b9c618eda5939e80756e88115dd225c1c8c97039aa27daad601b",
-      "size": 3636
+      "sha256": "664c3105325a1ecb63a59b6bdd96b9e2dae8dd93c585bfc6a2ff1d57ad7ea97c",
+      "size": 3660
     },
     {
       "path": "thumbs/template-every-season.webp",
-      "sha256": "1fde959f8a57aa11b6f2d94133bd8b5cd7b425c9e2a3c6c4b8768f7f298f9f21",
-      "size": 3530
+      "sha256": "e3912ab8feb1df41916ea3ca77b816c07b75836fa68dbf6490d3d2366fc748d2",
+      "size": 3540
     },
     {
       "path": "thumbs/template-everybody-except-me.webp",
-      "sha256": "fb980992cbb8b67a87956157058be1bb9f62b77df5b18943702e49fd71630868",
-      "size": 3942
+      "sha256": "9a5b338d98c1590238a44c1b3155dec40489acbf02322b781d7f838355fb1d20",
+      "size": 3908
     },
     {
       "path": "thumbs/template-festive-walkthrough.webp",
-      "sha256": "2568f3c57e70d5c917c25ac5becede1836f050d82947bf2ecb8d220dfe681d85",
-      "size": 4054
+      "sha256": "d83b224a14680fa95de989bc31938f2b009b32cebd7c15ed4e2a01b7c159146b",
+      "size": 4066
     },
     {
       "path": "thumbs/template-fresh-start.webp",
-      "sha256": "a499a88afca6f74a7a79d852fe48a3a0af089a74e1607a5987f161c71180b440",
-      "size": 3736
+      "sha256": "b354f63774e00cde609e343dcdaa376db5225d1a35a264daae68e6b008c36a11",
+      "size": 4458
     },
     {
       "path": "thumbs/template-game-loading-intro.webp",
-      "sha256": "dff056c616153176506f1eb8a48941682d500ea5d0fe0406e6d22ab7f28caf09",
-      "size": 4020
+      "sha256": "f4ba0029cb5ab9095dddec6b3cca344a1071a18333a5070db6034f0f0a7777a4",
+      "size": 4046
     },
     {
       "path": "thumbs/template-glow-up.webp",
-      "sha256": "548d73fee329a489a179a864132533152956f27eef0d998c8975320d07d2c052",
-      "size": 1822
+      "sha256": "22d3b5f9757da799b3c012a5ab20a68d8b9a823e88b762f33f0cfd955a951772",
+      "size": 1842
     },
     {
       "path": "thumbs/template-goals-list.webp",
-      "sha256": "c48ec3a79b8dc37ca88bdef57781df51433b637848edbab9be5761635c80c335",
-      "size": 3610
+      "sha256": "343389572f4702d1c74b3690a3af2fc66463926367f4d55fc9f26e46e8874c16",
+      "size": 4000
     },
     {
       "path": "thumbs/template-grwm.webp",
-      "sha256": "8d04faedc39aa80d0176b0e6d8db56245594625fcb84b50fee38a4a6946c0611",
-      "size": 3008
+      "sha256": "f315781643a104739162a22ee0c8b8a3d0bc3461053dd5cc03ce6871456f0bcf",
+      "size": 3538
     },
     {
       "path": "thumbs/template-holiday-countdown.webp",
-      "sha256": "b5c562f002714768e89651dd49f49d3d3e684babcfe1108ac5b9fa8ac33e85ed",
-      "size": 3760
+      "sha256": "4174458030083a56ed54ee67694611810c2ca0dc41a3915ad0149a6f31483a21",
+      "size": 3734
     },
     {
       "path": "thumbs/template-me-vs-them.webp",
-      "sha256": "8350eeb6adcf94009dd300e64ef24a312656dea7a76af7e4d7a4ea3764602a96",
-      "size": 3464
+      "sha256": "615951e7467358ec71ec4c16761b0a41ee647674360ce162fe134379519e427a",
+      "size": 3524
     },
     {
       "path": "thumbs/template-midnight-countdown.webp",
-      "sha256": "801a6d4e71b4e0c274fff5a7c2747731bef128ff2224cd1edf1be4bd305fe667",
-      "size": 3436
+      "sha256": "a206dc615b582a375d790f1bab6af5ebdef6e20f5fc4ffa5954ac32419aa6e3c",
+      "size": 3452
     },
     {
       "path": "thumbs/template-month-dump-soft.webp",
-      "sha256": "9e9fe819db14ec136a5a1c3ce9470f788b38f7e868a37620ab5ae08889563924",
-      "size": 3192
+      "sha256": "026f51c1ff423cafbbb0e3eb5258e0bcc918b2ff268e11c4a5e75e9e3fef3ffe",
+      "size": 3528
     },
     {
       "path": "thumbs/template-nonchalant-throwback.webp",
-      "sha256": "0ae42916b3dc683649e6d0eec4c462db93801033e3b613056bb500cd8f0d849b",
-      "size": 4750
+      "sha256": "c79adb41b73b184502bac42d319021f63d989bd197b266a0c6d66994ee827a03",
+      "size": 5468
     },
     {
       "path": "thumbs/template-one-word-a-shot.webp",
-      "sha256": "71a246bd16f498dd5d625d602cb7bb96c3c7458d3ccc41399912d6f3afe08b67",
-      "size": 3318
+      "sha256": "fb9b658b3a9bb2500892a022109daae1bab093fd23fa656a6594d0ae90132077",
+      "size": 3366
     },
     {
       "path": "thumbs/template-outfit-transition.webp",
-      "sha256": "67308b59677d38762e5f852b0cd19475c85ad90e502866758883ee1ec6ebc228",
-      "size": 4006
+      "sha256": "c915ade02d5efc571c972d88db45fa1ee38e8d65678036b5477fd52c6f899c4d",
+      "size": 4670
     },
     {
       "path": "thumbs/template-overthinking-repeat.webp",
-      "sha256": "89ca9f8b7515ca697fdd6f6feaae2b7394a0f8fec1dc2d13a2bde660f595f12e",
-      "size": 4832
+      "sha256": "ff9cd736d040270f2c70bd6f0198e6001e921638d372383b5db8c02849b27f89",
+      "size": 5460
     },
     {
       "path": "thumbs/template-photo-dump.webp",
-      "sha256": "66104572d4ece763c3ec3d1cc0aabdce15307688014c1b6b4eeb53ed4639c28d",
-      "size": 3106
+      "sha256": "47a0e7782e63204d712c8229fa63750a3a823c02f94b4c4ad181ffe411fd1bb1",
+      "size": 3412
     },
     {
       "path": "thumbs/template-pov-hook.webp",
-      "sha256": "661c200f4d6679c7560e530c5bc9f2c765ea9abc33f24865d8c8ab3101113a9d",
-      "size": 4342
+      "sha256": "42c44df9c2868e985c8ca808f47c0bc4e1c6b8841c9409da0638f6ccb8145b63",
+      "size": 4654
     },
     {
       "path": "thumbs/template-product-showcase.webp",
-      "sha256": "1eed59c2b8d82649aca35de66befd15f406ed20dbccf1a8b062774b3cee8b3e2",
-      "size": 4220
+      "sha256": "9d9f8f9083f5ac812b6d04a5005e6f5c1ecbe272ab388820569d920453d26e30",
+      "size": 4202
     },
     {
       "path": "thumbs/template-ranking-countdown.webp",
-      "sha256": "f76bf874075e334bf2377460dc0f5d61b603b907ddbd5913048302b69044b425",
-      "size": 3864
+      "sha256": "1954f631332ae2d967bcaef4ecf4a07800f3b9830115006a47507d624db8c7fc",
+      "size": 3764
     },
     {
       "path": "thumbs/template-reaction-cut-drama.webp",
-      "sha256": "d0d33816c9d226ca1faa04d45d72ae2ab3f1ab717494036d131f0a40a05f64cd",
-      "size": 4608
+      "sha256": "a5657f2c3018f84b8ecbc22b77309f6905036fc1259a80bc1d003c55b9c985be",
+      "size": 4558
     },
     {
       "path": "thumbs/template-reveal-carousel.webp",
-      "sha256": "90b4db2a70115deca8cfde7747b2aa6c9589625c1db271dad376eda856a6699d",
-      "size": 3460
+      "sha256": "e9ce3c55f80c019c3ca4d4db5f607786845ad0a0e4c5626de54527ce02e7f8a7",
+      "size": 3688
     },
     {
       "path": "thumbs/template-runway-turn.webp",
@@ -464,13 +464,13 @@
     },
     {
       "path": "thumbs/template-sd-card-dump.webp",
-      "sha256": "f2e6ef260a738fcf5054340758ba1ad99ba89071473ce235dc23d100bfc54e08",
-      "size": 4054
+      "sha256": "38047555810dfa716c361fc5eed4240a30064335de8ea96bca83486328fae535",
+      "size": 4110
     },
     {
       "path": "thumbs/template-silly-little-life.webp",
-      "sha256": "288e44760a8fe4e714323c1c3a3d8fe5f046d6b95f1936694d03ed37d9cfe80e",
-      "size": 3868
+      "sha256": "ea8bbbb18d6b6042ea35c68a41fe4c995d6f4a2371f3824897f6e71b13bf2c68",
+      "size": 4410
     },
     {
       "path": "thumbs/template-slow-to-fast.webp",
@@ -479,163 +479,163 @@
     },
     {
       "path": "thumbs/template-soft-launch-reveal.webp",
-      "sha256": "3b7fabf309e67fc967c7498e73fb759bccdd1e91534d262a3ffc4ece8598863d",
-      "size": 3802
+      "sha256": "4e33f4e886ff3812459b878bbc751c49849f05a4dabcf38297e7b2cf4384fd25",
+      "size": 4592
     },
     {
       "path": "thumbs/template-story-offer-reveal.webp",
-      "sha256": "06f6a545a12bcf5ca51686294383f63a55a34d7956364d9bf15c2def1abdab34",
-      "size": 5878
+      "sha256": "6d767e26b8b17fd0a83232f87e9af5926b15c79c3fb4c9d8071af7b20b29e1d4",
+      "size": 5874
     },
     {
       "path": "thumbs/template-story-time.webp",
-      "sha256": "ed660eca2217f112e9089bcd1816e1dbe8fd2812b689839d5b199bc8ff77195a",
-      "size": 4296
+      "sha256": "2406c4d5e42a3fc430c07725bbb7528496e14827bc40eab73505355804dbabe0",
+      "size": 4438
     },
     {
       "path": "thumbs/template-switch-to-christmas.webp",
-      "sha256": "98160cb523735313eb714a7ff8a7580aeb8a3b79cb9930ca1376a6f4e7875e1d",
-      "size": 4366
+      "sha256": "5bf108825908ae20ee244d3922b0da342ef614939d7e75ac74fcd84cd55cb3e3",
+      "size": 5406
     },
     {
       "path": "thumbs/template-text-zoom.webp",
-      "sha256": "d3821b49554825b64558ccd2513edfed4957ec3614ece5bce50d99c97f32a52f",
-      "size": 4098
+      "sha256": "96f292cea4056a35475275ebb8e451850883875e8d235c06aae1e6cf8ca0f32b",
+      "size": 5154
     },
     {
       "path": "thumbs/template-then-and-now.webp",
-      "sha256": "7d95abf46ee8f8c81920d9410a769060e477601e978192adb684a445b332158b",
-      "size": 2168
+      "sha256": "5ccf8b21e2e83be359dcc6120f939a270193ab198b6795fb090d48409d820435",
+      "size": 2196
     },
     {
       "path": "thumbs/template-travel-montage.webp",
-      "sha256": "2550c3de4b1158aa0020ecfe3c54bdd305a85424c7bb2dc5319a8075a79cb093",
-      "size": 3706
+      "sha256": "2569785bc34a83f29df29f19497cbcb5f5665c4100bd713c4418f2997d647fed",
+      "size": 3864
     },
     {
       "path": "thumbs/template-two-characters.webp",
-      "sha256": "d6f8f28d36ac5d5d564aa34392ebfcea771f055370ec3535a2a43aef91191266",
-      "size": 3642
+      "sha256": "a05f6e525e1581b471d8ef1a668ffa0dc103be2cd11744aa924037c37aa1c62a",
+      "size": 3626
     },
     {
       "path": "thumbs/template-when-i-leave.webp",
-      "sha256": "e27c0bd0e3201baa84d8689a5f5fc1b2a415bd54e392660945d925b1504b3b9b",
-      "size": 3868
+      "sha256": "9395d7fef6cc6a1b6d95d9e06bb1a332fc40b652ab6fc80690d840a00dd2238c",
+      "size": 4626
     },
     {
       "path": "thumbs/template-wish-ironic-result.webp",
-      "sha256": "b7c4d8f12164220fbf42ecd6ad7c9df306891fb585e80da88da2458997696ce1",
-      "size": 3892
+      "sha256": "27e78deec13a6b6cfaaae13ca7c6beb88f8029cd8eebf773638c10ee9b9b32f8",
+      "size": 4092
     },
     {
       "path": "thumbs/template-workout.webp",
-      "sha256": "9a3b5da1acb4e17ecb61e0860df26b680f60af380aa0854f9bc0cba6a269b60d",
-      "size": 4150
+      "sha256": "d1625b0310ec0cf9d5f1bf67e66b02ffb19e0617e5c97f563b0c518828a52461",
+      "size": 3958
     },
     {
       "path": "thumbs/template-year-recap-months.webp",
-      "sha256": "f40f97ef00db4e5e2dacf958d433d8186f7b711bbb594e0d27814f20c88800d4",
-      "size": 4066
+      "sha256": "11fd8254a4800253b39eedba1eca91d16e9319f11e02f7d2d2574d53ef1f1519",
+      "size": 5054
     },
     {
       "path": "thumbs/text-cta-comment.webp",
-      "sha256": "3657db834835bed2cf5bd2b86aa6cb43841259e4b0995bcedf1493495abbf297",
-      "size": 3776
-    },
-    {
-      "path": "thumbs/text-cta-save.webp",
-      "sha256": "959c23749439142d3f9972fa7637f4211d80b5b0b69e15fe9067198b16f95c85",
-      "size": 4064
-    },
-    {
-      "path": "thumbs/text-hook-nobody-talks.webp",
-      "sha256": "fe8a08c62d1753869cce092af9604c4f9770c617e39d4ef409d6dbf2e8aac52a",
-      "size": 5996
-    },
-    {
-      "path": "thumbs/text-hook-part-two.webp",
-      "sha256": "69c444d5770b12b89013b3c03867df24cba71904b72d2ecf1babc3c07e9569b3",
-      "size": 3334
-    },
-    {
-      "path": "thumbs/text-hook-pov.webp",
-      "sha256": "d56443793d78e5c83b37b342d931ff999d5621b3e8bba7b50fc09f5fa113b226",
-      "size": 4656
-    },
-    {
-      "path": "thumbs/text-hook-stop-scrolling.webp",
-      "sha256": "dfe283787b7c62d184f29751f28dbc30ddb127771fb23a5238a5b8ac7237e03e",
-      "size": 5116
-    },
-    {
-      "path": "thumbs/text-hook-storytime.webp",
-      "sha256": "17e81ad35120fe88854310d556b692da6f100039536204ef973f5d7137ce07bf",
-      "size": 4620
-    },
-    {
-      "path": "thumbs/text-hook-tell-me.webp",
-      "sha256": "066f1e3720371043dd2ecd4f5557dde74b619c9398133a2fa3140dac33c5ac08",
-      "size": 5808
-    },
-    {
-      "path": "thumbs/text-hook-your-sign.webp",
-      "sha256": "de0b2ab3072389ed68a29e187fb242faff143b110dadc32c59e753b018a7ba4e",
-      "size": 3898
-    },
-    {
-      "path": "thumbs/text-label-day.webp",
-      "sha256": "45e3064be6399893a179099c995f560f7852d3e3c240d1563a2cd4ec412932e8",
-      "size": 3242
-    },
-    {
-      "path": "thumbs/text-label-ingredient.webp",
-      "sha256": "68029e387199c058576a2be8c57bd2f86da15ca68f3188e40cb6f9ca5ec37717",
-      "size": 3432
-    },
-    {
-      "path": "thumbs/text-label-price.webp",
-      "sha256": "81615883ef34fde248f955c266e24a8794c9e70621887579ab5532c36eb42111",
-      "size": 3512
-    },
-    {
-      "path": "thumbs/text-label-tip.webp",
-      "sha256": "08cbbd9c46480466a48b73c3fe5098414c21f2ffe87174331e082f0314c3c807",
-      "size": 3310
-    },
-    {
-      "path": "thumbs/text-quote-handwritten.webp",
-      "sha256": "a159c707b57c7ef15b5e6f711b55f03ef9c6ee498821f29bbfb9dcc87d872c01",
-      "size": 4458
-    },
-    {
-      "path": "thumbs/text-reveal-sorry.webp",
-      "sha256": "084da009602ce882474b3fd4e7422fc9294456c983ee7cfefdecf90c8106b96c",
-      "size": 3050
-    },
-    {
-      "path": "thumbs/text-title-comic.webp",
-      "sha256": "db92c5bbbf4ba20c0d08bb15150f90c5aa4b7dfa921449cfc3907cc6f3e85e43",
-      "size": 4384
-    },
-    {
-      "path": "thumbs/text-title-kinetic.webp",
-      "sha256": "cb89a4894c179b14420a6f5bec2e906f6600a580ca576a7b9acae0ce9cf43828",
+      "sha256": "6896fe4b01cdfabbf73d914434c463215ebecb2b75115d122b8df99ebb55c8fa",
       "size": 3694
     },
     {
+      "path": "thumbs/text-cta-save.webp",
+      "sha256": "e04c4bc917cd7b29372eabbc5809b51abc4d476b86031518b10837e66f9d2a26",
+      "size": 4088
+    },
+    {
+      "path": "thumbs/text-hook-nobody-talks.webp",
+      "sha256": "1334060d39da3253e42794c7edab0fb248d8f350128f9ec990d257971253df33",
+      "size": 6704
+    },
+    {
+      "path": "thumbs/text-hook-part-two.webp",
+      "sha256": "4ba794083c2553c880a387d5cbca48c28c65f94699a583ad80ff92b70ebb3124",
+      "size": 3392
+    },
+    {
+      "path": "thumbs/text-hook-pov.webp",
+      "sha256": "f930f3f6360ebb6c2aa03ebe88c21a75d3d8798601b4a98980f024c6a1f3ad2e",
+      "size": 5200
+    },
+    {
+      "path": "thumbs/text-hook-stop-scrolling.webp",
+      "sha256": "f34e5d6264c0b6f6843254265a03c27be9188d20b6712d79b91e8392cfff3924",
+      "size": 4814
+    },
+    {
+      "path": "thumbs/text-hook-storytime.webp",
+      "sha256": "e308fd041b0116fdf9c5ed3e393f02f15f079bcfb524d9259d0adf5c5c0b1d53",
+      "size": 4628
+    },
+    {
+      "path": "thumbs/text-hook-tell-me.webp",
+      "sha256": "c83922b7cd36752caf1b2b6ae8724dc2e71411eb039bb8b06532c3716220df8d",
+      "size": 7018
+    },
+    {
+      "path": "thumbs/text-hook-your-sign.webp",
+      "sha256": "23ca1bbce58570aabcbe776ca51389349084d03a93e164dd593ad4b62e8aa142",
+      "size": 3908
+    },
+    {
+      "path": "thumbs/text-label-day.webp",
+      "sha256": "3a84258b11325e62d470bc165b2dab14bcf80edc6b6fb873669bf1e725b709da",
+      "size": 3248
+    },
+    {
+      "path": "thumbs/text-label-ingredient.webp",
+      "sha256": "f8bf7b7444e9461d5f02bfdbd4e4d8697e42e4f881deaf6b6508bc48eceb6eff",
+      "size": 3444
+    },
+    {
+      "path": "thumbs/text-label-price.webp",
+      "sha256": "caeda71c855713a6bf00eb81633d96ac33e7f6ae1f2379ce6ce71a8dd67bbe45",
+      "size": 3498
+    },
+    {
+      "path": "thumbs/text-label-tip.webp",
+      "sha256": "bc20e8bee19e46c681b1fb0a16354662ad8ba13d3543e0322fdddab03507a5cf",
+      "size": 3146
+    },
+    {
+      "path": "thumbs/text-quote-handwritten.webp",
+      "sha256": "3285364005a43294a4396f6086bbbeb1e03e27e39ec9a62ec907a187aac1c601",
+      "size": 6356
+    },
+    {
+      "path": "thumbs/text-reveal-sorry.webp",
+      "sha256": "7ecef35250ff110a7f7dcb181a6a6425ec60c55242f9ee9caf9074b3ca1d554a",
+      "size": 3560
+    },
+    {
+      "path": "thumbs/text-title-comic.webp",
+      "sha256": "bb8b7b836ff7faac37d1620b5021805e372badd2a9255f3a93a540cc9dca5d06",
+      "size": 4370
+    },
+    {
+      "path": "thumbs/text-title-kinetic.webp",
+      "sha256": "8ad9f2c09231740c2d5b23fee4712b8e204a4d7ae7ae97055a51c7c98e7fc3d2",
+      "size": 3734
+    },
+    {
       "path": "thumbs/text-title-minimal.webp",
-      "sha256": "3ee621934f6638879c851a39f4c0240609ca93e86d91b898d046f48e4cae3a4a",
-      "size": 3334
+      "sha256": "1c484458ef4767f14a8bc22611fdb890793981a19951e407448309e432b09144",
+      "size": 4330
     },
     {
       "path": "thumbs/text-title-neon.webp",
-      "sha256": "e13ef582a5c8138590b11c5eaaa029c7f500eb808130f4802075ffcb7ae34915",
-      "size": 3846
+      "sha256": "2f97db2695115d55d78b364686d59230ae784fafcdabc6a60f293d63afc1c8cd",
+      "size": 3750
     },
     {
       "path": "thumbs/text-title-throwback.webp",
-      "sha256": "5106f397d4661cf884510f97b4054ee2d761bbf5810a4fc7c0bea76d14937aa4",
-      "size": 3046
+      "sha256": "e6fb0b06b48ea11ffb28e8c46d6242fde1c19ad5112e9facc6592fe3d61af401",
+      "size": 3060
     }
   ],
   "captionStyles": [
@@ -648,7 +648,7 @@
         "base": {
           "fontFamily": "Montserrat",
           "fontWeight": 900,
-          "fontSize": 88,
+          "fontSize": 100,
           "strokeWidth": 9,
           "shadowY": 5,
           "shadowColor": "#000000B3",
@@ -656,10 +656,10 @@
         },
         "mode": "pop",
         "activeColor": "#FFE400",
-        "activeScale": 1.22,
+        "activeScale": 1.12,
         "maxWordsPerLine": 3,
         "y": 1280,
-        "keywordColor": "#39FF14"
+        "keywordColor": "#FFFFFF"
       },
       "thumb": "thumbs/caption-bold-podcast.webp"
     },
@@ -683,7 +683,8 @@
         "y": 1280,
         "keywordColor": "#FFE400"
       },
-      "thumb": "thumbs/caption-podcast-green.webp"
+      "thumb": "thumbs/caption-podcast-green.webp",
+      "retired": true
     },
     {
       "id": "neon-glow",
@@ -709,7 +710,8 @@
         "y": 1300,
         "keywordColor": "#FFF36B"
       },
-      "thumb": "thumbs/caption-neon-glow.webp"
+      "thumb": "thumbs/caption-neon-glow.webp",
+      "retired": true
     },
     {
       "id": "sunset-sweep",
@@ -733,7 +735,8 @@
         "y": 1300,
         "keywordColor": "#FFB547"
       },
-      "thumb": "thumbs/caption-sunset-sweep.webp"
+      "thumb": "thumbs/caption-sunset-sweep.webp",
+      "retired": true
     },
     {
       "id": "red-box-pop",
@@ -744,18 +747,21 @@
         "base": {
           "fontFamily": "Archivo Black",
           "fontWeight": 400,
-          "fontSize": 82,
+          "fontSize": 90,
           "strokeWidth": 0,
           "shadowY": 4,
           "shadowColor": "#00000099",
-          "uppercase": true
+          "uppercase": true,
+          "backgroundPadding": 8,
+          "backgroundRadius": 18
         },
         "mode": "word-by-word",
         "activeColor": "#FFFFFF",
         "activeBackgroundColor": "#FF2D55",
-        "activeScale": 1.08,
+        "activeScale": 1,
         "maxWordsPerLine": 3,
-        "y": 1280
+        "y": 1280,
+        "keywordColor": "#FFFFFF"
       },
       "thumb": "thumbs/caption-red-box-pop.webp"
     },
@@ -768,19 +774,21 @@
         "base": {
           "fontFamily": "Inter",
           "fontWeight": 400,
-          "fontSize": 58,
-          "strokeWidth": 0,
-          "shadowBlur": 8,
-          "shadowY": 1,
-          "shadowColor": "#00000099",
-          "letterSpacing": -1
+          "fontSize": 70,
+          "strokeWidth": 3,
+          "shadowBlur": 22,
+          "shadowY": 3,
+          "shadowColor": "#000000B3",
+          "letterSpacing": -1,
+          "strokeColor": "#00000066",
+          "shadowX": 0
         },
         "mode": "line",
         "activeColor": "#FFFFFF",
         "activeScale": 1,
         "maxWordsPerLine": 6,
         "maxLines": 2,
-        "y": 1420,
+        "y": 1380,
         "emphasizeKeywords": false
       },
       "thumb": "thumbs/caption-minimal-lowercase.webp"
@@ -833,7 +841,8 @@
         "y": 1250,
         "keywordColor": "#FFE400"
       },
-      "thumb": "thumbs/caption-kinetic-bounce.webp"
+      "thumb": "thumbs/caption-kinetic-bounce.webp",
+      "retired": true
     },
     {
       "id": "text-message",
@@ -844,7 +853,7 @@
         "base": {
           "fontFamily": "Inter",
           "fontWeight": 600,
-          "fontSize": 58,
+          "fontSize": 64,
           "color": "#111111",
           "strokeWidth": 0,
           "shadowY": 0,
@@ -859,7 +868,7 @@
         "maxWordsPerLine": 5,
         "maxLines": 2,
         "y": 1350,
-        "keywordColor": "#0A84FF"
+        "keywordColor": "#111111"
       },
       "thumb": "thumbs/caption-text-message.webp"
     },
@@ -887,7 +896,8 @@
         "y": 1260,
         "keywordColor": "#00F0FF"
       },
-      "thumb": "thumbs/caption-glitch-split.webp"
+      "thumb": "thumbs/caption-glitch-split.webp",
+      "retired": true
     },
     {
       "id": "editorial-serif",
@@ -912,7 +922,8 @@
         "y": 1350,
         "emphasizeKeywords": false
       },
-      "thumb": "thumbs/caption-editorial-serif.webp"
+      "thumb": "thumbs/caption-editorial-serif.webp",
+      "retired": true
     },
     {
       "id": "marker-highlight",
@@ -923,7 +934,7 @@
         "base": {
           "fontFamily": "Permanent Marker",
           "fontWeight": 400,
-          "fontSize": 84,
+          "fontSize": 92,
           "strokeWidth": 6,
           "uppercase": true
         },
@@ -931,7 +942,8 @@
         "activeColor": "#FFE400",
         "activeScale": 1.1,
         "maxWordsPerLine": 3,
-        "y": 1300
+        "y": 1300,
+        "keywordColor": "#FFFFFF"
       },
       "thumb": "thumbs/caption-marker-highlight.webp"
     },
@@ -958,7 +970,8 @@
         "y": 1250,
         "keywordColor": "#FF8A00"
       },
-      "thumb": "thumbs/caption-candy-pop.webp"
+      "thumb": "thumbs/caption-candy-pop.webp",
+      "retired": true
     },
     {
       "id": "gamer-yellow",
@@ -980,7 +993,8 @@
         "y": 1200,
         "keywordColor": "#FF3B30"
       },
-      "thumb": "thumbs/caption-gamer-yellow.webp"
+      "thumb": "thumbs/caption-gamer-yellow.webp",
+      "retired": true
     }
   ],
   "textPresets": [
@@ -989,14 +1003,16 @@
       "name": "POV Hook",
       "trendScore": 93,
       "tags": ["hook", "pov"],
-      "sampleText": "POV: you finally did it",
+      "sampleText": "POV: you finally\ndid it",
       "style": {
         "fontFamily": "Montserrat",
         "fontWeight": 900,
-        "fontSize": 78,
-        "strokeWidth": 8,
+        "fontSize": 104,
+        "strokeWidth": 7,
         "shadowY": 5,
-        "shadowColor": "#000000B3"
+        "shadowColor": "#000000B3",
+        "lineHeight": 0.95,
+        "maxWidth": 1150
       },
       "animationIn": "trending-2026-11/punch-in",
       "animationOut": "essentials/fade-out",
@@ -1033,10 +1049,11 @@
       "style": {
         "fontFamily": "Rubik",
         "fontWeight": 900,
-        "fontSize": 70,
-        "strokeWidth": 7,
+        "fontSize": 88,
+        "strokeWidth": 6,
         "uppercase": true,
-        "maxWidth": 940
+        "maxWidth": 1250,
+        "lineHeight": 0.95
       },
       "animationIn": "trending-2026-11/slam",
       "animationOut": "essentials/fade-out",
@@ -1047,18 +1064,19 @@
       "name": "Nobody Talks About This",
       "trendScore": 84,
       "tags": ["hook"],
-      "sampleText": "Nobody talks about this",
+      "sampleText": "Nobody talks\nabout this",
       "style": {
         "fontFamily": "Archivo Black",
         "fontWeight": 400,
-        "fontSize": 80,
+        "fontSize": 92,
         "color": "#FFE400",
-        "strokeWidth": 8,
-        "uppercase": true
+        "strokeWidth": 6,
+        "uppercase": true,
+        "lineHeight": 0.92,
+        "maxWidth": 1000
       },
-      "animationIn": "trending-2026-11/glitch-in",
-      "animationLoop": "trending-2026-11/jitter",
-      "animationOut": "trending-2026-11/whip-out",
+      "animationIn": "trending-2026-11/punch-in",
+      "animationOut": "essentials/fade-out",
       "thumb": "thumbs/text-hook-nobody-talks.webp"
     },
     {
@@ -1070,15 +1088,17 @@
       "style": {
         "fontFamily": "Anton",
         "fontWeight": 400,
-        "fontSize": 150,
-        "color": "#FF2D2D",
-        "strokeWidth": 10,
+        "fontSize": 240,
+        "color": "#FFFFFF",
+        "strokeWidth": 0,
         "strokeColor": "#FFFFFF",
-        "shadowY": 8
+        "shadowY": 4,
+        "shadowBlur": 22,
+        "lineHeight": 0.76,
+        "maxWidth": 2000
       },
       "animationIn": "trending-2026-11/slam",
-      "animationLoop": "trending-2026-11/heartbeat",
-      "animationOut": "trending-2026-11/zoom-blast-out",
+      "animationOut": "essentials/fade-out",
       "thumb": "thumbs/text-hook-stop-scrolling.webp"
     },
     {
@@ -1086,7 +1106,7 @@
       "name": "Storytime",
       "trendScore": 85,
       "tags": ["hook", "storytime"],
-      "sampleText": "storytime: the day everything changed",
+      "sampleText": "storytime: the day\neverything changed",
       "style": {
         "fontFamily": "Inter",
         "fontWeight": 600,
@@ -1134,12 +1154,14 @@
       "style": {
         "fontFamily": "Inter",
         "fontWeight": 400,
-        "fontSize": 64,
-        "strokeWidth": 0,
-        "shadowBlur": 10,
-        "shadowY": 2,
-        "shadowColor": "#000000CC",
-        "letterSpacing": -1
+        "fontSize": 88,
+        "strokeWidth": 3,
+        "shadowBlur": 22,
+        "shadowY": 3,
+        "shadowColor": "#000000B3",
+        "letterSpacing": -1,
+        "strokeColor": "#00000066",
+        "shadowX": 0
       },
       "animationIn": "essentials/fade-in",
       "animationOut": "essentials/fade-out",
@@ -1167,7 +1189,8 @@
       "animationIn": "essentials/fade-in",
       "animationLoop": "trending-2026-11/flicker",
       "animationOut": "essentials/fade-out",
-      "thumb": "thumbs/text-title-neon.webp"
+      "thumb": "thumbs/text-title-neon.webp",
+      "retired": true
     },
     {
       "id": "title-throwback",
@@ -1188,7 +1211,8 @@
       "animationIn": "trending-2026-11/tilt-up",
       "animationLoop": "essentials/float",
       "animationOut": "essentials/fade-out",
-      "thumb": "thumbs/text-title-throwback.webp"
+      "thumb": "thumbs/text-title-throwback.webp",
+      "retired": true
     },
     {
       "id": "title-kinetic",
@@ -1199,16 +1223,18 @@
       "style": {
         "fontFamily": "Rubik",
         "fontWeight": 900,
-        "fontSize": 170,
+        "fontSize": 200,
         "strokeWidth": 0,
-        "shadowY": 10,
+        "shadowY": 4,
         "shadowColor": "#000000B3",
         "uppercase": true,
-        "letterSpacing": -2
+        "letterSpacing": -2,
+        "lineHeight": 0.82,
+        "shadowBlur": 22,
+        "maxWidth": 1250
       },
       "animationIn": "trending-2026-11/letter-cascade",
-      "animationLoop": "trending-2026-11/wiggle",
-      "animationOut": "trending-2026-11/zoom-blast-out",
+      "animationOut": "essentials/fade-out",
       "thumb": "thumbs/text-title-kinetic.webp"
     },
     {
@@ -1232,7 +1258,8 @@
       "animationIn": "trending-2026-11/spin-pop",
       "animationLoop": "trending-2026-11/jitter",
       "animationOut": "trending-2026-11/fall-away",
-      "thumb": "thumbs/text-title-comic.webp"
+      "thumb": "thumbs/text-title-comic.webp",
+      "retired": true
     },
     {
       "id": "title-minimal",
@@ -1243,14 +1270,17 @@
       "style": {
         "fontFamily": "Inter",
         "fontWeight": 400,
-        "fontSize": 84,
-        "strokeWidth": 0,
-        "shadowBlur": 10,
-        "shadowY": 2,
-        "shadowColor": "#00000080",
-        "letterSpacing": -2
+        "fontSize": 120,
+        "strokeWidth": 3,
+        "shadowBlur": 22,
+        "shadowY": 3,
+        "shadowColor": "#000000B3",
+        "letterSpacing": -2,
+        "lineHeight": 0.95,
+        "strokeColor": "#00000066",
+        "shadowX": 0
       },
-      "animationIn": "essentials/rise-in",
+      "animationIn": "essentials/drift-in",
       "animationOut": "essentials/fade-out",
       "thumb": "thumbs/text-title-minimal.webp"
     },
@@ -1296,7 +1326,6 @@
         "backgroundRadius": 16
       },
       "animationIn": "trending-2026-11/elastic-pop",
-      "animationLoop": "trending-2026-11/wiggle",
       "animationOut": "essentials/pop-out",
       "thumb": "thumbs/text-label-price.webp"
     },
@@ -1310,17 +1339,17 @@
         "fontFamily": "Montserrat",
         "fontWeight": 900,
         "fontSize": 88,
-        "color": "#111111",
+        "color": "#FFFFFF",
         "strokeWidth": 0,
         "shadowY": 0,
         "shadowColor": "#00000000",
-        "backgroundColor": "#2BFF88",
+        "backgroundColor": "#111111",
         "backgroundPadding": 20,
         "backgroundRadius": 20,
         "uppercase": true
       },
       "animationIn": "trending-2026-11/punch-in",
-      "animationOut": "trending-2026-11/whip-out",
+      "animationOut": "essentials/fade-out",
       "thumb": "thumbs/text-label-tip.webp"
     },
     {
@@ -1350,16 +1379,19 @@
       "name": "Handwritten Quote",
       "trendScore": 76,
       "tags": ["quote", "handwritten"],
-      "sampleText": "you are doing better than you think",
+      "sampleText": "you are doing better\nthan you think",
       "style": {
         "fontFamily": "Caveat",
         "fontWeight": 400,
-        "fontSize": 104,
-        "strokeWidth": 0,
-        "shadowBlur": 12,
+        "fontSize": 140,
+        "strokeWidth": 3,
+        "shadowBlur": 22,
         "shadowY": 3,
         "shadowColor": "#000000B3",
-        "lineHeight": 1.05
+        "lineHeight": 0.8,
+        "strokeColor": "#00000066",
+        "shadowX": 0,
+        "maxWidth": 1500
       },
       "animationIn": "essentials/type-on",
       "animationOut": "essentials/fade-out",
@@ -1384,7 +1416,6 @@
         "backgroundRadius": 44
       },
       "animationIn": "trending-2026-11/bounce-drop",
-      "animationLoop": "trending-2026-11/heartbeat",
       "animationOut": "essentials/pop-out",
       "thumb": "thumbs/text-cta-save.webp"
     },
@@ -1401,12 +1432,11 @@
         "strokeWidth": 0,
         "shadowY": 0,
         "shadowColor": "#00000000",
-        "backgroundColor": "#7C3AED",
+        "backgroundColor": "#111111",
         "backgroundPadding": 22,
         "backgroundRadius": 30
       },
       "animationIn": "trending-2026-11/elastic-pop",
-      "animationLoop": "trending-2026-11/sway",
       "animationOut": "essentials/fade-out",
       "thumb": "thumbs/text-cta-comment.webp"
     }
@@ -1418,7 +1448,7 @@
       "trendScore": 95,
       "tags": ["2016", "nostalgia", "faded", "pink"],
       "lut": "luts/throwback-2016.cube",
-      "defaultIntensity": 1,
+      "defaultIntensity": 0.65,
       "thumb": "thumbs/filter-throwback-2016.webp"
     },
     {
@@ -1427,7 +1457,7 @@
       "trendScore": 90,
       "tags": ["cinematic", "subtle"],
       "lut": "luts/phone-cinematic.cube",
-      "defaultIntensity": 0.9,
+      "defaultIntensity": 0.75,
       "thumb": "thumbs/filter-phone-cinematic.webp"
     },
     {
@@ -1436,7 +1466,7 @@
       "trendScore": 88,
       "tags": ["warm", "holiday", "seasonal"],
       "lut": "luts/cozy-holiday.cube",
-      "defaultIntensity": 0.85,
+      "defaultIntensity": 0.65,
       "thumb": "thumbs/filter-cozy-holiday.webp"
     },
     {
@@ -1446,7 +1476,8 @@
       "tags": ["autumn", "warm", "seasonal"],
       "lut": "luts/autumn-amber.cube",
       "defaultIntensity": 0.9,
-      "thumb": "thumbs/filter-autumn-amber.webp"
+      "thumb": "thumbs/filter-autumn-amber.webp",
+      "retired": true
     },
     {
       "id": "y2k-digicam",
@@ -1454,7 +1485,7 @@
       "trendScore": 84,
       "tags": ["y2k", "digicam", "flash"],
       "lut": "luts/y2k-digicam.cube",
-      "defaultIntensity": 1,
+      "defaultIntensity": 0.7,
       "thumb": "thumbs/filter-y2k-digicam.webp"
     },
     {
@@ -1463,7 +1494,7 @@
       "trendScore": 83,
       "tags": ["film", "analog"],
       "lut": "luts/warm-400-film.cube",
-      "defaultIntensity": 1,
+      "defaultIntensity": 0.75,
       "thumb": "thumbs/filter-warm-400-film.webp"
     },
     {
@@ -1473,7 +1504,8 @@
       "tags": ["selective-color", "moody"],
       "lut": "luts/moody-red-pop.cube",
       "defaultIntensity": 1,
-      "thumb": "thumbs/filter-moody-red-pop.webp"
+      "thumb": "thumbs/filter-moody-red-pop.webp",
+      "retired": true
     },
     {
       "id": "night-neon",
@@ -1482,7 +1514,8 @@
       "tags": ["night", "neon"],
       "lut": "luts/night-neon.cube",
       "defaultIntensity": 1,
-      "thumb": "thumbs/filter-night-neon.webp"
+      "thumb": "thumbs/filter-night-neon.webp",
+      "retired": true
     },
     {
       "id": "cyberpunk",
@@ -1491,7 +1524,8 @@
       "tags": ["neon", "magenta", "teal"],
       "lut": "luts/cyberpunk.cube",
       "defaultIntensity": 0.85,
-      "thumb": "thumbs/filter-cyberpunk.webp"
+      "thumb": "thumbs/filter-cyberpunk.webp",
+      "retired": true
     },
     {
       "id": "pastel-dream",
@@ -1499,7 +1533,7 @@
       "trendScore": 76,
       "tags": ["pastel", "soft"],
       "lut": "luts/pastel-dream.cube",
-      "defaultIntensity": 1,
+      "defaultIntensity": 0.6,
       "thumb": "thumbs/filter-pastel-dream.webp"
     },
     {
@@ -1509,7 +1543,8 @@
       "tags": ["gritty", "desaturated"],
       "lut": "luts/bleach-bypass.cube",
       "defaultIntensity": 1,
-      "thumb": "thumbs/filter-bleach-bypass.webp"
+      "thumb": "thumbs/filter-bleach-bypass.webp",
+      "retired": true
     },
     {
       "id": "thriller-green",
@@ -1518,7 +1553,8 @@
       "tags": ["moody", "green"],
       "lut": "luts/thriller-green.cube",
       "defaultIntensity": 1,
-      "thumb": "thumbs/filter-thriller-green.webp"
+      "thumb": "thumbs/filter-thriller-green.webp",
+      "retired": true
     },
     {
       "id": "winter-frost",
@@ -1527,7 +1563,8 @@
       "tags": ["cool", "winter", "seasonal"],
       "lut": "luts/winter-frost.cube",
       "defaultIntensity": 0.9,
-      "thumb": "thumbs/filter-winter-frost.webp"
+      "thumb": "thumbs/filter-winter-frost.webp",
+      "retired": true
     },
     {
       "id": "sepia-memory",
@@ -1536,7 +1573,8 @@
       "tags": ["sepia", "vintage"],
       "lut": "luts/sepia-memory.cube",
       "defaultIntensity": 1,
-      "thumb": "thumbs/filter-sepia-memory.webp"
+      "thumb": "thumbs/filter-sepia-memory.webp",
+      "retired": true
     },
     {
       "id": "cross-process",
@@ -1545,7 +1583,8 @@
       "tags": ["analog", "experimental"],
       "lut": "luts/cross-process.cube",
       "defaultIntensity": 0.85,
-      "thumb": "thumbs/filter-cross-process.webp"
+      "thumb": "thumbs/filter-cross-process.webp",
+      "retired": true
     },
     {
       "id": "lofi-faded",
@@ -1554,7 +1593,8 @@
       "tags": ["lofi", "faded"],
       "lut": "luts/lofi-faded.cube",
       "defaultIntensity": 1,
-      "thumb": "thumbs/filter-lofi-faded.webp"
+      "thumb": "thumbs/filter-lofi-faded.webp",
+      "retired": true
     }
   ],
   "animations": [
@@ -1960,7 +2000,8 @@
       "type": "pixelize",
       "duration": 400000,
       "trendScore": 72,
-      "tags": ["retro", "digital"]
+      "tags": ["retro", "digital"],
+      "retired": true
     },
     {
       "id": "clock-wipe",
@@ -1968,7 +2009,8 @@
       "type": "radial",
       "duration": 450000,
       "trendScore": 60,
-      "tags": ["shape"]
+      "tags": ["shape"],
+      "retired": true
     },
     {
       "id": "motion-blur",
@@ -1984,7 +2026,8 @@
       "type": "squeezeh",
       "duration": 300000,
       "trendScore": 68,
-      "tags": ["playful"]
+      "tags": ["playful"],
+      "retired": true
     },
     {
       "id": "squeeze-v",
@@ -1992,7 +2035,8 @@
       "type": "squeezev",
       "duration": 300000,
       "trendScore": 66,
-      "tags": ["playful"]
+      "tags": ["playful"],
+      "retired": true
     },
     {
       "id": "whip-pan-slow",
@@ -2000,7 +2044,8 @@
       "type": "whip",
       "duration": 400000,
       "trendScore": 76,
-      "tags": ["whip"]
+      "tags": ["whip"],
+      "retired": true
     },
     {
       "id": "flash-double",
@@ -2008,7 +2053,8 @@
       "type": "flash",
       "duration": 300000,
       "trendScore": 74,
-      "tags": ["flash"]
+      "tags": ["flash"],
+      "retired": true
     }
   ],
   "effects": [
@@ -2066,7 +2112,8 @@
       "effect": "strobe",
       "params": { "frequency": 8, "dim": 0.75 },
       "trendScore": 70,
-      "tags": ["party", "beat"]
+      "tags": ["party", "beat"],
+      "retired": true
     },
     {
       "id": "film-grain-16mm",
@@ -2098,7 +2145,8 @@
       "effect": "zoomPulse",
       "params": { "scale": 1.14, "period": 500000 },
       "trendScore": 76,
-      "tags": ["zoom", "energy"]
+      "tags": ["zoom", "energy"],
+      "retired": true
     }
   ],
   "stickers": [
