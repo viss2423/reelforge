@@ -38,6 +38,8 @@ export interface PlainRead {
   keeps: ReadonlySet<Aspect>
   /** Clauses that were not understood; none = the whole message was. */
   rest: string[]
+  /** Looks the message says the reel has ("it's fun but…"): not asked for. */
+  liked?: readonly LookId[]
 }
 
 /* ------------------------------------------------------------------ words */
@@ -273,7 +275,7 @@ const LOOK_WORDS: ReadonlyArray<readonly [RegExp, LookId]> = [
   [/\b(?:cinematic|filmic|epic|like a (?:movie|film)|movie|film)\b/g, 'cinematic'],
   [/\b(?:calm|calmer|peaceful|relaxing|relaxed|chill|chilled|mellow|gentle)\b/g, 'calm'],
   [
-    /\b(?:energetic|energy|hype|hyped|exciting|intense|dynamic|punchy|lively|upbeat|boring|bland|dull|plain|flat)\b/g,
+    /\b(?:energetic|energy|hype|hyped|exciting|intense|dynamic|punchy|lively|upbeat)\b/g,
     'energetic',
   ],
 ]
@@ -287,9 +289,27 @@ const LOOK_GLUE = new Set(
 const LOOK_NOT =
   /\b(?:not|no|less|without|don't|never|isn't|stop|song|music|text|font|captions?|track)\b/
 
-/** The look a clause is about, when it says nothing else. */
-const lookOf = (c: string): { look: LookId; amount: number } | undefined => {
+/** What a reel is not meant to be: said of it, a complaint that asks for more life. */
+const DULL = /\b(?:boring|bland|dull|plain|flat)\b/
+/** Words that ask, and words that only say how it is ("it's fun", "this feels romantic"). */
+const ASKS = /\b(?:make|give|go|turn|want|add|more|edit|get|need|needs|do|should|with)\b/
+const STATES = /\b(?:is|its|it's|looks|looked|feels|was|seems)\b|^(?:it|this|that) (?:look|feel)\b/
+
+/**
+ * The look a clause is about, when it says nothing else. "Too moody" is less of it; `said`
+ * marks a clause that only tells how the reel is, which asks for nothing.
+ */
+const lookOf = (c: string): { look: LookId; amount: number; said?: true } | undefined => {
   if (LOOK_NOT.test(c)) return undefined
+  const too = /\btoo\b/.test(c)
+  if (DULL.test(c)) {
+    // "Make it plain" is a wish for the opposite, and "plain" alone could be either.
+    const complaint =
+      !ASKS.test(c) && (too || STATES.test(c) || /\b(?:boring|bland|dull)\b/.test(c))
+    const rest = c.replace(DULL, ' ')
+    if (!complaint || rest.split(/[^a-z']+/).some((w) => w && !LOOK_GLUE.has(w))) return undefined
+    return { look: 'energetic', amount: 1 }
+  }
   let look: LookId | undefined
   let left = c
   for (const [re, id] of LOOK_WORDS) {
@@ -301,6 +321,8 @@ const lookOf = (c: string): { look: LookId; amount: number } | undefined => {
     }
   }
   if (!look || left.split(/[^a-z']+/).some((w) => w && !LOOK_GLUE.has(w))) return undefined
+  if (too) return { look, amount: /\bway too\b/.test(left) ? -2 : -1 }
+  if (STATES.test(c) && !ASKS.test(c)) return { look, amount: 1, said: true }
   return {
     look,
     amount: /\b(?:super|very|really|lot|much|extra|full|way|proper)\b/.test(left) ? 2 : 1,
@@ -356,6 +378,14 @@ const MOODS: Readonly<Record<string, string>> = {
   lofi: 'lofi',
 }
 const MOOD_WORDS = new Set(Object.keys(MOODS))
+/** What a song that is too much of one mood should be instead. */
+const CALMER: Readonly<Record<string, string>> = {
+  upbeat: 'chill',
+  energetic: 'chill',
+  chill: 'upbeat',
+  emotional: 'upbeat',
+  dark: 'upbeat',
+}
 
 const TEXT_NOUN = /\b(?:text|texts|title|titles|words|writing|heading|font)\b/
 
@@ -387,6 +417,7 @@ interface State {
   unread?: boolean
   steps: EditStep[]
   keeps: Set<Aspect>
+  liked: LookId[]
   /** Clips put at the front and at the back so far, in the order they were said. */
   front: number[]
   back: number[]
@@ -715,8 +746,11 @@ const readClause = (c: string, s: State): boolean => {
   )
     return add({ do: 'remove_text', ...title(c) })
   // "Text pink and lower down", "a handwritten font", and what follows ("…and bigger").
+  const TOO_SIZE = /\btoo (?:small|tiny|little|big|large|huge)\b/
   if (
     (TEXT_NOUN.test(c) || said === 'text') &&
+    // "The text is too bold" says what is wrong with it, not what to do.
+    (!/\btoo\b/.test(c) || TOO_SIZE.test(c)) &&
     !/§|\b(?:no|remove|delete|captions?|subtitles?)\b/.test(c)
   ) {
     const style: EditStep = { do: 'style_text', ...title(c) }
@@ -804,8 +838,17 @@ const readClause = (c: string, s: State): boolean => {
       return add({ do: 'music_volume', value: Math.min(200, Math.round(vol * f)) })
     }
     const mood = c.split(' ').find((w) => MOOD_WORDS.has(w))
+    const instead = mood && /\btoo\b/.test(c) ? CALMER[MOODS[mood]!] : undefined
     if (
-      !/\b(?:don't|not|same|same one|keep)\b/.test(c) &&
+      instead &&
+      !/\b(?:don't|not|keep)\b/.test(c) &&
+      only(c, GLUE, MUSIC_WORD, MOOD_WORDS, words('way feels sounds'))
+    )
+      return add({ do: 'music', text: instead })
+    if (
+      !/\b(?:don't|not|same|same one|keep|too)\b/.test(c) &&
+      // "The song is happy" tells; "a happy song" asks.
+      !(mood && STATES.test(c) && !ASKS.test(c)) &&
       only(c, GLUE, MUSIC_WORD, OTHER, MOOD_WORDS) &&
       (mood ||
         c.split(' ').some((w) => OTHER.has(w) && w !== 'one') ||
@@ -843,14 +886,17 @@ const readClause = (c: string, s: State): boolean => {
   if (/\b(?:captions?|subtitles?)\b/.test(c) && !/\b(?:no|remove|off|without|don't)\b/.test(c)) {
     const color = COLOR_WORD.exec(c)?.[0]
     const place = /\b(top|middle|bottom)\b/.exec(c)?.[1]
-    const big = /\b(?:big|bigger|large|larger|huge)\b/.test(c)
-    const small = /\b(?:small|smaller)\b/.test(c)
+    const tooBig = /\btoo (?:big|large|huge)\b/.test(c)
+    const tooSmall = /\btoo (?:small|tiny|little)\b/.test(c)
+    const big = tooSmall || (!tooBig && /\b(?:big|bigger|large|larger|huge)\b/.test(c))
+    const small = tooBig || (!tooSmall && /\b(?:small|smaller)\b/.test(c))
     if (
+      (!/\btoo\b/.test(c) || tooBig || tooSmall) &&
       only(
         c.replace(new RegExp(COLOR_WORD, 'g'), ' '),
         GLUE,
         CAPS,
-        words('top middle bottom big bigger large larger huge small smaller'),
+        words('top middle bottom big bigger large larger huge small smaller tiny'),
       )
     )
       return add({
@@ -974,6 +1020,10 @@ const readClause = (c: string, s: State): boolean => {
   // A song by name: another one, and `outOfReach` says why.
   if (NAMED_SONG.test(c)) return add({ do: 'music' })
   const look = lookOf(c)
+  if (look?.said) {
+    s.liked.push(look.look)
+    return true
+  }
   const has = s.steps.find((x) => x.do === 'look')
   if (look && has) return has.text === look.look
   if (look) return add({ do: 'look', text: look.look, value: look.amount })
@@ -1049,6 +1099,7 @@ export function readPlain(message: string, reel: PlainReel): PlainRead {
     typed: message,
     steps: [],
     keeps: new Set(),
+    liked: [],
     front: [],
     back: [],
   }
@@ -1092,11 +1143,16 @@ export function readPlain(message: string, reel: PlainReel): PlainRead {
       clips: [...front, ...middle, ...back].filter((n) => !gone.has(n)),
     })
   }
-  return { steps: s.steps, keeps: s.keeps, rest }
+  return {
+    steps: s.steps,
+    keeps: s.keeps,
+    rest,
+    ...(s.liked.length ? { liked: s.liked } : {}),
+  }
 }
 
 const SPOKEN =
-  /\b(?:voice ?-?overs?|narrat(?:e|ion|or|ing)|(?:ai|robot|famous|celebrity) voice|(?:in|with) (?:the )?voice of|read (?:it|this|that) (?:out|aloud))\b/i
+  /\b(?:voice ?-?overs?|narrat(?:e|ion|or|ing)|(?:ai|robot|famous|celebrity) voice|(?:in|with) (?:the )?voice of|read (?:it|this|that) (?:out|aloud)|make (?!(?:[\w']+ ){0,4}(?:texts?|titles?|captions?|words)\b)(?:[\w']+ ){1,4}(?:talk|speak|sing))\b/i
 const NAMED_SONG =
   /\b(?:use|add|put|play|want|with|to|try|on|song|track|music)\s+(?:on\s+)?(?:the\s+)?(?:new\s+)?(?:song\s+)?["“]?([^"”,.!?]{2,50}?)["”]?\s+by\s+(?!(?:the (?:way|end|beach|sea|pool)|end|\d))([\p{L}\d][\p{L}\d .&'-]{1,30})/iu
 /** Said of time, order and place, not of an artist ("2 by 2", "cut by the beat"). */
@@ -1190,6 +1246,10 @@ export function reconcile(plan: readonly EditStep[], read: PlainRead): EditStep[
       out = out.flatMap((x, i) => (i === at ? [own] : same(x) ? [] : [x]))
     }
   }
+  // What they said they like about it is there already.
+  out = out.filter(
+    (x) => !(x.do === 'look' && (x.value ?? 1) > 0 && read.liked?.some((l) => l === x.text)),
+  )
   if (read.keeps.has('song')) out = out.filter((x) => x.do !== 'music' && x.do !== 'music_remove')
   if (read.keeps.has('text'))
     out = out.filter((x) => !['remove_text', 'edit_text', 'style_text'].includes(x.do))

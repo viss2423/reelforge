@@ -237,3 +237,95 @@ describe('a wish with an exception', () => {
     expect(read('9 seconds, brighter except the dog').steps.map((x) => x.do)).toEqual(['length'])
   })
 })
+
+describe('"too" is a complaint', () => {
+  const look = (q: string) => read(q).steps.map((s) => [s.do, s.text, Math.sign(s.value ?? 1)])
+  it.each([
+    ['this is too moody', 'moody'],
+    ['it looks too dreamy', 'dreamy'],
+    ['its too energetic', 'energetic'],
+    ['way too cinematic', 'cinematic'],
+    ['too much party vibe', 'party'],
+    ['a bit too vintage', 'vintage'],
+    ['the video feels too gloomy', 'sad'],
+  ])('%s: less of it', (q, id) => expect(look(q)).toEqual([['look', id, -1]]))
+  it.each(['too boring', 'its so bland', 'the reel looks dull', 'way too flat', 'it looks plain'])(
+    '%s: livelier',
+    (q) => expect(look(q)).toEqual([['look', 'energetic', 1]]),
+  )
+  it.each(['make it plain', 'i want it plain', 'keep it flat'])('%s: not livelier', (q) =>
+    expect(look(q)).toEqual([]),
+  )
+  it('praise asks for nothing, whatever the plan makes of it', () => {
+    for (const q of ['its fun but too fast', 'this feels romantic, text bigger']) {
+      const r = read(q)
+      expect(r.steps.filter((s) => s.do === 'look')).toEqual([])
+      const plan: EditStep[] = [
+        { do: 'look', text: r.liked![0]! },
+        { do: 'length', value: 12 },
+      ]
+      expect(reconcile(plan, r).map((s) => s.do)).not.toContain('look')
+    }
+  })
+  it('turns against what is too much of the song, the text and the captions', () => {
+    expect(all('the song is too sad')).toEqual([{ do: 'music', text: 'upbeat' }])
+    expect(all('music is too energetic')).toEqual([{ do: 'music', text: 'chill' }])
+    for (const q of ['the text is too bold', 'the font is too fancy', 'text too yellow'])
+      expect({ q, steps: read(q).steps }).toEqual({ q, steps: [] })
+    const said = { ...reel, captions: true }
+    expect(all('the captions are too big', said)[0]!.value).toBeLessThan(100)
+    expect(all('captions too small', said)[0]!.value).toBeGreaterThan(100)
+  })
+})
+
+describe('nothing leaves the reel unasked, whatever is planned', () => {
+  const gone = (request: string, ...steps: EditStep[]) =>
+    planIntents(steps, request, { seconds: 10 }).length
+  const drops: EditStep[] = [
+    { do: 'remove', clips: [2, 3] },
+    { do: 'keep', clips: [1, 4] },
+    { do: 'keep_matching', text: 'dog' },
+  ]
+  it.each([
+    'market, then the dog, the others in any order',
+    'start with the harbour one',
+    'make it feel like a road trip',
+    'remove the text and warm it up',
+    'remove the text and the music',
+    'without music and a bit quicker',
+    'keep my song but more cinematic',
+    'keep the rest as it is, dog in black and white',
+    'brighter except the first clip',
+    'cut the video to 8 seconds',
+    'start the song at the drop',
+    'no transitions please',
+    'only the title in red',
+  ])('%s: every shot stays', (q) => {
+    for (const s of drops) expect({ q, do: s.do, n: gone(q, s) }).toEqual({ q, do: s.do, n: 0 })
+  })
+  it.each([
+    'delete the dog and the market',
+    'cut the dog',
+    'use only the river and harbour',
+    'just use the first two',
+    'pick the best 3',
+    'take the blurry ones out',
+    'leave the dog out',
+    'use everything except the bridge',
+    'remove the text and the dog photo',
+    'keep 2 photos',
+  ])('%s: shots may go', (q) => expect(gone(q, drops[0]!)).toBe(1))
+  it('texts neither', () => {
+    const off: EditStep = { do: 'remove_text' }
+    const other: EditStep = { do: 'edit_text', text: 'Good times' }
+    for (const q of [
+      'make it 9 seconds',
+      'delete the dog photo',
+      'add a sticker',
+      'remove that photo',
+    ])
+      expect({ q, n: gone(q, off, other) }).toEqual({ q, n: 0 })
+    for (const q of ['remove the title', 'take the words off', 'get rid of it', 'no text please'])
+      expect({ q, n: gone(q, off) }).toEqual({ q, n: 1 })
+  })
+})

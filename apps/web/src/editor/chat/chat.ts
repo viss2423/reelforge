@@ -386,6 +386,20 @@ const lastIntents = (messages: readonly ChatMessage[]): ChatIntent[] => {
   return []
 }
 
+const gaveUp = (i: ChatIntent): boolean =>
+  i.kind === 'removeClip' ||
+  i.kind === 'keepOnly' ||
+  i.kind === 'removeText' ||
+  (i.kind === 'do' && ['remove', 'keep', 'keep_matching', 'remove_text'].includes(i.step.do))
+
+/** Change lines that say why nothing was done ("Clip 1 is already muted"). */
+const WHY_NOT = /\b(?:already|not|no|nothing|none|every|stays?|cannot)\b|n['’]t\b/i
+/** Whether two reels are the same picture, sound, words and settings. */
+const sameReel = (a: Project, b: Project): boolean =>
+  a === b ||
+  [a.tracks, a.captions, a.settings, a.look, a.markers].map(undoValue).join() ===
+    [b.tracks, b.captions, b.settings, b.look, b.markers].map(undoValue).join()
+
 /** The pack filter that best fits a look (newest/trendiest among equal tag matches). */
 export const lookFilter = (packs: Packs | undefined, look: keyof typeof LOOKS) => {
   const preset = LOOKS[look]
@@ -636,6 +650,40 @@ const runTurn = async (
   return rememberReader(await applyIntents(request, intents, o, deps, ctx), ranker)
 }
 
+const DID =
+  '(?:added|adjusted|applied|boosted|brightened|changed|chosen|created|cropped|cut|darkened|deleted|done|edited|fixed|given|increased|kept|lowered|made|moved|muted|picked|placed|put|reduced|removed|reordered|replaced|reversed|set|shortened|slowed|sped|swapped|switched|synced|taken|trimmed|turned|undone|updated|used)'
+/** A sentence, or the end of one, in which the model says it did (or will do) something. */
+const CLAIMS = new RegExp(
+  [
+    String.raw`\b(?:i|we)(?:['’]ve| have|['’]ll| will)?(?: just| now| also| already| instead| then)* ${DID}\b`,
+    String.raw`\b(?:i|we)(?:['’]ll| will) (?!need|have to|not)\w+`,
+    String.raw`\b(?:has|have) (?:now |just |already )?been ${DID}\b`,
+    String.raw`\b(?:is|are) now ${DID}\b`,
+    // ("Cut the first clip" is advice.)
+    String.raw`^(?:all )?(?!(?:cut|put|set) )${DID}\b`,
+    String.raw`^(?:all set|here(?:['’]s| is) your)\b`,
+  ].join('|'),
+  'i',
+)
+
+/**
+ * The model's words without what it claims to have done: only the list of changes, taken from
+ * the reel itself, says that.
+ */
+export const withoutClaims = (text: string): string =>
+  text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => {
+      if (!CLAIMS.test(s)) return s
+      // "I can't do that, so I added a text": the first half is still true.
+      const head = s.split(/,? (?:so|but|and|instead)[, ]+(?=i\b|i['’]|we\b|instead)/i)[0]!
+      return head !== s && !CLAIMS.test(head) ? `${head.replace(/[,;]$/, '')}.` : ''
+    })
+    .filter(Boolean)
+    .join(' ')
+
+const NOTHING_CHANGED = 'Nothing in the reel has changed. Try saying it another way.'
+
 /** Runs the director's plan, or passes its answer on when there is nothing to edit. */
 const directedTurn = async (
   request: string,
@@ -671,13 +719,27 @@ const directedTurn = async (
   const all = planIntents(steps, ranker === 'keywords' ? '' : request, {
     seconds: reelLength(reel) / SEC,
     clips: mainMediaClips(reel).map((c) => c.duration / SEC),
+    // "And the one after it", right after a removal.
+    goesOn: lastIntents(chatStore.getState().messages).some(gaveUp),
   })
     .filter((i) => !(keepSong && i.kind === 'music'))
     // What a voice should have said is not written on the picture instead.
     .filter((i) => !(never.voice && i.kind === 'do' && i.step.do === 'add_text'))
   if (!all.length) {
-    const text = plan.reply || plan.cannot
-    if (text) return message('assistant', text, { chips: [] })
+    const told = never.voice || never.song ? plan.cannot : plan.reply || plan.cannot
+    if (told) {
+      // Nothing ran, so whatever it says it did is not so. (A step taken out of the plan is not
+      // a claim, but the answer that came with it was written for it.)
+      const text = never.voice || never.song ? told : withoutClaims(told)
+      const answer = text === told && !plan.steps.length
+      return message(
+        'assistant',
+        answer ? text : [text, NOTHING_CHANGED].filter(Boolean).join(' '),
+        {
+          chips: [],
+        },
+      )
+    }
     learnRequest({
       surface: 'chat',
       request,
@@ -705,7 +767,11 @@ const directedTurn = async (
     await applyIntents(request, edits, o, deps, ctx, true, read.keeps),
     ranker,
   )
-  const text = [head && !head.error ? head.text : '', done.text, plan.cannot]
+  const text = [
+    head && !head.error ? head.text : '',
+    done.text,
+    never.voice || never.song ? plan.cannot : withoutClaims(plan.cannot),
+  ]
     .filter(Boolean)
     .join(' ')
   return { ...done, text, ...(head?.reverts ? { reverts: head.reverts } : {}) }
@@ -1313,11 +1379,16 @@ const applyIntents = async (
     const at = after.findIndex((c) => c.id === clipIds.get(i))
     return at < 0 ? i : { ...i, index: at + 1 }
   }) as unknown as Record<string, unknown>[]
-  if (!inverse.length)
+  // Compared as a whole too: a step can write the values that were there.
+  if (!inverse.length || sameReel(p, store.getState().project!))
     return message(
       'assistant',
       // Ops that found nothing to do say why ("Clip 1 is already muted").
-      ['Nothing needed changing.', ...new Set(changes.map((l) => `${l}.`)), ...notes].join(' '),
+      [
+        'Nothing needed changing.',
+        ...new Set(changes.filter((l) => WHY_NOT.test(l)).map((l) => `${l}.`)),
+        ...notes,
+      ].join(' '),
       {
         intents: stored,
       },

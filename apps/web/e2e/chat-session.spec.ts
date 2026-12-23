@@ -529,8 +529,8 @@ test.describe('chat sessions on a phone', () => {
           return texts(q).map((t) => t.type === 'text' && [t.text, t.transform.y.value])
         })
         .toEqual([
-          // The title, or the hook in its place when the host has an AI model.
-          [expect.any(String), 480],
+          // The title, where it was put beside the first one.
+          [expect.any(String), 960],
           ['Follow for more', 1440],
         ])
     })
