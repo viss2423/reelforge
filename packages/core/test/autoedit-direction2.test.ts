@@ -4,6 +4,7 @@ import {
   assembleAutoEdit,
   coverSize,
   focusAt,
+  headEnd,
   mainTrackLayout,
   sourceRange,
   validateProject,
@@ -205,12 +206,31 @@ describe('framing', () => {
         expect(x(0.3)).toBeLessThan(1080)
         expect(x(0)).toBeLessThanOrEqual(0)
         expect(x(1)).toBeGreaterThanOrEqual(1080)
-        if (c.fit === 'contain') {
-          expect((width * 9) / 16 / 1920).toBeGreaterThan(0.55)
-          expect((width * 9) / 16 / 1920).toBeLessThan(0.6)
-        }
+      }
+      for (const i of fitted) {
+        const high = (1080 * clips[i]!.transform.scale.value * 9) / 16 / 1920
+        expect(high).toBeGreaterThan(0.55)
+        expect(high).toBeLessThan(0.6)
       }
     }
+  })
+
+  it('lets the looks at one take vote on the end the head is at', () => {
+    const look = (at: number, x: number, more: Partial<Focus> = { cut: true }): Sighting => ({
+      assetId: 'a',
+      at: at * SEC,
+      focus: { ...focus(0.2, 0.6, more), x },
+    })
+    const [left, right, middle] = [0.36, 0.64, 0.5]
+    expect(headEnd([look(1, left), look(5, right), look(9, left)], 5 * SEC)).toBe(-1)
+    expect(headEnd([look(1, left), look(5, right)], 5 * SEC)).toBe(0)
+    expect(headEnd([look(1, middle)], SEC)).toBe(0)
+    const head = { x: 0.65, y: 0.3, w: 0.1, h: 0.2 }
+    expect(headEnd([look(1, middle, { head })], 0)).toBe(1)
+    const facing = { ...head, x: 0.48 }
+    expect(headEnd([look(1, left), look(5, middle, { head: facing })], 0)).toBe(-1)
+    // Another take says nothing about this one.
+    expect(headEnd([look(1, left), look(9, right), look(10, right)], 0, [4 * SEC])).toBe(-1)
   })
 
   it('gives footage without a head less time when there is other footage', () => {
