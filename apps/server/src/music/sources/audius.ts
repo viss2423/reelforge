@@ -15,18 +15,19 @@ import { CatalogueSource, moodTags, type CatalogueOptions } from './catalogue.ts
 const API = 'https://api.audius.co/v1'
 const APP = 'app_name=ReelForge'
 
+/** Those with the most free songs first: a new host can use the list while it is read. */
 const GENRES = [
   '',
+  'Rock',
+  'Lo-Fi',
+  'Pop',
   'Electronic',
   'Hip-Hop/Rap',
-  'Pop',
-  'Lo-Fi',
   'House',
   'Deep House',
   'Ambient',
   'Trap',
   'R&B/Soul',
-  'Rock',
   'Acoustic',
   'Soundtrack',
   'Alternative',
@@ -244,7 +245,7 @@ export class AudiusSource extends CatalogueSource {
     }
     // Asked together, sent one after the other by the gate.
     await Promise.all(
-      TIMES.flatMap((time) => GENRES.map((genre) => ({ time, genre }))).map(
+      GENRES.flatMap((genre) => TIMES.map((time) => ({ time, genre }))).map(
         async ({ time, genre }) => {
           try {
             const rows = await this.#list(

@@ -114,6 +114,48 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     await lib.search(q)
     expect((await lib.get('fake:1'))?.audioUrl).toBe(CDN + 'working.mp3')
   })
+  it('plays a preview before the beats of a song are known', async () => {
+    const { lib } = setup('quick')
+    await lib.search(q)
+    expect(existsSync(await lib.preview('fake:1'))).toBe(true)
+    expect(await lib.describe('fake:1')).toMatchObject({ cached: true, analyzed: false })
+  })
+
+  it('keeps the first beats when the neural model cannot run', async () => {
+    const source = new FakeSource('fake', [sourceTrack({ id: 'fake:1' })])
+    const lib = new MusicLibrary({
+      dir: path.join(tmp.dir, 'refine'),
+      ffmpeg: FFMPEG_BIN,
+      sources: [source],
+      fetch: scriptedFetch({ [CDN]: song }).fetch,
+      beatModel: () => ({ model: 'missing.onnx', filterbank: 'missing.bin' }),
+    })
+    await lib.search(q)
+    const first = await lib.analyze('fake:1')
+    expect(first.engine).toBe('dsp')
+    expect(await lib.refined('fake:1')).toBe(false)
+    expect((await lib.refine('fake:1')).beats).toEqual(first.beats)
+  })
+
+  it('does not wait long for the network when the host has songs of its own', async () => {
+    const own = Object.assign(
+      new FakeSource(
+        'own',
+        ['a', 'b', 'c', 'd'].map((x) => sourceTrack({ id: `own:${x}` })),
+      ),
+      { searchTtlMs: 0 },
+    )
+    const slow = Object.assign(new FakeSource('slow', []), {
+      search: () => new Promise<never>(() => undefined),
+    })
+    const lib = new MusicLibrary({
+      dir: path.join(tmp.dir, 'grace'),
+      ffmpeg: FFMPEG_BIN,
+      sources: [slow, own],
+    })
+    expect((await lib.search(q)).tracks).toHaveLength(4)
+  })
+
   it('returns working providers when another search reaches its deadline', async () => {
     const quick = new FakeSource('quick', [sourceTrack({ id: 'quick:1' })])
     const slow = {

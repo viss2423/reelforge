@@ -36,6 +36,9 @@ import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
 const DAY = 24 * 3600 * 1000
+/** Songs from the host's own lists that make a search worth answering, and the wait after. */
+const ENOUGH_TRACKS = 4
+const GRACE_MS = 1_500
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024
 
 export interface TrackAnalysis {
@@ -218,10 +221,11 @@ export class MusicLibrary {
   ): Promise<SearchOutcome> {
     await this.#load()
     const warnings: string[] = []
-    const lists = await Promise.all(
-      this.sources
-        .filter((s) => !opts.only || s.id === opts.only)
-        .map(async (s) => {
+    const asked = this.sources
+      .filter((s) => !opts.only || s.id === opts.only)
+      .map((s) => ({
+        s,
+        list: (async (): Promise<SourceTrack[]> => {
           const file = path.join(
             this.dir,
             'search',
@@ -266,8 +270,24 @@ export class MusicLibrary {
             )
             return cached?.tracks ?? []
           }
-        }),
-    )
+        })(),
+      }))
+    // Looked at below; until then a cancelled search is not an unhandled rejection.
+    for (const x of asked) x.list.catch(() => undefined)
+    // The host's own lists answer in milliseconds. When they have songs, a catalogue across
+    // the network gets a moment more; what it finds later is kept for the next search.
+    const own = asked.filter((x) => x.s.searchTtlMs === 0).map((x) => x.list)
+    const enough = own.length > 0 && (await Promise.all(own)).flat().length >= ENOUGH_TRACKS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<SourceTrack[]>((done) => {
+      if (enough) timer = setTimeout(done, GRACE_MS, [])
+    })
+    let lists: SourceTrack[][]
+    try {
+      lists = await Promise.all(asked.map((x) => Promise.race([x.list, late])))
+    } finally {
+      clearTimeout(timer)
+    }
     // Interleave sources so each contributes its best results first.
     const tracks: SourceTrack[] = []
     for (let i = 0; lists.some((l) => i < l.length); i++)
