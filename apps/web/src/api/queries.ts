@@ -94,9 +94,9 @@ export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
 }
 
 /** After a reconnect we may have missed events: refetch everything event-driven. */
-export const refetchAfterReconnect = (qc: QueryClient): void => {
+export const refetchAfterReconnect = (qc: QueryClient, silent = false): void => {
   // Reads still waiting on the connection that died go out again on the new one.
-  api.renewConnections()
+  api.renewConnections(silent)
   for (const key of [qk.jobs, qk.assets, qk.projects]) void qc.invalidateQueries({ queryKey: key })
   // And whatever could not be loaded while the host was out of reach.
   void qc.refetchQueries({

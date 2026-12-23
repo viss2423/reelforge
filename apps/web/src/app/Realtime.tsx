@@ -30,7 +30,7 @@ export function Realtime() {
         notifyExport(qc, e.job, () => void navigate('/exports'))
       applyServerEvent(qc, e)
     })
-    const offReconnect = events.onReconnect(() => refetchAfterReconnect(qc))
+    const offReconnect = events.onReconnect((silent) => refetchAfterReconnect(qc, silent))
     const offUploaded = onAssetUploaded((asset) => {
       patchAssets(qc, (l) =>
         upsertById(
