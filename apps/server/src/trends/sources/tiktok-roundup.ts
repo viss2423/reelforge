@@ -21,6 +21,7 @@
  * and the site terms have no clause against automated reading. On by default, one request a
  * day (the post changes weekly), credited. A roundup older than three weeks yields nothing.
  */
+import { feelTags } from '../sounds.ts'
 import type { SourceItem, TrendSource } from '../types.ts'
 import { STALE_MS, countOf, entries, field, splitHead, stageOf, text } from './instagram-roundup.ts'
 
@@ -145,6 +146,13 @@ export const parseTiktokRoundup = (json: string, now: Date): SourceItem[] => {
   return out
 }
 
+/** "sped-up Charli XCX" and "JT (original sound, uploader_)" are Charli XCX and JT. */
+const artistOf = (s: string | undefined): string | undefined =>
+  s
+    ?.replace(/^\s*(?:sped[\s-]?up|slowed(?:[\s-]?down)?|remix(?:ed)?)\s+/i, '')
+    .replace(/\s*\((?:original sound|via|from)\b[^)]*\)/i, '')
+    .trim() || undefined
+
 const soundItem = (
   title: string,
   artist: string | undefined,
@@ -156,11 +164,18 @@ const soundItem = (
   const count = field(body, 'Video count')
   const value = count ? countOf(count) : undefined
   const stage = stageOf(field(body, 'Stage'))
+  // The entry says how the song sounds ("soft indie folk, warm and emotional").
+  const tags = feelTags(prose(body, 3))
+  const by = artistOf(artist)
   return {
     kind: 'sound',
     title,
     weight: weightOf(i, n),
-    meta: { ...(artist ? { artist } : {}), ...(link ? { link } : {}) },
+    meta: {
+      ...(by ? { artist: by } : {}),
+      ...(link ? { link } : {}),
+      ...(tags.length ? { tags } : {}),
+    },
     ...(value ? { value } : {}),
     ...(stage ? { stage } : {}),
   }

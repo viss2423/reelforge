@@ -38,6 +38,7 @@ import {
 } from './catalogue.ts'
 import { FORMATS, normalize, topOf } from './extract.ts'
 import type { LlmPort } from './llm-port.ts'
+import { reelFirst } from './platform-mix.ts'
 import { bestMatches } from './rank.ts'
 import type { TrendSignal } from './types.ts'
 
@@ -73,7 +74,9 @@ export const soundsOf = (signals: readonly TrendSignal[], n = 8): Sound[] =>
   topOf(signals, 'sound', n).map((s) => ({
     title: displayTitle(s.text),
     artist: s.meta?.artist,
-    bpm: editTempo(s.meta?.bpm ?? genreBpm(s.meta?.genre)),
+    bpm: editTempo(
+      s.meta?.bpm ?? genreBpm([s.meta?.genre, ...(s.meta?.tags ?? [])].filter(Boolean).join(' ')),
+    ),
     measured: s.meta?.bpm !== undefined,
     weight: s.weight,
     ...(s.meta?.genre ? { genre: s.meta.genre } : {}),
@@ -156,7 +159,47 @@ const socialCuts = [
     bpm: 112,
     transition: { type: 'dissolve', duration: 400_000 },
   },
+  {
+    cue: /\bpunchline\b|\beverybody\b.{0,12}\bexcept me\b/,
+    tag: 'cut-punchline',
+    tags: ['comedy', 'skit', 'reaction'],
+    description: 'A long setup, a quick run through everybody else, then hold the punchline.',
+    beats: [8, 2, 1, 1, 2, 8],
+    bpm: 110,
+  },
+  {
+    cue: /\bboss vs\b|\bvs new\b|\bworkplace skits?\b/,
+    tag: 'cut-two-sides',
+    tags: ['skit', 'comedy', 'pov'],
+    description: 'Two sides in turn, each answer shorter than the last, and a pause at the end.',
+    beats: [6, 5, 4, 3, 2, 2, 6],
+    bpm: 100,
+  },
+  {
+    cue: /\bday by day\b|\bvlogmas\b|\bdaily\b.{0,20}\bvlog\b/,
+    tag: 'cut-diary',
+    tags: ['vlog', 'day-in-my-life', 'lifestyle'],
+    description: 'Each day opens on a longer shot with two quick details behind it.',
+    beats: [4, 1, 1, 4, 1, 1, 4, 1, 1, 6],
+    bpm: 104,
+  },
 ] as const
+
+/** Formats past their date are not offered again under a new name. */
+const inSeason =
+  (now: Date | undefined) =>
+  (t: TemplatePreset): boolean =>
+    !now || !t.expiresAt || t.expiresAt >= now.toISOString().slice(0, 10)
+
+/** At most `n` characters, cut between words ("… · Driving Home", not "… for Christma"). */
+const clipWords = (s: string, n: number): string =>
+  s.length <= n
+    ? s
+    : s
+        .slice(0, n + 1)
+        .replace(/\s+\S*$/, '')
+        .replace(/[\s·,&-]+$/, '')
+        .slice(0, n)
 
 /** Prioritise named formats with an explicit edit. For unfamiliar cues borrow an
  * installed cut pattern. No media, stock text or external effects are imported. */
@@ -164,12 +207,13 @@ export function socialTemplates(
   packs: readonly PackManifest[],
   signals: readonly TrendSignal[],
   taken: Set<string>,
+  now?: Date,
 ): TemplatePreset[] {
   const pool = packs
     .filter((m) => m.id !== LIVE_PACK)
     .flatMap((m) =>
       m.templates
-        .filter((t) => t.slots.length >= 2)
+        .filter((t) => t.slots.length >= 2 && inSeason(now)(t))
         .map((item) => ({ ref: m.id + '/' + item.id, item })),
     )
   const out: TemplatePreset[] = []
@@ -252,16 +296,21 @@ export const remixTemplates = (
   signals: readonly TrendSignal[],
   taken: Set<string>,
   count = 3,
+  now?: Date,
 ): Array<{ item: TemplatePreset; origin: Origin }> => {
   const pool = cat.packs.flatMap((m) =>
-    m.templates.map((item) => ({ ref: `${m.id}/${item.id}`, item })),
+    m.templates.filter(inSeason(now)).map((item) => ({ ref: `${m.id}/${item.id}`, item })),
   )
+  // The songs reels use first; Christmas songs only when there is nothing else.
+  const sounds = reelFirst(signals.filter((s) => s.kind === 'sound'))
+    .slice(0, count)
+    .flatMap((s) => soundsOf([s], 1))
   const style = signals.filter((s) => s.kind === 'format' || s.kind === 'aesthetic')
   const picks = bestMatches(pool, style, count * 2)
   const formats = signals.filter((s) => s.kind === 'format')
   const used = new Set<string>()
   const out: Array<{ item: TemplatePreset; origin: Origin }> = []
-  for (const [i, sound] of soundsOf(signals, count).entries()) {
+  for (const [i, sound] of sounds.entries()) {
     const format = formats[i]?.text
     const direct =
       format &&
@@ -288,7 +337,7 @@ export const remixTemplates = (
       }
       return slot
     })
-    const name = `${t.name} · ${sound.title}`.slice(0, 40)
+    const name = clipWords(`${t.name} · ${sound.title}`, 40)
     out.push({
       item: {
         ...t,

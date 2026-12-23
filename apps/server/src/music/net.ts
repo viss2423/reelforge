@@ -3,7 +3,9 @@
  * published limits), a cooldown after 429/503 honouring Retry-After, timeouts, an honest
  * User-Agent and only public https URLs (track URLs come from third-party API responses).
  */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
+import path from 'node:path'
 
 export type FetchLike = typeof fetch
 
@@ -39,16 +41,29 @@ export const assertPublicHttps = (raw: string): URL => {
   return url
 }
 
-/** Spacing + cooldown for one API. */
+/**
+ * Spacing + cooldown for one API. With a `file` the cooldown outlives the process: a catalogue
+ * that asked for a day of rest gets it, however often the server restarts.
+ */
 export class RateGate {
   readonly #minIntervalMs: number
   readonly #now: () => number
   #next = 0
   #coolUntil = 0
+  readonly #file: string | undefined
 
-  constructor(minIntervalMs: number, now: () => number = Date.now) {
+  constructor(minIntervalMs: number, now: () => number = Date.now, file?: string) {
     this.#minIntervalMs = minIntervalMs
     this.#now = now
+    this.#file = file
+    if (!file) return
+    try {
+      const until = Number(readFileSync(file, 'utf8'))
+      // Retry-After is capped at a day: anything later is a changed clock.
+      if (until - now() <= 24 * 3_600_000) this.#coolUntil = until || 0
+    } catch {
+      // Never asked to wait.
+    }
   }
 
   /** Milliseconds until the source may be called again after a 429 (0 = available). */
@@ -64,11 +79,25 @@ export class RateGate {
     const at = Math.max(now, this.#next)
     this.#next = at + this.#minIntervalMs
     const wait = at - now
-    if (wait > 0) await abortableDelay(wait, signal)
+    if (wait <= 0) return
+    try {
+      await abortableDelay(wait, signal)
+    } catch (err) {
+      // Not used after all: a search typed on past must not make the next one wait.
+      if (this.#next === at + this.#minIntervalMs) this.#next = at
+      throw err
+    }
   }
 
   coolDown(ms: number): void {
     this.#coolUntil = Math.max(this.#coolUntil, this.#now() + ms)
+    if (!this.#file) return
+    try {
+      mkdirSync(path.dirname(this.#file), { recursive: true })
+      writeFileSync(this.#file, String(this.#coolUntil))
+    } catch {
+      // Kept in memory for this run.
+    }
   }
 }
 

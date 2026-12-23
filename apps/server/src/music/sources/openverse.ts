@@ -2,14 +2,15 @@
  * Openverse (WordPress Foundation) — openly licensed audio aggregated from Jamendo,
  * Freesound, ccMixter and Wikimedia. Documented public API, no key needed:
  * https://api.openverse.org/v1/ (anonymous limits: 20 requests/min, 200/day — searches are
- * cached for a day by the library, and requests are spaced 4 s apart).
+ * cached for a week by the library, since its songs are years old and hardly change; words
+ * that found nothing are not asked again that day, and requests are spaced 4 s apart).
  *
  * Only CC0, Public Domain Mark and CC BY results are requested (`license=cc0,pdm,by`).
  */
 import { z } from 'zod'
 import { creditLine, licenceFromCode } from '../licence.ts'
 import { type FetchLike, getJson, RateGate } from '../net.ts'
-import type { MusicSource, SourceQuery, SourceTrack } from '../types.ts'
+import { type MusicSource, related, type SourceQuery, type SourceTrack, tokens } from '../types.ts'
 
 const API = 'https://api.openverse.org/v1/audio/'
 
@@ -84,6 +85,8 @@ export class OpenverseSource implements MusicSource {
   readonly id = 'openverse'
   readonly name = 'Openverse'
   readonly homepage = 'https://openverse.org'
+  readonly searchTtlMs = 7 * 86_400_000
+  readonly #nothing = new Map<string, number>()
   readonly #fetch: FetchLike
   readonly #gate: RateGate
 
@@ -97,7 +100,16 @@ export class OpenverseSource implements MusicSource {
     return ms > 0 ? `rate limited, retry in ${Math.ceil(ms / 60_000)} min` : undefined
   }
 
+  /** The words themselves; when nobody uses them, the closest one the catalogue knows. */
   async search(q: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]> {
+    const found = await this.#ask(q, signal)
+    const near = found.length ? undefined : related(tokens(q.terms)).find((w) => w.length > 4)
+    return near ? this.#ask({ ...q, terms: near }, signal) : found
+  }
+
+  async #ask(q: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]> {
+    const key = `${q.terms}|${q.instrumental ? 1 : 0}`
+    if (Date.now() - (this.#nothing.get(key) ?? 0) < 86_400_000) return []
     const terms = [q.terms, q.instrumental ? 'instrumental' : ''].filter(Boolean).join(' ')
     const params = new URLSearchParams({
       q: terms || 'music',
@@ -114,6 +126,8 @@ export class OpenverseSource implements MusicSource {
         signal ? { signal } : {},
       ),
     )
-    return body.results.map(mapOpenverse).filter((t): t is SourceTrack => t !== undefined)
+    const tracks = body.results.map(mapOpenverse).filter((t): t is SourceTrack => t !== undefined)
+    if (!tracks.length) this.#nothing.set(key, Date.now())
+    return tracks
   }
 }

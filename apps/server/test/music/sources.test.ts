@@ -1,5 +1,8 @@
 /** Source adapters against recorded API responses (no network). */
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { creditLine, licenceFromCode, licenceFromUrl } from '../../src/music/licence.ts'
 import {
   assertPublicHttps,
@@ -7,12 +10,12 @@ import {
   RateGate,
   SourceUnavailableError,
 } from '../../src/music/net.ts'
-import { AudiusSource, mapAudius } from '../../src/music/sources/audius.ts'
+import { AudiusSource, creditsAnother, mapAudius } from '../../src/music/sources/audius.ts'
 import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
 import { IncompetechSource, mapIncompetech } from '../../src/music/sources/incompetech.ts'
 import { JamendoSource } from '../../src/music/sources/jamendo.ts'
 import { mapOpenverse, OpenverseSource } from '../../src/music/sources/openverse.ts'
-import { fixture, scriptedFetch } from './helpers.ts'
+import { fixture, scriptedFetch, sourceTrack } from './helpers.ts'
 
 const query = { terms: 'upbeat happy', tags: ['upbeat'], limit: 10 }
 
@@ -275,5 +278,51 @@ describe('net', () => {
     await expect(getJson(fetch, new RateGate(0), 'https://a.example.org/x')).rejects.toThrow(
       /offline/,
     )
+  })
+})
+
+describe('free catalogue hygiene', () => {
+  it('leaves out songs whose title credits somebody else', () => {
+    expect(creditsAnother('Tere Liye - Asim Azhar', 'The Saab')).toBe(true)
+    expect(creditsAnother('Sajda Karu (Atif Aslam Version)', 'The Saab')).toBe(true)
+    expect(creditsAnother('Tum Hi Aana (From Marjaavaan)', 'The Saab')).toBe(true)
+    expect(creditsAnother('Nightfall - Purrple Cat', 'Purrple Cat')).toBe(false)
+    expect(creditsAnother('Nightfall (Instrumental Version)', 'Purrple Cat')).toBe(false)
+    expect(creditsAnother('Nightfall - Part II', 'Purrple Cat')).toBe(false)
+  })
+
+  it('keeps a cooldown across restarts', () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'rf-gate-')), 'x.wait')
+    new RateGate(0, () => 1000, file).coolDown(3_600_000)
+    expect(new RateGate(0, () => 2000, file).coolingMs).toBe(3_599_000)
+    expect(new RateGate(0, () => 4_000_000, file).coolingMs).toBe(0)
+  })
+
+  it('gives a slot back when the search that booked it is cancelled', async () => {
+    vi.useFakeTimers()
+    try {
+      const gate = new RateGate(1000, () => 0)
+      await gate.acquire()
+      const c = new AbortController()
+      const second = gate.acquire(c.signal)
+      c.abort(new Error('typed on'))
+      await expect(second).rejects.toThrow('typed on')
+      const got = vi.fn<() => void>()
+      void gate.acquire().then(got)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(got).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('finds Indian instruments for the name of an Indian language', () => {
+    const t = [
+      sourceTrack({ id: 'x:1', tags: ['sitar'] }),
+      sourceTrack({ id: 'x:2', tags: ['guitar'] }),
+    ]
+    expect(searchCatalogue(t, { terms: 'hindi', tags: [], limit: 5 }, 0).map((x) => x.id)).toEqual([
+      'x:1',
+    ])
   })
 })
