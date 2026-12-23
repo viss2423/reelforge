@@ -44,7 +44,15 @@ const cacheKeys = (page: Page) =>
       }),
   )
 
-const openFromHome = (page: Page, id: string) => page.locator(`a[href="/p/${id}"]`).first().click()
+/** The project's card on Home; an empty project waits behind "Show all". */
+const cardOf = async (page: Page, id: string) => {
+  const card = page.locator(`a[href="/p/${id}"]`).first()
+  const all = page.getByRole('button', { name: /^Show all/ })
+  await expect(card.or(all).first()).toBeVisible()
+  if (!(await card.isVisible())) await all.click()
+  await expect(card).toBeVisible()
+  return card
+}
 
 test('Home and the list of projects are asked for in the same round trip', async ({
   pairedPage: page,
@@ -65,7 +73,7 @@ test('a known project opens without waiting for the host, then follows it', asyn
   const id = await createProject(page)
   await expect.poll(() => cacheKeys(page)).toContain(`project:${id}`)
   await page.goto('/')
-  await expect(page.locator(`a[href="/p/${id}"]`).first()).toBeVisible()
+  await cardOf(page, id)
   // The list on this device has the project (written with a short delay).
   await expect.poll(() => cacheKeys(page)).toContain('queries')
   await page.waitForTimeout(1_500)
@@ -73,13 +81,11 @@ test('a known project opens without waiting for the host, then follows it', asyn
   // No answer to anything from here on: Home, then the editor.
   const api = await hold(page, /^\/api\//)
   await page.reload()
-  await expect(page.locator(`a[href="/p/${id}"]`).first()).toBeVisible()
-  await openFromHome(page, id)
+  await (await cardOf(page, id)).click()
   await expect(page.getByTestId('editor')).toBeVisible()
   expect(api.asked.filter((p) => p === `/api/projects/${id}`)).toHaveLength(1)
 
   // Meanwhile it was deleted on another device.
-  await page.unroute(() => true).catch(() => undefined)
   await page.request.delete(`/api/projects/${id}`)
   await api.release()
   await expect(page.getByText('Project not found')).toBeVisible()
@@ -88,8 +94,7 @@ test('a known project opens without waiting for the host, then follows it', asyn
 test('a tap asks for the project and the editor at once', async ({ pairedPage: page }) => {
   const id = await createProject(page)
   await page.goto('/')
-  const card = page.locator(`a[href="/p/${id}"]`).first()
-  await expect(card).toBeVisible()
+  const card = await cardOf(page, id)
   const project = await hold(page, new RegExp(`^/api/projects/${id}$`))
   await card.click()
   await expect.poll(() => project.asked).toHaveLength(1)

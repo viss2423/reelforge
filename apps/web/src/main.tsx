@@ -52,7 +52,9 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       if (!registration) return
       const check = async (): Promise<'installing' | void> => {
         await registration.update()
-        if (registration.installing || registration.waiting) return 'installing'
+        // The first worker of a device replaces nothing: a reload already brings the new build.
+        if (registration.active && (registration.installing || registration.waiting))
+          return 'installing'
       }
       setUpdateChecker(check)
       setInterval(() => void check().catch(() => undefined), UPDATE_CHECK_MS)

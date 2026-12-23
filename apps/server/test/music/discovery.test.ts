@@ -155,7 +155,7 @@ describe('background music stocking', () => {
         sources: [source],
         now: () => now,
         fetch: async (input) => {
-          asked.push(String(input))
+          asked.push(String(input instanceof Request ? input.url : input))
           throw new TypeError('fetch failed')
         },
       })
@@ -201,7 +201,7 @@ describe('background music stocking', () => {
         ],
         stallMs: 1_000,
         fetch: async (url, init) => {
-          const silent = String(url).includes('silent')
+          const silent = String(url instanceof Request ? url.url : url).includes('silent')
           const stream = body(silent ? 1 : 5, 250, !silent)
           const piped = stream.pipeThrough(new TransformStream(), { signal: init!.signal! })
           return new Response(piped, { headers: { 'content-type': 'audio/mpeg' } })

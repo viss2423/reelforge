@@ -11,6 +11,8 @@
  * - WS `project` event from another device → fetch and rebase the same way.
  * - Offline / server down → keep patches, persist them to IndexedDB (survives reloads),
  *   retry with backoff and immediately when the browser comes back online.
+ * - A save can reach the server and its answer get lost (network switch, app closed). Those
+ *   patches are recognised in the server's project and not applied a second time.
  */
 import { Project } from '@reelforge/core'
 import { applyPatches, freeze, produce, type Patch } from 'immer'
@@ -19,12 +21,19 @@ import { backoffDelay } from '@/lib/backoff.ts'
 import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
 import type { EditorStoreApi, SyncInfo } from './editorStore.ts'
 
+/** A save whose answer never came: the host may or may not have it. */
+export interface UnansweredSave {
+  project: Project
+  /** How many of the patches since `base` it carried. */
+  patches: number
+}
+
 export interface DraftRecord {
   baseRevision: number
   patches: Patch[]
   savedAt: number
-  /** The project with these edits: if the host has exactly this, the save did arrive. */
-  result?: Project
+  /** Saves of (the first of) these patches that got no answer. */
+  unanswered?: UnansweredSave[]
 }
 
 export interface DraftStore {
@@ -78,20 +87,15 @@ export interface ProjectSync {
   dispose(): void
 }
 
-/** Same project, whatever its revision and save time. */
-export const sameProject = (a: Project, b: Project): boolean =>
-  same({ ...a, revision: 0, updatedAt: '' }, { ...b, revision: 0, updatedAt: '' })
+/** The project as text, without what the server changes on every save. */
+const content = (p: Project): string => {
+  const parsed = Project.safeParse(p)
+  return JSON.stringify({ ...(parsed.success ? parsed.data : p), revision: 0, updatedAt: '' })
+}
 
-const same = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  const x = a as Record<string, unknown>
-  const y = b as Record<string, unknown>
-  // An absent field and an undefined one are the same thing in JSON.
-  for (const k of new Set([...Object.keys(x), ...Object.keys(y)]))
-    if (!same(x[k], y[k])) return false
-  return true
+const hasTwins = (p: Project): boolean => {
+  const ids = p.tracks.flatMap((t) => t.clips.map((c) => c.id))
+  return new Set(ids).size < ids.length
 }
 
 const defaultValidate = (p: Project): boolean => Project.safeParse(p).success
@@ -120,17 +124,16 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
 
   let base: Project = initial
   let unsaved: Patch[] = []
+  /** The patches in the save that is under way. */
+  let sending: Patch[] = []
+  let sent: Project | undefined
+  let unanswered: UnansweredSave[] = []
   let inflight: Promise<void> | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let retryAttempt = 0
   let queuedRemote = 0
   let disposed = false
-  /**
-   * Saves that got no answer. One may have arrived all the same: sending its edits again on top
-   * of the result would apply them twice (a clip added twice).
-   */
-  let unanswered: Array<{ project: Project; patches: number; revision: number }> = []
 
   // Closing a route flushes asynchronously. The shared store may already belong
   // to a new session by the time a request finishes, even for the same project.
@@ -145,37 +148,43 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   }
 
   const persistDraft = () => {
-    if (unsaved.length === 0) return
+    const patches = [...sending, ...unsaved]
+    if (patches.length === 0) return
+    const open = sent ? [...unanswered, { project: sent, patches: sending.length }] : unanswered
     void drafts.set(projectId, {
       baseRevision: base.revision,
-      patches: unsaved,
+      patches,
       savedAt: Date.now(),
-      result: store.getState().project ?? undefined,
+      ...(open.length ? { unanswered: open } : {}),
     })
   }
 
-  /**
-   * Replace local state with `server` + our unsaved patches (if they still apply). `shown`: the
-   * project in the store has those edits already (a recovered draft's are not in it yet).
-   */
-  const rebaseOnto = (server: Project, shown = true): SyncNotice | null => {
-    const current = store.getState().project
-    const arrived =
-      unanswered.find((s) => s.revision === server.revision && sameProject(s.project, server))
-        ?.patches ??
-      (shown && unsaved.length && current && sameProject(current, server) ? unsaved.length : 0)
-    unanswered = []
-    if (arrived) {
-      // The host has these edits; what is on screen is its version plus the newer ones.
-      base = freeze(server, true)
-      unsaved = unsaved.slice(arrived)
-      store.getState().setRevision(server.revision)
-      setSync({ status: unsaved.length ? 'pending' : 'saved', error: null })
-      if (unsaved.length) schedule(0)
-      else void drafts.delete(projectId)
-      return null
+  /** Our patches the server's project does not hold yet. */
+  const notYetIn = (server: Project): Patch[] => {
+    if (unanswered.length === 0) return unsaved
+    const now = content(server)
+    const landed = unanswered.findLast((u) => content(u.project) === now)
+    if (landed) return unsaved.slice(landed.patches)
+    // Saved, then edited on another device: applying ours again would add our clips twice.
+    const twice = (patches: Patch[]): boolean => {
+      try {
+        return hasTwins(applyPatches(server, patches))
+      } catch {
+        return false // They no longer apply: the caller finds out and says so.
+      }
     }
-    const local = unsaved
+    if (hasTwins(server) || !twice(unsaved)) return unsaved
+    for (const u of unanswered) {
+      const rest = unsaved.slice(u.patches)
+      if (!twice(rest)) return rest
+    }
+    return unsaved
+  }
+
+  /** Replace local state with `server` + our unsaved patches (if they still apply). */
+  const rebaseOnto = (server: Project): SyncNotice => {
+    const local = notYetIn(server)
+    unanswered = []
     let next = server
     let discarded = false
     if (local.length) {
@@ -195,8 +204,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       status: unsaved.length ? 'pending' : 'saved',
       error: null,
     })
-    if (discarded) void drafts.delete(projectId)
-    if (unsaved.length) schedule(0)
+    if (unsaved.length === 0) void drafts.delete(projectId)
+    else schedule(0)
     return discarded ? 'local-discarded' : local.length ? 'merged' : 'remote-applied'
   }
 
@@ -210,7 +219,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     if (!project || project.id !== projectId || unsaved.length === 0) return Promise.resolve()
     clearTimeout(timer)
     clearTimeout(retryTimer)
-    const sending = unsaved
+    sending = unsaved
+    sent = project
     unsaved = []
     setSync({ status: 'saving' })
     inflight = (async () => {
@@ -219,13 +229,15 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
         base = produce(project, (d) => {
           d.revision = revision
         })
+        sending = []
+        sent = undefined
+        unanswered = []
         if (!isCurrent()) {
           if (!unsaved.length && store.getState().project?.id !== projectId)
             void drafts.delete(projectId)
           return
         }
         retryAttempt = 0
-        unanswered = []
         store.getState().setRevision(revision)
         if (unsaved.length) {
           setSync({ status: 'pending', error: null })
@@ -235,7 +247,14 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
           void drafts.delete(projectId)
         }
       } catch (err) {
+        // A refusal means it was not saved; silence means nobody knows.
+        const refused =
+          err instanceof RevisionConflict ||
+          (err instanceof ApiError && err.status >= 400 && err.status < 500)
+        if (!refused) unanswered = [...unanswered.slice(-4), { project, patches: sending.length }]
         unsaved = [...sending, ...unsaved]
+        sending = []
+        sent = undefined
         if (!isCurrent()) {
           persistDraft()
           return
@@ -246,10 +265,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
           if (store.getState().transaction !== null) {
             queuedRemote = Math.max(queuedRemote, err.project.revision)
             setSync({ status: 'pending' })
-          } else tell(rebaseOnto(err.project))
+          } else onNotice?.(rebaseOnto(err.project))
         } else {
-          if (!(err instanceof ApiError) || err.status === 0)
-            unanswered.push({ project, patches: sending.length, revision: base.revision + 1 })
           persistDraft()
           const message = err instanceof Error ? err.message : String(err)
           const transient = !(err instanceof ApiError) || err.retryable
@@ -274,10 +291,6 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     return inflight
   }
 
-  const tell = (notice: SyncNotice | null) => {
-    if (notice) onNotice?.(notice)
-  }
-
   const onRemoteRevision = async (revision: number, origin: string): Promise<void> => {
     if (!isCurrent() || origin === deviceId || revision <= base.revision) return
     if (inflight || store.getState().transaction !== null) {
@@ -296,7 +309,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       queuedRemote = Math.max(queuedRemote, server.revision)
       return
     }
-    tell(rebaseOnto(server))
+    onNotice?.(rebaseOnto(server))
   }
 
   const unsubChanges = store.getState().subscribeChanges((change) => {
@@ -327,7 +340,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     }
   }
   const onHide = () => {
-    if (doc?.visibilityState === 'hidden' && unsaved.length) {
+    // Also a save under way: an iPhone may close the app before it gets through.
+    if (doc?.visibilityState === 'hidden' && unsaved.length + sending.length > 0) {
       persistDraft()
       void save()
     } else if (doc?.visibilityState === 'visible') retry()
@@ -362,17 +376,18 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     async recoverDraft() {
       const draft = await drafts.get(projectId)
       if (!draft || draft.patches.length === 0 || !isCurrent()) return false
-      // The app was closed before the answer to a save that did arrive.
-      if (draft.result && sameProject(draft.result, base)) {
-        void drafts.delete(projectId)
-        return false
-      }
       unsaved = [...draft.patches, ...unsaved]
-      const notice = rebaseOnto(base, false)
+      if (draft.baseRevision !== base.revision) unanswered = draft.unanswered ?? []
+      const notice = rebaseOnto(base)
       if (notice === 'local-discarded') {
         onNotice?.(notice)
         return false
       }
+      // Opened from this device's copy, the host may be ahead of `base` and hold these edits.
+      if (unsaved.length && draft.baseRevision === base.revision)
+        unanswered = draft.unanswered ?? []
+      // The save had reached the host after all.
+      if (notice === 'remote-applied') return false
       onNotice?.('draft-restored')
       return true
     },
