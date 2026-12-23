@@ -163,6 +163,11 @@ export function sequence(
   const hero = pool.shift()!
   const first = drop ? pool.shift()! : hero
   const join = (a: typeof hero, b: typeof hero) => {
+    // Two parts of one recording side by side look like a mistake, not a match.
+    const again = a.m.assetId === b.m.assetId ? 0.3 : 0
+    return again + match(a, b)
+  }
+  const match = (a: typeof hero, b: typeof hero) => {
     if (!a.last || !b.first) return 1
     const d = distance(a.last, b.first)
     const base = d + (d < 0.025 ? 0.4 : 0) - 0.16 * Math.abs(a.scale - b.scale)

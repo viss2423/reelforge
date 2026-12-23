@@ -84,3 +84,61 @@ it('offers the best part of every recording, preferring one with somebody in sho
     expect(new Set(v.moments.map((m) => m.start)).size).toBe(v.moments.length)
   }
 })
+
+const CAT = 15
+const face = (x: number, w: number, score = 0.8) => ({
+  x: x * 640,
+  y: 0.35 * 360,
+  w: w * 640,
+  h: 0.25 * 360,
+  score,
+  landmarks: new Float32Array(10),
+})
+
+it('frames a close animal on its face, and says so when there is none', () => {
+  const cat = [det(CAT, 0.2, 0.7)]
+  const f = focusOf(cat, 640, 360, [face(0.22, 0.14)])!
+  // The whole face is inside the upright crop around the focus.
+  expect(f.x - 0.158).toBeLessThan(0.22)
+  expect(f.x + 0.158).toBeGreaterThan(0.36)
+  expect(f.cut).toBeUndefined()
+  // Fur that looks a little like a face, or a face elsewhere, is not its head.
+  for (const no of [face(0.22, 0.14, 0.3), face(0.02, 0.1), face(0.2, 0.65)])
+    expect(focusOf(cat, 640, 360, [no])).toMatchObject({ cut: true, x: 0.55 })
+  // It may tell the end the head is at, though.
+  const left = focusOf(cat, 640, 360, [face(0.22, 0.14, 0.6)])!
+  const right = focusOf(cat, 640, 360, [face(0.72, 0.14, 0.6)])!
+  expect(left).toMatchObject({ cut: true, x: 0.358 })
+  expect(right).toMatchObject({ cut: true, x: 0.742 })
+  expect(focusOf([det(CAT, 0.4, 0.2)], 640, 360)?.cut).toBeUndefined()
+  expect(focusOf([det(PERSON, 0.2, 0.7)], 640, 360)?.cut).toBeUndefined()
+})
+
+it('is not about a hand at the edge or the vehicle it was filmed from', () => {
+  expect(focusOf([det(PERSON, 0, 0.2)], 640, 360)).toBeUndefined()
+  expect(focusOf([det(CAR, 0.02, 0.95, 0.9)], 640, 360)).toBeUndefined()
+})
+
+it('looks again at the end of shots with somebody in them, only at recordings worth it', async () => {
+  const focus = { x: 0.7, y: 0.5, box: { x: 0.6, y: 0.3, w: 0.2, h: 0.4 } }
+  const locate = vi.fn<Locator>(async (_id, at) => (at < 6e6 ? focus : undefined))
+  const source = (assetId: string) => ({
+    assetId,
+    kind: 'video' as const,
+    start: 0,
+    end: 9e6,
+    visual: visual(() => false),
+  })
+  const r = await computeHighlights({
+    sources: [source('a'), source('tall')],
+    target: 9e6,
+    locate,
+    wide: new Set(['a']),
+  })
+  expect(locate.mock.calls.every(([id]) => id === 'a')).toBe(true)
+  expect(locate.mock.calls.length).toBeLessThanOrEqual(16)
+  expect(r.seen?.some((s) => !s.focus)).toBe(true)
+  const shots = r.variants[0]!.moments.filter((m) => m.assetId === 'a' && m.focus)
+  for (const m of shots.filter((s) => s.end - s.start >= 1.8e6))
+    expect(r.seen?.some((s) => s.at > m.end - 1e6 && s.at < m.end)).toBe(true)
+})

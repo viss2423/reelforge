@@ -1,6 +1,7 @@
 import type { Asset } from '@reelforge/core'
 import type { Segment } from './segments.ts'
 import type { SceneSample } from './sceneSamples.ts'
+import type { MomentFocus } from './momentFocus.ts'
 
 export type Sampler = (assetId: string, targets: number[]) => Promise<SceneSample[]>
 
@@ -119,4 +120,89 @@ export function diverseOrder(rest: Segment[], hook: Segment) {
     if (s !== hook) (rounds[round] ??= []).push(s)
   }
   return [...rounds.flat(), ...weak, ...deferred]
+}
+
+/** One chosen shot, as far as the order of a reel depends on it. */
+interface Directed {
+  assetId: string
+  start: number
+  end: number
+  segment: number
+  role: 'hook' | 'value' | 'payoff'
+  reason: string
+  focus?: MomentFocus
+}
+
+/** A shot has to be this much stronger to take the opening or the ending from another. */
+const CLEARLY = 0.08
+
+/**
+ * The order a viewer sees: the strongest shot opens, the next strongest closes, and in
+ * between neighbours come from different recordings, or at least from different parts of one.
+ * Shots that are equally good keep the order they were ranked in.
+ */
+export function directShots<T extends Directed>(
+  shots: readonly T[],
+  segments: readonly Segment[],
+): T[] {
+  if (shots.length < 3) return [...shots]
+  const byId = new Map(segments.map((s) => [s.id, s]))
+  const rank = new Map(shots.map((s, i) => [s, i]))
+  const strength = (s: T): number => {
+    const f = s.focus
+    return (
+      (byId.get(s.segment)?.score ?? 0.5) +
+      (f ? 0.12 + 0.2 * Math.min(1, f.box.w * f.box.h * 5) : 0) +
+      (f?.head ? 0.2 : 0) -
+      (f?.cut ? 0.35 : 0)
+    )
+  }
+  const strongest = (from: readonly T[], instead: T, bonus: (s: T) => number): T => {
+    let best = instead
+    let top = strength(instead) + bonus(instead) + CLEARLY
+    for (const s of from) {
+      const v = strength(s) + bonus(s)
+      if (v > top) {
+        best = s
+        top = v
+      }
+    }
+    return best
+  }
+  const opening = strongest(shots, shots[0]!, () => 0)
+  const rest = shots.filter((s) => s !== opening)
+  const ending = strongest(rest, rest.at(-1)!, (s) => (s.assetId === opening.assetId ? 0 : 0.05))
+  const order = [opening, ...rest.filter((s) => s !== ending), ending]
+  const join = (a: T, b: T): number => {
+    const x = byId.get(a.segment)
+    const y = byId.get(b.segment)
+    const alike =
+      x?.sample && y?.sample ? Math.max(0, similarity(x.sample, y.sample) - 0.85) * 2 : 0
+    if (a.assetId !== b.assetId) return alike
+    // Another camera take of the same recording is nearly as good as another recording.
+    if (x?.shotStart !== y?.shotStart) return alike + 0.1
+    const gap = Math.max(a.start - b.end, b.start - a.end)
+    return alike + 0.5 + (gap < 500_000 ? 0.4 : 0)
+  }
+  const place = (s: T, i: number): number => 0.04 * Math.abs(rank.get(s)! - i)
+  const cost = (): number =>
+    order.reduce((n, s, i) => n + (i ? join(order[i - 1]!, s) : 0) + place(s, i), 0)
+  let now = cost()
+  for (let pass = 0; pass < 4; pass++) {
+    const before = now
+    for (let i = 1; i < order.length - 2; i++)
+      for (let j = i + 1; j < order.length - 1; j++) {
+        ;[order[i], order[j]] = [order[j]!, order[i]!]
+        const swapped = cost()
+        if (swapped < now - 1e-9) now = swapped
+        else [order[i], order[j]] = [order[j]!, order[i]!]
+      }
+    if (now >= before) break
+  }
+  const hook = shots[0]!.reason
+  return order.map((s, i) => ({
+    ...s,
+    role: i === 0 ? 'hook' : i === order.length - 1 ? 'payoff' : 'value',
+    reason: s === opening ? hook : s === shots[0] ? opening.reason : s.reason,
+  }))
 }
