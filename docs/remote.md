@@ -87,8 +87,10 @@ The host updates itself from GitHub (`scripts/windows/update.ps1`, every 5 minut
 4. If the new version does not answer within 90 s it switches back (restoring the database
    if its schema changed) and skips that commit from then on.
 
-Phones notice the new version on their next connection and show **Update available →
-Reload**; nothing reloads by itself in the middle of an edit. Settings → **Updates** has the
+Phones notice the new version on their next connection. On Home and Settings it applies by
+itself after five seconds without a touch, unless a sheet, the photo picker, an upload or
+unsaved edits are open. In the editor nothing reloads by itself: **Update available →
+Reload** stays, and the update applies on the way back to Home. Settings → **Updates** has the
 on/off switch, the last result and **Check for updates now**. The log is
 `<data>\logs\update.log`.
 
