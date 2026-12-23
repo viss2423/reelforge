@@ -3,6 +3,7 @@
  * recording is uploaded as a normal asset and every bit of processing (probe, waveform,
  * denoise, mix) runs on the host.
  */
+import { setAudioRecording } from '@/lib/audioSession.ts'
 
 /** Container/codec preference: Opus in WebM (Chromium/Firefox), AAC in MP4 (Safari). */
 const MIME_CANDIDATES = [
@@ -58,14 +59,20 @@ export const startRecording = async (
   env: RecorderEnv | undefined = defaultEnv(),
 ): Promise<ActiveRecording> => {
   if (!env) throw new Error('Recording is not supported in this browser')
-  const stream = await env.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-    },
-  })
+  setAudioRecording(true)
+  const stream = await env
+    .getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    })
+    .catch((err: unknown) => {
+      setAudioRecording(false)
+      throw err
+    })
   const mime = pickMime((m) => env.MediaRecorder.isTypeSupported(m))
   const recorder = new env.MediaRecorder(stream, {
     ...(mime ? { mimeType: mime } : {}),
@@ -77,6 +84,7 @@ export const startRecording = async (
   })
   const release = () => {
     for (const t of stream.getTracks()) t.stop()
+    setAudioRecording(false)
   }
   const startedAt = env.now()
   // Timeslice: chunks stream out every second instead of one huge buffer at the end.

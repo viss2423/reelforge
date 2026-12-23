@@ -30,6 +30,11 @@ export interface MusicSource {
   readonly homepage: string
   /** undefined when usable; otherwise why not (e.g. "needs a free client id"). */
   unavailable(): string | undefined
+  /**
+   * How long the host may answer a repeated search from its copy (default one day); 0 for a
+   * source that keeps its own list and answers from that.
+   */
+  readonly searchTtlMs?: number
   search(query: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]>
 }
 
@@ -116,6 +121,44 @@ export const MOODS: Readonly<Record<MusicMood, MoodProfile>> = {
     energy: 0.35,
   },
 }
+
+const INDIAN = ['indian', 'india', 'sitar', 'tabla', 'raga', 'bollywood', 'bhangra', 'desi']
+/**
+ * What the free catalogues call things. They tag instruments and regions rather than
+ * languages and rarely know a genre younger than a few years, so a search for "hindi" also
+ * looks for these. The words themselves always count for more.
+ */
+const RELATED: Readonly<Record<string, readonly string[]>> = {
+  hindi: INDIAN,
+  bollywood: INDIAN,
+  punjabi: ['bhangra', ...INDIAN],
+  bhangra: INDIAN,
+  tamil: INDIAN,
+  telugu: INDIAN,
+  malayalam: INDIAN,
+  kannada: INDIAN,
+  bengali: INDIAN,
+  marathi: INDIAN,
+  gujarati: INDIAN,
+  urdu: ['qawwali', ...INDIAN],
+  desi: INDIAN,
+  indian: INDIAN,
+  india: INDIAN,
+  spanish: ['latin', 'flamenco', 'latino', 'salsa'],
+  reggaeton: ['latin', 'latino'],
+  arabic: ['oud', 'arabian', 'middleeastern'],
+  afrobeats: ['african', 'afro', 'afrobeat', 'africa'],
+  afrobeat: ['african', 'afro', 'africa'],
+  amapiano: ['african', 'afro', 'house'],
+  phonk: ['trap', 'drift', 'memphis'],
+  edm: ['electronic', 'dance', 'house'],
+  christmas: ['xmas', 'holiday', 'jingle', 'festive'],
+}
+
+/** Words close to the ones asked for, without those themselves. */
+export const related = (words: readonly string[]): string[] => [
+  ...new Set(words.flatMap((w) => RELATED[w] ?? []).filter((w) => !words.includes(w))),
+]
 
 /** Keep vowel marks attached to letters. A single ideograph can be a title. */
 export const tokens = (s: string | undefined): string[] =>

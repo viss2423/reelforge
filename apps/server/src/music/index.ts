@@ -31,15 +31,16 @@ import {
 import type { DataPaths, JobDefinition, Logger, Store, Toolchain } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { MusicLibrary, type TrackAnalysis } from './library.ts'
-import type { FetchLike } from './net.ts'
-import { dedupeTracks, rankTracks } from './rank.ts'
+import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
+import { type FetchLike, RateGate } from './net.ts'
+import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
 import { freshness } from './sources/catalogue.ts'
 import { AudiusSource } from './sources/audius.ts'
 import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenverseSource } from './sources/openverse.ts'
 import { MusicMood } from '@reelforge/core'
-import { MOODS, type MusicSource, type SourceQuery, tokens } from './types.ts'
+import { MOODS, type MusicSource, related, type SourceQuery, tokens } from './types.ts'
 
 export { MusicLibrary } from './library.ts'
 export type { MusicSource, SourceTrack } from './types.ts'
@@ -55,10 +56,14 @@ export interface MusicServiceOptions {
   fetch?: FetchLike
   maxCacheBytes?: number
   now?: () => number
+  /** The neural beat model, where it is installed (beats of stocked songs). */
+  beatModel?: () => NeuralBeatModel | undefined
   /** Today's trending sounds (from the trend engine), best first; [] when unknown. */
   trendSounds?: () => readonly TrendSoundProfile[]
   /** How many reels use each track id already. */
   usedTracks?: () => ReadonlyMap<string, number>
+  /** The host is working for somebody: better beats for stocked songs wait for another day. */
+  busy?: () => boolean
 }
 
 /** How many of today's top sounds trend order compares against. */
@@ -71,6 +76,8 @@ const ANALYZE_MAX_MS = 45_000
 /** Songs of each mood `stock` keeps ready, and the reel length they must cover. */
 const STOCK_PER_MOOD = 6
 const STOCK_REEL = 30_000_000
+/** Songs a `stock` run gives better beats: 3 to 6 s on several cores each. */
+const REFINE_PER_RUN = 24
 
 /** What import needs from the host (a JobContext or the HTTP deps both fit). */
 export interface ImportContext {
@@ -98,7 +105,12 @@ const safeName = (s: string) =>
 
 const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
   const score = (t: LibraryTrack) => freshness(t.releasedAt, now) + 0.8 * (t.popularity ?? 0)
-  return tracks.toSorted((a, b) => score(b) - score(a))
+  return spreadArtists(
+    tracks
+      .map((t) => ({ t, artist: t.artist, score: score(t) }))
+      .toSorted((a, b) => b.score - a.score),
+    0.25,
+  ).map((x) => x.t)
 }
 
 export class MusicService {
@@ -106,6 +118,7 @@ export class MusicService {
   readonly #log: Logger | undefined
   readonly #trendSounds: () => readonly TrendSoundProfile[]
   readonly #usedTracks: () => ReadonlyMap<string, number>
+  readonly #busy: () => boolean
   readonly #now: () => number
 
   constructor(opts: MusicServiceOptions) {
@@ -115,17 +128,25 @@ export class MusicService {
       (opts.online === false
         ? []
         : [
-            new AudiusSource({ ...f, file: path.join(opts.dir, 'catalogues', 'audius.json') }),
+            new AudiusSource({ ...f, file: path.join(opts.dir, 'catalogues', 'audius-2.json') }),
             new IncompetechSource({
               ...f,
               file: path.join(opts.dir, 'catalogues', 'incompetech.json'),
             }),
-            new OpenverseSource(f),
+            new OpenverseSource({
+              ...f,
+              gate: new RateGate(
+                4_000,
+                opts.now,
+                path.join(opts.dir, 'catalogues', 'openverse.wait'),
+              ),
+            }),
             new JamendoSource({ clientId: opts.jamendoClientId, ...f }),
           ])
     this.#log = opts.log
     this.#trendSounds = opts.trendSounds ?? (() => [])
     this.#usedTracks = opts.usedTracks ?? (() => new Map())
+    this.#busy = opts.busy ?? (() => false)
     this.#now = opts.now ?? Date.now
     this.library = new MusicLibrary({
       dir: opts.dir,
@@ -135,6 +156,7 @@ export class MusicService {
       ...f,
       ...(opts.maxCacheBytes !== undefined ? { maxCacheBytes: opts.maxCacheBytes } : {}),
       ...(opts.now ? { now: opts.now } : {}),
+      ...(opts.beatModel ? { beatModel: opts.beatModel } : {}),
     })
   }
 
@@ -149,6 +171,14 @@ export class MusicService {
         homepage: s.homepage,
       }
     })
+  }
+
+  /** Reads the song lists of a new host before anyone asks for music (a no-op later on). */
+  async warm(signal?: AbortSignal): Promise<void> {
+    const q: SourceQuery = { terms: '', tags: [], limit: 1 }
+    await Promise.allSettled(
+      this.library.sources.filter((s) => s.searchTtlMs === 0).map((s) => s.search(q, signal)),
+    )
   }
 
   /** Browse/search the library (metadata only; nothing is downloaded). */
@@ -187,6 +217,19 @@ export class MusicService {
       })
     // Nothing asked for: what came out last, the most played of it first.
     else wire = newestFirst(wire, this.#now())
+    // Words that were typed decide before the mood does: "sitar" in Romantic is a sitar.
+    const typed = tokens(q.q)
+    if (typed.length) {
+      const near = related(typed)
+      const fit = new Map(
+        wire.map((t) => {
+          const hay = new Set([t.title, t.artist, ...t.tags, ...t.genres].flatMap((x) => tokens(x)))
+          const hit = typed.filter((w) => hay.has(w)).length
+          return [t.id, hit || (near.some((w) => hay.has(w)) ? 0.5 : 0)]
+        }),
+      )
+      wire = wire.toSorted((a, b) => fit.get(b.id)! - fit.get(a.id)!)
+    }
     return { tracks: wire.slice(0, q.limit), warnings }
   }
 
@@ -455,7 +498,20 @@ export class MusicService {
         this.#log?.warn({ err }, 'could not save music refresh times'),
       )
     }
+    await this.#refineStock(signal)
     return added
+  }
+
+  /** Beats good enough to cut to for the songs on the host, before one is asked for. */
+  async #refineStock(signal?: AbortSignal): Promise<void> {
+    let left = REFINE_PER_RUN
+    for (const t of await this.library.toWire(await this.library.searchCached([]))) {
+      if (left <= 0 || this.#busy()) return
+      signal?.throwIfAborted()
+      if (!t.analyzed || (await this.library.refined(t.id))) continue
+      await this.library.refine(t.id, signal)
+      left--
+    }
   }
 
   async #section(id: string, length: number) {
@@ -553,7 +609,12 @@ export const musicServiceFor = (
 ): MusicService => {
   let s = services.get(paths.root)
   if (!s) {
-    s = new MusicService({ ...defaults, dir: path.join(paths.root, 'music'), ffmpeg: tools.ffmpeg })
+    s = new MusicService({
+      beatModel: () => findBeatModel(paths),
+      ...defaults,
+      dir: path.join(paths.root, 'music'),
+      ffmpeg: tools.ffmpeg,
+    })
     services.set(paths.root, s)
   }
   return s

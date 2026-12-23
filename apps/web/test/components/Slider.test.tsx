@@ -123,6 +123,20 @@ describe('Slider', () => {
     expect(log).toEqual(['start', 'change:25', 'end:25'])
   })
 
+  it('a finger that scrolls the panel across the track changes nothing', () => {
+    const log: string[] = []
+    render(<Harness log={log} />)
+    const at = { button: 0, pointerId: 1, pointerType: 'touch' }
+    fireEvent.pointerDown(surface(), { ...at, clientX: 50, clientY: 0 })
+    fireEvent.pointerMove(surface(), { ...at, clientX: 52, clientY: 9 })
+    fireEvent.pointerCancel(surface(), at)
+    expect(log).toEqual([])
+    // A tap and a sideways slide still work.
+    fireEvent.pointerDown(surface(), { ...at, clientX: 50, clientY: 0, timeStamp: 2000 })
+    fireEvent.pointerUp(surface(), at)
+    expect(log).toEqual(['start', 'change:25', 'end:25'])
+  })
+
   it('dragging the thumb is relative (no jump) and ends with the last value', () => {
     const log: string[] = []
     render(<Harness log={log} />)

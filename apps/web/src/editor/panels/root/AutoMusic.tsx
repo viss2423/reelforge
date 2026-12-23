@@ -6,7 +6,7 @@
 import type { LibraryTrack, MusicMood, RankedTrack } from '@reelforge/core'
 import { useQuery } from '@tanstack/react-query'
 import { Copy, Plus, RefreshCw, Search, TrendingUp } from 'lucide-react'
-import { useDeferredValue, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
@@ -323,7 +323,13 @@ export function MusicLibrarySection() {
   const [mood, setMood] = useState<MusicMood | undefined>(undefined)
   const [bpm, setBpm] = useState<BpmFilter>('any')
   const [adding, setAdding] = useState<string | undefined>(undefined)
-  const query = useDeferredValue(q.trim())
+  // Searched once the typing pauses: each word asked is a request to a catalogue that allows
+  // few a day.
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(q.trim()), 350)
+    return () => clearTimeout(t)
+  }, [q])
   const search = useQuery({
     queryKey: ['music', 'search', query, mood, bpm],
     queryFn: ({ signal }) =>

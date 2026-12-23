@@ -175,6 +175,30 @@ describe('endpoints', () => {
     )
   })
 
+  it('startExport asks again after a lost reply, with the same request id', async () => {
+    const job = { id: 'j1', kind: 'export', status: 'queued', createdAt: '2026-01-01T00:00:00Z' }
+    let calls = 0
+    const { client, fetchMock } = setup(() => {
+      if (++calls === 1) throw new TypeError('Load failed')
+      return json(201, job)
+    })
+    const settings = {
+      resolution: '1080p',
+      codec: 'h264',
+      encoder: 'auto',
+      quality: 'high',
+      loudnessTarget: -14,
+      normalizeLoudness: true,
+    } as const
+    expect((await client.startExport('p1', settings, 1)).id).toBe('j1')
+    const ids = fetchMock.mock.calls.map(
+      (c) => (bodyOf(c[1]) as { requestId?: string } | undefined)?.requestId,
+    )
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toMatch(/.{8,}/)
+    expect(ids[1]).toBe(ids[0])
+  })
+
   it('completeUpload returns the asset', async () => {
     const asset = makeAsset({ id: 'a9' })
     const { client } = setup(() => json(200, asset))

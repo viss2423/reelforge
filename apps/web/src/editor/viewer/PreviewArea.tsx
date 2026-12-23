@@ -49,7 +49,7 @@ export function PreviewArea({
       className={cn(
         '@container/stage flex min-h-0 min-w-0 flex-col',
         fullscreen ? 'bg-black' : 'bg-canvas',
-        immersive && 'fixed inset-0 z-40 pt-safe pb-safe',
+        immersive && 'fixed inset-0 z-[45] pt-safe pr-safe pb-safe pl-safe',
         className,
       )}
     >

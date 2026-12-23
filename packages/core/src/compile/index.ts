@@ -13,7 +13,7 @@
  * Only the public surface lives here because `@reelforge/core` re-exports this module.
  */
 import type { ExportSettings, Project } from '../schema.ts'
-import { buildAudio } from './audio.ts'
+import { buildAudio, type LoudnessPass } from './audio.ts'
 import { CompileError } from './errors.ts'
 import { secs } from './expr.ts'
 import { Graph } from './graph.ts'
@@ -40,7 +40,7 @@ export type {
 export { CompileError } from './errors.ts'
 export { ADJUSTMENT_MAPPING, chromaCurve, lumaCurve, lutyuvFilter } from './adjustments.ts'
 export { AUTO_MOTION, BACKGROUND_BLUR_SIGMA, MATTE_FEATHER_SIGMA, STICKER_BOX } from './visual.ts'
-export { LOUDNESS } from './audio.ts'
+export { LOUDNESS, isLinearLoudness, type LoudnessPass } from './audio.ts'
 
 /** Output size for an export resolution preset (always 9:16, even dimensions). */
 export function exportSize(resolution: ExportSettings['resolution']): {
@@ -175,7 +175,7 @@ export function compileRender(project: Project, ctx: CompileContext): RenderPlan
   }
 }
 
-/** A loudness analysis command: audio-only decode → `loudnorm=print_format=json` → null. */
+/** A loudness analysis command: audio-only decode → measuring filter → null. */
 export interface AnalysisPlan {
   args: string[]
   filterGraph: string
@@ -185,17 +185,19 @@ export interface AnalysisPlan {
 
 /**
  * Compile the fast first pass of a two-pass loudness normalisation: only audio streams are
- * opened (`-vn`), the same mix as the export is built, and `loudnorm` prints its
- * measurement as JSON on stderr (parse it and pass it back as `ctx.loudness`).
+ * opened (`-vn`), the same mix as the export is built, and the measurement is printed on
+ * stderr (parse it and pass it back as `ctx.loudness`): the `ebur128` summary for a `quick`
+ * pass, `loudnorm`'s JSON for a `full` one. Quick is enough when {@link isLinearLoudness}.
  * Returns undefined when the project has no audible audio.
  */
 export function compileLoudnessAnalysis(
   project: Project,
   ctx: CompileContext,
+  pass: LoudnessPass = 'full',
 ): AnalysisPlan | undefined {
   const { fps, window, frames, layout } = prepare(project, ctx)
   const g = new Graph()
-  const audio = buildAudio({ g, ctx, fps, analysis: true }, project, layout, window)
+  const audio = buildAudio({ g, ctx, fps, analysis: pass }, project, layout, window)
   if (g.inputCount === 0) return undefined
   return {
     args: [

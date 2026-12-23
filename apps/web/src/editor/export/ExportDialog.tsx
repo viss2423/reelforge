@@ -9,6 +9,7 @@ import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { watchExport } from '@/exports/watch.ts'
+import { keepAwake, letSleep } from '@/lib/keepAwake.ts'
 import { formatBytes, formatDuration, formatEta } from '@/lib/format.ts'
 import { ProjectName } from '../ProjectName.tsx'
 import { editorStore } from '@/state/editorStore.ts'
@@ -126,6 +127,14 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => saveExportSettings(settings), [settings])
   // While this dialog shows the job, the global "Export ready" toast stays quiet.
   useEffect(() => (open && jobId ? watchExport(jobId) : undefined), [open, jobId])
+  // Keep the screen on while the progress is being watched and moving.
+  const watching = open && job?.status === 'running'
+  const progress = job?.progress
+  useEffect(() => {
+    if (watching) keepAwake('export')
+    else letSleep('export')
+  }, [watching, progress])
+  useEffect(() => () => letSleep('export'), [])
 
   const run = async () => {
     const projectId = editorStore.getState().project?.id

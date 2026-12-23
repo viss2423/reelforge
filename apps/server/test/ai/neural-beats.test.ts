@@ -218,9 +218,15 @@ describe.skipIf(
     )
   }
 
-  it('beats the DSP tracker on loud off-beat hats', { timeout: 120_000 }, async () => {
-    const tr = synthesize(STYLES[6]!, 40, 5)
-    const file = path.join(tmp.dir, 'hats.wav')
+  // The DSP tracker takes this for 87 BPM: every second beat. (It used to be compared on loud
+  // off-beat hats, which it now gets right too: both are held to that below.)
+  it('beats the DSP tracker on fast drum and bass', { timeout: 120_000 }, async () => {
+    const tr = synthesize(
+      STYLES.find((s) => s.name === 'dnb-174')!,
+      40,
+      5,
+    )
+    const file = path.join(tmp.dir, 'dnb.wav')
     await writeWav(file, tr.samples)
     const dsp = await analyzeBeats({ ffmpeg: FFMPEG_BIN, file })
     const neural = await analyzeBeatsNeural({
@@ -236,6 +242,22 @@ describe.skipIf(
       )
     expect(f(neural.beats)).toBeGreaterThan(f(dsp.beats))
   })
+
+  it('finds the beat under loud off-beat hats, as the DSP tracker does', async () => {
+    const tr = synthesize(STYLES[6]!, 40, 5)
+    const file = path.join(tmp.dir, 'hats.wav')
+    await writeWav(file, tr.samples)
+    const o = { ffmpeg: FFMPEG_BIN, file }
+    const dsp = await analyzeBeats(o)
+    const neural = await analyzeBeatsNeural({ ...o, channels: 2, model: model! })
+    for (const r of [dsp, neural])
+      expect(
+        fMeasure(
+          tr.beats,
+          r.beats.map((x) => x / 1e6),
+        ),
+      ).toBeGreaterThan(0.95)
+  }, 120_000)
 
   it(
     'the beats job uses the model, caches downbeats and honours engine: dsp',
