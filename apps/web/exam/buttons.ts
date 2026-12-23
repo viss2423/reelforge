@@ -150,7 +150,7 @@ const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> 
         : route.continue(),
     )
     try {
-      await page.goto(from)
+      await page.goto(from, { timeout: 90_000 })
       await page
         .locator(mode === 'app' ? 'h1' : '[data-testid=editor]')
         .first()

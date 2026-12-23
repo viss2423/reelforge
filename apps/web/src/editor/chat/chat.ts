@@ -301,7 +301,7 @@ const persist = async (deps: ChatDeps, projectId: string, msgs: ChatMessage[]): 
     }
     owed.set(projectId, [...all, ...(owed.get(projectId) ?? [])])
     offReconnect ??= events.onReconnect(() => {
-      for (const id of [...owed.keys()]) void persist(deps, id, [])
+      for (const id of owed.keys()) void persist(deps, id, [])
     })
   }
 }
