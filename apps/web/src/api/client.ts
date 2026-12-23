@@ -96,6 +96,12 @@ export interface RequestOptions<T> {
   /** Give up waiting after this long (a retryable network error). */
   timeoutMs?: number
   headers?: Record<string, string>
+  /**
+   * The request may be given up when the connection it was sent on turns out to be dead
+   * (`renewConnections`). Reads are, and are sent again; a save opts in and is retried by its
+   * caller.
+   */
+  abandon?: boolean
 }
 
 export interface ApiClientOptions {
@@ -110,6 +116,16 @@ export interface ApiClientOptions {
 export const BUILD_HEADER = 'x-reelforge-build'
 
 const EXPORT_RETRIES = 5
+/** A read with no answer at all for this long is given up (then retried by the query client). */
+const READ_ANSWER_MS = 20_000
+/** Requests younger than this when a connection comes back are probably on the new one. */
+const RENEW_AFTER_MS = 1_500
+
+/** After that, requests keep off the dead connection for as long as TCP may take to notice. */
+const AVOID_MS = 120_000
+
+/** Why a request was given up: its connection is dead, a new one works. */
+class DeadConnection extends Error {}
 
 /** A timed transfer of the Connection check. */
 export interface Transfer {
@@ -146,6 +162,8 @@ export class ApiClient {
   onUnauthorized: (() => void) | undefined
   /** Every request's transport outcome: false = no answer at all (status 0), true = any reply. */
   onNetwork: ((ok: boolean) => void) | undefined
+  #avoidUntil = 0
+  readonly #open = new Set<{ at: number; ctl: AbortController }>()
 
   constructor(opts: ApiClientOptions = {}) {
     this.baseUrl = opts.baseUrl ?? ''
@@ -165,6 +183,27 @@ export class ApiClient {
     return `${this.baseUrl}${path}`
   }
 
+  /**
+   * The host answered on a new connection (the event socket reconnected). Requests still
+   * waiting from before went out on the old one, where a phone that changed network would wait
+   * for minutes: reads are sent again, saves fail so that their caller retries. `silent`: the
+   * old connection is known to be dead, whether or not anything waits on it.
+   */
+  renewConnections(silent: boolean, now: number = Date.now()): void {
+    const hanging = [...this.#open].filter((r) => now - r.at > RENEW_AFTER_MS)
+    if (silent || hanging.length) this.#avoidUntil = now + AVOID_MS
+    for (const r of hanging) r.ctl.abort(new DeadConnection())
+  }
+
+  /**
+   * A page can't close the browser's shared HTTP/2 connection, and a request sent again would
+   * wait on the dead one like the first. Browsers keep requests without cookies on a connection
+   * of their own; the token in the header authorizes them all the same.
+   */
+  #credentials(headers: Record<string, string>): RequestCredentials {
+    return 'authorization' in headers && Date.now() < this.#avoidUntil ? 'omit' : 'include'
+  }
+
   async request<T>(method: string, path: string, opts: RequestOptions<T> = {}): Promise<T> {
     const headers: Record<string, string> = {
       accept: 'application/json',
@@ -179,20 +218,45 @@ export class ApiClient {
     Object.assign(headers, opts.headers)
     // A phone that changes network keeps requests waiting on the dead connection for a minute
     // or more unless they are given up here.
-    const timeout = opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs)
-    const signal =
-      timeout && opts.signal ? AbortSignal.any([opts.signal, timeout]) : (timeout ?? opts.signal)
+    const read = method === 'GET'
+    const send = async (again: boolean): Promise<{ res: Response; text: string }> => {
+      const ctl = new AbortController()
+      const entry = { at: Date.now(), ctl }
+      if (read || opts.abandon) this.#open.add(entry)
+      const signals = [ctl.signal]
+      if (opts.signal) signals.push(opts.signal)
+      if (opts.timeoutMs !== undefined) signals.push(AbortSignal.timeout(opts.timeoutMs))
+      // Only until the answer starts: a long list may take its time on a slow link.
+      const silent =
+        read && opts.timeoutMs === undefined
+          ? setTimeout(
+              () => ctl.abort(new DOMException('no answer from the computer', 'TimeoutError')),
+              READ_ANSWER_MS,
+            )
+          : undefined
+      try {
+        const res = await this.fetchImpl()(this.url(path), {
+          method,
+          headers,
+          body: body ?? null,
+          credentials: this.#credentials(headers),
+          signal: signals.length > 1 ? AbortSignal.any(signals) : ctl.signal,
+        })
+        clearTimeout(silent)
+        return { res, text: res.status === 204 ? '' : await res.text() }
+      } catch (err) {
+        if (!(ctl.signal.reason instanceof DeadConnection) || opts.signal?.aborted) throw err
+        if (read && !again) return send(true)
+        throw ctl.signal.reason
+      } finally {
+        clearTimeout(silent)
+        this.#open.delete(entry)
+      }
+    }
     let res: Response
     let text: string
     try {
-      res = await this.fetchImpl()(this.url(path), {
-        method,
-        headers,
-        body: body ?? null,
-        credentials: 'include',
-        signal: signal ?? null,
-      })
-      text = res.status === 204 ? '' : await res.text()
+      ;({ res, text } = await send(false))
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err
       this.onNetwork?.(false)
@@ -304,6 +368,9 @@ export class ApiClient {
         body: { project, expectedRevision, deviceId },
         schema: import.meta.env.DEV && SaveResult,
         signal,
+        // The sync engine keeps the edits and tells a save that did arrive from a conflict.
+        timeoutMs: 30_000,
+        abandon: true,
       })
       return res.revision
     } catch (err) {
@@ -606,6 +673,8 @@ export class ApiClient {
     return this.request('GET', `/api/trends/sounds/preview-info?${soundQuery(sound)}`, {
       schema: import.meta.env.DEV && SoundPreviewInfo,
       signal,
+      // The host may look the song up on the web first.
+      timeoutMs: 60_000,
     })
   }
   /** The official preview audio, streamed through the host (playback only, never stored). */

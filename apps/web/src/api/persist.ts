@@ -6,7 +6,7 @@
  * the live data then replaces them (and is written back, debounced).
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
+import { idbClear, idbGet, idbSet } from '@/lib/idb.ts'
 import { qk } from './queries.ts'
 
 const KEY = 'queries'
@@ -46,12 +46,24 @@ export interface PersistStorage {
 export const idbPersistStorage: PersistStorage = {
   get: () => idbGet<Snapshot>('cache', KEY).catch(() => undefined),
   set: (s) => idbSet('cache', KEY, s).catch(() => undefined),
-  clear: () => idbDelete('cache', KEY).catch(() => undefined),
+  // With the project copies (projectCopy.ts), which live in the same store.
+  clear: () => idbClear('cache').catch(() => undefined),
 }
 
 const persisted = (key: QueryKey): boolean => {
   const k = JSON.stringify(key)
   return PERSISTED_KEYS.some((p) => JSON.stringify(p) === k)
+}
+
+let restoring: Promise<unknown> = Promise.resolve()
+/** Settles when the snapshot of the last visit is in the cache (or there is none). */
+export const cacheRestored = (): Promise<unknown> => restoring
+
+/** Restores, then keeps the snapshot up to date. */
+export const startPersistence = (qc: QueryClient): void => {
+  restoring = restoreQueryCache(qc)
+    .catch(() => 0)
+    .finally(() => persistQueryCache(qc))
 }
 
 /** Put a stored snapshot into an (empty) cache. Never overwrites data fetched meanwhile. */
