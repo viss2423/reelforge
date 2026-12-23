@@ -185,6 +185,7 @@ export {
   contrastRatio,
   freeTextWindows,
   luminance,
+  addTextBeside,
   placeHookText,
   placeText,
   readableTextStyle,
