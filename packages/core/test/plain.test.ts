@@ -214,3 +214,12 @@ describe('what is said of the others', () => {
     expect(planIntents(plan, 'river half a sec and 2 sec for the rest')).toHaveLength(2)
   })
 })
+
+describe('one thing in the place of another', () => {
+  it('leaves the shot when there is nothing to put there', () => {
+    const plan: EditStep[] = [{ do: 'remove', clips: [2] }]
+    expect(planIntents(plan, 'swap the bridge for a castle')).toEqual([])
+    expect(planIntents(plan, 'the bridge has to go')).toHaveLength(1)
+    expect(planIntents(plan, 'swap the first two and drop the bridge for good')).toHaveLength(1)
+  })
+})
