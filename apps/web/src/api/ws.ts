@@ -16,8 +16,8 @@
 import { ServerEvent } from '@reelforge/core'
 import { backoffDelay } from '@/lib/backoff.ts'
 
-/** A socket asked for a sign of life on waking has this long to answer (peak round trip × 10). */
-const PROBE_MS = 2_500
+/** A socket asked for a sign of life on waking has this long to answer (peak round trip × 6). */
+const PROBE_MS = 1_500
 /** Four round trips on a slow relay are about a second; without an answer it is a dead route. */
 const CONNECT_MS = 8_000
 /** A connect older than this when the network changes belongs to the old network. */
@@ -55,7 +55,9 @@ export class EventSocket {
   private readonly listeners = new Map<string, Set<(e: ServerEvent) => void>>()
   private readonly anyListeners = new Set<(e: ServerEvent) => void>()
   private readonly stateListeners = new Set<(s: SocketState) => void>()
-  private readonly reconnectListeners = new Set<() => void>()
+  /** The socket before this one went silent instead of closing: its network is gone. */
+  private wentSilent = false
+  private readonly reconnectListeners = new Set<(silent: boolean) => void>()
   private _state: SocketState = 'idle'
 
   constructor(opts: EventSocketOptions) {
@@ -125,7 +127,7 @@ export class EventSocket {
     return () => this.stateListeners.delete(cb)
   }
 
-  onReconnect(cb: () => void): () => void {
+  onReconnect(cb: (silent: boolean) => void): () => void {
     this.reconnectListeners.add(cb)
     return () => this.reconnectListeners.delete(cb)
   }
@@ -186,7 +188,9 @@ export class EventSocket {
       this.lastMessageAt = Date.now()
       this.setState('open')
       this.startHeartbeat()
-      if (reconnected) for (const l of this.reconnectListeners) l()
+      const silent = this.wentSilent
+      this.wentSilent = false
+      if (reconnected) for (const l of this.reconnectListeners) l(silent)
     }
     ws.onmessage = (msg: MessageEvent) => {
       clearTimeout(this.probeTimer)
@@ -288,6 +292,7 @@ export class EventSocket {
    * half-open TCP connection the close handshake can hang for minutes.
    */
   private recycle(ws: WebSocket): void {
+    this.wentSilent = true
     ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null
     try {
       ws.close(4000, 'heartbeat timeout')

@@ -285,7 +285,7 @@ describe('EventSocket', () => {
     first.open()
     first.message(job)
     win.dispatchEvent(new Event('online'))
-    await vi.advanceTimersByTimeAsync(2_400)
+    await vi.advanceTimersByTimeAsync(1_400)
     expect(FakeWS.instances).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(200)
     expect(first.closed).toMatchObject({ code: 4000 })
@@ -303,7 +303,7 @@ describe('EventSocket', () => {
   })
 
   it('gives up a connect without an answer, and catches up once connected', async () => {
-    const restored = vi.fn<() => void>()
+    const restored = vi.fn<(silent: boolean) => void>()
     create().onReconnect(restored)
     sock.start()
     await vi.advanceTimersByTimeAsync(8_000)
@@ -315,7 +315,7 @@ describe('EventSocket', () => {
     win.dispatchEvent(new Event('online'))
     expect(FakeWS.instances).toHaveLength(3)
     latest().open()
-    expect(restored).toHaveBeenCalledOnce()
+    expect(restored).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it('does not connect a hidden launch until first visible', () => {

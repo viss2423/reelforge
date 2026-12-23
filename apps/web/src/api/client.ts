@@ -186,11 +186,12 @@ export class ApiClient {
   /**
    * The host answered on a new connection (the event socket reconnected). Requests still
    * waiting from before went out on the old one, where a phone that changed network would wait
-   * for minutes: reads are sent again, saves fail so that their caller retries.
+   * for minutes: reads are sent again, saves fail so that their caller retries. `silent`: the
+   * old connection is known to be dead, whether or not anything waits on it.
    */
-  renewConnections(now: number = Date.now()): void {
+  renewConnections(silent: boolean, now: number = Date.now()): void {
     const hanging = [...this.#open].filter((r) => now - r.at > RENEW_AFTER_MS)
-    if (hanging.length) this.#avoidUntil = now + AVOID_MS
+    if (silent || hanging.length) this.#avoidUntil = now + AVOID_MS
     for (const r of hanging) r.ctl.abort(new DeadConnection())
   }
 
