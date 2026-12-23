@@ -286,7 +286,7 @@ describe('Auto edit flow', () => {
   })
 
   it.each<[string, (d: Project) => void]>([
-    ['the order', (d) => void moveClip(d, mainOf(d)[0]!.id, { index: 1 })],
+    ['the order', (d) => moveClip(d, mainOf(d)[0]!.id, { index: 1 })],
     [
       'the colours',
       (d) => {
