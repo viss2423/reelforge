@@ -6,7 +6,9 @@
  */
 import {
   ADJUST_NAMES,
+  ASPECTS,
   EDIT_STYLE_IDS,
+  FONT_KINDS,
   LANGUAGES,
   LOOK_IDS,
   MAX_STEPS,
@@ -60,21 +62,22 @@ remove {clips} | keep {clips}: delete those clips | keep only those clips.
 keep_matching {text: "photos", "videos" or a word in the file names}.
 order {clips: every clip number in the new order} | swap {clips: [a, b]} | move {clips: [n], value: new position} | reverse_order | shuffle | best_first: put the best shot first.
 duplicate {clips} | speed {clips, value: 0.25 to 4, 0.5 = slow motion; videos only} | play_backwards {clips}.
-look {text: ${LOOK_IDS.join(', ')}; value: 1, 2 for a lot, -1 for less}: the mood of the whole reel (colour, pace, transitions).
+look {text: ${LOOK_IDS.join(', ')}; value: 1, 2 for a lot, -1 for less}: the mood of the whole reel: colour, pace, moves, transitions, lettering and song together. For every wish about a mood or a feeling, one look and nothing to imitate it.
 adjust {clips, text: ${ADJUST_NAMES.join(', ')}; value: -100 to 100, 25 = clearly visible}: one picture setting. Warmer is only warmth 25, cooler is only warmth -25, darker is brightness -25.
 black_white {clips} | filter {clips, text: filter name or "none"} | effect {clips, text: effect name or "none"}.
 background {clips, text: "blur", "remove" or "keep"; color}: what is behind the person or subject.
-zoom {clips, text: in, out, left, right or none}: slow movement on the picture.
+zoom {clips, text: in, out, left, right, mix or none}: slow movement on the picture; mix = a different one per clip.
+crop {clips, value: size in %, 130 = closer, 80 = further out}: how close the picture is, without movement | sticker {text: heart, star, fire, arrow, smiley..., clips, place}: a sticker over those clips.
 transition {clips: the clips it leads into, text: none, fade, fadeblack, fadewhite, dissolve, slideleft, slideup, wipeleft, zoomin, whip, flash, glitch, spin, hblur, circleopen; value: seconds}. Hard cuts = none.
 bars {text: "on" or "off"}: cinematic bars | flip {clips}: mirror | fit {clips, text: "whole" or "fill"}.
-add_text {text: the words; clips: shown during these clips ([1] = at the start, [-1] = at the end, "all" = the whole reel), or from and to: seconds; place: top, middle or bottom; color; value: size in %, 100 = normal}: one new text. It replaces a text at the same moment.
-edit_text {match: words of the old text, text: new words} | style_text {match, color, value: size in % (130 = bigger, 75 = smaller, 100 = keep), place: top, middle, bottom, start, end or "keep", from, to}: color "keep" when it stays | remove_text {match: its words, "" = all texts}.
+add_text {text: the words; clips: shown during these clips ([1] = at the start, [-1] = at the end, "all" = the whole reel), or from and to: seconds; place: top, middle or bottom; color; value: size in %, 100 = normal}: one new text. It replaces a text at the same moment. Only when they ask for words.
+edit_text {match: words of the old text, text: new words} | style_text {match, color, value: size in % (130 = bigger, 75 = smaller, 100 = keep), place: top, middle, bottom, start, end or "keep", font: ${FONT_KINDS.join(', ')}, from, to}: color "keep" when it stays, font only when they ask for other lettering | remove_text {match: its words, "" = all texts}.
 captions {color, value: size in %, place}: subtitles of what is said, made automatically (never write them with add_text); "keep" and 100 = normal | captions_off | style_captions {color, value, place, text: style name}: for captions already there | translate {text: language code}.
 music {text: mood (${MusicMood.options.join(', ')}) and/or what to look for; "" when they just want another song}: a new song.
 music_volume {value: 0 to 200 %} | music_start {text: "beginning" or "chorus", or value: second of the song} | music_fade {value: seconds} | music_remove | music_duck {text: "on" or "off"}: lower under speech | beats: cut on the beat of the song.
 clip_volume {clips, value: 0 to 400 %}: the own sound of videos, 0 = mute | clean_voice: remove noise | silences {text: natural, tight or fast}: cut pauses | fillers: cut ums.
 auto_edit {text: style (${EDIT_STYLE_IDS.join(', ')}), value: seconds}: edit the whole reel from the clips: cuts, music, motion, texts. For "edit it for me", "turn these into a reel", "start over with another style", mostly when nothing is edited yet. It sets the length and adds a song by itself; extra wishes (a text, other colours) are steps after it.
-undo {value: how many of the latest changes; or match: words of one earlier message, to take back only that one and keep what came after} | redo | revert: back to the original.
+undo {value: how many of the latest changes; or match: words of one earlier message, to take back only that one and keep what came after} | restore {text: ${ASPECTS.join(', ')}; value: 0 = as before the last change of it, 1 = as at the very start}: only that side of the reel as it was, everything else stays | redo | revert: back to the original.
 
 RULES
 - Do everything that is asked and nothing else. Never touch what they say to leave alone.
@@ -198,8 +201,8 @@ const EXAMPLES = [
   ),
   ex(
     'put the colours back but leave the new song',
-    'Take back only the colour change, keep the song.',
-    [{ do: 'undo', match: 'more vibrant' }],
+    'Only the colours as they were, the song stays.',
+    [{ do: 'restore', text: 'colour', value: 0 }],
     '',
     '',
     ['more vibrant (then: change the song)', 'Saturation +25; Music: new song'],
@@ -273,7 +276,10 @@ const STEP_FORMS = [
   obj('adjust', { clips, text: oneOf(ADJUST_NAMES), value }),
   obj(['filter', 'effect'], { clips, text: words(60) }),
   obj('background', { clips, text: oneOf(['blur', 'remove', 'keep']) }, { color }),
-  obj('zoom', { clips, text: oneOf(['in', 'out', 'left', 'right', 'none']) }),
+  obj('zoom', { clips, text: oneOf(['in', 'out', 'left', 'right', 'mix', 'none']) }),
+  obj('crop', { clips: some, value }),
+  obj('sticker', { text: words(30), clips, place: where }),
+  obj('restore', { text: oneOf(ASPECTS), value }),
   obj('transition', { clips, text: oneOf(['none', ...TransitionType.options]) }, { value }),
   obj(['bars', 'music_duck'], { text: oneOf(['on', 'off']) }),
   obj('fit', { clips, text: oneOf(['whole', 'fill']) }),
@@ -283,7 +289,7 @@ const STEP_FORMS = [
   obj(
     'style_text',
     { match: words(80), color, value, place: whereOrKeep },
-    { from: value, to: value },
+    { font: oneOf(FONT_KINDS), from: value, to: value },
   ),
   obj('remove_text', { match: words(80) }),
   obj(

@@ -262,6 +262,37 @@ const sharesFillTheTotal = (steps: readonly EditStep[], request: string): EditSt
   return total && onlyThese ? [...steps, { do: 'length', value: total, text: 'exact' }] : [...steps]
 }
 
+/** Words that ask for something written on the reel. */
+const ASKS_TEXT =
+  /["“”]|\b(texts?|titles?|words?|writ\w*|captions?|say|says|saying|type|hook|heading|headline|quote|message|name|label|intro|outro|add|put|likh\w*|escrib\w*|schreib\w*|[ée]cri\w*)\b/i
+
+/**
+ * "It's my best friend's birthday, make it fun" planned with a title nobody asked for, in the
+ * place of the one that was there: words are only written or changed when asked.
+ */
+const nothingWrittenUnasked = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const said = request.toLowerCase()
+  const made = (s: EditStep) =>
+    (s.do === 'add_text' || s.do === 'edit_text') &&
+    !said.includes(s.text?.trim().toLowerCase() || '\n')
+  if (!request || ASKS_TEXT.test(request) || steps.every(made)) return [...steps]
+  return steps.filter((s) => !made(s))
+}
+
+const TEXT_BIGGER =
+  /\b(?:text|title|words|writing|font)\b.*\b(?:bigger|larger|big|huge|bada|bade|too (?:small|tiny|little))\b|\b(?:bigger|larger)\b.*\b(?:text|title|words|writing|font)\b/i
+const TEXT_SMALLER =
+  /\b(?:text|title|words|writing|font)\b.*\b(?:smaller|tinier|chhota|chota|too (?:big|large|huge))\b|\bsmaller\b.*\b(?:text|title|words|writing|font)\b/i
+
+/** "The text is too small" planned as a style step at the size it has (100 %). */
+const sizeAsSaid = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const to = TEXT_SMALLER.test(request) ? 72 : TEXT_BIGGER.test(request) ? 135 : 0
+  const right = (v = 100) => (to > 100 ? v > 100 : v < 100)
+  return steps.map((s) =>
+    to && s.do === 'style_text' && !right(s.value) ? { ...s, value: to } : s,
+  )
+}
+
 /** "Keep 2 to 4, 6 seconds, equal lengths": two seconds each. */
 const equalSharesOfTotal = (steps: readonly EditStep[]): EditStep[] => {
   const total = steps.findLast((s) => s.do === 'length')?.value
@@ -320,10 +351,14 @@ export function planIntents(
 ): ChatIntent[] {
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
   fixed = nothingLostUnasked(fixed, request)
+  fixed = sizeAsSaid(nothingWrittenUnasked(fixed, request), request)
   fixed = equalSharesOfTotal(orderKeptUnasked(fixed, request))
   fixed = totalsAreLengths(fixed, request, now.seconds)
   fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
+  // Where the song starts sets its fades anew, so a fade asked for comes after it.
+  const late = (s: EditStep) => s.do === 'music_fade'
+  fixed = [...fixed.filter((s) => !late(s)), ...fixed.filter(late)]
   const all = oneStylePerText(once(fixed)).flatMap(toIntents)
   const fit = all.findLast((i) => i.kind === 'fit')
   return all.filter((i) => i.kind !== 'fit' || i === fit)

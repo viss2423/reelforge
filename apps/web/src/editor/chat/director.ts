@@ -6,10 +6,15 @@
 import {
   clipTargets,
   describeReel,
+  musicBed,
   readSteps,
+  reelLength,
+  textClips,
   transitionOf,
+  type Asset,
   type ChatMessage,
   type EditStep,
+  type PlainReel,
   type Project,
   type StepWorld,
 } from '@reelforge/core'
@@ -63,20 +68,24 @@ const RENUMBERS =
  * What "it" and "the one before it" mean: the one clip the last turn was about. Counted here,
  * because a small model gets the neighbour wrong.
  */
-export const lastClipNote = (messages: readonly ChatMessage[], count: number): string => {
+export const lastClip = (messages: readonly ChatMessage[], count: number): number | undefined => {
   const m = messages.findLast((x) => x.role === 'assistant')
-  if (!m || m.undone || m.error) return ''
+  if (!m || m.undone || m.error) return undefined
   const steps = (m.intents ?? []).flatMap((i) => {
     const step = (i as { kind?: string; step?: EditStep }).step
     return step ? [step] : []
   })
-  if (!steps.length || steps.length !== m.intents?.length) return ''
-  if (steps.some((s) => RENUMBERS.test(s.do))) return ''
+  if (!steps.length || steps.length !== m.intents?.length) return undefined
+  if (steps.some((s) => RENUMBERS.test(s.do))) return undefined
   const about = new Set(steps.flatMap((s) => s.clips ?? []))
-  if (about.size !== 1) return ''
+  if (about.size !== 1) return undefined
   const at = [...about][0]!
   const n = at < 0 ? count + at + 1 : at
-  if (n < 1 || n > count) return ''
+  return n < 1 || n > count ? undefined : n
+}
+export const lastClipNote = (messages: readonly ChatMessage[], count: number): string => {
+  const n = lastClip(messages, count)
+  if (!n) return ''
   return [
     `The last message was about clip ${n}, so "it" is clip ${n}`,
     ...(n > 1 ? [`"the one before it" is clip ${n - 1}`] : []),
@@ -163,6 +172,44 @@ const named = <S extends Section>(packs: Packs | undefined, section: S, name: st
   return best
 }
 
+/** The reel as the plain-request reader needs it (core plain.ts). */
+export const plainReel = (
+  p: Project,
+  assets: Readonly<Record<string, Asset>>,
+  messages: readonly ChatMessage[] = [],
+): PlainReel => {
+  const bed = musicBed(p)
+  const it = lastClip(messages, mainMediaClips(p).length)
+  return {
+    ...(it ? { it } : {}),
+    seconds: reelLength(p) / 1_000_000,
+    clips: mainMediaClips(p).map((c) => {
+      const a = assets[c.assetId]
+      return {
+        type: c.type === 'image' ? ('image' as const) : ('video' as const),
+        seconds: c.duration / 1_000_000,
+        words: [a?.name ?? c.name ?? '', ...(a?.subject?.labels ?? [])]
+          .join(' ')
+          .toLowerCase()
+          .replace(/\.[a-z0-9]{2,5}\b/g, ' ')
+          .split(/[^\p{L}]+/u)
+          // "IMG", "DSC", "copy": what a camera or a phone calls every file.
+          .filter(
+            (w) =>
+              w.length > 2 &&
+              !/^(img|dsc|dcim|pxl|vid|mov|copy|image|photo|video|whatsapp|screenshot|edited)$/.test(
+                w,
+              ),
+          ),
+      }
+    }),
+    texts: textClips(p).map((t) => t.text),
+    music: !!bed,
+    ...(bed ? { musicVolume: bed.audio.volume } : {}),
+    captions: !!p.captions?.words.length,
+  }
+}
+
 /** What the steps of one turn need: the clips as they are now and the packs by name. */
 export const stepWorld = (
   p: Project,
@@ -180,6 +227,10 @@ export const stepWorld = (
     filter: ref('filters'),
     effect: ref('effects'),
     transition: (name) => transitionOf(name) ?? named(packs, 'transitions', name)?.item.type,
+    sticker: (name) => {
+      const c = named(packs, 'stickers', name)
+      return c ? { ref: c.ref, name: c.item.name } : undefined
+    },
     captionStyle: (d, name) => {
       const c = named(packs, 'captionStyles', name)
       if (!c) return undefined
