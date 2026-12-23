@@ -100,7 +100,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     <div ref={boxRef} className={cn('relative grid min-h-0 min-w-0 place-items-center', className)}>
       {/* The overlay sits outside the clipped box so handles stay grabbable past the edges. */}
       <div className="relative" style={{ width: css.width, height: css.height }}>
-        <div className="relative size-full overflow-hidden rounded-sm bg-preview ring-1 ring-line">
+        <div className="relative size-full overflow-hidden rounded-lg bg-preview lg:rounded-sm lg:ring-1 lg:ring-line">
           <canvas
             ref={canvasRef}
             width={1}
@@ -158,7 +158,7 @@ function EmptyStage() {
   )
   return (
     <div
-      className="@container/picture absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 rounded-sm bg-surface-2 text-center"
+      className="@container/picture absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 rounded-lg bg-surface-2 text-center"
       data-testid="empty-stage"
     >
       <div

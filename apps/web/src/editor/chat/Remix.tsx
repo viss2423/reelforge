@@ -46,11 +46,12 @@ export function RemixButton({
         variant="tonal"
         aria-haspopup="dialog"
         icon={<SlidersHorizontal size={15} aria-hidden />}
-        className="shrink-0 max-md:min-h-11"
+        aria-label="Remix"
+        className={cn('shrink-0', compact && 'max-[429px]:px-2')}
         data-testid={compact ? 'autoedit-remix' : 'autoedit-remix-panel'}
         onClick={() => setOpen(true)}
       >
-        Remix
+        <span className={cn(compact && 'max-[429px]:hidden')}>Remix</span>
       </Button>
       {open && <RemixSheet session={session} choices={choices} onClose={() => setOpen(false)} />}
     </>

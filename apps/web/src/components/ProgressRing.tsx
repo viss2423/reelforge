@@ -63,7 +63,7 @@ export function ProgressRing({
         />
       </svg>
       {showLabel && pct !== undefined && size >= 36 && (
-        <span className="absolute text-[10px] font-semibold tabular-nums">{pct}%</span>
+        <span className="absolute text-xs font-semibold tabular-nums">{pct}%</span>
       )}
     </span>
   )

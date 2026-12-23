@@ -505,7 +505,7 @@ export function ChoiceTiles<T extends string>({
               {o.label}
             </span>
             {o.meta !== undefined && (
-              <span className="max-w-full truncate text-[11px] text-muted tabular-nums">
+              <span className="max-w-full truncate text-xs text-muted tabular-nums">
                 {o.meta}
               </span>
             )}

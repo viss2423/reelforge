@@ -139,7 +139,7 @@ function RowLabel({
     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted" title={label}>
       <Icon size={small ? 11 : 14} className="shrink-0" aria-hidden />
       {expanded && (
-        <span className={cn('truncate', small ? 'text-[10px]' : 'text-xs')}>{label}</span>
+        <span className={cn('truncate', small ? 'text-xs' : 'text-xs')}>{label}</span>
       )}
     </span>
   )
@@ -419,7 +419,7 @@ function Timecode() {
     <span
       ref={ref}
       data-testid="timeline-timecode"
-      className="pl-1.5 font-mono text-[11px] font-medium text-fg tabular-nums"
+      className="pl-1.5 font-mono text-xs font-medium text-fg tabular-nums"
       aria-label="Playhead time"
     />
   )

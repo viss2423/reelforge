@@ -9,13 +9,14 @@
  * is the one whose panel is open. Desktop has room for every tool: primary ones first, the
  * rest after a hairline.
  */
-import { Check, ChevronLeft } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Check, ChevronLeft, ChevronRight, ChevronsLeft } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/cn.ts'
 import { useKeyboardOpen } from '@/lib/keyboard.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { locateClip, useActivePanel, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { useAnyAiRunning } from './ai/tasks.ts'
+import { PHONE } from '../layout.ts'
 import { DockPanel } from './DockPanel.tsx'
 import { isClipPanel, ROOT_PANEL } from './panelIds.ts'
 import { SheetHeaderSlot } from './ui.tsx'
@@ -108,14 +109,14 @@ function ToolButton({
       aria-pressed={tool.panel || tool.pressed ? pressed : undefined}
       data-tool={tool.id}
       className={cn(
-        'group relative flex h-16 w-[4.25rem] shrink-0 flex-col items-center justify-center gap-1 px-0.5 text-label font-medium transition-colors duration-150',
+        'group relative flex h-13 w-[var(--rf-tool,4.25rem)] shrink-0 snap-start flex-col items-center justify-center gap-0.5 text-label font-medium transition-colors duration-150',
         pressed ? 'text-fg' : 'text-muted hover:text-fg',
       )}
     >
       <span
         aria-hidden
         className={cn(
-          'grid h-8 w-12 place-items-center rounded-md transition-colors duration-150',
+          'grid h-7 w-12 place-items-center rounded-md transition-colors duration-150',
           pressed ? 'bg-accent text-accent-fg' : 'group-active:bg-surface-2',
         )}
       >
@@ -124,7 +125,7 @@ function ToolButton({
       <span className="max-w-full truncate">{tool.label}</span>
       {busy && (
         <span
-          className="absolute top-2 right-3 size-2 rounded-full bg-accent ring-2 ring-surface"
+          className="absolute top-1 right-3 size-2 rounded-full bg-accent ring-2 ring-surface"
           aria-label="Working"
         />
       )}
@@ -132,8 +133,8 @@ function ToolButton({
   )
 }
 
-function Divider({ tall }: { tall?: boolean }) {
-  return <span aria-hidden className={cn('mx-1 w-px shrink-0 bg-line', tall ? 'h-8' : 'h-5')} />
+function Divider() {
+  return <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
 }
 
 function DoneButton({ compact }: { compact: boolean }) {
@@ -148,7 +149,7 @@ function DoneButton({ compact }: { compact: boolean }) {
       }}
       className={cn(
         'group grid shrink-0 place-items-center text-fg transition-colors duration-100',
-        compact ? 'size-9 rounded-lg hover:bg-surface-2' : 'h-16 w-14',
+        compact ? 'size-9 rounded-lg hover:bg-surface-2' : 'h-13 w-12',
       )}
     >
       {compact ? (
@@ -196,23 +197,93 @@ function ToolBar({ compact }: { compact: boolean }) {
   // Phones: one horizontally scrolling rail of every tool; a selected clip swaps in its own
   // tools with "‹" (Done) pinned at the left.
   return (
-    <div className="flex h-16 items-stretch border-t border-line" role="toolbar" aria-label="Tools">
-      {hasSelection && <DoneButton compact={false} />}
-      <div className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto px-1">
-        {dock.primary.map((t) => button(t))}
-        {dock.more.map((g) => (
-          <span key={g.title} role="group" aria-label={g.title} className="contents">
-            {hasSelection && <Divider tall />}
-            {g.tools.map((t) => button(t))}
-          </span>
-        ))}
+    <Rail
+      key={hasSelection ? 'clip' : 'root'}
+      leading={hasSelection && <DoneButton compact={false} />}
+      count={dock.primary.length + rest.length}
+    >
+      {dock.primary.map((t) => button(t))}
+      {dock.more.map((g) => (
+        <span key={g.title} role="group" aria-label={g.title} className="contents">
+          {g.tools.map((t) => button(t))}
+        </span>
+      ))}
+    </Rail>
+  )
+}
+
+/** Narrowest tool that still shows its whole label (px). */
+const TOOL_MIN_PX = 66
+
+/**
+ * The phone's tool rail: as many whole tools as fit, never half of one, and an arrow at the
+ * end that goes through the rest (it scrolls and snaps by whole tools too).
+ */
+function Rail({
+  leading,
+  count,
+  children,
+}: {
+  leading: ReactNode
+  count: number
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState<'none' | 'next' | 'back'>('none')
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const w = el.clientWidth
+      if (!w) return
+      const fit = Math.min(count, Math.max(1, Math.floor(w / TOOL_MIN_PX)))
+      el.style.setProperty('--rf-tool', `${w / fit}px`)
+      const hidden = el.scrollWidth - w
+      setMore(hidden < 2 ? 'none' : el.scrollLeft > hidden - 2 ? 'back' : 'next')
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    el.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      ro.disconnect()
+      el.removeEventListener('scroll', measure)
+    }
+  }, [count])
+  const page = () => {
+    const el = ref.current
+    if (!el) return
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollTo({
+      left: more === 'back' ? 0 : el.scrollLeft + el.clientWidth,
+      behavior: still ? 'instant' : 'smooth',
+    })
+  }
+  return (
+    <div className="flex h-13 items-stretch border-t border-line" role="toolbar" aria-label="Tools">
+      {leading}
+      <div
+        ref={ref}
+        className="no-scrollbar flex min-w-0 flex-1 snap-x snap-mandatory items-center overflow-x-auto"
+      >
+        {children}
       </div>
+      {more !== 'none' && (
+        <button
+          type="button"
+          aria-label={more === 'next' ? 'More tools' : 'First tools'}
+          title={more === 'next' ? 'More tools' : 'First tools'}
+          onClick={page}
+          className="grid w-11 shrink-0 place-items-center text-muted hover:text-fg"
+        >
+          {more === 'next' ? <ChevronRight size={20} /> : <ChevronsLeft size={20} />}
+        </button>
+      )}
     </div>
   )
 }
 
 /** The open panel, docked between the preview and the tool rail (phones). */
-export function DockedPanel({ panel }: { panel: string }) {
+export function DockedPanel({ panel, rows = 0 }: { panel: string; rows?: number }) {
   const def = panelDef(panel)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   if (!def) return null
@@ -220,6 +291,7 @@ export function DockedPanel({ panel }: { panel: string }) {
   return (
     <DockPanel
       title={def.title}
+      rows={rows}
       snapPoints={def.snap}
       fit={!def.fill}
       fill={def.fill}
@@ -245,7 +317,7 @@ export function ToolPanels({ variant }: ToolPanelsProps) {
   const rail = !(open && panel === ROOT_PANEL.chat) && !keyboard
   return (
     <>
-      {open && <DockedPanel key={panel} panel={panel!} />}
+      {open && <DockedPanel key={panel} panel={panel!} rows={rail ? PHONE.rail : 0} />}
       {rail && <ToolBar compact={false} />}
     </>
   )
