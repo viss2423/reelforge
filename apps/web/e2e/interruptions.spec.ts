@@ -156,7 +156,9 @@ test('several items of the media sheet are added together, and back closes the s
     await expect(sheet).toBeVisible()
   }
   await openMedia()
-  const files = await photos(page, 3, 'several')
+  // The library is shared by every reel on the host.
+  const tag = `several-${randomUUID().slice(0, 8)}`
+  const files = await photos(page, 3, tag)
   await page.getByTestId('library-upload').setInputFiles(files)
   // Back closes the sheet, not the reel.
   await page.goBack()
@@ -164,7 +166,7 @@ test('several items of the media sheet are added together, and back closes the s
   await expect(page.getByTestId('editor')).toBeVisible()
 
   await openMedia()
-  const tile = (n: number) => sheet.locator(`[aria-label*="several-${n}.jpg"][data-ready=true]`)
+  const tile = (n: number) => sheet.locator(`[aria-label*="${tag}-${n}.jpg"][data-ready=true]`)
   for (const n of [1, 2, 3]) await expect(tile(n)).toBeVisible({ timeout: 30_000 })
   await page.getByTestId('library-select').click()
   for (const n of [3, 1, 2]) await tile(n).click()
