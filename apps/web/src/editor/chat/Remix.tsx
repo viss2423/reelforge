@@ -45,9 +45,15 @@ export function RemixButton({
         size="sm"
         variant="tonal"
         aria-haspopup="dialog"
-        icon={<SlidersHorizontal size={15} aria-hidden />}
+        icon={
+          <SlidersHorizontal
+            size={15}
+            aria-hidden
+            className={cn(compact && 'min-[430px]:max-md:hidden')}
+          />
+        }
         aria-label="Remix"
-        className={cn('shrink-0', compact && 'max-[429px]:px-2')}
+        className="shrink-0 max-[429px]:min-w-11"
         data-testid={compact ? 'autoedit-remix' : 'autoedit-remix-panel'}
         onClick={() => setOpen(true)}
       >

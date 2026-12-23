@@ -37,7 +37,7 @@ export const stageActionsSlot = {
  * 45 %. The rows below are the fixed heights (px) those sums use; the same numbers are the
  * Tailwind classes h-11 (header, transport) and h-13 (tool rail).
  */
-export const PHONE = { header: 44, transport: 44, stage: 8, rail: 52 } as const
+export const PHONE = { header: 44, transport: 44, stage: 12, rail: 52 } as const
 /** Height of a 9:16 picture as a fraction of the screen's width. */
 const pictureHeight = (share: number): number => (share * 16) / 9
 const FREE = pictureHeight(0.605)
@@ -53,17 +53,24 @@ const inset = (side: 'top' | 'bottom'): number =>
         getComputedStyle(document.documentElement).getPropertyValue(`--rf-safe-${side}`),
       ) || 0
 
-/** The two heights a docked panel can take in a window `vw` × `vh`: at rest, pulled up. */
+/**
+ * The heights a docked panel can take in a window `vw` × `vh`: at rest, pulled up, and (phone
+ * on its side) next to the picture.
+ */
 export const dockRoom = (
   vw: number,
   vh: number,
   /** Other rows on screen (the tool rail, the shots). */
   rows: number,
   safe = { top: inset('top'), bottom: inset('bottom') },
-): { rest: number; tall: number } => {
+): { rest: number; tall: number; beside: number } => {
   const bars = Math.max(0, safe.top - 6) + Math.max(0, safe.bottom - 10)
   const left = vh - bars - PHONE.header - PHONE.transport - PHONE.stage - rows
-  return { rest: Math.floor(left - DOCKED * vw), tall: Math.floor(left - LEAST_PICTURE) }
+  return {
+    rest: Math.floor(left - DOCKED * vw),
+    tall: Math.floor(left - LEAST_PICTURE),
+    beside: vh - bars - PHONE.header - rows,
+  }
 }
 
 /** CSS height of the timeline: what its rows need, less when the picture needs it more. */

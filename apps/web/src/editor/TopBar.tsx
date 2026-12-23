@@ -73,7 +73,7 @@ function ModeSwitch() {
         editorStore.getState().setActiveTool(null)
         setEditorMode(m)
       }}
-      className="w-24 shrink-0 min-[430px]:w-28"
+      className="w-24 shrink-0 sm:w-28"
     />
   )
 }
@@ -235,7 +235,7 @@ export function TopBar() {
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 sm:border-b sm:border-line sm:bg-surface lg:h-14 lg:pr-4">
+    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 [@media(min-width:640px)_and_(min-height:541px)]:border-b [@media(min-width:640px)_and_(min-height:541px)]:border-line [@media(min-width:640px)_and_(min-height:541px)]:bg-surface lg:h-14 lg:pr-4">
       <IconButton
         label="Back to projects"
         icon={<ChevronLeft size={24} strokeWidth={1.75} />}
@@ -246,7 +246,7 @@ export function TopBar() {
         }}
       />
       <ModeSwitch />
-      <div className="flex min-w-0 flex-1 items-center gap-1 sm:ml-2 sm:border-l sm:border-line sm:pl-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:justify-end max-sm:overflow-hidden sm:ml-2 sm:border-l sm:border-line sm:pl-2">
         <span className="contents max-sm:hidden">
           <ProjectName />
         </span>

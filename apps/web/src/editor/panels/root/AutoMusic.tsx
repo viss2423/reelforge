@@ -101,7 +101,7 @@ export function TrackRow({
         <TrackDownload track={track} disabled={busy} />
         <Button
           size="sm"
-          className="min-h-10"
+          className="min-h-11"
           variant="secondary"
           icon={addLabel === 'Add' ? <Plus size={14} /> : undefined}
           loading={busy}
@@ -191,7 +191,7 @@ export function AutoMusicSection() {
         <Button
           variant="primary"
           size="sm"
-          className="min-h-10 shrink-0"
+          className="min-h-11 shrink-0"
           loading={status !== undefined}
           onClick={() => void run()}
           data-testid="auto-music"

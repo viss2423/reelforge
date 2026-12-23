@@ -118,9 +118,10 @@ function AiLayout({ desktop }: { desktop: boolean }) {
     >
       <div
         className={cn(
-          'flex min-h-0 min-w-0 flex-1 flex-col bg-canvas short-wide:pb-safe',
+          'relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas short-wide:pb-safe',
           // Short windows (a Safari tab): an open panel needs the shots' row more.
-          open && '[@media(max-height:800px)]:[&>[data-testid=shot-strip]]:hidden',
+          open &&
+            '[@media(max-height:800px)_and_(max-width:429px)]:[&>[data-testid=shot-strip]]:hidden',
         )}
       >
         <PreviewArea className="min-h-0 flex-1" />
