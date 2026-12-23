@@ -20,6 +20,7 @@ import { computeEmphasis } from './emphasis.ts'
 import { computeHighlights } from './highlights.ts'
 import { isSpeechSource, type SourceInput } from './segments.ts'
 import { LlmUnavailableError, type LlmPort } from './types.ts'
+import { subjectLocator } from './momentFocus.ts'
 import { sceneSamples } from './sceneSamples.ts'
 import { assetVisualStats } from './visual.ts'
 
@@ -178,6 +179,10 @@ export const createLlmJobs = (
             () => [],
           )
         },
+        ...subjectLocator(
+          ctx,
+          sources.map((s) => s.assetId),
+        ),
         target: o.target,
         ...(o.vibe ? { vibe: o.vibe } : {}),
         ...(o.topic ? { topic: o.topic } : {}),

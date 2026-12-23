@@ -22,6 +22,7 @@ import {
   type AudioClip,
   type CaptionStyle,
   type FilterRef,
+  type Keyframe,
   type MediaClip,
   type Origin,
   type Project,
@@ -40,7 +41,7 @@ import { syncToBeats, type BeatSyncOptions } from './beats.ts'
 import { EDIT_STYLES, editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
 import { clone, OpError } from './errors.ts'
 import { insertMediaClip } from './insert.ts'
-import { movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
+import { coverSize, movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
 import {
   TEXT_ROLES,
   capHeight,
@@ -91,6 +92,8 @@ export interface AutoEditMoment {
   role?: 'hook' | 'value' | 'payoff'
   /** Ranker score (higher = stronger); the strongest later moment gets the hero hold. */
   score?: number
+  /** What this part of a video is about, for framing (a photo has its own analysis). */
+  focus?: Focus
 }
 
 /** Style-driven, seeded editing decisions (see the module docs). */
@@ -270,7 +273,13 @@ const carryOver = (from: MediaClip, to: MediaClip): void => {
   // Keyframed transforms (e.g. a reframe path) are tied to the old source window.
   const t = from.transform
   const animated = [t.x, t.y, t.scale, t.rotation, t.opacity].some((a) => a.keyframes.length > 0)
-  if (!animated) to.transform = clone(t)
+  if (animated) return
+  to.transform = clone(t)
+  // So is the framing an earlier run chose for the moment it showed.
+  if (from.motionOrigin?.by === 'autoedit' && t.scale.value === 1) {
+    to.transform.x.value = 540
+    to.transform.y.value = 960
+  }
 }
 
 /**
@@ -599,9 +608,13 @@ export function assembleAutoEdit(
       drop,
       generated,
       !!template,
+      momentOf,
+      !!musicClip,
+      sourceEnds(mediaMain(), assets, min),
     )
     if (creative.wrapOpening && !speech) wrapOpening(p, grid)
-    if (!template) addHits(p, style, creative.effects ?? {}, hero, drop)
+    if (!template || style.dropHit)
+      addHits(p, style, creative.effects ?? {}, hero, creative.revealAt ? hero : drop)
   }
 
   // 8. Text: hook over the opening (replacing an earlier hook), lines, ending. What the
@@ -872,7 +885,7 @@ type Slots = NonNullable<AutoEditCreative['template']>['slots']
 
 /** Keep the opener and payoff when compressing a template. For a longer reel
  * repeat its middle rhythm, never the media, and keep the final hold for last. */
-function adaptSlots(input: Slots, count: number): Slots {
+export function adaptSlots<T extends { duration: Us }>(input: readonly T[], count: number): T[] {
   const slots = input.filter((s) => s.duration > 0)
   const last = slots.length - 1
   return Array.from({ length: count }, (_, i) => {
@@ -892,13 +905,16 @@ function revealWeights(slots: Slots, grid: MusicGrid, target: Us, at?: number): 
   const lead = sum(weights.slice(0, at)),
     tail = sum(weights.slice(at))
   const goal = (target * lead) / (lead + tail)
+  const floor = Math.min(240_000, (0.9 * target) / slots.length)
   let hit = goal,
     best = 0.1
   for (let i = 2; i < grid.times.length; i++) {
     const t = grid.times[i]!
     if (t < target * 0.28 || t > target * 0.8) continue
+    // A rise so early that the shots before it would strobe is not worth hitting.
+    if (t / at < floor) continue
     const delta = grid.energy[i]! - (grid.energy[i - 1]! + grid.energy[i - 2]!) / 2
-    const score = delta + (grid.bars.has(i) ? 0.08 : 0) - (0.3 * Math.abs(t - goal)) / target
+    const score = delta + (grid.bars.has(i) ? 0.08 : 0) - (0.8 * Math.abs(t - goal)) / target
     if (score > best) {
       best = score
       hit = t
@@ -990,6 +1006,8 @@ function planCreative(
       if (k > 0) {
         if (piece.type === 'video') piece.in = c.in + Math.round((a - shot.start) * c.speed)
         punched.push(piece)
+        const moment = momentOf.get(c)
+        if (moment) momentOf.set(piece, moment)
       }
       out.push(piece)
     })
@@ -1079,7 +1097,8 @@ function placeTransitions(
       rise = mean(after) - mean(before)
       if (Math.abs(rise) >= 0.2) score += 2
     } else if (speech) score += 1
-    if (slots) {
+    // Fast and sliding styles mark the music's own turns, whatever the format asks for.
+    if (slots && (style.transitions.feel === 'soft' || montage)) {
       const hint = slots[k]?.transitionIn
       const before = layout[k - 1]!.clip
       // A slot is permission for a transition, never a demand. Preserve the first
@@ -1114,7 +1133,7 @@ function placeTransitions(
   }
   const max = Math.min(
     style.transitions.max,
-    slots
+    slots && style.transitions.feel === 'soft'
       ? Math.floor(layout.length / 4)
       : Math.floor((layout.length - 1) / style.transitions.every),
     speech ? 1 : Infinity,
@@ -1148,7 +1167,7 @@ function placeTransitions(
       continue
     }
     const hint = slots?.[c.k]?.transitionIn
-    if (hint) {
+    if (hint && (style.transitions.feel === 'soft' || montage)) {
       types.set(
         c.k,
         style.id !== 'natural' &&
@@ -1179,7 +1198,9 @@ function placeTransitions(
     if (!type) return 0
     const d = Math.min(
       paired ? 750_000 : montage === 'travel' ? 450_000 : style.transitions.duration,
-      slots?.[k]?.transitionIn?.duration ?? Infinity,
+      style.transitions.feel === 'soft' || montage
+        ? (slots?.[k]?.transitionIn?.duration ?? Infinity)
+        : Infinity,
       0.45 * shots[k - 1]!,
       0.45 * shots[k]!,
       grid.beat * 2,
@@ -1239,6 +1260,47 @@ const styleAccepts = (style: EditStyle, t: TransitionType): boolean =>
 
 /* ------------------------------------------------------------------ motion + effects */
 
+/** Pushes and pans in turn, so neighbouring shots never repeat the same camera move. */
+const directedMove = (
+  suited: readonly PhotoMove[],
+  roomy: boolean,
+  along: PhotoMove | undefined,
+  prev: PhotoMove | undefined,
+  prev2: PhotoMove | undefined,
+  lastPan: PhotoMove | undefined,
+  lastZoom: PhotoMove | undefined,
+): PhotoMove => {
+  const pans = suited.filter((m) => m !== 'in' && m !== 'out')
+  // Neighbouring pans carry on the same way; after a push the camera may turn round.
+  const pan = (from: readonly PhotoMove[]): PhotoMove | undefined =>
+    lastPan && from.includes(lastPan)
+      ? prev === lastPan
+        ? lastPan
+        : (from.find((m) => m !== lastPan) ?? lastPan)
+      : from[0]
+  // The canvas cannot hold the subject: travel along it instead of cropping an end off.
+  // Two in a row are a move, a third is a conveyor belt.
+  if (along && !(prev === along && prev2 === along)) return along
+  const next = roomy && (prev === 'in' || prev === 'out') ? pan(pans) : undefined
+  return next ?? (lastZoom === 'in' ? 'out' : 'in')
+}
+
+/**
+ * Footage plays fast into the shot, then slows onto a beat. The mean speed stays 1, so the
+ * shot uses the source it was planned with.
+ */
+const rampOnto = (duration: Us, beatAt: Us): Keyframe[] => {
+  const slow = 0.65
+  const b = beatAt / duration
+  const fast = (0.99 - slow * (1.075 - b)) / (b - 0.075)
+  const key = (t: number, value: number): Keyframe => ({
+    t: Math.round(t * duration),
+    value: Math.round(value * 1000) / 1000,
+    easing: 'linear',
+  })
+  return [key(0, fast), key(b - 0.15, fast), key(b, slow), key(1, slow)]
+}
+
 function moveShots(
   p: Project,
   grid: MusicGrid,
@@ -1251,10 +1313,16 @@ function moveShots(
   drop: MediaClip | undefined,
   generated: Origin,
   template: boolean,
+  momentOf: ReadonlyMap<MediaClip, AutoEditMoment>,
+  music: boolean,
+  limits: ReadonlyMap<string, Us>,
 ): void {
+  const lively = style.motion.punch >= 0.35
   const layout = mainTrackLayout(p)
   let prev: PhotoMove | undefined
   let prev2: PhotoMove | undefined
+  let lastPan: PhotoMove | undefined
+  let lastZoom: PhotoMove | undefined
   const bars = [...grid.bars].map((i) => grid.times[i]!)
   for (const e of layout) {
     const c = e.clip
@@ -1265,11 +1333,13 @@ function moveShots(
     )
     const travel = Math.min(320, style.motion.panRate * secs)
     // A downbeat inside the shot (not at its edges) for an occasional punch-in.
-    const inner = bars.filter(
-      (t) => t - e.start > c.duration * 0.3 && e.end - t > c.duration * 0.25,
-    )
+    const inside = (t: Us): boolean =>
+      t - e.start > c.duration * 0.3 && e.end - t > c.duration * 0.25
+    const inner = bars.filter(inside)
+    // Lively styles punch on any beat of a longer shot in a template's fixed rhythm.
+    if (template && lively && !inner.length && secs >= 1) inner.push(...grid.times.filter(inside))
     const punchAt =
-      !template &&
+      (!template || lively) &&
       inner.length &&
       style.motion.punch > 0 &&
       (c === drop || rng.chance(style.motion.punch))
@@ -1278,7 +1348,48 @@ function moveShots(
     if (c.type === 'video') {
       // Videos keep their own motion; energetic edits punch in on a downbeat.
       const t = c.transform
-      if (punchAt !== undefined && !t.scale.keyframes.length && !t.x.keyframes.length) {
+      const seen = momentOf.get(c)?.focus
+      const asset = assets[c.assetId]
+      const plain =
+        c.fit === 'cover' &&
+        ![t.x, t.y, t.scale].some((a) => a.keyframes.length) &&
+        t.x.value === 540 &&
+        t.y.value === 960 &&
+        t.scale.value === 1 &&
+        !Object.values(c.crop).some(Boolean)
+      if (seen && plain) {
+        const at = photoMotion({
+          move: 'still',
+          lockFocus: true,
+          duration: c.duration,
+          ...(asset?.width ? { width: asset.width } : {}),
+          ...(asset?.height ? { height: asset.height } : {}),
+          focus: seen,
+          zoom: 0,
+          travel: 0,
+          easing: 'linear',
+        })
+        t.x.value = at.x[0]!.value
+        t.y.value = at.y[0]!.value
+        c.motionOrigin = clone(generated)
+      }
+      // One ramp per reel, on the shot the music lifts.
+      const beatAt = grid.times.find(
+        (x) => x - e.start >= c.duration * 0.38 && x - e.start <= c.duration * 0.62,
+      )
+      const ramped =
+        music &&
+        !grid.synthetic &&
+        style.transitions.feel !== 'soft' &&
+        c === (template && hero ? hero : drop) &&
+        c.duration >= 1.2 * SEC &&
+        c.speed === 1 &&
+        !c.reverse &&
+        !c.speedRamp.length &&
+        beatAt !== undefined &&
+        c.in + c.duration <= (limits.get(c.id) ?? Infinity)
+      if (ramped) c.speedRamp = rampOnto(c.duration, beatAt - e.start)
+      if (!ramped && punchAt !== undefined && !t.scale.keyframes.length && !t.x.keyframes.length) {
         const s = t.scale.value
         t.scale.keyframes = [
           { t: 0, value: s, easing: 'linear' },
@@ -1305,15 +1416,29 @@ function moveShots(
       // through a push, settle at a dissolve and avoid pans when a face fills the frame.
       const suited = movesFor(asset?.width, asset?.height, f)
       const drift = suited.find((m) => m !== 'in' && m !== 'out')
+      const size = coverSize(asset?.width, asset?.height)
+      const wide = (f?.box?.w ?? 0) * size.w > 1080 * 1.05
       if (
-        c.duration < 550_000 ||
-        c.transitionIn ||
+        c.duration < (lively ? 280_000 : 550_000) ||
+        (c.transitionIn && !lively) ||
         (f?.box && (f.box.w >= 0.95 || f.box.h >= 0.95))
       )
         move = 'still'
       else if (c.fit === 'cover' && !f && drift && c !== hero) {
         move = prev && suited.includes(prev) && prev !== 'in' && prev !== 'out' ? prev : drift
-      } else move = 'in'
+      } else if (c.fit !== 'cover' || c.duration < (wide ? 500_000 : 800_000))
+        move = lastZoom === 'in' ? 'out' : 'in'
+      else
+        move = directedMove(
+          suited,
+          size.w > 1080 * 1.15 && c !== hero,
+          // Ends on the side the subject's focus is on, never on its tail.
+          wide && f?.box ? (f.x >= f.box.x + f.box.w / 2 ? 'right' : 'left') : undefined,
+          prev,
+          prev2,
+          lastPan,
+          lastZoom,
+        )
     } else if (punched.has(c) || (style.id === 'natural' && c.duration < 900_000)) move = 'still'
     else if (style.id === 'natural') {
       // Keep the eye travelling in one direction. Separate opposite pushes and pans
@@ -1347,6 +1472,7 @@ function moveShots(
       let x = rng.next() * allowed.reduce((a, _, k) => a + (weights[k] ?? 0.05), 0)
       move = allowed.find((_, k) => (x -= weights[k] ?? 0.05) < 0) ?? allowed[0] ?? 'still'
     }
+    const calmZoom = style.id === 'natural' || style.id === 'minimal' ? 0.09 : 0.12
     const motion = photoMotion({
       move,
       lockFocus: template || style.id === 'natural',
@@ -1354,9 +1480,14 @@ function moveShots(
       ...(asset?.width ? { width: asset.width } : {}),
       ...(asset?.height ? { height: asset.height } : {}),
       ...(f ? { focus: f } : {}),
-      zoom: template ? Math.min(zoom, secs * 0.035, 0.08) : c === hero ? zoom * 0.8 : zoom,
-      travel: template ? Math.min(travel, secs * 38, style.id === 'natural' ? 42 : 80) : travel,
-      easing: template ? 'linear' : style.motion.easing,
+      zoom: template
+        ? // Enough to see on a phone, less in the calm styles.
+          Math.max(lively ? zoom : 0, Math.min(calmZoom, Math.max(0.035, secs * 0.045)))
+        : c === hero
+          ? zoom * 0.8
+          : zoom,
+      travel: template && !lively ? Math.min(Math.max(travel, secs * 70), 150) : travel,
+      easing: template && !lively ? 'linear' : style.motion.easing,
       // The second half of a punch-in double cut starts tighter.
       ...(punched.has(c) ? { base: 1 + Math.max(0.12, zoom) } : {}),
       ...(punchAt !== undefined && move !== 'still' && c.fit === 'cover' ? { punchAt } : {}),
@@ -1376,6 +1507,8 @@ function moveShots(
     c.motionOrigin = clone(generated)
     prev2 = prev
     prev = move
+    if (move === 'in' || move === 'out') lastZoom = move
+    else if (move !== 'still') lastPan = move
   }
 }
 
@@ -1399,7 +1532,8 @@ function addHits(
     const e = layout.find((x) => x.clip === drop)
     if (e) {
       const at = Math.round(e.overlap / 2)
-      if (refs.flash) fx(drop, refs.flash, at, 220_000, 0.8)
+      // Bright enough to feel, never a blank white frame.
+      if (refs.flash) fx(drop, refs.flash, at, 220_000, 0.35)
       if (refs.shake) fx(drop, refs.shake, at, 450_000, 0.6)
     }
   }

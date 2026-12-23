@@ -3,7 +3,7 @@
  * malformed result becomes a clear error instead of a crash deep inside an op. Shapes match
  * the server's AI handlers (apps/server/src/ai).
  */
-import { Asset, type Range, type Us, type Word } from '@reelforge/core'
+import { Asset, type Focus, type Range, type Us, type Word } from '@reelforge/core'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const isUs = (v: unknown): v is Us => typeof v === 'number' && Number.isFinite(v) && v >= 0
@@ -89,6 +89,8 @@ export interface HighlightMoment {
   reason: string
   /** Ranker score (higher = stronger), when the host gave one. */
   score?: number
+  /** The subject at this moment, for framing. */
+  focus?: Focus
 }
 
 export interface HighlightVariant {
@@ -101,9 +103,21 @@ export interface HighlightVariant {
 export interface Highlights {
   ranker: 'llm' | 'heuristic'
   variants: HighlightVariant[]
+  /** The best part of each silent video. */
+  best?: { assetId: string; start: Us; end: Us; focus?: Focus }[]
 }
 
 const ROLES = new Set(['hook', 'value', 'payoff'])
+
+const share = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1
+
+/** The subject of a moment (0..1 of the frame); anything malformed is no subject. */
+const readFocus = (v: unknown): Focus | undefined => {
+  if (!isObj(v) || !share(v.x) || !share(v.y)) return undefined
+  const b = v.box
+  if (!isObj(b) || !share(b.x) || !share(b.y) || !share(b.w) || !share(b.h)) return undefined
+  return { x: v.x, y: v.y, box: { x: b.x, y: b.y, w: b.w, h: b.h } }
+}
 
 /** `highlights` → variants of story-ordered moments. */
 export const readHighlights = (result: unknown): Highlights => {
@@ -116,8 +130,10 @@ export const readHighlights = (result: unknown): Highlights => {
       if (!isObj(m) || typeof m.assetId !== 'string' || !isUs(m.start) || !isUs(m.end)) continue
       if (m.end <= m.start) continue
       const sceneHint = Asset.shape.sceneHint.safeParse(m.sceneHint).data
+      const focus = readFocus(m.focus)
       moments.push({
         ...(sceneHint ? { sceneHint } : {}),
+        ...(focus ? { focus } : {}),
         assetId: m.assetId,
         start: Math.round(m.start),
         end: Math.round(m.end),
@@ -138,7 +154,16 @@ export const readHighlights = (result: unknown): Highlights => {
     })
   }
   if (!variants.length) throw bad('highlights')
-  return { ranker: result.ranker === 'llm' ? 'llm' : 'heuristic', variants }
+  const best = (Array.isArray(result.best) ? result.best : []).flatMap((m: unknown) => {
+    if (!isObj(m) || typeof m.assetId !== 'string' || !isUs(m.start) || !isUs(m.end)) return []
+    const focus = readFocus(m.focus)
+    return [{ assetId: m.assetId, start: m.start, end: m.end, ...(focus ? { focus } : {}) }]
+  })
+  return {
+    ranker: result.ranker === 'llm' ? 'llm' : 'heuristic',
+    variants,
+    ...(best.length ? { best } : {}),
+  }
 }
 
 export interface Copy {

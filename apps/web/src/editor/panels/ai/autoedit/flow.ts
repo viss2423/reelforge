@@ -195,6 +195,9 @@ const sourceOf = (c: MediaClip): { assetId: string; start?: Us; end?: Us } =>
     ? { assetId: c.assetId }
     : { assetId: c.assetId, start: c.in, end: c.in + Math.round(c.duration * c.speed) }
 
+/** Styles whose pace needs more cuts than the ranker's longer moments give. */
+const FAST_STYLES: ReadonlySet<EditStyleId> = new Set(['energetic', 'hype', 'beatdrop'])
+
 /** Most sources the host ranks in one go; the rest are in the reel all the same. */
 const MAX_RANKED = 60
 
@@ -263,6 +266,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     end: m.end,
     role: m.role,
     ...(m.score !== undefined ? { score: m.score } : {}),
+    ...(m.focus ? { focus: m.focus } : {}),
   })),
   ...(i.style.filter ? { filter: i.style.filter } : {}),
   // Talking footage keeps hard cuts: transitions over speech feel like mistakes.
@@ -716,11 +720,27 @@ export const planAutoEdit = async (
     : undefined
   const style = pickStyle(o.packs, vibe, trends, current)
   // Ranking opens the reel with the best shot; it never leaves a photo or a clip out.
-  const sources = clips.map((c) => ({ ...sourceOf(c), image: !isVideo(c) }))
+  const best = highlights.best ?? []
+  const sources = clips.map((c) => {
+    const s = sourceOf(c)
+    // A clip the ranking left out is shown at its best part, not at its first frame.
+    const part = best.find(
+      (b) => b.assetId === s.assetId && b.start >= (s.start ?? 0) && b.end <= (s.end ?? Infinity),
+    )
+    return { ...s, ...(part ? { start: part.start } : {}), image: !isVideo(c) }
+  })
   const complete = highlights.variants.map((v) => ({
     ...v,
-    moments: withEverySource(v.moments, sources, target) as HighlightMoment[],
+    moments: withEverySource(v.moments, sources, target).map((m) => {
+      const focus =
+        m.focus ?? best.find((b) => b.assetId === m.assetId && b.start === m.start)?.focus
+      return focus ? { ...m, focus } : m
+    }) as HighlightMoment[],
   }))
+  // The quickest styles are built from many short moments rather than a few long ones.
+  const quick = complete.findIndex((v) => v.id === 'punchy')
+  if (quick > 0 && !hasSpeech && FAST_STYLES.has(vibe.id) && !o.reference && !o.templateRef)
+    complete.unshift(...complete.splice(quick, 1))
   const selected = complete[0]?.moments
   if (!hasSpeech && selected?.some((m) => m.sceneHint)) {
     choices = choose(selected)
