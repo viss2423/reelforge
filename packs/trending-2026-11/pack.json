@@ -209,8 +209,8 @@
     },
     {
       "path": "thumbs/caption-red-box-pop.webp",
-      "sha256": "c181c3c0c6842b6a2d0d6e1b96869e06bf23582197cd0630774b5441b53a09fa",
-      "size": 4436
+      "sha256": "830b4d6a024e9bee82afab2160529f761d3a87e52f2f0f4ffe8ef332b37cf09e",
+      "size": 4526
     },
     {
       "path": "thumbs/caption-sunset-sweep.webp",
@@ -748,12 +748,15 @@
           "fontFamily": "Archivo Black",
           "fontWeight": 400,
           "fontSize": 90,
-          "strokeWidth": 0,
-          "shadowY": 4,
-          "shadowColor": "#00000099",
+          "strokeWidth": 3,
+          "shadowY": 3,
+          "shadowColor": "#000000B3",
           "uppercase": true,
           "backgroundPadding": 8,
-          "backgroundRadius": 18
+          "backgroundRadius": 18,
+          "strokeColor": "#00000066",
+          "shadowBlur": 22,
+          "shadowX": 0
         },
         "mode": "word-by-word",
         "activeColor": "#FFFFFF",

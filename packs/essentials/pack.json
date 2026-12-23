@@ -169,8 +169,8 @@
     },
     {
       "path": "thumbs/caption-boxed-word.webp",
-      "sha256": "6715e30791d7d87562c86aeee38e423786718049d89e03bc5b383e383a3b63e6",
-      "size": 3750
+      "sha256": "a409154a889929289713d4cc64fc533db3df8dbd2b4ecba6c13393fc491ae796",
+      "size": 3688
     },
     {
       "path": "thumbs/caption-bubbly.webp",
@@ -523,12 +523,15 @@
           "fontFamily": "Poppins",
           "fontWeight": 800,
           "fontSize": 88,
-          "strokeWidth": 0,
+          "strokeWidth": 3,
           "shadowY": 3,
-          "shadowColor": "#00000080",
+          "shadowColor": "#000000B3",
           "uppercase": true,
           "backgroundPadding": 8,
-          "backgroundRadius": 20
+          "backgroundRadius": 20,
+          "strokeColor": "#00000066",
+          "shadowBlur": 22,
+          "shadowX": 0
         },
         "mode": "pop",
         "activeColor": "#111111",
