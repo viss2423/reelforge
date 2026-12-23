@@ -89,6 +89,7 @@ import { api, ApiError, events } from '@/api/index.ts'
 import type { Packs } from '@/api/schemas.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isAbortError } from '@/lib/backoff.ts'
+import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { describeError } from '../panels/model/commands.ts'
 import { modeStore } from '../mode.ts'
@@ -96,7 +97,7 @@ import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
-import { assembleToLength, planAutoEdit } from '../panels/ai/autoedit/flow.ts'
+import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
 import { autoEditDeps } from '../panels/ai/autoedit/session.ts'
 import { bestMatch, vibeById } from '../panels/ai/autoedit/style.ts'
 import { MAGIC_TOOL_LABELS, manualTool, routeAsk } from '../panels/ai/ask.ts'
@@ -224,6 +225,20 @@ export const chatStore = createStore<ChatState>()(() => ({
 
 export const useChat = <T>(selector: (s: ChatState) => T): T => useStore(chatStore, selector)
 
+/** What was said and is not on the host yet, kept on this device (swapped in tests). */
+export interface ChatOutbox {
+  get(projectId: string): Promise<ChatMessage[] | undefined>
+  /** An empty list removes it. */
+  set(projectId: string, messages: ChatMessage[]): Promise<void>
+}
+
+const outboxKey = (projectId: string) => `chat:${projectId}`
+const idbOutbox: ChatOutbox = {
+  get: (id) => idbGet<ChatMessage[]>('drafts', outboxKey(id)),
+  set: (id, m) =>
+    m.length ? idbSet('drafts', outboxKey(id), m) : idbDelete('drafts', outboxKey(id)),
+}
+
 /** The host side of the chat (swapped in tests). */
 export interface ChatHost {
   load(projectId: string, signal?: AbortSignal): Promise<ChatMessage[]>
@@ -241,6 +256,7 @@ export interface ChatDeps {
   store: EditorStoreApi
   jobs: JobDeps
   host: ChatHost
+  outbox?: ChatOutbox
   music: MusicPort
 }
 
@@ -263,6 +279,13 @@ export const pendingChatText: { value: string } = { value: '' }
 
 let controller: AbortController | null = null
 
+/** `list` and what else there is (left from before, or said while the list was loading). */
+const withMissing = (list: ChatMessage[], more: readonly ChatMessage[]): ChatMessage[] => {
+  const all = new Map(list.map((m) => [m.id, m]))
+  for (const m of more) if (!all.has(m.id)) all.set(m.id, m)
+  return [...all.values()]
+}
+
 /** Loads the conversation of `projectId` (once per project). */
 export const loadChat = async (
   projectId: string,
@@ -271,15 +294,27 @@ export const loadChat = async (
   const s = chatStore.getState()
   if (s.projectId === projectId && (s.status === 'ready' || s.status === 'loading')) return
   chatStore.setState({ projectId, messages: [], status: 'loading', busy: null })
+  // Said while the host was away, before the app was closed.
+  const left =
+    (await outboxOf(deps)
+      .get(projectId)
+      .catch(() => undefined)) ?? []
+  const unsent = withMissing(owed.get(projectId) ?? [], left)
   try {
     const messages = await deps.host.load(projectId)
     if (chatStore.getState().projectId !== projectId) return
-    chatStore.setState({ messages, status: 'ready' })
+    chatStore.setState((s) => ({
+      messages: withMissing(messages, [...unsent, ...s.messages]),
+      status: 'ready',
+    }))
   } catch {
     if (chatStore.getState().projectId !== projectId) return
     // The chat still works; history just could not be read.
-    chatStore.setState({ status: 'error' })
+    chatStore.setState((s) => ({ messages: withMissing(unsent, s.messages), status: 'error' }))
   }
+  if (!unsent.length) return
+  owed.set(projectId, unsent)
+  await persist(deps, projectId, [])
 }
 
 /** Test hook. */
@@ -304,20 +339,33 @@ const message = (role: ChatMessage['role'], text: string, extra: Partial<ChatMes
 const owed = new Map<string, ChatMessage[]>()
 let offReconnect: (() => void) | undefined
 
+const outboxOf = (deps: ChatDeps): ChatOutbox => deps.outbox ?? idbOutbox
+/** On this device too, so closing the app loses nothing. Without storage: memory only. */
+const keep = (deps: ChatDeps, projectId: string, msgs: ChatMessage[]): Promise<void> =>
+  outboxOf(deps)
+    .set(projectId, msgs)
+    .catch(() => undefined)
+
 const persist = async (deps: ChatDeps, projectId: string, msgs: ChatMessage[]): Promise<void> => {
   // As they are now: a turn may have been undone since.
   const shown = new Map(chatStore.getState().messages.map((m) => [m.id, m]))
   const all = [...(owed.get(projectId) ?? []), ...msgs].map((m) => shown.get(m.id) ?? m)
   owed.delete(projectId)
   if (!all.length) return
+  // Before sending: the app may be closed while the host is not answering.
+  await keep(deps, projectId, all)
   try {
     await deps.host.append(projectId, all)
+    await keep(deps, projectId, owed.get(projectId) ?? [])
   } catch (err) {
     if (!(err instanceof ApiError && err.retryable)) {
+      await keep(deps, projectId, owed.get(projectId) ?? [])
       toast.error('Chat not saved', 'The conversation could not be stored on the host.')
       return
     }
-    owed.set(projectId, [...all, ...(owed.get(projectId) ?? [])])
+    const unsent = [...all, ...(owed.get(projectId) ?? [])]
+    owed.set(projectId, unsent)
+    await keep(deps, projectId, unsent)
     offReconnect ??= events.onReconnect(() => {
       for (const id of owed.keys()) void persist(deps, id, [])
     })
@@ -396,6 +444,7 @@ export const sendChat = async (
     chatStore.setState({ projectId, messages: [], status: 'ready' })
   const user = message('user', request)
   push(user)
+  void keep(deps, projectId, [...(owed.get(projectId) ?? []), user])
   const turn = new AbortController()
   controller = turn
   const signal = turn.signal
@@ -1408,15 +1457,19 @@ const autoRecipe = async (
   for (const a of Object.values(result.assets))
     if (!deps.store.getState().assets[a.id]) deps.store.getState().upsertAsset(a)
   const speech = !!variant.plan.captions
+  const unread = speechNote(result)
   return {
     recipe: (d, ch) => {
       assembleToLength(d, variant.plan, { ...result.assets, ...deps.store.getState().assets })
       ch.push(`${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`)
       if (result.music) ch.push(`Music: “${result.music.title}”`)
     },
-    notes: result.notes.includes('music library unavailable')
-      ? ['The music library is not reachable right now']
-      : [],
+    notes: [
+      ...(result.notes.includes('music library unavailable')
+        ? ['The music library is not reachable right now']
+        : []),
+      ...(unread ? [unread.charAt(0).toUpperCase() + unread.slice(1)] : []),
+    ],
     ...(i.seconds ? { goal: { seconds, atMost: speech } } : {}),
   }
 }
@@ -1621,6 +1674,13 @@ const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
   for (const t of turns) {
     replace({ ...t, undone: true })
     void deps.host.patch(projectId, t.id, { undone: true }).catch(() => undefined)
+  }
+  const unsent = owed.get(projectId)
+  if (unsent) {
+    const undone = new Set(turns.map((t) => t.id))
+    const now = unsent.map((m) => (undone.has(m.id) ? { ...m, undone: true } : m))
+    owed.set(projectId, now)
+    void keep(deps, projectId, now)
   }
 }
 

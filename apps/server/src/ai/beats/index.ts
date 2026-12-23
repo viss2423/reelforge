@@ -195,7 +195,8 @@ export const analyzeBeatsNeural = async (
 export const beatsJob: JobDefinition = {
   kind: 'beats',
   resource: 'cpu',
-  defaultPriority: 30,
+  // An edit waits for it and it takes a second: before the thumbnails of a whole import.
+  defaultPriority: 12,
   handler: async (ctx): Promise<BeatAnalysis> => {
     const opts = parsePayload(BeatsPayloadSchema, ctx.payload)
     const { asset, file } = resolveAsset(ctx, opts.assetId)
