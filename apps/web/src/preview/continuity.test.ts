@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => ({
   wake: vi.fn<() => void>(),
   prime: vi.fn<() => void>(),
   starting: false,
+  device: { running: true, ticking: true, currentTime: 0 },
   prefetch: vi.fn<(t: number) => void>(),
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
@@ -36,7 +37,15 @@ vi.mock('./gl/lut.ts', () => ({
 }))
 vi.mock('./audio/engine.ts', () => ({
   AudioEngine: class {
-    ctx = { currentTime: 0 }
+    get ctx() {
+      return { currentTime: fake.device.currentTime }
+    }
+    get running() {
+      return fake.device.running
+    }
+    get ticking() {
+      return fake.device.ticking
+    }
     idle = fake.idle
     wake = fake.wake
     setVoices() {}
@@ -107,6 +116,7 @@ function harness() {
 afterEach(() => {
   fake.lag = 0
   fake.starting = false
+  fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
@@ -325,9 +335,34 @@ it('starts the first Play with its sound, but never holds the picture long for i
     engine.play()
     frame()
     expect(fake.play).toHaveBeenCalledOnce()
-    now.mockReturnValue(1950)
+    now.mockReturnValue(2350)
     frame()
     expect(fake.play).toHaveBeenCalledTimes(2)
+  } finally {
+    now.mockRestore()
+    engine.destroy()
+  }
+})
+
+it('goes ahead without a device that takes too long, and lets the sound join in step', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const { engine, frame } = harness()
+  try {
+    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+    frame()
+    fake.starting = true
+    fake.device.ticking = false
+    engine.play()
+    frame(1000)
+    now.mockReturnValue(2000)
+    frame(2000)
+    frame(2200)
+    expect(engine.time).toBe(200_000)
+    expect(fake.play).not.toHaveBeenCalled()
+    fake.device = { running: true, ticking: true, currentTime: 0.02 }
+    now.mockReturnValue(2300)
+    frame(2300)
+    expect(fake.play).toHaveBeenCalledExactlyOnceWith(200_000)
   } finally {
     now.mockRestore()
     engine.destroy()

@@ -20,7 +20,12 @@ interface Probe {
 }
 type Probed = typeof globalThis & {
   rfAudio: Probe
-  __rfPreviewStats?: { time: number; frameExact: boolean; framesComposited: number }
+  __rfPreviewStats?: {
+    time: number
+    waiting: boolean
+    frameExact: boolean
+    framesComposited: number
+  }
 }
 
 /** Notes what is asked of Web Audio; must run before the app. */
@@ -108,39 +113,50 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
   expect(await page.evaluate(() => (globalThis as Probed).rfAudio.made)).toEqual([])
 
   const play = page.getByTestId('play-toggle')
-  /** How far the sound being heard is from the picture's time (s), and what it began with. */
-  const playing = async (from: number) => {
-    await page.evaluate(() => void ((globalThis as Probed).rfAudio.starts = []))
+  /** Plays, checks that what is heard belongs to the picture, and pauses. */
+  const playing = async () => {
     await play.click()
+    // A test machine without a sound card can take seconds to start its stand-in for one.
     await expect
-      .poll(async () => (await stats(page))!.time, { intervals: [50] })
-      .toBeGreaterThan(from + 300_000)
-    // Nothing of the sound was left out…
-    const first = await page.evaluate(() => (globalThis as Probed).rfAudio.starts[0]!.offset)
-    expect(first).toBeCloseTo(from / 1e6, 1)
-    // …and it is where the picture is (a slow machine may hold and restart both).
-    const drift = () =>
-      page.evaluate(
-        () =>
-          new Promise<number>((resolve) =>
-            requestAnimationFrame(() => {
-              const { rfAudio, __rfPreviewStats } = globalThis as Probed
-              const out = rfAudio.ctx!.getOutputTimestamp()
-              const now = out.contextTime! + (performance.now() - out.performanceTime!) / 1000
-              const piece = rfAudio.starts.findLast((s) => s.when <= now)
-              if (!piece) return resolve(Number.POSITIVE_INFINITY)
-              resolve(Math.abs(piece.offset + now - piece.when - __rfPreviewStats!.time / 1e6))
-            }),
-          ),
-      )
-    await expect.poll(drift, { intervals: [50], timeout: 2_000 }).toBeLessThan(0.08)
+      .poll(() => page.evaluate(() => (globalThis as Probed).rfAudio.ctx?.currentTime ?? 0))
+      .toBeGreaterThan(0)
+    // The clip is short: let it end and play from the start rather than measure its last frames.
+    if ((await stats(page))!.time > 2_000_000) {
+      await expect(play).toHaveAccessibleName('Play')
+      await play.click()
+    }
+    const drift = await page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const { rfAudio } = globalThis as Probed
+          const seen: number[] = []
+          const until = performance.now() + 10_000
+          const look = (frame: number) => {
+            const ctx = rfAudio.ctx!
+            const out = ctx.getOutputTimestamp()
+            // Not reported before the device has played for a moment.
+            const now = out.performanceTime
+              ? out.contextTime! + (frame - out.performanceTime) / 1000
+              : ctx.currentTime - ctx.outputLatency
+            const piece = rfAudio.starts.findLast((s) => s.when <= now)
+            const { time, waiting } = (globalThis as Probed).__rfPreviewStats!
+            // A machine too slow for the video holds both for a moment.
+            if (piece && !waiting) seen.push(piece.offset + now - piece.when - time / 1e6)
+            if (seen.length < 20 && performance.now() < until) requestAnimationFrame(look)
+            else resolve(seen.map((d) => Math.round(d * 1000)))
+          }
+          requestAnimationFrame(look)
+        }),
+    )
+    // On a busy machine single frames are late; sound out of step would be so in all of them.
+    const typical = drift.map(Math.abs).toSorted((x, y) => x - y)[drift.length >> 2]
+    expect(typical, `sound ahead of the picture (ms): ${drift.join(' ')}`).toBeLessThan(80)
     await play.click()
     await expect(play).toHaveAccessibleName('Play')
-    return (await stats(page))!.time
   }
-  const second = await playing(0)
+  await playing()
   expect(await page.evaluate(() => (globalThis as Probed).rfAudio.made)).toEqual([true])
-  const third = await playing(second)
+  await playing()
 
   // To another app and back: paused where it was, then sound on the same output.
   const show = (hidden: boolean) =>
@@ -152,6 +168,6 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
   await page.waitForTimeout(500)
   await show(false)
   await expect.poll(async () => (await stats(page))?.frameExact).toBe(true)
-  await playing(third)
+  await playing()
   expect(await page.evaluate(() => (globalThis as Probed).rfAudio.made)).toEqual([true])
 })

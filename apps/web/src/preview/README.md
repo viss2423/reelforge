@@ -153,7 +153,8 @@ Opening the audio device blocks the page (0.2-1.9 s measured on a busy computer)
 AudioContext is made in the tap that wants sound: Play, or `primeSound()` when the sound comes
 later (a trending song to download, a voiceover). iOS accepts it only there, synchronously.
 Decoding ahead uses an OfflineAudioContext and needs no device. Play holds the first frame up
-to 600 ms for the device to start and the first piece to be decoded.
+to a second for the device to start and the first piece to be decoded; after that the picture goes ahead and
+the sound joins it in step.
 
 ## Touch devices
 
