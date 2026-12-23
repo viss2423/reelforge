@@ -166,6 +166,7 @@ export {
   type ShotRequest,
 } from './rhythm.ts'
 export { distinctSources, spreadOnBeat, withEverySource, type ReelSource } from './coverage.ts'
+export { focusAt, type Sighting } from './framing.ts'
 export {
   DEFAULT_FOCUS,
   classifyMove,

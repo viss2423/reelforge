@@ -56,7 +56,14 @@ it('redistributes a long template hold over other scenes in the same source, eve
 it('does not borrow adjacent selected frames or extend through a cut when the target exceeds the usable duration', () => {
   const { list, end } = montage([5, 0, 2], [6], 14, [2, 1, 1])
   expect(end).toBe(6 * sec)
-  expect(list.map((e) => e.clip.duration / sec)).toEqual([1, 2, 3])
+  // The six seconds before the cut are shared by weight, in windows that never overlap.
+  expect(list.map((e) => e.clip.duration / sec)).toEqual([3, 1.5, 1.5])
+  const windows = list.map(({ clip: c }) => [c.in / sec, (c.in + c.duration) / sec])
+  expect(windows).toEqual([
+    [3, 6],
+    [0, 1.5],
+    [1.5, 3],
+  ])
   expect(list.at(-1)?.overlap).toBe(0)
   expect(list.at(-1)?.end).toBe(6 * sec)
 })
