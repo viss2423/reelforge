@@ -31,6 +31,7 @@ import {
   useUploads,
   type UploadTask,
 } from '@/state/uploads.ts'
+import { settleLostClips } from '@/state/imports.ts'
 import { addAssetToTimeline, isAssetPlaceable } from '../actions.ts'
 
 /** MIME type carried by library drags; the timeline reads the asset id from it on drop. */
@@ -45,7 +46,16 @@ const sortNewest = (list: Asset[]): Asset[] =>
  * The project's media bin: every asset on the host, upload button, live upload/proxy
  * status. Tap (or drag on desktop) to put an asset on the timeline.
  */
-export function MediaLibrary({ onAdded, className }: { onAdded?: () => void; className?: string }) {
+export function MediaLibrary({
+  onAdded,
+  intoReel = false,
+  className,
+}: {
+  onAdded?: () => void
+  /** New files go straight into the reel (AI mode), in the order they were picked. */
+  intoReel?: boolean
+  className?: string
+}) {
   const projectId = useProjectId()
   const assets = useAssets(sortNewest)
   const [filter, setFilter] = useState<Filter>('all')
@@ -105,7 +115,12 @@ export function MediaLibrary({ onAdded, className }: { onAdded?: () => void; cla
                 <FileButton
                   label="Upload media"
                   testId="library-upload"
-                  onFiles={(files) => enqueueUploads(files, projectId ? { projectId } : {})}
+                  onFiles={(files) => {
+                    enqueueUploads(files, projectId ? { projectId, addToTimeline: intoReel } : {})
+                    if (!intoReel) return
+                    if (projectId) settleLostClips(projectId)
+                    onAdded?.()
+                  }}
                   className="aspect-square w-full flex-col gap-1.5 rounded-md border border-dashed border-line-strong focus-within:border-accent focus-within:bg-surface-2 text-small font-medium text-fg transition-colors duration-100 hover:bg-surface-2"
                 >
                   <Plus size={24} strokeWidth={1.75} className="text-muted" aria-hidden />

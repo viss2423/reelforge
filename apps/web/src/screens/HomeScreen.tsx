@@ -27,6 +27,7 @@ import { Skeleton } from '@/components/Skeleton.tsx'
 
 import { setEditorMode } from '@/editor/mode.ts'
 import type { QuickToolId } from '@/editor/panels/ai/pendingTool.ts'
+import { hasOpenImport } from '@/state/imports.ts'
 import { AppFrame, SectionAction, SectionTitle } from './AppFrame.tsx'
 import type { AutoEditPrefill } from './home/AutoEditSheet.tsx'
 import { LibraryPicker } from './home/LibraryPicker.tsx'
@@ -117,8 +118,9 @@ export function HomeScreen() {
     () => projects.data?.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? [],
     [projects.data],
   )
-  // Projects nothing was ever added to wait behind "Show all".
-  const started = sorted.filter((p) => p.duration > 0)
+  // Projects nothing was ever added to wait behind "Show all" (one whose clips are still
+  // owed is not one of those).
+  const started = sorted.filter((p) => p.duration > 0 || hasOpenImport(p.id))
   const term = query.trim().toLocaleLowerCase()
   const browsing = showAll || searching
   const matches = term

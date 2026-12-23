@@ -6,12 +6,12 @@
  * than the screen and labels that do not fit. Nothing is saved: project writes are answered
  * by the test itself.
  *
- *   PROJECT=p_… BASE=https://localhost:19444 node exam/buttons.ts [ai|pro|app] [Pixel 9]
+ *   PROJECT=p_… BASE=https://localhost:19444 node exam/buttons.ts [ai|pro|app] ["iPhone 17 Pro Max"]
  *
  * Without PROJECT it takes the newest reel.
  */
 import process from 'node:process'
-import { chromium, devices, type Page } from '@playwright/test'
+import { chromium, devices, webkit, type Browser, type Page } from '@playwright/test'
 
 const BASE = process.env.BASE ?? 'https://localhost:19444'
 let PROJECT = process.env.PROJECT ?? ''
@@ -19,6 +19,8 @@ let PROJECT = process.env.PROJECT ?? ''
 const SCREENS = ['/', '/trending', '/exports', '/settings']
 const CODE = process.env.PAIR_CODE ?? '246810'
 const [onlyMode, onlyDevice] = process.argv.slice(2)
+/** The iPhone runs in WebKit, like the real one. */
+const PHONE = 'iPhone 17 Pro Max'
 const PARALLEL = Number(process.env.PARALLEL ?? 4)
 
 /** Leaves the page, starts real work on the host or needs a system dialog. */
@@ -82,17 +84,20 @@ const layout = (page: Page): Promise<string[]> =>
     return [...new Set(out)]
   })
 
-const browser = await chromium.launch()
+let browser: Browser
 const problems = new Map<string, string>()
 let pressed = 0
 
 const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> => {
+  const phone = device === PHONE
+  browser = await (phone ? webkit : chromium).launch()
   const ctx = await browser.newContext({
-    ...devices[device],
+    ...devices[phone ? 'iPhone 15 Pro' : device],
+    ...(phone ? { viewport: { width: 440, height: 956 } } : {}),
     baseURL: BASE,
     ignoreHTTPSErrors: true,
     serviceWorkers: 'block',
-    permissions: ['clipboard-read', 'clipboard-write'],
+    ...(phone ? {} : { permissions: ['clipboard-read', 'clipboard-write'] }),
   })
   const pair = await ctx.request.post('/api/pair', { data: { code: CODE, deviceName: 'buttons' } })
   const session = (await pair.json()) as { token: string; deviceId: string }
@@ -145,7 +150,7 @@ const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> 
         : route.continue(),
     )
     try {
-      await page.goto(from)
+      await page.goto(from, { timeout: 90_000 })
       await page
         .locator(mode === 'app' ? 'h1' : '[data-testid=editor]')
         .first()
@@ -184,7 +189,7 @@ const crawl = async (mode: 'ai' | 'pro' | 'app', device: string): Promise<void> 
     while (queue.length)
       await Promise.all(queue.splice(0, PARALLEL).map(([path, at]) => visit(path, at)))
   }
-  await ctx.close()
+  await browser.close()
   console.log(`${label}: ${known.size} controls`)
 }
 
@@ -193,11 +198,10 @@ function CSS_escape(s: string): string {
   return s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\a ')
 }
 
-for (const device of ['Pixel 9', 'iPhone 15 Pro', 'Desktop Chrome'])
+for (const device of ['Pixel 9', PHONE, 'Desktop Chrome'])
   for (const mode of ['app', 'ai', 'pro'] as const)
     if ((!onlyMode || onlyMode === mode) && (!onlyDevice || onlyDevice === device))
       await crawl(mode, device)
-await browser.close()
 for (const [what, trail] of problems) console.log(`PROBLEM ${what}\n        after: ${trail}`)
 console.log(`${pressed} presses, ${problems.size} problems`)
 process.exit(problems.size ? 1 : 0)

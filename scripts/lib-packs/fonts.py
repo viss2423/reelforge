@@ -100,6 +100,20 @@ FAMILIES: dict[str, tuple[str, str, list[tuple[int, bool, str]]]] = {
     ),
     "Caveat": ("ofl/caveat", "OFL.txt", [(w, False, "Caveat[wght].ttf") for w in (400, 700)]),
     "Rubik": ("ofl/rubik", "OFL.txt", [(w, False, "Rubik[wght].ttf") for w in (400, 700, 900)]),
+    "Instrument Serif": (
+        "ofl/instrumentserif",
+        "OFL.txt",
+        [
+            (400, False, "InstrumentSerif-Regular.ttf"),
+            (400, True, "InstrumentSerif-Italic.ttf"),
+        ],
+    ),
+    "DM Mono": ("ofl/dmmono", "OFL.txt", [(400, False, "DMMono-Regular.ttf")]),
+    "Covered By Your Grace": (
+        "ofl/coveredbyyourgrace",
+        "OFL.txt",
+        [(400, False, "CoveredByYourGrace.ttf")],
+    ),
 }
 
 _cache: dict[str, bytes] = {}
