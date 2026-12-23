@@ -1,39 +1,25 @@
 /**
  * Clip effects (pack `EffectPreset`s) evaluated on the CPU once per layer per frame.
  *
- * Every effect is a closed-form function of the time since the effect window started, so the
- * same expressions can be written as FFmpeg filter expressions (`crop`/`overlay` x/y, `zoompan`
- * z, `geq`, `eq` with `eval=frame`) by the render compiler. The formulas below are the
- * reference for both renderers; see README "Effects" for the parameter table.
+ * Parameters and curves come from core's effectparams.ts, which the render compiler uses too.
  *
  * Output is written into a caller-owned {@link EffectState} so the per-frame path never
  * allocates.
  */
-import type { EffectPreset, EffectRef } from '@reelforge/core'
-
-/** Default parameters per effect (overridable by the preset's `params`). */
-export const EFFECT_DEFAULTS = {
-  /** px amplitude in canvas space, Hz */
-  shake: { amplitude: 24, frequency: 12 },
-  /** relative scale amount, Hz */
-  zoomPulse: { amount: 0.08, frequency: 2 },
-  /** canvas px horizontal channel offset */
-  rgbSplit: { amount: 12 },
-  /** seconds to fade from white */
-  flash: { fade: 0.3 },
-  /** seconds to sharpen, Gaussian sigma (canvas px) at the start */
-  blurIn: { duration: 0.5, sigma: 30 },
-  /** channel offset px, scanline darkness, noise amplitude, desaturation */
-  vhs: { offset: 4, scanlines: 0.15, noise: 0.08, desaturate: 0.25 },
-  /** blur sigma (canvas px), additive strength */
-  glow: { sigma: 12, strength: 0.6 },
-  /** beats per minute, scale amount, exponential decay per second */
-  beatZoom: { bpm: 120, amount: 0.1, decay: 8 },
-  /** flashes per second, white mix while "on" */
-  strobe: { frequency: 8, mix: 0.7 },
-  /** luma noise amplitude 0..1 */
-  filmGrain: { amount: 0.12 },
-} as const satisfies Record<EffectPreset['effect'], Record<string, number>>
+import {
+  blurInSigma,
+  effectParams,
+  FLASH_GAIN,
+  FLASH_LIFT,
+  flashLevel,
+  SHAKE_WAVES,
+  shakeEnvelope,
+  shakeZoom,
+  strobeGain,
+  type EffectParams,
+  type EffectPreset,
+  type EffectRef,
+} from '@reelforge/core'
 
 export type EffectKind = EffectPreset['effect']
 
@@ -46,18 +32,18 @@ export interface EffectState {
   scale: number
   /** Horizontal RGB split in canvas px (red right, blue left). */
   rgbSplit: number
-  /** White mix 0..1 (flash + strobe). */
-  white: number
+  /** Exposure: colour × gain + lift (flash, strobe). */
+  gain: number
+  lift: number
   /** Gaussian sigma in canvas px (blurIn). */
   blur: number
-  /** Glow: sigma (canvas px) and strength. */
+  /** Glow: sigma (canvas px), strength, and the luma below which nothing glows. */
   glowSigma: number
   glowStrength: number
-  /** VHS: scanline darkness, noise amplitude, desaturation. */
-  scanlines: number
-  noise: number
+  glowThreshold: number
+  /** Colour removed 0..1 (vhs). */
   desaturate: number
-  /** Film grain amplitude 0..1 (added to the adjustment grain). */
+  /** Noise amplitude 0..1 either side (film grain, vhs; added to the adjustment grain). */
   grain: number
 }
 
@@ -67,12 +53,12 @@ export function createEffectState(): EffectState {
     dy: 0,
     scale: 1,
     rgbSplit: 0,
-    white: 0,
+    gain: 1,
+    lift: 0,
     blur: 0,
     glowSigma: 0,
     glowStrength: 0,
-    scanlines: 0,
-    noise: 0,
+    glowThreshold: 0,
     desaturate: 0,
     grain: 0,
   }
@@ -83,12 +69,12 @@ export function resetEffectState(s: EffectState): EffectState {
   s.dy = 0
   s.scale = 1
   s.rgbSplit = 0
-  s.white = 0
+  s.gain = 1
+  s.lift = 0
   s.blur = 0
   s.glowSigma = 0
   s.glowStrength = 0
-  s.scanlines = 0
-  s.noise = 0
+  s.glowThreshold = 0
   s.desaturate = 0
   s.grain = 0
   return s
@@ -96,87 +82,75 @@ export function resetEffectState(s: EffectState): EffectState {
 
 const TAU = Math.PI * 2
 
-const param = (preset: EffectPreset, key: string, fallback: number): number => {
-  const v = preset.params[key]
-  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+/** Resolved parameters, so the per-frame path does not read the pack again. */
+const cache = new WeakMap<EffectPreset, { intensity: number; params: EffectParams }>()
+function paramsOf(preset: EffectPreset, intensity: number): EffectParams {
+  const hit = cache.get(preset)
+  if (hit?.intensity === intensity) return hit.params
+  const params = effectParams(preset, intensity)
+  cache.set(preset, { intensity, params })
+  return params
 }
 
 /**
  * Add one effect's contribution at `t` seconds after the effect window start, with
- * `intensity` 0..1, into `s`. Effects compose: translations add, scales multiply, mixes take
- * the max (so overlapping flashes never exceed white).
+ * `intensity` 0..1, into `s`; `len` = window length in seconds. Effects compose:
+ * translations add, scales and exposures multiply.
  */
 export function applyEffect(
   preset: EffectPreset,
   t: number,
   intensity: number,
   s: EffectState,
+  len = Infinity,
 ): void {
-  const I = intensity
+  if (intensity <= 0) return
+  const P = paramsOf(preset, intensity)
   switch (preset.effect) {
     case 'shake': {
-      const d = EFFECT_DEFAULTS.shake
-      const A = param(preset, 'amplitude', d.amplitude) * I
-      const f = param(preset, 'frequency', d.frequency)
-      s.dx += A * (0.6 * Math.sin(TAU * f * t) + 0.4 * Math.sin(TAU * f * 1.7 * t + 1.3))
-      s.dy +=
-        A * (0.6 * Math.sin(TAU * f * 1.3 * t + 0.7) + 0.4 * Math.sin(TAU * f * 2.1 * t + 2.1))
+      const env = shakeEnvelope(t, len)
+      const A = P.amplitude * env
+      const w = TAU * P.frequency * t
+      const [kx1, px1, kx2, px2] = SHAKE_WAVES.x
+      const [ky1, py1, ky2, py2] = SHAKE_WAVES.y
+      s.dx += A * (0.65 * Math.sin(w * kx1 + px1) + 0.35 * Math.sin(w * kx2 + px2))
+      s.dy += A * (0.65 * Math.sin(w * ky1 + py1) + 0.35 * Math.sin(w * ky2 + py2))
+      s.scale *= 1 + shakeZoom(P.amplitude) * env
       break
     }
-    case 'zoomPulse': {
-      const d = EFFECT_DEFAULTS.zoomPulse
-      const a = param(preset, 'amount', d.amount) * I
-      const f = param(preset, 'frequency', d.frequency)
-      s.scale *= 1 + a * (0.5 - 0.5 * Math.cos(TAU * f * t))
+    case 'zoomPulse':
+      s.scale *= 1 + P.amount * (0.5 - 0.5 * Math.cos(TAU * P.frequency * t))
       break
-    }
-    case 'beatZoom': {
-      const d = EFFECT_DEFAULTS.beatZoom
-      const bpm = Math.max(1, param(preset, 'bpm', d.bpm))
-      const a = param(preset, 'amount', d.amount) * I
-      const k = param(preset, 'decay', d.decay)
-      const period = 60 / bpm
-      const since = t - Math.floor(t / period) * period
-      s.scale *= 1 + a * Math.exp(-k * since)
+    case 'beatZoom':
+      s.scale *= 1 + P.amount * Math.exp(-(t % (60 / P.bpm)) / P.decay)
       break
-    }
     case 'rgbSplit':
-      s.rgbSplit += param(preset, 'amount', EFFECT_DEFAULTS.rgbSplit.amount) * I
+      s.rgbSplit += P.offset
       break
     case 'flash': {
-      const fade = Math.max(1e-3, param(preset, 'fade', EFFECT_DEFAULTS.flash.fade))
-      s.white = Math.max(s.white, I * Math.max(0, 1 - t / fade))
+      const k = flashLevel(P, t)
+      s.gain *= 1 + FLASH_GAIN * k
+      s.lift += FLASH_LIFT * k
       break
     }
-    case 'strobe': {
-      const d = EFFECT_DEFAULTS.strobe
-      const f = param(preset, 'frequency', d.frequency)
-      const on = Math.floor(t * f * 2) % 2 === 0
-      if (on) s.white = Math.max(s.white, param(preset, 'mix', d.mix) * I)
+    case 'strobe':
+      s.gain *= strobeGain(P, t)
       break
-    }
-    case 'blurIn': {
-      const d = EFFECT_DEFAULTS.blurIn
-      const dur = Math.max(1e-3, param(preset, 'duration', d.duration))
-      s.blur = Math.max(s.blur, param(preset, 'sigma', d.sigma) * I * Math.max(0, 1 - t / dur))
+    case 'blurIn':
+      s.blur = Math.max(s.blur, blurInSigma(P, t))
       break
-    }
-    case 'vhs': {
-      const d = EFFECT_DEFAULTS.vhs
-      s.rgbSplit += param(preset, 'offset', d.offset) * I
-      s.scanlines = Math.max(s.scanlines, param(preset, 'scanlines', d.scanlines) * I)
-      s.noise = Math.max(s.noise, param(preset, 'noise', d.noise) * I)
-      s.desaturate = Math.max(s.desaturate, param(preset, 'desaturate', d.desaturate) * I)
+    case 'vhs':
+      s.rgbSplit += P.offset
+      s.desaturate = Math.max(s.desaturate, 1 - P.saturation)
+      s.grain += P.grain / (2 * 219)
       break
-    }
-    case 'glow': {
-      const d = EFFECT_DEFAULTS.glow
-      s.glowSigma = Math.max(s.glowSigma, param(preset, 'sigma', d.sigma))
-      s.glowStrength += param(preset, 'strength', d.strength) * I
+    case 'glow':
+      s.glowSigma = Math.max(s.glowSigma, P.sigma)
+      s.glowStrength = Math.min(1, s.glowStrength + P.amount)
+      s.glowThreshold = P.threshold
       break
-    }
     case 'filmGrain':
-      s.grain += param(preset, 'amount', EFFECT_DEFAULTS.filmGrain.amount) * I
+      s.grain += P.grain / (2 * 219)
       break
   }
 }
@@ -199,7 +173,9 @@ export function evaluateEffects(
     const end = e.duration === undefined ? clipDuration : e.start + e.duration
     if (local < e.start || local >= end) continue
     const preset = resolve(e.ref)
-    if (preset) applyEffect(preset, (local - e.start) / 1e6, e.intensity, s)
+    if (!preset) continue
+    const len = (Math.min(end, clipDuration) - e.start) / 1e6
+    applyEffect(preset, (local - e.start) / 1e6, e.intensity, s, len)
   }
   return s
 }
