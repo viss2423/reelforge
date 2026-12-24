@@ -194,8 +194,6 @@ export interface Copy {
   lines?: string[]
   /** Closing on-screen line / call to action. */
   ending?: string
-  /** A line for one picture each. */
-  notes?: { assetId: string; text: string }[]
 }
 
 const strings = (v: unknown): string[] =>
@@ -215,17 +213,6 @@ export const readCopy = (result: unknown): Copy => {
     ...(lines.length ? { lines } : {}),
     ...(ending ? { ending } : {}),
   }
-}
-
-/** `copywriter` about pictures → titles and notes; both may be empty. */
-export const readPictureWords = (result: unknown): Copy => {
-  if (!isObj(result) || !Array.isArray(result.notes)) throw bad('copywriter')
-  const notes = result.notes.flatMap((n) =>
-    isObj(n) && typeof n.assetId === 'string' && typeof n.text === 'string' && n.text.trim()
-      ? [{ assetId: n.assetId, text: n.text.trim() }]
-      : [],
-  )
-  return { hooks: strings(result.titles), caption: '', hashtags: [], notes }
 }
 
 export interface Emphasis {

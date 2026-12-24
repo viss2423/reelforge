@@ -4,6 +4,7 @@ import {
   hashSeed,
   makeConcepts,
   RECIPE_REF,
+  titleOf,
   recipeTemplate,
   type Asset,
   type AutoEditPlan,
@@ -134,6 +135,8 @@ export interface CreativeChoices {
   /** What the pictures show, and the ideas that suit them, best first. */
   reel?: ReelRead
   concepts?: readonly Concept[]
+  /** How a title is set that says what is in the pictures; absent: none is added. */
+  titles?: Omit<NonNullable<AutoEditPlan['hookText']>, 'text'>
   sourceOrder?: string[]
   preserveOrder?: boolean
   alternatives?: string[]
@@ -463,25 +466,22 @@ function shotWeight(id: string, index: number, x: number, hero: boolean): number
 }
 type Moment = AutoEditPlan['moments'][number]
 
+/** The opening has to be on screen this long for a title. */
+const TITLE_LEAST = 900_000
+
 /**
- * The words that go with this idea. They were written for the pictures, not asked for: every
- * other idea does without, and the ones that have some do not repeat each other.
+ * The plan with a small title about these pictures, where there is one to give. Ideas that tell
+ * something in order get one about the order, the others one about the whole.
  */
-const worded = (plan: AutoEditPlan, c: CreativeChoices): AutoEditPlan => {
-  const { notes, hooks, ...creative } = plan.creative!
-  if (!notes) return plan
-  const at = c.concepts!.findIndex((x) => x.id === c.ideaId)
-  const { hookText, ...rest } = plan
-  const turn = at / 2
-  const title = hooks?.[turn]
-  return {
-    ...rest,
-    ...(title && hookText ? { hookText: { ...hookText, text: title } } : {}),
-    creative: {
-      ...creative,
-      ...(at % 2 ? {} : { notes: [...notes.slice(turn), ...notes.slice(0, turn)] }),
-    },
-  }
+const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
+  const opening = plan.creative?.template?.slots[0]?.duration ?? 0
+  if (!c.titles || plan.hookText || opening < TITLE_LEAST) return plan
+  const text = titleOf(
+    c.reel!,
+    concept.shots.map((s) => s.assetId),
+    concept.id === 'chapters' || concept.id === 'daylight' ? 'order' : 'whole',
+  )
+  return text ? { ...plan, hookText: { ...c.titles, text } } : plan
 }
 
 /** Always work from the ranked take, so switching back restores the original order. */
@@ -495,7 +495,7 @@ export function shapeVariant(
   const concept = activeConcept(c)
   const told =
     concept && c.reel && applyConcept({ ...v.plan, moments: original }, concept, c.reel, assets)
-  if (told) return { ...v, originalMoments: original, plan: worded(told, c) }
+  if (told) return { ...v, originalMoments: original, plan: titled(told, concept, c) }
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
   const trend = c.templateRef.startsWith(RECIPE_REF)
