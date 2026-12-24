@@ -92,7 +92,7 @@ export function AppFrame({ title, actions, logo = false, hero, dock, children }:
       className={cn(
         'mx-auto flex max-w-6xl items-center gap-3',
         GUTTER,
-        hero ? 'h-14' : 'min-h-14 pt-1 pb-4 md:pt-9 md:pb-7 short-wide:pt-3 short-wide:pb-3',
+        hero ? 'h-14 md:pr-12!' : 'min-h-14 pt-1 pb-4 md:pt-9 md:pb-7 short-wide:pt-3 short-wide:pb-3',
       )}
     >
       {logo && <Logo className="h-7 w-auto md:hidden" />}
