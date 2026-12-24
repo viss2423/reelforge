@@ -1,6 +1,13 @@
 import { expect, describe, it } from 'vitest'
 import { likeness, PictureRead, READ_VERSION, type Asset } from '@reelforge/core'
-import { compare, interpret, measure, printOf, readPicture } from '../../src/ai/pictureRead.ts'
+import {
+  compare,
+  headAt,
+  interpret,
+  measure,
+  printOf,
+  readPicture,
+} from '../../src/ai/pictureRead.ts'
 import { PICTURE_DIM, PICTURE_VECTORS } from '../../src/ai/pictureVectors.ts'
 import { ALL_PROMPTS } from '../../src/ai/pictureWords.ts'
 import { subjectFromFaces } from '../../src/ai/subject.ts'
@@ -121,4 +128,27 @@ it('reads earlier pictures in the background once the model is there', async () 
   expect(backfillSubjects(rows, queue, true, true, false)).toBe(0)
   expect(backfillSubjects(rows, queue, true, true, true)).toBe(3)
   expect(ids).toEqual(['never', 'colours', 'older'])
+})
+
+describe('where the head of an animal is', () => {
+  const at = (...face: number[]) =>
+    face.map((f, i) => ({ x: 0.19 + (0.62 * i) / (face.length - 1), face: f }))
+
+  it('is between the cuts that show it, not in the middle of the best one', () => {
+    // A dog running to the right: its face is at 0.56 and at the edge of the best cut.
+    const x = headAt(at(-1.6, -1.1, 0.4, 0.6, 1.2, -0.5), 0.25)!
+    expect(x).toBeGreaterThan(0.54)
+    expect(x).toBeLessThan(0.66)
+  })
+
+  it('takes one of two animals, not the gap between them', () => {
+    const x = headAt(at(1.9, 1.3, -1.4, -0.1, 2.9, 2.8), 0.5)!
+    expect(x).toBeGreaterThan(0.68)
+  })
+
+  it('leaves the framing alone when it shows the face as well, or when no cut does', () => {
+    expect(headAt(at(0, 0, 0, 0), 0.5)).toBeUndefined()
+    expect(headAt([], 0.5)).toBeUndefined()
+    expect(headAt(at(0.1, 0.2, 0.505, 0.51, 0.2, 0.1), 0.45)).toBeUndefined()
+  })
 })
