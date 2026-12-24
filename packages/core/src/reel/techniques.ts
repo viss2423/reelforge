@@ -1093,8 +1093,11 @@ export interface TechniqueRun {
   among?: readonly string[] | undefined
 }
 
-/** Kept for whoever names it, never chosen freely: strips of a shot off its subject show nothing. */
-const ONLY_NAMED: ReadonlySet<string> = new Set(['strips'])
+/**
+ * Kept for whoever names them, never chosen freely: strips of a shot off its subject show nothing,
+ * and somebody seated or cut off by the frame floats when they step into another picture.
+ */
+const ONLY_NAMED: ReadonlySet<string> = new Set(['strips', 'step-in'])
 
 const SUITS_LEAST = 0.4
 

@@ -361,7 +361,7 @@ describe('techniques in Auto edit', () => {
     expect(t.transform.y.value).toBeLessThan(0.42 * 1920)
   })
 
-  it('chooses only among the techniques that serve the idea, and never strips unasked', () => {
+  it('chooses only among the techniques that serve the idea, and never the weak ones unasked', () => {
     const images = photos(9)
     const assets = byId(images)
     const seen = (among?: readonly string[]) => {
@@ -375,10 +375,11 @@ describe('techniques in Auto edit', () => {
       }
       return used
     }
-    expect([...seen(['prints'])]).toEqual(['prints'])
     const free = seen()
+    for (const id of free) expect([...seen([id])]).toEqual([id])
     expect(free.size).toBeGreaterThan(1)
     expect(free).not.toContain('strips')
-    expect(seen(['strips']).size).toBe(0)
+    expect(free).not.toContain('step-in')
+    expect(seen(['strips', 'step-in']).size).toBe(0)
   })
 })
