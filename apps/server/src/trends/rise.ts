@@ -8,11 +8,24 @@ import type { SourceItem } from './types.ts'
 
 const keyOf = (i: SourceItem): string => `${i.kind}:${itemKey(i)}`
 
-/** The list without what this module adds, to tell whether a source has anything new. */
-export const sameList = (a: readonly SourceItem[], b: readonly SourceItem[]): boolean => {
-  const raw = (list: readonly SourceItem[]): string =>
-    JSON.stringify(list.map(({ moved: _, ...i }) => i))
-  return raw(a) === raw(b)
+/** The list without what this module adds. */
+const raw = (list: readonly SourceItem[]): string =>
+  JSON.stringify(list, (key, value: unknown) => (key === 'moved' ? undefined : value))
+
+/** Whether a source has nothing new to say. */
+export const sameList = (a: readonly SourceItem[], b: readonly SourceItem[]): boolean =>
+  raw(a) === raw(b)
+
+/** Rank of each item within its kind, and how many each kind has. */
+const ranks = (list: readonly SourceItem[]) => {
+  const n = new Map<string, number>()
+  const at = new Map<string, number>()
+  for (const i of list) {
+    const rank = (n.get(i.kind) ?? 0) + 1
+    n.set(i.kind, rank)
+    if (!at.has(keyOf(i))) at.set(keyOf(i), rank)
+  }
+  return { n, at }
 }
 
 /**
@@ -24,16 +37,6 @@ export function withMoves(
   before: readonly SourceItem[],
 ): SourceItem[] {
   if (!before.length) return [...items]
-  const ranks = (list: readonly SourceItem[]) => {
-    const n = new Map<string, number>()
-    const at = new Map<string, number>()
-    for (const i of list) {
-      const rank = (n.get(i.kind) ?? 0) + 1
-      n.set(i.kind, rank)
-      if (!at.has(keyOf(i))) at.set(keyOf(i), rank)
-    }
-    return { n, at }
-  }
   const was = ranks(before)
   const is = ranks(items)
   return items.map((i) => {

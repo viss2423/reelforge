@@ -7,9 +7,9 @@
  * its on-Instagram audio link, the editors' stage label (Rising / Peak), its Reels count
  * and mood words; the "Templates and Formats" section adds edit formats.
  *
- * Terms: robots.txt allows the blog and the API, and the site terms have no clause against
- * automated reading. On by default, one request a day (the post changes weekly), credited.
- * A roundup older than three weeks counts as stale and yields nothing.
+ * Retired in Dec 2026: SocialPilot's terms of use, §3(d), forbid robots and data extraction.
+ * Kept for its parsers; newengen.ts took its place. A roundup older than three weeks counts
+ * as stale and yields nothing.
  */
 import type { SourceItem, TrendSource } from '../types.ts'
 import { decodeXml } from './xml.ts'

@@ -32,10 +32,14 @@ const updatedAt = (html: string): Date | undefined => {
 /** Songs are named as `Artist's "Title"` or `"Title" by Artist`; quotes also hold captions. */
 const soundOf = (explained: string): { title: string; artist?: string } | undefined => {
   const t = explained.replace(/[’‘]/g, "'").replace(/[“”]/g, '"')
-  const name = `[A-Z][\\w.&!-]*(?: (?:[A-Z&][\\w.&!-]*))*`
-  const own = new RegExp(`(${name})'s (?:cover of ${name}'s )?"([^"]{2,80})"`).exec(t)
+  const quoted = /'s (?:cover of [^"']{2,60}'s )?"([^"]{2,80})"/.exec(t)
+  // The capitalised words right before it.
+  const before = quoted
+    ? /(?:^|\s)([A-Z][\w.&!-]*(?: [A-Z&][\w.&!-]*){0,4})$/.exec(t.slice(0, quoted.index).slice(-80))
+    : null
+  const own = quoted && before ? { title: quoted[1]!, artist: before[1]! } : undefined
   const by = /"([^"]{2,80})" by ([\w.&!-]+(?: [A-Z][\w.&!-]*)*)/.exec(t)
-  const [title, artist] = by ? [by[1]!, by[2]!] : own ? [own[2]!, own[1]!] : []
+  const [title, artist] = by ? [by[1]!, by[2]!] : own ? [own.title, own.artist] : []
   if (!title || !artist) return undefined
   // `Mariah's "It's time"` is a line somebody says: titles have their long words in capitals.
   if (!by && title.split(' ').some((w) => /^[a-z]{4,}/.test(w))) return undefined
