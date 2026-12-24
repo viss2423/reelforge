@@ -1,13 +1,17 @@
 import {
   adaptSlots,
   hashSeed,
+  RECIPE_REF,
+  recipeTemplate,
   type Asset,
   type AutoEditPlan,
   type TemplatePreset,
+  type TrendRecipe,
 } from '@reelforge/core'
 import { sequence, type Footage } from './visual.ts'
 import { referenceTemplate, type ReferenceTiming } from './reference.ts'
 import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
+import { platformLabel } from '@/lib/trends.ts'
 import type { AutoEditOptions, AutoEditVariant } from './flow.ts'
 
 export function montageOf(t?: TemplatePreset) {
@@ -102,7 +106,8 @@ export interface CreativeChoices {
   sourceOrder?: string[]
   preserveOrder?: boolean
   alternatives?: string[]
-  templates: { ref: string; name: string; preset: TemplatePreset }[]
+  /** `from`: where a trend was seen and when, for the ones that say so. */
+  templates: { ref: string; name: string; preset: TemplatePreset; from?: string }[]
   ideas: typeof ideas
   templateRef: string
   ideaId: string
@@ -283,6 +288,36 @@ export function withReference(
   }
 }
 
+/** The choices with a trend picked: its cut, made for this many shots. */
+export function withRecipe(
+  choices: CreativeChoices,
+  recipe: TrendRecipe | undefined,
+  count: number,
+): CreativeChoices {
+  if (!recipe) return choices
+  const ref = RECIPE_REF + recipe.id
+  const seen = recipe.evidence.at(-1)!
+  const date = new Date(seen.date).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  })
+  const entry = {
+    ref,
+    name: recipe.name,
+    preset: recipeTemplate(recipe, count),
+    from: `${recipe.platforms.map(platformLabel).join(', ')} · ${seen.source}, ${date}`,
+  }
+  return {
+    ...choices,
+    context: undefined,
+    preserveOrder: recipe.suits.ordered,
+    templateRef: ref,
+    ideaId: 'story',
+    templates: [entry, ...choices.templates.filter((t) => t.ref !== ref)],
+  }
+}
+
 export const selectedPreset = (c: CreativeChoices) =>
   c.templates.find((t) => t.ref === c.templateRef)?.preset
 
@@ -381,7 +416,8 @@ export function shapeVariant(
   if (!v.plan.creative || v.plan.captions) return v
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
-  if (preset) creative.template = preset
+  const trend = c.templateRef.startsWith(RECIPE_REF)
+  if (preset) creative.template = trend ? { ...preset, joins: true } : preset
   else delete creative.template
   const id = c.ideaId
   const mode = id === 'strip' ? 'recap' : montageOf(preset)
@@ -393,7 +429,14 @@ export function shapeVariant(
     creative.template = {
       slots: original.map((_, i) => ({ duration: i % 2 ? 1_500_000 : 1_000_000 })),
     }
-  if (id === 'wrap') creative.wrapOpening = true
+  if (
+    id === 'wrap' ||
+    (trend &&
+      id === 'story' &&
+      preset?.tags.includes('loop') &&
+      c.ideas.some((i) => i.id === 'wrap'))
+  )
+    creative.wrapOpening = true
   const directed = id === 'loop' || id === 'drop' || id === 'wrap'
   const moments = directed
     ? sequence(original, c.frames ?? {}, assets, id === 'drop', id !== 'wrap')
@@ -436,7 +479,8 @@ export function shapeVariant(
         last,
       )
   }
-  if (id === 'story' && preset && !mode && !c.preserveOrder && moments.length >= 4) {
+  // A trend is cut for exactly these shots already.
+  if (id === 'story' && preset && !mode && !trend && !c.preserveOrder && moments.length >= 4) {
     const slots = adaptSlots(preset.slots, moments.length)
     creative.template = {
       ...creative.template,

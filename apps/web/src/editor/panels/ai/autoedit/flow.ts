@@ -35,6 +35,7 @@ import {
   type Us,
   type Word,
   withEverySource,
+  type TrendRecipe,
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
@@ -67,6 +68,7 @@ import { importFirst, songBeats, songName, songProfile, type ReelSong } from './
 import {
   chooseCut,
   montageOf,
+  withRecipe,
   withReference,
   rankBrief,
   selectedPreset,
@@ -96,6 +98,8 @@ export interface AutoEditOptions {
   vibe: string
   reference?: ReferenceTiming
   templateRef?: string
+  /** A trend to cut to, chosen from the suggestions. */
+  recipe?: TrendRecipe
   trendHook?: string
   topic?: string
   language: string
@@ -467,7 +471,11 @@ export const planAutoEdit = async (
       return assets[a.id] ?? a
     })
   const choose = (shots?: HighlightMoment[]) =>
-    withReference(chooseCut(o, readMedia(), seed, o.song?.bpm ?? vibe.bpm, shots), o.reference)
+    withRecipe(
+      withReference(chooseCut(o, readMedia(), seed, o.song?.bpm ?? vibe.bpm, shots), o.reference),
+      o.recipe,
+      shots?.length ?? readMedia().length,
+    )
   let choices = choose()
   let preset = selectedPreset(choices)
   if (!o.reference && o.templateRef && choices.templateRef !== o.templateRef)
