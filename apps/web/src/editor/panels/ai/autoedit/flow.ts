@@ -35,6 +35,9 @@ import {
   type Us,
   type Word,
   withEverySource,
+  musicFor,
+  readReel,
+  type ReelRead,
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
@@ -69,6 +72,7 @@ import {
   montageOf,
   withReference,
   rankBrief,
+  withConcepts,
   selectedPreset,
   shapeVariant,
   type CreativeChoices,
@@ -86,6 +90,9 @@ const MUSIC_BUDGET_MS = 8_000
 /** A song the creator chose is worth waiting for. */
 const CHOSEN_MUSIC_BUDGET_MS = 30_000
 
+/** Pictures that are still being looked at when the edit starts are waited for this long. */
+const READ_BUDGET_MS = 2_500
+
 /** Lengths offered first; any other length can be typed. */
 export const TARGETS = [5, 10, 15] as const
 export const LONG_TARGETS = [30, 45, 60, 90] as const
@@ -98,6 +105,8 @@ export interface AutoEditOptions {
   templateRef?: string
   trendHook?: string
   topic?: string
+  /** What the person asked for in their own words: it sets the mood, never a title. */
+  words?: string
   language: string
   /** Whether the host has the language model (hook text needs it). */
   llm: boolean
@@ -374,6 +383,32 @@ const musicEnergy = async (
   }
 }
 
+/**
+ * What the pictures show, together. The host reads them right after the import: when it is
+ * still at it the last ones are waited for, a moment only.
+ */
+const seeReel = async (
+  store: EditorStoreApi,
+  media: readonly Asset[],
+  signal: AbortSignal,
+): Promise<ReelRead | undefined> => {
+  const now = () => media.map((a) => store.getState().assets[a.id] ?? a)
+  const reading = () => now().some((a) => a.read?.seen) && now().some((a) => !a.read)
+  if (reading())
+    await new Promise<void>((resolve) => {
+      const stop = AbortSignal.any([signal, AbortSignal.timeout(READ_BUDGET_MS)])
+      const done = () => {
+        unsubscribe()
+        resolve()
+      }
+      const unsubscribe = store.subscribe(() => {
+        if (!reading()) done()
+      })
+      stop.addEventListener('abort', done, { once: true })
+    })
+  return readReel(now())
+}
+
 /** Analyses the project and returns the variants (does not edit the project). */
 export const planAutoEdit = async (
   ctx: FlowContext,
@@ -400,6 +435,8 @@ export const planAutoEdit = async (
     const signal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
     return deps.sampleFilmstrips?.(media, signal, partial).catch(() => undefined)
   }
+  const reelP = seeReel(ctx.store, media, ctx.signal)
+  const words = [o.words, o.topic].filter(Boolean).join(' ')
   let film = media.length >= 3 && media.length <= 40 ? sample() : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
   const parts = [0, 0, 0]
@@ -511,6 +548,8 @@ export const planAutoEdit = async (
             AbortSignal.timeout(o.song ? CHOSEN_MUSIC_BUDGET_MS : MUSIC_BUDGET_MS),
           ])
       try {
+        const reel = hasSpeech ? undefined : await reelP
+        const mood = (reel && musicFor(reel, words)) ?? choices.context?.mood
         const tracks: MusicTrack[] = mo.track
           ? []
           : await suggestMusic(
@@ -519,8 +558,8 @@ export const planAutoEdit = async (
                 target,
                 hasSpeech,
                 vibe:
-                  !hasSpeech && vibe.id === 'natural' && choices.context && !mo.mood && !o.song
-                    ? { ...vibe, mood: choices.context.mood }
+                  !hasSpeech && vibe.id === 'natural' && mood && !mo.mood && !o.song
+                    ? { ...vibe, mood }
                     : vibe,
                 mood: mo.mood,
                 song: o.song,
@@ -814,6 +853,19 @@ export const planAutoEdit = async (
       }
     }
   }
+  // What the pictures show decides, unless a format was chosen or the shots are parts of one
+  // recording, which has a story of its own.
+  const reel = await reelP
+  if (reel && visualOnly && !o.templateRef && !o.reference && !o.trendHook) {
+    const shown = selected?.map((m) => m.assetId) ?? []
+    if (shown.length === reel.pictures.length && new Set(shown).size === shown.length)
+      choices = withConcepts(choices, reel, {
+        target,
+        style: vibe.id,
+        seed,
+        ...(words ? { words } : {}),
+      })
+  }
   // Stop optional thumbnail work when the cut is ready, including speech.
   filmController.abort()
   const planned = (copy: Copy | undefined): AutoEditVariant[] => {
@@ -850,11 +902,11 @@ export const planAutoEdit = async (
       ),
     )
   }
-  const words =
+  const late =
     o.wordsLater && !natural
       ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
       : undefined
-  words?.catch(() => undefined)
+  late?.catch(() => undefined)
   ctx.report(0.96, 'Cleaning voices')
   const cleaned = (await cleanP).filter(
     (id) => (transcripts[id]?.filter((w) => !w.filler).length ?? 0) >= 8,
@@ -867,7 +919,7 @@ export const planAutoEdit = async (
     ranker: highlights.ranker,
     ...(!hasSpeech && (complete[0]?.moments.length ?? 0) > 1 ? { creativeChoices: choices } : {}),
     variants: planned(copy),
-    ...(words ? { words } : {}),
+    ...(late ? { words: late } : {}),
     assets,
     ...(copy ? { copy } : {}),
     ...(musicInfo ? { music: musicInfo } : {}),

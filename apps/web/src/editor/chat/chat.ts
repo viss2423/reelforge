@@ -950,7 +950,7 @@ const applyIntents = async (
   // "Make a reel of these": the whole edit first, then whatever else was asked on top.
   const auto = intents.find((i) => i.kind === 'autoEdit')
   if (auto) {
-    const edit = await autoRecipe(auto, musicQuery ? undefined : musicMood, o, deps, ctx)
+    const edit = await autoRecipe(auto, musicQuery ? undefined : musicMood, o, deps, ctx, request)
     prepared.push(edit.recipe)
     notes.push(...edit.notes)
     goal ??= edit.goal
@@ -1509,6 +1509,7 @@ const autoRecipe = async (
   o: SendOptions,
   deps: ChatDeps,
   ctx: FlowContext,
+  request: string,
 ): Promise<{ recipe: Recipe; notes: string[]; goal?: LengthGoal }> => {
   const p = projectOf(deps.store)
   const seconds = i.seconds ?? autoSeconds(p)
@@ -1517,6 +1518,7 @@ const autoRecipe = async (
     {
       target: seconds,
       vibe: i.style ?? 'natural',
+      words: request,
       language: spokenLanguage(p),
       llm: o.llm,
       ...(mood ? { music: { mood } } : {}),
