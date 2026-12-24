@@ -16,9 +16,12 @@ import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 
 import { cn } from '@/lib/cn.ts'
+import { useIsPhone } from '@/lib/useMediaQuery.ts'
+import { AutoEditResultTools } from './chat/AutoEditResult.tsx'
+import { useAutoEditSession } from './panels/ai/autoedit/session.ts'
 import { formatEta } from '@/lib/format.ts'
 import { editorStore } from '@/state/editorStore.ts'
-import { useSyncInfo } from '@/state/selectors.ts'
+import { useEditor, useSyncInfo } from '@/state/selectors.ts'
 import { useUploads } from '@/state/uploads.ts'
 import { ExportDialog, RESOLUTION_LABEL } from './export/ExportDialog.tsx'
 import { loadExportSettings } from './export/estimate.ts'
@@ -71,7 +74,7 @@ function ModeSwitch() {
         editorStore.getState().setActiveTool(null)
         setEditorMode(m)
       }}
-      className="w-24 shrink-0 min-[380px]:w-28"
+      className="w-24 shrink-0 sm:w-28"
     />
   )
 }
@@ -109,6 +112,8 @@ function SyncBadge() {
         ? 'Saved'
         : ''
   const visible = problem || saving || fresh
+  // On a phone the actions of an Auto edit have the room of the quiet marks; trouble still shows.
+  const room = !useAutoEditSession(useEditor((s) => s.project?.id))
   return (
     <span
       role="status"
@@ -126,13 +131,13 @@ function SyncBadge() {
         ) : (
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
         ))}
-      {saving && (
+      {saving && room && (
         <span
           aria-hidden
           className="size-1.5 rounded-full bg-accent-line max-[360px]:hidden sm:hidden"
         />
       )}
-      {fresh && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
+      {fresh && room && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
       <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
     </span>
   )
@@ -229,10 +234,11 @@ export function TopBar() {
     s().setPlaying(false)
     setExportOpen(true)
   }
+  const phone = useIsPhone()
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-13 shrink-0 items-center border-b border-line bg-surface pr-2 min-[380px]:gap-0.5 min-[380px]:pr-3 sm:h-14 sm:gap-1 sm:pl-2 lg:pr-4">
+    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 [@media(min-width:640px)_and_(min-height:541px)]:border-b [@media(min-width:640px)_and_(min-height:541px)]:border-line [@media(min-width:640px)_and_(min-height:541px)]:bg-surface lg:h-14 lg:pr-4">
       <IconButton
         label="Back to projects"
         icon={<ChevronLeft size={24} strokeWidth={1.75} />}
@@ -243,12 +249,13 @@ export function TopBar() {
         }}
       />
       <ModeSwitch />
-      <div className="flex min-w-0 flex-1 items-center gap-1 sm:ml-2 sm:border-l sm:border-line sm:pl-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:justify-end max-sm:overflow-hidden sm:ml-2 sm:border-l sm:border-line sm:pl-2">
         <span className="contents max-sm:hidden">
           <ProjectName />
         </span>
         <SyncBadge />
       </div>
+      {phone && <AutoEditResultTools />}
       <Activity />
       <div ref={setStageActionsSlot} className="contents" />
       <button

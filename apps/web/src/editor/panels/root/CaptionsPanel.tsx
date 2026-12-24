@@ -310,12 +310,13 @@ export function CaptionsPanel() {
 
   return (
     <PanelBody>
-      <section aria-label="Auto captions" className="flex flex-col gap-1">
+      <section aria-label="Auto captions" className="flex flex-col gap-1 max-lg:-mb-3">
         <TaskCard id="captions">
           <Button
             variant="primary"
             size="lg"
             block
+            className="max-lg:h-11"
             icon={<CaptionsIcon size={18} />}
             onClick={generate}
           >

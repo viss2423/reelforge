@@ -185,7 +185,7 @@ export function KeyframeButton({
         onToggle()
       }}
       className={cn(
-        'grid size-9 shrink-0 place-items-center rounded-lg hover:bg-surface-2 disabled:opacity-40',
+        'grid size-11 shrink-0 place-items-center rounded-lg hover:bg-surface-2 disabled:opacity-40',
         active ? 'text-accent' : animated ? 'text-fg' : 'text-subtle',
       )}
     >
@@ -344,7 +344,7 @@ export function Chips<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+      className="-mx-4 flex gap-2 overflow-x-auto bg-transparent! px-4 pb-1"
     >
       {options.map((o) => (
         <button
@@ -357,7 +357,7 @@ export function Chips<T extends string>({
             onChange(o.value)
           }}
           className={cn(
-            'h-9 shrink-0 rounded-full px-3.5 text-small font-medium whitespace-nowrap transition-colors duration-150',
+            'h-11 shrink-0 rounded-full px-4 lg:h-9 lg:px-3.5 text-small font-medium whitespace-nowrap transition-colors duration-150',
             o.value === value
               ? 'bg-accent text-accent-fg'
               : 'bg-surface-2 text-muted hover:text-fg',
@@ -505,9 +505,7 @@ export function ChoiceTiles<T extends string>({
               {o.label}
             </span>
             {o.meta !== undefined && (
-              <span className="max-w-full truncate text-[11px] text-muted tabular-nums">
-                {o.meta}
-              </span>
+              <span className="max-w-full truncate text-xs text-muted tabular-nums">{o.meta}</span>
             )}
           </button>
         )
@@ -582,7 +580,7 @@ export function SwatchPicker({
               aria-pressed={on}
               onClick={() => pick(c)}
               className={cn(
-                'size-9 shrink-0 rounded-full ring-1 ring-line-strong transition-transform duration-100 active:scale-90',
+                'size-11 shrink-0 rounded-full ring-1 ring-line-strong transition-transform duration-100 active:scale-90',
                 on && 'ring-2 ring-fg ring-offset-2 ring-offset-surface',
               )}
               style={{ background: c }}
@@ -595,7 +593,7 @@ export function SwatchPicker({
           aria-expanded={custom}
           onClick={() => setCustom(!custom)}
           className={cn(
-            'relative size-9 shrink-0 rounded-full ring-1 ring-line-strong',
+            'relative size-11 shrink-0 rounded-full ring-1 ring-line-strong',
             (custom || !known) && 'ring-2 ring-fg ring-offset-2 ring-offset-surface',
           )}
           style={{

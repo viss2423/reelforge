@@ -9,7 +9,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { Asset, Project, sec, textSpans, type ChatMessage } from '@reelforge/core'
-import { openAiChat, autoEditClips } from './dock.ts'
+import { addFirstClips, autoEditClips, openAiChat, openTool } from './dock.ts'
 
 const PROJECT_ID = 'chat-e2e'
 const NEW_ID = 'chat-new'
@@ -298,10 +298,13 @@ test.describe('Reel chat', () => {
     await autoEditClips(page, 'Energetic')
     const bar = page.getByTestId('autoedit-result')
     await expect(bar).toBeVisible({ timeout: 30_000 })
-    // The chat is open already; with it closed, the bar leads back to it.
+    // The chat is open already; closed, the bar leads back to it on a wide window. A phone
+    // has no such bar: its AI tool does.
     await expect(bar.getByTestId('autoedit-chat')).toHaveCount(0)
     await page.getByRole('button', { name: /^(Close chat|Back to properties)$/ }).click()
-    await bar.getByTestId('autoedit-chat').click()
+    await expect(page.getByTestId('reel-chat')).toBeHidden()
+    if (page.viewportSize()!.width >= 768) await bar.getByTestId('autoedit-chat').click()
+    else await openTool(page, 'ai')
     await expect(page.getByTestId('reel-chat')).toBeVisible()
 
     const opening = () => {
@@ -421,7 +424,7 @@ test.describe('AI mode', () => {
 
   test('an empty reel asks for clips first', async ({ page }) => {
     await open(page, [])
-    await page.getByTestId('chat-add-first').click()
+    await addFirstClips(page)
     await expect(page.getByRole('region', { name: 'Media' })).toBeVisible()
     await expect(page.getByTestId('chat-tool-length')).toBeDisabled()
   })

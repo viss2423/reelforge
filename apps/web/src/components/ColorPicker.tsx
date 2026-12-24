@@ -254,7 +254,7 @@ export function ColorPicker({
           spellCheck={false}
           autoCapitalize="characters"
           className={cn(
-            'h-10 min-w-0 flex-1 rounded-md border bg-surface-2 px-3 text-small tabular-nums uppercase outline-none',
+            'h-11 min-w-0 flex-1 rounded-md border bg-surface-2 px-3 text-small tabular-nums uppercase outline-none',
             hexDraft !== null && !normalizeHex(hexDraft)
               ? 'border-danger'
               : 'border-line focus:border-accent',
