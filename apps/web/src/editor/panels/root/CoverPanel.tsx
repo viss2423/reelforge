@@ -12,10 +12,12 @@ import { Button } from '@/components/Button.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { Slider } from '@/components/Slider.tsx'
 import { toast } from '@/components/Toast.tsx'
+import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useDuration, useEditor } from '@/state/selectors.ts'
 import { renderCover, saveCover, useCoverRender } from '../../cover/cover.ts'
 import { edit } from '../model/commands.ts'
+import { mainClipAt, mainMediaClips } from '../model/draft.ts'
 import { setPreviewOverride } from '../../viewer/previewOverride.ts'
 import { Chips, Hint, PanelBody } from '../ui.tsx'
 
@@ -75,6 +77,9 @@ export function CoverPanel() {
     setPreviewOverride(withCover(project, { ...draft, t }, 3_600_000_000))
   }, [project, draft, t])
 
+  const shots = project ? mainMediaClips(project) : []
+  const shown = project ? mainClipAt(project, t)?.id : undefined
+
   const set = (patch: Partial<ProjectCover>) => setDraft((d) => ({ ...d, ...patch }))
   const scrub = (v: number) => {
     set({ t: Math.round(v) })
@@ -99,6 +104,37 @@ export function CoverPanel() {
   return (
     <PanelBody>
       <div className="flex flex-col gap-1.5" data-testid="cover-picker">
+        {shots.length > 1 && (
+          <div
+            role="group"
+            aria-label="Shots"
+            className="no-scrollbar -mx-4 mb-1 flex gap-2 overflow-x-auto px-4 py-0.5"
+          >
+            {shots.map((c, i) => (
+              <button
+                key={c.id}
+                type="button"
+                aria-label={`Shot ${i + 1}`}
+                aria-pressed={c.id === shown}
+                // Its middle: a join on either side is over by then.
+                onClick={() => scrub(Math.min(max, c.start + c.duration / 2))}
+                className={cn(
+                  'aspect-[9/16] w-14 shrink-0 overflow-hidden rounded-md bg-surface-2',
+                  c.id === shown && 'ring-2 ring-fg',
+                )}
+              >
+                <img
+                  src={api.posterUrl(c.assetId)}
+                  alt=""
+                  draggable={false}
+                  loading="lazy"
+                  decoding="async"
+                  className="size-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        )}
         <Slider
           label="Cover frame"
           min={0}

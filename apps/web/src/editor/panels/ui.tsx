@@ -7,6 +7,7 @@ import {
   createContext,
   useContext,
   useId,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -14,12 +15,14 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '@/api/index.ts'
-import { ColorPicker, DEFAULT_SWATCHES, type ColorPickerProps } from '@/components/ColorPicker.tsx'
+import { ColorPicker, type ColorPickerProps } from '@/components/ColorPicker.tsx'
 import { Slider, type SliderProps } from '@/components/Slider.tsx'
 import { nextIndex } from '@/components/Tabs.tsx'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
+import { useEditor } from '@/state/selectors.ts'
 import type { GestureHandlers } from './model/commands.ts'
+import { reelColours } from './model/reelColours.ts'
 
 /** Titled group of controls. Collapsible sections remember their state per title. */
 const openState = new Map<string, boolean>()
@@ -217,8 +220,11 @@ export function Tile({
   badge,
   aspect = 'square',
   testId,
+  bare = false,
 }: {
   label: string
+  /** The picture says it all: the label is only read out. */
+  bare?: boolean
   selected?: boolean
   onClick: () => void
   children?: ReactNode
@@ -255,14 +261,16 @@ export function Tile({
         )}
         {badge}
       </span>
-      <span
-        className={cn(
-          'line-clamp-2 text-xs leading-4',
-          selected ? 'font-medium text-fg' : 'text-muted',
-        )}
-      >
-        {label}
-      </span>
+      {!bare && (
+        <span
+          className={cn(
+            'line-clamp-2 text-xs leading-4',
+            selected ? 'font-medium text-fg' : 'text-muted',
+          )}
+        >
+          {label}
+        </span>
+      )}
     </button>
   )
 }
@@ -546,8 +554,8 @@ export function HeroSlider({
 }
 
 /**
- * Colour choice, swatches first: one row of the trending colours plus a "Custom" swatch that
- * opens the full picker. Takes the same props as ColorPicker.
+ * Colour choice, swatches first: one row with the colours of the reel's own pictures plus a
+ * "Custom" swatch that opens the full picker. Takes the same props as ColorPicker.
  */
 export function SwatchPicker({
   label,
@@ -556,8 +564,11 @@ export function SwatchPicker({
   onChangeStart,
   onChangeEnd,
   alpha,
-  swatches = DEFAULT_SWATCHES,
+  swatches: given,
 }: ColorPickerProps) {
+  const project = useEditor((s) => s.project)
+  const assets = useEditor((s) => s.assets)
+  const swatches = useMemo(() => given ?? reelColours(project, assets), [given, project, assets])
   const [custom, setCustom] = useState(false)
   const current = value.slice(0, 7).toUpperCase()
   const known = swatches.some((c) => c.toUpperCase() === current)
