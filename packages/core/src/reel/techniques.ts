@@ -1089,7 +1089,12 @@ export interface TechniqueRun {
   rng: Rng
   /** Only these, in place of the free choice (a trend or a concept that names them). */
   only?: readonly string[]
+  /** Chosen among these, as freely as among all of them: the ones that serve the reel's idea. */
+  among?: readonly string[] | undefined
 }
+
+/** Kept for whoever names it, never chosen freely: strips of a shot off its subject show nothing. */
+const ONLY_NAMED: ReadonlySet<string> = new Set(['strips'])
 
 const SUITS_LEAST = 0.4
 
@@ -1139,7 +1144,7 @@ export function applyTechniques(p: Project, run: TechniqueRun): string[] {
   // Drawn per technique and shot: a title that arrives later does not reshuffle the rest.
   const seed = run.rng.int(2 ** 31)
   const luck = (id: string, index: number): Rng => seededRng(hashSeed(`${seed} ${id} ${index}`))
-  const ids = run.only ?? Object.keys(TECHNIQUES)
+  const ids = run.only ?? (run.among ?? Object.keys(TECHNIQUES)).filter((id) => !ONLY_NAMED.has(id))
   const go = (role: Technique['role'], least: number): void => {
     const slots = techniqueSlots(p, run)
     const ends = new Set([slots[0]?.shots[0]?.clip.assetId])

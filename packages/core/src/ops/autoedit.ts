@@ -132,6 +132,8 @@ export interface AutoEditCreative {
     /** The joins are what the format is known for: made as given, not as the style would. */
     joins?: boolean | undefined
   }
+  /** Techniques (reel/techniques.ts) that serve the idea behind the edit; default: any. */
+  techniques?: readonly string[]
   /** Index of the reveal that should land on the music's strongest rise. */
   revealAt?: number
   wrapOpening?: boolean
@@ -904,6 +906,7 @@ export function assembleAutoEdit(
       lively: style.transitions.feel === 'soft' ? 0 : Math.min(1, 0.4 + style.motion.punch),
       origin: generated,
       rng,
+      among: creative?.techniques,
     })
   return {
     clips: main.clips.length,

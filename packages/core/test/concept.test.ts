@@ -13,6 +13,7 @@ import {
   pinned,
   READ_VERSION,
   readReel,
+  TECHNIQUES,
   validateProject,
   wantedMood,
   type Asset,
@@ -283,5 +284,17 @@ describe('An idea on the timeline', () => {
     const twice = [...media, media[0]!].map((a) => ({ assetId: a.id, start: 0, end: SEC }))
     const plan = { moments: twice, creative: { style: o.style, seed: 1 } }
     expect(applyConcept(plan, makeConcept(reel, o)!, reel, {})).toBeUndefined()
+  })
+
+  it('says what each idea may be told with', () => {
+    const media = photos(day)
+    const reel = readReel(media)!
+    const o = { target: 12 * SEC, style: 'natural' as const }
+    const moments = media.map((a) => ({ assetId: a.id, start: 0, end: SEC }))
+    for (const c of makeConcepts(reel, o)) {
+      const told = applyConcept({ moments, creative: { style: o.style, seed: 1 } }, c, reel, {})!
+      expect(told.creative!.techniques!.length).toBeGreaterThan(1)
+      for (const id of told.creative!.techniques!) expect(TECHNIQUES[id]).toBeDefined()
+    }
   })
 })
