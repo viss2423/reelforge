@@ -90,7 +90,9 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
-import { applyTechniques, clearTechniques } from '../reel/techniques.ts'
+import { clearTechniques } from '../reel/layers.ts'
+import { applySignature, type Signature } from '../reel/signatures.ts'
+import { applyTechniques } from '../reel/techniques.ts'
 
 export interface AutoEditMoment {
   assetId: string
@@ -136,6 +138,8 @@ export interface AutoEditCreative {
   }
   /** Techniques (reel/techniques.ts) that serve the idea behind the edit; default: any. */
   techniques?: readonly string[]
+  /** The form the idea behind the edit is shown in (reel/signatures.ts). */
+  signature?: Signature
   /** Index of the reveal that should land on the music's strongest rise. */
   revealAt?: number
   wrapOpening?: boolean
@@ -234,6 +238,9 @@ export interface AutoEditStats {
   /** This run's id: the `origin.run` of everything it generated. */
   run: string
 }
+
+/** What goes with an idea's own form: only what a cut-out adds to a shot that stands alone. */
+const WITH_A_FORM: ReadonlySet<string> = new Set(['depth', 'stand-out'])
 
 const MUSIC_FADE_OUT: Us = 1_200_000
 const HOOK_TEXT_MIN: Us = 1_500_000
@@ -902,7 +909,16 @@ export function assembleAutoEdit(
   }
 
   if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
-  else if (!speech && grid && style && rng)
+  else if (!speech && grid && style && rng) {
+    const formed = creative?.signature
+      ? applySignature(p, creative.signature, {
+          assets,
+          beats: grid.times,
+          beat: grid.beat,
+          origin: generated,
+          ownTitle: !!plan.hookText?.onOpening,
+        })
+      : undefined
     applyTechniques(p, {
       assets,
       beats: grid.times,
@@ -910,8 +926,12 @@ export function assembleAutoEdit(
       lively: style.transitions.feel === 'soft' ? 0 : Math.min(1, 0.4 + style.motion.punch),
       origin: generated,
       rng,
-      among: creative?.techniques,
+      among: formed?.size
+        ? creative?.techniques?.filter((id) => WITH_A_FORM.has(id))
+        : creative?.techniques,
+      except: formed,
     })
+  }
   return {
     clips: main.clips.length,
     duration: projectDuration(p),

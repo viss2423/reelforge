@@ -1124,6 +1124,8 @@ class Engine implements PreviewEngine {
         this.#complete = false
       return
     }
+    if (isMedia && clip.backdrop && subject === undefined)
+      this.#comp!.clear(target, ...hexToRgb(clip.backdrop))
     const info = asLayerSource(src)
     const frame = info ? src.frame(srcT) : null
     if (!info || !frame) {
