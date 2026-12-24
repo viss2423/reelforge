@@ -152,6 +152,10 @@ export const TransitionType = z.enum([
   'flash', // trend: white flash cut
   'glitch', // trend: RGB-split glitch
   'spin', // trend: rotational zoom
+  // the whip the other ways: the picture leaves to the right, upwards, downwards
+  'whipright',
+  'whipup',
+  'whipdown',
 ])
 export type TransitionType = z.infer<typeof TransitionType>
 
@@ -341,6 +345,12 @@ const ClipBase = z.object({
   origin: Origin.optional(),
 })
 
+export const ClipBorder = z.object({
+  width: z.number().min(0).max(120),
+  color: HexColor.default('#FFFFFF'),
+})
+export type ClipBorder = z.infer<typeof ClipBorder>
+
 /** Video or still image placed on a visual track. */
 export const MediaClip = ClipBase.extend({
   type: z.enum(['video', 'image']),
@@ -365,6 +375,11 @@ export const MediaClip = ClipBase.extend({
   transitionIn: Transition.optional(),
   /** Audio embedded in the video. */
   audio: AudioProps.default(AudioProps.parse({})),
+  /**
+   * A printed edge around the whole picture, inside its bounds: `width` in canvas px at scale 1
+   * (it scales with the clip). None when the background is removed.
+   */
+  border: ClipBorder.optional(),
   /** Blend mode for overlay tracks. */
   blendMode: z
     .enum(['normal', 'screen', 'multiply', 'overlay', 'lighten', 'darken', 'add'])

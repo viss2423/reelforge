@@ -273,6 +273,14 @@ describe('main track', () => {
     const only = (type: string, name: string) => filtersNamed(transitionGraph(type), name)
     expect(only('whip', 'gblur')[0]!.options.enable).toBe(enable)
     expect(only('whip', 'sendcmd')).toHaveLength(1)
+    for (const [type, slide] of [
+      ['whipright', 'slideright'],
+      ['whipup', 'slideup'],
+      ['whipdown', 'slidedown'],
+    ] as const) {
+      expect(only(type, 'gblur')[0]!.options.enable).toBe(enable)
+      expect(only(type, 'xfade')[0]!.options.transition).toBe(slide)
+    }
     expect(only('flash', 'eq')[0]!.options).toMatchObject({ eval: 'frame', enable })
     expect(only('fadewhite', 'eq')[0]!.options.enable).toBe(enable)
     expect(only('spin', 'perspective')[0]!.options.enable).toBe(enable)
@@ -503,6 +511,31 @@ describe('clip processing', () => {
     )
     expect(names(blur.filterGraph)).toEqual(expect.arrayContaining(['split', 'boxblur', 'overlay']))
     expect(names(blur.filterGraph)).not.toContain('color')
+  })
+
+  it('a border is drawn inside the picture, in proportion to its size on the canvas', () => {
+    const at = (over: Record<string, unknown>) =>
+      filtersNamed(
+        compile(
+          project([
+            main([
+              {
+                duration: 500_000,
+                fit: 'contain',
+                border: { width: 40, color: '#F7F5F0' },
+                ...over,
+              },
+            ]),
+          ]),
+          ctx({ resolveMatte: () => '/m/matte.mkv' }),
+        ).filterGraph,
+        'drawbox',
+      )
+    expect(at({})).toHaveLength(1)
+    expect(at({ transform: { scale: { value: 0.5 } } })).toHaveLength(1)
+    // Along a cut-out it would be a box in the air.
+    expect(at({ background: { mode: 'remove' } })).toEqual([])
+    expect(at({ border: undefined })).toEqual([])
   })
 
   it('opacity: static alpha LUT; animated alpha driven by sendcmd (no geq)', () => {

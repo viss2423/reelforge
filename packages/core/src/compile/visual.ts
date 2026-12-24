@@ -18,6 +18,7 @@
 import type {
   Adjustments,
   ClipBackground,
+  ClipBorder,
   FilterRef,
   MediaClip,
   StickerClip,
@@ -574,6 +575,14 @@ export function activeBackground(
   return { bg: forceRemove ? { ...base, mode: 'remove' } : base, matte }
 }
 
+/** The clip's printed edge, unless it is off or the picture is cut out. */
+function printedBorder(env: VideoEnv, clip: MediaClip): ClipBorder | undefined {
+  if (!clip.border || clip.border.width <= 0) return undefined
+  return activeBackground(env.ctx, clip, env.subject)?.bg.mode === 'remove'
+    ? undefined
+    : clip.border
+}
+
 /** Matte pre stage: exactly the clip's crop/flip/scale, as 8-bit gray (full range). */
 function maskPre(
   env: VideoEnv,
@@ -762,6 +771,11 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   }
   let fill: string | undefined
   if (s.wantFill) [label, fill] = g.pair(label)
+  const border = clip.type === 'sticker' ? undefined : printedBorder(env, clip)
+  if (border) {
+    const t = Math.max(1, Math.round(border.width * q * S))
+    label = g.chain(label, [`drawbox=x=0:y=0:w=iw:h=ih:color=${ffColor(border.color)}:t=${t}`])
+  }
   if (s.effects.length > 0) {
     label = applyPixelEffects(g, label, shiftEffects(s.effects, headUs), {
       fps,
@@ -774,7 +788,8 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   // Warps, rotation and opacity need an alpha plane (chromakey already produces one).
   const needsAlpha = !rotStatic || !zStatic || m.rot.constant !== 0 || m.opacity.constant !== 1
   if (needsAlpha && !key && clip.type !== 'sticker') label = g.chain(label, ['format=yuva420p'])
-  const T = localTime(headUs, `(in/${fps})`)
+  // perspective counts its frames from 1
+  const T = localTime(headUs, `((in-1)/${fps})`)
   if (!zStatic || !rotStatic) {
     // Fixed-size bounding box; the sprite is padded with transparency so the warp's edge
     // clamping samples transparent pixels outside the sprite.
@@ -920,6 +935,7 @@ export function renderMainClip(
     m.opacity.constant !== undefined &&
     m.opacity.constant >= 0.999 &&
     !clip.chromaKey?.enabled &&
+    !printedBorder(env, clip) &&
     cutout?.bg.mode !== 'remove'
   const covers = opaque && coversCanvas(m, base.w, base.h, win, fps)
   let label: string
@@ -958,7 +974,7 @@ export function renderMainClip(
     // perspective's output is its input size: pad up to the canvas if the window is smaller.
     const FW = Math.max(W, BW)
     const FH = Math.max(H, BH)
-    const T = localTime(headUs, `(in/${fps})`)
+    const T = localTime(headUs, `((in-1)/${fps})`)
     const rotating = !isStatic(m.rot) || m.rot.constant !== 0
     label = g.chain(decoded, [
       FW > BW || FH > BH ? `pad=${FW}:${FH}:0:0` : undefined,
