@@ -207,6 +207,19 @@ describe('a look', () => {
   })
 })
 
+it('texts that follow each other on two tracks still do when the reel gets shorter', () => {
+  const p = reel(12 * SEC, [own('text', 0, 250), own('text', 750, 250)])
+  const texts = p.tracks.find((t) => t.kind === 'text')!
+  p.tracks.push({ ...structuredClone(texts), id: 't_2', clips: [texts.clips.pop()!] })
+  const mine = structuredClone(over(p))
+  keepToPicture(p, assets, () => {
+    mainTrack(p).clips.splice(2)
+  })
+  expect(reelLength(p)).toBeLessThan(5 * SEC)
+  expect(problems(p, mine)).toEqual([])
+  expect(textOverlaps(p)).toEqual([])
+})
+
 describe('an overlay photo at the end of a reel made shorter', () => {
   it('is moved when little of it would be left, trimmed when most of it is', () => {
     for (const [at, start, duration] of [
