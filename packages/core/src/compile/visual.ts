@@ -1043,7 +1043,7 @@ export function transparent(env: VideoEnv, frames: number): string {
 /** Composite an overlay-track clip (video/image/sticker) onto `comp`. */
 export function renderOverlayClip(
   env: VideoEnv,
-  comp: string,
+  below: string,
   clip: MediaClip | StickerClip,
   win: ClipWindow,
   windowStart: number,
@@ -1051,7 +1051,21 @@ export function renderOverlayClip(
 ): string {
   const { g, fps, ctx } = env
   const src = resolveSource(ctx, clip)
-  if (!src) return comp
+  if (!src) return below
+  const comp =
+    clip.type !== 'sticker' && clip.backdrop
+      ? env.g.chain(below, [
+          filter('drawbox', {
+            x: 0,
+            y: 0,
+            w: 'iw',
+            h: 'ih',
+            color: ffColor(clip.backdrop),
+            t: 'fill',
+            enable: `between(n,${win.start - windowStart},${win.start - windowStart + win.frames - 1})`,
+          }),
+        ])
+      : below
   const effects =
     clip.type === 'sticker'
       ? []
