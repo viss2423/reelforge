@@ -150,6 +150,13 @@ beforeEach(() => {
   autoEditSessions.setState({ session: null })
 })
 
+/** Makes the text over the opening one that an earlier Auto edit left. */
+const earlierHook = () => {
+  const p = structuredClone(project())
+  allClips(p).find((c) => c.id === 'txt')!.name = 'Auto edit · hook'
+  store.getState().replaceProject(p)
+}
+
 describe('Auto edit flow', () => {
   it('applies a matching live template and its song, then recuts and restores without more jobs', async () => {
     const packs = packsFixture()
@@ -275,6 +282,16 @@ describe('Auto edit flow', () => {
     expect(allClips(project())).toContainEqual(expect.objectContaining({ text: 'Goa 2026' }))
   })
 
+  it('goes on when a text was put over the opening by hand, and adds no hook there', async () => {
+    await editedMeanwhile((d) => {
+      insertTextClip(d, { at: 0, duration: sec(2), text: 'by hand' })
+    })
+    const opening = allClips(project()).filter((c) => c.type === 'text' && c.start < sec(1))
+    expect(new Set(opening.map((c) => c.type === 'text' && c.text))).toEqual(
+      new Set(['Hello', 'by hand']),
+    )
+  })
+
   it('plans anew when a clip was taken out meanwhile, and leaves it out', async () => {
     const gone = mainOf(project()).find((c) => c.type === 'video' && c.assetId === 'a2')!.id
     const plans = await editedMeanwhile((d) => {
@@ -292,10 +309,6 @@ describe('Auto edit flow', () => {
       (d) => {
         for (const c of mainOf(d)) if (c.type === 'video') c.adjustments.brightness = 20
       },
-    ],
-    [
-      'a second text over the opening',
-      (d) => void insertTextClip(d, { at: 0, duration: sec(2), text: 'by hand' }),
     ],
     [
       'the song taken off',
@@ -325,6 +338,7 @@ describe('Auto edit flow', () => {
   })
 
   it('analyses the main clips, asks for highlights + copy, and applies one undo step', async () => {
+    earlierHook()
     const before = store.getState().history
     const { result, stats } = await autoEdit(ctx(), {
       target: 30,
@@ -355,6 +369,7 @@ describe('Auto edit flow', () => {
     expect(stats.musicClipId).toBe('mus')
     const hook = allClips(p).find((c) => c.type === 'text' && c.text === 'Nobody tells you this')
     expect(hook).toBeDefined()
+    expect(allClips(p).some((c) => c.type === 'text' && c.text === 'Hello')).toBe(false)
     expect(p.captions?.words.length).toBeGreaterThan(0)
     expect(p.captions?.styleRef).toBe('trend/hormozi')
     expect(store.getState().history.undoLabel).toBe('Auto edit')
@@ -739,6 +754,7 @@ describe('Auto edit flow', () => {
   })
 
   it('"Try another" re-applies the same style with a new seed, still one undo step', async () => {
+    earlierHook()
     const tasks: AiTasks = createAiTasks({ store, jobs: host.deps })
     const { startAutoEdit } = await import('@/editor/panels/ai/autoedit/session.ts')
     startAutoEdit(

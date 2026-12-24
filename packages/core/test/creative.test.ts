@@ -64,8 +64,12 @@ const evidence = () => {
     c.autoMotion = 'zoomIn'
     c.filter = { ref: 'trending-2026-11/warm-400-film', intensity: 0.7 }
   }
-  insertTextClip(p, { at: 0, duration: 1_500_000, text: 'quiet luxury edit' })
-  insertTextClip(p, { at: 0, duration: 3 * SEC, text: 'watch till the end' })
+  // Two hooks an earlier Auto edit left on top of each other.
+  for (const [duration, text] of [
+    [1_500_000, 'quiet luxury edit'],
+    [3 * SEC, 'watch till the end'],
+  ] as const)
+    insertTextClip(p, { at: 0, duration, text }).name = 'Auto edit · hook'
   const music = insertAudioClip(p, { asset: song, at: 0, role: 'music' })
   music.in = 21_800_000
   music.duration = 9_967_800
@@ -172,6 +176,8 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
   it('keeps Natural quiet, with no automatic tag line, repeated photos or drop punches', () => {
     for (let seed = 0; seed < 12; seed++) {
       const e = evidence()
+      // Here they are the creator's own.
+      for (const s of textSpans(e.p)) delete s.clip.name
       const input = plan(e, 'natural', seed)
       delete input.hookText
       delete input.filter
