@@ -463,6 +463,27 @@ function shotWeight(id: string, index: number, x: number, hero: boolean): number
 }
 type Moment = AutoEditPlan['moments'][number]
 
+/**
+ * The words that go with this idea. They were written for the pictures, not asked for: every
+ * other idea does without, and the ones that have some do not repeat each other.
+ */
+const worded = (plan: AutoEditPlan, c: CreativeChoices): AutoEditPlan => {
+  const { notes, hooks, ...creative } = plan.creative!
+  if (!notes) return plan
+  const at = c.concepts!.findIndex((x) => x.id === c.ideaId)
+  const { hookText, ...rest } = plan
+  const turn = at / 2
+  const title = hooks?.[turn]
+  return {
+    ...rest,
+    ...(title && hookText ? { hookText: { ...hookText, text: title } } : {}),
+    creative: {
+      ...creative,
+      ...(at % 2 ? {} : { notes: [...notes.slice(turn), ...notes.slice(0, turn)] }),
+    },
+  }
+}
+
 /** Always work from the ranked take, so switching back restores the original order. */
 export function shapeVariant(
   v: AutoEditVariant,
@@ -474,7 +495,7 @@ export function shapeVariant(
   const concept = activeConcept(c)
   const told =
     concept && c.reel && applyConcept({ ...v.plan, moments: original }, concept, c.reel, assets)
-  if (told) return { ...v, originalMoments: original, plan: told }
+  if (told) return { ...v, originalMoments: original, plan: worded(told, c) }
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
   const trend = c.templateRef.startsWith(RECIPE_REF)

@@ -60,6 +60,7 @@ import {
 import { runJobs } from '../jobs.ts'
 import {
   readCopy,
+  readPictureWords,
   readHighlights,
   readScenes,
   type Copy,
@@ -260,7 +261,7 @@ export interface PlanInput {
   /** Creative choices: seed, wanted length, the copywriter's lines. */
   seed?: number
   target?: Us
-  copy?: Pick<Copy, 'hooks' | 'lines' | 'ending'>
+  copy?: Pick<Copy, 'hooks' | 'lines' | 'ending' | 'notes'>
   /** Energy 0..1 per music beat (same order as `music.beats`). */
   energy?: readonly number[]
   /** What was in shot at several times of the recordings. */
@@ -354,6 +355,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     // The copywriter's alternatives: "Try another" may pick another hook.
     ...(i.copy?.hooks.length && i.hookText === i.copy.hooks[0] ? { hooks: i.copy.hooks } : {}),
     ...(i.copy?.lines?.length ? { lines: i.copy.lines } : {}),
+    ...(i.copy?.notes?.length ? { notes: i.copy.notes } : {}),
     ending: i.copy?.ending?.trim() || false,
     ...(i.style.effects ? { effects: i.style.effects } : {}),
   },
@@ -560,7 +562,11 @@ export const planAutoEdit = async (
       try {
         const reel = hasSpeech ? undefined : await reelP
         const mood = (reel && musicFor(reel, words)) ?? choices.context?.mood
-        const tracks: MusicTrack[] = mo.track
+        // Many short shots need a beat for each: half as many beats is half the cuts off them.
+        const cuts = (60 * media.length) / o.target
+        const quick = !hasSpeech && !videoAssets.length && !preset?.musicHint && cuts > 110
+        const wanted = tempo ?? (quick ? Math.min(160, Math.round(cuts)) : undefined)
+        const found = mo.track
           ? []
           : await suggestMusic(
               deps.music,
@@ -573,8 +579,8 @@ export const planAutoEdit = async (
                     : vibe,
                 mood: mo.mood,
                 song: o.song,
-                musicHint: tempo
-                  ? { title: 'Any track at ~' + tempo + ' BPM', bpm: tempo }
+                musicHint: wanted
+                  ? { title: 'Any track at ~' + wanted + ' BPM', bpm: wanted }
                   : preset?.musicHint,
                 trends: trendsP,
                 topic: o.topic,
@@ -584,17 +590,21 @@ export const planAutoEdit = async (
               },
               signal,
             )
-        const found = await importFirst(
+        // The host takes 80 BPM for 160 as well: here the faster one has the beats.
+        const tracks: MusicTrack[] = quick
+          ? found.toSorted((a, b) => Number((b.bpm ?? 0) >= 115) - Number((a.bpm ?? 0) >= 115))
+          : found
+        const first = await importFirst(
           deps,
           mo.track ? [mo.track] : tracks.slice(0, 3),
           signal,
           target,
         )
-        if (found) {
-          const { imported, asset, track } = found
+        if (first) {
+          const { imported, asset, track } = first
           // importFirst tries suggestions in order. Anything before the winner
           // already failed or timed out, so don't offer it for an immediate swap.
-          musicChoices = mo.track ? [track] : tracks.slice(found.index, found.index + 5)
+          musicChoices = mo.track ? [track] : tracks.slice(first.index, first.index + 5)
           loudness = imported.loudness
           assets[asset.id] = asset
           let times = imported.beats?.length
@@ -717,9 +727,19 @@ export const planAutoEdit = async (
     (highlights.variants[0]?.moments.length ?? 0) >= 3
   if (recordings) film = sample()
 
+  const reel = await reelP
+  // The host knows what is in the pictures: a few words about exactly that, or none at all.
+  const pictured =
+    !!reel &&
+    visualOnly &&
+    !videoAssets.length &&
+    !o.topic?.trim() &&
+    !o.templateRef &&
+    !o.reference &&
+    !o.trendHook
   // Keep the creator's own topic verbatim on a Natural edit. Otherwise let the
   // footage and captions carry it, without a late copywriter job replacing the cut.
-  const natural = vibe.id === 'natural'
+  const natural = vibe.id === 'natural' && !pictured
   const writeCopy = async (): Promise<Copy | undefined> => {
     if (natural || !o.llm || (highlights.ranker !== 'llm' && hasSpeech)) return undefined
     if (!o.wordsLater) ctx.report(0.8, 'Writing the hook')
@@ -735,6 +755,7 @@ export const planAutoEdit = async (
               language: o.language,
               vibe: vibe.label.toLowerCase(),
               ...(o.topic ? { topic: o.topic } : {}),
+              ...(pictured ? { pictures: reel.occasion ? { occasion: reel.occasion } : {} } : {}),
             },
           },
         ],
@@ -745,7 +766,7 @@ export const planAutoEdit = async (
           ]),
         },
       )
-      return readCopy(c!.result)
+      return pictured ? readPictureWords(c!.result) : readCopy(c!.result)
     } catch (err) {
       if (ctx.signal.aborted) throw err
       notes.push('hook text unavailable')
@@ -865,7 +886,6 @@ export const planAutoEdit = async (
   }
   // What the pictures show decides, unless a format was chosen or the shots are parts of one
   // recording, which has a story of its own.
-  const reel = await reelP
   if (reel && visualOnly && !o.templateRef && !o.reference && !o.trendHook) {
     const shown = selected?.map((m) => m.assetId) ?? []
     if (shown.length === reel.pictures.length && new Set(shown).size === shown.length)
@@ -914,7 +934,9 @@ export const planAutoEdit = async (
   }
   const late =
     o.wordsLater && !natural
-      ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
+      ? copyP.then((c) =>
+          c?.hooks.length || c?.notes?.length ? { copy: c, variants: planned(c) } : undefined,
+        )
       : undefined
   late?.catch(() => undefined)
   ctx.report(0.96, 'Cleaning voices')

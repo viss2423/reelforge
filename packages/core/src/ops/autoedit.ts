@@ -152,6 +152,8 @@ export interface AutoEditCreative {
   hooks?: readonly string[]
   /** Short lines shown on the beat across the reel (only without captions). */
   lines?: readonly string[]
+  /** Lines about one picture each, best first: one of them is shown with its picture. */
+  notes?: readonly { assetId: string; text: string }[]
   /** Closing line; `false` for none; default: one of the style's. */
   ending?: string | false
   /** Pack effect refs for the hits (flash + shake on the drop, glow on the hero). */
@@ -247,6 +249,8 @@ const SECONDARY_MIN_CAP = 44
 const SECONDARY_FADE = 160_000
 /** A line across the reel may cover this much of the subject with its own area, no more. */
 const MAX_COVER = 0.18
+/** A line with a shot shorter than this cannot be read together with the picture. */
+const NOTE_LEAST: Us = 1_050_000
 
 /**
  * True when `downbeats` form a usable bar grid over `beats`: at least four bars whose
@@ -886,6 +890,12 @@ export function assembleAutoEdit(
       reelEnd,
       speech,
       lines: (creative.lines ?? []).filter((l) => l.trim() && l.trim() !== hookLine),
+      notes: (creative.notes ?? []).flatMap((n) => {
+        const at = layout.findIndex((e) => e.clip.assetId === n.assetId)
+        return n.text.trim() && n.text.trim() !== hookLine && at >= (hookText ? 2 : 0)
+          ? [{ at, text: n.text.trim() }]
+          : []
+      }),
       ending:
         creative.ending === false
           ? undefined
@@ -1819,6 +1829,8 @@ function placeLines(
     reelEnd: Us
     speech: boolean
     lines: readonly string[]
+    /** Lines that belong to one shot each: the first that finds a place is shown. */
+    notes: readonly { at: number; text: string }[]
     ending: string | undefined
     typeset: (text: string, role: 'line' | 'end') => { text: string; style: Partial<TextStyle> }
     placeY: (clip: TextClip, prefer: number, min: Us) => number | undefined
@@ -1853,6 +1865,12 @@ function placeLines(
     }
     o.animate(clip)
     n++
+  }
+  for (const { at, text } of o.speech ? [] : o.notes) {
+    const from = o.cutAt(at)
+    const to = Math.min(o.cutAt(at + 1), from + 2_600_000)
+    if (n || to - from < NOTE_LEAST) continue
+    add(text, from, to, o.style.text.lineY, 'line')
   }
   // Kickers: on phrase / bar cuts after the hook, never on the closing shot; captions win.
   if (!o.speech && o.lines.length && o.style.kickers > 0) {
