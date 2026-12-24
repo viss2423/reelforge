@@ -5,7 +5,7 @@
  *   main track = the moments in order (each clip keeps the look of the user's existing clip
  *   of that asset), one look filter → music at 0 (inserted when given as an asset) → timing
  *   → music trimmed to end exactly with the picture → captions mapped through the new cuts →
- *   photo motion, effects → hook text over the opening (replacing an earlier hook), plus
+ *   photo motion, effects → hook text over the opening (unless the creator has a text there), plus
  *   kicker lines and an ending line, never two texts on screen at once.
  *
  * Timing: without `creative` the cut points are synced to the beat (legacy behaviour).
@@ -60,7 +60,7 @@ import { insertMusicClip, reelLength } from './music.ts'
 import { musicEndFade } from './musicgrid.ts'
 import { scaleClipContent, subClip } from './slice.ts'
 import { normalizeMainTrack } from './main.ts'
-import { AUTO_TEXT_PREFIX, isGenerated, newRun, origin } from './origin.ts'
+import { AUTO_TEXT_PREFIX, isGenerated, isUntouchedTemplateText, newRun, origin } from './origin.ts'
 import {
   assertUnlocked,
   findClip,
@@ -75,14 +75,17 @@ import {
 import { musicGrid, planEveryShot, planShots, type MusicGrid, type ShotRequest } from './rhythm.ts'
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
-import { fitOverlaysToReel, trimToPicture } from './texts.ts'
+import { bringInside } from './inside.ts'
+import { trimToPicture } from './texts.ts'
 import {
+  HOOK_MIN,
   HOOK_WINDOW,
   placeHookText,
   placeText,
   readableTextStyle,
   removeTexts,
   textSpans,
+  textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
 
@@ -630,18 +633,26 @@ export function assembleAutoEdit(
       addHits(p, style, creative.effects ?? {}, hero, creative.revealAt ? hero : drop)
   }
 
-  // 8. Text: hook over the opening (replacing an earlier hook), lines, ending. What the
+  // 8. Text: hook over the opening (unless the creator has a text there), lines, ending. What the
   // previous run generated goes; the creator's own texts stay, kept to the new length.
   removeTexts(p, (c) => isGenerated(c, 'autoedit'))
-  fitOverlaysToReel(p, lengthBefore)
+  const fromTemplate = new Set(
+    textSpans(p).flatMap((s) => (isUntouchedTemplateText(s.clip) ? [s.clip.id] : [])),
+  )
+  bringInside(p, lengthBefore)
   trimToPicture(p)
   let hookText = false
   let lines = 0
   const h = plan.hookText
   const hooks = (creative?.hooks ?? []).map((s) => s.trim()).filter(Boolean)
   // A title the creator asked for in the chat keeps its words (Auto edit only places it).
-  const asked = textSpans(p).find((s) => s.start < HOOK_WINDOW && isGenerated(s.clip, 'chat'))
-  const hookLine = asked?.clip.text.trim() || hooks[0] || h?.text.trim()
+  // Any other text of theirs over the opening is the opening: no hook replaces it.
+  const theirs = textsIn(p, 0, HOOK_MIN).filter((s) => !fromTemplate.has(s.clip.id))
+  const first = theirs.length === 1 ? theirs[0]! : undefined
+  const asked =
+    first && first.start < HOOK_WINDOW && isGenerated(first.clip, 'chat') ? first : undefined
+  const hookLine =
+    asked || !theirs.length ? asked?.clip.text.trim() || hooks[0] || h?.text.trim() : undefined
   const layout = mainTrackLayout(p)
   const cutAt = (i: number): Us => {
     const e = layout[i]

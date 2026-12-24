@@ -11,6 +11,7 @@
 import type { Asset, Clip, Project, TextClip, TextStyle, Us } from '../schema.ts'
 import { fitMusicToPicture } from './autoedit.ts'
 import { OpError, clamp } from './errors.ts'
+import { bringInside } from './inside.ts'
 import { reelLength } from './music.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, origin } from './origin.ts'
 import { mainTrackLayout, minClipDuration, pruneEmptyTracks } from './project.ts'
@@ -28,8 +29,6 @@ import {
 const SEC = 1_000_000
 /** Length of a text added by request. */
 export const REQUEST_TEXT_DURATION: Us = 3 * SEC
-/** Shortest an end card is squeezed to so it fits after the other texts. */
-const MIN_CARD: Us = SEC
 /** Vertical positions on the 1920 px canvas. */
 export const TEXT_Y = { top: 480, middle: 960, bottom: 1440 } as const
 export type TextSpot = keyof typeof TEXT_Y
@@ -205,88 +204,6 @@ export function deleteTexts(p: Project, clips: readonly TextClip[]): string[] {
   return clips.map((c) => `Removed the text “${c.text}”`)
 }
 
-/** A text on screen for less cannot be read: it is not kept by shrinking it. */
-const MIN_SHARE: Us = 500_000
-
-/**
- * After the picture changed length (`before` = the old end): texts and stickers that end
- * past the new end follow it. One that ended at the old end (an end card) moves to stay at
- * the end; the others are trimmed, or moved inside when they would start after the end.
- * When that would lose one, they all keep their share of the shorter reel instead: nobody asked
- * for a text to go. Returns how many clips changed.
- */
-export function fitOverlaysToReel(p: Project, before: Us): number {
-  const length = reelLength(p)
-  if (length <= 0) return 0
-  const min = minClipDuration(p.settings.fps)
-  let n = 0
-  for (const t of p.tracks) {
-    if ((t.kind !== 'text' && t.kind !== 'overlay') || t.locked) continue
-    const all = t.clips.map((c) => ({ clip: c, start: c.start, duration: c.duration }))
-    const moved = new Set<string>()
-    const cards: typeof t.clips = []
-    for (const c of t.clips) {
-      if (c.type !== 'text' && c.type !== 'sticker') continue
-      const end = c.start + c.duration
-      if (end <= length) continue
-      const anchored = Math.abs(end - before) < min * 2 || c.start >= length - min
-      if (anchored) cards.push(c)
-      else c.duration = length - c.start
-      n++
-    }
-    // Several end cards on one track (two stickers that ended at the old end) are stacked
-    // back from the end, the latest first, so they never land on each other.
-    let cursor = length
-    const gone = new Set<string>()
-    for (const c of cards.toSorted((a, b) => b.start - a.start)) {
-      // The end card fits in the room after the other clips when it can (shortened to at
-      // least MIN_CARD), else it takes its full length at the end.
-      const free = Math.max(
-        0,
-        ...t.clips
-          .filter((o) => !cards.includes(o) && o.start < length)
-          .map((o) => o.start + o.duration),
-      )
-      const room = cursor - free
-      c.duration = Math.min(c.duration, room >= MIN_CARD ? room : cursor)
-      if (c.duration < min) {
-        gone.add(c.id)
-        continue
-      }
-      c.start = cursor - c.duration
-      cursor = c.start
-      moved.add(c.id)
-    }
-    if (gone.size) t.clips = t.clips.filter((c) => !gone.has(c.id))
-    if (!moved.size && !gone.size) continue
-    // A moved end card may still land on a clip already there: the end card wins, the
-    // other clip keeps the part before it (or goes when nothing is left).
-    for (const card of t.clips.filter((c) => moved.has(c.id))) {
-      const from = card.start
-      t.clips = t.clips.filter((c) => {
-        if (c === card || moved.has(c.id) || !overlaps(c, from, from + card.duration)) return true
-        if (from - c.start < min) return false
-        c.duration = from - c.start
-        return true
-      })
-    }
-    t.clips.sort((a, b) => a.start - b.start)
-    const share = length / before
-    const readable = all.every(
-      (c) =>
-        (c.clip.type === 'text' || c.clip.type === 'sticker') && c.duration * share >= MIN_SHARE,
-    )
-    if (t.clips.length < all.length && share < 1 && readable) {
-      for (const c of all) {
-        c.clip.start = Math.round(c.start * share)
-        c.clip.duration = Math.round((c.start + c.duration) * share) - c.clip.start
-      }
-      t.clips = all.map((c) => c.clip)
-    }
-  }
-  return n
-}
-
 /**
  * Runs `edit`, then keeps the music bed and the texts and stickers to the picture when the
  * edit changed its length (a whole-reel speed, cuts on the beat, removed silences…).
@@ -300,7 +217,7 @@ export function keepToPicture(
   edit()
   if (reelLength(p) !== before) {
     fitMusicToPicture(p, assets)
-    fitOverlaysToReel(p, before)
+    bringInside(p, before)
   }
   trimToPicture(p)
 }
@@ -349,8 +266,9 @@ export function followPicture(
 }
 
 /**
- * Nothing plays past the last shot: texts, stickers, overlay clips and the music bed that
- * end after the picture are trimmed to it (dropped when less than a frame would be left).
+ * Nothing plays past the last shot: texts, stickers and overlay clips that end after the
+ * picture come inside it (`bringInside`), the music bed is trimmed to it (dropped when less than
+ * a frame would be left).
  * Voice-overs and sound effects are left alone. No-op without a main track. Returns how
  * many clips changed.
  */
@@ -358,15 +276,10 @@ export function trimToPicture(p: Project): number {
   const end = mainTrackLayout(p).at(-1)?.end ?? 0
   if (end <= 0) return 0
   const min = minClipDuration(p.settings.fps)
-  let n = 0
+  let n = bringInside(p, end)
   for (const t of p.tracks) {
-    if (t.kind === 'main' || t.locked) continue
-    const past = (c: Clip) =>
-      (c.type === 'text' ||
-        c.type === 'sticker' ||
-        t.kind === 'overlay' ||
-        (c.type === 'audio' && c.role === 'music')) &&
-      c.start + c.duration > end
+    if (t.kind !== 'audio' || t.locked) continue
+    const past = (c: Clip) => c.type === 'audio' && c.role === 'music' && c.start + c.duration > end
     if (!t.clips.some(past)) continue
     t.clips = t.clips.filter((c) => {
       if (!past(c)) return true

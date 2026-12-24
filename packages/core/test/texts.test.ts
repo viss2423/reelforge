@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   deleteClips,
   editText,
-  fitOverlaysToReel,
+  bringInside,
   insertStickerClip,
   insertTextClip,
   keepToPicture,
@@ -108,10 +108,10 @@ describe('texts by request', () => {
     expect(validateProject(b.p)).toEqual([])
   })
 
-  it('fitOverlaysToReel leaves clips inside the reel alone', () => {
+  it('bringInside leaves clips inside the reel alone', () => {
     const { p } = projectWithMain([sec(4)])
     insertTextClip(p, { at: 0, duration: sec(1), text: 'a' })
-    expect(fitOverlaysToReel(p, sec(4))).toBe(0)
+    expect(bringInside(p, sec(4))).toBe(0)
   })
 
   it('a hook never runs past a reel shorter than the hook', () => {
