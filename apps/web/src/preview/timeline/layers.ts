@@ -59,6 +59,8 @@ export interface LayerState {
   /** Final drawn size in canvas px (before rotation). */
   width: number
   height: number
+  /** Drawn size over the size `fit` gives. */
+  scale: number
   /** Source texels per canvas px along x (converts canvas-px sigmas to texel sigmas). */
   texelsPerPx: number
   readonly fx: EffectState
@@ -72,6 +74,7 @@ export function createLayerState(): LayerState {
     opacity: 1,
     width: 0,
     height: 0,
+    scale: 1,
     texelsPerPx: 1,
     fx: createEffectState(),
   }
@@ -224,6 +227,7 @@ export function computeLayer(
   m[5] = 1 - cy * ky
   out.width = W
   out.height = H
+  out.scale = scale
   out.opacity = clamp01(evaluate(tr.opacity, local) * anim.opacity)
   out.texelsPerPx =
     W > 0 ? ((rot === 90 || rot === 270 ? src.height : src.width) * (u1 - u0)) / W : 1
@@ -278,6 +282,7 @@ export function computeFill(src: SourceInfo, uv: Float32Array, out: LayerState):
   out.opacity = 1
   out.width = W
   out.height = H
+  out.scale = 1
   out.texelsPerPx = cw / W
   resetEffectState(out.fx)
   return out

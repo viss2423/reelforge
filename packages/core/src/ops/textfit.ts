@@ -120,18 +120,30 @@ const edge = (s: TextStyle): number =>
     ? s.backgroundPadding
     : s.strokeWidth + Math.max(Math.abs(s.shadowY), Math.abs(s.shadowX)) + s.shadowBlur / 2
 
-/** The wrapped block at scale 1: lines and outer size (rendered canvas px). */
+/**
+ * The wrapped block at scale 1: lines and outer size (rendered canvas px), and how far its
+ * middle is from the clip's x. The renderer hangs text set to the left or right on the edge of
+ * the estimated block, which is wider than what is drawn.
+ */
 export function textBlock(
   text: string,
   style: Partial<TextStyle>,
-): { lines: string[]; width: number; height: number } {
+): { lines: string[]; width: number; height: number; shift: number } {
   const s = full(style)
   const font = fontSpec(s)
   const lines = wrapText(shown(text, s), font, s.maxWidth)
   const width = Math.max(0, ...lines.map((l) => measureText(l, font)))
   const height = lines.length * s.fontSize * s.lineHeight
   const e = 2 * edge(s)
-  return { lines, width: Math.min(s.maxWidth, width) * widthRatio(s, text) + e, height: height + e }
+  const estimate = Math.min(s.maxWidth, width)
+  const drawn = estimate * widthRatio(s, text)
+  const side = s.align === 'left' ? 1 : s.align === 'right' ? -1 : 0
+  return {
+    lines,
+    width: drawn + e,
+    height: height + e,
+    shift: side ? (side * (drawn - estimate)) / 2 : 0,
+  }
 }
 
 /** True when no single word of `text` is wider than `width` (a word is never split). */
@@ -360,7 +372,13 @@ export function chooseTextY(
 /** The text block's rect on the canvas (scale 1) for a centre (`x`, `y`). */
 export const textRect = (text: string, style: Partial<TextStyle>, x: number, y: number): Rect => {
   const b = textBlock(text, style)
-  return { x0: x - b.width / 2, x1: x + b.width / 2, y0: y - b.height / 2, y1: y + b.height / 2 }
+  const mid = x + b.shift
+  return {
+    x0: mid - b.width / 2,
+    x1: mid + b.width / 2,
+    y0: y - b.height / 2,
+    y1: y + b.height / 2,
+  }
 }
 
 /** Room between a text that moves aside and the ones already there (canvas px). */
@@ -388,7 +406,8 @@ export const sweep = (t: Transform, b: { w: number; h: number }): Rect => {
 /** Everywhere the text is on the canvas while it is shown. */
 export const areaOf = (c: TextClip): Rect => {
   const b = textBlock(c.text, c.style)
-  return sweep(c.transform, { w: b.width, h: b.height })
+  const at = sweep(c.transform, { w: b.width, h: b.height })
+  return b.shift ? { ...at, x0: at.x0 + b.shift, x1: at.x1 + b.shift } : at
 }
 
 /** The height nearest to where the text is that keeps it clear of `taken`. */

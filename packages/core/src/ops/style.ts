@@ -10,6 +10,7 @@
  * the caller (`StyleResult.musicMood`).
  */
 import type { MusicMood } from '../music.ts'
+import { holdToCuts } from '../reel/techniques.ts'
 import {
   LookName,
   type Adjustments,
@@ -679,6 +680,7 @@ export function settleLength(
   }
   const last = mainClips(p).at(-1)
   if (!last || target < min) return false
+  const hold = holdToCuts(p)
   // The last shot alone, when it stays a normal shot.
   if (!pinned.has(last.id)) {
     const want = last.duration + missing()
@@ -708,6 +710,7 @@ export function settleLength(
     }
     if (Math.abs(missing()) <= 1) break
   }
+  hold()
   fitMusicToReel(p, assets)
   return Math.abs(missing()) <= minClipDuration(p.settings.fps)
 }

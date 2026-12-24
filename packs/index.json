@@ -1,14 +1,14 @@
 {
-  "version": "2026.12.23+b9f91fdfedf2",
-  "updatedAt": "2026-12-23",
+  "version": "2026.12.24+81627f96dd47",
+  "updatedAt": "2026-12-24",
   "minAppVersion": "0.1.0",
   "packs": [
     {
       "id": "essentials",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "name": "Essentials",
       "description": "Timeless basics: clean captions, titles, labels, classic looks, every transition and the annotation stickers every creator reaches for.",
-      "curatedAt": "2026-11-06",
+      "curatedAt": "2026-12-24",
       "tags": ["base", "classic"]
     },
     {

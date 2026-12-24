@@ -90,6 +90,7 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
+import { applyTechniques, clearTechniques } from '../reel/techniques.ts'
 
 export interface AutoEditMoment {
   assetId: string
@@ -365,6 +366,7 @@ export function assembleAutoEdit(
   // The shots are cut anew: a look's pacing is no longer in them (its colour is).
   if (p.look) delete p.look.pace
   clearBands(p)
+  clearTechniques(p)
   const lengthBefore = reelLength(p)
   const min = minClipDuration(p.settings.fps)
   const creative = plan.creative
@@ -891,6 +893,15 @@ export function assembleAutoEdit(
   }
 
   if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
+  else if (!speech && grid && style && rng)
+    applyTechniques(p, {
+      assets,
+      beats: grid.times,
+      beat: grid.beat,
+      lively: style.transitions.feel === 'soft' ? 0 : Math.min(1, 0.4 + style.motion.punch),
+      origin: generated,
+      rng,
+    })
   return {
     clips: main.clips.length,
     duration: projectDuration(p),
