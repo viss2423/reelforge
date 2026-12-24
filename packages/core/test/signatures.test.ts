@@ -239,18 +239,24 @@ describe('What a form takes from the pictures', () => {
     expect(luminance(white)).toBeGreaterThan(0.9)
   })
 
-  it('no mixed figure where the subjects do not line up', () => {
+  it('a match cut of whole pictures, only where the subjects take the same place', () => {
+    const runs = (p: Project) => layers(p).filter((c) => c.name === 'Auto edit · Match cut')
+    const { p } = make('match')
+    const last = mainTrackLayout(p).at(-1)!
+    expect(runs(p).some((c) => c.start < 3 * SEC)).toBe(true)
+    expect(runs(p).some((c) => c.start >= last.start - 1)).toBe(true)
+    // Its own picture is the first thing seen, and none is so short that it flickers.
+    expect(runs(p).every((c) => c.start > 0 && c.duration >= 330_000)).toBe(true)
+    for (const c of runs(p)) {
+      const r = c.transform
+      expect([r.x.value, r.y.value]).toEqual([540, 960])
+    }
     const images = photos(9).map((a, i) => ({
       ...a,
-      read: { ...a.read!, subject: { x: 0.1, y: 0.1, w: 0.2 + i * 0.08, h: 0.9 - i * 0.09 } },
+      read: { ...a.read!, subject: { x: 0.1, y: 0.1, w: 0.1, h: 0.9 / 2 ** i } },
     }))
-    const end = (p: Project) =>
-      layers(p).filter(
-        (c) =>
-          c.name === 'Auto edit · Put together' && c.start >= mainTrackLayout(p).at(-1)!.start - 1,
-      )
-    expect(end(make('match', 9, 15, { images }).p)).toEqual([])
-    expect(end(make('match').p).length).toBeGreaterThan(0)
+    const near = runs(make('match', 9, 15, { images }).p)
+    expect(near.length).toBeLessThan(runs(p).length)
   })
 
   it('a first frame of pulse that is filled', () => {

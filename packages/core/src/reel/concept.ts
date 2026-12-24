@@ -428,8 +428,8 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
     shots: (reel) => {
       const pinned = reel.pictures.filter((p) => canPin(p.read))
       const others = reel.pictures.filter((p) => !canPin(p.read))
-      // Opening and ending are put together from several (signatures.ts): those that have the
-      // most others like them.
+      // Opening and ending run through several (signatures.ts): those that have the most others
+      // like them.
       const all = [...pinned]
       const kin = new Map(all.map((p) => [p, Math.min(2, kinOf(p, all))]))
       const close = take(pinned, (p) => standing(p.read) + 0.3 * kin.get(p)!)
