@@ -120,6 +120,21 @@ describe('layoutRows', () => {
     track('overlay', [], 'o2'),
   ]
 
+  it('puts both add rows side by side on phones, and one alone across', () => {
+    const lanes = [track('main', []), track('text', [], 't'), track('audio', [], 'a')]
+    const both = layoutRows(lanes, false, false, 'one-row')
+    const [audio, text] = both.rows.slice(-2)
+    expect([audio!.key, text!.key]).toEqual(['add-audio', 'add-text'])
+    expect(audio!.y).toBe(text!.y)
+    expect(both.height).toBeLessThan(layoutRows(lanes, false, false, true).height)
+    const one = [track('main', []), track('audio', [clip('audio', 0, sec(1))], 'a')]
+    expect(layoutRows(one, false, false, 'one-row').rows.map((r) => r.key)).toEqual([
+      one[0]!.id,
+      'a',
+      'add-text',
+    ])
+  })
+
   it('orders markers, captions, top-most visual tracks first, main, then audio', () => {
     const { rows } = layoutRows(tracks, true)
     expect(rows.map((r) => r.key)).toEqual(['markers', 'captions', 'o2', 't1', 'o1', 'main', 'a1'])
