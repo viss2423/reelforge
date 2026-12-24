@@ -42,6 +42,8 @@ export const appleMusic: TrendSource = {
   id: 'apple-music',
   name: 'Apple Music most played',
   ttlMs: 12 * 3_600_000,
+  // A new chart about once a day.
+  cadence: { checkMs: 3 * 3_600_000, quietMs: 20 * 3_600_000, changesMs: 24 * 3_600_000 },
   regional: true,
   credit: { label: 'Charts from Apple Music', url: 'https://music.apple.com/' },
   disabledReason: () => undefined,

@@ -175,7 +175,7 @@ function RemixSheet({
   const move = (by: number) =>
     setTemplate(templates[(selected + by + templates.length) % templates.length]!.ref)
   const preset = catalog.templates.find((t) => t.ref === templateRef)?.preset
-  const source = trendSource(preset)
+  const source = catalog.templates.find((t) => t.ref === templateRef)?.from ?? trendSource(preset)
   const idea = choices.ideas.find((i) => i.id === ideaId)
   const preview = useMemo(() => {
     const v = session.result.variants[session.active]
@@ -291,8 +291,7 @@ function RemixSheet({
           )}
           {source && (
             <p className="mt-2 text-small leading-5 text-muted" data-testid="remix-source">
-              <span className="font-medium text-fg">{source} · SocialPilot</span>{' '}
-              {preset?.description}
+              <span className="font-medium text-fg">{source}</span> {preset?.description}
             </p>
           )}
         </section>

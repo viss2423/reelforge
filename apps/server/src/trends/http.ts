@@ -1,8 +1,9 @@
 /**
  * Polite HTTP for trend sources: an honest User-Agent, a disk cache with TTL (a source is hit
  * at most once per TTL however often a refresh runs), conditional requests (ETag /
- * Last-Modified), a minimum gap between requests to the same host, and exponential backoff
- * that honours `Retry-After` on 429/5xx. A stale cached copy is returned when the network
+ * Last-Modified), a minimum gap between requests to the same host, and exponential backoff on
+ * 5xx. The first "too many requests" (429, or 503 with `Retry-After`) ends it: that host is not
+ * asked again before the time it named. A stale cached copy is returned when the network
  * fails, so one flaky source never empties the signals.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -11,11 +12,18 @@ import path from 'node:path'
 
 export class HttpError extends Error {
   readonly status: number
-  constructor(status: number, url: string) {
+  /** Time (ms) before which the host does not want to be asked again. */
+  readonly notBefore: number | undefined
+  constructor(status: number, url: string, notBefore?: number) {
     super(`HTTP ${status} for ${new URL(url).host}`)
     this.status = status
+    this.notBefore = notBefore
   }
 }
+
+/** Rest after a 429 that names no time. */
+const COOLDOWN_MS = 3_600_000
+const COOLDOWN_MAX = 7 * 86_400_000
 
 interface CacheEntry {
   url: string
@@ -67,6 +75,8 @@ export const retryAfterMs = (
 export class PoliteHttp {
   readonly #o: Required<Omit<PoliteHttpOptions, 'fetch'>> & { fetch: typeof fetch }
   readonly #lastHit = new Map<string, number>()
+  /** Host → not asked before this time, with the status it answered. */
+  readonly #resting = new Map<string, { until: number; status: number }>()
   /** Requests made over the network (tests / stats). */
   requests = 0
 
@@ -136,6 +146,8 @@ export class PoliteHttp {
       ttlMs?: number
       headers?: Record<string, string>
       cacheKey?: string
+      /** Report a failure instead of answering with the stale copy. */
+      strict?: boolean
     },
   ): Promise<string> {
     const key = opts.cacheKey ?? url
@@ -151,6 +163,13 @@ export class PoliteHttp {
     if (cached?.etag) headers['if-none-match'] = cached.etag
     if (cached?.lastModified) headers['if-modified-since'] = cached.lastModified
     let lastErr: unknown
+    const stale = (err: unknown): string => {
+      if (cached && !opts.strict) return cached.body
+      throw err instanceof Error ? err : new Error(String(err))
+    }
+    const { host } = new URL(url)
+    const rest = this.#resting.get(host)
+    if (rest && now < rest.until) return stale(new HttpError(rest.status, url, rest.until))
     for (let attempt = 0; attempt <= this.#o.retries; attempt++) {
       opts.signal.throwIfAborted()
       await this.#spaceHost(url, opts.signal)
@@ -184,14 +203,18 @@ export class PoliteHttp {
         return body
       }
       await res.body?.cancel()
+      const t = this.#o.clock()
+      const wait = retryAfterMs(res.headers.get('retry-after'), t, COOLDOWN_MAX)
+      if (res.status === 429 || (res.status === 503 && wait !== undefined)) {
+        const until = t + (wait ?? COOLDOWN_MS)
+        this.#resting.set(host, { until, status: res.status })
+        return stale(new HttpError(res.status, url, until))
+      }
       lastErr = new HttpError(res.status, url)
-      // Client errors other than rate limiting will not fix themselves: stop now.
-      if (res.status !== 429 && res.status < 500) break
-      const wait =
-        retryAfterMs(res.headers.get('retry-after'), this.#o.clock()) ?? 1_000 * 2 ** attempt
-      if (attempt < this.#o.retries) await this.#o.sleep(wait, opts.signal)
+      // Client errors will not fix themselves: stop now.
+      if (res.status < 500) break
+      if (attempt < this.#o.retries) await this.#o.sleep(1_000 * 2 ** attempt, opts.signal)
     }
-    if (cached) return cached.body
-    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+    return stale(lastErr)
   }
 }

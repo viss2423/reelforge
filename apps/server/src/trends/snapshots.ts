@@ -1,7 +1,9 @@
 /**
  * Trend history in SQLite (`<data>/trends/snapshots.sqlite`, its own file so the trend engine
- * never touches the app database's migrations). Four small tables:
+ * never touches the app database's migrations). Five small tables:
  *
+ * - `checks`: when each source was last asked, answered and had something new. An unchanged
+ *   answer only moves these times; it is not stored as another batch.
  * - `batches`: each source fetch (source, region, time, raw items as JSON; 3 days). The newest batch
  *   per source/region is what every 10-minute re-rank works from, so a restart re-ranks
  *   without a single network request.
@@ -27,6 +29,19 @@ export interface Batch {
   region: string
   at: number
   items: SourceItem[]
+}
+
+/** What asking a source last came to (schedule.ts decides from it when to ask again). */
+export interface SourceCheck {
+  /** Last time it was asked. */
+  at: number
+  /** Last time it answered, and last time it had something new. */
+  okAt: number
+  changedAt: number
+  /** Failures in a row. */
+  fails: number
+  /** Not before this time, when it named one (`Retry-After`). */
+  notBefore: number
 }
 
 export interface HistoryPoint {
@@ -67,6 +82,11 @@ export class SnapshotStore {
         source TEXT NOT NULL, region TEXT NOT NULL, at INTEGER NOT NULL, items TEXT NOT NULL,
         PRIMARY KEY (source, region, at)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS checks (
+        source TEXT NOT NULL, region TEXT NOT NULL, at INTEGER NOT NULL, ok_at INTEGER NOT NULL,
+        changed_at INTEGER NOT NULL, fails INTEGER NOT NULL, not_before INTEGER NOT NULL,
+        PRIMARY KEY (source, region)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS snapshots (
         source TEXT NOT NULL, region TEXT NOT NULL, item_key TEXT NOT NULL, kind TEXT NOT NULL,
         rank INTEGER NOT NULL, value REAL, fetched_at INTEGER NOT NULL
@@ -97,7 +117,8 @@ export class SnapshotStore {
       latest: p(`SELECT b.source, b.region, b.at, b.items FROM batches b
         JOIN (SELECT source, region, MAX(at) AS at FROM batches GROUP BY source, region) m
         ON b.source = m.source AND b.region = m.region AND b.at = m.at`),
-      lastFetch: p('SELECT source, region, MAX(at) AS at FROM batches GROUP BY source, region'),
+      checks: p('SELECT * FROM checks'),
+      setCheck: p('INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?, ?, ?)'),
       itemHistory: p(
         'SELECT rank, value, fetched_at FROM snapshots WHERE source = ? AND region = ? AND item_key = ? AND fetched_at >= ? ORDER BY fetched_at',
       ),
@@ -158,13 +179,27 @@ export class SnapshotStore {
     }))
   }
 
-  /** `source@region` → time of its last fetch (ms). */
-  lastFetches(): Map<string, number> {
-    return new Map(
-      this.#s
-        .lastFetch!.all()
-        .map((r) => [`${String(r.source)}@${String(r.region)}`, Number(r.at)]),
+  /** `source@region` → how asking it last went. One stored before `checks` counts as asked then. */
+  checks(batches = this.latestBatches()): Map<string, SourceCheck> {
+    const out = new Map<string, SourceCheck>(
+      batches.map((b) => [
+        `${b.source}@${b.region}`,
+        { at: b.at, okAt: b.at, changedAt: b.at, fails: 0, notBefore: 0 },
+      ]),
     )
+    for (const r of this.#s.checks!.all())
+      out.set(`${String(r.source)}@${String(r.region)}`, {
+        at: Number(r.at),
+        okAt: Number(r.ok_at),
+        changedAt: Number(r.changed_at),
+        fails: Number(r.fails),
+        notBefore: Number(r.not_before),
+      })
+    return out
+  }
+
+  setCheck(source: string, region: string, c: SourceCheck): void {
+    this.#s.setCheck!.run(source, region, c.at, c.okAt, c.changedAt, c.fails, c.notBefore)
   }
 
   /** Chart history of one item on one source/region (rank, value). */

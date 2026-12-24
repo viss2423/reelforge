@@ -129,6 +129,8 @@ export interface AutoEditCreative {
       transitionIn?: { type: TransitionType; duration: Us } | undefined
     }[]
     musicHint?: { bpm?: number | undefined } | undefined
+    /** The joins are what the format is known for: made as given, not as the style would. */
+    joins?: boolean | undefined
   }
   /** Index of the reveal that should land on the music's strongest rise. */
   revealAt?: number
@@ -601,6 +603,7 @@ export function assembleAutoEdit(
       slots,
       montage,
       momentOf,
+      plan.creative?.template?.joins === true,
     )
   }
 
@@ -1209,6 +1212,7 @@ function placeTransitions(
   slots?: Slots,
   montage?: Montage,
   momentOf?: ReadonlyMap<MediaClip, AutoEditMoment>,
+  joins = false,
 ): number {
   const layout = mainTrackLayout(p)
   const paired = montage === 'then-now'
@@ -1298,7 +1302,18 @@ function placeTransitions(
     if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
     chosen.push(c)
   }
-  if (paired || montage === 'travel') {
+  const given = joins && slots && !montage && !speech
+  if (given) {
+    // Split shots and takes of one recording still meet in a plain cut.
+    chosen.length = 0
+    for (let k = 1; k < layout.length; k++)
+      if (
+        slots[k]?.transitionIn &&
+        !punched.has(layout[k]!.clip) &&
+        layout[k - 1]!.clip.assetId !== layout[k]!.clip.assetId
+      )
+        chosen.push({ k, score: 1, rise: 0 })
+  } else if (paired || montage === 'travel') {
     chosen.length = 0
     chosen.push({ k: layout.length - 1, score: 1, rise: 0 })
   } else if (!chosen.length || (!directed && !style.transitions.types.length)) return 0
@@ -1325,6 +1340,10 @@ function placeTransitions(
       continue
     }
     const hint = slots?.[c.k]?.transitionIn
+    if (given && hint) {
+      types.set(c.k, hint.type)
+      continue
+    }
     if (hint && (style.transitions.feel === 'soft' || montage)) {
       types.set(
         c.k,
@@ -1361,8 +1380,10 @@ function placeTransitions(
           ? 750_000
           : montage === 'travel'
             ? 450_000
-            : style.transitions.duration,
-      style.transitions.feel === 'soft' || montage
+            : given
+              ? Infinity
+              : style.transitions.duration,
+      style.transitions.feel === 'soft' || montage || given
         ? (slots?.[k]?.transitionIn?.duration ?? Infinity)
         : Infinity,
       0.45 * shots[k - 1]!,

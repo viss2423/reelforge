@@ -24,6 +24,7 @@ export default defineConfig({
     'pro.spec.ts',
     'clean-voice.spec.ts',
     'reelchat.spec.ts',
+    'trend-row.spec.ts',
   ],
   fullyParallel: false,
   workers: 1,
