@@ -256,10 +256,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             </p>
           </div>
           {music === 'keep' && unverified && (
-            <div
-              className="space-y-2 text-small"
-              data-testid="music-rights"
-            >
+            <div className="space-y-2 text-small" data-testid="music-rights">
               <p>
                 This song has no licence information. Crediting it is not permission to post it.
               </p>
@@ -399,9 +396,7 @@ function Progress({ job }: { job: Job }) {
       >
         Cancel
       </Button>
-      <p className="text-small text-muted">
-        You can leave. It will be in Exports.
-      </p>
+      <p className="text-small text-muted">You can leave. It will be in Exports.</p>
     </div>
   )
 }

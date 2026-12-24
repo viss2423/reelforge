@@ -374,7 +374,8 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
           </div>
         </div>
         <p className="text-small font-medium">
-          Pick photos and videos in order <span className="font-normal text-muted">· all are used</span>
+          Pick photos and videos in order{' '}
+          <span className="font-normal text-muted">· all are used</span>
         </p>
         <ul className="grid grid-cols-3 gap-0.5 sm:grid-cols-4">
           <li>
@@ -389,10 +390,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
             </FileButton>
           </li>
           {uploading.map((t) => (
-            <li
-              key={t.id}
-              className="grid aspect-[9/16] place-items-center bg-surface-2"
-            >
+            <li key={t.id} className="grid aspect-[9/16] place-items-center bg-surface-2">
               <ProgressRing
                 value={t.size ? t.loaded / t.size : undefined}
                 label={`Uploading ${t.name}`}

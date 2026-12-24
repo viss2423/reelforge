@@ -402,9 +402,7 @@ function SoundRow({
           <p className="flex items-center gap-1.5 text-small font-medium">
             <span className="truncate">{sound.title}</span>
             {sound.fresh && (
-              <span className="shrink-0 rounded-sm bg-surface-3 px-1.5 text-label font-medium text-muted">
-                {freshness(sound)}
-              </span>
+              <span className="shrink-0 text-label font-medium text-muted">{freshness(sound)}</span>
             )}
           </p>
           <p className="truncate text-xs text-muted" title={sources}>

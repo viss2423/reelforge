@@ -71,7 +71,7 @@ export function RemoteAccess() {
       <SectionLabel>Remote access</SectionLabel>
       <Card>
         {remote.isError ? (
-          <p className="p-4 text-small text-danger">{remote.error.message}</p>
+          <p className="py-4 text-small text-danger">{remote.error.message}</p>
         ) : !r ? (
           <p className="p-4 text-small text-muted">Loading…</p>
         ) : (
@@ -87,7 +87,7 @@ export function RemoteAccess() {
               }
             />
             {isHomeOnly(r) && (
-              <div className="flex flex-col gap-3 px-4 py-4" data-testid="home-only">
+              <div className="flex flex-col gap-3 py-4" data-testid="home-only">
                 <p className="text-small text-muted">
                   This copy of the app works on your home Wi-Fi only. With Tailscale on, open the
                   address below and add it to your Home Screen. Your projects are already there.
@@ -98,7 +98,7 @@ export function RemoteAccess() {
               </div>
             )}
             {r.url && (
-              <div className="flex flex-col gap-3 px-4 py-4">
+              <div className="flex flex-col gap-3 py-4">
                 <div className="flex w-full items-center gap-2">
                   <code
                     className="min-w-0 flex-1 truncate rounded-xl bg-surface-2 px-3.5 py-3 text-small"
@@ -222,9 +222,9 @@ export function Updates() {
               : buildLabel(__APP_BUILD__, __APP_BUILD_DATE__)}
           </Row>
           {state?.message && state.result !== 'up-to-date' && (
-            <p className="px-4 py-2.5 text-small text-muted">{state.message}</p>
+            <p className="py-2.5 text-small text-muted">{state.message}</p>
           )}
-          <div className="px-4 py-3">
+          <div className="py-3">
             <Button
               variant="secondary"
               size="sm"

@@ -81,7 +81,7 @@ export function ExportActions({
         download={name}
         data-testid="export-download"
         className={cn(
-          'pressable inline-flex h-11 items-center gap-2 rounded-xl px-4 font-semibold',
+          'pressable inline-flex h-11 items-center gap-2 rounded-md px-4 font-semibold',
           share
             ? 'bg-surface-2 hover:bg-surface-3'
             : 'bg-accent text-accent-fg hover:bg-accent-hover',
@@ -112,7 +112,7 @@ export function ExportPlayer({
       controls
       playsInline
       preload="metadata"
-      className={cn('aspect-[9/16] rounded-md bg-black object-contain', className)}
+      className={cn('aspect-[9/16] bg-black object-contain', className)}
     />
   )
 }

@@ -136,11 +136,7 @@ function Changes({ m }: { m: ChatMessage }) {
   const canUndo = !!m.undo?.length && !m.undone
   if (!changes.length && !canUndo && !m.undone) return null
   return (
-    <div
-      className={cn(
-        'flex flex-col gap-1', m.undone && 'opacity-70'
-      )}
-    >
+    <div className={cn('flex flex-col gap-1', m.undone && 'opacity-70')}>
       <div className="flex min-h-8 items-center gap-2">
         <span className="flex-1 text-overline text-muted">
           {changes.length === 1 ? '1 change' : `${changes.length} changes`}
@@ -372,7 +368,9 @@ function Shortcut({
       data-testid={`chat-tool-${label.toLowerCase().replaceAll(' ', '-')}`}
       className={cn(
         'flex min-h-11 min-w-11 items-center justify-center px-2 text-[0.9375rem] whitespace-nowrap transition-colors duration-100 disabled:text-subtle disabled:opacity-60',
-        open ? 'font-semibold text-fg underline decoration-2 underline-offset-8' : 'font-medium text-fg hover:text-muted',
+        open
+          ? 'font-semibold text-fg underline decoration-2 underline-offset-8'
+          : 'font-medium text-fg hover:text-muted',
       )}
     >
       <span>{label}</span>
@@ -782,10 +780,7 @@ export function ReelChat({
             disabled={busy || !media}
             onClick={() => (hasCaptions ? openPanel(ROOT_PANEL.captions) : send('add captions'))}
           />
-          <Shortcut
-            label="Tools"
-            onClick={() => openPanel(ROOT_PANEL.ai)}
-          />
+          <Shortcut label="Tools" onClick={() => openPanel(ROOT_PANEL.ai)} />
         </div>
         <form
           onSubmit={submit}

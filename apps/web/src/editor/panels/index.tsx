@@ -89,7 +89,7 @@ function ToolButton({
         data-tool={tool.id}
         className={cn(
           'relative flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-small font-medium transition-colors duration-150',
-          pressed ? 'bg-accent text-accent-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
+          pressed ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
         )}
       >
         <Icon size={16} strokeWidth={1.75} aria-hidden />

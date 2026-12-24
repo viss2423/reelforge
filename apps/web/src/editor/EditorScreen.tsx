@@ -194,9 +194,7 @@ function DesktopLayout() {
           className="flex shrink-0 flex-col border-r border-line bg-surface"
           style={{ width: `clamp(256px, 24vw, ${DESKTOP_LIBRARY_WIDTH}px)` }}
         >
-          <h2 className="flex h-14 shrink-0 items-center px-4 text-headline">
-            Media
-          </h2>
+          <h2 className="flex h-14 shrink-0 items-center px-4 text-headline">Media</h2>
           <MediaLibrary className="flex-1" />
         </aside>
         <PreviewArea className="min-w-0 flex-1" />

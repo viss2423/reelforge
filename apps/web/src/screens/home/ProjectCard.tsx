@@ -74,7 +74,9 @@ export function ProjectCard({
     >
       {list ? (
         <Link {...open} className="flex items-center gap-4 py-2 pr-12 hover:bg-surface-2 sm:pr-16">
-          <span className="relative h-16 w-13 shrink-0 overflow-hidden bg-surface-2">{picture}</span>
+          <span className="relative h-16 w-13 shrink-0 overflow-hidden bg-surface-2">
+            {picture}
+          </span>
           <span className="min-w-0 flex-1 sm:grid sm:grid-cols-[minmax(0,1fr)_5rem_8rem] sm:items-center sm:gap-4">
             <span className="block truncate font-semibold" title={project.name}>
               {project.name}
@@ -138,7 +140,10 @@ export function ProjectCard({
               {project.name}
             </span>
             <span
-              className={cn('text-white/85 tabular-nums', featured ? 'mt-2 text-body' : 'text-small')}
+              className={cn(
+                'text-white/85 tabular-nums',
+                featured ? 'mt-2 text-body' : 'text-small',
+              )}
             >
               {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
               {featured && ` · ${formatAgo(project.updatedAt)}`}

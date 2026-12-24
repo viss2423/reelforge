@@ -36,7 +36,7 @@ function NoticeRow() {
     <div
       role="status"
       data-testid="notice"
-      className="mb-4 flex items-center gap-3 rounded-xl bg-surface py-1.5 pr-1 pl-3"
+      className="mb-4 flex items-center gap-3 bg-surface-2 py-1.5 pr-1 pl-3"
     >
       <CircleAlert size={18} className="shrink-0 text-danger" aria-hidden />
       <div className="min-w-0 flex-1 py-1.5">
@@ -85,14 +85,7 @@ function useBleed(on: boolean) {
 }
 
 /** Keep navigation outside the scroll area so no project or action is obscured. */
-export function AppFrame({
-  title,
-  actions,
-  logo = false,
-  hero,
-  dock,
-  children,
-}: AppFrameProps) {
+export function AppFrame({ title, actions, logo = false, hero, dock, children }: AppFrameProps) {
   const bleed = useBleed(!!hero)
   const header = (
     <header
@@ -252,13 +245,7 @@ export function Group({
   'data-testid'?: string
 }) {
   return (
-    <Tag
-      {...rest}
-      className={cn(
-        'flex flex-col [&>*+*]:hairline-t',
-        className,
-      )}
-    >
+    <Tag {...rest} className={cn('flex flex-col [&>*+*]:hairline-t', className)}>
       {children}
     </Tag>
   )
