@@ -4,6 +4,7 @@ import {
   hashSeed,
   makeConcepts,
   RECIPE_REF,
+  titleOf,
   recipeTemplate,
   type Asset,
   type AutoEditPlan,
@@ -134,6 +135,8 @@ export interface CreativeChoices {
   /** What the pictures show, and the ideas that suit them, best first. */
   reel?: ReelRead
   concepts?: readonly Concept[]
+  /** How a title is set that says what is in the pictures; absent: none is added. */
+  titles?: Omit<NonNullable<AutoEditPlan['hookText']>, 'text'>
   sourceOrder?: string[]
   preserveOrder?: boolean
   alternatives?: string[]
@@ -463,18 +466,43 @@ function shotWeight(id: string, index: number, x: number, hero: boolean): number
 }
 type Moment = AutoEditPlan['moments'][number]
 
+/** The opening has to be on screen this long for a title. */
+const TITLE_LEAST = 900_000
+
+/**
+ * The plan with a small title about these pictures, where there is one to give. Ideas that tell
+ * something in order get one about the order, the others one about the whole.
+ */
+const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
+  const opening = plan.creative?.template?.slots[0]?.duration ?? 0
+  if (!c.titles || opening < TITLE_LEAST) return plan
+  const saying = (x: Concept): string | undefined =>
+    titleOf(
+      c.reel!,
+      x.shots.map((s) => s.assetId),
+      x.id === 'chapters' ? 'order' : 'whole',
+    )
+  const text = saying(concept)
+  // Another idea does not come with the same words.
+  const said = c.concepts!.slice(0, c.concepts!.indexOf(concept)).some((x) => saying(x) === text)
+  return text && !said ? { ...plan, hookText: { ...c.titles, text, onOpening: true } } : plan
+}
+
 /** Always work from the ranked take, so switching back restores the original order. */
 export function shapeVariant(
-  v: AutoEditVariant,
+  given: AutoEditVariant,
   c: CreativeChoices,
   assets: Record<string, Asset>,
 ): AutoEditVariant {
+  // The title of the idea before goes with it.
+  const { hookText: _title, ...untitled } = given.plan
+  const v = c.titles ? { ...given, plan: untitled } : given
   const original = v.originalMoments ?? v.plan.moments
   if (!v.plan.creative || v.plan.captions) return v
   const concept = activeConcept(c)
   const told =
     concept && c.reel && applyConcept({ ...v.plan, moments: original }, concept, c.reel, assets)
-  if (told) return { ...v, originalMoments: original, plan: told }
+  if (told) return { ...v, originalMoments: original, plan: titled(told, concept, c) }
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
   const trend = c.templateRef.startsWith(RECIPE_REF)

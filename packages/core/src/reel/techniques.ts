@@ -68,6 +68,8 @@ export interface TechniqueRead {
   subject?: { x: number; y: number; w: number; h: number; fx: number; fy: number; face: boolean }
   /** The subject is somebody or something by itself (a person, a pet, a car), not part of a view. */
   thing: boolean
+  /** Somebody or an animal: one closed shape, that a cut-out can hold together. */
+  alive?: boolean
   /** How clearly the subject stands out, 0..1. */
   confidence: number
   /** 0..1; absent: not judged. */
@@ -75,6 +77,8 @@ export interface TechniqueRead {
 }
 
 export type TechniqueReads = Readonly<Record<string, TechniqueRead>>
+
+const ALIVE = /^(\d+ )?(person|people|dogs?|cats?|horses?|birds?|sheep|cows?|elephants?|bears?)$/
 
 /** The reads as far as the host's own analysis goes. */
 export const readsOfAssets = (assets: Readonly<Record<string, Asset>>): TechniqueReads =>
@@ -88,6 +92,7 @@ export const readsOfAssets = (assets: Readonly<Record<string, Asset>>): Techniqu
         height: a.height,
         cutout: a.matte?.status === 'ready',
         thing: s?.source === 'face' || !!s?.labels?.length,
+        alive: s?.source === 'face' || !!s?.labels?.some((l) => ALIVE.test(l)),
         confidence: s?.confidence ?? 0,
         ...(s && s.w > 0 && s.h > 0
           ? {
@@ -504,6 +509,12 @@ const depth: Technique = {
     if (e.overlap || to !== e.end || to - from < 1.1 * SEC || !slot.free(from, to)) return 0
     const b = boxOn(r, framed(r, 1.13))
     if (!b || (!r.thing && r.confidence < 0.5)) return 0
+    // An umbrella, a sign, a boat: lines with the world between them, which then shows twice.
+    if (!r.alive) return 0
+    // The smaller one in the background has to stay behind it: both grow from the same feet.
+    const { foot, begin, far } = depthPoses(r, b)
+    const still = about(begin, far.s / begin.s, foot)
+    if (Math.hypot(far.x - still.x, far.y - still.y) > 12) return 0
     // Needs a background to fall back.
     const seen = (Math.min(W, b.x1) - Math.max(0, b.x0)) * (Math.min(H, b.y1) - Math.max(0, b.y0))
     if (seen > 0.82 * W * H || seen < 0.06 * W * H) return 0
@@ -513,12 +524,7 @@ const depth: Technique = {
     const e = shotOf(slot)
     const r = reads[e.clip.assetId]
     if (!r?.subject) return false
-    const begin = framed(r, 1.13)
-    const b = boxOn(r, begin)!
-    // About its feet: it stays on the ground it stands on, and its larger self hides the
-    // smaller one in the background.
-    const foot = { x: clamp((b.x0 + b.x1) / 2, 0, W), y: Math.min(b.y1, H) }
-    const far = covering(r, about(begin, 1.03 / begin.s, foot))
+    const { begin, foot, far } = depthPoses(r, boxOn(r, framed(r, 1.13))!)
     const near = about(begin, 1.075, foot)
     const c = cutOut(layerOf(e.clip, depth.name, origin, e.start, e.end - e.start))
     setPoses(c, [
@@ -533,6 +539,16 @@ const depth: Technique = {
     lay(p, [c])
     return true
   },
+}
+
+/**
+ * About its feet: it stays on the ground it stands on, and its larger self hides the smaller
+ * one in the background.
+ */
+const depthPoses = (r: TechniqueRead, b: Rect) => {
+  const begin = framed(r, 1.13)
+  const foot = { x: clamp((b.x0 + b.x1) / 2, 0, W), y: Math.min(b.y1, H) }
+  return { begin, foot, far: covering(r, about(begin, 1.03 / begin.s, foot)) }
 }
 
 /** On a beat inside the shot the world goes dark and grey; only the subject keeps its colour. */
