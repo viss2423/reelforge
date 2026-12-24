@@ -60,7 +60,6 @@ import {
 import { runJobs } from '../jobs.ts'
 import {
   readCopy,
-  readPictureWords,
   readHighlights,
   readScenes,
   type Copy,
@@ -261,7 +260,7 @@ export interface PlanInput {
   /** Creative choices: seed, wanted length, the copywriter's lines. */
   seed?: number
   target?: Us
-  copy?: Pick<Copy, 'hooks' | 'lines' | 'ending' | 'notes'>
+  copy?: Pick<Copy, 'hooks' | 'lines' | 'ending'>
   /** Energy 0..1 per music beat (same order as `music.beats`). */
   energy?: readonly number[]
   /** What was in shot at several times of the recordings. */
@@ -279,6 +278,21 @@ export interface PlanInput {
     beatSync?: boolean
   }
 }
+
+/** How a pack's title is set. */
+const titleLook = ({ hookText }: AutoStyle): Omit<NonNullable<AutoEditPlan['hookText']>, 'text'> =>
+  hookText
+    ? {
+        style: hookText.item.style,
+        presetRef: hookText.ref,
+        ...(hookText.item.animationIn
+          ? { animationIn: { ref: hookText.item.animationIn, duration: 400_000 } }
+          : {}),
+        ...(hookText.item.animationOut
+          ? { animationOut: { ref: hookText.item.animationOut, duration: 300_000 } }
+          : {}),
+      }
+    : {}
 
 /** One variant's plan (pure; exported for tests). */
 export const buildPlan = (i: PlanInput): AutoEditPlan => ({
@@ -327,25 +341,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
         },
       }
     : {}),
-  ...(i.hookText
-    ? {
-        hookText: {
-          text: i.hookText,
-          ...(i.style.hookText
-            ? {
-                style: i.style.hookText.item.style,
-                presetRef: i.style.hookText.ref,
-                ...(i.style.hookText.item.animationIn
-                  ? { animationIn: { ref: i.style.hookText.item.animationIn, duration: 400_000 } }
-                  : {}),
-                ...(i.style.hookText.item.animationOut
-                  ? { animationOut: { ref: i.style.hookText.item.animationOut, duration: 300_000 } }
-                  : {}),
-              }
-            : {}),
-        },
-      }
-    : {}),
+  ...(i.hookText ? { hookText: { text: i.hookText, ...titleLook(i.style) } } : {}),
   creative: {
     style: i.vibe.id,
     seed: i.seed ?? 0,
@@ -355,7 +351,6 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     // The copywriter's alternatives: "Try another" may pick another hook.
     ...(i.copy?.hooks.length && i.hookText === i.copy.hooks[0] ? { hooks: i.copy.hooks } : {}),
     ...(i.copy?.lines?.length ? { lines: i.copy.lines } : {}),
-    ...(i.copy?.notes?.length ? { notes: i.copy.notes } : {}),
     ending: i.copy?.ending?.trim() || false,
     ...(i.style.effects ? { effects: i.style.effects } : {}),
   },
@@ -727,21 +722,18 @@ export const planAutoEdit = async (
     (highlights.variants[0]?.moments.length ?? 0) >= 3
   if (recordings) film = sample()
 
-  const reel = await reelP
-  // The host knows what is in the pictures: a few words about exactly that, or none at all.
-  const pictured =
-    !!reel &&
-    visualOnly &&
-    !videoAssets.length &&
-    !o.topic?.trim() &&
-    !o.templateRef &&
-    !o.reference &&
-    !o.trendHook
   // Keep the creator's own topic verbatim on a Natural edit. Otherwise let the
   // footage and captions carry it, without a late copywriter job replacing the cut.
-  const natural = vibe.id === 'natural' && !pictured
+  const natural = vibe.id === 'natural'
+  // What the pictures show decides, unless a format was chosen or the shots are parts of one
+  // recording, which has a story of its own.
+  const reel = await reelP
+  const seen = reel && visualOnly && !o.templateRef && !o.reference && !o.trendHook
+  // Such an edit has a title made from the pictures (or none): the copywriter knows less.
+  const pictured = !!seen && !videoAssets.length && !o.topic?.trim() && !choices.preserveOrder
   const writeCopy = async (): Promise<Copy | undefined> => {
-    if (natural || !o.llm || (highlights.ranker !== 'llm' && hasSpeech)) return undefined
+    if (natural || pictured || !o.llm || (highlights.ranker !== 'llm' && hasSpeech))
+      return undefined
     if (!o.wordsLater) ctx.report(0.8, 'Writing the hook')
     try {
       const [c] = await runJobs(
@@ -755,7 +747,6 @@ export const planAutoEdit = async (
               language: o.language,
               vibe: vibe.label.toLowerCase(),
               ...(o.topic ? { topic: o.topic } : {}),
-              ...(pictured ? { pictures: reel.occasion ? { occasion: reel.occasion } : {} } : {}),
             },
           },
         ],
@@ -766,7 +757,7 @@ export const planAutoEdit = async (
           ]),
         },
       )
-      return pictured ? readPictureWords(c!.result) : readCopy(c!.result)
+      return readCopy(c!.result)
     } catch (err) {
       if (ctx.signal.aborted) throw err
       notes.push('hook text unavailable')
@@ -884,9 +875,7 @@ export const planAutoEdit = async (
       }
     }
   }
-  // What the pictures show decides, unless a format was chosen or the shots are parts of one
-  // recording, which has a story of its own.
-  if (reel && visualOnly && !o.templateRef && !o.reference && !o.trendHook) {
+  if (seen) {
     const shown = selected?.map((m) => m.assetId) ?? []
     if (shown.length === reel.pictures.length && new Set(shown).size === shown.length)
       choices = withConcepts(choices, reel, {
@@ -895,6 +884,9 @@ export const planAutoEdit = async (
         seed,
         ...(words ? { words } : {}),
       })
+    // They are English: nobody who writes in another language gets one.
+    if (pictured && choices.concepts && /^(auto|en)$/.test(o.language))
+      choices.titles = titleLook(style)
   }
   // Stop optional thumbnail work when the cut is ready, including speech.
   filmController.abort()
@@ -934,9 +926,7 @@ export const planAutoEdit = async (
   }
   const late =
     o.wordsLater && !natural
-      ? copyP.then((c) =>
-          c?.hooks.length || c?.notes?.length ? { copy: c, variants: planned(c) } : undefined,
-        )
+      ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
       : undefined
   late?.catch(() => undefined)
   ctx.report(0.96, 'Cleaning voices')
