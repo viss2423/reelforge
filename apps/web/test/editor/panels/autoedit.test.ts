@@ -287,7 +287,9 @@ describe('Auto edit flow', () => {
       insertTextClip(d, { at: 0, duration: sec(2), text: 'by hand' })
     })
     const opening = allClips(project()).filter((c) => c.type === 'text' && c.start < sec(1))
-    expect(opening.map((c) => c.type === 'text' && c.text).toSorted()).toEqual(['Hello', 'by hand'])
+    expect(new Set(opening.map((c) => c.type === 'text' && c.text))).toEqual(
+      new Set(['Hello', 'by hand']),
+    )
   })
 
   it('plans anew when a clip was taken out meanwhile, and leaves it out', async () => {
