@@ -7,7 +7,7 @@
  *   daylight  the whole day in bands of sky, from morning at the top to night at the bottom
  *   colours   fields of one colour out of the picture, with the picture as a print on them
  *   closer    a dark frame with a window on the detail that opens in steps to the whole
- *   match     one figure put together from bands of several pictures, then a single one
+ *   match     the subject stays in its place while the picture around it changes on the beat
  *   pulse     the same strip three times over, hard on the beat
  *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
@@ -865,134 +865,93 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
 
 /* ------------------------------------------------------------------ match */
 
-/** A picture placed so that its subject stands where another one's does. */
-interface Joined {
-  x: Shot
-  pose: Pose
-  off: number
-}
+/** A picture of a match cut stays at least this long: faster is a flicker, and hard on the eyes. */
+const GLANCE: Us = 340_000
 
-const matched = (st: Stage, turns: readonly Shot[]): void => {
+/**
+ * A match cut: the subject stays where it is, as large as it is, and on every beat it is another
+ * one in another place. The pictures are always whole; the idea has pinned their subjects already.
+ */
+const matched = (st: Stage): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
-  const alike = shots.filter((s) => s.subject)
-  /** Bands of `parts` in turn, each where its own picture has it, then the shot itself. */
-  const compose = (
-    s: Shot,
-    others: readonly Joined[],
-    rounds: number,
-    long: Us,
-    titled: boolean,
-  ): void => {
-    const n = others.length + 1
-    const from = s.e.start
-    const cuts = [from, ...st.steps(from, long, rounds)]
-    const to = cuts.at(-1)!
-    if (!s.subject || !st.free(from, to) || to > st.clear(s).to - ALONE * 0.8) return
-    const pose = st.pose(s, from)
-    const top = clamp(pose.y + (s.subject.y - 0.5) * s.h * pose.s, 0, H * 0.55)
-    const low = clamp(pose.y + (s.subject.y + s.subject.h - 0.5) * s.h * pose.s, H * 0.45, H)
-    const lines = [
-      0,
-      ...Array.from({ length: n - 1 }, (_, i) => Math.round(top + ((low - top) * (i + 1)) / n)),
-      H,
-    ]
-    const all = [{ x: s, pose }, ...others]
-    for (let r = 0; r < rounds; r++)
-      st.lay(
-        lines.slice(1).map((y1, i) => {
-          const { x, pose: stands } = all[(i + r) % n]!
-          const y0 = lines[i]!
-          const at = { x: 0, y: y0, w: W, h: y1 - y0 }
-          return windowOn(st.layer(x, 'Put together', cuts[r]!, cuts[r + 1]!), x, stands, at)
-        }),
-        s,
-      )
-    if (titled) st.takeTitle()
-    if (titled && st.title) {
-      // Over the mixed figure only, and above the faces: the picture itself stays clean.
-      st.type(
-        st.title,
-        from,
-        to,
-        {
-          fontFamily: 'Bebas Neue',
-          fontWeight: 400,
-          uppercase: true,
-          color: '#FFFFFF',
-          shadowColor: '#00000066',
-          shadowBlur: 18,
-        },
-        {
-          x: W / 2,
-          y: top > 560 ? top - 70 : 215,
-          align: 'center',
-          edge: top > 560 ? 'bottom' : 'top',
-          width: 980,
-          cap: [70, 190],
-          lines: 1,
-        },
-      )
-    }
-  }
-  /** Where a subject stands on the canvas while its picture is still. */
-  const span = (x: Shot): { x: number; y: number; w: number; h: number } => {
+  /** Where a subject stands on the canvas in its own shot. */
+  const span = (x: Shot): { x: number; y: number; h: number } | undefined => {
+    if (!x.subject) return undefined
     const pose = st.pose(x, x.e.start)
-    const b = x.subject!
+    const b = x.subject
     return {
       x: pose.x + (b.x + b.w / 2 - 0.5) * x.w * pose.s,
       y: pose.y + (b.y + b.h / 2 - 0.5) * x.h * pose.s,
-      w: b.w * x.w * pose.s,
       h: b.h * x.h * pose.s,
     }
   }
-  /**
-   * The pose that puts the subject of `b` where that of `a` is, as tall and over the same middle,
-   * and how much it takes to get there. Undefined when they are of another build or the picture
-   * does not reach that far.
-   */
-  const joined = (a: Shot, b: Shot): Joined | undefined => {
-    const m = span(a)
-    const box = b.subject!
-    const [w, h] = [box.w * b.w, box.h * b.h]
-    const wider = Math.max(m.w / m.h / (w / h), w / h / (m.w / m.h))
-    const s = m.h / h
-    if (a.read?.shot !== b.read?.shot || wider > 1.45 || s < 0.62 || s > 1.7) return undefined
-    const [pw, ph] = [b.w * s, b.h * s]
-    const x = m.x - (box.x + box.w / 2 - 0.5) * pw
-    const y = m.y - (box.y + box.h / 2 - 0.5) * ph
-    // It has to fill the width of its band, and the height of any of them.
-    if (pw < W || ph < H * 0.9) return undefined
-    const pose = {
-      s,
-      x: clamp(x, W - pw / 2, pw / 2),
-      y: ph < H ? y : clamp(y, H - ph / 2, ph / 2),
-    }
-    const off = Math.abs(pose.x - x) / W + Math.abs(pose.y - y) / H
-    if (off > 0.09) return undefined
-    return { x: b, pose, off: off * 6 + wider }
-  }
-  /** The ones that really line up with this one, best first: bands of others look like a fault. */
-  const near = (s: Shot, n: number): Joined[] | undefined => {
-    const m = s.subject && span(s)
-    if (!m || m.h < 0.3 * H || Math.abs(m.x / W - 0.5) > 0.2) return undefined
-    const list = alike
-      .flatMap((x) => (x === s ? [] : (joined(s, x) ?? [])))
+  const used = new Set<Shot>()
+  /** The ones whose subject takes the same place, those not seen yet and the nearest first. */
+  const alike = (s: Shot): Shot[] => {
+    const m = span(s)
+    if (!m) return []
+    return shots
+      .flatMap((x) => {
+        const o = x === s ? undefined : span(x)
+        if (!o) return []
+        const size = Math.max(o.h / m.h, m.h / o.h)
+        const off = Math.hypot((o.x - m.x) / W, (o.y - m.y) / H)
+        if (size > 1.7 || off > 0.2) return []
+        return [{ x, off: off * 4 + size + (used.has(x) ? 5 : 0) }]
+      })
       .toSorted((a, b) => a.off - b.off)
-    return list.length >= n ? list.slice(0, n) : undefined
+      .map((o) => o.x)
   }
-  const opening = st.room(first, 1_800_000, st.title ? st.reading : 700_000)
-  const faces = first.subject && near(first, 2)
-  if (opening && faces) compose(first, faces, opening >= 1_400_000 ? 3 : 2, opening, true)
-  for (const s of turns.filter((x) => x !== first && x !== last)) {
-    const long = st.room(s, 1_000_000, 450_000)
-    const other = s.subject && near(s, 1)
-    if (long && other) compose(s, other, 2, long, false)
+  const step = [1, 2].map((k) => k * st.run.beat).find((u) => u >= GLANCE)
+  if (!step) return
+  /** Runs through the others over a shot; `lead`: its own picture is seen first. */
+  const run = (s: Shot, long: Us | undefined, lead: boolean): void => {
+    if (!long) return
+    const others = alike(s)
+    const own = Number(lead)
+    const n = Math.min(4 + own, others.length + own, Math.floor((long * 1.02) / step))
+    if (n - own < 2) return
+    const from = s.e.start
+    const cuts = [from, ...st.steps(from, n * step, n)]
+    const to = cuts.at(-1)!
+    if (!st.free(from, to) || to > st.clear(s).to - ALONE * 0.8) return
+    for (let i = own; i < n; i++) {
+      const x = others[i - own]!
+      used.add(x)
+      const pose = st.pose(x, x.e.start)
+      st.lay([windowOn(st.layer(x, 'Match cut', cuts[i]!, cuts[i + 1]!), x, pose, FULL)], s)
+    }
+    if (!lead) return
+    st.takeTitle()
+    if (!st.title) return
+    const m = span(s)!
+    const top = m.y - m.h / 2
+    st.type(
+      st.title,
+      from,
+      to,
+      {
+        fontFamily: 'Bebas Neue',
+        fontWeight: 400,
+        uppercase: true,
+        color: '#FFFFFF',
+        shadowColor: '#00000066',
+        shadowBlur: 18,
+      },
+      {
+        x: W / 2,
+        y: top > 560 ? top - 70 : 215,
+        align: 'center',
+        edge: top > 560 ? 'bottom' : 'top',
+        width: 980,
+        cap: [70, 190],
+        lines: 1,
+      },
+    )
   }
-  // Where nothing lines up with the last one it stands by itself.
-  const long = st.room(last, 1_800_000, 800_000)
-  const end = last.subject && last !== first && near(last, 2)
-  if (long && end) compose(last, end, long >= 1_400_000 ? 3 : 2, long, false)
+  run(first, st.room(first, 2_300_000, Math.max(3 * step, st.title ? st.reading : 0)), true)
+  if (last !== first) run(last, st.room(last, 2_000_000, 2 * step), false)
 }
 
 /* ------------------------------------------------------------------ pulse */
