@@ -1,8 +1,14 @@
 import {
   adaptSlots,
+  applyConcept,
   hashSeed,
+  makeConcepts,
   type Asset,
   type AutoEditPlan,
+  type Concept,
+  type ConceptId,
+  type ConceptRequest,
+  type ReelRead,
   type TemplatePreset,
 } from '@reelforge/core'
 import { sequence, type Footage } from './visual.ts'
@@ -69,6 +75,28 @@ const ideas = [
   },
 ]
 
+/** Ideas taken from what the pictures show (core's reel/concept.ts). */
+const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: string }>> = {
+  chapters: {
+    name: 'Chapters',
+    description: 'What happened, in the order it happens, with time for the best moment.',
+  },
+  daylight: {
+    name: 'Day to night',
+    description: 'The light goes down picture by picture and the shots get longer.',
+  },
+  colours: { name: 'Colour run', description: 'One colour hands over to the next, on the beat.' },
+  closer: {
+    name: 'Closer',
+    description: 'From the whole place to the smallest detail, then back out.',
+  },
+  match: {
+    name: 'Same spot',
+    description: 'The subject stays in one place while everything around it changes.',
+  },
+  pulse: { name: 'Hold and burst', description: 'Long calm shots, broken by quick ones.' },
+}
+
 const routes = {
   landscape: { cue: 'travel landscape', mood: 'cinematic', label: 'Outdoor scenery' },
   city: { cue: 'travel city', mood: 'upbeat', label: 'City scenes' },
@@ -99,11 +127,14 @@ export interface CreativeChoices {
   shots?: readonly TimedHint[]
   context?: ReturnType<typeof footageRoute>
   frames?: Footage
+  /** What the pictures show, and the ideas that suit them, best first. */
+  reel?: ReelRead
+  concepts?: readonly Concept[]
   sourceOrder?: string[]
   preserveOrder?: boolean
   alternatives?: string[]
   templates: { ref: string; name: string; preset: TemplatePreset }[]
-  ideas: typeof ideas
+  ideas: { id: string; name: string; description: string }[]
   templateRef: string
   ideaId: string
 }
@@ -267,6 +298,29 @@ export function chooseCut(
   }
 }
 
+/** The best idea for these pictures leads; the trending formats stay a tap away. */
+export function withConcepts(
+  choices: CreativeChoices,
+  reel: ReelRead,
+  request: ConceptRequest,
+): CreativeChoices {
+  if (choices.preserveOrder) return choices
+  const concepts = makeConcepts(reel, request)
+  if (!concepts.length) return choices
+  return {
+    ...choices,
+    reel,
+    concepts,
+    ideas: [...concepts.map(({ id }) => ({ id, ...conceptIdeas[id] })), ...choices.ideas],
+    templateRef: 'none',
+    ideaId: concepts[0]!.id,
+  }
+}
+
+/** The idea in use, when it comes from the pictures themselves. */
+export const activeConcept = (c: CreativeChoices): Concept | undefined =>
+  c.templateRef === 'none' ? c.concepts?.find((x) => x.id === c.ideaId) : undefined
+
 export function withReference(
   choices: CreativeChoices,
   reference?: ReferenceTiming,
@@ -309,7 +363,9 @@ const ROTATION = ['drop', 'loop', 'reveal', 'strip', 'contrast', 'rush']
 /** A differently built cut of the same shots; undefined when their order is the creator's. */
 export function nextIdea(c: CreativeChoices): string | undefined {
   if (c.preserveOrder) return undefined
-  const usable = ROTATION.filter((id) => c.ideas.some((i) => i.id === id))
+  const usable = [...(c.concepts ?? []).map((x) => x.id), ...ROTATION].filter((id) =>
+    c.ideas.some((i) => i.id === id),
+  )
   const next = usable[(usable.indexOf(c.ideaId) + 1) % usable.length]
   return next === c.ideaId ? undefined : next
 }
@@ -379,11 +435,16 @@ export function shapeVariant(
 ): AutoEditVariant {
   const original = v.originalMoments ?? v.plan.moments
   if (!v.plan.creative || v.plan.captions) return v
+  const concept = activeConcept(c)
+  const told =
+    concept && c.reel && applyConcept({ ...v.plan, moments: original }, concept, c.reel, assets)
+  if (told) return { ...v, originalMoments: original, plan: told }
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
   if (preset) creative.template = preset
   else delete creative.template
-  const id = c.ideaId
+  // An idea that cannot be used with this template or these moments: just the story.
+  const id = c.concepts?.some((x) => x.id === c.ideaId) ? 'story' : c.ideaId
   const mode = id === 'strip' ? 'recap' : montageOf(preset)
   if (mode) creative.montage = mode
   else delete creative.montage
