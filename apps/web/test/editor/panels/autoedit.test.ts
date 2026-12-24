@@ -365,7 +365,8 @@ describe('Auto edit flow', () => {
       ['a2', sec(1)],
       ['a1', 0],
     ])
-    expect(stats.beatSynced).toBe(true)
+    // Somebody talks in these clips: the cuts follow the sentences, the music lies under them.
+    expect(stats.beatSynced).toBe(false)
     expect(stats.musicClipId).toBe('mus')
     const hook = allClips(p).find((c) => c.type === 'text' && c.text === 'Nobody tells you this')
     expect(hook).toBeDefined()
