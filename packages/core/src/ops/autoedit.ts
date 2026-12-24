@@ -202,6 +202,8 @@ export interface AutoEditPlan {
     language?: string
   }
   hookText?: {
+    /** It is about the first shot and leaves with it, however the cuts land. */
+    onOpening?: boolean
     text: string
     style?: Partial<TextStyle>
     presetRef?: string
@@ -844,7 +846,7 @@ export function assembleAutoEdit(
     const duration = Math.max(
       min,
       Math.min(
-        h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening)),
+        h?.onOpening ? opening : (h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening))),
         reelEnd,
         // Up to the creator's next text (none starts before `HOOK_MIN`), never over it.
         ...textSpans(p).flatMap((s) =>

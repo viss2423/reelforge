@@ -70,6 +70,8 @@ export function titleOf(
     // picture it stands on.
     if (!most || most.share < 0.55 || most.share > 0.95) return undefined
     if (!shows(reads[0]!, most.thing, true)) return undefined
+    // Lamps and shop windows are taken for neon now and then: too little to call it most.
+    if (most.thing === 'neon') return undefined
     const other = [...at.keys()].find((t) => t !== most.thing && /^(dog|cat)$/.test(t))
     return most.thing === 'dog' && other ? `mostly dogs, some cats` : `mostly ${NAMES[most.thing]!}`
   }

@@ -297,6 +297,23 @@ describe('An idea on the timeline', () => {
     }
   })
 
+  it('takes a title about the opening off with the opening', () => {
+    const media = photos(day)
+    const reel = readReel(media)!
+    const o = { target: 9 * SEC, style: 'natural' as const, seed: 1 }
+    const assets = Object.fromEntries(media.map((a) => [a.id, a]))
+    const plan: AutoEditPlan = {
+      moments: media.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC })),
+      music: { beats: Array.from({ length: 40 }, (_, i) => (i + 1) * 570_000) },
+      hookText: { text: 'and then cake', onOpening: true },
+      creative: { ...o, ending: false },
+    }
+    const p = project()
+    assembleAutoEdit(p, applyConcept(plan, makeConcept(reel, o)!, reel, assets)!, assets)
+    const title = p.tracks.flatMap((t) => t.clips).find((c) => c.type === 'text')!
+    expect(Math.abs(title.duration - mainTrackLayout(p)[1]!.start)).toBeLessThan(34_000)
+  })
+
   it('travels over a view toward what is in it', () => {
     const side = (x: number) => {
       const media = photos(
