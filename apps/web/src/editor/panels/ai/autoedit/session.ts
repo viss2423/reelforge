@@ -49,8 +49,8 @@ import {
   type TargetSeconds,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
-import { nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
-import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
+import { activeConcept, nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
+import { httpMusic, httpTrends, rememberIdea, type MusicTrack } from './ports.ts'
 import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
 /* ------------------------------------------------------------------ variants */
@@ -65,6 +65,13 @@ export interface AutoEditSession {
 export const autoEditSessions = createStore<{ session: AutoEditSession | null }>()(() => ({
   session: null,
 }))
+
+// Whatever way an edit came to its idea, the next reel should get another one.
+autoEditSessions.subscribe(({ session }, before) => {
+  const choices = session?.result.creativeChoices
+  const idea = choices && activeConcept(choices)
+  if (idea && session !== before.session) rememberIdea(session.projectId, idea.id)
+})
 
 export const useAutoEditSession = (projectId: string | undefined): AutoEditSession | null =>
   useStore(autoEditSessions, (s) => (s.session?.projectId === projectId ? s.session : null))

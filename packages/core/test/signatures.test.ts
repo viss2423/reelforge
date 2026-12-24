@@ -96,7 +96,8 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     const { p, assets } = make(id)
     const shots = mainTrackLayout(p)
     const over = layers(p)
-    expect(over.some((c) => c.start === 0)).toBe(true)
+    // Within the first beat or so: a match cut starts from the picture itself.
+    expect(over.some((c) => c.start < 600_000)).toBe(true)
     expect(over.some((c) => c.start + c.duration > shots.at(-1)!.start)).toBe(true)
     expect(validateProject(p, assets)).toEqual([])
     expect(() => Project.parse(p)).not.toThrow()
@@ -193,7 +194,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(more).toEqual([])
     expect(title!.origin!.by).toBe('chat')
     expect(title!.style.fontFamily).not.toBe(before.fontFamily)
-    expect(layers(q).some((c) => c.start === 0)).toBe(true)
+    expect(layers(q).some((c) => c.start < 600_000)).toBe(true)
     // The next edit still knows it is theirs, and as they left it.
     const again = texts(make(id, 9, 15, { p: q, images }).p).filter((c) => c.text === 'our summer')
     expect(again).toHaveLength(1)
@@ -214,7 +215,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(after).toHaveLength(1)
     expect(after[0]!.style).toEqual(style)
     expect(after[0]!.transform).toEqual(transform)
-    expect(layers(q).some((c) => c.start === 0)).toBe(true)
+    expect(layers(q).some((c) => c.start < 600_000)).toBe(true)
   })
 })
 
