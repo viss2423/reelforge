@@ -432,11 +432,12 @@ export interface AskOptions {
 /**
  * Whether a length is reached by playing every shot shorter instead of picking the best
  * moments: when asked to keep them all, when the reel is not longer than that anyway, and
- * always for photos: a photo is only left out when the creator says so.
+ * always for photos: a photo is only left out when the creator says so. (With clips among
+ * them too: a length alone is no reason for another order.)
  */
 export const keepsShots = (p: Project, a: { seconds: number; keepAll?: boolean }): boolean => {
   const shots = mainMediaClips(p)
-  return a.keepAll === true || reelLength(p) <= a.seconds * SEC || shots.every((c) => !isVideo(c))
+  return a.keepAll === true || reelLength(p) <= a.seconds * SEC || shots.some((c) => !isVideo(c))
 }
 
 /** Whether a length asked for makes the reel longer ("make it 12 seconds" on a 5 s reel). */
@@ -513,7 +514,19 @@ export const prepareSteps = async (
             a.seconds * SEC,
           )
           if (!moments.length) return
-          keepCaptions(d, () => assembleAutoEdit(d, { moments }, store.getState().assets))
+          // The best moments, in the order the reel has now.
+          const place = (m: { assetId: string; start: Us }): number => {
+            const all = mainMediaClips(d)
+            const at = all.findIndex(
+              (c) =>
+                c.assetId === m.assetId &&
+                (!isVideo(c) ||
+                  (m.start >= c.in && m.start < c.in + Math.round(c.duration * c.speed))),
+            )
+            return at < 0 ? all.findIndex((c) => c.assetId === m.assetId) : at
+          }
+          const ordered = moments.toSorted((a, b) => place(a) - place(b) || a.start - b.start)
+          keepCaptions(d, () => assembleAutoEdit(d, { moments: ordered }, store.getState().assets))
         })
         break
       }

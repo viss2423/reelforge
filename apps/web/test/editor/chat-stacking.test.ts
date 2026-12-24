@@ -160,16 +160,27 @@ describe('chat after Auto edit', () => {
     expect(r.text).toMatch(/already cinematic/i)
   })
 
-  it('"add a title saying X" replaces the hook; "change the text to Y" edits it in place', async () => {
-    await ask('add a title saying Goa diaries')
-    expect(stacked()).toEqual([])
+  it('"add a title saying X" goes beside the hook; "change the text to Y" edits it in place', async () => {
     const opening = () => textSpans(project()).filter((s) => s.start < sec(1))
-    expect(opening().map((s) => s.clip.text)).toEqual(['Goa diaries'])
+    const hook = opening().map((s) => s.clip.text)
+    await ask('add a title saying Goa diaries')
+    expect(
+      opening()
+        .map((s) => s.clip.text)
+        .toSorted(),
+    ).toEqual([...hook, 'Goa diaries'].toSorted())
+    // On screen together, never on top of each other.
+    const heights = opening().map((s) => s.clip.transform.y.value)
+    expect(Math.abs(heights[0]! - heights[1]!)).toBeGreaterThanOrEqual(300)
     const n = textSpans(project()).length
     await ask('change the text to Day 1 in Goa')
     expect(textSpans(project())).toHaveLength(n)
-    expect(opening().map((s) => s.clip.text)).toEqual(['Day 1 in Goa'])
-    expect(stacked()).toEqual([])
+    // The one just added, not Auto edit's own.
+    expect(
+      opening()
+        .map((s) => s.clip.text)
+        .toSorted(),
+    ).toEqual([...hook, 'Day 1 in Goa'].toSorted())
   })
 
   it('"change the text it added" asks for the words instead of adding a text', async () => {

@@ -600,7 +600,7 @@ export function ReelChat({
   // Opening a photo edit shouldn't load a multi-GB model. Warm it as typing starts.
   const composing = q.length > 0
   useEffect(() => {
-    if (llm && composing) void api.warmAi()
+    if (llm && composing) void api.warmAi(false, true)
   }, [llm, composing])
   // The box grows with the message, up to five lines.
   useLayoutEffect(() => {
@@ -627,7 +627,11 @@ export function ReelChat({
     setTray(null)
     // The answer should be seen, however far the conversation was put away.
     if (reach === 'low') setReach('fit')
-    void sendChat(text, { llm: llm === true, ...(packs ? { packs } : {}) })
+    void sendChat(text, {
+      // (Not known yet is not "no": asking a host without the model falls back by itself.)
+      llm: llm !== false,
+      ...(packs ? { packs } : {}),
+    })
   }
   const chip = (c: ChatChip) => {
     const start = c.fill

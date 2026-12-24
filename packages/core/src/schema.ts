@@ -265,6 +265,32 @@ export const TextStyle = z.object({
 })
 export type TextStyle = z.infer<typeof TextStyle>
 
+/** Moods a whole reel can be given (ops/style.ts). */
+export const LookName = z.enum([
+  'cinematic',
+  'energetic',
+  'calm',
+  'vintage',
+  'summer',
+  'dreamy',
+  'party',
+  'sad',
+  'moody',
+  'luxury',
+  'cozy',
+  'romantic',
+])
+export type LookName = z.infer<typeof LookName>
+/** The part of a text style that a look sets. */
+export const LookType = z.object({
+  fontFamily: z.string(),
+  fontWeight: z.number(),
+  italic: z.boolean().optional(),
+  uppercase: z.boolean().optional(),
+  letterSpacing: z.number(),
+})
+export type LookType = z.infer<typeof LookType>
+
 /** Caption style: TextStyle + word-level emphasis behaviour (Hormozi/MrBeast-style captions). */
 export const CaptionStyle = z.object({
   base: TextStyle,
@@ -294,10 +320,11 @@ export type CaptionStyle = z.infer<typeof CaptionStyle>
  * Who generated an element: an Auto edit run, or a chat / Ask request. Absent = placed by
  * hand. A later run of the same kind replaces what the earlier one generated instead of
  * adding a second layer on top (two hooks, two music beds, motion on motion). `run` names
- * the run (one Auto edit, one chat turn) that made it.
+ * the run (one Auto edit, one chat turn) that made it; on a template's text it is the text's
+ * own print, which tells whether it was changed since (ops/origin.ts).
  */
 export const Origin = z.object({
-  by: z.enum(['autoedit', 'chat']),
+  by: z.enum(['autoedit', 'chat', 'template']),
   run: z.string().max(40).optional(),
 })
 export type Origin = z.infer<typeof Origin>
@@ -522,10 +549,14 @@ export const Project = z.object({
    */
   look: z
     .object({
-      id: z.enum(['cinematic', 'energetic', 'calm', 'vintage']),
+      id: LookName,
       level: z.number().int().min(1).max(3),
       filter: z.string().max(200).optional(),
       pace: z.number().positive().optional(),
+      /** The pack effect it put on the clips. */
+      effect: z.string().max(200).optional(),
+      /** The type of each text (by clip id) before the look changed it. */
+      type: z.record(z.string(), LookType).optional(),
     })
     .optional(),
 })

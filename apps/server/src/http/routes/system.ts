@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { llmStatus, warmLlm } from '../../ai/llm/index.ts'
+import { warmDirector } from '../../ai/assist/director.ts'
+import { llmStatus, sharedLlm, warmLlm } from '../../ai/llm/index.ts'
 import { findDfnModel } from '../../ai/denoise/infer.ts'
 import { findShotModel } from '../../ai/shots/transnet.ts'
 import { findParakeet, warmParakeet } from '../../ai/transcribe/parakeet.ts'
@@ -12,7 +13,10 @@ import { buildHostProfile, describeGpu } from '../../host.ts'
 import { activeHwDecode, hwDecodeDisabled } from '../../media/hwdecode.ts'
 import type { AppDeps } from '../deps.ts'
 
-const WarmBody = z.object({ speech: z.boolean().default(false) })
+const WarmBody = z.object({
+  speech: z.boolean().default(false),
+  chat: z.boolean().default(false),
+})
 
 /** `ask`, answered from its last result when there is one (renewed when older than `ms`). */
 export const recent = <T>(ask: () => Promise<T>, ms = 15_000): (() => Promise<T>) => {
@@ -106,12 +110,16 @@ export const systemRoutes = (app: FastifyInstance, deps: AppDeps): void => {
    * GPU-heavy job holding the iGPU makes the LLM part a no-op. Answers at once.
    */
   app.post('/api/ai/warm', async (req) => {
-    const speech = WarmBody.parse(req.body ?? {}).speech
+    const { speech, chat } = WarmBody.parse(req.body ?? {})
     const { paths, log } = deps
     const pk = findParakeet(paths.models)
     const llm = llmStatus(paths).installed
     if (llm) {
-      void warmLlm(paths, log).catch((err: unknown) => log.warn({ err }, 'LLM warm-up failed'))
+      const ready = warmLlm(paths, log)
+      const read = async () => {
+        if ((await ready) && chat) await warmDirector(sharedLlm(paths, log))
+      }
+      void read().catch((err: unknown) => log.warn({ err }, 'LLM warm-up failed'))
     }
     if (pk && speech) {
       void warmParakeet(pk).catch((err: unknown) => log.warn({ err }, 'Parakeet warm-up failed'))

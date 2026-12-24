@@ -117,11 +117,13 @@ export {
   type MusicStartArgs,
   type SwapMusicArgs,
 } from './music.ts'
+export { recutWith } from './recut.ts'
 export {
   freezeMotion,
   hasGeneratedMotion,
   isGenerated,
   isMoving,
+  isUntouchedTemplateText,
   newRun,
   origin,
   originOf,
@@ -186,6 +188,7 @@ export {
   contrastRatio,
   freeTextWindows,
   luminance,
+  addTextBeside,
   placeHookText,
   placeText,
   readableTextStyle,
@@ -248,6 +251,7 @@ export {
   translatedWords,
   type Phrase,
 } from './captionTracks.ts'
+export { ASPECTS, aspectKey, restoreAspect, type Aspect } from './aspects.ts'
 export {
   BRIGHTNESS_STEP,
   CLIP_SPEED_MAX,
@@ -263,6 +267,7 @@ export {
   dropLook,
   fitMusicToReel,
   gentleZoom,
+  mixMotion,
   keepOnly,
   letterboxBar,
   mainClipAt,
@@ -292,6 +297,7 @@ export {
   trimShot,
   type LookId,
   type LookOptions,
+  type LookPart,
   type LookPreset,
   type StyleAssets,
   type StyleResult,

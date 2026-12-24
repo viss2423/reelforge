@@ -13,7 +13,8 @@ import {
 } from './project.ts'
 import { normalizeMainTrack } from './main.ts'
 import { insertAudioClip, makeMediaClip } from './insert.ts'
-import { placeText } from './textlayout.ts'
+import { signTemplateText } from './origin.ts'
+import { placeText, textSpans } from './textlayout.ts'
 import { trimClip } from './edit.ts'
 
 /** Pack sections that hold `<packId>/<itemId>`-addressable items. */
@@ -162,6 +163,8 @@ export function applyTemplate(
     if (animOut) clip.animationOut = animOut
     if (animLoop) clip.animationLoop = animLoop
   }
+  // A later one trims the one before it, so they are signed once all are in place.
+  for (const s of textSpans(p)) signTemplateText(s.clip)
 
   const captionStyle = resolvePackItem(packs, 'captionStyles', template.captionStyle)
   if (captionStyle && template.captionStyle) {
