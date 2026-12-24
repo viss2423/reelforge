@@ -154,10 +154,11 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
           const look = (frame: number) => {
             const ctx = rfAudio.ctx!
             const out = ctx.getOutputTimestamp()
-            // Not reported before the device has played for a moment.
-            const now = out.performanceTime
-              ? out.contextTime! + (frame - out.performanceTime) / 1000
-              : ctx.currentTime - ctx.outputLatency
+            // Not reported before the device has played for a moment, and wrong in some WebKits.
+            const now =
+              out.performanceTime && out.performanceTime <= frame + 100
+                ? out.contextTime! + (frame - out.performanceTime) / 1000
+                : ctx.currentTime - ctx.outputLatency
             const piece = rfAudio.starts.findLast((s) => s.when <= now)
             const { time, waiting } = (globalThis as Probed).__rfPreviewStats!
             // A machine too slow for the video holds both for a moment.

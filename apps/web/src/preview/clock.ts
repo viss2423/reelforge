@@ -26,6 +26,9 @@ export const HARD_RESYNC_US = 80_000
 /** Fraction of the remaining error corrected per tick. */
 export const SLEW = 0.12
 
+/** How far ahead (ms) of the frame an output timestamp may be: frames themselves come late. */
+const FUTURE_MS = 100
+
 export class PlaybackClock {
   #playing = false
   /** Timeline time (us, float) at the last tick. */
@@ -116,6 +119,10 @@ export class PlaybackClock {
  * Map a performance.now() timestamp to the AudioContext time being HEARD at that instant,
  * using `getOutputTimestamp()` (accounts for output latency) with a latency-corrected
  * `currentTime` fallback. Returns undefined when the context is not running.
+ *
+ * WebKit on Linux gives a `performanceTime` that runs ahead by the context's age: taken at its
+ * word the sound never seems to advance, and playback stops and restarts it twice a second.
+ * What is heard now cannot have been output in the future, so such a timestamp is ignored.
  */
 export function audioOutputTime(ctx: AudioContext, perfNow: number): number | undefined {
   if (ctx.state !== 'running') return undefined
@@ -124,7 +131,8 @@ export function audioOutputTime(ctx: AudioContext, perfNow: number): number | un
     ts &&
     ts.contextTime !== undefined &&
     ts.performanceTime !== undefined &&
-    ts.performanceTime > 0
+    ts.performanceTime > 0 &&
+    ts.performanceTime <= perfNow + FUTURE_MS
   ) {
     return ts.contextTime + (perfNow - ts.performanceTime) / 1000
   }
