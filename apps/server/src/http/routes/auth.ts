@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import QRCode from 'qrcode'
 import { z } from 'zod'
 import { clearTokenCookie, isLoopbackRequest, tokenCookie } from '../../auth/index.ts'
+import { classifyAddress, clientAddress } from '../../net/connection.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
 
@@ -40,7 +41,7 @@ export const authRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.get('/api/pair/info', pub, async (req, reply) => {
     requireLoopback(req)
-    const { code, expiresAt } = deps.auth.pairing.current()
+    const { code, expiresAt } = deps.auth.pairing.offer()
     const urls = deps.urls().map((u) => pairUrl(u, code))
     const qrSvg = urls[0]
       ? await QRCode.toString(urls[0], { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
@@ -51,7 +52,17 @@ export const authRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   app.post('/api/pair', pub, async (req, reply) => {
     const body = parse(PairBody, req.body)
-    const issued = deps.auth.pair(body.code, body.deviceName, req.ip, req.headers['user-agent'])
+    // Through Tailscale Funnel every visitor connects from this machine: tell them apart.
+    const { address, proxied } = clientAddress(req.socket.remoteAddress, req.headers)
+    const network = address ? classifyAddress(address) : 'internet'
+    const internet = network === 'internet' || (proxied && network !== 'tailscale')
+    const issued = deps.auth.pair(
+      body.code,
+      body.deviceName,
+      address ?? req.ip,
+      req.headers['user-agent'],
+      internet,
+    )
     if (!issued) throw new HttpError(401, 'invalid_code', 'pairing code is wrong or expired')
     req.log.info({ deviceId: issued.deviceId, name: issued.device.name }, 'device paired')
     void reply.header('set-cookie', tokenCookie(issued.token)).header('cache-control', 'no-store')

@@ -17,6 +17,9 @@ export const pairErrorMessage = (err: unknown): string => {
   if (err instanceof ApiError) {
     if (err.status === 0)
       return "Can't reach your computer. Make sure ReelForge is running and you're on the same network (or Tailscale)."
+    const { error } = (err.body ?? {}) as { error?: { code?: string } }
+    if (error?.code === 'pairing_closed')
+      return 'Open ReelForge on your computer so it shows the code, then try again.'
     if (err.status === 400 || err.status === 401 || err.status === 403)
       return 'That code is wrong or has expired. Check the code on your computer and try again.'
     if (err.status === 429) return 'Too many attempts. Wait a minute, then try again.'

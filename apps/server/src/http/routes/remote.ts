@@ -45,7 +45,7 @@ export const remoteRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   // POST: it reveals the live pairing code (to an already-paired device only).
   app.post('/api/remote/pair', async (_req, reply) => {
     const url = canonicalUrl(deps.urls())
-    const { code, expiresAt } = deps.auth.pairing.current()
+    const { code, expiresAt } = deps.auth.pairing.offer()
     const target = url ? pairUrl(url, code) : ''
     void reply.header('cache-control', 'no-store')
     return {

@@ -121,6 +121,43 @@ describe('auth routes', () => {
     expect(reuse.statusCode).toBe(401)
   })
 
+  it('through Tailscale Funnel: closed until the code is shown, and each visitor apart', async () => {
+    const pair = (from: string, code: string) =>
+      h.app.inject({
+        method: 'POST',
+        url: '/api/pair',
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': from },
+        payload: { code, deviceName: 'iPhone' },
+      })
+    const closed = await pair('203.0.113.9', h.auth.pairing.current().code)
+    expect(closed.statusCode).toBe(403)
+    expect(closed.json()).toMatchObject({ error: { code: 'pairing_closed' } })
+    // A forged home address does not open it either.
+    const forged = await pair('192.168.1.5', h.auth.pairing.current().code)
+    expect(forged.statusCode).toBe(403)
+
+    const { code } = (await h.app.inject({ url: '/api/pair/info' })).json()
+    const wrong = code === '000000' ? '111111' : '000000'
+    for (let i = 0; i < 5; i++) expect((await pair('203.0.113.9', wrong)).statusCode).toBe(401)
+    expect((await pair('203.0.113.9', code)).statusCode).toBe(429)
+    expect((await pair('198.51.100.7', code)).statusCode).toBe(200)
+    for (const [method, url] of [
+      ['POST', '/api/pair/local'],
+      ['POST', '/api/admin/restart'],
+      ['GET', '/api/admin/status'],
+      ['GET', '/api/pair/info'],
+    ] as const) {
+      const res = await h.app.inject({
+        method,
+        url,
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': '203.0.113.9' },
+      })
+      expect(res.statusCode).toBe(403)
+    }
+  })
+
   it('validates the pairing body', async () => {
     for (const payload of [
       {},
