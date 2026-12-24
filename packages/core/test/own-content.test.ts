@@ -251,6 +251,21 @@ describe('generated lines and the creator’s stickers and photos', () => {
     }
   })
 
+  it('stay on a video that is the whole picture for a while, not on a smaller one', () => {
+    const withVideo = (scale: number): Project => {
+      const p = reel(8 * SEC, [{ ...own('video', 0, 1000), scale }])
+      const video = over(p)[0] as MediaClip
+      video.fit = 'contain'
+      autoEdit(p, 8)
+      return p
+    }
+    // 16:9 film: 1080 by 608 px at scale 1, more than the whole canvas at 3.2.
+    expect(hook(withVideo(3.2))!.clip.transform.y.value).toBe(620)
+    const small = withVideo(1)
+    expect(overOwn(small)).toEqual([])
+    expect(boxOf(small).y1).toBeLessThanOrEqual(960 - 303)
+  })
+
   it('of a template go beside a sticker too', () => {
     const p = reel(8 * SEC, [own('sticker', 0, 1000, 960)])
     const mine = structuredClone(over(p))

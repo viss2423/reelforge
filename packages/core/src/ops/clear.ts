@@ -15,13 +15,18 @@ const CANVAS = { w: 1080, h: 1920 }
 /** A sticker fits this square at scale 1 (`STICKER_BOX` of the export). */
 const STICKER = { w: 540, h: 540 }
 
+const fills = (r: Rect): boolean => r.x0 <= 0 && r.y0 <= 0 && r.x1 >= CANVAS.w && r.y1 >= CANVAS.h
+
 export interface Layer {
   start: Us
   end: Us
   area: Rect
 }
 
-/** The creator's visible stickers and overlay clips, and where on the canvas they are. */
+/**
+ * The creator's visible stickers and overlay clips, and where on the canvas they are. A video
+ * over the whole canvas is not one: it is the picture for that time, with the lines on it.
+ */
 export function ownLayers(p: Project, assets: Sizes): Array<Layer & { clip: Clip }> {
   const out: Array<Layer & { clip: Clip }> = []
   for (const t of p.tracks) {
@@ -36,12 +41,9 @@ export function ownLayers(p: Project, assets: Sizes): Array<Layer & { clip: Clip
         const k = Math.min(CANVAS.w / w, CANVAS.h / h)
         size = c.fit === 'cover' ? coverSize(w, h) : { w: w * k, h: h * k }
       }
-      out.push({
-        clip: c,
-        start: c.start,
-        end: c.start + c.duration,
-        area: sweep(c.transform, size),
-      })
+      const area = sweep(c.transform, size)
+      if (c.type === 'video' && fills(area)) continue
+      out.push({ clip: c, start: c.start, end: c.start + c.duration, area })
     }
   }
   return out

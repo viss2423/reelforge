@@ -1738,9 +1738,9 @@ const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
     }
     return next
   }
-  const { project: shown, undoTo, dispatch } = store.getState()
-  if (!shown || !undoTo(without(shown)))
-    dispatch(label.slice(0, 60), (d) => {
+  const shown = store.getState().project
+  if (!shown || !store.getState().undoTo(without(shown)))
+    store.getState().dispatch(label.slice(0, 60), (d) => {
       const next = without(d as Project)
       if (next !== d) Object.assign(d, next)
       if (validateProject(d as Project).length)
