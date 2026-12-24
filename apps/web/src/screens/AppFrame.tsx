@@ -97,7 +97,7 @@ export function AppFrame({ title, actions, logo = false, hero, dock, children }:
     >
       {logo && <Logo className="h-7 w-auto md:hidden" />}
       <h1 className="min-w-0 flex-1 text-display" aria-label={logo ? title : undefined}>
-        {logo ? <span className="hidden md:inline">{title}</span> : title}
+        {logo ? <span className={cn('hidden', !hero && 'md:inline')}>{title}</span> : title}
       </h1>
       {actions}
     </header>
@@ -131,15 +131,17 @@ export function AppFrame({ title, actions, logo = false, hero, dock, children }:
       </div>
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {hero ? (
-          <div data-theme="dark" className="relative bg-canvas text-fg">
-            {/* Seen by the observer above: gone once the picture is about to leave the clock. */}
-            <div
-              ref={bleed}
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--rf-bar-top)]"
-            />
-            {hero}
-            <div className="absolute inset-x-0 top-0 pt-safe">{header}</div>
+          <div data-theme="dark" className="bg-canvas text-fg">
+            <div className="relative md:mx-auto md:max-w-6xl md:px-8">
+              {/* Seen by the observer above: gone once the picture is about to leave the clock. */}
+              <div
+                ref={bleed}
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--rf-bar-top)]"
+              />
+              {hero}
+              <div className="absolute inset-x-0 top-0 pt-safe md:pt-2">{header}</div>
+            </div>
           </div>
         ) : (
           // The title sits on black like the clock above it, in both themes.

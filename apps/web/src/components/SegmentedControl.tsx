@@ -79,6 +79,7 @@ export function SegmentedControl<T extends string | number>({
               'relative flex-1 rounded-md px-2 before:absolute before:inset-x-0 before:content-[""] font-medium whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] duration-150 disabled:opacity-40',
               // The hit area reaches 44 px.
               size === 'md' ? 'min-h-11 text-small' : 'min-h-9 text-small before:-inset-y-1',
+              plain && 'min-w-11',
               !checked
                 ? 'text-muted hover:text-fg'
                 : plain

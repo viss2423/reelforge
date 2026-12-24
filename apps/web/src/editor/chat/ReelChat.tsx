@@ -785,7 +785,7 @@ export function ReelChat({
         <form
           onSubmit={submit}
           className={cn(
-            'mx-3 flex shrink-0 items-end rounded-md bg-surface-2 p-0.5 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-fg',
+            'mx-3 flex shrink-0 items-end rounded-md bg-surface-2 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-fg',
             // A tray's own buttons are the answer while it is open.
             tray && 'max-lg:hidden',
           )}
