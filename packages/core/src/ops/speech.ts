@@ -121,7 +121,9 @@ export function sayWhole(
     const spans = spansOf.get(c.assetId)
     if (c.type !== 'video' || !spans?.length || c.speedRamp.length || c.reverse) continue
     const now = source(c)
-    const others = [...talking.keys()].filter((o) => o.assetId === c.assetId).map(source)
+    const others = clips()
+      .filter((o) => o !== c && o.assetId === c.assetId)
+      .map(source)
     // What another shot already says is not said twice.
     const lo = Math.max(0, ...others.filter((o) => o.start <= now.start).map((o) => o.end))
     const hi = Math.min(
