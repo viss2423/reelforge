@@ -126,7 +126,7 @@ describe('pairInstances', () => {
     const log: string[] = []
     const main = fake('main', log)
     const batch = fake('batch', log)
-    const pair = pairInstances(main.llm, batch.llm)
+    const pair = pairInstances(main.llm, batch.llm, 0)
     // Idle batch: the interactive request unloads it and runs on the main instance.
     await pair.main.complete({ prompt: 'a' })
     expect(log).toEqual(['unload batch', 'main: a'])
@@ -146,5 +146,23 @@ describe('pairInstances', () => {
     main.setBusy(true)
     await pair.batch.complete({ prompt: 'd' })
     expect(log).toEqual(['batch: d'])
+  })
+
+  it('leaves the model to the chat between two messages', async () => {
+    const log: string[] = []
+    const pair = pairInstances(fake('main', log).llm, fake('batch', log).llm, 80)
+    await pair.main.complete({ prompt: 'first' })
+    const later = pair.batch.complete({ prompt: 'trends' })
+    await tick(30)
+    await pair.main.complete({ prompt: 'second' })
+    expect(log).toEqual(['unload batch', 'main: first', 'unload batch', 'main: second'])
+    await later
+    expect(log.slice(4)).toEqual(['unload main', 'batch: trends'])
+    // A stopped run does not wait it out.
+    const stop = new AbortController()
+    await pair.main.complete({ prompt: 'third' })
+    const waiting = pair.batch.complete({ prompt: 'more', signal: stop.signal })
+    stop.abort(new Error('stopped'))
+    await expect(waiting).rejects.toThrow('stopped')
   })
 })

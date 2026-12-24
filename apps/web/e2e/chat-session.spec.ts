@@ -44,9 +44,12 @@ const problems = (p: Project): string[] => {
   const t = texts(p)
   for (const [i, a] of t.entries())
     for (const b of t.slice(i + 1))
-      if (a.start < b.start + b.duration && b.start < a.start + a.duration)
-        out.push(`texts on screen together: “${a.text}” / “${b.text}”`)
-  if (p.tracks.filter((x) => x.kind === 'text').length > 1) out.push('more than one text track')
+      if (
+        a.start < b.start + b.duration &&
+        b.start < a.start + a.duration &&
+        Math.abs(a.transform.y.value - b.transform.y.value) < 300
+      )
+        out.push(`texts on top of each other: “${a.text}” / “${b.text}”`)
   const end = pictureEnd(p)
   for (const c of [...clipsOf(p, 'text'), ...clipsOf(p, 'overlay')])
     if (c.start + c.duration > end + 1) out.push(`${c.type} past the end of the picture`)
@@ -450,12 +453,19 @@ test.describe('chat sessions on a phone', () => {
     // Nothing is edited yet: the whole edit is one tap away.
     await expect(page.getByRole('button', { name: 'Edit my reel' })).toBeVisible()
 
-    await test.step('a title, then another title: replaced, not stacked', async () => {
+    await test.step('a title, then another title: both stay, apart; one goes when asked', async () => {
       await say(page, 'add text "quiet luxury edit" at the start')
       p = await clean(page, id, 'title')
       expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual(['quiet luxury edit'])
       await say(page, 'add a title saying watch till the end')
       p = await clean(page, id, 'second title')
+      expect(
+        texts(p)
+          .map((t) => (t.type === 'text' ? t.text : ''))
+          .toSorted(),
+      ).toEqual(['quiet luxury edit', 'watch till the end'])
+      await say(page, 'remove the text "quiet luxury edit"')
+      p = await clean(page, id, 'first title removed')
       expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual(['watch till the end'])
     })
 
@@ -465,14 +475,17 @@ test.describe('chat sessions on a phone', () => {
       expect(texts(p)).toHaveLength(1)
     })
 
-    await test.step('text at the end, twice: one end card', async () => {
+    await test.step('text at the end, twice: neither is lost', async () => {
       await say(page, 'add text "Thanks for watching" at the end')
       await clean(page, id, 'end text')
-      const reply = await say(page, 'add text "Follow for more" at the end')
-      await expect(reply.getByTestId('chat-changes')).toContainText(
-        'replaces “Thanks for watching”',
-      )
+      await say(page, 'add text "Follow for more" at the end')
       p = await clean(page, id, 'end text again')
+      expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual(
+        expect.arrayContaining(['Thanks for watching', 'Follow for more']),
+      )
+      expect(texts(p)).toHaveLength(3)
+      await say(page, 'remove the text "Thanks for watching"')
+      p = await clean(page, id, 'end text removed')
       expect(texts(p)).toHaveLength(2)
     })
 
@@ -490,8 +503,8 @@ test.describe('chat sessions on a phone', () => {
           return texts(q).map((t) => t.type === 'text' && [t.text, t.transform.y.value])
         })
         .toEqual([
-          // The title, or the hook in its place when the host has an AI model.
-          [expect.any(String), 480],
+          // The title, where it was put beside the first one.
+          [expect.any(String), 960],
           ['Follow for more', 1440],
         ])
     })
@@ -588,9 +601,10 @@ test.describe('chat sessions on a phone', () => {
       await clean(page, id, s)
     }
     const p = await getProject(page, id)
-    expect(texts(p).map((t) => t.type === 'text' && t.text)).toEqual([
-      'Day one in Lisbon',
-      'Subscribe',
-    ])
+    expect(
+      texts(p)
+        .map((t) => (t.type === 'text' ? t.text : ''))
+        .toSorted(),
+    ).toEqual(['Day 1 in Lisbon', 'Day one in Lisbon', 'Subscribe'])
   })
 })

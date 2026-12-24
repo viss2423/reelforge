@@ -12,6 +12,8 @@ import { z } from 'zod'
 import { newId } from './ids.ts'
 import { OpError, clamp } from './ops/errors.ts'
 import { deleteClips, duplicateClip, moveClip, setClipSpeed } from './ops/edit.ts'
+import { ASPECTS, restoreAspect, type Aspect } from './ops/aspects.ts'
+import { insertStickerClip } from './ops/insert.ts'
 import { editMain } from './ops/main.ts'
 import { musicBed, reelLength, removeMusic, startMusicFrom } from './ops/music.ts'
 import { origin } from './ops/origin.ts'
@@ -19,6 +21,7 @@ import { mainTrack, mainTrackLayout, minClipDuration, isMediaClip } from './ops/
 import { hashSeed, seededRng } from './ops/seed.ts'
 import {
   fitMusicToReel,
+  mixMotion,
   removeMotion,
   settleLength,
   stepLetterbox,
@@ -26,7 +29,7 @@ import {
   type StyleAssets,
 } from './ops/style.ts'
 import { deleteTexts, editText, TEXT_Y, textClips, textsMatching } from './ops/texts.ts'
-import { clearTextWindow, placeText } from './ops/textlayout.ts'
+import { addTextBeside, clearTextWindow, placeText } from './ops/textlayout.ts'
 import { clipTimeToSource } from './ops/timemap.ts'
 import {
   TransitionType,
@@ -77,6 +80,8 @@ export const STEP_NAMES = [
   'bars',
   'flip',
   'fit',
+  'crop',
+  'sticker',
   // Words
   'add_text',
   'edit_text',
@@ -101,6 +106,7 @@ export const STEP_NAMES = [
   // The whole edit, and earlier turns
   'auto_edit',
   'undo',
+  'restore',
   'redo',
   'revert',
 ] as const
@@ -121,6 +127,8 @@ export const EditStep = z.object({
   from: z.number().min(0).max(3600).optional(),
   to: z.number().min(0).max(3600).optional(),
   color: z.string().max(30).optional(),
+  /** Kind of lettering (`FONTS`) or the name of a font. */
+  font: z.string().max(40).optional(),
 })
 export type EditStep = z.infer<typeof EditStep>
 
@@ -141,7 +149,11 @@ export function readSteps(raw: unknown): EditStep[] {
     if (o.clips === 'all') delete o.clips
     // A field the model has to fill says "keep" when that part stays as it is.
     for (const k of Object.keys(o))
-      if (o[k] === null || o[k] === '' || (o[k] === 'keep' && (k === 'color' || k === 'place')))
+      if (
+        o[k] === null ||
+        o[k] === '' ||
+        (o[k] === 'keep' && (k === 'color' || k === 'place' || k === 'font'))
+      )
         delete o[k]
     const s = EditStep.safeParse(o)
     if (!s.success) continue
@@ -194,6 +206,25 @@ export const colorOf = (word: string | undefined): string | undefined => {
 const colorName = (hex: string): string =>
   Object.entries(COLORS).find(([, v]) => v.toLowerCase() === hex.slice(0, 7).toLowerCase())?.[0] ??
   hex
+
+/** Kinds of lettering, each with a font every install has. */
+export const FONTS = {
+  handwritten: { fontFamily: 'Caveat', fontWeight: 700, uppercase: false },
+  script: { fontFamily: 'Pacifico', fontWeight: 400, uppercase: false },
+  marker: { fontFamily: 'Permanent Marker', fontWeight: 400, uppercase: false },
+  serif: { fontFamily: 'Playfair Display', fontWeight: 700, uppercase: false },
+  comic: { fontFamily: 'Bangers', fontWeight: 400, uppercase: true },
+  condensed: { fontFamily: 'Bebas Neue', fontWeight: 400, uppercase: true },
+  bold: { fontFamily: 'Anton', fontWeight: 400, uppercase: true },
+  clean: { fontFamily: 'Inter', fontWeight: 600, uppercase: false },
+} as const
+export const FONT_KINDS = Object.keys(FONTS) as (keyof typeof FONTS)[]
+type Font = Pick<TextClip['style'], 'fontFamily' | 'fontWeight' | 'uppercase'>
+const fontNamed = (name: string): Font | undefined => {
+  const n = name.trim().toLowerCase()
+  const kind = FONT_KINDS.find((k) => n === k || n.split(/[^a-z]+/).includes(k))
+  return kind ? FONTS[kind] : Object.values(FONTS).find((f) => f.fontFamily.toLowerCase() === n)
+}
 
 /* ------------------------------------------------------------------ what the model sees */
 
@@ -366,7 +397,13 @@ export function clipTargets(before: Project): ClipTargets {
             !known.has(c.id) &&
             Math.min(a, b) < s.to &&
             Math.max(a, b) > s.from
-          if ((c.id === s.id || piece) && !out.includes(c.id)) out.push(c.id)
+          // …and a whole new edit makes every clip anew from the same files.
+          const remade =
+            s.type === 'image' &&
+            c.assetId === s.assetId &&
+            !known.has(c.id) &&
+            !now.some((x) => x.id === s.id)
+          if ((c.id === s.id || piece || remade) && !out.includes(c.id)) out.push(c.id)
         }
       }
       return out
@@ -386,6 +423,12 @@ export interface StepWorld {
   effect?: (name: string) => { ref: string; name: string } | undefined
   transition?: (name: string) => TransitionType | undefined
   captionStyle?: (p: Project, name: string) => string | undefined
+  /** The pack sticker a name means. */
+  sticker?: (name: string) => { ref: string; name: string } | undefined
+  /** The reel before one side of it was last changed (`first`: as it was at the very start). */
+  past?: (p: Project, side: Aspect, first: boolean) => Project | undefined
+  /** The request is to change a text, so a new one takes the place of what it covers. */
+  replacesText?: boolean
   /** Gives a new text its look (a title from the packs). */
   dressText?: (p: Project, clip: TextClip, opening: boolean) => void
 }
@@ -470,7 +513,8 @@ const STRUCTURE: ReadonlySet<StepName> = new Set([
   'play_backwards',
   'transition',
 ])
-export const isStructural = (s: EditStep): boolean => STRUCTURE.has(s.do)
+export const isStructural = (s: EditStep): boolean =>
+  STRUCTURE.has(s.do) || (s.do === 'restore' && ['length', 'order', 'clips'].includes(s.text ?? ''))
 
 const names = (p: Project, ids: readonly string[]): string => {
   const all = mainClips(p)
@@ -532,6 +576,8 @@ const styleText = (p: Project, clips: readonly TextClip[], s: EditStep): string[
   const out: string[] = []
   const color = colorOf(s.color)
   if (s.color && !color) out.push(`“${s.color}” is not a colour I know`)
+  const font = s.font ? fontNamed(s.font) : undefined
+  if (s.font && !font) out.push(`There is no “${s.font}” font`)
   for (const c of clips) {
     const did: string[] = []
     if (color && c.style.color !== color) {
@@ -542,6 +588,10 @@ const styleText = (p: Project, clips: readonly TextClip[], s: EditStep): string[
       const size = clamp(Math.round((c.style.fontSize * s.value) / 100), 16, 400)
       if (size !== c.style.fontSize) did.push(size > c.style.fontSize ? 'bigger' : 'smaller')
       c.style.fontSize = size
+    }
+    if (font && c.style.fontFamily !== font.fontFamily) {
+      Object.assign(c.style, font, { italic: false })
+      did.push(`in ${font.fontFamily}`)
     }
     if (s.place && s.place !== 'start' && s.place !== 'end') {
       const y = TEXT_Y[s.place]
@@ -569,18 +619,19 @@ const styleText = (p: Project, clips: readonly TextClip[], s: EditStep): string[
             : from + length
       const start = clamp(Math.round(from), 0, Math.max(0, total - min))
       const end = clamp(Math.round(to), start + min, total)
+      const moved = start !== c.start || end - start !== c.duration
       // Its new window is cleared of other texts: two texts never share the screen.
-      const others = { start: c.start, duration: c.duration }
-      const track = p.tracks.find((t) => t.clips.includes(c))!
-      track.clips = track.clips.filter((x) => x !== c)
-      clearTextWindow(p, start, end)
-      c.start = start
-      c.duration = end - start
-      const home = p.tracks.includes(track) ? track : undefined
-      if (home) home.clips = [...home.clips, c].toSorted((a, b) => a.start - b.start)
-      else p.tracks.push({ ...track, clips: [c] })
-      if (others.start !== start || others.duration !== c.duration)
+      if (moved) {
+        const track = p.tracks.find((t) => t.clips.includes(c))!
+        track.clips = track.clips.filter((x) => x !== c)
+        clearTextWindow(p, start, end)
+        c.start = start
+        c.duration = end - start
+        const home = p.tracks.includes(track) ? track : undefined
+        if (home) home.clips = [...home.clips, c].toSorted((a, b) => a.start - b.start)
+        else p.tracks.push({ ...track, clips: [c] })
         did.push(`from ${at(start)} to ${at(end)} s`)
+      }
     }
     if (did.length) {
       c.origin = origin('chat')
@@ -655,8 +706,13 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
     }
     case 'order': {
       needClips(s)
+      const order = () =>
+        mainClips(p)
+          .map((c) => c.id)
+          .join()
+      const was = order()
       reorder(p, ids())
-      return ['New order']
+      return [order() === was ? 'The clips are already in that order' : 'New order']
     }
     case 'reverse_order':
       reorder(
@@ -823,6 +879,10 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
       const list = clips()
       for (const c of list) removeMotion(p, c.id)
       if (/^(none|off|no|stop|remove|still)/.test(t)) return [`No more movement (${who(list)})`]
+      if (t === 'mix') {
+        mixMotion(p)
+        return ['A different slow move on every clip']
+      }
       const motion = /out/.test(t)
         ? 'zoomOut'
         : /left/.test(t)
@@ -906,6 +966,36 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
       if (whole) p.settings.backgroundBlur = true
       return [`${whole ? 'Whole picture visible' : 'Picture fills the screen'} (${who(list)})`]
     }
+    case 'crop': {
+      needClips(s)
+      const list = clips()
+      const by = clamp(s.value && s.value > 0 ? s.value : 130, 20, 400) / 100
+      for (const c of list) {
+        const scale = c.transform.scale
+        const to = (v: number) => clamp(Math.round(v * by * 1000) / 1000, 0.1, 8)
+        scale.value = to(scale.value)
+        for (const k of scale.keyframes) k.value = to(k.value)
+      }
+      return [`${by >= 1 ? 'Closer on' : 'Further out on'} ${who(list)}`]
+    }
+    case 'sticker': {
+      const found = w.sticker?.(s.text ?? '')
+      if (!found) throw new OpError('no_sticker', `There is no “${s.text ?? ''}” sticker`)
+      const [from, to] = textWindow(p, s, w)
+      const clip = insertStickerClip(p, { at: from, duration: to - from, ref: found.ref })
+      clip.transform.y.value =
+        TEXT_Y[s.place === 'top' || s.place === 'bottom' ? s.place : 'middle']
+      clip.origin = origin('chat')
+      return [`${found.name} sticker from ${at(from)} to ${at(to)} s`]
+    }
+    case 'restore': {
+      const side = ASPECTS.find((a) => a === s.text)
+      if (!side)
+        throw new OpError('no_past', 'Say what to bring back: the text, the song, the colours…')
+      const from = w.past?.(p, side, s.value === 1)
+      if (!from) throw new OpError('no_past', `The ${side} has not changed in this chat`)
+      return restoreAspect(p, from, side, assets)
+    }
     case 'add_text': {
       const words = s.text?.trim()
       if (!words) throw new OpError('no_text', 'What should the text say?')
@@ -918,20 +1008,22 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
           : opening
             ? TEXT_Y.top
             : TEXT_Y.middle
-      const clip = placeText(
-        p,
-        { text: words, at: from, duration: to - from },
-        { mode: 'replace' },
-      )!
-      clip.transform.y.value = y
+      const args = { text: words, at: from, duration: to - from }
+      const added = w.replacesText
+        ? { clip: placeText(p, args, { mode: 'replace' })!, y }
+        : addTextBeside(p, args, y)
+      const clip = added.clip
+      clip.transform.y.value = added.y
       clip.origin = origin('chat')
       w.dressText?.(p, clip, opening)
-      clip.transform.y.value = y
+      clip.transform.y.value = added.y
       const color = colorOf(s.color)
       if (color) clip.style.color = color
+      const font = s.font ? fontNamed(s.font) : undefined
+      if (font) Object.assign(clip.style, font, { italic: false })
       if (s.value && s.value > 0 && s.value !== 100)
         clip.style.fontSize = clamp(Math.round((clip.style.fontSize * s.value) / 100), 16, 400)
-      return [`Text “${words}” from ${at(from)} to ${at(to)} s`]
+      return [`Text “${words}” from ${at(clip.start)} to ${at(clip.start + clip.duration)} s`]
     }
     case 'edit_text':
       return [editText(p, s.text ?? '', s.match)]

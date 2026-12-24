@@ -922,10 +922,10 @@ describe('LLM tools', () => {
       (c) => c.type === 'text' && c.text === 'Nobody tells you this',
     )
     expect(t).toMatchObject({ start: 0 })
-    // A second hook replaces the first instead of stacking on another text track.
+    // A second hook replaces the first; the text the creator typed ("Hello") stays.
     insertHookText('watch till the end', packsFixture(), store)
     const atStart = allClips(project()).filter((c) => c.type === 'text' && c.start < 500_000)
-    expect(atStart.map((c) => c.type === 'text' && c.text)).toEqual(['watch till the end'])
+    expect(atStart.map((c) => c.type === 'text' && c.text)).toEqual(['Hello', 'watch till the end'])
   })
 
   it('improve captions: needs captions, then applies emphasis and chapters', async () => {
