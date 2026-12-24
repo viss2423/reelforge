@@ -181,7 +181,8 @@ function ExportRow({
         <div className="animate-rise flex flex-col gap-4 border-t border-line p-3 sm:flex-row sm:items-center sm:gap-6 sm:p-5">
           <ExportPlayer
             job={job}
-            className="mx-auto max-h-[56dvh] rounded-md sm:mx-0 sm:w-56 sm:shrink-0"
+            poster={project?.thumbAssetId ? api.posterUrl(project.thumbAssetId) : undefined}
+            className="mx-auto h-[56dvh] sm:mx-0 sm:h-auto sm:w-56 sm:shrink-0"
           />
           <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
             <ExportActions job={job} projectName={project?.name} />
