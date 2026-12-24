@@ -314,6 +314,22 @@ describe('An idea on the timeline', () => {
     expect(Math.abs(title.duration - mainTrackLayout(p)[1]!.start)).toBeLessThan(34_000)
   })
 
+  it('does not open every reel with the same idea, nor with a poor one', () => {
+    const reel = readReel(photos(wedding))!
+    const o = { target: 15 * SEC, style: 'natural' as const, seed: 1 }
+    const all = makeConcepts(reel, o)
+    const [best] = all
+    const next = makeConcepts(reel, { ...o, recent: [best!.id] })
+    // Nothing is lost by it: they are all a tap away.
+    expect(next.map((c) => c.id).toSorted()).toEqual(all.map((c) => c.id).toSorted())
+    const others = all.filter((c) => c.id !== best!.id && c.fit >= 0.42)
+    expect(next[0]!.id === best!.id).toBe(others.length === 0)
+    expect(next[0]!.fit).toBeGreaterThanOrEqual(0.42)
+    // What they ask for comes first, however often they had it.
+    const words = 'tell it in chapters'
+    expect(makeConcepts(reel, { ...o, words, recent: ['chapters'] })[0]!.id).toBe('chapters')
+  })
+
   it('travels over a view toward what is in it', () => {
     const side = (x: number) => {
       const media = photos(

@@ -14,7 +14,7 @@ import { OpError, clamp } from './errors.ts'
 import type { Sizes } from './clear.ts'
 import { bringInside } from './inside.ts'
 import { reelLength } from './music.ts'
-import { AUTO_TEXT_PREFIX, isGenerated, origin } from './origin.ts'
+import { AUTO_TEXT_PREFIX, inheritLook, isGenerated, origin, reoriginate } from './origin.ts'
 import { mainTrackLayout, minClipDuration, pruneEmptyTracks } from './project.ts'
 import { sliceInPlace } from './slice.ts'
 
@@ -120,6 +120,10 @@ export function putText(p: Project, a: TextRequest): TextPlaced {
   const clip = a.at === 'start' ? placeHookText(p, args) : placeText(p, args, { mode: 'replace' })!
   const y = like?.transform.y.value ?? a.y
   if (y !== undefined) clip.transform.y.value = y
+  if (like?.origin?.look !== undefined) {
+    clip.origin = origin('chat')
+    inheritLook(clip, like)
+  }
   if (like?.animationIn) clip.animationIn = { ...like.animationIn }
   if (like?.animationOut) clip.animationOut = { ...like.animationOut }
   if (like?.animationLoop) clip.animationLoop = { ...like.animationLoop }
@@ -171,7 +175,7 @@ export function editText(p: Project, text: string, query?: string): string {
   if (before === words) return `The text already says “${words}”`
   target.text = words
   if (target.name?.startsWith(AUTO_TEXT_PREFIX)) delete target.name
-  target.origin = origin('chat')
+  reoriginate(target, 'chat')
   return `Text “${before}” now says “${words}”`
 }
 
@@ -213,6 +217,11 @@ export function moveTextInTime(p: Project, clip: TextClip, to: 'start' | 'end'):
     ...(presetRef !== undefined ? { presetRef } : {}),
     y,
   })
+  // Moved in time only: how it is set stays as it was, theirs or not.
+  if (clip.origin && !placed.replaced.length) {
+    placed.clip.origin = { ...clip.origin }
+    inheritLook(placed.clip, clip)
+  }
   return placed.replaced.length
     ? `Text “${text}” moved to the ${to}, replacing “${placed.replaced.join('”, “')}”`
     : `Text “${text}” moved to the ${to}`

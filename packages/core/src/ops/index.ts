@@ -128,6 +128,10 @@ export {
   newRun,
   origin,
   originOf,
+  reoriginate,
+  signLook,
+  inheritLook,
+  isRestyled,
 } from './origin.ts'
 export {
   barGrid,

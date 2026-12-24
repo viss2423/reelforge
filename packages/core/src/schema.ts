@@ -331,6 +331,8 @@ export type CaptionStyle = z.infer<typeof CaptionStyle>
 export const Origin = z.object({
   by: z.enum(['autoedit', 'chat', 'template']),
   run: z.string().max(40).optional(),
+  /** On a text: the print of its look as generated, which tells whether it was restyled since. */
+  look: z.string().max(40).optional(),
 })
 export type Origin = z.infer<typeof Origin>
 

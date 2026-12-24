@@ -1061,7 +1061,7 @@ export function renderOverlayClip(
   windowStart: number,
   compFrames: number,
 ): string {
-  const { g, fps, ctx } = env
+  const { fps, ctx } = env
   const src = resolveSource(ctx, clip)
   if (!src) return below
   const comp =
@@ -1085,20 +1085,119 @@ export function renderOverlayClip(
           return fitSize(clip.fit, cs.w, cs.h)
         })()
   const m = clipMotion(clip, effects, base.w, ctx)
+  const mode = clip.type === 'sticker' ? 'normal' : clip.blendMode
+  // A still that grows from small to large is worked out in parts, each at the size it has.
+  if (clip.type === 'image' && mode === 'normal' && effects.length === 0) {
+    const parts = motionParts(m, base, win, fps)
+    if (parts)
+      return parts.reduce(
+        (cur, part) => overlayPart(env, cur, { clip, src, base, effects }, part, windowStart),
+        comp,
+      )
+  }
+  return overlayPart(env, comp, { clip, src, base, effects }, { win, motion: m }, windowStart, {
+    mode,
+    compFrames,
+  })
+}
+
+/** A stretch of a layer's time with its motion in it. */
+interface MotionPart {
+  win: ClipWindow
+  motion: ClipMotion
+}
+
+/** Shorter stretches are not worth a decode of their own. */
+const PART_MIN = 4
+
+/**
+ * Splits the time of a still that changes size: where it stands still it needs no warp, where
+ * it is small a small one does, and where it is off the canvas it is not drawn. Undefined when
+ * there is nothing to gain.
+ */
+export function motionParts(
+  m: ClipMotion,
+  base: { w: number; h: number },
+  win: ClipWindow,
+  fps: number,
+): MotionPart[] | undefined {
+  if (isStatic(m.z) || !isStatic(m.rot) || m.rot.constant !== 0 || win.frames < 2 * PART_MIN)
+    return undefined
+  const at = Array.from({ length: win.frames }, (_, k) => {
+    const us = framesToUs(win.head + k, fps)
+    return { x: m.cx.at(us), y: m.cy.at(us), z: m.z.at(us) }
+  })
+  const top = Math.max(...at.map((p) => p.z))
+  type Pose = (typeof at)[number]
+  const same = (a: Pose | undefined, b: Pose): boolean =>
+    !!a && Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.y - b.y) < 1e-3 && Math.abs(a.z - b.z) < 1e-6
+  /** 'off', 'still', or how many halvings below its largest size. */
+  const kind = at.map((p, k): string => {
+    const [w, h] = [(base.w * p.z) / 2 + 2, (base.h * p.z) / 2 + 2]
+    if (p.x + w < 0 || p.x - w > CANVAS_W || p.y + h < 0 || p.y - h > CANVAS_H) return 'off'
+    if (same(at[k - 1], p) || (at[k + 1] && same(at[k + 1], p))) return 'still'
+    return String(Math.min(3, Math.floor(Math.log2(top / Math.max(p.z, 1e-6)))))
+  })
+  const runs: { kind: string; from: number; to: number }[] = []
+  kind.forEach((k, i) => {
+    const last = runs.at(-1)
+    const held = last?.kind === 'still' && k === 'still' && !same(at[i - 1], at[i]!)
+    if (last?.kind === k && !held) last.to = i + 1
+    else runs.push({ kind: k, from: i, to: i + 1 })
+  })
+  // A short one goes with a moving neighbour, at the larger size of the two.
+  const moves = (r: { kind: string } | undefined): boolean =>
+    !!r && r.kind !== 'off' && r.kind !== 'still'
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i]!
+    if (r.kind === 'off' || r.to - r.from >= PART_MIN) continue
+    if (r.kind === 'still') r.kind = '0'
+    const j = moves(runs[i - 1]) ? i - 1 : moves(runs[i + 1]) ? i + 1 : undefined
+    if (j === undefined) continue
+    const n = runs[j]!
+    const first = Math.min(i, j)
+    runs.splice(first, 2, {
+      kind: '0',
+      from: Math.min(r.from, n.from),
+      to: Math.max(r.to, n.to),
+    })
+    i = first - 1
+  }
+  if (runs.length === 1 && runs[0]!.kind !== 'still') return undefined
+  return runs.flatMap(({ kind: k, from, to }) => {
+    if (k === 'off') return []
+    const p = at[from]!
+    return [
+      {
+        win: { start: win.start + from, frames: to - from, head: win.head + from },
+        motion:
+          k === 'still' ? { ...m, cx: constant(p.x), cy: constant(p.y), z: constant(p.z) } : m,
+      },
+    ]
+  })
+}
+
+/** Draws a stretch of an overlay clip over `comp`. */
+function overlayPart(
+  env: VideoEnv,
+  comp: string,
+  layer: Pick<SpriteInput, 'clip' | 'src' | 'base' | 'effects'>,
+  { win, motion }: MotionPart,
+  windowStart: number,
+  blend?: { mode: MediaClip['blendMode']; compFrames: number },
+): string {
+  const { g, fps } = env
   const { sprite } = buildSprite(env, {
-    clip,
-    src,
+    ...layer,
     win,
-    base,
-    motion: m,
-    effects,
+    motion,
     wantFill: false,
     keepAlpha: true,
   })
   const headUs = framesToUs(win.head, fps)
   const a = win.start - windowStart
   const b = a + win.frames
-  const mode = clip.type === 'sticker' ? 'normal' : clip.blendMode
+  const mode = blend?.mode ?? 'normal'
   if (mode === 'normal') {
     const off = a / fps
     // Rounded up: setpts cuts off the fraction, and 240.99999 frames would be one too early.
@@ -1121,7 +1220,12 @@ export function renderOverlayClip(
       ],
     )[0]!
   }
-  return blendWindow(env, comp, sprite, mode, { a, b, compFrames, headUs })
+  return blendWindow(env, comp, sprite, mode, {
+    a,
+    b,
+    compFrames: blend!.compFrames,
+    headUs,
+  })
 }
 
 const BLEND_MODES = {
