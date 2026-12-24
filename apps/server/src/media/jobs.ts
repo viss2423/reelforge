@@ -3,7 +3,7 @@
  * state field and emits an `asset` event so every connected device sees progress live.
  */
 import { mkdir } from 'node:fs/promises'
-import { needsRead, type Asset, type AssetSubject } from '@reelforge/core'
+import { needsFilm, needsRead, type Asset, type AssetSubject } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
 import type { RgbFrame } from '../ai/reframe/frames.ts'
@@ -111,7 +111,7 @@ const proxy = define<{ assetId: string }>({
   defaultPriority: PRIORITY.proxy,
   handler: async (ctx) => {
     const asset = loadAsset(ctx)
-    return tracked(ctx, asset, 'proxy', (info) =>
+    const made = await tracked(ctx, asset, 'proxy', (info) =>
       makeProxy({
         tools: ctx.tools,
         info,
@@ -121,6 +121,13 @@ const proxy = define<{ assetId: string }>({
         onProgress: (p, eta) => ctx.progress(p, 'Creating editing proxy', eta),
       }),
     )
+    try {
+      if (needsFilm(asset)) ctx.enqueue('film', { assetId: asset.id }, { assetId: asset.id })
+    } catch (err) {
+      // Looking through the video is a help to Auto edit, not part of the import.
+      ctx.log.warn({ err, assetId: asset.id }, 'video not queued for a look')
+    }
+    return made
   },
 })
 

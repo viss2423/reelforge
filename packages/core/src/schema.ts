@@ -11,6 +11,7 @@
  * - Every object that can be selected in the UI has a stable string `id`.
  */
 import { z } from 'zod'
+import { FilmRead } from './reel/film.ts'
 import { PictureRead } from './reel/read.ts'
 
 export const SCHEMA_VERSION = 1 as const
@@ -721,6 +722,8 @@ export const Asset = z.object({
   sceneHint: z.enum(['landscape', 'city', 'food', 'pets', 'sport', 'concert', 'other']).optional(),
   /** What the picture shows and feels like, for the idea of an edit (reel/read.ts). */
   read: PictureRead.optional().catch(undefined),
+  /** The stretches of a video worth showing, and what they show (reel/film.ts). */
+  film: FilmRead.optional().catch(undefined),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
   /**
@@ -761,6 +764,7 @@ export const JobKind = z.enum([
   'probe',
   'proxy',
   'thumbnails',
+  'film',
   'waveform',
   'export',
   'transcribe',

@@ -33,6 +33,7 @@ const JOB_LABEL: Record<Job['kind'], string> = {
   silence: 'Finding silences',
   beats: 'Detecting beats',
   scenes: 'Detecting scenes',
+  film: 'Looking through videos',
   reframe: 'Auto-reframing',
   denoise: 'Cleaning audio',
   preview: 'Rendering preview',
@@ -136,7 +137,8 @@ function SyncBadge() {
 
 /** Host jobs + uploads in flight; tap for details. */
 function Activity() {
-  const jobs = useJobs((l) => l.filter(isActiveJob)).data ?? []
+  // Looking through videos is for later: nothing waits for it.
+  const jobs = useJobs((l) => l.filter((j) => isActiveJob(j) && j.kind !== 'film')).data ?? []
   const uploads = useUploads((s) => s.tasks).filter(
     (t) => t.status === 'uploading' || t.status === 'queued',
   )
