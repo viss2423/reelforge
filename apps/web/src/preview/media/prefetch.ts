@@ -146,8 +146,13 @@ export class SampleFetcher {
     return w.data.subarray(off, off + s.size[i]!)
   }
 
-  #prefetch(first: number): void {
-    const last = windowEnd(this.#s, first, this.#windowUs, MAX_WINDOW_BYTES)
+  /** Ask for the window from `i` before the decoder does; {@link bytes} picks it up. */
+  warm(i: number): void {
+    if (!this.#closed && !this.#cur && !this.#next) this.#prefetch(i, MIN_WINDOW_US)
+  }
+
+  #prefetch(first: number, us = this.#windowUs): void {
+    const last = windowEnd(this.#s, first, us, MAX_WINDOW_BYTES)
     const ctl = new AbortController()
     const promise = this.#fetch(first, last, ctl.signal).catch(() => undefined)
     this.#next = { first, last, ctl, promise }

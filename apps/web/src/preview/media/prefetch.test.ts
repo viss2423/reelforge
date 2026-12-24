@@ -129,6 +129,22 @@ describe('SampleFetcher', () => {
     expect(src.reads).toHaveLength(1)
   })
 
+  it('has the first window under way before the decoder asks, and reads it once', async () => {
+    const src = new FakeSource()
+    const f = new SampleFetcher(table(300), src, { bytesFetched: 0 })
+    f.warm(30)
+    expect(src.reads).toHaveLength(1)
+    await f.bytes(30, false)
+    await f.bytes(31, false)
+    expect(src.reads).toHaveLength(1)
+    // Somewhere else by now: that one is dropped and the right one read.
+    const g = new SampleFetcher(table(300), src, { bytesFetched: 0 })
+    g.warm(30)
+    await g.bytes(200, false)
+    expect(src.reads[1]!.aborted()).toBe(true)
+    expect(src.reads).toHaveLength(3)
+  })
+
   it('reads the next window ahead once half the current one is decoded', async () => {
     const { src, f } = setup()
     src.latencyMs = 400 // 0.4 s per 2 s window: between the fast and slow thresholds

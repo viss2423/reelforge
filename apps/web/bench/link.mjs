@@ -78,9 +78,15 @@ const watch = () => {
         // On the screen once the GPU is through with it (its first picture compiles shaders).
         if (!seen[kind])
           requestAnimationFrame(() => {
-            this.readPixels(0, 0, 1, 1, this.RGBA, this.UNSIGNED_BYTE, new Uint8Array(4))
-            at(kind)
-            at('still')
+            const done = this.fenceSync(this.SYNC_GPU_COMMANDS_COMPLETE, 0)
+            this.flush()
+            const poll = () => {
+              if (this.getSyncParameter(done, this.SYNC_STATUS) !== this.SIGNALED)
+                return requestAnimationFrame(poll)
+              at(kind)
+              at('still')
+            }
+            poll()
           })
       }
       return real.apply(this, args)
