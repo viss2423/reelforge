@@ -58,6 +58,16 @@ export const SCENE_MODEL: PinnedFile = {
   description: 'TinyCLIP (MIT) — visual context for Auto edit',
 }
 
+/** SigLIP 2 base/16 224, image half, 8 bit (Apache-2.0): what a picture shows and feels like. */
+export const PICTURE_MODEL: PinnedFile = {
+  id: 'siglip2-base-int8',
+  url: `${HF}/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model_quantized.onnx`,
+  sha256: '5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070',
+  size: 94_553_333,
+  dest: 'models/picture/siglip2-base-int8.onnx',
+  description: 'SigLIP 2 base (Apache-2.0, Google) — reads pictures for the idea of an edit',
+}
+
 export const SALIENCY_MODEL: PinnedFile = {
   id: 'u2netp',
   url: `${HF}/BritishWerewolf/U-2-Netp/resolve/7112208dbac3a3642496c8d54e2f0f9bb3dc1dc8/onnx/model.onnx`,
@@ -145,6 +155,7 @@ export const AI_MODELS: readonly PinnedFile[] = [
   BEAT_FILTERBANK,
   OBJECT_MODEL,
   SCENE_MODEL,
+  PICTURE_MODEL,
   SALIENCY_MODEL,
   SHOT_MODEL,
   DENOISE_MODEL,
