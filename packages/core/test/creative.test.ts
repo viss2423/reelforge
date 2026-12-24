@@ -492,7 +492,7 @@ describe('legacy paths keep the invariants', () => {
     expect(varietyReport(e.p).musicEndsWithPicture).toBe(true)
   })
 
-  it.each(['story', 'natural'] as const)('talking footage keeps bar cuts with %s', (style) => {
+  it.each(['story', 'natural'] as const)('talking shots end on a word with %s', (style) => {
     const p = project()
     const a = asset()
     const b = asset()
@@ -525,7 +525,14 @@ describe('legacy paths keep the invariants', () => {
       },
       assets,
     )
-    expect(stats.beatUnit).toBe('bar')
+    // The music is a bed under it: nobody is cut short for a bar line.
+    expect(stats.beatUnit).toBeUndefined()
+    const ends = new Set(words(30).map((w) => w.end))
+    const cuts = mainTrackLayout(p).flatMap(({ clip }) =>
+      clip.type === 'video' ? [clip.in + clip.duration * clip.speed] : [],
+    )
+    expect(cuts).toHaveLength(4)
+    expect(cuts.filter((t) => !ends.has(t))).toEqual([])
     expect(stats.transitions).toBeLessThanOrEqual(style === 'natural' ? 0 : 1)
     expect(textSpans(p).some((s) => s.clip.text === 'never shown with captions')).toBe(false)
     expect(textOverlaps(p)).toEqual([])
