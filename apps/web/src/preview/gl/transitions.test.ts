@@ -28,15 +28,7 @@ const inputs = (a: Uint8Array, b: Uint8Array): TransitionInputs => ({
 
 /** Drawn with our own curves (core transitionparams.ts) instead of a plain xfade. */
 const WHIP_WAYS = ['whip', 'whipright', 'whipup', 'whipdown'] as const
-const OWN = [
-  ...WHIP_WAYS,
-  'flash',
-  'fadewhite',
-  'dissolve',
-  'zoomin',
-  'glitch',
-  'spin',
-] as const
+const OWN = [...WHIP_WAYS, 'flash', 'fadewhite', 'dissolve', 'zoomin', 'glitch', 'spin'] as const
 const STANDARD = TransitionType.options.filter((t) => !(OWN as readonly string[]).includes(t))
 
 describe('transition reference', () => {

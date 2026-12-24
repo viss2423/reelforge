@@ -594,7 +594,8 @@ const standOutAt = (slot: TechniqueSlot): Us | undefined => {
   const e = shotOf(slot)
   const { from, to } = clear(slot)
   if (to - from < 1.3 * SEC) return undefined
-  return beatsIn(slot, Math.max(from + 450_000, e.start + 0.35 * (to - from)), to - 600_000)[0]
+  const on = beatsIn(slot, Math.max(from + 450_000, e.start + 0.35 * (to - from)), to - 600_000)[0]
+  return on === undefined ? undefined : onFrame(slot, on)
 }
 
 /** The next picture is put together over this one, a strip on each half beat. */
