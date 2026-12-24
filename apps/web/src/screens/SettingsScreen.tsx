@@ -311,7 +311,7 @@ function Host() {
       <SectionLabel>Your computer</SectionLabel>
       <Card>
         {sys.isPending ? (
-          <div className="flex flex-col gap-2 p-4">
+          <div className="flex flex-col gap-2 py-4">
             {[0, 1, 2].map((i) => (
               <Skeleton key={i} className="h-6 w-full" />
             ))}

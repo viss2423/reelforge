@@ -73,7 +73,7 @@ export function RemoteAccess() {
         {remote.isError ? (
           <p className="py-4 text-small text-danger">{remote.error.message}</p>
         ) : !r ? (
-          <p className="p-4 text-small text-muted">Loading…</p>
+          <p className="py-4 text-small text-muted">Loading…</p>
         ) : (
           <div data-testid="remote-access" className="flex flex-col [&>*+*]:hairline-t">
             <Row
