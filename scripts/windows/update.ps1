@@ -24,7 +24,7 @@
    6. Back up the database (VACUUM INTO backups\pre-<sha>.sqlite).
    7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart (exit 75:
       the launcher starts the new release at once, no fixed sleep).
-   8. Verify /api/health reports the new commit within 90 s, else roll back: junction back,
+   8. Verify /api/health reports the new commit within 5 min, else roll back: junction back,
       database restored when its schema changed, the commit added to bad.txt.
    9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
       llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
