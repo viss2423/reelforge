@@ -260,7 +260,7 @@ function ClipLabel({
   return (
     <div
       className={cn(
-        'pointer-events-none absolute top-0.5 flex min-w-0 items-center gap-1 text-[10px] leading-4 font-medium',
+        'pointer-events-none absolute top-0.5 flex min-w-0 items-center gap-1 text-xs leading-4 font-medium',
         // Clear of the trim handles (12 px) once selected.
         selected ? 'inset-x-3.5' : 'inset-x-1',
       )}

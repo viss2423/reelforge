@@ -175,7 +175,7 @@ export function MediaLibrary({
       </div>
       {/* Outside the list: in a phone's sheet the sheet scrolls, and this stays in view. */}
       {pickedAssets.length > 0 && (
-        <div className="sticky bottom-0 bg-surface px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="sticky bottom-0 bg-surface px-3 pt-2 pb-[max(0.75rem,var(--rf-bar-bottom))]">
           <Button
             block
             variant="primary"
@@ -287,7 +287,7 @@ export function AssetTile({
           />
         )}
         {asset.duration !== undefined && asset.kind !== 'image' && (
-          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-[11px] font-medium text-white tabular-nums">
+          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-xs font-medium text-white tabular-nums">
             {formatDuration(asset.duration)}
           </span>
         )}
@@ -310,12 +310,12 @@ export function AssetTile({
           />
         )}
         {(proxyBusy || !ready) && asset.proxy !== 'failed' && (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-black/70 px-1 py-0.5 text-[10px] font-medium text-white">
+          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-black/70 px-1 py-0.5 text-xs font-medium text-white">
             <Spinner size={10} /> {ready ? 'Optimizing' : 'Processing'}
           </span>
         )}
         {asset.proxy === 'failed' && (
-          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-danger-fill px-1 py-0.5 text-[10px] font-medium text-white">
+          <span className="absolute top-1 left-1 flex items-center gap-1 rounded-sm bg-danger-fill px-1 py-0.5 text-xs font-medium text-white">
             <CircleAlert size={10} /> Failed
           </span>
         )}

@@ -346,7 +346,7 @@ function SoundRow({
       Match cuts
     </Button>
   )
-  const lead = 'grid size-10 shrink-0 place-items-center rounded-md transition-colors duration-100'
+  const lead = 'grid size-11 shrink-0 place-items-center rounded-md transition-colors duration-100'
   return (
     <li
       className="flex flex-col border-b border-line py-1.5 last:border-b-0"
@@ -417,7 +417,7 @@ function SoundRow({
           multiple={false}
           disabled={pending}
           label={`Add audio file for ${sound.title}`}
-          className="h-10 shrink-0 rounded-lg bg-surface-3 px-3 text-small font-medium hover:bg-line"
+          className="h-11 shrink-0 rounded-lg bg-surface-3 px-3 text-small font-medium hover:bg-line"
           onFiles={([file]) => {
             if (file) void addFile(file)
           }}
