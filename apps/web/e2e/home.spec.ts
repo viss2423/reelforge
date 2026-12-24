@@ -57,9 +57,10 @@ test('template fonts load lazily, a couple at a time, and Home keeps rendering',
   )
   expect(blurred).toBe(0)
 
-  // Bring the rail on screen: the first card renders in its own face.
-  await rail.scrollIntoViewIfNeeded()
+  // Bring a card with a text style on screen: it renders in its own face. The rail's order
+  // follows the trends and not every template has a style, so that card may be far along it.
   const firstHook = rail.locator('[data-font-ready]').first()
+  await firstHook.scrollIntoViewIfNeeded()
   await expect(firstHook).toHaveAttribute('data-font-ready', 'true')
   await page.evaluate(frames, 10)
 
@@ -84,6 +85,8 @@ test('template fonts load lazily, a couple at a time, and Home keeps rendering',
   expect(maxInFlight).toBeLessThanOrEqual(2)
 
   // Mouse and keyboard users can page the rail without a touch gesture.
+  await rail.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }))
+  await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeLessThan(2)
   await page.getByRole('button', { name: 'Next templates' }).click()
   await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Previous templates' }).click()
