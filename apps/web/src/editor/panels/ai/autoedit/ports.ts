@@ -4,7 +4,7 @@
  * against these small interfaces: tests inject fakes, and when the host does not offer an
  * endpoint (older host, feature off) the HTTP implementations degrade to "nothing found".
  */
-import type { Asset, Us } from '@reelforge/core'
+import { CONCEPT_IDS, type Asset, type ConceptId, type Us } from '@reelforge/core'
 import { api, ApiError } from '@/api/index.ts'
 
 export interface MusicTrack {
@@ -278,6 +278,36 @@ const rememberSong = (id: string): void => {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next))
   } catch {
     // Private windows: songs may repeat.
+  }
+}
+
+/**
+ * The ideas of the last reels on this device, newest first and one for each reel, so that the
+ * next one does not look like them. The idea a reel ends up with counts, not all it tried.
+ */
+const IDEAS_KEY = 'rf.recentIdeas'
+const IDEAS_MAX = 3
+const ideasOfReels = (): [reel: string, idea: string][] => {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '[]')
+    return Array.isArray(v)
+      ? v.filter(
+          (x): x is [string, string] =>
+            Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string',
+        )
+      : []
+  } catch {
+    return []
+  }
+}
+export const recentIdeas = (): ConceptId[] =>
+  ideasOfReels().flatMap(([, idea]) => CONCEPT_IDS.filter((id) => id === idea))
+export const rememberIdea = (reel: string, idea: string): void => {
+  try {
+    const next = [[reel, idea], ...ideasOfReels().filter(([r]) => r !== reel)].slice(0, IDEAS_MAX)
+    localStorage.setItem(IDEAS_KEY, JSON.stringify(next))
+  } catch {
+    // Private windows: ideas may repeat.
   }
 }
 
