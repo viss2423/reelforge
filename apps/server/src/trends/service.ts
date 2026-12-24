@@ -810,7 +810,7 @@ export class TrendsService {
       .map((b) =>
         t - b.at <= MOVE_FRESH_MS
           ? b
-          : { ...b, items: b.items.map(({ moved: _, climb: __, ...i }) => i) },
+          : { ...b, items: b.items.map((i) => ({ ...i, moved: undefined, climb: undefined })) },
       )
     const scopes = ['ALL', ...this.regions.map((r) => r.code)]
     // The rules first (classify.ts), then what the model already judged to be news.

@@ -155,7 +155,7 @@ describe('cutting to a trend', () => {
     whole(store)
     const before = shots(store).map((c) => [c.assetId, c.duration])
     for (const r of [TUNNEL, REVEAL, SOFT]) {
-      expect(remixAutoEdit({ recipe: r }, store), r.id).toBe(true)
+      expect(remixAutoEdit({ recipe: r }, store)).toBe(true)
       whole(store)
       expect(autoEditSessions.getState().session!.result.creativeChoices!.templateRef).toBe(
         RECIPE_REF + r.id,

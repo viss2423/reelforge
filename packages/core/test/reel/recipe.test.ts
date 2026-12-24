@@ -96,7 +96,7 @@ describe('TrendRecipe', () => {
       raw({ name: '' }),
       raw({}, { count: [9, 3] }),
     ]
-    for (const b of bad) expect(TrendRecipe.safeParse(b).success, JSON.stringify(b)).toBe(false)
+    expect(bad.filter((b) => TrendRecipe.safeParse(b).success)).toEqual([])
     expect(readRecipes([...bad, raw()]).map((r) => r.id)).toEqual(['zoom-loop'])
     expect(readRecipes(undefined)).toEqual([])
     expect(readRecipes('nonsense')).toEqual([])
@@ -119,14 +119,16 @@ describe('recipeTemplate', () => {
     for (const r of ALL)
       for (const n of [1, 2, 3, 5, 12, 40]) {
         const t = recipeTemplate(r, n)
-        expect(t.slots, `${r.id} ${n}`).toHaveLength(n)
+        expect([r.id, t.slots.length]).toEqual([r.id, n])
         expect(TemplatePreset.safeParse(t).success).toBe(true)
         expect(t.slots[0]!.transitionIn).toBeUndefined()
-        for (const [i, s] of t.slots.entries())
-          if (s.transitionIn)
-            expect(s.transitionIn.duration).toBeLessThanOrEqual(
-              Math.min(s.duration, t.slots[i - 1]!.duration) / 2,
-            )
+        // A join never eats more than half of either shot.
+        const tooLong = t.slots.filter(
+          (s, i) =>
+            (s.transitionIn?.duration ?? 0) >
+            Math.min(s.duration, t.slots[i - 1]?.duration ?? Infinity) / 2,
+        )
+        expect(tooLong).toEqual([])
       }
   })
 
@@ -156,6 +158,15 @@ describe('suggestRecipes', () => {
     expect(ids(camera)[0]).toBe('year-recap')
     expect(ids(tree)[0]).toBe('festive-reveal')
     expect(ids(beach)[0]).toBe('zoom-loop')
+  })
+
+  it('does not take one occasion for a year, or food for a couple', () => {
+    const wedding = pics(10, (i) => ({
+      subjects: [['cake', 'couple', 'flowers', 'people', 'room'][i % 5]!, 'wedding'],
+    }))
+    expect(ids(wedding, { vibe: 'story' })).not.toContain('year-recap')
+    const food = pics(10, { subjects: ['food'], shot: 'close' })
+    expect(ids(food, { vibe: 'chill' })).not.toContain('soft-launch')
   })
 
   it('never offers one the pictures cannot make', () => {

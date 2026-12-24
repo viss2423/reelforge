@@ -147,8 +147,8 @@ const PART_ORDER: Readonly<Record<RecipePart, number>> = { open: 0, build: 1, pe
 function shareOut(sections: TrendRecipe['pacing'], count: number): number[] {
   const got = sections.map(() => 0)
   let left = count
-  const single = (part: RecipePart) => {
-    const i = sections.findIndex((s) => s.part === part)
+  const single = (one: RecipePart) => {
+    const i = sections.findIndex((s) => s.part === one)
     if (i < 0 || !left) return
     got[i] = 1
     left--
@@ -302,6 +302,9 @@ const PLAIN: Readonly<Record<string, string>> = {
   concert: 'live music',
 }
 
+/** People are on pictures of anything. */
+const ANYBODY: ReadonlySet<string> = new Set(['people', 'person', 'couple', 'friends'])
+
 /** Whether a picture shows it: "christmas tree" shows "christmas". */
 const shows = (f: FootageRead, word: string): boolean =>
   f.subjects?.some((s) => says(s, word)) === true
@@ -347,6 +350,8 @@ export function recipeFit(
       (f) => s.subjects.some((w) => shows(f, w)),
     )
     const asked = s.subjects.some((w) => says(topic, w))
+    // Looked at, and none shows what the trend is about.
+    if (p === 0 && !asked) return undefined
     marks.push({ value: asked ? 1 : p < 0 ? 0.4 : p, weight: 3 })
     if (p >= 0.6) {
       const most = s.subjects
@@ -356,10 +361,13 @@ export function recipeFit(
     }
   }
   if (s.mixed) {
-    const firsts = footage.flatMap((f) => f.subjects?.[0] ?? [])
-    const most = Math.max(0, ...firsts.map((w) => firsts.filter((x) => x === w).length))
-    const known = firsts.length * 2 >= n
-    const variety = known ? Math.min(1, 1.3 * (1 - most / firsts.length)) : 0.4
+    // One word on most pictures is one occasion ("wedding"), however much else is on them.
+    const telling = footage
+      .map((f) => new Set(f.subjects?.filter((w) => !ANYBODY.has(w))))
+      .filter((w) => w.size > 0)
+    const said = telling.flatMap((w) => [...w])
+    const most = Math.max(0, ...said.map((w) => said.filter((x) => x === w).length))
+    const variety = telling.length * 2 < n ? 0.4 : Math.min(1, 1.3 * (1 - most / telling.length))
     marks.push({ value: variety, weight: 3 })
     if (!reason && variety >= 0.75) reason = 'Many different moments'
   }
@@ -394,6 +402,9 @@ export function recipeFit(
   // The middle of the range it was made for beats its edges.
   const middle = Math.sqrt(s.count[0] * Math.min(s.count[1], 40))
   marks.push({ value: 1 / (1 + Math.abs(Math.log2(n / middle))), weight: 1 })
+  // One that works with anything is a fair offer, behind one made for just these pictures.
+  if (!s.subjects.length && !s.needs.length && !s.mixed && !s.pairs)
+    marks.push({ value: 0.5, weight: 2.5 })
   if (needed) marks.push({ value: 1, weight: 2 })
   const weight = marks.reduce((sum, m) => sum + m.weight, 0)
   const fit = marks.reduce((sum, m) => sum + m.value * m.weight, 0) / weight
