@@ -284,7 +284,8 @@ export function chooseCut(
       : {}),
     preserveOrder:
       !!o.templateRef ||
-      /chronolog|in order|before|after|tutorial|step.by.step/i.test(o.topic ?? ''),
+      /chronolog|in order|before|after|tutorial|step.by.step/i.test(o.topic ?? '') ||
+      /chronolog|\b(in|same|this|my|the) order\b/i.test(o.words ?? ''),
     ...(shots ? { shots } : {}),
     sourceOrder: sources.map((a) => a.id),
     ideas: ideas.filter(

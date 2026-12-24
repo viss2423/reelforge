@@ -227,6 +227,12 @@ export const QUALITY_PROMPTS = [
   ['a blurry out of focus photo', 'a badly lit accidental snapshot'],
 ] as const
 
+/** Where the head of an animal is, asked of parts of a picture: [there, not there]. */
+export const HEAD_PROMPTS = [
+  ['the face of a dog or cat', 'the head of an animal looking at the camera'],
+  ['the back or tail of an animal', 'the body of an animal without its head'],
+] as const
+
 /** Every description, in the order of the vectors. */
 export const ALL_PROMPTS: readonly string[] = [
   ...SUBJECT_PROMPTS.map(([, ask]) => ask),
@@ -235,4 +241,5 @@ export const ALL_PROMPTS: readonly string[] = [
   ...Object.values(SHOT_PROMPTS).flat(),
   ...Object.values(OCCASION_PROMPTS).flatMap(([is, stages]) => [...is, ...stages]),
   ...QUALITY_PROMPTS.flat(),
+  ...HEAD_PROMPTS.flat(),
 ]
