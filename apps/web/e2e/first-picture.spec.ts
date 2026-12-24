@@ -44,7 +44,10 @@ const watchAudio = (page: Page) =>
         probe.ctx = this
       }
     }
-    const start = AudioBufferSourceNode.prototype.start
+    const start = Reflect.get(AudioBufferSourceNode.prototype, 'start') as (
+      this: AudioBufferSourceNode,
+      ...args: number[]
+    ) => void
     AudioBufferSourceNode.prototype.start = function (when = 0, offset = 0, ...rest) {
       if (this.buffer && this.buffer.length > 1) probe.starts.push({ when, offset })
       start.call(this, when, offset, ...rest)
