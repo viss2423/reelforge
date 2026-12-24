@@ -361,6 +361,19 @@
     --rf-bar-bottom: max(0px, calc(var(--rf-safe-bottom) - 10px));
   }
 }
+/*
+ * As a Home Screen app iOS draws the clock and the battery in white over the page
+ * (status bar style black-translucent), so the light theme keeps a dark strip behind them.
+ */
+html[data-ios-app][data-theme='light']::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--rf-bar-top);
+  z-index: 1000;
+  background: #101110;
+  pointer-events: none;
+}
 @utility pt-safe {
   padding-top: var(--rf-bar-top);
 }
