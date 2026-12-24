@@ -131,33 +131,52 @@ const move = (p: Project, from: Track, s: Slot): void => {
   sortTrack(to)
 }
 
-const fitTexts = (p: Project, t: Track, before: Us, length: Us, min: Us): void => {
-  const slots = (clips: readonly Clip[]): Slot[] =>
-    clips.map((clip) => ({ clip, start: clip.start, duration: clip.duration }))
-  const fit = (all: readonly Slot[]): Slot[] | undefined => {
-    const share = length / Math.max(before, ...all.map(endOf))
-    return inTurn(all, before, length, min) ?? byShare(all, share)
+/** Unlocked text tracks, those whose texts never meet together: they are read as one. */
+const readAsOne = (p: Project): Track[][] => {
+  const groups: Track[][] = []
+  for (const t of p.tracks) {
+    if (t.kind !== 'text' || t.locked || !t.clips.length) continue
+    const group = groups.find(
+      ([first, ...more]) =>
+        first!.hidden === t.hidden &&
+        [first!, ...more].every((o) => t.clips.every((c) => isFree(o, c.start, endOf(c)))),
+    )
+    if (group) group.push(t)
+    else groups.push([t])
   }
-  const every = slots(t.clips)
+  return groups
+}
+
+const fitTexts = (p: Project, tracks: readonly Track[], before: Us, length: Us, min: Us): void => {
+  const home = new Map(tracks.flatMap((t) => t.clips.map((c) => [c.id, t] as const)))
+  const every: Slot[] = tracks
+    .flatMap((t) => t.clips)
+    .map((clip) => ({ clip, start: clip.start, duration: clip.duration }))
+    .toSorted((a, b) => a.start - b.start)
+  const fit = (all: readonly Slot[]): Slot[] | undefined =>
+    inTurn(all, before, length, min) ?? byShare(all, length / Math.max(before, ...all.map(endOf)))
   const own = every.filter((s) => !isGenerated(s.clip, 'autoedit'))
+  const keep = (all: readonly Slot[]): void => {
+    for (const t of tracks) t.clips = t.clips.filter((c) => all.some((s) => s.clip.id === c.id))
+  }
   const share = length / Math.max(before, ...own.map(endOf))
   const placed = fit(every) ?? fit(own) ?? packed(own, share, length)
   if (placed) {
+    keep(placed)
     for (const s of placed) setSlot(s.clip, s.start, s.duration)
-    t.clips = placed.map((s) => s.clip)
     return
   }
+  keep(own)
   // Too many to be read one after the other: as many tracks as it takes, taken in turns.
   for (let lanes = 2; ; lanes++) {
     const split = Array.from({ length: lanes }, (_, k) => own.filter((_s, i) => i % lanes === k))
     const sets = split.map((lane) => packed(lane, share, length))
     if (sets.some((x) => !x) && lanes < own.length) continue
-    t.clips = own.map((s) => s.clip)
     sets.forEach((lane, k) => {
       // Alone and still too long for the reel: it is there for all of it.
       const fitted = lane ?? split[k]!.map((s) => ({ ...s, start: 0, duration: length }))
       for (const s of fitted)
-        if (k) move(p, t, s)
+        if (k) move(p, home.get(s.clip.id)!, s)
         else setSlot(s.clip, s.start, s.duration)
     })
     return
@@ -224,24 +243,19 @@ export function bringInside(p: Project, before: Us): number {
   const length = reelLength(p)
   if (length <= 0) return 0
   const min = minClipDuration(p.settings.fps)
-  const lanes = p.tracks.filter(
-    (t) =>
-      (t.kind === 'text' || t.kind === 'overlay') &&
-      !t.locked &&
-      t.clips.some((c) => endOf(c) > length),
-  )
-  if (!lanes.length) return 0
+  const over = (t: Track): boolean => t.clips.some((c) => endOf(c) > length)
+  const lanes = p.tracks.filter((t) => t.kind === 'overlay' && !t.locked && over(t))
+  const reads = readAsOne(p).filter((g) => g.some(over))
+  if (!lanes.length && !reads.length) return 0
   const all = (): Clip[] => p.tracks.flatMap((t) => (t.kind === 'main' ? [] : t.clips))
   const old = new Map(all().map((c) => [c.id, { start: c.start, duration: c.duration }]))
   const was = new Map([...old].map(([id, s]) => [id, `${s.start}+${s.duration}`]))
-  for (const t of lanes) {
-    if (t.kind === 'text') fitTexts(p, t, before, length, min)
-    else fitOverlays(p, t, before, length, min)
-    sortTrack(t)
-  }
+  for (const g of reads) fitTexts(p, g, before, length, min)
+  for (const t of lanes) fitOverlays(p, t, before, length, min)
+  for (const t of p.tracks) sortTrack(t)
   spreadTexts(p, was, (a, b) => !meet(old.get(a.id)!, old.get(b.id)!))
   const now = all()
-  if (lanes.some((t) => !t.clips.length)) pruneEmptyTracks(p)
+  if ([...lanes, ...reads.flat()].some((t) => !t.clips.length)) pruneEmptyTracks(p)
   return (
     old.size - now.length + now.filter((c) => was.get(c.id) !== `${c.start}+${c.duration}`).length
   )
