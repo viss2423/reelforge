@@ -29,7 +29,7 @@ import {
   sameSubnet,
   startMdns,
 } from '../../src/net/mdns.ts'
-import { parseTailscaleStatus } from '../../src/net/tailscale.ts'
+import { parseFunnels, parseTailscaleStatus, publicUrl } from '../../src/net/tailscale.ts'
 import { log } from '../helpers.ts'
 
 const iface = (
@@ -364,5 +364,29 @@ describe('mDNS responder', () => {
   it('stops cleanly', async () => {
     await responder.stop()
     expect(fake.destroyed).toBe(true)
+  })
+})
+
+describe('parseFunnels', () => {
+  const web = { Handlers: { '/': { Proxy: 'https+insecure://localhost:8443' } } }
+  const funnels = parseFunnels(
+    JSON.stringify({
+      AllowFunnel: { 'Laptop.tail1.ts.net:443': true },
+      Web: { 'Laptop.tail1.ts.net:443': web, 'laptop.tail1.ts.net:8444': web },
+    }),
+  )
+  const status = { installed: true, running: true, ips: [], funnels }
+
+  it('lists only what is open to the internet, without the default port', () => {
+    expect(funnels).toEqual([
+      { url: 'https://laptop.tail1.ts.net', proxy: 'https+insecure://localhost:8443' },
+    ])
+    expect(parseFunnels('{}')).toEqual([])
+  })
+
+  it('finds the public address of this server', () => {
+    expect(publicUrl(status, 8443)).toBe('https://laptop.tail1.ts.net')
+    expect(publicUrl(status, 9443)).toBe(undefined)
+    expect(publicUrl({ ...status, running: false }, 8443)).toBe(undefined)
   })
 })

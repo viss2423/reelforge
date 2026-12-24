@@ -15,7 +15,13 @@ import type { DeviceRecord, SqliteStore } from '../db/store.ts'
 import { generateToken, hashToken, isTokenShaped } from './tokens.ts'
 import { PairingCodes, type PairingOptions } from './pairing.ts'
 
-export { PairingCodes, PairingRateLimitedError, RateLimiter } from './pairing.ts'
+export {
+  OFFER_MS,
+  PairingClosedError,
+  PairingCodes,
+  PairingRateLimitedError,
+  RateLimiter,
+} from './pairing.ts'
 export * from './tokens.ts'
 
 const TOUCH_INTERVAL_MS = 60_000
@@ -85,8 +91,9 @@ export class AuthService {
     deviceName: string,
     client: string,
     userAgent?: string,
+    internet = false,
   ): IssuedToken | undefined {
-    if (!this.pairing.consume(code, client)) return undefined
+    if (!this.pairing.consume(code, client, internet)) return undefined
     return this.issue(deviceName, userAgent)
   }
 
