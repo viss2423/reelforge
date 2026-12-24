@@ -354,7 +354,7 @@ for (const w of WINDOWS)
     }
   })
 
-test('the clock stays readable: a dark strip behind it in the light theme, as an app only', async ({
+test('the clock stays readable: a black strip behind it in both themes, as an app only', async ({
   pairedPage: page,
 }) => {
   const strip = () =>
@@ -364,15 +364,16 @@ test('the clock stays readable: a dark strip behind it in the light theme, as an
     })
   await inWindow(page, WINDOWS[0]!)
   await page.emulateMedia({ colorScheme: 'light' })
-  await page.goto('/')
+  await page.goto('/settings')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   expect(await strip()).toBeNull()
 
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
   await page.reload()
-  await expect.poll(strip).toEqual({ height: '56px', color: 'rgb(16, 17, 16)' })
+  await expect.poll(strip).toEqual({ height: '56px', color: 'rgb(0, 0, 0)' })
   await page.emulateMedia({ colorScheme: 'dark' })
-  await expect.poll(strip).toBeNull()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  expect(await strip()).toEqual({ height: '56px', color: 'rgb(0, 0, 0)' })
 })
 
 test('a device that is not set up gets a row of its own that covers nothing', async ({

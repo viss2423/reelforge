@@ -1,4 +1,3 @@
-import { ClipFrames } from '@/components/ClipFrames.tsx'
 import { MonitorOff, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
@@ -12,6 +11,7 @@ import { packFonts } from '@/lib/packs.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { createPreviewEngine, type PreviewEngine } from '@/preview/index.ts'
 import { editorStore } from '@/state/editorStore.ts'
+import { Logo } from '@/screens/Logo.tsx'
 import { useEditor } from '@/state/selectors.ts'
 import { useImporting } from '../ImportBar.tsx'
 import { enqueueUploads } from '@/state/uploads.ts'
@@ -100,7 +100,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     <div ref={boxRef} className={cn('relative grid min-h-0 min-w-0 place-items-center', className)}>
       {/* The overlay sits outside the clipped box so handles stay grabbable past the edges. */}
       <div className="relative" style={{ width: css.width, height: css.height }}>
-        <div className="relative size-full overflow-hidden rounded-lg bg-preview lg:rounded-sm lg:ring-1 lg:ring-line">
+        <div className="relative size-full overflow-hidden bg-preview">
           <canvas
             ref={canvasRef}
             width={1}
@@ -149,28 +149,19 @@ function EmptyStage() {
   const projectId = useEditor((s) => s.project?.id)
   const importing = useImporting(projectId)
   const action =
-    'pressable inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent px-4 text-small font-semibold text-accent-fg hover:bg-accent-hover @max-[142px]/picture:px-2 @max-[105px]/picture:min-w-11 @max-[105px]/picture:justify-center'
+    'pressable inline-flex h-11 shrink-0 items-center gap-2 rounded-md bg-accent px-5 text-body font-semibold text-accent-fg hover:bg-accent-hover @max-[142px]/picture:px-2 @max-[105px]/picture:min-w-11 @max-[105px]/picture:justify-center'
   const content = (
     <>
-      <Plus size={19} strokeWidth={2} aria-hidden />
+      <Plus size={19} strokeWidth={2} aria-hidden className="@min-[106px]/picture:hidden" />
       <span className="whitespace-nowrap @max-[105px]/picture:sr-only">Add clips</span>
     </>
   )
   return (
     <div
-      className="@container/picture absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 rounded-lg bg-surface-2 text-center"
+      className="@container/picture absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-surface text-center"
       data-testid="empty-stage"
     >
-      <div
-        className="pointer-events-none absolute inset-3 text-subtle @max-[120px]/picture:hidden"
-        aria-hidden
-      >
-        <span className="absolute top-0 left-0 size-3 border-t border-l" />
-        <span className="absolute top-0 right-0 size-3 border-t border-r" />
-        <span className="absolute bottom-0 left-0 size-3 border-b border-l" />
-        <span className="absolute right-0 bottom-0 size-3 border-r border-b" />
-      </div>
-      <ClipFrames className="pointer-events-none w-[52%] max-w-36 @max-[145px]/picture:hidden" />
+      <Logo className="pointer-events-none h-16 w-auto text-surface-3 @max-[145px]/picture:hidden" />
       {importing ? null : desktop && mode === 'pro' && projectId ? (
         <FileButton
           label="Add clips"
@@ -190,12 +181,6 @@ function EmptyStage() {
           {content}
         </button>
       )}
-      <span
-        aria-hidden
-        className="absolute bottom-4 text-label font-medium text-muted tabular-nums @max-[120px]/picture:hidden"
-      >
-        9 : 16
-      </span>
     </div>
   )
 }

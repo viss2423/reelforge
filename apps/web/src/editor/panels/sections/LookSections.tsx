@@ -122,8 +122,8 @@ export function AdjustSection({ clips }: { clips: readonly MediaClip[] }) {
                   className={cn(
                     'relative flex h-11 shrink-0 items-center rounded-md px-3 text-small font-medium whitespace-nowrap transition-colors duration-150',
                     on
-                      ? 'bg-surface-3 text-fg ring-1 ring-line-strong'
-                      : 'bg-surface-2 text-muted hover:text-fg',
+                      ? "font-semibold text-fg after:absolute after:inset-x-3 after:bottom-1 after:h-0.5 after:bg-fg after:content-['']"
+                      : 'text-muted hover:text-fg',
                   )}
                 >
                   {a.label}

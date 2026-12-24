@@ -1,8 +1,7 @@
-import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
+import { CircleAlert, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { createStore } from 'zustand/vanilla'
 import { useStore } from 'zustand'
-import { cn } from '@/lib/cn.ts'
 
 export type ToastTone = 'info' | 'success' | 'error'
 
@@ -61,8 +60,6 @@ toast.success = (title: string, description?: string) =>
 toast.error = (title: string, description?: string) =>
   toast(title, { tone: 'error', ...(description ? { description } : {}) })
 
-const ICONS = { info: Info, success: CircleCheck, error: CircleAlert }
-
 /** Renders the toast stack; mount once at the app root. */
 export function Toaster() {
   const toasts = useStore(store, (s) => s.toasts)
@@ -75,22 +72,18 @@ export function Toaster() {
       className="pointer-events-none fixed inset-x-0 top-0 z-[100] flex flex-col items-center gap-2 px-3 pt-[calc(var(--rf-safe-top)+4rem)] sm:pt-[max(var(--rf-safe-top),12px)]"
     >
       {toasts.map((t) => {
-        const Icon = ICONS[t.tone]
         return (
           <div
             key={t.id}
+            // White in both themes: it lands on pictures and on the black around them.
+            data-theme="light"
+            data-tone={t.tone}
             role={t.tone === 'error' ? 'alert' : 'status'}
-            className="animate-rise pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-2xl bg-surface p-3.5 shadow-pop dark:bg-surface-3"
+            className="animate-rise pointer-events-auto flex w-full max-w-md items-start gap-3 rounded-md bg-surface py-3.5 pr-3.5 pl-4 text-fg shadow-pop"
           >
-            <Icon
-              size={20}
-              className={cn(
-                'mt-0.5 shrink-0',
-                t.tone === 'error' && 'text-danger',
-                t.tone === 'success' && 'text-success',
-                t.tone === 'info' && 'text-info',
-              )}
-            />
+            {t.tone === 'error' && (
+              <CircleAlert size={20} aria-hidden className="mt-0.5 shrink-0 text-danger" />
+            )}
             <div className="min-w-0 flex-1">
               <p className="font-medium">{t.title}</p>
               {t.description && <p className="mt-0.5 text-small text-muted">{t.description}</p>}

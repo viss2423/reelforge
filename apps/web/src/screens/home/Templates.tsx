@@ -1,5 +1,5 @@
 import type { Asset } from '@reelforge/core'
-import { ChevronLeft, ChevronRight, Flame, ImagePlus, Music } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ImagePlus, Music } from 'lucide-react'
 import {
   lazy,
   Suspense,
@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
-import { useAssets, useCreateProject, usePacks, useTrends } from '@/api/queries.ts'
+import { useAssets, useCreateProject, usePacks, useProjects, useTrends } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
@@ -39,7 +39,20 @@ const FALLBACK_HOOK = {
   textShadow: '0 1px 6px rgb(0 0 0 / 0.5)',
 } as const
 
-/** 9:16 preview of a template's own look: its hook in its style over its colours. */
+/** Most pictures the posters go through (each is fetched once, and Home shows them anyway). */
+const POSTER_PICTURES = 6
+
+/** One of the person's own pictures for a template, always the same one. */
+const usePosterPicture = (ref: string): string | undefined => {
+  const ids = useProjects().data?.flatMap((p) => p.thumbAssetId ?? []) ?? []
+  const own = [...new Set(ids)].slice(0, POSTER_PICTURES)
+  if (!own.length) return undefined
+  let h = 0
+  for (let i = 0; i < ref.length; i++) h = (h * 31 + ref.charCodeAt(i)) >>> 0
+  return api.posterUrl(own[h % own.length]!)
+}
+
+/** 9:16 preview of a template: its opening words in its own style, over one of your pictures. */
 export function TemplatePoster({
   entry,
   scale = CARD_SCALE,
@@ -53,15 +66,25 @@ export function TemplatePoster({
 }) {
   const packs = usePacks()
   const { template } = entry
-  const look = useMemo(
-    () => templateLook(template, packs.data, entry.trend),
-    [template, packs.data, entry.trend],
-  )
+  const picture = usePosterPicture(entry.ref)
+  const look = useMemo(() => templateLook(template, packs.data), [template, packs.data])
   return (
     <div
-      className={cn('relative aspect-[9/16] overflow-hidden rounded-xl', className)}
-      style={{ backgroundImage: look.background }}
+      data-theme="dark"
+      className={cn('relative aspect-[9/16] overflow-hidden bg-surface-2 text-fg', className)}
     >
+      {picture && (
+        <img
+          src={picture}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={(e) => {
+            e.currentTarget.hidden = true
+          }}
+          className="absolute inset-0 size-full object-cover brightness-[0.72]"
+        />
+      )}
       <div className="absolute inset-x-2 top-[40%] flex -translate-y-1/2 justify-center">
         <PackText
           textStyle={look.style}
@@ -78,34 +101,29 @@ export function TemplatePoster({
   )
 }
 
-/** A template tile: poster, "New today"/"Hot" pill, clip count and length as scrim chips. */
+/** A template tile: poster, clip count and length, then its name and whether it is new. */
 export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick: () => void }) {
   const { template } = entry
   return (
     <button
       type="button"
       onClick={onClick}
-      className="pressable group block w-full rounded-xl text-left"
+      className="pressable block w-full text-left"
       aria-label={`Use template ${template.name}`}
     >
-      <TemplatePoster entry={entry} className="shadow-card">
-        {entry.fresh ? (
-          <span className="scrim absolute top-1.5 left-1.5 rounded-md px-1.5 py-0.5 text-label font-medium">
-            New today
-          </span>
-        ) : (
-          template.trendScore >= 80 && (
-            <span className="scrim absolute top-1.5 left-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-label font-medium">
-              <Flame size={11} aria-hidden /> Hot
-            </span>
-          )
-        )}
-        <span className="scrim absolute right-1.5 bottom-1.5 rounded-md px-1.5 py-0.5 text-label font-medium tabular-nums">
+      <TemplatePoster entry={entry}>
+        <span className="absolute inset-x-2.5 bottom-2 text-label font-medium text-white tabular-nums">
           {template.slots.length} clips · {formatDuration(entry.duration)}
         </span>
       </TemplatePoster>
       <p className="mt-2 line-clamp-2 text-small font-medium">{template.name}</p>
-      {entry.trend && <p className="truncate text-xs text-muted">from “{entry.trend}”</p>}
+      {(entry.fresh || entry.trend) && (
+        <p className="truncate text-label text-muted">
+          {[entry.fresh && 'New today', entry.trend && `from “${entry.trend}”`]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
     </button>
   )
 }
@@ -125,11 +143,11 @@ export function TemplateRail({
   return (
     <ul
       ref={railRef}
-      className="no-scrollbar -mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pt-1 pb-2 md:-mx-8 md:scroll-px-8 md:px-8"
+      className="no-scrollbar -mx-5 flex snap-x snap-mandatory scroll-px-5 gap-2 overflow-x-auto px-5 pt-1 pb-2 md:-mx-8 md:scroll-px-8 md:px-8"
       data-testid={testId}
     >
       {entries.map((t) => (
-        <li key={t.ref} className="w-32 shrink-0 snap-start sm:w-36">
+        <li key={t.ref} className="w-36 shrink-0 snap-start sm:w-40">
           <TemplateCard entry={t} onClick={() => onPick(t)} />
         </li>
       ))}
@@ -172,9 +190,9 @@ export function TemplateCarousel() {
     return (
       <>
         <SectionTitle>Trending templates</SectionTitle>
-        <div className="flex gap-3 overflow-hidden">
+        <div className="flex gap-2 overflow-hidden">
           {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="aspect-[9/16] w-32 shrink-0 rounded-xl" />
+            <Skeleton key={i} className="aspect-[9/16] w-36 shrink-0 rounded-none" />
           ))}
         </div>
       </>
@@ -341,12 +359,12 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
             {template.description && (
               <p className="line-clamp-2 text-small text-muted">{template.description}</p>
             )}
-            <div className="flex flex-wrap gap-1.5 text-xs font-medium text-muted">
-              <span className="rounded-md bg-surface-2 px-2 py-1 tabular-nums">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-small text-muted">
+              <span className="tabular-nums">
                 {slots} clips · {formatDuration(entry.duration)}
               </span>
               {template.musicHint && (
-                <span className="flex min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 py-1">
+                <span className="flex min-w-0 items-center gap-1">
                   <Music size={12} aria-hidden />
                   <span className="truncate">
                     {template.musicHint.title}
@@ -358,26 +376,23 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
           </div>
         </div>
         <p className="text-small font-medium">
-          Pick your photos and videos, in order{' '}
-          <span className="font-normal text-muted">· all of them are used</span>
+          Pick photos and videos in order{' '}
+          <span className="font-normal text-muted">· all are used</span>
         </p>
-        <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+        <ul className="grid grid-cols-3 gap-0.5 sm:grid-cols-4">
           <li>
             <FileButton
               testId="template-clips"
               accept="video/*,image/*"
               onFiles={(files) => setUploadIds((ids) => [...ids, ...enqueueUploads(files)])}
-              className="aspect-[9/16] w-full flex-col gap-1 rounded-xl border border-dashed border-line-strong text-small text-muted"
+              className="aspect-[9/16] w-full flex-col gap-1 rounded-none bg-surface-2 text-small text-muted"
             >
               <ImagePlus size={24} />
               From device
             </FileButton>
           </li>
           {uploading.map((t) => (
-            <li
-              key={t.id}
-              className="grid aspect-[9/16] place-items-center rounded-xl bg-surface-2"
-            >
+            <li key={t.id} className="grid aspect-[9/16] place-items-center bg-surface-2">
               <ProgressRing
                 value={t.size ? t.loaded / t.size : undefined}
                 label={`Uploading ${t.name}`}
@@ -395,8 +410,8 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
                   aria-label={`${n !== -1 ? 'Deselect' : 'Select'} ${a.name}`}
                   onClick={() => toggle(a.id)}
                   className={cn(
-                    'relative block aspect-[9/16] w-full overflow-hidden rounded-xl bg-surface-2',
-                    n !== -1 && 'ring-3 ring-accent',
+                    'relative block aspect-[9/16] w-full overflow-hidden bg-surface-2',
+                    n !== -1 && 'outline-3 -outline-offset-3 outline-fg',
                   )}
                 >
                   <img

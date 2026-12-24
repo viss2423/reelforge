@@ -314,7 +314,7 @@ function PlaceholderLane({ row }: { row: Extract<Row, { type: 'placeholder' }> }
         if (tool) activateTool(tool, editorStore)
       }}
       className={cn(
-        'pointer-events-auto absolute flex items-center gap-2 rounded-md bg-surface-2 pr-3 pl-4 text-xs font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg lg:pl-6',
+        'pointer-events-auto absolute flex items-center gap-2 border-t border-line pr-3 pl-4 text-small text-muted transition-colors duration-100 hover:text-fg lg:pl-6',
         row.half === 'right' ? 'left-[calc(50%+2px)]' : 'left-1',
         row.half === 'left' ? 'right-[calc(50%+2px)]' : 'right-1',
       )}
@@ -335,10 +335,7 @@ function AddToMain({ top, height }: { top: number; height: number }) {
   const size = Math.min(32, height - 8)
   return (
     <div className="absolute right-0 flex items-center pr-2 pl-2" style={{ top, height }}>
-      <div
-        aria-hidden
-        className="absolute inset-y-0 right-0 left-0 border-l border-line bg-surface"
-      />
+      <div aria-hidden className="absolute inset-y-0 right-0 left-0 bg-surface" />
       <button
         type="button"
         data-tl-ignore
