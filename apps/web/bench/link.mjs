@@ -74,8 +74,14 @@ const watch = () => {
       // Not a glyph sheet or a lookup table: something with a picture's size.
       const w = src?.displayWidth ?? src?.videoWidth ?? src?.width ?? 0
       if (w > 64 && !ArrayBuffer.isView(src)) {
-        at('still')
-        if (src instanceof HTMLVideoElement || 'displayWidth' in src) at('frame')
+        const kind = src instanceof HTMLVideoElement || 'displayWidth' in src ? 'frame' : 'still'
+        // On the screen once the GPU is through with it (its first picture compiles shaders).
+        if (!seen[kind])
+          requestAnimationFrame(() => {
+            this.readPixels(0, 0, 1, 1, this.RGBA, this.UNSIGNED_BYTE, new Uint8Array(4))
+            at(kind)
+            at('still')
+          })
       }
       return real.apply(this, args)
     }
