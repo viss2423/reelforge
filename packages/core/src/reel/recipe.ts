@@ -207,7 +207,11 @@ export function recipeTemplate(r: TrendRecipe, count: number): TemplatePreset {
   return {
     id: r.id,
     name: r.name,
-    tags: ['trend', ...r.platforms],
+    tags: [
+      'trend',
+      ...r.platforms,
+      ...(r.pacing.some((p) => p.techniques.includes('loop')) ? ['loop'] : []),
+    ],
     trendScore: Math.round(50 + 50 * Math.max(0, r.rising)),
     description: '',
     fps: 30,

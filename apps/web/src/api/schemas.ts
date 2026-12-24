@@ -299,6 +299,8 @@ export const Trends = z.looseObject({
   rising: z.array(TrendSignalWire.extend({ kind: z.string() })).optional(),
   /** Attribution the sources' terms ask for (kworb, GetSongBPM backlink…). */
   credits: z.array(z.looseObject({ label: z.string(), url: z.string() })).optional(),
+  /** Formats going round as data to cut with (`readRecipes` checks each). */
+  recipes: z.array(z.unknown()).optional(),
   topics: z.array(TrendSignalWire),
   hashtags: z.array(z.string()),
   formats: z.array(TrendSignalWire),
