@@ -225,8 +225,8 @@ const assetMap = (assets: readonly Asset[]): Record<string, Asset> => {
 }
 
 /** The reel itself, whatever the order of its keys; not when or how often it was saved. */
-const contentOf = ({ revision: _, updatedAt: __, ...reel }: Project): string =>
-  JSON.stringify(reel, (_key, v: unknown) =>
+const contentOf = (p: Project): string =>
+  JSON.stringify({ ...p, revision: 0, updatedAt: '' }, (_key, v: unknown) =>
     v !== null && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => (a < b ? -1 : 1)))
       : v,
