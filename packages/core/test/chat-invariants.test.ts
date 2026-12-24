@@ -60,6 +60,7 @@ import {
   type MediaClip,
   type Project,
 } from '../src/index.ts'
+import { areaOf, overlapArea } from '../src/ops/textfit.ts'
 import { asset, captionStyle, project, words } from './helpers.ts'
 
 const SEC = 1_000_000
@@ -290,10 +291,27 @@ const turns: fc.Arbitrary<Turn>[] = [
   }),
 ]
 
-/** Every way the reel can be broken by a chat turn; empty when sound. */
-const problems = (p: Project, assets: Readonly<Record<string, Asset>>): string[] => {
+/** Half a second each (or all a shorter text has) is more than the reel is long. */
+const tooShortForItsTexts = (p: Project): boolean =>
+  textSpans(p).reduce((n, s) => n + Math.min(s.clip.duration, 500_000), 0) > reelLength(p)
+
+/**
+ * Every way the reel can be broken by a chat turn; empty when sound. Texts share the screen
+ * only on a reel too short to show them in turn, at different heights: no text is dropped for
+ * that. `together` remembers those pairs, as the reel may get longer again later.
+ */
+const problems = (
+  p: Project,
+  assets: Readonly<Record<string, Asset>>,
+  together = new Set<string>(),
+): string[] => {
   const out = validateProject(p, assets).map((i) => `${i.code}: ${i.message}`)
-  for (const [a, b] of textOverlaps(p)) out.push(`texts “${a.text}” and “${b.text}” overlap`)
+  for (const [a, b] of textOverlaps(p)) {
+    const pair = [a.id, b.id].toSorted((x, y) => x.localeCompare(y)).join()
+    if (together.has(pair)) continue
+    if (tooShortForItsTexts(p) && overlapArea(areaOf(a), areaOf(b)) === 0) together.add(pair)
+    else out.push(`texts “${a.text}” and “${b.text}” overlap`)
+  }
   const end = reelLength(p)
   const hasMain = mainTrackLayout(p).length > 0
   for (const t of p.tracks) {
@@ -362,10 +380,11 @@ describe('chat turns keep the reel sound', () => {
         (clips, seq) => {
           const w = world(clips)
           let state = w.p
+          const together = new Set<string>()
           expect(problems(state, w.assets)).toEqual([])
           for (const [i, t] of seq.entries()) {
             state = turn(state, w, t)
-            expect(problems(state, w.assets), `after turn ${i + 1}`).toEqual([])
+            expect(problems(state, w.assets, together), `after turn ${i + 1}`).toEqual([])
           }
         },
       ),
