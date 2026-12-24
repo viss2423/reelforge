@@ -375,8 +375,9 @@ export function headAt(
   if (sum <= 0) return undefined
   const x = near.reduce((n, c) => n + c.x * (c.face - mean), 0) / sum
   const gain = cuts[top]!.face - shown.face >= HEAD_GAIN
-  // The same cut wins, but the face is well to one side of it.
-  return gain || (shown === cuts[top] && Math.abs(x - now) > 0.05) ? x : undefined
+  // The same cut wins, but the face is well to one side of it; or a big face is in several.
+  const off = Math.abs(x - now)
+  return gain || off > 0.1 || (shown === cuts[top] && off > 0.05) ? x : undefined
 }
 
 /** Half of a head at the end of an animal. */
@@ -392,6 +393,12 @@ export function facingHead(
 ): AssetSubject {
   const head = headAt(cuts, subject.fx)
   if (head === undefined) return subject
+  // The outline is of one of them; the face may be another's.
+  if (subject.labels?.some((l) => /^\d/.test(l))) {
+    const x = Math.max(0, Math.min(subject.x, head - 0.1))
+    const right = Math.min(1, Math.max(subject.x + subject.w, head + 0.1))
+    return { ...subject, x: r3(x), w: r3(right - x), fx: r3(head) }
+  }
   const half = Math.min(HALF_HEAD, subject.w / 2)
   const fx = Math.max(subject.x + half, Math.min(subject.x + subject.w - half, head))
   return { ...subject, fx: r3(fx) }
