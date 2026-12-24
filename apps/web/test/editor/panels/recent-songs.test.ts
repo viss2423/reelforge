@@ -1,7 +1,12 @@
 /** Reels in a row get different songs; an old one is better than none. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/index.ts'
-import { httpMusic, recentSongs } from '@/editor/panels/ai/autoedit/ports.ts'
+import {
+  httpMusic,
+  recentIdeas,
+  recentSongs,
+  rememberIdea,
+} from '@/editor/panels/ai/autoedit/ports.ts'
 
 const library = ['a', 'b', 'c'].map((id) => ({ id, title: id }))
 
@@ -47,5 +52,18 @@ describe('songs for the next reel', () => {
       ),
     ).toEqual(['c'])
     expect(asked).toEqual([{ exclude: ['a'], avoid: ['b'] }])
+  })
+})
+
+describe('ideas for the next reel', () => {
+  it('knows the last ones, one for each reel, whatever it tried on the way', () => {
+    rememberIdea('one', 'chapters')
+    rememberIdea('two', 'pulse')
+    rememberIdea('two', 'closer')
+    expect(recentIdeas()).toEqual(['closer', 'chapters'])
+    for (const reel of ['three', 'four']) rememberIdea(reel, 'match')
+    expect(recentIdeas()).toEqual(['match', 'match', 'closer'])
+    localStorage.setItem('rf.recentIdeas', '[["five","story"],7]')
+    expect(recentIdeas()).toEqual([])
   })
 })

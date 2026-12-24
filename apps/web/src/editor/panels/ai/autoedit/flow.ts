@@ -67,7 +67,13 @@ import {
   type HighlightMoment,
   type Highlights,
 } from '../results.ts'
-import type { MusicPort, MusicTrack, TrendingSound, TrendsPort } from './ports.ts'
+import {
+  recentIdeas,
+  type MusicPort,
+  type MusicTrack,
+  type TrendingSound,
+  type TrendsPort,
+} from './ports.ts'
 import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
 import {
   chooseCut,
@@ -890,6 +896,7 @@ export const planAutoEdit = async (
         target,
         style: vibe.id,
         seed,
+        recent: recentIdeas(),
         ...(words ? { words } : {}),
       })
     // They are English: nobody who writes in another language gets one.

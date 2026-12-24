@@ -62,7 +62,16 @@ import { musicEndFade } from './musicgrid.ts'
 import { scaleClipContent, subClip } from './slice.ts'
 import { areasIn, clearSpot, moveTo, ownLayers } from './clear.ts'
 import { normalizeMainTrack } from './main.ts'
-import { AUTO_TEXT_PREFIX, isGenerated, isUntouchedTemplateText, newRun, origin } from './origin.ts'
+import {
+  AUTO_TEXT_PREFIX,
+  isGenerated,
+  isRestyled,
+  isUntouchedTemplateText,
+  newRun,
+  origin,
+  reoriginate,
+  signLook,
+} from './origin.ts'
 import {
   assertUnlocked,
   findClip,
@@ -91,8 +100,8 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
-import { clearTechniques } from '../reel/layers.ts'
-import { applySignature, type Signature } from '../reel/signatures.ts'
+import { clearTechniques, FORM_TEXT } from '../reel/layers.ts'
+import { applySignature, type Signature, type SignatureRun } from '../reel/signatures.ts'
 import { applyTechniques } from '../reel/techniques.ts'
 
 export interface AutoEditMoment {
@@ -694,6 +703,16 @@ export function assembleAutoEdit(
 
   // 8. Text: hook over the opening (unless the creator has a text there), lines, ending. What the
   // previous run generated goes; the creator's own texts stay, kept to the new length.
+  // A title of its own that was restyled by hand is the creator's from then on.
+  const titles = textSpans(p)
+    .map((s) => s.clip)
+    .filter((c) => c.start < HOOK_WINDOW && isGenerated(c, 'autoedit'))
+  if (titles.some(isRestyled))
+    for (const c of titles) {
+      delete c.name
+      if (titles.length > 1) delete c.origin
+      else reoriginate(c, 'chat')
+    }
   removeTexts(p, (c) => isGenerated(c, 'autoedit'))
   const fromTemplate = new Set(
     textSpans(p).flatMap((s) => (isUntouchedTemplateText(s.clip) ? [s.clip.id] : [])),
@@ -704,6 +723,7 @@ export function assembleAutoEdit(
   const own = ownLayers(p, assets)
   let hookText = false
   let lines = 0
+  let title: SignatureRun['title']
   const h = plan.hookText
   const hooks = (creative?.hooks ?? []).map((s) => s.trim()).filter(Boolean)
   // A title the creator asked for in the chat keeps its words (Auto edit only places it).
@@ -869,7 +889,13 @@ export function assembleAutoEdit(
         ),
       ),
     )
-    const set = style ? typeset(hookLine, 'hook') : { text: hookLine, style: h?.style ?? {} }
+    // How the creator set it is how it stays.
+    const kept = asked && isRestyled(asked.clip) ? clone(asked.clip) : undefined
+    const set = kept
+      ? { text: kept.text, style: kept.style }
+      : style
+        ? typeset(hookLine, 'hook')
+        : { text: hookLine, style: h?.style ?? {} }
     const clip = placeHookText(p, {
       at: 0,
       duration,
@@ -878,7 +904,7 @@ export function assembleAutoEdit(
       ...(h?.presetRef !== undefined ? { presetRef: h.presetRef } : {}),
     })
     clip.name = `${AUTO_TEXT_PREFIX} · hook`
-    clip.origin = asked ? origin('chat') : clone(generated)
+    clip.origin = kept?.origin ?? (asked ? origin('chat') : clone(generated))
     if (asked) delete clip.name
     // Legacy: the upper third (captions sit lower, faces usually in the middle). Creative:
     // the style's height, moved off the subject of the opening shot.
@@ -887,11 +913,23 @@ export function assembleAutoEdit(
         ? Math.min(style.text.hookY, SPEECH_END_Y)
         : style.text.hookY
       : HOOK_Y
-    clip.transform.y.value = y
-    // A title that was asked for stays all the same.
-    hookText = placeY(clip, y, asked ? clip.duration : HOOK_MIN) !== undefined || !!asked
-    if (hookText) animate(clip)
-    else removeTexts(p, (c) => c.id === clip.id)
+    if (kept) {
+      clip.transform = kept.transform
+      if (kept.presetRef !== undefined) clip.presetRef = kept.presetRef
+      for (const k of ['animationIn', 'animationOut', 'animationLoop'] as const)
+        if (kept[k]) clip[k] = kept[k]
+      if (kept.behindSubject) clip.behindSubject = true
+      hookText = true
+    } else {
+      clip.transform.y.value = y
+      // A title that was asked for stays all the same.
+      hookText = placeY(clip, y, asked ? clip.duration : HOOK_MIN) !== undefined || !!asked
+      if (hookText) animate(clip)
+      else removeTexts(p, (c) => c.id === clip.id)
+    }
+    if (hookText) title = { id: clip.id, set: !!kept, asked: !!asked || !h?.onOpening }
+  } else if (first && !first.clip.origin && first.start < HOOK_WINDOW) {
+    title = { id: first.clip.id, set: true, asked: true }
   }
   if (creative && style && rng && grid) {
     lines = placeLines(p, {
@@ -924,7 +962,7 @@ export function assembleAutoEdit(
           beats: grid.times,
           beat: grid.beat,
           origin: generated,
-          ownTitle: !!plan.hookText?.onOpening,
+          title,
         })
       : undefined
     applyTechniques(p, {
@@ -940,6 +978,11 @@ export function assembleAutoEdit(
       except: formed,
     })
   }
+  // A look that differs from this one later is the creator's.
+  for (const { clip } of textSpans(p))
+    if (clip.origin && clip.origin.by !== 'template' && !(title?.set && title.id === clip.id))
+      if (clip.origin.run === run || clip.id === title?.id || clip.name === FORM_TEXT)
+        signLook(clip)
   return {
     clips: main.clips.length,
     duration: projectDuration(p),
