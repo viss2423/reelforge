@@ -1110,8 +1110,8 @@ export interface TechniqueRun {
 }
 
 /**
- * Kept for whoever names it, never chosen freely: strips of a shot off its subject show nothing,
- * and somebody standing in the picture before is a sticker, not a cut.
+ * Kept for whoever names them, never chosen freely: strips of a shot off its subject show nothing,
+ * and somebody seated or cut off by the frame floats when they step into another picture.
  */
 const ONLY_NAMED: ReadonlySet<string> = new Set(['strips', 'step-in'])
 

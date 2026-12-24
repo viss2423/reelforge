@@ -201,7 +201,7 @@ export function Transport({
     />
   )
   // Available stage width can be much smaller than the viewport on a three-pane tablet.
-  const pop = stepper ? '@max-[530px]/stage:bg-surface-2' : '@max-[530px]/stage:hidden'
+  const pop = stepper ? '@max-[430px]/stage:bg-surface-2' : '@max-[430px]/stage:hidden'
   return (
     <div
       className={cn(
