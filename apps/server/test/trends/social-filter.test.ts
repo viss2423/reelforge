@@ -61,8 +61,8 @@ describe('social-only sources', () => {
   it('registers only the supported social sources and sound charts', () => {
     const ids = ALL_SOURCES.map((s) => s.id)
     expect(ids).toEqual([
-      'instagram-roundup',
-      'tiktok-roundup',
+      'newengen-instagram-roundup',
+      'newengen-tiktok-roundup',
       'instagram',
       'x-api',
       'kworb',
@@ -73,11 +73,10 @@ describe('social-only sources', () => {
     // On by default without keys: the two roundups and the music charts (sounds only).
     const onByDefault = ALL_SOURCES.filter((s) => !s.optIn && !s.disabledReason({ keys: {} }))
     expect(onByDefault.map((s) => s.id)).toEqual([
-      'instagram-roundup',
-      'tiktok-roundup',
+      'newengen-instagram-roundup',
+      'newengen-tiktok-roundup',
       'kworb',
       'apple-music',
-      'deezer',
     ])
   })
 

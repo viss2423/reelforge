@@ -41,6 +41,7 @@ import type { LlmPort } from './llm-port.ts'
 import { reelFirst } from './platform-mix.ts'
 import { bestMatches } from './rank.ts'
 import type { TrendSignal } from './types.ts'
+import { platformsOf } from './sources/platforms.ts'
 
 /** Where a generated item came from (shown as "from <trend>" in the UI). */
 export interface Origin {
@@ -223,7 +224,7 @@ export function socialTemplates(
     if (
       topic.kind !== 'topic' ||
       !topic.context ||
-      !topic.sources.some((id) => id === 'instagram-roundup' || id === 'tiktok-roundup')
+      !topic.sources.some((id) => id.endsWith('-roundup'))
     )
       continue
     const cue = normalize(topic.text + ' ' + topic.context)
@@ -243,7 +244,7 @@ export function socialTemplates(
       ...new Set([
         ...formats.map(slugify),
         ...(cut ? [cut.tag, ...cut.tags] : match!.item.tags.filter((tag) => tag !== 'new')),
-        ...topic.sources.filter((s) => s.endsWith('-roundup')).map((s) => s.split('-')[0]!),
+        ...platformsOf(topic.sources.filter((s) => s.endsWith('-roundup'))),
       ]),
     ]
     out.push({
