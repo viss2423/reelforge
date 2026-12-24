@@ -13,7 +13,14 @@ import {
   sec,
   validateProject,
 } from '@reelforge/core'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  chatStore,
+  resetChatForTests,
+  sendChat,
+  undoTurn,
+  type ChatDeps,
+} from '@/editor/chat/chat.ts'
 import type { AutoEditDeps } from '@/editor/panels/ai/autoedit/flow.ts'
 import {
   autoEditSessions,
@@ -145,4 +152,68 @@ it.each<[string, () => void | Promise<void>]>([
   store.getState().undo()
   expect(project()).toEqual(before)
   expect(store.getState().history.canUndo).toBe(false)
+})
+
+describe('“Try another” after a chat change was taken back', () => {
+  const chat = (): ChatDeps => ({
+    store,
+    jobs: { api: {} as never, events: {} as never },
+    host: {
+      load: async () => [],
+      append: async () => undefined,
+      patch: async () => undefined,
+    },
+    music: deps.music!,
+  })
+  const say = async (text: string): Promise<string> => {
+    await sendChat(text, { llm: false }, chat())
+    return chatStore.getState().messages.at(-1)!.id
+  }
+  const onTop = () => store.getState().history.undoLabel === 'Auto edit'
+  beforeEach(() => resetChatForTests())
+
+  it.each<[string, () => Promise<void>]>([
+    ['its Undo button', async () => undoTurn(await say('brighter'), chat())],
+    [
+      '“undo” in the chat',
+      async () => {
+        await say('brighter')
+        await say('undo')
+      },
+    ],
+    [
+      'two turns, the first one first',
+      async () => {
+        const first = await say('brighter')
+        const second = await say('make it 1:1')
+        undoTurn(first, chat())
+        expect(onTop()).toBe(false)
+        undoTurn(second, chat())
+      },
+    ],
+  ])('is there again: %s', async (_name, takeBack) => {
+    const before = project()
+    await auto()
+    const edited = project()
+    await takeBack()
+    expect(project().tracks).toEqual(edited.tracks)
+    expect(onTop()).toBe(true)
+    expect(tryAnother(store)).toBe(true)
+    // Still one step, over the reel as it was before the Auto edit.
+    store.getState().undo()
+    expect(project()).toEqual(before)
+    expect(store.getState().history.canUndo).toBe(false)
+  })
+
+  it('stays away while another edit is on top', async () => {
+    await auto()
+    const turn = await say('brighter')
+    store.getState().dispatch('Rename', (d) => {
+      d.name = 'Mine'
+    })
+    undoTurn(turn, chat())
+    expect(onTop()).toBe(false)
+    expect(tryAnother(store)).toBe(false)
+    expect(project().name).toBe('Mine')
+  })
 })

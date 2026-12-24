@@ -1718,15 +1718,16 @@ const fits = (p: Project, turn: ChatMessage): boolean =>
   )
 
 /**
- * Reverts turns (newest first) as one new undo step and marks them undone. Throws when the
- * reel changed since in a way the patches no longer fit.
+ * Reverts turns (newest first) and marks them undone: back in the history when nothing else was
+ * changed since (what came before the chat, an Auto edit, is the last step again), else as one
+ * new undo step. Throws when the reel changed since in a way the patches no longer fit.
  */
 const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
   const store = deps.store
   const label =
     turns.length === 1 ? `Undo ${turns[0]!.label ?? 'chat change'}` : 'Undo chat changes'
-  store.getState().dispatch(label.slice(0, 60), (d) => {
-    let next = d as Project
+  const without = (from: Project): Project => {
+    let next = from
     for (const turn of turns.toReversed()) {
       if (!fits(next, turn))
         throw new OpError(
@@ -1735,13 +1736,19 @@ const revertTurns = (turns: readonly ChatMessage[], deps: ChatDeps): void => {
         )
       next = applyPatches(next, turn.undo as Patch[])
     }
-    if (next !== d) Object.assign(d, next)
-    if (validateProject(d as Project).length)
-      throw new OpError(
-        'cannot_undo',
-        'The reel changed too much since; use Undo in the top bar instead',
-      )
-  })
+    return next
+  }
+  const { project: shown, undoTo, dispatch } = store.getState()
+  if (!shown || !undoTo(without(shown)))
+    dispatch(label.slice(0, 60), (d) => {
+      const next = without(d as Project)
+      if (next !== d) Object.assign(d, next)
+      if (validateProject(d as Project).length)
+        throw new OpError(
+          'cannot_undo',
+          'The reel changed too much since; use Undo in the top bar instead',
+        )
+    })
   const projectId = store.getState().project?.id ?? ''
   for (const t of turns) {
     replace({ ...t, undone: true })
