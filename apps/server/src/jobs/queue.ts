@@ -352,6 +352,8 @@ export class JobQueue {
 
   #pump(): void {
     if (!this.#started || this.#stopped) return
+    const waitedFor = this.#waitedFor()
+    if (waitedFor) this.#hush(waitedFor)
     for (const c of CLASSES) {
       const list = this.#pending.get(c)!
       // Media preparation and exports run in different pools from the LLM,
@@ -376,12 +378,33 @@ export class JobQueue {
           ? list.findIndex(
               (e) => !e.def.yieldDuringMedia || !e.def.preemptible || e.priority <= prep.priority,
             )
-          : 0
+          : list.findIndex((e) => !e.def.quiet || !(waitedFor || this.#quietRunning()))
         if (i === -1) break
         this.#run(list.splice(i, 1)[0]!)
       }
-      if (list.length > 0) this.#preemptFor(list[0]!)
+      const next = list.find((e) => !e.def.quiet)
+      if (next) this.#preemptFor(next)
     }
+  }
+
+  /** A job somebody waits for, of any class. */
+  #waitedFor(): Entry | undefined {
+    for (const r of this.#running.values()) if (!r.entry.def.preemptible) return r.entry
+    for (const list of this.#pending.values()) {
+      const e = list.find((p) => !p.def.preemptible)
+      if (e) return e
+    }
+    return undefined
+  }
+
+  #quietRunning(): boolean {
+    return [...this.#running.values()].some((r) => r.entry.def.quiet)
+  }
+
+  /** Stops the quiet job: it runs again when the machine is free. */
+  #hush(waiting: Entry): void {
+    for (const r of this.#running.values())
+      if (r.entry.def.quiet && !r.preempted && !r.shutdown) this.#pause(r, waiting)
   }
 
   /** Asks the least urgent preemptible job of the class to yield to `waiting`, if any. */
@@ -394,7 +417,10 @@ export class JobQueue {
       if (r.preempted || r.shutdown || e.priority <= waiting.priority) continue
       if (!victim || e.priority > victim.entry.priority) victim = r
     }
-    if (!victim) return
+    if (victim) this.#pause(victim, waiting)
+  }
+
+  #pause(victim: Running, waiting: Entry): void {
     victim.preempted = true
     this.#deps.log.info(
       { job: victim.entry.job.id, kind: victim.entry.job.kind, for: waiting.job.kind },

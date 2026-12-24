@@ -10,7 +10,7 @@
  *
  * Segment ids are dense integers in timeline order, which is what the LLM sees.
  */
-import { isFillerWord, isKeyword, type Us, type Word } from '@reelforge/core'
+import { isFillerWord, isKeyword, type FilmRead, type Us, type Word } from '@reelforge/core'
 
 export interface VisualStats {
   /** Mean luma 0..1. */
@@ -33,6 +33,8 @@ export interface SourceInput {
   /** Shot cuts in source time. */
   scenes?: readonly Us[]
   blackRanges?: readonly { start: Us; end: Us }[]
+  /** The stretches worth showing, when the host has looked through the video. */
+  film?: FilmRead
   /** Visual stats sampled along the source (`t` in source µs). */
   visual?: ReadonlyArray<{ t: Us } & VisualStats>
 }
@@ -286,6 +288,65 @@ const visualSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
   return out
 }
 
+/** What is between the stretches is steady and sharp too, but there was better. */
+const SPARE_WORTH = 0.55
+
+/**
+ * The stretches the host chose when it looked through the video: they start and end where a
+ * movement does. The rest of the recording is offered for less, so that a long reel can still
+ * be filled; its shaken and blurred moments are not. Empty when there are no stretches here.
+ */
+const filmSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
+  const chosen: { start: Us; end: Us; take: number; score: number; about: string }[] = []
+  for (const p of s.film?.parts ?? []) {
+    // A cut the shot detector found is a cut, also inside a stretch: its longest side stays.
+    const inside = (s.scenes ?? []).filter((t) => t > p.start && t < p.end)
+    const edges = [p.start, ...inside, p.end].map((t) => Math.min(s.end, Math.max(s.start, t)))
+    let [start, end] = [0, 0]
+    for (let i = 0; i + 1 < edges.length; i++)
+      if (edges[i + 1]! - edges[i]! > end - start) [start, end] = [edges[i]!, edges[i + 1]!]
+    if (end - start < MIN_SEGMENT) continue
+    const { take, score, read } = p
+    chosen.push({ start, end, take, score, about: read.subjects.slice(0, 3).join(', ') })
+  }
+  if (!chosen.length) return []
+  const taken = [...chosen, ...(s.film?.bad ?? []), ...(s.blackRanges ?? [])]
+  const rest = visualSegments({
+    ...s,
+    blackRanges: taken
+      .toSorted((a, b) => a.start - b.start)
+      .map(({ start, end }) => ({ start, end })),
+  }).filter((r) => r.end - r.start >= 2 * MIN_SEGMENT)
+  /** Where the camera take a moment is in begins, as far as it is shown. */
+  const takeOf = (t: Us): Us => {
+    const { take } = chosen.findLast((o) => o.start <= t) ?? chosen[0]!
+    return chosen.find((o) => o.take === take)!.start
+  }
+  const out = chosen.map((p, i): Omit<Segment, 'id'> => {
+    const v = visualOver(s.visual, p.start, p.end)
+    return {
+      assetId: s.assetId,
+      kind: 'visual',
+      // Every take of every recording gets its turn before one is seen again.
+      shotStart: takeOf(p.start),
+      start: p.start,
+      end: p.end,
+      text: `[no speech · part ${i + 1}${p.about ? ` · ${p.about}` : ''} · ${describeVisual(v)}]`,
+      score: p.score,
+      ...(v ? { visual: v } : {}),
+    }
+  })
+  const low = Math.min(...chosen.map((p) => p.score))
+  return [
+    ...out,
+    ...rest.map(({ shotStart: _, ...r }) => ({
+      ...r,
+      shotStart: takeOf(r.start),
+      score: SPARE_WORTH * Math.min(low, r.score),
+    })),
+  ].toSorted((a, b) => a.start - b.start)
+}
+
 /** All candidate segments of all sources, ids in timeline order. */
 export const buildSegments = (sources: readonly SourceInput[]): Segment[] => {
   const all: Omit<Segment, 'id'>[] = []
@@ -302,7 +363,10 @@ export const buildSegments = (sources: readonly SourceInput[]): Segment[] => {
         ...(v ? { visual: v } : {}),
       })
     } else if (isSpeechSource(s)) all.push(...speechSegments(s))
-    else all.push(...visualSegments(s))
+    else {
+      const chosen = filmSegments(s)
+      all.push(...(chosen.length ? chosen : visualSegments(s)))
+    }
   }
   return all.map((seg, id) => ({ id, ...seg }))
 }

@@ -202,15 +202,17 @@ export const heuristicRanking = (segs: readonly Segment[]): Ranking => {
 
 /* ------------------------------------------------------------------ fitting */
 
-/** Longest hook (speech is cut at a word end; visuals are trimmed). */
-const HOOK_MAX_SPEECH: Us = 5_000_000
+/** Longest hook without words. */
 const HOOK_MAX_VISUAL: Us = 2_000_000
 
 /** Model picks shorter than this share of the target get topped up with heuristic picks. */
 const FILL_BELOW = 0.6
 const FILL_MIN_SCORE = 0.35
 
-/** Shortens a segment to at most `max`, at a word end for speech. */
+/**
+ * Shortens a segment to at most `max`, at a word end for speech. Only for a sentence longer than
+ * the whole reel: any other is said to its end or left out.
+ */
 export const trimSegment = (s: Segment, max: Us): { start: Us; end: Us } => {
   if (len(s) <= max) return { start: s.start, end: s.end }
   if (s.kind === 'speech' && s.wordEnds?.length) {
@@ -234,12 +236,12 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
   const byId = new Map(segs.map((s) => [s.id, s]))
   const hookSeg = byId.get(rank.hook.id)
   if (!hookSeg) return []
+  const slack = Math.max(1_000_000, o.target * 0.08)
   const hookRange = trimSegment(
     hookSeg,
-    Math.min(
-      o.maxMoment ?? Infinity,
-      hookSeg.kind === 'speech' ? HOOK_MAX_SPEECH : HOOK_MAX_VISUAL,
-    ),
+    hookSeg.kind === 'speech'
+      ? o.target + slack
+      : Math.min(o.maxMoment ?? Infinity, HOOK_MAX_VISUAL),
   )
   const out: Moment[] = [
     {
@@ -254,7 +256,6 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
   ]
   let total = hookRange.end - hookRange.start
   const sampled = segs.some((s) => s.sample)
-  const slack = Math.max(1_000_000, o.target * 0.08)
   const reasons = new Map(rank.moments.map((m) => [m.id, m]))
   // Ranked picks first; the heuristic's best (never weak segments the model left out) only
   // tops up a reel the model left far too short.
@@ -272,17 +273,24 @@ export const fitToTarget = (segs: readonly Segment[], rank: Ranking, o: FitOptio
       : []
   const order = [...rankedIds, ...topUp]
   const chosen: Array<{ seg: Segment; range: { start: Us; end: Us } }> = []
-  for (const id of order) {
+  /** A quick cut of somebody talking is one of short sentences, not of halves. */
+  const long = (s: Segment): boolean =>
+    s.kind === 'speech' && o.maxMoment !== undefined && len(s) > o.maxMoment
+  const quickFirst = order.toSorted((a, b) => {
+    const [x, y] = [byId.get(a), byId.get(b)]
+    return Number(!!x && long(x)) - Number(!!y && long(y))
+  })
+  for (const id of quickFirst) {
     if (id === hookSeg.id) continue
     const seg = byId.get(id)
     if (!seg) continue
     if (total >= o.target - (sampled ? 0 : 500_000)) break
-    const range = trimSegment(seg, o.maxMoment ?? Infinity)
+    const range = trimSegment(seg, seg.kind === 'speech' ? Infinity : (o.maxMoment ?? Infinity))
     const d = range.end - range.start
     if (total + d > o.target + slack) {
-      // A long sentence that does not fit: try it shortened at a word boundary.
+      // A sentence that does not fit leaves its place to one that does.
       const room = o.target + slack - total
-      if (room < 1_200_000 || seg.kind === 'image') continue
+      if (room < 1_200_000 || seg.kind !== 'visual') continue
       const cut = trimSegment(seg, room)
       if (cut.end - cut.start < 1_000_000) continue
       chosen.push({ seg, range: cut })
