@@ -151,6 +151,18 @@ const WINDOWS = [
   { name: 'safari tab', height: 760, top: 0, bottom: 34 },
 ]
 
+/** Gives the page that window, with the phone's own safe areas. */
+const inWindow = async (page: Page, w: (typeof WINDOWS)[number]) => {
+  await page.setViewportSize({ width: 440, height: w.height })
+  await page.addInitScript(({ top, bottom }) => {
+    const style = document.createElement('style')
+    style.textContent = `:root{--rf-safe-top:${top}px;--rf-safe-bottom:${bottom}px}`
+    const add = () => document.head.append(style)
+    if (document.head) add()
+    else addEventListener('DOMContentLoaded', add)
+  }, w)
+}
+
 /** Everything that breaks a layout rule: cut labels, small targets, things under the bars. */
 const problems = (page: Page, safe: { top: number; bottom: number }) =>
   page.evaluate(
@@ -230,14 +242,7 @@ for (const w of WINDOWS)
   test(`the picture leads and nothing is cut, covered or cramped: ${w.name}`, async ({
     pairedPage: page,
   }) => {
-    await page.setViewportSize({ width: 440, height: w.height })
-    await page.addInitScript(({ top, bottom }) => {
-      const style = document.createElement('style')
-      style.textContent = `:root{--rf-safe-top:${top}px;--rf-safe-bottom:${bottom}px}`
-      const add = () => document.head.append(style)
-      if (document.head) add()
-      else addEventListener('DOMContentLoaded', add)
-    }, w)
+    await inWindow(page, w)
     /** Width of the picture as a share of the screen. */
     const share = async () => (await page.getByTestId('preview-canvas').boundingBox())!.width / 440
     const check = async (least: number) => {
@@ -319,4 +324,100 @@ test('Edit my reel uses the length and style chosen in the tray', async ({ paire
     )
     .toBe(10_000_000)
   await expect(page.getByTestId('autoedit-style')).toHaveText('Cinematic')
+})
+
+for (const w of WINDOWS)
+  test(`Home starts with the reels, the main actions in thumb reach: ${w.name}`, async ({
+    pairedPage: page,
+  }) => {
+    await inWindow(page, w)
+    await createProject(page)
+    await page.getByRole('radio', { name: 'AI', exact: true }).click()
+    await addPictures(page, 2)
+    await page.goto('/')
+    const cover = (await page.getByTestId('project-card').first().boundingBox())!
+    expect(cover.y).toBeLessThan(w.height * 0.25)
+    expect(cover.width).toBeGreaterThan(380)
+    // Both actions are in the lowest quarter, and stay there while the page scrolls.
+    const top = async () => (await page.getByTestId('auto-edit').boundingBox())!.y
+    const rest = await top()
+    expect(rest).toBeGreaterThan(w.height * 0.75)
+    await expect.poll(() => problems(page, w)).toEqual([])
+    await page.locator('main').evaluate((m) => (m.scrollTop = m.scrollHeight))
+    expect(await top()).toBe(rest)
+    await expect(page.getByRole('button', { name: 'New project' })).toBeInViewport()
+    for (const path of ['/exports', '/settings']) {
+      await page.goto(path)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await expect.poll(() => problems(page, w)).toEqual([])
+    }
+  })
+
+test('the clock stays readable: a dark strip behind it in the light theme, as an app only', async ({
+  pairedPage: page,
+}) => {
+  const strip = () =>
+    page.evaluate(() => {
+      const s = getComputedStyle(document.documentElement, '::before')
+      return s.content === 'none' ? null : { height: s.height, color: s.backgroundColor }
+    })
+  await inWindow(page, WINDOWS[0]!)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  expect(await strip()).toBeNull()
+
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
+  await page.reload()
+  await expect.poll(strip).toEqual({ height: '56px', color: 'rgb(16, 17, 16)' })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(strip).toBeNull()
+})
+
+test('a device that is not set up gets a row of its own that covers nothing', async ({
+  pairedPage: page,
+}) => {
+  await inWindow(page, WINDOWS[0]!)
+  // The check that runs once after pairing; live updates that never open are a blocking problem.
+  await page.addInitScript(() => localStorage.setItem('rf.checkAfterPair', '1'))
+  await page.routeWebSocket(/\/api\//, (ws) => ws.close())
+  await page.goto('/')
+  const notice = page.getByTestId('notice')
+  await expect(notice).toBeVisible({ timeout: 40_000 })
+  const row = (await notice.boundingBox())!
+  const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!
+  expect(row.y).toBeGreaterThanOrEqual(title.y + title.height)
+  const next = await notice.evaluate((n) => n.nextElementSibling!.getBoundingClientRect().top)
+  expect(next).toBeGreaterThanOrEqual(row.y + row.height)
+  await notice.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(notice).toBeHidden()
+})
+
+test('a finished export shows its first picture in 9:16 and both ways on', async ({
+  pairedPage: page,
+}) => {
+  await inWindow(page, WINDOWS[0]!)
+  await createProject(page)
+  await page.getByRole('radio', { name: 'AI', exact: true }).click()
+  await addPictures(page, 2)
+  await page.getByTestId('export-open').click()
+  await page.getByRole('radio', { name: '720p' }).click()
+  await page.getByTestId('export-start').click()
+  const done = page.getByTestId('export-done')
+  await expect(done).toBeVisible({ timeout: 90_000 })
+  // Seen before the video has loaded: a picture, not a black box.
+  const player = done.locator('video')
+  const poster = await player.evaluate(async (v: HTMLVideoElement) => {
+    const img = new Image()
+    img.src = v.poster
+    await img.decode()
+    return img.naturalWidth
+  })
+  expect(poster).toBeGreaterThan(0)
+  const box = (await player.boundingBox())!
+  expect(box.width / box.height).toBeCloseTo(9 / 16, 1)
+  expect(box.height).toBeGreaterThan(380)
+  await expect(page.getByRole('button', { name: 'New export' })).toBeInViewport()
+  await page.getByTestId('export-back-to-edit').click()
+  await expect(done).toBeHidden()
 })

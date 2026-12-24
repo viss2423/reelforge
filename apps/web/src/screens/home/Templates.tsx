@@ -104,7 +104,7 @@ export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick
           {template.slots.length} clips · {formatDuration(entry.duration)}
         </span>
       </TemplatePoster>
-      <p className="mt-2 truncate text-small font-medium">{template.name}</p>
+      <p className="mt-2 line-clamp-2 text-small font-medium">{template.name}</p>
       {entry.trend && <p className="truncate text-xs text-muted">from “{entry.trend}”</p>}
     </button>
   )

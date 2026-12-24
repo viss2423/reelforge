@@ -6,6 +6,7 @@ import {
   applyTemplate,
   fitMusicToPicture,
   formatTimecode,
+  recutWith,
   type Asset,
   type Project,
 } from '@reelforge/core'
@@ -43,8 +44,9 @@ export const templateMedia = (p: Project, assets: Readonly<Record<string, Asset>
 }
 
 /**
- * Replaces the project's content with `template` filled by `media`, keeping identity
- * (id, name, created date, revision) so sync and history treat it as an edit.
+ * Cuts the reel anew after `template`, filled by `media`. The creator's own texts, stickers
+ * and song stay, and so does the identity (id, name, created date, revision), so sync and
+ * history treat it as an edit.
  */
 export const applyTemplateInPlace = (
   d: Project,
@@ -53,16 +55,14 @@ export const applyTemplateInPlace = (
   manifests: Parameters<typeof applyTemplate>[2]['packs'],
   assets: Readonly<Record<string, Asset>> = {},
 ): void => {
-  // Templates only name a sound, they bring none: the song and any voice-over stay.
-  const sound = d.tracks.filter((t) => t.kind === 'audio' && t.clips.length > 0)
+  // Templates only name a sound, they bring none: the song and any voice-over stay, and so
+  // does what the creator put over the pictures (`recutWith`).
+  const sound = d.tracks.some((t) => t.kind === 'audio' && t.clips.length > 0)
   const next = applyTemplate(entry.template, media, { packs: manifests, name: d.name })
-  d.settings = next.settings
-  d.tracks = sound.length
-    ? [...next.tracks.filter((t) => t.kind !== 'audio' || t.clips.length > 0), ...sound]
-    : next.tracks
+  recutWith(d, next)
   fitMusicToPicture(d, assets)
   // Beat marks belong to the song.
-  if (!sound.length) d.markers = next.markers
+  if (!sound) d.markers = next.markers
   d.templateRef = entry.ref
   // Captions are timeline-timed: the template re-cuts everything, so old words would be
   // out of sync. The template's caption style (if any) replaces them; auto captions re-run

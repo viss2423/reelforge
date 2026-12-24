@@ -1,21 +1,22 @@
 /**
- * Chat edits over several turns never pile up: a new text goes to a free slot or replaces
- * the one it conflicts with, a hook replaces the opening text, and the music and texts
+ * Chat edits over several turns never pile up: a new text goes to a free slot and leaves
+ * the others as they are, a hook replaces the opening text, and the music and texts
  * keep to the picture after a turn changes its length.
  */
-import { sec, type Clip, type ChatMessage, type Project, type TextClip } from '@reelforge/core'
+import { sec, Clip, type ChatMessage, type Project, type TextClip } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   chatStore,
   resetChatForTests,
   sendChat,
   undoTurn,
+  withoutClaims,
   type ChatDeps,
 } from '@/editor/chat/chat.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import type { JobInput } from '@/editor/panels/ai/jobs.ts'
 import { createEditorStore, type EditorStoreApi } from '@/state/editorStore.ts'
-import { makeAsset, makeProject } from '../fixtures.ts'
+import { makeAsset, makeProject, videoClip } from '../fixtures.ts'
 import { audioClip, makeJob, packsFixture, richStore, textClip } from './panels/helpers.ts'
 
 const noMusic: MusicPort = {
@@ -74,7 +75,13 @@ const photoStore = (): EditorStoreApi => {
       {
         id: 'text',
         kind: 'text',
-        clips: [textClip(0, 1_500_000, { id: 'hook', text: 'quiet luxury edit' })],
+        clips: [
+          textClip(0, 1_500_000, {
+            id: 'hook',
+            text: 'quiet luxury edit',
+            origin: { by: 'autoedit' },
+          }),
+        ],
       },
       { id: 'audio', kind: 'audio', clips: [audioClip(0, sec(8))] },
     ],
@@ -179,7 +186,7 @@ const withCaptions = (store: EditorStoreApi, y = 1300) =>
 describe('text by chat', () => {
   const opts = { llm: false, packs: packsFixture() }
 
-  it('a text at the end goes in the free slot; asking again replaces it, never stacks', async () => {
+  it('a text at the end goes in the free slot; another one goes beside it and none is lost', async () => {
     const store = photoStore()
     deps = withStore(store)
     await sendChat('add text "Thanks for watching" at the end', opts, deps)
@@ -192,15 +199,35 @@ describe('text by chat', () => {
     ])
     await sendChat('add text "Follow for more" at the end', opts, deps)
     p = store.getState().project
-    expect(texts(p).map((t) => t.text)).toEqual(['quiet luxury edit', 'Follow for more'])
-    expect(overlapping(p)).toEqual([])
-    expect(p!.tracks.filter((t) => t.kind === 'text')).toHaveLength(1)
+    const all = ['quiet luxury edit', 'Thanks for watching', 'Follow for more']
+    expect(texts(p).map((t) => t.text)).toEqual(all)
+    const [, one, two] = texts(p)
+    expect(Math.abs(one!.transform.y.value - two!.transform.y.value)).toBeGreaterThanOrEqual(300)
     // The same request twice changes nothing more.
     await sendChat('add text "Follow for more" at the end', opts, deps)
-    expect(texts(store.getState().project).map((t) => t.text)).toEqual([
-      'quiet luxury edit',
-      'Follow for more',
-    ])
+    expect(texts(store.getState().project).map((t) => t.text)).toEqual(all)
+  })
+
+  it('an added text never costs one that is there; a change does replace it', async () => {
+    const store = photoStore()
+    deps = withStore(store)
+    const kept = JSON.stringify(texts(store.getState().project)[0])
+    await sendChat('add text "Kept line" at the start', opts, deps)
+    const p = store.getState().project
+    expect(JSON.stringify(texts(p).find((t) => t.id === 'hook'))).toBe(kept)
+    expect(last().changes).toEqual(['Text “Kept line” at the start'])
+    for (const words of ['One', 'Two', 'Three', 'Four'])
+      await sendChat(`add text "${words}"`, opts, deps)
+    expect(
+      texts(store.getState().project)
+        .map((t) => t.text)
+        .toSorted(),
+    ).toEqual(['Four', 'Kept line', 'One', 'Three', 'Two', 'quiet luxury edit'].toSorted())
+    await sendChat('change the text "Kept line" to "New line"', opts, deps)
+    const now = texts(store.getState().project).map((t) => t.text)
+    expect(now).toContain('New line')
+    expect(now).not.toContain('Kept line')
+    expect(now).toHaveLength(6)
   })
 
   it('an end card follows the end when a clip is removed', async () => {
@@ -293,5 +320,136 @@ describe('text by chat', () => {
     expect(last().error).toBe(true)
     expect(last().chips?.length).toBeGreaterThan(0)
     expect(last().chips!.length).toBeLessThanOrEqual(3)
+  })
+})
+
+describe('nothing is lost or claimed', () => {
+  const plan = (p: object) =>
+    fakeJobs({ assistant: { think: '', steps: [], reply: '', cannot: '', ranker: 'llm', ...p } })
+      .jobs
+  const order = (store: EditorStoreApi) =>
+    store
+      .getState()
+      .project!.tracks.find((t) => t.kind === 'main')!
+      .clips.map((c) => c.id)
+
+  it('a hook goes beside a title the creator typed, and replaces only an earlier hook', async () => {
+    const store = photoStore()
+    const hook = (words: string) =>
+      withStore(store, fakeJobs({ copywriter: { hooks: [words] } }).jobs)
+    await sendChat('add a title saying our trip', { llm: false }, withStore(store))
+    await sendChat('add a hook', { llm: true }, hook('wait for it'))
+    expect(
+      texts(store.getState().project)
+        .map((t) => t.text)
+        .toSorted(),
+    ).toEqual(['our trip', 'wait for it'].toSorted())
+    await sendChat('add a hook', { llm: true }, hook('watch this'))
+    expect(
+      texts(store.getState().project)
+        .map((t) => t.text)
+        .toSorted(),
+    ).toEqual(['our trip', 'watch this'].toSorted())
+  })
+
+  it('a plan that drops clips nobody gave up leaves them all, in the order asked', async () => {
+    const store = photoStore()
+    const jobs = plan({
+      steps: [{ do: 'order', clips: [3] }, { do: 'keep', clips: [3, 1] }, { do: 'remove_text' }],
+    })
+    await sendChat(
+      'the third one opens it, whatever after that',
+      { llm: true },
+      withStore(store, jobs),
+    )
+    expect(order(store)).toEqual(['p3', 'p1', 'p2', 'p4'])
+    expect(texts(store.getState().project)).toHaveLength(1)
+  })
+
+  it.each([
+    'dont remove anything, just make it fun',
+    'koi photo mat hatao, thoda fun karo',
+    'never drop a photo',
+  ])('%s: every photo stays, whatever is planned', async (q) => {
+    const store = photoStore()
+    const jobs = plan({ steps: [{ do: 'remove', clips: [3, 4] }, { do: 'remove_text' }] })
+    await sendChat(q, { llm: true }, withStore(store, jobs))
+    expect(order(store)).toEqual(['p1', 'p2', 'p3', 'p4'])
+    expect(texts(store.getState().project)).toHaveLength(1)
+  })
+
+  it('says that nothing changed when the model claims a change it did not plan', async () => {
+    const store = photoStore()
+    const before = store.getState().project
+    const jobs = plan({ reply: "I've made the colours pop and kept the rest." })
+    await sendChat('give the colours some pop maybe', { llm: true }, withStore(store, jobs))
+    expect(store.getState().project).toBe(before)
+    expect(last().text).toMatch(/nothing in the reel has changed/i)
+    expect(last().text).not.toMatch(/pop/)
+    expect(last().changes ?? []).toEqual([])
+  })
+
+  it('does not call the same order a new one', async () => {
+    const store = photoStore()
+    const jobs = plan({ steps: [{ do: 'order', clips: [1, 2, 3, 4] }] })
+    await sendChat('can the clips go in whatever way flows', { llm: true }, withStore(store, jobs))
+    expect(last().text).toMatch(/nothing needed changing/i)
+    expect(last().text).not.toMatch(/new order/i)
+    expect(last().changes ?? []).toEqual([])
+  })
+
+  it('passes answers and advice on as they are', () => {
+    for (const s of [
+      'Your reel is 8 s long with 4 photos.',
+      'Cut the first photo shorter and start on the market.',
+      "I can't add a famous song.",
+    ])
+      expect(withoutClaims(s)).toBe(s)
+    expect(withoutClaims("I can't do that, so I added a sticker instead.")).toBe("I can't do that.")
+    expect(withoutClaims('Done! The music has been swapped. It is 8 s long.')).toBe(
+      'It is 8 s long.',
+    )
+  })
+})
+
+describe('a length alone', () => {
+  it('keeps every shot and the order of a reel with photos and a video', async () => {
+    const store = photoStore()
+    store.getState().upsertAsset(makeAsset({ id: 'vid', duration: sec(20) }))
+    store.getState().dispatch('video', (d) => {
+      const main = d.tracks.find((t) => t.kind === 'main')!
+      main.clips.splice(
+        2,
+        0,
+        videoClip(sec(4), sec(8), {
+          id: 'v1',
+          assetId: 'vid',
+          audio: { volume: 1, muted: false, fadeIn: 0, fadeOut: 0 },
+        } as never),
+      )
+      main.clips.forEach((c, i) => (c.start = i < 3 ? i * sec(2) : sec(8) + (i - 1) * sec(2)))
+      main.clips = main.clips.map((c) => Clip.parse(JSON.parse(JSON.stringify(c))))
+    })
+    const { jobs, kinds } = fakeJobs({})
+    deps = withStore(store, jobs)
+    const order = () =>
+      store
+        .getState()
+        .project!.tracks.find((t) => t.kind === 'main')!
+        .clips.map((c) => c.id)
+    const before = order()
+    await sendChat('make it 10 seconds', { llm: false }, deps)
+    expect(last().error ? last().text : '').toBe('')
+    expect(order()).toEqual(before)
+    expect(mainEnd(store.getState().project)).toBe(sec(10))
+    // Nothing is picked, so nothing is analysed.
+    expect(kinds).toEqual([])
+    // Photos that were as long as each other still are.
+    const photos = store
+      .getState()
+      .project!.tracks.find((t) => t.kind === 'main')!
+      .clips.filter((c) => c.type === 'image')
+      .map((c) => c.duration)
+    expect(Math.max(...photos) - Math.min(...photos)).toBeLessThan(200_000)
   })
 })

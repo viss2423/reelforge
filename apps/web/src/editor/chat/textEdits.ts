@@ -84,28 +84,41 @@ const freeSlot = (d: Project): 'start' | 'end' => {
   return texts.some((c) => c.start + c.duration > tail) ? 'start' : 'end'
 }
 
-/** Adds a text (styled as a title from the packs when new); returns the change line. */
+/** "Change the title to X", "X instead of the old text": a new text takes the old one's place. */
+export const replacesText = (request: string): boolean =>
+  /\b(?:chang\w*|replac\w*|swap\w*|switch\w*|instead|rewrit\w*|reword\w*|renam\w*|updat\w*)\b/i.test(
+    request.replace(/["“][^"”]*["”]/g, ''),
+  )
+
+/**
+ * Adds a text (styled as a title from the packs when new); returns the change line. The texts
+ * that are there stay, unless the request is to change one.
+ */
 export const addTextRecipe = (
   d: Project,
   text: string,
   at: 'start' | 'end' | undefined,
   packs: Packs | undefined,
+  replace = false,
 ): string => {
   const where = at ?? freeSlot(d)
   const placed = putText(d, {
     text,
     at: where,
     y: where === 'start' ? TEXT_Y.top : TEXT_Y.middle,
+    beside: !replace,
   })
   // Asked for in the chat: a later Auto edit replaces only its own texts, never this one.
   placed.clip.origin = origin('chat')
   if (!placed.replaced.length) {
+    const y = placed.clip.transform.y.value
     const presets = catalog(packs, 'textPresets')
     const title =
       where === 'start'
         ? hookPreset(packs)
         : (presets.find((c) => c.item.tags.includes('title')) ?? presets[0])
     if (title) applyTextPreset(d, placed.clip.id, title.item, title.ref)
+    placed.clip.transform.y.value = y
   }
   return describePlaced(placed, where)
 }
