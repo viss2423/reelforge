@@ -11,7 +11,7 @@
  * `highlights` works without the LLM (heuristic ranker); the other two need it.
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Asset } from '@reelforge/core'
+import { FILM_VERSION, type Asset } from '@reelforge/core'
 import { z } from 'zod'
 import type { JobContext, JobDefinition } from '../../contracts.ts'
 import { parsePayload } from '../payloads.ts'
@@ -124,6 +124,7 @@ const loadSources = async (
       ...(asset.transcript ? { words: asset.transcript } : {}),
       ...(asset.scenes ? { scenes: asset.scenes } : {}),
       ...(asset.blackRanges?.length ? { blackRanges: asset.blackRanges } : {}),
+      ...(asset.film?.v === FILM_VERSION ? { film: asset.film } : {}),
     })
   }
   if (!out.length) throw new Error('Add video clips or photos to cut a reel from')

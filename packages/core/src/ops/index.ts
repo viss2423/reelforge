@@ -156,6 +156,7 @@ export {
   type AutoEditPlan,
   type AutoEditStats,
 } from './autoedit.ts'
+export { sayWhole, sentenceSpans } from './speech.ts'
 export {
   EDIT_STYLES,
   EDIT_STYLE_IDS,

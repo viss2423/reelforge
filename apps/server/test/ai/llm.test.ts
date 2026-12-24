@@ -890,6 +890,13 @@ describe('highlights', () => {
     expect(seg.wordEnds).toContain(cut.end)
     const variants = buildVariants(segs, heuristicRanking(segs), 20 * SEC)
     expect(variants.map((v) => v.id)).toContain('story')
+    // Every sentence in a reel is said to its end, also in the quick cut.
+    const byId = new Map(segs.map((s) => [s.id, s]))
+    for (const v of variants)
+      for (const m of v.moments) {
+        const said = byId.get(m.segment)!
+        expect([m.start, m.end]).toEqual([said.start, said.end])
+      }
     expect(new Set(variants.map((v) => JSON.stringify(v.moments))).size).toBe(variants.length)
     const ids =
       variants
