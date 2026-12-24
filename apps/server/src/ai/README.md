@@ -395,7 +395,10 @@ them). For an animal in a wide photo the same model finds the side with the head
 model only colour and light are stored, and Auto edit works as it did before.
 
 `packages/core/src/reel/concept.ts` turns the reads of a reel into the idea of an edit: order,
-rhythm, movement, cuts and a grade per picture.
+rhythm, movement, cuts and a grade per picture. `title.ts` beside it makes the small title such
+an edit may open with ("beach until sunset"), in English only, from the same reads; where they
+support none there is none. The language model was tried for it with the reads as facts: it
+returned lists ("neon, lights") and inventions at about 15 s per answer, so it is not asked.
 
 A vision-language model (Qwen3.5-4B with its own projector) described the test pictures well,
 but took about a minute per reel on an integrated GPU, put them in an order no better than
