@@ -331,7 +331,12 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const late = t.filter((x) => x >= 0.85).length
       if (early < 2 || golden + late < 2) return 0
       const kinds = Number(early > 0) + Number(golden > 0) + Number(late > 0)
-      return clamp(0.25 + 1.1 * deviation(t) + (kinds === 3 ? 0.15 : 0), 0, 0.95)
+      // It is shown in bands of sky (signatures.ts): pictures without any suit it less.
+      const open = reel.pictures.filter(
+        ({ read }) => read.horizon !== undefined || read.lines === 'level',
+      ).length
+      const sky = 0.75 + (0.45 * open) / t.length
+      return clamp((0.25 + 1.1 * deviation(t) + (kinds === 3 ? 0.15 : 0)) * sky, 0, 0.95)
     },
     shots: (reel) => {
       const line = reel.pictures.toSorted((a, b) => dayTime(a.read) - dayTime(b.read))
@@ -715,6 +720,66 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
 
 /* ------------------------------------------------------------------ onto the plan */
 
+/** Where the form of the idea (reel/signatures.ts) comes back between opening and ending. */
+function turnsOf(concept: Concept, reel: ReelRead): number[] {
+  const { shots, id } = concept
+  const n = shots.length
+  const inside = shots.flatMap((s, i) => (i >= 2 && i <= n - 3 ? [{ s, i }] : []))
+  const middle = inside.toSorted((a, b) => Math.abs(a.i / n - 0.55) - Math.abs(b.i / n - 0.55))
+  switch (id) {
+    case 'chapters':
+    case 'daylight':
+    case 'pulse':
+      return inside.flatMap(({ s, i }) => (s.turn ? [i] : [])).slice(0, 2)
+    case 'colours': {
+      // Where the colour changes most.
+      const hue = (i: number) =>
+        signature(reel.pictures.find((p) => p.assetId === shots[i]!.assetId)!.read)?.h ?? 0
+      const jump = inside.toSorted(
+        (a, b) => hueGap(hue(b.i), hue(b.i - 1)) - hueGap(hue(a.i), hue(a.i - 1)),
+      )
+      const [one] = jump
+      const two = n >= 10 && one ? jump.find((x) => Math.abs(x.i - one.i) >= 3) : undefined
+      return [one, two].flatMap((x) => (x ? [x.i] : []))
+    }
+    case 'closer': {
+      // Where there is something small near the middle to look closer at.
+      const off = (i: number): number => {
+        const b = reel.pictures.find((p) => p.assetId === shots[i]!.assetId)!.read.subject
+        if (!b) return 2
+        return Math.hypot(b.x + b.w / 2 - 0.5, b.y + b.h / 2 - 0.5) + Math.abs(b.w * b.h - 0.12)
+      }
+      return middle
+        .toSorted((a, b) => off(a.i) - off(b.i))
+        .slice(0, 1)
+        .map((x) => x.i)
+    }
+    case 'match':
+      return middle.slice(0, 1).map((x) => x.i)
+  }
+}
+
+/** Below this per picture there is only time for the pictures. */
+const FORM_LEAST: Us = 0.75 * SEC
+
+/** The weights with time for the form at its places, taken evenly from the other shots. */
+function withRoom(weights: readonly number[], target: Us, turns: readonly number[]): number[] {
+  const n = weights.length
+  const each = target / n
+  const goal = (i: number): Us =>
+    i === 0 ? 2.7 * SEC : i === n - 1 ? 2.9 * SEC : turns.includes(i) ? 2 * SEC : 0
+  const sum = weights.reduce((a, b) => a + b, 0)
+  const own = weights.map((w) => (w / sum) * target)
+  const held = own.map((d, i) => Math.max(d, Math.min(goal(i), each * 2.2)))
+  const more = held.reduce((a, b) => a + b, 0) - target
+  const rest = own.reduce((a, d, i) => a + (goal(i) ? 0 : d), 0)
+  // The others keep at least two thirds of their time.
+  const give = Math.min(more, rest / 3)
+  return own.map((d, i) =>
+    goal(i) ? d + (held[i]! - d) * (more > 0 ? give / more : 1) : d * (1 - give / (rest || 1)),
+  )
+}
+
 /** Styles that keep hard cuts throughout. */
 const HARD: ReadonlySet<EditStyleId> = new Set(['energetic', 'hype', 'beatdrop', 'minimal'])
 
@@ -725,16 +790,30 @@ const HARD: ReadonlySet<EditStyleId> = new Set(['energetic', 'hype', 'beatdrop',
  */
 export function applyConcept(
   plan: AutoEditPlan,
-  concept: Concept,
+  given: Concept,
   reel: ReelRead,
   assets: Readonly<Record<string, Asset>>,
 ): AutoEditPlan | undefined {
   const creative = plan.creative
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
-  if (byAsset.size !== concept.shots.length || !concept.shots.every((s) => byAsset.has(s.assetId)))
+  if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
   const target = creative.target ?? 30 * SEC
+  const formed = target / given.shots.length >= FORM_LEAST
+  const turns = formed ? turnsOf(given, reel) : []
+  const weights = formed
+    ? withRoom(
+        given.shots.map((s) => s.weight),
+        target,
+        turns,
+      )
+    : given.shots.map((s) => s.weight)
+  const mid = weights.reduce((a, b) => a + b, 0) / weights.length
+  const concept: Concept = {
+    ...given,
+    shots: given.shots.map((s, i) => ({ ...s, weight: weights[i]! / (formed ? mid : 1) })),
+  }
   const each = target / concept.shots.reduce((n, s) => n + s.weight, 0)
   const tempo = tempoOf(creative.style, concept.mood)
   const natural = creative.style === 'natural'
@@ -770,7 +849,12 @@ export function applyConcept(
     const before = concept.shots[i - 1]
     // A dissolve says that time has passed; anywhere else the cut is hard.
     const dissolve =
-      soft && shot.turn && before && length >= 0.9 * SEC && each * before.weight >= 0.5 * SEC
+      !(formed && concept.id !== 'daylight') &&
+      soft &&
+      shot.turn &&
+      before &&
+      length >= 0.9 * SEC &&
+      each * before.weight >= 0.5 * SEC
     const direction: ShotDirection = {
       move,
       ...camera?.[i],
@@ -794,6 +878,7 @@ export function applyConcept(
     creative: {
       ...rest,
       techniques: TOLD_WITH[concept.id],
+      ...(formed ? { signature: { id: concept.id, turns } } : {}),
       template: { slots: concept.shots.map((s) => ({ duration: Math.round(each * s.weight) })) },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
     },

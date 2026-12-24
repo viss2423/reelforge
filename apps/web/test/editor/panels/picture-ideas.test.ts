@@ -149,7 +149,11 @@ it('has a small title about these pictures, without the language model', async (
   expect(texts()).toEqual(['forest, then snow'])
   const p = store.getState().project!
   const title = p.tracks.filter((t) => t.kind === 'text').flatMap((t) => t.clips)[0]!
-  expect(Math.abs(title.duration - mainTrackLayout(p)[0]!.end)).toBeLessThan(50_000)
+  // On the contact sheet: long enough to read, and gone when it opens into the first picture.
+  expect(title.name).toBe('Auto edit · Type')
+  expect(title.start).toBe(0)
+  expect(title.duration).toBeGreaterThan(850_000)
+  expect(title.duration).toBeLessThan(mainTrackLayout(p)[0]!.end - 700_000)
   expect(model.mock.calls.filter(([j]) => j.kind === 'copywriter')).toEqual([])
   // Another idea is not in that order.
   tryAnother(store)

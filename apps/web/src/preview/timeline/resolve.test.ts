@@ -105,6 +105,15 @@ describe('TimelineIndex.resolve', () => {
     expect(plan.overlayCount).toBe(0)
   })
 
+  it('counts a transition between two frames over the same whole frames as the export', () => {
+    // The cut at 2.01 s is 60.3 frames in: the export joins frames 60 to 66.
+    const late = video({ duration: 2 * S, transitionIn: { type: 'whip', duration: 200_000 } })
+    const q = project([mainTrack([video({ duration: 2_210_000 }), late])])
+    const i = new TimelineIndex(q)
+    for (const n of [61, 63, 65])
+      expect(i.resolve((n * S) / 30, plan).progress).toBeCloseTo((n - 60) / 6, 6)
+  })
+
   it('after the transition only the incoming clip remains', () => {
     idx.resolve(2_000_000, plan)
     expect(plan.mainA.clip?.id).toBe(b.id)
