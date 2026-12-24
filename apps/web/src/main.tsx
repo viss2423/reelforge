@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
-import '@/app/install.ts'
+import { isIos, isStandalone } from '@/app/install.ts'
 import { App } from '@/app/App.tsx'
 import { recordServiceWorkerError } from '@/app/serviceWorker.ts'
 import { applyTheme, watchSystemTheme } from '@/app/theme.ts'
@@ -11,6 +11,7 @@ import './styles.css'
 
 applyTheme()
 watchSystemTheme()
+if (isIos() && isStandalone()) document.documentElement.dataset.iosApp = ''
 watchImports()
 
 const root = document.getElementById('root')

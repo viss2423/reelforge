@@ -20,7 +20,7 @@ const notify = () => {
   for (const l of listeners) l()
 }
 
-const isStandalone = (): boolean =>
+export const isStandalone = (): boolean =>
   typeof window !== 'undefined' &&
   (matchMedia('(display-mode: standalone)').matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true)

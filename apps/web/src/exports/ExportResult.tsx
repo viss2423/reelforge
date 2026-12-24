@@ -95,14 +95,24 @@ export function ExportActions({
 }
 
 /** Inline player for a finished export (streams via HTTP Range; metadata only until played). */
-export function ExportPlayer({ job, className }: { job: Job; className?: string }) {
+export function ExportPlayer({
+  job,
+  poster,
+  className,
+}: {
+  job: Job
+  /** Picture shown until it plays: without one an iPhone shows black. */
+  poster?: string | undefined
+  className?: string
+}) {
   return (
     <video
       src={api.exportFileUrl(job.id)}
+      poster={poster}
       controls
       playsInline
       preload="metadata"
-      className={cn('aspect-[9/16] w-full rounded-md bg-black object-contain', className)}
+      className={cn('aspect-[9/16] rounded-md bg-black object-contain', className)}
     />
   )
 }
