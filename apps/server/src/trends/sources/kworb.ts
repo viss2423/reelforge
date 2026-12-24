@@ -2,7 +2,8 @@
  * kworb.net Spotify daily chart per country (`/spotify/country/<cc>_daily.html`). The only
  * free per-country source of *sound velocity*: position change, days on chart and daily
  * streams with their change. kworb's robots.txt is `Allow: /` and its FAQ says "feel free to
- * use the data"; the numbers are Spotify's. We fetch one page per country per day, show only
+ * use the data"; the numbers are Spotify's. We fetch one page per country and day (plus a few
+ * conditional requests around the hour it changes), show only
  * names and ranks, credit kworb, and parse defensively (a layout change yields 0 items, not
  * garbage).
  */
@@ -70,6 +71,8 @@ export const kworb: TrendSource = {
   id: 'kworb',
   name: 'Spotify daily chart (kworb)',
   ttlMs: 24 * 3_600_000,
+  // A new chart once a day, at an hour that moves; the page answers conditional requests.
+  cadence: { checkMs: 2 * 3_600_000, quietMs: 20 * 3_600_000, changesMs: 24 * 3_600_000 },
   regional: true,
   credit: { label: 'Spotify chart data via kworb.net', url: 'https://kworb.net/' },
   disabledReason: () => undefined,

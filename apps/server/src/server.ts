@@ -18,6 +18,7 @@ import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import type { AppLogger } from './logger.ts'
+import { pictureModel } from './ai/pictureRead.ts'
 import { backfillSubjects } from './media/jobs.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
@@ -194,6 +195,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       (kind, payload, o) => queue.enqueue(kind, payload, o),
       objectModel(paths) !== undefined,
       sceneModel(paths) !== undefined,
+      pictureModel(paths) !== undefined,
     )
     if (backfill) log.info({ assets: backfill }, 'analysing earlier media for Auto edit')
     // Reverse order: the queue stops (aborting LLM jobs) before the model process is killed.

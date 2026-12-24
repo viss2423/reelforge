@@ -26,7 +26,9 @@ import {
   spinCut,
   TransitionType,
   WHIP_BLUR,
+  WHIPS,
   whipBlur,
+  type WhipTransition,
   WHITE_DIP,
   whiteDip,
   ZOOM_CUT,
@@ -188,7 +190,10 @@ export function transitionRef(
       return A(Math.round(z * (w - 1)), y)
     }
     case 'whip':
-      return whipRef(I, x, y, c, 1 - progress)
+    case 'whipright':
+    case 'whipup':
+    case 'whipdown':
+      return whipRef(type, I, x, y, c, 1 - progress)
     case 'flash': {
       const p = 1 - progress
       const k = flashCutLevel(p)
@@ -207,24 +212,47 @@ export function transitionRef(
 
 const clampi = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
 
-/** Sample the virtual strip [A | B] (B to the right of A) at horizontal position xs. */
-function strip(I: TransitionInputs, xs: number, y: number, c: number): number {
-  const xi = Math.floor(xs)
-  return xi < I.w ? I.a(clampi(xi, 0, I.w - 1), y, c) : I.b(clampi(xi - I.w, 0, I.w - 1), y, c)
+/** Sample the virtual strip [A | B] at position `s` of a side of `n` px. */
+const strip = (
+  n: number,
+  s: number,
+  a: (k: number) => number,
+  b: (k: number) => number,
+): number => {
+  const k = Math.floor(s)
+  return k < n ? a(clampi(k, 0, n - 1)) : b(clampi(k - n, 0, n - 1))
 }
 
 /** Offset in sigmas of whip blur tap `k`, spread over ±2 sigma. */
 const whipTap = (k: number): number => (k / (WHIP_TAPS - 1) - 0.5) * 4
 
-/** whip: A slides out to the left while B follows, eased, with a Gaussian sideways blur. */
-function whipRef(I: TransitionInputs, x: number, y: number, c: number, p: number): number {
-  const shift = I.w - Math.floor((1 - easeInOutCubic(p)) * I.w + 1e-3) // whole px, as slideleft
-  const sigma = whipBlur(p) * I.w
+/** whip: A slides out while B follows, eased, with a Gaussian blur along the way. */
+function whipRef(
+  type: WhipTransition,
+  I: TransitionInputs,
+  x: number,
+  y: number,
+  c: number,
+  p: number,
+): number {
+  const { slide, vertical } = WHIPS[type]
+  const n = vertical ? I.h : I.w
+  // Measured from the side the picture leaves through, so one strip serves all four ways.
+  const back = slide === 'slideright' || slide === 'slidedown'
+  const from = (S: typeof I.a) => (k: number) => {
+    const q = back ? n - 1 - k : k
+    return vertical ? S(x, q, c) : S(q, y, c)
+  }
+  const [a, b] = [from(I.a), from(I.b)]
+  const pos = vertical ? y : x
+  const at = back ? n - 1 - pos : pos
+  const shift = n - Math.floor((1 - easeInOutCubic(p)) * n + 1e-3) // whole px, as the slides
+  const sigma = whipBlur(p) * n
   let sum = 0
   let total = 0
   for (let k = 0; k < WHIP_TAPS; k++) {
     const g = Math.exp(-0.5 * whipTap(k) ** 2)
-    sum += g * strip(I, x + shift + Math.round(whipTap(k) * sigma), y, c)
+    sum += g * strip(n, at + shift + Math.round(whipTap(k) * sigma), a, b)
     total += g
   }
   return sum / total
@@ -353,9 +381,15 @@ vec4 ffmix(vec4 a, vec4 b, float m) { return a * m + b * (1.0 - m); }
 float easeInOutCubic(float p) {
   return p < 0.5 ? 4.0 * p * p * p : 1.0 - pow(-2.0 * p + 2.0, 3.0) / 2.0;
 }
-vec4 strip(float xs, float y) {
-  float xi = floor(xs);
-  return xi < uSize.x ? tA(xi, y) : tB(xi - uSize.x, y);
+// position s along the strip [A | B], measured from the side the picture leaves through
+vec4 strip(float s, vec2 at, bool vertical, bool back) {
+  float n = vertical ? uSize.y : uSize.x;
+  float k = floor(s);
+  bool first = k < n;
+  k = clamp(first ? k : k - n, 0.0, n - 1.0);
+  if (back) k = n - 1.0 - k;
+  vec2 q = vertical ? vec2(at.x, k) : vec2(k, at.y);
+  return first ? tA(q.x, q.y) : tB(q.x, q.y);
 }
 
 float cutEase(float p) { return pow(p < 0.5 ? 2.0 * p : 2.0 - 2.0 * p, 3.0); }
@@ -487,16 +521,24 @@ void main() {
       o = (z < 0.0 || z > 1.0) ? b : tA(floor(z * (w - 1.0) + 0.5), y);
       break;
     }
-    case ${TRANSITION_ID.whip}: {
+    case ${TRANSITION_ID.whip}:
+    case ${TRANSITION_ID.whipright}:
+    case ${TRANSITION_ID.whipup}:
+    case ${TRANSITION_ID.whipdown}: {
       float p = 1.0 - P;
-      float shift = w - floor((1.0 - easeInOutCubic(p)) * w + 1e-3);
-      float sigma = ${glf(WHIP_BLUR)} * pow(sin(PI * p), 2.0) * w;
+      bool vertical = uType == ${TRANSITION_ID.whipup} || uType == ${TRANSITION_ID.whipdown};
+      bool back = uType == ${TRANSITION_ID.whipright} || uType == ${TRANSITION_ID.whipdown};
+      float n = vertical ? h : w;
+      float pos = vertical ? y : x;
+      if (back) pos = n - 1.0 - pos;
+      float shift = n - floor((1.0 - easeInOutCubic(p)) * n + 1e-3);
+      float sigma = ${glf(WHIP_BLUR)} * pow(sin(PI * p), 2.0) * n;
       vec4 s = vec4(0.0);
       float total = 0.0;
       for (int k = 0; k < ${WHIP_TAPS}; k++) {
         float d = (float(k) / ${WHIP_TAPS - 1}.0 - 0.5) * 4.0;
         float g = exp(-0.5 * d * d);
-        s += g * strip(x + shift + floor(d * sigma + 0.5), y);
+        s += g * strip(pos + shift + floor(d * sigma + 0.5), vec2(x, y), vertical, back);
         total += g;
       }
       o = s / total;

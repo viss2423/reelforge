@@ -176,10 +176,19 @@ describe('platforms', () => {
   })
 
   it('omits feeds whose terms prohibit automated reading', () => {
-    for (const id of ['tiktok-songs', 'tiktok-hashtags', 'x-trends', 'shazam']) {
+    for (const id of [
+      'tiktok-songs',
+      'tiktok-hashtags',
+      'x-trends',
+      'shazam',
+      'instagram-roundup',
+      'tiktok-roundup',
+    ]) {
       expect(ALL_SOURCES.find((x) => x.id === id)).toBeUndefined()
     }
-    expect(ALL_SOURCES.find((x) => x.id === 'instagram-roundup')!.optIn).toBeUndefined()
+    // Closed to automated reading unless Deezer approved the owner's use.
+    expect(ALL_SOURCES.find((x) => x.id === 'deezer')).toMatchObject({ optIn: true })
+    expect(ALL_SOURCES.find((x) => x.id === 'newengen-instagram-roundup')!.optIn).toBeUndefined()
   })
 
   it('platformsOf: badge order, unknown sources ignored', () => {

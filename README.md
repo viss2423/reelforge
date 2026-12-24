@@ -19,8 +19,8 @@ phone, tablet and laptop get the same installable app and edit in sync.
   text, caption and hashtags; today's trend-pack look, trend-matched royalty-free music, cuts
   on the beat (on bars when the track has clear downbeats), captions, 2–3 switchable
   variants, one undo step — also without speech or without the LLM
-- **Trending Now**: a free local trend engine (Google Trends, Wikipedia, Apple Music and
-  Deezer charts) generates fresh caption styles, hooks and templates daily with the local
+- **Trending Now**: a free local trend engine (weekly lists of Instagram and TikTok formats,
+  Spotify and Apple Music charts) generates fresh caption styles, hooks and templates daily with the local
   LLM; "Make this reel" opens Auto Edit with the topic and vibe
 - **Music that follows the trends, never AI-generated**: royalty-free tracks (Openverse,
   Audius, Incompetech, Jamendo) ranked by similarity to today's trending sounds; "Trending sounds today"

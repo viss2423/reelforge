@@ -1,6 +1,5 @@
-import { ClipFrames } from '@/components/ClipFrames.tsx'
-import { ArrowUpRight, Clapperboard, Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
+import { lazy, Suspense, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 import { api } from '@/api/index.ts'
 import { usePrepareEditor, useDeleteProject, useDuplicateProject } from '@/api/queries.ts'
@@ -10,12 +9,16 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
+import { Logo } from '../Logo.tsx'
 
 const RemakeSheet = lazy(async () => ({
   default: (await import('@/editor/chat/RemakeSheet.tsx')).RemakeSheet,
 }))
 
-/** A project poster in the recent grid or compact library list. */
+/**
+ * A project as its picture: the large one that starts Home, a tile of the grid (its name on it),
+ * or a row of the list.
+ */
 export function ProjectCard({
   project,
   list = false,
@@ -34,148 +37,136 @@ export function ProjectCard({
   const remove = useDeleteProject()
   const duplicate = useDuplicateProject()
 
+  const picture =
+    (project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
+      <img
+        src={
+          project.coverAt !== undefined
+            ? api.coverUrl(project.id, { thumb: true, v: project.coverAt })
+            : api.posterUrl(project.thumbAssetId!)
+        }
+        alt=""
+        loading={featured ? 'eager' : 'lazy'}
+        fetchPriority={featured ? 'high' : 'auto'}
+        decoding="async"
+        onError={() => setPosterFailed(true)}
+        className="absolute inset-0 size-full object-cover"
+      />
+    ) : (
+      <span className="absolute inset-0 grid place-items-center text-subtle">
+        <Logo className={featured ? 'h-14 w-auto' : list ? 'h-4 w-auto' : 'h-8 w-auto'} />
+      </span>
+    )
+  const open = {
+    to: `/p/${project.id}`,
+    onClick: (e: MouseEvent) => {
+      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) prepare(project.id)
+    },
+  }
+
   return (
     <div
-      className={cn(
-        'group relative',
-        list && 'rounded-md hover:bg-surface-2 focus-within:bg-surface-2',
-      )}
+      className="group relative"
       data-testid="project-card"
+      data-featured={featured || undefined}
+      // On a picture everything is white, whatever the theme.
+      data-theme={list ? undefined : 'dark'}
     >
-      <Link
-        onClick={(e) => {
-          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) prepare(project.id)
-        }}
-        to={`/p/${project.id}`}
-        className={cn(
-          'pressable rounded-md',
-          list ? 'flex items-center gap-3 py-2 pr-12 sm:gap-4 sm:pl-2 sm:pr-16' : 'block',
-        )}
-      >
-        <div
-          className={cn(
-            'relative overflow-hidden',
-            list
-              ? 'h-15 w-12 shrink-0 rounded-md bg-surface-2'
-              : featured
-                ? 'h-[clamp(10rem,64vw,18rem)] md:h-60 short-wide:h-44 rounded-2xl bg-neutral-800 lg:h-64'
-                : 'aspect-[4/5] rounded-xl bg-surface-2',
-          )}
-        >
-          {(project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
-            <img
-              src={
-                project.coverAt !== undefined
-                  ? api.coverUrl(project.id, { thumb: true, v: project.coverAt })
-                  : api.posterUrl(project.thumbAssetId!)
-              }
-              alt=""
-              loading={featured ? 'eager' : 'lazy'}
-              fetchPriority={featured ? 'high' : 'auto'}
-              decoding="async"
-              onError={() => setPosterFailed(true)}
-              className={cn(
-                'absolute inset-0 size-full object-cover',
-                !list &&
-                  'motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.035]',
-              )}
-            />
-          ) : (
-            <div className="absolute inset-0 grid place-items-center text-subtle">
-              {featured ? (
-                <ClipFrames className="absolute right-[12%] w-28 -rotate-6 opacity-90 sm:w-40" />
-              ) : (
-                <Clapperboard size={24} strokeWidth={1.75} aria-hidden />
-              )}
-            </div>
-          )}
-          {featured && (
-            <div className="absolute inset-0 flex flex-col justify-between bg-linear-to-t from-black/85 via-black/15 to-black/25 p-4 text-white sm:p-6">
-              <span className="inline-flex w-fit items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium">
-                <span className="size-1.5 rounded-full bg-[#ff764d]" aria-hidden />
-                Continue editing
-              </span>
-              <div className="flex items-end justify-between gap-3">
-                <div className="min-w-0">
-                  <p
-                    className="line-clamp-2 font-display [overflow-wrap:anywhere] text-[clamp(1.4rem,5vw,2rem)] leading-tight font-bold tracking-tight"
-                    title={project.name}
-                  >
-                    {project.name}
-                  </p>
-                  <p className="mt-1 text-xs text-white/90 tabular-nums">
-                    {formatDuration(project.duration)} · {formatAgo(project.updatedAt)}
-                  </p>
-                </div>
-                <span
-                  className="grid size-11 shrink-0 place-items-center rounded-full bg-white text-black motion-safe:transition-transform motion-safe:group-hover:-translate-y-1"
-                  aria-hidden
-                >
-                  <ArrowUpRight size={22} />
-                </span>
-              </div>
-            </div>
-          )}
-          {!featured && !list && project.duration > 0 && (
-            <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 to-transparent px-2.5 pt-6 pb-2 text-xs font-medium text-white tabular-nums">
-              {formatDuration(project.duration)}
-            </span>
-          )}
-        </div>
-        {!featured && (
-          <div
-            className={
-              list
-                ? 'min-w-0 flex-1 sm:grid sm:grid-cols-[minmax(0,1fr)_5rem_8rem] sm:items-center sm:gap-4'
-                : 'pt-2'
-            }
-          >
-            <p
-              className={cn(
-                'text-sm font-semibold tracking-tight',
-                list ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]',
-              )}
-              title={project.name}
-            >
+      {list ? (
+        <Link {...open} className="flex items-center gap-4 py-2 pr-12 hover:bg-surface-2 sm:pr-16">
+          <span className="relative h-16 w-13 shrink-0 overflow-hidden bg-surface-2">
+            {picture}
+          </span>
+          <span className="min-w-0 flex-1 sm:grid sm:grid-cols-[minmax(0,1fr)_5rem_8rem] sm:items-center sm:gap-4">
+            <span className="block truncate font-semibold" title={project.name}>
               {project.name}
-            </p>
-            {list && (
-              <span className="hidden text-right text-small text-muted tabular-nums sm:block">
-                {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
-              </span>
-            )}
-            <p
-              className={cn(
-                'truncate text-xs text-muted tabular-nums',
-                list && 'sm:text-right sm:text-small',
-              )}
+            </span>
+            <span className="hidden text-right text-small text-muted tabular-nums sm:block">
+              {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
+            </span>
+            <span
+              className="block truncate text-small text-muted tabular-nums sm:text-right"
               title={formatRelative(project.updatedAt)}
             >
-              {list && (
-                <span className="sm:hidden">
-                  {project.duration > 0 ? formatDuration(project.duration) : 'Empty'} ·{' '}
-                </span>
-              )}
+              <span className="sm:hidden">
+                {project.duration > 0 ? formatDuration(project.duration) : 'Empty'} ·{' '}
+              </span>
               {formatAgo(project.updatedAt)}
-            </p>
-          </div>
-        )}
-      </Link>
-      {/* Over the poster's corner so the name below gets the full width. */}
+            </span>
+          </span>
+        </Link>
+      ) : (
+        <div
+          className={cn(
+            'relative overflow-hidden bg-surface-2 text-fg',
+            featured
+              ? // As tall as leaves the next row whole above the dock and the tabs.
+                'h-[max(calc(var(--rf-app-h,100dvh)*0.45),calc(var(--rf-app-h,100dvh)-62.5vw-7.3125rem-var(--rf-bar-bottom)))] md:h-[min(52dvh,30rem)] short-wide:h-56'
+              : 'aspect-[4/5]',
+          )}
+        >
+          {picture}
+          <span
+            aria-hidden
+            className={cn(
+              'absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 to-transparent',
+              featured ? 'h-1/2' : 'h-2/5',
+            )}
+          />
+          {featured && (
+            <span
+              aria-hidden
+              className="absolute inset-x-0 top-0 h-36 bg-linear-to-b from-black/55 to-transparent md:hidden"
+            />
+          )}
+          <Link
+            {...open}
+            title={`${project.name}, ${formatAgo(project.updatedAt)}`}
+            className={cn(
+              'absolute inset-x-0 bottom-0 flex flex-col justify-end outline-offset-[-4px]',
+              // Below the clock and the header that lie over the large one.
+              featured
+                ? 'top-[calc(var(--rf-safe-top)+3.5rem)] p-5 pr-16 md:top-0 md:p-7 md:pr-20'
+                : 'top-0 p-3 pr-12',
+            )}
+          >
+            <span
+              className={cn(
+                'line-clamp-2 [overflow-wrap:anywhere]',
+                featured
+                  ? 'font-display text-[clamp(1.75rem,8vw,2.25rem)] leading-[1.06] font-[650] tracking-[-0.02em]'
+                  : 'text-body leading-tight font-semibold',
+              )}
+            >
+              {project.name}
+            </span>
+            <span
+              className={cn(
+                'text-white/85 tabular-nums',
+                featured ? 'mt-2 text-body' : 'text-small',
+              )}
+            >
+              {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
+              {featured && ` · ${formatAgo(project.updatedAt)}`}
+            </span>
+          </Link>
+        </div>
+      )}
       <button
         type="button"
         aria-label={`Options for ${project.name}`}
         title={`Options for ${project.name}`}
         onClick={() => setMenu(true)}
         className={cn(
-          'pressable absolute grid size-11 place-items-center rounded-md',
+          'pressable absolute grid size-11 place-items-center',
           list
-            ? 'top-1/2 right-0 -translate-y-1/2 text-muted hover:bg-surface-2'
-            : 'top-0 right-0 text-white before:absolute before:inset-2 before:rounded-full before:bg-black/55 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 motion-safe:transition-opacity [&>svg]:relative',
-          featured && 'top-2 right-2',
+            ? 'top-1/2 right-0 -translate-y-1/2 text-muted hover:text-fg'
+            : featured
+              ? 'right-2 bottom-3 text-white md:right-4 md:bottom-5'
+              : 'right-0 bottom-0 text-white',
         )}
       >
-        <Ellipsis size={18} aria-hidden />
+        <Ellipsis size={20} aria-hidden />
       </button>
 
       <AdaptiveModal
@@ -206,7 +197,7 @@ export function ProjectCard({
               duplicate.mutate(project.id, {
                 onSuccess: () => {
                   setMenu(false)
-                  toast.success('Project duplicated')
+                  toast.success('Duplicated')
                 },
                 onError: (e) => toast.error('Could not duplicate', e.message),
               })
@@ -243,7 +234,7 @@ export function ProjectCard({
       <AdaptiveModal
         open={confirm}
         onClose={() => setConfirm(false)}
-        title="Delete project?"
+        title="Delete this reel?"
         description={
           dropMedia
             ? `“${project.name}” will be deleted, with the media no other reel uses.`

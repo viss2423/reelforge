@@ -68,6 +68,8 @@ export interface LayerDraw {
   featherPx: number
   /** Image mode: cover rect of the layer quad in image UV (u0, v0, u1, v1). */
   readonly bgUV: Float32Array
+  /** Printed edge: colour 0..1 and width in drawn canvas px (0 = none). */
+  readonly border: Float32Array
 }
 
 /** A texture-able image with a cache key and a version (re-upload when either changes). */
@@ -103,6 +105,7 @@ export function createLayerDraw(): LayerDraw {
     bgBlurPx: 0,
     featherPx: 0,
     bgUV: new Float32Array([0, 0, 1, 1]),
+    border: new Float32Array(4),
   }
 }
 
@@ -383,6 +386,7 @@ export class Compositor {
     const noise = (d.adjOn ? d.adj[2]! / 255 : 0) + fx.grain
     gl.uniform4f(P.u('uFx1'), noise, d.seed, glowPlan ? fx.glowStrength : 0, fx.glowThreshold)
     gl.uniform1i(P.u('uBlend'), d.blend)
+    gl.uniform4fv(P.u('uBorder'), d.border)
     this.#bindBackground(bgp, d, src, P)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     this.stats.draws++

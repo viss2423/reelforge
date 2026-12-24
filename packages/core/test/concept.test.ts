@@ -1,0 +1,300 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyConcept,
+  assembleAutoEdit,
+  Asset as AssetSchema,
+  hueGap,
+  likeness,
+  mainTrack,
+  mainTrackLayout,
+  makeConcept,
+  makeConcepts,
+  needsRead,
+  pinned,
+  READ_VERSION,
+  readReel,
+  TECHNIQUES,
+  validateProject,
+  wantedMood,
+  type Asset,
+  type AutoEditPlan,
+  type ConceptId,
+  type ConceptRequest,
+  type EditStyleId,
+  type MediaClip,
+  type PictureRead,
+  type Project,
+} from '../src/index.ts'
+import { asset, project } from './helpers.ts'
+
+const SEC = 1_000_000
+
+/** A fingerprint of its own per number; the same number is the same moment. */
+const print = (n: number): string => {
+  let s = n * 7919 + 1
+  return btoa(
+    String.fromCharCode(...Array.from({ length: 128 }, () => (s = (s * 48271) % 2147483647) & 255)),
+  )
+}
+
+const read = (n: number, r: Partial<PictureRead> = {}): PictureRead => ({
+  v: READ_VERSION,
+  seen: true,
+  palette: [
+    { hex: '#8899aa', share: 0.6 },
+    { hex: '#334455', share: 0.4 },
+  ],
+  warmth: 0,
+  contrast: 0.5,
+  brightness: 0.5,
+  colour: 0.4,
+  light: 'day',
+  shot: 'medium',
+  motion: 0.3,
+  moods: {},
+  subjects: [],
+  occasions: {},
+  stages: {},
+  quality: 0.5,
+  print: print(n),
+  ...r,
+})
+
+const photos = (reads: readonly Partial<PictureRead>[]): Asset[] =>
+  reads.map((r, i) =>
+    asset({ id: `p${i}`, kind: 'image', width: 1600, height: 1200, read: read(i + 1, r) }),
+  )
+
+const wedding = [0.95, 0.1, 0.6, 0.3, 0.98, 0.05, 0.7, 0.35].map(
+  (stage, i): Partial<PictureRead> => ({
+    occasions: { wedding: 0.9 },
+    stages: { wedding: stage },
+    moods: { romantic: 0.7 },
+    shot: i % 3 ? 'medium' : 'wide',
+  }),
+)
+const day = [0.9, 0.2, 0.5, 0.8, 0.3, 0.45, 0.7, 0.15].map((b): Partial<PictureRead> => ({
+  brightness: b,
+  light: b > 0.6 ? 'day' : b > 0.35 ? 'golden' : 'night',
+}))
+
+const run = (
+  media: Asset[],
+  o: { seconds?: number; style?: EditStyleId; idea?: ConceptId; words?: string; p?: Project } = {},
+) => {
+  const target = (o.seconds ?? 12) * SEC
+  const reel = readReel(media)!
+  const request: ConceptRequest = {
+    target,
+    style: o.style ?? 'natural',
+    seed: 1,
+    ...(o.words ? { words: o.words } : {}),
+  }
+  const all = makeConcepts(reel, request)
+  const concept = o.idea ? all.find((c) => c.id === o.idea)! : all[0]!
+  const assets = Object.fromEntries(media.map((a) => [a.id, a]))
+  const plan: AutoEditPlan = {
+    moments: media.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC })),
+    music: { beats: Array.from({ length: 60 }, (_, i) => (i + 1) * 500_000) },
+    creative: { style: request.style, seed: 1, target, ending: false },
+  }
+  const p = o.p ?? project()
+  assembleAutoEdit(p, applyConcept(plan, concept, reel, assets)!, assets)
+  expect(validateProject(p, assets)).toEqual([])
+  const layout = mainTrackLayout(p)
+  return { p, layout, concept, all, clips: layout.map((e) => e.clip) }
+}
+
+describe('Reading a reel', () => {
+  it('needs every picture looked at, and enough of them', () => {
+    const media = photos(wedding)
+    expect(readReel(media)?.occasion).toBe('wedding')
+    expect(readReel(media.slice(0, 3))).toBeUndefined()
+    const { read: _r, ...blind } = media[0]!
+    expect(readReel([blind, ...media.slice(1)])).toBeUndefined()
+    expect(
+      readReel([{ ...media[0]!, read: read(1, { seen: false }) }, ...media.slice(1)]),
+    ).toBeUndefined()
+  })
+
+  it('knows two takes of one moment', () => {
+    const media = photos([{}, { print: print(1) }, {}, {}])
+    expect(likeness(media[0]!.read!, media[1]!.read!)).toBeCloseTo(1)
+    expect(readReel(media)!.pictures.map((p) => p.group)).toEqual([0, 0, 2, 3])
+  })
+
+  it('is asked for once per version, and again when the model arrives', () => {
+    const [a] = photos([{}])
+    expect(needsRead(a!, true)).toBe(false)
+    expect(needsRead({ kind: 'image', read: read(1, { seen: false }) }, false)).toBe(false)
+    expect(needsRead({ kind: 'image', read: read(1, { seen: false }) }, true)).toBe(true)
+    expect(needsRead({ kind: 'image', read: read(1, { v: READ_VERSION + 1 }) }, false)).toBe(true)
+    expect(needsRead({ kind: 'audio' }, true)).toBe(false)
+  })
+
+  it('an asset whose read this version cannot parse is an asset without one', () => {
+    const [a] = photos([{}])
+    const parsed = AssetSchema.parse({ ...a, read: { v: 99, other: true } })
+    expect(parsed.id).toBe(a!.id)
+    expect(parsed.read).toBeUndefined()
+  })
+})
+
+describe('The idea of an edit', () => {
+  it('tells a wedding in the order it happens', () => {
+    const { layout, concept } = run(photos(wedding), { idea: 'chapters' })
+    expect(concept.id).toBe('chapters')
+    const stage = layout.map((e) => wedding[Number(e.clip.assetId.slice(1))]!.stages!.wedding!)
+    // Chapters follow each other; inside one the order is free.
+    expect(Math.max(...stage.slice(0, 2))).toBeLessThan(Math.min(...stage.slice(-2)))
+  })
+
+  it('lets the day end in the evening', () => {
+    const { layout } = run(photos(day), { idea: 'daylight' })
+    const light = layout.map((e) => day[Number(e.clip.assetId.slice(1))]!.light!)
+    expect(light).toEqual(
+      light.toSorted(
+        (a, b) => ['day', 'golden', 'night'].indexOf(a) - ['day', 'golden', 'night'].indexOf(b),
+      ),
+    )
+    // Time passes where the light changes, and only there.
+    const joins = layout.flatMap((e, i) => (e.clip.transitionIn ? [i] : []))
+    expect(joins.every((i) => light[i] !== light[i - 1])).toBe(true)
+  })
+
+  it('goes round the colours without jumping back', () => {
+    const wheel = ['#d03030', '#30d030', '#3030d0', '#d0d030', '#30d0d0', '#d030d0']
+    const media = photos(wheel.map((hex) => ({ palette: [{ hex, share: 1 }], colour: 0.9 })))
+    const { layout } = run(media, { idea: 'colours' })
+    const hue: Record<string, number> = { p0: 0, p1: 120, p2: 240, p3: 60, p4: 180, p5: 300 }
+    const hues = layout.map((e) => hue[e.clip.assetId]!)
+    hues.slice(1).forEach((h, i) => expect(hueGap(h, hues[i]!)).toBe(60))
+  })
+
+  it('cuts different pictures into different edits', () => {
+    const cuts = (l: ReturnType<typeof run>['layout']) => l.map((e) => Math.round(e.end - e.start))
+    const a = run(photos(wedding))
+    const b = run(photos(day))
+    expect(a.concept.id).not.toBe(b.concept.id)
+    expect(cuts(a.layout)).not.toEqual(cuts(b.layout))
+  })
+
+  it('has another idea for the same pictures, not another shuffle', () => {
+    const media = photos(day)
+    const { all } = run(media)
+    expect(all.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(all.map((c) => c.id)).size).toBe(all.length)
+    const orders = all.map((c) => c.shots.map((s) => `${s.assetId}:${s.weight.toFixed(1)}`).join())
+    expect(new Set(orders).size).toBe(all.length)
+  })
+
+  it('listens to the person before the pictures', () => {
+    expect(wantedMood('make it dreamy please')).toBe('dreamy')
+    expect(wantedMood('make a reel')).toBeUndefined()
+    const reel = readReel(photos(day.map((d) => ({ ...d, moods: { calm: 0.8 } }))))!
+    const o = { target: 12 * SEC, style: 'natural' as const, seed: 1 }
+    expect(makeConcept(reel, o)!.mood).toBe('calm')
+    expect(makeConcept(reel, { ...o, words: 'something wild' })!.mood).toBe('energetic')
+    expect(makeConcept(reel, { ...o, words: 'from day to night' })!.id).toBe('daylight')
+  })
+
+  it('keeps two takes of one moment apart', () => {
+    const media = photos(day.map((d, i) => (i === 3 ? { ...d, print: print(1) } : d)))
+    const { concept } = run(media, { idea: 'daylight' })
+    const ids = concept.shots.map((s) => s.assetId)
+    expect(Math.abs(ids.indexOf('p0') - ids.indexOf('p3'))).toBeGreaterThan(1)
+  })
+})
+
+describe('An idea on the timeline', () => {
+  const sets: Record<string, Asset[]> = {
+    wedding: photos(wedding),
+    day: photos(day),
+    four: photos(day.slice(0, 4)),
+    fifteen: photos(Array.from({ length: 15 }, (_, i) => ({ ...day[i % 8], ...wedding[i % 8] }))),
+    boxed: photos(day.map((d, i) => ({ ...d, subject: { x: 0.05 * i, y: 0.2, w: 0.3, h: 0.5 } }))),
+  }
+  for (const [name, media] of Object.entries(sets))
+    for (const seconds of [5, 12, 30])
+      it(`${name}: every picture once, ${seconds} s exactly, whatever the idea`, () => {
+        const ideas = makeConcepts(readReel(media)!, {
+          target: seconds * SEC,
+          style: 'natural',
+          seed: 1,
+        })
+        expect(ideas.length).toBeGreaterThan(0)
+        for (const { id } of ideas) {
+          const { layout } = run(media, { seconds, idea: id })
+          expect(layout.map((e) => e.clip.assetId).toSorted()).toEqual(
+            media.map((a) => a.id).toSorted(),
+          )
+          expect(Math.abs(layout.at(-1)!.end - seconds * SEC)).toBeLessThanOrEqual(1)
+          // Nothing flashes by unseen.
+          expect(Math.min(...layout.map((e) => e.end - e.start))).toBeGreaterThan(120_000)
+        }
+      })
+
+  it('gives each picture its own grade, and a second run replaces it', () => {
+    const media = photos(day)
+    const first = run(media)
+    const shades = new Set(first.clips.map((c) => JSON.stringify((c as MediaClip).adjustments)))
+    expect(shades.size).toBeGreaterThan(1)
+    const before = first.clips.map((c) => [c.assetId, (c as MediaClip).adjustments] as const)
+    const again = run(media, { p: structuredClone(first.p) })
+    for (const [id, adjustments] of before)
+      expect(again.clips.find((c) => c.assetId === id)!.adjustments).toEqual(adjustments)
+  })
+
+  it('leaves the colours somebody set by hand alone', () => {
+    const media = photos(day)
+    const { p } = run(media)
+    const mine = mainTrack(p).clips[2] as MediaClip
+    mine.adjustments = { ...mine.adjustments, saturation: 37 }
+    const { clips } = run(media, { p, idea: 'daylight' })
+    const after = clips.find((c) => c.assetId === mine.assetId)!
+    expect(after.adjustments.saturation).toBe(37)
+    expect(clips.filter((c) => c.adjustments.saturation === 37)).toHaveLength(1)
+  })
+
+  it('does not move every photo the same way', () => {
+    for (const media of [sets.wedding!, sets.day!]) {
+      const { clips } = run(media)
+      const moves = clips.map((c) => {
+        const k = c.transform.scale.keyframes
+        return Math.sign(Math.round(100 * (k.at(-1)!.value - k[0]!.value)))
+      })
+      expect(new Set(moves).size).toBeGreaterThan(1)
+    }
+  })
+
+  it('holds a subject in one spot without showing the edge of the picture', () => {
+    for (const x of [0, 0.3, 0.7]) {
+      const f = pinned({ x, y: 0.2, w: 0.3, h: 0.5 }, 1600, 1200)
+      const half = (1920 * (1600 / 1200) * f.scale) / 2
+      expect(f.scale).toBeGreaterThanOrEqual(1)
+      expect(f.x - half).toBeLessThanOrEqual(1)
+      expect(f.x + half).toBeGreaterThanOrEqual(1079)
+    }
+  })
+
+  it('leaves a recording cut into parts to its own story', () => {
+    const media = photos(day)
+    const reel = readReel(media)!
+    const o = { target: 12 * SEC, style: 'natural' as const }
+    const twice = [...media, media[0]!].map((a) => ({ assetId: a.id, start: 0, end: SEC }))
+    const plan = { moments: twice, creative: { style: o.style, seed: 1 } }
+    expect(applyConcept(plan, makeConcept(reel, o)!, reel, {})).toBeUndefined()
+  })
+
+  it('says what each idea may be told with', () => {
+    const media = photos(day)
+    const reel = readReel(media)!
+    const o = { target: 12 * SEC, style: 'natural' as const }
+    const moments = media.map((a) => ({ assetId: a.id, start: 0, end: SEC }))
+    for (const c of makeConcepts(reel, o)) {
+      const told = applyConcept({ moments, creative: { style: o.style, seed: 1 } }, c, reel, {})!
+      expect(told.creative!.techniques!.length).toBeGreaterThan(1)
+      for (const id of told.creative!.techniques!) expect(TECHNIQUES[id]).toBeDefined()
+    }
+  })
+})

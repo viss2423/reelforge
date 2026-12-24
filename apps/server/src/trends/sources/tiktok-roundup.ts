@@ -17,9 +17,8 @@
  * - "Cultural Moments": seasonal moments TikTok is posting about (topics + their tags);
  * - "Hashtags": a table of hashtags with their momentum (Rising / Peaking).
  *
- * Terms: robots.txt allows the blog and the API (only /wp-admin/ and search are disallowed)
- * and the site terms have no clause against automated reading. On by default, one request a
- * day (the post changes weekly), credited. A roundup older than three weeks yields nothing.
+ * Retired in Dec 2026: SocialPilot's terms of use, §3(d), forbid robots and data extraction.
+ * Kept for its parsers; newengen.ts took its place.
  */
 import { feelTags } from '../sounds.ts'
 import type { SourceItem, TrendSource } from '../types.ts'

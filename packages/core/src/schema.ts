@@ -11,6 +11,7 @@
  * - Every object that can be selected in the UI has a stable string `id`.
  */
 import { z } from 'zod'
+import { PictureRead } from './reel/read.ts'
 
 export const SCHEMA_VERSION = 1 as const
 
@@ -152,6 +153,10 @@ export const TransitionType = z.enum([
   'flash', // trend: white flash cut
   'glitch', // trend: RGB-split glitch
   'spin', // trend: rotational zoom
+  // the whip the other ways: the picture leaves to the right, upwards, downwards
+  'whipright',
+  'whipup',
+  'whipdown',
 ])
 export type TransitionType = z.infer<typeof TransitionType>
 
@@ -341,6 +346,12 @@ const ClipBase = z.object({
   origin: Origin.optional(),
 })
 
+export const ClipBorder = z.object({
+  width: z.number().min(0).max(120),
+  color: HexColor.default('#FFFFFF'),
+})
+export type ClipBorder = z.infer<typeof ClipBorder>
+
 /** Video or still image placed on a visual track. */
 export const MediaClip = ClipBase.extend({
   type: z.enum(['video', 'image']),
@@ -365,6 +376,11 @@ export const MediaClip = ClipBase.extend({
   transitionIn: Transition.optional(),
   /** Audio embedded in the video. */
   audio: AudioProps.default(AudioProps.parse({})),
+  /**
+   * A printed edge around the whole picture, inside its bounds: `width` in canvas px at scale 1
+   * (it scales with the clip). None when the background is removed.
+   */
+  border: ClipBorder.optional(),
   /** Blend mode for overlay tracks. */
   blendMode: z
     .enum(['normal', 'screen', 'multiply', 'overlay', 'lighten', 'darken', 'add'])
@@ -384,6 +400,11 @@ export const MediaClip = ClipBase.extend({
    * flag) is never touched.
    */
   motionOrigin: Origin.optional(),
+  /**
+   * The grade Auto edit gave this clip. While `adjustments` still equals it nobody has
+   * touched the colours and the next run may grade the clip anew.
+   */
+  autoGrade: Adjustments.optional(),
 })
 export type MediaClip = z.infer<typeof MediaClip>
 
@@ -616,6 +637,8 @@ export const AssetSubject = z.object({
   confidence: Unit.default(0.5),
   /** What the photo shows, biggest first ("cat", "2 people"); absent: not looked at yet. */
   labels: z.array(z.string().max(30)).max(6).optional(),
+  /** The side the largest face is turned to; absent: to the camera, or no face. */
+  facing: z.enum(['left', 'right']).optional(),
 })
 export type AssetSubject = z.infer<typeof AssetSubject>
 /**
@@ -692,6 +715,8 @@ export const Asset = z.object({
   subject: AssetSubject.optional(),
   /** Broad visual context for Auto edit, never presented as caption text. */
   sceneHint: z.enum(['landscape', 'city', 'food', 'pets', 'sport', 'concert', 'other']).optional(),
+  /** What the picture shows and feels like, for the idea of an edit (reel/read.ts). */
+  read: PictureRead.optional().catch(undefined),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
   /**

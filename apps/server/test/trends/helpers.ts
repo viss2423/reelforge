@@ -20,6 +20,8 @@ export const bundledPacks = async () => {
 
 /** URL → recorded body. Unknown URLs fail like a 404. */
 export const FIXTURE_URLS: Array<[RegExp, string]> = [
+  [/newengen\.com\/insights\/instagram-trends\//, 'newengen-instagram.html'],
+  [/newengen\.com\/insights\/tiktok-trends\//, 'newengen-tiktok.html'],
   [/socialpilot\.co\/wp-json\/wp\/v2\/posts\?slug=tiktok-trends/, 'socialpilot-tiktok.json'],
   [/kworb\.net\/spotify\/country\/[a-z]{2}_daily\.html/, 'kworb-ie-daily.html'],
   [/audioscrobbler\.com\/2\.0\/\?method=geo\.gettoptracks/, 'lastfm-geo-ie.json'],

@@ -232,7 +232,7 @@ test('Home gives the latest populated project its own editable cover and separat
   }))
   await page.route('**/api/projects', (route) => route.fulfill({ json: files }))
   await page.goto('/')
-  const featured = page.getByTestId('project-card').filter({ hasText: 'Continue editing' })
+  const featured = page.locator('[data-testid=project-card][data-featured]')
   await expect(featured).toHaveCount(1)
   await expect(featured.getByRole('link')).toHaveAttribute('href', '/p/p1')
   await expect(page.getByTestId('project-card')).toHaveCount(2)

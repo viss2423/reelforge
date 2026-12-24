@@ -131,7 +131,7 @@ export const EDIT_STYLES: Readonly<Record<EditStyleId, EditStyle>> = {
   natural: {
     id: 'natural',
     label: 'Natural',
-    blurb: 'Clean cuts, gentle photo movement and original colours. No added slogans.',
+    blurb: 'Clean cuts, gentle photo movement, colours evened out. No added slogans.',
     bpm: 104,
     beats: { low: [6, 8], mid: [3, 4, 4, 6], high: [2, 3, 4] },
     minShot: 1.1 * SEC,

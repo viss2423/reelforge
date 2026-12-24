@@ -124,6 +124,7 @@ uniform float uFeather;     // matte blur sigma in matte texels
 uniform sampler2D uBg;      // blurred source (blur) or background image (image)
 uniform vec3 uBgColor;
 uniform vec4 uBgUV;         // image: cover rect of the layer quad in image UV
+uniform vec4 uBorder;       // printed edge: colour, width in drawn canvas px (0 = none)
 
 const vec3 K709 = vec3(0.2126, 0.7152, 0.0722);
 
@@ -284,6 +285,10 @@ void main() {
              : texture(uBg, mix(uBgUV.xy, uBgUV.zw, q)).rgb;
       c = mix(b, c, m);
     }
+  }
+  if (uBorder.w > 0.0) {
+    vec2 d = (0.5 - abs(vQuad)) * uLayerSize;
+    if (min(d.x, d.y) < uBorder.w) c = uBorder.rgb;
   }
   if (uFx1.z > 0.0) {
     // luma screen blend of the blurred highlights, in the export's code values

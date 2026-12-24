@@ -1,9 +1,12 @@
-/** The ReelForge mark (public/icons/icon.svg without its tile), inline so it never flashes. */
+/**
+ * The ReelForge mark (public/icons/icon.svg without its tile): an R cut across, the lower part
+ * slid along, which is what editing is. Inline so it never flashes.
+ */
 export function Logo({ className }: { className?: string }) {
   return (
-    <svg viewBox="136 60 240 392" aria-hidden className={className}>
-      <rect x="157" y="80" width="198" height="352" rx="56" fill="currentColor" />
-      <path d="M226 192L226 320L326 256Z" fill="#E8431A" />
+    <svg viewBox="116 92 288 328" fill="currentColor" aria-hidden className={className}>
+      <path d="M116 92H280A106 106 0 0 1 280 304H116Z" />
+      <path d="M164 330H284L404 420H164Z" />
     </svg>
   )
 }

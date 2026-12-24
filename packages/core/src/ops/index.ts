@@ -148,6 +148,7 @@ export {
   musicSyncOptions,
   type AutoEditCreative,
   type AutoEditMoment,
+  type ShotDirection,
   type AutoEditPlan,
   type AutoEditStats,
 } from './autoedit.ts'

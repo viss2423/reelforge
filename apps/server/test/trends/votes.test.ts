@@ -101,7 +101,12 @@ describe('ideas stored before the ai flag', () => {
       state: {
         ideas: [idea('old match results'), idea('winter recap')],
         signals: [
-          { kind: 'topic', text: 'winter recap', sources: ['instagram-roundup'], weight: 1 },
+          {
+            kind: 'topic',
+            text: 'winter recap',
+            sources: ['newengen-instagram-roundup'],
+            weight: 1,
+          },
         ],
       },
     })

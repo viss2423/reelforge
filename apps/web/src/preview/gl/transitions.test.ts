@@ -27,7 +27,8 @@ const inputs = (a: Uint8Array, b: Uint8Array): TransitionInputs => ({
 })
 
 /** Drawn with our own curves (core transitionparams.ts) instead of a plain xfade. */
-const OWN = ['whip', 'flash', 'fadewhite', 'dissolve', 'zoomin', 'glitch', 'spin'] as const
+const WHIP_WAYS = ['whip', 'whipright', 'whipup', 'whipdown'] as const
+const OWN = [...WHIP_WAYS, 'flash', 'fadewhite', 'dissolve', 'zoomin', 'glitch', 'spin'] as const
 const STANDARD = TransitionType.options.filter((t) => !(OWN as readonly string[]).includes(t))
 
 describe('transition reference', () => {
@@ -203,7 +204,9 @@ describe.skipIf(!HAS_FFMPEG)('transition reference vs FFmpeg xfade', () => {
           }
         }
         // the whip's blur is a sampled Gaussian here and a recursive one in FFmpeg
-        expect(sum / (W * H), `${t} frame ${k}/${n}`).toBeLessThan(t === 'whip' ? 6 : 2)
+        expect(sum / (W * H), `${t} frame ${k}/${n}`).toBeLessThan(
+          (WHIP_WAYS as readonly string[]).includes(t) ? 6 : 2,
+        )
       }
     }
   })

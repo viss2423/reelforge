@@ -46,7 +46,12 @@ it.each([1, 2.5, 5, 7.5, 10, 15, 30, 45, 60, 90, 120, 180])(
   (seconds) => {
     const n = Math.max(3, Math.round(seconds / 1.5))
     const { p, plan, run } = reel(seconds, n, 'recap')
-    const overlays = () => p.tracks.filter((t) => t.kind === 'overlay').flatMap((t) => t.clips)
+    // The recap's own strips; without the recap the reel may get another idea (techniques.ts).
+    const overlays = () =>
+      p.tracks
+        .filter((t) => t.kind === 'overlay')
+        .flatMap((t) => t.clips)
+        .filter((c) => c.name === 'Auto edit · Film strip')
     const count = overlays().length
     expect(count).toBeGreaterThanOrEqual(seconds >= 5 ? 2 : 0)
     expect(count).toBeLessThanOrEqual(2 * Math.max(1, Math.round(seconds / 16)))

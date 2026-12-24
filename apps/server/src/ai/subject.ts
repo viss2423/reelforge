@@ -326,13 +326,24 @@ const clampBox = (
 /** Minimum YuNet score for a face in a still photo. */
 export const PHOTO_FACE_SCORE = 0.75
 
+/** Where a face is turned: its nose is nearer to one eye than to the other. */
+const facingOf = (l: Face['landmarks'] | undefined): AssetSubject['facing'] => {
+  if (!l) return undefined
+  const [a, b, nose] = [l[0]!, l[2]!, l[4]!]
+  const apart = Math.abs(b - a)
+  if (apart < 1) return undefined
+  const off = (nose - (a + b) / 2) / apart
+  return Math.abs(off) < 0.22 ? undefined : off > 0 ? 'right' : 'left'
+}
+
 /**
  * Subject from detected faces (frame px): the faces that matter (at least a quarter of the
  * largest one's area), head and shoulders around them, focus on their area-weighted centre.
  * Undefined when no face is usable. Pure (unit-tested).
  */
 export const subjectFromFaces = (
-  faces: readonly Pick<Face, 'x' | 'y' | 'w' | 'h' | 'score'>[],
+  faces: readonly (Pick<Face, 'x' | 'y' | 'w' | 'h' | 'score'> &
+    Partial<Pick<Face, 'landmarks'>>)[],
   width: number,
   height: number,
 ): AssetSubject | undefined => {
@@ -360,8 +371,10 @@ export const subjectFromFaces = (
     cy += a * (f.y + f.h / 2)
   }
   const box = clampBox(x0, y0, x1, y1)
+  const facing = facingOf(kept.find((f) => f.w * f.h === largest)?.landmarks)
   return {
     ...box,
+    ...(facing ? { facing } : {}),
     fx: r3(Math.max(0, Math.min(1, cx / area / width))),
     fy: r3(Math.max(0, Math.min(1, cy / area / height))),
     source: 'face',
