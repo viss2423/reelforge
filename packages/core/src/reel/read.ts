@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { Asset } from '../schema.ts'
 
 /** Reads made before this version are made again (`needsRead`). */
-export const READ_VERSION = 1
+export const READ_VERSION = 2
 
 const Unit = z.number().min(0).max(1)
 
