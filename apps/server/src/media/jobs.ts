@@ -7,7 +7,7 @@ import { needsRead, type Asset, type AssetSubject } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
 import type { RgbFrame } from '../ai/reframe/frames.ts'
-import { pictureModel, readPicture } from '../ai/pictureRead.ts'
+import { findHead, pictureModel, readPicture } from '../ai/pictureRead.ts'
 import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
@@ -169,7 +169,12 @@ const analysePicture = async (
       }))
     const subject = known.subject ?? asset.subject
     const read = await readPicture(frame, { model, subject, onError: unread })
-    if (!ctx.signal.aborted) update(ctx, asset.id, { read })
+    const framed =
+      model && read.seen && subject && asset.kind === 'image'
+        ? await findHead(frame, subject, read.subjects, model)
+        : subject
+    if (!ctx.signal.aborted)
+      update(ctx, asset.id, { read, ...(framed !== subject ? { subject: framed } : {}) })
   } catch (err) {
     unread(err)
   }

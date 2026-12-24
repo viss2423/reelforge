@@ -25,7 +25,7 @@ const { vocab, merges } = (
 const rank = new Map(merges.map((m, i) => [typeof m === 'string' ? m : m.join(' '), i]))
 /** Byte pair encoding: the best-ranked neighbours merge until none are left. */
 const encode = (text: string, length = 64): number[] => {
-  const parts = [...text.toLowerCase().replaceAll(' ', '\u2581')]
+  const parts = Array.from(text.toLowerCase().replaceAll(' ', '\u2581'))
   for (;;) {
     let at = -1
     let best = Infinity
@@ -57,7 +57,14 @@ texts.forEach((v, k) => v.forEach((x, i) => (packed[k * dim + i] = Math.round(x 
 
 const seen: Float32Array[] = []
 for (const f of readdirSync(photos).filter((n) => /\.(jpe?g|png)$/i.test(n)))
-  seen.push(await look(visionModel, await decodeFrame(findFfmpeg(), path.join(photos, f))))
+  for (let tries = 1; ; tries++)
+    try {
+      seen.push(await look(visionModel, await decodeFrame(findFfmpeg(), path.join(photos, f))))
+      break
+    } catch (err) {
+      // A busy machine can keep a decode waiting past its time limit.
+      if (tries === 4) throw err
+    }
 const stats = texts.map((_, k) => {
   const like = seen.map((v) => v.reduce((n, x, i) => n + x * packed[k * dim + i]!, 0) / scale)
   const usual = like.reduce((a, b) => a + b, 0) / like.length

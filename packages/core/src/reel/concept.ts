@@ -13,7 +13,6 @@ import { hashSeed } from '../ops/seed.ts'
 import type { Adjustments, Asset, Us } from '../schema.ts'
 import {
   hueGap,
-  likeness,
   rhyme,
   signature,
   type PictureMood,
@@ -132,10 +131,25 @@ const MOOD_MUSIC: Readonly<Record<PictureMood, MusicMood>> = {
   nostalgic: 'lofi',
 }
 
+/** What an occasion usually feels like, when its pictures do not say. */
+const OCCASION_MOOD: Partial<Record<PictureOccasion, PictureMood>> = {
+  wedding: 'romantic',
+  hike: 'adventurous',
+  beach: 'joyful',
+  food: 'cosy',
+  pets: 'playful',
+  party: 'energetic',
+  sport: 'energetic',
+  family: 'joyful',
+}
+
 /** The mood a reel is made in: what was asked for, else what most of its pictures have. */
 export const moodOfReel = (reel: ReelRead, words?: string): PictureMood | undefined => {
   const top = reel.moods[0]
-  return wantedMood(words) ?? (top && top.share >= 0.35 ? top.mood : undefined)
+  return (
+    wantedMood(words) ??
+    (top && top.share >= 0.3 ? top.mood : reel.occasion && OCCASION_MOOD[reel.occasion])
+  )
 }
 
 export const musicFor = (reel: ReelRead, words?: string): MusicMood | undefined => {
@@ -227,6 +241,22 @@ const PEAK: Readonly<Record<PictureOccasion, number>> = {
   sport: 0.6,
   family: 0.7,
 }
+
+/** A face or a body can be held in one spot; a view or a plate has no such middle. */
+const LIVING: ReadonlySet<string> = new Set([
+  'person',
+  'people',
+  'friends',
+  'couple',
+  'child',
+  'baby',
+  'selfie',
+  'bride',
+  'dog',
+  'cat',
+  'horse',
+  'bird',
+])
 
 const deviation = (xs: readonly number[]): number => {
   const m = mean(xs)
@@ -382,11 +412,9 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
     fit: (reel) => {
       const boxed = reel.pictures.filter((p) => canPin(p.read))
       const share = boxed.length / reel.pictures.length
-      if (share < 0.6) return 0
-      const alike = mean(
-        boxed.slice(1).map((p, i) => Math.max(0, likeness(p.read, boxed[i]!.read) ?? 0)),
-      )
-      return clamp(0.1 + 0.4 * share + 0.5 * alike, 0, 0.9)
+      const alive = boxed.filter((p) => LIVING.has(p.read.subjects[0] ?? '')).length
+      if (share < 0.6 || alive / reel.pictures.length < 0.6) return 0
+      return clamp(0.2 + (0.6 * alive) / reel.pictures.length, 0, 0.8)
     },
     shots: (reel) => {
       const pinned = reel.pictures.filter((p) => canPin(p.read))
@@ -650,7 +678,15 @@ export function applyConcept(
     const length = each * shot.weight
     const wanted = moveOf(concept, i, read, asset, each, moves)
     // The same move twice running is a habit, unless going closer is the whole idea.
-    const move = wanted === moves.at(-1) && concept.id !== 'closer' ? 'still' : wanted
+    const zoomed = moves.findLast((m) => m === 'in' || m === 'out')
+    const move =
+      concept.id === 'closer'
+        ? wanted
+        : wanted === moves.at(-1)
+          ? 'still'
+          : wanted === 'in' && zoomed === 'in' && shot.part === 'build'
+            ? 'out'
+            : wanted
     moves.push(move)
     const before = concept.shots[i - 1]
     // A dissolve says that time has passed; anywhere else the cut is hard.

@@ -31,6 +31,7 @@ import {
   OCCASION_PROMPTS,
   QUALITY_PROMPTS,
   SHOT_PROMPTS,
+  HEAD_PROMPTS,
   SUBJECT_PROMPTS,
 } from './pictureWords.ts'
 import type { RgbFrame } from './reframe/frames.ts'
@@ -343,6 +344,51 @@ const unseen = (m: Measured, subject?: AssetSubject): Picture => {
     motion: 0.5,
     quality: r3(m.sharp),
   }
+}
+
+/* ------------------------------------------------------------------ heads */
+
+const ANIMALS = /^(\d+ )?(dog|cat|horse|bird|sheep|cow|elephant|bear|zebra|giraffe)s?$/
+/** An upright cut of the picture has to be this much better before the framing moves. */
+const HEAD_GAIN = 0.01
+
+/**
+ * The face detector knows people. For an animal in a picture wider than the reel the upright
+ * cuts of it are compared instead: the one that shows a face is where to look. Returns the
+ * subject with that point, or as it was.
+ */
+export async function findHead(
+  frame: Frame,
+  subject: AssetSubject,
+  seen: readonly string[],
+  model: string,
+): Promise<AssetSubject> {
+  const { width, height, data } = frame
+  const cut = Math.round((height * 9) / 16)
+  if (subject.source === 'face' || width < cut * 1.15) return subject
+  if (![...(subject.labels ?? []), ...seen].some((l) => ANIMALS.test(l))) return subject
+  const steps = Math.min(6, Math.ceil((width - cut) / (cut * 0.4)) + 1)
+  const [there, not] = HEAD_PROMPTS
+  const cuts: { x: number; face: number }[] = []
+  for (let i = 0; i < steps; i++) {
+    const from = Math.round(((width - cut) * i) / (steps - 1))
+    const part = new Uint8Array(cut * height * 3)
+    for (let y = 0; y < height; y++) {
+      const row = (y * width + from) * 3
+      part.set(data.subarray(row, row + cut * 3), y * cut * 3)
+    }
+    const { like } = compare(await look(model, { width: cut, height, data: part }))
+    const sum = (ps: readonly string[]): number => ps.reduce((n, p) => n + like[at.get(p)!]!, 0)
+    cuts.push({ x: (from + cut / 2) / width, face: sum(there) - sum(not) })
+  }
+  const best = cuts.reduce((a, b) => (b.face > a.face ? b : a))
+  const now = cuts.reduce((a, b) =>
+    Math.abs(b.x - subject.fx) < Math.abs(a.x - subject.fx) ? b : a,
+  )
+  if (best.face - now.face < HEAD_GAIN) return subject
+  const x = Math.max(0, Math.min(subject.x, best.x - 0.1))
+  const right = Math.min(1, Math.max(subject.x + subject.w, best.x + 0.1))
+  return { ...subject, x: r3(x), w: r3(right - x), fx: r3(best.x) }
 }
 
 /** The read of one decoded frame; without a model (or when it fails) of its light and colour. */
