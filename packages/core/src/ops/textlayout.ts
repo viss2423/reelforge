@@ -127,6 +127,50 @@ export function placeText(
   return insertTextClip(p, { ...args, at, duration, ...(trackId ? { trackId } : {}) })
 }
 
+/** Heights a title goes at on the 1920 px canvas, and how far apart two of them must be. */
+const SPOTS = [480, 960, 1440]
+const APART = 300
+
+/**
+ * Adds a text and leaves every other one as it is: at the time asked for, at `y` or the nearest
+ * height that is free then; when none is, in the first stretch of the reel without a text. The
+ * same words again at the same time are the same text.
+ */
+export function addTextBeside(
+  p: Project,
+  args: TextArgs & { duration: Us },
+  y: number,
+): { clip: TextClip; y: number } {
+  const start = Math.round(Math.max(0, args.at))
+  const end = start + Math.round(args.duration)
+  for (const s of textsIn(p, start, end))
+    if (s.clip.text.trim() === args.text.trim() && !s.track.locked) removeClip(s)
+  const others = textsIn(p, start, end)
+  const taken = others.map((s) => s.clip.transform.y.value)
+  if (p.captions?.enabled && p.captions.words.some((w) => w.start < end && w.end > start))
+    taken.push(p.captions.style.y)
+  const room = (v: number) => Math.min(...taken.map((t) => Math.abs(t - v)))
+  const spots = [y, ...SPOTS.toSorted((a, b) => Math.abs(a - y) - Math.abs(b - y))]
+  let spot = others.length ? spots.find((v) => room(v) >= APART) : y
+  if (spot === undefined) {
+    const free = placeText(
+      p,
+      { ...args, at: 0 },
+      { mode: 'avoid', minDuration: 1_000_000, latest: mainTrackLayout(p).at(-1)?.end ?? end },
+    )
+    if (free) return { clip: free, y }
+    spot = spots.toSorted((a, b) => room(b) - room(a))[0]!
+  }
+  const trackId = roomyTextTrack(p, start, end)
+  const clip = insertTextClip(p, {
+    ...args,
+    at: start,
+    duration: end - start,
+    ...(trackId ? { trackId } : {}),
+  })
+  return { clip, y: spot }
+}
+
 /** A text that starts this close to the reel start is a hook. */
 export const HOOK_WINDOW: Us = 500_000
 /** Shortest hook worth showing. */

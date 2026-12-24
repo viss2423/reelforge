@@ -186,6 +186,7 @@ export {
   contrastRatio,
   freeTextWindows,
   luminance,
+  addTextBeside,
   placeHookText,
   placeText,
   readableTextStyle,
@@ -248,6 +249,7 @@ export {
   translatedWords,
   type Phrase,
 } from './captionTracks.ts'
+export { ASPECTS, aspectKey, restoreAspect, type Aspect } from './aspects.ts'
 export {
   BRIGHTNESS_STEP,
   CLIP_SPEED_MAX,
@@ -263,6 +265,7 @@ export {
   dropLook,
   fitMusicToReel,
   gentleZoom,
+  mixMotion,
   keepOnly,
   letterboxBar,
   mainClipAt,
@@ -292,6 +295,7 @@ export {
   trimShot,
   type LookId,
   type LookOptions,
+  type LookPart,
   type LookPreset,
   type StyleAssets,
   type StyleResult,
