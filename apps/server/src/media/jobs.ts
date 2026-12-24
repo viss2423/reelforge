@@ -3,10 +3,11 @@
  * state field and emits an `asset` event so every connected device sees progress live.
  */
 import { mkdir } from 'node:fs/promises'
-import type { Asset } from '@reelforge/core'
+import { needsRead, type Asset, type AssetSubject } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
 import type { RgbFrame } from '../ai/reframe/frames.ts'
+import { pictureModel, readPicture } from '../ai/pictureRead.ts'
 import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
@@ -146,19 +147,52 @@ const analyseScene = async (ctx: JobContext, asset: Asset, frame?: RgbFrame) => 
   }
 }
 
+/**
+ * What the picture shows and feels like, for the idea of an edit. Like the scene hint it is
+ * optional, and made once.
+ */
+const analysePicture = async (
+  ctx: JobContext,
+  asset: Asset,
+  known: { frame?: RgbFrame | undefined; subject?: AssetSubject | undefined } = {},
+) => {
+  const model = pictureModel(ctx.paths)
+  if (!needsRead(asset, model !== undefined) || ctx.signal.aborted) return
+  const unread = (err: unknown): void => {
+    if (!ctx.signal.aborted) ctx.log.warn({ err, assetId: asset.id }, 'picture not read')
+  }
+  try {
+    const frame =
+      known.frame ??
+      (await decodeFrame(ctx.tools.ffmpeg, assetFile(ctx.paths, asset, 'poster'), {
+        signal: ctx.signal,
+      }))
+    const subject = known.subject ?? asset.subject
+    const read = await readPicture(frame, { model, subject, onError: unread })
+    if (!ctx.signal.aborted) update(ctx, asset.id, { read })
+  } catch (err) {
+    unread(err)
+  }
+}
+
 const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
   try {
     const objects = objectModel(ctx.paths)
+    let seen: RgbFrame | undefined
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
       file: assetFile(ctx.paths, asset, 'original'),
-      onFrame: (frame) => analyseScene(ctx, asset, frame),
+      onFrame: (frame) => {
+        seen = frame
+        return analyseScene(ctx, asset, frame)
+      },
       faceModel: faceModel(ctx.paths),
       saliencyModel: saliencyModel(ctx.paths),
       ...(objects ? { objectModel: objects } : {}),
       signal: ctx.signal,
     })
     update(ctx, asset.id, { subject })
+    await analysePicture(ctx, asset, { frame: seen, subject })
   } catch (err) {
     if (ctx.signal.aborted) throw err
     ctx.log.warn({ err, assetId: asset.id }, 'subject analysis failed')
@@ -173,6 +207,7 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
     const asset = loadAsset(ctx)
     if (ctx.payload.sceneOnly && asset.thumbnails === 'ready') {
       await analyseScene(ctx, asset)
+      await analysePicture(ctx, asset)
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
@@ -188,7 +223,8 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
         // re-broadcast the asset: previews waiting for this clip's proxy retry the poster
         onPoster: () => {
           update(ctx, asset.id, {})
-          if (asset.kind === 'video') videoScene = analyseScene(ctx, asset)
+          if (asset.kind === 'video')
+            videoScene = analyseScene(ctx, asset).then(() => analysePicture(ctx, asset))
         },
       }),
     )
@@ -212,13 +248,15 @@ export const backfillSubjects = (
   /** The host can tell what photos show: those never looked at run again too. */
   labels = false,
   scenes = false,
+  /** The host has the picture model: assets it has not seen are read (again). */
+  pictures = false,
 ): number => {
   let n = 0
   for (const a of assets) {
     const done = a.subject && (!labels || a.subject.labels)
     if (a.kind === 'audio' || a.thumbnails !== 'ready') continue
     const sceneOnly = a.kind === 'video' || !!done
-    if (sceneOnly && (!scenes || a.sceneHint)) continue
+    if (sceneOnly && (!scenes || a.sceneHint) && (!pictures || !needsRead(a, true))) continue
     enqueue(
       'thumbnails',
       { assetId: a.id, ...(sceneOnly ? { sceneOnly: true } : {}) },
