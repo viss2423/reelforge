@@ -498,9 +498,17 @@ describe('freshness loop', () => {
         return [...new Set(t.calls.slice(mark).map((u) => new URL(u).host))].toSorted()
       }
       expect(await at(12)).toEqual([])
-      expect(await at(23)).toEqual(['kworb.net', 'newengen.com', 'rss.marketingtools.apple.com'])
-      expect(await at(24)).toEqual([])
+      // The two weekly pages rest 24 h ± 10 %, a spread drawn from the time of the last answer
+      // (so from the time zone too): both are asked between 21.6 h and 26.4 h.
+      const weekly = () => t.calls.filter((u) => u.includes('newengen.com')).length
+      const others = (hosts: string[]) => hosts.filter((h) => h !== 'newengen.com')
+      const asked = weekly()
+      expect(others(await at(23))).toEqual(['kworb.net', 'rss.marketingtools.apple.com'])
+      expect(others(await at(24))).toEqual([])
       expect(await at(25.5)).toContain('kworb.net')
+      expect(await at(26.5)).not.toContain('kworb.net')
+      expect(weekly() - asked).toBeGreaterThanOrEqual(2)
+      expect(weekly() - asked).toBeLessThanOrEqual(4)
       // Switching a source off in Settings stops it.
       t.service.setSettings({ disabledSources: ['kworb'] })
       expect(await at(30)).not.toContain('kworb.net')

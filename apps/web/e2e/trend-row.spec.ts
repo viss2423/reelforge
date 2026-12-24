@@ -95,6 +95,7 @@ const mockApi = async (page: Page, recipes: unknown[]): Promise<Project[]> => {
   await page.addInitScript(() => {
     localStorage.setItem('rf.token', 'e2e-token')
     localStorage.setItem('rf.deviceId', 'e2e-device')
+    localStorage.setItem('rf.editorMode', 'ai')
   })
   await page.routeWebSocket(/\/api\/events/, () => undefined)
   await page.route(/\/api\//, async (route) => {
