@@ -185,7 +185,7 @@ describe('“Try another” after a chat change was taken back', () => {
       'two turns, the first one first',
       async () => {
         const first = await say('brighter')
-        const second = await say('make it 1:1')
+        const second = await say('mute the music')
         undoTurn(first, chat())
         expect(onTop()).toBe(false)
         undoTurn(second, chat())
