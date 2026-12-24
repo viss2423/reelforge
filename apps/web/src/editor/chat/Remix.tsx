@@ -64,15 +64,14 @@ export function RemixButton({
   )
 }
 
-/** A small timing strip in the template's colours. Widths follow its actual slot lengths. */
+/** A template's type and its timing: the bars follow its actual slot lengths. */
 function TemplateSwatch({ preset }: { preset?: Choices['templates'][number]['preset'] }) {
   const packs = usePacks().data
   const look = preset && templateLook(preset, packs)
   return (
     <div
       aria-hidden
-      className="grid h-14 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-3"
-      style={{ backgroundImage: look?.background }}
+      className="grid h-14 w-11 shrink-0 place-items-center overflow-hidden bg-black"
     >
       {preset && look ? (
         <div className="flex h-full w-full flex-col justify-end gap-2 p-1.5 text-white">

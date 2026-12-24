@@ -4,7 +4,7 @@
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
 import { spokenLanguage } from '@reelforge/core'
-import { ClipboardCopy, Info, Plus, Shuffle, SlidersHorizontal } from 'lucide-react'
+import { ClipboardCopy, Info, Plus, Shuffle } from 'lucide-react'
 import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -134,15 +134,14 @@ export function AutoEditRow({ onOptions }: { onOptions: () => void }) {
   return (
     <section aria-label="Auto edit" className="flex gap-2">
       <Button
-        className="shrink-0 rounded-lg! px-3! text-small"
-        icon={<SlidersHorizontal size={16} aria-hidden />}
+        className="shrink-0 px-3.5! text-small"
         aria-label={`Length and style: ${seconds} s, ${vibeById(vibe).label}`}
         onClick={onOptions}
         data-testid="autoedit-options"
       >
         {seconds} s · {vibeById(vibe).label}
       </Button>
-      <StartButton className="flex-1 rounded-lg!" />
+      <StartButton className="flex-1" />
     </section>
   )
 }

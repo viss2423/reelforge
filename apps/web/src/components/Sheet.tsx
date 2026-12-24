@@ -269,7 +269,7 @@ export function Sheet({
         data-snap={snap}
         className={cn(
           'absolute inset-x-0 bottom-0 flex flex-col bg-surface pr-safe pl-safe shadow-sheet outline-none',
-          modal ? 'rounded-t-sheet' : 'rounded-t-2xl',
+          'rounded-t-sheet',
           closing ? 'pointer-events-none' : 'pointer-events-auto',
           dragY === null && 'transition-transform duration-300 ease-[var(--ease-spring)]',
           className,
@@ -285,7 +285,7 @@ export function Sheet({
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
-          <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-line-strong" />
+          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line-strong" />
           <div
             className={cn(
               'flex min-h-11 items-center gap-2',

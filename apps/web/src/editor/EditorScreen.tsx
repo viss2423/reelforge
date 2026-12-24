@@ -77,10 +77,13 @@ function EditorShell() {
   const desktop = useIsDesktop()
   const mode = useEditorMode()
   return (
-    <div className="flex h-full flex-col bg-canvas pt-safe pr-safe pl-safe" data-testid="editor">
-      <TopBar />
-      <ImportBar />
-      <AutoEditResultBar />
+    <div className="flex h-full flex-col bg-black pt-safe pr-safe pl-safe" data-testid="editor">
+      {/* The picture and the bars around it are black in both themes; the controls are paper. */}
+      <div data-theme="dark" className="contents text-fg">
+        <TopBar />
+        <ImportBar />
+        <AutoEditResultBar />
+      </div>
       {mode === 'ai' ? (
         <AiLayout desktop={desktop} />
       ) : desktop ? (
@@ -117,8 +120,9 @@ function AiLayout({ desktop }: { desktop: boolean }) {
       data-testid="ai-mode"
     >
       <div
+        data-theme="dark"
         className={cn(
-          'relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas short-wide:pb-safe',
+          'relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas text-fg short-wide:pb-safe',
           // Short windows (a Safari tab): an open panel needs the shots' row more.
           open &&
             '[@media(max-height:800px)_and_(max-width:429px)]:[&>[data-testid=shot-strip]]:hidden',
@@ -147,8 +151,8 @@ function AiLayout({ desktop }: { desktop: boolean }) {
             className={cn(
               // As tall as what is in it: the field and the shortcuts, then the conversation,
               // which scrolls once the picture would get too small (ReelChat).
-              'shrink-0 flex-col rounded-t-sheet bg-surface hairline-t',
-              'short-wide:h-full short-wide:max-h-full short-wide:w-[58%] short-wide:rounded-none short-wide:border-l short-wide:border-line short-wide:pb-safe',
+              'shrink-0 flex-col bg-surface',
+              'short-wide:h-full short-wide:max-h-full short-wide:w-[58%] short-wide:border-l short-wide:border-line short-wide:pb-safe',
               tool ? 'hidden' : 'flex',
             )}
           >
@@ -190,7 +194,7 @@ function DesktopLayout() {
           className="flex shrink-0 flex-col border-r border-line bg-surface"
           style={{ width: `clamp(256px, 24vw, ${DESKTOP_LIBRARY_WIDTH}px)` }}
         >
-          <h2 className="flex h-14 shrink-0 items-center border-b border-line px-4 text-headline">
+          <h2 className="flex h-14 shrink-0 items-center px-4 text-headline">
             Media
           </h2>
           <MediaLibrary className="flex-1" />
@@ -233,7 +237,7 @@ function MobileLayout() {
       <div className="contents short-wide:flex short-wide:w-[58%] short-wide:flex-col short-wide:justify-end short-wide:border-l short-wide:border-line">
         <div
           className={cn(
-            'shrink-0 overflow-hidden border-t border-line bg-surface short-wide:h-auto! short-wide:flex-1',
+            'shrink-0 overflow-hidden bg-surface short-wide:h-auto! short-wide:flex-1',
             docked && 'hidden',
           )}
           style={{ height: timelineHeight(need) }}
@@ -270,11 +274,11 @@ function SessionError({ error }: { error: Error }) {
     <div className="grid h-full place-items-center pt-safe pb-safe">
       <EmptyState
         icon={notFound ? <FileQuestion size={28} /> : <TriangleAlert size={28} />}
-        title={notFound ? 'Project not found' : "Couldn't open this project"}
+        title={notFound ? 'This reel is gone' : "Couldn't open this reel"}
         description={notFound ? 'It may have been deleted on another device.' : error.message}
         action={
           <Button variant="primary" onClick={() => void navigate('/')}>
-            Back to projects
+            Back to your reels
           </Button>
         }
       />

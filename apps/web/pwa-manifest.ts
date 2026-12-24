@@ -5,7 +5,7 @@ export const pwaManifest: Partial<ManifestOptions> = {
   id: '/',
   name: 'ReelForge',
   short_name: 'ReelForge',
-  description: 'Edit Reels, Shorts and TikToks on any device — your own computer does the work.',
+  description: 'Make reels from your photos and videos.',
   start_url: '/',
   scope: '/',
   display: 'standalone',

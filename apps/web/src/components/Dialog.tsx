@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useBackCloses } from '@/lib/back.ts'
 import { cn } from '@/lib/cn.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
@@ -46,7 +47,8 @@ export function Dialog({
     }
   }, [open])
 
-  return (
+  // In the body, not where it was opened: the editor's top bar is black in both themes.
+  return createPortal(
     <dialog
       ref={ref}
       aria-label={title}
@@ -85,7 +87,8 @@ export function Dialog({
           {footer && <footer className="flex gap-2 px-6 pt-2 pb-6">{footer}</footer>}
         </div>
       )}
-    </dialog>
+    </dialog>,
+    document.body,
   )
 }
 

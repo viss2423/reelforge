@@ -42,7 +42,7 @@ export function ShotStrip() {
       role="group"
       aria-label="Shots"
       data-testid="shot-strip"
-      className="no-scrollbar relative flex shrink-0 gap-1.5 keyboard:hidden overflow-x-auto px-3 pt-0.5 pb-1.5 [@media(max-height:800px)]:pb-0.5 beside:absolute beside:top-2 beside:bottom-13 beside:left-1 beside:flex-col beside:overflow-x-hidden beside:overflow-y-auto beside:px-1.5 beside:py-0.5"
+      className="no-scrollbar relative flex shrink-0 gap-0.5 keyboard:hidden overflow-x-auto pb-1.5 [@media(max-height:800px)]:pb-0.5 beside:absolute beside:top-2 beside:bottom-13 beside:left-1 beside:flex-col beside:overflow-x-hidden beside:overflow-y-auto beside:px-1.5 beside:py-0.5"
     >
       {shots.map((c, i) => {
         const on = selected.includes(c.id)
@@ -63,12 +63,11 @@ export function ShotStrip() {
               s.select([c.id])
             }}
             className={cn(
-              'relative h-12 w-11 shrink-0 overflow-hidden rounded-md bg-surface-2 transition-[box-shadow,opacity] duration-150 first:ml-auto last:mr-auto beside:mx-0! beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
-              on
-                ? 'ring-2 ring-accent'
-                : i === current
-                  ? 'ring-2 ring-fg'
-                  : 'opacity-80 hover:opacity-100',
+              'relative h-12 max-w-24 min-w-12 flex-1 overflow-hidden bg-surface-2 transition-opacity duration-150 first:ml-auto last:mr-auto lg:max-w-20 beside:mx-0! beside:w-11 beside:flex-none beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
+              // Where you are is at full strength; what the next message is about has a frame.
+              on || i === current ? '' : 'opacity-55 hover:opacity-100',
+              on &&
+                "after:absolute after:inset-0 after:border-2 after:border-white after:content-['']",
             )}
           >
             {assets[c.assetId]?.thumbnails === 'ready' && (
@@ -87,7 +86,7 @@ export function ShotStrip() {
                 className="size-full object-cover"
               />
             )}
-            <span className="scrim absolute bottom-0.5 left-0.5 min-w-4 rounded-xs px-1 text-center text-label font-semibold tabular-nums">
+            <span className="absolute bottom-0.5 left-1.5 text-label font-semibold text-white tabular-nums [text-shadow:0_0_3px_#000,0_0_2px_#000]">
               {i + 1}
             </span>
           </button>

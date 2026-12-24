@@ -1,15 +1,15 @@
-import { CircleAlert, Clapperboard, Film, Settings, TrendingUp, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { CircleAlert, X } from 'lucide-react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { NavLink } from 'react-router'
 import { setNotice, useNotice } from '@/app/notice.ts'
 import { cn } from '@/lib/cn.ts'
 import { Logo } from './Logo.tsx'
 
 const NAV = [
-  { to: '/', label: 'Projects', icon: Clapperboard, end: true },
-  { to: '/trending', label: 'Trending', icon: TrendingUp, end: false },
-  { to: '/exports', label: 'Exports', icon: Film, end: false },
-  { to: '/settings', label: 'Settings', icon: Settings, end: false },
+  { to: '/', label: 'Reels', end: true },
+  { to: '/trending', label: 'Trending', end: false },
+  { to: '/exports', label: 'Exports', end: false },
+  { to: '/settings', label: 'Settings', end: false },
 ] as const
 
 export interface AppFrameProps {
@@ -18,6 +18,8 @@ export interface AppFrameProps {
   actions?: ReactNode
   /** Show the ReelForge mark before the title on phones (Home only). */
   logo?: boolean
+  /** A picture that starts the page: it runs to the top edge, under the clock (phones). */
+  hero?: ReactNode
   /** The screen's main actions, always in thumb reach above the tab bar (phones). */
   dock?: ReactNode
   children: ReactNode
@@ -63,88 +65,120 @@ function NoticeRow() {
   )
 }
 
+/** The dark strip behind the clock (styles.css) steps aside while the hero is under it. */
+function useBleed(on: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!on || !el || typeof IntersectionObserver === 'undefined') return
+    const html = document.documentElement
+    const io = new IntersectionObserver(([e]) => {
+      html.toggleAttribute('data-bleed', e?.isIntersecting ?? false)
+    })
+    io.observe(el)
+    return () => {
+      io.disconnect()
+      html.removeAttribute('data-bleed')
+    }
+  }, [on])
+  return ref
+}
+
 /** Keep navigation outside the scroll area so no project or action is obscured. */
-export function AppFrame({ title, actions, logo = false, dock, children }: AppFrameProps) {
+export function AppFrame({
+  title,
+  actions,
+  logo = false,
+  hero,
+  dock,
+  children,
+}: AppFrameProps) {
+  const bleed = useBleed(!!hero)
+  const header = (
+    <header
+      className={cn(
+        'mx-auto flex max-w-6xl items-center gap-3',
+        GUTTER,
+        hero ? 'h-14' : 'min-h-14 pt-1 pb-4 md:pt-9 md:pb-7 short-wide:pt-3 short-wide:pb-3',
+      )}
+    >
+      {logo && <Logo className="h-7 w-auto md:hidden" />}
+      <h1 className="min-w-0 flex-1 text-display" aria-label={logo ? title : undefined}>
+        {logo ? <span className="hidden md:inline">{title}</span> : title}
+      </h1>
+      {actions}
+    </header>
+  )
   return (
     <div className="flex h-full flex-col">
-      <div className="hidden border-b border-line pt-safe md:block">
+      <div data-theme="dark" className="hidden bg-canvas pt-safe text-fg md:block">
         <div className={cn('mx-auto flex max-w-6xl items-center justify-between gap-6', GUTTER)}>
-          <div className="flex items-center gap-2 font-display text-headline font-bold">
-            <Logo className="h-8 w-auto" />
+          <div className="flex items-center gap-3 font-display text-headline">
+            <Logo className="h-6 w-auto" />
             ReelForge
           </div>
-          <nav aria-label="Main" className="flex gap-6">
-            {NAV.map(({ to, label, end, icon: Icon }) => (
+          <nav aria-label="Main" className="flex gap-8">
+            {NAV.map(({ to, label, end }) => (
               <NavLink
                 key={to}
                 to={to}
                 end={end}
                 className={({ isActive }) =>
                   cn(
-                    'pressable flex h-16 items-center gap-2 border-b-2 text-small font-medium',
-                    isActive
-                      ? 'border-accent-line text-fg'
-                      : 'border-transparent text-muted hover:text-fg',
+                    'pressable flex h-16 items-center text-body',
+                    isActive ? 'font-semibold text-fg' : 'font-medium text-muted hover:text-fg',
                   )
                 }
               >
-                <Icon size={17} strokeWidth={1.75} aria-hidden />
                 {label}
               </NavLink>
             ))}
           </nav>
         </div>
       </div>
-      <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-safe md:pt-0">
-        <div className={cn('mx-auto max-w-6xl pb-8 md:pb-16', GUTTER)}>
-          <header className="flex flex-wrap items-center gap-x-3 gap-y-3 pt-2 pb-4 md:pt-9 md:pb-6 short-wide:pt-3 short-wide:pb-3">
-            {logo && <Logo className="h-8 w-auto md:hidden" />}
-            <h1 className="min-w-0 flex-1 text-display" aria-label={logo ? title : undefined}>
-              {logo ? (
-                <>
-                  <span className="font-display text-[1.625rem] font-bold tracking-[-.045em] md:hidden">
-                    ReelForge
-                  </span>
-                  <span className="hidden md:inline">{title}</span>
-                </>
-              ) : (
-                title
-              )}
-            </h1>
-            {actions}
-          </header>
+      <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {hero ? (
+          <div data-theme="dark" className="relative bg-canvas text-fg">
+            {/* Seen by the observer above: gone once the picture is about to leave the clock. */}
+            <div
+              ref={bleed}
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--rf-bar-top)]"
+            />
+            {hero}
+            <div className="absolute inset-x-0 top-0 pt-safe">{header}</div>
+          </div>
+        ) : (
+          // The title sits on black like the clock above it, in both themes.
+          <div data-theme="dark" className="bg-canvas pt-safe text-fg md:pt-0">
+            {header}
+          </div>
+        )}
+        <div className={cn('mx-auto max-w-6xl pb-8 md:pt-6 md:pb-16', !hero && 'pt-5', GUTTER)}>
           <NoticeRow />
           {children}
         </div>
       </main>
-      {dock && (
-        <div className={cn('shrink-0 border-t border-line bg-canvas py-2 md:hidden', GUTTER)}>
-          {dock}
-        </div>
-      )}
+      {dock && <div className={cn('shrink-0 bg-canvas pt-3 md:hidden', GUTTER)}>{dock}</div>}
       <nav
         aria-label="Main"
         className={cn(
-          'grid shrink-0 grid-cols-4 bg-canvas pr-[var(--rf-safe-right)] pb-safe pl-[var(--rf-safe-left)] md:hidden',
+          'flex shrink-0 justify-between bg-canvas px-2.5 pb-safe md:hidden',
           !dock && 'border-t border-line',
         )}
       >
-        {NAV.map(({ to, label, end, icon: Icon }) => (
+        {NAV.map(({ to, label, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
-            aria-label={label}
             className={({ isActive }) =>
               cn(
-                'pressable flex min-h-13 flex-col items-center justify-center gap-0.5 text-label font-medium',
-                isActive ? 'text-accent' : 'text-muted hover:text-fg',
+                'pressable flex min-h-12 min-w-14 items-center justify-center px-2.5 text-[0.9375rem]',
+                isActive ? 'font-semibold text-fg' : 'font-medium text-muted hover:text-fg',
               )
             }
           >
-            <span className="grid h-7 w-12 place-items-center rounded-full [a[aria-current=page]_&]:bg-accent-soft">
-              <Icon size={20} strokeWidth={1.8} aria-hidden />
-            </span>
             {label}
           </NavLink>
         ))}
@@ -195,9 +229,9 @@ export function SectionAction({
       onClick={onClick}
       {...rest}
       className={cn(
-        'pressable relative -mr-2.5 flex h-8 items-center gap-1.5 rounded-full px-2.5 text-small font-medium hover:bg-surface-2',
+        'pressable relative -mr-2.5 flex h-8 items-center gap-1.5 rounded-md px-2.5 text-small hover:bg-surface-2',
         'before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[""]',
-        tone === 'accent' ? 'text-accent' : 'text-muted hover:text-fg',
+        tone === 'accent' ? 'font-semibold text-fg' : 'font-medium text-muted hover:text-fg',
       )}
     >
       {children}
@@ -205,10 +239,7 @@ export function SectionAction({
   )
 }
 
-/**
- * A group of rows on the canvas: one rounded surface, rows separated by inset hairlines
- * instead of outlines (iOS / Android settings style).
- */
+/** A group of rows on the page itself, separated by hairlines: no box around them. */
 export function Group({
   children,
   className,
@@ -224,8 +255,7 @@ export function Group({
     <Tag
       {...rest}
       className={cn(
-        'flex flex-col overflow-hidden rounded-card bg-surface shadow-card',
-        '[&>*+*]:hairline-t',
+        'flex flex-col [&>*+*]:hairline-t',
         className,
       )}
     >
