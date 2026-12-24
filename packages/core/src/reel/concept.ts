@@ -705,7 +705,7 @@ const deeper = (shots: readonly ConceptShot[]): (Push | undefined)[] =>
 
 /** What each idea may be told with (reel/techniques.ts): nothing that works against it. */
 const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
-  chapters: ['depth', 'word-behind', 'poster-title'],
+  chapters: ['prints', 'depth', 'word-behind', 'poster-title'],
   daylight: ['depth', 'word-behind', 'poster-title'],
   colours: ['prints', 'match', 'poster-title'],
   closer: ['closer', 'stand-out', 'word-behind', 'poster-title'],

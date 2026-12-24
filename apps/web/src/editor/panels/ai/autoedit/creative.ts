@@ -481,7 +481,8 @@ const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoE
     concept.shots.map((s) => s.assetId),
     concept.id === 'chapters' || concept.id === 'daylight' ? 'order' : 'whole',
   )
-  return text ? { ...plan, hookText: { ...c.titles, text } } : plan
+  // It belongs to the first picture and goes with it.
+  return text ? { ...plan, hookText: { ...c.titles, text, duration: opening } } : plan
 }
 
 /** Always work from the ranked take, so switching back restores the original order. */

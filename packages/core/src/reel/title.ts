@@ -66,8 +66,10 @@ export function titleOf(
     .map((thing) => ({ thing, share: share(thing) }))
     .toSorted((a, b) => b.share - a.share)[0]
   if (about === 'whole') {
-    // All of them is not worth saying, half of them is not most.
+    // All of them is not worth saying, half of them is not most; and it has to be true of the
+    // picture it stands on.
     if (!most || most.share < 0.55 || most.share > 0.95) return undefined
+    if (!shows(reads[0]!, most.thing, true)) return undefined
     const other = [...at.keys()].find((t) => t !== most.thing && /^(dog|cat)$/.test(t))
     return most.thing === 'dog' && other ? `mostly dogs, some cats` : `mostly ${NAMES[most.thing]!}`
   }
