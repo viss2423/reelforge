@@ -606,7 +606,10 @@ export function pinned(
 const ownMove = (r: PictureRead, a: Asset | undefined): PhotoMove => {
   const size = coverSize(a?.width, a?.height)
   const roomX = size.w > 1080 * 1.2
-  if (r.shot === 'wide' && roomX) return r.facing ?? 'right'
+  // A view is travelled toward what is in it, never away from it.
+  const aside = r.subject ? r.subject.x + r.subject.w / 2 - 0.5 : 0
+  if (r.shot === 'wide' && roomX)
+    return Math.abs(aside) > 0.1 ? (aside > 0 ? 'right' : 'left') : (r.facing ?? 'right')
   if (r.lines === 'upright' && size.h > 1920 * 1.1) return 'up'
   if (r.shot === 'detail') return 'out'
   return 'in'
@@ -644,12 +647,42 @@ function moveOf(
   }
 }
 
+/** Shorter shots than this on average leave no time for a move each: the camera runs on instead. */
+const RUSH: Us = 0.5 * SEC
+/** What one run of shots zooms in all. */
+const RUN_ZOOM = 0.26
+
+/**
+ * Many pictures in a short time: one push runs through a handful of them, the next run pulls
+ * back out, as if the camera never stopped while the pictures change under it.
+ */
+const runs = (shots: readonly ConceptShot[]): Pick<ShotDirection, 'move' | 'push'>[] => {
+  const n = shots.length
+  const many = Math.max(1, Math.round(n / 4))
+  return Array.from({ length: many }, (_, k) => {
+    const run = shots.slice(Math.round((k * n) / many), Math.round(((k + 1) * n) / many))
+    const all = run.reduce((sum, s) => sum + s.weight, 0)
+    let at = 0
+    return run.map(({ weight }) => {
+      const a = at / all
+      at += weight
+      const b = at / all
+      const [lo, hi] = k % 2 ? [1 - b, 1 - a] : [a, b]
+      const base = 1 + RUN_ZOOM * lo
+      return {
+        move: k % 2 ? ('out' as const) : ('in' as const),
+        push: { base, by: (1 + RUN_ZOOM * hi) / base - 1 },
+      }
+    })
+  }).flat()
+}
+
 /** What each idea may be told with (reel/techniques.ts): nothing that works against it. */
 const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   chapters: ['prints', 'depth', 'word-behind', 'poster-title'],
   daylight: ['depth', 'word-behind', 'poster-title'],
   colours: ['prints', 'match', 'poster-title'],
-  closer: ['closer', 'stand-out', 'step-in', 'word-behind', 'poster-title'],
+  closer: ['closer', 'stand-out', 'word-behind', 'poster-title'],
   match: ['match', 'whip', 'poster-title'],
   pulse: ['stand-out', 'whip', 'prints', 'word-behind', 'poster-title'],
 }
@@ -682,6 +715,8 @@ export function applyConcept(
   const reads = new Map(reel.pictures.map((p) => [p.assetId, p.read]))
   const moves: PhotoMove[] = []
   const soft = !HARD.has(creative.style) && tempo < 0.5
+  const rush =
+    target / concept.shots.length < RUSH && concept.id !== 'match' ? runs(concept.shots) : undefined
   const moments = concept.shots.map((shot, i): AutoEditMoment => {
     const read = reads.get(shot.assetId)!
     const asset = assets[shot.assetId]
@@ -704,6 +739,7 @@ export function applyConcept(
       soft && shot.turn && before && length >= 0.9 * SEC && each * before.weight >= 0.5 * SEC
     const direction: ShotDirection = {
       move,
+      ...rush?.[i],
       grade: gradeFor(read, reel, concept.mood, natural ? 0.6 : 1),
       ...(concept.id === 'match' && read.subject && canPin(read)
         ? { frame: pinned(read.subject, asset?.width, asset?.height) }

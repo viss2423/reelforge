@@ -112,6 +112,8 @@ export interface ShotDirection {
   move?: PhotoMove
   /** Holds the photo in this framing instead (canvas position and scale). */
   frame?: { scale: number; x: number; y: number }
+  /** How far the move goes: the scale it starts (or, moving out, ends) at and what it adds. */
+  push?: { base: number; by: number }
   /** Its own grade, on top of the style's; a clip the creator graded keeps theirs. */
   grade?: Partial<Adjustments>
   /** Dissolves into the shot over this long; without it the cut is hard. */
@@ -1750,9 +1752,10 @@ function moveShots(
           ? zoom * 0.8
           : zoom,
       travel: template && !lively ? Math.min(Math.max(travel, secs * 70), 150) : travel,
-      easing: template && !lively ? 'linear' : style.motion.easing,
+      easing: direction?.push || (template && !lively) ? 'linear' : style.motion.easing,
       // The second half of a punch-in double cut starts tighter.
       ...(punched.has(c) ? { base: 1 + Math.max(0.12, zoom) } : {}),
+      ...(direction?.push ? { base: direction.push.base, zoom: direction.push.by } : {}),
       ...(punchAt !== undefined && move !== 'still' && c.fit === 'cover' ? { punchAt } : {}),
     })
     if (c.fit !== 'cover') {
