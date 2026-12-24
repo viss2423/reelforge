@@ -35,6 +35,15 @@ const EMPTY_PINNED: ReadonlySet<string> = new Set()
 
 const ASSET_CLIP_TYPE = { video: 'video', image: 'image', audio: 'audio' } as const
 
+/** Height of every row of this reel on a phone, ruler included. */
+export function useTimelineNeed(): number {
+  const tracks = useTracks()
+  const captions = useEditor((s) => (s.project?.captions?.words.length ?? 0) > 0)
+  const markers = useEditor((s) => (s.project?.markers.length ?? 0) > 0)
+  const empty = useEditor((s) => s.project?.tracks.every((t) => t.clips.length === 0) ?? true)
+  return RULER_HEIGHT + layoutRows(tracks, captions, markers, empty ? false : 'one-row').height + 1
+}
+
 export function Timeline() {
   const [win, setWin] = useState<TimeWindow>({ start: 0, end: 0 })
   const [pinned, setPinned] = useState<ReadonlySet<string>>(EMPTY_PINNED)
@@ -56,7 +65,9 @@ export function Timeline() {
   const ppu = pxPerUs(zoom)
   const hasCaptions = words.length > 0
   // Placeholder rows once there is something on the timeline to add audio and text to.
-  const layout = layoutRows(tracks, hasCaptions, markers.length > 0, !empty)
+  const placeholders = empty ? false : desktop || 'one-row'
+  const layout = layoutRows(tracks, hasCaptions, markers.length > 0, placeholders)
+  const rowsHeight = layout.height + (desktop ? ADD_TRACK_SPACE : 0)
   const mainRow = layout.rows.find((r) => r.type === 'track' && r.track.kind === 'main')
 
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -87,7 +98,7 @@ export function Timeline() {
         marquee: marqueeRef.current,
         ghost: ghostRef.current,
       },
-      { rowsHeight: layout.height + ADD_TRACK_SPACE, endUs, fps },
+      { rowsHeight, endUs, fps },
     )
     const gestures = new TimelineGestures({ view, store: editorStore, rows: () => rowsRef.current })
     gestures.attach()
@@ -101,8 +112,8 @@ export function Timeline() {
 
   useLayoutEffect(() => {
     rowsRef.current = layout.rows
-    view.setLayout({ rowsHeight: layout.height + ADD_TRACK_SPACE, endUs, fps })
-  }, [view, layout.rows, layout.height, endUs, fps])
+    view.setLayout({ rowsHeight, endUs, fps })
+  }, [view, layout.rows, rowsHeight, endUs, fps])
 
   // Headers live outside the viewport but scroll with it vertically.
   useLayoutEffect(() => {
@@ -247,7 +258,7 @@ export function Timeline() {
               hidden
               aria-hidden
               data-testid="drag-badge"
-              className="pointer-events-none absolute top-0 left-0 z-40 rounded-sm bg-black/80 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums"
+              className="pointer-events-none absolute top-0 left-0 z-40 rounded-sm bg-black/80 px-1.5 py-0.5 text-xs font-medium text-white tabular-nums"
             />
             <div
               ref={playheadRef}
@@ -302,7 +313,11 @@ function PlaceholderLane({ row }: { row: Extract<Row, { type: 'placeholder' }> }
         const tool = ROOT_TOOLS.find((t) => t.id === row.kind)
         if (tool) activateTool(tool, editorStore)
       }}
-      className="pointer-events-auto absolute inset-x-1 flex items-center gap-2 rounded-md bg-surface-2/60 pr-3 pl-6 text-xs font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg"
+      className={cn(
+        'pointer-events-auto absolute flex items-center gap-2 rounded-md bg-surface-2 pr-3 pl-4 text-xs font-medium text-muted transition-colors duration-100 hover:bg-surface-3 hover:text-fg lg:pl-6',
+        row.half === 'right' ? 'left-[calc(50%+2px)]' : 'left-1',
+        row.half === 'left' ? 'right-[calc(50%+2px)]' : 'right-1',
+      )}
       style={{ top: row.y, height: row.height }}
     >
       <Icon size={14} strokeWidth={1.75} aria-hidden />

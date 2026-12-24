@@ -239,7 +239,7 @@ export function Slider({
               type="button"
               disabled={disabled}
               aria-label={`Edit ${label} value`}
-              className="relative min-h-7 rounded-md px-1.5 before:absolute before:-inset-x-1 before:-top-2.5 before:-bottom-1.5 before:content-[''] text-small font-medium tabular-nums hover:bg-surface-2"
+              className="relative min-h-7 rounded-md px-1.5 before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] text-small font-medium tabular-nums hover:bg-surface-2"
               onClick={() => {
                 setDraft(String(quantize(value, min, max, step)))
                 setEditing(true)

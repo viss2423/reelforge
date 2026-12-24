@@ -7,6 +7,8 @@
  *
  * While dragging, the panel grows over the preview as an overlay and the layout settles once
  * on release: resizing the preview's backing store on every pointer move would stutter.
+ *
+ * At rest the panel is as tall as the picture allows (layout.ts); pulled up it takes more.
  */
 import { X } from 'lucide-react'
 import {
@@ -22,6 +24,8 @@ import { useBackCloses } from '@/lib/back.ts'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
 import { useAppHeight } from '@/lib/keyboard.ts'
+import { useMediaQuery } from '@/lib/useMediaQuery.ts'
+import { dockRoom } from '../layout.ts'
 
 /** The dock never takes more than this share of the screen: the preview stays in view. */
 export const DOCK_MAX = 0.72
@@ -33,10 +37,16 @@ export const dockHeights = (
   snaps: readonly number[],
   vh: number,
   fitH: number | null = null,
+  /** What the picture leaves (layout.ts): the first stop at rest, and one more pulled up. */
+  room?: { rest: number; tall: number },
 ): number[] => {
   const out: number[] = []
-  for (const f of snaps) {
-    let h = Math.round(Math.min(f, DOCK_MAX) * vh)
+  const wanted = snaps.map((f) => Math.round(Math.min(f, DOCK_MAX) * vh))
+  if (room) {
+    const tall = Math.min(Math.round(DOCK_MAX * vh), room.tall)
+    wanted.splice(0, wanted.length, Math.min(wanted[0] ?? room.rest, room.rest), tall)
+  }
+  for (let h of wanted) {
     if (fitH !== null) h = Math.min(h, fitH)
     h = Math.max(h, Math.min(DOCK_MIN_PX, fitH ?? DOCK_MIN_PX))
     if (!out.includes(h)) out.push(h)
@@ -48,6 +58,8 @@ export interface DockPanelProps {
   title: string
   /** Heights as fractions of the viewport, ascending (capped at DOCK_MAX). */
   snapPoints: readonly number[]
+  /** Height of the other rows on screen (px): with it the picture keeps its size. */
+  rows?: number
   /** Never taller than the content needs. */
   fit?: boolean
   onClose: () => void
@@ -73,8 +85,11 @@ export function DockPanel({
   fill = false,
   children,
   className,
+  rows,
 }: DockPanelProps) {
   const vh = useAppHeight()
+  // Sideways the panel sits beside the picture and has the full height.
+  const beside = useMediaQuery('(min-width: 640px) and (max-height: 540px)')
   const [snap, setSnap] = useState(0)
   const [dragH, setDragH] = useState<number | null>(null)
   const [chromeH, setChromeH] = useState(56)
@@ -90,9 +105,10 @@ export function DockPanel({
     h: number
   } | null>(null)
 
-  const heights = dockHeights(snapPoints, vh, fit ? fitH : null)
+  const room = rows === undefined ? undefined : dockRoom(innerWidth, vh, rows)
+  const heights =
+    beside && room ? [room.beside] : dockHeights(snapPoints, vh, fit ? fitH : null, room)
   const settled = heights[Math.min(snap, heights.length - 1)] ?? DOCK_MIN_PX
-  const maxH = Math.round(DOCK_MAX * vh)
 
   // Header height, and in fit mode the content's natural height (tabs and steps change it).
   useLayoutEffect(() => {
@@ -149,7 +165,7 @@ export function DockPanel({
     d.lastY = e.clientY
     d.lastT = e.timeStamp
     const raw = settled - (e.clientY - d.startY)
-    const top = heights.at(-1) ?? maxH
+    const top = heights.at(-1) ?? settled
     d.h = Math.max(0, raw > top ? top + (raw - top) * 0.2 : raw)
     setDragH(d.h)
   }
@@ -189,7 +205,7 @@ export function DockPanel({
         data-snap={snap}
         data-testid="dock-panel"
         className={cn(
-          'animate-slide-up absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden rounded-t-3xl bg-surface shadow-sheet outline-none hairline-t',
+          'animate-slide-up absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden rounded-t-sheet bg-surface shadow-sheet outline-none hairline-t short-wide:rounded-none short-wide:shadow-none',
           dragH === null && 'transition-[height] duration-200 ease-[var(--ease-spring)]',
           className,
         )}
@@ -205,7 +221,7 @@ export function DockPanel({
           onPointerCancel={onPointerUp}
         >
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 rounded-full bg-line-strong" />
-          <div className="flex min-h-12 items-center gap-1 pr-2 pl-4">
+          <div className="flex min-h-11 items-center gap-1 pr-2 pl-4">
             <h2 className="min-w-0 flex-1 truncate text-headline">{title}</h2>
             {headerAction}
             <button

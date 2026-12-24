@@ -256,7 +256,7 @@ export const CaptionLane = memo(function CaptionLane({
             data-word-index={it.index}
             title={it.word.text}
             className={cn(
-              'absolute inset-y-0.5 truncate rounded-sm px-1 text-[10px] leading-[18px] font-medium',
+              'absolute inset-y-0.5 truncate rounded-sm px-1 text-xs leading-[18px] font-medium',
               it.word.filler
                 ? 'bg-surface-3 text-muted line-through'
                 : it.word.emphasis
