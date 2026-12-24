@@ -151,6 +151,9 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
           const { rfAudio } = globalThis as Probed
           const seen: number[] = []
           const until = performance.now() + 10_000
+          // The picture may have been drawn just after this callback in the frame before.
+          let before = 0
+          let drawn = -1
           const look = (frame: number) => {
             const ctx = rfAudio.ctx!
             const out = ctx.getOutputTimestamp()
@@ -159,10 +162,18 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
               out.performanceTime && out.performanceTime <= frame + 100
                 ? out.contextTime! + (frame - out.performanceTime) / 1000
                 : ctx.currentTime - ctx.outputLatency
-            const piece = rfAudio.starts.findLast((s) => s.when <= now)
             const { time, waiting } = (globalThis as Probed).__rfPreviewStats!
-            // A machine too slow for the video holds both for a moment.
-            if (piece && !waiting) seen.push(piece.offset + now - piece.when - time / 1e6)
+            // A machine too slow for the video draws few frames, and holds both for a moment.
+            if (!waiting && time !== drawn && drawn >= 0) {
+              const ahead = [before, now].flatMap((at) => {
+                const piece = rfAudio.starts.findLast((s) => s.when <= at)
+                return piece ? [piece.offset + at - piece.when - time / 1e6] : []
+              })
+              const nearest = ahead.toSorted((a, b) => Math.abs(a) - Math.abs(b))[0]
+              if (nearest !== undefined) seen.push(nearest)
+            }
+            drawn = time
+            before = now
             if (seen.length < 20 && performance.now() < until) requestAnimationFrame(look)
             else resolve(seen.map((d) => Math.round(d * 1000)))
           }
