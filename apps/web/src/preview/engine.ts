@@ -1096,6 +1096,7 @@ class Engine implements PreviewEngine {
         d.keyOn = false
         d.blend = 0
         d.bgMode = BG_MODE.off
+        d.border[3] = 0
         comp.layer(target, d)
       }
     }
@@ -1152,7 +1153,13 @@ class Engine implements PreviewEngine {
       if (m.chromaKey?.enabled) d.keyParams.set(chromaKeyUniforms(m.chromaKey))
       d.blend = BLEND_ID[m.blendMode]
       this.#background(d, m, srcT)
+      d.border[3] = 0
+      if (m.border && m.border.width > 0 && d.bgMode !== BG_MODE.remove) {
+        d.border.set(hexToRgb(m.border.color))
+        d.border[3] = m.border.width * d.layer.scale
+      }
     } else {
+      d.border[3] = 0
       d.adjOn = false
       d.blurPx = 0
       d.lut = undefined
@@ -1163,6 +1170,7 @@ class Engine implements PreviewEngine {
     if (subject !== undefined) {
       if (!isMedia || !this.#matteFrame(d, clip, srcT)) return
       d.bgMode = BG_MODE.remove
+      d.border[3] = 0
       d.blend = 0
       d.layer.opacity *= subject
       resetEffectState(d.layer.fx)
