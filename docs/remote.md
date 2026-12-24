@@ -18,9 +18,17 @@ Tailscale tips:
   says **relay**, enable UPnP / NAT-PMP on the router, otherwise throughput is capped.
 - On the computer, turn on **Run unattended** (tray icon → Preferences), so Tailscale stays
   connected when nobody is logged on.
-- Optional: `tailscale serve --https=443 https+insecure://localhost:8443` gives a publicly
-  trusted certificate (no CA install, no port number). The name then shows up in public
-  certificate-transparency logs.
+
+### On any network, without Tailscale on the phone
+
+`tailscale funnel --bg --https=443 https+insecure://localhost:8443` puts the app on
+`https://laptop.tail1234.ts.net`: a publicly trusted certificate (no CA install), no port number,
+and it stays on after a restart. ReelForge notices it within a few minutes and makes it the address
+to install from. The name then shows up in public certificate-transparency logs, and anyone can
+open the page, but not a project or a picture without pairing. From the internet pairing works
+only in the 10 minutes after the code was shown on the computer or on a paired device, with five
+wrong codes per visitor and twenty in all every five minutes. `tailscale funnel --https=443 off`
+closes it again.
 
 ## When a phone "doesn't work properly"
 

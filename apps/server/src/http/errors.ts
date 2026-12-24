@@ -6,7 +6,7 @@
 import { OpError } from '@reelforge/core'
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify'
 import { ZodError } from 'zod'
-import { PairingRateLimitedError } from '../auth/pairing.ts'
+import { PairingClosedError, PairingRateLimitedError } from '../auth/pairing.ts'
 import { RevisionConflictError } from '../contracts.ts'
 import { UnknownJobKindError } from '../jobs/queue.ts'
 import { UploadError } from '../media/uploads.ts'
@@ -55,6 +55,8 @@ export const toHttpError = (err: unknown): { status: number; body: ErrorBody } =
     return { status: 400, body: body('unsupported_job', err.message) }
   if (err instanceof PairingRateLimitedError)
     return { status: 429, body: body('rate_limited', err.message) }
+  if (err instanceof PairingClosedError)
+    return { status: 403, body: body('pairing_closed', err.message) }
   if (err instanceof OpError)
     return err.code === 'not_implemented'
       ? { status: 501, body: body('not_implemented', err.message) }
