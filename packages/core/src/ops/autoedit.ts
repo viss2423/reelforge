@@ -78,6 +78,7 @@ import { musicGrid, planEveryShot, planShots, type MusicGrid, type ShotRequest }
 import { hashSeed, seededRng, type Rng } from './seed.ts'
 import { fitMusicToReel } from './style.ts'
 import { bringInside } from './inside.ts'
+import { sayWhole } from './speech.ts'
 import { trimToPicture } from './texts.ts'
 import {
   HOOK_MIN,
@@ -533,8 +534,15 @@ export function assembleAutoEdit(
       downbeats: [...(music.downbeats ?? [])],
     }
   }
-  // Legacy timing, and talking footage (speech sets the cuts; bars keep sentences whole).
-  if (timeline?.beats.length && (!creative || speech)) {
+  const said =
+    speech &&
+    creative &&
+    sayWhole(p, plan.captions!.transcripts, assets, creative.target, (c) => {
+      const m = momentOf.get(c)
+      return m?.score ?? 0.5
+    })
+  // Legacy timing. Talking footage is cut where its sentences end.
+  if (timeline?.beats.length && (!creative || speech) && !said) {
     const opts = musicSyncOptions(music?.every ?? 1, timeline.beats, timeline.downbeats)
     syncToBeats(p, timeline.beats, opts)
     beatSynced = true
@@ -595,7 +603,7 @@ export function assembleAutoEdit(
       hero = r.hero
       drop = r.drop
     } else {
-      ending = endOnBar(p, grid)
+      ending = said ? 'beat' : endOnBar(p, grid)
     }
     transitions = placeTransitions(
       p,

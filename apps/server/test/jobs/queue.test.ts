@@ -266,6 +266,39 @@ describe('JobQueue', () => {
     await queue.idle()
   })
 
+  it('runs quiet work alone, and stops it for a job of any class', async () => {
+    const c = controllable()
+    const { queue, store } = await setup([
+      { ...def('film', 'cpu', c.handler, 60), preemptible: true, quiet: true },
+      def('proxy', 'gpu-proxy', c.handler, 20),
+      def('highlights', 'ai', c.handler, 35),
+    ])
+    queue.start()
+    const proxy = queue.enqueue('proxy', { name: 'proxy' })
+    const one = queue.enqueue('film', { name: 'one' })
+    const two = queue.enqueue('film', { name: 'two' })
+    await waitFor(() => c.gates.has(proxy.id))
+    await delay(20)
+    expect(c.started).toEqual(['proxy'])
+    c.release(proxy.id)
+    await waitFor(() => c.gates.has(one.id))
+    await delay(20)
+    expect(c.started).toEqual(['proxy', 'one'])
+    // An edit starts: the video waits, and is looked through afterwards.
+    const edit = queue.enqueue('highlights', { name: 'edit' })
+    await waitFor(() => c.gates.has(edit.id) && store.getJob(one.id)?.status === 'queued')
+    await delay(20)
+    expect(c.started).toEqual(['proxy', 'one', 'edit'])
+    c.release(edit.id)
+    await waitFor(() => c.started.length === 4)
+    expect(c.started.at(-1)).toBe('one')
+    c.release(one.id)
+    await waitFor(() => c.gates.has(two.id))
+    c.release(two.id)
+    await queue.idle()
+    expect([one, two].map((j) => store.getJob(j.id)?.status)).toEqual(['done', 'done'])
+  })
+
   it('cancelWhere cancels every matching active job', async () => {
     const c = controllable()
     const { queue, store } = await setup([def('proxy', 'gpu-encode', c.handler)])
