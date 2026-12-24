@@ -14,8 +14,13 @@
  * Overlay sound: one extra looping buffer (a trending sound's official preview) can play
  * through the master bus, phase-locked to the timeline (timeline t ↔ t mod clip length).
  *
- * iOS: an AudioContext starts suspended until a user gesture; {@link AudioEngine.unlock}
- * resumes it (and plays a 1-sample buffer, which WebKit requires) on the first gesture.
+ * The AudioContext opens the audio device, which blocks the page (0.2-1.9 s on a busy
+ * computer). It is made in the first tap that wants sound, not when a reel opens. Decoding
+ * ahead needs no device: {@link AudioEngine.decode} runs on an OfflineAudioContext.
+ *
+ * iOS: an AudioContext runs only when it is made and resumed inside a user gesture (with a
+ * 1-sample buffer, which WebKit requires): {@link AudioEngine.wake}, {@link AudioEngine.prime}.
+ * One made outside a gesture starts with the next one.
  * A call or Siri puts it in WebKit's own `interrupted` state; {@link AudioEngine.onInterrupted}.
  */
 import { setAudioPlaying } from '../../lib/audioSession.ts'
@@ -32,12 +37,19 @@ import { duckIntervals, type Interval, type Voice } from './voices.ts'
 
 /** How far ahead (us) sources and automation are scheduled. */
 export const LOOKAHEAD_US = 1_000_000
+/** Rate audio is decoded at ahead of time: that of the export and of nearly every device. */
+const DECODE_RATE = 48_000
 /** Delay between play() and the first sample (s): room to schedule without clipping. */
 const START_LEAD_S = 0.05
 /** Fade applied when stopping, to avoid clicks (s). */
 const STOP_FADE_S = 0.015
 /** Let the stop fade finish and brief transport taps reuse the hardware. */
 const IDLE_MS = 1000
+
+interface Output {
+  ctx: AudioContext
+  master: GainNode
+}
 
 interface VoiceNode {
   gain: GainNode
@@ -54,8 +66,8 @@ export interface AudioEngineOptions {
 }
 
 export class AudioEngine {
-  readonly ctx: AudioContext
-  readonly #master: GainNode
+  #out: Output | undefined
+  #decoder: OfflineAudioContext | undefined
   readonly #segments: AudioSegments
   readonly #opts: AudioEngineOptions
   readonly #planner = new PiecePlanner()
@@ -74,30 +86,95 @@ export class AudioEngine {
   #resuming: Promise<void> | undefined
   #destroyed = false
   #unlockCleanup: (() => void) | undefined
-  #overlay: { buffer: AudioBuffer; gain: GainNode } | undefined
+  #overlay: { buffer: AudioBuffer; gain: GainNode | undefined } | undefined
   #overlaySrc: AudioBufferSourceNode | undefined
 
   constructor(opts: AudioEngineOptions) {
     this.#opts = opts
-    this.ctx = new AudioContext({ latencyHint: 'interactive' })
-    this.ctx.onstatechange = this.#onState
-    const limiter = this.ctx.createDynamicsCompressor()
-    limiter.threshold.value = -1
-    limiter.knee.value = 0
-    limiter.ratio.value = 20
-    limiter.attack.value = 0.003
-    limiter.release.value = 0.1
-    this.#master = this.ctx.createGain()
-    this.#master.connect(limiter).connect(this.ctx.destination)
-    this.#segments = new AudioSegments(this.ctx, opts.files, opts.cacheBytes)
+    this.#segments = new AudioSegments(() => this.#decodeCtx(), opts.files, opts.cacheBytes)
     this.#segments.onReady = () => {
       if (this.#playing && this.#anchor) this.schedule(this.#nowTimeline())
     }
   }
 
+  #decodeCtx(): BaseAudioContext {
+    return (this.#decoder ??= new OfflineAudioContext(2, 1, DECODE_RATE))
+  }
+
+  /** Decode a whole encoded file (detaches `data`). */
+  decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    return this.#decodeCtx().decodeAudioData(data)
+  }
+
+  /** The device's context; undefined until something had to be heard. */
+  get ctx(): AudioContext | undefined {
+    return this.#out?.ctx
+  }
+
+  /**
+   * Open the audio device. In a user gesture this must run before anything asynchronous.
+   * Undefined when there is none to be had: the reel plays without sound until the next Play.
+   */
+  #open(): Output | undefined {
+    if (this.#out) return this.#out
+    let ctx: AudioContext
+    try {
+      ctx = new AudioContext({ latencyHint: 'interactive' })
+    } catch {
+      return undefined
+    }
+    ctx.onstatechange = this.#onState
+    const limiter = ctx.createDynamicsCompressor()
+    limiter.threshold.value = -1
+    limiter.knee.value = 0
+    limiter.ratio.value = 20
+    limiter.attack.value = 0.003
+    limiter.release.value = 0.1
+    const master = ctx.createGain()
+    master.connect(limiter).connect(ctx.destination)
+    this.#out = { ctx, master }
+    this.#blip(ctx)
+    if (!this.running) this.#resume()
+    // Opened by code rather than by a tap: the browser holds it until the next one.
+    this.#unlock()
+    return this.#out
+  }
+
+  #blip(ctx: AudioContext): void {
+    const s = ctx.createBufferSource()
+    s.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+    s.connect(ctx.destination)
+    s.start()
+  }
+
+  /**
+   * A tap whose sound comes later (after a download): open the device while the browser still
+   * counts it as the user's doing.
+   */
+  prime(): void {
+    if (!this.#destroyed && !this.running) this.#open()
+  }
+
   /** True when the context is running (unlocked) — only then is audio the master clock. */
   get running(): boolean {
-    return this.ctx.state === 'running'
+    return this.#out?.ctx.state === 'running'
+  }
+
+  /** A new context reports `running` before the device has played anything (up to seconds). */
+  get ticking(): boolean {
+    return this.running && this.#out!.ctx.currentTime > 0
+  }
+
+  /** True while sound for time t is on its way: the device starting, or a piece decoding. */
+  starting(t: number): boolean {
+    if (this.#destroyed || !this.#out) return false
+    if (!this.running || this.#suspending) return this.#suspending || !!this.#resuming
+    if (!this.ticking) return true
+    return this.#voices.some((v) => {
+      if (t < v.start || t >= v.end) return false
+      const p = this.#pieceAt(v, t)
+      return p === 'probing' || (p !== undefined && this.#segments.pending(p.url, p.seg, v.reverse))
+    })
   }
 
   get anchor(): AudioAnchor | undefined {
@@ -108,27 +185,16 @@ export class AudioEngine {
     return this.#segments.bytes
   }
 
-  /**
-   * Resume the context on the first user gesture (required on iOS/Safari and by Chrome's
-   * autoplay policy). Safe to call repeatedly.
-   */
-  unlock(target: EventTarget = window): void {
+  /** Until the context first runs, every gesture tries to resume it. */
+  #unlock(): void {
     if (this.#destroyed || this.running || this.#unlockCleanup) return
+    const target = globalThis.window as EventTarget | undefined
+    if (!target) return
     const events = ['pointerdown', 'touchend', 'keydown', 'click'] as const
     const onGesture = (): void => {
-      void this.ctx.resume().then(
-        () => {
-          if (this.#destroyed || this.#unlockCleanup !== cleanup || !this.running) return
-          const b = this.ctx.createBuffer(1, 1, this.ctx.sampleRate)
-          const s = this.ctx.createBufferSource()
-          s.buffer = b
-          s.connect(this.ctx.destination)
-          s.start()
-          cleanup()
-          this.#ready()
-        },
-        () => undefined,
-      )
+      if (!this.#out || this.running) return
+      this.#blip(this.#out.ctx)
+      this.#resume()
     }
     const cleanup = (): void => {
       for (const e of events) target.removeEventListener(e, onGesture, true)
@@ -148,13 +214,15 @@ export class AudioEngine {
   }
 
   #suspend(): void {
+    const ctx = this.#out?.ctx
     if (
+      !ctx ||
       this.#destroyed ||
       !this.#rest ||
       this.#playing ||
       this.#suspending ||
-      this.ctx.state === 'suspended' ||
-      this.ctx.state === 'closed'
+      ctx.state === 'suspended' ||
+      ctx.state === 'closed'
     )
       return
     this.#suspending = true
@@ -166,7 +234,7 @@ export class AudioEngine {
       if (this.running) this.#ready()
       else this.#resume()
     }
-    void this.ctx.suspend().then(settled, settled)
+    void ctx.suspend().then(settled, settled)
   }
 
   /** Called synchronously in the play gesture, before waiting for the picture. */
@@ -175,11 +243,12 @@ export class AudioEngine {
     clearTimeout(this.#idleTimer)
     this.#rest = undefined
     setAudioPlaying(true)
-    if (!this.running || this.#suspending) this.#resume()
+    if (!this.#out) this.#open()
+    else if (!this.running || this.#suspending) this.#resume()
   }
 
   #resume(): void {
-    const pending = this.ctx.resume()
+    const pending = this.#out!.ctx.resume()
     this.#resuming = pending
     const settled = () => {
       if (this.#resuming !== pending) return
@@ -191,13 +260,14 @@ export class AudioEngine {
 
   #ready(): void {
     if (this.#destroyed || this.#suspending || !this.running) return
+    this.#unlockCleanup?.()
     // A late resume or the initial WebKit gesture can finish after pause.
     if (this.#rest) this.idle(this.#rest === 'hidden')
     else if (this.#playing && !this.#anchor) this.onUnlock?.()
   }
 
   readonly #onState = (): void => {
-    const state = this.ctx.state as AudioContextState | 'interrupted'
+    const state = this.#out?.ctx.state as AudioContextState | 'interrupted' | undefined
     if (state === 'interrupted') {
       this.#interrupted = true
       if (this.#playing) this.onInterrupted?.()
@@ -224,10 +294,10 @@ export class AudioEngine {
       if (u) urls.add(u)
     }
     this.#segments.retain(urls)
-    if (this.#playing && this.#anchor) {
+    if (this.#playing && this.#anchor && this.#out) {
       const t = this.#nowTimeline()
       this.#stopSources(false)
-      this.#anchor = { t, ctxTime: this.ctx.currentTime + START_LEAD_S }
+      this.#anchor = { t, ctxTime: this.#out.ctx.currentTime + START_LEAD_S }
       this.schedule(t)
       this.#startOverlay(this.#anchor)
     }
@@ -237,13 +307,20 @@ export class AudioEngine {
   prefetch(t: number): void {
     for (const v of this.#voices) {
       if (t < v.start - LOOKAHEAD_US || t >= v.end) continue
-      const url = this.#opts.urlOf(v.assetId)
-      const seg = url ? this.#segments.segmentLength(url) : undefined
-      if (!url || seg === undefined) continue
-      const local = Math.max(t, v.start) - v.start
-      const src = v.reverse ? v.in + (v.end - v.start - local) * v.speed : v.in + local * v.speed
-      this.#segments.get(url, Math.floor(Math.max(0, src - (v.reverse ? 1 : 0)) / seg), v.reverse)
+      const p = this.#pieceAt(v, t)
+      if (p && p !== 'probing') this.#segments.get(p.url, p.seg, v.reverse)
     }
+  }
+
+  /** Which decoded piece a voice needs at t (its start, when t is before it). */
+  #pieceAt(v: Voice, t: number): { url: string; seg: number } | 'probing' | undefined {
+    const url = this.#opts.urlOf(v.assetId)
+    if (!url) return undefined
+    const seg = this.#segments.segmentLength(url)
+    if (seg === undefined) return this.#segments.failed(url) ? undefined : 'probing'
+    const local = Math.max(t, v.start) - v.start
+    const src = v.reverse ? v.in + (v.end - v.start - local) * v.speed : v.in + local * v.speed
+    return { url, seg: Math.floor(Math.max(0, src - (v.reverse ? 1 : 0)) / seg) }
   }
 
   /**
@@ -255,14 +332,17 @@ export class AudioEngine {
     this.#stopSources(false)
     this.#playing = true
     if (this.#rest) this.wake()
+    const out = this.#open()
+    if (!out) return undefined
+    const { ctx, master } = out
     if (!this.running || this.#suspending) {
       this.#anchor = undefined
       if (!this.#resuming && !this.#suspending) this.#resume()
       return undefined
     }
-    this.#master.gain.cancelScheduledValues(this.ctx.currentTime)
-    this.#master.gain.setValueAtTime(1, this.ctx.currentTime)
-    this.#anchor = { t, ctxTime: this.ctx.currentTime + START_LEAD_S }
+    master.gain.cancelScheduledValues(ctx.currentTime)
+    master.gain.setValueAtTime(1, ctx.currentTime)
+    this.#anchor = { t, ctxTime: ctx.currentTime + START_LEAD_S }
     this.schedule(t)
     this.#startOverlay(this.#anchor)
     return this.#anchor.ctxTime
@@ -274,16 +354,11 @@ export class AudioEngine {
    */
   setOverlay(buffer: AudioBuffer | undefined): void {
     this.#stopOverlay()
-    this.#overlay?.gain.disconnect()
-    this.#overlay = undefined
-    if (buffer) {
-      const gain = this.ctx.createGain()
-      gain.connect(this.#master)
-      this.#overlay = { buffer, gain }
-    }
-    if (this.#playing && this.#anchor && this.running) {
+    this.#overlay?.gain?.disconnect()
+    this.#overlay = buffer && { buffer, gain: undefined }
+    if (this.#playing && this.#anchor && this.#out && this.running) {
       const t = this.#nowTimeline()
-      this.#startOverlay({ t, ctxTime: this.ctx.currentTime + START_LEAD_S })
+      this.#startOverlay({ t, ctxTime: this.#out.ctx.currentTime + START_LEAD_S })
     }
   }
 
@@ -293,12 +368,17 @@ export class AudioEngine {
 
   #startOverlay(a: AudioAnchor): void {
     const o = this.#overlay
-    if (!o || o.buffer.duration <= 0) return
-    const src = this.ctx.createBufferSource()
+    if (!o || !this.#out || o.buffer.duration <= 0) return
+    const { ctx, master } = this.#out
+    if (!o.gain) {
+      o.gain = ctx.createGain()
+      o.gain.connect(master)
+    }
+    const src = ctx.createBufferSource()
     src.buffer = o.buffer
     src.loop = true
     src.connect(o.gain)
-    const late = Math.max(0, this.ctx.currentTime - a.ctxTime)
+    const late = Math.max(0, ctx.currentTime - a.ctxTime)
     src.start(a.ctxTime + late, (a.t / 1e6 + late) % o.buffer.duration)
     this.#overlaySrc = src
   }
@@ -325,7 +405,7 @@ export class AudioEngine {
   /** Timeline time currently being heard (approx.; the engine clock is authoritative). */
   #nowTimeline(): number {
     const a = this.#anchor!
-    return a.t + Math.max(0, this.ctx.currentTime - a.ctxTime) * 1e6
+    return a.t + Math.max(0, this.#out!.ctx.currentTime - a.ctxTime) * 1e6
   }
 
   // planner callbacks as fields: the per-frame schedule() allocates no closures
@@ -358,8 +438,9 @@ export class AudioEngine {
   #voiceNode(v: Voice): VoiceNode {
     let node = this.#nodes.get(v)
     if (!node) {
-      const gain = this.ctx.createGain()
-      gain.connect(this.#master)
+      const { ctx, master } = this.#out!
+      const gain = ctx.createGain()
+      gain.connect(master)
       node = { gain, until: -1 }
       this.#nodes.set(v, node)
     }
@@ -372,7 +453,7 @@ export class AudioEngine {
     if (start >= to) return
     const pairs = gainBreakpoints(v, this.#duck, start, to, this.#bp)
     const g = node.gain.gain
-    const now = this.ctx.currentTime
+    const now = this.#out!.ctx.currentTime
     for (let i = 0; i < pairs; i++) {
       const when = Math.max(now, toCtxTime(a, this.#bp[2 * i]!))
       const val = this.#bp[2 * i + 1]!
@@ -395,12 +476,13 @@ export class AudioEngine {
       : (p.srcStart - segStart) / 1e6
     const dur = (p.srcEnd - p.srcStart) / 1e6
     if (offset >= buf.duration || dur <= 0) return
-    const src = this.ctx.createBufferSource()
+    const { ctx } = this.#out!
+    const src = ctx.createBufferSource()
     src.buffer = buf
     src.playbackRate.value = v.speed
     src.connect(this.#voiceNode(v).gain)
     const when = toCtxTime(a, p.when)
-    const late = Math.max(0, this.ctx.currentTime - when)
+    const late = Math.max(0, ctx.currentTime - when)
     src.start(when + late, Math.max(0, offset + late * v.speed), Math.max(0, dur - late * v.speed))
     src.onended = () => {
       src.disconnect()
@@ -410,9 +492,10 @@ export class AudioEngine {
   }
 
   #stopSources(fade: boolean): void {
-    const now = this.ctx.currentTime
+    if (!this.#out) return // nothing was ever started
+    const now = this.#out.ctx.currentTime
     if (fade && this.#sources.size > 0) {
-      const g = this.#master.gain
+      const g = this.#out.master.gain
       g.cancelScheduledValues(now)
       g.setValueAtTime(g.value, now)
       g.linearRampToValueAtTime(0, now + STOP_FADE_S)
@@ -444,13 +527,14 @@ export class AudioEngine {
     this.#resuming = undefined
     this.onUnlock = undefined
     this.onInterrupted = undefined
-    this.ctx.onstatechange = null
+    const ctx = this.#out?.ctx
+    if (ctx) ctx.onstatechange = null
     setAudioPlaying(false)
     this.stop()
-    this.#overlay?.gain.disconnect()
+    this.#overlay?.gain?.disconnect()
     this.#overlay = undefined
     this.#unlockCleanup?.()
     this.#segments.clear()
-    void this.ctx.close().catch(() => undefined)
+    void ctx?.close().catch(() => undefined)
   }
 }
