@@ -72,12 +72,12 @@ export function TrendRow() {
             disabled={busy}
             onClick={() => pick(p, on)}
             data-testid="trend-pick"
-            className="flex w-36 shrink-0 flex-col gap-1.5 text-left disabled:opacity-50"
+            className="flex w-48 shrink-0 flex-col gap-1.5 text-left disabled:opacity-50"
           >
             <span
               className={cn(
                 'flex h-16 w-full gap-px overflow-hidden rounded-md bg-surface-2',
-                on && 'ring-2 ring-accent',
+                on && 'ring-2 ring-fg',
               )}
             >
               {clips.slice(0, SHOTS).map((c, i) => (
