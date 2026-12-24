@@ -15,7 +15,7 @@ import type { JobContext, JobDefinition } from '../../contracts.ts'
 import { assetFile } from '../../paths.ts'
 import { pictureModel, readPicture } from '../pictureRead.ts'
 import type { RgbFrame } from '../reframe/frames.ts'
-import { analyzeSubject, faceModel, saliencyModel } from '../subject.ts'
+import { analyzeSubject, faceModel } from '../subject.ts'
 import { chooseParts } from './parts.ts'
 import { trackVideo } from './track.ts'
 
@@ -34,7 +34,7 @@ export interface FilmDeps {
   ffmpeg: string
   file: string
   asset: Pick<Asset, 'duration' | 'width' | 'height'>
-  models: { face?: string | undefined; saliency?: string | undefined; picture?: string | undefined }
+  models: { face?: string | undefined; picture?: string | undefined }
   signal: AbortSignal
   onError?: (err: unknown) => void
 }
@@ -56,13 +56,13 @@ export const readFilm = async (d: FilmDeps): Promise<FilmRead> => {
     d.signal.throwIfAborted()
     try {
       let frame: RgbFrame | undefined
+      // Without the saliency model, half of the work: the shots are framed by highlights.
       // oxlint-disable-next-line no-await-in-loop
       const subject = await analyzeSubject({
         ffmpeg: d.ffmpeg,
         file: d.file,
         seek: p.at / 1e6,
         ...(d.models.face ? { faceModel: d.models.face } : {}),
-        ...(d.models.saliency ? { saliencyModel: d.models.saliency } : {}),
         signal: d.signal,
         onFrame: async (f) => void (frame = f),
       })
@@ -101,7 +101,6 @@ export const filmJob: JobDefinition = {
       asset,
       models: {
         face: faceModel(ctx.paths),
-        saliency: saliencyModel(ctx.paths),
         picture: pictureModel(ctx.paths),
       },
       signal: ctx.signal,

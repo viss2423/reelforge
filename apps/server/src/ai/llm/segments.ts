@@ -339,7 +339,7 @@ const filmSegments = (s: SourceInput): Omit<Segment, 'id'>[] => {
   const low = Math.min(...chosen.map((p) => p.score))
   return [
     ...out,
-    ...rest.map(({ shotStart: _, ...r }) => ({
+    ...rest.map((r) => ({
       ...r,
       shotStart: takeOf(r.start),
       score: SPARE_WORTH * Math.min(low, r.score),

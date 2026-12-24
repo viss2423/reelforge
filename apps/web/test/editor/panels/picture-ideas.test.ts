@@ -1,12 +1,14 @@
 /** Auto edit starts from what the pictures show, when the host has looked at them. */
 import {
   createProject,
+  FILM_VERSION,
   insertMediaClip,
   mainTrack,
   mainTrackLayout,
   READ_VERSION,
   sec,
   type Asset,
+  type Job,
   type PictureRead,
 } from '@reelforge/core'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -183,4 +185,68 @@ it('works as before when the host cannot see pictures', async () => {
   await edit()
   expect(choices().concepts).toBeUndefined()
   expect(order().toSorted()).toEqual(every.map((a) => a.id))
+})
+
+it('follows the same ideas when a recording is shown in parts', async () => {
+  const part = (start: number, i: number) => ({
+    start: sec(start),
+    end: sec(start + 3),
+    take: 0,
+    score: 0.8,
+    read: read(i),
+  })
+  const video = makeAsset({
+    id: 'v',
+    kind: 'video',
+    duration: sec(12),
+    hasAudio: false,
+    scenes: [],
+    read: read(1),
+    film: { v: FILM_VERSION, parts: [part(0, 1), part(6, 4)], bad: [] },
+  })
+  const photos = [photo(0, read(0)), photo(2, read(2)), photo(3, read(3))]
+  open([video, ...photos])
+  const moment = (assetId: string, start: number, i: number) => ({
+    assetId,
+    start: sec(start),
+    end: sec(start + 2.5),
+    role: i ? 'value' : 'hook',
+    reason: '',
+    score: 0.7,
+    segment: i,
+  })
+  const result = {
+    ranker: 'heuristic',
+    target: sec(10),
+    segments: 5,
+    ms: 1,
+    variants: [
+      {
+        id: 'story',
+        label: 'Story',
+        duration: sec(12.5),
+        moments: [
+          moment('v', 6, 0),
+          moment('p0', 0, 1),
+          moment('p2', 0, 2),
+          moment('v', 0, 3),
+          moment('p3', 0, 4),
+        ],
+      },
+    ],
+  }
+  jobs.api.createJob.mockImplementation(async (j) => {
+    if (j.kind !== 'highlights') throw new Error('no host')
+    return { id: 'j', kind: j.kind, status: 'done', progress: 1, result } as unknown as Job
+  })
+  await edit()
+  expect(choices().concepts?.length).toBeGreaterThan(0)
+  expect(choices().ideaId).toBe(choices().concepts![0]!.id)
+  expect(order().toSorted()).toEqual(['p0', 'p2', 'p3', 'v', 'v'])
+  expect(layout().at(-1)!.end).toBe(sec(10))
+  // The trail at the start of the recording comes before the evening at its end.
+  const parts = layout().flatMap((e) => (e.clip.type === 'video' ? [e.clip.in] : []))
+  expect(parts).toEqual(parts.toSorted((a, b) => a - b))
+  expect(tryAnother(store)).toBe(true)
+  expect(order().toSorted()).toEqual(['p0', 'p2', 'p3', 'v', 'v'])
 })
