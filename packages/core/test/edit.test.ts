@@ -16,6 +16,7 @@ import {
   projectDuration,
   pruneEmptyTracks,
   removeSourceRanges,
+  retimeShots,
   setClipSpeed,
   sourceRange,
   splitClip,
@@ -395,6 +396,34 @@ describe('duplicateClip', () => {
   })
 })
 
+describe('an effect that fills a clip stays inside it', () => {
+  const filled = (c: MediaClip): void => {
+    c.effects = [{ id: 'e', ref: 'p/x', start: 0, duration: c.duration, intensity: 1 }]
+  }
+
+  it('when a split solves the length of a ramped piece anew', () => {
+    const { p, clips, assets } = projectWithMain([1_173_391])
+    const c = clips[0]!
+    c.speedRamp = [
+      { t: 185_420, value: 1.3, easing: 'easeOut' },
+      { t: 550_763, value: 0.8, easing: 'easeInOut' },
+    ]
+    filled(c)
+    splitClip(p, c.id, 500_589)
+    expect(validateProject(p, assets)).toEqual([])
+  })
+
+  it('when a quicker pace shortens a photo', () => {
+    const p = project()
+    const a = asset({ kind: 'image' })
+    const c = insertMediaClip(p, { trackId: mainTrack(p).id, asset: a, duration: 4_000_000 })
+    filled(c)
+    retimeShots(p, 0.6, { [a.id]: a })
+    expect(c.duration).toBe(2_400_000)
+    expect(c.effects[0]!.duration).toBe(2_400_000)
+  })
+})
+
 describe('setClipSpeed', () => {
   it('preserves the source span and scales keyframes and effect windows', () => {
     const { p, clips, assets } = projectWithMain([2_000_000, 1_000_000])
@@ -412,6 +441,30 @@ describe('setClipSpeed', () => {
     expect(c.audio.fadeOut).toBe(1_000_000)
     expect(sourceRange(c)).toEqual({ start: 0, end: 2_000_000 })
     expect(findClip(p, clips[1]!.id)!.clip.start).toBe(1_000_000)
+    expect(validateProject(p, assets)).toEqual([])
+  })
+
+  it('keeps an effect that fills the clip inside it when the length is odd', () => {
+    // As found by the random chat turns: cuts on the beat left 290697 µs, then "twice as fast".
+    const { p, clips, assets } = projectWithMain([1_680_000, 290_697])
+    const c = clips[1]!
+    c.effects = [
+      { id: 'flash', ref: 'fx/flash', start: 0, duration: 220_000, intensity: 1 },
+      { id: 'shake', ref: 'fx/shake', start: 0, duration: 290_697, intensity: 1 },
+      { id: 'tail', ref: 'fx/glow', start: 290_696, duration: 1, intensity: 1 },
+    ]
+    c.transform.scale.keyframes = [
+      { t: 0, value: 1, easing: 'linear' },
+      { t: 290_697, value: 1.2, easing: 'linear' },
+    ]
+    for (const x of clips) setClipSpeed(p, x.id, 2)
+    expect(c.duration).toBe(145_348)
+    expect(c.effects.map((e) => [e.start, e.duration])).toEqual([
+      [0, 110_000],
+      [0, 145_348],
+      [145_347, 1],
+    ])
+    expect(c.transform.scale.keyframes.map((k) => k.t)).toEqual([0, 145_348])
     expect(validateProject(p, assets)).toEqual([])
   })
 

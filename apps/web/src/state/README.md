@@ -67,6 +67,9 @@ onPointerCancel / Escape = () => s().cancelTransaction() // reverts the whole ge
 `HISTORY_LIMIT` (300) steps. If a remote change makes old patches inapplicable, history is
 cleared rather than corrupting the project.
 
+`undoTo(project)` undoes to the latest step that left the reel as in `project` (a chat turn taken
+back), so the history is as before that change. It returns false when there is no such step.
+
 ## Selection, playhead, UI
 
 `select(ids, { additive?, trackId? })`, `toggleSelect(id)`, `selectTrack(id)`,

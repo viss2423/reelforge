@@ -59,7 +59,7 @@ export const applyTemplateInPlace = (
   // does what the creator put over the pictures (`recutWith`).
   const sound = d.tracks.some((t) => t.kind === 'audio' && t.clips.length > 0)
   const next = applyTemplate(entry.template, media, { packs: manifests, name: d.name })
-  recutWith(d, next)
+  recutWith(d, next, assets)
   fitMusicToPicture(d, assets)
   // Beat marks belong to the song.
   if (!sound) d.markers = next.markers

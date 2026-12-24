@@ -11,6 +11,7 @@
 import type { Asset, Clip, Project, TextClip, TextStyle, Us } from '../schema.ts'
 import { fitMusicToPicture } from './autoedit.ts'
 import { OpError, clamp } from './errors.ts'
+import type { Sizes } from './clear.ts'
 import { bringInside } from './inside.ts'
 import { reelLength } from './music.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, origin } from './origin.ts'
@@ -238,9 +239,9 @@ export function keepToPicture(
   edit()
   if (reelLength(p) !== before) {
     fitMusicToPicture(p, assets)
-    bringInside(p, before)
+    bringInside(p, before, assets)
   }
-  trimToPicture(p)
+  trimToPicture(p, assets)
 }
 
 /**
@@ -293,11 +294,11 @@ export function followPicture(
  * Voice-overs and sound effects are left alone. No-op without a main track. Returns how
  * many clips changed.
  */
-export function trimToPicture(p: Project): number {
+export function trimToPicture(p: Project, assets: Sizes = {}): number {
   const end = mainTrackLayout(p).at(-1)?.end ?? 0
   if (end <= 0) return 0
   const min = minClipDuration(p.settings.fps)
-  let n = bringInside(p, end)
+  let n = bringInside(p, end, assets)
   for (const t of p.tracks) {
     if (t.kind !== 'audio' || t.locked) continue
     const past = (c: Clip) => c.type === 'audio' && c.role === 'music' && c.start + c.duration > end
