@@ -31,6 +31,8 @@ export interface ConceptRequest {
   /** What the person said about it; their words come before what the pictures suggest. */
   words?: string
   seed?: number
+  /** The ideas of the person's last reels, newest first: another one that suits comes first. */
+  recent?: readonly ConceptId[]
 }
 
 type Part = 'open' | 'build' | 'peak' | 'close'
@@ -419,13 +421,26 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const share = boxed.length / reel.pictures.length
       const alive = boxed.filter((p) => LIVING.has(p.read.subjects[0] ?? '')).length
       if (share < 0.6 || alive / reel.pictures.length < 0.6) return 0
-      return clamp(0.2 + (0.6 * alive) / reel.pictures.length, 0, 0.8)
+      // Its form needs subjects that line up; without three of them it is only a run of cuts.
+      const joins = boxed.some((p) => kinOf(p, boxed) >= 2)
+      return clamp(0.2 + (0.6 * alive) / reel.pictures.length - (joins ? 0 : 0.2), 0, 0.8)
     },
     shots: (reel) => {
       const pinned = reel.pictures.filter((p) => canPin(p.read))
       const others = reel.pictures.filter((p) => !canPin(p.read))
-      const close = take(pinned, (p) => standing(p.read))
-      const line = [...chained(others), ...chained(pinned, others.at(-1))]
+      // Opening and ending are put together from several (signatures.ts): those that have the
+      // most others like them.
+      const all = [...pinned]
+      const kin = new Map(all.map((p) => [p, Math.min(2, kinOf(p, all))]))
+      const close = take(pinned, (p) => standing(p.read) + 0.3 * kin.get(p)!)
+      const lead = pinned.length
+        ? take(pinned, (p) => opening(p.read) + 0.4 * kin.get(p)!)
+        : undefined
+      const line = [
+        ...(lead ? [lead] : []),
+        ...chained(others, lead),
+        ...chained(pinned, others.at(-1) ?? lead),
+      ]
       return [
         ...line.map((p, i): ConceptShot => ({
           assetId: p.assetId,
@@ -493,11 +508,28 @@ const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
 
 /** The least an idea has to suit the pictures to be tried on them. */
 const FIT_MIN = 0.34
+/** What an idea gets above the others for sets it suits no better: `chapters` suits nearly all. */
+const USUAL: Readonly<Record<ConceptId, number>> = {
+  chapters: 0.2,
+  daylight: 0,
+  colours: 0,
+  closer: 0,
+  match: 0,
+  pulse: 0.05,
+}
+/** What the idea of the last reel loses, of the one before it, and so on. */
+const AGAIN = [0.45, 0.25, 0.12]
+/** One that suits less than this never comes first for the sake of variety. */
+const FIT_LEAD = 0.42
 
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
   const tempo = tempoOf(o.style, mood)
+  const poor = (c: { concept: Concept; asked: number }): boolean =>
+    c.concept.fit < FIT_LEAD && !c.asked
+  /** An idea of the last reels steps back, the more so the later it was. */
+  const again = (id: ConceptId): number => AGAIN[(o.recent ?? []).indexOf(id)] ?? 0
   return CONCEPT_IDS.flatMap((id) => {
     const fit = IDEAS[id].fit(reel)
     if (fit < FIT_MIN) return []
@@ -509,11 +541,12 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     return [
       {
         concept: { id, fit, shots, ...(mood ? { mood } : {}) },
-        score: fit + asked + suits + chance,
+        asked,
+        score: fit - USUAL[id] + asked + suits + chance - (asked ? 0 : again(id)),
       },
     ]
   })
-    .toSorted((a, b) => b.score - a.score)
+    .toSorted((a, b) => Number(poor(a)) - Number(poor(b)) || b.score - a.score)
     .map((c) => c.concept)
 }
 
@@ -580,6 +613,18 @@ export function gradeFor(
 /* ------------------------------------------------------------------ movement */
 
 /** A subject that can be held in one spot: a clear one that does not fill the picture. */
+/** Two subjects that take the same place in their pictures, seen from as near. */
+const sameStand = (a: PictureRead, b: PictureRead): boolean => {
+  if (!a.subject || !b.subject || a.shot !== b.shot) return false
+  const [x, y] = [a.subject, b.subject]
+  const near = (p: number, q: number, most: number): boolean => Math.max(p / q, q / p) <= most
+  return near(x.h, y.h, 1.35) && near(x.w / x.h, y.w / y.h, 1.5)
+}
+
+/** How many others stand like this one. */
+const kinOf = (p: ReelPicture, among: readonly ReelPicture[]): number =>
+  among.filter((x) => x !== p && sameStand(p.read, x.read)).length
+
 const canPin = (r: PictureRead): boolean =>
   !!r.subject && r.subject.w * r.subject.h >= 0.02 && r.subject.w <= 0.8 && r.subject.h <= 0.92
 

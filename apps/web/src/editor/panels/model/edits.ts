@@ -21,7 +21,7 @@ import {
   newId,
   normalizeMainTrack,
   OpError,
-  origin,
+  reoriginate,
   originOf,
   setClipSpeed,
   subjectRects,
@@ -413,7 +413,7 @@ export const setText = (d: Project, clipId: string, text: string): void => {
   // Auto edit's line in the creator's words is theirs, as when the chat rewords it.
   if (originOf(c) !== 'autoedit') return
   if (c.name?.startsWith(AUTO_TEXT_PREFIX)) delete c.name
-  c.origin = origin('chat')
+  reoriginate(c, 'chat')
 }
 
 /** "Text behind subject": the main-track subject (from its matte) is drawn over the text. */

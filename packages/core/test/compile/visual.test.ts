@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { constant, fromKeyframes } from '../../src/compile/signal.ts'
-import { regionCropFilter, snapSpan, warpReach, type ClipMotion } from '../../src/compile/visual.ts'
+import {
+  motionParts,
+  regionCropFilter,
+  snapSpan,
+  warpReach,
+  type ClipMotion,
+} from '../../src/compile/visual.ts'
 import type { MediaClip } from '../../src/schema.ts'
 import { main, project } from './helpers.ts'
 
@@ -42,6 +48,47 @@ describe('regionCropFilter', () => {
     expect(regionCropFilter(c, { x0: 0, y0: 0, x1: 0.5, y1: 0.25 })).toBe(
       'crop=w=iw*0.4:h=ih*0.25:x=iw*0.6:y=ih*0.75',
     )
+  })
+})
+
+describe('motionParts', () => {
+  const ramp = (from: number, to: number) =>
+    fromKeyframes(
+      [
+        { t: 0, value: from, easing: 'linear' },
+        { t: 1_000_000, value: from, easing: 'linear' },
+        { t: 2_000_000, value: to, easing: 'linear' },
+      ],
+      from,
+    )
+  const base = { w: 1080, h: 1920 }
+  const win = { start: 30, frames: 60, head: 0 }
+  const moving = (x = constant(540)): ClipMotion => ({
+    cx: x,
+    cy: constant(960),
+    z: ramp(0.2, 1),
+    rot: constant(0),
+    opacity: constant(1),
+  })
+
+  it('covers the whole time once, without a warp where it stands still', () => {
+    const parts = motionParts(moving(), base, win, 30)!
+    let at = win.start
+    for (const p of parts) {
+      expect(p.win.start).toBe(at)
+      expect(p.win.head).toBe(at - win.start)
+      at += p.win.frames
+    }
+    expect(at).toBe(win.start + win.frames)
+    expect(parts[0]!.motion.z.constant).toBe(0.2)
+    expect(parts.length).toBeGreaterThan(2)
+  })
+
+  it('leaves out the time off the canvas, and what it cannot split', () => {
+    const gone = motionParts(moving(ramp(540, 9000)), base, win, 30)!
+    expect(gone.reduce((n, p) => n + p.win.frames, 0)).toBeLessThan(win.frames)
+    expect(motionParts({ ...moving(), z: constant(1) }, base, win, 30)).toBeUndefined()
+    expect(motionParts({ ...moving(), rot: constant(0.1) }, base, win, 30)).toBeUndefined()
   })
 })
 

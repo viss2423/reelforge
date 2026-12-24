@@ -16,7 +16,7 @@ import { ASPECTS, restoreAspect, type Aspect } from './ops/aspects.ts'
 import { insertStickerClip } from './ops/insert.ts'
 import { editMain } from './ops/main.ts'
 import { musicBed, reelLength, removeMusic, startMusicFrom } from './ops/music.ts'
-import { origin } from './ops/origin.ts'
+import { origin, reoriginate, signLook } from './ops/origin.ts'
 import { mainTrack, mainTrackLayout, minClipDuration, isMediaClip } from './ops/project.ts'
 import { hashSeed, seededRng } from './ops/seed.ts'
 import {
@@ -634,7 +634,7 @@ const styleText = (p: Project, clips: readonly TextClip[], s: EditStep): string[
       }
     }
     if (did.length) {
-      c.origin = origin('chat')
+      reoriginate(c, 'chat')
       out.push(`Text “${c.text}”: ${did.join(', ')}`)
     }
   }
@@ -1017,6 +1017,9 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
       clip.origin = origin('chat')
       w.dressText?.(p, clip, opening)
       clip.transform.y.value = added.y
+      // A colour, a font or a size that was asked for comes after: that look is theirs.
+      signLook(clip)
+      if (s.place) clip.origin = { ...clip.origin!, look: 'theirs' }
       const color = colorOf(s.color)
       if (color) clip.style.color = color
       const font = s.font ? fontNamed(s.font) : undefined

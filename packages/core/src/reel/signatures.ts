@@ -18,7 +18,13 @@ import { insertTextClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
 import { fitText, textBlock } from '../ops/textfit.ts'
-import { removeTexts, roomyTextTrack, textSpans } from '../ops/textlayout.ts'
+import {
+  contrastRatio,
+  luminance,
+  removeTexts,
+  roomyTextTrack,
+  textSpans,
+} from '../ops/textlayout.ts'
 import type {
   Asset,
   Easing,
@@ -59,8 +65,8 @@ export interface SignatureRun {
   beats: readonly Us[]
   beat: Us
   origin: Origin
-  /** The title was written for this edit, not asked for: the form sets it its own way. */
-  ownTitle: boolean
+  /** The text over the opening; `set` when the creator styled it: then it stays as it is. */
+  title?: { id: string; set: boolean; asked: boolean } | undefined
 }
 
 interface Rect {
@@ -150,13 +156,6 @@ const hsl = (h: number, s: number, l: number): string => {
   }
   return `#${f(0)}${f(8)}${f(4)}`
 }
-const luminance = (hex: string): number => {
-  const n = Number.parseInt(hex.slice(1, 7), 16)
-  const f = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  return (
-    0.2126 * f((n >> 16) / 255) + 0.7152 * f(((n >> 8) & 255) / 255) + 0.0722 * f((n & 255) / 255)
-  )
-}
 /** Black or white, whichever reads on `hex`. */
 const inkOn = (hex: string): string => (luminance(hex) > 0.3 ? '#141311' : '#FBF8F2')
 
@@ -177,8 +176,42 @@ const darkOf = (s: Shot): string => {
   const d = (s.read?.palette ?? []).map((c) => hueOf(c.hex)).toSorted((a, b) => a.l - b.l)[0]
   return d ? hsl(d.h, Math.min(d.s, 0.35), 0.055) : '#0D0D0E'
 }
-const PAPER = '#F1EDE4'
+/** Black on something light. */
 const INK = '#191714'
+
+/**
+ * What the pictures lie on, from their own light and colour: nearly black for a night, white or
+ * grey where there is little colour, else a muted tint of the colour they share.
+ */
+const paperOf = (st: Stage): string => {
+  const reads = st.shots.flatMap((s) => s.read ?? [])
+  const mean = (of: (r: PictureRead) => number): number =>
+    reads.reduce((n, r) => n + of(r), 0) / (reads.length || 1)
+  let [x, y] = [0, 0]
+  for (const r of reads)
+    for (const { hex, share } of r.palette) {
+      const c = hueOf(hex)
+      const strong = c.s * (1 - Math.abs(2 * c.l - 1)) * share
+      x += Math.cos((c.h * Math.PI) / 180) * strong
+      y += Math.sin((c.h * Math.PI) / 180) * strong
+    }
+  const hue = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
+  const [light, colour] = [mean((r) => r.brightness), mean((r) => r.colour)]
+  const night = hsl(hue, 0.16, 0.075)
+  const paper = !reads.length
+    ? '#F4F4F2'
+    : light < 0.34
+      ? night
+      : colour < 0.29
+        ? light > 0.52
+          ? '#FAFAF8'
+          : hsl(hue, 0.05, 0.82)
+        : colour < 0.42
+          ? hsl(hue, 0.26, 0.89)
+          : hsl(hue, 0.3, 0.77)
+  // A title the creator has set must be readable on it.
+  return [paper, night, '#FAFAF8'].find((c) => st.legible(c)) ?? paper
+}
 
 /* ------------------------------------------------------------------ the reel as a form sees it */
 
@@ -186,18 +219,24 @@ class Stage {
   readonly shots: readonly Shot[]
   readonly touched = new Set<string>()
   readonly fps: number
-  /** The title Auto edit wrote, for the form to set. */
+  /** The title, for the form to set. */
   readonly title: string | undefined
+  /** The least time it takes to read. */
+  readonly reading: Us
 
   readonly p: Project
   readonly run: SignatureRun
   readonly words: boolean
 
-  constructor(p: Project, run: SignatureRun, words: boolean) {
+  constructor(p: Project, run: SignatureRun, may: boolean) {
     this.p = p
     this.run = run
-    this.words = words
-    this.title = this.#hook()?.text
+    this.words = may
+    const hook = this.#hook()
+    const words = hook?.text.trim().split(/\s+/).length ?? 0
+    // More than a line or two is not a title: it stays as it is, over the form.
+    this.title = hook && !run.title?.set && hook.text.length <= 44 ? hook.text : undefined
+    this.reading = clamp(words * 260_000, READABLE, 1_700_000)
     this.fps = p.settings.fps
     this.shots = mainTrackLayout(p).flatMap((e): Shot[] => {
       const c = e.clip
@@ -234,7 +273,8 @@ class Stage {
   free(from: Us, to: Us): boolean {
     const meets = (a: { start: Us; duration: Us }): boolean =>
       a.start < to && a.start + a.duration > from
-    const own = this.#hook()?.id
+    // The title is over the opening, whoever set it.
+    const own = from < (this.shots[0]?.e.end ?? 0) ? this.#hook()?.id : undefined
     return (
       !this.p.tracks.some((t) => t.kind === 'overlay' && !t.hidden && t.clips.some(meets)) &&
       !textSpans(this.p).some((s) => meets(s.clip) && s.clip.id !== own)
@@ -275,19 +315,39 @@ class Stage {
     for (const s of shots) this.touched.add(s.clip.id)
   }
 
-  /** The title Auto edit wrote for this edit. */
   #hook(): TextClip | undefined {
-    if (!this.run.ownTitle) return undefined
-    return textSpans(this.p).find(
-      (s) => s.clip.name === `${PREFIX}hook` && s.clip.origin?.by === 'autoedit' && !s.track.locked,
-    )?.clip
+    const id = this.run.title?.id
+    const own = id ? textSpans(this.p).find((s) => s.clip.id === id) : undefined
+    return own && !own.track.locked ? own.clip : undefined
+  }
+
+  /** The words were asked for: they stay one text. */
+  get asked(): boolean {
+    return !!this.run.title?.asked
+  }
+
+  /** Whether the text that stays over the opening can be read on this colour. */
+  legible(ground: string): boolean {
+    const hook = this.title ? undefined : this.#hook()
+    if (!hook) return true
+    const { color, backgroundColor, strokeColor, strokeWidth } = hook.style
+    if (backgroundColor) return true
+    return (
+      contrastRatio(color, ground) >= 3 ||
+      (strokeWidth >= 4 && !!strokeColor && contrastRatio(strokeColor, ground) >= 3)
+    )
   }
 
   /** Takes the title off the project; the form sets it instead. */
   takeTitle(): void {
-    const hook = this.#hook()
-    if (hook) removeTexts(this.p, (c) => c.id === hook.id)
+    const hook = this.title ? this.#hook() : undefined
+    if (!hook) return
+    this.#origin = hook.origin
+    removeTexts(this.p, (c) => c.id === hook.id)
   }
+
+  /** Whose words the title is. */
+  #origin: Origin | undefined
 
   type(
     text: string,
@@ -336,7 +396,7 @@ class Stage {
       ...(track ? { trackId: track } : {}),
     })
     clip.name = `${PREFIX}${TYPE}`
-    clip.origin = clone(this.run.origin)
+    clip.origin = clone((from === 0 && this.#origin) || this.run.origin)
     clip.transform.x.value = Math.round(mid - b.shift)
     clip.transform.y.value = Math.round(y)
     if (enter !== 'cut') {
@@ -400,6 +460,7 @@ const sheet = (
   to: Us,
   stops: readonly { t: Us; on?: Shot; easing?: Easing }[],
   poses: ReadonlyMap<Shot, Pose>,
+  paper: string,
 ): void => {
   const { cells } = sheetOf(frames.length, SHEET_TOP)
   const camera = (on: Shot | undefined) => {
@@ -420,7 +481,7 @@ const sheet = (
           ...(easing ? { easing } : {}),
         })),
       )
-      if (!i) c.backdrop = PAPER
+      if (!i) c.backdrop = paper
       return c
     }),
   )
@@ -435,12 +496,18 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     ...turns,
     ...turns.map((t) => shots[shots.indexOf(t) - 1]!),
   ])
-  const serif = { fontFamily: 'Instrument Serif', fontWeight: 400, color: INK, letterSpacing: -2 }
-  const long = st.room(first, 1_900_000, st.title ? READABLE + 350_000 : 900_000)
+  const paper = paperOf(st)
+  const serif = {
+    fontFamily: 'Instrument Serif',
+    fontWeight: 400,
+    color: inkOn(paper),
+    letterSpacing: -2,
+  }
+  const long = st.room(first, 1_900_000, st.title ? st.reading + 350_000 : 900_000)
   if (long && st.free(first.e.start, first.e.start + long)) {
     const from = first.e.start
     const to = st.frame(from + long)
-    const go = st.frame(to - Math.min(620_000, long * 0.45, st.title ? long - READABLE : long))
+    const go = st.frame(to - Math.min(620_000, long * 0.45, st.title ? long - st.reading : long))
     sheet(
       st,
       frames,
@@ -448,6 +515,7 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
       to,
       [{ t: from }, { t: go }, { t: to, on: first, easing: 'easeInOut' }],
       new Map([[first, st.pose(first, to)]]),
+      paper,
     )
     st.touched.add(first.clip.id)
     st.takeTitle()
@@ -486,6 +554,7 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
         [before, st.pose(before, before.e.end)],
         [s, st.pose(s, to)],
       ]),
+      paper,
     )
     st.touched.add(s.clip.id)
   }
@@ -502,6 +571,7 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
         to,
         [{ t: from, on: last }, { t: st.frame(from + 700_000), easing: 'easeInOut' }, { t: to }],
         new Map([[last, st.pose(last, from)]]),
+        paper,
       )
       st.touched.add(last.clip.id)
     }
@@ -542,11 +612,11 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
     ...placed(at),
     y: i ? H + at.h * (i - 0.4) : -at.h,
   })
-  const long = st.room(first, 2_300_000, st.title ? READABLE + 450_000 : 1_000_000)
+  const long = st.room(first, 2_300_000, st.title ? st.reading + 450_000 : 1_000_000)
   if (long && st.free(first.e.start, first.e.start + long)) {
     const from = first.e.start
     const to = st.frame(from + long)
-    const go = Math.max(long * 0.5, st.title ? READABLE : 0)
+    const go = Math.max(long * 0.5, st.title ? st.reading : 0)
     const layers = day.map((s, i) => {
       const { c, at } = band(s, i, from, to)
       // Night goes first.
@@ -624,12 +694,13 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
   const print = (s: Shot, k: number, titled: boolean): void => {
-    const long = st.room(s, 1_800_000, titled ? READABLE + 350_000 : 700_000)
+    const long = st.room(s, 1_800_000, titled ? st.reading + 350_000 : 700_000)
     if (!long) return
     const from = s.e.start
     const to = st.frame(from + long)
     if (!st.free(from, to)) return
     const field = fieldOf(s)
+    if (s === first && !st.legible(field)) return
     const c = st.layer(s, 'Colour field', from, to)
     c.backdrop = field
     // As large as a print on a page: all of it, or as much of a wide one as fits a 4:5.
@@ -649,7 +720,7 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
       y: end.y,
       s: end.s / base,
     }
-    const go = st.frame(long - Math.min(480_000, long * 0.4, titled ? long - READABLE : long))
+    const go = st.frame(long - Math.min(480_000, long * 0.4, titled ? long - st.reading : long))
     setPoses(c, [
       { t: 0, pose: small },
       { t: go, pose: { ...small, s: small.s * 1.03 } },
@@ -689,7 +760,9 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
     st.lay(
       row.map((s, i) => {
         const at = { x: Math.floor(i * wide) - 1, y: 0, w: Math.ceil(wide) + 2, h: H }
-        const c = windowOn(st.layer(s, 'Row of colours', from, to), s, filling(s, at), at)
+        // Out of focus and close: what is left of a picture is its colour, however busy it is.
+        const c = windowOn(st.layer(s, 'Row of colours', from, to), s, filling(s, at, 2.4), at)
+        c.adjustments = { ...c.adjustments, blur: 100, sharpen: 0, grain: 0 }
         const home = placed(at)
         const start = go + (i / row.length) * (long - go) * 0.4
         move(
@@ -713,7 +786,7 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
   const open = (s: Shot, titled: boolean): void => {
-    const long = st.room(s, 2_100_000, titled ? READABLE : 800_000)
+    const long = st.room(s, 2_100_000, titled ? st.reading : 800_000)
     if (!long) return
     const from = s.e.start
     const cuts = [from, ...st.steps(from, long, 3)]
@@ -725,6 +798,7 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
       y: clamp(pose.y + (s.fy - 0.5) * s.h * pose.s, 460, H - 560),
     }
     const dark = darkOf(s)
+    if (s === first && !st.legible(dark)) return
     const sizes = [
       { w: 400, h: 400 },
       { w: 660, h: 860 },
@@ -791,15 +865,21 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
 
 /* ------------------------------------------------------------------ match */
 
+/** A picture placed so that its subject stands where another one's does. */
+interface Joined {
+  x: Shot
+  pose: Pose
+  off: number
+}
+
 const matched = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
   const alike = shots.filter((s) => s.subject)
-  if (alike.length < 4 || !first.subject) return
   /** Bands of `parts` in turn, each where its own picture has it, then the shot itself. */
   const compose = (
     s: Shot,
-    others: readonly Shot[],
+    others: readonly Joined[],
     rounds: number,
     long: Us,
     titled: boolean,
@@ -817,19 +897,14 @@ const matched = (st: Stage, turns: readonly Shot[]): void => {
       ...Array.from({ length: n - 1 }, (_, i) => Math.round(top + ((low - top) * (i + 1)) / n)),
       H,
     ]
-    const all = [s, ...others]
+    const all = [{ x: s, pose }, ...others]
     for (let r = 0; r < rounds; r++)
       st.lay(
         lines.slice(1).map((y1, i) => {
-          const x = all[(i + r) % n]!
+          const { x, pose: stands } = all[(i + r) % n]!
           const y0 = lines[i]!
           const at = { x: 0, y: y0, w: W, h: y1 - y0 }
-          return windowOn(
-            st.layer(x, 'Put together', cuts[r]!, cuts[r + 1]!),
-            x,
-            st.pose(x, x.e.start),
-            at,
-          )
+          return windowOn(st.layer(x, 'Put together', cuts[r]!, cuts[r + 1]!), x, stands, at)
         }),
         s,
       )
@@ -860,31 +935,64 @@ const matched = (st: Stage, turns: readonly Shot[]): void => {
       )
     }
   }
-  /** The ones whose subject is most like this one's in height, so that the parts meet. */
-  const near = (s: Shot, n: number): Shot[] => {
-    const span = (x: Shot): [number, number] => {
-      const pose = st.pose(x, x.e.start)
-      const mid = pose.y + (x.subject!.y + x.subject!.h / 2 - 0.5) * x.h * pose.s
-      return [mid, x.subject!.h * x.h * pose.s]
+  /** Where a subject stands on the canvas while its picture is still. */
+  const span = (x: Shot): { x: number; y: number; w: number; h: number } => {
+    const pose = st.pose(x, x.e.start)
+    const b = x.subject!
+    return {
+      x: pose.x + (b.x + b.w / 2 - 0.5) * x.w * pose.s,
+      y: pose.y + (b.y + b.h / 2 - 0.5) * x.h * pose.s,
+      w: b.w * x.w * pose.s,
+      h: b.h * x.h * pose.s,
     }
-    const [mid, high] = span(s)
-    const off = (x: Shot): number => {
-      const [m, h] = span(x)
-      return Math.abs(m - mid) + Math.abs(h - high) / 2
-    }
-    return alike
-      .filter((x) => x !== s)
-      .toSorted((a, b) => off(a) - off(b))
-      .slice(0, n)
   }
-  const opening = st.room(first, 1_800_000, st.title ? READABLE : 700_000)
-  if (opening) compose(first, near(first, 2), opening >= 1_400_000 ? 3 : 2, opening, true)
+  /**
+   * The pose that puts the subject of `b` where that of `a` is, as tall and over the same middle,
+   * and how much it takes to get there. Undefined when they are of another build or the picture
+   * does not reach that far.
+   */
+  const joined = (a: Shot, b: Shot): Joined | undefined => {
+    const m = span(a)
+    const box = b.subject!
+    const [w, h] = [box.w * b.w, box.h * b.h]
+    const wider = Math.max(m.w / m.h / (w / h), w / h / (m.w / m.h))
+    const s = m.h / h
+    if (a.read?.shot !== b.read?.shot || wider > 1.45 || s < 0.62 || s > 1.7) return undefined
+    const [pw, ph] = [b.w * s, b.h * s]
+    const x = m.x - (box.x + box.w / 2 - 0.5) * pw
+    const y = m.y - (box.y + box.h / 2 - 0.5) * ph
+    // It has to fill the width of its band, and the height of any of them.
+    if (pw < W || ph < H * 0.9) return undefined
+    const pose = {
+      s,
+      x: clamp(x, W - pw / 2, pw / 2),
+      y: ph < H ? y : clamp(y, H - ph / 2, ph / 2),
+    }
+    const off = Math.abs(pose.x - x) / W + Math.abs(pose.y - y) / H
+    if (off > 0.09) return undefined
+    return { x: b, pose, off: off * 6 + wider }
+  }
+  /** The ones that really line up with this one, best first: bands of others look like a fault. */
+  const near = (s: Shot, n: number): Joined[] | undefined => {
+    const m = s.subject && span(s)
+    if (!m || m.h < 0.3 * H || Math.abs(m.x / W - 0.5) > 0.2) return undefined
+    const list = alike
+      .flatMap((x) => (x === s ? [] : (joined(s, x) ?? [])))
+      .toSorted((a, b) => a.off - b.off)
+    return list.length >= n ? list.slice(0, n) : undefined
+  }
+  const opening = st.room(first, 1_800_000, st.title ? st.reading : 700_000)
+  const faces = first.subject && near(first, 2)
+  if (opening && faces) compose(first, faces, opening >= 1_400_000 ? 3 : 2, opening, true)
   for (const s of turns.filter((x) => x !== first && x !== last)) {
     const long = st.room(s, 1_000_000, 450_000)
-    if (long) compose(s, near(s, 1), 2, long, false)
+    const other = s.subject && near(s, 1)
+    if (long && other) compose(s, other, 2, long, false)
   }
+  // Where nothing lines up with the last one it stands by itself.
   const long = st.room(last, 1_800_000, 800_000)
-  if (long && last !== first) compose(last, near(last, 2), long >= 1_400_000 ? 3 : 2, long, false)
+  const end = last.subject && last !== first && near(last, 2)
+  if (long && end) compose(last, end, long >= 1_400_000 ? 3 : 2, long, false)
 }
 
 /* ------------------------------------------------------------------ pulse */
@@ -897,43 +1005,34 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
     const at = three[i]!
     return windowOn(st.layer(s, name, from, to), s, filling(s, at, zoom), at)
   }
-  // The same strip, once more on every beat, and then all of it.
-  const long = st.room(first, 1_900_000, st.title ? READABLE + 200_000 : 750_000)
+  // The same strip three times over, a whole picture from the first frame; on every beat one of
+  // them gives way to the shot itself, until it is there.
+  const long = st.room(first, 1_900_000, st.title ? st.reading : 750_000)
   if (long) {
     const from = first.e.start
     const cuts = [from, ...st.steps(from, long, 3)]
     const to = cuts.at(-1)!
     if (st.free(from, to) && to <= st.clear(first).to - ALONE * 0.8) {
       st.lay(
-        three.map((_, i) => {
-          const c = strip(first, 'Repeat', i, cuts[i]!, to, 1)
-          if (!i) c.backdrop = '#000000'
-          return c
-        }),
+        three.map((_, i) => strip(first, 'Repeat', i, from, cuts[i + 1]!, 1)),
         first,
       )
       st.takeTitle()
+      const type = { fontFamily: 'Anton', fontWeight: 400, uppercase: true, color: '#FFFFFF' }
+      const spot = { x: W / 2, align: 'center', edge: 'middle', width: 980 } as const
       const words = st.title?.split(/\s+/) ?? []
-      if (st.title) {
-        // One line of it on each strip.
-        const per = Math.ceil(words.length / 3)
+      // A line of it on each strip; words that were asked for stay in one text.
+      const per = Math.ceil(words.length / 3)
+      if (st.title && st.asked)
+        st.type(st.title, from, to, type, { ...spot, y: 960, cap: [90, 240], lines: 3 })
+      else
         for (let i = 0; i * per < words.length; i++)
-          st.type(
-            words.slice(i * per, (i + 1) * per).join(' '),
-            cuts[i]!,
-            to,
-            { fontFamily: 'Anton', fontWeight: 400, uppercase: true, color: '#FFFFFF' },
-            {
-              x: W / 2,
-              y: i * 640 + 320,
-              align: 'center',
-              edge: 'middle',
-              width: 980,
-              cap: [150, 290],
-              lines: 1,
-            },
-          )
-      }
+          st.type(words.slice(i * per, (i + 1) * per).join(' '), from, to, type, {
+            ...spot,
+            y: i * 640 + 320,
+            cap: [150, 290],
+            lines: 1,
+          })
     }
   }
   // Before a long shot, the quick ones once more, together.
