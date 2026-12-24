@@ -117,6 +117,7 @@ export {
   type MusicStartArgs,
   type SwapMusicArgs,
 } from './music.ts'
+export { bringInside } from './inside.ts'
 export { recutWith } from './recut.ts'
 export {
   freezeMotion,
@@ -308,7 +309,6 @@ export {
   deleteTexts,
   describePlaced,
   editText,
-  fitOverlaysToReel,
   followPicture,
   keepToPicture,
   moveTextInTime,

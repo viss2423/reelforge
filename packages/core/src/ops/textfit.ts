@@ -20,7 +20,15 @@
  */
 import { evaluate } from '../animation.ts'
 import { fontSpec, measureText, wrapText } from '../ass/layout.ts'
-import { TextStyle, type Asset, type MediaClip, type Project, type Us } from '../schema.ts'
+import {
+  TextStyle,
+  type Animatable,
+  type Asset,
+  type MediaClip,
+  type Project,
+  type TextClip,
+  type Us,
+} from '../schema.ts'
 import { coverSize, subjectFocus, type Focus } from './kenburns.ts'
 import { mainTrackLayout } from './project.ts'
 
@@ -349,4 +357,44 @@ export function chooseTextY(
 export const textRect = (text: string, style: Partial<TextStyle>, x: number, y: number): Rect => {
   const b = textBlock(text, style)
   return { x0: x - b.width / 2, x1: x + b.width / 2, y0: y - b.height / 2, y1: y + b.height / 2 }
+}
+
+/** Room between a text that moves aside and the ones already there (canvas px). */
+const GAP = 24
+
+const values = (a: Animatable): number[] => [a.value, ...a.keyframes.map((k) => k.value)]
+
+/** Everywhere the text is on the canvas while it moves, scales and turns. */
+export const areaOf = (c: TextClip): Rect => {
+  const t = c.transform
+  const b = textBlock(c.text, c.style)
+  const scale = Math.max(...values(t.scale))
+  const turn = values(t.rotation).map((r) => (r * Math.PI) / 180)
+  const across = (w: number, h: number): number =>
+    (Math.max(...turn.map((r) => Math.abs(w * Math.cos(r)) + Math.abs(h * Math.sin(r)))) * scale) /
+    2
+  const halfW = across(b.width, b.height)
+  const halfH = across(b.height, b.width)
+  return {
+    x0: Math.min(...values(t.x)) - halfW,
+    x1: Math.max(...values(t.x)) + halfW,
+    y0: Math.min(...values(t.y)) - halfH,
+    y1: Math.max(...values(t.y)) + halfH,
+  }
+}
+
+/** The height nearest to where the text is that keeps it clear of `taken`. */
+export const freeHeight = (c: TextClip, taken: readonly Rect[]): number | undefined => {
+  const at = areaOf(c)
+  const y = c.transform.y.value
+  const clear = (to: number): boolean => {
+    const box = { ...at, y0: at.y0 + to - y - GAP, y1: at.y1 + to - y + GAP }
+    return taken.every((r) => overlapArea(box, r) === 0)
+  }
+  if (clear(y)) return y
+  const half = (at.y1 - at.y0) / 2
+  const spots: number[] = []
+  for (let to = SAFE_ZONE.top + half; to <= SAFE_ZONE.bottom - half; to += 8)
+    spots.push(Math.round(to))
+  return spots.toSorted((a, b) => Math.abs(a - y) - Math.abs(b - y)).find(clear)
 }

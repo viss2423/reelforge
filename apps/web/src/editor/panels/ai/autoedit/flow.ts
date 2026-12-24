@@ -18,15 +18,10 @@ import {
   beatEnergy,
   distinctSources,
   hashSeed,
-  HOOK_MIN,
-  HOOK_WINDOW,
-  isGenerated,
   keepToPicture,
   meetGoal,
   OpError,
   reelLength,
-  textsIn,
-  textSpans,
   type AudioClip,
   type EditStyleId,
   type Asset,
@@ -952,12 +947,6 @@ export const changedMeanwhile = (was: Project, now: Project): Meanwhile => {
     const [a, b] = [lanes(was, kind), lanes(now, kind)]
     return a.length === b.length && a.every((t, i) => t === b[i])
   }
-  // One title asked for in the chat keeps its words; the hook takes the place of any other
-  // text over the opening (core `placeHookText`).
-  const known = new Set(textSpans(was).map((s) => s.clip))
-  const opening = textsIn(now, 0, HOOK_MIN).filter((s) => !isGenerated(s.clip, 'autoedit'))
-  const title = opening.find((s) => s.start < HOOK_WINDOW && isGenerated(s.clip, 'chat'))
-  if (opening.some((s) => s !== title && !known.has(s.clip))) return 'reworked'
   if (same('main') && same('audio')) return 'over'
   const [songs, played] = [musicClips(was), musicClips(now)]
   if (songs.length && !played.length) return 'reworked'
