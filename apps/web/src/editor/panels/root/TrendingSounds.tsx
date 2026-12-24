@@ -50,6 +50,7 @@ import {
   matchCutsToSound,
   postingName,
   soundRef,
+  tempoKnown,
   type TrendSound,
 } from '../model/trendSounds.ts'
 import { Section } from '../ui.tsx'
@@ -81,33 +82,33 @@ export function TrendingSounds({
   const previewEnabled = trends.data?.soundPreview === true && typeof AudioContext !== 'undefined'
   if (trends.isPending) return null
   return (
-    <Section title="Trending songs">
-      {!compact && (
-        <div className="-mt-1 flex items-center justify-between gap-2 text-xs text-muted">
-          <span data-testid="trending-updated">
-            {updating ? 'Updating…' : updatedAt ? `Updated ${formatAgo(updatedAt)}` : ''}
-          </span>
-          <IconButton
-            size="sm"
-            label="Update trending songs"
-            icon={updating ? <Spinner size={16} /> : <RefreshCw size={16} />}
-            disabled={updating}
-            onClick={() =>
-              refresh.mutate(undefined, {
-                onError: (e) => toast.error("Couldn't update", describeError(e)),
-              })
-            }
-          />
-        </div>
-      )}
+    <Section
+      title="Trending songs"
+      action={
+        !compact && (
+          <div className="flex items-center gap-1 text-xs text-muted">
+            <span data-testid="trending-updated">
+              {updating ? 'Updating…' : updatedAt ? `Updated ${formatAgo(updatedAt)}` : ''}
+            </span>
+            <IconButton
+              size="sm"
+              label="Update trending songs"
+              icon={updating ? <Spinner size={16} /> : <RefreshCw size={16} />}
+              disabled={updating}
+              onClick={() =>
+                refresh.mutate(undefined, {
+                  onError: (e) => toast.error("Couldn't update", describeError(e)),
+                })
+              }
+            />
+          </div>
+        )
+      }
+    >
       {sounds.length === 0 ? (
         <p className="text-sm text-muted">No chart sounds yet. They refresh daily.</p>
       ) : (
         <>
-          <p className="text-xs text-muted">
-            Add your file or open More to find a full recording. Adding a song replaces the current
-            music.
-          </p>
           <ul className="flex flex-col" aria-label="Trending sounds" data-testid="trending-sounds">
             {sounds.map((s) => (
               <SoundRow
@@ -408,7 +409,7 @@ function SoundRow({
           <p className="truncate text-xs text-muted" title={sources}>
             {[
               sound.artist,
-              `${Math.round(sound.bpm)} BPM${sound.measured ? '' : ' (est.)'}`,
+              tempoKnown(sound) && `${Math.round(sound.bpm)} BPM${sound.measured ? '' : ' (est.)'}`,
               !sound.fresh && freshness(sound),
             ]
               .filter(Boolean)
