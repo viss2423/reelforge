@@ -141,6 +141,8 @@ export interface AutoEditDeps {
   ) => Promise<{ beats: Us[]; downbeats: Us[]; duration: Us }>
   /** Waits until an imported asset is probed (duration known). */
   waitForAsset?: (asset: Asset, signal: AbortSignal) => Promise<Asset>
+  /** Has the clearest photos' subjects cut out on the host, for the versions after this one. */
+  cutOut?: (projectId: string, photos: readonly Asset[]) => void
   /** The music's waveform peaks (`waveform.json`), for its loudness per beat. */
   waveform?: (
     assetId: string,
@@ -859,6 +861,16 @@ export const planAutoEdit = async (
   const cleaned = (await cleanP).filter(
     (id) => (transcripts[id]?.filter((w) => !w.filler).length ?? 0) >= 8,
   )
+  // Last, when nothing of this edit waits for the host's one AI slot any more.
+  const cutOut = () => {
+    if (hasSpeech || ctx.signal.aborted) return
+    const now = ctx.store.getState().assets
+    deps.cutOut?.(
+      p.id,
+      media.map((a) => now[a.id] ?? a),
+    )
+  }
+  void copyP.then(cutOut, cutOut)
   ctx.report(0.97, 'Editing')
   return {
     ...(cleaned.length ? { cleanVoice: cleaned } : {}),
