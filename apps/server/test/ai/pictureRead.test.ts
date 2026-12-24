@@ -164,6 +164,29 @@ describe('where the head of an animal is', () => {
     expect(facingHead(dog, cuts)).toEqual({ ...dog, fx: 0.39 })
   })
 
+  it('may be on the second of two animals', () => {
+    const two = {
+      x: 0,
+      y: 0.2,
+      w: 0.49,
+      h: 0.6,
+      fx: 0.23,
+      fy: 0.4,
+      source: 'saliency' as const,
+      faces: 0,
+      confidence: 0.96,
+      labels: ['2 dogs'],
+    }
+    const seen = facingHead(two, at(-1.6, -1.1, 0.4, 0.6, 1.2, -0.5))
+    expect(seen.fx).toBeGreaterThan(0.54)
+    expect(seen.x + seen.w).toBeGreaterThan(seen.fx)
+  })
+
+  it('finds a big face that several cuts show about as well', () => {
+    const x = headAt(at(-0.014, 0.046, 0.054, 0.044), 0.455)!
+    expect(x).toBeGreaterThan(0.55)
+  })
+
   it('leaves the framing alone when it shows the face as well, or when no cut does', () => {
     expect(headAt(at(0, 0, 0, 0), 0.5)).toBeUndefined()
     expect(headAt([], 0.5)).toBeUndefined()
