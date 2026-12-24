@@ -404,6 +404,9 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
         [],
       )
       const n = line.length
+      // It opens as a small window in the dark: nothing would be seen of a dark picture there.
+      const lit = line.findIndex((p) => p.read.brightness >= DARK && SIZE[p.read.shot] < 2)
+      if (line[0] && line[0].read.brightness < DARK && lit > 0) line.unshift(...line.splice(lit, 1))
       return [
         ...line.map((p, i): ConceptShot => ({
           assetId: p.assetId,
@@ -522,16 +525,36 @@ const AGAIN = [0.45, 0.25, 0.12]
 /** One that suits less than this never comes first for the sake of variety. */
 const FIT_LEAD = 0.42
 
+/**
+ * The photos the form of an idea (signatures.ts) needs beside the videos of a reel. Without them
+ * it would only be a run of shots, so an idea that can be seen goes first.
+ */
+const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
+  chapters: 4,
+  daylight: 4,
+  colours: 0,
+  closer: 0,
+  match: 3,
+  pulse: 2,
+}
+const NO_FORM = 0.35
+
+/** Below this a picture is nearly black. */
+const DARK = 0.15
+
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
   const tempo = tempoOf(o.style, mood)
   const poor = (c: { concept: Concept; asked: number }): boolean =>
     c.concept.fit < FIT_LEAD && !c.asked
+  const stills = reel.pictures.some((p) => p.moving)
+    ? reel.pictures.filter((p) => !p.moving).length
+    : Infinity
   /** An idea of the last reels steps back, the more so the later it was. */
   const again = (id: ConceptId): number => AGAIN[(o.recent ?? []).indexOf(id)] ?? 0
   return CONCEPT_IDS.flatMap((id) => {
-    const fit = IDEAS[id].fit(reel)
+    const fit = IDEAS[id].fit(reel) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0)
     if (fit < FIT_MIN) return []
     const asked = o.words && IDEA_WORDS[id].test(o.words) ? 0.5 : 0
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0

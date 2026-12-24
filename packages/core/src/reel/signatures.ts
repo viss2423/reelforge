@@ -12,6 +12,9 @@
  *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
  * framing, length and order, so each picture is still shown by itself.
+ *
+ * A phone plays only a few videos at a time. So a form is made of photos, and the one video in
+ * it is the shot it lies on, which runs on in it in step with itself (`Stage.with`).
  */
 import { clone } from '../ops/errors.ts'
 import { insertTextClip } from '../ops/insert.ts'
@@ -49,6 +52,7 @@ import {
   wholeFrame,
   type Pose,
 } from './layers.ts'
+import { readAt } from './film.ts'
 import { hueOf, type PictureRead } from './read.ts'
 
 /** What an edit wants from its idea's form. */
@@ -87,6 +91,10 @@ interface Shot {
   fx: number
   fy: number
   subject?: { x: number; y: number; w: number; h: number }
+  /** A video. */
+  moving: boolean
+  /** Shown in a way the geometry here does not cover: no form goes on it. */
+  fixed: boolean
 }
 
 const FULL: Rect = { x: 0, y: 0, w: W, h: H }
@@ -213,6 +221,17 @@ const paperOf = (st: Stage): string => {
   return [paper, night, '#FAFAF8'].find((c) => st.legible(c)) ?? paper
 }
 
+/** A video that fills the canvas at an even pace. */
+const isPlainVideo = (c: MediaClip): boolean =>
+  c.fit === 'cover' &&
+  !Object.values(c.crop).some(Boolean) &&
+  !c.speedRamp.length &&
+  !c.reverse &&
+  !c.transform.rotation.value &&
+  !c.transform.rotation.keyframes.length &&
+  !c.transform.flipH &&
+  !c.transform.flipV
+
 /* ------------------------------------------------------------------ the reel as a form sees it */
 
 class Stage {
@@ -241,22 +260,34 @@ class Stage {
     this.shots = mainTrackLayout(p).flatMap((e): Shot[] => {
       const c = e.clip
       const a = run.assets[c.assetId]
-      if (c.type !== 'image' || !a?.width || !a.height) return []
+      if ((c.type !== 'image' && c.type !== 'video') || !a?.width || !a.height) return []
       const size = coverSize(a.width, a.height)
-      const subject = a.read?.subject ?? a.subject
+      const moving = c.type === 'video'
+      // Of a video what counts is the part that is shown, not its poster.
+      const read = moving ? readAt(a, c.in, c.in + Math.round(c.duration * c.speed)) : a.read
+      const subject = read?.subject ?? (moving ? undefined : a.subject)
+      const focus = moving ? undefined : a.subject
       return [
         {
           e,
           clip: c,
-          ...(a.read ? { read: a.read } : {}),
+          ...(read ? { read } : {}),
           w: size.w,
           h: size.h,
-          fx: a.subject?.fx ?? (subject ? subject.x + subject.w / 2 : 0.5),
-          fy: a.subject?.fy ?? (subject ? subject.y + subject.h / 2 : 0.45),
+          fx: focus?.fx ?? (subject ? subject.x + subject.w / 2 : 0.5),
+          fy: focus?.fy ?? (subject ? subject.y + subject.h / 2 : 0.45),
           ...(subject ? { subject } : {}),
+          moving,
+          fixed: moving && !isPlainVideo(c),
         },
       ]
     })
+  }
+
+  /** What a form over these shots can be made of: the photos, and the one video among them. */
+  with(...on: readonly Shot[]): Shot[] {
+    if (on.filter((s) => s.moving).length > 1) return []
+    return this.shots.filter((s) => !s.moving || (on.includes(s) && !s.fixed))
   }
 
   frame(t: Us): Us {
@@ -285,7 +316,7 @@ class Stage {
   room(s: Shot, want: Us, least: Us = SEEN): Us | undefined {
     const { from, to } = this.clear(s)
     const most = Math.min(want, to - from - ALONE)
-    if (s.e.overlap || most < least) return undefined
+    if (s.fixed || s.e.overlap || most < least) return undefined
     return most
   }
 
@@ -302,7 +333,16 @@ class Stage {
   }
 
   layer(s: Shot, name: string, from: Us, to: Us): MediaClip {
-    return layerOf(s.clip, name, this.run.origin, from, to - from)
+    const c = layerOf(s.clip, name, this.run.origin, from, to - from)
+    if (s.moving) {
+      // In step with the shot below, and on from its end when that is over.
+      const { speed } = s.clip
+      c.speed = speed
+      const all = this.run.assets[s.clip.assetId]?.duration ?? Infinity
+      const at = s.clip.in + Math.round(Math.max(0, from - s.e.start) * speed)
+      c.in = Math.max(0, Math.min(at, Math.floor(all - (to - from) * speed)))
+    }
+    return c
   }
 
   /** Where the shot's own picture is at a time of the reel. */
@@ -430,6 +470,8 @@ const pick = (shots: readonly Shot[], n: number, must: readonly Shot[] = []): Sh
 
 /* ------------------------------------------------------------------ chapters */
 
+/** Fewer pictures than this do not make a sheet. */
+const SHEET_MIN = 4
 /** Where the pictures begin, with the title above them. */
 const SHEET_TOP = 384
 const sheetOf = (n: number, top: number): { cells: Rect[]; cols: number } => {
@@ -443,8 +485,10 @@ const sheetOf = (n: number, top: number): { cells: Rect[]; cols: number } => {
   )
   const w = (h * W) / H
   const x0 = (W - cols * w - (cols - 1) * gap) / 2
+  // A last row that is not full stands in the middle.
+  const short = n % cols ? ((cols - (n % cols)) * (w + gap)) / 2 : 0
   const cells = Array.from({ length: n }, (_, i) => ({
-    x: x0 + (i % cols) * (w + gap),
+    x: x0 + (i % cols) * (w + gap) + (i >= n - (n % cols) ? short : 0),
     y: top + Math.floor(i / cols) * (h + gap),
     w,
     h,
@@ -490,12 +534,18 @@ const sheet = (
 const chapters = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
-  const frames = pick(shots, 9, [
-    first,
-    last,
-    ...turns,
-    ...turns.map((t) => shots[shots.indexOf(t) - 1]!),
-  ])
+  const usual = [first, last, ...turns, ...turns.map((t) => shots[shots.indexOf(t) - 1]!)]
+  /** The frames of a sheet that goes into or out of these shots; none: too few for a sheet. */
+  const framesFor = (...on: Shot[]): Shot[] => {
+    const all = st.with(...on)
+    return all.length < SHEET_MIN
+      ? []
+      : pick(
+          all,
+          9,
+          [...on, ...usual].filter((s) => all.includes(s)),
+        )
+  }
   const paper = paperOf(st)
   const serif = {
     fontFamily: 'Instrument Serif',
@@ -504,13 +554,14 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     letterSpacing: -2,
   }
   const long = st.room(first, 1_900_000, st.title ? st.reading + 350_000 : 900_000)
-  if (long && st.free(first.e.start, first.e.start + long)) {
+  const opening = framesFor(first)
+  if (long && opening.length && st.free(first.e.start, first.e.start + long)) {
     const from = first.e.start
     const to = st.frame(from + long)
     const go = st.frame(to - Math.min(620_000, long * 0.45, st.title ? long - st.reading : long))
     sheet(
       st,
-      frames,
+      opening,
       from,
       to,
       [{ t: from }, { t: go }, { t: to, on: first, easing: 'easeInOut' }],
@@ -521,7 +572,7 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     st.takeTitle()
     if (st.title)
       st.type(st.title, from, go, serif, {
-        x: sheetOf(frames.length, SHEET_TOP).cells[0]!.x,
+        x: sheetOf(opening.length, SHEET_TOP).cells[0]!.x,
         y: SHEET_TOP - 36,
         edge: 'bottom',
         width: 900,
@@ -533,6 +584,7 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
   for (const s of turns) {
     const before = shots[shots.indexOf(s) - 1]
     const room = st.room(s, 1_300_000, 800_000)
+    const frames = before ? framesFor(before, s) : []
     if (!before || !room || !frames.includes(s) || !frames.includes(before)) continue
     const from = s.e.start
     const to = st.frame(from + room)
@@ -560,7 +612,8 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
   }
   // At the end all of them lie there together.
   const room = st.room(last, 1_500_000, 900_000)
-  if (room && last !== first) {
+  const frames = framesFor(last)
+  if (room && frames.length && last !== first) {
     const to = last.e.end
     const from = st.frame(to - room)
     if (st.free(from, to)) {
@@ -588,8 +641,16 @@ const LIGHT_WORD: Partial<Record<PictureRead['light'], string>> = {
 const daylight = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
-  const day = pick(shots, 5, [first, last, ...turns])
-  const high = H / day.length
+  /** The day as it is told over this shot. */
+  const dayFor = (on: Shot): Shot[] => {
+    const all = st.with(on)
+    return pick(
+      all,
+      5,
+      [on, first, last, ...turns].filter((s) => all.includes(s)),
+    )
+  }
+  const opening = dayFor(first)
   const serif = {
     fontFamily: 'Instrument Serif',
     fontWeight: 400,
@@ -601,7 +662,7 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
   }
   const onSky = (s: Shot): Partial<TextStyle> =>
     (s.read?.brightness ?? 0) > 0.55 ? { ...serif, color: INK, shadowColor: '#00000000' } : serif
-  const band = (s: Shot, i: number, from: Us, to: Us): { c: MediaClip; at: Rect } => {
+  const band = (s: Shot, i: number, high: number, from: Us, to: Us): { c: MediaClip; at: Rect } => {
     const at = { x: 0, y: Math.floor(i * high) - 1, w: W, h: Math.ceil(high) + 2 }
     const sky = s.read?.horizon
     const look = { ...s, fy: sky !== undefined ? clamp(sky - 0.04, 0.1, 0.9) : s.fy }
@@ -613,12 +674,14 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
     y: i ? H + at.h * (i - 0.4) : -at.h,
   })
   const long = st.room(first, 2_300_000, st.title ? st.reading + 450_000 : 1_000_000)
-  if (long && st.free(first.e.start, first.e.start + long)) {
+  if (long && opening.length >= 4 && st.free(first.e.start, first.e.start + long)) {
+    const day = opening
+    const high = H / day.length
     const from = first.e.start
     const to = st.frame(from + long)
     const go = Math.max(long * 0.5, st.title ? st.reading : 0)
     const layers = day.map((s, i) => {
-      const { c, at } = band(s, i, from, to)
+      const { c, at } = band(s, i, high, from, to)
       // Night goes first.
       const start = go + ((day.length - 1 - i) / day.length) * (long - go) * 0.45
       move(c, placed(at), away(at, i), st.frame(start), to - from, 'easeInOut')
@@ -672,13 +735,15 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
     }
   }
   const room = st.room(last, 1_700_000, 1_000_000)
-  if (room && last !== first) {
+  const day = dayFor(last)
+  if (room && day.length >= 4 && last !== first) {
+    const high = H / day.length
     const to = last.e.end
     const from = st.frame(to - room)
     if (!st.free(from, to)) return
     st.lay(
       day.map((s, i) => {
-        const { c, at } = band(s, i, from, to)
+        const { c, at } = band(s, i, high, from, to)
         const start = (i / day.length) * room * 0.35
         move(c, away(at, i), placed(at), st.frame(start), st.frame(start + room * 0.45), 'easeOut')
         return c
@@ -750,11 +815,18 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
   turns.forEach((s, k) => print(s, k, false))
   // All of them side by side: the reel as a row of colours, that parts for the last one.
   const long = st.room(last, 1_500_000, 800_000)
-  if (long && last !== first) {
+  const all = st.with(last)
+  if (all.length < 4) {
+    if (last !== first) print(last, 1, false)
+  } else if (long && last !== first) {
     const from = last.e.start
     const to = st.frame(from + long)
     if (!st.free(from, to)) return
-    const row = pick(shots, 5, [first, last])
+    const row = pick(
+      all,
+      5,
+      [first, last].filter((s) => all.includes(s)),
+    )
     const wide = W / row.length
     const go = st.frame(long * 0.5)
     st.lay(
@@ -835,14 +907,14 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
   if (s) {
     const { from, to } = st.clear(s)
     const at = st.frame(from + Math.max(450_000, (to - from) * 0.4))
-    if (to - at >= 450_000 && !s.e.overlap && st.free(from, to)) {
+    if (to - at >= 450_000 && !s.fixed && !s.e.overlap && st.free(from, to)) {
       // The picture in itself, twice, each time closer to the same point.
       const pose = st.pose(s, at)
       const x = pose.x + (s.fx - 0.5) * s.w * pose.s
       const y = pose.y + (s.fy - 0.5) * s.h * pose.s
       const late = st.frame(at + Math.min(st.run.beat, (to - at) / 2))
       st.lay(
-        [0.72, 0.42].map((k, i) => {
+        (s.moving ? [0.58] : [0.72, 0.42]).map((k, i) => {
           const size = { w: W * k, h: H * k }
           const box = {
             x: clamp(x - size.w / 2, 70, W - 70 - size.w),
@@ -893,7 +965,7 @@ const matched = (st: Stage): void => {
     if (!m) return []
     return shots
       .flatMap((x) => {
-        const o = x === s ? undefined : span(x)
+        const o = x === s || x.moving ? undefined : span(x)
         if (!o) return []
         const size = Math.max(o.h / m.h, m.h / o.h)
         const off = Math.hypot((o.x - m.x) / W, (o.y - m.y) / H)
@@ -964,10 +1036,30 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
     const at = three[i]!
     return windowOn(st.layer(s, name, from, to), s, filling(s, at, zoom), at)
   }
+  /**
+   * A video runs in the middle, between two photos that go one after the other: three times over
+   * it would have to be played three times at once.
+   */
+  const between = (s: Shot, long: Us): boolean => {
+    const from = s.e.start
+    const cuts = [from, ...st.steps(from, long, 2)]
+    const near = st
+      .with()
+      .toSorted((a, b) => Math.abs(a.e.index - s.e.index) - Math.abs(b.e.index - s.e.index))
+      .slice(0, 2)
+    if (near.length < 2 || !st.free(from, cuts[2]!)) return false
+    if (cuts[2]! > st.clear(s).to - ALONE * 0.8) return false
+    st.lay(
+      [0, 2].map((i, k) => strip(near[k]!, 'Repeat', i, from, cuts[2 - k]!, 1)),
+      s,
+    )
+    return true
+  }
   // The same strip three times over, a whole picture from the first frame; on every beat one of
   // them gives way to the shot itself, until it is there.
   const long = st.room(first, 1_900_000, st.title ? st.reading : 750_000)
-  if (long) {
+  if (long && first.moving) between(first, long)
+  else if (long) {
     const from = first.e.start
     const cuts = [from, ...st.steps(from, long, 3)]
     const to = cuts.at(-1)!
@@ -997,7 +1089,13 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
   // Before a long shot, the quick ones once more, together.
   for (const s of turns.filter((x) => x !== last && x !== first).slice(0, 2)) {
     const i = shots.indexOf(s)
-    const quick = [...shots.slice(Math.max(0, i - 3), i), s].slice(-4)
+    const quick = [
+      ...shots
+        .slice(0, i)
+        .filter((x) => !x.moving)
+        .slice(-3),
+      s,
+    ]
     const room = st.room(s, 1_100_000, 500_000)
     if (!room || quick.length < 4) continue
     const from = s.e.start
@@ -1014,7 +1112,8 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
   }
   // Three steps closer at once, let go one after the other.
   const close = st.room(last, 1_700_000, 750_000)
-  if (close && last !== first) {
+  if (close && last.moving) between(last, close)
+  else if (close && last !== first) {
     const from = last.e.start
     const cuts = [from, ...st.steps(from, close, 3)]
     const to = cuts.at(-1)!
