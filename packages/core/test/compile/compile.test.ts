@@ -513,6 +513,24 @@ describe('clip processing', () => {
     expect(names(blur.filterGraph)).not.toContain('color')
   })
 
+  it('a layer starts on its own frame, whatever its time rounds to', () => {
+    for (const frame of [1, 2, 7, 97, 241, 257]) {
+      const start = Math.round((frame * 1e6) / 30)
+      const layer = { duration: 500_000, start, fit: 'contain' }
+      const { filterGraph } = compile(
+        project([
+          main([{ duration: 10_000_000 }]),
+          overlay([{ id: 'over', type: 'video', assetId: 'port', ...layer }]),
+        ]),
+      )
+      const at = filtersNamed(filterGraph, 'setpts').flatMap((f) => {
+        const m = /^PTS\+([\d.]+)\/TB$/.exec(f.positional[0] ?? '')
+        return m ? [Math.trunc(Number(m[1]) / (1 / 30))] : []
+      })
+      expect(at).toEqual([frame])
+    }
+  })
+
   it('a border is drawn inside the picture, in proportion to its size on the canvas', () => {
     const at = (over: Record<string, unknown>) =>
       filtersNamed(

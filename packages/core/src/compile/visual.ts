@@ -1080,7 +1080,9 @@ export function renderOverlayClip(
   const mode = clip.type === 'sticker' ? 'normal' : clip.blendMode
   if (mode === 'normal') {
     const off = a / fps
-    const placed = g.chain(sprite.label, [off > 0 ? `setpts=PTS+${num(off)}/TB` : undefined])
+    // Rounded up: setpts cuts off the fraction, and 240.99999 frames would be one too early.
+    const shift = Math.ceil(off * 1e6 - 1e-3) / 1e6
+    const placed = g.chain(sprite.label, [off > 0 ? `setpts=PTS+${num(shift)}/TB` : undefined])
     // overlay's t is comp time; clip-local = t − off + head.
     const T = `(t-${num(off)}+${num(headUs / 1e6)})`
     return g.add(
