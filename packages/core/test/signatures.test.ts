@@ -112,9 +112,10 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
         : 0
       expect(e.end - e.start - covered).toBeGreaterThan(400_000)
       // Never over a cut.
-      for (const c of layers(p))
-        if (c.start < e.end - 40_000 && c.start >= e.start - 40_000)
-          expect(c.start + c.duration).toBeLessThan(e.end + 40_000)
+      const within = layers(p).filter(
+        (c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000,
+      )
+      expect(within.filter((c) => c.start + c.duration > e.end + 40_000)).toEqual([])
     }
   })
 

@@ -14,14 +14,7 @@ import { fontSpec, measureText } from '../ass/layout.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { clone } from '../ops/errors.ts'
 import { normalizeMainTrack } from '../ops/main.ts'
-import {
-  addTrack,
-  isFree,
-  isMediaClip,
-  mainTrackLayout,
-  sortTrack,
-  type MainLayoutEntry,
-} from '../ops/project.ts'
+import { isMediaClip, mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
 import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
 import { scaleClipContent, subClip } from '../ops/slice.ts'
 import {
@@ -49,18 +42,7 @@ import {
   wholeFrame,
   type Pose,
 } from './layers.ts'
-import type {
-  Asset,
-  Easing,
-  Keyframe,
-  MediaClip,
-  Origin,
-  Project,
-  TextClip,
-  Track,
-  TransitionType,
-  Us,
-} from '../schema.ts'
+import type { Asset, MediaClip, Origin, Project, TextClip, TransitionType, Us } from '../schema.ts'
 
 const SEC = 1_000_000
 const QUIET = 'Quiet background'
