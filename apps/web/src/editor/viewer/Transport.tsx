@@ -137,13 +137,12 @@ function PlayButton({ onHold }: { onHold: () => void }) {
         }
         editorStore.getState().togglePlaying()
       }}
-      // The one solid control under the video: playback is always obvious.
-      className="pressable relative grid size-9 shrink-0 place-items-center rounded-full bg-fg before:absolute before:-inset-1 before:content-[''] lg:size-11 text-canvas select-none [-webkit-touch-callout:none] hover:opacity-90"
+      className="pressable grid size-11 shrink-0 place-items-center text-fg select-none [-webkit-touch-callout:none] hover:opacity-80"
     >
       {playing ? (
-        <Pause size={20} strokeWidth={1.5} fill="currentColor" />
+        <Pause size={26} strokeWidth={1} fill="currentColor" />
       ) : (
-        <Play size={20} strokeWidth={1.5} fill="currentColor" className="translate-x-px" />
+        <Play size={26} strokeWidth={1} fill="currentColor" className="translate-x-px" />
       )}
     </button>
   )
@@ -160,7 +159,7 @@ export interface TransportProps {
 }
 
 /**
- * "0:02 / 0:11" on the left, a solid round play button in the centre, and undo · redo ·
+ * "0:02 / 0:11" on the left, play in the centre, and undo · redo ·
  * full screen on the right. On phones frame stepping is behind a long press on play (and the
  * arrow keys); the steps flank play for a few seconds. Desktop keeps quiet start / step / end
  * buttons around play.
@@ -202,11 +201,11 @@ export function Transport({
     />
   )
   // Available stage width can be much smaller than the viewport on a three-pane tablet.
-  const pop = stepper ? '@max-[430px]/stage:bg-surface-2' : '@max-[430px]/stage:hidden'
+  const pop = stepper ? '@max-[530px]/stage:bg-surface-2' : '@max-[530px]/stage:hidden'
   return (
     <div
       className={cn(
-        'flex h-11 shrink-0 items-center gap-1 px-2 @max-[340px]/stage:gap-0 @max-[340px]/stage:px-1 lg:h-14 lg:border-t lg:border-line lg:bg-surface',
+        'flex h-11 shrink-0 items-center gap-1 px-2 @max-[340px]/stage:gap-0 @max-[340px]/stage:px-1 lg:h-14',
         className,
       )}
     >

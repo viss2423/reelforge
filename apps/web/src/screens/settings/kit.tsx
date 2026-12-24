@@ -1,7 +1,7 @@
 /**
  * The Settings screen's building blocks, shared by every group (Settings itself and the host
- * cards in HostAccess.tsx): a heading over each group, a grouped panel of 56 px rows
- * separated by hairlines, a row with a label, a muted one-line hint and a value
+ * cards in HostAccess.tsx): a heading over each group, 56 px rows on the page itself,
+ * separated by hairlines; a row with a label, a muted one-line hint and a value
  * or control on the right, and the on/off switch.
  */
 import type { ReactNode } from 'react'
@@ -11,7 +11,7 @@ import { haptic } from '@/lib/haptics.ts'
 /** Keep the section heading distinct from row labels, including when scanning two columns. */
 export function SectionLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mt-7 mb-2.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 first:mt-2">
+    <div className="mt-9 mb-1.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 first:mt-2">
       <h2 className="text-headline text-fg">{children}</h2>
       {action}
     </div>
@@ -22,7 +22,7 @@ export function Card({ children, className }: { children: ReactNode; className?:
   return (
     <div
       className={cn(
-        'flex flex-col overflow-hidden rounded-lg border border-line bg-surface [overflow-wrap:anywhere] [&>*+*]:hairline-t',
+        'flex flex-col border-t border-line [overflow-wrap:anywhere] [&>*+*]:hairline-t',
         className,
       )}
     >
@@ -47,7 +47,7 @@ export function Row({
   return (
     <div
       className={cn(
-        'flex min-h-14 items-center justify-between gap-3 px-3 py-3 sm:gap-4 sm:px-4',
+        'flex min-h-14 items-center justify-between gap-3 py-3 sm:gap-4',
         stackValue && 'max-[400px]:flex-col max-[400px]:items-start max-[400px]:gap-1',
         className,
       )}

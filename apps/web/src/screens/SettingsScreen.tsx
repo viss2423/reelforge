@@ -68,7 +68,7 @@ export function SettingsScreen() {
           aria-expanded={advanced}
           aria-controls="settings-advanced"
           onClick={() => setAdvanced((v) => !v)}
-          className="pressable flex h-14 w-full items-center justify-between rounded-lg border border-line bg-surface px-4 font-semibold hover:bg-surface-2"
+          className="pressable flex h-14 w-full items-center justify-between rounded-md bg-surface-2 px-4 font-semibold hover:bg-surface-3"
         >
           Advanced
           <ChevronDown
@@ -107,7 +107,7 @@ function Appearance() {
   return (
     <>
       <SectionLabel>Appearance</SectionLabel>
-      <Card className="p-1.5">
+      <Card className="py-1.5">
         <SegmentedControl<ThemePref>
           label="Theme"
           value={pref}
@@ -193,21 +193,18 @@ function Devices() {
       <SectionLabel>Devices</SectionLabel>
       <Card className="empty:hidden">
         {devices.isPending ? (
-          <div className="p-4">
+          <div className="py-4">
             <Skeleton className="h-10 w-full" />
           </div>
         ) : devices.isError ? (
-          <p className="p-4 text-small text-danger">{devices.error.message}</p>
+          <p className="py-4 text-small text-danger">{devices.error.message}</p>
         ) : (
           shown.map((d) => {
             const current = isMine(d)
             const name = labels.get(d.id) ?? d.name
             return (
-              <div key={d.id} className="flex min-h-14 items-center gap-3 px-4 py-3">
-                <span
-                  aria-hidden
-                  className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-muted"
-                >
+              <div key={d.id} className="flex min-h-14 items-center gap-3 py-3">
+                <span aria-hidden className="grid size-9 shrink-0 place-items-center text-muted">
                   <Smartphone size={18} strokeWidth={1.75} />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -262,7 +259,7 @@ function Devices() {
             type="button"
             aria-expanded={all}
             onClick={() => setAll((v) => !v)}
-            className="flex min-h-12 items-center gap-2 px-4 text-left text-small font-medium text-accent hover:bg-surface-2"
+            className="flex min-h-12 items-center gap-2 text-left text-small font-medium text-accent hover:bg-surface-2"
           >
             {all ? 'Show fewer' : `Show all ${list.length} devices`}
             <ChevronDown
@@ -286,7 +283,7 @@ function Devices() {
         <button
           type="button"
           onClick={signOut}
-          className="flex min-h-14 items-center gap-3 px-4 text-left text-danger hover:bg-surface-2"
+          className="flex min-h-14 items-center gap-3 text-left text-danger hover:opacity-80"
         >
           <LogOut size={18} strokeWidth={1.75} aria-hidden />
           Forget this device
@@ -314,13 +311,13 @@ function Host() {
       <SectionLabel>Your computer</SectionLabel>
       <Card>
         {sys.isPending ? (
-          <div className="flex flex-col gap-2 p-4">
+          <div className="flex flex-col gap-2 py-4">
             {[0, 1, 2].map((i) => (
               <Skeleton key={i} className="h-6 w-full" />
             ))}
           </div>
         ) : sys.isError ? (
-          <p className="p-4 text-small text-danger">{sys.error.message}</p>
+          <p className="py-4 text-small text-danger">{sys.error.message}</p>
         ) : (
           <>
             <Row label="Name" hint="Edits and stores your videos">
@@ -412,11 +409,11 @@ function TrendsAdvanced() {
       <SectionLabel>Trends</SectionLabel>
       <Card>
         {trends.isPending ? (
-          <div className="p-4">
+          <div className="py-4">
             <Skeleton className="h-10 w-full" />
           </div>
         ) : trends.isError ? (
-          <p className="p-4 text-small text-danger">{trends.error.message}</p>
+          <p className="py-4 text-small text-danger">{trends.error.message}</p>
         ) : t ? (
           <>
             {t.nextRunAt && !t.running && (
@@ -424,7 +421,7 @@ function TrendsAdvanced() {
             )}
             {t.lastError && <Row label="Last error">{t.lastError}</Row>}
             <Row label="Local AI">{t.llm.used ? 'Writing new presets' : 'Ranking only'}</Row>
-            <div className="px-4 py-3" data-testid="trend-sources">
+            <div className="py-3" data-testid="trend-sources">
               <p className="mb-2">Sources</p>
               <ul className="flex flex-col gap-1.5">
                 {t.sources.map((s) => (
@@ -541,7 +538,7 @@ function NichePicker({
   if (!niches.length) return null
   const mine = settings.niches ?? []
   return (
-    <div className="px-4 py-3" data-testid="trend-niches">
+    <div className="py-3" data-testid="trend-niches">
       <p>My niches</p>
       <p className="mb-2 text-small text-muted">Topics in these come first on Trending.</p>
       <ul className="flex flex-wrap gap-1.5">
@@ -713,7 +710,7 @@ function DeviceUpdate() {
     <>
       <SectionLabel>App on this device</SectionLabel>
       <Card>
-        <div className="p-4" data-testid="device-update">
+        <div className="py-4" data-testid="device-update">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div data-testid="about-version">
               <div className="font-medium">ReelForge {__APP_VERSION__}</div>

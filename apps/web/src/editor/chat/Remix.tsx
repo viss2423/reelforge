@@ -1,6 +1,5 @@
 import {
   ArrowLeftRight,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -64,15 +63,14 @@ export function RemixButton({
   )
 }
 
-/** A small timing strip in the template's colours. Widths follow its actual slot lengths. */
+/** A template's type and its timing: the bars follow its actual slot lengths. */
 function TemplateSwatch({ preset }: { preset?: Choices['templates'][number]['preset'] }) {
   const packs = usePacks().data
   const look = preset && templateLook(preset, packs)
   return (
     <div
       aria-hidden
-      className="grid h-14 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-3"
-      style={{ backgroundImage: look?.background }}
+      className="grid h-14 w-11 shrink-0 place-items-center overflow-hidden bg-black"
     >
       {preset && look ? (
         <div className="flex h-full w-full flex-col justify-end gap-2 p-1.5 text-white">
@@ -204,7 +202,7 @@ function RemixSheet({
             <p className="mb-2 text-small text-muted" role="status">
               {running
                 ? 'Finishing your edit…'
-                : 'Undo edits made since Auto edit to change this cut.'}
+                : 'You have changed this cut by hand. Undo that to remix it.'}
             </p>
           )}
           <div className="flex gap-2">
@@ -247,7 +245,7 @@ function RemixSheet({
         )}
         <section>
           <h3 className="mb-2 text-small font-semibold">Template</h3>
-          <div className="flex items-center gap-2 rounded-xl border border-line py-2 pr-1 pl-2">
+          <div className="flex items-center gap-2 border-y border-line py-2">
             <TemplateSwatch preset={preset} />
             <label className="relative flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-md focus-within:ring-2 focus-within:ring-accent">
               <span className="min-w-0 flex-1 text-small font-medium [overflow-wrap:anywhere]">
@@ -269,7 +267,7 @@ function RemixSheet({
               </select>
             </label>
             {templates.length > 1 && (
-              <div className="flex shrink-0 border-l border-line">
+              <div className="flex shrink-0">
                 <IconButton
                   label="Previous template"
                   icon={<ChevronLeft size={17} />}
@@ -315,21 +313,16 @@ function RemixSheet({
                 onClick={() => setIdea(i.id)}
                 data-testid="remix-idea"
                 className={cn(
-                  'pressable inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-3 text-small font-medium [overflow-wrap:anywhere]',
+                  'pressable inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-3.5 text-small font-medium [overflow-wrap:anywhere]',
                   i.id === ideaId ? 'bg-accent text-accent-fg' : 'bg-surface-2 hover:bg-surface-3',
                 )}
               >
-                <Check
-                  size={14}
-                  className={cn('shrink-0', i.id !== ideaId && 'invisible')}
-                  aria-hidden
-                />
                 {i.name}
               </button>
             ))}
           </div>
           <div
-            className="mt-3 flex gap-0.5 overflow-x-auto rounded-lg bg-surface-2"
+            className="mt-3 flex gap-0.5 overflow-x-auto bg-surface-2"
             data-testid="remix-order"
             aria-label="Planned shot order"
             role="list"
@@ -346,7 +339,7 @@ function RemixSheet({
                   end={end}
                   label={session.result.assets[assetId]?.name ?? 'Shot ' + (index + 1)}
                 />
-                <span className="absolute bottom-0 left-0 rounded-tr bg-black/60 px-1 text-xs text-white">
+                <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 to-transparent pt-2 pb-0.5 pl-1.5 text-label font-semibold text-white tabular-nums">
                   {index + 1}
                 </span>
               </div>
@@ -373,7 +366,7 @@ function RemixSheet({
                   data-testid="remix-song"
                   value={songId ?? ''}
                   onChange={(e) => setSong(e.target.value)}
-                  className="h-11 min-w-0 flex-1 truncate rounded-lg border border-line bg-surface-2 px-2 text-small"
+                  className="h-11 min-w-0 flex-1 truncate rounded-lg bg-surface-2 px-3 text-small"
                 >
                   {musicChoices.map((t) => (
                     <option key={t.id} value={t.id}>

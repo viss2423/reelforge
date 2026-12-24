@@ -88,7 +88,7 @@ test('a known project opens without waiting for the host, then follows it', asyn
   // Meanwhile it was deleted on another device.
   await page.request.delete(`/api/projects/${id}`)
   await api.release()
-  await expect(page.getByText('Project not found')).toBeVisible()
+  await expect(page.getByText('This reel is gone')).toBeVisible()
 })
 
 test('a tap asks for the project and the editor at once', async ({ pairedPage: page }) => {

@@ -16,9 +16,11 @@ export interface SegmentedControlProps<T extends string | number> {
   label: string
   size?: 'sm' | 'md'
   className?: string
+  /** Words only, the choice in full strength (the editor's mode switch). */
+  plain?: boolean
 }
 
-/** Radio group in one pill, the choice filled black or white. Arrow keys move it. */
+/** Radio group in one bar, the choice filled black or white. Arrow keys move it. */
 export function SegmentedControl<T extends string | number>({
   options,
   value,
@@ -26,6 +28,7 @@ export function SegmentedControl<T extends string | number>({
   label,
   size = 'md',
   className,
+  plain = false,
 }: SegmentedControlProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const select = (v: T) => {
@@ -55,7 +58,7 @@ export function SegmentedControl<T extends string | number>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={cn('flex gap-0.5 rounded-lg bg-surface-2 p-1', className)}
+      className={cn('flex', !plain && 'rounded-md bg-surface-2', className)}
     >
       {options.map((o, i) => {
         const checked = o.value === value
@@ -74,11 +77,14 @@ export function SegmentedControl<T extends string | number>({
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
               'relative flex-1 rounded-md px-2 before:absolute before:inset-x-0 before:content-[""] font-medium whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] duration-150 disabled:opacity-40',
-              // The hit area reaches 44 px or more past the pill's own padding.
-              size === 'md'
-                ? 'min-h-10 text-small before:-inset-y-1 max-lg:min-h-11'
-                : 'min-h-8 text-xs before:-inset-y-1.5',
-              checked ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg',
+              // The hit area reaches 44 px.
+              size === 'md' ? 'min-h-11 text-small' : 'min-h-9 text-small before:-inset-y-1',
+              plain && 'min-w-11',
+              !checked
+                ? 'text-muted hover:text-fg'
+                : plain
+                  ? 'font-semibold text-fg'
+                  : 'bg-accent text-accent-fg',
             )}
           >
             {o.label}

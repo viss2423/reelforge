@@ -251,18 +251,14 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             />
             <p className="text-small text-muted" data-testid="export-music-hint">
               {music === 'none'
-                ? 'Exports without music (voice and effects stay): add the sound in Instagram when you post.'
-                : 'Music on the timeline will be included.'}
+                ? 'Voice and effects stay. Add the sound in Instagram when you post.'
+                : 'The song in this reel goes with it.'}
             </p>
           </div>
           {music === 'keep' && unverified && (
-            <div
-              className="space-y-1 rounded-lg bg-surface-2 p-3 text-small"
-              data-testid="music-rights"
-            >
+            <div className="space-y-2 text-small" data-testid="music-rights">
               <p>
-                This recording has no licence information. Credit alone doesn’t clear it for
-                posting.
+                This song has no licence information. Crediting it is not permission to post it.
               </p>
               <Button size="sm" variant="secondary" onClick={() => setMusicChoice('none')}>
                 Add music in Instagram instead
@@ -400,9 +396,7 @@ function Progress({ job }: { job: Job }) {
       >
         Cancel
       </Button>
-      <p className="text-small text-muted">
-        You can close this. It keeps going and lands in Exports.
-      </p>
+      <p className="text-small text-muted">You can leave. It will be in Exports.</p>
     </div>
   )
 }

@@ -1,7 +1,12 @@
 @import 'tailwindcss';
 
 /*
- * ReelForge uses warm paper and charcoal surfaces, compact controls and a signal accent for focus and selection.
+ * The look, in four rules:
+ * - Pictures are the only colour. Everything else is black, white and neutral grey.
+ * - Pictures are cut straight and run to the edge; they always sit on black, in both themes
+ *   (wrap them in data-theme="dark"). Controls sit on paper: white, or near-black at night.
+ * - One solid button per screen. The rest is plain text or an icon, not a box.
+ * - Archivo Wide for names and titles, Inter for everything you press or read.
  *
  * Components only use the semantic Tailwind names below (bg-surface, text-fg, text-muted,
  * border-line, bg-accent, text-accent …); the raw values switch with [data-theme].
@@ -87,23 +92,23 @@
     U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
 }
 
-/* Bricolage Grotesque (OFL-1.1, see /fonts/BricolageGrotesque-OFL.txt): headings only. */
+/* Archivo (OFL-1.1, see /fonts/Archivo-OFL.txt), fixed at 116 % width: names and titles only. */
 @font-face {
-  font-family: 'Bricolage Grotesque Variable';
+  font-family: 'Archivo Wide';
   font-style: normal;
   font-display: swap;
-  font-weight: 200 800;
-  src: url('/fonts/bricolage-grotesque-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 500 800;
+  src: url('/fonts/archivo-wide-latin-wght-normal.woff2') format('woff2-variations');
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: 'Bricolage Grotesque Variable';
+  font-family: 'Archivo Wide';
   font-style: normal;
   font-display: swap;
-  font-weight: 200 800;
-  src: url('/fonts/bricolage-grotesque-latin-ext-wght-normal.woff2') format('woff2-variations');
+  font-weight: 500 800;
+  src: url('/fonts/archivo-wide-latin-ext-wght-normal.woff2') format('woff2-variations');
   unicode-range:
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
     U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
@@ -134,7 +139,7 @@
   --color-danger-fill: var(--rf-danger-fill);
   --color-info: var(--rf-info);
   --color-scrim: var(--rf-scrim);
-  --color-preview: #101110;
+  --color-preview: #000000;
   /* Timeline track tints (data, not chrome). */
   --color-track-video: var(--rf-track-video);
   --color-track-audio: var(--rf-track-audio);
@@ -155,24 +160,24 @@
   --font-sans:
     'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, 'Noto Sans Devanagari', sans-serif;
-  --font-display: 'Bricolage Grotesque Variable', var(--font-sans);
+  --font-display: 'Archivo Wide', var(--font-sans);
   /* No monospace in the UI: numbers use Inter's tabular figures (`tabular-nums`). */
   --font-mono:
     'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   /* Type scale: display / title / headline / body / small / label / overline. */
-  --text-display: clamp(30px, 4vw, 40px);
-  --text-display--line-height: 1.1;
-  --text-display--letter-spacing: -0.035em;
+  --text-display: clamp(32px, 4vw, 44px);
+  --text-display--line-height: 1.05;
+  --text-display--letter-spacing: -0.02em;
   --text-display--font-weight: 700;
   --text-title: 22px;
   --text-title--line-height: 28px;
-  --text-title--letter-spacing: -0.025em;
-  --text-title--font-weight: 700;
-  --text-headline: 19px;
+  --text-title--letter-spacing: -0.015em;
+  --text-title--font-weight: 650;
+  --text-headline: 18px;
   --text-headline--line-height: 24px;
-  --text-headline--letter-spacing: -0.02em;
-  --text-headline--font-weight: 600;
+  --text-headline--letter-spacing: -0.01em;
+  --text-headline--font-weight: 650;
   --text-body: 15px;
   --text-body--line-height: 20px;
   --text-small: 13px;
@@ -184,16 +189,16 @@
   --text-overline--line-height: 16px;
   --text-overline--font-weight: 600;
 
-  /* Compact controls, larger radii for sheets. */
-  --radius-xs: 2px;
-  --radius-sm: 4px;
+  /* Pictures are square; controls just soft enough for a thumb. */
+  --radius-xs: 0px;
+  --radius-sm: 2px;
   --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 12px;
-  --radius-2xl: 20px;
-  --radius-3xl: 28px;
-  --radius-card: 14px;
-  --radius-sheet: 28px;
+  --radius-lg: 8px;
+  --radius-xl: 8px;
+  --radius-2xl: 10px;
+  --radius-3xl: 16px;
+  --radius-card: 0px;
+  --radius-sheet: 16px;
 
   /* Motion: 100 press · 160 fade/toggle · 220 panel in · 180 out. */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -234,22 +239,22 @@
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
-  --rf-canvas: #101110;
-  --rf-surface: #1a1b19;
-  --rf-surface-2: #252624;
-  --rf-surface-3: #30312e;
-  --rf-line: #30312d;
-  --rf-line-strong: #494a45;
+  --rf-canvas: #000000;
+  --rf-surface: #121212;
+  --rf-surface-2: #212121;
+  --rf-surface-3: #303030;
+  --rf-line: #262626;
+  --rf-line-strong: #4a4a4a;
   --rf-fg: #ffffff;
-  --rf-muted: #b5b5ad;
-  --rf-subtle: #95958d;
+  --rf-muted: #a8a8a8;
+  --rf-subtle: #8c8c8c;
   --rf-accent: #ffffff;
-  --rf-accent-hover: #dedede;
-  --rf-accent-fg: #20211e;
-  --rf-accent-text: #ff6a45;
-  --rf-accent-line: #ff6a45;
+  --rf-accent-hover: #dcdcdc;
+  --rf-accent-fg: #000000;
+  --rf-accent-text: #ffffff;
+  --rf-accent-line: #ffffff;
   --rf-accent-soft: rgb(255 255 255 / 0.14);
-  --rf-success: #3dd68c;
+  --rf-success: #4fd08a;
   --rf-warning: #ffb35c;
   --rf-danger: #ff6369;
   --rf-danger-fill: #d13438;
@@ -259,31 +264,31 @@
   --rf-shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.55);
   --rf-shadow-sheet: 0 -1px 0 rgb(255 255 255 / 0.06);
   --rf-shadow-card: none;
-  --rf-track-video: #2a2a2f;
-  --rf-track-audio: #1e4d3f;
-  --rf-track-wave: #4ed6a4;
-  --rf-track-text: #3a4566;
-  --rf-track-caption: #33405a;
-  --rf-track-sticker: #4d3a52;
-  --rf-track-effect: #45405f;
+  --rf-track-video: #262626;
+  --rf-track-audio: #2b2b2b;
+  --rf-track-wave: #c4c4c4;
+  --rf-track-text: #3d3d3d;
+  --rf-track-caption: #333333;
+  --rf-track-sticker: #474747;
+  --rf-track-effect: #383838;
 }
 
 [data-theme='light'] {
   color-scheme: light;
-  --rf-canvas: #faf9f6;
-  --rf-surface: #efeee9;
-  --rf-surface-2: #e8e7e0;
-  --rf-surface-3: #dfded6;
-  --rf-line: #dfded6;
-  --rf-line-strong: #c6c5bd;
-  --rf-fg: #20211e;
-  --rf-muted: #55554e;
-  --rf-subtle: #66665f;
-  --rf-accent: #20211e;
-  --rf-accent-hover: #2e2e2e;
+  --rf-canvas: #ffffff;
+  --rf-surface: #ffffff;
+  --rf-surface-2: #f1f1f1;
+  --rf-surface-3: #e2e2e2;
+  --rf-line: #e6e6e6;
+  --rf-line-strong: #c2c2c2;
+  --rf-fg: #000000;
+  --rf-muted: #5c5c5c;
+  --rf-subtle: #707070;
+  --rf-accent: #000000;
+  --rf-accent-hover: #2a2a2a;
   --rf-accent-fg: #ffffff;
-  --rf-accent-text: #c2330c;
-  --rf-accent-line: #d93a0f;
+  --rf-accent-text: #000000;
+  --rf-accent-line: #000000;
   --rf-accent-soft: rgb(10 10 10 / 0.09);
   --rf-success: #0f6d3d;
   --rf-warning: #9a4a00;
@@ -295,17 +300,17 @@
   --rf-shadow-pop: 0 0 0 1px rgb(16 16 20 / 0.04), 0 12px 32px rgb(16 16 20 / 0.12);
   --rf-shadow-sheet: 0 -1px 0 rgb(16 16 20 / 0.06), 0 -8px 24px rgb(16 16 20 / 0.08);
   --rf-shadow-card: none;
-  --rf-track-video: #d9d9de;
-  --rf-track-audio: #bfe3d5;
-  --rf-track-wave: #1d8a63;
-  --rf-track-text: #c9d0e6;
-  --rf-track-caption: #c6d0e3;
-  --rf-track-sticker: #e0cfe5;
-  --rf-track-effect: #d6d2ea;
+  --rf-track-video: #dcdcdc;
+  --rf-track-audio: #e4e4e4;
+  --rf-track-wave: #4a4a4a;
+  --rf-track-text: #d2d2d2;
+  --rf-track-caption: #dadada;
+  --rf-track-sticker: #c8c8c8;
+  --rf-track-effect: #d6d6d6;
 }
 
 /*
- * The accent as a fill is black or white; as text or an outline it is Signal. Unlayered, so
+ * The accent as a fill and as text or an outline is black or white. Unlayered, so
  * it wins over Tailwind's generated `text-accent` / `border-accent` / `ring-accent` for every
  * caller, including UI that doesn't know about `accent-text`.
  */
@@ -363,15 +368,17 @@
 }
 /*
  * As a Home Screen app iOS draws the clock and the battery in white over the page
- * (status bar style black-translucent), so the light theme keeps a dark strip behind them.
+ * (status bar style black-translucent), so there is a black strip behind them in both themes and
+ * nothing scrolls through the clock. Home does without it while its large picture is there
+ * (AppFrame sets data-bleed).
  */
-html[data-ios-app][data-theme='light']::before {
+html[data-ios-app]:not([data-bleed])::before {
   content: '';
   position: fixed;
   inset: 0 0 auto;
   height: var(--rf-bar-top);
   z-index: 1000;
-  background: #101110;
+  background: #000000;
   pointer-events: none;
 }
 @utility pt-safe {
