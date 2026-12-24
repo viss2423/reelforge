@@ -431,7 +431,14 @@ test('Auto applies a social format and Try another changes the cut but keeps the
     q.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === 'audio' ? [c.assetId] : [])))
   expect(bands(p)).toHaveLength(2)
   expect(song(p)).toHaveLength(1)
-  await page.getByRole('button', { name: 'Try another edit in this style' }).click()
+  // The narrowest phones have it in the Auto edit tray only.
+  const another = page.getByTestId('autoedit-another-bar')
+  if (await another.isVisible()) await another.click()
+  else {
+    await page.getByTestId('chat-tool-auto-edit').click()
+    await page.getByTestId('autoedit-another').click()
+    await page.getByTestId('chat-tool-auto-edit').click()
+  }
   await expect(page.getByTestId('applied-format')).toContainText('December really said')
   const saved = async () =>
     Project.parse(await (await page.request.get('/api/projects/' + p.id)).json())

@@ -72,7 +72,7 @@ export function Toaster() {
     // centre a narrow toast in the header, clear of its buttons.
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 top-0 z-[100] flex flex-col items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top)+4rem)] sm:pt-[max(env(safe-area-inset-top),12px)]"
+      className="pointer-events-none fixed inset-x-0 top-0 z-[100] flex flex-col items-center gap-2 px-3 pt-[calc(var(--rf-safe-top)+4rem)] sm:pt-[max(var(--rf-safe-top),12px)]"
     >
       {toasts.map((t) => {
         const Icon = ICONS[t.tone]

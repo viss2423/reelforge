@@ -87,7 +87,7 @@ export function PairScreen() {
   )
 
   return (
-    <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-[max(1.25rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-safe pb-safe">
+    <div className="relative flex h-full flex-col items-center overflow-x-hidden overflow-y-auto px-[max(1.25rem,var(--rf-safe-left),var(--rf-safe-right))] pt-safe pb-safe">
       <div className="relative flex w-full max-w-sm flex-1 flex-col justify-center gap-6 py-8 sm:gap-7 sm:py-12 [@media(max-height:540px)]:gap-4 [@media(max-height:540px)]:py-4">
         <div className="flex flex-col gap-4">
           <Logo className="size-11 [@media(max-height:540px)]:hidden" />
