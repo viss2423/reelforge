@@ -197,8 +197,17 @@ export function holdToCuts(p: Project): () => void {
           fits = false
           continue
         }
-        if (h.by === 'whole') c.duration = room
-        c.start = h.by === 'start' ? e.start + h.after : e.end - c.duration
+        if (h.by === 'whole') {
+          c.start = e.start
+          c.duration = room
+          continue
+        }
+        // Edges inside a shot are on whole frames, or the export would show a move half a frame
+        // off the preview; an end on the cut stays exactly there.
+        const from = h.by === 'start' ? e.start + h.after : e.end - c.duration
+        const to = h.by === 'start' ? wholeFrame(from + c.duration, p.settings.fps) : e.end
+        c.start = wholeFrame(from, p.settings.fps)
+        c.duration = to - c.start
       }
       sortTrack(t)
     }

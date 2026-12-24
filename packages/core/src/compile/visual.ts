@@ -1040,6 +1040,18 @@ export function transparent(env: VideoEnv, frames: number): string {
 
 /* ------------------------------------------------------------------ overlay-track clip */
 
+/** A colour as 8-bit limited-range BT.709 (`drawbox` would convert it with BT.601). */
+export function yuvOf(hex: string): { y: number; u: number; v: number } {
+  const n = Number.parseInt(hex.slice(1, 7), 16)
+  const [r, g, b] = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return {
+    y: Math.round(16 + 219 * y),
+    u: Math.round(128 + (224 * (b - y)) / 1.8556),
+    v: Math.round(128 + (224 * (r - y)) / 1.5748),
+  }
+}
+
 /** Composite an overlay-track clip (video/image/sticker) onto `comp`. */
 export function renderOverlayClip(
   env: VideoEnv,
@@ -1055,13 +1067,8 @@ export function renderOverlayClip(
   const comp =
     clip.type !== 'sticker' && clip.backdrop
       ? env.g.chain(below, [
-          filter('drawbox', {
-            x: 0,
-            y: 0,
-            w: 'iw',
-            h: 'ih',
-            color: ffColor(clip.backdrop),
-            t: 'fill',
+          filter('lutyuv', {
+            ...yuvOf(clip.backdrop),
             enable: `between(n,${win.start - windowStart},${win.start - windowStart + win.frames - 1})`,
           }),
         ])

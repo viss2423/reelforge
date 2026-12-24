@@ -692,6 +692,17 @@ describe('effects', () => {
 })
 
 describe('overlay tracks', () => {
+  it('fills the canvas behind a layer with its backdrop, only while it plays', () => {
+    const layer = { type: 'image', assetId: 'img', start: 1_000_000, duration: 1_000_000 }
+    const graph = (backdrop?: string): string =>
+      compile(
+        project([main([{ duration: 3_000_000 }]), overlay([{ id: 'o', ...layer, backdrop }])]),
+      ).filterGraph
+    const [fill] = filtersNamed(graph('#ff0000'), 'lutyuv')
+    expect(fill!.options).toEqual({ y: '63', u: '102', v: '240', enable: 'between(n,30,59)' })
+    expect(filtersNamed(graph(), 'lutyuv')).toHaveLength(0)
+  })
+
   it('overlays a PiP with a frame-exact enable window and animated position', () => {
     const plan = compile(
       project([
