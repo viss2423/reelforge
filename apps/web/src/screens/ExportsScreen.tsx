@@ -44,18 +44,18 @@ export function ExportsScreen() {
           <EmptyState
             icon={<Film size={28} />}
             title="No exports yet"
-            description="Export a reel from the editor to watch it here or save it to this device."
+            description="Finished reels wait here to be watched, saved or shared."
             action={
               <Link
                 to="/"
                 className="pressable inline-flex h-11 items-center rounded-md bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
               >
-                Browse projects
+                Go to your reels
               </Link>
             }
           />
         ) : (
-          <ul className="flex flex-col gap-3" data-testid="exports">
+          <ul className="flex flex-col" data-testid="exports">
             {jobs.data.map((j) => (
               <ExportRow
                 key={j.id}
@@ -92,7 +92,7 @@ const outputInfo = (job: Job): { size?: number; duration?: number } => {
 function Thumb({ project }: { project: ProjectSummary | undefined }) {
   const [failed, setFailed] = useState(false)
   return (
-    <span className="relative block aspect-[9/16] w-11 shrink-0 overflow-hidden rounded-md bg-surface-2">
+    <span className="relative block aspect-[9/16] w-12 shrink-0 overflow-hidden bg-surface-2">
       {project?.thumbAssetId && !failed ? (
         <img
           src={api.posterUrl(project.thumbAssetId)}
@@ -131,7 +131,7 @@ function ExportRow({
   ].filter(Boolean)
   return (
     <li
-      className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface"
+      className="min-w-0 border-b border-line"
       data-status={job.status}
     >
       <button
@@ -139,7 +139,7 @@ function ExportRow({
         onClick={onToggle}
         disabled={!done}
         aria-expanded={done ? expanded : undefined}
-        className="flex w-full items-center gap-3 p-3 text-left enabled:hover:bg-surface-2 sm:gap-4 sm:pr-4"
+        className="flex w-full items-center gap-4 py-3 text-left enabled:hover:text-muted"
       >
         <Thumb project={project} />
         <span className="min-w-0 flex-1">
@@ -167,18 +167,18 @@ function ExportRow({
         )}
       </button>
       {active && (
-        <div className="px-4 pb-4">
+        <div className="pb-4">
           <ExportProgress job={job} />
         </div>
       )}
       {job.status === 'failed' && job.error && (
-        <p className="flex gap-2 px-4 pb-3 text-small text-danger">
+        <p className="flex gap-2 pb-3 text-small text-danger">
           <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
           <span className="min-w-0 [overflow-wrap:anywhere]">{job.error}</span>
         </p>
       )}
       {done && expanded && (
-        <div className="animate-rise flex flex-col gap-4 border-t border-line p-3 sm:flex-row sm:items-center sm:gap-6 sm:p-5">
+        <div className="animate-rise flex flex-col gap-4 pt-1 pb-6 sm:flex-row sm:items-center sm:gap-8">
           <ExportPlayer
             job={job}
             poster={project?.thumbAssetId ? api.posterUrl(project.thumbAssetId) : undefined}
@@ -189,7 +189,7 @@ function ExportRow({
             {project && (
               <Link
                 to={`/p/${project.id}`}
-                className="pressable inline-flex min-h-11 items-center gap-1.5 text-small font-medium text-accent-text hover:underline"
+                className="pressable inline-flex min-h-11 items-center gap-1.5 text-small font-semibold text-fg hover:text-muted"
               >
                 Open project <ArrowUpRight size={16} aria-hidden />
               </Link>

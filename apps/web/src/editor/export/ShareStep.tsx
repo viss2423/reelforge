@@ -67,7 +67,7 @@ const useTrendingSound = (): string | undefined => {
 
 function Row({ children, testId }: { children: ReactNode; testId: string }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-surface-2 p-3" data-testid={testId}>
+    <div className="flex items-center gap-3 border-t border-line py-3" data-testid={testId}>
       {children}
     </div>
   )
@@ -266,7 +266,7 @@ function FileActions({
         download={name}
         data-testid="export-download"
         className={cn(
-          'inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl font-semibold',
+          'inline-flex h-14 flex-1 items-center justify-center gap-2 rounded-xl font-semibold',
           share || save ? 'bg-surface-2 text-fg' : 'bg-accent text-accent-fg',
         )}
       >
@@ -312,8 +312,8 @@ export function ShareStep({
         <ExportPlayer job={job} poster={poster} className="h-[44dvh]" />
       </div>
       <FileActions job={job} projectName={projectName} credits={credits} />
-      <section aria-label="Post kit" className="flex flex-col gap-2" data-testid="share-kit">
-        <h3 className="text-overline text-muted">For your post</h3>
+      <section aria-label="Post kit" className="flex flex-col" data-testid="share-kit">
+        <h3 className="mb-3 text-headline">For your post</h3>
         <CaptionRow credits={credits} />
         {!musicIncluded && !credits && <SoundRow />}
         <CoverRow onClose={onClose} />

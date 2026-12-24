@@ -7,11 +7,11 @@ export interface EmptyStateProps {
   description?: ReactNode
   action?: ReactNode
   className?: string
-  /** `danger` tints the icon for error states (couldn't load, something went wrong). */
+  /** `danger` shows the icon: something went wrong. An empty list needs only its words. */
   tone?: 'neutral' | 'danger'
 }
 
-/** Friendly placeholder for empty lists, errors and unavailable features. */
+/** Placeholder for empty lists, errors and unavailable features. */
 export function EmptyState({
   icon,
   title,
@@ -27,19 +27,13 @@ export function EmptyState({
         className,
       )}
     >
-      {icon && (
-        <div
-          aria-hidden
-          className={cn(
-            'grid size-14 place-items-center rounded-full bg-surface-2 [&_svg]:size-6',
-            tone === 'danger' ? 'text-danger' : 'text-muted',
-          )}
-        >
+      {icon && tone === 'danger' && (
+        <div aria-hidden className="text-danger [&_svg]:size-6">
           {icon}
         </div>
       )}
       <div className="flex max-w-xs flex-col gap-1.5">
-        <p className="text-headline">{title}</p>
+        <p className="font-display text-title">{title}</p>
         {description && <div className="text-small text-muted">{description}</div>}
       </div>
       {action && <div className="mt-1">{action}</div>}

@@ -148,8 +148,8 @@ export function Toggle({
       >
         <span
           className={cn(
-            'absolute top-0.5 size-6 rounded-full bg-white shadow transition-transform',
-            checked ? 'translate-x-5.5' : 'translate-x-0.5',
+            'absolute top-0.5 size-6 rounded-full transition-transform',
+            checked ? 'translate-x-5.5 bg-accent-fg' : 'translate-x-0.5 bg-white shadow',
           )}
         />
       </span>
@@ -240,7 +240,7 @@ export function Tile({
     >
       <span
         className={cn(
-          'relative grid w-full place-items-center overflow-hidden rounded-md bg-surface-2 ring-2 transition-shadow duration-150',
+          'relative grid w-full place-items-center overflow-hidden bg-surface-2 ring-2 transition-shadow duration-150',
           aspect === 'square' && 'aspect-square',
           aspect === 'portrait' && 'aspect-[9/16]',
           aspect === 'wide' && 'aspect-[16/10]',
@@ -325,7 +325,7 @@ export function SecondsSlider({
 
 /** Empty / guidance message inside a panel. */
 export function Hint({ children }: { children: ReactNode }) {
-  return <p className="rounded-lg bg-surface-2 px-3 py-2.5 text-small text-muted">{children}</p>
+  return <p className="text-small text-muted">{children}</p>
 }
 
 /** Horizontal chip list (single choice). */
@@ -357,7 +357,7 @@ export function Chips<T extends string>({
             onChange(o.value)
           }}
           className={cn(
-            'h-11 shrink-0 rounded-full px-4 lg:h-9 lg:px-3.5 text-small font-medium whitespace-nowrap transition-colors duration-150',
+            'h-11 shrink-0 rounded-md px-4 lg:h-9 lg:px-3.5 text-small font-medium whitespace-nowrap transition-colors duration-150',
             o.value === value
               ? 'bg-accent text-accent-fg'
               : 'bg-surface-2 text-muted hover:text-fg',

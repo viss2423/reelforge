@@ -102,7 +102,7 @@ function ToolButton({
         )}
       </button>
     )
-  // Phones: an icon over its label (CapCut). The pressed tool's icon sits on a soft pill.
+  // Phones: an icon over its label (CapCut). A bar over the open one.
   return (
     <button
       type="button"
@@ -111,14 +111,16 @@ function ToolButton({
       data-tool={tool.id}
       className={cn(
         'group relative flex self-stretch w-[var(--rf-tool,4.25rem)] shrink-0 snap-start flex-col items-center justify-center gap-0.5 text-label font-medium transition-colors duration-150',
-        pressed ? 'text-fg' : 'text-muted hover:text-fg',
+        pressed
+          ? "text-fg after:absolute after:inset-x-3 after:top-0 after:h-0.5 after:bg-fg after:content-['']"
+          : 'text-muted hover:text-fg',
       )}
     >
       <span
         aria-hidden
         className={cn(
           'grid h-7 w-12 place-items-center rounded-md transition-colors duration-150',
-          pressed ? 'bg-accent text-accent-fg' : 'group-active:bg-surface-2',
+          !pressed && 'group-active:bg-surface-2',
         )}
       >
         <Icon size={22} strokeWidth={1.75} />
@@ -156,9 +158,7 @@ function DoneButton({ compact }: { compact: boolean }) {
       {compact ? (
         <ChevronLeft size={18} strokeWidth={1.75} />
       ) : (
-        <span className="grid size-10 place-items-center rounded-full bg-surface-2 transition-colors duration-100 group-hover:bg-surface-3">
-          <ChevronLeft size={22} strokeWidth={2} />
-        </span>
+        <ChevronLeft size={24} strokeWidth={2} />
       )}
     </button>
   )
@@ -263,7 +263,7 @@ function Rail({
     })
   }
   return (
-    <div className="flex h-13 items-stretch border-t border-line" role="toolbar" aria-label="Tools">
+    <div className="flex h-13 items-stretch" role="toolbar" aria-label="Tools">
       {leading}
       <div
         key={tools}
