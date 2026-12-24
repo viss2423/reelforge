@@ -321,15 +321,19 @@ test.describe('Reel chat', () => {
     }
     await expect.poll(() => opening()[0]?.text).toMatch(/winter\s+in\s+goa/i)
     await ask('add a title saying Goa diaries')
-    await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Goa diaries'])
-    const title = opening()[0]!
+    await expect.poll(() => opening().map(({ text }) => text)).toHaveLength(2)
+    const own = opening().find(({ text }) => text !== 'Goa diaries')!
+    const title = opening().find(({ text }) => text === 'Goa diaries')!
+    // Both stay, at heights of their own.
+    expect(own.text).toMatch(/winter\s+in\s+goa/i)
+    expect(Math.abs(own.transform.y.value - title.transform.y.value)).toBeGreaterThanOrEqual(300)
+    const words = () => Object.fromEntries(opening().map(({ id, text }) => [id, text]))
 
     await ask('change the text to Day 1 in Goa')
-    await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Day 1 in Goa'])
-    expect(opening()[0]?.id).toBe(title.id)
+    await expect.poll(words).toEqual({ [own.id]: own.text, [title.id]: 'Day 1 in Goa' })
 
     await page.getByTestId('chat-reply').last().getByTestId('chat-undo').click()
-    await expect.poll(() => opening().map(({ text }) => text)).toEqual(['Goa diaries'])
+    await expect.poll(words).toEqual({ [own.id]: own.text, [title.id]: 'Goa diaries' })
   })
 })
 

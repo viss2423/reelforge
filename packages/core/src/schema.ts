@@ -265,6 +265,32 @@ export const TextStyle = z.object({
 })
 export type TextStyle = z.infer<typeof TextStyle>
 
+/** Moods a whole reel can be given (ops/style.ts). */
+export const LookName = z.enum([
+  'cinematic',
+  'energetic',
+  'calm',
+  'vintage',
+  'summer',
+  'dreamy',
+  'party',
+  'sad',
+  'moody',
+  'luxury',
+  'cozy',
+  'romantic',
+])
+export type LookName = z.infer<typeof LookName>
+/** The part of a text style that a look sets. */
+export const LookType = z.object({
+  fontFamily: z.string(),
+  fontWeight: z.number(),
+  italic: z.boolean().optional(),
+  uppercase: z.boolean().optional(),
+  letterSpacing: z.number(),
+})
+export type LookType = z.infer<typeof LookType>
+
 /** Caption style: TextStyle + word-level emphasis behaviour (Hormozi/MrBeast-style captions). */
 export const CaptionStyle = z.object({
   base: TextStyle,
@@ -523,10 +549,14 @@ export const Project = z.object({
    */
   look: z
     .object({
-      id: z.enum(['cinematic', 'energetic', 'calm', 'vintage']),
+      id: LookName,
       level: z.number().int().min(1).max(3),
       filter: z.string().max(200).optional(),
       pace: z.number().positive().optional(),
+      /** The pack effect it put on the clips. */
+      effect: z.string().max(200).optional(),
+      /** The type of each text (by clip id) before the look changed it. */
+      type: z.record(z.string(), LookType).optional(),
     })
     .optional(),
 })

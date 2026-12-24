@@ -10,7 +10,13 @@ import {
   chooseTextY,
   insertStickerClip,
   insertTextClip,
+  HOOK_WINDOW,
+  addTextBeside,
+  isGenerated,
   placeHookText,
+  reelLength,
+  removeTexts,
+  textSpans,
   moveClip,
   newId,
   normalizeMainTrack,
@@ -531,23 +537,37 @@ export const addText = (
   return clip
 }
 
+/** The name of a hook as it was made: rewritten by the creator it is theirs, not a hook to replace. */
+const hookName = (text: string) => `Hook: ${text}`
+
 /**
- * Puts a hook line over the opening: replaces an earlier hook instead of stacking a second
- * text on screen (core `placeHookText`), styled from the preset, in the upper third.
+ * Puts a hook line over the opening: replaces an earlier hook or Auto edit's title instead of
+ * stacking a second one, styled from the preset, in the upper third. A text the creator put
+ * there stays, and the hook goes beside it.
  */
 export const addHookText = (
   d: Project,
   text: string,
   preset?: { item: TextPreset; ref: string },
 ): TextClip => {
-  const clip = placeHookText(d, {
+  const opening = textSpans(d).filter((s) => s.start < HOOK_WINDOW)
+  const theirs = opening.filter(
+    (s) => s.clip.name !== hookName(s.clip.text) && !isGenerated(s.clip, 'autoedit'),
+  )
+  const args = {
     at: 0,
-    duration: DEFAULT_OVERLAY_DURATION,
+    duration: Math.min(DEFAULT_OVERLAY_DURATION, reelLength(d) || DEFAULT_OVERLAY_DURATION),
     text,
     ...(preset ? { style: { ...preset.item.style }, presetRef: preset.ref } : {}),
-  })
+  }
+  const placed = () => {
+    removeTexts(d, (c) => opening.some((s) => s.clip === c) && !theirs.some((s) => s.clip === c))
+    return addTextBeside(d, args, 480)
+  }
+  const { clip, y } = theirs.length ? placed() : { clip: placeHookText(d, args), y: 480 }
+  clip.name = hookName(text)
   if (preset) assignAnimations(clip, preset.item)
-  clip.transform.y.value = 480
+  clip.transform.y.value = y
   return clip
 }
 

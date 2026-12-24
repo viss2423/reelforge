@@ -483,7 +483,8 @@ describe('reel chat', () => {
                 progress: 1,
                 result: { language: 'en', words: [] },
               })
-            asked.push(String((input.payload as { request?: unknown }).request))
+            if (input.kind === 'assistant')
+              asked.push(String((input.payload as { request?: unknown }).request))
             return makeJob({
               id: 'j1',
               kind: input.kind,
@@ -566,6 +567,72 @@ describe('reel chat', () => {
       expect(validateProject(p, store.getState().assets)).toEqual([])
       undoTurn(last().id, { ...deps, jobs: m.jobs })
       expect(store.getState().project!.tracks).toEqual(before.tracks)
+    })
+
+    it('understands several plain wishes without the model', async () => {
+      const m = modelHost([])
+      const o = { ...deps, jobs: m.jobs }
+      await sendChat('mkae it 2 secs n black n white pls', { llm: true }, o)
+      expect(m.asked).toEqual([])
+      const p = store.getState().project!
+      expect(reelLength(p)).toBe(sec(2))
+      expect(main(p).every((c) => c.adjustments.saturation === -100)).toBe(true)
+    })
+
+    it('takes back one side of the edit only', async () => {
+      const m = modelHost([])
+      const o = { ...deps, jobs: m.jobs }
+      await sendChat('write "miss u" at the end and make it warmer', { llm: true }, o)
+      const said = () =>
+        store
+          .getState()
+          .project!.tracks.flatMap((t) =>
+            t.clips.flatMap((c) => (c.type === 'text' ? [c.text] : [])),
+          )
+      expect(said()).toContain('miss u')
+      await sendChat('undo just the text', { llm: true }, o)
+      expect(m.asked).toEqual([])
+      expect(said()).not.toContain('miss u')
+      expect(main(store.getState().project)[0]!.adjustments.temperature).toBeGreaterThan(0)
+      expect(last().text).toBe('The text is as before.')
+    })
+
+    it('says so when that side never changed', async () => {
+      const m = modelHost([])
+      const before = store.getState().project
+      await sendChat('undo just the colours', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(last()).toMatchObject({ error: true })
+      expect(last().text).toMatch(/has not changed/)
+      expect(store.getState().project).toBe(before)
+    })
+
+    it('puts an undone change back when asked in other words', async () => {
+      const m = modelHost([])
+      const o = { ...deps, jobs: m.jobs }
+      await sendChat('make it 2 seconds', { llm: true }, o)
+      await sendChat('undo', { llm: true }, o)
+      expect(reelLength(store.getState().project!)).not.toBe(sec(2))
+      await sendChat('actually no put it back', { llm: true }, o)
+      expect(m.asked).toEqual([])
+      expect(reelLength(store.getState().project!)).toBe(sec(2))
+    })
+
+    it('does the same to the clip that was meant', async () => {
+      const m = modelHost([])
+      const o = { ...deps, jobs: m.jobs }
+      const ids = main(store.getState().project).map((c) => c.id)
+      await sendChat('remove the first clip', { llm: true }, o)
+      await sendChat('no the other one, the second clip', { llm: true }, o)
+      expect(m.asked).toEqual([])
+      expect(main(store.getState().project).map((c) => c.id)).toEqual(ids.filter((_, i) => i !== 1))
+    })
+
+    it('never says a voice was added', async () => {
+      const m = modelHost([{ do: 'add_text', text: 'welcome', clips: [1] }])
+      const before = store.getState().project
+      await sendChat('add a voiceover saying welcome', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(store.getState().project).toBe(before)
+      expect(last().text).toMatch(/^I can’t make a voice speak/)
     })
 
     it('points at the AI tool when chat cannot do it', async () => {
