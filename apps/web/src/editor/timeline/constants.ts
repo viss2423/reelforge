@@ -20,6 +20,8 @@ export const MARKER_ROW_HEIGHT = 14
 export const CAPTION_ROW_HEIGHT = 24
 /** '+ Add audio' / '+ Add text' placeholder rows. */
 export const PLACEHOLDER_ROW_HEIGHT = 32
+/** The same two side by side in one row (phones). */
+export const ADD_ROW_HEIGHT = 44
 export const TRACK_ROW_HEIGHT: Readonly<Record<TrackKind, number>> = {
   main: 56,
   overlay: 40,

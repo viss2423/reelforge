@@ -169,11 +169,11 @@ export function TemplatesPanel() {
               badge={
                 <>
                   {t.fresh && (
-                    <span className="absolute top-1 left-1 rounded-sm bg-black/60 px-1 text-[10px] font-medium text-white">
+                    <span className="absolute top-1 left-1 rounded-sm bg-black/60 px-1 text-xs font-medium text-white">
                       New today
                     </span>
                   )}
-                  <span className="absolute right-1 bottom-1 rounded-sm bg-black/60 px-1 text-[10px] text-white tabular-nums">
+                  <span className="absolute right-1 bottom-1 rounded-sm bg-black/60 px-1 text-xs text-white tabular-nums">
                     {t.template.slots.length} · {formatTimecode(t.duration, false)}
                   </span>
                 </>

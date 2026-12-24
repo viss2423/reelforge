@@ -21,7 +21,7 @@ export interface AppFrameProps {
 }
 
 const GUTTER =
-  'pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] md:pr-[max(2rem,env(safe-area-inset-right))] md:pl-[max(2rem,env(safe-area-inset-left))]'
+  'pr-[max(1.25rem,var(--rf-safe-right))] pl-[max(1.25rem,var(--rf-safe-left))] md:pr-[max(2rem,var(--rf-safe-right))] md:pl-[max(2rem,var(--rf-safe-left))]'
 
 /** Keep navigation outside the scroll area so no project or action is obscured. */
 export function AppFrame({ title, actions, logo = false, children }: AppFrameProps) {
@@ -78,7 +78,7 @@ export function AppFrame({ title, actions, logo = false, children }: AppFramePro
       </main>
       <nav
         aria-label="Main"
-        className="grid shrink-0 grid-cols-4 border-t border-line bg-canvas pb-safe pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:hidden"
+        className="grid shrink-0 grid-cols-4 border-t border-line bg-canvas pb-safe pl-[var(--rf-safe-left)] pr-[var(--rf-safe-right)] md:hidden"
       >
         {NAV.map(({ to, label, end, icon: Icon }) => (
           <NavLink

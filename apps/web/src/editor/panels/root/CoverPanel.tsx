@@ -183,7 +183,7 @@ export function CoverPanel() {
           <a
             href={api.coverUrl(projectId, { download: true, v: render.version })}
             download
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg hover:bg-surface-3"
+            className="inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-small font-medium text-fg hover:bg-surface-3"
           >
             <Download size={16} />
             Download

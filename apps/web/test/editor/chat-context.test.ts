@@ -7,6 +7,7 @@ import { parseChatRequest, Project, sec, type Clip } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
 import { alternativeFor, mergeChips, selectionChips } from '@/editor/chat/context.ts'
 import { dockHeights, DOCK_MAX } from '@/editor/panels/DockPanel.tsx'
+import { dockRoom } from '@/editor/layout.ts'
 import { CLIP_PANEL, ROOT_PANEL } from '@/editor/panels/panelIds.ts'
 
 const project = Project.parse({
@@ -129,5 +130,27 @@ describe('dockHeights', () => {
 
   it('never grows past the content in fit mode, and drops duplicate stops', () => {
     expect(dockHeights([0.5, 0.9], 1000, 300)).toEqual([300])
+  })
+})
+
+describe('dockRoom', () => {
+  const safe = { top: 62, bottom: 34 }
+
+  it('leaves the picture at least 45 % of the width above a docked panel', () => {
+    for (const [vw, vh, area] of [
+      [440, 956, safe],
+      [440, 760, { top: 0, bottom: 34 }],
+      [412, 839, { top: 0, bottom: 0 }],
+    ] as const) {
+      const { rest, tall } = dockRoom(vw, vh, 52, area)
+      const bars = Math.max(0, area.top - 6) + Math.max(0, area.bottom - 10)
+      const picture = vh - bars - 44 - 44 - 12 - 52 - rest
+      expect((picture * 9) / 16 / vw).toBeGreaterThanOrEqual(0.45)
+      expect(tall).toBeGreaterThan(rest)
+    }
+  })
+
+  it('takes the whole height next to the picture on a phone on its side', () => {
+    expect(dockRoom(956, 440, 52, { top: 0, bottom: 21 }).beside).toBe(440 - 11 - 44 - 52)
   })
 })

@@ -246,6 +246,11 @@ test.describe('Auto edit', () => {
     await page.getByTestId('autoedit-start').click()
 
     const song = page.getByRole('combobox', { name: 'Swap song' })
+    // A phone has no result bar: the song is in the Auto edit tray.
+    if (page.viewportSize()!.width < 768) {
+      await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 60_000 })
+      await page.getByTestId('chat-tool-auto-edit').click()
+    }
     const savedBeds = () =>
       lastSave(mock)
         ?.tracks.flatMap((t) => t.clips)

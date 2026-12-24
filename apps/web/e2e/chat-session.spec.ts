@@ -6,44 +6,18 @@
  * that fit the reel, one-tap clarifications, per-turn Undo and the history after a reload.
  */
 import { writeFile } from 'node:fs/promises'
-import { deflateSync, crc32 } from 'node:zlib'
+import { crc32 } from 'node:zlib'
 import type { Locator, Page, TestInfo } from '@playwright/test'
 import { reelLength, type Clip, type Project } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
 import { dockTool, openAiChat, autoEditClips } from './dock.ts'
 import { createProject, expect, isDesktop, openMediaLibrary, test } from './fixtures.ts'
-import { mp4Fixture } from './media-fixture.ts'
+import { mp4Fixture, png } from './media-fixture.ts'
 import { brightFraction, grayFrameAt, grayPng, integratedLoudness, probe } from './media.ts'
 
 test.use({ serviceWorkers: 'block' })
 
 /* ------------------------------------------------------------------ fixtures */
-
-/** A solid-colour PNG (no image library: a stored zlib stream of RGB rows). */
-const png = (w: number, h: number, rgb: [number, number, number]): Buffer => {
-  const chunk = (type: string, data: Buffer) => {
-    const len = Buffer.alloc(4)
-    len.writeUInt32BE(data.length)
-    const body = Buffer.concat([Buffer.from(type), data])
-    const crc = Buffer.alloc(4)
-    crc.writeUInt32BE(crc32(body) >>> 0)
-    return Buffer.concat([len, body, crc])
-  }
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(w, 0)
-  ihdr.writeUInt32BE(h, 4)
-  ihdr.writeUInt8(8, 8) // bit depth
-  ihdr.writeUInt8(2, 9) // RGB
-  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3)])
-  for (let x = 0; x < w; x++) row.set(rgb, 1 + x * 3)
-  const raw = Buffer.concat(Array.from({ length: h }, () => row))
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw)),
-    chunk('IEND', Buffer.alloc(0)),
-  ])
-}
 
 const tag = (info: TestInfo) =>
   `${info.project.name.replace(/\W+/g, '-').toLowerCase()}-r${info.retry}`
