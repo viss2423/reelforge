@@ -10,7 +10,7 @@ import {
 } from './project.ts'
 import { extendClip } from './edit.ts'
 import { editMain } from './main.ts'
-import { sliceInPlace } from './slice.ts'
+import { keepEffectsInside, sliceInPlace } from './slice.ts'
 
 /** Latest beat in [lo, hi] (beats sorted ascending), or undefined. */
 function latestBeat(beats: readonly Us[], lo: number, hi: number): Us | undefined {
@@ -146,6 +146,7 @@ function syncFree(track: Track, grid: readonly Us[], min: Us): void {
     c.start = start
     // A ramp re-solve may move the end by a few µs; never collide with the next clip.
     c.duration = Math.min(c.duration, limit - start)
+    keepEffectsInside(c)
     prevEnd = start + c.duration
   })
 }

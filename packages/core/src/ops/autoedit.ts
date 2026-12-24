@@ -50,6 +50,7 @@ import {
   chooseTextY,
   overlapArea,
   textRect,
+  GAP,
   fitText,
   focusOfAsset,
   subjectRects,
@@ -59,6 +60,7 @@ import {
 import { insertMusicClip, reelLength } from './music.ts'
 import { musicEndFade } from './musicgrid.ts'
 import { scaleClipContent, subClip } from './slice.ts'
+import { areasIn, clearSpot, moveTo, ownLayers } from './clear.ts'
 import { normalizeMainTrack } from './main.ts'
 import { AUTO_TEXT_PREFIX, isGenerated, isUntouchedTemplateText, newRun, origin } from './origin.ts'
 import {
@@ -639,8 +641,10 @@ export function assembleAutoEdit(
   const fromTemplate = new Set(
     textSpans(p).flatMap((s) => (isUntouchedTemplateText(s.clip) ? [s.clip.id] : [])),
   )
-  bringInside(p, lengthBefore)
-  trimToPicture(p)
+  bringInside(p, lengthBefore, assets)
+  trimToPicture(p, assets)
+  // The stickers and photos over the pictures are where they stay: no line goes over them.
+  const own = ownLayers(p, assets)
   let hookText = false
   let lines = 0
   const h = plan.hookText
@@ -747,15 +751,35 @@ export function assembleAutoEdit(
       })()
     : []
   /**
-   * Moves a placed text to the height nearest `prefer` that keeps it off the subject.
-   * Returns the share of the text that still covers it.
+   * Moves a placed text to the height nearest `prefer` that keeps it off the subject, and
+   * always off the creator's stickers and photos: where they leave no height it is shown for
+   * the part of its time in which they do. Returns the share of the text that still covers the
+   * subject; undefined when there is no place for it.
    */
-  const placeY = (clip: TextClip, prefer: number): number => {
+  const placeY = (clip: TextClip, prefer: number, min: Us): number | undefined => {
     const b = textBlock(clip.text, clip.style)
-    const avoid = subjectRects(p, assets, clip.start, clip.start + clip.duration, creative?.focus)
-    const y = chooseTextY(b.width, b.height, avoid, prefer, captionBand)
-    clip.transform.y.value = y
-    const box = textRect(clip.text, clip.style, clip.transform.x.value, y)
+    const avoidIn = (from: Us, to: Us) =>
+      style ? subjectRects(p, assets, from, to, creative?.focus) : []
+    const height = (from: Us, to: Us, never: readonly Rect[]): number =>
+      chooseTextY(
+        b.width,
+        b.height + 2 * (never.length ? GAP : 0),
+        avoidIn(from, to),
+        prefer,
+        style ? captionBand : [],
+        clip.transform.x.value,
+        never,
+      )
+    const at = (y: number): Rect => textRect(clip.text, clip.style, clip.transform.x.value, y)
+    const spot = clearSpot(own, clip.start, clip.start + clip.duration, min, (from, to) => {
+      const never = areasIn(own, from, to)
+      const y = height(from, to, never)
+      return never.some((r) => overlapArea(at(y), r) > 0) ? undefined : y
+    })
+    if (!spot) return undefined
+    moveTo(clip, spot)
+    const avoid = avoidIn(clip.start, clip.start + clip.duration)
+    const box = at(spot.y)
     const area = (box.x1 - box.x0) * (box.y1 - box.y0)
     if (!avoid.length || area <= 0) return 0
     return avoid.reduce((n, r) => n + overlapArea(box, r), 0) / avoid.length / area
@@ -779,7 +803,14 @@ export function assembleAutoEdit(
     const max = creative && style ? style.hookMax : HOOK_TEXT_MAX
     const duration = Math.max(
       min,
-      Math.min(h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening)), reelEnd),
+      Math.min(
+        h?.duration ?? Math.max(HOOK_TEXT_MIN, Math.min(max, opening)),
+        reelEnd,
+        // Up to the creator's next text (none starts before `HOOK_MIN`), never over it.
+        ...textSpans(p).flatMap((s) =>
+          s.clip === asked?.clip || fromTemplate.has(s.clip.id) ? [] : [s.start],
+        ),
+      ),
     )
     const set = style ? typeset(hookLine, 'hook') : { text: hookLine, style: h?.style ?? {} }
     const clip = placeHookText(p, {
@@ -794,10 +825,16 @@ export function assembleAutoEdit(
     if (asked) delete clip.name
     // Legacy: the upper third (captions sit lower, faces usually in the middle). Creative:
     // the style's height, moved off the subject of the opening shot.
-    if (style) placeY(clip, speech ? Math.min(style.text.hookY, SPEECH_END_Y) : style.text.hookY)
-    else clip.transform.y.value = HOOK_Y
-    animate(clip)
-    hookText = true
+    const y = style
+      ? speech
+        ? Math.min(style.text.hookY, SPEECH_END_Y)
+        : style.text.hookY
+      : HOOK_Y
+    clip.transform.y.value = y
+    // A title that was asked for stays all the same.
+    hookText = placeY(clip, y, asked ? clip.duration : HOOK_MIN) !== undefined || !!asked
+    if (hookText) animate(clip)
+    else removeTexts(p, (c) => c.id === clip.id)
   }
   if (creative && style && rng && grid) {
     lines = placeLines(p, {
@@ -855,8 +892,8 @@ function wrapOpening(p: Project, g: MusicGrid) {
   const tail = beat === undefined ? Math.min(room, Math.round(g.beat * 0.75)) : end.end - beat
   if (tail < Math.max(180_000, minClipDuration(p.settings.fps))) return
   const whole = clone(first)
-  scaleClipContent(whole, (whole.duration + tail) / whole.duration)
-  whole.duration += tail
+  const longer = whole.duration + tail
+  scaleClipContent(whole, longer, longer / whole.duration)
   main.clips[0] = subClip(whole, tail, whole.duration, { keepId: true, head: false, tail: true })
   main.clips[main.clips.length - 1] = subClip(last, 0, last.duration - tail, {
     keepId: true,
@@ -1677,7 +1714,7 @@ function placeLines(
     lines: readonly string[]
     ending: string | undefined
     typeset: (text: string, role: 'line' | 'end') => { text: string; style: Partial<TextStyle> }
-    placeY: (clip: TextClip, prefer: number) => number
+    placeY: (clip: TextClip, prefer: number, min: Us) => number | undefined
     animate: (c: TextClip) => void
     presetRef: string | undefined
     origin: Origin
@@ -1701,7 +1738,9 @@ function placeLines(
     clip.name = `${AUTO_TEXT_PREFIX} · ${role}`
     clip.origin = clone(o.origin)
     // No clear spot beside a subject that fills the frame: the shot is better without a line.
-    if (o.placeY(clip, y) >= MAX_COVER && role === 'line') {
+    // Nor does any line go over a sticker or photo of the creator.
+    const cover = o.placeY(clip, y, 800_000)
+    if (cover === undefined || (cover >= MAX_COVER && role === 'line')) {
       removeTexts(p, (c) => c.id === clip.id)
       return
     }

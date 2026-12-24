@@ -27,6 +27,7 @@ import {
   type MediaClip,
   type Project,
   type TextClip,
+  type Transform,
   type Us,
 } from '../schema.ts'
 import { coverSize, subjectFocus, type Focus } from './kenburns.ts'
@@ -317,7 +318,8 @@ export const overlapArea = (a: Rect, b: Rect): number =>
 /**
  * Vertical centre for a text block of `width`×`height` (centred on x = 540) inside the safe
  * zone: least overlap with the subject rects `avoid` (mean share of the block covered) and
- * the `blocked` bands (e.g. captions), then nearest to `prefer`. Pure.
+ * the `blocked` bands (e.g. captions), then nearest to `prefer`. It touches one of `never` only
+ * when there is no height without. Pure.
  */
 export function chooseTextY(
   width: number,
@@ -326,6 +328,7 @@ export function chooseTextY(
   prefer: number,
   blocked: readonly Rect[] = [],
   x = CANVAS_W / 2,
+  never: readonly Rect[] = [],
 ): number {
   const half = height / 2
   const lo = SAFE_ZONE.top + half
@@ -344,7 +347,8 @@ export function chooseTextY(
       ? avoid.reduce((n, s) => n + overlapArea(r, s), 0) / avoid.length / area
       : 0
     const clash = blocked.reduce((n, s) => n + overlapArea(r, s), 0) / area
-    const cost = cover * 4 + clash * 10 + Math.abs(y - prefer) / CANVAS_H
+    const barred = never.some((s) => overlapArea(r, s) > 0) ? 1000 : 0
+    const cost = barred + cover * 4 + clash * 10 + Math.abs(y - prefer) / CANVAS_H
     if (cost < bestCost - 1e-9) {
       best = y
       bestCost = cost
@@ -360,27 +364,31 @@ export const textRect = (text: string, style: Partial<TextStyle>, x: number, y: 
 }
 
 /** Room between a text that moves aside and the ones already there (canvas px). */
-const GAP = 24
+export const GAP = 24
 
 const values = (a: Animatable): number[] => [a.value, ...a.keyframes.map((k) => k.value)]
 
-/** Everywhere the text is on the canvas while it moves, scales and turns. */
-export const areaOf = (c: TextClip): Rect => {
-  const t = c.transform
-  const b = textBlock(c.text, c.style)
+/** Everywhere a layer `b` big at scale 1 is on the canvas while it moves, scales and turns. */
+export const sweep = (t: Transform, b: { w: number; h: number }): Rect => {
   const scale = Math.max(...values(t.scale))
   const turn = values(t.rotation).map((r) => (r * Math.PI) / 180)
   const across = (w: number, h: number): number =>
     (Math.max(...turn.map((r) => Math.abs(w * Math.cos(r)) + Math.abs(h * Math.sin(r)))) * scale) /
     2
-  const halfW = across(b.width, b.height)
-  const halfH = across(b.height, b.width)
+  const halfW = across(b.w, b.h)
+  const halfH = across(b.h, b.w)
   return {
     x0: Math.min(...values(t.x)) - halfW,
     x1: Math.max(...values(t.x)) + halfW,
     y0: Math.min(...values(t.y)) - halfH,
     y1: Math.max(...values(t.y)) + halfH,
   }
+}
+
+/** Everywhere the text is on the canvas while it is shown. */
+export const areaOf = (c: TextClip): Rect => {
+  const b = textBlock(c.text, c.style)
+  return sweep(c.transform, { w: b.width, h: b.height })
 }
 
 /** The height nearest to where the text is that keeps it clear of `taken`. */
