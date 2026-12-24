@@ -336,6 +336,17 @@ it('texts that follow each other on two tracks still do when the reel gets short
   expect(textOverlaps(p)).toEqual([])
 })
 
+it.each(['energetic', 'cinematic', 'party'] as const)(
+  'the next template replaces the texts of the last one, also after the %s look',
+  (id) => {
+    const p = reel(25 * SEC)
+    template(p, 25)
+    look(p, id)
+    template(p, 12)
+    expect(textSpans(p).map((s) => s.clip.text)).toEqual(['template 0', 'template 2', 'template 4'])
+  },
+)
+
 describe('an overlay photo at the end of a reel made shorter', () => {
   it('is moved when little of it would be left, trimmed when most of it is', () => {
     for (const [at, start, duration] of [
