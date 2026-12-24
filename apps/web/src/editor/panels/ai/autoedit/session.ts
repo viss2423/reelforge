@@ -19,6 +19,7 @@ import { createStore } from 'zustand/vanilla'
 import { api } from '@/api/index.ts'
 import { usePacks, useSystem } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
+import { cutOutSubjects } from './cutouts.ts'
 import { sleep } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import {
@@ -338,6 +339,7 @@ export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (asset
 
 export const autoEditDeps: AutoEditDeps = {
   sampleFilmstrips,
+  cutOut: cutOutSubjects,
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,

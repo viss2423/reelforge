@@ -1,11 +1,11 @@
 {
   "id": "essentials",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Essentials",
   "description": "Timeless basics: clean captions, titles, labels, classic looks, every transition and the annotation stickers every creator reaches for.",
   "author": "ReelForge community",
   "license": "CC0-1.0",
-  "curatedAt": "2026-11-06",
+  "curatedAt": "2026-12-24",
   "files": [
     {
       "path": "luts/bright-airy.cube",
@@ -1679,6 +1679,30 @@
     }
   ],
   "transitions": [
+    {
+      "id": "whip-right",
+      "name": "Whip Right",
+      "type": "whipright",
+      "duration": 250000,
+      "trendScore": 62,
+      "tags": ["whip", "fast"]
+    },
+    {
+      "id": "whip-up",
+      "name": "Whip Up",
+      "type": "whipup",
+      "duration": 250000,
+      "trendScore": 60,
+      "tags": ["whip", "fast"]
+    },
+    {
+      "id": "whip-down",
+      "name": "Whip Down",
+      "type": "whipdown",
+      "duration": 250000,
+      "trendScore": 60,
+      "tags": ["whip", "fast"]
+    },
     {
       "id": "cross-fade",
       "name": "Cross Fade",
