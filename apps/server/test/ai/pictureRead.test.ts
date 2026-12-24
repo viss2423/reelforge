@@ -2,6 +2,7 @@ import { expect, describe, it } from 'vitest'
 import { likeness, PictureRead, READ_VERSION, type Asset } from '@reelforge/core'
 import {
   compare,
+  facingHead,
   headAt,
   interpret,
   measure,
@@ -144,6 +145,23 @@ describe('where the head of an animal is', () => {
   it('takes one of two animals, not the gap between them', () => {
     const x = headAt(at(1.9, 1.3, -1.4, -0.1, 2.9, 2.8), 0.5)!
     expect(x).toBeGreaterThan(0.68)
+  })
+
+  it('is on the animal, not in the grass before it', () => {
+    const dog = {
+      x: 0.33,
+      y: 0.19,
+      w: 0.52,
+      h: 0.57,
+      fx: 0.6,
+      fy: 0.4,
+      source: 'saliency' as const,
+      faces: 0,
+      confidence: 0.97,
+    }
+    const cuts = at(1.8, 1.2, -0.3, -1.4, -1.2, -1)
+    expect(headAt(cuts, dog.fx)).toBeLessThan(0.33)
+    expect(facingHead(dog, cuts)).toEqual({ ...dog, fx: 0.39 })
   })
 
   it('leaves the framing alone when it shows the face as well, or when no cut does', () => {
