@@ -45,8 +45,10 @@ export const autoEditClips = async (page: Page, style?: string): Promise<void> =
   // A phone keeps the styles behind the Auto edit tool; a wide window shows them at once.
   const missing = style ? !(await styles.isVisible()) : !(await run.isVisible())
   if (missing) await page.getByTestId('chat-tool-auto-edit').click()
-  if (style) await styles.getByRole('radio', { name: style, exact: true }).click()
-  await run.click()
+  // The chat's own card appears once its messages have loaded, which can be after the look
+  // above: then both are there, and the one just opened is the last.
+  if (style) await styles.last().getByRole('radio', { name: style, exact: true }).click()
+  await run.last().click()
 }
 
 /** Clicks an item (by test id) in the preview's "⋯" menu (in the editor's top bar). */
