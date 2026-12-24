@@ -10,7 +10,7 @@
  * the caller (`StyleResult.musicMood`).
  */
 import type { MusicMood } from '../music.ts'
-import { holdToCuts } from '../reel/techniques.ts'
+import { holdToCuts } from '../reel/layers.ts'
 import {
   LookName,
   type Adjustments,

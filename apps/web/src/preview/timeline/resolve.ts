@@ -9,6 +9,7 @@ import {
   type Project,
   type StickerClip,
   type TransitionType,
+  toFrame,
 } from '@reelforge/core'
 import { mainClipIndexAt, mainTrackLayout, type MainLayout } from './layout.ts'
 
@@ -101,12 +102,14 @@ export class TimelineIndex {
   readonly mainTrackIndex: number
   readonly mainHidden: boolean
   readonly #overlays: FreeTrack[]
+  readonly #fps: number
   /** Rendered project duration: max(main total, end of any clip on other tracks, captions). */
   readonly duration: number
 
   constructor(project: Project) {
     const mainIdx = project.tracks.findIndex((t) => t.kind === 'main')
     this.mainTrackIndex = mainIdx
+    this.#fps = project.settings.fps
     const main = mainIdx >= 0 ? project.tracks[mainIdx] : undefined
     this.mainHidden = main?.hidden ?? true
     this.layout = mainTrackLayout(main)
@@ -151,7 +154,12 @@ export class TimelineIndex {
           setSlot(plan.mainA, L.clips[i - 1]!, this.mainTrackIndex, L.starts[i - 1]!, t)
           setSlot(plan.mainB, L.clips[i]!, this.mainTrackIndex, L.starts[i]!, t)
           plan.transition = L.transType[i]!
-          plan.progress = (t - L.starts[i]!) / tr
+          // Over whole frames, as the export joins them: a cut between two frames would
+          // otherwise put a fast transition a good part of a frame off.
+          const from = toFrame(L.starts[i]!, this.#fps)
+          const to = toFrame(L.starts[i]! + tr, this.#fps)
+          const at = (t * this.#fps) / 1e6
+          plan.progress = Math.min(1, Math.max(0, (at - from) / Math.max(1, to - from)))
         } else {
           setSlot(plan.mainA, L.clips[i]!, this.mainTrackIndex, L.starts[i]!, t)
         }

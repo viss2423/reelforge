@@ -474,9 +474,15 @@ const TITLE_LEAST = 900_000
  * The plan with a small title about these pictures, where there is one to give. Ideas that tell
  * something in order get one about the order, the others one about the whole.
  */
-const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
-  const opening = plan.creative?.template?.slots[0]?.duration ?? 0
-  if (!c.titles || opening < TITLE_LEAST) return plan
+const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
+  const opening = given.creative?.template?.slots[0]?.duration ?? 0
+  if (!c.titles) return given
+  // Its form may say what is seen too, in the same language.
+  const { creative } = given
+  const plan = creative?.signature
+    ? { ...given, creative: { ...creative, signature: { ...creative.signature, words: true } } }
+    : given
+  if (opening < TITLE_LEAST) return plan
   const saying = (x: Concept): string | undefined =>
     titleOf(
       c.reel!,
