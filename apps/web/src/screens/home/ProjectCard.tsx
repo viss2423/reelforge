@@ -100,7 +100,8 @@ export function ProjectCard({
           className={cn(
             'relative overflow-hidden bg-surface-2 text-fg',
             featured
-              ? 'h-[calc(var(--rf-app-h,100dvh)*0.565)] md:h-[min(52dvh,30rem)] short-wide:h-56'
+              ? // As tall as leaves the next row whole above the dock and the tabs.
+                'h-[max(calc(var(--rf-app-h,100dvh)*0.45),calc(var(--rf-app-h,100dvh)-62.5vw-7.3125rem-var(--rf-bar-bottom)))] md:h-[min(52dvh,30rem)] short-wide:h-56'
               : 'aspect-[4/5]',
           )}
         >

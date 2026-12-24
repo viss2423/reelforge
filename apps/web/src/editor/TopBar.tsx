@@ -68,7 +68,7 @@ function ModeSwitch() {
         setEditorMode(m)
       }}
       plain
-      className="shrink-0 gap-1"
+      className="shrink-0"
     />
   )
 }

@@ -119,7 +119,9 @@ export function TemplateCard({ entry, onClick }: { entry: TemplateEntry; onClick
       <p className="mt-2 line-clamp-2 text-small font-medium">{template.name}</p>
       {(entry.fresh || entry.trend) && (
         <p className="truncate text-label text-muted">
-          {entry.fresh ? 'New today' : `From “${entry.trend}”`}
+          {[entry.fresh && 'New today', entry.trend && `from “${entry.trend}”`]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       )}
     </button>
