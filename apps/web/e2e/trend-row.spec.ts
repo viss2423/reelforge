@@ -2,9 +2,8 @@
  * Trends offered in the chat, on a mocked API: shown for the pictures of this reel right after
  * importing, one tap makes the reel that way, another re-cuts it, and no picture goes missing.
  */
-import { Asset, Project, sec, type TrendRecipe } from '@reelforge/core'
+import { Asset, mainTrackLayout, Project, sec, type TrendRecipe } from '@reelforge/core'
 import type { Page } from '@playwright/test'
-import { openAiChat } from './dock.ts'
 import { expect, test } from './throttle.ts'
 
 const ID = 'trend-e2e'
@@ -147,10 +146,15 @@ const shots = (p: Project | undefined) =>
 
 test.use({ serviceWorkers: 'block' })
 
+// A phone under 800 px tall hides the row after the edit (Undo brings it back).
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 956 })
+})
+
 test('one tap makes the reel the way a trend is cut, another re-cuts it', async ({ page }) => {
   const saves = await mockApi(page, RECIPES)
   await page.goto(`/p/${ID}`)
-  await openAiChat(page)
+  await expect(page.getByTestId('reel-chat')).toBeVisible()
   const picks = page.getByTestId('trend-pick')
   // The one made for food first; what does not suit or cannot be read is not offered.
   await expect(picks).toHaveCount(2)
@@ -163,7 +167,12 @@ test('one tap makes the reel the way a trend is cut, another re-cuts it', async 
     shots(saves.at(-1))
       .map((c) => c.assetId)
       .toSorted()
+  const length = () => {
+    const reel = saves.at(-1)
+    return reel ? mainTrackLayout(reel).at(-1)?.end : undefined
+  }
   await expect.poll(all).toEqual(PICTURES)
+  expect(length()).toBe(sec(15))
   const first = shots(saves.at(-1)).map((c) => c.duration)
   expect(first[0]).toBeGreaterThan(first[1]!)
 
@@ -174,6 +183,7 @@ test('one tap makes the reel the way a trend is cut, another re-cuts it', async 
     .poll(() => shots(saves.at(-1)).filter((c) => c.transitionIn?.type === 'zoomin').length)
     .toBe(8)
   expect(all()).toEqual(PICTURES)
+  expect(length()).toBe(sec(15))
   // Again: back to the cut before.
   await tunnel.click()
   await expect(picks.first()).toHaveAttribute('aria-pressed', 'true')
@@ -183,7 +193,7 @@ test('one tap makes the reel the way a trend is cut, another re-cuts it', async 
 test('without a trend that fits, nothing is offered', async ({ page }) => {
   await mockApi(page, RECIPES.slice(2))
   await page.goto(`/p/${ID}`)
-  await openAiChat(page)
+  await expect(page.getByTestId('reel-chat')).toBeVisible()
   await expect(page.getByTestId('chat-first-edit')).toBeVisible()
   await expect(page.getByTestId('trend-row')).toHaveCount(0)
 })
