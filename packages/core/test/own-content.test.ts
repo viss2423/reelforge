@@ -11,6 +11,7 @@ import {
   applyLook,
   applyTemplate,
   assembleAutoEdit,
+  bringInside,
   insertMediaClip,
   insertStickerClip,
   insertTextClip,
@@ -171,6 +172,7 @@ describe('Auto edit', () => {
     const mine = structuredClone(over(p))
     autoEdit(p, 10)
     expect(problems(p, mine)).toEqual([])
+    expect(over(p).find((c) => c.type === 'image')!.duration).toBe(2 * SEC)
   })
 
   it.each([
@@ -202,6 +204,22 @@ describe('a look', () => {
     expect(problems(p, mine)).toEqual([])
     const photo = over(p).find((c) => c.type === 'image')!
     expect([photo.start, photo.duration]).toEqual([17 * SEC, 2 * SEC])
+  })
+})
+
+describe('an overlay photo at the end of a reel made shorter', () => {
+  it('is moved when little of it would be left, trimmed when most of it is', () => {
+    for (const [at, start, duration] of [
+      [900, 23 * SEC, 2 * SEC],
+      [940, 23.5 * SEC, 1.5 * SEC],
+    ] as const) {
+      const p = reel(25 * SEC, [own('photo', at, 80)])
+      const photo = over(p)[0]!
+      // Neither ran to the old end.
+      photo.start = at === 900 ? 24.5 * SEC : 23.5 * SEC
+      bringInside(p, 60 * SEC)
+      expect([photo.start, photo.duration]).toEqual([start, duration])
+    }
   })
 })
 
