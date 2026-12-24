@@ -332,6 +332,7 @@ for (const w of WINDOWS)
   }) => {
     await inWindow(page, w)
     await createProject(page)
+    await page.getByRole('radio', { name: 'AI', exact: true }).click()
     await addPictures(page, 2)
     await page.goto('/')
     const cover = (await page.getByTestId('project-card').first().boundingBox())!
@@ -398,7 +399,7 @@ test('a finished export shows its first picture in 9:16 and both ways on', async
   await inWindow(page, WINDOWS[0]!)
   await createProject(page)
   await page.getByRole('radio', { name: 'AI', exact: true }).click()
-  await addPictures(page, 1)
+  await addPictures(page, 2)
   await page.getByTestId('export-open').click()
   await page.getByRole('radio', { name: '720p' }).click()
   await page.getByTestId('export-start').click()

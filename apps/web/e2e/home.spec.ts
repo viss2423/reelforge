@@ -132,7 +132,9 @@ test.describe('mock library', () => {
     await page.route('**/api/projects', (route) => route.fulfill({ json: items }))
     await page.goto('/')
     const cards = page.getByTestId('project-card')
-    await expect(cards).toHaveCount(6)
+    // Phones: the last reel large, then two rows of two.
+    const preview = (page.viewportSize()?.width ?? 0) < 768 ? 5 : 6
+    await expect(cards).toHaveCount(preview)
     await page.getByRole('button', { name: 'List view' }).click()
     await page.reload()
     await expect(page.getByRole('button', { name: 'Grid view' })).toBeVisible()
@@ -147,7 +149,7 @@ test.describe('mock library', () => {
     await expect(page.getByText('No matching projects')).toBeVisible()
     await field.press('Escape')
     await expect(search).toBeFocused()
-    await expect(cards).toHaveCount(6)
+    await expect(cards).toHaveCount(preview)
     await page.getByRole('button', { name: 'Grid view' }).click()
     await page.getByRole('button', { name: /Show all/ }).click()
     await expect(cards).toHaveCount(9)
@@ -236,8 +238,21 @@ test('Home gives the latest populated project its own editable cover and separat
   await expect(page.getByTestId('project-card')).toHaveCount(2)
   for (const width of [360, 412]) {
     await page.setViewportSize({ width, height: 740 })
+    await page.locator('main').evaluate((el) => (el.scrollTop = 0))
     await expect(featured).toBeInViewport({ ratio: 0.99 })
+    // The main actions stay on screen; the quick tools follow the reels.
+    for (const action of [
+      page.getByRole('button', { name: 'New project' }),
+      page.getByTestId('auto-edit'),
+    ])
+      await expect(action).toBeInViewport({ ratio: 0.99 })
+    await page.getByTestId('home-library').scrollIntoViewIfNeeded()
     await expect(page.getByTestId('home-library')).toBeInViewport({ ratio: 0.99 })
+    for (const action of [
+      page.getByRole('button', { name: 'New project' }),
+      page.getByTestId('auto-edit'),
+    ])
+      await expect(action).toBeInViewport({ ratio: 0.99 })
     expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   }
   await featured.getByRole('button', { name: /Options for/ }).click()
