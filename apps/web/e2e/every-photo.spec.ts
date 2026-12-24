@@ -225,8 +225,13 @@ test('Remix previews another template and idea, then restores the previous combi
   const original = await makeReel(page, { n: 7, seconds: 10, by: 'AI', picked: true })
   const saved = async () =>
     Project.parse(await (await page.request.get(`/api/projects/${original.id}`)).json())
-  const cuts = (p: Project) =>
-    mainTrackLayout(p).map(({ clip, start }) => [start, clip.duration, clip.transitionIn?.type])
+  // The cuts, and what is laid over them: two formats may share a rhythm.
+  const cuts = (p: Project) => [
+    ...mainTrackLayout(p).map(({ clip, start }) => [start, clip.duration, clip.transitionIn?.type]),
+    ...p.tracks
+      .filter((t) => t.kind === 'overlay')
+      .flatMap((t) => t.clips.map((c) => [c.name, c.start, c.duration])),
+  ]
   const photoIds = (p: Project) =>
     p.tracks
       .find((t) => t.kind === 'main')!
@@ -426,7 +431,11 @@ test('Auto applies a social format and Try another changes the cut but keeps the
   await page.getByTestId('auto-edit').click()
   const p = await makeReel(page, { n: 7, seconds: 15, by: 'AI', soundtrack: true })
   await expect(page.getByTestId('applied-format')).toContainText('Instagram · Year in review')
-  const bands = (q: Project) => q.tracks.filter((t) => t.kind === 'overlay').flatMap((t) => t.clips)
+  // The recap's own strips: the cut after it may have layers of another idea.
+  const bands = (q: Project) =>
+    q.tracks
+      .filter((t) => t.kind === 'overlay')
+      .flatMap((t) => t.clips.filter((c) => c.name === 'Auto edit · Film strip'))
   const song = (q: Project) =>
     q.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === 'audio' ? [c.assetId] : [])))
   expect(bands(p)).toHaveLength(2)
