@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   applyTechniques,
   assembleAutoEdit,
-  clearTechniques,
   createProject,
   evaluate,
   insertMediaClip,
@@ -19,6 +18,7 @@ import {
   type MediaClip,
   type TextClip,
 } from '../src/index.ts'
+import { clearTechniques } from '../src/reel/layers.ts'
 import { asset } from './helpers.ts'
 
 const SEC = 1_000_000

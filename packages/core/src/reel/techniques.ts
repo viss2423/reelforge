@@ -9,22 +9,12 @@
  * enough, a second, smaller one (`applyTechniques`). No picture is taken out and the length of
  * the reel never changes.
  */
-import { evaluate } from '../animation.ts'
-import { newId } from '../ids.ts'
 import { areasIn, ownLayers } from '../ops/clear.ts'
 import { fontSpec, measureText } from '../ass/layout.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { clone } from '../ops/errors.ts'
-import { makeMediaClip } from '../ops/insert.ts'
 import { normalizeMainTrack } from '../ops/main.ts'
-import {
-  addTrack,
-  isFree,
-  isMediaClip,
-  mainTrackLayout,
-  sortTrack,
-  type MainLayoutEntry,
-} from '../ops/project.ts'
+import { isMediaClip, mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
 import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
 import { scaleClipContent, subClip } from '../ops/slice.ts'
 import {
@@ -37,23 +27,25 @@ import {
   type Rect,
 } from '../ops/textfit.ts'
 import { textSpans } from '../ops/textlayout.ts'
-import type {
-  Asset,
-  Easing,
-  Keyframe,
-  MediaClip,
-  Origin,
-  Project,
-  TextClip,
-  Track,
-  TransitionType,
-  Us,
-} from '../schema.ts'
+import {
+  about,
+  clamp,
+  covering,
+  H,
+  key,
+  lay,
+  layerOf,
+  poseAt,
+  PREFIX,
+  setPoses,
+  W,
+  wholeFrame,
+  type Pose,
+} from './layers.ts'
+import type { Asset, MediaClip, Origin, Project, TextClip, TransitionType, Us } from '../schema.ts'
 
-const W = 1080
-const H = 1920
 const SEC = 1_000_000
-const PREFIX = 'Auto edit · '
+const QUIET = 'Quiet background'
 
 /* ------------------------------------------------------------------ what is known */
 
@@ -159,22 +151,6 @@ export interface Technique {
 
 /* ------------------------------------------------------------------ helpers */
 
-const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
-const r1 = (v: number): number => Math.round(v * 10) / 10
-const r4 = (v: number): number => Math.round(v * 10_000) / 10_000
-
-/** Where a clip's whole picture is at clip time `t`: centre and scale. */
-interface Pose {
-  x: number
-  y: number
-  s: number
-}
-const poseAt = (c: MediaClip, t: Us): Pose => ({
-  x: evaluate(c.transform.x, t),
-  y: evaluate(c.transform.y, t),
-  s: evaluate(c.transform.scale, t),
-})
-
 /** A photo or video filling the canvas, upright and uncropped: the geometry below holds. */
 const isPlain = (c: MediaClip): boolean =>
   c.fit === 'cover' &&
@@ -217,15 +193,6 @@ const focusOn = (r: TechniqueRead, pose: Pose): { x: number; y: number } => {
   }
 }
 
-/** The pose moved as little as needed to leave no edge of the canvas bare. */
-const covering = (r: TechniqueRead, pose: Pose): Pose => {
-  const size = coverSize(r.width, r.height)
-  const s = Math.max(1, pose.s)
-  const dx = Math.max(0, (size.w * s - W) / 2)
-  const dy = Math.max(0, (size.h * s - H) / 2)
-  return { s, x: clamp(pose.x, W / 2 - dx, W / 2 + dx), y: clamp(pose.y, H / 2 - dy, H / 2 + dy) }
-}
-
 /** The picture at scale `s` with its subject in the middle, as far as it reaches. */
 const framed = (r: TechniqueRead, s: number): Pose => {
   const size = coverSize(r.width, r.height)
@@ -237,40 +204,11 @@ const framed = (r: TechniqueRead, s: number): Pose => {
   return covering(r, { s, x: W / 2 - (u - 0.5) * size.w * s, y: H / 2 - (v - 0.5) * size.h * s })
 }
 
-/** `pose` scaled by `k` about a point of the canvas. */
-const about = (pose: Pose, k: number, at: { x: number; y: number }): Pose => ({
-  s: pose.s * k,
-  x: at.x + (pose.x - at.x) * k,
-  y: at.y + (pose.y - at.y) * k,
-})
-
 /**
  * The nearest whole frame. The export starts a layer on one, the preview at the exact time:
  * a layer with a fast move of its own has to start on a frame to look the same in both.
  */
-const onFrame = (slot: TechniqueSlot, t: Us): Us => {
-  const fps = Math.round(SEC / slot.frame)
-  return Math.round((Math.round((t * fps) / SEC) * SEC) / fps)
-}
-const key = (t: Us, value: number, easing: Easing = 'linear'): Keyframe => ({
-  t: Math.round(t),
-  value,
-  easing,
-})
-
-/** Holds or moves the clip through `poses` (one pose: held). */
-const setPoses = (c: MediaClip, poses: readonly { t: Us; pose: Pose; easing?: Easing }[]): void => {
-  const t = c.transform
-  const first = poses[0]!.pose
-  t.x.value = r1(first.x)
-  t.y.value = r1(first.y)
-  t.scale.value = r4(first.s)
-  const many = poses.length > 1
-  t.x.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.x), k.easing)) : []
-  t.y.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.y), k.easing)) : []
-  t.scale.keyframes = many ? poses.map((k) => key(k.t, r4(k.pose.s), k.easing)) : []
-}
-
+const onFrame = (slot: TechniqueSlot, t: Us): Us => wholeFrame(t, Math.round(SEC / slot.frame))
 /** Its framing may change: it is Auto edit's own, and no line was placed around the subject. */
 const canFrame = (slot: TechniqueSlot): boolean => {
   const e = shotOf(slot)
@@ -298,130 +236,10 @@ const clear = (slot: TechniqueSlot): { from: Us; to: Us } => {
 const beatsIn = (slot: TechniqueSlot, from: Us, to: Us): Us[] =>
   slot.beats.filter((t) => t >= from && t < to)
 
-/** A copy of a shot's picture as a layer of its own, with the shot's look. */
-const layerOf = (
-  from: MediaClip,
-  name: string,
-  origin: Origin,
-  start: Us,
-  duration: Us,
-): MediaClip => {
-  const c = makeMediaClip({
-    id: newId('c_'),
-    type: from.type,
-    assetId: from.assetId,
-    start: Math.round(start),
-    duration: Math.round(duration),
-    in: from.in,
-    name: PREFIX + name,
-    origin: clone(origin),
-    motionOrigin: clone(origin),
-    adjustments: clone(from.adjustments),
-    ...(from.filter ? { filter: clone(from.filter) } : {}),
-  })
-  c.audio.muted = true
-  return c
-}
-
 /** Only the subject of the picture. The slight feather hides the matte's own steps. */
 const cutOut = (c: MediaClip): MediaClip => {
   c.background = { mode: 'remove', color: '#000000', blur: 50, feather: 8 }
   return c
-}
-
-/** Puts the layers over the picture, the first one lowest, each on a track of its own. */
-const lay = (p: Project, layers: readonly MediaClip[]): void => {
-  let above = -1
-  for (const c of layers) {
-    let at = p.tracks.findIndex(
-      (t, i) =>
-        i > above &&
-        t.kind === 'overlay' &&
-        !t.locked &&
-        !t.hidden &&
-        !t.muted &&
-        t.clips.every((o) => o.origin?.by === 'autoedit') &&
-        isFree(t, c.start, c.start + c.duration),
-    )
-    if (at < 0) {
-      const track = addTrack(p, 'overlay')
-      at = p.tracks.indexOf(track)
-    }
-    const track = p.tracks[at]!
-    track.clips.push(c)
-    sortTrack(track)
-    above = at
-  }
-}
-
-type Named = { origin?: Origin | undefined; name?: string | undefined; type: string }
-const isLaid = (c: Named): boolean =>
-  c.origin?.by === 'autoedit' && c.type !== 'text' && !!c.name?.startsWith(PREFIX)
-const takeOut = (p: Project, out: (c: Track['clips'][number]) => boolean): void => {
-  p.tracks = p.tracks.filter((t) => {
-    if (t.kind !== 'overlay' || t.locked || !t.clips.some(out)) return true
-    t.clips = t.clips.filter((c) => !out(c)) as typeof t.clips
-    return t.clips.length > 0
-  })
-}
-
-/** Takes out the layers an earlier run added. Locked tracks stay as they are. */
-export function clearTechniques(p: Project): void {
-  takeOut(p, isLaid)
-}
-
-const QUIET = 'Quiet background'
-/** Shorter than this a layer cannot be read as what it is. */
-const LAYER_LEAST = 200_000
-
-/**
- * Notes which cuts the layers belong to. The function it returns puts them back there after the
- * shots got another length; when one no longer fits its shot, the reel goes without them.
- */
-export function holdToCuts(p: Project): () => void {
-  const cuts = mainTrackLayout(p)
-  const laid = new Set([QUIET, ...Object.values(TECHNIQUES).map((t) => t.name)])
-  const held = p.tracks
-    .filter((t) => t.kind === 'overlay' && !t.locked)
-    .flatMap((t) => t.clips)
-    .flatMap((c) => {
-      if (!isLaid(c) || !laid.has(c.name!.slice(PREFIX.length))) return []
-      const e = cuts.find((x) => x.start <= c.start && x.end === c.start + c.duration)
-      return e ? [{ id: c.id, shot: e.clip.id, whole: e.start === c.start }] : []
-    })
-  const behind = textSpans(p).flatMap(({ clip }) =>
-    clip.behindSubject && clip.origin?.by === 'autoedit' ? [clip.id] : [],
-  )
-  return () => {
-    if (!held.length && !behind.length) return
-    const now = mainTrackLayout(p)
-    let fits = true
-    for (const t of p.tracks) {
-      if (t.kind !== 'overlay') continue
-      for (const c of t.clips) {
-        const h = held.find((x) => x.id === c.id)
-        if (!h) continue
-        const e = now.find((x) => x.clip.id === h.shot)
-        const room = e ? e.end - e.start : 0
-        if (!e || room < LAYER_LEAST || (!h.whole && c.duration > room - LAYER_LEAST)) {
-          fits = false
-          continue
-        }
-        if (h.whole) c.duration = room
-        c.start = e.end - c.duration
-      }
-      sortTrack(t)
-    }
-    if (!fits) {
-      const ids = new Set(held.map((h) => h.id))
-      takeOut(p, (c) => ids.has(c.id))
-    }
-    // The title is behind the subject of the opening shot, not of the next one.
-    const opening = now[0]
-    for (const { clip } of textSpans(p))
-      if (opening && behind.includes(clip.id) && clip.start < opening.end)
-        clip.duration = Math.min(clip.duration, opening.end - clip.start)
-  }
 }
 
 /* ------------------------------------------------------------------ the techniques */
@@ -1107,6 +925,8 @@ export interface TechniqueRun {
   only?: readonly string[]
   /** Chosen among these, as freely as among all of them: the ones that serve the reel's idea. */
   among?: readonly string[] | undefined
+  /** Shots (clip ids) that already have a form of their own. */
+  except?: ReadonlySet<string> | undefined
 }
 
 /**
@@ -1159,7 +979,7 @@ export function techniqueSlots(
 export function applyTechniques(p: Project, run: TechniqueRun): string[] {
   const reads = run.reads ?? readsOfAssets(run.assets)
   const used: string[] = []
-  const touched = new Set<string>()
+  const touched = new Set<string>(run.except)
   // Drawn per technique and shot: a title that arrives later does not reshuffle the rest.
   const seed = run.rng.int(2 ** 31)
   const luck = (id: string, index: number): Rng => seededRng(hashSeed(`${seed} ${id} ${index}`))

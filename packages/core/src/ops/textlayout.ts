@@ -93,7 +93,7 @@ export function removeTexts(p: Project, match: (c: TextClip) => boolean): number
 type TextArgs = Omit<Parameters<typeof insertTextClip>[1], 'trackId'>
 
 /** First unlocked text track with room for [start, end) (keeps texts on one track). */
-const roomyTextTrack = (p: Project, start: Us, end: Us): string | undefined =>
+export const roomyTextTrack = (p: Project, start: Us, end: Us): string | undefined =>
   p.tracks.find(
     (t) =>
       t.kind === 'text' &&
