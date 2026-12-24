@@ -277,6 +277,38 @@ describe('An idea on the timeline', () => {
     }
   })
 
+  it('keeps the camera running through fifteen photos in five seconds, on the beat', () => {
+    const media = photos(Array.from({ length: 15 }, (_, i) => day[i % day.length]!))
+    const { layout, clips } = run(media, { seconds: 5 })
+    expect(new Set(clips.map((c) => c.assetId)).size).toBe(15)
+    expect(layout.at(-1)!.end).toBe(5 * SEC)
+    // Every photo moves, and where a run goes on, it goes on from where the last photo left it.
+    const zoom = clips.map((c) => {
+      const k = c.transform.scale.keyframes
+      return [k[0]!.value, k.at(-1)!.value] as const
+    })
+    for (const [a, b] of zoom) expect(Math.abs(a - b)).toBeGreaterThan(0.02)
+    const joined = zoom.slice(1).filter(([a], i) => Math.abs(a - zoom[i]![1]) < 0.01)
+    expect(joined.length).toBeGreaterThan(8)
+    // No more than nine cuts can meet the nine beats inside; the others are on half a beat.
+    for (const e of layout.slice(1)) {
+      const off = Math.abs(e.start / 250_000 - Math.round(e.start / 250_000))
+      expect(off * 250_000).toBeLessThan(34_000)
+    }
+  })
+
+  it('travels over a view toward what is in it', () => {
+    const side = (x: number) => {
+      const media = photos(
+        wedding.map((r) => ({ ...r, shot: 'wide', subject: { x, y: 0.4, w: 0.1, h: 0.2 } })),
+      )
+      return run(media, { idea: 'chapters' }).clips[0]!.transform.x.keyframes
+    }
+    const [left, right] = [side(0.05), side(0.85)]
+    expect(left.at(-1)!.value).toBeGreaterThan(left[0]!.value)
+    expect(right.at(-1)!.value).toBeLessThan(right[0]!.value)
+  })
+
   it('leaves a recording cut into parts to its own story', () => {
     const media = photos(day)
     const reel = readReel(media)!

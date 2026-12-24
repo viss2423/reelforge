@@ -475,7 +475,7 @@ const TITLE_LEAST = 900_000
  */
 const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
   const opening = plan.creative?.template?.slots[0]?.duration ?? 0
-  if (!c.titles || plan.hookText || opening < TITLE_LEAST) return plan
+  if (!c.titles || opening < TITLE_LEAST) return plan
   const text = titleOf(
     c.reel!,
     concept.shots.map((s) => s.assetId),
@@ -486,10 +486,13 @@ const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoE
 
 /** Always work from the ranked take, so switching back restores the original order. */
 export function shapeVariant(
-  v: AutoEditVariant,
+  given: AutoEditVariant,
   c: CreativeChoices,
   assets: Record<string, Asset>,
 ): AutoEditVariant {
+  // The title of the idea before goes with it.
+  const { hookText: _title, ...untitled } = given.plan
+  const v = c.titles ? { ...given, plan: untitled } : given
   const original = v.originalMoments ?? v.plan.moments
   if (!v.plan.creative || v.plan.captions) return v
   const concept = activeConcept(c)
