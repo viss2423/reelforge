@@ -34,16 +34,43 @@ export const isGenerated = (c: Clip, by?: Origin['by']): boolean => {
   return o !== undefined && (by === undefined || o === by)
 }
 
-/** The clip as it is now, its id and origin aside: any change by anyone gives another print. */
-const printOf = (c: TextClip): string => {
-  const { id: _, origin: __, ...rest } = c
-  return hashSeed(
-    JSON.stringify(rest, (_key, v: unknown) =>
+const print = (of: unknown): string =>
+  hashSeed(
+    JSON.stringify(of, (_key, v: unknown) =>
       v && typeof v === 'object' && !Array.isArray(v)
         ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => (a < b ? -1 : 1)))
         : v,
     ),
   ).toString(36)
+
+/** The clip as it is now, its id and origin aside: any change by anyone gives another print. */
+const printOf = (c: TextClip): string => {
+  const { id: _, origin: __, ...rest } = c
+  return print(rest)
+}
+
+/** How a text is set, whatever it says and whenever it is there. */
+const lookOf = ({ style, transform }: TextClip): string => print({ style, transform })
+
+/** Notes the look a generated text was given. */
+export const signLook = (c: TextClip): void => {
+  if (c.origin) c.origin = { ...c.origin, look: lookOf(c) }
+}
+
+/** True when somebody changed the look a text was generated with: that look is theirs. */
+export const isRestyled = (c: TextClip): boolean =>
+  c.origin?.look !== undefined && c.origin.look !== lookOf(c)
+
+/** `c` takes the place of `old`, look and all: still theirs if it was, else as generated. */
+export const inheritLook = (c: TextClip, old: TextClip): void => {
+  if (!c.origin || old.origin?.look === undefined) return
+  c.origin = { ...c.origin, look: isRestyled(old) ? 'theirs' : lookOf(c) }
+}
+
+/** Another origin for the same text: whether its look is theirs stays known. */
+export const reoriginate = (c: TextClip, by: Origin['by']): void => {
+  const look = c.origin?.look
+  c.origin = { ...origin(by), ...(look !== undefined ? { look } : {}) }
 }
 
 /** Marks a text as the template's, as it stands. */

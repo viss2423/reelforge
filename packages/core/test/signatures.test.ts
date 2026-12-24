@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   assembleAutoEdit,
+  contrastRatio,
+  luminance,
+  origin,
+  putText,
+  signLook,
   CONCEPT_IDS,
   createProject,
   insertMediaClip,
@@ -17,6 +22,7 @@ import {
   type AutoEditPlan,
   type ConceptId,
   type MediaClip,
+  type PictureRead,
   type TextClip,
 } from '../src/index.ts'
 import { asset } from './helpers.ts'
@@ -90,7 +96,8 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     const { p, assets } = make(id)
     const shots = mainTrackLayout(p)
     const over = layers(p)
-    expect(over.some((c) => c.start === 0)).toBe(true)
+    // Within the first beat or so: a match cut starts from the picture itself.
+    expect(over.some((c) => c.start < 600_000)).toBe(true)
     expect(over.some((c) => c.start + c.duration > shots.at(-1)!.start)).toBe(true)
     expect(validateProject(p, assets)).toEqual([])
     expect(() => Project.parse(p)).not.toThrow()
@@ -136,7 +143,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     const { p } = make(id, 9, 15, { title: 'and then cake' })
     const said = texts(p)
       .filter((c) => c.start < SEC * 2)
-      .toSorted((a, b) => a.start - b.start)
+      .toSorted((a, b) => a.start - b.start || a.transform.y.value - b.transform.y.value)
     expect(
       said
         .map((c) => c.text)
@@ -171,6 +178,94 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(all.find((c) => c.id === layer.id)).toEqual(before[1])
     const hook = texts(q).filter((c) => c.text === 'asked for')
     expect(hook).toHaveLength(1)
-    expect(hook[0]!.name).toBe('Auto edit · hook')
+    expect(hook[0]!.start).toBe(0)
+  })
+
+  it('sets a title asked for in the chat its own way, over the same opening', () => {
+    const images = photos(9)
+    const p = createProject({ name: 'own' })
+    const first = make(id, 9, 15, { p, images }).p
+    const clip = putText(first, { text: 'our summer', at: 'start' }).clip
+    clip.origin = origin('chat')
+    signLook(clip)
+    const before = structuredClone(clip.style)
+    const { p: q } = make(id, 9, 15, { p: first, images })
+    const [title, ...more] = texts(q).filter((c) => c.text === 'our summer')
+    expect(more).toEqual([])
+    expect(title!.origin!.by).toBe('chat')
+    expect(title!.style.fontFamily).not.toBe(before.fontFamily)
+    expect(layers(q).some((c) => c.start < 600_000)).toBe(true)
+    // The next edit still knows it is theirs, and as they left it.
+    const again = texts(make(id, 9, 15, { p: q, images }).p).filter((c) => c.text === 'our summer')
+    expect(again).toHaveLength(1)
+    expect(again[0]!.style).toEqual(title!.style)
+  })
+
+  it('leaves the look a person gave the title', () => {
+    const images = photos(9)
+    const { p } = make(id, 9, 15, { images, title: 'our summer', asked: true })
+    const title = texts(p).find((c) => c.text === 'our summer')!
+    title.style.color = '#ff3366'
+    title.style.strokeColor = '#000000'
+    title.style.strokeWidth = 8
+    title.transform.y.value = 700
+    const [style, transform] = structuredClone([title.style, title.transform] as const)
+    const { p: q } = make(id, 9, 15, { p, images })
+    const after = texts(q).filter((c) => c.text === 'our summer')
+    expect(after).toHaveLength(1)
+    expect(after[0]!.style).toEqual(style)
+    expect(after[0]!.transform).toEqual(transform)
+    expect(layers(q).some((c) => c.start < 600_000)).toBe(true)
+  })
+})
+
+describe('What a form takes from the pictures', () => {
+  const paper = (over: Partial<PictureRead>): string => {
+    const images = photos(9).map((a) => ({ ...a, read: { ...a.read!, ...over } }))
+    const { p } = make('chapters', 9, 15, { images, title: 'and then cake' })
+    const ground = layers(p).find((c) => c.start === 0 && c.backdrop)!.backdrop!
+    expect(contrastRatio(ground, texts(p)[0]!.style.color)).toBeGreaterThan(7)
+    return ground
+  }
+
+  it('the paper: dark for a night, white or grey without colour, else a tint', () => {
+    const of = (hex: string) => [{ hex, share: 1 }]
+    const night = paper({ brightness: 0.2 })
+    const white = paper({ brightness: 0.65, colour: 0.1 })
+    const grey = paper({ brightness: 0.45, colour: 0.1 })
+    const blue = paper({ colour: 0.36, palette: of('#3366aa') })
+    const warm = paper({ colour: 0.5, palette: of('#c06a30') })
+    expect(new Set([night, white, grey, blue, warm]).size).toBe(5)
+    expect(luminance(night)).toBeLessThan(0.02)
+    expect(luminance(white)).toBeGreaterThan(0.9)
+  })
+
+  it('a match cut of whole pictures, only where the subjects take the same place', () => {
+    const runs = (p: Project) => layers(p).filter((c) => c.name === 'Auto edit · Match cut')
+    const { p } = make('match')
+    const last = mainTrackLayout(p).at(-1)!
+    expect(runs(p).some((c) => c.start < 3 * SEC)).toBe(true)
+    expect(runs(p).some((c) => c.start >= last.start - 1)).toBe(true)
+    // Its own picture is the first thing seen, and none is so short that it flickers.
+    expect(runs(p).every((c) => c.start > 0 && c.duration >= 330_000)).toBe(true)
+    for (const c of runs(p)) {
+      const r = c.transform
+      expect([r.x.value, r.y.value]).toEqual([540, 960])
+    }
+    const images = photos(9).map((a, i) => ({
+      ...a,
+      read: { ...a.read!, subject: { x: 0.1, y: 0.1, w: 0.1, h: 0.9 / 2 ** i } },
+    }))
+    const near = runs(make('match', 9, 15, { images }).p)
+    expect(near.length).toBeLessThan(runs(p).length)
+  })
+
+  it('a first frame of pulse that is filled', () => {
+    const { p } = make('pulse')
+    const first = layers(p).filter((c) => c.start === 0)
+    expect(first).toHaveLength(3)
+    expect(first.some((c) => c.backdrop)).toBe(false)
+    // One less on every beat.
+    expect(new Set(first.map((c) => c.duration)).size).toBe(3)
   })
 })

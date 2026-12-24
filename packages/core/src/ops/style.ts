@@ -31,7 +31,7 @@ import { deleteClips, extendClip, moveClip, setClipSpeed, trimClip } from './edi
 import { sourceEnds } from './sourceEnds.ts'
 import { editMain } from './main.ts'
 import { musicBed, reelLength, setBeatMarkers, timelineGrid } from './music.ts'
-import { freezeMotion, isMoving, origin } from './origin.ts'
+import { freezeMotion, isMoving, isRestyled, origin, signLook } from './origin.ts'
 import {
   effectiveOverlap,
   isMediaClip,
@@ -263,7 +263,9 @@ const setType = (p: Project, type: LookType): number => {
       letterSpacing: s.letterSpacing,
     }
     if (s.fontFamily !== type.fontFamily) n++
+    const theirs = isRestyled(c)
     Object.assign(s, { italic: false, uppercase: false }, type)
+    if (c.origin?.look !== undefined && !theirs) signLook(c)
   }
   if (p.look && Object.keys(was).length) p.look.type = was
   return n
@@ -275,7 +277,10 @@ const resetType = (p: Project): void => {
   if (!look?.type) return
   for (const c of texts(p)) {
     const was = look.type[c.id]
-    if (was && c.style.fontFamily === LOOKS[look.id].type.fontFamily) Object.assign(c.style, was)
+    if (!was || c.style.fontFamily !== LOOKS[look.id].type.fontFamily) continue
+    const theirs = isRestyled(c)
+    Object.assign(c.style, was)
+    if (c.origin?.look !== undefined && !theirs) signLook(c)
   }
   delete look.type
 }

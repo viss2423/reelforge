@@ -8,6 +8,7 @@ import { newId } from '../ids.ts'
 import { clone } from '../ops/errors.ts'
 import { makeMediaClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
+import { signLook } from '../ops/origin.ts'
 import { addTrack, isFree, mainTrackLayout, sortTrack } from '../ops/project.ts'
 import { textSpans } from '../ops/textlayout.ts'
 import type { Easing, Keyframe, MediaClip, Origin, Project, Track, Us } from '../schema.ts'
@@ -141,8 +142,17 @@ export function clearTechniques(p: Project): void {
 
 /** What the texts of a signature are called, after the prefix. */
 export const TYPE = 'Type'
-const isType = (c: Named): boolean =>
-  c.origin?.by === 'autoedit' && c.type === 'text' && !!c.name?.startsWith(PREFIX + TYPE)
+export const FORM_TEXT = `${PREFIX}${TYPE}`
+const isType = (c: Named): boolean => c.type === 'text' && !!c.origin && c.name === FORM_TEXT
+
+/** Type that reads on any picture. */
+const ON_PICTURE = {
+  color: '#FFFFFF',
+  strokeColor: '#000000',
+  strokeWidth: 3,
+  shadowColor: '#000000B3',
+  shadowBlur: 14,
+} as const
 
 /** Shorter than this a layer cannot be read as what it is. */
 const LAYER_LEAST = 200_000
@@ -214,7 +224,18 @@ export function holdToCuts(p: Project): () => void {
     if (!fits) {
       takeOut(p, (c) => held.has(c.id))
       for (const t of p.tracks)
-        if (t.kind === 'text' && !t.locked) t.clips = t.clips.filter((c) => !held.has(c.id))
+        if (t.kind === 'text' && !t.locked)
+          t.clips = t.clips.filter((c) => {
+            if (!held.has(c.id) || c.type !== 'text' || c.origin?.by === 'autoedit')
+              return !held.has(c.id)
+            // Words that were asked for stay, set to be read on the picture itself.
+            const e = mainTrackLayout(p)[0]
+            c.start = 0
+            c.duration = e ? e.end : c.duration
+            c.style = { ...c.style, ...ON_PICTURE }
+            signLook(c)
+            return true
+          })
       p.tracks = p.tracks.filter((t) => t.kind !== 'text' || t.locked || t.clips.length)
     }
     // The title is behind the subject of the opening shot, not of the next one.

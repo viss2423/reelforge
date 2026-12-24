@@ -8,7 +8,8 @@ import {
   HOOK_WINDOW,
   moveTextInTime,
   OpError,
-  origin,
+  reoriginate,
+  signLook,
   putText,
   placeTexts,
   reelLength,
@@ -109,7 +110,7 @@ export const addTextRecipe = (
     beside: !replace,
   })
   // Asked for in the chat: a later Auto edit replaces only its own texts, never this one.
-  placed.clip.origin = origin('chat')
+  reoriginate(placed.clip, 'chat')
   if (!placed.replaced.length) {
     const y = placed.clip.transform.y.value
     const presets = catalog(packs, 'textPresets')
@@ -119,6 +120,7 @@ export const addTextRecipe = (
         : (presets.find((c) => c.item.tags.includes('title')) ?? presets[0])
     if (title) applyTextPreset(d, placed.clip.id, title.item, title.ref)
     placed.clip.transform.y.value = y
+    signLook(placed.clip)
   }
   return describePlaced(placed, where)
 }
