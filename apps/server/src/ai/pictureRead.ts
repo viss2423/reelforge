@@ -353,6 +353,58 @@ const ANIMALS = /^(\d+ )?(dog|cat|horse|bird|sheep|cow|elephant|bear|zebra|giraf
 const HEAD_GAIN = 0.01
 
 /**
+ * Where the face is, from how much of one each cut shows (`x`: its middle, 0..1); undefined
+ * when the framing at `now` shows it about as well. Every cut with the face in it scores, also
+ * the ones that have it at their edge: it is in the middle of those next to the best one, not
+ * in the middle of the best.
+ */
+export function headAt(
+  cuts: readonly { x: number; face: number }[],
+  now: number,
+): number | undefined {
+  if (!cuts.length) return undefined
+  const top = cuts.reduce((a, b, i) => (b.face > cuts[a]!.face ? i : a), 0)
+  const shown = cuts.reduce((a, b) => (Math.abs(b.x - now) < Math.abs(a.x - now) ? b : a))
+  const mean = cuts.reduce((n, c) => n + c.face, 0) / cuts.length
+  let from = top
+  let to = top
+  while (from > 0 && cuts[from - 1]!.face > mean) from--
+  while (to < cuts.length - 1 && cuts[to + 1]!.face > mean) to++
+  const near = cuts.slice(from, to + 1)
+  const sum = near.reduce((n, c) => n + c.face - mean, 0)
+  if (sum <= 0) return undefined
+  const x = near.reduce((n, c) => n + c.x * (c.face - mean), 0) / sum
+  const gain = cuts[top]!.face - shown.face >= HEAD_GAIN
+  // The same cut wins, but the face is well to one side of it; or a big face is in several.
+  const off = Math.abs(x - now)
+  return gain || off > 0.1 || (shown === cuts[top] && off > 0.05) ? x : undefined
+}
+
+/** Half of a head at the end of an animal. */
+const HALF_HEAD = 0.06
+
+/**
+ * The subject looked at in its face. The cuts are wide and only tell the side; how far it can
+ * be is known from the outline: a head is not in the grass before the animal.
+ */
+export function facingHead(
+  subject: AssetSubject,
+  cuts: readonly { x: number; face: number }[],
+): AssetSubject {
+  const head = headAt(cuts, subject.fx)
+  if (head === undefined) return subject
+  // The outline is of one of them; the face may be another's.
+  if (subject.labels?.some((l) => /^\d/.test(l))) {
+    const x = Math.max(0, Math.min(subject.x, head - 0.1))
+    const right = Math.min(1, Math.max(subject.x + subject.w, head + 0.1))
+    return { ...subject, x: r3(x), w: r3(right - x), fx: r3(head) }
+  }
+  const half = Math.min(HALF_HEAD, subject.w / 2)
+  const fx = Math.max(subject.x + half, Math.min(subject.x + subject.w - half, head))
+  return { ...subject, fx: r3(fx) }
+}
+
+/**
  * The face detector knows people. For an animal in a picture wider than the reel the upright
  * cuts of it are compared instead: the one that shows a face is where to look. Returns the
  * subject with that point, or as it was.
@@ -381,14 +433,7 @@ export async function findHead(
     const sum = (ps: readonly string[]): number => ps.reduce((n, p) => n + like[at.get(p)!]!, 0)
     cuts.push({ x: (from + cut / 2) / width, face: sum(there) - sum(not) })
   }
-  const best = cuts.reduce((a, b) => (b.face > a.face ? b : a))
-  const now = cuts.reduce((a, b) =>
-    Math.abs(b.x - subject.fx) < Math.abs(a.x - subject.fx) ? b : a,
-  )
-  if (best.face - now.face < HEAD_GAIN) return subject
-  const x = Math.max(0, Math.min(subject.x, best.x - 0.1))
-  const right = Math.min(1, Math.max(subject.x + subject.w, best.x + 0.1))
-  return { ...subject, x: r3(x), w: r3(right - x), fx: r3(best.x) }
+  return facingHead(subject, cuts)
 }
 
 /** The read of one decoded frame; without a model (or when it fails) of its light and colour. */

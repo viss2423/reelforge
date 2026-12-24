@@ -130,6 +130,46 @@ it('puts what the person says before what the pictures suggest', async () => {
   expect(texts.flatMap((t) => t.clips)).toEqual([])
 })
 
+const texts = () =>
+  store
+    .getState()
+    .project!.tracks.filter((t) => t.kind === 'text')
+    .flatMap((t) => t.clips.map((c) => c.type === 'text' && c.text))
+/** The same hike, up into the snow. */
+const upward = every.map((a, i) => ({
+  ...a,
+  read: { ...a.read!, subjects: [read(i).stages.hike! > 0.65 ? 'snow' : 'forest'] },
+}))
+
+it('has a small title about these pictures, without the language model', async () => {
+  open(upward)
+  const model = jobs.api.createJob
+  model.mockClear()
+  await edit({ llm: true, vibe: 'cinematic' })
+  expect(texts()).toEqual(['forest, then snow'])
+  const p = store.getState().project!
+  const title = p.tracks.filter((t) => t.kind === 'text').flatMap((t) => t.clips)[0]!
+  expect(Math.abs(title.duration - mainTrackLayout(p)[0]!.end)).toBeLessThan(50_000)
+  expect(model.mock.calls.filter(([j]) => j.kind === 'copywriter')).toEqual([])
+  // Another idea is not in that order.
+  tryAnother(store)
+  expect(texts()).not.toContain('forest, then snow')
+})
+
+it('gives no title in a language it cannot write, nor over the words of the person', async () => {
+  open(upward)
+  await edit({ language: 'de' })
+  expect(texts()).toEqual([])
+  open(upward)
+  await edit({ topic: 'us, up there' })
+  expect(texts()).toEqual(['us, up there'])
+})
+
+it('asks for a faster song when there are many photos for the time', async () => {
+  await edit({ target: 3 })
+  expect(suggest.mock.calls[0]![0].targetBpm).toBe(140)
+})
+
 it('waits a moment for the last pictures the host is looking at', async () => {
   open(every.map((a, i) => (i === 6 ? photo(6) : a)))
   const done = edit()
