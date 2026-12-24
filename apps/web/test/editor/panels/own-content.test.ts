@@ -136,7 +136,7 @@ it.each<[string, () => void | Promise<void>]>([
     const shown = project()
     // eslint-disable-next-line no-await-in-loop
     await act()
-    if (name !== 'Auto edit') expect(project()).not.toBe(shown)
+    expect(project() === shown).toBe(name === 'Auto edit')
     expect(lost(mine)).toEqual([])
     expect(validateProject(project(), store.getState().assets)).toEqual([])
     if (name === 'Swap song') break

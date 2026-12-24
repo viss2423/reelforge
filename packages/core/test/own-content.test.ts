@@ -131,10 +131,10 @@ const missing = (p: Project, mine: readonly Clip[]): string[] => {
     return []
   })
 }
-const check = (p: Project, mine: readonly Clip[]): void => {
-  expect(missing(p, mine)).toEqual([])
-  expect(validateProject(p, assets)).toEqual([])
-}
+const problems = (p: Project, mine: readonly Clip[]): string[] => [
+  ...missing(p, mine),
+  ...validateProject(p, assets).map((i) => i.message),
+]
 /** Texts drawn over each other at the same time. */
 const covered = (p: Project): string[] =>
   textOverlaps(p)
@@ -170,20 +170,24 @@ describe('Auto edit', () => {
     const p = reel(25 * SEC, [own('photo', 680, 80), own('sticker', 880, 120)])
     const mine = structuredClone(over(p))
     autoEdit(p, 10)
-    check(p, mine)
+    expect(problems(p, mine)).toEqual([])
   })
 
-  it.each([12, 30, 60])('keeps %i short texts, readable and off each other', (n) => {
+  it.each([
+    [12, 'one after the other'],
+    [30, 'at free heights'],
+    [60, 'at free heights'],
+  ])('keeps %i short texts, readable, %s', (n, how) => {
     const p = reel(
       90 * SEC,
       Array.from({ length: n }, (_, i) => own('text', Math.floor((i * 1000) / n), 11)),
     )
     const mine = structuredClone(over(p))
     autoEdit(p, 10)
-    check(p, mine)
+    expect(problems(p, mine)).toEqual([])
     expect(covered(p)).toEqual([])
-    // One after the other as long as they fit; Auto edit's own lines make room.
-    if (n === 12) expect(textOverlaps(p)).toEqual([])
+    // Auto edit's own lines make room.
+    expect(textOverlaps(p).length > 0).toBe(how === 'at free heights')
   })
 })
 
@@ -195,7 +199,7 @@ describe('a look', () => {
     const mine = structuredClone(over(p))
     look(p, 'energetic')
     expect(reelLength(p)).toBeLessThan(20 * SEC)
-    check(p, mine)
+    expect(problems(p, mine)).toEqual([])
     const photo = over(p).find((c) => c.type === 'image')!
     expect([photo.start, photo.duration]).toEqual([17 * SEC, 2 * SEC])
   })
@@ -250,7 +254,7 @@ describe('own texts, stickers and overlays, at random', () => {
             const p = reel(from * SEC, items)
             const mine = structuredClone(over(p))
             edit(p, to, seed)
-            check(p, mine)
+            expect(problems(p, mine)).toEqual([])
           },
         ),
         { numRuns: RUNS },
