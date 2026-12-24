@@ -173,9 +173,9 @@ const fitOverlays = (p: Project, t: Track, before: Us, length: Us, min: Us): voi
     if (strip && c.start >= length - min) continue
     const atEnd = !strip && (Math.abs(endOf(c) - before) < min * 2 || c.start >= length - min)
     const left = length - c.start
-    const duration = atEnd
-      ? Math.min(c.duration, length)
-      : Math.max(left, Math.min(enough(c), length))
+    // Trimmed when most of it is left, else moved: a photo that flashes by is as good as lost.
+    const trim = strip || (!atEnd && left * 2 >= c.duration && left >= enough(c))
+    const duration = trim ? left : Math.min(c.duration, length)
     over.push({ clip: c, start: length - duration, duration })
   }
   t.clips = t.clips.filter((c) => endOf(c) <= length || over.some((s) => s.clip === c))
