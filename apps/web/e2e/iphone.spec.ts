@@ -335,6 +335,7 @@ for (const w of WINDOWS)
     await page.getByRole('radio', { name: 'AI', exact: true }).click()
     await addPictures(page, 2)
     await page.goto('/')
+    await expect(page.getByTestId('project-card').first()).toBeVisible()
     const cover = (await page.getByTestId('project-card').first().boundingBox())!
     expect(cover.y).toBeLessThan(w.height * 0.25)
     expect(cover.width).toBeGreaterThan(380)
@@ -420,4 +421,34 @@ test('a finished export shows its first picture in 9:16 and both ways on', async
   await expect(page.getByRole('button', { name: 'New export' })).toBeInViewport()
   await page.getByTestId('export-back-to-edit').click()
   await expect(done).toBeHidden()
+})
+
+test('as a Home Screen app the page is as tall as the screen and never scrolls', async ({
+  pairedPage: page,
+}) => {
+  await inWindow(page, WINDOWS[0]!)
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
+  await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('data-ios-app', '')
+  const size = () =>
+    page.evaluate(() => {
+      scrollTo(0, 200)
+      const tall = (el: Element) => Math.round(el.getBoundingClientRect().height)
+      const root = document.getElementById('root')!
+      return { page: tall(document.documentElement), app: tall(root), scrolled: scrollY }
+    })
+  await expect.poll(size).toEqual({ page: 956, app: 956, scrolled: 0 })
+  // iOS leaves the window one status bar short, here 62 px: the page is still the whole screen.
+  // (Playwright's 100lvh is the window, so the screen's height is put in its place.)
+  await page.setViewportSize({ width: 440, height: 894 })
+  const rule = await page.evaluate(() => {
+    const rules = [...document.styleSheets].flatMap((s) => [...s.cssRules])
+    const text = rules.map((r) => r.cssText).join('\n')
+    return /html\[data-ios-app\][^{]*\{[^}]*height:\s*(min\([^;]*100lvh[^;]*)/.exec(text)?.[1]
+  })
+  expect(rule).toBeTruthy()
+  await page.addStyleTag({
+    content: `html[data-ios-app]{height:${rule!.replace('100lvh', '956px')} !important}`,
+  })
+  await expect.poll(async () => (await size()).app).toBe(956)
 })
