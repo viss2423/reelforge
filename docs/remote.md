@@ -92,7 +92,7 @@ The host updates itself from GitHub (`scripts/windows/update.ps1`, every 5 minut
    checkout, and test-runs it on spare ports with a copy of the database.
 3. It waits until no export, AI job or upload is running, backs the database up, switches
    `<data>\app` to the new folder and restarts (about 2–3 s on an idle machine).
-4. If the new version does not answer within 90 s it switches back (restoring the database
+4. If the new version does not answer within 5 min it switches back (restoring the database
    if its schema changed) and skips that commit from then on.
 
 Phones notice the new version on their next connection. On Home and Settings it applies by

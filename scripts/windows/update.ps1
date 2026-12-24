@@ -24,7 +24,7 @@
    6. Back up the database (VACUUM INTO backups\pre-<sha>.sqlite).
    7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart (exit 75:
       the launcher starts the new release at once, no fixed sleep).
-   8. Verify /api/health reports the new commit within 90 s, else roll back: junction back,
+   8. Verify /api/health reports the new commit within 5 min, else roll back: junction back,
       database restored when its schema changed, the commit added to bad.txt.
    9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
       llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
@@ -254,6 +254,11 @@ function Invoke-Watchdog {
   return $false
 }
 
+# How long a new version may take to answer. Normally it takes 10 s; on a computer at 100% CPU a
+# good version once needed 140 s and was rolled back, and a rollback is never tried again. A
+# version that cannot start at all does not get this far: the smoke test sees it exit.
+$StartSeconds = 300
+
 # --- Build + smoke test ---------------------------------------------------------------------
 function Get-Release([string]$Commit) {
   $short = $Commit.Substring(0, 12)
@@ -306,7 +311,7 @@ function Test-Release([string]$Dir, [string]$Short) {
   $proc = Start-Process -FilePath $node -ArgumentList 'src\index.ts' -WorkingDirectory (Join-Path $Dir 'apps\server') `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $smokeData 'smoke.log') -RedirectStandardError (Join-Path $smokeData 'smoke.err')
   try {
-    $deadline = (Get-Date).AddSeconds(90)
+    $deadline = (Get-Date).AddSeconds($StartSeconds)
     $health = $null
     while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
       $health = Get-Health $SmokeHttpsPort
@@ -429,7 +434,7 @@ try {
 
   $t0 = Get-Date
   $ok = $false
-  while (((Get-Date) - $t0).TotalSeconds -lt 90) {
+  while (((Get-Date) - $t0).TotalSeconds -lt $StartSeconds) {
     Start-Sleep -Milliseconds 500
     $h = Get-Health
     if ($h -and $h.build -and $h.build.sha -eq $short) { $ok = $true; break }
