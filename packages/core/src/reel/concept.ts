@@ -265,17 +265,41 @@ const deviation = (xs: readonly number[]): number => {
   return Math.sqrt(mean(xs.map((x) => (x - m) ** 2)))
 }
 
+/** Pictures of fewer minutes than this are of one moment: their order says nothing. */
+const STORY_LEAST = 15 * 60_000
+
+/**
+ * When each picture was taken, 0 (first) .. 1 (last), where the cameras noted it for all of
+ * them. A night's sleep counts for more than an hour, but not for a hundred times more.
+ */
+const timesOf = (reel: ReelRead): ReadonlyMap<string, number> | undefined => {
+  const at = reel.pictures.flatMap((p) => (p.taken === undefined ? [] : [{ p, t: p.taken }]))
+  if (at.length < reel.pictures.length || at.length < 4) return undefined
+  at.sort((a, b) => a.t - b.t)
+  if (at.at(-1)!.t - at[0]!.t < STORY_LEAST) return undefined
+  let sum = 0
+  const steps = at.map(({ t }, i) => (sum += i ? Math.log1p((t - at[i - 1]!.t) / 600_000) : 0))
+  return new Map(at.map(({ p }, i) => [p.assetId, steps[i]! / sum]))
+}
+
 const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   // What happened, in the order it happens: a few chapters, each entered on a wider picture.
   chapters: {
     fit: (reel) => {
-      if (!reel.occasion) return 0
+      // What the cameras say about the order is sure, whatever the pictures are of.
+      const known = timesOf(reel) ? 0.66 : 0
+      if (!reel.occasion) return known
       const stages = reel.pictures.flatMap((p) => stageOf(p.read, reel.occasion) ?? [])
-      if (stages.length < reel.pictures.length * 0.7) return 0
-      return clamp(0.35 + 0.35 * reel.sure + 1.1 * Math.min(0.3, deviation(stages)), 0, 1)
+      if (stages.length < reel.pictures.length * 0.7) return known
+      return Math.max(
+        known,
+        clamp(0.35 + 0.35 * reel.sure + 1.1 * Math.min(0.3, deviation(stages)), 0, 1),
+      )
     },
     shots: (reel, tempo) => {
-      const stage = (p: ReelPicture): number => stageOf(p.read, reel.occasion) ?? 0.5
+      const times = timesOf(reel)
+      const stage = (p: ReelPicture): number =>
+        times?.get(p.assetId) ?? stageOf(p.read, reel.occasion) ?? 0.5
       const line = reel.pictures.toSorted((a, b) => stage(a) - stage(b))
       const n = line.length
       const chapters = clamp(Math.round(n / 3), 2, 4)
@@ -308,7 +332,8 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
         const lead = pool.length
           ? take(pool, (p) => (p === peak ? -9 : 0) + opening(p.read) - 0.5 * SIZE[p.read.shot])
           : undefined
-        const rest = chained(pool, lead ?? prev)
+        // As it happened, where that is known.
+        const rest = times ? pool : chained(pool, lead ?? prev)
         for (const [i, p] of [...(lead ? [lead] : []), ...rest].entries()) {
           out.push({
             assetId: p.assetId,
