@@ -46,6 +46,32 @@ const PLACES = new Set(['beach', 'forest', 'mountains', 'sea', 'neon', 'snow', '
 const shows = (r: PictureRead, thing: string, clear: boolean): boolean =>
   clear ? r.subjects[0] === thing : r.subjects.slice(0, 2).includes(thing)
 
+const DAY = 86_400_000
+/** Until this hour a night belongs to the day before. */
+const NIGHT = 5 * 3_600_000
+
+/**
+ * The date on the album, the way it is written in `locale`: "14 October", "14 – 16 October",
+ * "October – December 2026". Undefined where not every picture has one.
+ */
+export function dateOf(reel: ReelRead, locale: string): string | undefined {
+  const at = reel.pictures.flatMap((p) => (p.taken === undefined ? [] : [p.taken - NIGHT]))
+  if (!at.length || at.length < reel.pictures.length) return undefined
+  const [from, to] = [Math.min(...at), Math.max(...at)]
+  const days = Math.floor(to / DAY) - Math.floor(from / DAY)
+  const how: Intl.DateTimeFormatOptions =
+    days <= 31
+      ? { day: 'numeric', month: 'long' }
+      : days <= 730
+        ? { month: 'long', year: 'numeric' }
+        : { year: 'numeric' }
+  try {
+    return new Intl.DateTimeFormat(locale, { ...how, timeZone: 'UTC' }).formatRange(from, to)
+  } catch {
+    return undefined
+  }
+}
+
 /** What can be said about the pictures in this order; undefined: nothing worth saying. */
 export function titleOf(
   reel: ReelRead,

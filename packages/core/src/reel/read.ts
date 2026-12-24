@@ -127,6 +127,8 @@ export interface ReelPicture {
   group: number
   /** A video, or part of one. */
   moving?: boolean
+  /** When it was taken by the clock there, in ms as if that were Greenwich. */
+  taken?: number
 }
 
 export interface ReelRead {
@@ -159,6 +161,7 @@ export function readReel(assets: readonly Asset[]): ReelRead | undefined {
       read: a.read,
       group: twin?.group ?? pictures.length,
       ...(a.kind === 'video' ? { moving: true } : {}),
+      ...(a.taken ? { taken: Date.parse(`${a.taken}Z`) } : {}),
     })
   }
   const score = (o: PictureOccasion): number => mean(pictures.map((p) => p.read.occasions[o] ?? 0))
