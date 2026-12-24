@@ -269,3 +269,67 @@ describe('What a form takes from the pictures', () => {
     expect(new Set(first.map((c) => c.duration)).size).toBe(3)
   })
 })
+
+/** Photos with videos at these places. */
+const mixed = (n: number, ...videos: number[]): Asset[] =>
+  photos(n).map((a, i) =>
+    videos.includes(i)
+      ? {
+          ...asset({ kind: 'video', duration: 20 * SEC, width: 1080, height: 1920 }),
+          read: a.read!,
+        }
+      : a,
+  )
+const most = (p: Project): number => {
+  const over = layers(p).filter((c) => c.type === 'video')
+  return Math.max(
+    0,
+    ...over.map(
+      (c) => over.filter((o) => o.start <= c.start && o.start + o.duration > c.start).length,
+    ),
+  )
+}
+
+describe.each([...CONCEPT_IDS])('The form of %s with videos in the reel', (id) => {
+  const sets = {
+    'at both ends': [0, 8],
+    'in the middle': [3, 4],
+    'nearly everywhere': [0, 1, 2, 4, 5, 6, 8],
+  }
+  it.each(Object.entries(sets))('%s: one video at a time, in step with its shot', (_, at) => {
+    const images = mixed(9, ...at)
+    const { p, assets } = make(id, 9, 15, { images, title: 'and then cake' })
+    expect(validateProject(p, assets)).toEqual([])
+    expect(Math.abs(projectDuration(p) - 15 * SEC)).toBeLessThan(34_000)
+    const shots = mainTrackLayout(p)
+    expect(shots.map((e) => (e.clip as MediaClip).assetId).toSorted()).toEqual(
+      images.map((a) => a.id).toSorted(),
+    )
+    expect(most(p)).toBeLessThanOrEqual(1)
+    const over = layers(p).filter((x) => x.type === 'video')
+    expect(over.every((c) => c.audio.muted && c.in + c.duration * c.speed <= 20 * SEC)).toBe(true)
+    /** How far each is from the picture of the shot below it, where that is the same video. */
+    const off = over.flatMap((c) => {
+      const e = shots.find((x) => (x.clip as MediaClip).assetId === c.assetId)!
+      const shot = e.clip as MediaClip
+      return c.start >= e.start && c.start < e.end
+        ? [Math.abs(c.in - shot.in - (c.start - e.start) * shot.speed)]
+        : []
+    })
+    // Half a frame: the reel is brought to its exact length afterwards.
+    expect(Math.max(0, ...off)).toBeLessThan(16_000)
+  })
+
+  it('is there beside a few videos', () => {
+    expect(layers(make(id, 9, 15, { images: mixed(9, 3, 6) }).p).length).toBeGreaterThan(0)
+  })
+})
+
+it('a reel of videos alone still has a form where one picture is enough', () => {
+  const images = mixed(9, 0, 1, 2, 3, 4, 5, 6, 7, 8)
+  for (const id of ['colours', 'closer'] as const) {
+    const { p } = make(id, 9, 15, { images })
+    expect(layers(p).some((c) => c.start < 600_000)).toBe(true)
+    expect(most(p)).toBe(1)
+  }
+})
