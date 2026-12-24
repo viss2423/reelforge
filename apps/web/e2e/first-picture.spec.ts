@@ -15,6 +15,8 @@ interface Probe {
   /** AudioContexts made, and whether each was made during a user gesture. */
   made: boolean[]
   ctx?: AudioContext
+  /** Files and pieces decoded, or why not. */
+  decoded: string[]
   /** Sounding pieces: when they start (context seconds) and from where in their buffer. */
   starts: { when: number; offset: number }[]
 }
@@ -32,7 +34,7 @@ type Probed = typeof globalThis & {
 const watchAudio = (page: Page) =>
   page.addInitScript(() => {
     const g = globalThis as Probed
-    const probe: Probe = { made: [], starts: [] }
+    const probe: Probe = { made: [], decoded: [], starts: [] }
     g.rfAudio = probe
     if (typeof AudioContext === 'undefined') return
     const Real = AudioContext
@@ -42,6 +44,21 @@ const watchAudio = (page: Page) =>
         // Inside the handler of the tap, not merely some time after one.
         probe.made.push(['click', 'keydown'].includes(window.event?.type ?? ''))
         probe.ctx = this
+      }
+    }
+    const decode = Reflect.get(BaseAudioContext.prototype, 'decodeAudioData') as (
+      this: BaseAudioContext,
+      data: ArrayBuffer,
+    ) => Promise<AudioBuffer>
+    BaseAudioContext.prototype.decodeAudioData = async function (data: ArrayBuffer) {
+      const what = `${this.constructor.name} ${data.byteLength} bytes`
+      try {
+        const buffer = await decode.call(this, data)
+        probe.decoded.push(`${what}: ${buffer.duration.toFixed(2)} s`)
+        return buffer
+      } catch (err) {
+        probe.decoded.push(`${what}: ${String(err)}`)
+        throw err
       }
     }
     const start = Reflect.get(AudioBufferSourceNode.prototype, 'start') as (
@@ -152,8 +169,23 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
         }),
     )
     // On a busy machine single frames are late; sound out of step would be so in all of them.
+    const state = await page.evaluate(() => {
+      const { rfAudio, __rfPreviewStats: s } = globalThis as Probed
+      const { ctx, starts, decoded } = rfAudio
+      const out = ctx?.getOutputTimestamp()
+      return JSON.stringify({
+        ctx: [ctx?.state, ctx?.currentTime, ctx?.outputLatency],
+        out: [out?.contextTime, out?.performanceTime, performance.now()],
+        starts,
+        decoded,
+        preview: [s?.time, s?.waiting],
+      })
+    })
     const typical = drift.map(Math.abs).toSorted((x, y) => x - y)[drift.length >> 2]
-    expect(typical, `sound ahead of the picture (ms): ${drift.join(' ')}`).toBeLessThan(80)
+    expect(
+      typical ?? Number.NaN,
+      `sound ahead of the picture (ms): ${drift.join(' ')}\n${state}`,
+    ).toBeLessThan(80)
     await play.click()
     await expect(play).toHaveAccessibleName('Play')
   }
