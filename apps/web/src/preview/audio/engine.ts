@@ -111,10 +111,18 @@ export class AudioEngine {
     return this.#out?.ctx
   }
 
-  /** Open the audio device. In a user gesture this must run before anything asynchronous. */
-  #open(): Output {
+  /**
+   * Open the audio device. In a user gesture this must run before anything asynchronous.
+   * Undefined when there is none to be had: the reel plays without sound until the next Play.
+   */
+  #open(): Output | undefined {
     if (this.#out) return this.#out
-    const ctx = new AudioContext({ latencyHint: 'interactive' })
+    let ctx: AudioContext
+    try {
+      ctx = new AudioContext({ latencyHint: 'interactive' })
+    } catch {
+      return undefined
+    }
     ctx.onstatechange = this.#onState
     const limiter = ctx.createDynamicsCompressor()
     limiter.threshold.value = -1
@@ -324,7 +332,9 @@ export class AudioEngine {
     this.#stopSources(false)
     this.#playing = true
     if (this.#rest) this.wake()
-    const { ctx, master } = this.#open()
+    const out = this.#open()
+    if (!out) return undefined
+    const { ctx, master } = out
     if (!this.running || this.#suspending) {
       this.#anchor = undefined
       if (!this.#resuming && !this.#suspending) this.#resume()

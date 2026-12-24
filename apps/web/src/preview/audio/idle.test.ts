@@ -272,3 +272,19 @@ it('closes quietly when nothing was ever played', () => {
   expect(made).not.toHaveBeenCalled()
   expect(ctx.close).not.toHaveBeenCalled()
 })
+it('plays without sound when the browser gives no audio device, and asks again next time', () => {
+  const { audio, made } = harness()
+  made.mockImplementationOnce(() => {
+    throw new DOMException('no more', 'NotSupportedError')
+  })
+  audio.prime()
+  made.mockImplementationOnce(() => {
+    throw new DOMException('no more', 'NotSupportedError')
+  })
+  expect(audio.play(0)).toBeUndefined()
+  expect(audio.starting(0)).toBe(false)
+  audio.stop()
+  audio.wake()
+  expect(made).toHaveBeenCalledTimes(3)
+  audio.destroy()
+})
