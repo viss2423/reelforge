@@ -68,6 +68,37 @@ export interface TrendSignal {
   context?: string
 }
 
+/** Ways of cutting and kinds of footage a format's explanation names (see formats.ts). */
+export type FormatCue =
+  | 'zoom-through'
+  | 'pairs'
+  | 'by-month'
+  | 'switch'
+  | 'sequence'
+  | 'own-pictures'
+  | 'performed'
+  | 'graphic'
+  | 'on-beat'
+  | 'loop'
+  | 'gentle'
+  | 'warm-light'
+  | 'close'
+  | 'labelled'
+  | 'opening-line'
+
+/** What an explained format comes down to. */
+export interface FormatFacts {
+  cues: FormatCue[]
+  /** Subjects its explanation keeps coming back to ("christmas", "couple"). */
+  about: string[]
+  pictures?: [number, number]
+  /** Length of the whole thing. */
+  seconds?: [number, number]
+  /** Seconds per picture. */
+  each?: [number, number]
+  sound?: { title: string; artist?: string }
+}
+
 /** Raw observation from one source before extraction. */
 export interface SourceItem {
   /** Title / name (a search term, a video title, a post title, a song). */
@@ -88,6 +119,12 @@ export interface SourceItem {
   category?: string
   /** The source's own stage label for it (editors marking a sound "Rising"). */
   stage?: 'rising' | 'fading'
+  /** Places gained since this source's list before (rise.ts); its own `climb` wins. */
+  moved?: number
+  /** What the source says about how a format is cut. */
+  format?: FormatFacts
+  /** Where and when the source published it. */
+  from?: { name: string; url: string; date: string }
 }
 
 export interface SourceKeys {
@@ -125,6 +162,12 @@ export interface TrendSource {
   name: string
   /** How often the source is worth asking (its own cadence; see README "Freshness"). */
   ttlMs: number
+  /**
+   * How its data really changes, when that is known better than one interval (schedule.ts):
+   * asked every `checkMs`, left alone for `quietMs` after a change, and one list compared with
+   * the next, which comes after about `changesMs`.
+   */
+  cadence?: { checkMs: number; quietMs: number; changesMs: number }
   /** Fetched once per configured region (else once, region "GLOBAL"). */
   regional: boolean
   /** Off unless the owner switches it on (opt-in sources). */

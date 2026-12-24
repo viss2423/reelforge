@@ -383,6 +383,19 @@ describe('Auto edit flow', () => {
     expect(r.variants[0]!.plan.hookText?.text).toBe('a23 a24 a25 a26')
   })
 
+  it('asks for cut-outs last, after the jobs the edit waits for, and not for a talking reel', async () => {
+    const opts = { target: 5, vibe: 'fun', language: 'en', llm: true } as const
+    const asked: string[][] = []
+    const cutOut = () => void asked.push(host.kinds())
+    await planAutoEdit(ctx(), opts, { cutOut })
+    expect(asked).toEqual([])
+    host = fakeHost({ ...baseResults(), transcribe: () => ({ words: [] }) })
+    await planAutoEdit(ctx(), opts, { cutOut })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('copywriter')
+    expect(host.kinds()).toEqual(asked[0])
+  })
+
   it('uses the visual ranker on silent video and keeps language ranking for an explicit topic', async () => {
     store = createEditorStore()
     store.getState().load(

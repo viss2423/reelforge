@@ -90,6 +90,7 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
+import { applyTechniques, clearTechniques } from '../reel/techniques.ts'
 
 export interface AutoEditMoment {
   assetId: string
@@ -101,6 +102,20 @@ export interface AutoEditMoment {
   score?: number
   /** What this part of a video is about, for framing (a photo has its own analysis). */
   focus?: Focus
+  /** How the edit's idea wants this shot (reel/concept.ts). */
+  direction?: ShotDirection
+}
+
+/** What the idea behind the edit decides for one shot. */
+export interface ShotDirection {
+  /** The camera move of a photo. */
+  move?: PhotoMove
+  /** Holds the photo in this framing instead (canvas position and scale). */
+  frame?: { scale: number; x: number; y: number }
+  /** Its own grade, on top of the style's; a clip the creator graded keeps theirs. */
+  grade?: Partial<Adjustments>
+  /** Dissolves into the shot over this long; without it the cut is hard. */
+  dissolve?: Us
 }
 
 /** Style-driven, seeded editing decisions (see the module docs). */
@@ -114,7 +129,11 @@ export interface AutoEditCreative {
       transitionIn?: { type: TransitionType; duration: Us } | undefined
     }[]
     musicHint?: { bpm?: number | undefined } | undefined
+    /** The joins are what the format is known for: made as given, not as the style would. */
+    joins?: boolean | undefined
   }
+  /** Techniques (reel/techniques.ts) that serve the idea behind the edit; default: any. */
+  techniques?: readonly string[]
   /** Index of the reveal that should land on the music's strongest rise. */
   revealAt?: number
   wrapOpening?: boolean
@@ -260,13 +279,23 @@ export function musicSyncOptions(
 
 const NEUTRAL: Adjustments = Adjustments.parse({})
 
-/** Neutral, or exactly one style's grade (a previous Auto edit's, which a re-run replaces). */
-const isAutoGrade = (a: Adjustments): boolean => {
+/** Neutral, or exactly the grade an earlier Auto edit gave it, which a re-run replaces. */
+const isAutoGrade = (a: Adjustments, given?: Partial<Adjustments>): boolean => {
   const same = (g: Partial<Adjustments>): boolean =>
     (Object.keys(NEUTRAL) as Array<keyof Adjustments>).every(
       (k) => (a[k] ?? 0) === (g[k] ?? NEUTRAL[k]),
     )
-  return same({}) || Object.values(EDIT_STYLES).some((s) => same(s.grade))
+  return (
+    same({}) || (!!given && same(given)) || Object.values(EDIT_STYLES).some((s) => same(s.grade))
+  )
+}
+
+/** The style's grade with the shot's own on top, inside the sliders' range. */
+const gradeOf = (style: EditStyle, own: Partial<Adjustments> = {}): Adjustments => {
+  const out = { ...NEUTRAL, ...style.grade }
+  for (const k of Object.keys(own) as Array<keyof Adjustments>)
+    out[k] = Math.max(-100, Math.min(100, out[k] + (own[k] ?? 0)))
+  return Adjustments.parse(out)
 }
 
 /** Clip properties that carry over from the user's clip of the same asset. */
@@ -274,6 +303,7 @@ const carryOver = (from: MediaClip, to: MediaClip, asset: Asset): void => {
   to.fit = from.fit
   to.crop = clone(from.crop)
   to.adjustments = clone(from.adjustments)
+  if (from.autoGrade) to.autoGrade = clone(from.autoGrade)
   to.audio = { ...clone(from.audio), fadeIn: 0, fadeOut: 0 }
   to.effects = []
   to.blendMode = from.blendMode
@@ -340,6 +370,7 @@ export function assembleAutoEdit(
   // The shots are cut anew: a look's pacing is no longer in them (its colour is).
   if (p.look) delete p.look.pace
   clearBands(p)
+  clearTechniques(p)
   const lengthBefore = reelLength(p)
   const min = minClipDuration(p.settings.fps)
   const creative = plan.creative
@@ -408,7 +439,12 @@ export function assembleAutoEdit(
     if (grade) c.filter = clone(grade)
     else if (creative && style?.id !== 'natural') delete c.filter
     // The style's light grade, unless the user graded the clip themselves.
-    if (style && isAutoGrade(c.adjustments)) c.adjustments = { ...NEUTRAL, ...style.grade }
+    if (style && isAutoGrade(c.adjustments, c.autoGrade)) {
+      const own = momentOf.get(c)?.direction?.grade
+      c.adjustments = gradeOf(style, own)
+      if (own) c.autoGrade = clone(c.adjustments)
+      else delete c.autoGrade
+    }
     delete c.transitionIn
     const t = plan.transition
     // The hook → first moment cut stays hard: it is the beat the viewer is hooked on.
@@ -568,6 +604,8 @@ export function assembleAutoEdit(
       assets,
       slots,
       montage,
+      momentOf,
+      plan.creative?.template?.joins === true,
     )
   }
 
@@ -860,6 +898,16 @@ export function assembleAutoEdit(
   }
 
   if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
+  else if (!speech && grid && style && rng)
+    applyTechniques(p, {
+      assets,
+      beats: grid.times,
+      beat: grid.beat,
+      lively: style.transitions.feel === 'soft' ? 0 : Math.min(1, 0.4 + style.motion.punch),
+      origin: generated,
+      rng,
+      among: creative?.techniques,
+    })
   return {
     clips: main.clips.length,
     duration: projectDuration(p),
@@ -1166,6 +1214,8 @@ function placeTransitions(
   assets: Readonly<Record<string, Asset>>,
   slots?: Slots,
   montage?: Montage,
+  momentOf?: ReadonlyMap<MediaClip, AutoEditMoment>,
+  joins = false,
 ): number {
   const layout = mainTrackLayout(p)
   const paired = montage === 'then-now'
@@ -1240,15 +1290,36 @@ function placeTransitions(
     speech ? 1 : Infinity,
   )
   const chosen: typeof cand = []
+  // The edit's idea says where time passes: nowhere else is there anything but a cut.
+  const wanted = layout.map((e) => momentOf?.get(e.clip)?.direction)
+  const directed = !speech && !montage && wanted.some(Boolean)
+  if (directed) {
+    cand.length = 0
+    wanted.forEach((d, k) => {
+      if (k && d?.dissolve && !punched.has(layout[k]!.clip)) chosen.push({ k, score: 1, rise: 0 })
+    })
+    if (!chosen.length) return 0
+  }
   for (const c of cand.toSorted((a, b) => b.score - a.score)) {
     if (chosen.length >= max) break
     if (chosen.some((x) => Math.abs(x.k - c.k) < style.transitions.every)) continue
     chosen.push(c)
   }
-  if (paired || montage === 'travel') {
+  const given = joins && slots && !montage && !speech
+  if (given) {
+    // Split shots and takes of one recording still meet in a plain cut.
+    chosen.length = 0
+    for (let k = 1; k < layout.length; k++)
+      if (
+        slots[k]?.transitionIn &&
+        !punched.has(layout[k]!.clip) &&
+        layout[k - 1]!.clip.assetId !== layout[k]!.clip.assetId
+      )
+        chosen.push({ k, score: 1, rise: 0 })
+  } else if (paired || montage === 'travel') {
     chosen.length = 0
     chosen.push({ k: layout.length - 1, score: 1, rise: 0 })
-  } else if (!chosen.length || !style.transitions.types.length) return 0
+  } else if (!chosen.length || (!directed && !style.transitions.types.length)) return 0
   const palette = [
     ...new Set([
       ...(preferred &&
@@ -1263,11 +1334,19 @@ function placeTransitions(
   let prevType: TransitionType | undefined
   const types = new Map<number, TransitionType>()
   for (const c of chosen.toSorted((a, b) => a.k - b.k)) {
+    if (directed) {
+      types.set(c.k, 'dissolve')
+      continue
+    }
     if (paired || montage === 'travel') {
       types.set(c.k, paired ? 'fade' : 'dissolve')
       continue
     }
     const hint = slots?.[c.k]?.transitionIn
+    if (given && hint) {
+      types.set(c.k, hint.type)
+      continue
+    }
     if (hint && (style.transitions.feel === 'soft' || montage)) {
       types.set(
         c.k,
@@ -1298,8 +1377,16 @@ function placeTransitions(
     const type = types.get(k)
     if (!type) return 0
     const d = Math.min(
-      paired ? 750_000 : montage === 'travel' ? 450_000 : style.transitions.duration,
-      style.transitions.feel === 'soft' || montage
+      directed
+        ? wanted[k]!.dissolve!
+        : paired
+          ? 750_000
+          : montage === 'travel'
+            ? 450_000
+            : given
+              ? Infinity
+              : style.transitions.duration,
+      style.transitions.feel === 'soft' || montage || given
         ? (slots?.[k]?.transitionIn?.duration ?? Infinity)
         : Infinity,
       0.45 * shots[k - 1]!,
@@ -1570,7 +1657,24 @@ function moveShots(
     // The subject from the host's analysis (or the caller's override) frames every move.
     const f = focusOfAsset(asset, focus)
     let move: PhotoMove
-    if (template) {
+    const direction = momentOf.get(c)?.direction
+    if (direction?.frame && c.fit === 'cover') {
+      for (const k of ['scale', 'x', 'y'] as const) {
+        const value = direction.frame[k]
+        c.transform[k].keyframes = [
+          { t: 0, value, easing: 'linear' },
+          { t: c.duration, value, easing: 'linear' },
+        ]
+      }
+      c.transform.scale.value = direction.frame.scale
+      c.autoMotion = 'none'
+      c.motionOrigin = clone(generated)
+      prev2 = prev
+      prev = 'still'
+      continue
+    }
+    if (direction?.move) move = direction.move
+    else if (template) {
       // Carry the camera direction across adjacent photos. Keep the subject pinned
       // through a push, settle at a dissolve and avoid pans when a face fills the frame.
       const suited = movesFor(asset?.width, asset?.height, f)

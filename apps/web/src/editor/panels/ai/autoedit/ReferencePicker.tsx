@@ -1,7 +1,7 @@
+import { X } from 'lucide-react'
 import type { Asset } from '@reelforge/core'
 import { useAssets } from '@/api/queries.ts'
 import { useEffect, useRef, useState } from 'react'
-import { Scissors, X } from 'lucide-react'
 import { api, events } from '@/api/index.ts'
 import { Uploader } from '@/api/uploader.ts'
 import { sleep } from '@/lib/backoff.ts'
@@ -103,7 +103,7 @@ export function ReferencePicker({
   }
   const total = value?.lengths.reduce((sum, d) => sum + d, 0) ?? 0
   return (
-    <section className="min-w-0 rounded-xl border border-line px-3 py-1">
+    <section className="min-w-0 border-y border-line py-1">
       <button
         type="button"
         className="flex min-h-11 w-full items-center gap-2 text-left text-small font-medium"
@@ -111,7 +111,6 @@ export function ReferencePicker({
         onClick={() => setExpanded(!expanded)}
         data-testid="reference-toggle"
       >
-        <Scissors size={16} aria-hidden />
         <span className="min-w-0 flex-1 truncate">
           {value ? 'Timing · ' + value.name : 'Match a reference reel'}
         </span>
@@ -122,8 +121,7 @@ export function ReferencePicker({
       {expanded && (
         <div className="flex flex-col gap-2 pb-2 text-small">
           <p className="text-muted">
-            Upload a reel to your library. Only its cut timing is used. Your footage, song and
-            length stay yours. Speech keeps its own pace.
+            Pick a reel whose pace you like. Only the timing of its cuts is copied.
           </p>
           {status ? (
             <button type="button" className="min-h-11 rounded-lg bg-surface-2" onClick={cancel}>

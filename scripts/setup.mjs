@@ -23,7 +23,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { checkFfmpeg, checkNode } from './lib/checks.ts'
-import { AI_MODELS } from './lib/ai-models.ts'
+import { AI_MODELS, PICTURE_MODEL } from './lib/ai-models.ts'
 import { extractPinned } from './lib/archive.ts'
 import { download } from './lib/download.ts'
 import {
@@ -230,7 +230,8 @@ try {
 
   // 3. Models
   if (llmOnly) {
-    // The updater's run: only the assistant below.
+    // The updater's run: the assistant below, and the model that reads the pictures.
+    await step(`${PICTURE_MODEL.id} model`, false, fetchPinned(PICTURE_MODEL))
   } else if (args['skip-models']) {
     summary.push({
       item: 'models',

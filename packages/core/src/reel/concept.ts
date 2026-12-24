@@ -1,0 +1,731 @@
+/**
+ * The idea behind an edit. `makeConcept` looks at what the pictures show (`ReelRead`) and at
+ * what was asked for, picks the one idea that suits them best and puts the pictures in its
+ * order; `applyConcept` writes it into an Auto edit plan as directions per shot, which
+ * `assembleAutoEdit` carries out. Another idea of the same pictures is another edit: its own
+ * order, rhythm, movement and cuts.
+ */
+import type { MusicMood } from '../music.ts'
+import type { AutoEditMoment, AutoEditPlan, ShotDirection } from '../ops/autoedit.ts'
+import type { EditStyleId } from '../ops/editstyle.ts'
+import { coverSize, type PhotoMove } from '../ops/kenburns.ts'
+import { hashSeed } from '../ops/seed.ts'
+import type { Adjustments, Asset, Us } from '../schema.ts'
+import {
+  hueGap,
+  rhyme,
+  signature,
+  type PictureMood,
+  type PictureOccasion,
+  type PictureRead,
+  type ReelPicture,
+  type ReelRead,
+} from './read.ts'
+
+export const CONCEPT_IDS = ['chapters', 'daylight', 'colours', 'closer', 'match', 'pulse'] as const
+export type ConceptId = (typeof CONCEPT_IDS)[number]
+
+export interface ConceptRequest {
+  target: Us
+  style: EditStyleId
+  /** What the person said about it; their words come before what the pictures suggest. */
+  words?: string
+  seed?: number
+}
+
+type Part = 'open' | 'build' | 'peak' | 'close'
+
+export interface ConceptShot {
+  assetId: string
+  part: Part
+  /** Time on screen, relative to the other shots. */
+  weight: number
+  /** A new chapter begins here. */
+  turn?: boolean
+}
+
+export interface Concept {
+  id: ConceptId
+  /** How well the idea suits these pictures, 0..1. */
+  fit: number
+  shots: readonly ConceptShot[]
+  /** The mood it is cut to. */
+  mood?: PictureMood
+}
+
+const SEC = 1_000_000
+const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x))
+const mean = (xs: readonly number[]): number =>
+  xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0
+
+/* ------------------------------------------------------------------ what was asked for */
+
+const MOOD_WORDS: readonly [PictureMood, RegExp][] = [
+  ['calm', /\b(calm|chill|relax\w*|slow\w*|peace\w*|quiet|gentle|soft|ruhig)\b/i],
+  ['energetic', /\b(energ\w*|hype\w*|fast|quick|wild|party|crazy|loud|punchy|action)\b/i],
+  ['romantic', /\b(romantic|love|loving|tender|sweet)\b/i],
+  ['joyful', /\b(happy|joy\w*|cheer\w*|bright|sunny|good mood)\b/i],
+  ['dreamy', /\b(dream\w*|ethereal|hazy|magic\w*)\b/i],
+  ['moody', /\b(moody|dark|dramatic|mysterious|melanchol\w*)\b/i],
+  ['cosy', /\b(cosy|cozy|homely|snug|warm)\b/i],
+  ['adventurous', /\b(adventur\w*|epic|explor\w*)\b/i],
+  ['playful', /\b(fun|funny|playful|silly|cute)\b/i],
+  ['elegant', /\b(elegant|classy|luxur\w*|stylish|chic|cinematic)\b/i],
+  ['nostalgic', /\b(nostalg\w*|retro|vintage|memor\w*|throwback)\b/i],
+]
+
+/** The mood somebody asks for in their own words, if any. */
+export const wantedMood = (words: string | undefined): PictureMood | undefined =>
+  words ? MOOD_WORDS.find(([, re]) => re.test(words))?.[0] : undefined
+
+const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
+  chapters: /\b(story|chapters?|our day|the day|from start to|trip|journey)\b/i,
+  daylight: /\b(sunset|sunrise|day (in)?to night|light)\b/i,
+  colours: /\b(colou?r\w*|rainbow)\b/i,
+  closer: /\b(details?|close[- ]?ups?|closer)\b/i,
+  match: /\b(match\w*|same frame|snappy|portraits?|faces)\b/i,
+  pulse: /\b(rhythm|bursts?|loud|contrast)\b/i,
+}
+
+/** How lively each mood is cut: -1 (long shots, soft) .. 1 (short, hard). */
+const TEMPO: Readonly<Record<PictureMood, number>> = {
+  calm: -0.8,
+  romantic: -0.6,
+  dreamy: -0.7,
+  moody: -0.2,
+  cosy: -0.4,
+  elegant: -0.4,
+  nostalgic: -0.4,
+  adventurous: 0.1,
+  joyful: 0.4,
+  playful: 0.6,
+  energetic: 1,
+}
+
+const STYLE_TEMPO: Partial<Record<EditStyleId, number>> = {
+  energetic: 0.8,
+  hype: 1,
+  beatdrop: 1,
+  travel: 0.2,
+  cinematic: -0.6,
+  aesthetic: -0.6,
+  chill: -0.7,
+  retro: -0.4,
+  minimal: -0.5,
+}
+
+const tempoOf = (style: EditStyleId, mood: PictureMood | undefined): number =>
+  STYLE_TEMPO[style] ?? (mood ? TEMPO[mood] : 0)
+
+const MOOD_MUSIC: Readonly<Record<PictureMood, MusicMood>> = {
+  calm: 'chill',
+  joyful: 'upbeat',
+  romantic: 'romantic',
+  energetic: 'energetic',
+  dreamy: 'chill',
+  moody: 'cinematic',
+  cosy: 'lofi',
+  adventurous: 'inspiring',
+  playful: 'funny',
+  elegant: 'cinematic',
+  nostalgic: 'lofi',
+}
+
+/** What an occasion usually feels like, when its pictures do not say. */
+const OCCASION_MOOD: Partial<Record<PictureOccasion, PictureMood>> = {
+  wedding: 'romantic',
+  hike: 'adventurous',
+  beach: 'joyful',
+  food: 'cosy',
+  pets: 'playful',
+  party: 'energetic',
+  sport: 'energetic',
+  family: 'joyful',
+}
+
+/** The mood a reel is made in: what was asked for, else what most of its pictures have. */
+export const moodOfReel = (reel: ReelRead, words?: string): PictureMood | undefined => {
+  const top = reel.moods[0]
+  return (
+    wantedMood(words) ??
+    (top && top.share >= 0.3 ? top.mood : reel.occasion && OCCASION_MOOD[reel.occasion])
+  )
+}
+
+export const musicFor = (reel: ReelRead, words?: string): MusicMood | undefined => {
+  const mood = moodOfReel(reel, words)
+  return mood && MOOD_MUSIC[mood]
+}
+
+/* ------------------------------------------------------------------ order */
+
+const SIZE: Readonly<Record<PictureRead['shot'], number>> = {
+  wide: 0,
+  medium: 1,
+  close: 2,
+  detail: 3,
+}
+
+/** 0 = morning light, 1 = deep night. */
+const dayTime = (r: PictureRead): number =>
+  ({ day: 0.1, overcast: 0.2, indoor: 0.45, golden: 0.6, flash: 0.9, night: 0.95 })[r.light] +
+  (r.light === 'golden' ? 0.35 * (0.5 - r.brightness) : 0.1 * (0.5 - r.brightness))
+
+/** How much a picture shouts: movement, strong colour, hard contrast. */
+const loudness = (r: PictureRead): number =>
+  0.5 * r.motion + 0.3 * r.colour + 0.2 * r.contrast + 0.3 * (r.moods.energetic ?? 0)
+
+/** How well a picture carries a long look. */
+const standing = (r: PictureRead): number =>
+  r.quality + 0.25 * r.colour + 0.2 * Math.max(0, ...Object.values(r.moods))
+
+/** The picture that opens a reel says where we are, at a glance. */
+const opening = (r: PictureRead): number => standing(r) + (r.shot === 'wide' ? 0.35 : 0)
+
+const take = <T>(from: T[], score: (x: T) => number): T => {
+  let best = 0
+  for (let i = 1; i < from.length; i++) if (score(from[i]!) > score(from[best]!)) best = i
+  return from.splice(best, 1)[0]!
+}
+
+/** Puts pictures one after the other so that neighbours rhyme but never repeat. */
+const chained = (pictures: readonly ReelPicture[], after?: ReelPicture): ReelPicture[] => {
+  const pool = [...pictures]
+  const out: ReelPicture[] = []
+  let last = after
+  while (pool.length) {
+    const prev = last
+    last = take(pool, (p) =>
+      prev ? rhyme(prev, p) + (prev.read.shot !== p.read.shot ? 0.25 : 0) : opening(p.read),
+    )
+    out.push(last)
+  }
+  return out
+}
+
+/** Two takes of one moment are kept apart where another picture can go between them. */
+const spread = (shots: ConceptShot[], reel: ReelRead): ConceptShot[] => {
+  const group = new Map(reel.pictures.map((p) => [p.assetId, p.group]))
+  const same = (i: number, j: number): boolean =>
+    !!shots[i] && !!shots[j] && group.get(shots[i].assetId) === group.get(shots[j].assetId)
+  for (let i = 1; i < shots.length; i++) {
+    if (!same(i - 1, i)) continue
+    const j = shots.findIndex((_, k) => k > i && k < shots.length - 1 && !same(i - 1, k))
+    if (j < 0) continue
+    // Only the pictures change places: the rhythm stays.
+    const [a, b] = [shots[i]!, shots[j]!]
+    shots[i] = { ...a, assetId: b.assetId }
+    shots[j] = { ...b, assetId: a.assetId }
+  }
+  return shots
+}
+
+interface Idea {
+  fit: (reel: ReelRead) => number
+  shots: (reel: ReelRead, tempo: number, turn: number) => ConceptShot[]
+}
+
+/** Moment of the occasion a picture belongs to, 0..1. */
+const stageOf = (r: PictureRead, o: PictureOccasion | undefined): number | undefined =>
+  o ? r.stages[o] : undefined
+
+/** Where in the occasion the reel peaks: the dance, the summit, the main dish. */
+const PEAK: Readonly<Record<PictureOccasion, number>> = {
+  wedding: 0.95,
+  hike: 0.8,
+  beach: 0.55,
+  food: 0.55,
+  pets: 0.6,
+  city: 0.7,
+  party: 0.85,
+  sport: 0.6,
+  family: 0.7,
+}
+
+/** A face or a body can be held in one spot; a view or a plate has no such middle. */
+const LIVING: ReadonlySet<string> = new Set([
+  'person',
+  'people',
+  'friends',
+  'couple',
+  'child',
+  'baby',
+  'selfie',
+  'bride',
+  'dog',
+  'cat',
+  'horse',
+  'bird',
+])
+
+const deviation = (xs: readonly number[]): number => {
+  const m = mean(xs)
+  return Math.sqrt(mean(xs.map((x) => (x - m) ** 2)))
+}
+
+const IDEAS: Readonly<Record<ConceptId, Idea>> = {
+  // What happened, in the order it happens: a few chapters, each entered on a wider picture.
+  chapters: {
+    fit: (reel) => {
+      if (!reel.occasion) return 0
+      const stages = reel.pictures.flatMap((p) => stageOf(p.read, reel.occasion) ?? [])
+      if (stages.length < reel.pictures.length * 0.7) return 0
+      return clamp(0.35 + 0.35 * reel.sure + 1.1 * Math.min(0.3, deviation(stages)), 0, 1)
+    },
+    shots: (reel, tempo) => {
+      const stage = (p: ReelPicture): number => stageOf(p.read, reel.occasion) ?? 0.5
+      const line = reel.pictures.toSorted((a, b) => stage(a) - stage(b))
+      const n = line.length
+      const chapters = clamp(Math.round(n / 3), 2, 4)
+      // Cut where the most time passes, but never a chapter of one.
+      const gaps = line
+        .slice(1)
+        .map((p, i) => ({ at: i + 1, gap: stage(p) - stage(line[i]!) }))
+        .filter((g) => g.at >= 2 && g.at <= n - 2)
+        .toSorted((a, b) => b.gap - a.gap || a.at - b.at)
+      const cuts: number[] = []
+      for (const g of gaps)
+        if (cuts.length < chapters - 1 && cuts.every((c) => Math.abs(c - g.at) >= 2))
+          cuts.push(g.at)
+      cuts.sort((a, b) => a - b)
+      const parts = [0, ...cuts].map((from, i) => line.slice(from, cuts[i] ?? n))
+      const close = take(parts.at(-1)!, (p) => standing(p.read) + stage(p) - 0.3 * p.read.motion)
+      const target = reel.occasion ? PEAK[reel.occasion] : 0.7
+      const peak = line
+        .filter((p) => p !== close && p !== line[0])
+        .toSorted(
+          (a, b) =>
+            standing(b.read) -
+            Math.abs(stage(b) - target) * 1.5 -
+            (standing(a.read) - Math.abs(stage(a) - target) * 1.5),
+        )[0]
+      const out: ConceptShot[] = []
+      let prev: ReelPicture | undefined
+      parts.forEach((part, c) => {
+        const pool = [...part]
+        const lead = pool.length
+          ? take(pool, (p) => (p === peak ? -9 : 0) + opening(p.read) - 0.5 * SIZE[p.read.shot])
+          : undefined
+        const rest = chained(pool, lead ?? prev)
+        for (const [i, p] of [...(lead ? [lead] : []), ...rest].entries()) {
+          out.push({
+            assetId: p.assetId,
+            part: !out.length ? 'open' : p === peak ? 'peak' : 'build',
+            weight:
+              p === peak ? 2.1 : !out.length ? 1.5 : i === 0 ? 1.25 : 0.72 - 0.12 * tempo * (i % 2),
+            ...(i === 0 && c > 0 ? { turn: true } : {}),
+          })
+          prev = p
+        }
+      })
+      out.push({ assetId: close.assetId, part: 'close', weight: 1.9 })
+      return out
+    },
+  },
+  // One day: the light goes down picture by picture and the shots get longer with it.
+  daylight: {
+    fit: (reel) => {
+      const t = reel.pictures.map((p) => dayTime(p.read))
+      const early = t.filter((x) => x < 0.35).length
+      const golden = t.filter((x) => x >= 0.5 && x < 0.85).length
+      const late = t.filter((x) => x >= 0.85).length
+      if (early < 2 || golden + late < 2) return 0
+      const kinds = Number(early > 0) + Number(golden > 0) + Number(late > 0)
+      return clamp(0.25 + 1.1 * deviation(t) + (kinds === 3 ? 0.15 : 0), 0, 0.95)
+    },
+    shots: (reel) => {
+      const line = reel.pictures.toSorted((a, b) => dayTime(a.read) - dayTime(b.read))
+      const n = line.length
+      return line.map((p, i) => {
+        const before = line[i - 1]
+        const turned = !!before && dayTime(p.read) - dayTime(before.read) >= 0.25
+        return {
+          assetId: p.assetId,
+          part: i === 0 ? 'open' : i === n - 1 ? 'close' : turned ? 'peak' : 'build',
+          weight: i === 0 ? 1.2 : 0.7 + (0.9 * i) / (n - 1) + (i === n - 1 ? 0.5 : 0),
+          ...(turned ? { turn: true } : {}),
+        }
+      })
+    },
+  },
+  // Colour leads: one shade hands over to the next, on an even beat.
+  colours: {
+    fit: (reel) => {
+      const hues = reel.pictures.flatMap((p) => signature(p.read) ?? [])
+      if (hues.length < reel.pictures.length * 0.75) return 0
+      const strong = mean(hues.map((h) => h.weight))
+      const wheel = new Set(hues.map((h) => Math.floor(h.h / 45))).size
+      return clamp(0.05 + 1.3 * strong + 0.09 * wheel, 0, 0.9)
+    },
+    shots: (reel, tempo, turn) => {
+      const hue = (p: ReelPicture): number => signature(p.read)?.h ?? 0
+      const wheel = reel.pictures.toSorted((a, b) => hue(a) - hue(b))
+      const n = wheel.length
+      // Begin after the widest gap, so the colours never jump.
+      const at = wheel
+        .map((p, i) => ({ i, gap: hueGap(hue(p), hue(wheel[(i + n - 1) % n]!)) }))
+        .toSorted((a, b) => b.gap - a.gap)[0]!.i
+      const line = [...wheel.slice(at), ...wheel.slice(0, at)]
+      if (turn % 2) line.reverse()
+      return line.map((p, i) => ({
+        assetId: p.assetId,
+        part: i === 0 ? 'open' : i === n - 1 ? 'close' : 'build',
+        weight: i === 0 ? 1.4 : i === n - 1 ? 2.2 : tempo < -0.3 ? 1 : i % 4 === 3 ? 1.5 : 0.85,
+      }))
+    },
+  },
+  // From the whole place to the smallest thing in it, faster and faster, then back out.
+  closer: {
+    fit: (reel) => {
+      const n = reel.pictures.length
+      const wide = reel.pictures.filter((p) => p.read.shot === 'wide').length
+      const near = reel.pictures.filter((p) => SIZE[p.read.shot] >= 2).length
+      if (wide < 2 || near < 2) return 0
+      return clamp(0.4 + 1.2 * Math.min(0.35, wide / n, near / n), 0, 0.85)
+    },
+    shots: (reel) => {
+      const pool = [...reel.pictures]
+      const out = take(pool, (p) => (p.read.shot === 'wide' ? 2 : 0) + standing(p.read))
+      const line = [0, 1, 2, 3].reduce<ReelPicture[]>(
+        (done, size) => [
+          ...done,
+          ...chained(
+            pool.filter((p) => SIZE[p.read.shot] === size),
+            done.at(-1),
+          ),
+        ],
+        [],
+      )
+      const n = line.length
+      return [
+        ...line.map((p, i): ConceptShot => ({
+          assetId: p.assetId,
+          part: i === 0 ? 'open' : i === n - 1 ? 'peak' : 'build',
+          weight: 1.7 - (1.2 * i) / Math.max(1, n - 1),
+        })),
+        { assetId: out.assetId, part: 'close', weight: 3, turn: true },
+      ]
+    },
+  },
+  // The subject stays in one spot while everything around it changes.
+  match: {
+    fit: (reel) => {
+      const boxed = reel.pictures.filter((p) => canPin(p.read))
+      const share = boxed.length / reel.pictures.length
+      const alive = boxed.filter((p) => LIVING.has(p.read.subjects[0] ?? '')).length
+      if (share < 0.6 || alive / reel.pictures.length < 0.6) return 0
+      return clamp(0.2 + (0.6 * alive) / reel.pictures.length, 0, 0.8)
+    },
+    shots: (reel) => {
+      const pinned = reel.pictures.filter((p) => canPin(p.read))
+      const others = reel.pictures.filter((p) => !canPin(p.read))
+      const close = take(pinned, (p) => standing(p.read))
+      const line = [...chained(others), ...chained(pinned, others.at(-1))]
+      return [
+        ...line.map((p, i): ConceptShot => ({
+          assetId: p.assetId,
+          part: i === 0 ? 'open' : 'build',
+          weight: i === 0 ? 1.5 : [0.8, 0.8, 1.2][i % 3]!,
+        })),
+        { assetId: close.assetId, part: 'close', weight: 2.6 },
+      ]
+    },
+  },
+  // A long breath, then three quick ones: the still pictures hold, the loud ones burst.
+  pulse: {
+    fit: (reel) => {
+      const loud = deviation(reel.pictures.map((p) => loudness(p.read)))
+      return clamp(0.35 + 1.4 * loud, 0, 0.8)
+    },
+    shots: (reel, tempo) => {
+      const pool = reel.pictures.toSorted((a, b) => loudness(a.read) - loudness(b.read))
+      const n = pool.length
+      const holds = Math.max(2, Math.round(n / (tempo > 0.3 ? 5 : 4)))
+      const calm = pool.slice(0, holds)
+      const loud = pool.slice(holds)
+      const first = take(calm, (p) => opening(p.read))
+      const out: ConceptShot[] = [{ assetId: first.assetId, part: 'open', weight: 2 }]
+      let prev = first
+      const bursts = calm.length
+      for (let b = 0; b < bursts; b++) {
+        const size = Math.ceil(loud.length / (bursts - b))
+        for (let k = 0; k < size; k++) {
+          prev = take(loud, (p) => rhyme(prev, p))
+          out.push({
+            assetId: prev.assetId,
+            part: b === bursts - 1 ? 'peak' : 'build',
+            weight: 0.6,
+          })
+        }
+        const hold = take(calm, (p) => rhyme(prev, p) + (b === bursts - 1 ? standing(p.read) : 0))
+        prev = hold
+        out.push({
+          assetId: hold.assetId,
+          part: b === bursts - 1 ? 'close' : 'build',
+          weight: b === bursts - 1 ? 2.4 : 2,
+          turn: true,
+        })
+      }
+      return out
+    },
+  },
+}
+
+/** The ideas that go with an edit style. */
+const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
+  energetic: ['match', 'pulse', 'colours'],
+  hype: ['match', 'pulse'],
+  beatdrop: ['pulse', 'match'],
+  cinematic: ['daylight', 'chapters', 'closer'],
+  travel: ['chapters', 'closer', 'daylight'],
+  aesthetic: ['colours', 'closer'],
+  chill: ['daylight', 'colours'],
+  minimal: ['closer', 'colours'],
+  vlog: ['chapters'],
+  story: ['chapters'],
+  retro: ['chapters', 'colours'],
+}
+
+/** The least an idea has to suit the pictures to be tried on them. */
+const FIT_MIN = 0.34
+
+/** Every idea that suits these pictures, best first: "Try another" goes down this list. */
+export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
+  const mood = moodOfReel(reel, o.words)
+  const tempo = tempoOf(o.style, mood)
+  return CONCEPT_IDS.flatMap((id) => {
+    const fit = IDEAS[id].fit(reel)
+    if (fit < FIT_MIN) return []
+    const asked = o.words && IDEA_WORDS[id].test(o.words) ? 0.5 : 0
+    const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
+    // Sets that suit two ideas equally do not always get the same one.
+    const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
+    const shots = spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel)
+    return [
+      {
+        concept: { id, fit, shots, ...(mood ? { mood } : {}) },
+        score: fit + asked + suits + chance,
+      },
+    ]
+  })
+    .toSorted((a, b) => b.score - a.score)
+    .map((c) => c.concept)
+}
+
+export const makeConcept = (reel: ReelRead, o: ConceptRequest): Concept | undefined =>
+  makeConcepts(reel, o)[0]
+
+/* ------------------------------------------------------------------ colour */
+
+/** What the light of a picture should end up as: brightness to aim for. */
+const AIM: Readonly<Record<PictureRead['light'], number>> = {
+  day: 0.52,
+  overcast: 0.5,
+  golden: 0.44,
+  indoor: 0.46,
+  flash: 0.42,
+  night: 0.28,
+}
+
+/** What each mood does to the colours, on top of evening them out. */
+const TONE: Readonly<Record<PictureMood, Partial<Adjustments>>> = {
+  calm: { contrast: -4, saturation: -4 },
+  joyful: { vibrance: 12, brightness: 3 },
+  romantic: { temperature: 7, contrast: -5, highlights: -6 },
+  energetic: { contrast: 9, vibrance: 12 },
+  dreamy: { contrast: -9, shadows: 10, saturation: -5 },
+  moody: { contrast: 10, highlights: -14, saturation: -8 },
+  cosy: { temperature: 9, highlights: -8 },
+  adventurous: { contrast: 7, vibrance: 9 },
+  playful: { vibrance: 12, shadows: 6 },
+  elegant: { contrast: 6, saturation: -9 },
+  nostalgic: { temperature: 9, saturation: -13, shadows: 8 },
+}
+
+/**
+ * The grade of one picture: its own light first (a dark one lifted, a night left dark), then
+ * its warmth brought to the others in the same light, then the tone of the reel.
+ */
+export function gradeFor(
+  read: PictureRead,
+  reel: ReelRead,
+  mood: PictureMood | undefined,
+  strength: number,
+): Partial<Adjustments> {
+  const peers = reel.pictures.filter((p) => p.read.light === read.light)
+  const warmth = mean(peers.map((p) => p.read.warmth))
+  const off = AIM[read.light] - read.brightness
+  const lit: Partial<Adjustments> = {
+    exposure: clamp(off * 55, -10, 16),
+    temperature: clamp((warmth - read.warmth) * 30, -9, 9) + (read.light === 'golden' ? 5 : 0),
+    contrast: clamp((0.5 - read.contrast) * 24, -4, 9),
+    vibrance: read.colour < 0.35 ? (0.35 - read.colour) * 40 : 0,
+    ...(read.light === 'night' ? { shadows: -5, highlights: -9 } : {}),
+    ...(read.light === 'flash' ? { highlights: -12 } : {}),
+  }
+  const tone = mood ? TONE[mood] : {}
+  const out: Partial<Adjustments> = {}
+  for (const k of new Set([...Object.keys(lit), ...Object.keys(tone)]) as Set<keyof Adjustments>) {
+    const v = Math.round(((lit[k] ?? 0) + (tone[k] ?? 0)) * strength)
+    if (v) out[k] = v
+  }
+  return out
+}
+
+/* ------------------------------------------------------------------ movement */
+
+/** A subject that can be held in one spot: a clear one that does not fill the picture. */
+const canPin = (r: PictureRead): boolean =>
+  !!r.subject && r.subject.w * r.subject.h >= 0.02 && r.subject.w <= 0.8 && r.subject.h <= 0.92
+
+/** The part of the canvas height a held subject takes, and where its middle is. */
+const PIN = { size: 0.5, y: 0.5 } as const
+const PIN_ZOOM = 1.7
+
+/** A still framing that puts the subject on the pinned spot, as far as the picture reaches. */
+export function pinned(
+  subject: NonNullable<PictureRead['subject']>,
+  width?: number,
+  height?: number,
+): { scale: number; x: number; y: number } {
+  const { w, h } = coverSize(width, height)
+  const wanted = Math.min((PIN.size * 1920) / (subject.h * h), (0.86 * 1080) / (subject.w * w))
+  const scale = clamp(wanted, 1, PIN_ZOOM)
+  const slackX = Math.max(0, (w * scale - 1080) / 2)
+  const slackY = Math.max(0, (h * scale - 1920) / 2)
+  const dx = -(subject.x + subject.w / 2 - 0.5) * w * scale
+  const dy = (PIN.y - 0.5) * 1920 - (subject.y + subject.h / 2 - 0.5) * h * scale
+  return {
+    scale: Math.round(scale * 1000) / 1000,
+    x: Math.round(540 + clamp(dx, -slackX, slackX)),
+    y: Math.round(960 + clamp(dy, -slackY, slackY)),
+  }
+}
+
+/** The move that belongs to the picture itself: along a view, up a tower, in on a face. */
+const ownMove = (r: PictureRead, a: Asset | undefined): PhotoMove => {
+  const size = coverSize(a?.width, a?.height)
+  const roomX = size.w > 1080 * 1.2
+  if (r.shot === 'wide' && roomX) return r.facing ?? 'right'
+  if (r.lines === 'upright' && size.h > 1920 * 1.1) return 'up'
+  if (r.shot === 'detail') return 'out'
+  return 'in'
+}
+
+function moveOf(
+  concept: Concept,
+  i: number,
+  read: PictureRead,
+  asset: Asset | undefined,
+  each: Us,
+  before: readonly PhotoMove[],
+): PhotoMove {
+  const shot = concept.shots[i]!
+  const own = ownMove(read, asset)
+  const prev = before.at(-1)
+  if (each * shot.weight < 0.55 * SEC) return 'still'
+  switch (concept.id) {
+    case 'closer':
+      return shot.part === 'close' ? 'out' : 'in'
+    case 'colours':
+      return shot.part === 'close' ? own : 'still'
+    case 'match':
+      return shot.part === 'close' ? 'in' : 'still'
+    case 'pulse':
+      return shot.weight >= 1.5 ? own : 'still'
+    case 'daylight':
+      // The camera turns one way, like the sun.
+      return own === 'left' ? 'right' : own === 'out' ? 'in' : own
+    case 'chapters':
+      if (shot.part === 'open' || shot.part === 'peak' || shot.turn) return own
+      if (shot.part === 'close') return prev === 'out' ? 'in' : 'out'
+      // Inside a chapter every other shot stands still.
+      return prev === 'still' ? own : 'still'
+  }
+}
+
+/** What each idea may be told with (reel/techniques.ts): nothing that works against it. */
+const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
+  chapters: ['prints', 'depth', 'word-behind', 'poster-title'],
+  daylight: ['depth', 'word-behind', 'poster-title'],
+  colours: ['prints', 'match', 'poster-title'],
+  closer: ['closer', 'stand-out', 'word-behind', 'poster-title'],
+  match: ['match', 'whip', 'poster-title'],
+  pulse: ['stand-out', 'whip', 'prints', 'word-behind', 'poster-title'],
+}
+
+/* ------------------------------------------------------------------ onto the plan */
+
+/** Styles that keep hard cuts throughout. */
+const HARD: ReadonlySet<EditStyleId> = new Set(['energetic', 'hype', 'beatdrop', 'minimal'])
+
+/**
+ * The plan with the idea in it: the moments in its order, with their length, movement, colour
+ * and cut. Undefined when the plan is not one shot per picture (a recording cut into parts):
+ * those follow their own story.
+ */
+export function applyConcept(
+  plan: AutoEditPlan,
+  concept: Concept,
+  reel: ReelRead,
+  assets: Readonly<Record<string, Asset>>,
+): AutoEditPlan | undefined {
+  const creative = plan.creative
+  const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
+  if (!creative || byAsset.size !== plan.moments.length) return undefined
+  if (byAsset.size !== concept.shots.length || !concept.shots.every((s) => byAsset.has(s.assetId)))
+    return undefined
+  const target = creative.target ?? 30 * SEC
+  const each = target / concept.shots.reduce((n, s) => n + s.weight, 0)
+  const tempo = tempoOf(creative.style, concept.mood)
+  const natural = creative.style === 'natural'
+  const reads = new Map(reel.pictures.map((p) => [p.assetId, p.read]))
+  const moves: PhotoMove[] = []
+  const soft = !HARD.has(creative.style) && tempo < 0.5
+  const moments = concept.shots.map((shot, i): AutoEditMoment => {
+    const read = reads.get(shot.assetId)!
+    const asset = assets[shot.assetId]
+    const length = each * shot.weight
+    const wanted = moveOf(concept, i, read, asset, each, moves)
+    // The same move twice running is a habit, unless going closer is the whole idea.
+    const zoomed = moves.findLast((m) => m === 'in' || m === 'out')
+    const move =
+      concept.id === 'closer'
+        ? wanted
+        : wanted === moves.at(-1)
+          ? 'still'
+          : wanted === 'in' && zoomed === 'in' && shot.part === 'build'
+            ? 'out'
+            : wanted
+    moves.push(move)
+    const before = concept.shots[i - 1]
+    // A dissolve says that time has passed; anywhere else the cut is hard.
+    const dissolve =
+      soft && shot.turn && before && length >= 0.9 * SEC && each * before.weight >= 0.5 * SEC
+    const direction: ShotDirection = {
+      move,
+      grade: gradeFor(read, reel, concept.mood, natural ? 0.6 : 1),
+      ...(concept.id === 'match' && read.subject && canPin(read)
+        ? { frame: pinned(read.subject, asset?.width, asset?.height) }
+        : {}),
+      ...(dissolve ? { dissolve: Math.min(500_000, Math.round(length * 0.3)) } : {}),
+    }
+    return {
+      ...byAsset.get(shot.assetId)!,
+      role: i === 0 ? 'hook' : i === concept.shots.length - 1 ? 'payoff' : 'value',
+      direction,
+    }
+  })
+  const { montage: _montage, wrapOpening: _wrap, revealAt: _reveal, ...rest } = creative
+  const peak = concept.shots.findIndex((s) => s.part === 'peak')
+  return {
+    ...plan,
+    moments,
+    creative: {
+      ...rest,
+      techniques: TOLD_WITH[concept.id],
+      template: { slots: concept.shots.map((s) => ({ duration: Math.round(each * s.weight) })) },
+      ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
+    },
+  }
+}

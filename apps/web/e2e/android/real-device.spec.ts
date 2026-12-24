@@ -372,8 +372,8 @@ test.describe('real Android device', () => {
     await tab.send('Input.insertText', { text: E2E_PAIR_CODE })
     // Functions run in the page: they can't close over Node-side helpers.
     await tab.waitFor('home', () => {
-      // Home's quiet "Blank project" button keeps the accessible name "New project".
-      const button = document.querySelector('button[aria-label="New project"]')
+      // Home's quiet "From scratch" button has "new project" in its accessible name.
+      const button = document.querySelector('button[aria-label*="new project"]')
       button?.setAttribute('data-rf-test', 'new-project')
       return !!button
     })

@@ -1,12 +1,5 @@
-import type { Job } from '@reelforge/core'
-import {
-  ArrowUpRight,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  CloudOff,
-  TriangleAlert,
-} from 'lucide-react'
+import { isUntouched, type Job } from '@reelforge/core'
+import { Check, ChevronDown, ChevronLeft, CloudOff, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { isActiveJob, useJobs } from '@/api/queries.ts'
@@ -74,7 +67,8 @@ function ModeSwitch() {
         editorStore.getState().setActiveTool(null)
         setEditorMode(m)
       }}
-      className="w-24 shrink-0 sm:w-28"
+      plain
+      className="shrink-0"
     />
   )
 }
@@ -132,10 +126,7 @@ function SyncBadge() {
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
         ))}
       {saving && room && (
-        <span
-          aria-hidden
-          className="size-1.5 rounded-full bg-accent-line max-[360px]:hidden sm:hidden"
-        />
+        <span aria-hidden className="size-1.5 rounded-full bg-fg max-[360px]:hidden sm:hidden" />
       )}
       {fresh && room && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
       <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
@@ -235,12 +226,14 @@ export function TopBar() {
     setExportOpen(true)
   }
   const phone = useIsPhone()
+  const ai = useEditorMode() === 'ai'
+  const ready = useEditor((x) => !!x.project && (ai ? !isUntouched(x.project) : true))
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 [@media(min-width:640px)_and_(min-height:541px)]:border-b [@media(min-width:640px)_and_(min-height:541px)]:border-line [@media(min-width:640px)_and_(min-height:541px)]:bg-surface lg:h-14 lg:pr-4">
+    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 text-fg lg:h-14 lg:pr-4">
       <IconButton
-        label="Back to projects"
+        label="Back to your reels"
         icon={<ChevronLeft size={24} strokeWidth={1.75} />}
         onClick={() => {
           // Leave immediately; the session keeps flushing in the background.
@@ -249,7 +242,7 @@ export function TopBar() {
         }}
       />
       <ModeSwitch />
-      <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:justify-end max-sm:overflow-hidden sm:ml-2 sm:border-l sm:border-line sm:pl-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:justify-end max-sm:overflow-hidden sm:ml-3">
         <span className="contents max-sm:hidden">
           <ProjectName />
         </span>
@@ -274,10 +267,13 @@ export function TopBar() {
         onClick={openExport}
         data-testid="export-open"
         // Extend the hit area vertically without encroaching on Preview options.
-        className="pressable relative ml-1 inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent px-2 min-[360px]:px-3 text-small font-semibold text-accent-fg before:absolute before:-inset-y-1 before:inset-x-0 sm:px-4 before:content-[''] hover:bg-accent-hover"
+        className={cn(
+          "pressable relative ml-1 inline-flex h-9 shrink-0 items-center rounded-md px-3 text-small font-semibold before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] sm:px-4",
+          // Solid once there is an edit to export; before that the solid button is the edit itself.
+          ready ? 'bg-accent text-accent-fg hover:bg-accent-hover' : 'text-fg hover:bg-surface-2',
+        )}
       >
         Export
-        <ArrowUpRight size={16} aria-hidden className="max-sm:hidden" />
       </button>
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
     </header>

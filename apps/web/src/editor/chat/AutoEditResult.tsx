@@ -23,7 +23,7 @@ import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useEditorMode } from '../mode.ts'
 import { openReelChat } from './chat.ts'
-import { selectedPreset, trendSource } from '../panels/ai/autoedit/creative.ts'
+import { activeConcept, selectedPreset, trendSource } from '../panels/ai/autoedit/creative.ts'
 import { RemixButton } from './Remix.tsx'
 import { RemakeSheet } from './RemakeSheet.tsx'
 
@@ -112,6 +112,8 @@ export function AutoEditFollowUps({ compact = false }: { compact?: boolean }) {
 /** The format Auto edit followed, e.g. "Instagram · Year in review". */
 const formatOf = (session: AutoEditSession): string | undefined => {
   const choices = session.result.creativeChoices
+  const concept = choices && activeConcept(choices)
+  if (concept) return choices.ideas.find((i) => i.id === concept.id)?.name
   const preset = choices && selectedPreset(choices)
   const source = trendSource(preset)
   if (!source || !preset) return undefined

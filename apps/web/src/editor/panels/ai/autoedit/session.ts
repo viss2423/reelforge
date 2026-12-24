@@ -12,6 +12,7 @@ import {
   varietyReport,
   type Asset,
   type Project,
+  type TrendRecipe,
 } from '@reelforge/core'
 import { useEffect } from 'react'
 import { useStore } from 'zustand'
@@ -19,6 +20,7 @@ import { createStore } from 'zustand/vanilla'
 import { api } from '@/api/index.ts'
 import { usePacks, useSystem } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
+import { cutOutSubjects } from './cutouts.ts'
 import { sleep } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import {
@@ -47,7 +49,7 @@ import {
   type TargetSeconds,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
-import { nextIdea, shapeVariant, withReference } from './creative.ts'
+import { nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
 import { httpMusic, httpTrends, type MusicTrack } from './ports.ts'
 import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
@@ -56,7 +58,7 @@ import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './s
 export interface AutoEditSession {
   projectId: string
   result: AutoEditResult
-  previousCombination?: { templateRef: string; ideaId: string }
+  previousCombination?: { templateRef: string; ideaId: string; preserveOrder?: boolean }
   active: number
 }
 
@@ -96,7 +98,13 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
 
 /** Rebuild from the original take, keeping the current song, beat analysis and seed. */
 export function remixAutoEdit(
-  change: { templateRef?: string; ideaId?: string; reference?: AutoEditOptions['reference'] },
+  change: {
+    templateRef?: string
+    ideaId?: string
+    reference?: AutoEditOptions['reference']
+    recipe?: TrendRecipe
+    preserveOrder?: boolean
+  },
   store: EditorStoreApi = editorStore,
   another = false,
 ): boolean {
@@ -111,8 +119,12 @@ export function remixAutoEdit(
     history.undoLabel !== AUTO_EDIT_LABEL
   )
     return false
-  const { reference, ...selection } = change
-  const choices = { ...withReference(before, reference), ...selection }
+  const { reference, recipe, ...selection } = change
+  const shots = s.result.variants[s.active]?.plan.moments.length ?? 0
+  const choices = {
+    ...withRecipe(withReference(before, reference), recipe, shots),
+    ...selection,
+  }
   if (
     !choices.ideas.some((i) => i.id === choices.ideaId) ||
     (choices.templateRef !== 'none' &&
@@ -141,7 +153,11 @@ export function remixAutoEdit(
     session: {
       ...s,
       result,
-      previousCombination: { templateRef: before.templateRef, ideaId: before.ideaId },
+      previousCombination: {
+        templateRef: before.templateRef,
+        ideaId: before.ideaId,
+        preserveOrder: before.preserveOrder ?? false,
+      },
     },
   })
   return true
@@ -338,6 +354,7 @@ export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (asset
 
 export const autoEditDeps: AutoEditDeps = {
   sampleFilmstrips,
+  cutOut: cutOutSubjects,
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,

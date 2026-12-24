@@ -1,0 +1,146 @@
+/** Auto edit starts from what the pictures show, when the host has looked at them. */
+import {
+  createProject,
+  insertMediaClip,
+  mainTrack,
+  mainTrackLayout,
+  READ_VERSION,
+  sec,
+  type Asset,
+  type PictureRead,
+} from '@reelforge/core'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { AutoEditDeps, AutoEditOptions } from '@/editor/panels/ai/autoedit/flow.ts'
+import { autoEditSessions, startAutoEdit, tryAnother } from '@/editor/panels/ai/autoedit/session.ts'
+import type { JobApi } from '@/editor/panels/ai/jobs.ts'
+import { createAiTasks, type AiTasks } from '@/editor/panels/ai/tasks.ts'
+import { createEditorStore, type EditorStoreApi } from '@/state/editorStore.ts'
+import { makeAsset } from '../../fixtures.ts'
+import { packsFixture } from './helpers.ts'
+
+vi.mock('@/components/Toast.tsx', () => ({
+  toast: Object.assign(vi.fn<(m: string) => void>(), { error: vi.fn<(t: string) => void>() }),
+}))
+
+/** Pictures of a hike, given in the wrong order. */
+const read = (i: number): PictureRead => ({
+  v: READ_VERSION,
+  seen: true,
+  palette: [{ hex: i % 2 ? '#406080' : '#608040', share: 1 }],
+  warmth: 0,
+  contrast: 0.5,
+  brightness: 0.4 + i * 0.03,
+  colour: 0.4,
+  light: 'day',
+  shot: i % 3 ? 'medium' : 'wide',
+  motion: i % 2 ? 0.8 : 0,
+  moods: { adventurous: 0.8 },
+  subjects: ['mountains'],
+  occasions: { hike: 0.95 },
+  stages: { hike: [0.9, 0.1, 0.7, 0.2, 0.98, 0.45, 0][i]! },
+  quality: 0.6,
+})
+const photo = (i: number, r?: PictureRead): Asset =>
+  makeAsset({ id: `p${i}`, kind: 'image', hasAudio: false, ...(r ? { read: r } : {}) })
+const every = Array.from({ length: 7 }, (_, i) => photo(i, read(i)))
+
+const jobs = {
+  api: {
+    createJob: vi.fn<JobApi['createJob']>(async () => Promise.reject(new Error('no host'))),
+    job: vi.fn<JobApi['job']>(),
+    cancelJob: vi.fn<JobApi['cancelJob']>(async () => undefined),
+  },
+  events: { on: () => () => undefined },
+  pollMs: 60_000,
+}
+const suggest = vi.fn<NonNullable<AutoEditDeps['music']>['suggest']>(async () => [])
+const deps: AutoEditDeps = {
+  music: { suggest, import: async () => Promise.reject(new Error('none')) },
+}
+
+let store: EditorStoreApi
+let tasks: AiTasks
+const open = (assets: Asset[]) => {
+  autoEditSessions.setState({ session: null })
+  suggest.mockClear()
+  const p = createProject({ name: 'Hike' })
+  for (const a of assets)
+    insertMediaClip(p, { trackId: mainTrack(p).id, asset: a, duration: sec(2) })
+  store = createEditorStore()
+  store.getState().load(p, assets)
+  tasks = createAiTasks({ store, jobs })
+}
+beforeEach(() => open(every))
+
+const edit = async (o: Partial<AutoEditOptions> = {}) => {
+  startAutoEdit(
+    { target: 10, vibe: 'natural', language: 'en', llm: false, packs: packsFixture(), ...o },
+    deps,
+    tasks,
+  )
+  await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull(), 6_000)
+}
+const choices = () => autoEditSessions.getState().session!.result.creativeChoices!
+const layout = () => mainTrackLayout(store.getState().project!)
+const order = () => layout().map((e) => e.clip.assetId)
+
+it('tells what happened, with every photo and the exact length', async () => {
+  await edit()
+  expect(choices().ideaId).toBe('chapters')
+  expect(order().toSorted()).toEqual(every.map((a) => a.id))
+  expect(layout().at(-1)!.end).toBe(sec(10))
+  // From the start of the trail to the evening.
+  expect(['p6', 'p1', 'p3']).toContain(order()[0])
+  expect(['p0', 'p4']).toContain(order().at(-1))
+  // Music for the mood of the pictures.
+  expect(suggest.mock.calls[0]![0].mood).toBe('inspiring')
+})
+
+it('has another idea for the same photos on "Try another", as one step', async () => {
+  await edit()
+  const seen = new Set([choices().ideaId])
+  const first = order().join()
+  expect(tryAnother(store)).toBe(true)
+  seen.add(choices().ideaId)
+  expect(seen.size).toBe(2)
+  expect(order().join()).not.toBe(first)
+  expect(order().toSorted()).toEqual(every.map((a) => a.id))
+  expect(layout().at(-1)!.end).toBe(sec(10))
+  store.getState().undo()
+  expect(order()).toEqual(every.map((a) => a.id))
+})
+
+it('keeps to a format or an order the person chose', async () => {
+  await edit({ topic: 'our hike, in order' })
+  expect(choices().concepts).toBeUndefined()
+  open(every)
+  await edit({ words: 'make a reel but keep the order' })
+  expect(choices().concepts).toBeUndefined()
+  open(every)
+  await edit({ trendHook: 'the view though' })
+  expect(choices().concepts).toBeUndefined()
+})
+
+it('puts what the person says before what the pictures suggest', async () => {
+  await edit({ words: 'make a wild reel of these' })
+  expect(choices().concepts![0]!.mood).toBe('energetic')
+  expect(suggest.mock.calls[0]![0].mood).toBe('energetic')
+  // Their words set the mood; they are not a title.
+  const texts = store.getState().project!.tracks.filter((t) => t.kind === 'text')
+  expect(texts.flatMap((t) => t.clips)).toEqual([])
+})
+
+it('waits a moment for the last pictures the host is looking at', async () => {
+  open(every.map((a, i) => (i === 6 ? photo(6) : a)))
+  const done = edit()
+  setTimeout(() => store.getState().upsertAsset(every[6]!), 300)
+  await done
+  expect(choices().ideaId).toBe('chapters')
+})
+
+it('works as before when the host cannot see pictures', async () => {
+  open(every.map((a, i) => photo(i, { ...a.read!, seen: false })))
+  await edit()
+  expect(choices().concepts).toBeUndefined()
+  expect(order().toSorted()).toEqual(every.map((a) => a.id))
+})

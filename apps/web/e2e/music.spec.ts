@@ -490,7 +490,7 @@ test.describe('trending sounds', () => {
       )
       .toBe(true)
     await page.getByTestId('export-open').click()
-    await expect(page.getByTestId('export-music-hint')).toContainText('Music on the timeline')
+    await expect(page.getByTestId('export-music-hint')).toContainText('The song in this reel')
   })
 
   test('preview and match cuts without muting timeline music', async ({ page }) => {
@@ -530,7 +530,7 @@ test.describe('trending sounds', () => {
       .getByRole('button', { name: /^Export$/ })
       .first()
       .click()
-    await expect(page.getByTestId('export-music-hint')).toContainText('Music on the timeline')
+    await expect(page.getByTestId('export-music-hint')).toContainText('The song in this reel')
     await page.getByTestId('export-start').click()
     await expect.poll(() => mock.jobs.length).toBe(1)
     expect(mock.jobs[0]).toMatchObject({ kind: 'export', payload: { settings: { music: 'keep' } } })
@@ -590,6 +590,6 @@ test.describe('trending sounds', () => {
       .getByRole('button', { name: /^Export$/ })
       .first()
       .click()
-    await expect(page.getByTestId('export-music-hint')).toContainText('add the sound in Instagram')
+    await expect(page.getByTestId('export-music-hint')).toContainText('Add the sound in Instagram')
   })
 })

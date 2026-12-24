@@ -74,6 +74,7 @@ describe('bootstrap manifest of the neural models', () => {
       'models/beats/beat_this_mel_filterbank.bin',
       'models/objects/dfine_s_coco.onnx',
       'models/scene/tinyclip-int8.onnx',
+      'models/picture/siglip2-base-int8.onnx',
       'models/saliency/u2netp.onnx',
       'models/shots/transnetv2.onnx',
       'models/denoise/DeepFilterNet3_onnx.tar.gz',

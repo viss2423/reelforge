@@ -273,6 +273,14 @@ describe('main track', () => {
     const only = (type: string, name: string) => filtersNamed(transitionGraph(type), name)
     expect(only('whip', 'gblur')[0]!.options.enable).toBe(enable)
     expect(only('whip', 'sendcmd')).toHaveLength(1)
+    for (const [type, slide] of [
+      ['whipright', 'slideright'],
+      ['whipup', 'slideup'],
+      ['whipdown', 'slidedown'],
+    ] as const) {
+      expect(only(type, 'gblur')[0]!.options.enable).toBe(enable)
+      expect(only(type, 'xfade')[0]!.options.transition).toBe(slide)
+    }
     expect(only('flash', 'eq')[0]!.options).toMatchObject({ eval: 'frame', enable })
     expect(only('fadewhite', 'eq')[0]!.options.enable).toBe(enable)
     expect(only('spin', 'perspective')[0]!.options.enable).toBe(enable)
@@ -503,6 +511,49 @@ describe('clip processing', () => {
     )
     expect(names(blur.filterGraph)).toEqual(expect.arrayContaining(['split', 'boxblur', 'overlay']))
     expect(names(blur.filterGraph)).not.toContain('color')
+  })
+
+  it('a layer starts on its own frame, whatever its time rounds to', () => {
+    for (const frame of [1, 2, 7, 97, 241, 257]) {
+      const start = Math.round((frame * 1e6) / 30)
+      const layer = { duration: 500_000, start, fit: 'contain' }
+      const { filterGraph } = compile(
+        project([
+          main([{ duration: 10_000_000 }]),
+          overlay([{ id: 'over', type: 'video', assetId: 'port', ...layer }]),
+        ]),
+      )
+      const at = filtersNamed(filterGraph, 'setpts').flatMap((f) => {
+        const m = /^PTS\+([\d.]+)\/TB$/.exec(f.positional[0] ?? '')
+        return m ? [Math.trunc(Number(m[1]) / (1 / 30))] : []
+      })
+      expect(at).toEqual([frame])
+    }
+  })
+
+  it('a border is drawn inside the picture, in proportion to its size on the canvas', () => {
+    const at = (over: Record<string, unknown>) =>
+      filtersNamed(
+        compile(
+          project([
+            main([
+              {
+                duration: 500_000,
+                fit: 'contain',
+                border: { width: 40, color: '#F7F5F0' },
+                ...over,
+              },
+            ]),
+          ]),
+          ctx({ resolveMatte: () => '/m/matte.mkv' }),
+        ).filterGraph,
+        'drawbox',
+      )
+    expect(at({})).toHaveLength(1)
+    expect(at({ transform: { scale: { value: 0.5 } } })).toHaveLength(1)
+    // Along a cut-out it would be a box in the air.
+    expect(at({ background: { mode: 'remove' } })).toEqual([])
+    expect(at({ border: undefined })).toEqual([])
   })
 
   it('opacity: static alpha LUT; animated alpha driven by sendcmd (no geq)', () => {

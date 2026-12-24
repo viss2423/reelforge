@@ -5,7 +5,7 @@
  * cut or a slide plus filters that run only inside the overlap (`enable`), so they cost nothing
  * for the rest of the reel; xfade's `custom` expressions are ~100× slower. The curves live in
  * ../transitionparams.ts, which the browser preview uses too:
- * - whip      eased slide with a sideways blur;
+ * - whip      eased slide with a blur along its way (left, right, up or down);
  * - flash     cut under a short exposure lift, never a white frame;
  * - fadewhite crossfade through a soft white veil;
  * - glitch    cut with displaced blocks and a colour fringe;
@@ -22,7 +22,9 @@ import {
   glitchSwapPx,
   SPIN_ANGLE,
   WHITE_DIP,
+  WHIPS,
   whipBlur,
+  type WhipTransition,
   ZOOM_CUT,
 } from '../transitionparams.ts'
 import { sampledCommands, sendcmdFilter } from './cmd.ts'
@@ -31,7 +33,10 @@ import { filter } from './escape.ts'
 import { perspectiveFilter, rotateZoomInverse } from './geometry.ts'
 import type { Graph } from './graph.ts'
 
-type BuiltinTransition = Exclude<TransitionType, 'whip' | 'flash' | 'glitch' | 'spin' | 'zoomin'>
+type BuiltinTransition = Exclude<
+  TransitionType,
+  WhipTransition | 'flash' | 'glitch' | 'spin' | 'zoomin'
+>
 
 /** TransitionType → xfade transition name . */
 export const XFADE_TRANSITIONS: Readonly<Record<BuiltinTransition, string>> = {
@@ -64,6 +69,8 @@ export const XFADE_TRANSITIONS: Readonly<Record<BuiltinTransition, string>> = {
 
 type CutTransition = 'flash' | 'glitch' | 'spin' | 'zoomin'
 
+const isWhip = (t: TransitionType): t is WhipTransition => t in WHIPS
+
 const isCut = (t: TransitionType): t is CutTransition =>
   t === 'flash' || t === 'glitch' || t === 'spin' || t === 'zoomin'
 
@@ -88,7 +95,9 @@ export function joinTransition(
   const xfade = (transition: string): string =>
     filter('xfade', { transition, duration: num(d), offset: num(t0) })
 
-  if (type === 'whip') {
+  if (isWhip(type)) {
+    const { slide, vertical } = WHIPS[type]
+    const side = vertical ? h : w
     // Easing: the outgoing frames' timestamps follow the eased progress, so xfade slides by
     // it. The timestamps are rebuilt from the frame count afterwards.
     const tb = 1000 * fps
@@ -101,11 +110,11 @@ export function joinTransition(
     const id = `gblur@${g.label('tr')}`
     const cmds = sampledCommands({
       target: id,
-      command: 'sigma',
+      command: vertical ? 'sigmaV' : 'sigma',
       signal: {
         constant: undefined,
         expr: () => '0',
-        at: (us) => Math.max(0.01, w * whipBlur(Math.min(1, us / (d * 1e6)))),
+        at: (us) => Math.max(0.01, side * whipBlur(Math.min(1, us / (d * 1e6)))),
       },
       fromUs: 0,
       toUs: d * 1e6,
@@ -116,7 +125,7 @@ export function joinTransition(
     return g.add(
       [warped, g.chain(b, [`settb=1/${tb}`])],
       [
-        xfade('slideleft'),
+        xfade(slide),
         `settb=1/${fps}`,
         'setpts=N',
         sendcmdFilter(cmds),

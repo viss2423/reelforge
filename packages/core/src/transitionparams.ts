@@ -80,3 +80,18 @@ export function glitchSwapPx(step: number, i: 0 | 1, w: number, h: number): Glit
   const y = (v: number): number => Math.min(h - bh, evenPx(v * h))
   return [x(x1), y(y1), x(x2), y(y2), bw, bh]
 }
+
+export type WhipTransition = 'whip' | 'whipright' | 'whipup' | 'whipdown'
+
+/** The slide each whip is made of; the picture leaves towards `slide`. */
+export const WHIPS: Readonly<
+  Record<
+    WhipTransition,
+    { slide: 'slideleft' | 'slideright' | 'slideup' | 'slidedown'; vertical: boolean }
+  >
+> = {
+  whip: { slide: 'slideleft', vertical: false },
+  whipright: { slide: 'slideright', vertical: false },
+  whipup: { slide: 'slideup', vertical: true },
+  whipdown: { slide: 'slidedown', vertical: true },
+}

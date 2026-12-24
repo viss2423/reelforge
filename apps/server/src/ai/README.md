@@ -384,6 +384,23 @@ the scene labels travel with the selected moments. Distinct shots in the same
 recording count toward the majority needed to match a template. Ambiguous frames
 can abstain. No scene guesses are inserted into titles or sent to a remote service.
 
+### What a picture shows
+
+`pictureRead.ts` looks at every photo (and the poster of every video) once, in the thumbnails
+job, and stores a `PictureRead` with the asset: palette, light, shot size, moods, subjects, the
+occasion and its moment, quality and a fingerprint. Colour and light are measured; the rest is
+the image half of SigLIP 2 base (Apache-2.0, 95 MB, CPU) against the descriptions in
+`pictureWords.ts`, which ship encoded in `pictureVectors.ts` (`bench/picture-words.ts` writes
+them). For an animal in a wide photo the same model finds the side with the head. Without the
+model only colour and light are stored, and Auto edit works as it did before.
+
+`packages/core/src/reel/concept.ts` turns the reads of a reel into the idea of an edit: order,
+rhythm, movement, cuts and a grade per picture.
+
+A vision-language model (Qwen3.5-4B with its own projector) described the test pictures well,
+but took about a minute per reel on an integrated GPU, put them in an order no better than
+this and wrote generic lines, so it is not used.
+
 In Auto edit the language model ranks clips when there is transcript text or an
 explicit topic. For silent clips without a brief the visual ranker uses measured
 sharpness, exposure, contrast and movement. Copywriting remains independent.

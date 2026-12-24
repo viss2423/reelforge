@@ -3,8 +3,8 @@
  * trending sound to add when posting) and the copywriter's result. Tools that need the
  * local model say so and stay disabled without it; Auto edit still works (heuristic).
  */
-import { spokenLanguage } from '@reelforge/core'
-import { ClipboardCopy, Info, Plus, Shuffle, SlidersHorizontal } from 'lucide-react'
+import { spokenLanguage, type TrendRecipe } from '@reelforge/core'
+import { ClipboardCopy, Info, Plus, Shuffle } from 'lucide-react'
 import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -29,7 +29,7 @@ import { useAiTask } from './tasks.ts'
 import { AutoEditFollowUps } from '../../chat/AutoEditResult.tsx'
 
 /** The last choice, kept while the app is open ("again, but 5 s"). */
-const autoEditChoice = createStore<{ seconds: number; vibe: string }>()(() => ({
+export const autoEditChoice = createStore<{ seconds: number; vibe: string }>()(() => ({
   seconds: 15,
   vibe: VIBES[0]!.id,
 }))
@@ -134,17 +134,38 @@ export function AutoEditRow({ onOptions }: { onOptions: () => void }) {
   return (
     <section aria-label="Auto edit" className="flex gap-2">
       <Button
-        className="shrink-0 rounded-lg! px-3! text-small"
-        icon={<SlidersHorizontal size={16} aria-hidden />}
+        className="shrink-0 px-3.5! text-small"
         aria-label={`Length and style: ${seconds} s, ${vibeById(vibe).label}`}
         onClick={onOptions}
         data-testid="autoedit-options"
       >
         {seconds} s · {vibeById(vibe).label}
       </Button>
-      <StartButton className="flex-1 rounded-lg!" />
+      <StartButton className="flex-1" />
     </section>
   )
+}
+
+/** Starts Auto edit with the chosen length and style, cut to `recipe` when one was picked. */
+export function useStartAutoEdit(): (recipe?: TrendRecipe) => void {
+  const packs = usePacksData()
+  const llm = useLlmInstalled()
+  const cleanVoice = useCleanVoiceInstalled()
+  const language = useEditor((s) => spokenLanguage(s.project))
+  return (recipe) => {
+    // Read at the tap: always what was chosen last.
+    const { seconds, vibe } = autoEditChoice.getState()
+    startAutoEdit({
+      target: seconds,
+      vibe,
+      language,
+      llm: llm === true,
+      // Talking footage gets studio-clean speech when the host has the model.
+      ...(cleanVoice ? { cleanVoice: true } : {}),
+      ...(packs ? { packs } : {}),
+      ...(recipe ? { recipe } : {}),
+    })
+  }
 }
 
 /** Runs Auto edit with the chosen length and style. */
@@ -157,10 +178,7 @@ function StartButton({
   className?: string
   size?: 'md' | 'lg'
 }) {
-  const packs = usePacksData()
-  const llm = useLlmInstalled()
-  const cleanVoice = useCleanVoiceInstalled()
-  const language = useEditor((s) => spokenLanguage(s.project))
+  const start = useStartAutoEdit()
   const running = useAiTask('autoedit')?.status === 'running'
   return (
     <Button
@@ -170,18 +188,8 @@ function StartButton({
       data-autoedit-start
       loading={running}
       onClick={() => {
-        // Read at the tap: always what was chosen last.
-        const { seconds, vibe } = autoEditChoice.getState()
         onStart?.()
-        startAutoEdit({
-          target: seconds,
-          vibe,
-          language,
-          llm: llm === true,
-          // Talking footage gets studio-clean speech when the host has the model.
-          ...(cleanVoice ? { cleanVoice: true } : {}),
-          ...(packs ? { packs } : {}),
-        })
+        start()
       }}
     >
       Edit my reel

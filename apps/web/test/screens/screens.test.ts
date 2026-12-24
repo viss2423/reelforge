@@ -40,16 +40,12 @@ describe('templateLook', () => {
     const look = templateLook(manifest.templates[0]!, packs)
     expect(look.hook).toBe('Snow day!')
     expect(look.style?.fontFamily).toBe('Anton')
-    // Winter palette, with the hook colour glowing over it.
-    expect(look.background).toContain('#16306e')
-    expect(look.background).toContain('#FFE400')
   })
 
-  it('falls back to the name and a stable gradient', () => {
+  it('falls back to the name', () => {
     const a = templateLook(manifest.templates[1]!, packs)
     expect(a.hook).toBe('Plain')
     expect(a.style).toBeUndefined()
-    expect(templateLook(manifest.templates[1]!, packs).background).toBe(a.background)
   })
 })
 

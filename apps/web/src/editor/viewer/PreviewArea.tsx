@@ -45,10 +45,9 @@ export function PreviewArea({
   return (
     <div
       ref={ref}
-      data-theme={fullscreen ? 'dark' : undefined}
+      data-theme="dark"
       className={cn(
-        '@container/stage flex min-h-0 min-w-0 flex-col',
-        fullscreen ? 'bg-black' : 'bg-canvas',
+        '@container/stage flex min-h-0 min-w-0 flex-col bg-black text-fg',
         immersive && 'fixed inset-0 z-[45] pt-safe pr-safe pb-safe pl-safe',
         className,
       )}

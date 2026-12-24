@@ -1,13 +1,23 @@
 import {
   adaptSlots,
+  applyConcept,
   hashSeed,
+  makeConcepts,
+  RECIPE_REF,
+  recipeTemplate,
   type Asset,
   type AutoEditPlan,
+  type Concept,
+  type ConceptId,
+  type ConceptRequest,
+  type ReelRead,
   type TemplatePreset,
+  type TrendRecipe,
 } from '@reelforge/core'
 import { sequence, type Footage } from './visual.ts'
 import { referenceTemplate, type ReferenceTiming } from './reference.ts'
 import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
+import { platformLabel } from '@/lib/trends.ts'
 import type { AutoEditOptions, AutoEditVariant } from './flow.ts'
 
 export function montageOf(t?: TemplatePreset) {
@@ -69,6 +79,28 @@ const ideas = [
   },
 ]
 
+/** Ideas taken from what the pictures show (core's reel/concept.ts). */
+const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: string }>> = {
+  chapters: {
+    name: 'Chapters',
+    description: 'What happened, in the order it happens, with time for the best moment.',
+  },
+  daylight: {
+    name: 'Day to night',
+    description: 'The light goes down picture by picture and the shots get longer.',
+  },
+  colours: { name: 'Colour run', description: 'One colour hands over to the next, on the beat.' },
+  closer: {
+    name: 'Closer',
+    description: 'From the whole place to the smallest detail, then back out.',
+  },
+  match: {
+    name: 'Same spot',
+    description: 'The subject stays in one place while everything around it changes.',
+  },
+  pulse: { name: 'Hold and burst', description: 'Long calm shots, broken by quick ones.' },
+}
+
 const routes = {
   landscape: { cue: 'travel landscape', mood: 'cinematic', label: 'Outdoor scenery' },
   city: { cue: 'travel city', mood: 'upbeat', label: 'City scenes' },
@@ -99,11 +131,15 @@ export interface CreativeChoices {
   shots?: readonly TimedHint[]
   context?: ReturnType<typeof footageRoute>
   frames?: Footage
+  /** What the pictures show, and the ideas that suit them, best first. */
+  reel?: ReelRead
+  concepts?: readonly Concept[]
   sourceOrder?: string[]
   preserveOrder?: boolean
   alternatives?: string[]
-  templates: { ref: string; name: string; preset: TemplatePreset }[]
-  ideas: typeof ideas
+  /** `from`: where a trend was seen and when, for the ones that say so. */
+  templates: { ref: string; name: string; preset: TemplatePreset; from?: string }[]
+  ideas: { id: string; name: string; description: string }[]
   templateRef: string
   ideaId: string
 }
@@ -253,7 +289,8 @@ export function chooseCut(
       : {}),
     preserveOrder:
       !!o.templateRef ||
-      /chronolog|in order|before|after|tutorial|step.by.step/i.test(o.topic ?? ''),
+      /chronolog|in order|before|after|tutorial|step.by.step/i.test(o.topic ?? '') ||
+      /chronolog|\b(in|same|this|my|the) order\b/i.test(o.words ?? ''),
     ...(shots ? { shots } : {}),
     sourceOrder: sources.map((a) => a.id),
     ideas: ideas.filter(
@@ -266,6 +303,29 @@ export function chooseCut(
     ideaId,
   }
 }
+
+/** The best idea for these pictures leads; the trending formats stay a tap away. */
+export function withConcepts(
+  choices: CreativeChoices,
+  reel: ReelRead,
+  request: ConceptRequest,
+): CreativeChoices {
+  if (choices.preserveOrder) return choices
+  const concepts = makeConcepts(reel, request)
+  if (!concepts.length) return choices
+  return {
+    ...choices,
+    reel,
+    concepts,
+    ideas: [...concepts.map(({ id }) => ({ id, ...conceptIdeas[id] })), ...choices.ideas],
+    templateRef: 'none',
+    ideaId: concepts[0]!.id,
+  }
+}
+
+/** The idea in use, when it comes from the pictures themselves. */
+export const activeConcept = (c: CreativeChoices): Concept | undefined =>
+  c.templateRef === 'none' ? c.concepts?.find((x) => x.id === c.ideaId) : undefined
 
 export function withReference(
   choices: CreativeChoices,
@@ -280,6 +340,36 @@ export function withReference(
     templateRef: entry.ref,
     ideaId: 'story',
     templates: [entry, ...choices.templates.filter((t) => t.ref !== entry.ref)],
+  }
+}
+
+/** The choices with a trend picked: its cut, made for this many shots. */
+export function withRecipe(
+  choices: CreativeChoices,
+  recipe: TrendRecipe | undefined,
+  count: number,
+): CreativeChoices {
+  if (!recipe) return choices
+  const ref = RECIPE_REF + recipe.id
+  const seen = recipe.evidence.at(-1)!
+  const date = new Date(seen.date).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  })
+  const entry = {
+    ref,
+    name: recipe.name,
+    preset: recipeTemplate(recipe, count),
+    from: `${recipe.platforms.map(platformLabel).join(', ')} · ${seen.source}, ${date}`,
+  }
+  return {
+    ...choices,
+    context: undefined,
+    preserveOrder: recipe.suits.ordered,
+    templateRef: ref,
+    ideaId: 'story',
+    templates: [entry, ...choices.templates.filter((t) => t.ref !== ref)],
   }
 }
 
@@ -309,7 +399,9 @@ const ROTATION = ['drop', 'loop', 'reveal', 'strip', 'contrast', 'rush']
 /** A differently built cut of the same shots; undefined when their order is the creator's. */
 export function nextIdea(c: CreativeChoices): string | undefined {
   if (c.preserveOrder) return undefined
-  const usable = ROTATION.filter((id) => c.ideas.some((i) => i.id === id))
+  const usable = [...(c.concepts ?? []).map((x) => x.id), ...ROTATION].filter((id) =>
+    c.ideas.some((i) => i.id === id),
+  )
   const next = usable[(usable.indexOf(c.ideaId) + 1) % usable.length]
   return next === c.ideaId ? undefined : next
 }
@@ -379,11 +471,17 @@ export function shapeVariant(
 ): AutoEditVariant {
   const original = v.originalMoments ?? v.plan.moments
   if (!v.plan.creative || v.plan.captions) return v
+  const concept = activeConcept(c)
+  const told =
+    concept && c.reel && applyConcept({ ...v.plan, moments: original }, concept, c.reel, assets)
+  if (told) return { ...v, originalMoments: original, plan: told }
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
-  if (preset) creative.template = preset
+  const trend = c.templateRef.startsWith(RECIPE_REF)
+  if (preset) creative.template = trend ? { ...preset, joins: true } : preset
   else delete creative.template
-  const id = c.ideaId
+  // An idea that cannot be used with this template or these moments: just the story.
+  const id = c.concepts?.some((x) => x.id === c.ideaId) ? 'story' : c.ideaId
   const mode = id === 'strip' ? 'recap' : montageOf(preset)
   if (mode) creative.montage = mode
   else delete creative.montage
@@ -393,7 +491,14 @@ export function shapeVariant(
     creative.template = {
       slots: original.map((_, i) => ({ duration: i % 2 ? 1_500_000 : 1_000_000 })),
     }
-  if (id === 'wrap') creative.wrapOpening = true
+  if (
+    id === 'wrap' ||
+    (trend &&
+      id === 'story' &&
+      preset?.tags.includes('loop') &&
+      c.ideas.some((i) => i.id === 'wrap'))
+  )
+    creative.wrapOpening = true
   const directed = id === 'loop' || id === 'drop' || id === 'wrap'
   const moments = directed
     ? sequence(original, c.frames ?? {}, assets, id === 'drop', id !== 'wrap')
@@ -436,7 +541,8 @@ export function shapeVariant(
         last,
       )
   }
-  if (id === 'story' && preset && !mode && !c.preserveOrder && moments.length >= 4) {
+  // A trend is cut for exactly these shots already.
+  if (id === 'story' && preset && !mode && !trend && !c.preserveOrder && moments.length >= 4) {
     const slots = adaptSlots(preset.slots, moments.length)
     creative.template = {
       ...creative.template,

@@ -71,17 +71,54 @@ describe('PoliteHttp', () => {
     }
   })
 
-  it('backs off on 429 honouring Retry-After, then succeeds', async () => {
+  it('tries again on a server error, waiting longer each time', async () => {
     const f = scripted([
-      () => new Response('', { status: 429, headers: { 'retry-after': '7' } }),
+      () => new Response('', { status: 500 }),
       () => new Response('', { status: 503 }),
       () => new Response('ok'),
     ])
     const { http, sleeps, cleanup } = await setup(f)
     try {
       expect(await http.get('https://x.test/b', { signal })).toBe('ok')
-      expect(sleeps).toContain(7_000)
-      expect(sleeps).toContain(2_000) // second attempt: exponential 1 s × 2
+      expect(sleeps).toContain(1_000)
+      expect(sleeps).toContain(2_000)
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('stops at the first 429 and leaves the host alone until the time it named', async () => {
+    const f = scripted([
+      () => new Response('', { status: 429, headers: { 'retry-after': '7200' } }),
+      () => new Response('ok'),
+    ])
+    const { http, now, cleanup } = await setup(f)
+    try {
+      const until = now.t + 7_200_000
+      await expect(http.get('https://x.test/b', { signal })).rejects.toMatchObject({
+        status: 429,
+        notBefore: until,
+      })
+      // Neither again nor for another page of that host.
+      now.t = until - 1
+      await expect(http.get('https://x.test/other', { signal })).rejects.toBeInstanceOf(HttpError)
+      expect(http.requests).toBe(1)
+      now.t = until
+      expect(await http.get('https://x.test/b', { signal })).toBe('ok')
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('strict: reports the failure instead of the stale copy', async () => {
+    const f = scripted([() => new Response('old'), () => new Response('', { status: 404 })])
+    const { http, now, cleanup } = await setup(f)
+    try {
+      await http.get('https://x.test/c', { signal, ttlMs: 10 })
+      now.t += 1_000
+      await expect(
+        http.get('https://x.test/c', { signal, ttlMs: 10, strict: true }),
+      ).rejects.toMatchObject({ status: 404 })
     } finally {
       await cleanup()
     }
