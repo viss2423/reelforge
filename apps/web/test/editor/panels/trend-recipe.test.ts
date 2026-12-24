@@ -137,9 +137,11 @@ const shots = (s: EditorStoreApi) =>
     duration: number
     transitionIn?: { type: string }
   }>
-const whole = (s: EditorStoreApi) => {
-  const main = shots(s)
-  expect(main.map((c) => c.assetId).toSorted()).toEqual(NINE)
+/** Every photo once, the text and the length; a loop also ends on its opening photo. */
+const whole = (s: EditorStoreApi, loops = false) => {
+  const ids = shots(s).map((c) => c.assetId)
+  if (loops) expect(ids.pop()).toBe(ids[0])
+  expect(ids.toSorted()).toEqual(NINE)
   expect(Math.max(...mainTrackLayout(project(s)).map((e) => e.end))).toBe(sec(15))
   const texts = project(s).tracks.flatMap((t) =>
     t.clips.flatMap((c) => (c.type === 'text' ? [c.text] : [])),
@@ -156,7 +158,7 @@ describe('cutting to a trend', () => {
     const before = shots(store).map((c) => [c.assetId, c.duration])
     for (const r of [TUNNEL, REVEAL, SOFT]) {
       expect(remixAutoEdit({ recipe: r }, store)).toBe(true)
-      whole(store)
+      whole(store, r === TUNNEL)
       expect(autoEditSessions.getState().session!.result.creativeChoices!.templateRef).toBe(
         RECIPE_REF + r.id,
       )
@@ -177,7 +179,7 @@ describe('cutting to a trend', () => {
     expect(reveal.at(-1)!.duration).toBeGreaterThan(middle)
     remixAutoEdit({ recipe: TUNNEL }, store)
     const joins = shots(store).map((c) => c.transitionIn?.type)
-    expect(joins).toEqual([undefined, ...NINE.slice(1).map(() => 'zoomin')])
+    expect(joins).toEqual([undefined, ...NINE.slice(1).map(() => 'zoomin'), undefined])
     remixAutoEdit({ recipe: SOFT }, store)
     expect(shots(store).map((c) => c.transitionIn?.type)).toEqual([
       undefined,
@@ -188,7 +190,7 @@ describe('cutting to a trend', () => {
 
   it('makes the first edit that way when picked right after importing', async () => {
     const store = await setup({ recipe: TUNNEL })
-    whole(store)
+    whole(store, true)
     const choices = autoEditSessions.getState().session!.result.creativeChoices!
     expect(choices.templateRef).toBe('trend/tunnel')
     expect(choices.templates[0]!.from).toMatch(/^TikTok · New Engen, /)
