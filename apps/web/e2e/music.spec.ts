@@ -500,9 +500,24 @@ test.describe('trending sounds', () => {
       !(await page.evaluate(() => typeof AudioContext !== 'undefined')),
       'in-editor preview requires Web Audio',
     )
+    // iPhones open the audio output only within the tap; the song arrives after it.
+    await page.evaluate(() => {
+      const g = globalThis as typeof globalThis & { rfOpened?: (string | undefined)[] }
+      const opened: (string | undefined)[] = (g.rfOpened = [])
+      const Real = AudioContext
+      g.AudioContext = class extends Real {
+        constructor(o?: AudioContextOptions) {
+          super(o)
+          opened.push(window.event?.type)
+        }
+      }
+    })
     const row = page.getByTestId('trending-sound').first()
     await row.getByTestId('preview-sound').click()
     await expect(row.getByTestId('sound-previewing')).toBeVisible()
+    expect(
+      await page.evaluate(() => (globalThis as { rfOpened?: (string | undefined)[] }).rfOpened),
+    ).toEqual(['click'])
     expect(mock.previews).toEqual(['Club Hit'])
     // The preview never becomes an asset or a clip.
     expect(mock.imports).toHaveLength(0)

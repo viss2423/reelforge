@@ -98,6 +98,9 @@ describe('PlaybackClock', () => {
     expect(audioOutputTime(fake(), 1100)).toBeCloseTo(2.0)
     expect(audioOutputTime(fake({ getOutputTimestamp: undefined }), 0)).toBeCloseTo(1.95)
     expect(audioOutputTime(fake({ state: 'suspended' }), 0)).toBe(undefined)
+    // WebKit on Linux: the frame time plus the age of the context, which would stand still.
+    const ahead = { getOutputTimestamp: () => ({ contextTime: 1.9, performanceTime: 3000 }) }
+    expect(audioOutputTime(fake(ahead), 1100)).toBeCloseTo(1.95)
   })
 })
 

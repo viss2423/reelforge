@@ -10,7 +10,7 @@
 import type { PreviewEngine } from '@/preview/index.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { timelineEnd } from '@/state/selectors.ts'
-import { soundPreviewStore } from '../soundPreview.ts'
+import { onPrimeSound, soundPreviewStore } from '../soundPreview.ts'
 import { previewOverride, subscribePreviewOverride } from './previewOverride.ts'
 
 export interface BindOptions {
@@ -55,6 +55,8 @@ export const bindPreviewEngine = (
     if (s.audio !== prev.audio) applySound(s.audio)
   })
 
+  onPrimeSound(() => engine.primeSound?.())
+
   const offs = [
     engine.on('time', (t) => {
       opts.onWaiting?.(false)
@@ -74,6 +76,7 @@ export const bindPreviewEngine = (
     unsubStore()
     unsubOverride()
     unsubSound()
+    onPrimeSound(undefined)
     for (const off of offs) off()
   }
 }

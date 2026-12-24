@@ -10,6 +10,11 @@ const fake = vi.hoisted(() => ({
   closed: vi.fn<() => void>(),
   idle: vi.fn<(immediate?: boolean) => void>(),
   wake: vi.fn<() => void>(),
+  prime: vi.fn<() => void>(),
+  starting: false,
+  device: { running: true, ticking: true, currentTime: 0 },
+  prefetch: vi.fn<(t: number) => void>(),
+  layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
   lag: 0,
 }))
@@ -19,7 +24,7 @@ vi.mock('./gl/compositor.ts', async (orig) => ({
     stats = { uploads: 0, draws: 0 }
     begin() {}
     clear() {}
-    layer() {}
+    layer = fake.layer
     transition() {}
     present = fake.present
     dispose() {}
@@ -32,12 +37,21 @@ vi.mock('./gl/lut.ts', () => ({
 }))
 vi.mock('./audio/engine.ts', () => ({
   AudioEngine: class {
-    ctx = { currentTime: 0 }
-    unlock() {}
+    get ctx() {
+      return { currentTime: fake.device.currentTime }
+    }
+    get running() {
+      return fake.device.running
+    }
+    get ticking() {
+      return fake.device.ticking
+    }
     idle = fake.idle
     wake = fake.wake
     setVoices() {}
-    prefetch() {}
+    prefetch = fake.prefetch
+    prime = fake.prime
+    starting = () => fake.starting
     play = fake.play
     stop = fake.stop
     schedule() {}
@@ -51,7 +65,7 @@ class Source {
   want() {}
   frame(t: number) {
     const lag = this.url === 'b' ? fake.lag : 0
-    return { image: {}, exact: lag === 0, timestamp: t + lag, version: 0 }
+    return { image: this.url, exact: lag === 0, timestamp: t + lag, version: 0 }
   }
   close = fake.closed
 }
@@ -101,6 +115,8 @@ function harness() {
 }
 afterEach(() => {
   fake.lag = 0
+  fake.starting = false
+  fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
@@ -237,4 +253,118 @@ it('pauses a hidden touch preview, cancels redraws, and resumes only on explicit
   fake.idle.mockClear()
   doc.defaultView.dispatchEvent(new Event('pagehide'))
   expect(fake.idle).not.toHaveBeenCalled()
+})
+
+const pictures = () => fake.layer.mock.calls.map(([, d]) => d.image)
+
+it('stands in the poster while the first video loads, and never again after that', () => {
+  const { engine, frame } = harness()
+  try {
+    const p = project([mainTrack([video({ assetId: 'b' }), video({ assetId: 'c' })])])
+    const assets = {
+      b: asset({ id: 'b', thumbnails: 'ready' }),
+      c: asset({ id: 'c', thumbnails: 'ready' }),
+    }
+    fake.lag = 4_000_000
+    engine.setProject(p, assets)
+    frame()
+    expect(pictures()).toEqual(['poster/b'])
+    expect(engine.stats?.frameExact).toBe(false)
+    // Play waits for the video: a song over a still picture is not the reel.
+    engine.play()
+    frame()
+    expect(engine.stats?.waiting).toBe(true)
+    expect(fake.play).not.toHaveBeenCalled()
+    fake.lag = 0
+    engine.resize()
+    frame()
+    expect(pictures().at(-1)).toBe('b')
+    expect(engine.stats?.frameExact).toBe(true)
+    expect(fake.play).toHaveBeenCalledOnce()
+    // From here a frame that is late keeps the picture before it.
+    engine.pause()
+    fake.lag = 4_000_000
+    fake.layer.mockClear()
+    engine.seek(500_000)
+    frame()
+    expect(pictures()).toEqual([])
+    // Another reel starts over.
+    engine.setProject({ ...p, id: 'other' }, assets)
+    frame()
+    expect(pictures()).toEqual(['poster/b'])
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('leaves the picture empty when a video has no poster yet', () => {
+  const { engine, frame } = harness()
+  try {
+    fake.lag = 4_000_000
+    engine.setProject(project([mainTrack([video({ assetId: 'b' })])]), {
+      b: asset({ id: 'b', thumbnails: 'pending' }),
+    })
+    frame()
+    expect(fake.present).not.toHaveBeenCalled()
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('starts the first Play with its sound, but never holds the picture long for it', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const { engine, frame } = harness()
+  try {
+    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+    engine.seek(0)
+    expect(fake.prefetch).not.toHaveBeenCalled() // the picture's bytes go first
+    frame()
+    expect(fake.prefetch).toHaveBeenCalledExactlyOnceWith(0)
+    fake.starting = true
+    engine.play()
+    expect(fake.prime).toHaveBeenCalledOnce()
+    frame()
+    now.mockReturnValue(1300)
+    frame()
+    expect(fake.play).not.toHaveBeenCalled()
+    fake.starting = false
+    frame()
+    expect(fake.play).toHaveBeenCalledExactlyOnceWith(0)
+    engine.pause()
+    fake.starting = true
+    engine.play()
+    frame()
+    expect(fake.play).toHaveBeenCalledOnce()
+    now.mockReturnValue(2350)
+    frame()
+    expect(fake.play).toHaveBeenCalledTimes(2)
+  } finally {
+    now.mockRestore()
+    engine.destroy()
+  }
+})
+
+it('goes ahead without a device that takes too long, and lets the sound join in step', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const { engine, frame } = harness()
+  try {
+    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+    frame()
+    fake.starting = true
+    fake.device.ticking = false
+    engine.play()
+    frame(1000)
+    now.mockReturnValue(2000)
+    frame(2000)
+    frame(2200)
+    expect(engine.time).toBe(200_000)
+    expect(fake.play).not.toHaveBeenCalled()
+    fake.device = { running: true, ticking: true, currentTime: 0.02 }
+    now.mockReturnValue(2300)
+    frame(2300)
+    expect(fake.play).toHaveBeenCalledExactlyOnceWith(200_000)
+  } finally {
+    now.mockRestore()
+    engine.destroy()
+  }
 })

@@ -69,6 +69,8 @@ const STALL_FRAMES = 8
 const MAX_VIDEO_DRIFT_US = 120_000
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
+/** Play holds the first frame this long at most for its sound (the device starting, decoding). */
+const SOUND_HOLD_MS = 1000
 /** Running AudioContexts can report a frozen clock when their output device is unavailable. */
 const AUDIO_CLOCK_CHECK_MS = 500
 /** ASS regeneration debounce (ms). */
@@ -105,6 +107,17 @@ export const projectHasText = (p: Project): boolean =>
 /** A video whose proxy is not made yet (it will be: pending/processing). */
 const proxyPending = (a: Asset): boolean =>
   a.kind === 'video' && (a.proxy === 'pending' || a.proxy === 'processing')
+
+/** A decoder can have dimensions long before its first usable frame. */
+const isFrameAt = (src: PixelSource, t: number): boolean => {
+  const frame = src.info && src.frame(t)
+  return (
+    !!frame &&
+    (src.kind === 'image' || frame.exact || Math.abs(frame.timestamp - t) <= MAX_VIDEO_DRIFT_US)
+  )
+}
+
+type PictureStatus = 'loading' | 'unavailable' | 'poster' | undefined
 
 class Engine implements PreviewEngine {
   readonly #canvas: HTMLCanvasElement
@@ -170,6 +183,14 @@ class Engine implements PreviewEngine {
   #audioClockCheckAt = 0
   #audioClockTime = 0
   #audioClockFallback = false
+  /** Sound around the playhead is fetched once its picture is there. */
+  #soundDue = false
+  /** Play was just asked for: once the picture is there, wait until then for the sound too. */
+  #soundUntil: number | undefined
+  /** Something of this project's footage has been drawn: posters no longer stand in. */
+  #pictured = false
+  #standIn = false
+  readonly #posters = new Map<string, ImageSource>()
   #complete = false
   #picturePending = false
   #pictureUnavailable = false
@@ -228,7 +249,6 @@ class Engine implements PreviewEngine {
         urlOf: (id) => this.#assetUrl(id),
         cacheBytes: budget.audioBytes,
       })
-      this.#audio.unlock()
       this.#audio.onUnlock = () => {
         if (this.#playing && !this.#waiting) this.#startClock(this.#time)
       }
@@ -276,6 +296,7 @@ class Engine implements PreviewEngine {
   readonly #onLost = (e: Event): void => {
     e.preventDefault() // allow restoration
     this.#lost = true
+    this.#pictured = false
     this.#complete = false
     this.stats.frameExact = false
     if (this.#playing) this.#buffer()
@@ -412,6 +433,10 @@ class Engine implements PreviewEngine {
   setProject(p: Project, assets: Readonly<Record<string, Asset>>): void {
     const prev = this.#project
     const assetsChanged = assets !== this.#assets
+    if (prev?.id !== p.id) {
+      this.#pictured = false
+      this.#posters.clear()
+    }
     this.#project = p
     this.#assets = assets
     const tracksChanged = !prev || prev.tracks !== p.tracks || prev.captions !== p.captions
@@ -485,11 +510,15 @@ class Engine implements PreviewEngine {
       return
     }
     const token = ++this.#overlayToken
-    // decodeAudioData detaches its input: decode a copy so the caller keeps the bytes.
-    const buffer = audio ? await this.#audio.ctx.decodeAudioData(audio.slice(0)) : undefined
+    // Decoding detaches its input: decode a copy so the caller keeps the bytes.
+    const buffer = audio ? await this.#audio.decode(audio.slice(0)) : undefined
     if (token !== this.#overlayToken) return
     this.#audio.setOverlay(buffer)
     this.#rebuildVoices()
+  }
+
+  primeSound(): void {
+    this.#audio?.prime()
   }
 
   setSolo(trackIds: readonly string[]): void {
@@ -584,7 +613,7 @@ class Engine implements PreviewEngine {
     this.#clock.seek(tt, performance.now())
     this.stats.waiting = false
     if (this.#playing) this.#startWhenReady()
-    if (!this.#hidden) this.#audio?.prefetch(tt)
+    this.#soundDue = true
     this.#emit('time')
     if (this.#playing && this.#lost) this.#buffer()
     this.#invalidate()
@@ -626,7 +655,10 @@ class Engine implements PreviewEngine {
       this.#emit('pause')
       return
     }
+    // Synchronously, in the tap: iPhones start sound only from there.
     if (this.#touch) this.#audio?.wake()
+    else this.#audio?.prime()
+    this.#soundUntil = Number.POSITIVE_INFINITY
     if (this.#pictureUnavailable) {
       for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
       this.#pool.retryFailed()
@@ -673,19 +705,39 @@ class Engine implements PreviewEngine {
     }
   }
 
+  #holdForSound(): boolean {
+    if (this.#soundUntil === undefined) return false
+    const now = performance.now()
+    this.#soundUntil = Math.min(this.#soundUntil, now + SOUND_HOLD_MS)
+    if (now < this.#soundUntil && this.#audio?.starting(this.#time)) return true
+    this.#soundUntil = undefined
+    return false
+  }
+
   #startClock(t: number): void {
-    const anchor = this.#audio?.play(t)
+    const audio = this.#audio
+    if (audio?.running && !audio.ticking) {
+      // The device is still starting: the picture goes ahead and the sound joins it.
+      audio.stop()
+      this.#audioClockCheckAt = 0
+      this.#audioClockTime = 0
+      this.#audioClockFallback = true
+      this.#clock.start(t, performance.now())
+      return
+    }
+    const anchor = audio?.play(t)
     const now = performance.now()
     this.#audioClockCheckAt = now + AUDIO_CLOCK_CHECK_MS
-    this.#audioClockTime = this.#audio?.ctx.currentTime ?? 0
+    this.#audioClockTime = audio?.ctx?.currentTime ?? 0
     this.#audioClockFallback = false
     this.#clock.start(t, now, anchor)
   }
 
   #audioMaster(now: number): number | undefined {
     const audio = this.#audio
-    if (!audio) return
-    const current = audio.ctx.currentTime
+    const ctx = audio?.ctx
+    if (!audio || !ctx) return
+    const current = ctx.currentTime
     if (this.#audioClockFallback) {
       if (now >= this.#audioClockCheckAt && current > this.#audioClockTime)
         this.#startClock(this.#time)
@@ -693,7 +745,7 @@ class Engine implements PreviewEngine {
     }
     const anchor = audio.anchor
     if (!anchor) return
-    const master = audioOutputTime(audio.ctx, now)
+    const master = audioOutputTime(ctx, now)
     if (now < this.#audioClockCheckAt) return master
     this.#audioClockCheckAt = now + AUDIO_CLOCK_CHECK_MS
     const stalled =
@@ -764,9 +816,15 @@ class Engine implements PreviewEngine {
       const cost = performance.now() - t0
       this.#updateStats(cost, dt)
     }
+    if (this.#soundDue && this.#complete) {
+      this.#soundDue = false
+      this.#audio?.prefetch(this.#time)
+    }
     if (this.#playing) {
       if (this.#waiting) {
-        if (this.#complete) {
+        if (this.#complete && this.#holdForSound()) {
+          this.#dirty = true // look again next frame
+        } else if (this.#complete) {
           this.#waiting = false
           this.stats.waiting = false
           this.#starved = 0
@@ -870,10 +928,19 @@ class Engine implements PreviewEngine {
       this.#emit('picture-status')
     }
     this.#picturePending = unavailable || a === 'loading' || b === 'loading'
-    if (this.#picturePending) {
+    this.#standIn =
+      !this.#pictured &&
+      this.#picturePending &&
+      this.#canStandIn(a, plan!.mainA) &&
+      this.#canStandIn(b, plan!.mainB)
+    if (this.#picturePending && !this.#standIn) {
       this.#complete = false
       this.stats.frameExact = false
       return
+    }
+    if (!this.#standIn && plan?.mainA.clip) {
+      this.#pictured = true
+      this.#posters.clear()
     }
     const [w, h] = this.#size()
     comp.begin(w, h)
@@ -906,7 +973,7 @@ class Engine implements PreviewEngine {
     this.#text?.render(frameTime)
     // A poster is useful immediately on import, but advancing the clock here
     // would play a music bed over one static frame until proxy processing ends.
-    if (this.#playing && (a === 'poster' || b === 'poster')) {
+    if (this.#standIn || (this.#playing && (a === 'poster' || b === 'poster'))) {
       this.#picturePending = true
       this.#complete = false
     } else if (this.#playing && !this.#waiting) this.#audio?.schedule(t)
@@ -954,19 +1021,42 @@ class Engine implements PreviewEngine {
     this.#subjectShown = true
   }
 
-  #pictureStatus(slot: Slot): 'loading' | 'unavailable' | 'poster' | undefined {
+  /** Poster of a video whose own frames are still loading, for a reel just opened. */
+  #standInOf(clip: VisualClip): ImageSource | undefined {
+    if (clip.type !== 'video') return undefined
+    const a = this.#assets[clip.assetId]
+    if (!this.#opts.posterUrl || a?.kind !== 'video' || !a.hasVideo || a.thumbnails !== 'ready')
+      return undefined
+    let s = this.#posters.get(a.id)
+    if (!s) {
+      s = new ImageSource(this.#opts.posterUrl(a.id), this.#images)
+      this.#posters.set(a.id, s)
+    }
+    return s
+  }
+
+  /** Whether a main clip can be drawn: from its own pixels, or its poster is here. */
+  #canStandIn(status: PictureStatus, slot: Slot): boolean {
+    const own = status !== 'loading' && status !== 'unavailable'
+    return own || (!!slot.clip && !!this.#standInOf(slot.clip)?.info)
+  }
+
+  /** What to draw a clip from. */
+  #sourceOf(clip: VisualClip, srcT: number): PixelSource | undefined {
+    const src = this.#pool.get(clip)
+    if (!this.#standIn || clip.type !== 'video' || (src && isFrameAt(src, srcT))) return src
+    const poster = this.#standInOf(clip)
+    return poster?.info ? poster : src
+  }
+
+  #pictureStatus(slot: Slot): PictureStatus {
     const clip = slot.clip
     if (!clip || clip.type === 'sticker') return
     const asset = this.#assets[clip.assetId]
     if (clip.type === 'video' && asset?.kind !== 'image') {
       const src = this.#pool.get(clip)
-      // A decoder can have dimensions long before its first usable frame.
-      const target = sourceTimeAt(clip, slot.local)
-      const frame = src?.info && src.frame(target)
-      if (frame) {
-        if (src?.kind === 'image') return 'poster'
-        if (frame.exact || Math.abs(frame.timestamp - target) <= MAX_VIDEO_DRIFT_US) return
-      }
+      if (src && isFrameAt(src, sourceTimeAt(clip, slot.local)))
+        return src.kind === 'image' ? 'poster' : undefined
       if (asset && !proxyPending(asset) && this.#pool.failed(clip)) return 'unavailable'
       return 'loading'
     }
@@ -989,9 +1079,10 @@ class Engine implements PreviewEngine {
     comp.clear(target, bg[0], bg[1], bg[2])
     const clip = main.clip
     if (fill && clip && clip.type !== 'sticker') {
-      const src = this.#pool.get(clip)
+      const srcT = sourceTimeAt(clip, main.local)
+      const src = this.#sourceOf(clip, srcT)
       const info = src && asLayerSource(src)
-      const frame = src && info ? src.frame(sourceTimeAt(clip, main.local)) : null
+      const frame = src && info ? src.frame(srcT) : null
       if (info && frame) {
         const d = this.#fill
         d.key = poolKey(clip)
@@ -1019,7 +1110,9 @@ class Engine implements PreviewEngine {
   #layer(target: TargetName, slot: Slot, t: number, subject?: number): void {
     const clip = slot.clip
     if (!clip) return
-    const src = this.#pool.get(clip)
+    const isMedia = clip.type !== 'sticker'
+    const srcT = isMedia ? sourceTimeAt(clip, slot.local) : 0
+    const src = this.#sourceOf(clip, srcT)
     if (!src) {
       // a clip still waiting for its proxy (and poster) is skipped, not waited for
       if (
@@ -1031,8 +1124,6 @@ class Engine implements PreviewEngine {
       return
     }
     const info = asLayerSource(src)
-    const isMedia = clip.type !== 'sticker'
-    const srcT = isMedia ? sourceTimeAt(clip, slot.local) : 0
     const frame = info ? src.frame(srcT) : null
     if (!info || !frame) {
       if (!src.error) this.#complete = false

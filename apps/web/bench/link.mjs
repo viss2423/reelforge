@@ -54,7 +54,7 @@ const browser = await (isWebkit ? webkit : chromium).launch(
   isWebkit ? {} : { args: [`--ignore-certificate-errors-spki-list=${await spki()}`] },
 )
 
-/** Marks the moments a person sees: project cards, their picture, the editor, a video frame. */
+/** Marks what a person sees: project cards, their picture, the editor, a still, a video frame. */
 const watch = () => {
   const seen = (window.rfSeen = {})
   const at = (name) => (seen[name] ??= performance.timeOrigin + performance.now())
@@ -73,7 +73,22 @@ const watch = () => {
       const src = args.at(-1)
       // Not a glyph sheet or a lookup table: something with a picture's size.
       const w = src?.displayWidth ?? src?.videoWidth ?? src?.width ?? 0
-      if (w > 64 && !ArrayBuffer.isView(src)) at('frame')
+      if (w > 64 && !ArrayBuffer.isView(src)) {
+        const kind = src instanceof HTMLVideoElement || 'displayWidth' in src ? 'frame' : 'still'
+        // On the screen once the GPU is through with it (its first picture compiles shaders).
+        if (!seen[kind])
+          requestAnimationFrame(() => {
+            const done = this.fenceSync(this.SYNC_GPU_COMMANDS_COMPLETE, 0)
+            this.flush()
+            const poll = () => {
+              if (this.getSyncParameter(done, this.SYNC_STATUS) !== this.SIGNALED)
+                return requestAnimationFrame(poll)
+              at(kind)
+              at('still')
+            }
+            poll()
+          })
+      }
       return real.apply(this, args)
     }
   }
@@ -137,6 +152,7 @@ for (let run = 0; run < Number(o.runs); run++) {
     began = Date.now()
     await page.getByTestId('project-card').nth(1).getByRole('link').click({ noWaitAfter: true })
     note(`${kind}: editor`, await seen(page, 'editor', began))
+    note(`${kind}: any picture`, await seen(page, 'still', began, 30_000))
     note(`${kind}: video frame`, await seen(page, 'frame', began, 30_000))
     note(`${kind}: editor KB`, Math.round(link.stats().down / 1024))
     return page

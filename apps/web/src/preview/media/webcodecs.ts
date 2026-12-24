@@ -89,13 +89,19 @@ export class WebCodecsSource implements PixelSource {
         optimizeForLatency: false,
         ...(v.description ? { description: v.description } : {}),
       }
+      if (this.#closed) return
+      // The first frame's bytes come while the decoder is set up. Both that and drawing (the
+      // poster, compiling shaders) keep the GPU process busy, which the download need not await.
+      const fetcher = new SampleFetcher(v.samples, this.#file.source, this.#stats)
+      this.#fetcher = fetcher
+      const s = v.samples
+      if (s.count > 0) fetcher.warm(keyframeBefore(s, s.presentation[frameRankAt(s, this.#wantT)]!))
       const support = await VideoDecoder.isConfigSupported(config)
       if (!support.supported) throw new Error(`codec ${v.codec} not supported by VideoDecoder`)
       if (this.#closed) return
       this.#track = v
       this.#samples = v.samples
       this.#config = config
-      this.#fetcher = new SampleFetcher(v.samples, this.#file.source, this.#stats)
       this.#decoder = new VideoDecoder({
         output: (f) => this.#onFrame(f),
         error: (e) => this.#fail(e),

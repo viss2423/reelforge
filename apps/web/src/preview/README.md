@@ -69,6 +69,10 @@ means the right pixels are on the texture.
   (total = Σ durations − Σ transition durations, as xfade produces) and an allocation-free
   "what is visible at t" index (O(tracks · log clips)).
 
+- Until a reel's first video frame is there its poster is drawn in its place, with the same
+  crop and look; from then on a late frame keeps the picture before it. Audio around the
+  playhead is fetched after the picture.
+
 ## Compositor (WebGL2)
 
 `gl/compositor.ts` describes a frame as `begin → layer(...)* → [transition] → present`. Source
@@ -143,8 +147,14 @@ DynamicsCompressor limiter. Proxy AAC is fetched per 10 s segment (audio samples
 as ADTS and decoded with `decodeAudioData` into an LRU (128 MB, 48 MB on small devices).
 Pieces are scheduled 1 s ahead on the AudioContext timeline. Speed uses `playbackRate`
 (pitch shifts — WebAudio has no time-stretch; the export uses rubberband). Ducking reacts to
-clip presence (the export reacts to speech level). iOS: the context is resumed on the first
-user gesture.
+clip presence (the export reacts to speech level).
+
+Opening the audio device blocks the page (0.2-1.9 s measured on a busy computer), so the
+AudioContext is made in the tap that wants sound: Play, or `primeSound()` when the sound comes
+later (a trending song to download, a voiceover). iOS accepts it only there, synchronously.
+Decoding ahead uses an OfflineAudioContext and needs no device. Play holds the first frame up
+to a second for the device to start and the first piece to be decoded; after that the picture goes ahead and
+the sound joins it in step.
 
 ## Touch devices
 
