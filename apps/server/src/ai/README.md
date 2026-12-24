@@ -9,6 +9,7 @@ registers.
 | silence    | cpu      | `{ ranges, thresholdDb, … }`             | no                   |
 | beats      | cpu      | `{ bpm, beats, downbeats, engine }`      | `beats`, `downbeats` |
 | scenes     | cpu      | `{ scenes, engine, fallback? }`          | `scenes`             |
+| film       | cpu      | `{ parts }`                              | `film`               |
 | denoise    | cpu      | `{ model, cached, seconds, speed }`      | `cleanVoice`         |
 | reframe    | ai       | `{ path, subjects, mode, … }`            | no                   |
 | matte      | ai       | `{ model, provider, frames, fps… }`      | `matte`              |
@@ -399,6 +400,23 @@ rhythm, movement, cuts and a grade per picture. `title.ts` beside it makes the s
 an edit may open with ("beach until sunset"), in English only, from the same reads; where they
 support none there is none. The language model was tried for it with the reads as facts: it
 returned lists ("neon, lights") and inventions at about 15 s per answer, so it is not asked.
+
+### What a video shows
+
+The `film` job (`film/`) looks through a video once, after its proxy is made, and stores a
+`FilmRead`: up to twelve stretches worth showing, each with a `PictureRead` of its own frame, and
+the moments not to show. `track.ts` decodes the proxy at 8 small grey frames a second and
+measures light, focus, the movement of the camera (shift of the row and column profiles) and
+what moves in front of it, without a model; `parts.ts` leaves out shakes, sweeps, blur, a
+lens still focusing, darkness and the first and last instant, and cuts what remains where least
+moves. The job is `quiet`: it runs alone, only while no other job is queued or running, and
+stops for any that comes. Without it, highlights cut the shots into pieces of three seconds.
+
+Highlights rank those stretches (the user's trim still holds), and
+`packages/core/src/reel/film.ts` lets the ideas for photos work with a recording that is shown
+more than once. Talking footage is cut at the end of sentences, not on the beat
+(`packages/core/src/ops/speech.ts`): the length is met with the choice of sentences, the pauses and
+a pace within a few percent.
 
 A vision-language model (Qwen3.5-4B with its own projector) described the test pictures well,
 but took about a minute per reel on an integrated GPU, put them in an order no better than
