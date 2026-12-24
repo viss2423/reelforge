@@ -3,11 +3,13 @@
  * or a photo to go, so none does: each is trimmed or moved inside the new length, stickers and
  * overlay clips that would meet on one track go to two, and texts share the time that is left.
  * Only when they cannot all be read one after the other are some on screen together, at
- * different heights as long as there is one free. Auto edit's own lines give way first.
+ * different heights as long as there is one free. Auto edit's own lines give way first, and no
+ * generated line comes to lie on a sticker or photo of the creator.
  */
 import type { Clip, Project, TextClip, Track, Us } from '../schema.ts'
+import { areasIn, clearSpot, moveTo, ownLayers, type Sizes } from './clear.ts'
 import { reelLength } from './music.ts'
-import { isGenerated } from './origin.ts'
+import { isGenerated, isUntouchedTemplateText, signTemplateText } from './origin.ts'
 import {
   addTrack,
   isFree,
@@ -19,7 +21,7 @@ import {
 } from './project.ts'
 import { sliceInPlace } from './slice.ts'
 import { areaOf, freeHeight, overlapArea } from './textfit.ts'
-import { textSpans } from './textlayout.ts'
+import { removeTexts, textSpans } from './textlayout.ts'
 
 /** A text on screen for less cannot be read. */
 const MIN_SHARE: Us = 500_000
@@ -233,13 +235,57 @@ const spreadTexts = (
   }
 }
 
+/** Shortest time a generated line is shown for beside the creator's stickers and photos. */
+const READABLE: Us = 800_000
+
+/** The `layers` the text is drawn over, each as a pair of ids. */
+const coveredBy = (c: TextClip, layers: ReturnType<typeof ownLayers>): string[] => {
+  const on = layers.filter((l) => meet(l.clip, c))
+  if (!on.length) return []
+  const box = areaOf(c)
+  return on.flatMap((l) => (overlapArea(box, l.area) > 0 ? [`${c.id} ${l.clip.id}`] : []))
+}
+
+/**
+ * Runs `edit`, then sees to the lines Auto edit or a template wrote: one that came to lie on a
+ * sticker or photo of the creator goes beside it, or goes. Whatever `edit` did to a template's
+ * text, it is still the template's.
+ */
+export function keepLinesClear<T>(p: Project, assets: Sizes, edit: () => T): T {
+  const template = textSpans(p).filter((s) => isUntouchedTemplateText(s.clip))
+  const lines = new Set(
+    [...template, ...textSpans(p).filter((s) => isGenerated(s.clip, 'autoedit'))].map(
+      (s) => s.clip.id,
+    ),
+  )
+  const layers = ownLayers(p, assets)
+  const before = new Set(textSpans(p).flatMap((s) => coveredBy(s.clip, layers)))
+  const result = edit()
+  for (const s of lines.size ? textSpans(p) : []) {
+    if (s.track.locked || s.track.hidden || !lines.has(s.clip.id)) continue
+    const own = ownLayers(p, assets)
+    if (coveredBy(s.clip, own).every((pair) => before.has(pair))) continue
+    const others = textSpans(p)
+      .filter((o) => o.clip !== s.clip)
+      .map((o) => ({ start: o.start, end: o.end, area: areaOf(o.clip) }))
+    const all = [...own, ...others]
+    const spot = clearSpot(all, s.start, s.end, READABLE, (from, to) =>
+      freeHeight(s.clip, areasIn(all, from, to)),
+    )
+    if (spot) moveTo(s.clip, spot)
+    else removeTexts(p, (c) => c.id === s.clip.id)
+  }
+  for (const s of template) signTemplateText(s.clip)
+  return result
+}
+
 /**
  * After the picture changed length (`before` = the old end): texts, stickers and overlay clips
  * that end past the new end follow it. One that ended at the old end (an end card) stays at the
  * end; the others are trimmed, or moved inside when they would start after the end. Locked
  * tracks are left alone. Returns how many clips changed.
  */
-export function bringInside(p: Project, before: Us): number {
+export function bringInside(p: Project, before: Us, assets: Sizes = {}): number {
   const length = reelLength(p)
   if (length <= 0) return 0
   const min = minClipDuration(p.settings.fps)
@@ -247,15 +293,18 @@ export function bringInside(p: Project, before: Us): number {
   const lanes = p.tracks.filter((t) => t.kind === 'overlay' && !t.locked && over(t))
   const reads = readAsOne(p).filter((g) => g.some(over))
   if (!lanes.length && !reads.length) return 0
+  const had = new Set(p.tracks.flatMap((t) => (t.clips.length ? [t.id] : [])))
   const all = (): Clip[] => p.tracks.flatMap((t) => (t.kind === 'main' ? [] : t.clips))
   const old = new Map(all().map((c) => [c.id, { start: c.start, duration: c.duration }]))
   const was = new Map([...old].map(([id, s]) => [id, `${s.start}+${s.duration}`]))
-  for (const g of reads) fitTexts(p, g, before, length, min)
-  for (const t of lanes) fitOverlays(p, t, before, length, min)
-  for (const t of p.tracks) sortTrack(t)
-  spreadTexts(p, was, (a, b) => !meet(old.get(a.id)!, old.get(b.id)!))
+  keepLinesClear(p, assets, () => {
+    for (const g of reads) fitTexts(p, g, before, length, min)
+    for (const t of lanes) fitOverlays(p, t, before, length, min)
+    for (const t of p.tracks) sortTrack(t)
+    spreadTexts(p, was, (a, b) => !meet(old.get(a.id)!, old.get(b.id)!))
+  })
   const now = all()
-  if ([...lanes, ...reads.flat()].some((t) => !t.clips.length)) pruneEmptyTracks(p)
+  if (p.tracks.some((t) => !t.clips.length && had.has(t.id))) pruneEmptyTracks(p)
   return (
     old.size - now.length + now.filter((c) => was.get(c.id) !== `${c.start}+${c.duration}`).length
   )

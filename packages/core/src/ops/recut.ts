@@ -5,43 +5,36 @@
  * template's own texts take a free height or time, or are left out: never the creator's.
  */
 import type { Project, TextClip, Us } from '../schema.ts'
+import { areasIn, clearSpot, moveTo, ownLayers, type Layer, type Sizes } from './clear.ts'
 import { clone } from './errors.ts'
 import { bringInside } from './inside.ts'
 import { reelLength } from './music.ts'
 import { isGenerated, isUntouchedTemplateText, signTemplateText } from './origin.ts'
 import { defaultTrack, mainTrack, placeClip, pruneEmptyTracks, sortTrack } from './project.ts'
 import { areaOf, freeHeight } from './textfit.ts'
-import { freeTextWindows, textSpans, textsIn } from './textlayout.ts'
+import { textSpans } from './textlayout.ts'
 
 /** Shortest time a line can be read in. */
 const READABLE: Us = 800_000
 
-/** Puts one of the template's texts on the reel where it covers no other text. */
-const addTemplateText = (p: Project, line: TextClip): void => {
+/** Puts one of the template's texts on the reel where it covers no text, sticker or photo. */
+const addTemplateText = (p: Project, line: TextClip, own: readonly Layer[]): void => {
   const c = clone(line)
-  const end = c.start + c.duration
-  const y = freeHeight(
-    c,
-    textsIn(p, c.start, end).map((s) => areaOf(s.clip)),
+  const layers = [
+    ...own,
+    ...textSpans(p).map((s) => ({ start: s.start, end: s.end, area: areaOf(s.clip) })),
+  ]
+  const spot = clearSpot(layers, c.start, c.start + c.duration, READABLE, (from, to) =>
+    freeHeight(c, areasIn(layers, from, to)),
   )
-  if (y !== undefined) c.transform.y.value = y
-  else {
-    const [from, to] =
-      freeTextWindows(p, c.start, end, READABLE).toSorted(
-        (a, b) => b[1] - b[0] - (a[1] - a[0]),
-      )[0] ?? []
-    if (from === undefined || to === undefined) return
-    c.start = from
-    c.duration = to - from
-    for (const a of [c.animationIn, c.animationOut])
-      if (a) a.duration = Math.min(a.duration, Math.floor(c.duration / 2))
-  }
+  if (!spot) return
+  moveTo(c, spot)
   signTemplateText(c)
   placeClip(p, defaultTrack(p, 'text'), c)
 }
 
 /** Replaces the cut of `p` with that of `next`, a project fresh from `applyTemplate`. */
-export function recutWith(p: Project, next: Project): void {
+export function recutWith(p: Project, next: Project, assets: Sizes = {}): void {
   const before = reelLength(p)
   for (const t of p.tracks) {
     if (t.kind !== 'text' && t.kind !== 'overlay') continue
@@ -55,9 +48,10 @@ export function recutWith(p: Project, next: Project): void {
   // A lock guards against slips of the finger; a text after the last shot is no use to anyone.
   const locked = p.tracks.filter((t) => t.kind !== 'main' && t.locked)
   for (const t of locked) t.locked = false
-  bringInside(p, before)
+  bringInside(p, before, assets)
   for (const t of locked) t.locked = true
-  for (const s of textSpans(next)) addTemplateText(p, s.clip)
+  const own = ownLayers(p, assets)
+  for (const s of textSpans(next)) addTemplateText(p, s.clip, own)
   for (const t of p.tracks) sortTrack(t)
   pruneEmptyTracks(p)
 }

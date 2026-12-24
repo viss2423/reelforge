@@ -19,7 +19,14 @@ import {
 } from './project.ts'
 import { editMain, mainIndexAt, normalizeMainTrack } from './main.ts'
 import { clipRanges, invertRanges } from './ranges.ts'
-import { assignClip, scaleClipContent, shiftClipContent, sliceInPlace, subClip } from './slice.ts'
+import {
+  assignClip,
+  keepEffectsInside,
+  scaleClipContent,
+  shiftClipContent,
+  sliceInPlace,
+  subClip,
+} from './slice.ts'
 import { sourceRange, sourceSpan, sourceToClipTimeExact, speedProfile } from './timemap.ts'
 
 /**
@@ -46,6 +53,7 @@ export function splitClip(p: Project, clipId: string, t: Us): [Clip, Clip] {
     const next = track.clips[index + 1]
     if (next && second.start + second.duration > next.start) {
       second.duration = next.start - second.start
+      keepEffectsInside(second)
     }
     track.clips.splice(index, 1, first, second)
   }
@@ -286,9 +294,8 @@ export function setClipSpeed(p: Project, clipId: string, speed: number): void {
     throw new OpError('too_short', `speed ${s} makes ${clipId} shorter than one frame`)
   }
   const apply = () => {
-    scaleClipContent(clip, factor)
+    scaleClipContent(clip, duration, factor)
     clip.speed = s
-    clip.duration = duration
     clip.audio.fadeIn = Math.min(clip.audio.fadeIn, duration)
     clip.audio.fadeOut = Math.min(clip.audio.fadeOut, duration)
   }
