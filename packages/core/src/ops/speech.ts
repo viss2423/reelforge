@@ -65,7 +65,14 @@ const HEAR_OUT: Us = 6_000_000
  * nobody talks. Where only part of one sentence is in it, that is heard to its end: its
  * beginning was left out by somebody who listened.
  */
-const whole = (spans: readonly Said[], a: Us, b: Us, lo: Us, hi: Us): Said | undefined => {
+const whole = (
+  spans: readonly Said[],
+  words: readonly Word[],
+  a: Us,
+  b: Us,
+  lo: Us,
+  hi: Us,
+): Said | undefined => {
   const heard = spans.filter((s) => s.end > a + SLACK && s.start < b - SLACK)
   if (!heard.length) return undefined
   const inside = heard.filter((s) => s.start >= a - SLACK && s.end <= b + SLACK)
@@ -78,7 +85,13 @@ const whole = (spans: readonly Said[], a: Us, b: Us, lo: Us, hi: Us): Said | und
     Math.min(y.end, b) - Math.max(y.start, a) > Math.min(x.end, b) - Math.max(x.start, a) ? y : x,
   )
   const end = Math.min(hi, most.end + AFTER)
-  return { start: Math.max(lo, a, most.start - BEFORE), end: end - b > HEAR_OUT ? b : end }
+  const start = Math.max(lo, a, most.start - BEFORE)
+  const heardOut = end - b <= HEAR_OUT
+  if (heardOut && most.end <= hi) return { start, end }
+  // Too much of it is missing, or another shot has the rest: then at least the last word is whole.
+  const last = heardOut ? hi : b
+  const word = words.reduce((t, w) => (w.end <= last && w.end > t ? w.end : t), 0)
+  return { start, end: word > start ? word : last }
 }
 
 /**
@@ -115,7 +128,7 @@ export function sayWhole(
       assets[c.assetId]?.duration ?? now.end,
       ...others.filter((o) => o.start > now.start).map((o) => o.start),
     )
-    const to = whole(spans, now.start, now.end, lo, hi)
+    const to = whole(spans, transcripts[c.assetId]!, now.start, now.end, lo, hi)
     if (!to || to.end - to.start < min) continue
     c.in = Math.round(to.start)
     c.duration = Math.round((to.end - to.start) / c.speed)

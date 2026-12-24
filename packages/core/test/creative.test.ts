@@ -492,46 +492,53 @@ describe('legacy paths keep the invariants', () => {
     expect(varietyReport(e.p).musicEndsWithPicture).toBe(true)
   })
 
-  it.each(['story', 'natural'] as const)('talking footage keeps bar cuts with %s', (style) => {
-    const p = project()
-    const a = asset()
-    const b = asset()
-    const song = asset({ kind: 'audio', duration: 60 * SEC, hasVideo: false })
-    const assets = { [a.id]: a, [b.id]: b, [song.id]: song }
-    const beats = Array.from({ length: 100 }, (_, i) => i * 500_000)
-    const stats = assembleAutoEdit(
-      p,
-      {
-        moments: [
-          { assetId: a.id, start: 0, end: 3_300_000 },
-          { assetId: b.id, start: 0, end: 4_400_000 },
-          { assetId: a.id, start: 4 * SEC, end: 7 * SEC },
-          { assetId: b.id, start: 5 * SEC, end: 8 * SEC },
-        ],
-        music: {
-          asset: song,
-          in: 0,
-          beats,
-          downbeats: beats.filter((_, i) => i % 4 === 0),
-          every: 4,
+  it.each(['story', 'natural'] as const)(
+    'talking footage is cut at words, not at bars, with %s',
+    (style) => {
+      const p = project()
+      const a = asset()
+      const b = asset()
+      const song = asset({ kind: 'audio', duration: 60 * SEC, hasVideo: false })
+      const assets = { [a.id]: a, [b.id]: b, [song.id]: song }
+      const beats = Array.from({ length: 100 }, (_, i) => i * 500_000)
+      const stats = assembleAutoEdit(
+        p,
+        {
+          moments: [
+            { assetId: a.id, start: 0, end: 3_300_000 },
+            { assetId: b.id, start: 0, end: 4_400_000 },
+            { assetId: a.id, start: 4 * SEC, end: 7 * SEC },
+            { assetId: b.id, start: 5 * SEC, end: 8 * SEC },
+          ],
+          music: {
+            asset: song,
+            in: 0,
+            beats,
+            downbeats: beats.filter((_, i) => i % 4 === 0),
+            every: 4,
+          },
+          captions: {
+            transcripts: { [a.id]: words(30), [b.id]: words(30) },
+            style: captionStyle(),
+            language: 'en',
+          },
+          hookText: { text: 'Here is the thing' },
+          creative: { style, seed: 3, lines: ['never shown with captions'] },
         },
-        captions: {
-          transcripts: { [a.id]: words(30), [b.id]: words(30) },
-          style: captionStyle(),
-          language: 'en',
-        },
-        hookText: { text: 'Here is the thing' },
-        creative: { style, seed: 3, lines: ['never shown with captions'] },
-      },
-      assets,
-    )
-    expect(stats.beatUnit).toBe('bar')
-    expect(stats.transitions).toBeLessThanOrEqual(style === 'natural' ? 0 : 1)
-    expect(textSpans(p).some((s) => s.clip.text === 'never shown with captions')).toBe(false)
-    expect(textOverlaps(p)).toEqual([])
-    expect(varietyReport(p).musicEndsWithPicture).toBe(true)
-    expect(validateProject(p, assets)).toEqual([])
-    const hook = textSpans(p).find((s) => s.start === 0)!.clip as TextClip
-    expect(hook.text).toBe('Here is the thing')
-  })
+        assets,
+      )
+      // The music is a bed under it: nobody is cut short for a bar line.
+      expect(stats.beatUnit).toBeUndefined()
+      const ends = new Set(words(30).map((w) => w.end))
+      for (const { clip } of mainTrackLayout(p))
+        if (clip.type === 'video') expect(ends).toContain(clip.in + clip.duration * clip.speed)
+      expect(stats.transitions).toBeLessThanOrEqual(style === 'natural' ? 0 : 1)
+      expect(textSpans(p).some((s) => s.clip.text === 'never shown with captions')).toBe(false)
+      expect(textOverlaps(p)).toEqual([])
+      expect(varietyReport(p).musicEndsWithPicture).toBe(true)
+      expect(validateProject(p, assets)).toEqual([])
+      const hook = textSpans(p).find((s) => s.start === 0)!.clip as TextClip
+      expect(hook.text).toBe('Here is the thing')
+    },
+  )
 })
