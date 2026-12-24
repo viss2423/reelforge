@@ -9,6 +9,7 @@ import type { Asset, AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { assetDir } from '../paths.ts'
 import { run } from './ffmpeg.ts'
+import { photoTaken, videoTaken } from './taken.ts'
 
 export type HdrKind = 'hlg' | 'pq'
 
@@ -49,6 +50,8 @@ export interface MediaInfo {
   audioSampleRate?: number
   /** First timestamp of the container, microseconds. */
   startTime: number
+  /** When it was taken, by the clock there: `YYYY-MM-DDTHH:MM:SS`. */
+  taken?: string
 }
 
 interface ProbeStream {
@@ -76,7 +79,12 @@ interface ProbeStream {
 
 export interface ProbeJson {
   streams?: ProbeStream[]
-  format?: { format_name?: string; duration?: string; start_time?: string }
+  format?: {
+    format_name?: string
+    duration?: string
+    start_time?: string
+    tags?: Record<string, string>
+  }
 }
 
 const IMAGE_FORMATS =
@@ -171,6 +179,8 @@ export const parseProbe = (json: ProbeJson, mime = ''): MediaInfo => {
     startTime: seconds(json.format?.start_time) ?? 0,
   }
   if (kind !== 'image' && durationUs !== undefined) info.duration = durationUs
+  const taken = kind === 'video' ? videoTaken(json.format?.tags) : undefined
+  if (taken) info.taken = taken
 
   if (video) {
     const rotation = streamRotation(video)
@@ -228,6 +238,7 @@ export const assetFieldsFromInfo = (info: MediaInfo): Partial<Asset> => {
     rotation: info.rotation,
   }
   if (info.duration !== undefined) out.duration = info.duration
+  if (info.taken !== undefined) out.taken = info.taken
   if (info.width !== undefined) out.width = info.width
   if (info.height !== undefined) out.height = info.height
   if (info.fps !== undefined) out.fps = info.fps
@@ -251,7 +262,13 @@ export const probeFile = async (
     ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', file],
     { captureStdout: true, timeoutMs: 60_000, ...(opts.signal ? { signal: opts.signal } : {}) },
   )
-  return parseProbe(JSON.parse(stdout.toString('utf8')) as ProbeJson, opts.mime)
+  const info = parseProbe(JSON.parse(stdout.toString('utf8')) as ProbeJson, opts.mime)
+  if (info.kind === 'image') {
+    // A photo without it is as good.
+    const taken = await photoTaken(file).catch(() => undefined)
+    if (taken) info.taken = taken
+  }
+  return info
 }
 
 /** Sidecar file holding the full MediaInfo (HDR/VFR/colour details not in the Asset model). */

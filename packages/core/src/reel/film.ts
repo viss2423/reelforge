@@ -91,7 +91,14 @@ export function reelOfParts(
     const id = k ? `${m.assetId}#${k}` : m.assetId
     const read = asset.kind === 'video' ? readAt(asset, m.start, m.end) : asset.read
     real.set(id, m.assetId)
-    shown[id] = { ...asset, id, ...(read ? { read } : {}) }
+    // Every part of a recording at its own time.
+    const taken = asset.taken && new Date(Date.parse(`${asset.taken}Z`) + m.start / 1000)
+    shown[id] = {
+      ...asset,
+      id,
+      ...(read ? { read } : {}),
+      ...(taken && asset.kind === 'video' ? { taken: taken.toISOString().slice(0, 19) } : {}),
+    }
     named.push({ ...m, assetId: id })
   }
   const reel = readReel(Object.values(shown))

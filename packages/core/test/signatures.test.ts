@@ -260,6 +260,14 @@ describe('What a form takes from the pictures', () => {
     expect(near.length).toBeLessThan(runs(p).length)
   })
 
+  it('a date stays in one piece in pulse', () => {
+    const { p } = make('pulse', 9, 15, { title: '14 – 15 October' })
+    const said = texts(p).filter((c) => c.start < SEC)
+    expect(said.map((c) => c.text)).toEqual(['14 – 15 October'])
+    const three = texts(make('pulse', 9, 15, { title: 'and then cake' }).p)
+    expect(three.filter((c) => c.start < SEC)).toHaveLength(3)
+  })
+
   it('a first frame of pulse that is filled', () => {
     const { p } = make('pulse')
     const first = layers(p).filter((c) => c.start === 0)
