@@ -113,7 +113,7 @@ describe('reel filter and niches', () => {
     const { signals, filtered } = extractDetailed(
       [
         {
-          source: 'tiktok-roundup',
+          source: 'newengen-tiktok-roundup',
           items: [
             { kind: 'topic', title: 'black friday deals on tvs', weight: 1 },
             { kind: 'topic', title: 'christmas cookie recipe', weight: 0.9 },
@@ -139,7 +139,7 @@ describe('reel filter and niches', () => {
       new Date('2026-11-28T12:00:00Z'),
     )
     expect(filtered).toEqual([
-      { text: 'black friday deals on tvs', reason: 'deals', source: 'tiktok-roundup' },
+      { text: 'black friday deals on tvs', reason: 'deals', source: 'newengen-tiktok-roundup' },
     ])
     const topic = (t: string) => signals.find((s) => s.kind === 'topic' && s.text === t)
     expect(topic('christmas cookie recipe')?.niches).toContain('food')
@@ -171,7 +171,7 @@ describe('reel filter and niches', () => {
           ],
         },
         {
-          source: 'tiktok-roundup',
+          source: 'newengen-tiktok-roundup',
           items: [{ kind: 'topic', title: 'michael caine', weight: 1 }],
         },
       ],
@@ -183,7 +183,7 @@ describe('reel filter and niches', () => {
     expect(filtered).toContainEqual({
       text: 'michael caine',
       reason: 'tragedy',
-      source: 'tiktok-roundup',
+      source: 'newengen-tiktok-roundup',
     })
   })
 
@@ -191,7 +191,7 @@ describe('reel filter and niches', () => {
     const { signals } = extractDetailed(
       [
         {
-          source: 'tiktok-roundup',
+          source: 'newengen-tiktok-roundup',
           items: [
             {
               kind: 'topic',
@@ -203,11 +203,11 @@ describe('reel filter and niches', () => {
           ],
         },
         {
-          source: 'instagram-roundup',
+          source: 'newengen-instagram-roundup',
           items: [{ kind: 'topic', title: 'lunch in my city', text: 'Food reviews', weight: 0.2 }],
         },
         {
-          source: 'tiktok-roundup',
+          source: 'newengen-tiktok-roundup',
           items: [
             { kind: 'post', title: '#hamas #caturday', weight: 1 },
             { kind: 'post', title: '#christmasvibes', weight: 0.5 },
@@ -328,7 +328,11 @@ describe('snapshot store', () => {
       })
       expect(db.latestBatches()).toHaveLength(1)
       expect(db.latestBatches()[0]!.items[0]!.value).toBe(1500)
-      expect(db.lastFetches().get('kworb@IE')).toBe(t0 + 24 * H)
+      // A list stored by an older release counts as asked when it was stored.
+      expect(db.checks().get('kworb@IE')).toMatchObject({ at: t0 + 24 * H, fails: 0 })
+      const check = { at: t0 + 26 * H, okAt: t0 + 24 * H, changedAt: t0, fails: 1, notBefore: 0 }
+      db.setCheck('kworb', 'IE', check)
+      expect(db.checks().get('kworb@IE')).toEqual(check)
       expect(db.itemHistory('kworb', 'IE', 'jamie miller babydoll', 0).map((r) => r.value)).toEqual(
         [1000, 1500],
       )
@@ -463,8 +467,10 @@ describe('freshness loop', () => {
       // Regional sources once per region, global ones once.
       const kworbs = t.calls.filter((u) => u.includes('kworb.net'))
       expect(kworbs.map((u) => /country\/(\w+)_daily/.exec(u)![1])).toEqual(['ie', 'gb', 'us'])
-      expect(t.calls.filter((u) => u.includes('slug=tiktok-trends'))).toHaveLength(1)
-      expect(t.calls.filter((u) => u.includes('slug=instagram-reels-trends'))).toHaveLength(1)
+      expect(t.calls.filter((u) => u.includes('/tiktok-trends/'))).toHaveLength(1)
+      expect(t.calls.filter((u) => u.includes('/instagram-trends/'))).toHaveLength(1)
+      // SocialPilot forbids it, Deezer wants approval first.
+      expect(t.calls.some((u) => /socialpilot|deezer/.test(u))).toBe(false)
       // No generic news or search feeds any more.
       expect(t.calls.some((u) => /google\.com|wikimedia|bsky\.app|mastodon\.social/.test(u))).toBe(
         false,
@@ -483,22 +489,103 @@ describe('freshness loop', () => {
       t.clock.now = new Date(t.clock.now.getTime() + 10 * 60_000)
       expect(await t.service.fetchDue(signal)).toBe(0)
       expect(t.calls.length).toBe(before)
-      // An hour later still nothing (no hourly news feeds); after 12 h the 12-hour charts.
-      t.clock.now = new Date(t.clock.now.getTime() + 60 * 60_000)
-      expect(await t.service.fetchDue(signal)).toBe(0)
-      t.clock.now = new Date(t.clock.now.getTime() + 11 * 60 * 60_000)
-      const n2 = await t.service.fetchDue(signal)
-      const ids = t.calls.slice(before).map((u) => new URL(u).host)
-      expect(n2).toBe(4)
-      expect(new Set(ids)).toEqual(new Set(['rss.marketingtools.apple.com', 'api.deezer.com']))
+      // Daily charts are left alone after a new one, then asked a few times around the hour
+      // of the next. The answers here are the same as before, so nothing counts as new.
+      const at = async (h: number) => {
+        t.clock.now = new Date(Date.parse('2026-11-28T12:00:00') + h * 60 * 60_000)
+        const mark = t.calls.length
+        expect(await t.service.fetchDue(signal)).toBe(0)
+        return [...new Set(t.calls.slice(mark).map((u) => new URL(u).host))].toSorted()
+      }
+      expect(await at(12)).toEqual([])
+      expect(await at(23)).toEqual(['kworb.net', 'newengen.com', 'rss.marketingtools.apple.com'])
+      expect(await at(24)).toEqual([])
+      expect(await at(25.5)).toContain('kworb.net')
       // Switching a source off in Settings stops it.
-      t.service.setSettings({ disabledSources: ['deezer'] })
-      t.clock.now = new Date(t.clock.now.getTime() + 12 * 60 * 60_000)
-      const mark = t.calls.length
-      await t.service.fetchDue(signal)
-      expect(t.calls.slice(mark).some((u) => u.includes('deezer.com'))).toBe(false)
+      t.service.setSettings({ disabledSources: ['kworb'] })
+      expect(await at(30)).not.toContain('kworb.net')
       await t.service.rerank(signal)
-      expect(t.service.state.sources.find((s) => s.id === 'deezer')).toMatchObject({ off: true })
+      expect(t.service.state.sources.find((s) => s.id === 'kworb')).toMatchObject({ off: true })
+    } finally {
+      await t.cleanup()
+    }
+  })
+
+  it('asks a failing source ever less often, also after a restart, and keeps its last list', async () => {
+    const t = await engine({ llm: noLlm })
+    try {
+      const signal = new AbortController().signal
+      await t.service.fetchDue(signal)
+      const start = t.clock.now.getTime()
+      let asked = 0
+      const down = (async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input)
+        if (!url.includes('newengen.com')) return new Response('', { status: 404 })
+        asked++
+        return new Response('', { status: 429, headers: { 'retry-after': String(6 * 3600) } })
+      }) as typeof fetch
+      const make = () =>
+        new TrendsService({
+          dataRoot: t.paths.root,
+          packs: t.packs,
+          config: { enabled: true, regions: [], hour: 4, publish: undefined, publishMode: 'pr' },
+          llm: noLlm,
+          log,
+          ffmpeg: 'ffmpeg',
+          userAgent: 'test',
+          settings: { get: () => undefined, set: () => {} },
+          fetch: down,
+          clock: () => t.clock.now,
+          skipThumbs: true,
+        })
+      const until = async (s: TrendsService, hour: number) => {
+        for (; t.clock.now.getTime() < start + hour * H;) {
+          t.clock.now = new Date(t.clock.now.getTime() + 10 * 60_000)
+          // oxlint-disable-next-line no-await-in-loop
+          await s.fetchDue(signal)
+        }
+      }
+      const one = make()
+      await until(one, 30)
+      expect(asked).toBeGreaterThan(0)
+      const before = asked
+      await one.close()
+      // Restarted: the rest it asked for still counts, even for a refresh by hand.
+      const two = make()
+      await two.fetchDue(signal, true)
+      expect(asked).toBe(before)
+      const status = two.state.sources.find((s) => s.id === 'newengen-tiktok-roundup')!
+      expect(status.items).toBeGreaterThan(0)
+      expect(Date.parse(status.nextAt!)).toBeGreaterThan(t.clock.now.getTime())
+      await two.close()
+    } finally {
+      await t.cleanup()
+    }
+  })
+
+  it('serves the recipes of the listed formats, and a format before a song for a micro-run', async () => {
+    const t = await engine({ llm: noLlm })
+    try {
+      await t.service.tick()
+      const got = t.service.summary().recipes
+      expect(got.map((r) => r.id)).toContain('photo-tunnel-recap')
+      expect(got.every((r) => r.evidence[0]!.source === 'New Engen')).toBe(true)
+      // The chart has climbing songs, but nothing on the lists moved yet.
+      expect(t.service.nextMicroTrend()?.kind).toBe('sound')
+      t.service.state.micro = {
+        day: '2026-11-28',
+        count: 1,
+        sounds: 1,
+        lastAt: '2026-11-28T01:00:00',
+        done: {},
+      }
+      expect(t.service.nextMicroTrend()).toBeUndefined()
+      const top = t.service.state.byRegion!.IE!.find((s) => s.kind === 'topic')!
+      top.lifecycle = 'rising'
+      expect(t.service.nextMicroTrend()?.text).toBe(top.text)
+      // Five weeks on, nothing of it is offered any more.
+      t.clock.now = new Date(t.clock.now.getTime() + 35 * 24 * H)
+      expect(t.service.summary().recipes).toEqual([])
     } finally {
       await t.cleanup()
     }
@@ -514,9 +601,9 @@ describe('freshness loop', () => {
       const before = t.service.summary()
       // The Instagram roundup is on by default and tags its sounds.
       expect(before.sounds.some((s) => s.platforms?.includes('instagram'))).toBe(true)
-      const roundup = before.sources.find((s) => s.id === 'instagram-roundup')!
+      const roundup = before.sources.find((s) => s.id === 'newengen-instagram-roundup')!
       expect(roundup).toMatchObject({ state: 'ok', platform: 'instagram' })
-      expect(roundup.items).toBeGreaterThan(10)
+      expect(roundup.items).toBeGreaterThan(5)
       expect(Date.parse(roundup.checkedAt!)).toBe(t.clock.now.getTime())
 
       t.service.setSettings({ enabledOptIn: ['tokchart', 'x-trends', 'youtube', 'x-api'] })

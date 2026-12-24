@@ -4,9 +4,9 @@
  * 30 days). Only names and metadata are read: no audio is ever downloaded. Tracks without a
  * known tempo get a genre-based estimate later (see `bpm.ts`).
  *
- * Terms risk: Deezer's ToU (27 Oct 2026) reserve API access for "expressly selected and
- * approved" developers and non-commercial use. Requests are kept minimal, Deezer is linked,
- * and the source is replaceable (kworb/Last.fm cover charts, GetSongBPM covers tempo).
+ * Opt-in since Dec 2026: Deezer's ToU (27 Oct 2026) reserve API access for "expressly selected
+ * and approved" developers and api.deezer.com/robots.txt is `Disallow: /*`. kworb, Apple and
+ * Last.fm cover the charts, GetSongBPM the tempo.
  */
 import type { SourceContext, SourceItem, TrendSource } from '../types.ts'
 
@@ -44,6 +44,9 @@ export const deezer: TrendSource = {
   name: 'Deezer chart (with tempo)',
   ttlMs: 12 * 3_600_000,
   regional: false,
+  optIn: true,
+  terms:
+    'Off by default: Deezer’s robots.txt closes its API to automated reading and its terms keep it for approved developers. Switch it on only with that approval.',
   credit: { label: 'Chart and tempo from Deezer', url: 'https://www.deezer.com/' },
   disabledReason: () => undefined,
   async fetch(ctx) {

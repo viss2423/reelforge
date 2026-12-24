@@ -11,6 +11,8 @@ export const OTHER_PLATFORM_TERMS =
   'Off by default: ReelForge follows Instagram, TikTok and X. Switch it on to add this platform’s trends.'
 
 export const SOURCE_PLATFORM: Readonly<Record<string, Platform>> = {
+  'newengen-tiktok-roundup': 'tiktok',
+  'newengen-instagram-roundup': 'instagram',
   'tiktok-roundup': 'tiktok',
   'tiktok-songs': 'tiktok',
   'tiktok-hashtags': 'tiktok',

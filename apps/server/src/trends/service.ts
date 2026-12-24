@@ -1,13 +1,14 @@
 /**
  * The trend engine, in three loops (see README "Freshness"):
  *
- * 1. **Fetch** (every 10-minute tick): each source on its own cadence (3 h for X and
- *    Instagram's API … 24 h for the weekly roundups and charts), per configured region, into
- *    the SQLite snapshot store. No LLM, a few small HTTP requests at most.
+ * 1. **Fetch** (every 10-minute tick): each source when schedule.ts says so (left alone after
+ *    a change, asked more often near the next one), per configured region, into the SQLite
+ *    snapshot store. No LLM, a few small HTTP requests at most.
  * 2. **Re-rank** (every tick that brought new data): signals per region and blended,
  *    reel filter (rules, plus the LLM's cached verdicts), niches, velocity and New / Rising /
  *    Peaking / Fading labels, decay of items that left the charts, pack scores (overlay).
- *    No LLM call; milliseconds.
+ *    Also the recipes of the formats going round
+ *    (formats.ts). No LLM call; milliseconds.
  * 3. **Generate** (jobs, low priority, AI resource class): the daily full run at the quiet
  *    hour (LLM news screen of the top topics, remixes + four LLM calls + ideas for the top 3
  *    topics) and up to three
@@ -19,7 +20,11 @@ import path from 'node:path'
 import {
   type MusicMood,
   PackManifest,
+  RECIPE_UNSEEN,
+  readRecipes,
+  recipeHeat,
   type TemplatePreset,
+  type TrendRecipe,
   type TrendSoundProfile,
 } from '@reelforge/core'
 import type { JobDefinition, Logger } from '../contracts.ts'
@@ -54,15 +59,18 @@ import {
   type Origin,
   type ReelIdea,
 } from './generate.ts'
-import { PoliteHttp } from './http.ts'
+import { mergeRecipes, type Seen } from './formats.ts'
+import { HttpError, PoliteHttp } from './http.ts'
 import { applyLifecycle, type LiveSignal } from './lifecycle.ts'
 import type { LlmPort } from './llm-port.ts'
 import { buildLivePack, type LiveCollection, type NewItems } from './livepack.ts'
 import { publishLivePack, type Exec, type PublishResult } from './publish.ts'
 import { reelFirst, withPlatforms } from './platform-mix.ts'
 import { rankItems } from './rank.ts'
+import { sameList, withMoves } from './rise.ts'
+import { cadenceOf, nextCheck } from './schedule.ts'
 import { applyScreen, pruneScreen, screenSignals, type ScreenCache } from './screen.ts'
-import { SnapshotStore } from './snapshots.ts'
+import { type Batch, SnapshotStore } from './snapshots.ts'
 import { ALL_SOURCES } from './sources/index.ts'
 import { DEFAULT_REGIONS, type RegionWeight } from './sources/regions.ts'
 import { feelKnown, SoundPreviews, soundFeel, soundProfile } from './sounds.ts'
@@ -123,6 +131,8 @@ export interface MicroBudget {
   /** Local date (YYYY-MM-DD) the count is for. */
   day: string
   count: number
+  /** Of those, how many went to a song. */
+  sounds?: number
   lastAt?: string
   /** `kind:text` → ISO time it was generated for (not regenerated for 72 h). */
   done: Record<string, string>
@@ -137,6 +147,8 @@ export interface TrendsState {
   sources: SourceStatus[]
   /** Blended across regions (ALL), with lifecycle labels. */
   signals: LiveSignal[]
+  /** The formats going round, as data the app can cut with. */
+  recipes?: TrendRecipe[]
   /** Per region. */
   byRegion?: Record<string, LiveSignal[]>
   /** Topics dropped as not reel material (latest re-rank). */
@@ -205,6 +217,10 @@ const MAX_IDEAS = 60
 export const MICRO_PER_DAY = 3
 const MICRO_GAP_MS = 2 * HOUR
 const MICRO_REPEAT_MS = 72 * HOUR
+/** Charts always have a climbing song: it must not use up the day before a format rises. */
+const MICRO_SOUNDS = 1
+/** A climb between two lists is news for this long. */
+const MOVE_FRESH_MS = 48 * HOUR
 /** Personalised feed: topics in the owner's niches count this much more. */
 const NICHE_BOOST = 1.6
 /** Topics shown on Trending Now (and the window the daily run picks its ideas from). */
@@ -240,8 +256,6 @@ export class TrendsService {
   #ticking = false
   #timer: ReturnType<typeof setInterval> | undefined
   #queue: JobQueue | undefined
-  /** `source@region` → last failed attempt (ms), to back off a failing source. */
-  readonly #failedAt = new Map<string, number>()
   readonly #errors = new Map<string, string>()
   /** Official 30 s previews of trending sounds (streamed for playback only). */
   readonly previews: SoundPreviews
@@ -370,6 +384,7 @@ export class TrendsService {
     } catch {
       this.#state = emptyState()
     }
+    this.#state.recipes = readRecipes(this.#state.recipes)
     // Installed hosts can have persisted signals and generated copy from retired feeds.
     const sourceIds = new Set(this.#sources.map((s) => s.id))
     const screened = pruneScreen(this.#state.screened, this.#now())
@@ -409,7 +424,8 @@ export class TrendsService {
             (b) =>
               b.region === 'GLOBAL' &&
               b.source.endsWith('-roundup') &&
-              now.getTime() - b.at <= BATCH_MAX_AGE,
+              sourceIds.has(b.source) &&
+              this.#answered(b, now.getTime()),
           )
         const topics = new Set(social.filter((s) => s.kind === 'topic').map((s) => s.text))
         const cached = applyScreen(extractDetailed(batches, now), screened).signals
@@ -591,7 +607,7 @@ export class TrendsService {
 
   /**
    * Fetches every enabled source whose cadence says it is due (all of them with `force`),
-   * records the batches, and returns how many were fetched. Single-flight.
+   * records the lists that changed, and returns how many did. Single-flight.
    */
   fetchDue(signal: AbortSignal, force = false): Promise<number> {
     this.#fetching ??= this.#fetchDue(signal, force).finally(() => {
@@ -600,23 +616,27 @@ export class TrendsService {
     return this.#fetching
   }
 
+  /** Whether a source still stands behind its last list (it answered within the week). */
+  #answered(b: Batch, t: number, checks = this.#snapshots().checks([])): boolean {
+    return t - (checks.get(`${b.source}@${b.region}`)?.okAt ?? b.at) <= BATCH_MAX_AGE
+  }
+
   async #fetchDue(signal: AbortSignal, force: boolean): Promise<number> {
     const keys = this.#keys
     const store = this.#snapshots()
     const now = this.#now()
     const t = now.getTime()
-    const last = store.lastFetches()
-    const hadItems = new Map(
-      store.latestBatches().map((b) => [`${b.source}@${b.region}`, b.items.length]),
-    )
+    const latest = store.latestBatches()
+    const checks = store.checks(latest)
+    const had = new Map(latest.map((b) => [`${b.source}@${b.region}`, b]))
     const due = this.#targets().filter(({ src, region }) => {
       if (!this.sourceOn(src) || src.disabledReason({ keys })) return false
       const k = `${src.id}@${region}`
-      const failed = this.#failedAt.get(k)
-      if (!force && failed !== undefined && t - failed < Math.min(src.ttlMs, HOUR)) return false
-      const at = last.get(k)
+      const check = checks.get(k)
+      // Asking by hand does not shorten the rest a failing source gets.
+      if (force && !check?.fails) return true
       // A few minutes of slack so a 1 h source is not pushed to the next tick each time.
-      return force || at === undefined || t - at >= src.ttlMs - 5 * 60_000
+      return t >= nextCheck(k, src, check) - 5 * 60_000
     })
     // Sources in parallel; regions of one source in sequence (one host at a time anyway).
     const bySource = new Map<string, Array<{ src: TrendSource; region: string }>>()
@@ -626,6 +646,7 @@ export class TrendsService {
       [...bySource.values()].map(async (list) => {
         for (const { src, region } of list) {
           const k = `${src.id}@${region}`
+          const before = checks.get(k)
           try {
             // oxlint-disable-next-line no-await-in-loop
             const items = await src.fetch({
@@ -633,13 +654,18 @@ export class TrendsService {
                 this.#http.get(url, {
                   signal,
                   ...opts,
-                  // The scheduler owns the cadence: the HTTP cache only absorbs repeats
-                  // within it (a manual refresh accepts copies up to an hour old).
+                  // The last good list is in the store; what is wanted here is the failure.
+                  strict: true,
+                  // The scheduler owns the cadence, so a source that is due is really asked (a
+                  // manual refresh accepts copies up to an hour old).
                   ...(opts?.ttlMs !== undefined
                     ? {
                         ttlMs: force
                           ? Math.min(opts.ttlMs, HOUR)
-                          : Math.max(0, Math.min(opts.ttlMs, src.ttlMs) - 10 * 60_000),
+                          : // Details of a song keep their own, longer time.
+                            opts.ttlMs > src.ttlMs
+                            ? opts.ttlMs
+                            : 0,
                       }
                     : {}),
                 }),
@@ -652,16 +678,34 @@ export class TrendsService {
             // A feed that had items and now answers with none is broken or restricted (the
             // Deezer chart went empty in Dec 2026): keep the last good copy, which ages out
             // after BATCH_MAX_AGE, and say so in Settings instead of reporting "ok, 0 items".
-            if (!items.length && (hadItems.get(k) ?? 0) > 0)
+            const old = had.get(k)
+            if (!items.length && old?.items.length)
               throw new Error('answered with no items; using the last good copy')
-            store.recordBatch({ source: src.id, region, at: t, items })
-            this.#failedAt.delete(k)
+            const changed = !old || !sameList(items, old.items)
+            if (changed) {
+              // Two lists are only compared when one follows the other.
+              const next = old && t - old.at <= 2 * cadenceOf(src).changesMs
+              store.recordBatch({
+                source: src.id,
+                region,
+                at: t,
+                items: next ? withMoves(items, old.items) : items,
+              })
+              fetched++
+            }
+            const changedAt = changed ? t : (before?.changedAt ?? t)
+            store.setCheck(src.id, region, { at: t, okAt: t, changedAt, fails: 0, notBefore: 0 })
             this.#errors.delete(k)
-            fetched++
           } catch (err) {
             if (signal.aborted) throw err
             this.#o.log.warn({ source: src.id, region, err }, 'trend source failed')
-            this.#failedAt.set(k, t)
+            store.setCheck(src.id, region, {
+              at: t,
+              okAt: before?.okAt ?? 0,
+              changedAt: before?.changedAt ?? 0,
+              fails: (before?.fails ?? 0) + 1,
+              notBefore: (err instanceof HttpError && err.notBefore) || 0,
+            })
             this.#errors.set(k, (err as Error).message)
           }
         }
@@ -675,6 +719,7 @@ export class TrendsService {
   #statuses(now: Date): SourceStatus[] {
     const keys = this.#keys
     const batches = this.#snapshots().latestBatches()
+    const checks = this.#snapshots().checks(batches)
     const targets = this.#targets()
     return this.#sources.map((src) => {
       const base: SourceStatus = {
@@ -694,9 +739,15 @@ export class TrendsService {
       const regions = targets.filter((x) => x.src.id === src.id).map((x) => x.region)
       const mine = batches.filter((b) => b.source === src.id && regions.includes(b.region))
       const errs = regions.flatMap((r) => this.#errors.get(`${src.id}@${r}`) ?? [])
-      const checked = Math.max(0, ...mine.map((b) => b.at))
+      const checked = Math.max(
+        0,
+        ...mine.map((b) => checks.get(`${b.source}@${b.region}`)?.okAt ?? b.at),
+      )
       const nextAt = Math.min(
-        ...regions.map((r) => (mine.find((b) => b.region === r)?.at ?? now.getTime()) + src.ttlMs),
+        ...regions.map((r) => {
+          const k = `${src.id}@${r}`
+          return Math.max(now.getTime(), nextCheck(k, src, checks.get(k)))
+        }),
       )
       const items = mine.reduce((n, b) => n + b.items.length, 0)
       // Answered, but with nothing: not healthy, whatever the HTTP status said.
@@ -747,13 +798,19 @@ export class TrendsService {
     const store = this.#snapshots()
     const on = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.id))
     const regionCodes = new Set(this.regions.map((r) => r.code))
-    const batches = store
-      .latestBatches()
+    const latest = store.latestBatches()
+    const checks = store.checks(latest)
+    const batches = latest
       .filter(
         (b) =>
           on.has(b.source) &&
           (b.region === 'GLOBAL' || regionCodes.has(b.region)) &&
-          t - b.at <= BATCH_MAX_AGE,
+          this.#answered(b, t, checks),
+      )
+      .map((b) =>
+        t - b.at <= MOVE_FRESH_MS
+          ? b
+          : { ...b, items: b.items.map(({ moved: _, climb: __, ...i }) => i) },
       )
     const scopes = ['ALL', ...this.regions.map((r) => r.code)]
     // The rules first (classify.ts), then what the model already judged to be news.
@@ -830,6 +887,7 @@ export class TrendsService {
       ...this.#state,
       rerankedAt: now.toISOString(),
       signals: signals.slice(0, 200),
+      recipes: this.#recipesOf(batches, new Set(all.filtered.map((f) => f.text)), t),
       byRegion: Object.fromEntries(
         this.regions.map((r) => [r.code, (live.get(r.code) ?? []).slice(0, 150)]),
       ),
@@ -847,6 +905,25 @@ export class TrendsService {
     return signals
   }
 
+  /** The recipes of the formats on the current lists, and of those that left them lately. */
+  #recipesOf(batches: readonly Batch[], filtered: ReadonlySet<string>, t: number): TrendRecipe[] {
+    const seen: Seen[] = batches.flatMap((b) =>
+      b.items
+        .filter((i) => {
+          const key = normalize(i.title)
+          return (
+            i.format && !filtered.has(key) && this.#state.screened?.[`topic:${key}`]?.keep !== false
+          )
+        })
+        .map((item) => ({ source: b.source, item })),
+    )
+    // One that only sources now switched off reported goes with them.
+    const pages = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.credit?.url))
+    return mergeRecipes(this.#state.recipes ?? [], seen).filter(
+      (r) => t - Date.parse(r.lastSeen) < RECIPE_UNSEEN && r.evidence.some((e) => pages.has(e.url)),
+    )
+  }
+
   /* ------------------------------------------------------------------ micro-runs */
 
   #budget(now: Date): MicroBudget {
@@ -858,7 +935,7 @@ export class TrendsService {
   /**
    * The next Rising item in the owner's top region worth a micro-run, if the budget allows:
    * ≤ 3 a day, ≥ 2 h apart, not one generated for in the last 72 h, not one the daily run
-   * already made items for.
+   * already made items for. Formats and topics before songs, and at most one song a day.
    */
   nextMicroTrend(now = this.#now()): LiveSignal | undefined {
     const budget = this.#budget(now)
@@ -868,14 +945,19 @@ export class TrendsService {
     const pool = this.#state.byRegion?.[top] ?? this.#state.signals
     const made = new Set(this.#state.items.map((i) => normalize(i.trend)))
     const hidden = hiddenTopics(this.#state.feedback ?? [])
-    return pool.find((s) => {
+    const songs = (budget.sounds ?? 0) < MICRO_SOUNDS
+    const next = (s: LiveSignal): boolean => {
       if (s.lifecycle !== 'rising' || s.decaying) return false
       if (hidden.has(normalize(s.text))) return false
       if (s.kind !== 'topic' && s.kind !== 'sound' && s.kind !== 'format') return false
       const done = budget.done[`${s.kind}:${s.text}`]
       if (done && now.getTime() - Date.parse(done) < MICRO_REPEAT_MS) return false
       return !made.has(normalize(s.text))
-    })
+    }
+    return (
+      pool.find((s) => s.kind !== 'sound' && next(s)) ??
+      (songs ? pool.find((s) => s.kind === 'sound' && next(s)) : undefined)
+    )
   }
 
   #maybeMicro(): void {
@@ -967,6 +1049,7 @@ export class TrendsService {
     this.#state.micro = {
       ...budget,
       count: budget.count + 1,
+      sounds: (budget.sounds ?? 0) + (trend.kind === 'sound' ? 1 : 0),
       lastAt: now.toISOString(),
       done: Object.fromEntries(
         Object.entries({
@@ -1124,10 +1207,7 @@ export class TrendsService {
       const active = new Set(this.#sources.filter((s) => this.sourceOn(s)).map((s) => s.id))
       const anyData = this.#snapshots()
         .latestBatches()
-        .some(
-          (b) =>
-            active.has(b.source) && b.items.length > 0 && now.getTime() - b.at <= BATCH_MAX_AGE,
-        )
+        .some((b) => active.has(b.source) && b.items.length > 0 && this.#answered(b, now.getTime()))
       if (!anyData && this.#state.sources.some((s) => s.state === 'error'))
         throw new Error('no trend source could be reached')
       t = lap('sources', t)
@@ -1507,6 +1587,7 @@ export class TrendsService {
         0,
         24,
       ),
+      recipes: (s.recipes ?? []).filter((r) => recipeHeat(r, now.getTime()) > 0),
       formats: ranked('format').slice(0, 10).map(wire),
       aesthetics: ranked('aesthetic').slice(0, 10).map(wire),
       sounds: this.#sounds(soundSignals, SOUNDS).map((x) => {
@@ -1606,6 +1687,8 @@ export interface TrendsSummary {
   /** Items that turned Rising (topics, sounds, formats), best first. */
   rising: Array<TrendSignalSummary & { kind: TrendSignal['kind'] }>
   hashtags: string[]
+  /** Formats going round that can be cut from one's own pictures. */
+  recipes: TrendRecipe[]
   formats: TrendSignalSummary[]
   aesthetics: TrendSignalSummary[]
   sounds: Array<{
