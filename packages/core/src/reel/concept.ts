@@ -644,6 +644,16 @@ function moveOf(
   }
 }
 
+/** What each idea may be told with (reel/techniques.ts): nothing that works against it. */
+const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
+  chapters: ['prints', 'depth', 'word-behind', 'poster-title'],
+  daylight: ['depth', 'word-behind', 'poster-title'],
+  colours: ['prints', 'match', 'poster-title'],
+  closer: ['closer', 'stand-out', 'step-in', 'word-behind', 'poster-title'],
+  match: ['match', 'whip', 'poster-title'],
+  pulse: ['stand-out', 'whip', 'prints', 'word-behind', 'poster-title'],
+}
+
 /* ------------------------------------------------------------------ onto the plan */
 
 /** Styles that keep hard cuts throughout. */
@@ -713,6 +723,7 @@ export function applyConcept(
     moments,
     creative: {
       ...rest,
+      techniques: TOLD_WITH[concept.id],
       template: { slots: concept.shots.map((s) => ({ duration: Math.round(each * s.weight) })) },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
     },

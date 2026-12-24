@@ -360,4 +360,25 @@ describe('techniques in Auto edit', () => {
     expect(t.start + t.duration).toBeLessThanOrEqual(mainTrackLayout(p)[0]!.end)
     expect(t.transform.y.value).toBeLessThan(0.42 * 1920)
   })
+
+  it('chooses only among the techniques that serve the idea, and never strips unasked', () => {
+    const images = photos(9)
+    const assets = byId(images)
+    const seen = (among?: readonly string[]) => {
+      const used = new Set<string>()
+      for (let seed = 1; seed <= 20; seed++) {
+        const p = createProject({ name: 'reel' })
+        withoutTechniques(() => assembleAutoEdit(p, plan(images, 15), assets))
+        const run = { assets, beats, beat: BEAT, lively: 0.8, rng: seededRng(seed), among }
+        for (const id of applyTechniques(p, { ...run, origin: origin('autoedit', 'r') }))
+          used.add(id)
+      }
+      return used
+    }
+    expect([...seen(['prints'])]).toEqual(['prints'])
+    const free = seen()
+    expect(free.size).toBeGreaterThan(1)
+    expect(free).not.toContain('strips')
+    expect(seen(['strips']).size).toBe(0)
+  })
 })
