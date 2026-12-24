@@ -325,7 +325,7 @@ function SelectionStrip({
               i === index && 'outline-2 -outline-offset-2 outline-accent',
             )}
           >
-            <span className="max-w-full truncate px-1 text-[10px] text-muted">{a.name}</span>
+            <span className="max-w-full truncate px-1 text-xs text-muted">{a.name}</span>
             {a.thumbnails === 'ready' && (
               <img
                 src={api.posterUrl(a.id)}
@@ -337,7 +337,7 @@ function SelectionStrip({
                 className="absolute inset-0 size-full object-cover"
               />
             )}
-            <span className="absolute left-1 bottom-1 rounded bg-black/70 px-1 text-[10px] text-white">
+            <span className="absolute left-1 bottom-1 rounded bg-black/70 px-1 text-xs text-white">
               {i + 1}
             </span>
           </button>
@@ -429,13 +429,13 @@ const PickTile = memo(function PickTile({
           {selected ? order : null}
         </span>
         {asset.kind === 'video' && asset.duration !== undefined && (
-          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-[11px] font-medium text-white tabular-nums">
+          <span className="absolute right-1 bottom-1 rounded-sm bg-black/70 px-1 text-xs font-medium text-white tabular-nums">
             {formatDuration(asset.duration)}
           </span>
         )}
         {reels > 0 && (
           <span
-            className="absolute bottom-1 left-1 flex items-center gap-0.5 rounded-sm bg-black/70 px-1 text-[10px] font-medium text-white"
+            className="absolute bottom-1 left-1 flex items-center gap-0.5 rounded-sm bg-black/70 px-1 text-xs font-medium text-white"
             title={`Used in ${reels} reel${reels === 1 ? '' : 's'}`}
           >
             <Check size={10} aria-hidden />

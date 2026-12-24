@@ -53,7 +53,7 @@ export function PreviewArea({
         className,
       )}
     >
-      <PreviewCanvas className="flex-1 p-2 lg:p-3" />
+      <PreviewCanvas className="flex-1 px-2 pt-2 pb-1 lg:p-3" />
       <Transport
         fullscreen={fullscreen}
         onToggleFullscreen={toggle}

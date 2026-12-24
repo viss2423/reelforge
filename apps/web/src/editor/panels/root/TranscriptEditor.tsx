@@ -50,7 +50,7 @@ function WordEditor({ index, word, last }: { index: number; word: Word; last: bo
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur()
         }}
-        className="h-10 rounded-lg bg-surface px-3 text-base outline-none focus:ring-2 focus:ring-accent-line"
+        className="h-11 rounded-lg bg-surface px-3 text-base outline-none focus:ring-2 focus:ring-accent-line"
       />
       <div className="flex flex-wrap items-center gap-1">
         <IconButton
