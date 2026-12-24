@@ -9,6 +9,8 @@ import { MusicMood } from './music.ts'
 import { LOOK_IDS } from './ops/style.ts'
 import { EDIT_STYLE_IDS, type EditStyleId } from './ops/editstyle.ts'
 import { colorOf, MAX_STEPS, type EditStep } from './director.ts'
+import { forbidden, namesOne } from './forbids.ts'
+import { clipsMentioned, type PlainReel } from './plain.ts'
 import { normalizeRequest } from './spelling.ts'
 
 const wordIn = <T extends string>(text: string, options: readonly T[]): T | undefined => {
@@ -262,6 +264,37 @@ const sharesFillTheTotal = (steps: readonly EditStep[], request: string): EditSt
   return total && onlyThese ? [...steps, { do: 'length', value: total, text: 'exact' }] : [...steps]
 }
 
+/** Words that ask for something written on the reel. */
+const ASKS_TEXT =
+  /["“”]|\b(texts?|titles?|words?|writ\w*|captions?|say|says|saying|type|hook|heading|headline|quote|message|name|label|intro|outro|add|put|likh\w*|escrib\w*|schreib\w*|[ée]cri\w*)\b/i
+
+/**
+ * "It's my best friend's birthday, make it fun" planned with a title nobody asked for, in the
+ * place of the one that was there: words are only written or changed when asked.
+ */
+const nothingWrittenUnasked = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const said = request.toLowerCase()
+  const made = (s: EditStep) =>
+    (s.do === 'add_text' || s.do === 'edit_text') &&
+    !said.includes(s.text?.trim().toLowerCase() || '\n')
+  if (!request || ASKS_TEXT.test(request) || steps.every(made)) return [...steps]
+  return steps.filter((s) => !made(s))
+}
+
+const TEXT_BIGGER =
+  /\b(?:text|title|words|writing|font)\b.*\b(?:bigger|larger|big|huge|bada|bade|too (?:small|tiny|little))\b|\b(?:bigger|larger)\b.*\b(?:text|title|words|writing|font)\b/i
+const TEXT_SMALLER =
+  /\b(?:text|title|words|writing|font)\b.*\b(?:smaller|tinier|chhota|chota|too (?:big|large|huge))\b|\bsmaller\b.*\b(?:text|title|words|writing|font)\b/i
+
+/** "The text is too small" planned as a style step at the size it has (100 %). */
+const sizeAsSaid = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const to = TEXT_SMALLER.test(request) ? 72 : TEXT_BIGGER.test(request) ? 135 : 0
+  const right = (v = 100) => (to > 100 ? v > 100 : v < 100)
+  return steps.map((s) =>
+    to && s.do === 'style_text' && !right(s.value) ? { ...s, value: to } : s,
+  )
+}
+
 /** "Keep 2 to 4, 6 seconds, equal lengths": two seconds each. */
 const equalSharesOfTotal = (steps: readonly EditStep[]): EditStep[] => {
   const total = steps.findLast((s) => s.do === 'length')?.value
@@ -280,6 +313,15 @@ const ABOUT_ORDER =
 /** Those that only name a shot ("the last photo", "the 1st and 2nd photo") or a time. */
 const NAMES_A_SHOT =
   /\b(?:first|second|last|1st)\s+(?:(?:and|\d+(?:st|nd|rd|th)?|one|two|three|few)\s+)*(?:photos?|pics?|pictures?|images?|clips?|videos?|shots?|ones?)\b|\b\d+(?:\.\d+)?\s*second\b/gi
+
+/** "The first two half a second, the others can stay" planned with a length for the others too. */
+const othersStay = (steps: readonly EditStep[], request: string): EditStep[] => {
+  const own = steps.filter((s) => s.do === 'clip_length')
+  const stay =
+    /\b(?:others?|rest)\b(?: \w+){0,3} (?:stay|remain|keep|as (?:they|it))\b|\b(?:keep|leave) the (?:others?|rest)\b(?! \w* ?\d)/i
+  if (own.length < 2 || !stay.test(request)) return [...steps]
+  return steps.filter((s) => s.do !== 'clip_length' || s === own[0])
+}
 
 /**
  * "Drop one of the first two and give the last photo 3 seconds" planned with the last photo
@@ -316,36 +358,128 @@ export const correctedLength = (text: string, last: readonly ChatIntent[]): numb
 export function planIntents(
   steps: readonly EditStep[],
   request = '',
-  now: { seconds: number; clips?: readonly number[] } = { seconds: 0 },
+  now: { seconds: number; clips?: readonly number[]; goesOn?: boolean; reel?: PlainReel } = {
+    seconds: 0,
+  },
 ): ChatIntent[] {
   let fixed = subtitlesAreCaptions(steps.slice(0, MAX_STEPS), request)
-  fixed = nothingLostUnasked(fixed, request)
-  fixed = equalSharesOfTotal(orderKeptUnasked(fixed, request))
-  fixed = totalsAreLengths(fixed, request, now.seconds)
+  fixed = sizeAsSaid(nothingWrittenUnasked(fixed, request), request)
+  fixed = equalSharesOfTotal(othersStay(orderKeptUnasked(fixed, request), request))
+  // (After a cut that is really a length has become one.)
+  fixed = nothingLostUnasked(totalsAreLengths(fixed, request, now.seconds), request, now)
   fixed = sharesFillTheTotal(fixed, request)
   fixed = timesItsLength(warmerIsWarmth(fixed, request), request, now.clips ?? [])
+  // Where the song starts sets its fades anew, so a fade asked for comes after it.
+  const late = (s: EditStep) => s.do === 'music_fade'
+  fixed = [...fixed.filter((s) => !late(s)), ...fixed.filter(late)]
   const all = oneStylePerText(once(fixed)).flatMap(toIntents)
   const fit = all.findLast((i) => i.kind === 'fit')
   return all.filter((i) => i.kind !== 'fit' || i === fit)
 }
 
-/** Words that give a shot up ("remove", "only these", "without"), in the languages asked in. */
+/** Words that give something up ("remove", "only these", "without"), in the languages asked in. */
 const GIVES_UP =
-  /\b(remov\w*|delet\w*|rid|drop\w*|without|except|only(?! (?:\d|about|for))|los(?:e|ing)|skip\w*|cut out|tak(?:e|ing) (?:out|off|away)|throw|kick|exclud\w*|don'?t (?:want|like|need|show|use)|no more|no (?:photo|pic|clip|video|shot)\w*|keep|(?:best|top) (?:\w+ ){0,2}(?:photo|pic|clip|video|shot|one)\w*|minus|bad|worst|ugly|blurry|hata\w*|nikal\w*|sirf|quita\w*|elimina\w*|borra\w*|sin|solo|entfern\w*|ohne|nur|supprim\w*|retir\w*|sans|seulement)\b|lösch|enl[eè]v|हटा|निकाल|सिर्फ/iu
+  /\b(remov\w*|delet\w*|rid|drop\w*|without|only(?! (?:\d+(?:\.\d+)? ?(?:s|secs?|seconds?|m|mins?|minutes?)\b|about|for|(?:want|need) (?:it|this|to|an?)\b|black|brighter|darker|warmer|faster|slower))|los(?:e|ing)|skip\w*|cut out|cut(?= (?:the|my|that|this|those|these|both|first|last|photos?|pics?|clips?|shots?|videos?|\d))|tak(?:e|ing) (?:\w+ ){0,5}(?:out|off|away)|leav(?:e|ing) (?:\w+ ){0,4}out|throw (?:\w+ ){0,4}(?:out|away)|kick (?:\w+ ){0,4}(?:out|off)|exclud\w*|ditch\w*|scrap|hide|toss|yeet|don'?t (?:want|like|need|show|use)|shouldn'?t be|(?:has|have|needs?) to go(?! (?:faster|slower|quicker|first|last|before|after|at|to|in|on|with|up|down)\b)|no more(?! than)|no (?:photo|pic|clip|video|shot)\w*|keep|just (?:use|show|the|these|those)|pick|choose|select|(?:best|top|nicest|strongest) (?:\w+ ){0,2}(?:photo|pic|clip|video|shot|one)\w*|favou?rites?|minus|bad|worst|ugly|blurry|hata\w*|nikal\w*|sirf|quita\w*|elimina\w*|borra\w*|sin|solo|entfern\w*|ohne|nur|supprim\w*|retir\w*|sans|seulement)\b|\b(?:use|show|include|want|put)\b.*\b(?:except|but not)\b|lösch|enl[eè]v|हटा|निकाल|सिर्फ/iu
+const TEXTS = String.raw`(?:texts?|titles?|words?|writing|captions?|subtitles?|headings?|headlines?|hooks?|quotes?|labels?|texto|t[ií]tulo|titel|titre|texte)`
+/** What else is given up or kept in a message without a shot leaving the reel. */
+const NOT_SHOTS = new RegExp(
+  [
+    // "Remove the text", "without music", "keep my song", "no transitions".
+    String.raw`\b(?:just (?:use|show|pick)|remov\w*|delet\w*|get(?:ting)? rid of|rid of|drop\w*|without|only|los(?:e|ing)|skip\w*|cut out|cut|take (?:off|out|away)|take|leave out|ditch|scrap|hide|don'?t (?:want|like|need|show|use)|no more|no|keep|just|pick|choose|select|minus|bad|worst|ugly)(?: (?:the|a|an|my|all|any|that|this|those|these|of|some|new|old|other|another|same|whole|current)){0,4}(?: [\p{L}']+)?? (?:${TEXTS}|fonts?|songs?|music|tracks?|soundtrack|audio|sounds?|light(?:ing)?|exposure|contrast|brightness|voice|volume|beat|filters?|effects?|colou?rs?|looks?|vibe|style|mood|transitions?|fades?|zooms?|motion|movement|stickers?|emojis?|background|borders?|bars|crop|silences?|pauses|fillers?|length|pace|order|speed|reel|edit|duration)\b(?!,? (?:and|&|plus) (?:\S+ ){0,3}(?:photo|pic|picture|clip|shot|one)s?\b)`,
+    // "Keep the rest", "keep it under 10 s", "keep them in that order".
+    String.raw`\bkeep (?:it|them|all|everything|every|the (?:rest|others?|same)|others?)\b(?! (?:only|out))`,
+    // "Keep the dog longer", "put the best photo first", "end with the nicest shot".
+    String.raw`\bkeep (?:\S+ ){1,3}(?:longer|shorter|brighter|darker|as (?:is|it is|they are)|where)\b`,
+    String.raw`\b(?:put|move|start|open|begin|lead|end|finish|close) (?:\S+ ){0,3}(?:best|top|nicest|strongest|favou?rite)(?: (?:\w+ )?(?:photo|pic|picture|clip|video|shot|one)s?)?\b`,
+    String.raw`\btake (?:it|this) out of the park\b`,
+    // "The text off", "at the drop".
+    String.raw`\btake (?:the |that |this |my )?${TEXTS} (?:off|out|away)\b`,
+    String.raw`\b(?:the|beat|bass|at|before|after) drop\b`,
+    // "Cut my video to 5 seconds", "cut the first one shorter".
+    String.raw`\bcut (?:\S+ ){1,4}(?:to|down|under|by|short|shorter|in half)\b`,
+  ].join('|'),
+  'giu',
+)
 const DROPS = new Set<EditStep['do']>(['remove', 'keep', 'keep_matching'])
+const CUTS_AN_END =
+  /\b(cut\w*|trim\w*|chop\w*|clip|shav\w*|snip\w*|off|los(?:e|ing)|drop\w*|remov\w*|delet\w*|skip\w*|tak(?:e|ing)|short\w*|less|without|hata\w*|kaat\w*|kat\w*)\b/i
+const TEXT_SAID = new RegExp(
+  String.raw`\b(?:${TEXTS}|say|says|saying|write|written|rename|spell\w*|typo|likh\w*)\b|["“”]`,
+  'iu',
+)
+const TEXT_GOES =
+  /\b(remov\w*|delet\w*|rid|drop\w*|without|no|los(?:e|ing)|off|out|away|clear\w*|clean\w*|hid(?:e|ing)|eras\w*|wip(?:e|ing)|ditch|scrap|replac\w*|chang\w*|swap\w*|switch\w*|instead|don'?t (?:want|like|need)|only|just|undo|hata\w*|nikal\w*|quita\w*|elimina\w*|borra\w*|sin|entfern\w*|ohne|supprim\w*|retir\w*|sans)\b|lösch|enl[eè]v|हटा|निकाल/iu
+/** "Remove it", "take that off": the text just talked about (not "remove that photo"). */
+const POINTED =
+  /\b(?:it|that|this|them|those|these)\b(?! (?:one|photos?|pics?|pictures?|clips?|videos?|shots?|songs?|music)\b)/i
+
+const asksShots = (asks: string): boolean =>
+  GIVES_UP.test((keepsEveryShot(asks) ? withoutKeepAll(asks) : asks).replace(NOT_SHOTS, ' '))
+
+/** Whether a message asks for shots to leave the reel (and not only for a text, a song…). */
+export const givesUpShots = (request: string): boolean =>
+  asksShots(forbidden(normalizeRequest(request)).asks)
+
+/** A removal without the clips the message says must stay; undefined when that is unclear. */
+const sparing = (
+  s: EditStep,
+  asks: string,
+  stays: readonly string[],
+  reel: PlainReel | undefined,
+): EditStep | undefined => {
+  const named = stays.map((x) => x.replace(NOT_SHOTS, ' ')).filter(namesOne)
+  if (!named.length) return s
+  if (!reel) return undefined
+  const found = named.map((x) => clipsMentioned(x, reel))
+  const stay = new Set(found.flat())
+  // Something must stay that cannot be told on the reel: only what is asked for by name goes.
+  const sure = found.every((x) => x.length) ? undefined : new Set(clipsMentioned(asks, reel))
+  const all = reel.clips.map((_, i) => i + 1)
+  const said = (s.clips ?? []).map((n) => (n < 0 ? all.length + n + 1 : n))
+  const kept = s.do === 'keep_matching' ? clipsMentioned(s.text || s.match || '', reel) : said
+  if (!kept.length) return undefined
+  const gone = (s.do === 'remove' ? said : all.filter((n) => !kept.includes(n))).filter(
+    (n) => !stay.has(n) && (!sure || sure.has(n)),
+  )
+  return gone.length ? { do: 'remove', clips: gone } : undefined
+}
 
 /**
- * A shot only leaves the reel when the creator says so. "15 photos in 5 seconds" planned as
- * "remove the last seven, then 5 seconds" is the seven the creator did not want to lose.
- * (Without a length in the plan a removal is what was asked: "and the one after it".)
+ * Nothing leaves the reel unasked, whatever is planned: a shot only when the message gives one
+ * up, a text only when it is about a text that goes, and never what it says must stay.
+ * `goesOn`: the message before removed something, so "and the one after it" does too.
  */
-const nothingLostUnasked = (steps: readonly EditStep[], request: string): EditStep[] => {
-  const all = keepsEveryShot(request)
-  const said = all ? withoutKeepAll(normalizeRequest(request)) : request
-  const squeezed = all || steps.some((s) => s.do === 'length' || s.do === 'auto_edit')
-  return request && squeezed && !GIVES_UP.test(said)
-    ? steps.filter((s) => !DROPS.has(s.do))
-    : [...steps]
+const nothingLostUnasked = (
+  steps: readonly EditStep[],
+  request: string,
+  now: { goesOn?: boolean; reel?: PlainReel },
+): EditStep[] => {
+  if (!request) return [...steps]
+  const q = normalizeRequest(request)
+  const { asks, stays } = forbidden(q)
+  const goesOn = !!now.goesOn && !stays.length
+  const shots = goesOn || asksShots(asks)
+  const kept = stays.join(' . ')
+  const says = (where: string, words: string | undefined) =>
+    !!words?.trim() && where.includes(words.trim().toLowerCase())
+  const textStays = (s: EditStep) =>
+    says(kept, s.match) ||
+    (!s.match && (TEXT_SAID.test(kept) || (TEXT_SAID.test(asks) && POINTED.test(kept))))
+  const texts = (s: EditStep) =>
+    goesOn ||
+    (!textStays(s) &&
+      TEXT_GOES.test(asks) &&
+      (TEXT_SAID.test(asks) || says(asks, s.match) || POINTED.test(asks)))
+  const cut = (side: RegExp) => goesOn || (CUTS_AN_END.test(asks) && !side.test(kept))
+  return steps.flatMap((s) => {
+    if (DROPS.has(s.do)) return shots ? (sparing(s, asks, stays, now.reel) ?? []) : []
+    if (s.do === 'cut_start') return cut(/\b(?:start|beginning|intro|opening|front)\b/) ? s : []
+    if (s.do === 'cut_end') return cut(/\b(?:end|ending|outro|finish|back)\b/) ? s : []
+    if (s.do === 'remove_text') return texts(s) ? s : []
+    if (s.do === 'edit_text')
+      return TEXT_SAID.test(request) || says(q, s.match) || says(q, s.text) ? s : []
+    return s
+  })
 }
 
 const SECONDS = String.raw`\d+(?:\.\d+)? ?(?:s|secs?|seconds?)`

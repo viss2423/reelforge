@@ -6,13 +6,17 @@
  *     node exam/run.ts [group or id regex]
  *
  * PHOTOS: a finished photo reel with a song and a text; RAW: the same photos, unedited;
- * TALK: a reel of talking clips. REPEAT: rounds. VERBOSE=1: every turn. OUT: log file.
+ * TALK: a reel of talking clips (seed.ts makes all three). REPEAT: rounds. VERBOSE=1: every
+ * turn. OUT: log file. SET: exam (default), phone, or heldout, which prints only its score
+ * unless DETAILS=1.
  * Never point it at the server you use: it makes and deletes projects.
  */
 import { writeFileSync } from 'node:fs'
 import { chromium, devices } from '@playwright/test'
 import { reelLength, type Project } from '@reelforge/core'
 import { CASES, type ExamCase, type Reel, type Turn } from './cases.ts'
+import { HELDOUT } from './heldout.ts'
+import { PHONE } from './phone.ts'
 
 const env = process.env
 const filter = process.argv[2]
@@ -201,9 +205,16 @@ const run = async (c: ExamCase) => {
   }
 }
 
-const picked = CASES.filter((c) => !filter || c.group === filter || new RegExp(filter).test(c.id))
+const SETS = { exam: CASES, phone: PHONE, heldout: HELDOUT }
+const set = (env.SET ?? 'exam') as keyof typeof SETS
+/** The requests kept aside stay unread while the chat is being tuned. */
+const sealed = set === 'heldout' && !env.DETAILS
+const picked = SETS[set].filter(
+  (c) => !filter || c.group === filter || new RegExp(filter).test(c.id),
+)
 const log: string[] = []
-const say = (s: string) => {
+const say = (s: string, open = !sealed) => {
+  if (!open) return
   console.log(s)
   log.push(s)
   if (env.OUT) writeFileSync(env.OUT, log.join('\n'))
@@ -236,6 +247,7 @@ const groups = Object.entries(score).map(([g, [a, b]]) => `${g} ${a}/${b}`)
 all.sort((a, b) => a - b)
 say(
   `\n${label}: ${sum(0)}/${sum(1)}  ${groups.join(', ')}  median ${all[all.length >> 1]?.toFixed(1)} s, slowest ${all.at(-1)?.toFixed(1)} s`,
+  true,
 )
 if (crashes.size) say(`page errors: ${[...crashes].join(' | ')}`)
 await browser.close()
