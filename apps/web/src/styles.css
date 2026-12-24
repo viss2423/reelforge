@@ -424,6 +424,20 @@ html[data-ios-app][data-theme='light']::before {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
   }
+  /*
+   * iOS starts a Home Screen app one status bar too short and leaves that much blank below it
+   * (WebKit 301108). It gives the app the whole screen once the page itself is that tall. A
+   * height, not a minimum: the app inside is sized in percent of it. Where nothing is missing
+   * this is the plain height, so the page never scrolls.
+   */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html {
+      height: min(100lvh, calc(100% + var(--rf-safe-top)));
+    }
+  }
+  html[data-ios-app] {
+    height: min(100lvh, calc(100% + var(--rf-safe-top)));
+  }
   /* The screens scroll, never the page: nothing may stretch it (hidden inputs did). */
   #root {
     position: relative;
