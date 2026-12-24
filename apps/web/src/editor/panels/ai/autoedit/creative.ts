@@ -476,13 +476,16 @@ const TITLE_LEAST = 900_000
 const titled = (plan: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
   const opening = plan.creative?.template?.slots[0]?.duration ?? 0
   if (!c.titles || opening < TITLE_LEAST) return plan
-  const text = titleOf(
-    c.reel!,
-    concept.shots.map((s) => s.assetId),
-    concept.id === 'chapters' || concept.id === 'daylight' ? 'order' : 'whole',
-  )
-  // It belongs to the first picture and goes with it.
-  return text ? { ...plan, hookText: { ...c.titles, text, duration: opening } } : plan
+  const saying = (x: Concept): string | undefined =>
+    titleOf(
+      c.reel!,
+      x.shots.map((s) => s.assetId),
+      x.id === 'chapters' ? 'order' : 'whole',
+    )
+  const text = saying(concept)
+  // Another idea does not come with the same words.
+  const said = c.concepts!.slice(0, c.concepts!.indexOf(concept)).some((x) => saying(x) === text)
+  return text && !said ? { ...plan, hookText: { ...c.titles, text, onOpening: true } } : plan
 }
 
 /** Always work from the ranked take, so switching back restores the original order. */

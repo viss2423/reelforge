@@ -37,9 +37,10 @@ describe('titleOf', () => {
     expect(title('whole', 'dog', 'cat', 'dog', 'cat')).toBeUndefined()
     expect(title('whole', 'dog', 'dog', 'dog', 'dog')).toBeUndefined()
     expect(title('whole', 'dog', 'dog', 'dog', 'cat')).toBe('mostly dogs, some cats')
-    expect(title('whole', 'neon', 'neon', 'neon', 'street')).toBe('mostly neon')
+    expect(title('whole', 'horse', 'horse', 'horse', 'street')).toBe('mostly horses')
+    expect(title('whole', 'neon', 'neon', 'neon', 'street')).toBeUndefined()
     // Not over the one picture it is not true of.
-    expect(title('whole', 'street', 'neon', 'neon', 'neon')).toBeUndefined()
+    expect(title('whole', 'street', 'horse', 'horse', 'horse')).toBeUndefined()
   })
 
   it('has none for pictures it cannot say anything about', () => {
