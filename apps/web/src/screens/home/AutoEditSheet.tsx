@@ -6,16 +6,7 @@
  * which also hands over the song that was tapped.
  */
 import type { Asset, MusicMood } from '@reelforge/core'
-import {
-  Check,
-  ChevronDown,
-  Clapperboard,
-  Film,
-  FolderOpen,
-  ImagePlus,
-  Music,
-  X,
-} from 'lucide-react'
+import { ChevronDown, FolderOpen, Music, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -170,11 +161,12 @@ export function AutoEditSheet({
       title="New reel"
       locked={importing || create.isPending}
       footer={
+        // Nothing to make yet: picking is the one thing to do then.
         <Button
           variant="primary"
           size="lg"
           block
-          icon={n ? <Clapperboard size={18} strokeWidth={1.75} /> : undefined}
+          className={cn(!n && 'hidden!')}
           disabled={!n || reading}
           loading={importing || create.isPending}
           onClick={() => void start()}
@@ -198,7 +190,7 @@ export function AutoEditSheet({
               data-testid="autoedit-hook"
               onChange={(e) => setTrendHook(e.target.value)}
               maxLength={100}
-              placeholder="Let AI choose"
+              placeholder="Written for you if empty"
               className="h-11 min-w-0 rounded-lg border border-line bg-surface-2 px-3 text-body font-normal"
             />
           </label>
@@ -244,21 +236,16 @@ export function AutoEditSheet({
               testId="autoedit-clips"
               accept="video/*,image/*"
               onFiles={addClips}
-              className="pressable min-h-36 flex-col gap-2 rounded-2xl bg-surface-2 px-6 text-center hover:bg-surface-3"
+              className={cn(
+                'pressable h-14 rounded-md px-6 font-semibold',
+                n
+                  ? 'bg-surface-2 hover:bg-surface-3'
+                  : 'bg-accent text-accent-fg hover:bg-accent-hover',
+              )}
             >
-              <ImagePlus size={28} strokeWidth={1.75} className="text-muted" aria-hidden />
-              <span className="font-semibold">
-                {n ? 'Add more clips' : 'Pick videos and photos'}
-              </span>
-              <span className="text-small text-muted">In the order you want them</span>
+              {n ? 'Add more clips' : 'Pick videos and photos'}
             </FileButton>
-            <Button
-              size="lg"
-              block
-              icon={<FolderOpen size={18} strokeWidth={1.75} />}
-              onClick={() => setLibrary(true)}
-              data-testid="autoedit-library"
-            >
+            <Button size="lg" block onClick={() => setLibrary(true)} data-testid="autoedit-library">
               From your library
             </Button>
             <LibraryPicker
@@ -284,8 +271,8 @@ export function AutoEditSheet({
               <SegmentedControl label="Who edits" options={EDITORS} value={by} onChange={setBy} />
               <p className="text-small text-muted">
                 {by === 'ai'
-                  ? 'The whole edit is made for you. Change it by chatting.'
-                  : 'Every clip on the beat, then the timeline is yours.'}
+                  ? 'The edit is made for you. Say what to change.'
+                  : 'Clips cut to the beat, then you take over.'}
               </p>
             </fieldset>
             {by === 'ai' && (
@@ -311,12 +298,12 @@ export function AutoEditSheet({
               </fieldset>
             )}
 
-            <div className="rounded-xl bg-surface-2">
+            <div className="border-y border-line">
               <button
                 type="button"
                 aria-expanded={extras}
                 onClick={() => setExtras((v) => !v)}
-                className="flex min-h-12 w-full items-center gap-3 px-4 text-left text-small"
+                className="flex min-h-13 w-full items-center gap-3 text-left text-small"
               >
                 <span className="min-w-0 flex-1 truncate">
                   <span className="font-medium">Song & topic</span>
@@ -334,14 +321,14 @@ export function AutoEditSheet({
                 />
               </button>
               {extras && (
-                <div className="flex flex-col gap-3 px-4 pb-4">
+                <div className="flex flex-col gap-3 pb-4">
                   <div className="flex items-center gap-2">
                     <FileButton
                       testId="autoedit-music"
                       accept="audio/*"
                       multiple={false}
                       onFiles={(f) => setMusic(f[0] ?? null)}
-                      className="pressable h-11 gap-2 rounded-xl bg-surface px-4 text-small font-medium shadow-card dark:bg-surface-3"
+                      className="pressable h-11 gap-2 rounded-md bg-surface-2 px-4 text-small font-medium"
                     >
                       <Music size={16} aria-hidden />
                       {music ? 'Change song' : 'Add a song'}
@@ -357,7 +344,7 @@ export function AutoEditSheet({
                       </button>
                     ) : (
                       <span className="min-w-0 flex-1 truncate text-xs text-muted">
-                        Or we pick one for the vibe
+                        Or one is picked to fit
                       </span>
                     )}
                   </div>
@@ -369,7 +356,7 @@ export function AutoEditSheet({
                       maxLength={80}
                       placeholder="e.g. Lisbon weekend"
                       onChange={(e) => setTopic(e.target.value)}
-                      className="h-11 rounded-xl border border-transparent bg-surface px-3 text-body font-normal outline-none focus:border-accent dark:bg-surface-3"
+                      className="h-11 rounded-md border border-transparent bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
                     />
                   </label>
                   {!music && !song && (
@@ -379,7 +366,7 @@ export function AutoEditSheet({
                         data-testid="autoedit-music-mood"
                         value={mood}
                         onChange={(e) => setMood(e.target.value)}
-                        className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                        className="h-11 rounded-md border border-transparent bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
                       >
                         <option value="">Match the style</option>
                         {MOOD_OPTIONS.map((m) => (
@@ -396,7 +383,7 @@ export function AutoEditSheet({
                       data-testid="autoedit-music-start"
                       value={startFrom}
                       onChange={(e) => setStartFrom(e.target.value === 'start' ? 'start' : 'drop')}
-                      className="h-11 rounded-md border border-line-strong bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
+                      className="h-11 rounded-md border border-transparent bg-surface-2 px-3 text-body font-normal outline-none focus:border-accent"
                     >
                       <option value="drop">At the drop / chorus</option>
                       <option value="start">From the beginning</option>
@@ -428,19 +415,18 @@ function ChosenTemplate({ templateRef, by }: { templateRef: string; by: EditorMo
   return (
     <div
       data-testid="autoedit-template"
-      className="flex items-center gap-3 rounded-xl bg-surface-2 p-3"
+      className="flex items-center gap-3 border-b border-line pb-4"
     >
-      <Film size={18} aria-hidden className="shrink-0 text-muted" />
       <div className="min-w-0">
         <p className="truncate text-small font-semibold">
           {entry?.template.name ?? 'Selected template'}
         </p>
         <p className="text-small text-muted">
           {by === 'pro'
-            ? 'Choose AI to use the template.'
+            ? 'Only used when AI edits.'
             : !entry && !packs.isPending
-              ? 'Template unavailable. AI will choose the timing.'
-              : 'AI follows the template’s timing for visual cuts and preserves spoken lines.'}
+              ? 'This template is gone. The timing is chosen for you.'
+              : 'Cuts follow its timing. Speech stays whole.'}
         </p>
       </div>
     </div>
@@ -473,15 +459,9 @@ function SongChoice({
     <section
       aria-label="Song"
       data-testid="autoedit-song"
-      className="flex flex-col gap-3 rounded-2xl bg-surface-2 p-3"
+      className="flex flex-col gap-3 border-b border-line pb-4"
     >
       <div className="flex items-center gap-3">
-        <span
-          aria-hidden
-          className="grid size-11 shrink-0 place-items-center rounded-xl bg-surface-3"
-        >
-          <Music size={18} strokeWidth={1.75} />
-        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold">{song.title}</span>
           <span className="block truncate text-small text-muted">
@@ -502,20 +482,19 @@ function SongChoice({
         options={SONG_USES}
         value={use}
         onChange={onUse}
-        className="bg-surface-3"
       />
       <div className="flex items-center gap-3 text-small text-muted">
         <p className="min-w-0 flex-1">
           {use === 'similar'
-            ? 'Use a licensed match when available, otherwise a similar track.'
-            : 'Cuts only. Add the song when posting, or choose your audio file to include it here.'}
+            ? 'A free track that sounds like it.'
+            : 'Cut to the song. Add it in Instagram, or add your own file here.'}
         </p>
         <FileButton
           testId="autoedit-song-file"
           accept="audio/*"
           multiple={false}
           onFiles={(f) => onFile(f[0] ?? null)}
-          className="pressable h-11 shrink-0 rounded-full bg-surface-3 px-3 text-small font-medium text-fg"
+          className="pressable h-11 shrink-0 rounded-md bg-surface-2 px-3 text-small font-medium text-fg"
         >
           Add audio file
         </FileButton>
@@ -565,14 +544,14 @@ function SavedAudioPicker({ onPick }: { onPick: (asset: Asset) => void }) {
   if (!assets.data.length)
     return (
       <p role="status" className="text-small text-muted">
-        No saved audio yet. Add an audio file to use it again later.
+        No saved audio yet.
       </p>
     )
   return (
     <select
       aria-label="Saved audio"
       value=""
-      className="h-11 w-full min-w-0 truncate rounded-lg bg-surface px-3 text-small"
+      className="h-11 w-full min-w-0 truncate rounded-lg bg-surface-2 px-3 text-small"
       onChange={(e) => {
         const selected = assets.data.find((a) => a.id === e.target.value)
         if (selected) onPick(selected)
@@ -598,9 +577,8 @@ function Steps({ step, clips, onStep }: { step: Step; clips: number; onStep: (s:
   ]
   return (
     <ol className="flex items-center gap-2" aria-label="Steps">
-      {items.map((it, i) => {
+      {items.map((it) => {
         const current = step === it.n
-        const done = it.n === 1 && clips > 0 && step === 2
         return (
           <li key={it.n} className="flex flex-1 items-center gap-2">
             <button
@@ -609,21 +587,16 @@ function Steps({ step, clips, onStep }: { step: Step; clips: number; onStep: (s:
               disabled={it.n === 2 && clips === 0}
               onClick={() => onStep(it.n)}
               className={cn(
-                'flex h-11 flex-1 items-center gap-2 rounded-lg pr-3 pl-1.5 text-small font-medium transition-colors duration-150 disabled:opacity-50',
-                current ? 'bg-surface-2 text-fg' : 'text-muted hover:text-fg',
+                'relative flex h-11 flex-1 items-center gap-2 text-small transition-colors duration-150 disabled:text-subtle',
+                "after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:content-['']",
+                current
+                  ? 'font-semibold text-fg after:bg-fg'
+                  : 'font-medium text-muted after:bg-line hover:text-fg',
               )}
             >
-              <span
-                className={cn(
-                  'grid size-6 place-items-center rounded-full text-xs font-semibold tabular-nums',
-                  current || done ? 'bg-accent text-accent-fg' : 'bg-surface-3',
-                )}
-              >
-                {done ? <Check size={14} aria-hidden /> : it.n}
-              </span>
+              <span className="tabular-nums">{it.n}</span>
               <span className="truncate">{it.label}</span>
             </button>
-            {i === 0 && <span aria-hidden className="h-px w-4 shrink-0 bg-line" />}
           </li>
         )
       })}
@@ -643,10 +616,9 @@ function ClipList({
       {clips.map((f, i) => (
         <li
           key={`${f.name}-${i}`}
-          className="flex min-h-11 items-center gap-3 rounded-lg bg-surface-2 pr-1 pl-3 text-small"
+          className="flex min-h-11 items-center gap-3 border-b border-line text-small"
         >
           <span className="w-5 shrink-0 text-xs text-muted tabular-nums">{i + 1}</span>
-          <Film size={16} aria-hidden className="shrink-0 text-muted" />
           <span className="min-w-0 flex-1 truncate">{f.name}</span>
           <button
             type="button"
@@ -698,7 +670,7 @@ function TileGroup({
               onChange(o.value)
             }}
             className={cn(
-              'relative flex items-center gap-3 rounded-full px-5 text-left font-medium transition-[background-color,box-shadow] duration-150',
+              'relative flex items-center gap-3 rounded-md px-4 text-left font-medium transition-[background-color,box-shadow] duration-150',
               'min-h-11',
               checked
                 ? 'bg-accent text-accent-fg ring-1 ring-transparent'

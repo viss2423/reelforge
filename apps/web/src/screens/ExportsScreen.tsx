@@ -130,10 +130,7 @@ function ExportRow({
     formatRelative(job.finishedAt ?? job.createdAt),
   ].filter(Boolean)
   return (
-    <li
-      className="min-w-0 border-b border-line"
-      data-status={job.status}
-    >
+    <li className="min-w-0 border-b border-line" data-status={job.status}>
       <button
         type="button"
         onClick={onToggle}

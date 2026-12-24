@@ -445,7 +445,7 @@ function WaveformCanvas({
       usPerPx: (reverse ? -speed : speed) / ppu,
       color:
         clip.type === 'audio'
-          ? getComputedStyle(canvas).getPropertyValue('--rf-track-wave').trim() || '#4ed6a4'
+          ? getComputedStyle(canvas).getPropertyValue('--rf-track-wave').trim() || '#9a9a9a'
           : 'rgba(255,255,255,0.8)',
     })
   }, [wave, w, height, srcStart, speed, reverse, ppu, clip.type])

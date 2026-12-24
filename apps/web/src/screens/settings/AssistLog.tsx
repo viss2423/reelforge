@@ -59,13 +59,13 @@ export function AssistLog() {
       </SectionLabel>
       <Card>
         {log.isPending ? (
-          <div className="p-4">
+          <div className="py-4">
             <Skeleton className="h-10 w-full" />
           </div>
         ) : missing ? (
           <p className="p-4 text-small text-muted">Update the computer to keep this list.</p>
         ) : log.isError ? (
-          <p className="p-4 text-small text-danger">{log.error.message}</p>
+          <p className="py-4 text-small text-danger">{log.error.message}</p>
         ) : !entries.length ? (
           <p className="p-4 text-small text-muted">
             Nothing yet. Chat and Ask-to-edit requests that weren’t understood, or that you undid
@@ -74,7 +74,7 @@ export function AssistLog() {
         ) : (
           <ul data-testid="assist-log" className="flex flex-col [&>*+*]:hairline-t">
             {entries.slice(0, SHOWN).map((e) => (
-              <li key={`${e.at}-${e.request}`} className="px-4 py-2.5">
+              <li key={`${e.at}-${e.request}`} className="py-2.5">
                 <p className="break-words">“{e.request}”</p>
                 <p className="text-small text-muted">{detail(e)}</p>
               </li>

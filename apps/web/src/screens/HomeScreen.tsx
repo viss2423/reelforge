@@ -1,13 +1,5 @@
 import { useMediaQuery } from '@/lib/useMediaQuery.ts'
-import {
-  CloudOff,
-  Plus,
-  Search,
-  X,
-  LayoutGrid,
-  List,
-  ArrowDownWideNarrow,
-} from 'lucide-react'
+import { CloudOff, Search, X, LayoutGrid, List, ArrowDownWideNarrow } from 'lucide-react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { memo, useRef, lazy, Suspense, useEffect, useState, useMemo } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
@@ -369,9 +361,7 @@ export function HomeScreen() {
         <EmptyProjects />
       ) : (
         <ul
-          className={
-            cn(list ? 'divide-y divide-line' : GRID, featured && 'max-md:mt-0.5')
-          }
+          className={cn(list ? 'divide-y divide-line' : GRID, featured && 'max-md:mt-0.5')}
           data-testid="projects"
         >
           {shown.length === 0 && (

@@ -368,10 +368,11 @@
 }
 /*
  * As a Home Screen app iOS draws the clock and the battery in white over the page
- * (status bar style black-translucent), so the light theme keeps a black strip behind them. Home does without while its own picture
- * is there (AppFrame sets data-bleed).
+ * (status bar style black-translucent), so there is a black strip behind them in both themes and
+ * nothing scrolls through the clock. Home does without it while its large picture is there
+ * (AppFrame sets data-bleed).
  */
-html[data-ios-app][data-theme='light']:not([data-bleed])::before {
+html[data-ios-app]:not([data-bleed])::before {
   content: '';
   position: fixed;
   inset: 0 0 auto;

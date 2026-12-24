@@ -155,7 +155,7 @@ describe('routes', { timeout: 20_000 }, () => {
   it('renders Home with the projects grid', async () => {
     paired()
     renderAt('/')
-    expect(await screen.findByRole('heading', { name: 'Projects' }, LAZY)).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Reels' }, LAZY)).toBeTruthy()
     expect(await screen.findByText('Beach day')).toBeTruthy()
   })
 
@@ -193,10 +193,10 @@ describe('routes', { timeout: 20_000 }, () => {
     expect(screen.getByTestId('timecode').textContent).toBe('0:00 / 0:05')
   })
 
-  it('shows "Project not found" for a deleted project', async () => {
+  it('says so when a reel was deleted', async () => {
     paired()
     renderAt('/p/gone')
-    expect(await screen.findByText('Project not found', {}, LAZY)).toBeTruthy()
+    expect(await screen.findByText('This reel is gone', {}, LAZY)).toBeTruthy()
   })
 
   it('renders the 404 page', async () => {

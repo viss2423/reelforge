@@ -23,10 +23,7 @@ const presetStyle = (packs: Packs | undefined, ref: string | undefined) => {
   }
 }
 
-export const templateLook = (
-  template: TemplatePreset,
-  packs: Packs | undefined,
-): TemplateLook => {
+export const templateLook = (template: TemplatePreset, packs: Packs | undefined): TemplateLook => {
   const slot = template.slots.find((s) => s.text?.text.trim())
   const textStyle = presetStyle(packs, slot?.text?.preset)?.text
   const caption = presetStyle(packs, template.captionStyle)?.caption

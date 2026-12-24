@@ -63,9 +63,9 @@ export function ShotStrip() {
               s.select([c.id])
             }}
             className={cn(
-              'relative h-12 max-w-24 min-w-12 flex-1 overflow-hidden bg-surface-2 transition-opacity duration-150 first:ml-auto last:mr-auto lg:max-w-20 beside:mx-0! beside:w-11 beside:flex-none beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
+              'relative h-12 max-w-24 min-w-12 flex-1 overflow-hidden bg-surface-2 [&>img]:transition-opacity first:ml-auto last:mr-auto lg:max-w-20 beside:mx-0! beside:w-11 beside:flex-none beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
               // Where you are is at full strength; what the next message is about has a frame.
-              on || i === current ? '' : 'opacity-55 hover:opacity-100',
+              on || i === current ? '' : '[&>img]:opacity-55 hover:[&>img]:opacity-100',
               on &&
                 "after:absolute after:inset-0 after:border-2 after:border-white after:content-['']",
             )}
@@ -86,7 +86,7 @@ export function ShotStrip() {
                 className="size-full object-cover"
               />
             )}
-            <span className="absolute bottom-0.5 left-1.5 text-label font-semibold text-white tabular-nums [text-shadow:0_0_3px_#000,0_0_2px_#000]">
+            <span className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 to-transparent pt-2 pb-0.5 pl-1.5 text-left text-label font-semibold text-white tabular-nums">
               {i + 1}
             </span>
           </button>

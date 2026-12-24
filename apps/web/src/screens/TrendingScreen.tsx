@@ -6,7 +6,6 @@
  * a fresh run.
  */
 import {
-  ArrowUpRight,
   ChevronDown,
   Copy,
   Eye,
@@ -281,7 +280,7 @@ function SourcesLegend({ trends }: { trends: Trends }) {
       id="trend-sources-legend"
       data-testid="trend-sources-legend"
       aria-label="Sources"
-      className="animate-rise mt-3 flex flex-wrap gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-4 py-3 text-small text-muted"
+      className="animate-rise mt-3 flex flex-wrap gap-x-4 gap-y-2 text-small text-muted"
     >
       {trends.sources
         .filter((s) => s.state === 'ok')
@@ -352,19 +351,19 @@ function TrendingContent({
       <section className="min-w-0 lg:order-1 lg:row-span-2">
         <SectionTitle className="mt-8 lg:mt-6">Top topics</SectionTitle>
         <ol
-          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface [&>*+*]:hairline-t"
+          className="flex flex-col border-t border-line [&>*+*]:hairline-t"
           data-testid="trend-topics"
         >
           {top.map((s, i) => (
             <li
               key={s.text}
-              className="flex flex-wrap items-center justify-end gap-x-1 px-3 transition-colors duration-100 hover:bg-surface-2 max-[480px]:pb-2"
+              className="flex flex-wrap items-center justify-end gap-x-1 max-[480px]:-space-y-1"
             >
               <button
                 type="button"
                 aria-label={`Reel idea for ${s.text}`}
                 onClick={() => onTopic(s.text)}
-                className="flex min-h-16 min-w-0 flex-1 items-center gap-2 py-2.5 text-left max-[480px]:basis-full"
+                className="flex min-h-16 min-w-0 flex-1 items-center gap-2 py-2.5 text-left max-[360px]:basis-full"
               >
                 <span aria-hidden className="w-5 shrink-0 text-headline text-muted tabular-nums">
                   {i + 1}
@@ -395,7 +394,6 @@ function TrendingContent({
                 className="pressable ml-1 flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md bg-surface-2 px-3 text-small font-medium text-fg hover:bg-surface-3"
               >
                 <span>Make</span>
-                <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden />
               </button>
             </li>
           ))}
@@ -428,7 +426,7 @@ function TrendingContent({
                   type="button"
                   aria-label={`Reel idea for ${s.text}`}
                   onClick={() => onTopic(s.text)}
-                  className="pressable flex min-h-11 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-left text-small font-medium hover:bg-surface-2"
+                  className="pressable flex min-h-11 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3.5 text-left text-small font-medium hover:bg-surface-3"
                 >
                   {s.format && (
                     <Clapperboard size={14} aria-hidden className="shrink-0 text-muted" />
@@ -523,7 +521,7 @@ function TrendingContent({
                     type="button"
                     aria-label={`Show ${displayTitle(h)} again`}
                     onClick={() => onVote(h, 'clear')}
-                    className="pressable flex min-h-11 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-left text-small font-medium hover:bg-surface-2 text-muted hover:text-fg"
+                    className="pressable flex min-h-11 max-w-full items-center gap-1.5 rounded-md bg-surface-2 px-3.5 text-left text-small font-medium hover:bg-surface-2 text-muted hover:text-fg"
                   >
                     <Eye size={14} aria-hidden className="shrink-0" />
                     <span className="truncate">{displayTitle(h)}</span>
@@ -667,11 +665,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
         Songs
       </SectionTitle>
       <div className="flex flex-wrap items-center gap-3">
-        <div
-          role="group"
-          aria-label="Song source"
-          className="inline-flex rounded-xl bg-surface-2 p-1"
-        >
+        <div role="group" aria-label="Song source" className="flex gap-5">
           {[false, true].map((local) => (
             <button
               type="button"
@@ -682,17 +676,12 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                 player.stop()
                 setDownloads(local)
               }}
-              className="min-h-10 max-lg:min-h-11 rounded-lg px-4 text-small font-medium text-muted aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-sm disabled:opacity-50"
+              className="min-h-11 text-small font-medium text-muted hover:text-fg aria-pressed:font-semibold aria-pressed:text-fg aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-8 disabled:opacity-50"
             >
               {local ? 'Downloads' : 'Charts'}
             </button>
           ))}
         </div>
-        {!downloads && (
-          <p className="text-xs text-muted">
-            Full tracks play in your edit. For other songs, add your file or choose a similar track.
-          </p>
-        )}
       </div>
       {downloads ? (
         <ReadyMusic
@@ -734,7 +723,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                       rel="noreferrer noopener"
                       aria-label={`Listen to ${s.title}`}
                       title="Listen"
-                      className="pressable grid size-11 shrink-0 place-items-center rounded-md bg-surface-2 font-display text-headline tabular-nums hover:bg-surface-3"
+                      className="pressable grid size-11 shrink-0 -ml-2 place-items-center font-display text-headline tabular-nums hover:text-muted"
                     >
                       {i + 1}
                     </a>
@@ -759,9 +748,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                     </p>
                   </div>
                   {local ? (
-                    <span className="shrink-0 rounded-md bg-accent-soft px-2 py-1 text-xs font-medium">
-                      Full track
-                    </span>
+                    <span className="shrink-0 text-label text-muted">Full track</span>
                   ) : (
                     <FileButton
                       accept="audio/*"
@@ -788,10 +775,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                   </Button>
                 </div>
                 {similar && altKey && (
-                  <div
-                    data-testid="chart-similar"
-                    className="mt-1 flex items-center gap-1 rounded-lg bg-surface-2 pr-1"
-                  >
+                  <div data-testid="chart-similar" className="flex items-center gap-1">
                     <button
                       type="button"
                       aria-label={`${altPlaying ? 'Stop' : 'Play'} ${similar.title} by ${similar.artist}`}
@@ -962,7 +946,7 @@ function IdeaBody({
       >
         <ul className="flex flex-col gap-1.5">
           {idea.hooks.map((h) => (
-            <li key={h} className="rounded-xl bg-surface-2 px-3.5 py-3 font-medium">
+            <li key={h} className="border-b border-line py-3 font-medium">
               {h}
             </li>
           ))}

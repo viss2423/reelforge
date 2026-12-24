@@ -12,7 +12,7 @@ export function NotFound() {
         action={
           <Link
             to="/"
-            className="pressable inline-flex h-11 items-center rounded-full bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
+            className="pressable inline-flex h-11 items-center rounded-md bg-accent px-5 font-semibold text-accent-fg hover:bg-accent-hover"
           >
             Back to projects
           </Link>

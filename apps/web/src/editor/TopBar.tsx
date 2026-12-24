@@ -1,11 +1,5 @@
 import { isUntouched, type Job } from '@reelforge/core'
-import {
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  CloudOff,
-  TriangleAlert,
-} from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, CloudOff, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { isActiveJob, useJobs } from '@/api/queries.ts'
@@ -132,10 +126,7 @@ function SyncBadge() {
           <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
         ))}
       {saving && room && (
-        <span
-          aria-hidden
-          className="size-1.5 rounded-full bg-fg max-[360px]:hidden sm:hidden"
-        />
+        <span aria-hidden className="size-1.5 rounded-full bg-fg max-[360px]:hidden sm:hidden" />
       )}
       {fresh && room && <Check aria-hidden size={15} className="max-[360px]:hidden sm:hidden" />}
       <span className={cn(visible ? 'max-sm:sr-only' : 'sr-only')}>{text}</span>
