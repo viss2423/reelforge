@@ -295,7 +295,7 @@ export function HomeScreen() {
 
                 <button
                   type="button"
-                  className={VIEW_BUTTON + ' ml-2'}
+                  className={VIEW_BUTTON + ' ml-3'}
                   aria-label={list ? 'Grid view' : 'List view'}
                   title={list ? 'Grid view' : 'List view'}
                   onClick={toggleView}
@@ -400,7 +400,7 @@ export function HomeScreen() {
         </ul>
       )}
 
-      {phone && !browsing && tools}
+      {phone && tools}
       {!term && <Templates />}
     </AppFrame>
   )
