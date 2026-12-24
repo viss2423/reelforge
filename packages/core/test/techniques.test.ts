@@ -212,6 +212,20 @@ describe('techniques', () => {
     expect(mainTrackLayout(p)[i]!.clip.transitionIn!.type).toBe(right ? 'whip' : 'whipright')
   })
 
+  it('gives depth to people and animals, not to things one can look through', () => {
+    const of = (label: string) => {
+      const subject = { ...photos(1)[0]!.subject!, source: 'saliency' as const, labels: [label] }
+      return withOnly(
+        'depth',
+        photos(5, () => ({ subject })),
+        9,
+        { slots: [4, 3, 5, 3, 3] },
+      ).used
+    }
+    expect(of('dog')).toEqual(['depth'])
+    expect(of('umbrella')).toEqual([])
+  })
+
   it('puts no cut-out where there is no matte', () => {
     for (const id of ['word-behind', 'step-in', 'depth', 'stand-out']) {
       const images = photos(6, () => ({ matte: undefined }))
