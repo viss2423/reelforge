@@ -686,6 +686,12 @@ export const Asset = z.object({
   size: z.number().int().nonnegative(),
   mime: z.string(),
   createdAt: z.string(),
+  /** When it was taken, by the clock there and without a zone: `YYYY-MM-DDTHH:MM:SS`. */
+  taken: z
+    .string()
+    .regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/)
+    .optional()
+    .catch(undefined),
   /** Probe results */
   duration: Us.optional(),
   width: z.number().int().optional(),

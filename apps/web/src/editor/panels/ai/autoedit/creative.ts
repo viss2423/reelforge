@@ -6,6 +6,7 @@ import {
   makeConcepts,
   RECIPE_REF,
   titleOf,
+  dateOf,
   recipeTemplate,
   type Asset,
   type AutoEditPlan,
@@ -138,6 +139,8 @@ export interface CreativeChoices {
   concepts?: readonly Concept[]
   /** How a title is set that says what is in the pictures; absent: none is added. */
   titles?: Omit<NonNullable<AutoEditPlan['hookText']>, 'text'>
+  /** They may be in words, which are English; a date is written as it is on this device. */
+  english?: boolean
   sourceOrder?: string[]
   preserveOrder?: boolean
   alternatives?: string[]
@@ -480,7 +483,10 @@ const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): Auto
   // Its form may say what is seen too, in the same language.
   const { creative } = given
   const plan = creative?.signature
-    ? { ...given, creative: { ...creative, signature: { ...creative.signature, words: true } } }
+    ? {
+        ...given,
+        creative: { ...creative, signature: { ...creative.signature, words: !!c.english } },
+      }
     : given
   if (opening < TITLE_LEAST) return plan
   const saying = (x: Concept): string | undefined =>
@@ -489,10 +495,12 @@ const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): Auto
       x.shots.map((s) => s.assetId),
       x.id === 'chapters' ? 'order' : 'whole',
     )
-  const text = saying(concept)
+  const own = c.english ? saying(concept) : undefined
   // Another idea does not come with the same words.
-  const said = c.concepts!.slice(0, c.concepts!.indexOf(concept)).some((x) => saying(x) === text)
-  return text && !said ? { ...plan, hookText: { ...c.titles, text, onOpening: true } } : plan
+  const said = c.concepts!.slice(0, c.concepts!.indexOf(concept)).some((x) => saying(x) === own)
+  // With nothing to say about them, the date: as one writes it on an album.
+  const text = own && !said ? own : dateOf(c.reel!, navigator.language)
+  return text ? { ...plan, hookText: { ...c.titles, text, onOpening: true } } : plan
 }
 
 /** Always work from the ranked take, so switching back restores the original order. */

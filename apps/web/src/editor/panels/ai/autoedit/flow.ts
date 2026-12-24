@@ -899,9 +899,11 @@ export const planAutoEdit = async (
         recent: recentIdeas(),
         ...(words ? { words } : {}),
       })
-    // They are English: nobody who writes in another language gets one.
-    if (pictured && choices.concepts && /^(auto|en)$/.test(o.language))
+    if (pictured && choices.concepts) {
       choices.titles = titleLook(style)
+      // The words are English: nobody who writes in another language gets them.
+      choices.english = /^(auto|en)$/.test(o.language)
+    }
   }
   // Stop optional thumbnail work when the cut is ready, including speech.
   filmController.abort()

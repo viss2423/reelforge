@@ -1069,16 +1069,28 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
         first,
       )
       st.takeTitle()
-      const type = { fontFamily: 'Anton', fontWeight: 400, uppercase: true, color: '#FFFFFF' }
+      const type = {
+        fontFamily: 'Anton',
+        fontWeight: 400,
+        uppercase: true,
+        color: '#FFFFFF',
+        shadowColor: '#00000073',
+        shadowBlur: 26,
+      }
       const spot = { x: W / 2, align: 'center', edge: 'middle', width: 980 } as const
       const words = st.title?.split(/\s+/) ?? []
       // A line of it on each strip; words that were asked for stay in one text.
       const per = Math.ceil(words.length / 3)
-      if (st.title && st.asked)
+      const lines = Array.from({ length: per ? Math.ceil(words.length / per) : 0 }, (_, i) =>
+        words.slice(i * per, (i + 1) * per).join(' '),
+      )
+      // A date or a long word is not taken apart.
+      const whole = st.asked || /\d/.test(st.title ?? '') || lines.some((l) => l.length > 9)
+      if (st.title && whole)
         st.type(st.title, from, to, type, { ...spot, y: 960, cap: [90, 240], lines: 3 })
       else
-        for (let i = 0; i * per < words.length; i++)
-          st.type(words.slice(i * per, (i + 1) * per).join(' '), from, to, type, {
+        for (const [i, line] of lines.entries())
+          st.type(line, from, to, type, {
             ...spot,
             y: i * 640 + 320,
             cap: [150, 290],
