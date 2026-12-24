@@ -81,6 +81,7 @@ import {
   useChat,
 } from './chat.ts'
 import { AutoEditSummary } from './AutoEditResult.tsx'
+import { TrendRow } from './TrendRow.tsx'
 import { MAX_MESSAGE } from './director.ts'
 import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
@@ -340,19 +341,22 @@ function Start({
     )
   if (isUnedited(project) && !running)
     return (
-      <li className="py-1" data-testid="chat-first-edit">
+      <li className="flex min-w-0 flex-col gap-4 py-1" data-testid="chat-first-edit">
         {compact ? <AutoEditRow onOptions={onOptions} /> : <AutoEditCard />}
+        <TrendRow />
       </li>
     )
   if (compact)
     return (
-      <li className="empty:hidden [@media(max-height:800px)]:hidden">
+      <li className="flex min-w-0 flex-col gap-3 empty:hidden [@media(max-height:800px)]:hidden">
         <AutoEditSummary />
+        <TrendRow />
       </li>
     )
   return (
-    <li className="pt-1">
+    <li className="flex min-w-0 flex-col gap-4 pt-1">
       <p className="text-headline">What should change?</p>
+      <TrendRow />
     </li>
   )
 }

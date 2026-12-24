@@ -36,22 +36,23 @@ Every source is fetched **per configured region** (`TRENDS_REGIONS`, default `IE
 weighted 0.5/0.3/0.2) when it has regional data, else once ("GLOBAL"), each on its own cadence.
 Every source can be switched off in **Settings → Trends**; opt-in sources start off.
 
-| Source                   | Platform  | Endpoint                                                                 | Key                           | Gives                                                   | Default  | Cadence |
-| ------------------------ | --------- | ------------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------- | -------- | ------- |
-| Instagram Reels roundup  | Instagram | SocialPilot weekly post via WordPress REST `/wp-json/wp/v2/posts?slug=…` | none                          | Reels audio (link, stage, mood, count), formats         | on       | 24 h    |
-| TikTok trends roundup    | TikTok    | SocialPilot weekly post via WordPress REST (`slug=tiktok-trends`)        | none                          | formats/challenges, sounds (link, stage), moments, tags | on       | 24 h    |
-| Instagram trending audio | Instagram | Graph API `ig_audio?audio_type=music` (account region)                   | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending               | opt-in   | 3 h     |
-| X trends (API)           | X         | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts                       | opt-in   | 3 h     |
-| kworb Spotify daily      | sounds    | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day              | on       | 24 h    |
-| Apple Music              | sounds    | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links                    | on       | 12 h    |
-| Deezer chart             | sounds    | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known                      | on       | 12 h    |
-| Last.fm                  | sounds    | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags                  | with key | 24 h    |
-| GetSongBPM (enrichment)  | sounds    | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                           | with key | 90 d    |
-| Calendar (built in)      | —         | —                                                                        | —                             | seasonal moments (always available)                     | on       | —       |
+| Source                   | Platform  | Endpoint                                                                 | Key                           | Gives                                                 | Default  | Cadence          |
+| ------------------------ | --------- | ------------------------------------------------------------------------ | ----------------------------- | ----------------------------------------------------- | -------- | ---------------- |
+| Instagram trends         | Instagram | `newengen.com/insights/instagram-trends/`                                | none                          | formats (as facts, see "Recipes"), the songs they use | on       | 3 h              |
+| TikTok trends            | TikTok    | `newengen.com/insights/tiktok-trends/`                                   | none                          | formats, sounds, hashtags                             | on       | 3 h              |
+| Instagram trending audio | Instagram | Graph API `ig_audio?audio_type=music` (account region)                   | `INSTAGRAM_TOKEN` + user      | the audio Reels itself treats as trending             | opt-in   | 3 h              |
+| X trends (API)           | X         | `api.x.com/2/trends/by/woeid/<woeid>`                                    | `X_BEARER_TOKEN` (paid)       | X topics + hashtags, tweet counts                     | opt-in   | 3 h              |
+| kworb Spotify daily      | sounds    | `kworb.net/spotify/country/ie_daily.html`                                | none                          | per-country chart, Δposition, Δstreams/day            | on       | daily, see below |
+| Apple Music              | sounds    | `rss.marketingtools.apple.com/api/v2/ie/music/most-played/25/songs.json` | none                          | trending songs + genres + song links                  | on       | daily, see below |
+| Deezer chart             | sounds    | `api.deezer.com/chart/0/tracks`, `/track/<id>` (global)                  | none                          | trending songs + tempo where known                    | opt-in   | 12 h             |
+| Last.fm                  | sounds    | `geo.getTopTracks&country=Ireland`, `track.getTopTags`                   | free key `LASTFM_API_KEY`     | weekly regional chart; genre/mood tags                | with key | 24 h             |
+| GetSongBPM (enrichment)  | sounds    | `api.getsong.co/search` (per new song)                                   | free key `GETSONGBPM_API_KEY` | tempo + key for "sounds like"                         | with key | 90 d             |
+| Calendar (built in)      | —         | —                                                                        | —                             | seasonal moments (always available)                   | on       | —                |
 
 Every source is a `TrendSource` (`types.ts`: `ttlMs`, `regional`, `optIn`, `credit`) and is
-tested against recorded responses in `test/trends/fixtures`: kworb and the SocialPilot posts
-are trimmed live recordings (Nov–Dec 2026); Last.fm, GetSongBPM,
+tested against recorded responses in `test/trends/fixtures`: kworb is a
+trimmed live recording (Nov 2026); the New Engen pages keep the site's markup with our own
+wording; the SocialPilot posts only test the parsers of that retired source; Last.fm, GetSongBPM,
 Instagram and the X API are samples in the documented response shape because live calls need
 keys. `RF_LIVE_TRENDS=1 pnpm --filter @reelforge/server exec vitest run
 test/trends/sources.test.ts` runs a live smoke test of every keyless source for IE, GB and US.
@@ -60,14 +61,14 @@ test/trends/sources.test.ts` runs a live smoke test of every keyless source for 
 
 - **TikTok** has no public trend feed. The Creative Center's data API needs signed requests
   and TikTok's terms (§4.5) forbid automated extraction; the Research API is for academic
-  researchers. **Proxy, on by default:** SocialPilot's weekly "TikTok Trends" roundup
-  (editors who watch the Creative Center and the in-app charts), labelled "TikTok trends
-  via SocialPilot" in the UI. Tokchart's terms prohibit automated collection.
+  researchers. **Proxy, on by default:** New Engen's weekly list
+  (editors who watch the app), credited in the UI. Tokchart's terms prohibit automated collection.
 - **Instagram** has no public trending feed. The official Graph API audio endpoint works with
-  the owner's own Business/Creator account (opt-in). **Proxy, on by default:** SocialPilot's
-  weekly "Instagram Reels Trends" roundup, labelled as such.
+  the owner's own Business/Creator account (opt-in). **Proxy, on by default:** New
+  Engen's weekly list, credited in the UI.
 - **X** has no free trends endpoint. The official API (`X_BEARER_TOKEN`) is billed per
-  request (opt-in). X contributes to the feed when its official API is configured.
+  request (opt-in). No free source that may be read was found
+  for it (Dec 2026), so without that key nothing here speaks for X.
 - **Threads** (robots.txt: automated collection prohibited without written permission),
   getdaytrends (terms forbid mass extraction), YouTube Charts, Billboard and Spotify Viral 50
   are not implemented.
@@ -100,20 +101,23 @@ Dropped items are listed in `state.filtered` with the reason (`llm:<why>` for th
   §4.5 forbids automated extraction), Threads (robots.txt: automated collection prohibited
   without written permission), getdaytrends (terms forbid mass extraction),
   YouTube Charts, Billboard and Spotify Viral 50. Spotify chart data comes from kworb.
-- **Instagram Reels and TikTok roundups** (SocialPilot): robots.txt allows the blog and the
-  WordPress API (it disallows only `/wp-admin/` and search; re-checked 9 Dec 2026) and the
-  terms have no clause against automated reading. One request a day each, credited; a
-  roundup older than three weeks is ignored. Their "Stage: Rising" / "Momentum: Rising"
-  labels make an item Rising; mood words become the sound's tags. Only names, short
-  descriptions, hashtags and on-platform links are kept, never the articles.
+- **Instagram and TikTok trends** (New Engen, read 24 Dec 2026): robots.txt allows every agent
+  outside `/api/`, and the site's `ai.txt` says "Retrieval: allowed" for the public site with
+  attribution. Their general terms reserve the texts, so none is kept: names, dates, hashtags,
+  songs and what a format's explanation says about the cut. A page older than three weeks is
+  ignored.
+- **Rejected in Dec 2026**: SocialPilot (used until then; its terms of use, §3(d), forbid
+  robots and data extraction, which an earlier version of this page got wrong), Virlo, Buffer,
+  SocialBee and Later (terms forbid robots or scraping).
 - **X API** is billed per request, with a separate request for each configured country.
 - **kworb**: unofficial (numbers are Spotify's). robots.txt is `Allow: /` and the FAQ says
-  "feel free to use the data". One page per country per day, names and ranks only, credited
+  "feel free to use the data". One page per country and day plus a few conditional
+  requests, names and ranks only, credited
   in the UI; stop if asked.
-- **Deezer** (terms risk): the ToU updated 27 Oct 2026 reserve API access for "expressly
-  selected and approved" developers and non-commercial use. ReelForge keeps ~11 requests a
-  day, links to Deezer, never downloads audio, and treats Deezer as replaceable (kworb/Last.fm
-  for charts, GetSongBPM for tempo). Switch it off in Settings if you prefer.
+- **Deezer** (opt-in): the ToU updated 27 Oct 2026 reserve API access for "expressly selected
+  and approved" developers and `api.deezer.com/robots.txt` is `Disallow: /*`. Switch it on only
+  with that approval. The other lists cover the charts; tempo then comes from GetSongBPM or
+  the genre.
 - **Last.fm, Jamendo API**: free for non-commercial use. A single-user, self-hosted MIT app is
   fine; a hosted or paid edition would need agreements. Last.fm is credited in the UI.
 - **GetSongBPM** requires a visible backlink: the Trending screen credits it (with a link to
@@ -126,9 +130,9 @@ Dropped items are listed in `state.filtered` with the reason (`llm:<why>` for th
   `download_url` is never requested or stored and the responses skip the disk cache. Turn it on
   in Settings → Trends after setting `INSTAGRAM_TOKEN` and `INSTAGRAM_USER_ID`.
 - `http.ts`: descriptive User-Agent, disk cache with TTL, ETag /
-  Last-Modified revalidation, ≥ 1 s between requests to one host, exponential backoff honouring
-  `Retry-After` on 429/5xx, no retries on other 4xx, and the last good copy is used when a
-  source is down. API keys never reach cache file names or logs.
+  Last-Modified revalidation, ≥ 1 s between requests to one host, exponential backoff on 5xx,
+  no retries on 4xx, and the last good copy is used when a source is down. The first 429 ends
+  it: the host is not asked again before its `Retry-After` (an hour when it names none). API keys never reach cache file names or logs.
 
 ### Platforms
 
@@ -150,6 +154,14 @@ every 10 min ── fetchDue ── sources whose cadence is up (per region) ─
              └─ daily full run at TRENDS_HOUR, or one micro-run for a new Rising item (jobs)
 ```
 
+- **When a source is asked** (`schedule.ts`): a source names how often it is worth asking
+  (`checkMs`), how long nothing new comes after a change (`quietMs`) and how often its list
+  changes. kworb and Apple rest 20 h after a new chart, then are asked every 2 or 3 h; the New
+  Engen pages every 3 h, a day after a change. Times are spread by ±10 %. A failing source
+  waits 1, 2, 4 … 24 h, also after a restart (`checks` table) and for a manual refresh.
+- **Rises** (`rise.ts`): a new list is compared with the one before, so an item that climbed or
+  entered high is Rising at once; an unchanged answer is not stored again. A climb counts for
+  48 h.
 - **Snapshot store** (`snapshots.ts`, `<data>/trends/snapshots.sqlite`, its own file so the
   app database's migrations are untouched): raw batches (3 days, always the newest per
   source/region so a restart re-ranks offline), per-item chart history `(source, region,
@@ -182,6 +194,20 @@ item_key, rank, value, fetched_at)`, hourly signal ranks per scope and first/las
 - **Formats expire**: pack templates may carry `expiresAt` (formats saturate in 3–4 weeks);
   past it their score cools to 70 % — still usable, no longer pushed, and not used for remixes
   or social formats.
+
+## Recipes
+
+A format going round becomes a `TrendRecipe` (`packages/core/src/reel/recipe.ts`): shot
+lengths by section, joins, text pattern, tempo, what pictures it suits, and where and when it
+was seen. `formats.ts` reads them from how the source explains the format (how many pictures,
+how long each, zoomed through, in pairs, month by month …), by rules about cutting, not by
+the name of a trend. Formats that are performed for the camera or are not videos give none.
+`GET /api/trends` sends them as `recipes`, so a new one needs no new app version; each app
+drops the ones it cannot read. One fades out from three weeks after it was first seen, is gone
+after five, or two weeks after the last list that had it.
+
+`suggestRecipes` (core) ranks them for a reel's pictures: fit first, then how fast it rises.
+One that needs something the pictures do not show is never offered.
 
 ## Ranking (works without an LLM)
 
@@ -248,7 +274,8 @@ The export pipeline resolves `trending-live/…` refs through the same pointer.
 - **Micro-runs** (same job kind, `{ mode: 'micro' }`): when an item in the owner's top region
   turns **Rising** and nothing was generated for it yet, one LLM call writes one template
   spec, three hooks and one caption style for it (plus a rule-based beat remix for a sound).
-  At most **3 a day**, **2 h apart**, never the same trend within 72 h, never while the daily
+  At most **3 a day**, **2 h apart**, never the same trend within 72 h, formats and topics
+  before songs and at most one song a day, never while the daily
   run is stale or other AI/export work is waiting. Without a model, micro-runs still remix
   rising sounds and write template-based ideas.
 - **Lazy hooks**: any other topic's hooks are written when its card opens (`POST
@@ -283,7 +310,7 @@ never touched, ref updates are fast-forward only (`force: false`).
 ## HTTP API
 
 - `GET /api/trends?region=IE&niche=food` → topics / formats / aesthetics / hashtags (each with
-  `lifecycle`, `velocity`, `rankDelta`, `growth`, `niches`, `forYou`, `vote`), `rising`, sounds
+  `lifecycle`, `velocity`, `rankDelta`, `growth`, `niches`, `forYou`, `vote`), `recipes`, `rising`, sounds
   (name, artist, BPM, key, tags, lifecycle, velocity, link to the real song), generated items,
   ideas, `feedback` (`votes: [{ topic, vote, at }]`, `affinity: { niche: -1..1 }`), per-source
   status (regions, next fetch, off/opt-in, credit), `credits`, `regions`, `niches`,

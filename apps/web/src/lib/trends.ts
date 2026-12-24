@@ -53,6 +53,8 @@ export const SOURCE_LABEL: Record<string, string> = {
   mastodon: 'Mastodon',
   pinterest: 'Pinterest',
   instagram: 'Instagram audio',
+  'newengen-instagram-roundup': 'Instagram trends (New Engen)',
+  'newengen-tiktok-roundup': 'TikTok trends (New Engen)',
   'instagram-roundup': 'Instagram Reels roundup',
   'tiktok-roundup': 'TikTok trends roundup',
   'tiktok-songs': 'TikTok songs',

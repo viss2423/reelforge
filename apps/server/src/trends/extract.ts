@@ -120,6 +120,8 @@ const SEASONAL: Record<number, string[]> = {
 export const SOURCE_WEIGHT: Record<string, number> = {
   // Platform charts and editors' roundups: what short-form video is actually using.
   instagram: 1.3,
+  'newengen-instagram-roundup': 1.2,
+  'newengen-tiktok-roundup': 1.3,
   'instagram-roundup': 1.2,
   'tiktok-roundup': 1.3,
   'tiktok-songs': 1.3,
@@ -327,7 +329,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
     const sw = (SOURCE_WEIGHT[source] ?? 0.7) * factor
     for (const item of items) {
       const w = Math.max(0, Math.min(1, item.weight)) * sw
-      const velocity = { growth: item.growth, climb: item.climb, stage: item.stage }
+      const velocity = { growth: item.growth, climb: item.climb ?? item.moved, stage: item.stage }
       if (item.kind === 'sound') {
         const meta: SignalMeta = {
           ...(item.meta?.artist ? { artist: item.meta.artist } : {}),

@@ -106,8 +106,8 @@ describe('TrendsService', () => {
       })
       const signals = [
         makeSignal('old topic', 'topic', 'youtube'),
-        makeSignal('headline', 'hashtag', 'tiktok-roundup'),
-        makeSignal('creator trend', 'topic', 'instagram-roundup'),
+        makeSignal('headline', 'hashtag', 'newengen-tiktok-roundup'),
+        makeSignal('creator trend', 'topic', 'newengen-instagram-roundup'),
       ]
       await writeFile(
         path.join(dir, 'state.json'),
@@ -141,16 +141,16 @@ describe('TrendsService', () => {
     try {
       const state = await t.service.refresh()
       expect(state.sources.map((s) => [s.id, s.state])).toEqual([
-        ['instagram-roundup', 'ok'],
-        ['tiktok-roundup', 'ok'],
+        ['newengen-instagram-roundup', 'ok'],
+        ['newengen-tiktok-roundup', 'ok'],
         ['instagram', 'disabled'],
         ['x-api', 'disabled'],
         ['kworb', 'ok'],
         ['apple-music', 'ok'],
-        ['deezer', 'ok'],
+        ['deezer', 'disabled'],
         ['lastfm', 'disabled'],
       ])
-      expect(state.sources.find((s) => s.id === 'tiktok-roundup')!.platform).toBe('tiktok')
+      expect(state.sources.find((s) => s.id === 'newengen-tiktok-roundup')!.platform).toBe('tiktok')
       // Opt-in source: off until switched on, with the reason shown.
       expect(state.sources.find((s) => s.id === 'instagram')).toMatchObject({
         off: true,
@@ -221,12 +221,13 @@ describe('TrendsService', () => {
       const cache = new SnapshotStore(path.join(t.paths.root, 'trends', 'snapshots.sqlite'))
       try {
         cache.recordBatch({
-          source: 'instagram-roundup',
+          source: 'newengen-instagram-roundup',
           region: 'GLOBAL',
           at: t.clock.now.getTime(),
           items: [
             {
-              kind: 'video',
+              kind: 'topic',
+              category: 'creator-trend',
               title: 'Annual highlights',
               text: 'A wrapped style recap of your year',
               weight: 1,
@@ -266,12 +267,13 @@ describe('TrendsService', () => {
       const cache = new SnapshotStore(path.join(t.paths.root, 'trends', 'snapshots.sqlite'))
       try {
         cache.recordBatch({
-          source: 'instagram-roundup',
+          source: 'newengen-instagram-roundup',
           region: 'GLOBAL',
           at: t.clock.now.getTime() + 1,
           items: [
             {
-              kind: 'video',
+              kind: 'topic',
+              category: 'creator-trend',
               title: 'Friends reunited',
               text: 'Fade from an old photo to a new one',
               weight: 1,
@@ -336,6 +338,7 @@ describe('TrendsService', () => {
   it('keeps the last good copy when a source suddenly answers with no items', async () => {
     const t = await setup()
     try {
+      t.service.setSettings({ enabledOptIn: ['deezer'] })
       await t.service.refresh()
       const deezer = () => t.service.state.sources.find((s) => s.id === 'deezer')!
       expect(deezer().items).toBeGreaterThan(0)
@@ -353,7 +356,7 @@ describe('TrendsService', () => {
         log,
         ffmpeg: 'ffmpeg',
         userAgent: 'test',
-        settings: { get: () => undefined, set: () => {} },
+        settings: { get: () => t.settings(), set: () => {} },
         fetch: emptyChart,
         http: new PoliteHttp({
           cacheDir: `${t.paths.root}/empty-chart-cache`,
