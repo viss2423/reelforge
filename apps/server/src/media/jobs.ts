@@ -121,7 +121,12 @@ const proxy = define<{ assetId: string }>({
         onProgress: (p, eta) => ctx.progress(p, 'Creating editing proxy', eta),
       }),
     )
-    if (needsFilm(asset)) ctx.enqueue('film', { assetId: asset.id }, { assetId: asset.id })
+    try {
+      if (needsFilm(asset)) ctx.enqueue('film', { assetId: asset.id }, { assetId: asset.id })
+    } catch (err) {
+      // Looking through the video is a help to Auto edit, not part of the import.
+      ctx.log.warn({ err, assetId: asset.id }, 'video not queued for a look')
+    }
     return made
   },
 })
