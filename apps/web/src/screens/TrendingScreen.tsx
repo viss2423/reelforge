@@ -682,7 +682,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                 player.stop()
                 setDownloads(local)
               }}
-              className="min-h-10 rounded-lg px-4 text-small font-medium text-muted aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-sm disabled:opacity-50"
+              className="min-h-10 max-lg:min-h-11 rounded-lg px-4 text-small font-medium text-muted aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-sm disabled:opacity-50"
             >
               {local ? 'Downloads' : 'Charts'}
             </button>

@@ -193,9 +193,14 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             </span>
           </Button>
         ) : job.status === 'done' || job.status === 'failed' ? (
-          <Button block variant="ghost" onClick={() => setJobId(null)}>
-            New export
-          </Button>
+          <div className="flex w-full gap-2">
+            <Button className="flex-1" onClick={() => setJobId(null)}>
+              New export
+            </Button>
+            <Button className="flex-1" onClick={close} data-testid="export-back-to-edit">
+              Back to edit
+            </Button>
+          </div>
         ) : undefined
       }
     >
