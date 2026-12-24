@@ -48,11 +48,20 @@ export function sliceKeyframes(
 export const shiftKeyframes = (keyframes: readonly Keyframe[], delta: number): Keyframe[] =>
   keyframes.filter((k) => k.t + delta >= 0).map((k) => ({ ...k, t: k.t + delta }))
 
-/** Scale keyframe times by `factor`, keeping times integral and unique (last wins). */
-export function scaleKeyframes(keyframes: readonly Keyframe[], factor: number): Keyframe[] {
+/**
+ * Scale the keyframe times of a clip by `factor`, keeping times integral and unique (last wins).
+ * A keyframe inside the clip (`before` long) is still inside it at its new length `after`.
+ */
+export function scaleKeyframes(
+  keyframes: readonly Keyframe[],
+  factor: number,
+  before: Us,
+  after: Us,
+): Keyframe[] {
   const out: Keyframe[] = []
   for (const k of keyframes) {
-    const t = Math.round(k.t * factor)
+    const scaled = Math.round(k.t * factor)
+    const t = k.t <= before ? Math.min(scaled, after) : scaled
     if (out.length > 0 && out[out.length - 1]!.t === t) out[out.length - 1] = { ...k, t }
     else out.push({ ...k, t })
   }
@@ -90,6 +99,19 @@ export function sliceEffects(
     out.push(next)
   }
   return out
+}
+
+/**
+ * Keeps windowed effects inside a clip whose length was rounded or cut by itself: a window that
+ * runs past the end stops there, one that would start after it goes.
+ */
+export function keepEffectsInside(c: Clip): void {
+  if (c.type !== 'video' && c.type !== 'image') return
+  const end = c.duration
+  if (c.effects.every((e) => e.start + (e.duration ?? 1) <= end)) return
+  c.effects = c.effects.filter((e) => e.start < end)
+  for (const e of c.effects)
+    if (e.duration !== undefined) e.duration = Math.min(e.duration, end - e.start)
 }
 
 export interface SliceOptions {
@@ -140,6 +162,8 @@ export function subClip<C extends Clip>(clip: C, a: Us, b: Us, opts: SliceOption
       }
       if (c.type !== 'audio') {
         c.effects = sliceEffects(c.effects, clip.duration, a, b, !opts.keepId)
+        // The re-solved duration may be a little shorter than the window.
+        keepEffectsInside(c)
         if (!opts.head) delete c.transitionIn
       }
       if (!opts.head) c.audio.fadeIn = 0
@@ -188,15 +212,23 @@ export function shiftClipContent(clip: Clip, delta: number): void {
   }
 }
 
-/** Scale everything anchored to clip time by `factor` (used by speed changes). */
-export function scaleClipContent(clip: Clip, factor: number): void {
+/**
+ * Gives the clip the length `duration`, everything anchored to clip time scaled with it (used by
+ * speed changes). Each time is rounded by itself, so what ended inside the clip is held to its
+ * new end: half a microsecond up must not put it outside.
+ */
+export function scaleClipContent(clip: Clip, duration: Us, factor: number): void {
+  const before = clip.duration
+  clip.duration = duration
   if (clip.type === 'audio') return
-  mapTransformKeyframes(clip.transform, (k) => scaleKeyframes(k, factor))
+  const scaled = (k: readonly Keyframe[]) => scaleKeyframes(k, factor, before, duration)
+  mapTransformKeyframes(clip.transform, scaled)
   if (clip.type === 'video' || clip.type === 'image') {
-    clip.speedRamp = scaleKeyframes(clip.speedRamp, factor)
+    clip.speedRamp = scaled(clip.speedRamp)
     for (const e of clip.effects) {
-      e.start = Math.round(e.start * factor)
+      e.start = Math.min(duration - 1, Math.round(e.start * factor))
       if (e.duration !== undefined) e.duration = Math.max(1, Math.round(e.duration * factor))
     }
+    keepEffectsInside(clip)
   }
 }

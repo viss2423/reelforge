@@ -37,6 +37,8 @@ export const ZOOM_DEFAULT = 120
 export const HISTORY_LIMIT = 300
 /** Dispatches sharing a `coalesce` key within this window merge into one undo step. */
 export const COALESCE_MS = 1000
+/** How many steps back `undoTo` looks. */
+const UNDO_TO_STEPS = 40
 
 export interface Selection {
   clipIds: readonly string[]
@@ -135,6 +137,12 @@ export interface EditorActions {
   cancelTransaction(): void
   undo(): void
   redo(): void
+  /**
+   * Undoes to where the reel last was as in `project`, when one of the latest steps left it so:
+   * taking a change back by its content then leaves the same history as Undo does, and what
+   * was the last step before it is so again. False (nothing done) when there is no such step.
+   */
+  undoTo(project: Project): boolean
   clearHistory(): void
   /** Subscribe to committed project changes (autosave). Returns unsubscribe. */
   subscribeChanges(listener: (change: ProjectChange) => void): () => void
@@ -215,6 +223,14 @@ const assetMap = (assets: readonly Asset[]): Record<string, Asset> => {
   for (const a of assets) m[a.id] = a
   return m
 }
+
+/** The reel itself, whatever the order of its keys; not when or how often it was saved. */
+const contentOf = (p: Project): string =>
+  JSON.stringify({ ...p, revision: 0, updatedAt: '' }, (_key, v: unknown) =>
+    v !== null && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  )
 
 /** Creates an isolated editor store (the app uses the `editorStore` singleton). */
 export const createEditorStore = (now: () => number = Date.now): EditorStoreApi => {
@@ -401,6 +417,23 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
           patches: entry.patches,
           inversePatches: entry.inversePatches,
         })
+      },
+
+      undoTo(target) {
+        let { project: at } = get()
+        if (!at || tx) return false
+        const want = contentOf(target)
+        for (let steps = 1; steps <= Math.min(past.length, UNDO_TO_STEPS); steps++) {
+          try {
+            at = applyPatches(at, past.at(-steps)!.inversePatches)
+          } catch {
+            return false
+          }
+          if (contentOf(at) !== want) continue
+          for (let i = 0; i < steps; i++) get().undo()
+          return true
+        }
+        return false
       },
 
       clearHistory() {

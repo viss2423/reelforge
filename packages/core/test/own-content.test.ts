@@ -25,8 +25,12 @@ import {
   type Asset,
   type Clip,
   type EditStyleId,
+  type MediaClip,
   type Project,
+  type StickerClip,
 } from '../src/index.ts'
+import { ownLayers } from '../src/ops/clear.ts'
+import { signTemplateText } from '../src/ops/origin.ts'
 import { areaOf, overlapArea } from '../src/ops/textfit.ts'
 import { asset, project } from './helpers.ts'
 
@@ -46,6 +50,8 @@ interface Own {
   at: number
   long: number
   y: number
+  /** Of a sticker or overlay clip. */
+  scale?: number
 }
 
 const reel = (length: number, own: readonly Own[] = []): Project => {
@@ -55,20 +61,20 @@ const reel = (length: number, own: readonly Own[] = []): Project => {
   own.forEach((o, i) => {
     const at = Math.round((length * o.at) / 1000)
     const duration = Math.max(40_000, Math.round((length * o.long) / 1000))
+    const place = (c: MediaClip | StickerClip): void => {
+      c.transform.y.value = o.y
+      c.transform.scale.value = o.scale ?? 1
+    }
     if (o.kind === 'text')
       insertTextClip(p, { at, duration, text: `own ${i}` }).transform.y.value = o.y
-    else if (o.kind === 'sticker') insertStickerClip(p, { at, duration, ref: 'pk/fire' })
+    else if (o.kind === 'sticker') place(insertStickerClip(p, { at, duration, ref: 'pk/fire' }))
     else {
       // An overlay clip needs a track: the first sticker makes one.
       const at0 = insertStickerClip(p, { at, duration, ref: 'pk/base' })
       const track = p.tracks.find((t) => t.clips.includes(at0))!
       track.clips = track.clips.filter((c) => c !== at0)
-      insertMediaClip(p, {
-        trackId: track.id,
-        asset: o.kind === 'photo' ? inset : film,
-        at,
-        duration,
-      })
+      const media = o.kind === 'photo' ? inset : film
+      place(insertMediaClip(p, { trackId: track.id, asset: media, at, duration }))
     }
   })
   return p
@@ -132,8 +138,20 @@ const missing = (p: Project, mine: readonly Clip[]): string[] => {
     return []
   })
 }
+/** Lines Auto edit or a template wrote that are drawn over a sticker or photo of the creator. */
+const overOwn = (p: Project): string[] =>
+  textSpans(p).flatMap((s) =>
+    s.clip.text.startsWith('own')
+      ? []
+      : ownLayers(p, assets).flatMap((l) =>
+          l.start < s.end && l.end > s.start && overlapArea(areaOf(s.clip), l.area) > 0
+            ? [`${s.clip.text} lies on a ${l.clip.type}`]
+            : [],
+        ),
+  )
 const problems = (p: Project, mine: readonly Clip[]): string[] => [
   ...missing(p, mine),
+  ...overOwn(p),
   ...validateProject(p, assets).map((i) => i.message),
 ]
 /** Texts drawn over each other at the same time. */
@@ -193,6 +211,104 @@ describe('Auto edit', () => {
   })
 })
 
+describe('generated lines and the creator’s stickers and photos', () => {
+  const hook = (p: Project) => textSpans(p).find((s) => s.clip.text === 'AUTO HOOK')
+  const boxOf = (p: Project) => areaOf(hook(p)!.clip)
+
+  it('go to a free height beside a sticker that is there all along', () => {
+    const alone = reel(8 * SEC)
+    autoEdit(alone, 8)
+    const y = hook(alone)!.clip.transform.y.value
+    // Right where the hook would go: 540 px high.
+    const p = reel(8 * SEC, [own('sticker', 0, 1000, y)])
+    const mine = structuredClone(over(p))
+    autoEdit(p, 8)
+    for (const c of mine) expect(over(p)).toContainEqual(c)
+    const box = boxOf(p)
+    expect(box.y0 >= y + 270 || box.y1 <= y - 270).toBe(true)
+    expect(hook(p)!.clip.duration).toBe(hook(alone)!.clip.duration)
+    expect(textSpans(p)).toHaveLength(textSpans(alone).length)
+    expect(overOwn(p)).toEqual([])
+  })
+
+  it('go to a free time when a photo leaves no height', () => {
+    // Over the whole picture from 1.36 s on.
+    const p = reel(8 * SEC, [own('photo', 170, 830)])
+    const mine = structuredClone(over(p))
+    autoEdit(p, 8)
+    expect(over(p)).toContainEqual(mine[0])
+    expect(textSpans(p).map((s) => [s.clip.text, s.start, s.end])).toEqual([
+      ['AUTO HOOK', 0, 1.36 * SEC],
+    ])
+  })
+
+  it('are left out when a photo covers the picture all along', () => {
+    for (const edit of [(p: Project) => autoEdit(p, 8), (p: Project) => template(p, 8)]) {
+      const p = reel(8 * SEC, [own('photo', 0, 1000)])
+      const mine = structuredClone(over(p))
+      edit(p)
+      expect(over(p)).toEqual(mine)
+    }
+  })
+
+  it('stay on a video that is the whole picture for a while, not on a smaller one', () => {
+    const withVideo = (scale: number): Project => {
+      const p = reel(8 * SEC, [{ ...own('video', 0, 1000), scale }])
+      const video = over(p)[0] as MediaClip
+      video.fit = 'contain'
+      autoEdit(p, 8)
+      return p
+    }
+    // 16:9 film: 1080 by 608 px at scale 1, more than the whole canvas at 3.2.
+    expect(hook(withVideo(3.2))!.clip.transform.y.value).toBe(620)
+    const small = withVideo(1)
+    expect(overOwn(small)).toEqual([])
+    expect(boxOf(small).y1).toBeLessThanOrEqual(960 - 303)
+  })
+
+  it('of a template go beside a sticker too', () => {
+    const p = reel(8 * SEC, [own('sticker', 0, 1000, 960)])
+    const mine = structuredClone(over(p))
+    template(p, 8)
+    expect(over(p)).toContainEqual(mine[0])
+    expect(textSpans(p)).toHaveLength(3)
+    expect(overOwn(p)).toEqual([])
+  })
+
+  it('make room when a look brings a sticker under them', () => {
+    const p = reel(25 * SEC)
+    autoEdit(p, 25)
+    const end = textSpans(p).at(-1)!
+    // Where nothing is written, on the height of the last line.
+    const s = insertStickerClip(p, { at: end.start - 2 * SEC, duration: SEC, ref: 'pk/fire' })
+    s.transform.y.value = end.clip.transform.y.value
+    expect(overOwn(p)).toEqual([])
+    const from = reelLength(p)
+    s.start = from - 0.4 * SEC
+    end.clip.duration = s.start - end.start
+    keepToPicture(p, assets, () => {
+      const last = mainTrack(p).clips.at(-1)!
+      last.duration -= SEC
+    })
+    expect(over(p).find((c) => c.id === s.id)!.duration).toBe(SEC)
+    expect(overOwn(p)).toEqual([])
+    expect(textSpans(p).at(-1)!.clip.id).toBe(end.clip.id)
+  })
+
+  it('a hook ends before a text of theirs, also when a template text comes first', () => {
+    const p = reel(12 * SEC)
+    template(p, 12)
+    const [first] = textSpans(p)
+    first!.clip.start = SEC
+    first!.clip.duration = 0.25 * SEC
+    signTemplateText(first!.clip)
+    insertTextClip(p, { at: 1.3 * SEC, duration: 0.6 * SEC, text: 'own 0' })
+    autoEdit(p, 12)
+    expect(textSpans(p).map((s) => s.clip.text)).toContain('own 0')
+    expect(hook(p)!.end).toBeLessThanOrEqual(1.3 * SEC)
+  })
+})
+
 describe('a look', () => {
   it('that shortens the reel moves the end sticker beside an overlay photo, not over it', () => {
     const p = reel(25 * SEC, [own('photo', 680, 80), own('sticker', 880, 120)])
@@ -220,6 +336,17 @@ it('texts that follow each other on two tracks still do when the reel gets short
   expect(textOverlaps(p)).toEqual([])
 })
 
+it.each(['energetic', 'cinematic', 'party'] as const)(
+  'the next template replaces the texts of the last one, also after the %s look',
+  (id) => {
+    const p = reel(25 * SEC)
+    template(p, 25)
+    look(p, id)
+    template(p, 12)
+    expect(textSpans(p).map((s) => s.clip.text)).toEqual(['template 0', 'template 2', 'template 4'])
+  },
+)
+
 describe('an overlay photo at the end of a reel made shorter', () => {
   it('is moved when little of it would be left, trimmed when most of it is', () => {
     for (const [at, start, duration] of [
@@ -243,6 +370,7 @@ describe('own texts, stickers and overlays, at random', () => {
       at: fc.nat(990),
       long: fc.integer({ min: 1, max: 400 }),
       y: fc.constantFrom(300, 480, 960, 1300),
+      scale: fc.constantFrom(0.3, 0.6, 1),
     }),
     { minLength: 1, maxLength: 24 },
   )

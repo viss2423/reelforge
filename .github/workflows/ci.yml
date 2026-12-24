@@ -15,6 +15,8 @@ jobs:
   check:
     name: Lint, typecheck & test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Normally 5 to 21 minutes; without a limit a hung job holds a release for 6 hours.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -31,12 +33,17 @@ jobs:
       # FFmpeg from the OS package manager (FedericoCarboni/setup-ffmpeg@v3 broke: "Failed to
       # read version from readme"). Ubuntu's ffmpeg has libass/libx264; Chocolatey's package is
       # the gyan.dev full build and puts ffmpeg/ffprobe shims on PATH.
+      # Installs normally take under a minute, five on a slow mirror: each try is cut off after
+      # that and made again (scripts/ci-install.sh), the step limit is for when that fails too.
       - name: Install FFmpeg (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 20
+        run: sudo bash scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        timeout-minutes: 20
+        shell: bash
+        run: bash scripts/ci-install.sh 330 choco install ffmpeg -y --no-progress
       - run: ffmpeg -hide_banner -version && ffprobe -hide_banner -version
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
@@ -56,6 +63,7 @@ jobs:
     # change takes to reach the phones.
     name: End-to-end (Playwright ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -68,10 +76,13 @@ jobs:
           node-version: 26
           cache: pnpm
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 20
+        run: sudo bash scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm --filter @reelforge/web exec playwright install --with-deps chromium webkit
+      - name: Install Playwright browsers
+        timeout-minutes: 28
+        run: bash scripts/ci-install.sh 510 pnpm --filter @reelforge/web exec playwright install --with-deps chromium webkit
       - run: pnpm test:e2e --shard=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@v5
         if: failure()

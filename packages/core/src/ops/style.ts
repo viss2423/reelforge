@@ -38,7 +38,8 @@ import {
   mainTrackLayout,
   minClipDuration,
 } from './project.ts'
-import { sliceInPlace } from './slice.ts'
+import { keepLinesClear } from './inside.ts'
+import { keepEffectsInside, sliceInPlace } from './slice.ts'
 import { applyAutoZoom, zoomMoments } from './zoom.ts'
 
 export const LOOK_IDS = LookName.options
@@ -457,6 +458,7 @@ export function retimeShots(
       const wanted = Math.round(before * factor)
       if (c.type === 'image') {
         c.duration = clamp(wanted, Math.min(before, min), Math.max(before, MAX_STILL))
+        keepEffectsInside(c)
       } else if (videos) {
         if (wanted > before) extendClip(c, 0, wanted - before, assets[c.assetId]?.duration)
         else if (before > min) {
@@ -912,6 +914,11 @@ export interface LookOptions {
  * what changed, plus the music mood to fetch for positive steps.
  */
 export function applyLook(p: Project, look: LookId, amount: number, o: LookOptions): StyleResult {
+  // Its type may make a line taller or wider than the room it had.
+  return keepLinesClear(p, o.assets, () => stepLook(p, look, amount, o))
+}
+
+function stepLook(p: Project, look: LookId, amount: number, o: LookOptions): StyleResult {
   const preset = LOOKS[look]
   const a = clamp(Math.round(amount) || 1, -3, 3)
   const changes: string[] = []
