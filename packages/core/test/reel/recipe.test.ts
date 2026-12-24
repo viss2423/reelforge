@@ -169,6 +169,19 @@ describe('suggestRecipes', () => {
     expect(ids(food, { vibe: 'chill' })).not.toContain('soft-launch')
   })
 
+  it('believes the cameras on whether it was a year', () => {
+    const over = (months: number) =>
+      camera.map((f, i) => ({
+        ...f,
+        taken: `2026-${String((i % months) + 1).padStart(2, '0')}-10T12:00:00`,
+      }))
+    expect(ids(over(1))).not.toContain('year-recap')
+    const [first] = suggestRecipes([YEAR], over(9), { now: NOW })
+    expect(first?.reason).toBe('Across 9 months')
+    // One picture without a time: the cameras do not settle it.
+    expect(ids([...over(1).slice(1), camera[0]!])).toContain('year-recap')
+  })
+
   it('never offers one the pictures cannot make', () => {
     expect(ids(beach)).not.toContain('festive-reveal')
     expect(ids(beach)).not.toContain('soft-launch')
@@ -232,5 +245,27 @@ describe('footageOf', () => {
       subjects: ['food'],
     })
     expect(footageOf({ kind: 'image', sceneHint: 'other' })).toEqual({ kind: 'image' })
+  })
+
+  it('believes the picture model over the older guess', () => {
+    const read = {
+      seen: true,
+      shot: 'close',
+      light: 'indoor',
+      moods: { cosy: 0.7 },
+      subjects: ['cake', 'table', 'dog'],
+      occasions: { wedding: 0.8, beach: 0.2 },
+    } as unknown as NonNullable<Parameters<typeof footageOf>[0]['read']>
+    const f = footageOf({ kind: 'image', sceneHint: 'pets', read, taken: '2026-10-14T18:22:01' })
+    expect(f).toMatchObject({ shot: 'close', light: 'indoor', taken: '2026-10-14T18:22:01' })
+    // A dog under the table does not make it a picture of pets.
+    expect(f.subjects).toEqual(['food', 'wedding', 'cake', 'table'])
+    // Without the model only light and colour are known: the older guess stays.
+    expect(footageOf({ kind: 'image', sceneHint: 'pets', read: { ...read, seen: false } })).toEqual(
+      {
+        kind: 'image',
+        subjects: ['pets'],
+      },
+    )
   })
 })

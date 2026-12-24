@@ -77,11 +77,11 @@ export function LanguageSelect({
   onChange: (v: string) => void
 }) {
   return (
-    <label className="flex min-h-11 items-center gap-2 text-sm text-muted">
+    <label className="flex min-h-11 w-full items-center gap-3 text-sm text-muted">
       <Languages size={16} aria-hidden />
       <span className="sr-only">Language</span>
       <select
-        className="h-9 rounded-lg bg-surface-2 px-2 text-sm font-semibold text-fg"
+        className="h-11 flex-1 rounded-lg bg-surface-2 px-3 text-small text-fg"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >
