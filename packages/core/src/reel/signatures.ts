@@ -370,6 +370,8 @@ const pick = (shots: readonly Shot[], n: number, must: readonly Shot[] = []): Sh
 
 /* ------------------------------------------------------------------ chapters */
 
+/** Where the pictures begin, with the title above them. */
+const SHEET_TOP = 384
 const sheetOf = (n: number, top: number): { cells: Rect[]; cols: number } => {
   const cols = n <= 4 ? 2 : 3
   const rows = Math.ceil(n / cols)
@@ -399,8 +401,7 @@ const sheet = (
   stops: readonly { t: Us; on?: Shot; easing?: Easing }[],
   poses: ReadonlyMap<Shot, Pose>,
 ): void => {
-  const top = 384
-  const { cells } = sheetOf(frames.length, top)
+  const { cells } = sheetOf(frames.length, SHEET_TOP)
   const camera = (on: Shot | undefined) => {
     if (!on) return { x: W / 2, y: H / 2, k: 1 }
     const c = cells[frames.indexOf(on)]!
@@ -452,8 +453,8 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     st.takeTitle()
     if (st.title)
       st.type(st.title, from, go, serif, {
-        x: 84,
-        y: 348,
+        x: sheetOf(frames.length, SHEET_TOP).cells[0]!.x,
+        y: SHEET_TOP - 36,
         edge: 'bottom',
         width: 900,
         cap: [58, 104],
