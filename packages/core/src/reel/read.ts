@@ -125,6 +125,8 @@ export interface ReelPicture {
   read: PictureRead
   /** Pictures of the same moment have the same number. */
   group: number
+  /** A video, or part of one. */
+  moving?: boolean
 }
 
 export interface ReelRead {
@@ -152,7 +154,12 @@ export function readReel(assets: readonly Asset[]): ReelRead | undefined {
   for (const a of seen) {
     if (!a.read?.seen || a.read.v !== READ_VERSION) return undefined
     const twin = pictures.find((p) => (likeness(p.read, a.read!) ?? 0) >= SAME_MOMENT)
-    pictures.push({ assetId: a.id, read: a.read, group: twin?.group ?? pictures.length })
+    pictures.push({
+      assetId: a.id,
+      read: a.read,
+      group: twin?.group ?? pictures.length,
+      ...(a.kind === 'video' ? { moving: true } : {}),
+    })
   }
   const score = (o: PictureOccasion): number => mean(pictures.map((p) => p.read.occasions[o] ?? 0))
   const [best, next] = PICTURE_OCCASIONS.map((o) => ({ o, s: score(o) })).toSorted(
