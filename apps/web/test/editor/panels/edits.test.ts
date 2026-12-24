@@ -339,6 +339,19 @@ describe('text & stickers', () => {
     expect(clipIn<TextClip>(store, plain.id).text).toBe('Your text')
   })
 
+  it('makes a line of Auto edit the creator’s once they reword it', () => {
+    run('Auto edit', (d) => {
+      const c = d.tracks.flatMap((t) => t.clips).find((x) => x.id === 'txt')!
+      c.name = 'Auto edit · hook'
+      c.origin = { by: 'autoedit', run: 'g_1' }
+    })
+    run('Text', (d) => setText(d, 'txt', clipIn<TextClip>(store, 'txt').text))
+    expect(clipIn<TextClip>(store, 'txt').origin?.by).toBe('autoedit')
+    run('Text', (d) => setText(d, 'txt', 'In my words'))
+    expect(clipIn<TextClip>(store, 'txt').origin).toEqual({ by: 'chat' })
+    expect(clipIn<TextClip>(store, 'txt').name).toBeUndefined()
+  })
+
   it('edits text, style (clearing the box) and applies presets', () => {
     run('Text', (d) => setText(d, 'txt', 'Bye'))
     run('Style', (d) => setTextStyle(d, 'txt', { backgroundColor: '#000000', fontSize: 90 }))

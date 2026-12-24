@@ -6,6 +6,7 @@
  */
 import {
   addTrack,
+  AUTO_TEXT_PREFIX,
   chooseTextY,
   insertStickerClip,
   insertTextClip,
@@ -20,6 +21,8 @@ import {
   newId,
   normalizeMainTrack,
   OpError,
+  origin,
+  originOf,
   setClipSpeed,
   subjectRects,
   textBlock,
@@ -404,7 +407,13 @@ export const resetTransform = (d: Project, clipId: string): void => {
 /* ------------------------------------------------------------------ text & stickers */
 
 export const setText = (d: Project, clipId: string, text: string): void => {
-  need(clipOf(d, clipId, isText), clipId, 'text').text = text
+  const c = need(clipOf(d, clipId, isText), clipId, 'text')
+  if (c.text === text) return
+  c.text = text
+  // Auto edit's line in the creator's words is theirs, as when the chat rewords it.
+  if (originOf(c) !== 'autoedit') return
+  if (c.name?.startsWith(AUTO_TEXT_PREFIX)) delete c.name
+  c.origin = origin('chat')
 }
 
 /** "Text behind subject": the main-track subject (from its matte) is drawn over the text. */

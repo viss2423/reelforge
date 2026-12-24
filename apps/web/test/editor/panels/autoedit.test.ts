@@ -4,7 +4,17 @@
  * analysed, what the host is asked, the resulting timeline, one undo step, variants, music
  * fallbacks, and the vibe → pack style mapping.
  */
-import { TemplatePreset, sec, type Asset, type Job, type Project } from '@reelforge/core'
+import {
+  TemplatePreset,
+  deleteClips,
+  insertTextClip,
+  moveClip,
+  origin,
+  sec,
+  type Asset,
+  type Job,
+  type Project,
+} from '@reelforge/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyAutoEdit,
@@ -236,6 +246,66 @@ describe('Auto edit flow', () => {
     expect(host.inputs.find((job) => job.kind === 'highlights')?.payload).toMatchObject({
       useLlm: false,
     })
+  })
+
+  /** Runs Auto edit with `change` made while the moments are being chosen (the first time). */
+  const editedMeanwhile = async (change: (d: Project) => void) => {
+    let done = false
+    host = fakeHost({
+      ...baseResults(),
+      highlights: () => {
+        if (!done) store.getState().dispatch('Chat', change)
+        done = true
+        const left = mainOf(project()).flatMap((c) => (c.type === 'video' ? [c.assetId] : []))
+        return highlightResult('a1', left.includes('a2') ? 'a2' : 'a1')
+      },
+    })
+    await autoEdit(ctx(), { target: 15, vibe: 'story', language: 'en', llm: false })
+    return host.kinds().filter((k) => k === 'highlights').length
+  }
+
+  it('goes on when only a text was added meanwhile, and keeps that text', async () => {
+    const plans = await editedMeanwhile((d) => {
+      insertTextClip(d, { at: 0, duration: sec(2), text: 'Goa 2026' }).origin = origin('chat')
+    })
+    expect(plans).toBe(1)
+    expect(store.getState().history.undoLabel).toBe('Auto edit')
+    expect(allClips(project())).toContainEqual(expect.objectContaining({ text: 'Goa 2026' }))
+    store.getState().undo()
+    expect(allClips(project())).toContainEqual(expect.objectContaining({ text: 'Goa 2026' }))
+  })
+
+  it('plans anew when a clip was taken out meanwhile, and leaves it out', async () => {
+    const gone = mainOf(project()).find((c) => c.type === 'video' && c.assetId === 'a2')!.id
+    const plans = await editedMeanwhile((d) => {
+      deleteClips(d, [gone])
+    })
+    expect(plans).toBe(2)
+    expect(store.getState().history.undoLabel).toBe('Auto edit')
+    expect(mainOf(project()).every((c) => c.type === 'video' && c.assetId === 'a1')).toBe(true)
+  })
+
+  it.each<[string, (d: Project) => void]>([
+    ['the order', (d) => moveClip(d, mainOf(d)[0]!.id, { index: 1 })],
+    [
+      'the colours',
+      (d) => {
+        for (const c of mainOf(d)) if (c.type === 'video') c.adjustments.brightness = 20
+      },
+    ],
+    [
+      'a second text over the opening',
+      (d) => void insertTextClip(d, { at: 0, duration: sec(2), text: 'by hand' }),
+    ],
+    [
+      'the song taken off',
+      (d) => {
+        for (const t of d.tracks) t.clips = t.clips.filter((c) => c.type !== 'audio')
+      },
+    ],
+  ])('stops rather than undo %s changed meanwhile', async (_name, change) => {
+    await expect(editedMeanwhile(change)).rejects.toThrow('The timeline changed')
+    expect(store.getState().history.undoLabel).toBe('Chat')
   })
 
   it('applies usable cuts without sending another model request after heuristic fallback', async () => {
