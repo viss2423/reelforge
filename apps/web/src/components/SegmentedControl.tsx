@@ -76,7 +76,7 @@ export function SegmentedControl<T extends string | number>({
               'relative flex-1 rounded-md px-2 before:absolute before:inset-x-0 before:content-[""] font-medium whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] duration-150 disabled:opacity-40',
               // The hit area reaches 44 px or more past the pill's own padding.
               size === 'md'
-                ? 'min-h-10 text-small before:-inset-y-1'
+                ? 'min-h-10 text-small before:-inset-y-1 max-lg:min-h-11'
                 : 'min-h-8 text-xs before:-inset-y-1.5',
               checked ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg',
             )}

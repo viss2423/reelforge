@@ -40,7 +40,7 @@ export function TrendFilters({
       {regions.length > 1 && (
         <SegmentedControl
           label="Region"
-          className="max-w-full self-start overflow-x-auto"
+          className="max-w-full self-start overflow-x-auto max-lg:[&>button]:min-w-11"
           value={region}
           onChange={onRegion}
           options={regions.map((r) => ({ value: r.code, label: regionLabel(r.code) }))}
