@@ -128,6 +128,11 @@ export interface JobDefinition<P = unknown> {
   preemptible?: boolean
   /** Preemptible AI work that also yields to media preparation and exports. */
   yieldDuringMedia?: boolean
+  /**
+   * Preemptible work nobody waits for, whatever its class: it runs one at a time, only while
+   * no other job is queued or running, and stops for any that comes.
+   */
+  quiet?: boolean
   handler: JobHandler<P>
 }
 

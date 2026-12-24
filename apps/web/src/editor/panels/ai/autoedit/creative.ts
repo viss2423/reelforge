@@ -1,6 +1,7 @@
 import {
   adaptSlots,
   applyConcept,
+  reelOfParts,
   hashSeed,
   makeConcepts,
   RECIPE_REF,
@@ -506,9 +507,14 @@ export function shapeVariant(
   const original = v.originalMoments ?? v.plan.moments
   if (!v.plan.creative || v.plan.captions) return v
   const concept = activeConcept(c)
+  // A recording shown twice is two pictures to the idea, and one asset to the timeline.
+  const parts = concept && c.reel && reelOfParts(original, assets)
   const told =
-    concept && c.reel && applyConcept({ ...v.plan, moments: original }, concept, c.reel, assets)
-  if (told) return { ...v, originalMoments: original, plan: titled(told, concept, c) }
+    parts && applyConcept({ ...v.plan, moments: parts.moments }, concept, c.reel!, parts.assets)
+  if (told) {
+    const moments = told.moments.map((m) => ({ ...m, assetId: parts.assetOf(m.assetId) }))
+    return { ...v, originalMoments: original, plan: titled({ ...told, moments }, concept, c) }
+  }
   const creative = { ...v.plan.creative }
   const preset = selectedPreset(c)
   const trend = c.templateRef.startsWith(RECIPE_REF)

@@ -37,6 +37,7 @@ import {
   withEverySource,
   musicFor,
   readReel,
+  reelOfParts,
   type ReelRead,
   type TrendRecipe,
 } from '@reelforge/core'
@@ -728,9 +729,11 @@ export const planAutoEdit = async (
   // What the pictures show decides, unless a format was chosen or the shots are parts of one
   // recording, which has a story of its own.
   const reel = await reelP
-  const seen = reel && visualOnly && !o.templateRef && !o.reference && !o.trendHook
+  const looked =
+    media.length >= 3 && media.every((a) => ctx.store.getState().assets[a.id]?.read?.seen)
+  const seen = (reel || looked) && visualOnly && !o.templateRef && !o.reference && !o.trendHook
   // Such an edit has a title made from the pictures (or none): the copywriter knows less.
-  const pictured = !!seen && !videoAssets.length && !o.topic?.trim() && !choices.preserveOrder
+  const pictured = seen && !o.topic?.trim() && !choices.preserveOrder
   const writeCopy = async (): Promise<Copy | undefined> => {
     if (natural || pictured || !o.llm || (highlights.ranker !== 'llm' && hasSpeech))
       return undefined
@@ -875,10 +878,15 @@ export const planAutoEdit = async (
       }
     }
   }
-  if (seen) {
-    const shown = selected?.map((m) => m.assetId) ?? []
-    if (shown.length === reel.pictures.length && new Set(shown).size === shown.length)
-      choices = withConcepts(choices, reel, {
+  if (seen && selected) {
+    // The host may have looked through the videos since the start.
+    for (const a of media) {
+      const { read, film } = ctx.store.getState().assets[a.id] ?? a
+      assets[a.id] = { ...assets[a.id]!, ...(read ? { read } : {}), ...(film ? { film } : {}) }
+    }
+    const parts = reelOfParts(selected, assets)
+    if (parts)
+      choices = withConcepts(choices, parts.reel, {
         target,
         style: vibe.id,
         seed,
