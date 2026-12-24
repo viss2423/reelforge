@@ -6,16 +6,18 @@
  * | ---------- | ---------------------------------------------- | ----------------- |
  * | highlights | { sources[], target, vibe?, topic? }           | HighlightsResult  |
  * | copywriter | { assetIds[], language?, vibe?, topic? }       | CopyResult        |
+ * | copywriter | { assetIds[], pictures, language? }            | PictureWords      |
  * | emphasis   | { words[], language?, chapters? }              | EmphasisResult    |
  *
  * `highlights` works without the LLM (heuristic ranker); the other two need it.
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Asset } from '@reelforge/core'
+import { PICTURE_OCCASIONS, type Asset } from '@reelforge/core'
 import { z } from 'zod'
 import type { JobContext, JobDefinition } from '../../contracts.ts'
 import { parsePayload } from '../payloads.ts'
 import { writeCopy } from './copywriter.ts'
+import { writePictureWords } from './pictureCopy.ts'
 import { computeEmphasis } from './emphasis.ts'
 import { computeHighlights } from './highlights.ts'
 import { isSpeechSource, type SourceInput } from './segments.ts'
@@ -50,6 +52,8 @@ export const CopywriterPayloadSchema = z.object({
   language: Language,
   vibe: ShortText,
   topic: ShortText,
+  /** A few words for a reel of these pictures, from what the host saw in them. */
+  pictures: z.object({ occasion: z.enum(PICTURE_OCCASIONS).optional() }).optional(),
 })
 
 export const EmphasisPayloadSchema = z.object({
@@ -201,6 +205,18 @@ export const createLlmJobs = (
       const o = parsePayload(CopywriterPayloadSchema, ctx.payload)
       const llm = await requireLlm(llmOf(ctx))
       const assets = o.assetIds.map((id) => ctx.store.getAsset(id)).filter((a) => a !== undefined)
+      if (o.pictures) {
+        ctx.progress(0.1, 'Writing')
+        const words = await writePictureWords({
+          llm,
+          pictures: assets.filter((a) => a.read?.seen),
+          ...(o.pictures.occasion ? { occasion: o.pictures.occasion } : {}),
+          ...(o.language && o.language !== 'auto' ? { language: o.language } : {}),
+          signal: ctx.signal,
+        })
+        ctx.progress(1, 'Words ready')
+        return words
+      }
       const transcript = assets
         .map((a) => (a.transcript ?? []).map((w) => w.text.trim()).join(' '))
         .filter(Boolean)
