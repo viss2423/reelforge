@@ -64,6 +64,8 @@ let store: EditorStoreApi
 let tasks: AiTasks
 const open = (assets: Asset[]) => {
   autoEditSessions.setState({ session: null })
+  // The ideas of the last reels step back: each test is somebody's first reel.
+  localStorage.removeItem('rf.recentIdeas')
   suggest.mockClear()
   const p = createProject({ name: 'Hike' })
   for (const a of assets)
@@ -243,7 +245,9 @@ it('follows the same ideas when a recording is shown in parts', async () => {
     if (j.kind !== 'highlights') throw new Error('no host')
     return { id: 'j', kind: j.kind, status: 'done', progress: 1, result } as unknown as Job
   })
-  await edit()
+  // A fixed seed: the project's own is random, and an idea led by colour may turn time round.
+  await edit({ seed: 7919 })
+  expect(choices().ideaId).toBe('pulse')
   expect(choices().concepts?.length).toBeGreaterThan(0)
   expect(choices().ideaId).toBe(choices().concepts![0]!.id)
   expect(order().toSorted()).toEqual(['p0', 'p2', 'p3', 'v', 'v'])

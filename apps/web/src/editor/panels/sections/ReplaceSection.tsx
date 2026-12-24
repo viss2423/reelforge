@@ -60,6 +60,7 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
               label={a.name}
               onClick={() => replace(a)}
               aspect={audio ? 'square' : 'portrait'}
+              bare={!audio}
             >
               {a.kind === 'audio' ? (
                 <Music size={22} className="text-muted" />

@@ -233,7 +233,32 @@ export interface FootageRead {
   /** 0..1 per mood. */
   moods?: Readonly<Record<string, number>> | undefined
   subjects?: readonly string[] | undefined
+  /** When it was taken, `YYYY-MM-DDTHH:MM:SS`. */
+  taken?: string | undefined
 }
+
+/** What the picture model names, under the words trends use for it. */
+const KIND: ReadonlyArray<[string, ReadonlySet<string>]> = [
+  [
+    'food',
+    new Set(
+      'food breakfast dessert cake pizza burger pasta sushi soup salad fruit coffee drinks'.split(
+        ' ',
+      ),
+    ),
+  ],
+  ['pets', new Set(['dog', 'cat'])],
+  [
+    'travel',
+    new Set(
+      'mountains forest waterfall lake river beach sea waves boat tower bridge train plane'.split(
+        ' ',
+      ),
+    ),
+  ],
+]
+/** A mood or an occasion has to be this clear to count as seen. */
+const CLEAR = 0.5
 
 const SCENE: Readonly<Record<string, readonly string[]>> = {
   landscape: ['landscape', 'nature', 'travel'],
@@ -245,7 +270,9 @@ const SCENE: Readonly<Record<string, readonly string[]>> = {
 }
 
 /** A picture as the scene and subject analysis left it on the asset. */
-export function footageOf(a: Pick<Asset, 'kind' | 'subject' | 'sceneHint'>): FootageRead {
+export function footageOf(
+  a: Pick<Asset, 'kind' | 'subject' | 'sceneHint' | 'read' | 'taken'>,
+): FootageRead {
   const s = a.subject
   const people = s?.faces ? ['people', ...(s.faces === 2 ? ['couple'] : [])] : []
   const subjects = [
@@ -253,14 +280,38 @@ export function footageOf(a: Pick<Asset, 'kind' | 'subject' | 'sceneHint'>): Foo
     ...people,
     ...(s?.labels ?? []).map((l) => l.toLowerCase()),
   ]
+  const kind = a.kind === 'video' ? 'video' : 'image'
+  const taken = a.taken ? { taken: a.taken } : {}
+  const read = a.read
+  if (read?.seen) {
+    // The first two are what the picture is of; the rest only stands in it.
+    const seen = read.subjects.slice(0, 2)
+    const at = Object.entries(read.occasions).filter(([, v]) => v >= CLEAR)
+    return {
+      kind,
+      shot: read.shot,
+      light: read.light,
+      moods: read.moods,
+      subjects: [
+        ...new Set([
+          ...KIND.flatMap(([word, of]) => (seen.some((x) => of.has(x)) ? [word] : [])),
+          ...at.map(([o]) => o),
+          ...people,
+          ...seen,
+        ]),
+      ],
+      ...taken,
+    }
+  }
   // Only a face says how close the camera was: a salient spot can be any size.
   const area = s?.faces ? s.w * s.h : undefined
   return {
-    kind: a.kind === 'video' ? 'video' : 'image',
+    kind,
     ...(area !== undefined
       ? { shot: area > 0.18 ? 'close' : area > 0.04 ? 'medium' : 'wide' }
       : {}),
     ...(subjects.length ? { subjects } : {}),
+    ...taken,
   }
 }
 
@@ -320,6 +371,12 @@ function part(
   return seen.length * 2 < footage.length ? -1 : seen.filter(is).length / seen.length
 }
 
+/** How many different months the pictures are from; undefined: not known of all of them. */
+const monthsOf = (footage: readonly FootageRead[]): number | undefined =>
+  footage.length && footage.every((f) => f.taken)
+    ? new Set(footage.map((f) => f.taken!.slice(0, 7))).size
+    : undefined
+
 const PAIR_WORDS = /\b(before|after|then|now|throwback|vs|glow ?up|transformation|years? ago)\b/
 
 /** How well the pictures suit a recipe; undefined: it cannot be made from them. */
@@ -360,7 +417,13 @@ export function recipeFit(
       if (PLAIN[most.w]) reason = `Mostly ${PLAIN[most.w]}`
     }
   }
-  if (s.mixed) {
+  const months = monthsOf(footage)
+  if (s.mixed && months !== undefined) {
+    // The cameras say whether these are different times: a recap of one evening is none.
+    if (months < 3) return undefined
+    marks.push({ value: Math.min(1, 0.5 + months / 12), weight: 3 })
+    if (!reason) reason = `Across ${months} months`
+  } else if (s.mixed) {
     // One word on most pictures is one occasion ("wedding"), however much else is on them.
     const telling = footage
       .map((f) => new Set(f.subjects?.filter((w) => !ANYBODY.has(w))))
