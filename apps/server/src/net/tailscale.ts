@@ -14,8 +14,17 @@ export interface TailscaleStatus {
   dnsName?: string
   ips: string[]
   tailnet?: string
+  /** Tailscale Funnel: public addresses, and what each hands its visitors on to. */
+  funnels?: Funnel[]
   /** Other nodes of the tailnet (present when `status` listed any). */
   peers?: TailscalePeer[]
+}
+
+export interface Funnel {
+  /** Public address, e.g. "https://laptop.tail1234.ts.net". */
+  url: string
+  /** e.g. "https+insecure://localhost:8443". */
+  proxy: string
 }
 
 /** A tailnet peer as `tailscale status --json` describes it (the fields we use). */
@@ -79,6 +88,27 @@ export const parseTailscaleStatus = (text: string): TailscaleStatus => {
   return status
 }
 
+interface FunnelJson {
+  AllowFunnel?: Record<string, boolean> | null
+  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> | null }> | null
+}
+
+/** Parses `tailscale funnel status --json`: the sites open to the internet. Pure. */
+export const parseFunnels = (text: string): Funnel[] => {
+  const json = JSON.parse(text) as FunnelJson
+  return Object.entries(json.Web ?? {}).flatMap(([host, site]) => {
+    const proxy = site.Handlers?.['/']?.Proxy
+    if (!proxy || !json.AllowFunnel?.[host]) return []
+    return [{ url: `https://${host.toLowerCase().replace(/:443$/, '')}`, proxy }]
+  })
+}
+
+/** The public address that leads to this server's `port`, if there is one. Pure. */
+export const publicUrl = (status: TailscaleStatus | undefined, port: number): string | undefined =>
+  status?.running
+    ? status.funnels?.find((f) => new RegExp(`:${port}/?$`).test(f.proxy))?.url
+    : undefined
+
 const locate = (env: NodeJS.ProcessEnv): string | undefined => {
   const found = whichSync('tailscale', env)
   if (found) return found
@@ -107,7 +137,17 @@ export const detectTailscale = (env: NodeJS.ProcessEnv = process.env): Promise<T
         captureStdout: true,
         timeoutMs: 3_000,
       })
-      return parseTailscaleStatus(stdout.toString('utf8'))
+      const status = parseTailscaleStatus(stdout.toString('utf8'))
+      try {
+        const funnel = await run(bin, ['funnel', 'status', '--json'], {
+          captureStdout: true,
+          timeoutMs: 3_000,
+        })
+        status.funnels = parseFunnels(funnel.stdout.toString('utf8'))
+      } catch {
+        // An older Tailscale without Funnel.
+      }
+      return status
     } catch {
       // Installed but logged out / daemon stopped: `status` exits non-zero.
       return { installed: true, running: false, ips: [] }

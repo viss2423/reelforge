@@ -27,7 +27,7 @@ import { objectModel } from './ai/labels.ts'
 import { configureMusic, musicServiceFor } from './music/index.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
-import { detectTailscale } from './net/tailscale.ts'
+import { detectTailscale, publicUrl } from './net/tailscale.ts'
 import { PacksService } from './packs/service.ts'
 import { detectToolchain, type EncoderCache, type PlatformToolchain } from './toolchain.ts'
 import type { LlmPort } from './trends/llm-port.ts'
@@ -268,16 +268,18 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     const portSuffix = (): string => (httpsPort === 443 ? '' : `:${httpsPort}`)
     // The MagicDNS name (in the certificate already) is THE address to use from anywhere:
     // it comes first. Refreshed with the interface poll (the tailnet name can change).
-    let magicDns = (await detectTailscale()).dnsName
+    // With Tailscale Funnel on, its public address does, which needs no Tailscale on the phone.
+    let ts = await detectTailscale()
     const tsPoll = setInterval(() => {
-      void detectTailscale().then((ts) => {
-        magicDns = ts.dnsName
+      void detectTailscale().then((now) => {
+        ts = now
       })
     }, INTERFACE_POLL_MS)
     tsPoll.unref()
     cleanup.push(() => clearInterval(tsPoll))
     const urls = (): string[] => [
-      ...(magicDns ? [`https://${magicDns}${portSuffix()}`] : []),
+      ...[publicUrl(ts, httpsPort)].filter((u) => u !== undefined),
+      ...(ts.dnsName ? [`https://${ts.dnsName}${portSuffix()}`] : []),
       ...httpsUrls(httpsPort),
       ...(config.mdns ? [`https://${MDNS_NAME}${portSuffix()}`] : []),
       `https://${hostname}.local${portSuffix()}`,

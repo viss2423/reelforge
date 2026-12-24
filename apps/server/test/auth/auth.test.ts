@@ -8,7 +8,9 @@ import {
   isLoopbackRequest,
   isTokenShaped,
   PairingCodes,
+  PairingClosedError,
   PairingRateLimitedError,
+  OFFER_MS,
   RateLimiter,
   readCookie,
   tokenCookie,
@@ -73,6 +75,28 @@ describe('PairingCodes', () => {
     const codes = new PairingCodes()
     for (const bad of ['', '1', '1234567', 'abcdef', 'x'.repeat(100), '٣٣٣٣٣٣'])
       expect(codes.consume(bad, `c-${bad.length}`)).toBe(false)
+  })
+
+  it('pairs from the internet only for a while after the code was shown', () => {
+    const c = clock()
+    const codes = new PairingCodes({ now: c.now })
+    expect(() => codes.consume(codes.current().code, 'far', true)).toThrow(PairingClosedError)
+    expect(codes.consume(codes.offer().code, 'far', true)).toBe(true)
+    // Once somebody paired it is closed again, and so it is when the time is up.
+    expect(() => codes.consume(codes.current().code, 'far', true)).toThrow(PairingClosedError)
+    codes.offer()
+    c.advance(OFFER_MS)
+    expect(() => codes.consume(codes.current().code, 'far', true)).toThrow(PairingClosedError)
+    expect(codes.consume(codes.current().code, 'home')).toBe(true)
+  })
+
+  it('limits the internet as a whole without holding up the home network', () => {
+    const codes = new PairingCodes({ maxFailuresPerCode: 1000 })
+    const { code } = codes.offer()
+    const wrong = code === '000000' ? '000001' : '000000'
+    for (let i = 0; i < 20; i++) expect(codes.consume(wrong, `bot-${i}`, true)).toBe(false)
+    expect(() => codes.consume(code, 'bot-new', true)).toThrow(PairingRateLimitedError)
+    expect(codes.consume(code, 'home')).toBe(true)
   })
 
   it('locks out a client after too many failures and rotates after global failures', () => {

@@ -121,6 +121,9 @@ describe('export estimate', () => {
 
 describe('pairing helpers', () => {
   it('maps errors to actionable messages', () => {
+    expect(
+      pairErrorMessage(new ApiError(403, 'closed', { error: { code: 'pairing_closed' } })),
+    ).toMatch(/shows the code/)
     expect(pairErrorMessage(new ApiError(0, 'x'))).toMatch(/Can't reach/)
     expect(pairErrorMessage(new ApiError(403, 'x'))).toMatch(/wrong or has expired/)
     expect(pairErrorMessage(new ApiError(429, 'x'))).toMatch(/Too many attempts/)
