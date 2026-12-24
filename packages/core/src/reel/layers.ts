@@ -1,0 +1,217 @@
+/**
+ * Pictures laid over the shots by Auto edit: ordinary overlay clips with a name and an origin,
+ * so that they can be changed or deleted like any other clip, are replaced by the next run and
+ * stay with their shots when the reel gets another length.
+ */
+import { evaluate } from '../animation.ts'
+import { newId } from '../ids.ts'
+import { clone } from '../ops/errors.ts'
+import { makeMediaClip } from '../ops/insert.ts'
+import { coverSize } from '../ops/kenburns.ts'
+import { addTrack, isFree, mainTrackLayout, sortTrack } from '../ops/project.ts'
+import { textSpans } from '../ops/textlayout.ts'
+import type { Easing, Keyframe, MediaClip, Origin, Project, Track, Us } from '../schema.ts'
+
+export const W = 1080
+export const H = 1920
+export const PREFIX = 'Auto edit · '
+
+export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+export const r1 = (v: number): number => Math.round(v * 10) / 10
+export const r4 = (v: number): number => Math.round(v * 10_000) / 10_000
+
+/** Where a clip's whole picture is at clip time `t`: centre and scale. */
+export interface Pose {
+  x: number
+  y: number
+  s: number
+}
+export const poseAt = (c: MediaClip, t: Us): Pose => ({
+  x: evaluate(c.transform.x, t),
+  y: evaluate(c.transform.y, t),
+  s: evaluate(c.transform.scale, t),
+})
+
+/** The pose moved as little as needed to leave no edge of the canvas bare. */
+export const covering = (r: { width: number; height: number }, pose: Pose): Pose => {
+  const size = coverSize(r.width, r.height)
+  const s = Math.max(1, pose.s)
+  const dx = Math.max(0, (size.w * s - W) / 2)
+  const dy = Math.max(0, (size.h * s - H) / 2)
+  return { s, x: clamp(pose.x, W / 2 - dx, W / 2 + dx), y: clamp(pose.y, H / 2 - dy, H / 2 + dy) }
+}
+
+/** `pose` scaled by `k` about a point of the canvas. */
+export const about = (pose: Pose, k: number, at: { x: number; y: number }): Pose => ({
+  s: pose.s * k,
+  x: at.x + (pose.x - at.x) * k,
+  y: at.y + (pose.y - at.y) * k,
+})
+
+/** The nearest whole frame, on which the export starts a layer. */
+export const wholeFrame = (t: Us, fps: number): Us =>
+  Math.round((Math.round((t * fps) / 1_000_000) * 1_000_000) / fps)
+export const key = (t: Us, value: number, easing: Easing = 'linear'): Keyframe => ({
+  t: Math.round(t),
+  value,
+  easing,
+})
+
+/** Holds or moves the clip through `poses` (one pose: held). */
+export const setPoses = (
+  c: MediaClip,
+  poses: readonly { t: Us; pose: Pose; easing?: Easing }[],
+): void => {
+  const t = c.transform
+  const first = poses[0]!.pose
+  t.x.value = r1(first.x)
+  t.y.value = r1(first.y)
+  t.scale.value = r4(first.s)
+  const many = poses.length > 1
+  t.x.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.x), k.easing)) : []
+  t.y.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.y), k.easing)) : []
+  t.scale.keyframes = many ? poses.map((k) => key(k.t, r4(k.pose.s), k.easing)) : []
+}
+
+/** A copy of a shot's picture as a layer of its own, with the shot's look. */
+export const layerOf = (
+  from: MediaClip,
+  name: string,
+  origin: Origin,
+  start: Us,
+  duration: Us,
+): MediaClip => {
+  const c = makeMediaClip({
+    id: newId('c_'),
+    type: from.type,
+    assetId: from.assetId,
+    start: Math.round(start),
+    duration: Math.round(duration),
+    in: from.in,
+    name: PREFIX + name,
+    origin: clone(origin),
+    motionOrigin: clone(origin),
+    adjustments: clone(from.adjustments),
+    ...(from.filter ? { filter: clone(from.filter) } : {}),
+  })
+  c.audio.muted = true
+  return c
+}
+
+/** Puts the layers over the picture, the first one lowest, each on a track of its own. */
+export const lay = (p: Project, layers: readonly MediaClip[]): void => {
+  let above = -1
+  for (const c of layers) {
+    let at = p.tracks.findIndex(
+      (t, i) =>
+        i > above &&
+        t.kind === 'overlay' &&
+        !t.locked &&
+        !t.hidden &&
+        !t.muted &&
+        t.clips.every((o) => o.origin?.by === 'autoedit') &&
+        isFree(t, c.start, c.start + c.duration),
+    )
+    if (at < 0) {
+      const track = addTrack(p, 'overlay')
+      at = p.tracks.indexOf(track)
+    }
+    const track = p.tracks[at]!
+    track.clips.push(c)
+    sortTrack(track)
+    above = at
+  }
+}
+
+export type Named = { origin?: Origin | undefined; name?: string | undefined; type: string }
+export const isLaid = (c: Named): boolean =>
+  c.origin?.by === 'autoedit' && c.type !== 'text' && !!c.name?.startsWith(PREFIX)
+export const takeOut = (p: Project, out: (c: Track['clips'][number]) => boolean): void => {
+  p.tracks = p.tracks.filter((t) => {
+    if (t.kind !== 'overlay' || t.locked || !t.clips.some(out)) return true
+    t.clips = t.clips.filter((c) => !out(c)) as typeof t.clips
+    return t.clips.length > 0
+  })
+}
+
+/** Takes out the layers an earlier run added. Locked tracks stay as they are. */
+export function clearTechniques(p: Project): void {
+  takeOut(p, isLaid)
+}
+
+/** What the texts of a signature are called, after the prefix. */
+export const TYPE = 'Type'
+const isType = (c: Named): boolean =>
+  c.origin?.by === 'autoedit' && c.type === 'text' && !!c.name?.startsWith(PREFIX + TYPE)
+
+/** Shorter than this a layer cannot be read as what it is. */
+const LAYER_LEAST = 200_000
+
+/**
+ * Notes which shot each layer belongs to and whether it goes with its beginning or its end. The
+ * function it returns puts them back there after the shots got another length; when one no longer
+ * fits its shot, the reel goes without them.
+ */
+export function holdToCuts(p: Project): () => void {
+  const cuts = mainTrackLayout(p)
+  const near = (a: Us, b: Us): boolean => Math.abs(a - b) < 20_000
+  const own = p.tracks
+    .filter((t) => !t.locked)
+    .flatMap((t) => (t.kind === 'overlay' ? t.clips.filter(isLaid) : t.clips.filter(isType)))
+    // Film strips run across cuts (ops/montage.ts).
+    .filter((c) => c.name !== `${PREFIX}Film strip`)
+  const held = new Map(
+    own.flatMap((c) => {
+      const end = c.start + c.duration
+      const e = cuts.find((x) => c.start >= x.start - 20_000 && end <= x.end + 20_000)
+      if (!e) return []
+      const [first, last] = [near(c.start, e.start), near(end, e.end)]
+      return [
+        [
+          c.id,
+          {
+            shot: e.clip.id,
+            by: first && last ? 'whole' : last ? 'end' : 'start',
+            after: c.start - e.start,
+          },
+        ] as const,
+      ]
+    }),
+  )
+  const behind = textSpans(p).flatMap(({ clip }) =>
+    clip.behindSubject && clip.origin?.by === 'autoedit' ? [clip.id] : [],
+  )
+  return () => {
+    if (!held.size && !behind.length) return
+    const now = new Map(mainTrackLayout(p).map((e) => [e.clip.id, e]))
+    let fits = true
+    for (const t of p.tracks) {
+      if (t.locked) continue
+      for (const c of t.clips) {
+        const h = held.get(c.id)
+        if (!h) continue
+        const e = now.get(h.shot)
+        const room = e ? e.end - e.start : 0
+        const taken = h.by === 'start' ? h.after + c.duration : c.duration
+        if (!e || room < LAYER_LEAST || (h.by !== 'whole' && taken > room - LAYER_LEAST)) {
+          fits = false
+          continue
+        }
+        if (h.by === 'whole') c.duration = room
+        c.start = h.by === 'start' ? e.start + h.after : e.end - c.duration
+      }
+      sortTrack(t)
+    }
+    if (!fits) {
+      takeOut(p, (c) => held.has(c.id))
+      for (const t of p.tracks)
+        if (t.kind === 'text' && !t.locked) t.clips = t.clips.filter((c) => !held.has(c.id))
+      p.tracks = p.tracks.filter((t) => t.kind !== 'text' || t.locked || t.clips.length)
+    }
+    // The title is behind the subject of the opening shot, not of the next one.
+    const opening = mainTrackLayout(p)[0]
+    for (const { clip } of textSpans(p))
+      if (opening && behind.includes(clip.id) && clip.start < opening.end)
+        clip.duration = Math.min(clip.duration, opening.end - clip.start)
+  }
+}

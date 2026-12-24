@@ -381,6 +381,8 @@ export const MediaClip = ClipBase.extend({
    * (it scales with the clip). None when the background is removed.
    */
   border: ClipBorder.optional(),
+  /** A plain colour that fills the canvas behind this clip while it plays (overlay tracks). */
+  backdrop: HexColor.optional(),
   /** Blend mode for overlay tracks. */
   blendMode: z
     .enum(['normal', 'screen', 'multiply', 'overlay', 'lighten', 'darken', 'add'])
