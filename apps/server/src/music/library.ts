@@ -17,7 +17,6 @@ import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LibraryTrack } from '@reelforge/core'
 import type { Logger } from '../contracts.ts'
@@ -196,7 +195,10 @@ const isDiskError = (err: unknown): boolean => err instanceof Error && 'syscall'
 /** What has arrived of a song, and which version of the file it is a part of. */
 interface Part {
   file: string
+  /** On the disk: where to go on. */
   bytes: number
+  /** Sent by the server in all, saved or not: whether it is worth asking again. */
+  received: number
   version?: string | undefined
 }
 
@@ -582,10 +584,10 @@ export class MusicLibrary {
       const leave = await this.#place(url.host, signal)
       this.stats.downloads++
       const whole = AbortSignal.timeout(DOWNLOAD_MAX_MS)
-      const part: Part = { file: path.join(dir, 'audio.download'), bytes: 0 }
+      const part: Part = { file: path.join(dir, 'audio.download'), bytes: 0, received: 0 }
       try {
         for (let resumes = 0; ; resumes++) {
-          const before = part.bytes
+          const before = part.received
           const stalled = new AbortController()
           const stall = setTimeout(
             () =>
@@ -613,7 +615,7 @@ export class MusicLibrary {
               !whole.aborted &&
               !(err instanceof RefusedDownload) &&
               !isDiskError(err) &&
-              part.bytes > before
+              part.received > before
             if (!lost || resumes >= RESUMES) throw err
           } finally {
             clearTimeout(stall)
@@ -683,24 +685,24 @@ export class MusicLibrary {
     if (part.bytes + declared > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
     const expected = declared ? part.bytes + declared : 0
     const ext = EXT_BY_TYPE[type] ?? '.mp3'
-    const limit = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
+    const body = res.body as import('node:stream/web').ReadableStream<Uint8Array>
+    // Counted as it comes in: a stream in between drops what it holds when the line breaks.
+    const arriving = async function* (): AsyncGenerator<Uint8Array> {
+      for await (const chunk of body) {
         moving()
+        part.received += chunk.length
         part.bytes += chunk.length
-        cb(
-          part.bytes > MAX_DOWNLOAD_BYTES ? new RefusedDownload('track is too large') : null,
-          chunk,
-        )
-      },
-    })
+        if (part.bytes > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
+        yield chunk
+      }
+    }
+    const disk = createWriteStream(part.file, { flags: goesOn ? 'a' : 'w' })
     try {
-      await pipeline(
-        Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
-        limit,
-        createWriteStream(part.file, { flags: goesOn ? 'a' : 'w' }),
-      )
+      await pipeline(arriving, disk)
     } catch (err) {
-      // What reached the disk counts, not what was on its way there.
+      // What reached the disk counts, not what was on its way there. Only a closed file is
+      // certain: emptied for a new version, and with no write still under way.
+      if (!disk.closed) await new Promise<void>((r) => disk.once('close', r))
       part.bytes = await stat(part.file).then(
         (s) => s.size,
         () => 0,
@@ -835,7 +837,6 @@ export class MusicLibrary {
     return why
   }
 
-  /** The beats come from the neural model, or there is no model to do better with. */
   /** The light version for the preview (media/proxy.ts), when it has been made. */
   light(id: string): string | undefined {
     const file = path.join(this.#trackDir(id), 'light.mp4')
@@ -859,6 +860,7 @@ export class MusicLibrary {
     })
   }
 
+  /** The beats come from the neural model, or there is no model to do better with. */
   async refined(id: string): Promise<boolean> {
     return (await this.#heard(id))?.engine === 'neural' || !this.#opts.beatModel?.()
   }
