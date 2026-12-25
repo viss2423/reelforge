@@ -19,7 +19,9 @@ const pack = PackManifest.parse(
 )
 const reveal = pack.templates.find((t) => t.id === 'reveal-carousel')!
 const beats = Array.from({ length: 60 }, (_, i) => (i + 1) * 500_000)
-const photos = (count: number) => Array.from({ length: count }, () => asset({ kind: 'image' }))
+/** Photos that fill the canvas: the moves here are the template's (others: reel/whole.ts). */
+const photos = (count: number) =>
+  Array.from({ length: count }, () => asset({ kind: 'image', width: 1200, height: 1800 }))
 
 const run = (media: Asset[], extra: Partial<AutoEditPlan> = {}) => {
   const p = project()
@@ -97,6 +99,23 @@ describe('Template timing on Auto edit', () => {
         last.clip.transform[k].keyframes.at(-1)?.value,
       )
   })
+  it('ends as it begins with photos that do not fill the canvas as well', () => {
+    const wide = Array.from({ length: 5 }, () =>
+      asset({ kind: 'image', width: 4032, height: 3024 }),
+    )
+    for (const seed of [1, 2, 3, 4]) {
+      const { layout } = run(wide, {
+        creative: { style: 'natural', seed, target: 12 * SEC, template: reveal, wrapOpening: true },
+      })
+      const [first, last] = [layout[0]!.clip, layout.at(-1)!.clip]
+      const edge = (c: typeof first, at: 0 | -1): number[] =>
+        (['x', 'y', 'scale'] as const).map(
+          (k) => c.transform[k].keyframes.at(at)?.value ?? c.transform[k].value,
+        )
+      expect(edge(last, -1)).toEqual(edge(first, 0))
+      expect(last.fit).toBe(first.fit)
+    }
+  })
   it('moves the reveal when the song changes and keeps both sections in proportion', () => {
     for (const at of [4, 8]) {
       const { cuts } = run(photos(5), {
@@ -138,14 +157,14 @@ describe('Template timing on Auto edit', () => {
         template: reveal,
         target: 12 * SEC,
         focus: {
-          [media[0]!.id]: { x: 0.7, y: 0.5, box: { x: 0.64, y: 0.3, w: 0.12, h: 0.4 } },
+          [media[0]!.id]: { x: 0.57, y: 0.5, box: { x: 0.51, y: 0.3, w: 0.12, h: 0.4 } },
           [media[1]!.id]: { x: 0.5, y: 0.5, box: { x: 0, y: 0, w: 1, h: 1 } },
         },
       },
     })
     const transform = layout[0]!.clip.transform
     const subjectX = transform.scale.keyframes.map(
-      (k, i) => transform.x.keyframes[i]!.value + (((0.7 - 0.5) * 1920 * 1920) / 1080) * k.value,
+      (k, i) => transform.x.keyframes[i]!.value + (0.57 - 0.5) * 1280 * k.value,
     )
     expect(Math.abs(subjectX[0]! - subjectX[1]!)).toBeLessThan(1)
     expect(layout[1]!.clip.transform.scale.keyframes.map((k) => k.value)).toEqual([1, 1])
