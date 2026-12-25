@@ -17,6 +17,10 @@ import { sendFile } from '../send.ts'
 
 const IdParams = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) })
 const ChunkParams = IdParams.extend({ index: z.coerce.number().int().nonnegative() })
+const UploadPlace = z.object({
+  projectId: z.string().min(1).max(64),
+  slot: z.number().int().min(0).max(1000),
+})
 const CreateUpload = z.object({
   name: z.string().min(1).max(1000),
   size: z.number().int().positive(),
@@ -28,6 +32,8 @@ const CreateUpload = z.object({
     .optional(),
   /** Preferred chunk size (slow links ask for smaller chunks); clamped by the host. */
   chunkSize: z.number().int().positive().optional(),
+  /** The place in a reel the host makes. */
+  reel: UploadPlace.optional(),
 })
 const PhotoQuery = z.object({
   side: z.coerce.number().pipe(z.literal(PHOTO_SIDES)).optional(),
@@ -86,10 +92,39 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     // Already in the library (same content): nothing to send, the existing asset is reused.
     if (body.fingerprint) {
       const existing = await findDuplicate(store, paths, body.fingerprint, body.size)
-      if (existing) return reply.code(200).send({ duplicate: true, asset: existing })
+      if (existing) {
+        if (body.reel) deps.reels?.fill(body.reel, existing.id)
+        return reply.code(200).send({ duplicate: true, asset: existing })
+      }
     }
     const status = await uploads.create(body, deviceOf(req).id)
     return reply.code(201).send(status)
+  })
+
+  /** Registers a file that is here whole, and puts it into the reel it is for. */
+  const finish = async (id: string) => {
+    const place = uploads.placeOf(id)
+    const done = await uploads.completeUpload(id)
+    const { asset } = done
+    if (!done.duplicate) {
+      bus.emit({ type: 'asset', asset })
+      queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id })
+    }
+    if (place) deps.reels?.fill(place, asset.id)
+    return done
+  }
+  /** Files for a reel do not wait for the phone to say so: it may be put away by now. */
+  const finishAlone = (id: string): void =>
+    void finish(id).catch((err: unknown) =>
+      deps.log.warn({ err, upload: id }, 'upload not finished'),
+    )
+  if (deps.reels) for (const id of uploads.leftWhole()) finishAlone(id)
+
+  // An upload begun earlier (it is picked up where it stopped) now is for this reel.
+  app.put('/api/uploads/:id/reel', async (req, reply) => {
+    const { id } = parse(IdParams, req.params)
+    if (uploads.wantedIn(id, parse(UploadPlace, req.body))) finishAlone(id)
+    return reply.code(204).send()
   })
 
   app.get('/api/uploads/:id', async (req) => uploads.status(parse(IdParams, req.params).id))
@@ -105,16 +140,14 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       const length = header === undefined ? undefined : Number(header)
       const body = (req.body ?? req.raw) as Readable
       const result = await uploads.writeChunk(id, index, body, length)
+      if (deps.reels && result.received === result.chunks && uploads.placeOf(id)) finishAlone(id)
       return { received: result.received, chunks: result.chunks }
     })
   })
 
   app.post('/api/uploads/:id/complete', async (req, reply) => {
-    const { asset, duplicate } = await uploads.completeUpload(parse(IdParams, req.params).id)
-    if (duplicate) return reply.code(200).send(asset)
-    bus.emit({ type: 'asset', asset })
-    queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id })
-    return reply.code(201).send(asset)
+    const { asset, duplicate } = await finish(parse(IdParams, req.params).id)
+    return reply.code(duplicate ? 200 : 201).send(asset)
   })
 
   app.delete('/api/uploads/:id', async (req, reply) => {

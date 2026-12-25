@@ -13,7 +13,12 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { newId, type Asset, type AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
-import { bitmapIndices, type SqliteStore, type UploadRecord } from '../db/store.ts'
+import {
+  bitmapIndices,
+  type SqliteStore,
+  type UploadPlace,
+  type UploadRecord,
+} from '../db/store.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { fileFingerprint, findDuplicate, indexedDuplicate } from './fingerprint.ts'
 
@@ -152,7 +157,13 @@ export class Uploads {
 
   /** Validates and registers an upload; preallocates its temp file. */
   async create(
-    input: { name: string; size: number; mime: string; chunkSize?: number | undefined },
+    input: {
+      name: string
+      size: number
+      mime: string
+      chunkSize?: number | undefined
+      reel?: UploadPlace | undefined
+    },
     deviceId?: string,
   ): Promise<UploadStatus> {
     const name = sanitizeName(input.name)
@@ -196,6 +207,7 @@ export class Uploads {
       chunkSize,
       chunks: Math.ceil(input.size / chunkSize),
       ...(deviceId ? { deviceId } : {}),
+      ...(input.reel ? { reel: input.reel } : {}),
       createdAt: new Date().toISOString(),
     })
     this.#touched.set(id, Date.now())
@@ -419,6 +431,26 @@ export class Uploads {
       return { asset: existing, duplicate: true }
     }
     return { asset, duplicate: false }
+  }
+
+  /** The reel the file is for, if any. */
+  placeOf(id: string): UploadPlace | undefined {
+    return this.#deps.store.getUpload(id)?.reel
+  }
+
+  /** A file begun earlier is wanted in this reel. True when all of it is here already. */
+  wantedIn(id: string, reel: UploadPlace): boolean {
+    const u = this.#get(id)
+    this.#deps.store.setUploadReel(id, reel)
+    return bitmapIndices(u.received, u.chunks).length === u.chunks
+  }
+
+  /** Files for reels that are here whole, and nobody has asked to finish. */
+  leftWhole(): string[] {
+    return this.#deps.store
+      .listUploads()
+      .filter((u) => u.reel && bitmapIndices(u.received, u.chunks).length === u.chunks)
+      .map((u) => u.id)
   }
 
   /** Abandons an upload and deletes its temp file. */

@@ -394,7 +394,7 @@ const addWords = async (result: AutoEditResult, store: EditorStoreApi): Promise<
 }
 
 /** "All 12 clips": nothing the creator put in was left out. */
-const everyClip = (p: Project | null): string => {
+export const everyClip = (p: Project | null): string => {
   const n = p ? distinctSources(mainMediaClips(p)).length : 0
   return n > 1 ? `All ${n} clips` : '1 clip'
 }

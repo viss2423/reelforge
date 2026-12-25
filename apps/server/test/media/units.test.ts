@@ -1,5 +1,7 @@
 /** Pure helpers of the media pipeline: probe parsing, layouts, argv builders, peak folding. */
-import { describe, expect, it } from 'vitest'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { fitEven, proxyEncoders, tonemapFilter } from '../../src/media/filters.ts'
 import {
   assetFieldsFromInfo,
@@ -8,8 +10,8 @@ import {
   type MediaInfo,
 } from '../../src/media/probe.ts'
 import { proxyArgs } from '../../src/media/proxy.ts'
-import { MAX_TILES, spriteArgs, thumbsLayout } from '../../src/media/thumbnails.ts'
-import { PeakAccumulator } from '../../src/media/waveform.ts'
+import { makeThumbnails, MAX_TILES, spriteArgs, thumbsLayout } from '../../src/media/thumbnails.ts'
+import { makeWaveform, PeakAccumulator } from '../../src/media/waveform.ts'
 
 const video = (over: Record<string, unknown> = {}) => ({
   index: 0,
@@ -372,5 +374,31 @@ describe('PeakAccumulator', () => {
 
   it('returns no peaks for no input', () => {
     expect(new PeakAccumulator().finish().length).toBe(0)
+  })
+})
+
+describe('what a reel waits for', () => {
+  const info = (kind: MediaInfo['kind']) =>
+    ({ kind, duration: 1_000_000, width: 16, height: 9, audioStreamIndex: 0 }) as MediaInfo
+
+  it.each([
+    ['image', 0],
+    ['audio', 0],
+    ['video', 1],
+  ] as const)('%s: only the long work of videos gives way to other programs', async (kind, low) => {
+    const lowered = vi.spyOn(os, 'setPriority').mockImplementation(() => {})
+    const { signal } = new AbortController()
+    const none = path.join(os.tmpdir(), 'rf-no-such-folder', 'x')
+    const files = { sprite: none, index: none, poster: none, output: none }
+    // (Node stands in for ffmpeg: it starts, and refuses the arguments.)
+    const ffmpeg = process.execPath
+    const o = { info: info(kind), input: none, signal, ...files }
+    const tools = { ffmpeg, ffprobe: ffmpeg, hwDecode: undefined } as never
+    await expect(makeWaveform({ ...o, ffmpeg })).rejects.toThrow('exit')
+    expect(lowered).toHaveBeenCalledTimes(low)
+    lowered.mockClear()
+    await expect(makeThumbnails({ ...o, tools })).rejects.toThrow('exit')
+    expect(lowered.mock.calls.length > 0).toBe(low > 0)
+    lowered.mockRestore()
   })
 })

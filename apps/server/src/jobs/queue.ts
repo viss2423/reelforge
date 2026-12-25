@@ -1,7 +1,7 @@
 /**
  * Persistent job queue with resource-class scheduling.
  *
- * - Each job kind belongs to a resource class (io / cpu / gpu-encode / gpu-proxy / ai); the queue runs at
+ * - Each job kind belongs to a resource class (io / cpu / gpu-encode / gpu-proxy / ai / edit); the queue runs at
  *   most `concurrency[class]` jobs of a class at once, so an export never starves proxy
  *   generation and GPU encoders are never oversubscribed (AMF has few sessions).
  * - Within a class: lowest `priority` first, FIFO (insertion sequence) among equals.
@@ -34,6 +34,7 @@ export const DEFAULT_CONCURRENCY: Readonly<Record<ResourceClass, number>> = {
   'gpu-encode': 1,
   'gpu-proxy': 1,
   ai: 1,
+  edit: 2,
 }
 
 const CLASSES = Object.keys(DEFAULT_CONCURRENCY) as ResourceClass[]
@@ -389,9 +390,11 @@ export class JobQueue {
 
   /** A job somebody waits for, of any class. */
   #waitedFor(): Entry | undefined {
-    for (const r of this.#running.values()) if (!r.entry.def.preemptible) return r.entry
+    // (The making of a reel is no load itself, and may wait for a quiet job.)
+    const waits = (e: Entry) => !e.def.preemptible && e.def.resource !== 'edit'
+    for (const r of this.#running.values()) if (waits(r.entry)) return r.entry
     for (const list of this.#pending.values()) {
-      const e = list.find((p) => !p.def.preemptible)
+      const e = list.find(waits)
       if (e) return e
     }
     return undefined

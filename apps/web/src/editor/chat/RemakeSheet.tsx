@@ -13,6 +13,7 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { Chips } from '../panels/ui.tsx'
+import { makeOnHost } from '../panels/ai/autoedit/host.ts'
 import { queueAutoEdit } from '../panels/ai/autoedit/session.ts'
 import { VIBES } from '../panels/ai/autoedit/style.ts'
 
@@ -42,7 +43,8 @@ export function RemakeSheet({
     setBusy(true)
     try {
       const p = await api.remakeProject(projectId)
-      if (vibe !== 'none') queueAutoEdit(p.id, { target, vibe })
+      if (vibe !== 'none' && !(await makeOnHost(p.id, { target, vibe })))
+        queueAutoEdit(p.id, { target, vibe })
       void qc.invalidateQueries({ queryKey: qk.projects })
       onClose()
       void navigate(`/p/${p.id}`)

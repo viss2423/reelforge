@@ -8,6 +8,7 @@ import { EventBus } from '../../src/jobs/events.ts'
 import { JobQueue } from '../../src/jobs/queue.ts'
 import { Uploads } from '../../src/media/uploads.ts'
 import { PacksService } from '../../src/packs/service.ts'
+import { ReelMaker, reelJob, type MakerDeps } from '../../src/reels/maker.ts'
 import { fakeToolchain, log, tempData } from '../helpers.ts'
 
 export interface Harness {
@@ -18,6 +19,7 @@ export interface Harness {
   auth: AuthService
   packs: PacksService
   uploads: Uploads
+  reels: ReelMaker | undefined
   paths: DataPaths
   token: string
   deviceId: string
@@ -34,6 +36,10 @@ export interface HarnessOptions {
   packsUrl?: string
   chunkSize?: number
   heartbeatMs?: number
+  /** Makes reels by itself. */
+  reels?: Partial<MakerDeps>
+  /** Data of an earlier server, kept by the caller (restarts). */
+  data?: DataPaths
   /** Extra AppDeps (build, updates, requestRestart). */
   deps?: Partial<Parameters<typeof buildApp>[0]>
 }
@@ -41,7 +47,9 @@ export interface HarnessOptions {
 export const UPLOAD_CHUNK = 1024
 
 export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
-  const { paths, cleanup } = await tempData()
+  const { paths, cleanup } = opts.data
+    ? { paths: opts.data, cleanup: () => Promise.resolve() }
+    : await tempData()
   const store = new SqliteStore(paths.db)
   const bus = new EventBus()
   const packs = new PacksService({
@@ -55,14 +63,29 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
   })
   await packs.init()
   const tools = fakeToolchain()
-  const queue = new JobQueue({
+  const reels = opts.reels
+    ? new ReelMaker({
+        store,
+        queue: () => queue,
+        bus,
+        paths,
+        tools,
+        packs,
+        log,
+        llm: () => false,
+        ...opts.reels,
+      })
+    : undefined
+  const queue: JobQueue = new JobQueue({
     store,
     bus,
     paths: () => paths,
     tools,
     log,
-    definitions: opts.definitions ?? [],
+    definitions: [...(opts.definitions ?? []), ...(reels ? [reelJob(() => reels)] : [])],
   })
+  queue.recover()
+  reels?.start()
   queue.start()
   const uploads = new Uploads({
     store,
@@ -86,10 +109,12 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
     log,
     urls: () => ['https://192.168.1.10:8443', 'https://localhost:8443'],
     tailscale: async () => ({ installed: false, running: false, ips: [] }),
+    ...(reels ? { reels } : {}),
     ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
     ...opts.deps,
   })
   await app.ready()
+  reels?.attach(app)
   const { token, deviceId } = auth.issue('Test phone')
   return {
     app,
@@ -99,11 +124,13 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
     auth,
     packs,
     uploads,
+    reels,
     paths,
     token,
     deviceId,
     headers: { authorization: `Bearer ${token}` },
     cleanup: async () => {
+      reels?.stop()
       await app.close()
       await queue.stop(1_000)
       store.close()

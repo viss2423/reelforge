@@ -107,7 +107,7 @@ export const makeWaveform = async (opts: {
       'pcm_s16le',
       'pipe:1',
     ],
-    { signal: opts.signal, lowPriority: true, onStdout: (c) => acc.push(c) },
+    { signal: opts.signal, lowPriority: info.kind === 'video', onStdout: (c) => acc.push(c) },
   )
   const peaks = acc.finish()
   const json = `{"bucketUs":${WAVEFORM_BUCKET_US},"count":${peaks.length / 2},"peaks":[${peaks.join(',')}]}`

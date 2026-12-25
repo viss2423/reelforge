@@ -17,6 +17,7 @@ import { EventBus } from './jobs/events.ts'
 import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
+import { ReelMaker, reelJob } from './reels/maker.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
@@ -190,12 +191,14 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       paths: () => ({ ...paths, packs: packs.dir ?? paths.packs }),
       tools,
       log,
-      definitions: [...allJobDefinitions(), trendsJob(() => trends)],
+      definitions: [...allJobDefinitions(), trendsJob(() => trends), reelJob(() => reels)],
       concurrency: { 'gpu-encode': config.gpuEncodeConcurrency },
     })
+    const reels = new ReelMaker({ store, queue: () => queue, bus, paths, tools, packs, log })
     const recovered = queue.recover()
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
+    reels.start()
     queue.start()
     // Reels do without the effects when they cannot be stored.
     await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(
@@ -345,6 +348,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       auth,
       packs,
       trends,
+      reels,
       log,
       urls,
       tailscale: () => detectTailscale(),
@@ -353,6 +357,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       http2: config.http2,
     })
     cleanup.push(() => app.close())
+    cleanup.push(() => reels.stop())
+    reels.attach(app)
     httpsPort = await listen(app, config.httpsPort, config.host)
 
     // New LAN address / Wi-Fi network → new leaf, swapped into live TLS without a restart.

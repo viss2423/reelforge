@@ -11,6 +11,7 @@ import type { AppLogger } from '../logger.ts'
 import type { Uploads } from '../media/uploads.ts'
 import type { TailscaleStatus } from '../net/tailscale.ts'
 import type { PacksService } from '../packs/service.ts'
+import type { ReelMaker } from '../reels/maker.ts'
 import type { PlatformToolchain } from '../toolchain.ts'
 import type { TrendsService } from '../trends/service.ts'
 import type { UpdateService } from '../update/service.ts'
@@ -38,6 +39,8 @@ export interface AppDeps {
   packs: PacksService
   /** Local trend engine; absent in minimal test apps. */
   trends?: TrendsService
+  /** Makes reels by itself; absent in minimal test apps. */
+  reels?: ReelMaker
   log: AppLogger
   /** Reachable base URLs of the HTTPS server (LAN first). */
   urls: () => string[]

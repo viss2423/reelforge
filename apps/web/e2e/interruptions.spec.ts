@@ -26,7 +26,7 @@ const kept = async (page: Page) => {
 }
 
 /** Auto edit of 6 photos, the app closed when 3 are in, and the other 3 picked again. */
-const cutShort = async (page: Page, tag: string, o: { unsaved?: boolean } = {}) => {
+const cutShort = async (page: Page, tag: string) => {
   await page.goto('/')
   // Photos 1 to 3 get through, the others hang. By name: two are sent side by side.
   const through = new Set<string>()
@@ -47,7 +47,9 @@ const cutShort = async (page: Page, tag: string, o: { unsaved?: boolean } = {}) 
   await page.getByRole('radio', { name: '5 s', exact: true }).click()
   await page.getByTestId('autoedit-start').click()
   const bar = page.getByTestId('import-bar')
-  await expect(bar).toContainText('3 of 6', { timeout: 60_000 })
+  const working = page.getByTestId('preview-working')
+  await expect(working).toContainText('Keep the app open')
+  await expect(working).toContainText('3 of 6 sent', { timeout: 60_000 })
   await expect(page.getByTestId('chat-importing')).toBeVisible()
 
   // Held until the page is gone: letting go first would send the others after all.
@@ -61,35 +63,31 @@ const cutShort = async (page: Page, tag: string, o: { unsaved?: boolean } = {}) 
     await new Promise((r) => setTimeout(r, 700))
     await route.continue()
   })
-  if (o.unsaved)
-    await page.route(/\/api\/projects\/[^/]+$/, async (route) => {
-      if (route.request().method() !== 'PUT') await route.continue()
-    })
   await page.getByTestId('import-again').setInputFiles(all.slice(3))
-  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 60_000 })
 }
 
 test('closing the app while photos are sent loses neither the photos nor the edit', async ({
   pairedPage: page,
 }) => {
   await cutShort(page, 'cut-short')
+  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 150_000 })
   await expect(page.getByTestId('import-bar')).toBeHidden()
   // The result shows at once; the save follows half a second later.
   await expect.poll(() => kept(page), { timeout: 30_000 }).toEqual([6, 6])
 })
 
-test('closing the app again before the finished edit is saved keeps every photo once', async ({
+test('closing the app again as soon as the photos are sent keeps every photo once', async ({
   pairedPage: page,
 }) => {
-  // From picking the photos again on, no save reaches the host.
-  await cutShort(page, 'closed-twice', { unsaved: true })
-  expect((await kept(page))[0]).toBe(3)
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
-  await page.reload()
+  await cutShort(page, 'closed-twice')
+  await expect(page.getByText('You can close the app')).toBeVisible({ timeout: 60_000 })
+  const url = page.url()
+  await page.goto('about:blank')
+  await page.goto(url)
   await expect.poll(() => kept(page), { timeout: 30_000 }).toEqual([6, 6])
   await expect(page.getByTestId('import-bar')).toBeHidden()
   // The edit itself is back too, not only its photos.
-  expect(reelLength(await saved(page))).toBe(sec(5))
+  await expect.poll(async () => reelLength(await saved(page)), { timeout: 150_000 }).toBe(sec(5))
 })
 
 test('photos added in the chat go into the reel', async ({ pairedPage: page }) => {

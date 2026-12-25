@@ -229,10 +229,8 @@ export const makeThumbnails = async (opts: {
     if (info.kind === 'audio') {
       layout = { ...thumbsLayout(info.duration ?? 1, 16, 9), count: 1, columns: 1, rows: 1 }
       layout.interval = Math.max(1, info.duration ?? 1)
-      await run(tools.ffmpeg, audioArgs(info, input, poster, sprite, layout), {
-        signal,
-        lowPriority: true,
-      })
+      // (A second of work that a reel waits for: on a busy computer, below the rest, minutes.)
+      await run(tools.ffmpeg, audioArgs(info, input, poster, sprite, layout), { signal })
     } else {
       const w = info.width ?? 16
       const h = info.height ?? 9
@@ -267,7 +265,7 @@ export const makeThumbnails = async (opts: {
       // lowPriority: it is what a phone shows of a new clip until the proxy is ready.
       await Promise.all([
         withHwDecodeFallback(large ? hwaccelInputArgs(tools.hwDecode) : [], (hw) =>
-          run(tools.ffmpeg, spriteCmd(hw), { signal, lowPriority: true }),
+          run(tools.ffmpeg, spriteCmd(hw), { signal, lowPriority: info.kind === 'video' }),
         ),
         run(tools.ffmpeg, posterArgs(info, input, poster), { signal }).then(async () => {
           await rename(poster, opts.poster)
