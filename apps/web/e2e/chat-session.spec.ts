@@ -35,6 +35,9 @@ const saved = async (page: Page, id: string): Promise<Project> => {
 }
 const clipsOf = (p: Project, kind: string): Clip[] =>
   p.tracks.filter((t) => t.kind === kind).flatMap((t) => t.clips)
+/** The song alone: what moves in an automatic edit has sounds of its own. */
+const songsOf = (p: Project) =>
+  clipsOf(p, 'audio').filter((c) => c.type === 'audio' && c.role === 'music')
 const texts = (p: Project) => clipsOf(p, 'text').filter((c) => c.type === 'text')
 /** Where the picture ends (transitions overlap the shots). */
 const pictureEnd = (p: Project) => reelLength(p)
@@ -266,7 +269,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
     .getByTestId('add-sound-file')
     .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `photo-bed-${tag(info)}.m4a`, 'audio/mp4'))
   await expect
-    .poll(async () => clipsOf(await getProject(page, id), 'audio').length, { timeout: 60_000 })
+    .poll(async () => songsOf(await getProject(page, id)).length, { timeout: 60_000 })
     .toBe(1)
   await page.keyboard.press('Escape')
   await openChat(page)
@@ -275,7 +278,9 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   const edited = await clean(page, id, 'title and brightness')
   const pictures = clipsOf(edited, 'main')
   expect(pictures.map((clip) => clip.id)).toEqual(clipsOf(after, 'main').map((clip) => clip.id))
-  expect(clipsOf(edited, 'audio')).toHaveLength(1)
+  expect(songsOf(edited)).toHaveLength(1)
+  for (const c of clipsOf(edited, 'audio'))
+    expect(c.start + c.duration).toBeLessThanOrEqual(pictureEnd(edited))
   const next = pictures[1]!
   if (!('assetId' in next)) throw new Error('Expected a second photo')
   let releasePhoto!: () => void
@@ -579,7 +584,7 @@ test.describe('chat sessions on a phone', () => {
         .getByTestId('upload-music')
         .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `music-${tag(info)}.m4a`, 'audio/mp4'))
       await expect
-        .poll(async () => clipsOf(await getProject(page, id), 'audio').length, { timeout: 120_000 })
+        .poll(async () => songsOf(await getProject(page, id)).length, { timeout: 120_000 })
         .toBe(1)
       await page.keyboard.press('Escape')
     })
