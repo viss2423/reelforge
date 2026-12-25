@@ -817,6 +817,7 @@ export class MusicLibrary {
         ffmpeg: this.#opts.ffmpeg,
         input: await this.ensureAudio(id, signal),
         output,
+        lowPriority: true,
         ...(signal ? { signal } : {}),
       })
       return output

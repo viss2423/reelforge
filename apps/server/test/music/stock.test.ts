@@ -74,7 +74,11 @@ describe('shelves', () => {
       false,
     )
     expect(holds(shelf('slow'), t({ tags: ['downtempo'], bpm: 140 }))).toBe(false)
-    expect(holds(shelf('sad'), t({ tags: ['sad'], energy: 0.9 }))).toBe(false)
+    // A quiet song mastered loudly is still sad; a club track its uploader calls sad is not.
+    expect(holds(shelf('sad'), t({ tags: ['sad'], energy: 0.8 }))).toBe(true)
+    expect(wants(shelf('sad'), t({ tags: ['sad', 'house'] }))).toBe(false)
+    expect(wants(shelf('cinematic'), t({ tags: ['cinematic', 'rock'] }))).toBe(false)
+    expect(holds(shelf('chill'), t({ tags: ['lofi', 'chill'], energy: 0.97 }))).toBe(true)
     // A raga is long; a reel uses half a minute of it.
     expect(holds(shelf('indian'), t({ tags: ['raga'], duration: 800_000_000 }))).toBe(true)
   })

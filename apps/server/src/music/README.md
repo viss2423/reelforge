@@ -118,6 +118,12 @@ quiet or missing one side are thrown away and never offered again (`refused.json
 clear the beat is (`beat`) and how far the best part stands out (`lift`) decide whether a song counts
 for a shelf and how it is ranked.
 
+What filling costs, measured on 25 December 2026 (20-thread laptop with other work running): 8.5 MB
+download and 12 MB on disk per song, some 25 s of processor time (three quarters of it the light
+version), 30 to 45 s from start to end. All 404 songs: 3.4 GB downloaded once, about 5 GB on disk, 3
+hours of processor time spread over 6 hours or more; afterwards at most 25 new songs a day. It never
+holds up the server for longer than 33 ms, and stops within 0.1 to 4 s when a job starts.
+
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with
 what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 8 GiB
