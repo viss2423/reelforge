@@ -88,7 +88,8 @@ if (o.media)
   for (const name of readdirSync(o.media)) {
     const dir = path.join(o.media, name)
     if (existsSync(path.join(dir, 'proxy.mp4'))) sources.video.push(dir)
-    else if (existsSync(path.join(dir, 'poster.jpg'))) sources.image.push(dir)
+    // Sounds have a poster too: their wave.
+    else if (existsSync(path.join(dir, 'original.jpg'))) sources.image.push(dir)
   }
 const link = (from, to) => {
   try {
