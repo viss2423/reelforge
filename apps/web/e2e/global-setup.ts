@@ -8,7 +8,7 @@
  * It also sweeps data dirs that earlier runs had to leave behind (see global-teardown.ts).
  */
 import { execFile } from 'node:child_process'
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -143,23 +143,55 @@ const wholeSong = () =>
     FLOW_MEDIA.song,
   ])
 
-/** Lines 6 px wide are gone in a thumbnail, and the tone is another one without its profile. */
-const phonePhoto = (): Promise<unknown> =>
-  ffmpeg([
+/** The least of a Display P3 profile: its header and the three primaries. */
+const p3Profile = (): Buffer => {
+  const xyz = [
+    [0.5151, 0.2412, -0.0011],
+    [0.292, 0.6922, 0.0419],
+    [0.1571, 0.0666, 0.7841],
+  ]
+  const b = Buffer.alloc(132 + 3 * 12 + 3 * 20)
+  b.writeUInt32BE(b.length, 0)
+  b.write('mntrRGB XYZ ', 12, 'latin1')
+  b.write('acsp', 36, 'latin1')
+  b.writeUInt32BE(3, 128)
+  for (const [i, v] of xyz.entries()) {
+    const at = 168 + i * 20
+    b.write(['rXYZ', 'gXYZ', 'bXYZ'][i]!, 132 + i * 12, 'latin1')
+    b.writeUInt32BE(at, 136 + i * 12)
+    b.writeUInt32BE(20, 140 + i * 12)
+    b.write('XYZ ', at, 'latin1')
+    for (const [k, n] of v.entries()) b.writeInt32BE(Math.round(n * 65_536), at + 8 + k * 4)
+  }
+  return b
+}
+/** A JPEG that says it is in Display P3. */
+const asP3 = (jpeg: Buffer): Buffer => {
+  const data = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01', 'latin1'), p3Profile()])
+  const head = Buffer.from([0xff, 0xe2, 0, 0])
+  head.writeUInt16BE(data.length + 2, 2)
+  return Buffer.concat([jpeg.subarray(0, 2), head, data, jpeg.subarray(2)])
+}
+
+/** Lines 4 px wide are gone in a thumbnail, and the tone is another one without its profile. */
+const phonePhoto = async (): Promise<void> => {
+  await ffmpeg([
     '-f',
     'lavfi',
     '-i',
-    "color=c=0xD08060:s=4032x3024,format=gbrp,geq=r='if(lt(Y,1512),255*lt(mod(X,12),6),r(X,Y))':g='if(lt(Y,1512),255*lt(mod(X,12),6),g(X,Y))':b='if(lt(Y,1512),255*lt(mod(X,12),6),b(X,Y))'",
+    "color=c=0xD08060:s=4032x3024,format=gbrp,geq=r='if(lt(Y,1512),255*lt(mod(X,8),4),r(X,Y))':g='if(lt(Y,1512),255*lt(mod(X,8),4),g(X,Y))':b='if(lt(Y,1512),255*lt(mod(X,8),4),b(X,Y))'",
     '-frames:v',
     '1',
     '-vf',
-    'setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=gbr:range=pc,iccgen=color_primaries=smpte432:color_trc=iec61966-2-1,scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p',
+    'scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p',
     '-q:v',
     '2',
     '-update',
     '1',
     FLOW_MEDIA.photo,
   ])
+  await writeFile(FLOW_MEDIA.photo, asP3(await readFile(FLOW_MEDIA.photo)))
+}
 
 /** Older than this, a `reelforge-e2e-<startMs>-<pid>` dir can't belong to a live run. */
 const STALE_MS = 6 * 3_600_000

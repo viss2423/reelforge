@@ -1,6 +1,7 @@
 /** Photos keep their colours and their detail, with real FFmpeg on made-up pictures. */
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { newId, type Asset } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
@@ -27,6 +28,36 @@ const P3_IN_SRGB = (() => {
   ].map(curve)
 })()
 
+/** The least of a Display P3 profile: its header and the three primaries. */
+const p3Profile = (): Buffer => {
+  const xyz = [
+    [0.5151, 0.2412, -0.0011],
+    [0.292, 0.6922, 0.0419],
+    [0.1571, 0.0666, 0.7841],
+  ]
+  const b = Buffer.alloc(132 + 3 * 12 + 3 * 20)
+  b.writeUInt32BE(b.length, 0)
+  b.write('mntrRGB XYZ ', 12, 'latin1')
+  b.write('acsp', 36, 'latin1')
+  b.writeUInt32BE(3, 128)
+  for (const [i, v] of xyz.entries()) {
+    const at = 168 + i * 20
+    b.write(['rXYZ', 'gXYZ', 'bXYZ'][i]!, 132 + i * 12, 'latin1')
+    b.writeUInt32BE(at, 136 + i * 12)
+    b.writeUInt32BE(20, 140 + i * 12)
+    b.write('XYZ ', at, 'latin1')
+    for (const [k, n] of v.entries()) b.writeInt32BE(Math.round(n * 65_536), at + 8 + k * 4)
+  }
+  return b
+}
+/** A JPEG that says it is in Display P3. */
+const asP3 = (jpeg: Buffer): Buffer => {
+  const data = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01', 'latin1'), p3Profile()])
+  const head = Buffer.from([0xff, 0xe2, 0, 0])
+  head.writeUInt16BE(data.length + 2, 2)
+  return Buffer.concat([jpeg.subarray(0, 2), head, data, jpeg.subarray(2)])
+}
+
 describe.skipIf(!tools)('photos (FFmpeg)', () => {
   const t = tools!
   let root: string
@@ -43,16 +74,8 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     size: string,
     o: { p3?: boolean; out: string; source?: string },
   ): Promise<void> => {
-    const profile = [
-      'format=gbrp',
-      'setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=gbr:range=pc',
-      'iccgen=color_primaries=smpte432:color_trc=iec61966-2-1',
-    ]
     const jpg = o.out.endsWith('.jpg')
-    const vf = [
-      ...(o.p3 ? profile : []),
-      ...(jpg ? ['scale=out_color_matrix=bt601:out_range=pc', 'format=yuvj444p'] : []),
-    ]
+    const vf = jpg ? ['scale=out_color_matrix=bt601:out_range=pc', 'format=yuvj444p'] : []
     const source = o.source ?? `color=c=${COLOUR}:s=${size},format=gbrp`
     await run(t.ffmpeg, [
       '-v',
@@ -70,6 +93,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
       '1',
       o.out,
     ])
+    if (o.p3) await writeFile(o.out, asP3(await readFile(o.out)))
   }
 
   /** Puts a file into the library the way an upload does. */
@@ -163,11 +187,19 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
       '-frames:v',
       '1',
       '-vf',
-      'setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=gbr:range=pc,iccgen=color_primaries=smpte432:color_trc=iec61966-2-1,format=rgba',
+      'format=rgba',
       '-update',
       '1',
       f,
     ])
+    // After the header (33 bytes): length, name, "p" and two zeros, the profile packed, checksum.
+    const packed = Buffer.concat([Buffer.from('iCCPp\0\0', 'latin1'), deflateSync(p3Profile())])
+    const [length, check] = [Buffer.alloc(4), Buffer.alloc(4)]
+    length.writeUInt32BE(packed.length - 4)
+    check.writeUInt32BE(crc32(packed))
+    const png = await readFile(f)
+    const parts = [png.subarray(0, 33), length, packed, check, png.subarray(33)]
+    await writeFile(f, Buffer.concat(parts))
     const a = await added(f, 'image/png')
     const [r, g, b, alpha] = await pixels(await photoFile(deps(), a, 1440), 'crop=2:2:8:8', 'rgba')
     near([r!, g!, b!], P3_IN_SRGB)
