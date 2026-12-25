@@ -23,7 +23,7 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack, TrendSoundProfile } from '@reelforge/core'
 import { freshness } from './sources/catalogue.ts'
-import { MOODS, related, tokens } from './types.ts'
+import { MOODS, related, tokens, wordsOf } from './types.ts'
 
 export interface RankQuery {
   mood?: MusicMood | undefined
@@ -142,7 +142,7 @@ export const trendSimilarity = (t: LibraryTrack, s: TrendSoundProfile): number =
     ...(s.mood ? MOODS[s.mood].tags : []),
     ...(s.tags ?? []).flatMap((x) => tokens(x)),
   ])
-  const hay = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
+  const hay = wordsOf(t).style
   const hits = [...words].filter((w) => hay.has(w)).length
   const style = words.size ? Math.min(1, hits / Math.min(2, words.size)) : 0.5
   const energy =
@@ -168,8 +168,7 @@ export const bestTrendMatch = (
 export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   const reasons: string[] = []
   const words = wanted(q)
-  const style = new Set([...t.tags, ...t.genres])
-  const hay = new Set([...style, ...tokens(t.title), ...tokens(t.artist)])
+  const { style, all: hay } = wordsOf(t)
   // A genre is what the song is, not a word in its title ("Gingerbread House").
   const genre = new Set(tokens(q.genre).filter((w) => !tokens(q.vibe).includes(w)))
   let match = 0.5
@@ -320,7 +319,8 @@ export const dedupeTracks = <T extends LibraryTrack>(tracks: readonly T[]): T[] 
   const seen = new Set<string>()
   const out: T[] = []
   for (const t of tracks) {
-    const title = norm(t.title)
+    // "Song (Official)" and "Song (feat. X)" are "Song"; "Song (Instrumental)" is another one.
+    const title = norm(t.title.replace(/[([]\s*(official|feat|ft|prod)\b[^)\]]*[)\]]/gi, ''))
     const key = JSON.stringify([title, norm(t.artist)])
     if ((title && seen.has(key)) || seen.has(t.id)) continue
     if (title) seen.add(key)

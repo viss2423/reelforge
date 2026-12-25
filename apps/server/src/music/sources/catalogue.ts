@@ -3,13 +3,16 @@
  * disk, refreshed in the background twice a day, and searched here. A search never waits for
  * a refresh unless there is no list yet, and an old list still works offline.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { MusicMood } from '@reelforge/core'
 import type { MusicSource, SourceQuery, SourceTrack } from '../types.ts'
-import { MOODS, related, tokens } from '../types.ts'
+import { MOODS, related, tokens, wordsOf } from '../types.ts'
+import { unfit } from './screen.ts'
 
 const REFRESH_MS = 12 * 3_600_000
+/** A long list read for the first time is saved this often: a restart goes on from there. */
+const SAVE_EVERY = 100
 /** Longest a search waits for the first list ever. */
 const FIRST_MS = 8_000
 /** Songs that make a list still being read worth searching. */
@@ -19,7 +22,8 @@ const PER_ARTIST = 3
 
 /** The words our moods are searched by, for a catalogue's own mood names. */
 export const moodTags = (moods: readonly MusicMood[]): string[] => [
-  ...new Set(moods.flatMap((m) => MOODS[m].tags.slice(0, 3))),
+  // A mood says how a song feels, not what it is played on.
+  ...new Set(moods.flatMap((m) => MOODS[m].tags.slice(0, 3)).filter((t) => t !== 'piano')),
 ]
 
 const DAY = 86_400_000
@@ -47,11 +51,11 @@ export const searchCatalogue = (
   const near = related([...words, ...styles])
   const scored = tracks.flatMap((t) => {
     if (q.instrumental && t.instrumental === false) return []
-    const style = new Set([...t.tags, ...t.genres])
-    const hay = new Set([...style, ...tokens(t.title), ...tokens(t.artist)])
+    const { style, all: hay } = wordsOf(t)
     const hits =
       styles.filter((w) => style.has(w)).length +
-      words.filter((w) => hay.has(w)).length +
+      // The same for typed words, which can also be a title or a name.
+      words.reduce((n, w) => n + (style.has(w) ? 1 : hay.has(w) ? 0.7 : 0), 0) +
       (near.some((w) => hay.has(w)) ? 0.5 : 0)
     if (wanted && !hits) return []
     const fit = wanted ? hits / Math.min(3, wanted) : 1
@@ -90,8 +94,12 @@ export abstract class CatalogueSource implements MusicSource {
   #arrived: Array<() => void> = []
   #read: Promise<void> | undefined
   #refreshing: Promise<void> | undefined
+  #writing: Promise<void> = Promise.resolve()
 
   protected readonly artistLimit: number = PER_ARTIST
+  /** How old the list may get. */
+  protected readonly refreshMs: number = REFRESH_MS
+  #saved = 0
   /** The list is on this host already: no second copy of old answers. */
   readonly searchTtlMs = 0
 
@@ -105,9 +113,50 @@ export abstract class CatalogueSource implements MusicSource {
 
   /** A list read in many requests can be searched while the rest of it is still coming. */
   protected partial(tracks: readonly SourceTrack[]): void {
-    if (this.#list || tracks.length < ENOUGH) return
+    if ((this.#list && this.#list.at > 0) || tracks.length < ENOUGH) return
     this.#soFar = [...tracks]
     for (const done of this.#arrived.splice(0)) done()
+    if (tracks.length - this.#saved < SAVE_EVERY) return
+    this.#saved = tracks.length
+    // `at` 0: read again as soon as it is used, starting with these songs.
+    void this.#save({ at: 0, tracks: this.#soFar }).catch(() => undefined)
+  }
+
+  /** The songs read last time, for a source that asks about each of them separately. */
+  protected get known(): readonly SourceTrack[] {
+    // Held to today's rules, which may be stricter than when it was read.
+    return (this.#list?.tracks ?? []).filter((t) => !unfit(t))
+  }
+
+  /** How many songs the host can offer from here. */
+  get size(): number {
+    return Math.max(this.#list?.tracks.length ?? 0, this.#soFar.length)
+  }
+
+  /** Every song of the list, for choosing what to keep ready. */
+  async all(): Promise<readonly SourceTrack[]> {
+    this.#read ??= this.#fromDisk()
+    await this.#read
+    return this.#current()
+  }
+
+  #current(): readonly SourceTrack[] {
+    const list = this.#list?.tracks ?? []
+    return list.length >= this.#soFar.length ? list : this.#soFar
+  }
+
+  async #save(list: { at: number; tracks: readonly SourceTrack[] }): Promise<void> {
+    if (!this.#file) return
+    await mkdir(path.dirname(this.#file), { recursive: true })
+    // Written beside and renamed: a stop halfway leaves the old list.
+    const tmp = `${this.#file}.${process.pid}.tmp`
+    this.#writing = this.#writing.then(async () => {
+      await writeFile(tmp, JSON.stringify(list))
+      await rename(tmp, this.#file!)
+    })
+    return this.#writing.catch(() => {
+      this.#writing = Promise.resolve()
+    })
   }
 
   unavailable(): string | undefined {
@@ -135,12 +184,13 @@ export abstract class CatalogueSource implements MusicSource {
   /** Reads the list again; a failure keeps the one there is. */
   async refresh(signal?: AbortSignal): Promise<void> {
     this.#refreshing ??= (async () => {
+      this.#read ??= this.#fromDisk()
+      await this.#read
       const tracks = await this.load(signal)
       if (!tracks.length) return
       this.#list = { at: this.#now(), tracks }
-      if (!this.#file) return
-      await mkdir(path.dirname(this.#file), { recursive: true })
-      await writeFile(this.#file, JSON.stringify(this.#list))
+      this.#soFar = []
+      await this.#save(this.#list)
     })().finally(() => {
       this.#refreshing = undefined
     })
@@ -160,9 +210,9 @@ export abstract class CatalogueSource implements MusicSource {
           signal?.addEventListener('abort', () => done(), { once: true })
         }),
       ])
-    else if (this.#list && this.#now() - this.#list.at > REFRESH_MS)
+    else if (this.#list && this.#now() - this.#list.at > this.refreshMs)
       void this.refresh().catch(() => undefined)
-    const tracks = this.#list?.tracks ?? this.#soFar
+    const tracks = this.#current()
     if (!tracks.length) signal?.throwIfAborted()
     return searchCatalogue(tracks, q, this.#now(), this.artistLimit)
   }

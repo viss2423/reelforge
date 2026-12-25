@@ -13,12 +13,20 @@ core insertMusicClip    ─► trim to reel, enter at chorus, fades, beat marker
 
 ## 1. Royalty-free library
 
-| Source                | Needs                                          | Catalogue / licences kept                               | Limits we respect                                             |
-| --------------------- | ---------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| Openverse (default)   | nothing                                        | Jamendo, ccMixter, Wikimedia… · CC0, PDM, BY            | anonymous 20 req/min, 200/day: 1 request per 4 s, 7-day cache |
-| Audius (default)      | nothing                                        | charting CC BY / CC0 uploads, and their artists' others | charts read twice a day, 4 requests per second                |
-| Incompetech (default) | nothing                                        | Kevin MacLeod, CC BY 4.0 instrumentals                  | one list twice a day                                          |
-| Jamendo (optional)    | free client id (`REELFORGE_JAMENDO_CLIENT_ID`) | CC0/BY with downloads allowed                           | 2 requests per second                                         |
+The app reads these lists and fetches the songs itself; nobody handles a file. Songs counted on
+25 December 2026, after licence, rights and length checks (7,138 different songs in all, by about
+850 artists; it was 1,396 from two sources before):
+
+| Source                       | Songs      | Newer than 12 months | What it is good for                                                      | How it is asked                                               |
+| ---------------------------- | ---------- | -------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| Wikimedia Commons            | 3,061      | 0                    | every genre (it mirrors the Free Music Archive), ragas, Rabindra Sangeet | 1 request at a time, weekly; 2 downloads at once              |
+| Incompetech                  | 1,374      | 1                    | instrumentals for every mood                                             | one list, twice a day                                         |
+| Netlabels (Internet Archive) | 1,210      | 0                    | house, techno, hip hop, dub                                              | 1 request a second, each record once                          |
+| Open Audio                   | 827        | 1                    | rock, soundtrack, hip hop, chiptune                                      | 80 requests a week (10,000 a day allowed)                     |
+| Audius                       | 675        | 49                   | current lo-fi, house, hip hop, trap                                      | 4 requests a second; charts twice a day, the rest over a week |
+| Scott Buckley                | 267        | 16                   | cinematic, piano; a new piece every month                                | 6 requests a day                                              |
+| Openverse                    | on request |                      | only when the lists above have fewer than six songs                      | 10 searches a day are allowed; kept for a week                |
+| Jamendo                      | off        |                      | see "A free key" below                                                   | on request only, never in the background                      |
 
 Policy (`licence.ts`): CC0, Public Domain Mark and CC BY are accepted. **NC** (forbids
 sponsored/monetised posts), **ND** (syncing is an adaptation) and **SA** (the reel would have to
@@ -26,10 +34,58 @@ be share-alike) are rejected, as is anything unparseable. CC BY tracks store a T
 (`attribution`) on the asset; the editor shows all used credits in the export dialog as one
 copyable caption line (`musicCredits` in core).
 
-Other candidates evaluated and not adopted: Pixabay Music (no public music API; its content
-licence forbids scraping and redistribution as a library), Free Music Archive (API retired),
-YouTube Audio Library (no API, terms tie tracks to YouTube), Incompetech (CC BY, but no API:
-scraping the site would break its ToS).
+`sources/screen.ts` is the same for every source: no remixes, covers, songs credited to somebody
+else, generated music, sample packs, talk or noise. A Commons file whose licence nobody has reviewed
+is taken only when it names its page on the Free Music Archive, where artists set the licence
+themselves.
+
+### Every catalogue looked at (December 2026)
+
+Taken only when the licence of the songs **and** the terms of the site allow an app to fetch them for
+a video that may be sponsored.
+
+| Catalogue                                                                      | Decision              | Why                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Wikimedia Commons](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use) | **added**             | "Reuse of content that we host is welcome"; documented API; its [robot policy](https://wikitech.wikimedia.org/wiki/Robot_policy) asks for "a total concurrency of at most 2"                                                                         |
+| [Open Audio](https://open.audio) (Funkwhale)                                   | **added**             | "Any content uploaded to this pod must be permissively licensed … No AI content, even included in mixes"; open API with published quotas                                                                                                             |
+| [Internet Archive](https://archive.org/about/terms), netlabels                 | **added**             | access is "for scholarship and research purposes only", but for Creative Commons material "you may use the content according to the terms and conditions of the applicable license"; [bots are documented](https://archive.org/developers/bots.html) |
+| Internet Archive, open uploads                                                 | no                    | anybody uploads anything there; the licence box says little about who owns the song                                                                                                                                                                  |
+| [Scott Buckley](https://www.scottbuckley.com.au/library)                       | **added**             | "free for use in any project (including commercial) as long as I'm credited"                                                                                                                                                                         |
+| Audius                                                                         | **deeper**            | CC BY and CC0 uploads only, about one in a hundred. The network's own Open Music License does not expressly grant use in videos, so songs under it are not used. Its API terms (PDF) could not be read: the server refused (403)                     |
+| [Incompetech](https://incompetech.com/music/royalty-free/faq.html)             | **kept**              | CC BY 4.0, "for YouTube videos? Yes"; publishes its list as one JSON file                                                                                                                                                                            |
+| [Openverse](https://docs.openverse.org/terms_of_service.html)                  | **kept, last resort** | "You must not scrape the content in the Openverse catalog"; without a key 10 searches a day                                                                                                                                                          |
+| [Jamendo](https://devportal.jamendo.com)                                       | optional              | needs a key; "Applications must not be specifically designed to cache the content"                                                                                                                                                                   |
+| [Free Music Archive](https://freemusicarchive.org/Terms_of_Use)                | no                    | "You will not attack the Site with automated requests"; its API is gone. Its free songs come through Commons and Open Audio                                                                                                                          |
+| ccMixter / dig.ccMixter                                                        | no                    | robots.txt closes `/api/` and `/search`; mostly remixes                                                                                                                                                                                              |
+| [Freesound](https://freesound.org/help/tos_api/)                               | no                    | key needed, commercial use to be negotiated; effects, hardly songs                                                                                                                                                                                   |
+| Pixabay Music                                                                  | no                    | no music API; "Bulk, large-scale or systematic copying of Content is strictly prohibited"                                                                                                                                                            |
+| Mixkit                                                                         | no                    | forbids to "use scripts or bots to mass download Items"                                                                                                                                                                                              |
+| NCS                                                                            | no                    | forbids "downloading in bulk or by automated means, scraping, using bots"                                                                                                                                                                            |
+| YouTube Audio Library                                                          | no                    | only inside YouTube Studio, no API                                                                                                                                                                                                                   |
+| Tribe of Noise                                                                 | no                    | forbids robots; much is share-alike                                                                                                                                                                                                                  |
+| StreamBeats, Bandcamp                                                          | no                    | downloads through Bandcamp, "personal, non-commercial use"                                                                                                                                                                                           |
+| Uppbeat                                                                        | no                    | account needed, 3 free downloads a month                                                                                                                                                                                                             |
+| Bensound                                                                       | no                    | licence per download, can be withdrawn                                                                                                                                                                                                               |
+| Musopen                                                                        | no                    | about 5 free downloads a day with an account; refuses programs (403)                                                                                                                                                                                 |
+| Free-Stock-Music                                                               | no                    | robots.txt closes the download address                                                                                                                                                                                                               |
+| Chosic, OpenGameArt, Audionautix, filmmusic.io                                 | no                    | refuse programs (403 or a bot check); not worked around                                                                                                                                                                                              |
+| FreePD                                                                         | no                    | closed in 2025                                                                                                                                                                                                                                       |
+| Free To Use, Dogmazic, TeknoAxe, Josh Woodward's site                          | no                    | no documented way for an app; some of Woodward's songs are on Open Audio                                                                                                                                                                             |
+| hearthis.at, Mirlo                                                             | no                    | third-party key; nearly all songs keep all rights                                                                                                                                                                                                    |
+| Meta Sound Collection, Instagram's own library                                 | no                    | only for people logged in, only in Meta's apps                                                                                                                                                                                                       |
+| Indian research sets (Saraga, Sanidha, Kaggle)                                 | no                    | non-commercial or share-alike; separate tracks for study, not songs                                                                                                                                                                                  |
+| YouTube, Spotify, Instagram, TikTok, SoundCloud                                | never                 | taking songs from there is copying without permission                                                                                                                                                                                                |
+
+**Chart songs cannot be fetched legally by any app of this kind.** The way that works: cut the reel
+to the song's beat, export without it, and pick the song inside Instagram, whose licence covers it.
+
+**Indian music:** about 76 songs, nearly all classical or folk: NCERT's ragas, Rabindra Sangeet, dhol,
+veena, some Tamil pop. No free catalogue has Bollywood or Punjabi chart music.
+
+**A free key.** Jamendo (devportal.jamendo.com → new application → client id →
+`REELFORGE_JAMENDO_CLIENT_ID`) searches a very large pop, electronic and world catalogue when
+somebody asks for a song. Its terms allow free use of the API "for non-commercial uses" and no stock
+kept in advance, and only its CC BY and CC0 songs would be used.
 
 Hardening: sources only fetch `https` URLs to public host names (no IP literals, no
 `localhost`/`.local`), downloads must answer `audio/*`, are capped at 80 MiB and 120 s, and
@@ -37,15 +93,14 @@ a 429/503 cools the source down for `Retry-After`. Searches fall back to the sta
 to already-downloaded tracks when offline; the UI shows a warning, never an exception.
 
 A source's cooldown is kept on disk, so restarting the server does not ask again early. The
-host's own lists (Audius, Incompetech) answer first; when they have at least four songs, a
-catalogue across the network gets 1.5 s more and its answer is kept for the next search.
+host's own lists answer first, in well under a second. A catalogue across the network is asked only
+when they have fewer than six songs, and gets 1.5 s when there is at least one to show.
 
 Whose song it is: an Audius upload whose title credits somebody else ("Song - Singer", "(Singer
 Version)", "(From Film)") is left out together with everything by that uploader, as are remixes,
 covers, loops and music labelled as generated. One artist does not fill the top of a list
-(`spreadArtists`). The free catalogues hold very little Indian music: a search for a language
-also looks for sitar, tabla, raga and similar tags (`related` in `types.ts`), but film songs are
-never there.
+(`spreadArtists`). A search for an Indian language or festival also looks for raga, sitar, dhol and
+similar tags (`related` in `types.ts`); occasions ("wedding", "gym") look for the styles that fit.
 
 Cache (`<data>/music`): `search/` (24 h; Openverse 7 days), `tracks/<source>-<hash>/` with the original audio,
 `meta.json`, `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 1 GiB,

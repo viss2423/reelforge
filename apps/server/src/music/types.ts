@@ -36,6 +36,16 @@ export interface MusicSource {
    */
   readonly searchTtlMs?: number
   search(query: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]>
+  /**
+   * For a source with its own list: a search across the network, asked only when the lists on
+   * this host have too little.
+   */
+  deeper?(query: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]>
+  /**
+   * The provider's terms rule out keeping songs ready before anyone asked for them: they are
+   * fetched when a person picks them, and never in the background.
+   */
+  readonly onRequestOnly?: boolean
 }
 
 export interface MoodProfile {
@@ -122,7 +132,19 @@ export const MOODS: Readonly<Record<MusicMood, MoodProfile>> = {
   },
 }
 
-const INDIAN = ['indian', 'india', 'sitar', 'tabla', 'raga', 'bollywood', 'bhangra', 'desi']
+const INDIAN = [
+  'indian',
+  'india',
+  'sitar',
+  'tabla',
+  'raga',
+  'bollywood',
+  'bhangra',
+  'desi',
+  'dhol',
+  'hindustani',
+  'carnatic',
+]
 /**
  * What the free catalogues call things. They tag instruments and regions rather than
  * languages and rarely know a genre younger than a few years, so a search for "hindi" also
@@ -137,7 +159,9 @@ const RELATED: Readonly<Record<string, readonly string[]>> = {
   telugu: INDIAN,
   malayalam: INDIAN,
   kannada: INDIAN,
-  bengali: INDIAN,
+  bengali: ['rabindra', ...INDIAN],
+  bangla: ['bengali', 'rabindra', ...INDIAN],
+  raag: ['raga', ...INDIAN],
   marathi: INDIAN,
   gujarati: INDIAN,
   urdu: ['qawwali', ...INDIAN],
@@ -151,8 +175,38 @@ const RELATED: Readonly<Record<string, readonly string[]>> = {
   afrobeat: ['african', 'afro', 'africa'],
   amapiano: ['african', 'afro', 'house'],
   phonk: ['trap', 'drift', 'memphis'],
+  drill: ['trap', 'rap', 'hiphop'],
+  hyperpop: ['electropop', 'synthpop'],
+  synthwave: ['retrowave', 'vaporwave', 'synthpop'],
+  garage: ['house', '2step'],
   edm: ['electronic', 'dance', 'house'],
   christmas: ['xmas', 'holiday', 'jingle', 'festive'],
+  // What a reel is about, in the words songs are filed under.
+  diwali: ['dhol', 'festive', ...INDIAN],
+  holi: ['dhol', 'festive', ...INDIAN],
+  navratri: ['dhol', ...INDIAN],
+  garba: ['dhol', ...INDIAN],
+  wedding: ['romantic', 'love', 'tender'],
+  anniversary: ['romantic', 'love', 'tender'],
+  love: ['romantic', 'tender'],
+  birthday: ['happy', 'party', 'upbeat'],
+  party: ['dance', 'club', 'house', 'disco'],
+  travel: ['uplifting', 'upbeat', 'inspiring', 'summer'],
+  vacation: ['summer', 'tropical', 'upbeat'],
+  beach: ['summer', 'tropical', 'surf', 'upbeat'],
+  summer: ['tropical', 'sunny', 'upbeat'],
+  gym: ['workout', 'energetic', 'trap'],
+  workout: ['energetic', 'edm', 'trap'],
+  cooking: ['jazz', 'funk', 'lounge'],
+  food: ['jazz', 'funk', 'lounge'],
+  city: ['hiphop', 'lofi', 'synthwave'],
+  night: ['synthwave', 'dark', 'lofi'],
+  nature: ['ambient', 'acoustic', 'folk'],
+  sunset: ['chill', 'chillwave', 'downtempo'],
+  rain: ['lofi', 'chill', 'piano'],
+  family: ['tender', 'acoustic', 'happy'],
+  baby: ['tender', 'playful', 'happy'],
+  motivation: ['motivational', 'inspiring', 'epic'],
 }
 
 /** Words close to the ones asked for, without those themselves. */
@@ -160,14 +214,53 @@ export const related = (words: readonly string[]): string[] => [
   ...new Set(words.flatMap((w) => RELATED[w] ?? []).filter((w) => !words.includes(w))),
 ]
 
+/** Genre names people and catalogues spell in several ways, as one word. */
+const ONE_WORD: ReadonlyArray<[RegExp, string]> = [
+  [/\bhip[\s_-]?hop\b/g, 'hiphop'],
+  [/\blo[\s_-]?fi\b/g, 'lofi'],
+  [/\btrip[\s_-]?hop\b/g, 'triphop'],
+  [/\b(?:drum[\s_-]?(?:and|n|&|'n'?)[\s_-]?bass|d(?:rum)?[\s_-]?n[\s_-]?b(?:ass)?|d&b)\b/g, 'dnb'],
+  [/\b(?:r[\s_-]?(?:&|n|and)[\s_-]?b|rhythm and blues)\b/g, 'rnb'],
+  [/\b(synth|dream|electro|power|indie|j|k)[\s_-]pop\b/g, '$1pop'],
+  [/\b(synth|vapor|chill|retro|new)[\s_-]wave\b/g, '$1wave'],
+  [/\b(deep|tech|tropical)[\s_-]house\b/g, '$1house house'],
+  [/\bnu[\s_-](jazz|disco)\b/g, 'nu$1 $1'],
+  [/\bchill[\s_-]?(?:out|hop)\b/g, 'chill'],
+  [/\bafro[\s_-]?beats?\b/g, 'afrobeat'],
+  [/\bbossa[\s_-]nova\b/g, 'bossanova'],
+  [/\bpost[\s_-]rock\b/g, 'postrock rock'],
+]
+
 /** Keep vowel marks attached to letters. A single ideograph can be a title. */
-export const tokens = (s: string | undefined): string[] =>
-  (s ?? '')
-    .normalize('NFKC')
-    .toLowerCase()
+export const tokens = (s: string | undefined): string[] => {
+  let text = (s ?? '').normalize('NFKC').toLowerCase()
+  for (const [re, word] of ONE_WORD) text = text.replace(re, word)
+  return text
     .split(/[^\p{L}\p{N}\p{M}_-]+/u)
     .filter(
       (w) =>
         w.length > 1 ||
         /\p{Script=Han}|\p{Script=Hangul}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(w),
     )
+}
+
+export interface TrackWords {
+  /** What the song is: tags and genres, as given and as single words. */
+  style: ReadonlySet<string>
+  /** The same with the words of its title and artist. */
+  all: ReadonlySet<string>
+}
+const words = new WeakMap<object, TrackWords>()
+
+/** The words a song is found by; worked out once for each entry of a list. */
+export const wordsOf = (
+  t: Pick<LibraryTrack, 'title' | 'artist' | 'tags' | 'genres'>,
+): TrackWords => {
+  let w = words.get(t)
+  if (!w) {
+    const style = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
+    w = { style, all: new Set([...style, ...tokens(t.title), ...tokens(t.artist)]) }
+    words.set(t, w)
+  }
+  return w
+}

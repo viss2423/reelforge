@@ -1,7 +1,7 @@
 /**
  * Openverse (WordPress Foundation) — openly licensed audio aggregated from Jamendo,
  * Freesound, ccMixter and Wikimedia. Documented public API, no key needed:
- * https://api.openverse.org/v1/ (anonymous limits: 20 requests/min, 200/day — searches are
+ * https://api.openverse.org/v1/ (anonymous limit: 10 searches a day — searches are
  * cached for a week by the library, since its songs are years old and hardly change; words
  * that found nothing are not asked again that day, and requests are spaced 4 s apart).
  *
