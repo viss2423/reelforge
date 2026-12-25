@@ -130,12 +130,15 @@ export function SongList({
   onPick,
   action = 'Add',
   wide = false,
+  onOwn,
 }: {
   /** Takes the song instead of putting it in the open reel. */
   onPick?: (track: LibraryTrack) => void
   action?: string
   /** Two columns where there is room. */
   wide?: boolean
+  /** Goes to where a file of one's own is added. */
+  onOwn?: () => void
 }) {
   const project = useProject()
   const assets = useAssetsMap()
@@ -236,8 +239,8 @@ export function SongList({
           </Button>
         </div>
       ) : songs.data.tracks.length === 0 ? (
-        <p className="py-3 text-small text-muted">
-          No songs found. {songs.data.warnings[0] ?? 'Try another word or another kind.'}
+        <p className="pt-3 text-small font-medium">
+          {query.length >= 2 ? `No free song for “${query}”` : 'No songs at this tempo'}
         </p>
       ) : (
         <>
@@ -272,12 +275,19 @@ export function SongList({
               Show more
             </Button>
           )}
-          {!onPick && (
-            <p className="text-xs text-muted">
-              Free to use. Credits that an artist asks for come with your export.
-            </p>
-          )}
         </>
+      )}
+      {query.length >= 2 && songs.isSuccess && (
+        <div className="flex items-center gap-3 text-small text-muted">
+          <p className="min-w-0 flex-1">
+            Chart songs are not free to download. You can add your own file.
+          </p>
+          {onOwn && (
+            <Button size="sm" className="min-h-11 shrink-0" onClick={onOwn}>
+              My file
+            </Button>
+          )}
+        </div>
       )}
     </div>
   )

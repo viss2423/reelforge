@@ -61,6 +61,15 @@ describe('a category of songs', () => {
     expect(both).not.toContain('fake:rain')
   })
 
+  it('shows nothing rather than songs that have nothing to do with the name asked for', async () => {
+    const search = host([song('Night Drive', ['house']), song('Morning', ['lofi'])])
+    expect(await search({ q: 'Tum Hi Ho' })).toEqual([])
+    expect(await search({ q: 'drive' })).toEqual(['fake:Night Drive'])
+    // An occasion is not in the name of a song, but in its style.
+    expect(await search({ q: 'gym' })).toEqual([])
+    expect(await search({ q: 'party' })).toEqual(['fake:Night Drive'])
+  })
+
   it('prefers songs without singing where somebody speaks', async () => {
     const search = host([
       song('sung', ['happy'], { instrumental: false, popularity: 1 }),

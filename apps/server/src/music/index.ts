@@ -286,6 +286,8 @@ export class MusicService {
     const asked = tokens(q.q || q.genre)
     if (asked.length) {
       const fits = new Map(wire.map((t) => [t.id, fit(t, asked)]))
+      // Asked for by name: rather nothing than songs that have nothing to do with it.
+      if (q.q) wire = wire.filter((t) => fits.get(t.id)! > 0)
       wire = wire.toSorted((a, b) => fits.get(b.id)! - fits.get(a.id)!)
     }
     return { tracks: wire.slice(0, q.limit), warnings }

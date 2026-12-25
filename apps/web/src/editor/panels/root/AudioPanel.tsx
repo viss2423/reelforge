@@ -278,19 +278,20 @@ let lastTab: AudioTab = 'trending'
 
 export function AudioPanel() {
   const [tab, setTab] = useState<AudioTab>(lastTab)
+  const show = (t: AudioTab) => {
+    lastTab = t
+    setTab(t)
+  }
   return (
     <PanelBody>
-      <Tabs
-        label="Audio"
-        items={AUDIO_TABS}
-        value={tab}
-        onChange={(t) => {
-          lastTab = t
-          setTab(t)
-        }}
-        className="-mt-2"
-      />
-      {tab === 'trending' ? <TrendingSounds /> : tab === 'songs' ? <SongList /> : <MineTab />}
+      <Tabs label="Audio" items={AUDIO_TABS} value={tab} onChange={show} className="-mt-2" />
+      {tab === 'trending' ? (
+        <TrendingSounds />
+      ) : tab === 'songs' ? (
+        <SongList onOwn={() => show('mine')} />
+      ) : (
+        <MineTab />
+      )}
     </PanelBody>
   )
 }

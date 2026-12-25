@@ -239,6 +239,7 @@ export function AutoEditSheet({
         <AdaptiveModal open={choosing} onClose={() => setChoosing(false)} title="Songs">
           <SongList
             action="Choose"
+            onOwn={() => setChoosing(false)}
             onPick={({ id, title, artist }) => {
               setFile(null)
               setRecording({ id, title, artist })

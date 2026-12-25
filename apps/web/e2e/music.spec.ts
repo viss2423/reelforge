@@ -264,6 +264,8 @@ const mockApi = async (page: Page): Promise<Mock> => {
       return json([track('openverse:night', 'Night Drive'), track('ccmixter:7', 'Sunday Lofi')])
     if (pathname === '/api/music/search') {
       mock.searches.push(Object.fromEntries(searchParams))
+      if (searchParams.get('q') === 'Tum Hi Ho')
+        return json({ tracks: [], warnings: ['Openverse: rate limited, retry in 850 min'] })
       return json({
         tracks: [
           track('openverse:night', 'Night Drive'),
@@ -352,6 +354,18 @@ test.describe('songs', () => {
         : page.waitForRequest(/\/api\/music\/tracks\/.*\/preview/)
     await page.getByRole('button', { name: 'Preview Sunday Lofi' }).click()
     if (previewRequest) expect((await previewRequest).url()).toContain('ccmixter')
+  })
+
+  test('says why a chart song is not there, and leads to a file of one’s own', async ({ page }) => {
+    await mockApi(page)
+    await openAudioPanel(page)
+    await page.getByRole('searchbox', { name: 'Search music' }).fill('Tum Hi Ho')
+    const list = page.getByTestId('song-list')
+    await expect(list).toContainText('No free song for “Tum Hi Ho”')
+    await expect(list).toContainText('Chart songs are not free to download')
+    await expect(list).not.toContainText('Openverse')
+    await list.getByRole('button', { name: 'My file' }).click()
+    await expect(page.getByText('Upload', { exact: true })).toBeVisible()
   })
 
   test('a new reel gets a song from the same list', async ({ page }) => {
