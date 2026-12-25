@@ -265,7 +265,11 @@ export const makeThumbnails = async (opts: {
       // lowPriority: it is what a phone shows of a new clip until the proxy is ready.
       await Promise.all([
         withHwDecodeFallback(large ? hwaccelInputArgs(tools.hwDecode) : [], (hw) =>
-          run(tools.ffmpeg, spriteCmd(hw), { signal, lowPriority: info.kind === 'video' }),
+          run(tools.ffmpeg, spriteCmd(hw), {
+            signal,
+            // Every frame, by the processor. The rest is short, and a reel waits for it.
+            lowPriority: info.kind === 'video' && !keyframesOnly && !hw.length,
+          }),
         ),
         run(tools.ffmpeg, posterArgs(info, input, poster), { signal }).then(async () => {
           await rename(poster, opts.poster)
