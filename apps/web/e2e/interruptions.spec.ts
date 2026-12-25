@@ -182,3 +182,32 @@ test('an edit made without a signal is one Undo away when the host finished mean
   await expect.poll(async () => pictures(await saved(page)), { timeout: 30_000 }).toBe(4)
   await expect(first).toBeHidden()
 })
+
+test('no signal while photos are sent: it says so, and goes on by itself', async ({
+  pairedPage: page,
+  context,
+}) => {
+  await page.goto('/')
+  await page.route(/\/api\/uploads\/[^/]+\/chunks\//, async (route) => {
+    await new Promise((r) => setTimeout(r, 400))
+    await route.continue().catch(() => undefined)
+  })
+  await page.getByTestId('auto-edit').click()
+  await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, 8, 'lift'))
+  await page.getByRole('radio', { name: '5 s', exact: true }).click()
+  await page.getByTestId('autoedit-start').click()
+  await expect(page.getByText(/[2-5] of 8 sent/)).toBeVisible({ timeout: 60_000 })
+  await context.setOffline(true)
+  const working = page.getByTestId('preview-working')
+  await expect(working).toContainText('No connection', { timeout: 15_000 })
+  if (process.env.RF_SHOTS)
+    await page.screenshot({
+      path: `${process.env.RF_SHOTS}/no-signal-${test.info().project.name}.png`,
+    })
+  await page.waitForTimeout(75_000)
+  await expect(working).toContainText('No connection')
+  await context.setOffline(false)
+  await expect(page.getByText('You can close the app')).toBeVisible({ timeout: 45_000 })
+  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 150_000 })
+  expect(await kept(page)).toEqual([8, 8])
+})
