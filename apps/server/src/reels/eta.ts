@@ -16,12 +16,19 @@ const FIRST: Readonly<Record<string, Line>> = {
   matte: [2500, 6000],
   proxy: [1500, 150],
   waveform: [500, 5],
+  // A song: only its sound is made lighter.
+  'proxy:audio': [1500, 20],
   beats: [1500, 10],
   edit: [2500, 150],
   song: [8000, 0],
 }
 const OTHER: Line = [2000, 50]
 const KEEP = 60
+/** What the computer does beside it can make everything slower for a while: how the last jobs did. */
+const PACE_JOBS = 6
+const PACE_MS = 90_000
+/** Nothing to do in most cases: too short to tell a slow moment by. */
+const PACE_FROM_MS = 200
 /** Fewer than this say little: the first guess counts as much. */
 const ENOUGH = 5
 
@@ -51,8 +58,11 @@ export class Timings {
   readonly #get: StatementSync
   readonly #trim: StatementSync
   readonly #lines = new Map<string, Line>()
+  readonly #now: () => number
+  #last: { at: number; ratio: number }[] = []
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, now: () => number = Date.now) {
+    this.#now = now
     this.#add = db.prepare('INSERT INTO timings (kind, size, ms, at) VALUES (?, ?, ?, ?)')
     this.#get = db.prepare(
       'SELECT size, ms FROM timings WHERE kind = ? ORDER BY rowid DESC LIMIT ?',
@@ -95,9 +105,20 @@ export class Timings {
     return Math.max(line - past, past * 0.4)
   }
 
+  /** How much longer than usual work takes at the moment (1: as usual). */
+  pace(): number {
+    const since = this.#now() - PACE_MS
+    const last = this.#last.filter((x) => x.at > since).map((x) => x.ratio)
+    return last.length < 3 ? 1 : Math.min(4, Math.max(0.5, median(last)))
+  }
+
   /** What a finished job took. */
-  learn(job: Job, size: number): void {
+  learn(job: Job, size: number, kind: string = job.kind): void {
     if (job.status !== 'done' || !job.startedAt || !job.finishedAt) return
+    const ms = Date.parse(job.finishedAt) - Date.parse(job.startedAt)
+    const usual = this.expect(kind, size)
+    if (usual >= PACE_FROM_MS && ms >= PACE_FROM_MS)
+      this.#last = [...this.#last, { at: this.#now(), ratio: ms / usual }].slice(-PACE_JOBS)
     this.record(job.kind, size, Date.parse(job.finishedAt) - Date.parse(job.startedAt))
   }
 }

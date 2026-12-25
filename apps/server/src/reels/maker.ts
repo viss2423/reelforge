@@ -154,6 +154,9 @@ const CLASS: Partial<Record<JobKind, ResourceClass>> = {
   matte: 'ai',
 }
 
+/** What a job's time is remembered as: songs are not videos. */
+const timed = (kind: JobKind, a: Asset | undefined): string =>
+  a?.kind === 'audio' && (kind === 'proxy' || kind === 'thumbnails') ? `${kind}:audio` : kind
 const seconds = (a: Asset | undefined): number =>
   a && a.kind !== 'image' ? (a.duration ?? 0) / 1_000_000 : 0
 
@@ -532,7 +535,7 @@ export class ReelMaker {
     } else if (e.type === 'job' && isFinal(e.job)) {
       if (e.job.kind === 'autoedit') return this.#jobEnded(e.job)
       if (e.job.assetId && NEEDS.has(e.job.kind))
-        this.timings.learn(e.job, seconds(this.#d.store.getAsset(e.job.assetId)))
+        this.#learn(e.job, this.#d.store.getAsset(e.job.assetId))
     }
   }
 
@@ -579,6 +582,12 @@ export class ReelMaker {
     }
   }
 
+  /** Only from what the creator sent: the cut-outs an edit makes are small and quick. */
+  #learn(job: Job, asset: Asset | undefined): void {
+    if (!asset || asset.id.startsWith('paper-')) return
+    this.timings.learn(job, seconds(asset), timed(job.kind, asset))
+  }
+
   #tick(): void {
     if (this.#ticks++ % REMIND_TICKS === 0) this.#remind()
     for (const [id, live] of this.#live) {
@@ -603,15 +612,31 @@ export class ReelMaker {
     const { store, paths } = this.#d
     const jobs = this.#jobsOf(run, NEEDS)
     const byClass = new Map<ResourceClass, number>()
-    const add = (kind: JobKind, size: number, done = 0) => {
+    const pace = this.timings.pace()
+    const add = (kind: JobKind, asset: Asset | undefined, done = 0) => {
       const c = CLASS[kind] ?? 'cpu'
-      const ms = this.timings.left(kind, size, done) / DEFAULT_CONCURRENCY[c]
+      const ms =
+        (pace * this.timings.left(timed(kind, asset), seconds(asset), done / pace)) /
+        DEFAULT_CONCURRENCY[c]
       byClass.set(c, (byClass.get(c) ?? 0) + ms)
     }
-    for (const j of jobs)
+    const newest = new Map<ResourceClass | undefined, string>()
+    for (const j of jobs) {
+      const c = CLASS[j.kind]
+      if ((newest.get(c) ?? '') < j.createdAt) newest.set(c, j.createdAt)
+    }
+    // Also what is before them in the same queue, for another reel.
+    const mine = new Set(jobs.map((j) => j.id))
+    const ahead = store
+      .listJobs({ active: true })
+      .filter(
+        (j) =>
+          !mine.has(j.id) && NEEDS.has(j.kind) && j.createdAt < (newest.get(CLASS[j.kind]) ?? ''),
+      )
+    for (const j of [...jobs, ...ahead])
       add(
         j.kind,
-        seconds(store.getAsset(j.assetId!)),
+        j.assetId ? store.getAsset(j.assetId) : undefined,
         j.startedAt ? Date.now() - Date.parse(j.startedAt) : 0,
       )
     const has = new Set(jobs.map((j) => `${j.kind}:${j.assetId}`))
@@ -620,12 +645,12 @@ export class ReelMaker {
       for (const s of run.slots) {
         const a = s.assetId && !s.out ? store.getAsset(s.assetId) : undefined
         if (!a || a.kind === 'audio' || a.thumbnails !== 'pending') continue
-        if (!has.has(`thumbnails:${a.id}`)) add('thumbnails', seconds(a))
+        if (!has.has(`thumbnails:${a.id}`)) add('thumbnails', a)
         if (a.kind === 'video') {
-          if (!has.has(`proxy:${a.id}`)) add('proxy', seconds(a))
+          if (!has.has(`proxy:${a.id}`)) add('proxy', a)
         } else {
-          add('head', 0)
-          if (cutsAnything(paths)) add('matte', 0)
+          add('head', a)
+          if (cutsAnything(paths)) add('matte', a)
         }
       }
     const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
@@ -641,7 +666,9 @@ export class ReelMaker {
   /** The cut is planned while the song is fetched: the longer of the two counts. */
   #editLeft(run: Run, live: Live): number {
     const { song, editing } = live
-    const cut = this.timings.left('edit', this.#size(run), editing ? Date.now() - editing : 0)
+    const pace = this.timings.pace()
+    const cut =
+      pace * this.timings.left('edit', this.#size(run), editing ? (Date.now() - editing) / pace : 0)
     if (song?.to) return cut
     if (!song && (editing || !this.#findsSong(run))) return cut
     const left = this.timings.left('song', 0, song ? Date.now() - song.from : 0)

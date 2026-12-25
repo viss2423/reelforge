@@ -46,6 +46,32 @@ describe('what work takes on this computer', () => {
     expect(t.left('song', 0, 60_000)).toBeGreaterThan(10_000)
   })
 
+  it('a slow moment of the computer counts at once, and is forgotten again', () => {
+    const db = new DatabaseSync(':memory:')
+    migrate(db)
+    let now = 0
+    const t = new Timings(db, () => now)
+    const job = (ms: number) =>
+      t.learn(
+        {
+          id: 'j',
+          kind: 'thumbnails',
+          status: 'done',
+          progress: 1,
+          createdAt: new Date(0).toISOString(),
+          startedAt: new Date(0).toISOString(),
+          finishedAt: new Date(ms).toISOString(),
+        },
+        0,
+      )
+    for (let i = 0; i < 20; i++) job(1000)
+    expect(t.pace()).toBe(1)
+    for (let i = 0; i < 4; i++) job(3000)
+    expect(t.pace()).toBeGreaterThan(2)
+    now = 120_000
+    expect(t.pace()).toBe(1)
+  })
+
   it('a longer video never counts as quicker', () => {
     expect(
       fit(
