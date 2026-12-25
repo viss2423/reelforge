@@ -185,6 +185,23 @@ test('the app closed, the reel finished: the phone says so, and a tap opens it',
   }
 })
 
+/** The host still at it, for as long as the test needs: a quick one is done before the tap. */
+const stillMaking = async (page: Page, id: string) => {
+  let making = true
+  await page.route(`**/api/projects/${id}/make`, async (route) => {
+    const res = await route.fetch()
+    const said = making ? { state: 'working', message: 'Looking at your clips', eta: 20 } : {}
+    await route.fulfill({ response: res, json: { ...(await res.json()), ...said } })
+  })
+  await page.routeWebSocket(/\/api\/events/, (ws) => {
+    const host = ws.connectToServer()
+    host.onMessage((m) => {
+      if (!making || !m.toString().includes('"type":"reel"')) ws.send(m)
+    })
+  })
+  return () => void (making = false)
+}
+
 test('a tap that opens a reel still being made shows how far it is, then the reel', async ({
   pairedPage: page,
   context,
@@ -199,6 +216,7 @@ test('a tap that opens a reel still being made shows how far it is, then the ree
   await expect(page.getByText('You can close the app')).toBeVisible({ timeout: 60_000 })
   const url = page.url()
   const id = /\/p\/([^/?#]+)/.exec(url)![1]!
+  const done = await stillMaking(page, id)
   await page.goto('/connection')
   await deliver(
     page,
@@ -217,10 +235,14 @@ test('a tap that opens a reel still being made shows how far it is, then the ree
   await expect(page.getByTestId('play-toggle').first()).toBeDisabled()
   if (process.env.RF_SHOTS)
     await page.screenshot({ path: `${process.env.RF_SHOTS}/tapped-early.png` })
-  await expect(page.getByTestId('preview-working')).toBeHidden({ timeout: 200_000 })
+  const state = async () =>
+    ((await (await context.request.get(`/api/projects/${id}/make`)).json()) as { state: string })
+      .state
+  await expect.poll(state, { timeout: 200_000 }).toBe('ready')
+  await expect(page.getByTestId('preview-working')).toBeVisible()
+  done()
+  await expect(page.getByTestId('preview-working')).toBeHidden({ timeout: 30_000 })
   await expect(page.getByTestId('play-toggle').first()).toBeEnabled()
-  const state = await (await context.request.get(`/api/projects/${id}/make`)).json()
-  expect(state).toMatchObject({ state: 'ready' })
 })
 
 test('the reel on the screen is not announced; the switch in Settings turns it off', async ({
