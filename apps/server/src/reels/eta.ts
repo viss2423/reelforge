@@ -14,6 +14,7 @@ const FIRST: Readonly<Record<string, Line>> = {
   thumbnails: [1500, 20],
   head: [800, 0],
   matte: [2500, 6000],
+  warm: [8000, 0],
   proxy: [1500, 150],
   waveform: [500, 5],
   // A song: only its sound is made lighter.
@@ -119,7 +120,7 @@ export class Timings {
     const usual = this.expect(kind, size)
     if (usual >= PACE_FROM_MS && ms >= PACE_FROM_MS)
       this.#last = [...this.#last, { at: this.#now(), ratio: ms / usual }].slice(-PACE_JOBS)
-    this.record(job.kind, size, Date.parse(job.finishedAt) - Date.parse(job.startedAt))
+    this.record(kind, size, ms)
   }
 }
 

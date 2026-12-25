@@ -7,9 +7,12 @@ import {
   type Project,
   type ReelStatus,
 } from '@reelforge/core'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
+import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
 import { tempData } from '../helpers.ts'
@@ -205,6 +208,27 @@ it('gets the cut-outs ready while the photos are still being sent', async () => 
   expect(warm).toHaveBeenCalledOnce()
   // It is only a head start: without it the reel is made all the same.
   await until(p.id, 'ready')
+})
+
+it('the time left counts the model that has to be loaded first', async () => {
+  const told = async (warm: () => Promise<void>) => {
+    await host({ maker: { warm } })
+    const model = matteModelPath(h.paths, 'birefnet')
+    await mkdir(path.dirname(model), { recursive: true })
+    await writeFile(model, '')
+    const etas: number[] = []
+    h.bus.subscribe((e) => {
+      if (e.type === 'reel' && e.reel.eta) etas.push(e.reel.eta)
+    })
+    const p = newReel()
+    await make(p.id, [{}])
+    await send(p.id, 0)
+    await vi.waitFor(() => expect(etas).not.toHaveLength(0), 10_000)
+    return etas[0]!
+  }
+  const loaded = await told(() => Promise.resolve())
+  await h.cleanup()
+  expect(await told(() => new Promise(() => undefined))).toBeGreaterThan(loaded + 3)
 })
 
 it('is not ready while something it plays is still being made', async () => {

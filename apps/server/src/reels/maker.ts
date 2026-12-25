@@ -130,6 +130,7 @@ const REMIND_TICKS = 10
 /** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
 const CUT_OUTS_WAIT_MS = 60_000
 const ALL_WAIT_MS = 30 * 60_000
+const WARM_FROM_MS = 1_000
 const SONG_TRIES = 3
 const SONG_AGAIN_MS = 3_000
 /** As the edit says it (headless.ts is only loaded when it is needed). */
@@ -205,6 +206,8 @@ export class ReelMaker {
   #off: (() => void) | undefined
   #stopping = false
   #ticks = 0
+  /** Since when the model for cut-outs is being loaded. */
+  #warming: number | undefined
 
   constructor(d: MakerDeps) {
     this.#d = d
@@ -530,7 +533,20 @@ export class ReelMaker {
   /** A file for a reel is about to be sent. */
   coming(kind: AssetKind | undefined): void {
     if (kind !== 'image') return
-    this.#d.warm?.().catch((err: unknown) => this.#d.log.warn({ err }, 'cut-outs not warmed up'))
+    if (!this.#d.warm || this.#warming !== undefined) return
+    const from = Date.now()
+    this.#warming = from
+    this.#d
+      .warm()
+      .then(() => {
+        const ms = Date.now() - from
+        // Quicker: it was loaded already.
+        if (ms > WARM_FROM_MS) this.timings.record('warm', 0, ms)
+      })
+      .catch((err: unknown) => this.#d.log.warn({ err }, 'cut-outs not warmed up'))
+      .finally(() => {
+        this.#warming = undefined
+      })
   }
 
   #hear(e: ServerEvent): void {
@@ -662,6 +678,13 @@ export class ReelMaker {
           if (cutsAnything(paths)) add('matte', a)
         }
       }
+    // No cut-out starts before its model is loaded.
+    if (this.#warming !== undefined && byClass.has('ai'))
+      byClass.set(
+        'ai',
+        byClass.get('ai')! +
+          pace * this.timings.left('warm', 0, (Date.now() - this.#warming) / pace),
+      )
     const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
     // The looking comes before the edit; videos are made lighter beside it.
     const looks = Math.max(

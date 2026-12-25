@@ -72,6 +72,18 @@ describe('what work takes on this computer', () => {
     expect(t.pace()).toBe(1)
   })
 
+  it('a song and a video are remembered apart', () => {
+    const t = open()
+    const at = (ms: number) => new Date(ms).toISOString()
+    const job = { id: 'j', kind: 'proxy', status: 'done', progress: 1, createdAt: at(0) } as const
+    for (let i = 0; i < 8; i++) {
+      t.learn({ ...job, startedAt: at(0), finishedAt: at(4000) }, 180, 'proxy:audio')
+      t.learn({ ...job, startedAt: at(0), finishedAt: at(40_000) }, 180)
+    }
+    expect(t.expect('proxy:audio', 180)).toBe(4000)
+    expect(t.expect('proxy', 180)).toBe(40_000)
+  })
+
   it('a longer video never counts as quicker', () => {
     expect(
       fit(
