@@ -488,7 +488,8 @@ const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): Auto
         creative: { ...creative, signature: { ...creative.signature, words: !!c.english } },
       }
     : given
-  if (opening < TITLE_LEAST) return plan
+  // Over quick cuts it stands still while the pictures go by behind it.
+  if (opening < TITLE_LEAST && !creative?.signature?.fast) return plan
   const saying = (x: Concept): string | undefined =>
     titleOf(
       c.reel!,
