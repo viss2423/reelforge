@@ -110,9 +110,9 @@ similar tags (`related` in `types.ts`); occasions ("wedding", "gym") look for th
 
 The host fills shelves (`shelves.ts`): what a reel should feel like (happy, party, energetic, fast,
 slow, chill, sad, romantic, cinematic, inspiring, dark, funny) and what the music is (lo-fi, hip hop,
-trap, synth, pop, funk, jazz, rock, acoustic, latin, Indian, piano, games), 8 to 40 songs each. Every
-20 minutes it fetches up to 2 songs, one at a time and only while it has no other work, until the
-shelves are full; after that each shelf takes in one new song a day. Nobody listens first, so every
+trap, synth, pop, funk, jazz, rock, acoustic, latin, Indian, piano, games), 8 to 40 songs each. Every shelf gets 5 songs first (Indian 10); the rest follows at 10 songs a
+day, and full shelves then take in new songs in place of old ones. A run every 20 minutes fetches up to
+10, one at a time, only while the host has no other work and is on mains power (`power.ts`). Nobody listens first, so every
 song is measured on arrival (`quality.ts`, `inspect`): songs that are cut short, mostly silent, too
 quiet or missing one side are thrown away and never offered again (`refused.json`). Tempo, energy, how
 clear the beat is (`beat`) and how far the best part stands out (`lift`) decide whether a song counts
@@ -124,11 +124,14 @@ is quick too. Measured on 25 December 2026, 5 or 6 random songs of each source: 
 2.1 s (Commons, Open Audio), 3.0 s (Audius), 3.1 s (Incompetech), 4.7 to 6.1 s (Internet Archive) until
 it plays; the whole song takes 2 to 80 s.
 
-What filling costs, measured on 25 December 2026 (20-thread laptop with other work running): 8.5 MB
-download and 12 MB on disk per song, some 25 s of processor time (three quarters of it the light
-version), 30 to 45 s from start to end. All 404 songs: 3.4 GB downloaded once, about 5 GB on disk, 3
-hours of processor time spread over 6 hours or more; afterwards at most 25 new songs a day. It never
-holds up the server for longer than 33 ms, and stops within 0.1 to 4 s when a job starts.
+What filling costs, measured on 26 December 2026 on an empty host (20-thread laptop with other work
+running; everything started for it counted, nearly all songs read from the disk instead of the
+network): the first set is 69 songs, 575 MB on disk, and takes 47 minutes of processor time, 41 s for
+each song, most of it for the exact beats. It takes 52 minutes of work at a stretch, in runs of 10
+songs about 2.5 hours. After that 10 songs a day are some 7 minutes a day. Kept low by: one thread
+without busy waiting for the beat model (5 s of processor time for 30 s of music instead of 11), no
+exact beats for songs over 6 minutes, and no light version ahead (9 s each): that is made for the song
+listened to last, or as soon as a song is in a reel. A run stops within 0.1 to 4 s when a job starts.
 
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with

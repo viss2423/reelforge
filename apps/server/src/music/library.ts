@@ -1031,7 +1031,7 @@ export class MusicLibrary {
 
   /**
    * Makes the song that was listened to last ready to be added: fetched, analysed, and with its
-   * light version. Not for every song on the host: that takes 9 s of processor time each.
+   * light version.
    */
   #follow(id: string): void {
     this.unfollow()

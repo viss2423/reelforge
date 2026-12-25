@@ -618,6 +618,7 @@ export class MusicService {
       log.songs = today + added - first
       await this.#saveStockLog(log)
     }
+    await this.#lightenStock(signal)
     await this.#refineStock(signal)
     return added
   }
@@ -661,6 +662,22 @@ export class MusicService {
       if (!t.analyzed || t.duration > REFINE_MAX || (await this.library.refined(t.id))) continue
       await this.library.refine(t.id, signal)
       left--
+    }
+  }
+
+  /**
+   * Light versions of the songs on the host. 9 s of processor time each, and worth it: on a slow
+   * line the sound starts 2 to 5 s after a song is added, without one after 9 to 19 s.
+   */
+  async #lightenStock(signal?: AbortSignal): Promise<void> {
+    for (const t of await this.library.toWire(await this.library.searchCached([]))) {
+      if (this.#busy()) return
+      signal?.throwIfAborted()
+      if (!t.analyzed || this.library.light(t.id)) continue
+      await this.library.makeLight(t.id, signal).catch((err: unknown) => {
+        signal?.throwIfAborted()
+        this.#log?.warn({ err, track: t.id }, 'no light version of this song')
+      })
     }
   }
 

@@ -39,6 +39,7 @@ const host = (
   )
   vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) => ts.map((t) => here.get(t.id)!))
   vi.spyOn(svc.library, 'refined').mockResolvedValue(true)
+  vi.spyOn(svc.library, 'makeLight').mockResolvedValue('light.mp4')
   vi.spyOn(svc.library, 'describe').mockImplementation(async (id) => heard(id))
   // On the disk until it is found to be broken.
   const fetched = vi.spyOn(svc.library, 'analyze').mockImplementation(async (id) => {
@@ -239,13 +240,13 @@ describe('filling the shelves', () => {
     }
   })
 
-  it('makes no light versions ahead', async () => {
+  it('makes light versions of what it fetched, so an added song plays at once', async () => {
     const h = host(many('happy', 3))
-    const light = vi.spyOn(h.svc.library, 'makeLight')
+    const light = vi.spyOn(h.svc.library, 'makeLight').mockResolvedValue('light.mp4')
     try {
       await h.svc.stock(undefined, 500)
-      expect(h.here.size).toBe(3)
-      expect(light).not.toHaveBeenCalled()
+      expect(light.mock.calls.map(([id]) => id).toSorted()).toEqual([...h.here.keys()].toSorted())
+      expect(light).toHaveBeenCalledTimes(3)
     } finally {
       h.tmp.cleanup()
     }
