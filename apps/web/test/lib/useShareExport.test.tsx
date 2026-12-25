@@ -55,7 +55,7 @@ it('fetches again after a failure', async () => {
 
 it('has the song name on the clipboard when Instagram opens, without a second tap failing for it', async () => {
   const writeText = vi.fn<(t: string) => Promise<void>>().mockRejectedValue(new Error('no'))
-  Object.assign(navigator, { clipboard: { writeText } })
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   share.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
   const { result } = renderHook(() =>
     useShareExport(job(1000), 'reel.mp4', '', { prefetch: true, copy: 'Espresso' }),

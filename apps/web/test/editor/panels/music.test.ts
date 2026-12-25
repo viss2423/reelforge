@@ -12,6 +12,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   detectSpeech,
   musicLength,
+  musicName,
+  ownMusic,
   placeTrack,
   songInReel,
   trendingHint,
@@ -281,5 +283,38 @@ describe('trending sounds', () => {
     )
     expect(ok).toBe(true)
     expect(store.getState().project).not.toBe(before)
+  })
+})
+
+describe('music on the host', () => {
+  const song = (id: string, createdAt: string, trackId?: string): Asset => ({
+    ...makeAsset({ id, kind: 'audio', name: `Artist - ${id}.mp3` }),
+    createdAt,
+    ...(trackId
+      ? {
+          music: {
+            source: 'x',
+            trackId,
+            title: 'Night Drive',
+            artist: 'Artist',
+            licence: { code: 'by', name: 'CC BY 4.0', attributionRequired: true },
+          } as NonNullable<Asset['music']>,
+        }
+      : {}),
+  })
+
+  it('lists a song once however many reels use it, newest first, and every own file', () => {
+    const all = [
+      song('old', '2026-01-01T00:00:00Z', 'x:1'),
+      song('mine', '2026-01-02T00:00:00Z'),
+      song('new', '2026-01-03T00:00:00Z', 'x:1'),
+      song('mine-too', '2026-01-04T00:00:00Z'),
+    ]
+    expect(ownMusic(all).map((a) => a.id)).toEqual(['mine-too', 'new', 'mine'])
+  })
+
+  it('calls it by its title, a file by its name without the ending', () => {
+    expect(musicName(song('a', '2026-01-01T00:00:00Z', 'x:1'))).toBe('Night Drive')
+    expect(musicName(song('Take 2.5', '2026-01-01T00:00:00Z'))).toBe('Artist - Take 2.5')
   })
 })

@@ -29,6 +29,7 @@ import { useAssetsMap } from '@/state/selectors.ts'
 import { isAssetPlaceable } from '../../actions.ts'
 import { primeSound } from '../../soundPreview.ts'
 import { describeError, edit } from '../model/commands.ts'
+import { musicName, ownMusic } from '../model/music.ts'
 import { uploadAndWait } from '../upload.ts'
 import { SongList } from './SongList.tsx'
 import { TrendingSounds } from './TrendingSounds.tsx'
@@ -116,9 +117,9 @@ function MineTab() {
     return () => clearInterval(id)
   }, [state])
 
-  const music = Object.values(assets)
-    .filter((a) => a.kind === 'audio' && !isMade(a) && isAssetPlaceable(a))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const music = ownMusic(
+    Object.values(assets).filter((a) => a.kind === 'audio' && !isMade(a) && isAssetPlaceable(a)),
+  )
 
   const upload = async (files: File[]) => {
     const file = files[0]
@@ -242,7 +243,12 @@ function MineTab() {
                   <span className="grid size-10 place-items-center rounded-md bg-surface-2 text-muted">
                     <Music size={18} strokeWidth={1.75} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-small font-medium">{a.name}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-small font-medium">{musicName(a)}</span>
+                    {a.music?.artist && (
+                      <span className="block truncate text-xs text-muted">{a.music.artist}</span>
+                    )}
+                  </span>
                   {a.duration !== undefined && (
                     <span className="text-small text-muted tabular-nums">
                       {formatDuration(a.duration)}
@@ -252,7 +258,7 @@ function MineTab() {
                 <a
                   download={a.name}
                   href={api.mediaUrl(a.id, 'original')}
-                  aria-label={`Download ${a.name}`}
+                  aria-label={`Download ${musicName(a)}`}
                   className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
                 >
                   <Download size={17} />

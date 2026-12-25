@@ -77,6 +77,27 @@ export const detectSpeech = (
   return false
 }
 
+/**
+ * The music on the host, newest first. Every reel keeps a copy of its song of its own, so a song
+ * used in five reels is there five times: listed is the newest.
+ */
+export const ownMusic = (assets: readonly Asset[]): Asset[] => {
+  const seen = new Set<string>()
+  return assets
+    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .filter((a) => {
+      const id = a.music?.trackId
+      if (!id) return true
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+}
+
+/** What a piece of music is called: its title, or the name of the file without its ending. */
+export const musicName = (a: Asset): string =>
+  a.music?.title || a.name.replace(/\.[a-z0-9]{2,4}$/i, '') || a.name
+
 /** The template's "trending sound" suggestion (a name to pick in the app when posting). */
 export const trendingHint = (
   p: Project | null,
