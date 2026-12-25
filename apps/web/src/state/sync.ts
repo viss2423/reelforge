@@ -19,7 +19,7 @@ import { applyPatches, freeze, produce, type Patch } from 'immer'
 import { ApiError, RevisionConflict, type ApiClient } from '@/api/client.ts'
 import { backoffDelay } from '@/lib/backoff.ts'
 import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
-import type { EditorStoreApi, SyncInfo } from './editorStore.ts'
+import { YOUR_VERSION, type EditorStoreApi, type SyncInfo } from './editorStore.ts'
 
 /** A save whose answer never came: the host may or may not have it. */
 export interface UnansweredSave {
@@ -277,7 +277,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     unsaved = discarded ? [] : local
     store.getState().replaceProject(next)
     // What was done here is not lost for that: one Undo away.
-    if (discarded && mine) store.getState().adopt('Your version', mine)
+    if (discarded && mine) store.getState().adopt(YOUR_VERSION, mine)
     setSync({
       revision: server.revision,
       status: unsaved.length ? 'pending' : 'saved',
