@@ -430,12 +430,9 @@ export class ApiClient {
       timeoutMs: 30_000,
     })
   }
-  /** Rejects with 404 when the host is not making it. */
-  reel(projectId: string, signal?: AbortSignal): Promise<ReelStatus> {
-    return this.request('GET', `/api/projects/${enc(projectId)}/make`, {
-      schema: import.meta.env.DEV && ReelStatus,
-      signal,
-    })
+  /** Nothing when the host has never made it. */
+  reel(projectId: string, signal?: AbortSignal): Promise<ReelStatus | undefined> {
+    return this.request('GET', `/api/projects/${enc(projectId)}/make`, { signal })
   }
   reelOutcome(projectId: string, signal?: AbortSignal): Promise<ReelOutcome> {
     return this.request('GET', `/api/projects/${enc(projectId)}/make/outcome`, { signal })

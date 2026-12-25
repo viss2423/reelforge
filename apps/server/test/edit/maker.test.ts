@@ -344,6 +344,17 @@ it('says when it failed, tries again when asked, and forgets a deleted reel', as
   expect(h.reels!.statuses().size).toBe(0)
 })
 
+it('a reel it never made is an answer, not an error', async () => {
+  await host()
+  const p = newReel()
+  const ask = (id: string) =>
+    h.app.inject({ url: `/api/projects/${id}/make`, headers: h.headers }).then((r) => r.statusCode)
+  expect(await ask(p.id)).toBe(204)
+  expect(await ask('p_unknown')).toBe(404)
+  await make(p.id, [{}])
+  expect(await ask(p.id)).toBe(200)
+})
+
 it('only its own requests get in without a paired device', async () => {
   await host()
   const ask = (secret: string) =>

@@ -47,10 +47,10 @@ export const reelRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     return reply.code(202).send(reels.make(id, options as unknown as MakeOptions, clips))
   })
 
-  app.get('/api/projects/:id/make', async (req) => {
+  // Most reels were never made by the host: that is an answer, not an error.
+  app.get('/api/projects/:id/make', async (req, reply) => {
     const status = reels.status(project(req.params))
-    if (!status) throw notFound('reel')
-    return status
+    return status ?? reply.code(204).send()
   })
 
   app.get('/api/projects/:id/make/outcome', async (req, reply) => {
