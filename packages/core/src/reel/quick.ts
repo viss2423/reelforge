@@ -301,8 +301,11 @@ const within = (
       .find((u) => long / u >= n * 0.98 && u >= 155_000)
     const units = unit ? Math.max(n, Math.floor(long / unit + 0.02)) : n
     // The last one has no time after its own, while the others are still there under the next.
-    if (!unit || (units === n && long - (n - 1) * unit < 0.27 * SEC))
-      return Array.from({ length: n }, (_, i) => from + (i * long) / (n + 0.45))
+    if (!unit) return Array.from({ length: n }, (_, i) => from + (i * long) / (n + 0.45))
+    if (units === n && long - (n - 1) * unit < 0.27 * SEC) {
+      const last = Math.max((n - 1.4) * unit, long - 0.27 * SEC)
+      return Array.from({ length: n }, (_, i) => from + (i < n - 1 ? i * unit : last))
+    }
     const [each, over] = [Math.floor(units / n), units % n]
     return Array.from(
       { length: n },
