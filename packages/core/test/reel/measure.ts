@@ -147,7 +147,9 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
         const id = `${d.clip.id}`
         const up = (widths.get(id) ?? 0) + STEP
         widths.set(id, up)
-        if (up >= 250_000) narrowest = Math.min(narrowest, (d.x1 - d.x0) / W)
+        // Pieces of one photo that are about to be all of it are no small pictures.
+        if (up >= 250_000 && d.clip.name !== 'Auto edit · Slice')
+          narrowest = Math.min(narrowest, (d.x1 - d.x0) / W)
       }
     })
     now.forEach((d, i) => {

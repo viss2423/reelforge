@@ -33,6 +33,7 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   [RUNS.page]: 'slide',
   [RUNS.roll]: 'slide',
   [RUNS.detail]: 'slide',
+  [RUNS.slice]: 'slide',
   [RUNS.tour]: 'slide',
   [RUNS.pulled]: 'slide',
   [RUNS.table]: 'paper',

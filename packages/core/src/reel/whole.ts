@@ -225,10 +225,9 @@ const viewOf = (
       // Three looks on three beats, or evenly where the beats are too far apart.
       const until = from + long * 0.62
       const on = beats.filter((b) => b > from + 200_000 && b < until)
-      const step = Math.max(1, Math.ceil(on.length / 3))
       const cuts =
         on.length >= 3
-          ? on.filter((_, i) => i % step === step - 1).slice(0, 3)
+          ? [1, 2, 3].map((k) => on[Math.round((k * on.length) / 3) - 1]!)
           : [1, 2, 3].map((k) => from + ((until - from) * k) / 3)
       return {
         keys: [
@@ -613,7 +612,7 @@ const putBeside = (p: Project, s: Shot, beside: readonly Beside[], run: WholeRun
     const from = b.from > 0 ? wholeFrame(s.e.start + b.from, fps) : s.e.start
     const to = b.to >= s.clip.duration ? s.e.end : wholeFrame(s.e.start + b.to, fps)
     if (to - from < 200_000) continue
-    const c = layerOf(s.clip, RUNS.detail, run.origin, from, to - from)
+    const c = layerOf(s.clip, b.strip ? RUNS.slice : RUNS.detail, run.origin, from, to - from)
     const pose = b.strip?.pose ?? filling({ ...s, fx: b.fx, fy: b.fy }, b.rect, b.zoom)
     windowOn(c, s, pose, b.rect)
     if (b.strip) arrive(c, b.strip.side, 0.7, 190_000)
