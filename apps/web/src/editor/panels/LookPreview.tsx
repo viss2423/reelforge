@@ -1,6 +1,7 @@
 /**
  * Filter and effect tiles drawn on the clip's own picture, so the choice is made by looking
- * at the reel and not at a stock scene. Filters run the pack's real LUT over a small still;
+ * at the reel and not at a stock scene. Filters run the pack's LUT (every second point of it,
+ * which nobody can tell at this size) over a small still;
  * effects are a CSS likeness of the motion (the real one needs the frame clock).
  */
 import type { EffectPreset } from '@reelforge/core'
@@ -65,7 +66,7 @@ export function FilterPreview({
   useEffect(() => {
     if (!near) return
     const gone = new AbortController()
-    Promise.all([loadStill(api.posterUrl(assetId)), loadLut(api.packFileUrl(lutPath))])
+    Promise.all([loadStill(api.posterUrl(assetId)), loadLut(`${api.packFileUrl(lutPath)}?grid=17`)])
       .then(([still, lut]) => {
         const ctx = ref.current?.getContext('2d')
         if (gone.signal.aborted || !ctx) return

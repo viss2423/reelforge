@@ -8,6 +8,7 @@ import {
   mixWithIdentity,
   parseCube,
   quantizeIntensity,
+  thinCube,
 } from '../../src/render/lut.ts'
 import {
   BUNDLED_PACKS,
@@ -30,6 +31,16 @@ afterAll(async () => {
 
 describe('cube LUTs', () => {
   const invert = cube(3, (r, g, b) => [1 - r, 1 - g, 1 - b])
+
+  it('keeps exact points when it is thinned out for a tile', () => {
+    const look = (r: number, g: number, b: number): [number, number, number] => [r * r, 1 - g, b]
+    const full = parseCube(cube(33, look))
+    const small = parseCube(formatCube(thinCube(full, 17)!, 3))
+    expect(small.size).toBe(17)
+    const wanted = parseCube(cube(17, look)).data
+    expect(Math.max(...small.data.map((v, i) => Math.abs(v - wanted[i]!)))).toBeLessThan(0.001)
+    expect(thinCube(parseCube(cube(32, look)), 17)).toBeUndefined()
+  })
 
   it('parses size, domain and data in .cube order', () => {
     const lut = parseCube(`TITLE "x"\n# comment\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n${invert}`)

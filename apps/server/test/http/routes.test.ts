@@ -15,6 +15,7 @@ import { animationResolver } from '../../src/http/routes/projects.ts'
 import { coverFile, exportFile } from '../../src/paths.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { delay, tempDir, waitFor } from '../helpers.ts'
+import { cube } from '../render/harness.ts'
 import { makeApp, UPLOAD_CHUNK, type Harness } from './harness.ts'
 
 /** A bundled pack tree with one manifest, a LUT and a font. */
@@ -761,6 +762,15 @@ describe('REST API', () => {
       expect(lut.statusCode).toBe(200)
       expect(lut.body).toBe('LUT_3D_SIZE 2\n')
       expect(lut.headers['cache-control']).toContain('immutable')
+      // A tile asks for fewer points; a file that cannot be read is sent as it is.
+      const broken = await api('GET', '/api/packs/files/trend-a/luts/warm.cube?grid=17')
+      expect(broken.body).toBe('LUT_3D_SIZE 2\n')
+      const whole = cube(33, (r, g, b) => [r, g, 1 - b])
+      await writeFile(path.join(packsDir, 'trend-a', 'luts', 'whole.cube'), whole)
+      const small = await api('GET', '/api/packs/files/trend-a/luts/whole.cube?grid=17')
+      expect(small.body).toContain('LUT_3D_SIZE 17\n')
+      expect(small.body.length).toBeLessThan(whole.length / 7)
+      expect(small.headers['cache-control']).toContain('immutable')
       const font = await api('GET', '/api/packs/files/fonts/Inter/Inter-Regular.ttf')
       expect(font.headers['content-type']).toBe('font/ttf')
       for (const url of [

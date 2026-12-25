@@ -19,7 +19,7 @@ import { HttpError } from './errors.ts'
 
 export type CachePolicy = 'immutable' | 'revalidate' | 'no-store'
 
-const CACHE_HEADER: Record<CachePolicy, string> = {
+export const CACHE_HEADER: Record<CachePolicy, string> = {
   // Private: media is behind auth and must not land in shared caches.
   immutable: 'private, max-age=31536000, immutable',
   revalidate: 'no-cache',

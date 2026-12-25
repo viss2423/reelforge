@@ -17,6 +17,7 @@ import { isAssetPlaceable } from '@/editor/placeable.ts'
 import { cn } from '@/lib/cn.ts'
 import { formatDuration } from '@/lib/format.ts'
 import { haptic } from '@/lib/haptics.ts'
+import { useMore } from '@/lib/useMore.ts'
 
 type Kind = 'all' | 'video' | 'image'
 type Group = 'date' | 'project'
@@ -91,7 +92,6 @@ export const groupLibrary = (
     : out
 }
 
-const PAGE = 60
 interface LibraryProps {
   open: boolean
   onClose: () => void
@@ -118,13 +118,14 @@ function OpenLibrary({
   const [focused, setFocused] = useState<string>()
   const [picked, setPicked] = useState<string[]>([])
 
-  const [limit, setLimit] = useState(PAGE)
   const groups = useMemo(
     () => groupLibrary(assets.data ?? [], usage.data ?? {}, { kind, query, group }),
     [assets.data, usage.data, kind, query, group],
   )
   const byId = useMemo(() => new Map((assets.data ?? []).map((a) => [a.id, a])), [assets.data])
   const orders = useMemo(() => new Map(picked.map((id, i) => [id, i + 1])), [picked])
+  const total = groups.reduce((sum, g) => sum + g.assets.length, 0)
+  const { limit, ref: more, showMore, reset } = useMore(total)
   const visible = useMemo(() => {
     let remaining = limit
     const result: LibraryGroup[] = []
@@ -135,23 +136,6 @@ function OpenLibrary({
     }
     return result
   }, [groups, limit])
-  const total = groups.reduce((sum, g) => sum + g.assets.length, 0)
-  const more = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const node = more.current
-    if (limit >= total || !node || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          observer.disconnect()
-          setLimit((v) => v + PAGE)
-        }
-      },
-      { rootMargin: '200px' },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [limit, total])
   const toggle = useCallback((id: string) => {
     haptic(5)
     setFocused(undefined)
@@ -202,7 +186,7 @@ function OpenLibrary({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
-              setLimit(PAGE)
+              reset()
             }}
             placeholder="Search by file name"
             aria-label="Search by file name"
@@ -217,7 +201,7 @@ function OpenLibrary({
             value={kind}
             onChange={(v) => {
               setKind(v)
-              setLimit(PAGE)
+              reset()
             }}
             options={[
               { value: 'all', label: 'All' },
@@ -231,7 +215,7 @@ function OpenLibrary({
             value={group}
             onChange={(v) => {
               setGroup(v)
-              setLimit(PAGE)
+              reset()
             }}
             options={[
               { value: 'date', label: 'Recent' },
@@ -269,7 +253,7 @@ function OpenLibrary({
         )}
         {total > limit && (
           <div ref={more}>
-            <Button block variant="secondary" onClick={() => setLimit((v) => v + PAGE)}>
+            <Button block variant="secondary" onClick={showMore}>
               Show more · {total - limit} remaining
             </Button>
           </div>
