@@ -111,7 +111,7 @@ similar tags (`related` in `types.ts`); occasions ("wedding", "gym") look for th
 The host fills shelves (`shelves.ts`): what a reel should feel like (happy, party, energetic, fast,
 slow, chill, sad, romantic, cinematic, inspiring, dark, funny) and what the music is (lo-fi, hip hop,
 trap, synth, pop, funk, jazz, rock, acoustic, latin, Indian, piano, games), 8 to 40 songs each. Every
-20 minutes it fetches up to 25 songs, one at a time and only while it has no other work, until the
+20 minutes it fetches up to 2 songs, one at a time and only while it has no other work, until the
 shelves are full; after that each shelf takes in one new song a day. Nobody listens first, so every
 song is measured on arrival (`quality.ts`, `inspect`): songs that are cut short, mostly silent, too
 quiet or missing one side are thrown away and never offered again (`refused.json`). Tempo, energy, how
