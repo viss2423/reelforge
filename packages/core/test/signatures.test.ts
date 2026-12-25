@@ -104,28 +104,32 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(() => Project.parse(p)).not.toThrow()
   })
 
-  it('loses no picture, keeps the length and leaves each one time by itself', () => {
-    const { p, images } = make(id)
-    const shots = mainTrackLayout(p)
-    expect(shots.map((e) => (e.clip as MediaClip).assetId).toSorted()).toEqual(
-      images.map((a) => a.id).toSorted(),
-    )
-    expect(Math.abs(projectDuration(p) - 15 * SEC)).toBeLessThan(34_000)
-    for (const e of shots) {
-      const over = layers(p)
-        .filter((c) => c.start < e.end && c.start + c.duration > e.start)
-        .map((c) => [Math.max(c.start, e.start), Math.min(c.start + c.duration, e.end)] as const)
-      const covered = over.length
-        ? Math.max(...over.map((x) => x[1])) - Math.min(...over.map((x) => x[0]))
-        : 0
-      expect(e.end - e.start - covered).toBeGreaterThan(400_000)
-      // Never over a cut.
-      const within = layers(p).filter(
-        (c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000,
+  // The collage has no such places: it is made of the pictures from end to end.
+  it.skipIf(id === 'collage')(
+    'loses no picture, keeps the length and leaves each one time by itself',
+    () => {
+      const { p, images } = make(id)
+      const shots = mainTrackLayout(p)
+      expect(shots.map((e) => (e.clip as MediaClip).assetId).toSorted()).toEqual(
+        images.map((a) => a.id).toSorted(),
       )
-      expect(within.filter((c) => c.start + c.duration > e.end + 40_000)).toEqual([])
-    }
-  })
+      expect(Math.abs(projectDuration(p) - 15 * SEC)).toBeLessThan(34_000)
+      for (const e of shots) {
+        const over = layers(p)
+          .filter((c) => c.start < e.end && c.start + c.duration > e.start)
+          .map((c) => [Math.max(c.start, e.start), Math.min(c.start + c.duration, e.end)] as const)
+        const covered = over.length
+          ? Math.max(...over.map((x) => x[1])) - Math.min(...over.map((x) => x[0]))
+          : 0
+        expect(e.end - e.start - covered).toBeGreaterThan(400_000)
+        // Never over a cut.
+        const within = layers(p).filter(
+          (c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000,
+        )
+        expect(within.filter((c) => c.start + c.duration > e.end + 40_000)).toEqual([])
+      }
+    },
+  )
 
   it('runs through the whole reel when many pictures pass in a few seconds', () => {
     const { p, assets, images } = make(id, 15, 5, { title: 'and then cake' })

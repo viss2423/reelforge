@@ -17,6 +17,10 @@
  *   wall      the newest large, those before it in a wall that grows until all are in it
  *   pile      prints that land on each other, on a colour out of the one on top
  *
+ * And one is made by hand from end to end, of paper pieces the host cut out of the photos:
+ *
+ *   collage   prints and cut-outs laid on a sheet in stop motion (collage.ts)
+ *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
  * framing, length and order, so each picture is still shown by itself.
  *
@@ -60,6 +64,7 @@ import {
   wholeFrame,
   type Pose,
 } from './layers.ts'
+import { collage } from './collage.ts'
 import { readAt } from './film.ts'
 import { hueOf, type PictureRead } from './read.ts'
 
@@ -83,14 +88,14 @@ export interface SignatureRun {
   title?: { id: string; set: boolean; asked: boolean } | undefined
 }
 
-interface Rect {
+export interface Rect {
   x: number
   y: number
   w: number
   h: number
 }
 
-interface Shot {
+export interface Shot {
   e: MainLayoutEntry
   clip: MediaClip
   read?: PictureRead
@@ -109,11 +114,11 @@ interface Shot {
 
 const FULL: Rect = { x: 0, y: 0, w: W, h: H }
 /** The picture is always seen by itself for at least this long in its own shot. */
-const ALONE: Us = 700_000
+export const ALONE: Us = 700_000
 /** A title is up for at least this long; without the time it stays the usual one. */
 const READABLE: Us = 900_000
 /** A form that is there for less than this is a flicker. */
-const SEEN: Us = 500_000
+export const SEEN: Us = 500_000
 
 /* ------------------------------------------------------------------ pieces of pictures */
 
@@ -244,7 +249,7 @@ const isPlainVideo = (c: MediaClip): boolean =>
 
 /* ------------------------------------------------------------------ the reel as a form sees it */
 
-class Stage {
+export class Stage {
   readonly shots: readonly Shot[]
   readonly touched = new Set<string>()
   readonly fps: number
@@ -396,6 +401,21 @@ class Stage {
     removeTexts(this.p, (c) => c.id === hook.id)
   }
 
+  /** Lays out a title of the form's own making; `from` 0: it is the creator's title. */
+  label(text: string, from: Us, to: Us, style: Partial<TextStyle>): TextClip {
+    const track = roomyTextTrack(this.p, from, to)
+    const clip = insertTextClip(this.p, {
+      at: from,
+      duration: to - from,
+      text,
+      style,
+      ...(track ? { trackId: track } : {}),
+    })
+    clip.name = `${PREFIX}${TYPE}`
+    clip.origin = clone(this.#origin ?? this.run.origin)
+    return clip
+  }
+
   /** Whose words the title is. */
   #origin: Origin | undefined
 
@@ -436,7 +456,12 @@ class Stage {
       align === 'left' ? spot.x + b.width / 2 : align === 'right' ? spot.x - b.width / 2 : spot.x
     const edge = spot.edge ?? 'top'
     const y =
-      edge === 'top' ? spot.y + b.height / 2 : edge === 'bottom' ? spot.y - b.height / 2 : spot.y
+      edge === 'top'
+        ? spot.y + b.height / 2
+        : edge === 'bottom'
+          ? spot.y - b.height / 2
+          : // However tall it is, it stays clear of what the apps lay over a reel.
+            clamp(spot.y, Math.min(960, 240 + b.height / 2), Math.max(960, 1680 - b.height / 2))
     const track = roomyTextTrack(this.p, from, to)
     const clip = insertTextClip(this.p, {
       at: from,
@@ -1232,6 +1257,7 @@ const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
   colours: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
   closer: { fontFamily: 'Bebas Neue', uppercase: true },
   match: { fontFamily: 'Bebas Neue', uppercase: true },
+  collage: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
   pulse: { fontFamily: 'Anton', uppercase: true },
 }
 
@@ -1388,6 +1414,7 @@ const RUNNING: Readonly<Record<ConceptId, (st: Stage) => void>> = {
   colours: pile,
   closer: pile,
   match: bands,
+  collage: pile,
   pulse: bands,
 }
 
@@ -1397,6 +1424,7 @@ const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => v
   colours,
   closer,
   match: matched,
+  collage: () => undefined,
   pulse,
 }
 
@@ -1408,8 +1436,10 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   const st = new Stage(p, run, !!sign.words)
   const all = mainTrackLayout(p)
   if (st.shots.length !== all.length || all.length < 4) return new Set()
+  // Made of its own pictures, it runs through the whole reel at any pace.
+  if (sign.id === 'collage') collage(st)
   // Without room for it at the opening there is none later either: it would come from nowhere.
-  if (!sign.fast && st.room(st.shots[0]!, 700_000))
+  else if (!sign.fast && st.room(st.shots[0]!, 700_000))
     FORMS[sign.id](
       st,
       sign.turns.flatMap((i) => (i > 0 && i < st.shots.length - 1 ? (st.shots[i] ?? []) : [])),

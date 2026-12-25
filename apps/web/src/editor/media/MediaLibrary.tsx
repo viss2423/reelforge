@@ -1,4 +1,4 @@
-import { isSoundKit, type Asset } from '@reelforge/core'
+import { isMade, type Asset } from '@reelforge/core'
 import {
   CircleAlert,
   CircleCheck,
@@ -69,7 +69,7 @@ export function MediaLibrary({
   )
   const usedSet = useMemo(() => new Set(used), [used])
   const shown = (assets.data ?? []).filter(
-    (a) => !isSoundKit(a) && (filter === 'all' || a.kind === filter),
+    (a) => !isMade(a) && (filter === 'all' || a.kind === filter),
   )
 
   /** Ids picked to be added together, in the order they were tapped; null: a tap adds. */

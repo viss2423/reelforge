@@ -23,6 +23,7 @@ import {
   meetGoal,
   OpError,
   origin,
+  papersOf,
   reelLength,
   scoreReel,
   type AudioClip,
@@ -41,10 +42,12 @@ import {
   musicFor,
   readReel,
   reelOfParts,
+  wantsHandmade,
   type ReelRead,
   type TrendRecipe,
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
+import { sleep } from '@/lib/backoff.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { isVideo, mainMediaClips } from '../../model/draft.ts'
 import {
@@ -166,6 +169,8 @@ export interface AutoEditDeps {
   waitForAsset?: (asset: Asset, signal: AbortSignal) => Promise<Asset>
   /** Has the clearest photos' subjects cut out on the host, for the versions after this one. */
   cutOut?: (projectId: string, photos: readonly Asset[]) => void
+  /** The photos as paper pieces (core reel/paper.ts), for an edit made by hand. */
+  papers?: (assetIds: readonly string[], signal: AbortSignal) => Promise<Asset[]>
   /** The music's waveform peaks (`waveform.json`), for its loudness per beat. */
   waveform?: (
     assetId: string,
@@ -396,6 +401,11 @@ const musicEnergy = async (
   }
 }
 
+/** The paper pieces are made while everything else is; then they are waited for this long. */
+const PAPER_BUDGET_MS = 4000
+/** Asked for by name it is waited for longer: the first cut-outs take the host a while. */
+const PAPER_ASKED_MS = 40_000
+
 /**
  * What the pictures show, together. The host reads them right after the import: when it is
  * still at it the last ones are waited for, a moment only.
@@ -449,6 +459,16 @@ export const planAutoEdit = async (
     return deps.sampleFilmstrips?.(media, signal, partial).catch(() => undefined)
   }
   const reelP = seeReel(ctx.store, media, ctx.signal)
+  const photos = [...new Set(clips.flatMap((c) => (c.type === 'image' ? [c.assetId] : [])))]
+  const papersP: Promise<void> =
+    deps.papers && photos.length >= 3 && !o.templateRef && !o.reference
+      ? deps.papers(photos, ctx.signal).then(
+          (made) => {
+            for (const a of made) if (!assets[a.id]) assets[a.id] = a
+          },
+          () => undefined,
+        )
+      : Promise.resolve()
   const words = [o.words, o.topic].filter(Boolean).join(' ')
   let film = media.length >= 3 && media.length <= 40 ? sample() : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
@@ -894,12 +914,25 @@ export const planAutoEdit = async (
       assets[a.id] = { ...assets[a.id]!, ...(read ? { read } : {}), ...(film ? { film } : {}) }
     }
     const parts = reelOfParts(selected, assets)
+    // What has been made by now, whether or not the rest is.
+    const asked = wantsHandmade(words)
+    if (asked) ctx.report(0.9, 'Cutting out your photos')
+    const budget = asked ? PAPER_ASKED_MS : PAPER_BUDGET_MS
+    await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
+    for (const a of Object.values(ctx.store.getState().assets)) if (a.paper) assets[a.id] = a
+    const pieces = papersOf(assets)
+    const mine = media.flatMap((a) => pieces.get(a.id) ?? [])
+    const paper = {
+      torn: mine.filter((x) => x.torn).length,
+      cut: mine.filter((x) => x.cut).length,
+    }
     if (parts)
       choices = withConcepts(choices, parts.reel, {
         target,
         style: vibe.id,
         seed,
         recent: recentIdeas(),
+        paper,
         ...(words ? { words } : {}),
       })
     if (pictured && choices.concepts) {

@@ -1,3 +1,4 @@
+import { isMade } from '@reelforge/core'
 /** Stickers: trending pack stickers and the user's own images, dropped at the playhead. */
 import { ImagePlus } from 'lucide-react'
 import { useState } from 'react'
@@ -24,7 +25,7 @@ export function StickersPanel() {
   const packs = usePacksData()
   const stickers = catalog(packs, 'stickers')
   const assets = useAssetsMap()
-  const images = Object.values(assets).filter((a) => a.kind === 'image')
+  const images = Object.values(assets).filter((a) => a.kind === 'image' && !isMade(a))
   const [busy, setBusy] = useState(false)
   const upload = async (files: File[]) => {
     const file = files[0]

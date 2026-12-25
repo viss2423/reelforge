@@ -155,7 +155,13 @@ const ON_PICTURE = {
 } as const
 
 /** Layers of a form that runs through the reel: each shot has its own, and does without alone. */
-export const RUNS = { band: 'Band', wall: 'Wall', print: 'Print' } as const
+export const RUNS = {
+  band: 'Band',
+  wall: 'Wall',
+  print: 'Print',
+  sheet: 'Sheet',
+  paper: 'Paper',
+} as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
 
