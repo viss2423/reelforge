@@ -125,13 +125,17 @@ is quick too. Measured on 25 December 2026, 5 or 6 random songs of each source: 
 it plays; the whole song takes 2 to 80 s.
 
 What filling costs, measured on 26 December 2026 on an empty host (20-thread laptop with other work
-running; everything started for it counted, nearly all songs read from the disk instead of the
-network): the first set is 69 songs, 575 MB on disk, and takes 47 minutes of processor time, 41 s for
-each song, most of it for the exact beats. It takes 52 minutes of work at a stretch, in runs of 10
-songs about 2.5 hours. After that 10 songs a day are some 7 minutes a day. Kept low by: one thread
-without busy waiting for the beat model (5 s of processor time for 30 s of music instead of 11), no
-exact beats for songs over 6 minutes, and no light version ahead (9 s each): that is made for the song
-listened to last, or as soon as a song is in a reel. A run stops within 0.1 to 4 s when a job starts.
+running, everything started for it counted, 60 of the 69 songs read from the disk instead of the
+network): the first set is 69 songs and takes 47 minutes of processor time, 41 s for each song, most
+of it for the exact beats, plus some 9 s each for the light version. After that 10 songs a day are
+some 8 minutes a day. The beat model runs on one thread without busy waiting (5 s of processor time
+for 30 s of music instead of 11), and not for songs over 6 minutes. A run stops within 0.1 to 4 s when
+a job starts.
+
+The light version is made ahead because of slow lines. Measured at 2 Mbit/s with three songs of 7.5 to
+13.6 MB, from the tap on Add to the first sound: 1.8 to 4.8 s with it. Without it 9 to 19 s, while it
+is made; the phone waits for it and loads 0.24 MB. Before, the phone loaded the whole original
+meanwhile (4 to 13 MB), and one song in three did not start within two minutes.
 
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with
