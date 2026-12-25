@@ -40,8 +40,16 @@ export interface UploadRecord {
   /** Bitmap of received chunks (bit i of byte i>>3). */
   received: Uint8Array
   deviceId?: string
+  /** For a reel the host makes. */
+  reel?: UploadPlace
   createdAt: string
   updatedAt: string
+}
+
+/** Which clip of which reel a file is, in the order they were picked. */
+export interface UploadPlace {
+  projectId: string
+  slot: number
 }
 
 export interface JobRecord {
@@ -172,8 +180,9 @@ export class SqliteStore implements Store {
         'UPDATE devices SET last_seen_at = ?, last_address = coalesce(?, last_address), client_build = coalesce(?, client_build) WHERE id = ?',
       ),
       insertUpload:
-        p(`INSERT INTO uploads (id, name, mime, size, chunk_size, chunks, received, device_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+        p(`INSERT INTO uploads (id, name, mime, size, chunk_size, chunks, received, device_id, created_at, updated_at, project_id, slot)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      uploadFor: p('UPDATE uploads SET project_id = ?, slot = ? WHERE id = ?'),
       getUpload: p('SELECT * FROM uploads WHERE id = ?'),
       setReceived: p('UPDATE uploads SET received = ?, updated_at = ? WHERE id = ?'),
       deleteUpload: p('DELETE FROM uploads WHERE id = ?'),
@@ -553,12 +562,15 @@ export class SqliteStore implements Store {
       u.deviceId ?? null,
       u.createdAt,
       u.createdAt,
+      u.reel?.projectId ?? null,
+      u.reel?.slot ?? null,
     )
     return { ...u, received, updatedAt: u.createdAt }
   }
 
   #upload(r: Row): UploadRecord {
     const deviceId = str(r.device_id)
+    const projectId = str(r.project_id)
     return {
       id: String(r.id),
       name: String(r.name),
@@ -568,9 +580,15 @@ export class SqliteStore implements Store {
       chunks: Number(r.chunks),
       received: r.received as Uint8Array,
       ...(deviceId ? { deviceId } : {}),
+      ...(projectId ? { reel: { projectId, slot: Number(r.slot) } } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }
+  }
+
+  /** The place in a reel the file is for (a file sent before can be wanted by another one). */
+  setUploadReel(id: string, reel: UploadPlace): void {
+    this.#stmt('uploadFor').run(reel.projectId, reel.slot, id)
   }
 
   getUpload(id: string): UploadRecord | undefined {

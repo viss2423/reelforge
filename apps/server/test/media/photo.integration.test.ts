@@ -6,7 +6,7 @@ import { newId, type Asset } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
 import { run } from '../../src/media/ffmpeg.ts'
-import { photoFile } from '../../src/media/photo.ts'
+import { photoArgs, photoFile } from '../../src/media/photo.ts'
 import { probeFile, writeMediaInfo } from '../../src/media/probe.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { realToolchain, tempDir } from '../helpers.ts'
@@ -145,6 +145,18 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     const file = await photoFile(deps(), await added(f, 'image/jpeg'), 1440)
     expect(path.basename(file)).toMatch(/^photo-/)
     near(await pixels(file, 'crop=2:2:300:300'), [...TONE])
+  })
+
+  // With a thread per core each size kept room for a picture per core: 3.6 GB for one photo.
+  it.each([false, true])('takes the memory of one picture for each size (clear: %s)', (clear) => {
+    const outputs = [3240, 2160, 1440].map((side) => ({ side, file: `${side}` }))
+    const args = photoArgs('in', outputs, { p3: false, clear })
+    let from = 0
+    for (const { file } of outputs) {
+      const its = args.slice(from, args.indexOf(file))
+      expect(its.join(' ')).toContain('-threads 1 -c:v')
+      from = args.indexOf(file) + 1
+    }
   })
 
   it('has the sizes the preview and the export need, and never blows a photo up', async () => {

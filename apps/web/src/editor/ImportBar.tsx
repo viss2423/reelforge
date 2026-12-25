@@ -4,9 +4,12 @@
  */
 import { CircleAlert, RotateCcw, X } from 'lucide-react'
 import { Button } from '@/components/Button.tsx'
+import { toast } from '@/components/Toast.tsx'
 import { FileButton } from '@/components/FileButton.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
+import { goOnWithout, sendMissing } from './panels/ai/autoedit/host.ts'
 import { settleLostClips, useLostClips } from '@/state/imports.ts'
+import { useReel } from '@/state/reels.ts'
 import { useProjectId } from '@/state/selectors.ts'
 import {
   dismissUpload,
@@ -20,26 +23,37 @@ const clips = (n: number): string => (n === 1 ? '1 clip' : `${n} clips`)
 
 /** The reel's own uploads that are not placed yet. */
 const underWay = (t: UploadTask): boolean =>
-  !t.inserted && (t.status === 'queued' || t.status === 'uploading' || t.status === 'done')
+  !t.inserted &&
+  (t.status === 'queued' ||
+    t.status === 'uploading' ||
+    (t.status === 'done' && t.slot === undefined))
+
+const forReel = (t: UploadTask): boolean => t.addToTimeline || t.slot !== undefined
 
 /** True while picked clips are still on their way into the project. */
 export const useImporting = (projectId: string | undefined): boolean =>
-  useUploads((s) =>
-    s.tasks.some((t) => t.addToTimeline && t.projectId === projectId && underWay(t)),
-  )
+  useUploads((s) => s.tasks.some((t) => forReel(t) && t.projectId === projectId && underWay(t)))
 
 export function ImportBar() {
   const projectId = useProjectId()
-  const lost = useLostClips(projectId)
-  const mine = useUploads((s) => s.tasks).filter(
-    (t) => t.addToTimeline && t.projectId === projectId,
-  )
+  const reel = useReel(projectId)
+  const mine = useUploads((s) => s.tasks).filter((t) => forReel(t) && t.projectId === projectId)
+  // Places in a reel of the host that nothing here is sending a file for.
+  const places =
+    reel?.state === 'waiting'
+      ? (reel.clips?.missing ?? []).filter(
+          (slot) => !mine.some((t) => t.slot === slot && t.status !== 'cancelled'),
+        )
+      : []
+  const lost = useLostClips(projectId) + places.length
   const open = mine.filter(underWay)
   const failed = mine.filter((t) => t.status === 'error')
   if (!projectId || (open.length === 0 && failed.length === 0 && lost === 0)) return null
 
   const row =
     'flex min-h-11 shrink-0 items-center gap-2 border-b border-line bg-surface py-1 pr-1.5 pl-4'
+  // (The picture says it for a reel the host makes.)
+  if (open.some((t) => t.slot !== undefined)) return null
   if (open.length > 0) {
     // Everything picked together with what is still on its way.
     const batches = new Set(open.map((t) => t.batchId))
@@ -81,8 +95,14 @@ export function ImportBar() {
           testId="import-again"
           className="h-11 shrink-0 rounded-md bg-accent px-3 text-small font-medium text-accent-fg"
           onFiles={(files) => {
-            enqueueUploads(files, { projectId, addToTimeline: true })
-            settleLostClips(projectId)
+            if (places.length)
+              void sendMissing(projectId, places, files).catch((err: unknown) =>
+                toast.error('Could not add them', err instanceof Error ? err.message : undefined),
+              )
+            else {
+              enqueueUploads(files, { projectId, addToTimeline: true })
+              settleLostClips(projectId)
+            }
             for (const t of again) retryUpload(t.id)
           }}
         >
@@ -107,6 +127,7 @@ export function ImportBar() {
         onClick={() => {
           for (const t of failed) dismissUpload(t.id)
           settleLostClips(projectId)
+          if (reel?.state === 'waiting') goOnWithout(projectId)
         }}
       />
     </div>

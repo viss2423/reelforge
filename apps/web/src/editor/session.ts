@@ -20,6 +20,7 @@ import { qk, useAssets } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { editorStore } from '@/state/editorStore.ts'
 import { resumeImport, watchSaved } from '@/state/imports.ts'
+import { reelOf } from '@/state/reels.ts'
 import {
   createProjectSync,
   idbDraftStore,
@@ -42,6 +43,10 @@ const placedAssets = (project: Project | null): Set<string> =>
  * the project). Resolves immediately when nothing is pending or no editor is open.
  */
 export const flushProject = (): Promise<void> => current?.flush() ?? Promise.resolve()
+
+/** Asks the host for the newest version of the open project. */
+export const refreshProject = (): Promise<void> =>
+  current?.refresh().catch(() => undefined) ?? Promise.resolve()
 
 /** True while local edits have not reached the host yet. */
 export const hasPendingChanges = (): boolean => current?.pending ?? false
@@ -142,7 +147,12 @@ export const useProjectSession = (projectId: string): SessionState => {
           return false
         },
       )
-    else void writeCopy(loaded)
+    else {
+      void writeCopy(loaded)
+      // Opened as it was created here: with photos it knows, the host may have finished the reel
+      // before this listened to it.
+      if (reelOf(projectId)) void sync.refresh().catch(() => undefined)
+    }
     // With the unsaved edits back, clips of an import that was cut short go in as well. A copy
     // may lack clips the host has already placed: they are only looked for once it is compared.
     const resume = () => {

@@ -75,11 +75,19 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     }
   }
 
+  /** With how far the host is with the ones it makes. */
+  const withReels = <P extends { id: string }>(list: P[]) => {
+    const made = deps.reels?.statuses()
+    return list.map((p) => (made?.has(p.id) ? { ...p, reel: made.get(p.id) } : p))
+  }
+
   app.get('/api/projects', async () =>
-    store.listProjects().map((p) => {
-      const at = coverAt(p.id)
-      return at === undefined ? p : { ...p, coverAt: at }
-    }),
+    withReels(
+      store.listProjects().map((p) => {
+        const at = coverAt(p.id)
+        return at === undefined ? p : { ...p, coverAt: at }
+      }),
+    ),
   )
 
   // The rendered cover (job `cover`): full 1080×1920 or the 360-px grid thumbnail.
@@ -185,6 +193,7 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         ? [...store.assetUsage()].filter(([, users]) => users.length === 1 && users[0]?.id === id)
         : []
     store.deleteProject(id)
+    deps.reels?.forget(id)
     const cleanup = queue
       .cancelWhereSettled((job) => job.projectId === id)
       .then(async () => {
