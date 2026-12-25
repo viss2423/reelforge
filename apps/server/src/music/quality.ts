@@ -9,8 +9,6 @@ import { runChecked } from '../ai/proc.ts'
 export interface SongSound {
   /** Integrated loudness (LUFS, EBU R128). */
   lufs: number
-  /** True peak (dBTP). */
-  peak: number
   /** Share of the song below -50 dB. */
   silence: number
   /** Difference between left and right (dB). */
@@ -34,7 +32,6 @@ export const parseSound = (log: string): SongSound => {
   )
   return {
     lufs: last(/I:\s+(-?[\d.]+|-inf) LUFS/g, log),
-    peak: last(/Peak:\s+(-?[\d.]+|-inf) dBFS/g, log),
     silence: length > 0 ? Math.min(1, quiet / length) : 1,
     lopsided: sides.length >= 2 ? Math.abs(sides[0]! - sides[1]!) : 0,
     seconds: length,
@@ -63,7 +60,8 @@ export const measureSound = async (
       '-map',
       '0:a:0',
       '-af',
-      'ebur128=peak=true:framelog=quiet,silencedetect=n=-50dB:d=1,astats=measure_perchannel=RMS_level:measure_overall=none',
+      // Left against right needs no fine detail: a sixth of the samples, at a sixth of the work.
+      'ebur128=framelog=quiet,silencedetect=n=-50dB:d=1,aresample=8000:filter_size=8,asetnsamples=8000,astats=measure_perchannel=RMS_level:measure_overall=none',
       '-f',
       'null',
       '-',

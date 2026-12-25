@@ -124,9 +124,15 @@ is quick too. Measured on 25 December 2026, 5 or 6 random songs of each source: 
 2.1 s (Commons, Open Audio), 3.0 s (Audius), 3.1 s (Incompetech), 4.7 to 6.1 s (Internet Archive) until
 it plays; the whole song takes 2 to 80 s.
 
+What filling costs, measured on 25 December 2026 (20-thread laptop with other work running): 8.5 MB
+download and 12 MB on disk per song, some 25 s of processor time (three quarters of it the light
+version), 30 to 45 s from start to end. All 404 songs: 3.4 GB downloaded once, about 5 GB on disk, 3
+hours of processor time spread over 6 hours or more; afterwards at most 25 new songs a day. It never
+holds up the server for longer than 33 ms, and stops within 0.1 to 4 s when a job starts.
+
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with
-what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 5 GiB
+what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 8 GiB
 (`REELFORGE_MUSIC_CACHE`), least-recently-used songs are removed first; a song in a reel is a copy of
 its own and stays.
 
@@ -244,7 +250,7 @@ the last run are in the PR description / result JSON.
 | Variable                      | Default | Meaning                            |
 | ----------------------------- | ------- | ---------------------------------- |
 | `REELFORGE_MUSIC_ONLINE`      | on      | search the online catalogues       |
-| `REELFORGE_MUSIC_CACHE`       | 5gb     | disk space for songs kept ready    |
+| `REELFORGE_MUSIC_CACHE`       | 8gb     | disk space for songs kept ready    |
 | `REELFORGE_JAMENDO_CLIENT_ID` | unset   | enables the Jamendo source         |
 | `TRENDS_SOUND_PREVIEW`        | off     | synced Deezer previews (see above) |
 

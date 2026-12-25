@@ -264,6 +264,8 @@ export const makeAudioProxy = async (o: {
   input: string
   output: string
   signal?: AbortSignal
+  /** Made ahead: gives way to everything else on the host. */
+  lowPriority?: boolean
 }): Promise<void> => {
   const part = `${o.output}.part`
   try {
@@ -296,7 +298,11 @@ export const makeAudioProxy = async (o: {
         'mp4',
         part,
       ],
-      { ...(o.signal ? { signal: o.signal } : {}), timeoutMs: 120_000 },
+      {
+        ...(o.signal ? { signal: o.signal } : {}),
+        ...(o.lowPriority ? { lowPriority: true } : {}),
+        timeoutMs: 120_000,
+      },
     )
     await rename(part, o.output)
   } catch (err) {

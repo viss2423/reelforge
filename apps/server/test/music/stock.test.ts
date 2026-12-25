@@ -74,7 +74,11 @@ describe('shelves', () => {
       false,
     )
     expect(holds(shelf('slow'), t({ tags: ['downtempo'], bpm: 140 }))).toBe(false)
-    expect(holds(shelf('sad'), t({ tags: ['sad'], energy: 0.9 }))).toBe(false)
+    // A quiet song mastered loudly is still sad; a club track its uploader calls sad is not.
+    expect(holds(shelf('sad'), t({ tags: ['sad'], energy: 0.8 }))).toBe(true)
+    expect(wants(shelf('sad'), t({ tags: ['sad', 'house'] }))).toBe(false)
+    expect(wants(shelf('cinematic'), t({ tags: ['cinematic', 'rock'] }))).toBe(false)
+    expect(holds(shelf('chill'), t({ tags: ['lofi', 'chill'], energy: 0.97 }))).toBe(true)
     // A raga is long; a reel uses half a minute of it.
     expect(holds(shelf('indian'), t({ tags: ['raga'], duration: 800_000_000 }))).toBe(true)
   })
@@ -149,6 +153,34 @@ describe('filling the shelves', () => {
       busy = false
       await h.svc.stock(undefined, 500)
       expect([...h.here.keys()].toSorted()).toEqual(['fake:happy-1', 'fake:happy-2'])
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
+  it('drops the song it is fetching as soon as a reel is made, and goes on later', async () => {
+    let busy = false
+    const h = host(many('happy', 6), () => ({}), { busy: () => busy })
+    try {
+      let stopped = 0
+      const quick = h.fetched.getMockImplementation()!
+      h.fetched.mockImplementation((id, signal) =>
+        h.here.size < 2
+          ? quick(id, signal)
+          : new Promise((_, no) => {
+              busy = true
+              signal!.addEventListener('abort', () => {
+                stopped++
+                no(signal!.reason as Error)
+              })
+            }),
+      )
+      expect(await h.svc.stock(undefined, 500)).toBe(2)
+      expect(stopped).toBe(1)
+      busy = false
+      h.fetched.mockImplementation(quick)
+      await h.svc.stock(undefined, 500)
+      expect(h.here.size).toBe(6)
     } finally {
       h.tmp.cleanup()
     }

@@ -29,23 +29,39 @@ export interface Shelf {
 }
 
 const CALM = ['ambient', 'piano', 'classical', 'sad', 'chill', 'relaxing']
+/**
+ * Uploaders label club music "sad" and rock "cinematic", and mastering makes a lullaby as loud
+ * as a dance track. For moods the style decides, then, not the measured energy.
+ */
+const CLUB = [
+  'house', 'techno', 'trance', 'edm', 'club', 'dance', 'dubstep', 'dnb', 'jungle', 'hardstyle',
+  'electro', 'rave', 'futurebass', 'metal', 'punk', 'hardcore',
+] // prettier-ignore
+const BAND = [
+  'rock', 'rap', 'hiphop', 'trap', 'pop', 'reggae', 'lofi', 'chiptune', '8bit', 'synthpop',
+] // prettier-ignore
 
 export const SHELVES: readonly Shelf[] = [
   // What people say a reel should feel like.
-  { id: 'happy', songs: 20, words: ['upbeat', 'happy', 'positive', 'fun'], bpm: [85, 180], energy: [0.45, 1], beat: 0.4 }, // prettier-ignore
+  { id: 'happy', songs: 20, words: ['upbeat', 'happy', 'positive', 'fun'], not: ['sad', 'dark'], bpm: [85, 180], energy: [0.45, 1], beat: 0.4 }, // prettier-ignore
   { id: 'party', songs: 20, words: ['dance', 'house', 'club', 'disco', 'edm', 'party', 'techhouse'], bpm: [98, 150], energy: [0.55, 1], beat: 0.6 }, // prettier-ignore
   { id: 'energetic', songs: 20, words: ['energetic', 'energy', 'workout', 'powerful'], not: CALM, bpm: [95, 185], energy: [0.6, 1], beat: 0.45 }, // prettier-ignore
   { id: 'fast', songs: 14, words: ['dnb', 'jungle', 'techno', 'trance', 'dubstep', 'breakbeat', 'punk', 'electro'], bpm: [128, 200], beat: 0.4 }, // prettier-ignore
   { id: 'slow', songs: 14, words: ['downtempo', 'triphop', 'soul', 'rnb', 'dub', 'blues', 'ballad'], bpm: [50, 98] }, // prettier-ignore
-  { id: 'chill', songs: 18, words: ['chill', 'relaxing', 'calm', 'lounge', 'chillwave'], energy: [0, 0.75] }, // prettier-ignore
-  { id: 'sad', songs: 18, words: ['sad', 'emotional', 'melancholic', 'nostalgic'], energy: [0, 0.65] }, // prettier-ignore
-  { id: 'romantic', songs: 16, words: ['romantic', 'love', 'tender', 'intimate'], energy: [0, 0.7] }, // prettier-ignore
-  { id: 'cinematic', songs: 20, words: ['cinematic', 'epic', 'orchestral', 'trailer', 'film'] },
-  { id: 'inspiring', songs: 14, words: ['inspiring', 'inspirational', 'uplifting', 'motivational', 'hopeful'] }, // prettier-ignore
-  { id: 'dark', songs: 12, words: ['dark', 'suspense', 'tension', 'mysterious'] },
+  { id: 'chill', songs: 18, words: ['chill', 'relaxing', 'calm', 'lounge', 'chillwave'], not: [...CLUB, 'energetic'] }, // prettier-ignore
+  { id: 'sad', songs: 18, words: ['sad', 'emotional', 'melancholic', 'nostalgic'], not: [...CLUB, 'chiptune', 'upbeat', 'energetic'], energy: [0, 0.9] }, // prettier-ignore
+  { id: 'romantic', songs: 16, words: ['romantic', 'love', 'tender', 'intimate'], not: [...CLUB, 'chiptune', 'energetic'], energy: [0, 0.9] }, // prettier-ignore
+  { id: 'cinematic', songs: 20, words: ['cinematic', 'epic', 'orchestral', 'trailer', 'film'], not: [...CLUB, ...BAND] }, // prettier-ignore
+  { id: 'inspiring', songs: 14, words: ['inspiring', 'inspirational', 'uplifting', 'motivational', 'hopeful'], not: [...CLUB, 'dark'] }, // prettier-ignore
+  {
+    id: 'dark',
+    songs: 12,
+    words: ['dark', 'suspense', 'tension', 'mysterious'],
+    not: ['metal', 'punk'],
+  },
   { id: 'funny', songs: 10, words: ['funny', 'comedy', 'quirky', 'playful'] },
   // What it is.
-  { id: 'lofi', songs: 18, words: ['lofi', 'chillhop', 'jazzhop', 'hiphopbeats'] },
+  { id: 'lofi', songs: 18, words: ['lofi', 'chillhop', 'jazzhop', 'hiphopbeats'], not: CLUB },
   { id: 'hiphop', songs: 18, words: ['hiphop', 'rap', 'boombap', 'abstracthiphop'], beat: 0.4 },
   { id: 'trap', songs: 14, words: ['trap', 'phonk', 'drill'], beat: 0.35 },
   { id: 'synth', songs: 14, words: ['synthwave', 'synthpop', 'vaporwave', 'retrowave', 'outrun'] },
@@ -53,10 +69,15 @@ export const SHELVES: readonly Shelf[] = [
   { id: 'funk', songs: 12, words: ['funk', 'disco', 'soul', 'nudisco'], beat: 0.4 },
   { id: 'jazz', songs: 12, words: ['jazz', 'nujazz', 'swing', 'bossanova'] },
   { id: 'rock', songs: 14, words: ['rock', 'indierock', 'alternative', 'surf'], beat: 0.3 },
-  { id: 'acoustic', songs: 16, words: ['folk', 'acoustic', 'singersongwriter', 'ukulele'] },
+  {
+    id: 'acoustic',
+    songs: 16,
+    words: ['folk', 'acoustic', 'singersongwriter', 'ukulele'],
+    not: CLUB,
+  },
   { id: 'latin', songs: 14, words: ['latin', 'cumbia', 'reggaeton', 'salsa', 'reggae', 'dancehall', 'afro', 'afrobeat', 'tropical'] }, // prettier-ignore
   { id: 'indian', songs: 40, words: ['indian', 'raga', 'rabindra', 'carnatic', 'dhol', 'sitar', 'tabla', 'punjabi', 'hindi', 'bollywood', 'tamil'], perArtist: 14 }, // prettier-ignore
-  { id: 'piano', songs: 12, words: ['piano', 'contemporaryclassical'] },
+  { id: 'piano', songs: 12, words: ['piano', 'contemporaryclassical'], not: [...CLUB, 'indian'] },
   { id: 'games', songs: 8, words: ['chiptune', '8bit'] },
 ]
 
