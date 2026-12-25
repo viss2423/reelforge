@@ -147,6 +147,8 @@ export interface AutoEditOptions {
   packs?: Packs
   /** Do not wait for the hook text: `AutoEditResult.words` has the variants with it later. */
   wordsLater?: boolean
+  /** A look was asked for by name: the style may then change the colours of the pictures. */
+  look?: boolean
   /** Ideas this reel has had, newest first: it gets another one. */
   had?: readonly string[]
   /** Creative seed (default: from the project id, so a re-run gives the same edit). */
@@ -276,6 +278,8 @@ export const fallbackHookText = (
 }
 
 export interface PlanInput {
+  /** The style's colours were asked for. */
+  look?: boolean
   moments: readonly HighlightMoment[]
   style: AutoStyle
   vibe: ReturnType<typeof vibeById>
@@ -330,7 +334,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     ...(m.score !== undefined ? { score: m.score } : {}),
     ...(m.focus ? { focus: m.focus } : {}),
   })),
-  ...(i.style.filter ? { filter: i.style.filter } : {}),
+  ...(i.look ? { look: true, ...(i.style.filter ? { filter: i.style.filter } : {}) } : {}),
   // Talking footage keeps hard cuts: transitions over speech feel like mistakes.
   ...(i.style.transition && !i.hasSpeech
     ? { transition: { ...i.style.transition, every: 1 } }
@@ -1019,6 +1023,7 @@ export const planAutoEdit = async (
           duration: v.duration,
           plan: buildPlan({
             moments: v.moments,
+            ...(o.look ? { look: true } : {}),
             style,
             vibe,
             transcripts,

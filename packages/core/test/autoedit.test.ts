@@ -126,6 +126,7 @@ describe('assembleAutoEdit', () => {
           start: i * SEC,
           end: (i + 1.5) * SEC,
         })),
+        look: true,
         filter: { ref: 'pack/warm', intensity: 0.8 },
         transition: { type: 'fade', duration: 300_000 },
       },
@@ -135,6 +136,40 @@ describe('assembleAutoEdit', () => {
     expect(clips.every((c) => c.filter?.ref === 'pack/warm')).toBe(true)
     expect(clips.map((c) => c.transitionIn?.type ?? null)).toEqual([null, null, 'fade', 'fade'])
     expect(validateProject(p, assets)).toEqual([])
+  })
+
+  it('leaves the colours as they were taken unless a look was asked for', () => {
+    const { p, assets, a, b } = setup()
+    const plan = (look?: boolean): AutoEditPlan => ({
+      moments: [a, b].map((assetId, i) => ({
+        assetId,
+        start: i * SEC,
+        end: (i + 2) * SEC,
+        direction: { grade: { contrast: 9 } },
+      })),
+      filter: { ref: 'pack/film', intensity: 0.8 },
+      creative: { style: 'retro', seed: 3 },
+      ...(look ? { look } : {}),
+    })
+    const plain = mains(projectWithMain([SEC]).p)[0]!.adjustments
+    const run = (look?: boolean) => {
+      assembleAutoEdit(p, plan(look), assets)
+      return mains(p).map((c) => [c.filter?.ref, c.adjustments] as const)
+    }
+    for (const [filter, colours] of run()) {
+      expect(filter).toBeUndefined()
+      expect(colours).toEqual(plain)
+    }
+    const graded = run(true)
+    expect(graded.every(([f, c]) => f === 'pack/film' && c.contrast !== 0)).toBe(true)
+    // An edit of before, which did this unasked, is cleaned by the next one.
+    for (const [filter, colours] of run()) {
+      expect(filter).toBeUndefined()
+      expect(colours).toEqual(plain)
+    }
+    // A filter the creator put on is theirs.
+    for (const c of mains(p)) c.filter = { ref: 'pack/mine', intensity: 0.5 }
+    expect(run().every(([f]) => f === 'pack/mine')).toBe(true)
   })
 
   it('inserts music at 0, syncs cuts to its beats, trims and fades it', () => {

@@ -8,8 +8,13 @@ import type { ByteSource } from './media/byteSource.ts'
 export interface PreviewEngineOptions {
   mediaUrl(assetId: string, variant: 'proxy' | 'original'): string
   /**
-   * Host JPEG (`/api/assets/:id/poster.jpg`) for HEIF photos, large JPEGs on touch
-   * devices and videos whose editing proxy is still being made.
+   * A photo from the host in sRGB, upright, its long side at most `side` px. Without it the
+   * original is shown.
+   */
+  photoUrl?: ((assetId: string, side: 1440 | 2160) => string) | undefined
+  /**
+   * Host JPEG (`/api/assets/:id/poster.jpg`) for videos whose editing proxy is still being made
+   * and, for a moment, for the first picture of a reel just opened.
    */
   posterUrl?: ((assetId: string) => string) | undefined
   /**

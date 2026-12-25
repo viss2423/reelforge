@@ -1618,6 +1618,7 @@ const autoRecipe = async (
       ...(more ? { had, seed: had.length + 1 } : {}),
       target: seconds,
       vibe: i.style ?? 'natural',
+      ...(i.style ? { look: true } : {}),
       words: request,
       language: spokenLanguage(p),
       llm: o.llm,

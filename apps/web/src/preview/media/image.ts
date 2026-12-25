@@ -2,18 +2,14 @@
  * Still images and stickers. Bitmaps are decoded off the main thread by
  * `createImageBitmap` (EXIF orientation applied, straight alpha, no colour conversion so the
  * pixels match what FFmpeg reads), downscaled to {@link MAX_IMAGE_SIDE} so a 48 MP phone photo
- * never costs 190 MB of GPU memory, and shared between clips through an LRU keyed by URL.
- * A phone keeps less of each: with 2304 px (16 MB) a reel of twenty photos did not fit in the
- * cache, and every photo was decoded again each time it came round.
+ * never costs 190 MB of GPU memory, and shared between clips through an LRU keyed by URL. The
+ * host sends photos no larger than needed (engine `#photoOf`), so this limit is for the rest.
  */
 import { LruCache } from '../lru.ts'
 import type { FrameHandle, PixelSource, SourceInfo } from './source.ts'
 
 /** Longest side kept for stills: the canvas is 1080×1920, autoMotion zooms ≤ 1.15×. */
 export const MAX_IMAGE_SIDE = 2304
-
-/** On phones, whose preview is drawn some 600 to 1080 px wide: 5 MB for a 4:3 photo. */
-export const TOUCH_IMAGE_SIDE = 1280
 
 type Size = { width: number; height: number }
 
