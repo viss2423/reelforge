@@ -794,7 +794,13 @@ export const planAutoEdit = async (
         moments: distinctSources(clips).map((c, i) => ({
           assetId: c.assetId,
           start: 0,
-          end: 2 * SEC,
+          // (Videos: when their moments could not be chosen.)
+          end: Math.max(
+            2 * SEC,
+            assets[c.assetId]?.kind === 'video'
+              ? Math.min(assets[c.assetId]!.duration ?? 0, Math.ceil(target / clips.length))
+              : 0,
+          ),
           role: i === 0 ? 'hook' : 'value',
           reason: '',
         })),
@@ -824,7 +830,13 @@ export const planAutoEdit = async (
     )
     return readHighlights(hl!.result)
   }
-  const highlights = videoAssets.length ? await rank() : inOrder()
+  const highlights = videoAssets.length
+    ? await rank().catch((err: unknown) => {
+        if (ctx.signal.aborted) throw err
+        notes.push('moments not chosen')
+        return inOrder()
+      })
+    : inOrder()
   const visualOnly = !Object.values(transcripts).some((words) => words.some((w) => !w.filler))
   // Wait for the ranker before requesting a strip from one or two cameras.
   // Most short inputs don't yield three windows, and fresh thumbnails can

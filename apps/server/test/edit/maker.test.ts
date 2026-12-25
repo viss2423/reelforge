@@ -210,6 +210,130 @@ it('gets the cut-outs ready while the photos are still being sent', async () => 
   await until(p.id, 'ready')
 })
 
+/** A film of 20 s, as large as a phone makes them; its light copy is still being made. */
+const film = (o: Partial<Asset> = {}): Asset => ({
+  id: 'film',
+  kind: 'video',
+  name: 'film.mp4',
+  size: 1,
+  mime: 'video/mp4',
+  createdAt: '2026-01-01T00:00:00Z',
+  duration: 20_000_000,
+  width: 2160,
+  height: 3840,
+  fps: 60,
+  hasAudio: false,
+  hasVideo: true,
+  proxy: 'pending',
+  thumbnails: 'ready',
+  waveform: 'not-needed',
+  ...o,
+})
+
+const highlights: JobDefinition = {
+  kind: 'highlights',
+  resource: 'cpu',
+  defaultPriority: 0,
+  handler: () =>
+    Promise.resolve({
+      ranker: 'heuristic',
+      variants: [
+        {
+          id: 'best',
+          label: 'Best',
+          duration: 5_000_000,
+          moments: [
+            { assetId: 'film', start: 8_000_000, end: 13_000_000, role: 'hook', reason: '' },
+          ],
+        },
+      ],
+    }),
+}
+
+it('looks for the cuts of a video in its light copy, before the edit and once', async () => {
+  let lighten = () => {}
+  const asked: unknown[] = []
+  await host({
+    definitions: [
+      highlights,
+      {
+        kind: 'proxy',
+        resource: 'gpu-proxy',
+        defaultPriority: 0,
+        handler: async (ctx) => {
+          await new Promise<void>((r) => (lighten = r))
+          ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { proxy: 'ready' }) })
+        },
+      },
+      {
+        kind: 'scenes',
+        resource: 'cpu',
+        defaultPriority: 0,
+        handler: (ctx) => {
+          asked.push([ctx.store.getAsset('film')!.proxy, ctx.payload])
+          const asset = ctx.store.patchAsset('film', { scenes: [8_000_000] })
+          ctx.emit({ type: 'asset', asset })
+          return Promise.resolve({ scenes: [8_000_000] })
+        },
+      },
+    ],
+  })
+  h.store.putAsset(film())
+  h.queue.enqueue('proxy', { assetId: 'film' }, { assetId: 'film' })
+  const p = newReel()
+  await make(p.id, [{ assetId: 'film' }])
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips'))
+  await new Promise((r) => setTimeout(r, 200))
+  expect(asked).toEqual([])
+  expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
+  lighten()
+  await until(p.id, 'ready')
+  expect(asked).toEqual([['ready', { assetId: 'film', quick: true }]])
+})
+
+it('a video whose cuts and best moments cannot be found still becomes a reel, as long as asked', async () => {
+  await host({
+    definitions: [
+      {
+        kind: 'scenes',
+        resource: 'cpu',
+        defaultPriority: 0,
+        handler: () => Promise.reject(new Error('no frames')),
+      },
+      { ...highlights, handler: () => Promise.reject(new Error('no moments')) },
+    ],
+  })
+  h.store.putAsset(film({ proxy: 'ready' }))
+  const p = newReel()
+  await make(p.id, [{ assetId: 'film' }])
+  await until(p.id, 'ready')
+  expect(reelLength(h.store.getProject(p.id)!)).toBe(5_000_000)
+})
+
+it('the time left counts how large a video is, and the search for its cuts', async () => {
+  const never = (kind: 'proxy' | 'scenes') => ({
+    kind,
+    resource: 'gpu-proxy' as const,
+    defaultPriority: 0,
+    handler: () => new Promise<void>(() => undefined),
+  })
+  const told = async (o: Partial<Asset>, options: object = {}) => {
+    await host({ definitions: [never('proxy'), never('scenes')] })
+    h.store.putAsset(film(o))
+    h.queue.enqueue('proxy', { assetId: 'film' }, { assetId: 'film' })
+    const p = newReel()
+    await make(p.id, [{ assetId: 'film' }], options)
+    await vi.waitFor(() => expect(h.reels!.status(p.id)?.eta).toBeGreaterThan(0))
+    const { eta } = h.reels!.status(p.id)!
+    await h.cleanup()
+    return eta!
+  }
+  const large = await told({})
+  expect(large).toBeGreaterThan((await told({ width: 1080, height: 1920, fps: 30 })) + 5)
+  expect(large).toBeGreaterThan(await told({}, { by: 'pro' }))
+  await host()
+})
+
 it('the time left counts the model that has to be loaded first', async () => {
   const told = async (warm: () => Promise<void>) => {
     await host({ maker: { warm } })

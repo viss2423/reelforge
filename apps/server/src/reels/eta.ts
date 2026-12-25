@@ -16,6 +16,10 @@ const FIRST: Readonly<Record<string, Line>> = {
   matte: [2500, 6000],
   warm: [8000, 0],
   proxy: [1500, 150],
+  // Videos: a second of 1080p at 30 frames counts as one, whatever is larger as more.
+  'thumbnails:video': [1500, 40],
+  'proxy:video': [1500, 80],
+  scenes: [1500, 100],
   waveform: [500, 5],
   // A song: only its sound is made lighter.
   'proxy:audio': [1500, 20],

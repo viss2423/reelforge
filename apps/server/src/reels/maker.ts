@@ -152,6 +152,8 @@ const NEEDS: ReadonlySet<JobKind> = new Set([
   'beats',
   'denoise',
 ])
+/** What the time left is made of. */
+const COUNTED: ReadonlySet<JobKind> = new Set([...NEEDS, 'scenes'])
 const CLASS: Partial<Record<JobKind, ResourceClass>> = {
   probe: 'io',
   proxy: 'gpu-proxy',
@@ -160,9 +162,17 @@ const CLASS: Partial<Record<JobKind, ResourceClass>> = {
 
 /** What a job's time is remembered as: songs are not videos. */
 const timed = (kind: JobKind, a: Asset | undefined): string =>
-  a?.kind === 'audio' && (kind === 'proxy' || kind === 'thumbnails') ? `${kind}:audio` : kind
-const seconds = (a: Asset | undefined): number =>
-  a && a.kind !== 'image' ? (a.duration ?? 0) / 1_000_000 : 0
+  (kind === 'proxy' || kind === 'thumbnails') && a && a.kind !== 'image'
+    ? `${kind}:${a.kind}`
+    : kind
+/** Seconds of it; of 1080p at 30 frames where every picture is read as it was filmed. */
+const sizeFor = (kind: JobKind, a: Asset | undefined): number => {
+  if (!a || a.kind === 'image') return 0
+  const s = (a.duration ?? 0) / 1_000_000
+  if (a.kind !== 'video' || (kind !== 'proxy' && kind !== 'thumbnails')) return s
+  const { width = 1080, height = 1920, fps = 30 } = a
+  return s * Math.max(0.25, (width * height * fps) / (1080 * 1920 * 30))
+}
 
 const isFinal = (j: Job): boolean =>
   j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
@@ -194,6 +204,8 @@ export class ReelMaker {
   readonly timings: Timings
   /** Lets the host's own requests through the door. */
   readonly token = randomBytes(32).toString('hex')
+  /** Videos whose cuts were asked for: once, even when they cannot be found. */
+  readonly #scanned = new Set<string>()
   readonly #live = new Map<string, Live>()
   readonly #said = new Map<string, string>()
   readonly #listeners = new Set<(s: ReelStatus) => void>()
@@ -551,6 +563,9 @@ export class ReelMaker {
 
   #hear(e: ServerEvent): void {
     if (e.type === 'asset') {
+      if (e.asset.kind === 'video')
+        for (const run of this.#all(true))
+          if (run.slots.some((s) => s.assetId === e.asset.id)) this.#scan(run)
       if (!e.asset.width && !e.asset.duration && e.asset.thumbnails !== 'failed') return
       for (const run of this.#all(true))
         if (run.slots.some((s) => s.assetId === e.asset.id && !s.clipId && !s.out)) {
@@ -559,7 +574,7 @@ export class ReelMaker {
         }
     } else if (e.type === 'job' && isFinal(e.job)) {
       if (e.job.kind === 'autoedit') return this.#jobEnded(e.job)
-      if (e.job.assetId && NEEDS.has(e.job.kind))
+      if (e.job.assetId && COUNTED.has(e.job.kind))
         this.#learn(e.job, this.#d.store.getAsset(e.job.assetId))
     }
   }
@@ -610,7 +625,7 @@ export class ReelMaker {
   /** Only from what the creator sent: the cut-outs an edit makes are small and quick. */
   #learn(job: Job, asset: Asset | undefined): void {
     if (!asset || asset.id.startsWith('paper-')) return
-    this.timings.learn(job, seconds(asset), timed(job.kind, asset))
+    this.timings.learn(job, sizeFor(job.kind, asset), timed(job.kind, asset))
   }
 
   #tick(): void {
@@ -635,13 +650,13 @@ export class ReelMaker {
   /** Milliseconds, from what is queued now and what such an edit took before. */
   #left(run: Run, live: Live): number {
     const { store, paths } = this.#d
-    const jobs = this.#jobsOf(run, NEEDS)
+    const jobs = this.#jobsOf(run, COUNTED)
     const byClass = new Map<ResourceClass, number>()
     const pace = this.timings.pace()
     const add = (kind: JobKind, asset: Asset | undefined, done = 0) => {
       const c = CLASS[kind] ?? 'cpu'
       const ms =
-        (pace * this.timings.left(timed(kind, asset), seconds(asset), done / pace)) /
+        (pace * this.timings.left(timed(kind, asset), sizeFor(kind, asset), done / pace)) /
         DEFAULT_CONCURRENCY[c]
       byClass.set(c, (byClass.get(c) ?? 0) + ms)
     }
@@ -656,7 +671,7 @@ export class ReelMaker {
       .listJobs({ active: true })
       .filter(
         (j) =>
-          !mine.has(j.id) && NEEDS.has(j.kind) && j.createdAt < (newest.get(CLASS[j.kind]) ?? ''),
+          !mine.has(j.id) && COUNTED.has(j.kind) && j.createdAt < (newest.get(CLASS[j.kind]) ?? ''),
       )
     for (const j of [...jobs, ...ahead])
       add(
@@ -678,6 +693,19 @@ export class ReelMaker {
           if (cutsAnything(paths)) add('matte', a)
         }
       }
+    // Where the cuts of a video are is looked for in its light copy, before the edit.
+    const [scan, scans] =
+      live.phase === 'look' && run.options.by !== 'pro'
+        ? this.#videos(run)
+            .filter((a) => a.scenes === undefined && !has.has(`scenes:${a.id}`))
+            .reduce(
+              ([ms, n], a) => [
+                ms + pace * this.timings.expect('scenes', sizeFor('scenes', a)),
+                n + 1,
+              ],
+              [0, 0],
+            )
+        : [0, 0]
     // No cut-out starts before its model is loaded.
     if (this.#warming !== undefined && byClass.has('ai'))
       byClass.set(
@@ -692,7 +720,8 @@ export class ReelMaker {
       ...['cpu', 'ai', 'io'].map((c) => byClass.get(c as ResourceClass) ?? 0),
     )
     const beside = byClass.get('gpu-proxy') ?? 0
-    return Math.max(looks + rest, beside)
+    const light = scans ? beside + scan / Math.min(scans, DEFAULT_CONCURRENCY.cpu) : 0
+    return Math.max(looks + rest, light + rest, beside)
   }
 
   /** The cut is planned while the song is fetched: the longer of the two counts. */
@@ -788,6 +817,7 @@ export class ReelMaker {
       enter('look', 'Looking at your clips')
       await this.#quiet(id, LOOKS, signal, cap)
       await this.#cutOuts(ctx, mine())
+      await this.#cuts(mine(), signal, cap)
       const run = mine()
       const slots = run.slots.filter((s) => !s.soundtrack)
       if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
@@ -818,6 +848,34 @@ export class ReelMaker {
     delete run.jobId
     this.#enter(run, 'ready')
     this.#tellDone(run)
+  }
+
+  #videos(run: Run): Asset[] {
+    const { store } = this.#d
+    return run.slots.flatMap((s) => {
+      const a = s.assetId && !s.out ? store.getAsset(s.assetId) : undefined
+      return a?.kind === 'video' ? [a] : []
+    })
+  }
+
+  /** The cuts in a video, as soon as there is a light copy to look for them in. */
+  #scan(run: Run): void {
+    if (run.options.by === 'pro' || run.edited || run.state === 'cancelled') return
+    for (const a of this.#videos(run)) {
+      if (a.proxy === 'pending' || a.scenes !== undefined || this.#scanned.has(a.id)) continue
+      this.#scanned.add(a.id)
+      this.#d
+        .queue()
+        .enqueue('scenes', { assetId: a.id, quick: true }, { assetId: a.id, priority: 12 })
+    }
+  }
+
+  /** Before the edit, which would otherwise look for them itself, in the large file. */
+  async #cuts(run: Run, signal: AbortSignal, cap: number): Promise<void> {
+    if (run.options.by === 'pro' || !this.#videos(run).some((a) => a.scenes === undefined)) return
+    await this.#quiet(run.projectId, new Set(['proxy']), signal, cap)
+    this.#scan(run)
+    await this.#quiet(run.projectId, new Set(['scenes']), signal, cap)
   }
 
   /** The clearest photos cut out before the edit, which can then use them. */
