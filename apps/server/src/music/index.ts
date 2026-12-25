@@ -502,6 +502,7 @@ export class MusicService {
         this.#log?.warn({ err }, 'could not save music refresh times'),
       )
     }
+    await this.#lightenStock(signal)
     await this.#refineStock(signal)
     return added
   }
@@ -515,6 +516,19 @@ export class MusicService {
       if (!t.analyzed || (await this.library.refined(t.id))) continue
       await this.library.refine(t.id, signal)
       left--
+    }
+  }
+
+  /** Light versions for the preview of the songs on the host, as long as nothing else runs. */
+  async #lightenStock(signal?: AbortSignal): Promise<void> {
+    for (const t of await this.library.toWire(await this.library.searchCached([]))) {
+      if (this.#busy()) return
+      signal?.throwIfAborted()
+      if (!t.analyzed || this.library.light(t.id)) continue
+      await this.library.makeLight(t.id, signal).catch((err: unknown) => {
+        signal?.throwIfAborted()
+        this.#log?.warn({ err, track: t.id }, 'no light version of this song')
+      })
     }
   }
 
@@ -575,6 +589,14 @@ export class MusicService {
     opts.signal?.throwIfAborted()
     await mkdir(assetDir(ctx.paths, asset.id), { recursive: true })
     await copyFile(file, assetFile(ctx.paths, asset, 'original'))
+    // With its light version, when there is one (else it follows the probe, and the preview
+    // starts with the original): the reel has its song the moment it is made.
+    const light = this.library.light(trackId)
+    if (light)
+      await copyFile(light, assetFile(ctx.paths, asset, 'proxy')).then(
+        () => void (asset.proxy = 'ready'),
+        (err: unknown) => this.#log?.warn({ err, track: trackId }, 'light song not copied'),
+      )
     ctx.store.putAsset(asset)
     ctx.emit({ type: 'asset', asset })
     ctx.enqueue('probe', { assetId: asset.id }, { assetId: asset.id })
@@ -649,8 +671,9 @@ export const importMusic = (
 /** `music.suggest`: network + one decode per analysed track → the cpu class. */
 export const musicSuggestJob: JobDefinition = {
   kind: 'music.suggest',
-  resource: 'cpu',
-  // Before the thumbnails, like beats: an edit waits for it, and gives up after a few seconds.
+  // Never behind the photos of a fresh import: with those in both cpu places, a reel gave up
+  // on its song before the search had begun.
+  resource: 'io',
   defaultPriority: 12,
   handler: async (ctx) => {
     const result = await suggestMusic(

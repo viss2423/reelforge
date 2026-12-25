@@ -17,11 +17,13 @@ import {
   clipForMoment,
   loadChat,
   resetChatForTests,
+  resumeChat,
   sendChat,
   undoTurn,
   type ChatDeps,
   type ChatHost,
 } from '@/editor/chat/chat.ts'
+import { keepAsk, openAsk } from '@/editor/chat/ask.ts'
 import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
 import { idbClear, idbGet } from '@/lib/idb.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
@@ -55,6 +57,7 @@ let deps: ChatDeps
 let saved: ChatMessage[]
 beforeEach(() => {
   resetChatForTests()
+  localStorage.clear()
   store = richStore()
   const m = memoryHost()
   saved = m.saved
@@ -223,7 +226,7 @@ describe('reel chat', () => {
       deadline.abort(new DOMException('Soundtrack lookup timed out', 'TimeoutError'))
       await pending
       expect(main(store.getState().project)[0]!.adjustments.contrast).toBe(10)
-      expect(last().text).toContain('The music stays')
+      expect(last().text).toContain('No song was added')
       expect(last().undo?.length).toBeGreaterThan(0)
     } finally {
       timeout.mockRestore()
@@ -421,6 +424,120 @@ describe('reel chat', () => {
     expect(last().changes!.join(' ')).toMatch(/Night Drive/)
   })
 
+  describe('a reel without a song', () => {
+    const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
+    const music: MusicPort = {
+      suggest: async () => [{ id: 'jamendo:1', title: 'Night Drive' }],
+      import: async () => ({ asset: song }),
+    }
+    const songs = () =>
+      store
+        .getState()
+        .project!.tracks.filter((t) => t.kind === 'audio')
+        .flatMap((t) => t.clips.map((c) => ('assetId' in c ? c.assetId : '')))
+    beforeEach(() =>
+      store.getState().dispatch('Remove soundtrack', (d) => {
+        d.tracks = d.tracks.filter((t) => t.kind !== 'audio')
+      }),
+    )
+
+    // With the model as well: it answered "I can't, I have no access to your video".
+    it.each(['Where is the music?', 'add music', 'can you add the music yourself', 'no music?'])(
+      '"%s" gives it one',
+      async (ask) => {
+        await sendChat(ask, { llm: true }, { ...deps, music })
+        expect(songs()).toEqual(['lib'])
+        expect(last().undo?.length).toBeGreaterThan(0)
+      },
+    )
+
+    it('"Add yourself pls" after an answer about the song does it', async () => {
+      const at = new Date().toISOString()
+      saved.push(
+        { id: 'm1', role: 'user', text: 'hm', createdAt: at },
+        {
+          id: 'm2',
+          role: 'assistant',
+          text: 'There is no music on this reel yet. You can add a song.',
+          createdAt: at,
+        },
+      )
+      await loadChat(store.getState().project!.id, deps)
+      await sendChat('Add yourself pls', { llm: true }, { ...deps, music })
+      expect(songs()).toEqual(['lib'])
+    })
+
+    it('takes a song the host has when the library is out of reach', async () => {
+      store.getState().upsertAsset(
+        makeAsset({
+          id: 'old',
+          kind: 'audio',
+          hasVideo: false,
+          duration: sec(60),
+          beats: Array.from({ length: 100 }, (_, i) => i * 500_000),
+          music: {
+            trackId: 't:old',
+            source: 'test',
+            title: 'Old one',
+            artist: '',
+            licence: { code: 'cc0', name: 'CC0 1.0', attributionRequired: false },
+          },
+        }),
+      )
+      const away: MusicPort = { ...music, suggest: () => Promise.reject(new Error('offline')) }
+      await sendChat('add music', { llm: false }, { ...deps, music: away })
+      expect(songs()).toEqual(['old'])
+    })
+
+    it('says plainly that there is none when nothing can be found', async () => {
+      await sendChat('add music', { llm: false }, deps)
+      expect(songs()).toEqual([])
+      expect(last().text).toMatch(/no free song could be found/i)
+      expect(last().text).not.toMatch(/music stays/)
+    })
+  })
+
+  describe('left in the middle of a request', () => {
+    const id = () => store.getState().project!.id
+    const reopened = async () => {
+      resetChatForTests()
+      await loadChat(id(), deps)
+    }
+
+    it('is answered when the reel is opened again, once', async () => {
+      const text = 'make it brighter'
+      const user = { id: 'u1', role: 'user' as const, text, createdAt: new Date().toISOString() }
+      saved.push(user)
+      keepAsk(id(), 'u1', text)
+      await reopened()
+      await resumeChat(id(), { llm: false }, deps)
+      expect(main(store.getState().project)[0]!.adjustments.exposure).toBeGreaterThan(0)
+      expect(chatStore.getState().messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+      const now = store.getState().project
+      await reopened()
+      await resumeChat(id(), { llm: false }, deps)
+      expect(store.getState().project).toBe(now)
+    })
+
+    it('is not done twice when the edit was on the reel already', async () => {
+      const append = vi.fn<ChatHost['append']>(() => new Promise(() => undefined))
+      void sendChat('make it brighter', { llm: false }, { ...deps, host: { ...deps.host, append } })
+      await vi.waitFor(() => expect(store.getState().history.undoLabel).toMatch(/^Chat: /))
+      expect(openAsk(id())).toBeUndefined()
+    })
+
+    it('gives up after the second try, and forgets what is long ago', () => {
+      keepAsk('p', 'u1', 'x')
+      expect(openAsk('p')).toMatchObject({ id: 'u1', tries: 1 })
+      keepAsk('p', 'u1', 'x')
+      expect(openAsk('p')).toBeUndefined()
+      keepAsk('q', 'u2', 'x')
+      vi.setSystemTime(Date.now() + 31 * 60_000)
+      expect(openAsk('q')).toBeUndefined()
+      vi.useRealTimers()
+    })
+  })
+
   it('a reel that has had sixty songs still gets another one', async () => {
     for (let i = 0; i < 60; i++)
       store.getState().upsertAsset(
@@ -538,6 +655,16 @@ describe('reel chat', () => {
       expect(m.asked).toHaveLength(1)
       expect(main(store.getState().project)[0]!.audio.muted).toBe(true)
       expect(last().changes).toEqual(['Muted clip 1'])
+    })
+
+    it('never says that it cannot get at the reel, and offers something that works', async () => {
+      const m = modelHost([], {
+        cannot:
+          "I can't add yourself to the reel because I don't have access to your video footage.",
+      })
+      await sendChat('put a bow on it', { llm: true }, { ...deps, jobs: m.jobs })
+      expect(last().text).not.toMatch(/access/)
+      expect(last().chips?.length).toBeGreaterThan(0)
     })
 
     it('passes on what it cannot do, and changes nothing', async () => {

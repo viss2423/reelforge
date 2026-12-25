@@ -129,6 +129,20 @@ const musicTrack = () =>
     FLOW_MEDIA.music,
   ])
 
+/** The same click for four minutes, as the MP3 the free libraries give. */
+const wholeSong = () =>
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    "aevalsrc='0.8*sin(2*PI*1000*t)*exp(-40*mod(t,0.5))|0.2*sin(2*PI*110*t)':s=44100:d=240",
+    '-c:a',
+    'libmp3lame',
+    '-b:a',
+    '128k',
+    FLOW_MEDIA.song,
+  ])
+
 /** Older than this, a `reelforge-e2e-<startMs>-<pid>` dir can't belong to a live run. */
 const STALE_MS = 6 * 3_600_000
 
@@ -154,6 +168,7 @@ export default async function globalSetup(): Promise<void> {
     toneClip('smptehdbars', 550, FLOW_CLIP_SECONDS, FLOW_MEDIA.clipB),
     speechClip(),
     musicTrack(),
+    wholeSong(),
     sweepStaleRuns(),
   ])
 }

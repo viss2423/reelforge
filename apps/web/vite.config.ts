@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig, type Plugin, type UserConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
-import { pwaManifest } from './pwa-manifest.ts'
+import { iconUrl, pwaManifest } from './pwa-manifest.ts'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string
@@ -43,6 +43,16 @@ const buildInfo = (): Plugin => ({
       source: JSON.stringify({ ...build, version: pkg.version }),
     })
   },
+})
+
+const versionIcons = (): Plugin => ({
+  name: 'reelforge-version-icons',
+  apply: 'build',
+  transformIndexHtml: (html) =>
+    html.replace(
+      /(<link rel="(?:apple-touch-)?icon" href=")([^"]+)/g,
+      (_, tag: string, path: string) => tag + iconUrl(path),
+    ),
 })
 
 /**
@@ -100,6 +110,7 @@ const config: UserConfig = {
   plugins: [
     buildInfo(),
     preloadHome(),
+    versionIcons(),
     react(),
     // React Compiler (stable Babel build): automatic memoisation keeps the editor's
     // re-render cost proportional to what actually changed.

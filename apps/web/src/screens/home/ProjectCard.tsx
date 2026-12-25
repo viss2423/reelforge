@@ -9,11 +9,25 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
+import { hasOpenImport } from '@/state/imports.ts'
+import { useUploads } from '@/state/uploads.ts'
 import { Logo } from '../Logo.tsx'
 
 const RemakeSheet = lazy(async () => ({
   default: (await import('@/editor/chat/RemakeSheet.tsx')).RemakeSheet,
 }))
+
+/** A reel that was left before it was done says so: opening it goes on with it. */
+const useOwed = (id: string): string | undefined => {
+  const uploading = useUploads((s) => {
+    const mine = s.tasks.filter((t) => t.projectId === id && t.addToTimeline)
+    const there = mine.filter((t) => t.status === 'done').length
+    return mine.some((t) => t.status === 'queued' || t.status === 'uploading')
+      ? `Adding ${there} of ${mine.length}`
+      : undefined
+  })
+  return uploading ?? (hasOpenImport(id) ? 'Tap to finish' : undefined)
+}
 
 /**
  * A project as its picture: the large one that starts Home, a tile of the grid (its name on it),
@@ -30,26 +44,36 @@ export function ProjectCard({
 }) {
   const [menu, setMenu] = useState(false)
   const [confirm, setConfirm] = useState(false)
-  const [posterFailed, setPosterFailed] = useState(false)
+  // A picture that was not there yet may be with the next save.
+  const version = `${project.revision}:${project.coverAt ?? ''}`
+  const [failed, setFailed] = useState<{ version: string; cover: boolean; poster: boolean }>()
+  const bad = failed?.version === version ? failed : { version, cover: false, poster: false }
+  const owes = useOwed(project.id)
+  const length = owes ?? (project.duration > 0 ? formatDuration(project.duration) : 'Empty')
   const [remake, setRemake] = useState(false)
   const [dropMedia, setDropMedia] = useState(false)
   const prepare = usePrepareEditor()
   const remove = useDeleteProject()
   const duplicate = useDuplicateProject()
 
+  const cover = project.coverAt !== undefined && !bad.cover
+  const firstClip = useUploads(
+    (s) => s.tasks.find((t) => t.projectId === project.id && t.asset && !t.soundtrack)?.asset?.id,
+  )
+  const poster = bad.poster ? undefined : (project.thumbAssetId ?? firstClip)
   const picture =
-    (project.coverAt !== undefined || project.thumbAssetId) && !posterFailed ? (
+    cover || poster ? (
       <img
         src={
-          project.coverAt !== undefined
-            ? api.coverUrl(project.id, { thumb: true, v: project.coverAt })
-            : api.posterUrl(project.thumbAssetId!)
+          cover
+            ? api.coverUrl(project.id, { thumb: true, v: project.coverAt! })
+            : api.posterUrl(poster!)
         }
         alt=""
         loading={featured ? 'eager' : 'lazy'}
         fetchPriority={featured ? 'high' : 'auto'}
         decoding="async"
-        onError={() => setPosterFailed(true)}
+        onError={() => setFailed({ ...bad, [cover ? 'cover' : 'poster']: true })}
         className="absolute inset-0 size-full object-cover"
       />
     ) : (
@@ -82,15 +106,13 @@ export function ProjectCard({
               {project.name}
             </span>
             <span className="hidden text-right text-small text-muted tabular-nums sm:block">
-              {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
+              {length}
             </span>
             <span
               className="block truncate text-small text-muted tabular-nums sm:text-right"
               title={formatRelative(project.updatedAt)}
             >
-              <span className="sm:hidden">
-                {project.duration > 0 ? formatDuration(project.duration) : 'Empty'} ·{' '}
-              </span>
+              <span className="sm:hidden">{length} · </span>
               {formatAgo(project.updatedAt)}
             </span>
           </span>
@@ -146,7 +168,7 @@ export function ProjectCard({
                 featured ? 'mt-2 text-body' : 'text-small',
               )}
             >
-              {project.duration > 0 ? formatDuration(project.duration) : 'Empty'}
+              {length}
               {featured && ` · ${formatAgo(project.updatedAt)}`}
             </span>
           </Link>

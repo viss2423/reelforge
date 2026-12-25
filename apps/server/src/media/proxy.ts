@@ -15,6 +15,7 @@
  * RTX 4070 laptop. Any failure there falls back to the paths above.
  */
 import { rename, rm } from 'node:fs/promises'
+import type { Asset } from '@reelforge/core'
 import type { Toolchain } from '../contracts.ts'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
 import { gpuScale, hwaccelInputArgs, withHwDecodeFallback } from './hwdecode.ts'
@@ -244,4 +245,62 @@ export const makeProxy = async (opts: {
     }
   }
   throw lastError
+}
+
+/** Shorter sounds are as small as their proxy would be. */
+export const AUDIO_PROXY_MIN = 30_000_000
+
+/** A song has a proxy of its own: whole songs are too much for a phone to fetch and to hold. */
+export const wantsAudioProxy = (a: Pick<Asset, 'kind' | 'duration'>): boolean =>
+  a.kind === 'audio' && (a.duration ?? 0) > AUDIO_PROXY_MIN
+
+/**
+ * The sound of a file as AAC in MP4, which the preview reads in pieces of ten seconds (about
+ * 120 kB) where an MP3 has to be fetched and decoded whole. The edit list keeps it in step
+ * with the original to the sample; the export reads the original.
+ */
+export const makeAudioProxy = async (o: {
+  ffmpeg: string
+  input: string
+  output: string
+  signal?: AbortSignal
+}): Promise<void> => {
+  const part = `${o.output}.part`
+  try {
+    await run(
+      o.ffmpeg,
+      [
+        ...FFMPEG_BASE,
+        '-i',
+        o.input,
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-c:a',
+        'aac',
+        '-aac_coder',
+        'fast',
+        '-b:a',
+        '128k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-map_metadata',
+        '-1',
+        '-map_chapters',
+        '-1',
+        '-movflags',
+        '+faststart',
+        '-f',
+        'mp4',
+        part,
+      ],
+      { ...(o.signal ? { signal: o.signal } : {}), timeoutMs: 120_000 },
+    )
+    await rename(part, o.output)
+  } catch (err) {
+    await rm(part, { force: true })
+    throw err
+  }
 }

@@ -2,7 +2,7 @@
  * Integration tests for the platform media jobs (probe → proxy / thumbnails / waveform) with
  * real FFmpeg on lavfi-generated fixtures. Skipped (with a message) when FFmpeg is missing.
  */
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { newId, type Asset, type ServerEvent } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -10,7 +10,7 @@ import type { DataPaths } from '../../src/contracts.ts'
 import type { SqliteStore } from '../../src/db/store.ts'
 import type { JobQueue } from '../../src/jobs/queue.ts'
 import { run } from '../../src/media/ffmpeg.ts'
-import { platformJobs } from '../../src/media/jobs.ts'
+import { backfillSongs, platformJobs } from '../../src/media/jobs.ts'
 import { readMediaInfo } from '../../src/media/probe.ts'
 import type { ThumbsIndex } from '../../src/media/thumbnails.ts'
 import type { WaveformData } from '../../src/media/waveform.ts'
@@ -89,6 +89,13 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
         ],
       ),
       lavfi(t, f('tone.m4a'), ['-f', 'lavfi', '-i', 'sine=f=220:d=3'], ['-c:a', 'aac']),
+      // A song: quiet, with one click after 41.5 s.
+      lavfi(
+        t,
+        f('song.mp3'),
+        ['-f', 'lavfi', '-i', "aevalsrc='if(between(t,41.5,41.502),0.9,0)|0':s=44100:d=60"],
+        ['-c:a', 'libmp3lame', '-b:a', '320k'],
+      ),
       lavfi(
         t,
         f('blink.mp4'),
@@ -266,6 +273,32 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
     expect(asset.thumbnails).toBe('ready')
     const sprite = await ffprobe(t, assetFile(paths, asset, 'thumbs'), ['-show_streams'])
     expect(sprite.streams[0]).toMatchObject({ codec_name: 'mjpeg', width: 96 })
+  })
+
+  it('makes a light version of a song that is in step with the original', async () => {
+    const asset = await ingest('song.mp3', 'audio/mpeg')
+    expect(asset).toMatchObject({ kind: 'audio', proxy: 'ready' })
+    const files = (['original', 'proxy'] as const).map((v) => assetFile(paths, asset, v))
+    const clicks = await Promise.all(
+      files.map(async (file) => {
+        const { stdout } = await run(
+          t.ffmpeg,
+          ['-v', 'error', '-i', file, '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'],
+          { captureStdout: true },
+        )
+        const pcm = new Int16Array(stdout.buffer, stdout.byteOffset, stdout.byteLength >> 1)
+        let at = 0
+        for (let i = 1; i < pcm.length; i++) if (Math.abs(pcm[i]!) > Math.abs(pcm[at]!)) at = i
+        return at / 48
+      }),
+    )
+    // Within three thousandths of a second: the cuts stay on the beat.
+    expect(Math.abs(clicks[0]! - clicks[1]!)).toBeLessThan(3)
+    const [big, small] = await Promise.all(files.map(async (f) => (await stat(f)).size))
+    expect(small!).toBeLessThan(big! / 2)
+    // Asked for once: a song that has it is left alone.
+    expect(backfillSongs([asset], () => expect.unreachable())).toBe(0)
+    expect(backfillSongs([{ ...asset, proxy: 'not-needed' }], () => undefined)).toBe(1)
   })
 
   it('handles audio-only assets: waveform peaks, waveform poster, no proxy', async () => {

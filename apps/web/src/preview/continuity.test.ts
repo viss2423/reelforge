@@ -11,7 +11,10 @@ const fake = vi.hoisted(() => ({
   idle: vi.fn<(immediate?: boolean) => void>(),
   wake: vi.fn<() => void>(),
   prime: vi.fn<() => void>(),
-  starting: false,
+  starting: undefined as 'device' | 'sound' | undefined,
+  lost: false,
+  dry: false,
+  retried: vi.fn<() => void>(),
   device: { running: true, ticking: true, currentTime: 0 },
   prefetch: vi.fn<(t: number) => void>(),
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
@@ -52,6 +55,10 @@ vi.mock('./audio/engine.ts', () => ({
     prefetch = fake.prefetch
     prime = fake.prime
     starting = () => fake.starting
+    loading = () => fake.dry
+    lost = () => fake.lost
+    retryLost = fake.retried
+    holds = () => false
     play = fake.play
     stop = fake.stop
     schedule() {}
@@ -115,7 +122,9 @@ function harness() {
 }
 afterEach(() => {
   fake.lag = 0
-  fake.starting = false
+  fake.starting = undefined
+  fake.lost = false
+  fake.dry = false
   fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -320,18 +329,18 @@ it('starts the first Play with its sound, but never holds the picture long for i
     expect(fake.prefetch).not.toHaveBeenCalled() // the picture's bytes go first
     frame()
     expect(fake.prefetch).toHaveBeenCalledExactlyOnceWith(0)
-    fake.starting = true
+    fake.starting = 'device'
     engine.play()
     expect(fake.prime).toHaveBeenCalledOnce()
     frame()
     now.mockReturnValue(1300)
     frame()
     expect(fake.play).not.toHaveBeenCalled()
-    fake.starting = false
+    fake.starting = undefined
     frame()
     expect(fake.play).toHaveBeenCalledExactlyOnceWith(0)
     engine.pause()
-    fake.starting = true
+    fake.starting = 'device'
     engine.play()
     frame()
     expect(fake.play).toHaveBeenCalledOnce()
@@ -350,7 +359,7 @@ it('goes ahead without a device that takes too long, and lets the sound join in 
   try {
     engine.setProject(project([mainTrack([video()])]), { a1: asset() })
     frame()
-    fake.starting = true
+    fake.starting = 'device'
     fake.device.ticking = false
     engine.play()
     frame(1000)
@@ -366,5 +375,144 @@ it('goes ahead without a device that takes too long, and lets the sound join in 
   } finally {
     now.mockRestore()
     engine.destroy()
+  }
+})
+
+/** A clip with its picture ready, whose song is what the test is about. */
+const songReel = () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const h = harness()
+  h.engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+  h.frame()
+  // Only frames the player asked for: one it forgot to ask for is a reel that hangs.
+  const asked = vi.mocked(requestAnimationFrame).mock.calls
+  let run = asked.length
+  const at = (ms: number) => {
+    now.mockReturnValue(ms)
+    if (asked.length === run) return
+    run = asked.length
+    h.frame(ms)
+  }
+  const end = () => {
+    now.mockRestore()
+    h.engine.destroy()
+  }
+  return { ...h, at, end }
+}
+
+it('does not play before the song is there, however slowly it comes, and says what it waits for', () => {
+  const { engine, at, end } = songReel()
+  const waiting = vi.fn<() => void>()
+  engine.on('waiting', waiting)
+  try {
+    fake.starting = 'sound'
+    engine.play()
+    at(1100)
+    expect(waiting).not.toHaveBeenCalled() // too short to be worth saying
+    for (const ms of [1500, 4000, 12_000]) at(ms)
+    expect(fake.play).not.toHaveBeenCalled()
+    expect(engine.time).toBe(0)
+    expect(waiting).toHaveBeenCalledOnce()
+    expect(engine.waitingFor).toBe('sound')
+    fake.starting = undefined
+    at(12_100)
+    expect(fake.play).toHaveBeenCalledExactlyOnceWith(0)
+    expect(engine.soundUnavailable).toBe(false)
+  } finally {
+    end()
+  }
+})
+
+it('stops and says so when the song cannot be fetched, asks again on Play, then goes on without', () => {
+  const { engine, at, end } = songReel()
+  const status = vi.fn<() => void>()
+  engine.on('sound-status', status)
+  try {
+    fake.lost = true
+    engine.play()
+    at(1100)
+    expect(engine.playing).toBe(false)
+    expect(engine.soundUnavailable).toBe(true)
+    expect(status).toHaveBeenCalledOnce()
+
+    // Arrived this time.
+    fake.lost = false
+    fake.retried.mockClear()
+    engine.play()
+    expect(fake.retried).toHaveBeenCalledOnce()
+    at(1200)
+    expect(engine.playing).toBe(true)
+    expect(engine.soundUnavailable).toBe(false)
+
+    // Never there: the second Play is not refused.
+    engine.pause()
+    fake.lost = true
+    engine.play()
+    at(1300)
+    expect(engine.playing).toBe(false)
+    engine.play()
+    at(1400)
+    at(1500)
+    expect(engine.playing).toBe(true)
+  } finally {
+    end()
+  }
+})
+
+it('gives up on a song that takes for ever, and can be paused while it waits', () => {
+  const { engine, at, end } = songReel()
+  try {
+    fake.starting = 'sound'
+    engine.play()
+    at(1100)
+    engine.pause()
+    at(1200)
+    expect(engine.playing).toBe(false)
+    expect(engine.soundUnavailable).toBe(false)
+    engine.play()
+    at(1300)
+    // The page stood still for half a minute: the song had no time to come.
+    at(31_300)
+    expect(engine.playing).toBe(true)
+    fake.present.mockClear()
+    for (let ms = 31_400; ms <= 50_000; ms += 100) at(ms)
+    expect(engine.playing).toBe(true)
+    // The picture is there already: drawing it again would only slow the song down.
+    expect(fake.present).not.toHaveBeenCalled()
+    for (let ms = 50_100; ms <= 51_500; ms += 100) at(ms)
+    expect(engine.playing).toBe(false)
+    expect(engine.soundUnavailable).toBe(true)
+  } finally {
+    end()
+  }
+})
+
+it('holds the picture when the song runs dry in the middle', () => {
+  const { engine, at, end } = songReel()
+  try {
+    engine.play()
+    let ms = 1100
+    const run = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        ms += 16
+        fake.device.currentTime = ms / 1000
+        at(ms)
+      }
+    }
+    run(5)
+    fake.dry = true
+    fake.starting = 'sound'
+    run(12)
+    const held = engine.time
+    expect(engine.waitingFor).toBe('sound')
+    run(10)
+    expect(engine.time).toBe(held)
+    fake.dry = false
+    fake.starting = undefined
+    run(5)
+    expect(engine.playing).toBe(true)
+    expect(engine.time).toBeGreaterThan(held)
+  } finally {
+    end()
   }
 })

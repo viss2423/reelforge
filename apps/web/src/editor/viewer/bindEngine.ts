@@ -15,7 +15,8 @@ import { previewOverride, subscribePreviewOverride } from './previewOverride.ts'
 
 export interface BindOptions {
   /** Buffering state changes (spinner overlay). */
-  onWaiting?: (waiting: boolean) => void
+  onWaiting?: (waiting: false | 'picture' | 'sound') => void
+  onSoundUnavailable?: (unavailable: boolean) => void
   onPictureUnavailable?: (unavailable: boolean) => void
 }
 
@@ -28,6 +29,7 @@ export const bindPreviewEngine = (
   if (s0.project) engine.setProject(s0.project, s0.assets)
   engine.seek(s0.playhead)
   if (s0.playing) engine.play()
+  opts.onWaiting?.(false)
 
   const unsubStore = store.subscribe((s, prev) => {
     // While a gesture previews its result the override wins; the store project returns
@@ -63,12 +65,16 @@ export const bindPreviewEngine = (
       store.getState().setPlayhead(t, 'engine')
     }),
     engine.on('play', () => store.getState().setPlaying(true)),
-    engine.on('pause', () => store.getState().setPlaying(false)),
+    engine.on('pause', () => {
+      opts.onWaiting?.(false)
+      store.getState().setPlaying(false)
+    }),
     engine.on('ended', (t) => {
       store.getState().setPlayhead(t, 'engine')
       store.getState().setPlaying(false)
     }),
-    engine.on('waiting', () => opts.onWaiting?.(true)),
+    engine.on('waiting', () => opts.onWaiting?.(engine.waitingFor ?? 'picture')),
+    engine.on('sound-status', () => opts.onSoundUnavailable?.(engine.soundUnavailable)),
     engine.on('picture-status', () => opts.onPictureUnavailable?.(engine.pictureUnavailable)),
   ]
 

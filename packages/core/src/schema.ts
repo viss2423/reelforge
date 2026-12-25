@@ -783,6 +783,7 @@ export const JobKind = z.enum([
   'proxy',
   'thumbnails',
   'film',
+  'head',
   'waveform',
   'export',
   'transcribe',

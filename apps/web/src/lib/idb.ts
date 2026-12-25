@@ -30,6 +30,10 @@ const open = (): Promise<IDBDatabase> => {
         db.close()
         dbPromise = undefined
       }
+      // An iPhone drops the connection of an app that was in the background for a while.
+      db.onclose = () => {
+        dbPromise = undefined
+      }
       resolve(db)
     }
     req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'))
@@ -40,19 +44,48 @@ const open = (): Promise<IDBDatabase> => {
   return dbPromise
 }
 
+/** Storage that does not answer is storage that is not there. */
+const ANSWER_MS = 4_000
+const inTime = async <T>(p: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          dbPromise = undefined
+          reject(new Error('IndexedDB does not answer'))
+        }, ANSWER_MS)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const run = async <T>(
   store: IdbStore,
   mode: IDBTransactionMode,
   fn: (s: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> => {
-  const db = await open()
-  return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(store, mode)
+  let db = await inTime(open())
+  let tx: IDBTransaction
+  try {
+    tx = db.transaction(store, mode)
+  } catch {
+    // Dropped without a word: a new connection works.
+    dbPromise = undefined
+    db = await inTime(open())
+    tx = db.transaction(store, mode)
+  }
+  const done = new Promise<T>((resolve, reject) => {
     const req = fn(tx.objectStore(store))
     tx.oncomplete = () => resolve(req.result)
     tx.onerror = () => reject(tx.error ?? req.error ?? new Error('IndexedDB transaction failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
   })
+  // A write may be a large file; a read that hangs would keep the reel from opening.
+  return mode === 'readonly' ? inTime(done) : done
 }
 
 export const idbGet = <T>(store: IdbStore, key: string): Promise<T | undefined> =>

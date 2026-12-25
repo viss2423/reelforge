@@ -7,7 +7,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, ApiError, deviceId, events } from '@/api/index.ts'
 import { cacheRestored } from '@/api/persist.ts'
-import { dropCopy, isCopy, latestProject, openProject, writeCopy } from '@/api/projectCopy.ts'
+import {
+  closeProject,
+  dropCopy,
+  isCopy,
+  latestProject,
+  openProject,
+  writeCopy,
+} from '@/api/projectCopy.ts'
 import type { ProjectSummary } from '@/api/schemas.ts'
 import { qk, useAssets } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
@@ -187,10 +194,13 @@ export const useProjectSession = (projectId: string): SessionState => {
         if (editorStore.getState().sessionToken === sessionToken) editorStore.getState().unload()
       }
       if (sync.pending)
-        void sync
-          .flush()
-          .catch(() => undefined)
-          .finally(finish)
+        closeProject(
+          loaded.id,
+          sync
+            .flush()
+            .catch(() => undefined)
+            .finally(finish),
+        )
       else finish()
     }
   }, [loaded, projectId, qc])

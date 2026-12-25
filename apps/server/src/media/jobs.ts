@@ -2,18 +2,19 @@
  * Platform media jobs: probe → (proxy, thumbnails, waveform). Each job updates the asset's
  * state field and emits an `asset` event so every connected device sees progress live.
  */
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { canCutOut, needsFilm, needsRead, type Asset, type AssetSubject } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
 import { cutsAnything } from '../ai/matte/models.ts'
 import type { RgbFrame } from '../ai/reframe/frames.ts'
-import { findHead, pictureModel, readPicture } from '../ai/pictureRead.ts'
+import { findHead, maybeHead, pictureModel, readPicture } from '../ai/pictureRead.ts'
 import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { makeProxy } from './proxy.ts'
+import { makeAudioProxy, makeProxy, wantsAudioProxy } from './proxy.ts'
 import {
   assetFieldsFromInfo,
   probeFile,
@@ -89,11 +90,14 @@ const probe = define<{ assetId: string }>({
       throw err
     }
     await writeMediaInfo(ctx.paths, asset.id, info)
-    const needsProxy = info.kind === 'video'
+    // (A song from the library came with its proxy.)
+    const song = wantsAudioProxy({ kind: asset.kind, duration: info.duration })
+    const made = song && existsSync(assetFile(ctx.paths, asset, 'proxy'))
+    const needsProxy = info.kind === 'video' || (song && !made)
     const needsWaveform = info.hasAudio
     update(ctx, asset.id, {
       ...assetFieldsFromInfo(info),
-      proxy: needsProxy ? 'pending' : 'not-needed',
+      proxy: made ? 'ready' : needsProxy ? 'pending' : 'not-needed',
       thumbnails: 'pending',
       waveform: needsWaveform ? 'pending' : 'not-needed',
     })
@@ -101,10 +105,41 @@ const probe = define<{ assetId: string }>({
     // Thumbnails and waveform first: they are what the timeline shows immediately.
     ctx.enqueue('thumbnails', { assetId: asset.id }, opts)
     if (needsWaveform) ctx.enqueue('waveform', { assetId: asset.id }, opts)
-    if (needsProxy) ctx.enqueue('proxy', { assetId: asset.id }, opts)
+    // A song takes a second or two: ahead of the videos.
+    if (needsProxy)
+      ctx.enqueue('proxy', { assetId: asset.id }, { ...opts, ...(song ? { priority: 5 } : {}) })
     return info
   },
 })
+
+/** Until it is there, and where it cannot be made, the preview plays the original. */
+const songProxy = async (ctx: JobContext, asset: Asset): Promise<{ audio: true } | undefined> => {
+  try {
+    await makeAudioProxy({
+      ffmpeg: ctx.tools.ffmpeg,
+      input: assetFile(ctx.paths, asset, 'original'),
+      output: assetFile(ctx.paths, asset, 'proxy'),
+      signal: ctx.signal,
+    })
+    update(ctx, asset.id, { proxy: 'ready' })
+    return { audio: true }
+  } catch (err) {
+    if (ctx.signal.aborted) throw err
+    ctx.log.warn({ err, assetId: asset.id }, 'no light version of this song')
+    update(ctx, asset.id, { proxy: 'not-needed' })
+    return undefined
+  }
+}
+
+/** Songs from before they had a light version. */
+export const backfillSongs = (
+  assets: readonly Asset[],
+  enqueue: (kind: 'proxy', payload: { assetId: string }, opts: object) => unknown,
+): number => {
+  const old = assets.filter((a) => a.proxy === 'not-needed' && wantsAudioProxy(a))
+  for (const a of old) enqueue('proxy', { assetId: a.id }, { assetId: a.id, priority: 65 })
+  return old.length
+}
 
 const proxy = define<{ assetId: string }>({
   kind: 'proxy',
@@ -112,6 +147,7 @@ const proxy = define<{ assetId: string }>({
   defaultPriority: PRIORITY.proxy,
   handler: async (ctx) => {
     const asset = loadAsset(ctx)
+    if (asset.kind === 'audio') return songProxy(ctx, asset)
     const made = await tracked(ctx, asset, 'proxy', (info) =>
       makeProxy({
         tools: ctx.tools,
@@ -177,12 +213,8 @@ const analysePicture = async (
       }))
     const subject = known.subject ?? asset.subject
     const read = await readPicture(frame, { model, subject, onError: unread })
-    const framed =
-      model && read.seen && subject && asset.kind === 'image'
-        ? await findHead(frame, subject, read.subjects, model)
-        : subject
-    if (!ctx.signal.aborted)
-      update(ctx, asset.id, { read, ...(framed !== subject ? { subject: framed } : {}) })
+    if (ctx.signal.aborted) return
+    update(ctx, asset.id, { read })
   } catch (err) {
     unread(err)
   }
@@ -213,6 +245,31 @@ const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
 }
 
 /**
+ * What takes longer than all the rest together and is not needed to begin an edit, once every
+ * photo that is waiting has been read: where an animal looks at us, and the cut-out.
+ */
+const head = define<{ assetId: string; added?: boolean }>({
+  kind: 'head',
+  resource: 'cpu',
+  defaultPriority: 30,
+  handler: async (ctx) => {
+    const asset = loadAsset(ctx)
+    const model = pictureModel(ctx.paths)
+    // (An older photo that is only read again is cut out when an edit asks for it.)
+    if (ctx.payload.added) cutOutAhead(ctx, asset.id)
+    if (!model || !asset.subject || !asset.read?.seen) return undefined
+    if (!maybeHead(asset.subject, asset.read.subjects)) return undefined
+    const frame = await decodeFrame(ctx.tools.ffmpeg, assetFile(ctx.paths, asset, 'poster'), {
+      signal: ctx.signal,
+    })
+    const subject = await findHead(frame, asset.subject, asset.read.subjects, model)
+    // Moved by nobody else in the meantime: the photo is looked at once.
+    if (!ctx.signal.aborted && subject !== asset.subject) update(ctx, asset.id, { subject })
+    return undefined
+  },
+})
+
+/**
  * Has the subject of a new photo cut out before an edit asks for it, after everything that is
  * waited for. Only with the model that can cut out anything; the one for people spoils pets.
  */
@@ -232,6 +289,8 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
     if (ctx.payload.sceneOnly && asset.thumbnails === 'ready') {
       await analyseScene(ctx, asset)
       await analysePicture(ctx, asset)
+      if (asset.kind === 'image' && !ctx.signal.aborted)
+        ctx.enqueue('head', { assetId: asset.id }, { assetId: asset.id })
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
@@ -254,7 +313,8 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
     )
     if (asset.kind === 'image' && !asset.paper) {
       await analysePhoto(ctx, asset)
-      cutOutAhead(ctx, asset.id)
+      if (!ctx.signal.aborted)
+        ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })
     }
     await videoScene
     return layout
@@ -313,4 +373,4 @@ const waveform = define<{ assetId: string }>({
 })
 
 /** probe, proxy, thumbnails, waveform. */
-export const platformJobs: readonly JobDefinition[] = [probe, proxy, thumbnails, waveform]
+export const platformJobs: readonly JobDefinition[] = [probe, proxy, thumbnails, head, waveform]

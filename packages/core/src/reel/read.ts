@@ -145,20 +145,59 @@ export interface ReelRead {
 const mean = (xs: readonly number[]): number =>
   xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0
 
+const looked = (a: Asset): boolean => !!a.read?.seen && a.read.v === READ_VERSION
+
+/**
+ * A picture nobody could look at, as one of the set: it was there with the others. It has
+ * nothing to open or close a reel with, and no colour or subject is claimed for it.
+ */
+const standIn = (a: Asset, reads: readonly PictureRead[]): PictureRead => {
+  const all = <K extends string>(
+    names: readonly K[],
+    of: (r: PictureRead) => Partial<Record<K, number>>,
+  ) =>
+    Object.fromEntries(names.map((n) => [n, mean(reads.map((r) => of(r)[n] ?? 0))])) as Record<
+      K,
+      number
+    >
+  const light = a.read?.v === READ_VERSION ? a.read : undefined
+  return {
+    palette: [{ hex: '#808080', share: 1 }],
+    warmth: mean(reads.map((r) => r.warmth)),
+    contrast: mean(reads.map((r) => r.contrast)),
+    brightness: mean(reads.map((r) => r.brightness)),
+    colour: mean(reads.map((r) => r.colour)),
+    light: reads[0]!.light,
+    ...light,
+    v: READ_VERSION,
+    seen: false,
+    shot: 'medium',
+    motion: 0.3,
+    moods: all(PICTURE_MOODS, (r) => r.moods),
+    subjects: [],
+    occasions: all(PICTURE_OCCASIONS, (r) => r.occasions),
+    stages: {},
+    quality: 0.3,
+  }
+}
+
 /**
  * The reads of a reel's pictures put together; undefined when there are too few pictures, or
- * when one of them has not been looked at (yet): Auto edit then works as it does without.
+ * when more than a third of them have not been looked at (yet): Auto edit then works as it
+ * does without. A few that could not be read do not cost a reel its idea.
  */
 export function readReel(assets: readonly Asset[]): ReelRead | undefined {
   const seen = [...new Map(assets.map((a) => [a.id, a])).values()]
   if (seen.length < REEL_MIN) return undefined
+  const known = seen.filter(looked).map((a) => a.read!)
+  if (known.length < REEL_MIN || known.length * 3 < seen.length * 2) return undefined
   const pictures: ReelPicture[] = []
   for (const a of seen) {
-    if (!a.read?.seen || a.read.v !== READ_VERSION) return undefined
-    const twin = pictures.find((p) => (likeness(p.read, a.read!) ?? 0) >= SAME_MOMENT)
+    const read = looked(a) ? a.read! : standIn(a, known)
+    const twin = pictures.find((p) => (likeness(p.read, read) ?? 0) >= SAME_MOMENT)
     pictures.push({
       assetId: a.id,
-      read: a.read,
+      read,
       group: twin?.group ?? pictures.length,
       ...(a.kind === 'video' ? { moving: true } : {}),
       ...(a.taken ? { taken: Date.parse(`${a.taken}Z`) } : {}),

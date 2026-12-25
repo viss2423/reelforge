@@ -417,6 +417,21 @@ export function nextIdea(c: CreativeChoices): string | undefined {
   return next === c.ideaId ? undefined : next
 }
 
+/**
+ * "Make it more creative" is a new idea, not the best one once more: the best this reel has not
+ * had yet (`had`, newest first), and when it had them all the one from longest ago.
+ */
+export function freshIdea(c: CreativeChoices, had: readonly string[]): CreativeChoices {
+  if (c.preserveOrder || !had.length) return c
+  const ids = [...(c.concepts ?? []).map((x) => x.id), ...(c.concepts ? [] : ROTATION)].filter(
+    (id) => c.ideas.some((i) => i.id === id),
+  )
+  const ideaId =
+    ids.find((id) => !had.includes(id)) ??
+    ids.toSorted((a, b) => had.indexOf(b) - had.indexOf(a))[0]
+  return ideaId ? { ...c, ideaId } : c
+}
+
 /** Longest a closing or standout shot is held in a cut of several shots. */
 const MAX_HOLD = 3_200_000
 /** The opening of a dense photo dump has to be seen before the rush. */
