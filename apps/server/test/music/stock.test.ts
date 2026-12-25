@@ -21,7 +21,13 @@ const host = (
 ) => {
   const tmp = makeTempDir('rf-shelves-')
   const source = new FakeSource('fake', songs)
-  const svc = new MusicService({ dir: tmp.dir, ffmpeg: 'unused', sources: [source], ...over })
+  const svc = new MusicService({
+    dir: tmp.dir,
+    ffmpeg: 'unused',
+    sources: [source],
+    stockPerDay: 1000,
+    ...over,
+  })
   const here = new Map<string, LibraryTrack>()
   const heard = (id: string): LibraryTrack => {
     const s = sounds(songs.find((x) => x.id === id)!)
@@ -33,7 +39,6 @@ const host = (
   )
   vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) => ts.map((t) => here.get(t.id)!))
   vi.spyOn(svc.library, 'refined').mockResolvedValue(true)
-  vi.spyOn(svc.library, 'light').mockReturnValue('light.mp4')
   vi.spyOn(svc.library, 'describe').mockImplementation(async (id) => heard(id))
   // On the disk until it is found to be broken.
   const fetched = vi.spyOn(svc.library, 'analyze').mockImplementation(async (id) => {
@@ -181,6 +186,66 @@ describe('filling the shelves', () => {
       h.fetched.mockImplementation(quick)
       await h.svc.stock(undefined, 500)
       expect(h.here.size).toBe(6)
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
+  it('gives every shelf its first songs before any gets more, and the rest over days', async () => {
+    let now = Date.parse('2026-12-20')
+    const h = host([...many('happy', 60), ...many('dark', 60), ...many('raga', 60)], undefined, {
+      now: () => now,
+      stockPerDay: 6,
+    })
+    const of = (tag: string) => [...h.here.keys()].filter((id) => id.includes(tag)).length
+    try {
+      await h.svc.stock(undefined, 20)
+      expect([of('happy'), of('dark'), of('raga')]).toEqual([5, 5, 10])
+      await h.svc.stock(undefined, 4)
+      expect(h.here.size).toBe(24)
+      // What is left of the day, however often it is asked for.
+      await h.svc.stock(undefined, 500)
+      await h.svc.stock(undefined, 500)
+      expect(h.here.size).toBe(26)
+      now += 86_400_000
+      await h.svc.stock(undefined, 500)
+      expect(h.here.size).toBe(32)
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
+  it('fetches nothing on battery, and stops when the plug is pulled', async () => {
+    let mains = false
+    const h = host(many('happy', 6), undefined, { mains: async () => mains })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      expect(await h.svc.stock(undefined, 500)).toBe(0)
+      expect(h.fetched).not.toHaveBeenCalled()
+      mains = true
+      h.fetched.mockImplementation(
+        (_id, signal) =>
+          new Promise((_, no) => {
+            signal!.addEventListener('abort', () => no(signal!.reason as Error))
+            mains = false
+            vi.advanceTimersByTime(120_000)
+          }),
+      )
+      expect(await h.svc.stock(undefined, 500)).toBe(0)
+      expect(h.fetched).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      h.tmp.cleanup()
+    }
+  })
+
+  it('makes no light versions ahead', async () => {
+    const h = host(many('happy', 3))
+    const light = vi.spyOn(h.svc.library, 'makeLight')
+    try {
+      await h.svc.stock(undefined, 500)
+      expect(h.here.size).toBe(3)
+      expect(light).not.toHaveBeenCalled()
     } finally {
       h.tmp.cleanup()
     }

@@ -15,6 +15,8 @@ export interface Shelf {
   id: string
   /** Songs to keep. */
   songs: number
+  /** Songs to have before any other shelf gets more (default {@link FIRST_SONGS}). */
+  first?: number
   /** Styles or moods in the catalogue's words, any of them. */
   words: readonly string[]
   /** Not under these, whatever else it says. */
@@ -27,6 +29,9 @@ export interface Shelf {
   /** Songs by one artist (default 2). */
   perArtist?: number
 }
+
+/** Enough to choose from: every shelf gets these before the rest follows over days. */
+export const FIRST_SONGS = 5
 
 const CALM = ['ambient', 'piano', 'classical', 'sad', 'chill', 'relaxing']
 /**
@@ -76,7 +81,7 @@ export const SHELVES: readonly Shelf[] = [
     not: CLUB,
   },
   { id: 'latin', songs: 14, words: ['latin', 'cumbia', 'reggaeton', 'salsa', 'reggae', 'dancehall', 'afro', 'afrobeat', 'tropical'] }, // prettier-ignore
-  { id: 'indian', songs: 40, words: ['indian', 'raga', 'rabindra', 'carnatic', 'dhol', 'sitar', 'tabla', 'punjabi', 'hindi', 'bollywood', 'tamil'], perArtist: 14 }, // prettier-ignore
+  { id: 'indian', songs: 40, first: 10, words: ['indian', 'raga', 'rabindra', 'carnatic', 'dhol', 'sitar', 'tabla', 'punjabi', 'hindi', 'bollywood', 'tamil'], perArtist: 14 }, // prettier-ignore
   { id: 'piano', songs: 12, words: ['piano', 'contemporaryclassical'], not: [...CLUB, 'indian'] },
   { id: 'games', songs: 8, words: ['chiptune', '8bit'] },
 ]

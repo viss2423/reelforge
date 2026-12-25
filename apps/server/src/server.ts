@@ -28,6 +28,7 @@ import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/int
 import { sceneModel } from './ai/sceneHint.ts'
 import { objectModel } from './ai/labels.ts'
 import { configureMusic, musicServiceFor } from './music/index.ts'
+import { onMains } from './power.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
 import { detectTailscale, publicUrl } from './net/tailscale.ts'
@@ -178,6 +179,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
         return used
       },
       busy: () => queue.busyJobs().length > 0,
+      mains: () => onMains(),
     })
     cleanup.push(() => trends.close())
 
