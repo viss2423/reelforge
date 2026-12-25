@@ -380,8 +380,24 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
   const script = SCRIPTS[run.seed % SCRIPTS.length]!
   /** What the last photo began with: the next one never begins the same way. */
   let begun: View | undefined
+  const last = shots.at(-1)!.e.end
+  const words = p.tracks
+    .flatMap((t) => (t.hidden ? [] : t.clips))
+    .filter((c) => c.type === 'text' && c.duration < last * 0.6)
+  /** Words stand beside a photo that is whole, and not on the face a close-up begins with. */
+  const isRead = (s: Shot): boolean =>
+    words.some(
+      (c) =>
+        Math.min(c.start + c.duration, s.e.end) - Math.max(c.start, s.e.start) >
+        s.clip.duration * 0.3,
+    )
   const viewsOf = (s: Shot, long: Us, first: View): View[] => {
     const views = viewsFor(s, long, first, run.travels, turn)
+    if (isRead(s) && lostBy(s) > LOSS && (views[0] === 'open' || views[0] === 'near')) {
+      views[0] = 'rest'
+      if (views[1] === 'rest') views[1] = 'near'
+      if (views.length > 1 && views.at(-1) === 'near') views[views.length - 1] = 'open'
+    }
     if (views[0] === begun) {
       const other = begun === 'rest' ? 'open' : 'rest'
       if (views[1] === other) views[1] = views[0]!
