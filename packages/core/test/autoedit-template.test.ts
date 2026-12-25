@@ -99,6 +99,23 @@ describe('Template timing on Auto edit', () => {
         last.clip.transform[k].keyframes.at(-1)?.value,
       )
   })
+  it('ends as it begins with photos that do not fill the canvas as well', () => {
+    const wide = Array.from({ length: 5 }, () =>
+      asset({ kind: 'image', width: 4032, height: 3024 }),
+    )
+    for (const seed of [1, 2, 3, 4]) {
+      const { layout } = run(wide, {
+        creative: { style: 'natural', seed, target: 12 * SEC, template: reveal, wrapOpening: true },
+      })
+      const [first, last] = [layout[0]!.clip, layout.at(-1)!.clip]
+      const edge = (c: typeof first, at: 0 | -1): number[] =>
+        (['x', 'y', 'scale'] as const).map(
+          (k) => c.transform[k].keyframes.at(at)?.value ?? c.transform[k].value,
+        )
+      expect(edge(last, -1)).toEqual(edge(first, 0))
+      expect(last.fit).toBe(first.fit)
+    }
+  })
   it('moves the reveal when the song changes and keeps both sections in proportion', () => {
     for (const at of [4, 8]) {
       const { cuts } = run(photos(5), {
