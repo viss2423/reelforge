@@ -42,7 +42,7 @@ import { resetEffectState } from './effects/effects.ts'
 import type { PreviewEngine, PreviewEngineOptions, PreviewEvent, PreviewStats } from './index.ts'
 import { HttpByteSource } from './media/byteSource.ts'
 import { ElementSource } from './media/element.ts'
-import { ImageCache, ImageSource, MAX_IMAGE_SIDE, TOUCH_IMAGE_SIDE } from './media/image.ts'
+import { ImageCache, ImageSource } from './media/image.ts'
 import { MediaFiles } from './media/mediaFile.ts'
 import { poolKey, SourcePool } from './media/pool.ts'
 import { createMediaStats, type PixelSource } from './media/source.ts'
@@ -50,6 +50,8 @@ import { hasWebCodecs, WebCodecsSource } from './media/webcodecs.ts'
 import { AdaptiveQuality, type QualityMode } from './quality.ts'
 import type { TextLayer } from './text/textLayer.ts'
 import {
+  CANVAS_H,
+  CANVAS_W,
   BACKGROUND_BLUR_PX,
   computeFill,
   computeLayer,
@@ -82,13 +84,19 @@ const AUDIO_CLOCK_CHECK_MS = 500
 /** ASS regeneration debounce (ms). */
 const ASS_DEBOUNCE_MS = 50
 
+const PHOTO_LARGE = 2160
+const PHOTO_SMALL = 1440
+type PhotoSide = typeof PHOTO_LARGE | typeof PHOTO_SMALL
+/** How many of the large ones a phone keeps decoded: 14 MB each for a 4:3 photo. */
+const LARGE_PHOTOS = 10
+
 /** Device class heuristics: phones get fewer decoders and smaller caches. */
 function deviceBudget(): {
   decoders: number
   elementDecoders: number
   audioBytes: number
   imageBytes: number
-  imageSide: number
+  small: boolean
   touch: boolean
 } {
   const nav = globalThis.navigator as Navigator & { deviceMemory?: number }
@@ -99,8 +107,8 @@ function deviceBudget(): {
     decoders: small ? 4 : 8,
     elementDecoders: small ? 2 : 4,
     audioBytes: (small ? 48 : 128) * 1024 * 1024,
-    imageBytes: (small ? 96 : 256) * 1024 * 1024,
-    imageSide: small ? TOUCH_IMAGE_SIDE : MAX_IMAGE_SIDE,
+    imageBytes: (small ? 160 : 384) * 1024 * 1024,
+    small,
     touch: coarse,
   }
 }
@@ -153,6 +161,8 @@ class Engine implements PreviewEngine {
   #overlayToken = 0
   readonly #files: MediaFiles
   readonly #images: ImageCache
+  readonly #small: boolean
+  #photoSide: PhotoSide = PHOTO_LARGE
   readonly #touch: boolean
   readonly #pool: SourcePool
   /** Subject mattes (AI background), one decoder per clip like `#pool`. */
@@ -245,7 +255,8 @@ class Engine implements PreviewEngine {
     const budget = deviceBudget()
     const open = opts.openMedia ?? ((url: string) => new HttpByteSource(url))
     this.#files = new MediaFiles(open)
-    this.#images = new ImageCache(budget.imageBytes, undefined, budget.imageSide)
+    this.#images = new ImageCache(budget.imageBytes)
+    this.#small = budget.small
     this.#touch = budget.touch
     this.#images.onLoad = this.#wake
     this.#mediaStats.wake = this.#wake
@@ -358,17 +369,24 @@ class Engine implements PreviewEngine {
     return this.#opts.posterUrl?.(a.id)
   }
 
-  /** HEIF decoding varies by browser, even for small iPhone stills. The
-   * host has already decoded the photo for the timeline. Reuse its JPEG. */
-  #photoPreviewOf(asset: Asset | undefined): string | undefined {
-    if (!this.#opts.posterUrl || asset?.kind !== 'image' || asset.thumbnails === 'failed')
-      return undefined
-    const heif =
-      /^image\/hei[cf](?:-sequence)?(?:;|$)/i.test(asset.mime) || /\.hei[cf]$/i.test(asset.name)
-    const largeJpeg = this.#touch && asset.mime === 'image/jpeg' && asset.size > 1024 * 1024
-    if (!heif && !largeJpeg) return undefined
-    // An empty string means the thumbnail job is still preparing the photo.
-    return asset.thumbnails === 'ready' ? this.#opts.posterUrl(asset.id) : ''
+  /**
+   * A photo in its true colours, as large as the preview can use: browsers differ in reading
+   * HEIF and colour profiles, and an original of 5 MB takes a phone longer than the shot lasts.
+   */
+  #photoOf(asset: Asset | undefined): string | undefined {
+    if (asset?.kind !== 'image' || asset.paper || !this.#opts.photoUrl) return undefined
+    return this.#opts.photoUrl(asset.id, this.#photoSide)
+  }
+
+  /** The size all photos of this reel are shown in: as large as they fit in memory together. */
+  #photoSideOf(p: Project): PhotoSide {
+    if (!this.#small) return PHOTO_LARGE
+    const photos = new Set(
+      p.tracks.flatMap((t) =>
+        t.clips.flatMap((c) => (c.type === 'image' && c.assetId ? [c.assetId] : [])),
+      ),
+    )
+    return photos.size <= LARGE_PHOTOS ? PHOTO_LARGE : PHOTO_SMALL
   }
 
   /** Overlay videos may be skipped while their proxy is pending. */
@@ -389,13 +407,12 @@ class Engine implements PreviewEngine {
   #openSource(clip: VisualClip, previous: PixelSource | undefined): PixelSource | null {
     const key = poolKey(clip)
     const asset = clip.type === 'sticker' ? undefined : this.#assets[clip.assetId]
-    const photo = this.#photoPreviewOf(asset)
-    if (photo === '') return null
+    const photo = this.#photoOf(asset)
     if (photo && !previous) {
       this.#sourceUrls.set(key, photo)
       return new ImageSource(photo, this.#images)
     }
-    // A missing or unreadable poster must not strand older projects.
+    // Where it cannot be had, the original is tried.
     const photoFallback = !!photo && this.#sourceUrls.get(key) === photo
     const poster = clip.type === 'sticker' ? undefined : this.#posterOf(clip.assetId)
     if (poster) {
@@ -476,12 +493,15 @@ class Engine implements PreviewEngine {
       )
     }
     if (tracksChanged || assetsChanged) this.#rebuildVoices()
-    if (assetsChanged) {
+    const side = this.#photoSideOf(p)
+    const sideChanged = side !== this.#photoSide
+    this.#photoSide = side
+    if (assetsChanged || sideChanged) {
       // a proxy finishing changes the URL a clip should decode from: reopen those sources
       for (const [key, url] of this.#sourceUrls) {
         const assetId = key.slice(key.indexOf('|') + 1)
         const now = this.#assets[assetId]
-          ? (this.#photoPreviewOf(this.#assets[assetId]) ??
+          ? (this.#photoOf(this.#assets[assetId]) ??
             this.#posterOf(assetId) ??
             this.#assetUrl(assetId))
           : url
@@ -972,7 +992,7 @@ class Engine implements PreviewEngine {
     // when readPixels returns the right frame. Keep a stable phone surface,
     // and adjust only the internal render resolution as the layout changes.
     const { width, height } = this.#touch
-      ? { width: 720, height: 1280 }
+      ? { width: CANVAS_W, height: CANVAS_H }
       : this.#quality.renderSize(cssWidth, cssHeight, dpr, 'high')
     if (c.width !== width || c.height !== height) {
       c.width = width
@@ -1106,12 +1126,12 @@ class Engine implements PreviewEngine {
     this.#subjectShown = true
   }
 
-  /** Poster of a video whose own frames are still loading, for a reel just opened. */
+  /** Poster of a clip whose own picture is still loading, for a reel just opened. */
   #standInOf(clip: VisualClip): ImageSource | undefined {
-    if (clip.type !== 'video') return undefined
+    if (clip.type === 'sticker') return undefined
     const a = this.#assets[clip.assetId]
-    if (!this.#opts.posterUrl || a?.kind !== 'video' || !a.hasVideo || a.thumbnails !== 'ready')
-      return undefined
+    if (!this.#opts.posterUrl || a?.thumbnails !== 'ready' || a.paper) return undefined
+    if (a.kind !== 'image' && (a.kind !== 'video' || !a.hasVideo)) return undefined
     let s = this.#posters.get(a.id)
     if (!s) {
       s = new ImageSource(this.#opts.posterUrl(a.id), this.#images)
@@ -1129,7 +1149,7 @@ class Engine implements PreviewEngine {
   /** What to draw a clip from. */
   #sourceOf(clip: VisualClip, srcT: number): PixelSource | undefined {
     const src = this.#pool.get(clip)
-    if (!this.#standIn || clip.type !== 'video' || (src && isFrameAt(src, srcT))) return src
+    if (!this.#standIn || clip.type === 'sticker' || (src && isFrameAt(src, srcT))) return src
     const poster = this.#standInOf(clip)
     return poster?.info ? poster : src
   }
@@ -1146,7 +1166,7 @@ class Engine implements PreviewEngine {
       return 'loading'
     }
     if (this.#pool.get(clip)?.info) return
-    if (asset && this.#photoPreviewOf(asset) !== '' && this.#pool.failed(clip)) return 'unavailable'
+    if (asset && this.#pool.failed(clip)) return 'unavailable'
     return 'loading'
   }
 

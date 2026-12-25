@@ -23,9 +23,11 @@ export const PAPER_SHEETS = Object.keys(PAPER_COLOURS) as PaperSheet[]
 
 /** Another look of the paper needs another number: the files are kept by browsers for good. */
 const LOOK = 1
-export const tornId = (assetId: string): string => `paper-${assetId}-t${LOOK}`
+/** Pieces made of photos. 2: in the photo's true colours. */
+const PHOTO_LOOK = 2
+export const tornId = (assetId: string): string => `paper-${assetId}-t${PHOTO_LOOK}`
 export const cutId = (assetId: string, matte: number): string =>
-  `paper-${assetId}-c${LOOK}-${matte}`
+  `paper-${assetId}-c${PHOTO_LOOK}-${matte}`
 export const sheetId = (name: PaperSheet): string => `paper-sheet-${name}-${LOOK}`
 /** A torn piece of the same paper. */
 export const scrapId = (name: PaperSheet): string => `paper-scrap-${name}-${LOOK}`

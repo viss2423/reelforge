@@ -17,6 +17,7 @@ import { rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Asset, AssetMatte } from '@reelforge/core'
 import type { DataPaths, JobContext, JobDefinition } from '../../contracts.ts'
+import { photoFile } from '../../media/photo.ts'
 import { assetDir } from '../../paths.ts'
 import { cacheOnAsset, resolveAsset } from '../media.ts'
 import { MattePayloadSchema, parsePayload } from '../payloads.ts'
@@ -247,7 +248,8 @@ export const matteJob: JobDefinition = {
   defaultPriority: 40,
   handler: async (ctx): Promise<MatteResult> => {
     const opts = parsePayload(MattePayloadSchema, ctx.payload)
-    const { asset, file } = resolveAsset(ctx, opts.assetId)
+    const { asset } = resolveAsset(ctx, opts.assetId)
+    const file = await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset)
     if (asset.kind === 'audio') throw new Error('background removal needs a video or image')
     const wanted = opts.model === 'auto' ? undefined : opts.model
     const out = matteFile(ctx.paths, asset.id)
