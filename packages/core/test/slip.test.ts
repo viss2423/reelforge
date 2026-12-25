@@ -163,6 +163,28 @@ describe('rollEdit', () => {
     expect(rollLimits(p, clips[2]!.id, assets).min).toBe(0)
   })
 
+  it('leaves a whole frame of a clip with a speed ramp, rolled as far as it goes', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.double({ min: 0.3, max: 3, noNaN: true }), { minLength: 2, maxLength: 2 }),
+        fc.integer({ min: 200_000, max: 3 * SEC }),
+        fc.constantFrom('linear' as const, 'easeInOut' as const),
+        fc.boolean(),
+        (rates, end, easing, later) => {
+          const { p, clips, assets } = projectWithMain([SEC + 1, SEC + 1])
+          for (const c of clips) {
+            if (c.type !== 'video') throw new Error('a video is expected')
+            c.in = 4 * SEC
+            c.speedRamp = rates.map((value, i) => ({ t: i * end, value, easing }))
+          }
+          rollEdit(p, clips[1]!.id, later ? 4 * SEC : -4 * SEC, { assets })
+          expect(validateProject(p, assets)).toEqual([])
+        },
+      ),
+      { numRuns: RUNS },
+    )
+  })
+
   it('refuses the first clip and non-main clips', () => {
     const { p, clips } = setup()
     expect(() => rollEdit(p, clips[0]!.id, SEC)).toThrow(/first clip/)
