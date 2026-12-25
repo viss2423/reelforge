@@ -141,6 +141,8 @@ export const analyzeBeatsNeural = async (
     onInfer?: (fraction: number) => void
     /** Windows run in parallel (default 2). */
     concurrency?: number
+    /** Threads of the model; one takes twice as long as five, for half the processor time. */
+    threads?: number
   },
 ): Promise<BeatAnalysis> => {
   const filterbank = (await loadFilterbank(opts.model.filterbank)).slice()
@@ -152,7 +154,12 @@ export const analyzeBeatsNeural = async (
   if (out.type !== 'spect') throw new Error('beat worker returned no spectrogram')
   return withSession(
     opts.model.model,
-    { provider: opts.provider ?? 'cpu' },
+    // Without busy waiting it takes a third less processor time and no longer (measured).
+    {
+      provider: opts.provider ?? 'cpu',
+      spin: false,
+      ...(opts.threads ? { threads: opts.threads } : {}),
+    },
     async (session, provider) => {
       const input = session.inputNames[0] ?? 'spectrogram'
       // Static exports take exactly one fixed-length window: zero-pad short ones.

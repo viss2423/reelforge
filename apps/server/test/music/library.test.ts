@@ -2,10 +2,10 @@
  * MusicLibrary with real FFmpeg on a synthetic song: search cache, single-flight downloads,
  * analysis (BPM, chorus) persisted across restarts, previews, LRU pruning and URL safety.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MusicLibrary, trackKey } from '../../src/music/library.ts'
 import { FFMPEG_BIN, FFPROBE, makeTempDir, NO_FFMPEG, skipBecause } from '../ai/helpers.ts'
 import { execFileSync } from 'node:child_process'
@@ -189,6 +189,127 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     await lib.search(q)
     await expect(lib.ensureAudio('fake:1')).rejects.toThrow(/404/)
     expect((await lib.search(q)).tracks.map((t) => t.id)).toEqual(['fake:2'])
+  })
+
+  /**
+   * A server whose line drops after `drops[i]` bytes of answer i; it can send the rest. With
+   * `saved`, it drops only once the bytes are in that file; else at once, before any is saved.
+   */
+  const flaky = (bytes: Uint8Array, drops: (number | 'none' | 'short')[], saved?: string) => {
+    const asked: (string | null)[] = []
+    const fetch = (async (_url: unknown, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('range')
+      asked.push(range)
+      const drop = drops.shift()
+      if (drop === 'none') throw new TypeError('fetch failed')
+      const from = Number(/bytes=(\d+)-/.exec(range ?? '')?.[1] ?? 0)
+      const rest = bytes.slice(from)
+      const sent = drop === undefined ? rest : rest.slice(0, drop === 'short' ? 50 : drop)
+      let given = false
+      return new Response(
+        new ReadableStream({
+          async pull(c) {
+            if (!given && sent.length) {
+              given = true
+              c.enqueue(sent)
+              return
+            }
+            if (typeof drop !== 'number') {
+              c.close()
+              return
+            }
+            if (saved)
+              await vi.waitUntil(
+                () => existsSync(saved) && statSync(saved).size >= from + sent.length,
+                { interval: 1, timeout: 20_000 },
+              )
+            c.error(new TypeError('terminated'))
+          },
+        }),
+        {
+          status: range ? 206 : 200,
+          headers: {
+            'content-type': 'audio/mpeg',
+            'content-length': String(rest.length),
+            etag: '"v1"',
+            ...(range
+              ? { 'content-range': `bytes ${from}-${bytes.length - 1}/${bytes.length}` }
+              : {}),
+          },
+        },
+      )
+    }) as typeof globalThis.fetch
+    return { fetch, asked }
+  }
+  const partOf = (name: string) =>
+    path.join(tmp.dir, name, 'tracks', trackKey('fake:1'), 'audio.download')
+  const lines = (name: string, fetch: typeof globalThis.fetch) =>
+    new MusicLibrary({
+      dir: path.join(tmp.dir, name),
+      ffmpeg: FFMPEG_BIN,
+      sources: [new FakeSource('fake', [sourceTrack({ id: 'fake:1' })])],
+      resumeWaitMs: 1,
+      fetch,
+    })
+  const data = Uint8Array.from({ length: 1000 }, (_, i) => i % 251)
+
+  it('goes on with a download where the connection was lost', async () => {
+    const net = flaky(data, [300, 'short', 200], partOf('line'))
+    const lib = lines('line', net.fetch)
+    await lib.search(q)
+    expect(Uint8Array.from(readFileSync(await lib.ensureAudio('fake:1')))).toEqual(data)
+    expect(net.asked).toEqual([null, 'bytes=300-', 'bytes=350-', 'bytes=550-'])
+    expect(lib.resting('fake:1')).toBe(false)
+  })
+
+  it('asks again when the line drops before anything is on the disk', async () => {
+    const net = flaky(data, [300, 400, 200])
+    const lib = lines('early', net.fetch)
+    await lib.search(q)
+    expect(Uint8Array.from(readFileSync(await lib.ensureAudio('fake:1')))).toEqual(data)
+    expect(net.asked).toHaveLength(4)
+    expect(lib.resting('fake:1')).toBe(false)
+  })
+
+  it('never joins pieces of two versions of a song', async () => {
+    const newer = data.map((x) => (x + 7) % 251)
+    // The first piece is saved, then the song is replaced there and the line drops at once.
+    const first = flaky(data, [300], partOf('version'))
+    const second = flaky(newer, [400])
+    let n = 0
+    const lib = lines('version', (async (url: string, init?: RequestInit) => {
+      if (n++ === 0) return first.fetch(url, init)
+      const headers = new Headers(init?.headers)
+      // Another version is sent whole; its own pieces can be asked for.
+      if (n === 2) headers.delete('range')
+      const res = await second.fetch(url, { ...init, headers })
+      res.headers.set('etag', '"v2"')
+      return res
+    }) as typeof globalThis.fetch)
+    await lib.search(q)
+    expect(Uint8Array.from(readFileSync(await lib.ensureAudio('fake:1')))).toEqual(newer)
+  })
+
+  it('starts over when the server cannot send a part, and never keeps half a song', async () => {
+    const whole = flaky(data, [300], partOf('over'))
+    const plain = (async (url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      headers.delete('range')
+      return whole.fetch(url, { ...init, headers })
+    }) as typeof globalThis.fetch
+    const lib = lines('over', plain)
+    await lib.search(q)
+    expect(Uint8Array.from(readFileSync(await lib.ensureAudio('fake:1')))).toEqual(data)
+
+    const dead = flaky(data, [100, 'none'], partOf('lost'))
+    const lost = lines('lost', dead.fetch)
+    await lost.search(q)
+    await expect(lost.ensureAudio('fake:1')).rejects.toThrow(/fetch failed/)
+    // A server that sends nothing is not asked again and again.
+    expect(dead.asked).toHaveLength(2)
+    expect(await lost.describe('fake:1')).toMatchObject({ cached: false })
+    // Asked for again later, it is there.
+    expect(readFileSync(await lost.ensureAudio('fake:1'))).toHaveLength(1000)
   })
 
   it('fetches at most two songs at a time from a public server', async () => {

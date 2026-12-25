@@ -1,4 +1,3 @@
-import { MusicMood } from '@reelforge/core'
 import { describe, expect, it, vi } from 'vitest'
 import { MusicLibrary, MusicService } from '../../src/music/index.ts'
 import { dedupeTracks, rankTracks } from '../../src/music/rank.ts'
@@ -48,60 +47,6 @@ describe('finding a recording', () => {
 })
 
 describe('background music stocking', () => {
-  it('stops at the target without downloading extra tracks after each restart', async () => {
-    const tmp = makeTempDir('rf-stock-')
-    try {
-      const source = new FakeSource('fake', [])
-      const search = vi
-        .spyOn(source, 'search')
-        .mockImplementation(async (q) =>
-          Array.from({ length: 6 }, (_, i) => sourceTrack({ id: 'fake:' + q.terms + ':' + i })),
-        )
-      let now = Date.UTC(2026, 10, 2)
-      const setup = () => {
-        const svc = new MusicService({
-          dir: tmp.dir,
-          ffmpeg: 'unused',
-          sources: [source],
-          now: () => now,
-        })
-        const cached = vi
-          .spyOn(svc.library, 'searchCached')
-          .mockResolvedValue([sourceTrack({ id: 'local:a', analyzed: true })])
-        vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) => ts.map((t) => ({ ...t })))
-        const analyze = vi.spyOn(svc.library, 'analyze').mockResolvedValue({
-          bpm: 120,
-          beats: [],
-          downbeats: [],
-          envelope: [],
-          energy: 0.6,
-          ms: 1,
-        })
-        return { svc, analyze, cached }
-      }
-      const first = setup()
-      first.analyze.mockRejectedValueOnce(new Error('upstream unavailable'))
-      expect(await first.svc.stock(undefined, 1)).toBe(MusicMood.options.length)
-      expect(first.analyze).toHaveBeenCalledTimes(MusicMood.options.length + 1)
-      expect(new Set(first.analyze.mock.calls.map(([id]) => id)).size).toBe(
-        MusicMood.options.length + 1,
-      )
-      const restart = setup()
-      expect(await restart.svc.stock(undefined, 1)).toBe(0)
-      expect(restart.analyze).not.toHaveBeenCalled()
-      expect(search).toHaveBeenCalledTimes(MusicMood.options.length)
-      now += 86_400_000
-      expect(await restart.svc.stock(undefined, 1)).toBe(MusicMood.options.length)
-      const short = setup()
-      short.cached.mockResolvedValue([
-        sourceTrack({ id: 'local:short', analyzed: true, duration: 5_000_000 }),
-      ])
-      expect(await short.svc.stock(undefined, 1)).toBe(MusicMood.options.length)
-    } finally {
-      tmp.cleanup()
-    }
-  })
-
   it('gives stocked songs better beats, but not while the host has work', async () => {
     const tmp = makeTempDir('rf-refine-')
     try {
@@ -124,10 +69,10 @@ describe('background music stocking', () => {
         energy: 0.6,
         ms: 1,
       })
-      await svc.stock(undefined, 1)
+      await svc.stock()
       expect(refine).not.toHaveBeenCalled()
       busy = false
-      await svc.stock(undefined, 1)
+      await svc.stock()
       expect(refine.mock.calls.map(([id]) => id)).toEqual(['local:b'])
     } finally {
       tmp.cleanup()
@@ -139,13 +84,14 @@ describe('background music stocking', () => {
     try {
       let now = Date.UTC(2026, 11, 23)
       const asked: string[] = []
-      const source = new FakeSource('fake', [])
-      vi.spyOn(source, 'search').mockImplementation(async (q) =>
-        Array.from({ length: 6 }, (_, i) =>
+      const source = new FakeSource(
+        'fake',
+        ['happy', 'dark', 'jazz', 'rock', 'piano'].map((tag) =>
           sourceTrack({
-            id: `fake:${q.terms}:${i}`,
-            title: `${q.terms} ${i}`,
-            audioUrl: `https://dead.example.org/${encodeURIComponent(q.terms)}/${i}.mp3`,
+            id: `fake:${tag}`,
+            tags: [tag],
+            artist: tag,
+            audioUrl: `https://dead.example.org/${tag}.mp3`,
           }),
         ),
       )
@@ -159,17 +105,17 @@ describe('background music stocking', () => {
           throw new TypeError('fetch failed')
         },
       })
-      await svc.stock(undefined, 1)
+      await svc.stock()
       expect(asked).toHaveLength(1)
       now += 4 * 60_000
-      await svc.stock(undefined, 1)
+      await svc.stock()
       expect(asked).toHaveLength(1)
       now += 2 * 60_000
-      await svc.stock(undefined, 1)
+      await svc.stock()
       expect(asked).toHaveLength(2)
       // The second failure rests it for longer.
       now += 6 * 60_000
-      await svc.stock(undefined, 1)
+      await svc.stock()
       expect(asked).toHaveLength(2)
     } finally {
       tmp.cleanup()

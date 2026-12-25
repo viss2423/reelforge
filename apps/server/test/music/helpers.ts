@@ -95,6 +95,10 @@ export class FakeSource implements MusicSource {
     if (this.fail) throw new Error(this.fail)
     return this.tracks
   }
+
+  async all(): Promise<readonly SourceTrack[]> {
+    return this.tracks
+  }
 }
 
 export const sourceTrack = (over: Partial<SourceTrack> & { id: string }): SourceTrack => ({

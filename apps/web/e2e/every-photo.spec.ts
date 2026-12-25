@@ -11,6 +11,7 @@ import { mainTrackLayout, PackManifest, Project, reelLength } from '@reelforge/c
 import { expect, test } from './fixtures.ts'
 import { FLOW_MEDIA } from './env.ts'
 import { mp4Fixture } from './media-fixture.ts'
+import { editsHere } from './photos.ts'
 
 test.use({ serviceWorkers: 'block' })
 test.setTimeout(300_000)
@@ -394,6 +395,8 @@ test('A real reference video supplies cuts without entering the picture or sound
 test('Auto applies a social format and Try another changes the cut but keeps the song', async ({
   pairedPage: page,
 }) => {
+  // The formats are stood in for in the browser, so the edit has to be made there.
+  await editsHere(page)
   await page.route('**/api/packs', async (route) => {
     const response = await route.fetch()
     const data: { manifests: Record<string, { id: string }> } = await response.json()

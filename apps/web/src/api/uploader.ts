@@ -15,6 +15,11 @@ import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
 import { chunkSizeFor, recordUplink, uplinkEstimate } from '@/lib/uplink.ts'
 import { ApiError, type ApiClient } from './client.ts'
 
+export interface UploadPlace {
+  projectId: string
+  slot: number
+}
+
 export interface UploadProgress {
   loaded: number
   total: number
@@ -167,6 +172,8 @@ export const pauseForNetwork = (ms: number, signal: AbortSignal | undefined): Pr
 }
 
 export interface UploadFileOptions {
+  /** The place in a reel the host makes: it takes the file from there. */
+  reel?: UploadPlace
   signal?: AbortSignal
   onProgress?: (p: UploadProgress) => void
 }
@@ -266,7 +273,7 @@ export class Uploader {
   private async attempt(file: File, fp: string, opts: UploadFileOptions): Promise<Asset> {
     const { signal } = opts
     signal?.throwIfAborted()
-    const { uploadId, chunkSize, received } = await this.session(file, fp, signal)
+    const { uploadId, chunkSize, received } = await this.session(file, fp, signal, opts.reel)
     const total = file.size
     const count = Math.ceil(total / chunkSize)
     const sizeOf = (i: number) => Math.min(chunkSize, total - i * chunkSize)
@@ -351,6 +358,7 @@ export class Uploader {
     file: File,
     fp: string,
     signal: AbortSignal | undefined,
+    reel?: UploadPlace,
   ): Promise<{ uploadId: string; chunkSize: number; received: Set<number> }> {
     const known = await this.resume.get(fp)
     if (known) {
@@ -359,6 +367,8 @@ export class Uploader {
           () => this.api.uploadStatus(known.uploadId, signal),
           signal,
         )
+        if (reel)
+          await this.retrying(() => this.api.wantUpload(known.uploadId, reel, signal), signal)
         return { ...known, received: new Set(status.received) }
       } catch (err) {
         if (!(err instanceof ApiError) || (err.status !== 404 && err.status !== 410)) throw err
@@ -377,6 +387,7 @@ export class Uploader {
           mime: file.type || 'application/octet-stream',
           ...(fingerprint ? { fingerprint } : {}),
           ...(preferred ? { chunkSize: preferred } : {}),
+          ...(reel ? { reel } : {}),
         }),
       signal,
     )

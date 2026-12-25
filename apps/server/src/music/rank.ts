@@ -165,6 +165,12 @@ export const bestTrendMatch = (
   return best
 }
 
+/** Cuts and energy need a beat that can be heard; a calm reel does well without one. */
+const pulse = (t: LibraryTrack, q: RankQuery): number =>
+  t.beat !== undefined && (q.targetBpm || (q.mood && MOODS[q.mood].energy >= 0.6))
+    ? 0.14 * (Math.min(0.6, t.beat) / 0.6 - 0.7)
+    : 0
+
 export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   const reasons: string[] = []
   const words = wanted(q)
@@ -218,7 +224,10 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
     0.15 * speech +
     0.1 * energy +
     0.07 * licence +
-    0.03 * (t.cached ? 1 : 0)
+    0.03 * (t.cached ? 1 : 0) +
+    pulse(t, q) +
+    // A part that stands out gives the reel its moment.
+    (t.lift === undefined ? 0 : 0.03 * (Math.min(8, t.lift) / 8 - 0.5))
   const trend = q.trend?.length ? bestTrendMatch(t, q.trend) : undefined
   if (!trend) return { ...t, score: Math.round(score * 1000) / 1000, reasons }
   if (trend.similarity >= 0.6) reasons.unshift(`sounds like ${trend.sound.title}`)

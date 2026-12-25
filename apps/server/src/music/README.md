@@ -88,9 +88,13 @@ somebody asks for a song. Its terms allow free use of the API "for non-commercia
 kept in advance, and only its CC BY and CC0 songs would be used.
 
 Hardening: sources only fetch `https` URLs to public host names (no IP literals, no
-`localhost`/`.local`), downloads must answer `audio/*`, are capped at 80 MiB and 120 s, and
+`localhost`/`.local`), downloads must answer `audio/*`, are capped at 80 MiB and 5 minutes, and
 a 429/503 cools the source down for `Retry-After`. Searches fall back to the stale cache and
 to already-downloaded tracks when offline; the UI shows a warning, never an exception.
+
+A download that breaks off goes on from where it stopped (up to four times, `Range` with the file's
+version), so a lost connection does not cost the song; half a file is never kept as a song. A server
+that sends nothing at all is left alone for a while and another song is taken.
 
 A source's cooldown is kept on disk, so restarting the server does not ask again early. The
 host's own lists answer first, in well under a second. A catalogue across the network is asked only
@@ -102,9 +106,35 @@ covers, loops and music labelled as generated. One artist does not fill the top 
 (`spreadArtists`). A search for an Indian language or festival also looks for raga, sitar, dhol and
 similar tags (`related` in `types.ts`); occasions ("wedding", "gym") look for the styles that fit.
 
-Cache (`<data>/music`): `search/` (24 h; Openverse 7 days), `tracks/<source>-<hash>/` with the original audio,
-`meta.json`, `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 1 GiB,
-least-recently-used tracks are removed first.
+### Songs kept ready
+
+The host fills shelves (`shelves.ts`): what a reel should feel like (happy, party, energetic, fast,
+slow, chill, sad, romantic, cinematic, inspiring, dark, funny) and what the music is (lo-fi, hip hop,
+trap, synth, pop, funk, jazz, rock, acoustic, latin, Indian, piano, games), 8 to 40 songs each. Every
+20 minutes it fetches up to 25 songs, one at a time and only while it has no other work, until the
+shelves are full; after that each shelf takes in one new song a day. Nobody listens first, so every
+song is measured on arrival (`quality.ts`, `inspect`): songs that are cut short, mostly silent, too
+quiet or missing one side are thrown away and never offered again (`refused.json`). Tempo, energy, how
+clear the beat is (`beat`) and how far the best part stands out (`lift`) decide whether a song counts
+for a shelf and how it is ranked.
+
+A song the host does not have plays all the same: a 450 kB piece from its middle becomes a 10 s
+sample (`samples/`, the last 200), and the whole song is fetched and analysed meanwhile, so adding it
+is quick too. Measured on 25 December 2026, 5 or 6 random songs of each source: 1.6 s (Scott Buckley),
+2.1 s (Commons, Open Audio), 3.0 s (Audius), 3.1 s (Incompetech), 4.7 to 6.1 s (Internet Archive) until
+it plays; the whole song takes 2 to 80 s.
+
+What filling costs, measured on 25 December 2026 (20-thread laptop with other work running): 8.5 MB
+download and 12 MB on disk per song, some 25 s of processor time (three quarters of it the light
+version), 30 to 45 s from start to end. All 404 songs: 3.4 GB downloaded once, about 5 GB on disk, 3
+hours of processor time spread over 6 hours or more; afterwards at most 25 new songs a day. It never
+holds up the server for longer than 33 ms, and stops within 0.1 to 4 s when a job starts.
+
+Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
+`refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with
+what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 8 GiB
+(`REELFORGE_MUSIC_CACHE`), least-recently-used songs are removed first; a song in a reel is a copy of
+its own and stays.
 
 ## 2. Analysis and chorus detection
 
@@ -220,6 +250,7 @@ the last run are in the PR description / result JSON.
 | Variable                      | Default | Meaning                            |
 | ----------------------------- | ------- | ---------------------------------- |
 | `REELFORGE_MUSIC_ONLINE`      | on      | search the online catalogues       |
+| `REELFORGE_MUSIC_CACHE`       | 8gb     | disk space for songs kept ready    |
 | `REELFORGE_JAMENDO_CLIENT_ID` | unset   | enables the Jamendo source         |
 | `TRENDS_SOUND_PREVIEW`        | off     | synced Deezer previews (see above) |
 

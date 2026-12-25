@@ -104,6 +104,8 @@ const HOOK_BUDGET_MS = 12_000
 /** When the edit is already on screen the words may take this long. */
 const LATE_HOOK_BUDGET_MS = 60_000
 const MUSIC_BUDGET_MS = 20_000
+/** Nobody has to look on while the host makes it. */
+const PATIENT_MUSIC_BUDGET_MS = 45_000
 /** A song the creator chose is worth waiting for. */
 const CHOSEN_MUSIC_BUDGET_MS = 30_000
 
@@ -145,6 +147,11 @@ export interface AutoEditOptions {
   /** Render Clean voice (DeepFilterNet3) for footage with speech and turn it on. */
   cleanVoice?: boolean
   packs?: Packs
+  /**
+   * Made by the host, where nobody has to look on: the pictures have been read before, and it
+   * is better to wait for the words, a song and the cut-outs.
+   */
+  patient?: boolean
   /** Do not wait for the hook text: `AutoEditResult.words` has the variants with it later. */
   wordsLater?: boolean
   /** A look was asked for by name: the style may then change the colours of the pictures. */
@@ -431,6 +438,7 @@ const seeReel = async (
   media: readonly Asset[],
   signal: AbortSignal,
   report: FlowContext['report'],
+  wait: boolean,
 ): Promise<ReelRead | undefined> => {
   const now = () => media.map((a) => store.getState().assets[a.id] ?? a)
   const state = () => {
@@ -442,7 +450,7 @@ const seeReel = async (
       unread.some((a) => Date.now() - Date.parse(a.createdAt) < FRESH_MS)
     return { left: coming ? unread.length : 0, making: making.length }
   }
-  if (state().left)
+  if (wait && state().left)
     await new Promise<void>((resolve) => {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(READS_BUDGET_MS)])
       let last = state()
@@ -505,7 +513,7 @@ export const planAutoEdit = async (
     const signal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
     return deps.sampleFilmstrips?.(media, signal, partial).catch(() => undefined)
   }
-  const reelP = seeReel(ctx.store, media, ctx.signal, ctx.report)
+  const reelP = seeReel(ctx.store, media, ctx.signal, ctx.report, !o.patient)
   const photos = [...new Set(clips.flatMap((c) => (c.type === 'image' ? [c.assetId] : [])))]
   const papersP: Promise<void> =
     deps.papers && photos.length >= 3 && !o.templateRef && !o.reference
@@ -631,7 +639,13 @@ export const planAutoEdit = async (
         ? ctx.signal
         : AbortSignal.any([
             ctx.signal,
-            AbortSignal.timeout(o.song ? CHOSEN_MUSIC_BUDGET_MS : MUSIC_BUDGET_MS),
+            AbortSignal.timeout(
+              o.patient
+                ? PATIENT_MUSIC_BUDGET_MS
+                : o.song
+                  ? CHOSEN_MUSIC_BUDGET_MS
+                  : MUSIC_BUDGET_MS,
+            ),
           ])
       try {
         const mood = (reel && musicFor(reel, words)) ?? choices.context?.mood
@@ -849,7 +863,7 @@ export const planAutoEdit = async (
         {
           signal: AbortSignal.any([
             ctx.signal,
-            AbortSignal.timeout(o.wordsLater ? LATE_HOOK_BUDGET_MS : HOOK_BUDGET_MS),
+            AbortSignal.timeout(o.wordsLater || o.patient ? LATE_HOOK_BUDGET_MS : HOOK_BUDGET_MS),
           ]),
         },
       )
@@ -981,7 +995,7 @@ export const planAutoEdit = async (
     // What has been made by now, whether or not the rest is.
     const asked = wantsHandmade(words)
     if (asked) ctx.report(0.9, 'Cutting out your photos')
-    const budget = asked ? PAPER_ASKED_MS : PAPER_BUDGET_MS
+    const budget = asked || o.patient ? PAPER_ASKED_MS : PAPER_BUDGET_MS
     await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
     for (const a of Object.values(ctx.store.getState().assets)) if (a.paper) assets[a.id] = a
     const pieces = papersOf(assets)

@@ -18,6 +18,7 @@ import {
   MusicSourceInfo,
   MusicSuggestResult,
   Project,
+  ReelStatus,
   type ChatMessage,
   type ChatMessageInput,
   type MusicSearchQuery,
@@ -59,6 +60,21 @@ const normalizePacks = (wire: PacksWire): Packs => ({
   index: wire.index,
   manifests: Array.isArray(wire.manifests) ? wire.manifests : Object.values(wire.manifests),
 })
+
+export interface MakeClip {
+  /** In the library already; otherwise the file is sent for this place. */
+  assetId?: string
+  soundtrack?: { length: number; start: 'start' | 'drop' }
+}
+
+/** The edit the host made, to go on with it here. */
+export interface ReelOutcome {
+  revision: number
+  options: { song?: unknown }
+  before: Project
+  /** An `AutoEditResult` without its assets; absent when the clips were only laid out. */
+  result?: unknown
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -398,6 +414,42 @@ export class ApiClient {
     })
   }
 
+  /* ---------------------------------------------------------------- reels the host makes */
+
+  /** Has the host make the reel, from `clips` in this order or from what is in it. */
+  makeReel(
+    projectId: string,
+    options: object,
+    clips: readonly MakeClip[],
+    signal?: AbortSignal,
+  ): Promise<ReelStatus> {
+    return this.request('POST', `/api/projects/${enc(projectId)}/make`, {
+      body: { options, clips },
+      schema: import.meta.env.DEV && ReelStatus,
+      signal,
+      timeoutMs: 30_000,
+    })
+  }
+  /** Nothing when the host has never made it. */
+  reel(projectId: string, signal?: AbortSignal): Promise<ReelStatus | undefined> {
+    return this.request('GET', `/api/projects/${enc(projectId)}/make`, { signal })
+  }
+  reelOutcome(projectId: string, signal?: AbortSignal): Promise<ReelOutcome> {
+    return this.request('GET', `/api/projects/${enc(projectId)}/make/outcome`, { signal })
+  }
+  /** Places for `count` more clips. */
+  async addReelClips(projectId: string, count: number): Promise<number[]> {
+    const { slots } = await this.request<{ slots: number[] }>(
+      'POST',
+      `/api/projects/${enc(projectId)}/make/clips`,
+      { body: { count } },
+    )
+    return slots
+  }
+  reelAction(projectId: string, action: 'cancel' | 'go' | 'again'): Promise<void> {
+    return this.request('POST', `/api/projects/${enc(projectId)}/make/${action}`)
+  }
+
   /* ---------------------------------------------------------------- reel chat */
 
   chat(projectId: string, signal?: AbortSignal): Promise<{ messages: ChatMessage[] }> {
@@ -460,10 +512,24 @@ export class ApiClient {
     fingerprint?: string
     /** Preferred chunk size (the host clamps it). */
     chunkSize?: number
+    /** The place in a reel the host makes. */
+    reel?: { projectId: string; slot: number }
   }): Promise<UploadInit | UploadDuplicate> {
     return this.request('POST', '/api/uploads', {
       body: file,
       schema: import.meta.env.DEV && z.union([UploadDuplicate, UploadInit]),
+    })
+  }
+  /** An upload begun earlier now is for this reel. */
+  wantUpload(
+    uploadId: string,
+    reel: { projectId: string; slot: number },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.request('PUT', `/api/uploads/${enc(uploadId)}/reel`, {
+      body: reel,
+      signal,
+      timeoutMs: 30_000,
     })
   }
   uploadStatus(uploadId: string, signal?: AbortSignal): Promise<UploadStatus> {

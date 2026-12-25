@@ -35,6 +35,7 @@ import { MusicLibrary, type TrackAnalysis } from './library.ts'
 import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
 import { type FetchLike, RateGate } from './net.ts'
 import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
+import { holds, line, type Shelf, FIRST_SONGS, SHELVES, wants } from './shelves.ts'
 import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
@@ -44,8 +45,15 @@ import { JamendoSource } from './sources/jamendo.ts'
 import { OpenAudioSource } from './sources/openaudio.ts'
 import { OpenverseSource } from './sources/openverse.ts'
 import { ScottBuckleySource } from './sources/scottbuckley.ts'
-import { MusicMood } from '@reelforge/core'
-import { MOODS, type MusicSource, related, type SourceQuery, tokens, wordsOf } from './types.ts'
+import {
+  MOODS,
+  type MusicSource,
+  related,
+  type SourceQuery,
+  type SourceTrack,
+  tokens,
+  wordsOf,
+} from './types.ts'
 
 export { MusicLibrary } from './library.ts'
 export type { MusicSource, SourceTrack } from './types.ts'
@@ -69,6 +77,10 @@ export interface MusicServiceOptions {
   usedTracks?: () => ReadonlyMap<string, number>
   /** The host is working for somebody: better beats for stocked songs wait for another day. */
   busy?: () => boolean
+  /** False on battery: songs are fetched ahead only on mains power. */
+  mains?: () => Promise<boolean>
+  /** Songs fetched ahead per day once every shelf has its first ones. */
+  stockPerDay?: number
 }
 
 /** How many of today's top sounds trend order compares against. */
@@ -78,11 +90,20 @@ const SPARES = 3
 /** After this long one ready song is enough, and after the maximum none is waited for. */
 const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
-/** Songs of each mood `stock` keeps ready, and the reel length they must cover. */
-const STOCK_PER_MOOD = 6
-const STOCK_REEL = 30_000_000
-/** Songs a `stock` run gives better beats: 3 to 6 s on several cores each. */
-const REFINE_PER_RUN = 24
+/** Songs one `stock` run fetches: a few minutes of quiet work. */
+const SONGS_PER_RUN = 10
+/** The rest of the shelves fills over days, not in one night. */
+const SONGS_PER_DAY = 10
+const DAY_MS = 86_400_000
+const BUSY_CHECK_MS = 500
+/** Asking Windows costs about a second of processor time. */
+const POWER_CHECK_MS = 120_000
+/** A shelf that took this many times its songs and is still not full stays as it is. */
+const MISFITS = 3
+/** Songs a `stock` run gives better beats: some 35 s of processor time each, on one core. */
+const REFINE_PER_RUN = 12
+/** A long one costs minutes, for the half minute of it that a reel uses. */
+const REFINE_MAX = 6 * 60_000_000
 
 /** What import needs from the host (a JobContext or the HTTP deps both fit). */
 export interface ImportContext {
@@ -134,12 +155,24 @@ const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack
   ).map((x) => x.t)
 }
 
+interface StockLog {
+  exchanged?: number
+  /** Start of the day counted, and the songs fetched in it beyond the first ones. */
+  day?: number
+  songs?: number
+}
+
 export class MusicService {
   readonly library: MusicLibrary
   readonly #log: Logger | undefined
   readonly #trendSounds: () => readonly TrendSoundProfile[]
   readonly #usedTracks: () => ReadonlyMap<string, number>
   readonly #busy: () => boolean
+  readonly #mains: () => Promise<boolean>
+  readonly #perDay: number
+  #stocking: Promise<number> | undefined
+  /** Songs fetched by this run so far. */
+  #stocked = 0
   readonly #now: () => number
 
   constructor(opts: MusicServiceOptions) {
@@ -170,6 +203,8 @@ export class MusicService {
     this.#trendSounds = opts.trendSounds ?? (() => [])
     this.#usedTracks = opts.usedTracks ?? (() => new Map())
     this.#busy = opts.busy ?? (() => false)
+    this.#mains = opts.mains ?? (async () => true)
+    this.#perDay = opts.stockPerDay ?? SONGS_PER_DAY
     this.#now = opts.now ?? Date.now
     this.library = new MusicLibrary({
       dir: opts.dir,
@@ -459,75 +494,178 @@ export class MusicService {
   }
 
   /**
-   * Keeps a few analysed songs of every mood on the host, so a request for music is
-   * answered at once. Refresh a full mood at most once a day, even across restarts.
-   * A user may be editing, so only download one recording at a time here.
+   * Fills the shelves (shelves.ts): one song for each shelf that has too few, then again, until
+   * every shelf has its first songs; the rest follows over days. A run fetches `most` songs. Every song is measured on arrival; what is
+   * broken is thrown away, and what sounds different from what its catalogue said does not count
+   * for that shelf. Once full, some songs are exchanged for new ones each day. One download at a
+   * time, none while the host works for somebody, and none on battery.
    */
-  async stock(signal?: AbortSignal, perMood = STOCK_PER_MOOD): Promise<number> {
-    const file = path.join(this.library.dir, 'stock.json')
-    const previous = await readFile(file, 'utf8')
-      .then((s) => JSON.parse(s) as Partial<Record<MusicMood, number>>)
-      .catch(() => undefined)
-    const refreshed: Partial<Record<MusicMood, number>> = {}
+  stock(signal?: AbortSignal, most = SONGS_PER_RUN): Promise<number> {
+    // A slow evening: the last run is still busy when the next one is due.
+    this.#stocking ??= this.#whileIdle(signal, (idle) => this.#stock(idle, most)).finally(
+      () => (this.#stocking = undefined),
+    )
+    return this.#stocking
+  }
+
+  /**
+   * Runs `work` until the host has something to do for somebody: a reel, an export, new photos.
+   * Then it is stopped at once, in the middle of a song too, and goes on at the next turn.
+   */
+  async #whileIdle(
+    signal: AbortSignal | undefined,
+    work: (idle: AbortSignal) => Promise<number>,
+  ): Promise<number> {
+    this.#stocked = 0
+    if (this.#busy() || !(await this.#mains())) return 0
+    const busy = new AbortController()
+    const watch = setInterval(() => {
+      if (this.#busy()) busy.abort(new DOMException('the host has work to do', 'AbortError'))
+    }, BUSY_CHECK_MS)
+    watch.unref()
+    const power = setInterval(() => {
+      void this.#mains().then((on) => {
+        if (!on) busy.abort(new DOMException('the host runs on its battery', 'AbortError'))
+      })
+    }, POWER_CHECK_MS)
+    power.unref()
+    try {
+      return await work(signal ? AbortSignal.any([signal, busy.signal]) : busy.signal)
+    } catch (err) {
+      if (!busy.signal.aborted || signal?.aborted) throw err
+      return this.#stocked
+    } finally {
+      clearInterval(watch)
+      clearInterval(power)
+    }
+  }
+
+  async #stock(signal: AbortSignal, most: number): Promise<number> {
+    // Lists that have become old are read again meanwhile.
+    void this.warm(signal)
+    const lists = await Promise.all(
+      this.library.sources.map(async (s) => (s.onRequestOnly ? [] : ((await s.all?.()) ?? []))),
+    )
+    const used = this.#usedTracks()
+    const open = dedupeTracks(lists.flat()).filter(
+      (t) => !used.has(t.id) && !this.library.refused(t.id),
+    )
+    const here = (await this.library.toWire(await this.library.searchCached([]))).filter(
+      (t) => t.analyzed && !used.has(t.id),
+    )
+    const tried = new Set(here.map((t) => t.id))
+    const lines = new Map<string, SourceTrack[]>()
+    const next = (shelf: Shelf, onlyNew: boolean): SourceTrack | undefined => {
+      const all = lines.get(shelf.id) ?? line(shelf, open, this.#now())
+      lines.set(shelf.id, all)
+      const by = new Map<string, number>()
+      for (const t of here) if (wants(shelf, t)) by.set(t.artist, (by.get(t.artist) ?? 0) + 1)
+      return all.find(
+        (t) =>
+          !tried.has(t.id) &&
+          !this.library.resting(t.id, t.audioUrl) &&
+          (by.get(t.artist) ?? 0) < (shelf.perArtist ?? 2) &&
+          (!onlyNew || freshness(t.releasedAt, this.#now()) > 0),
+      )
+    }
     let added = 0
-    for (const mood of MusicMood.options) {
-      signal?.throwIfAborted()
-      const last = previous?.[mood]
-      if (typeof last === 'number') refreshed[mood] = last
-      const have = await this.library.toWire(
-        await this.library.searchCached(tokens(MOODS[mood].terms)),
-      )
-      const used = this.#usedTracks()
-      const ready = have.filter(
-        (t) => t.analyzed && t.duration >= STOCK_REEL && !used.has(t.id),
-      ).length
-      const now = this.#now()
-      if (ready >= perMood && typeof last === 'number' && now >= last && now - last < 86_400_000)
-        continue
-      const missing = Math.min(6, Math.max(1, perMood - ready))
-      const ids = have.filter((t) => t.analyzed).map((t) => t.id)
-      // Only fetch the shortlist. The foreground path races spare downloads
-      // to reduce user wait time, which wastes bandwidth during maintenance.
-      const r = await this.suggest(
-        {
-          mood,
-          duration: STOCK_REEL,
-          analyze: 0,
-          limit: missing + SPARES,
-          exclude: ids.slice(0, 1000),
-        },
-        signal ? { signal } : {},
-      )
-      let filled = 0
-      for (const t of r.tracks) {
-        signal?.throwIfAborted()
-        if (
-          used.has(t.id) ||
-          (t.duration > 0 && t.duration < STOCK_REEL) ||
-          (t.cached && t.analyzed) ||
-          this.library.resting(t.id)
-        )
-          continue
-        try {
-          await this.library.analyze(t.id, signal)
-          filled++
-          if (filled >= missing) break
-        } catch (err) {
-          signal?.throwIfAborted()
-          this.#log?.warn({ err, track: t.id }, 'music analysis failed')
+    let lost = 0
+    /** Fetches one song for the shelf; false when there is none to try. */
+    const fill = async (shelf: Shelf, onlyNew = false): Promise<boolean> => {
+      const t = next(shelf, onlyNew)
+      if (!t) return false
+      tried.add(t.id)
+      this.library.offer(t)
+      try {
+        await this.library.analyze(t.id, signal)
+        const why = await this.library.inspect(t.id, signal)
+        lost = 0
+        if (why) {
+          this.#log?.info({ track: t.id, why }, 'song not kept')
+          return true
         }
+        const heard = await this.library.describe(t.id)
+        if (heard) here.push(heard)
+        this.#stocked = ++added
+      } catch (err) {
+        signal.throwIfAborted()
+        lost++
+        this.#log?.warn({ err, track: t.id }, 'song not fetched')
       }
-      if (filled) refreshed[mood] = this.#now()
-      added += filled
+      return true
     }
-    if (added) {
-      await writeFile(file, JSON.stringify(refreshed)).catch((err: unknown) =>
-        this.#log?.warn({ err }, 'could not save music refresh times'),
-      )
+    /** Songs still wanted; none when the catalogue has mostly the wrong ones for this shelf. */
+    const missing = (shelf: Shelf, songs: number): number => {
+      const filed = here.filter((t) => wants(shelf, t))
+      if (filed.length >= MISFITS * shelf.songs) return 0
+      return songs - filed.filter((t) => holds(shelf, t)).length
     }
-    await this.#lightenStock(signal)
+    // Close to its budget the library would throw out one song for each that comes in.
+    const full = await this.library.nearlyFull()
+    /** Work for somebody comes first, and without a connection there is nothing to do. */
+    const stop = (): boolean => added >= most || lost >= 3 || this.#busy()
+    /** One song for each shelf that has too few, the emptiest first, until `enough`. */
+    const even = async (goal: (shelf: Shelf) => number, enough: () => boolean): Promise<void> => {
+      const gap = (s: Shelf): number => missing(s, goal(s))
+      let short = full ? [] : SHELVES.filter((s) => gap(s) > 0)
+      while (short.length) {
+        const left: Shelf[] = []
+        for (const shelf of short.toSorted((x, y) => gap(y) / goal(y) - gap(x) / goal(x))) {
+          if (enough()) return
+          // eslint-disable-next-line no-await-in-loop -- one download at a time
+          if (gap(shelf) > 0 && (await fill(shelf)) && gap(shelf) > 0) left.push(shelf)
+        }
+        short = left
+      }
+    }
+    await even((s) => s.first ?? FIRST_SONGS, stop)
+    const first = added
+    const log = await this.#stockLog()
+    if (this.#now() - (log.day ?? 0) >= DAY_MS || this.#now() < (log.day ?? 0)) {
+      log.day = this.#now()
+      log.songs = 0
+    }
+    const today = log.songs ?? 0
+    const dayDone = (): boolean => stop() || today + added - first >= this.#perDay
+    try {
+      await even((s) => s.songs, dayDone)
+      if (!dayDone()) await this.#exchange(fill, dayDone, log)
+    } finally {
+      log.songs = today + added - first
+      await this.#saveStockLog(log)
+    }
     await this.#refineStock(signal)
     return added
+  }
+
+  /** When songs were exchanged, and how many were fetched ahead since the day began. */
+  async #stockLog(): Promise<StockLog> {
+    return readFile(path.join(this.library.dir, 'stock.json'), 'utf8')
+      .then((s) => JSON.parse(s) as StockLog)
+      .catch(() => ({}))
+  }
+
+  async #saveStockLog(log: StockLog): Promise<void> {
+    await writeFile(path.join(this.library.dir, 'stock.json'), JSON.stringify(log)).catch(
+      (err: unknown) => this.#log?.warn({ err }, 'could not save how many songs were fetched'),
+    )
+  }
+
+  /** Once a day a full library takes in a new song for each shelf; the oldest unused ones go. */
+  async #exchange(
+    fill: (shelf: Shelf, onlyNew: boolean) => Promise<boolean>,
+    stop: () => boolean,
+    log: StockLog,
+  ): Promise<void> {
+    const now = this.#now()
+    const last = log.exchanged ?? 0
+    if (now >= last && now - last < DAY_MS) return
+    for (const shelf of SHELVES) {
+      if (stop()) return
+      // eslint-disable-next-line no-await-in-loop -- one download at a time
+      await fill(shelf, true)
+    }
+    log.exchanged = now
   }
 
   /** Beats good enough to cut to for the songs on the host, before one is asked for. */
@@ -536,22 +674,9 @@ export class MusicService {
     for (const t of await this.library.toWire(await this.library.searchCached([]))) {
       if (left <= 0 || this.#busy()) return
       signal?.throwIfAborted()
-      if (!t.analyzed || (await this.library.refined(t.id))) continue
+      if (!t.analyzed || t.duration > REFINE_MAX || (await this.library.refined(t.id))) continue
       await this.library.refine(t.id, signal)
       left--
-    }
-  }
-
-  /** Light versions for the preview of the songs on the host, as long as nothing else runs. */
-  async #lightenStock(signal?: AbortSignal): Promise<void> {
-    for (const t of await this.library.toWire(await this.library.searchCached([]))) {
-      if (this.#busy()) return
-      signal?.throwIfAborted()
-      if (!t.analyzed || this.library.light(t.id)) continue
-      await this.library.makeLight(t.id, signal).catch((err: unknown) => {
-        signal?.throwIfAborted()
-        this.#log?.warn({ err, track: t.id }, 'no light version of this song')
-      })
     }
   }
 
@@ -620,6 +745,8 @@ export class MusicService {
         () => void (asset.proxy = 'ready'),
         (err: unknown) => this.#log?.warn({ err, track: trackId }, 'light song not copied'),
       )
+    // The queue makes it now; not twice at the same time.
+    else this.library.unfollow()
     ctx.store.putAsset(asset)
     ctx.emit({ type: 'asset', asset })
     ctx.enqueue('probe', { assetId: asset.id }, { assetId: asset.id })

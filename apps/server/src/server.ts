@@ -17,6 +17,7 @@ import { EventBus } from './jobs/events.ts'
 import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
+import { ReelMaker, reelJob } from './reels/maker.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
@@ -28,6 +29,7 @@ import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/int
 import { sceneModel } from './ai/sceneHint.ts'
 import { objectModel } from './ai/labels.ts'
 import { configureMusic, musicServiceFor } from './music/index.ts'
+import { onMains } from './power.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
 import { detectTailscale, publicUrl } from './net/tailscale.ts'
@@ -56,9 +58,9 @@ const listen = async (app: FastifyInstance, port: number, host: string): Promise
 }
 
 const ENCODER_CACHE_KEY = 'toolchain.encoders'
-/** The song library is filled once the app has settled, then daily. */
+/** The song library is filled once the app has settled, some songs at a time until it is full. */
 const STOCK_DELAY_MS = 60_000
-const DAY_MS = 24 * 3_600_000
+const STOCK_EVERY_MS = 20 * 60_000
 const MAINTENANCE_INTERVAL_MS = 3_600_000
 const INTERFACE_POLL_MS = 30_000
 
@@ -168,6 +170,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     configureMusic({
       online: config.musicOnline,
       jamendoClientId: config.jamendoClientId,
+      ...(config.musicCacheBytes ? { maxCacheBytes: config.musicCacheBytes } : {}),
       log,
       trendSounds: () => trends.soundProfiles(),
       usedTracks: () => {
@@ -177,6 +180,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
         return used
       },
       busy: () => queue.busyJobs().length > 0,
+      mains: () => onMains(),
     })
     cleanup.push(() => trends.close())
 
@@ -187,12 +191,14 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       paths: () => ({ ...paths, packs: packs.dir ?? paths.packs }),
       tools,
       log,
-      definitions: [...allJobDefinitions(), trendsJob(() => trends)],
+      definitions: [...allJobDefinitions(), trendsJob(() => trends), reelJob(() => reels)],
       concurrency: { 'gpu-encode': config.gpuEncodeConcurrency },
     })
+    const reels = new ReelMaker({ store, queue: () => queue, bus, paths, tools, packs, log })
     const recovered = queue.recover()
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
+    reels.start()
     queue.start()
     // Reels do without the effects when they cannot be stored.
     await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(
@@ -264,12 +270,12 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       // The song lists of a new host, so its first reel need not wait for them.
       void musicServiceFor(paths, tools).warm(stopped.signal)
       const first = setTimeout(stock, STOCK_DELAY_MS)
-      const daily = setInterval(stock, DAY_MS)
+      const again = setInterval(stock, STOCK_EVERY_MS)
       first.unref()
-      daily.unref()
+      again.unref()
       cleanup.push(() => {
         clearTimeout(first)
-        clearInterval(daily)
+        clearInterval(again)
         stopped.abort()
       })
     }
@@ -342,6 +348,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       auth,
       packs,
       trends,
+      reels,
       log,
       urls,
       tailscale: () => detectTailscale(),
@@ -350,6 +357,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       http2: config.http2,
     })
     cleanup.push(() => app.close())
+    cleanup.push(() => reels.stop())
+    reels.attach(app)
     httpsPort = await listen(app, config.httpsPort, config.host)
 
     // New LAN address / Wi-Fi network → new leaf, swapped into live TLS without a restart.

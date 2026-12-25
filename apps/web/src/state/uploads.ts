@@ -33,6 +33,8 @@ export interface UploadTask {
   addToTimeline: boolean
   /** Chosen soundtrack in a new reel, positioned from timeline zero. */
   soundtrack?: { length: number; start: 'start' | 'drop' }
+  /** The clip's place in a reel the host makes, which puts it there itself. */
+  slot?: number
   /** Set by the editor once timeline placement has finished. */
   inserted: boolean
   placementError?: string
@@ -92,8 +94,10 @@ const run = async (id: string): Promise<void> => {
     patch(id, { loaded: pendingLoaded })
   }
   try {
+    const { projectId, slot } = uploadsStore.getState().tasks.find((t) => t.id === id) ?? {}
     const asset = await uploader.upload(file, {
       signal: ctrl.signal,
+      ...(projectId && slot !== undefined ? { reel: { projectId, slot } } : {}),
       onProgress: ({ loaded }) => {
         pendingLoaded = loaded
         if (!raf) raf = requestAnimationFrame(flush)
@@ -128,7 +132,13 @@ const isFile = (x: File | Asset): x is File => typeof Blob !== 'undefined' && x 
  */
 export const enqueueUploads = (
   list: Iterable<File | Asset>,
-  opts: { projectId?: string; addToTimeline?: boolean; soundtrack?: UploadTask['soundtrack'] } = {},
+  opts: {
+    projectId?: string
+    addToTimeline?: boolean
+    soundtrack?: UploadTask['soundtrack']
+    /** Places in a reel the host makes, one for each. */
+    slots?: readonly number[]
+  } = {},
 ): string[] => {
   const batchId = crypto.randomUUID()
   const tasks: UploadTask[] = []
@@ -167,6 +177,7 @@ export const enqueueUploads = (
       inserted: false,
     })
   }
+  if (opts.slots) for (const [i, t] of tasks.entries()) t.slot = opts.slots[i]!
   // Home appends the chosen song after the visuals. Never treat a video
   // with its own sound as the song just because they share an upload batch.
   const last = tasks.at(-1)

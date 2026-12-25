@@ -1,3 +1,4 @@
+import type { ReelStatus } from '@reelforge/core'
 import { Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
 import { lazy, Suspense, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
@@ -10,6 +11,7 @@ import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
 import { hasOpenImport } from '@/state/imports.ts'
+import { timeLeft } from '@/state/reels.ts'
 import { useUploads } from '@/state/uploads.ts'
 import { Logo } from '../Logo.tsx'
 
@@ -18,15 +20,22 @@ const RemakeSheet = lazy(async () => ({
 }))
 
 /** A reel that was left before it was done says so: opening it goes on with it. */
-const useOwed = (id: string): string | undefined => {
+const useOwed = (id: string, reel?: ReelStatus): string | undefined => {
   const uploading = useUploads((s) => {
-    const mine = s.tasks.filter((t) => t.projectId === id && t.addToTimeline)
+    const mine = s.tasks.filter(
+      (t) => t.projectId === id && (t.addToTimeline || t.slot !== undefined),
+    )
     const there = mine.filter((t) => t.status === 'done').length
     return mine.some((t) => t.status === 'queued' || t.status === 'uploading')
-      ? `Adding ${there} of ${mine.length}`
+      ? reel
+        ? `Keep the app open · ${there} of ${mine.length} sent`
+        : `Adding ${there} of ${mine.length}`
       : undefined
   })
-  return uploading ?? (hasOpenImport(id) ? 'Tap to finish' : undefined)
+  if (uploading) return uploading
+  if (reel?.state === 'working') return timeLeft(reel) ?? reel.message
+  if (reel?.state === 'failed') return 'Not finished'
+  return reel?.state === 'waiting' || hasOpenImport(id) ? 'Tap to finish' : undefined
 }
 
 /**
@@ -48,7 +57,7 @@ export function ProjectCard({
   const version = `${project.revision}:${project.coverAt ?? ''}`
   const [failed, setFailed] = useState<{ version: string; cover: boolean; poster: boolean }>()
   const bad = failed?.version === version ? failed : { version, cover: false, poster: false }
-  const owes = useOwed(project.id)
+  const owes = useOwed(project.id, project.reel)
   const length = owes ?? (project.duration > 0 ? formatDuration(project.duration) : 'Empty')
   const [remake, setRemake] = useState(false)
   const [dropMedia, setDropMedia] = useState(false)

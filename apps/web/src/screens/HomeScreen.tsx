@@ -108,7 +108,9 @@ export function HomeScreen() {
   )
   // Projects nothing was ever added to wait behind "Show all" (one whose clips are still
   // owed is not one of those).
-  const started = sorted.filter((p) => p.duration > 0 || hasOpenImport(p.id))
+  const started = sorted.filter(
+    (p) => p.duration > 0 || p.reel?.state === 'waiting' || hasOpenImport(p.id),
+  )
   const term = query.trim().toLocaleLowerCase()
   const browsing = showAll || searching
   const matches = term
