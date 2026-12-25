@@ -1,5 +1,5 @@
 /** Replace a clip's media with another library asset (or a new upload), keeping its timing. */
-import type { Asset, AudioClip, MediaClip } from '@reelforge/core'
+import { isSoundKit, type Asset, type AudioClip, type MediaClip } from '@reelforge/core'
 import { Music, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '@/api/index.ts'
@@ -20,7 +20,13 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
   const audio = isAudioClip(clip)
   const [busy, setBusy] = useState(false)
   const candidates = Object.values(assets)
-    .filter((a) => a.id !== clip.assetId && (a.kind === 'audio') === audio && isAssetPlaceable(a))
+    .filter(
+      (a) =>
+        a.id !== clip.assetId &&
+        !isSoundKit(a) &&
+        (a.kind === 'audio') === audio &&
+        isAssetPlaceable(a),
+    )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const replace = (a: Asset) => edit('Replace', (d) => replaceMedia(d, clip.id, a))
   const upload = async (files: File[]) => {

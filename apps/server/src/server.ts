@@ -31,6 +31,7 @@ import { configureMusic, musicServiceFor } from './music/index.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
 import { detectTailscale, publicUrl } from './net/tailscale.ts'
+import { ensureSoundKit } from './media/soundkit.ts'
 import { PacksService } from './packs/service.ts'
 import { detectToolchain, type EncoderCache, type PlatformToolchain } from './toolchain.ts'
 import type { LlmPort } from './trends/llm-port.ts'
@@ -192,6 +193,10 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
     queue.start()
+    // Reels do without the effects when they cannot be stored.
+    await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(
+      (err: unknown) => log.warn({ err }, 'sound effects unavailable'),
+    )
     const backfill = backfillSubjects(
       store.listAssets(),
       (kind, payload, o) => queue.enqueue(kind, payload, o),
