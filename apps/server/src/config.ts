@@ -67,7 +67,7 @@ export interface Config {
   musicOnline: boolean
   /** Optional free Jamendo API client id (REELFORGE_JAMENDO_CLIENT_ID). */
   jamendoClientId: string | undefined
-  /** Disk space for songs kept ready (REELFORGE_MUSIC_CACHE, e.g. `5gb`). */
+  /** Disk space for songs kept ready (REELFORGE_MUSIC_CACHE, e.g. `8gb`). */
   musicCacheBytes: number | undefined
   /** Local trend engine (src/trends). */
   trends: TrendsConfig

@@ -120,7 +120,7 @@ for a shelf and how it is ranked.
 
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with
-what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 5 GiB
+what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 8 GiB
 (`REELFORGE_MUSIC_CACHE`), least-recently-used songs are removed first; a song in a reel is a copy of
 its own and stays.
 
@@ -238,7 +238,7 @@ the last run are in the PR description / result JSON.
 | Variable                      | Default | Meaning                            |
 | ----------------------------- | ------- | ---------------------------------- |
 | `REELFORGE_MUSIC_ONLINE`      | on      | search the online catalogues       |
-| `REELFORGE_MUSIC_CACHE`       | 5gb     | disk space for songs kept ready    |
+| `REELFORGE_MUSIC_CACHE`       | 8gb     | disk space for songs kept ready    |
 | `REELFORGE_JAMENDO_CLIENT_ID` | unset   | enables the Jamendo source         |
 | `TRENDS_SOUND_PREVIEW`        | off     | synced Deezer previews (see above) |
 

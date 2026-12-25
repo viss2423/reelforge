@@ -40,8 +40,8 @@ import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 export const PREVIEW_LENGTH = 10_000_000
 const ANALYSES_IN_MEMORY = 24
 const DAY = 24 * 3600 * 1000
-/** Some 450 songs with their light versions. */
-export const DEFAULT_CACHE_BYTES = 5 * 1024 ** 3
+/** All shelves full take about 5 GB (404 songs of 12 MB with their light version). */
+export const DEFAULT_CACHE_BYTES = 8 * 1024 ** 3
 /** With fewer songs than this from the host's own lists, the network is asked as well. */
 const FEW_TRACKS = 6
 /** Songs that make a search worth answering, and how long the others are still waited for. */
@@ -105,7 +105,7 @@ export interface MusicLibraryOptions {
   beatModel?: () => NeuralBeatModel | undefined
   /** Search cache lifetime (default 24 h). */
   searchTtlMs?: number
-  /** Audio cache budget (default 5 GiB). */
+  /** Audio cache budget (default 8 GiB). */
   maxCacheBytes?: number
   now?: () => number
   /** Give up a download that is silent for this long (default 15 s). */

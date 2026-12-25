@@ -154,6 +154,34 @@ describe('filling the shelves', () => {
     }
   })
 
+  it('drops the song it is fetching as soon as a reel is made, and goes on later', async () => {
+    let busy = false
+    const h = host(many('happy', 6), () => ({}), { busy: () => busy })
+    try {
+      let stopped = 0
+      const quick = h.fetched.getMockImplementation()!
+      h.fetched.mockImplementation((id, signal) =>
+        h.here.size < 2
+          ? quick(id, signal)
+          : new Promise((_, no) => {
+              busy = true
+              signal!.addEventListener('abort', () => {
+                stopped++
+                no(signal!.reason as Error)
+              })
+            }),
+      )
+      expect(await h.svc.stock(undefined, 500)).toBe(2)
+      expect(stopped).toBe(1)
+      busy = false
+      h.fetched.mockImplementation(quick)
+      await h.svc.stock(undefined, 500)
+      expect(h.here.size).toBe(6)
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
   it('stops after three failures in a row: there is no connection', async () => {
     const h = host(many('happy', 20))
     try {

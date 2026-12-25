@@ -87,6 +87,7 @@ const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
 /** Songs one `stock` run fetches: a few minutes of quiet work. */
 const SONGS_PER_RUN = 25
+const BUSY_CHECK_MS = 500
 /** A shelf that took this many times its songs and is still not full stays as it is. */
 const MISFITS = 3
 /** Songs a `stock` run gives better beats: 3 to 6 s on several cores each. */
@@ -133,6 +134,8 @@ export class MusicService {
   readonly #usedTracks: () => ReadonlyMap<string, number>
   readonly #busy: () => boolean
   #stocking: Promise<number> | undefined
+  /** Songs fetched by this run so far. */
+  #stocked = 0
   readonly #now: () => number
 
   constructor(opts: MusicServiceOptions) {
@@ -461,11 +464,37 @@ export class MusicService {
    */
   stock(signal?: AbortSignal, most = SONGS_PER_RUN): Promise<number> {
     // A slow evening: the last run is still busy when the next one is due.
-    this.#stocking ??= this.#stock(signal, most).finally(() => (this.#stocking = undefined))
+    this.#stocking ??= this.#whileIdle(signal, (idle) => this.#stock(idle, most)).finally(
+      () => (this.#stocking = undefined),
+    )
     return this.#stocking
   }
 
-  async #stock(signal: AbortSignal | undefined, most: number): Promise<number> {
+  /**
+   * Runs `work` until the host has something to do for somebody: a reel, an export, new photos.
+   * Then it is stopped at once, in the middle of a song too, and goes on at the next turn.
+   */
+  async #whileIdle(
+    signal: AbortSignal | undefined,
+    work: (idle: AbortSignal) => Promise<number>,
+  ): Promise<number> {
+    const busy = new AbortController()
+    const watch = setInterval(() => {
+      if (this.#busy()) busy.abort(new DOMException('the host has work to do', 'AbortError'))
+    }, BUSY_CHECK_MS)
+    watch.unref()
+    this.#stocked = 0
+    try {
+      return await work(signal ? AbortSignal.any([signal, busy.signal]) : busy.signal)
+    } catch (err) {
+      if (!busy.signal.aborted || signal?.aborted) throw err
+      return this.#stocked
+    } finally {
+      clearInterval(watch)
+    }
+  }
+
+  async #stock(signal: AbortSignal, most: number): Promise<number> {
     // Lists that have become old are read again meanwhile.
     void this.warm(signal)
     const lists = await Promise.all(
@@ -511,9 +540,9 @@ export class MusicService {
         }
         const heard = await this.library.describe(t.id)
         if (heard) here.push(heard)
-        added++
+        this.#stocked = ++added
       } catch (err) {
-        signal?.throwIfAborted()
+        signal.throwIfAborted()
         lost++
         this.#log?.warn({ err, track: t.id }, 'song not fetched')
       }
