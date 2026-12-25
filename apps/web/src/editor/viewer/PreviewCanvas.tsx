@@ -17,6 +17,7 @@ import { enqueueUploads } from '@/state/uploads.ts'
 import { MEDIA_PANEL } from '../layout.ts'
 import { useEditorMode } from '../mode.ts'
 import { bindPreviewEngine, startFallbackClock } from './bindEngine.ts'
+import { NotifyMe } from './NotifyMe.tsx'
 import { fitAspect } from './fit.ts'
 import { packLookups } from './packLookups.ts'
 import { TransformOverlay } from './overlay/TransformOverlay.tsx'
@@ -188,6 +189,7 @@ function WorkingStage({ working }: { working: Working }) {
         />
       </div>
       {working.note && <p className="text-small text-white/75">{working.note}</p>}
+      <NotifyMe />
       {working.cancel && (
         <button
           type="button"

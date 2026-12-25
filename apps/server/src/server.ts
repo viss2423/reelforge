@@ -206,7 +206,10 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       ...(testPushOrigin
         ? { allowed: (e) => e.startsWith(`${testPushOrigin}/`) || isPushService(e) }
         : {}),
-    }).catch((err: unknown) => void log.warn({ err }, 'notifications unavailable'))
+    }).catch((err: unknown) => {
+      log.warn({ err }, 'notifications unavailable')
+      return undefined
+    })
     if (push) {
       cleanup.push(() => push.stop())
       bus.subscribe((e) => push.onEvent(e))

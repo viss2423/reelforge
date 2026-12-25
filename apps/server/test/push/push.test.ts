@@ -108,23 +108,25 @@ describe('the standards', () => {
   })
 
   it('sends to push services only', () => {
-    for (const ok of [
-      'https://web.push.apple.com/QGx',
-      'https://fcm.googleapis.com/fcm/send/x',
-      'https://updates.push.services.mozilla.com/wpush/v2/x',
-      'https://wns2-par02p.notify.windows.com/w/?token=x',
-    ])
-      expect(isPushService(ok), ok).toBe(true)
-    for (const no of [
-      'http://web.push.apple.com/x',
-      'https://web.push.apple.com:8443/x',
-      'https://127.0.0.1/x',
-      'https://localhost/x',
-      'https://evilgoogleapis.com/x',
-      'https://web.push.apple.com.example.org/x',
-      'nonsense',
-    ])
-      expect(isPushService(no), no).toBe(false)
+    expect(
+      [
+        'https://web.push.apple.com/QGx',
+        'https://fcm.googleapis.com/fcm/send/x',
+        'https://updates.push.services.mozilla.com/wpush/v2/x',
+        'https://wns2-par02p.notify.windows.com/w/?token=x',
+      ].filter((e) => !isPushService(e)),
+    ).toEqual([])
+    expect(
+      [
+        'http://web.push.apple.com/x',
+        'https://web.push.apple.com:8443/x',
+        'https://127.0.0.1/x',
+        'https://localhost/x',
+        'https://evilgoogleapis.com/x',
+        'https://web.push.apple.com.example.org/x',
+        'nonsense',
+      ].filter(isPushService),
+    ).toEqual([])
   })
 
   it('keeps its key pair', async () => {
@@ -133,8 +135,9 @@ describe('the standards', () => {
     const keys = await pushKeys(dir)
     expect(await pushKeys(dir)).toEqual(keys)
     expect(await readdir(dir)).toEqual(['vapid.json'])
-    if (process.platform !== 'win32')
-      expect((await stat(path.join(dir, 'vapid.json'))).mode & 0o777).toBe(0o600)
+    const { mode } = await stat(path.join(dir, 'vapid.json'))
+    // (Windows has no such bits.)
+    expect(process.platform === 'win32' || (mode & 0o777) === 0o600).toBe(true)
     await cleanup()
   })
 })
@@ -148,6 +151,7 @@ describe('the host', () => {
   let h: Harness
   let push: PushService
   let projectId: string
+  let clean: () => Promise<void>
 
   const subscribe = (o: object = {}, headers = h.headers) =>
     h.app.inject({
@@ -201,14 +205,14 @@ describe('the host', () => {
       payload: { name: 'Summer' },
     })
     projectId = made.json<{ id: string }>().id
-    const before = h.cleanup
-    h.cleanup = async () => {
+    const app = h
+    clean = async () => {
       push.stop()
-      await before()
+      await app.cleanup()
       await cleanup()
     }
   })
-  afterEach(() => h.cleanup())
+  afterEach(() => clean())
 
   it('tells the phone, and says no more than the name of the reel', async () => {
     expect((await h.app.inject({ url: '/api/push', headers: h.headers })).json()).toEqual({
@@ -221,8 +225,9 @@ describe('the host', () => {
     })
     await push.notify('reel-ready', projectId)
     expect(sent).toHaveBeenCalledTimes(1)
-    const [url, { method, headers, body }] = sent.mock.calls[0]!
-    expect([url, method]).toEqual([endpoint, 'POST'])
+    const [url, init] = sent.mock.calls[0]!
+    const { headers, body } = init
+    expect([url, init.method]).toEqual([endpoint, 'POST'])
     expect(headers).toMatchObject({
       'content-encoding': 'aes128gcm',
       ttl: '86400',
@@ -310,7 +315,7 @@ describe('the host', () => {
       { keys: { p256dh: 'AAAA', auth: phone.auth } },
       { origin: 'javascript:alert(1)' },
     ])
-      expect((await subscribe(bad)).statusCode, JSON.stringify(bad)).toBe(400)
+      expect((await subscribe(bad)).statusCode).toBe(400)
     expect((await subscribe({}, { authorization: 'Bearer no' })).statusCode).toBe(401)
     expect(push.has(h.deviceId)).toBe(false)
   })
