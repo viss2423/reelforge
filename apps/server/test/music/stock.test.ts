@@ -23,12 +23,10 @@ const host = (
   const source = new FakeSource('fake', songs)
   const svc = new MusicService({ dir: tmp.dir, ffmpeg: 'unused', sources: [source], ...over })
   const here = new Map<string, LibraryTrack>()
-  const heard = (id: string): LibraryTrack | undefined => {
-    const t = songs.find((x) => x.id === id)!
-    const s = sounds(t)
-    return typeof s === 'string'
-      ? undefined
-      : { ...t, analyzed: true, cached: true, bpm: 120, energy: 0.6, beat: 0.8, ...s }
+  const heard = (id: string): LibraryTrack => {
+    const s = sounds(songs.find((x) => x.id === id)!)
+    const t = { ...songs.find((x) => x.id === id)!, analyzed: true, cached: true }
+    return { ...t, bpm: 120, energy: 0.6, beat: 0.8, ...(typeof s === 'string' ? {} : s) }
   }
   vi.spyOn(svc.library, 'searchCached').mockImplementation(async () =>
     songs.filter((t) => here.has(t.id)),
@@ -37,14 +35,16 @@ const host = (
   vi.spyOn(svc.library, 'refined').mockResolvedValue(true)
   vi.spyOn(svc.library, 'light').mockReturnValue('light.mp4')
   vi.spyOn(svc.library, 'describe').mockImplementation(async (id) => heard(id))
+  // On the disk until it is found to be broken.
   const fetched = vi.spyOn(svc.library, 'analyze').mockImplementation(async (id) => {
-    const t = heard(id)
-    if (t) here.set(id, t)
+    here.set(id, heard(id))
     return { bpm: 120, beats: [], downbeats: [], envelope: [], energy: 0.6, ms: 1 }
   })
   vi.spyOn(svc.library, 'inspect').mockImplementation(async (id) => {
     const s = sounds(songs.find((x) => x.id === id)!)
-    return typeof s === 'string' ? s : undefined
+    if (typeof s !== 'string') return undefined
+    here.delete(id)
+    return s
   })
   return { svc, here, fetched, tmp, songs }
 }
