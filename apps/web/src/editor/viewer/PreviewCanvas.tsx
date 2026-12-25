@@ -162,12 +162,15 @@ function WorkingStage({ working }: { working: Working }) {
   const pct = Math.round(working.progress * 100)
   return (
     <div
-      className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-black/70 px-6 text-center text-white"
+      className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-black/70 px-3 text-center text-white"
       data-testid="preview-working"
     >
       <p role="status" className="text-body font-semibold text-balance">
         {working.message}
       </p>
+      {working.detail && (
+        <p className="-mt-2 text-small text-white/75 tabular-nums">{working.detail}</p>
+      )}
       <div
         role="progressbar"
         aria-label={working.message}
@@ -184,6 +187,7 @@ function WorkingStage({ working }: { working: Working }) {
           style={{ transform: `scaleX(${pct ? pct / 100 : 1})` }}
         />
       </div>
+      {working.note && <p className="text-small text-white/75">{working.note}</p>}
       {working.cancel && (
         <button
           type="button"

@@ -48,6 +48,7 @@ const JOB_LABEL: Record<Job['kind'], string> = {
   translate: 'Translating captions',
   assistant: 'Planning the edit',
   shorts: 'Finding shorts',
+  autoedit: 'Making your reel',
 }
 
 const MODES = [

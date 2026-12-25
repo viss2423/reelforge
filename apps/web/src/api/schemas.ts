@@ -6,7 +6,7 @@
  * Only types and DEV-guarded validation may reference this module: production code paths
  * must not import values from it, so the whole module (and zod) stays out of the bundle.
  */
-import { Asset, PackIndex, PackManifest, Project } from '@reelforge/core'
+import { Asset, PackIndex, PackManifest, Project, ReelStatus } from '@reelforge/core'
 import { z } from 'zod'
 
 const Build = z.looseObject({ sha: z.string(), date: z.string() })
@@ -66,6 +66,8 @@ export const ProjectSummary = z.looseObject({
   duration: z.number(),
   /** When the rendered cover was last written (ms); absent without a cover. */
   coverAt: z.number().optional(),
+  /** While the host makes it, and since. */
+  reel: ReelStatus.optional(),
 })
 export type ProjectSummary = z.infer<typeof ProjectSummary>
 

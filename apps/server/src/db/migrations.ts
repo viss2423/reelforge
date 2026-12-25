@@ -108,6 +108,30 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE devices ADD COLUMN client_build TEXT;
     `,
   },
+  {
+    version: 4,
+    name: 'reels made by the host',
+    // Additions only, as above.
+    sql: /* sql */ `
+      CREATE TABLE reel_runs (
+        project_id TEXT PRIMARY KEY,
+        updated_at TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        outcome    TEXT
+      ) STRICT;
+
+      CREATE TABLE timings (
+        kind TEXT NOT NULL,
+        size REAL NOT NULL,
+        ms   INTEGER NOT NULL,
+        at   TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX timings_kind ON timings (kind, at);
+
+      ALTER TABLE uploads ADD COLUMN project_id TEXT;
+      ALTER TABLE uploads ADD COLUMN slot INTEGER;
+    `,
+  },
 ]
 
 /** Applies pending migrations; returns the versions that were applied. */

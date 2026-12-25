@@ -24,6 +24,8 @@ export {
   type Memory,
   type Request,
 } from './editor/panels/ai/autoedit/ports.ts'
+export { worthCutting } from './editor/panels/ai/autoedit/worthCutting.ts'
+export { isEdited } from './editor/panels/ai/autoedit/flow.ts'
 export { describeFrame, type Footage } from './editor/panels/ai/autoedit/visual.ts'
 export { activeConcept } from './editor/panels/ai/autoedit/creative.ts'
 export type { FlowContext } from './editor/panels/ai/flows.ts'

@@ -17,7 +17,8 @@ import { api } from './index.ts'
 import { requestProject } from './projectCopy.ts'
 import { yieldBackground } from '@/app/background.ts'
 import { undoVote, withVote } from '@/lib/trends.ts'
-import type { Trends, TrendSettings, TrendVote } from './schemas.ts'
+import { noteReel } from '@/state/reels.ts'
+import type { ProjectSummary, Trends, TrendSettings, TrendVote } from './schemas.ts'
 
 export const qk = {
   health: ['health'] as const,
@@ -83,6 +84,14 @@ export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
     case 'project':
       void qc.invalidateQueries({ queryKey: qk.projects })
       return
+    case 'reel': {
+      const { reel } = e
+      noteReel(reel)
+      qc.setQueryData<ProjectSummary[]>(qk.projects, (l) =>
+        l?.map((p) => (p.id === reel.projectId ? { ...p, reel } : p)),
+      )
+      return
+    }
     case 'packs':
       void qc.invalidateQueries({ queryKey: qk.packs })
       void qc.invalidateQueries({ queryKey: qk.trends })
@@ -116,7 +125,11 @@ export const useHealth = () =>
 
 const projectsOptions = {
   queryKey: qk.projects,
-  queryFn: ({ signal }: { signal: AbortSignal }) => api.projects(signal),
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const list = await api.projects(signal)
+    for (const p of list) if (p.reel) noteReel(p.reel)
+    return list
+  },
 }
 
 export const useProjects = () => useQuery(projectsOptions)

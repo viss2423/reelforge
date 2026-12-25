@@ -803,6 +803,7 @@ export const JobKind = z.enum([
   'translate',
   'assistant',
   'shorts',
+  'autoedit',
 ])
 export type JobKind = z.infer<typeof JobKind>
 
@@ -830,6 +831,38 @@ export const Job = z.object({
 })
 export type Job = z.infer<typeof Job>
 
+/* ------------------------------------------------------------------ reels the host makes */
+
+/**
+ * How far a reel is that the host edits by itself: the one answer for Home, the editor and the
+ * notification. `ready` means it can be watched as it will be: edited, its song and everything
+ * the picture needs prepared.
+ */
+export const ReelStatus = z.object({
+  projectId: Id,
+  /** Which making of the reel this is: asked for again, it is another one. */
+  run: z.string(),
+  /** `waiting`: for clips that are still being sent. */
+  state: z.enum(['waiting', 'working', 'ready', 'failed', 'cancelled']),
+  message: z.string(),
+  /** 0..1 */
+  progress: z.number().min(0).max(1),
+  /** Seconds left, once that can be told. */
+  eta: z.number().nonnegative().optional(),
+  /** It takes longer than such a reel normally does. */
+  late: z.boolean().optional(),
+  /** Clips that are here, of how many, and the places of the others. */
+  clips: z
+    .object({ there: z.number().int(), of: z.number().int(), missing: z.array(z.number().int()) })
+    .optional(),
+  error: z.string().optional(),
+  /** The project's revision the edit was saved as. */
+  revision: z.number().int().optional(),
+  /** When it got into this state. */
+  since: z.string(),
+})
+export type ReelStatus = z.infer<typeof ReelStatus>
+
 /* ------------------------------------------------------------------ realtime events (server -> client, WebSocket) */
 
 export const ServerEvent = z.discriminatedUnion('type', [
@@ -842,6 +875,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
     /** Device id that made the change, so it can ignore its own echo. */
     origin: z.string(),
   }),
+  z.object({ type: z.literal('reel'), reel: ReelStatus }),
   z.object({ type: z.literal('packs'), version: z.string() }),
   z.object({
     type: z.literal('hello'),
