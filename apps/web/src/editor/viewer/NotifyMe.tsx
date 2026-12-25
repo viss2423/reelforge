@@ -10,7 +10,7 @@ export function NotifyMe() {
   const reel = useReel(useEditor((s) => s.project?.id))?.state
   const [busy, setBusy] = useState(false)
   if (reel !== 'waiting' && reel !== 'working') return null
-  if (state === 'on') return <p className="text-small text-white/75">You will be notified</p>
+  if (state === 'on') return <p className="-mt-3 text-small text-white/75">You will be notified</p>
   if (state !== 'off') return null
   const ask = () => {
     setBusy(true)
