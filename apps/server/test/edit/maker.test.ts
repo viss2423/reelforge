@@ -251,7 +251,7 @@ const highlights: JobDefinition = {
 }
 
 it('looks for the cuts of a video in its light copy, before the edit and once', async () => {
-  let lighten = () => {}
+  let [begin, lighten] = [() => {}, () => {}]
   const asked: unknown[] = []
   await host({
     definitions: [
@@ -261,6 +261,8 @@ it('looks for the cuts of a video in its light copy, before the edit and once', 
         resource: 'gpu-proxy',
         defaultPriority: 0,
         handler: async (ctx) => {
+          await new Promise<void>((r) => (begin = r))
+          ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { proxy: 'processing' }) })
           await new Promise<void>((r) => (lighten = r))
           ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { proxy: 'ready' }) })
         },
@@ -283,6 +285,7 @@ it('looks for the cuts of a video in its light copy, before the edit and once', 
   const p = newReel()
   await make(p.id, [{ assetId: 'film' }])
   await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips'))
+  begin()
   await new Promise((r) => setTimeout(r, 200))
   expect(asked).toEqual([])
   expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')

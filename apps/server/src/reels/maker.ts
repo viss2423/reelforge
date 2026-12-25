@@ -862,7 +862,13 @@ export class ReelMaker {
   #scan(run: Run): void {
     if (run.options.by === 'pro' || run.edited || run.state === 'cancelled') return
     for (const a of this.#videos(run)) {
-      if (a.proxy === 'pending' || a.scenes !== undefined || this.#scanned.has(a.id)) continue
+      if (
+        a.proxy === 'pending' ||
+        a.proxy === 'processing' ||
+        a.scenes !== undefined ||
+        this.#scanned.has(a.id)
+      )
+        continue
       this.#scanned.add(a.id)
       this.#d
         .queue()
