@@ -105,7 +105,9 @@ export const ffmpeg = (args: string[]): void => {
 
 export const makeTempDir = (prefix: string): { dir: string; cleanup: () => void } => {
   const dir = mkdtempSync(path.join(os.tmpdir(), `rf-${prefix}-`))
-  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  // A program that is being stopped holds its files for a moment on Windows.
+  const rm = { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }
+  return { dir, cleanup: () => rmSync(dir, rm) }
 }
 
 /** In-memory Store with just enough behaviour for job handlers. */

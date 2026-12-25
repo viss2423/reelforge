@@ -1,5 +1,5 @@
 /** Songs the host does not have yet: a sample at once, and work shared by all who ask. */
-import { readFileSync, rmSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MusicLibrary } from '../../src/music/index.ts'
@@ -11,9 +11,8 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
   const tmp = makeTempDir('rf-sample-')
   const used: MusicLibrary[] = []
   afterAll(() => {
-    // A program that is being stopped holds its file for a moment on Windows.
     for (const lib of used) lib.unfollow()
-    rmSync(tmp.dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 })
+    tmp.cleanup()
   })
   const songs = new Map<string, Buffer>()
   beforeAll(() => {
