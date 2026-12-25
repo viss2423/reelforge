@@ -31,6 +31,8 @@ export interface Cell {
   style?: string
   /** This idea and not the best one. */
   idea?: string
+  /** What the takes before were told with; the app does not begin with those again. */
+  recent?: Core.ConceptId[]
 }
 
 /** One picture of the pool; `file` only where the reels are drawn. */
@@ -187,7 +189,14 @@ export function makeReel(
   })
   const style = (cell.style ?? 'natural') as 'natural'
   const parts = core.reelOfParts(moments, assets)
-  const concepts = parts ? core.makeConcepts(parts.reel, { target, style, seed: cell.seed }) : []
+  const concepts = parts
+    ? core.makeConcepts(parts.reel, {
+        target,
+        style,
+        seed: cell.seed,
+        ...(cell.recent ? { recent: cell.recent } : {}),
+      })
+    : []
   const concept = (cell.idea && concepts.find((c) => c.id === cell.idea)) || concepts[0]
   const title =
     parts && concept

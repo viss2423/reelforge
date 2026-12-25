@@ -274,7 +274,13 @@ describe('techniques', () => {
 
   it('gives depth to people and animals, not to things one can look through', () => {
     const of = (label: string) => {
-      const subject = { ...photos(1)[0]!.subject!, source: 'saliency' as const, labels: [label] }
+      const subject = {
+        ...photos(1)[0]!.subject!,
+        x: 0.32,
+        fx: 0.5,
+        source: 'saliency' as const,
+        labels: [label],
+      }
       return withOnly(
         'depth',
         photos(5, () => ({ subject })),

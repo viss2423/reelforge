@@ -45,6 +45,7 @@ import {
   type Sighting,
 } from './framing.ts'
 import { shareWindows } from './windows.ts'
+import { evaluate } from '../animation.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
@@ -110,7 +111,7 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
-import { clearTechniques, FORM_TEXT } from '../reel/layers.ts'
+import { clearTechniques, FORM_TEXT, key } from '../reel/layers.ts'
 import {
   applyQuick,
   applySignature,
@@ -358,11 +359,19 @@ const gradeOf = (style: EditStyle, own: Partial<Adjustments> = {}): Adjustments 
   return Adjustments.parse(out)
 }
 
+/** All of it in the middle of the canvas and still: that is a choice, not an edit's framing. */
+const isFitted = (c: MediaClip): boolean =>
+  c.fit === 'contain' &&
+  !Object.values(c.crop).some(Boolean) &&
+  ![c.transform.x, c.transform.y, c.transform.scale].some((a) => a.keyframes.length) &&
+  c.transform.x.value === 540 &&
+  c.transform.y.value === 960
+
 /** Clip properties that carry over from the user's clip of the same asset. */
 const carryOver = (from: MediaClip, to: MediaClip, asset: Asset): void => {
   // How an earlier run framed it is not how the creator wants it; a photo that was never touched
   // stands whole in the canvas, and the edit decides how all of it is seen.
-  const framed = from.motionOrigin?.by === 'autoedit'
+  const framed = from.motionOrigin?.by === 'autoedit' && !isFitted(from)
   if (!framed && !isUntouchedPhoto(from)) to.fit = from.fit
   if (framed) to.fit = 'cover'
   else to.crop = clone(from.crop)
@@ -1071,6 +1080,7 @@ export function assembleAutoEdit(
         !style?.motion.moves || style.motion.moves.some((m) => m === 'left' || m === 'right'),
       kept: quick && formedBy,
     })
+    if (creative.wrapOpening) endAsItBegins(p, assets)
   }
   if (creative && grid) offTheHeads()
   // A look that differs from this one later is the creator's.
@@ -1093,6 +1103,25 @@ export function assembleAutoEdit(
 }
 
 /* ------------------------------------------------------------------ creative timing */
+
+/** The end of a reel that runs on into its beginning stands where the first shot begins. */
+function endAsItBegins(p: Project, assets: Readonly<Record<string, Asset>>): void {
+  const clips = mainTrack(p).clips
+  const [first, last] = [clips[0], clips.at(-1)]
+  if (first?.type !== 'image' || last?.type !== 'image' || first === last) return
+  if (first.assetId !== last.assetId || !assets[first.assetId]) return
+  last.fit = first.fit
+  last.crop = clone(first.crop)
+  if (first.backdrop) last.backdrop = first.backdrop
+  else delete last.backdrop
+  for (const k of ['x', 'y', 'scale'] as const) {
+    const at = evaluate(first.transform[k], 0)
+    // Slowly toward it, or it would stand still.
+    const from = k === 'scale' ? at * 1.03 : at
+    last.transform[k].value = from
+    last.transform[k].keyframes = [key(0, from), key(last.duration, at)]
+  }
+}
 
 /** Split one continuous photo move across playback's end and start.
  * Leave existing cuts on their beats and preserve the last source. */

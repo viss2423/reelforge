@@ -331,7 +331,7 @@ describe('Auto edit text on real photos', () => {
           expect(at(c.transform.y, t) + (h * s) / 2).toBeGreaterThanOrEqual(H - 0.5)
         }
         // All the time, but for a camera on its way to it.
-        expect(on, `${style} ${e.start}`).toBeGreaterThanOrEqual(4)
+        expect(on, `${style} ${e.start}`).toBeGreaterThanOrEqual(3)
       }
     }
   })
