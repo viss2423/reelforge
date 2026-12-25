@@ -317,6 +317,10 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
       await restoreAudioClock.evaluate((restore) => restore())
       await restoreAudioClock.dispose()
     }
+    // Playing first: the reel may also wait at 0:00, for its song, on a busy machine.
+    await expect
+      .poll(async () => (await previewStats(page))!.time, { timeout: 15_000 })
+      .toBeGreaterThan(0)
     await expect(page.getByTestId('preview-buffering')).toBeVisible({ timeout: 15_000 })
     const held = (await previewStats(page))!
     await visiblePhoto(canvas, 'the held frame while the next photo loads')
