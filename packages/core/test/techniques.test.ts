@@ -116,6 +116,7 @@ const cases: Record<string, () => ReturnType<typeof withOnly>> = {
       14,
       { slots: [3, 3, 3, 3, 3, 3, 6, 4] },
     ),
+  inside: () => withOnly('inside', photos(6), 10, { slots: [4, 4, 3, 3, 3, 3] }),
   match: () => withOnly('match', photos(6), 7, { slots: [3, 2, 2, 2, 2, 3] }),
   whip: () => withOnly('whip', photos(5), 9, { style: 'energetic', slots: [4, 4, 4, 3, 3] }),
   closer: () => withOnly('closer', photos(5), 11, { style: 'energetic', slots: [4, 4, 6, 4, 4] }),
@@ -156,7 +157,7 @@ describe('techniques', () => {
     expect(layers(p)).toEqual([])
   })
 
-  it.each(['match', 'closer', 'depth', 'step-in', 'word-behind'])(
+  it.each(['match', 'closer', 'depth', 'step-in', 'word-behind', 'inside'])(
     '%s: never shows an edge of the picture',
     (id) => {
       const { p, assets } = cases[id]!()
@@ -195,6 +196,56 @@ describe('techniques', () => {
     expect(next.assetId).toBe(c.assetId)
     for (const k of ['x', 'y', 'scale'] as const)
       expect(evaluate(c.transform[k], c.duration)).toBeCloseTo(evaluate(next.transform[k], 0), 1)
+  })
+
+  it('the camera goes through the print into the next shot without a jump', () => {
+    const { p } = cases.inside!()
+    const prints = layers(p)
+    // A picture in a picture in a picture.
+    expect(prints.length).toBeGreaterThan(1)
+    const shots = mainTrackLayout(p)
+    for (const c of prints) {
+      const i = shots.findIndex((e) => e.start === c.start + c.duration)
+      const next = shots[i]!.clip
+      const under = shots[i - 1]!.clip
+      expect(next.assetId).toBe(c.assetId)
+      // The crop is the canvas: at the cut both show the same, and the printed edge has gone.
+      const s = evaluate(c.transform.scale, c.duration)
+      expect((1080 * s - 1080) / 2).toBeGreaterThanOrEqual(c.border!.width * s)
+      expect(evaluate(c.transform.rotation, c.duration)).toBe(0)
+      const rest = shots[i]!.clip.transform.scale.keyframes[1]!
+      expect(evaluate(next.transform.scale, 0)).toBeGreaterThan(
+        evaluate(next.transform.scale, rest.t),
+      )
+      // The picture around it grows as fast as the print does.
+      const grown = (x: MediaClip, from: number) =>
+        evaluate(x.transform.scale, x.duration) / evaluate(x.transform.scale, from)
+      const dive = 350_000
+      expect(grown(under, under.duration - dive)).toBeCloseTo(grown(c, c.duration - dive), 1)
+    }
+  })
+
+  it('the dive is there for a reel with an idea, and a calm one without stays as it is', () => {
+    const images = photos(8)
+    const assets = byId(images)
+    const dives = (among: string[] | undefined) =>
+      Array.from({ length: 12 }, (_, seed) => {
+        const p = createProject({ name: 'reel' })
+        const pl = plan(images, 12, { seed })
+        assembleAutoEdit(
+          p,
+          { ...pl, creative: { ...pl.creative!, ...(among ? { techniques: among } : {}) } },
+          assets,
+        )
+        expect(validateProject(p, assets)).toEqual([])
+        return layers(p).filter((c) => c.name?.endsWith('Inside')).length
+      }).filter(Boolean).length
+    expect(dives(undefined)).toBe(0)
+    expect(dives(['inside'])).toBeGreaterThan(8)
+    // Beside another good one both have their turn.
+    const beside = dives(['inside', 'depth'])
+    expect(beside).toBeGreaterThan(2)
+    expect(beside).toBeLessThan(12)
   })
 
   it('the whip looks where the next subject is', () => {

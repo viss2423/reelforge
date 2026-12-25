@@ -45,6 +45,7 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   'Match cut': 'shutter',
   Repeat: 'shutter',
   'Next subject': 'paper',
+  Inside: 'paper',
 }
 
 const isSound = (c: Track['clips'][number]): c is AudioClip =>
