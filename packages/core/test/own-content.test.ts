@@ -347,6 +347,20 @@ it.each(['energetic', 'cinematic', 'party'] as const)(
   },
 )
 
+it('a template line that Auto edit moved behind its title still makes room for a photo', () => {
+  const p = reel(5 * SEC, [
+    { ...own('photo', 0, 115, 480), scale: 0.6 },
+    { ...own('text', 400, 1, 300), scale: 0.3 },
+    { ...own('video', 0, 115, 1300), scale: 0.3 },
+    { ...own('text', 240, 161, 300), scale: 0.3 },
+  ])
+  const mine = structuredClone(over(p))
+  template(p, 10)
+  autoEdit(p, 10, 'chill', 42)
+  look(p, 'party', 2)
+  expect(problems(p, mine)).toEqual([])
+})
+
 describe('an overlay photo at the end of a reel made shorter', () => {
   it('is moved when little of it would be left, trimmed when most of it is', () => {
     for (const [at, start, duration] of [
