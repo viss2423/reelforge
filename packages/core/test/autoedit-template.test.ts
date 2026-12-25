@@ -140,14 +140,14 @@ describe('Template timing on Auto edit', () => {
         template: reveal,
         target: 12 * SEC,
         focus: {
-          [media[0]!.id]: { x: 0.7, y: 0.5, box: { x: 0.64, y: 0.3, w: 0.12, h: 0.4 } },
+          [media[0]!.id]: { x: 0.57, y: 0.5, box: { x: 0.51, y: 0.3, w: 0.12, h: 0.4 } },
           [media[1]!.id]: { x: 0.5, y: 0.5, box: { x: 0, y: 0, w: 1, h: 1 } },
         },
       },
     })
     const transform = layout[0]!.clip.transform
     const subjectX = transform.scale.keyframes.map(
-      (k, i) => transform.x.keyframes[i]!.value + (0.7 - 0.5) * 1280 * k.value,
+      (k, i) => transform.x.keyframes[i]!.value + (0.57 - 0.5) * 1280 * k.value,
     )
     expect(Math.abs(subjectX[0]! - subjectX[1]!)).toBeLessThan(1)
     expect(layout[1]!.clip.transform.scale.keyframes.map((k) => k.value)).toEqual([1, 1])
