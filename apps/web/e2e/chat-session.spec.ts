@@ -265,6 +265,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   await page.getByRole('tab', { name: 'Trending' }).click()
   const row = page.getByTestId('trending-sound').first()
   await expect(row).toContainText('Club Hit')
+  await row.getByRole('button', { name: 'More for Club Hit' }).click()
   await row
     .getByTestId('add-sound-file')
     .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `photo-bed-${tag(info)}.m4a`, 'audio/mp4'))
