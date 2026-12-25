@@ -556,10 +556,12 @@ const keysOf = (keys: readonly Key[], fps: number): Key[] => {
   for (const k of keys) {
     const t = wholeFrame(k.t, fps)
     const last = out.at(-1)
-    // A cut from one view to the next: the old one stands until then.
+    // A cut from one view to the next: the old one has gone all its way a frame before.
     if (last && t <= last.t) {
-      if (k.easing === 'hold') out[out.length - 1] = { ...k, t }
-      continue
+      if (k.easing !== 'hold') continue
+      const before = wholeFrame(t - SEC / fps, fps)
+      if (before > (out.at(-2)?.t ?? -1)) out[out.length - 1] = { ...last, t: before }
+      else out.pop()
     }
     out.push({ ...k, t })
   }
