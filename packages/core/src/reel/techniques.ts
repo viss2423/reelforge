@@ -11,6 +11,7 @@
  */
 import { areasIn, ownLayers } from '../ops/clear.ts'
 import { fontSpec, measureText } from '../ass/layout.ts'
+import { LOSS } from '../ops/framing.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { clone } from '../ops/errors.ts'
 import { normalizeMainTrack } from '../ops/main.ts'
@@ -42,6 +43,7 @@ import {
   wholeFrame,
   type Pose,
 } from './layers.ts'
+import { lostBy } from './whole.ts'
 import type { Asset, MediaClip, Origin, Project, TextClip, TransitionType, Us } from '../schema.ts'
 
 const SEC = 1_000_000
@@ -493,7 +495,7 @@ const stripStep = (slot: TechniqueSlot): Us =>
   Math.round(clamp(slot.beat / 2, 200_000, 340_000) / slot.frame) * slot.frame
 
 /** Width of the print, of the canvas. */
-const INSIDE = 0.36
+const INSIDE = 0.46
 const EDGE = 34
 /** How far the dive goes: until the printed edge has left the canvas. */
 const PAST = 1 + (2 * (EDGE + 6)) / W
@@ -575,6 +577,7 @@ const inside: Technique = {
     return done > 0
   },
 }
+const isCutOff = (r: TechniqueRead): boolean => lostBy(coverSize(r.width, r.height)) > LOSS
 /** The start of a shot that came to rest from the dive before it is kept. */
 const posesUntil = (c: MediaClip, t: Us): { t: Us; pose: Pose; easing?: 'easeOut' }[] => {
   const mid = c.transform.scale.keyframes.find((k) => k.t > 0 && k.t < t && k.easing === 'easeOut')
@@ -594,6 +597,8 @@ const insideWay = (
   if (e.overlap || ![prev.clip, e.clip].every((c) => isPlain(c) && isOurs(c))) return undefined
   if (slot.formed?.has(prev.clip.id) || slot.formed?.has(e.clip.id)) return undefined
   if (e.clip.duration < 450_000) return undefined
+  // One that does not fill the canvas has to be seen whole before the next one lies on it.
+  if (isCutOff(a) && prev.clip.duration < 1.7 * SEC) return undefined
   // From a beat, with time to see what it is before the camera leaves.
   const room = prev.end - prev.start - prev.overlap - 450_000
   const on = slot.beats.findLast((t) => t <= e.start - 600_000)

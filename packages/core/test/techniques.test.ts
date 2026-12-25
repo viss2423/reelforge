@@ -30,8 +30,8 @@ const photos = (n: number, over: (i: number) => Partial<Asset> = () => ({})): As
   Array.from({ length: n }, (_, i) =>
     asset({
       kind: 'image',
-      width: 3024,
-      height: 4032,
+      width: 2700,
+      height: 4050,
       subject: {
         x: 0.2 + (i % 3) * 0.12,
         y: 0.34,
@@ -117,7 +117,16 @@ const cases: Record<string, () => ReturnType<typeof withOnly>> = {
       { slots: [3, 3, 3, 3, 3, 3, 6, 4] },
     ),
   inside: () => withOnly('inside', photos(6), 10, { slots: [4, 4, 3, 3, 3, 3] }),
-  match: () => withOnly('match', photos(6), 7, { slots: [3, 2, 2, 2, 2, 3] }),
+  match: () =>
+    withOnly(
+      'match',
+      // Close enough to each other for photos that leave little room beside the canvas.
+      photos(6, (i) => ({
+        subject: { ...photos(1)[0]!.subject!, x: 0.2 + (i % 3) * 0.06, fx: 0.38 + (i % 3) * 0.06 },
+      })),
+      7,
+      { slots: [3, 2, 2, 2, 2, 3] },
+    ),
   whip: () => withOnly('whip', photos(5), 9, { style: 'energetic', slots: [4, 4, 4, 3, 3] }),
   closer: () => withOnly('closer', photos(5), 11, { style: 'energetic', slots: [4, 4, 6, 4, 4] }),
   'poster-title': () => {
@@ -265,7 +274,13 @@ describe('techniques', () => {
 
   it('gives depth to people and animals, not to things one can look through', () => {
     const of = (label: string) => {
-      const subject = { ...photos(1)[0]!.subject!, source: 'saliency' as const, labels: [label] }
+      const subject = {
+        ...photos(1)[0]!.subject!,
+        x: 0.32,
+        fx: 0.5,
+        source: 'saliency' as const,
+        labels: [label],
+      }
       return withOnly(
         'depth',
         photos(5, () => ({ subject })),
@@ -346,6 +361,9 @@ describe('techniques in Auto edit', () => {
         expect(validateProject(p, assets)).toEqual([])
         const ends = list.map((e) => e.end)
         for (const c of layers(p).filter((x) => !x.name?.includes('Film strip'))) {
+          expect(c.start + c.duration).toBeLessThanOrEqual(seconds * SEC)
+          // Pictures that share the canvas change within a shot, or stay over several.
+          if (/Detail|Page|Roll|Print/.test(c.name!)) continue
           seen++
           const off = Math.min(...ends.map((e) => Math.abs(e - c.start - c.duration)))
           expect({ tag, name: c.name, off }).toEqual({ tag, name: c.name, off: 0 })

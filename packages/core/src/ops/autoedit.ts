@@ -35,8 +35,17 @@ import {
 } from '../schema.ts'
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { sourceEnds } from './sourceEnds.ts'
-import { focusAt, frameShot, headEnd, isHeadless, isOwnFraming, type Sighting } from './framing.ts'
+import {
+  focusAt,
+  frameShot,
+  headEnd,
+  isHeadless,
+  isOwnFraming,
+  isUntouchedPhoto,
+  type Sighting,
+} from './framing.ts'
 import { shareWindows } from './windows.ts'
+import { evaluate } from '../animation.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
 import { syncToBeats, type BeatSyncOptions } from './beats.ts'
@@ -54,6 +63,7 @@ import {
   fitText,
   focusOfAsset,
   subjectRects,
+  subjectsShown,
   textBlock,
   type Rect,
 } from './textfit.ts'
@@ -101,8 +111,18 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
-import { clearTechniques, FORM_TEXT } from '../reel/layers.ts'
-import { applySignature, type Signature, type SignatureRun } from '../reel/signatures.ts'
+import { clearTechniques, FORM_TEXT, key } from '../reel/layers.ts'
+import {
+  applyQuick,
+  applySignature,
+  groundOf,
+  type Signature,
+  type SignatureRun,
+} from '../reel/signatures.ts'
+import { papersOf } from '../reel/paper.ts'
+import { planQuick, type QuickPlan } from '../reel/quick.ts'
+import { Stage } from '../reel/stage.ts'
+import { showWhole } from '../reel/whole.ts'
 import { applyTechniques } from '../reel/techniques.ts'
 
 export interface AutoEditMoment {
@@ -339,10 +359,22 @@ const gradeOf = (style: EditStyle, own: Partial<Adjustments> = {}): Adjustments 
   return Adjustments.parse(out)
 }
 
+/** All of it in the middle of the canvas and still: that is a choice, not an edit's framing. */
+const isFitted = (c: MediaClip): boolean =>
+  c.fit === 'contain' &&
+  !Object.values(c.crop).some(Boolean) &&
+  ![c.transform.x, c.transform.y, c.transform.scale].some((a) => a.keyframes.length) &&
+  c.transform.x.value === 540 &&
+  c.transform.y.value === 960
+
 /** Clip properties that carry over from the user's clip of the same asset. */
 const carryOver = (from: MediaClip, to: MediaClip, asset: Asset): void => {
-  to.fit = from.fit
-  to.crop = clone(from.crop)
+  // How an earlier run framed it is not how the creator wants it; a photo that was never touched
+  // stands whole in the canvas, and the edit decides how all of it is seen.
+  const framed = from.motionOrigin?.by === 'autoedit' && !isFitted(from)
+  if (!framed && !isUntouchedPhoto(from)) to.fit = from.fit
+  if (framed) to.fit = 'cover'
+  else to.crop = clone(from.crop)
   to.adjustments = clone(from.adjustments)
   if (from.autoGrade) to.autoGrade = clone(from.autoGrade)
   to.audio = { ...clone(from.audio), fadeIn: 0, fadeOut: 0 }
@@ -453,6 +485,8 @@ export function assembleAutoEdit(
         duration: span,
       })
       const tpl = templates.get(asset.id)
+      // How all of it is seen follows from the time it gets (reel/whole.ts, reel/quick.ts).
+      if (creative) clip.fit = 'cover'
       if (tpl) carryOver(tpl, clip, asset)
       // Creative edits move photos with keyframes chosen per shot (below).
       clip.autoMotion = creative
@@ -589,6 +623,7 @@ export function assembleAutoEdit(
   let ending: AutoEditStats['ending']
   let transitions = 0
   let grid: MusicGrid | undefined
+  let quick: QuickPlan | undefined
   const punched = new Set<MediaClip>()
   let hero: MediaClip | undefined
   let drop: MediaClip | undefined
@@ -631,7 +666,14 @@ export function assembleAutoEdit(
         creative.sightings ?? [],
         slots,
         creative.revealAt,
+        creative.montage ||
+          (template && !creative.signature) ||
+          // Paper has its own way with quick pictures (reel/collage.ts).
+          (creative.signature?.id === 'collage' && papersOf(assets).size > 0)
+          ? undefined
+          : { seed: creative.seed, ...(creative.signature ? { idea: creative.signature.id } : {}) },
       )
+      quick = r.quick
       ending = r.ending
       beatSynced = !grid.synthetic
       beatUnit = 'beat'
@@ -974,17 +1016,38 @@ export function assembleAutoEdit(
     })
   }
 
+  /** Where the pictures have come to stand decides where our own words can. */
+  function offTheHeads(): void {
+    const spans = textSpans(p)
+    for (const { clip } of spans) {
+      if (clip.origin?.run !== run || (title?.set && title.id === clip.id)) continue
+      const [from, to] = [clip.start, clip.start + clip.duration]
+      // Words that are set as one stay together.
+      if (spans.some((s) => s.clip !== clip && s.start < to && s.end > from)) continue
+      const [x, y] = [clip.transform.x.value, clip.transform.y.value]
+      if (clip.transform.y.keyframes.length || clip.behindSubject) continue
+      const avoid = subjectsShown(p, assets, from, to, creative?.focus)
+      if (!avoid.length) continue
+      const covers = (at: number): number => {
+        const box = textRect(clip.text, clip.style, x, at)
+        return avoid.reduce((n, r) => n + overlapArea(box, r), 0) / avoid.length
+      }
+      const b = textBlock(clip.text, clip.style)
+      const at = chooseTextY(b.width, b.height, avoid, y, captionBand, x, areasIn(own, from, to))
+      if (covers(at) < covers(y) * 0.7) clip.transform.y.value = Math.round(at)
+    }
+  }
+
+  let formedBy: ReadonlySet<string> | undefined
   if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
   else if (!speech && grid && style && rng) {
-    const formed = creative?.signature
-      ? applySignature(p, creative.signature, {
-          assets,
-          beats: grid.times,
-          beat: grid.beat,
-          origin: generated,
-          title,
-        })
-      : undefined
+    const formRun = { assets, beats: grid.times, beat: grid.beat, origin: generated, title }
+    const formed = quick
+      ? applyQuick(p, quick, formRun, style.transitions.feel !== 'soft', creative?.signature)
+      : creative?.signature
+        ? applySignature(p, creative.signature, formRun)
+        : undefined
+    formedBy = formed
     applyTechniques(p, {
       assets,
       beats: grid.times,
@@ -1000,6 +1063,26 @@ export function assembleAutoEdit(
   }
   // Moved behind the title, a template's text is still the template's.
   for (const { clip } of textSpans(p)) if (fromTemplate.has(clip.id)) signTemplateText(clip)
+  if (creative && grid) {
+    const st = new Stage(
+      p,
+      { assets, beats: grid.times, beat: grid.beat, origin: generated },
+      false,
+    )
+    showWhole(p, st.shots, {
+      assets,
+      beats: grid.times,
+      origin: generated,
+      ground: groundOf(st, creative.seed),
+      seed: creative.seed,
+      pairs: !speech,
+      travels:
+        !style?.motion.moves || style.motion.moves.some((m) => m === 'left' || m === 'right'),
+      kept: quick && formedBy,
+    })
+    if (creative.wrapOpening) endAsItBegins(p, assets)
+  }
+  if (creative && grid) offTheHeads()
   // A look that differs from this one later is the creator's.
   for (const { clip } of textSpans(p))
     if (clip.origin && clip.origin.by !== 'template' && !(title?.set && title.id === clip.id))
@@ -1020,6 +1103,25 @@ export function assembleAutoEdit(
 }
 
 /* ------------------------------------------------------------------ creative timing */
+
+/** The end of a reel that runs on into its beginning stands where the first shot begins. */
+function endAsItBegins(p: Project, assets: Readonly<Record<string, Asset>>): void {
+  const clips = mainTrack(p).clips
+  const [first, last] = [clips[0], clips.at(-1)]
+  if (first?.type !== 'image' || last?.type !== 'image' || first === last) return
+  if (first.assetId !== last.assetId || !assets[first.assetId]) return
+  last.fit = first.fit
+  last.crop = clone(first.crop)
+  if (first.backdrop) last.backdrop = first.backdrop
+  else delete last.backdrop
+  for (const k of ['x', 'y', 'scale'] as const) {
+    const at = evaluate(first.transform[k], 0)
+    // Slowly toward it, or it would stand still.
+    const from = k === 'scale' ? at * 1.03 : at
+    last.transform[k].value = from
+    last.transform[k].keyframes = [key(0, from), key(last.duration, at)]
+  }
+}
 
 /** Split one continuous photo move across playback's end and start.
  * Leave existing cuts on their beats and preserve the last source. */
@@ -1172,7 +1274,9 @@ function planCreative(
   sightings: readonly Sighting[],
   slots?: Slots,
   revealAt?: number,
+  quickly?: { seed: number; idea?: Signature['id'] },
 ): {
+  quick?: QuickPlan
   ending: 'phrase' | 'bar' | 'beat'
   punched: MediaClip[]
   hero: MediaClip | undefined
@@ -1202,6 +1306,42 @@ function planCreative(
         canPunch: true,
       }
     })
+  const sizes = shown.map((c) => {
+    const a = assets[c.assetId]
+    return a?.width && a.height && c.fit === 'cover' && !Object.values(c.crop).some(Boolean)
+      ? { aspect: a.width / a.height, moving: c.type === 'video' }
+      : undefined
+  })
+  const quick =
+    quickly && sizes.every((x) => x !== undefined)
+      ? planQuick(sizes, { ...quickly, target, grid, fps: p.settings.fps })
+      : undefined
+  // Pictures that share the canvas are cut to when they come in, not one after the other.
+  if (
+    quick &&
+    shown.every(
+      (c, i) =>
+        c.in + (quick.cuts[i + 1]! - quick.cuts[i]!) * c.speed <= (limits.get(c.id) ?? Infinity),
+    )
+  ) {
+    shown.forEach((c, i) => (c.duration = quick.cuts[i + 1]! - quick.cuts[i]!))
+    main.clips = shown
+    normalizeMainTrack(p)
+    return { quick, ending: 'beat', punched: [], hero: undefined, drop: undefined }
+  }
+  // One to three photos fill the time they are given: each is looked at in several ways
+  // (reel/whole.ts). What they are stretched by later would only stand still.
+  if (quickly && shown.length < 4 && shown.every((c) => c.type === 'image')) {
+    const at = shown.map((_, i) => {
+      const t = (i * target) / shown.length
+      const beat = grid.times.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a), 0)
+      return i && Math.abs(beat - t) < target / shown.length / 3 ? beat : Math.round(t)
+    })
+    shown.forEach((c, i) => (c.duration = Math.max(frame, (at[i + 1] ?? target) - at[i]!)))
+    main.clips = shown
+    normalizeMainTrack(p)
+    return { ending: 'beat', punched: [], hero: undefined, drop: undefined }
+  }
   const photos = clips.filter((c) => c.type === 'image').length
   // Few photos: hold each long enough to feel like a reel, not a flicker.
   const hold =
