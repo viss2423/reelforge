@@ -63,14 +63,15 @@ const make = (
   id: ConceptId,
   n = 9,
   seconds = 15,
-  o: { title?: string; asked?: boolean; p?: Project; images?: Asset[] } = {},
+  o: { title?: string; asked?: boolean; p?: Project; images?: Asset[]; bpm?: number } = {},
 ) => {
   const images = o.images ?? photos(n)
   const assets = Object.fromEntries(images.map((a) => [a.id, a]))
+  const on = o.bpm ? beats.map((_, i) => Math.round((i * 60 * SEC) / o.bpm!)) : beats
   const long = (i: number): number => (i === 0 || i === n - 1 ? 5 : i === 4 ? 4 : 2)
   const plan: AutoEditPlan = {
     moments: images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC })),
-    music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
+    music: { beats: on, downbeats: on.filter((_, i) => i % 4 === 0) },
     ...(o.title ? { hookText: { text: o.title, ...(o.asked ? {} : { onOpening: true }) } } : {}),
     creative: {
       style: 'natural',
@@ -126,9 +127,36 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     }
   })
 
-  it('stays away when many pictures pass in a few seconds', () => {
-    const { p } = make(id, 15, 5)
-    expect(layers(p)).toEqual([])
+  it('runs through the whole reel when many pictures pass in a few seconds', () => {
+    const { p, assets, images } = make(id, 15, 5, { title: 'and then cake' })
+    const shots = mainTrackLayout(p)
+    expect(validateProject(p, assets)).toEqual([])
+    expect(projectDuration(p)).toBe(5 * SEC)
+    expect(shots.map((e) => (e.clip as MediaClip).assetId).toSorted()).toEqual(
+      images.map((a) => a.id).toSorted(),
+    )
+    // Not one bare cut between the opening and the last picture.
+    for (const e of shots.slice(1, -1))
+      expect(
+        layers(p).some((c) => c.start <= e.start + 1000 && c.start + c.duration >= e.end - 1000),
+      ).toBe(true)
+    // Few enough at once for a phone.
+    for (const e of shots)
+      expect(
+        layers(p).filter((c) => c.start < e.end && c.start + c.duration > e.start).length,
+      ).toBeLessThanOrEqual(18)
+    // The title is one text, up long enough to be read.
+    expect(texts(p).map((c) => c.text)).toEqual(['and then cake'])
+    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
+  })
+
+  it('never leaves a reel with bare cuts, whatever its length and song', () => {
+    for (const n of [5, 8, 15])
+      for (const seconds of [5, 10, 15, 30])
+        for (const bpm of [60, 90, 140]) {
+          const { p } = make(id, n, seconds, { bpm })
+          expect(layers(p).length, `${n} pictures, ${seconds} s, ${bpm} BPM`).toBeGreaterThan(0)
+        }
   })
 
   it('is replaced, not added to, by the next edit', () => {

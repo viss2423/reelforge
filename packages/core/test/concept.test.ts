@@ -309,7 +309,10 @@ describe('An idea on the timeline', () => {
       creative: { ...o, ending: false },
     }
     const p = project()
-    assembleAutoEdit(p, applyConcept(plan, makeConcept(reel, o)!, reel, assets)!, assets)
+    const told = applyConcept(plan, makeConcept(reel, o)!, reel, assets)!
+    // A form sets the title itself (signatures.test.ts).
+    delete told.creative!.signature
+    assembleAutoEdit(p, told, assets)
     const title = p.tracks.flatMap((t) => t.clips).find((c) => c.type === 'text')!
     expect(Math.abs(title.duration - mainTrackLayout(p)[1]!.start)).toBeLessThan(34_000)
   })
