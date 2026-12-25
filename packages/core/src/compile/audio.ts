@@ -209,7 +209,7 @@ function clipChain(env: AudioEnv, item: AudioItem, windowStart: number): string 
           duration: sw.span + SOURCE_MARGIN_US,
           hwaccel: hwaccelFor(ctx, ctx.assets[item.clip.assetId]),
         }
-  const i = g.input(spec)
+  const i = g.audioInput(spec)
   const a = clip.audio
   const n = samples(win.frames, fps)
   const D = (item.frames * 1e6) / fps

@@ -27,6 +27,7 @@ export class Graph {
   private readonly chains: string[] = []
   private readonly inputSpecs: InputSpec[] = []
   private readonly inputKeys = new Map<string, number>()
+  private readonly heard = new Set<number>()
   private next = 0
 
   /** Register (or reuse) an ffmpeg input; returns its index. */
@@ -43,6 +44,21 @@ export class Graph {
     const index = this.inputSpecs.length
     this.inputSpecs.push(spec)
     this.inputKeys.set(key, index)
+    return index
+  }
+
+  /**
+   * An input to take the sound of, which nothing else takes the sound of. FFmpeg can end the
+   * whole sound track at the first of several clips that play the same stream when one of them
+   * is over, as sound effects do that are heard more than once.
+   */
+  audioInput(spec: InputSpec): number {
+    let index = this.input(spec)
+    if (this.heard.has(index)) {
+      index = this.inputSpecs.length
+      this.inputSpecs.push(spec)
+    }
+    this.heard.add(index)
     return index
   }
 
