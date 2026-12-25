@@ -22,7 +22,15 @@ import {
   type ReelRead,
 } from './read.ts'
 
-export const CONCEPT_IDS = ['chapters', 'daylight', 'colours', 'closer', 'match', 'pulse'] as const
+export const CONCEPT_IDS = [
+  'chapters',
+  'daylight',
+  'colours',
+  'closer',
+  'match',
+  'pulse',
+  'collage',
+] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
 
 export interface ConceptRequest {
@@ -33,6 +41,8 @@ export interface ConceptRequest {
   seed?: number
   /** The ideas of the person's last reels, newest first: another one that suits comes first. */
   recent?: readonly ConceptId[]
+  /** The photos there are paper pieces of (reel/paper.ts), and those with a cut-out. */
+  paper?: { torn: number; cut: number }
 }
 
 type Part = 'open' | 'build' | 'peak' | 'close'
@@ -87,7 +97,13 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
   closer: /\b(details?|close[- ]?ups?|closer)\b/i,
   match: /\b(match\w*|same frame|snappy|portraits?|faces)\b/i,
   pulse: /\b(rhythm|bursts?|loud|contrast)\b/i,
+  collage:
+    /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
 }
+
+/** The words ask for a reel made by hand: worth waiting for its paper. */
+export const wantsHandmade = (words: string | undefined): boolean =>
+  !!words && IDEA_WORDS.collage.test(words)
 
 /** How lively each mood is cut: -1 (long shots, soft) .. 1 (short, hard). */
 const TEMPO: Readonly<Record<PictureMood, number>> = {
@@ -223,7 +239,7 @@ const spread = (shots: ConceptShot[], reel: ReelRead): ConceptShot[] => {
 }
 
 interface Idea {
-  fit: (reel: ReelRead) => number
+  fit: (reel: ReelRead, o: ConceptRequest) => number
   shots: (reel: ReelRead, tempo: number, turn: number) => ConceptShot[]
 }
 
@@ -517,7 +533,31 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       return out
     },
   },
+  // Everything is cut out, torn and laid down by hand.
+  collage: {
+    fit: (reel, { paper }) => {
+      const stills = reel.pictures.filter((p) => !p.moving).length
+      // One without its paper would stand out from all the others.
+      if (!paper || stills < 3 || paper.torn < stills) return 0
+      const mood = reel.moods[0]
+      const suits = mood && mood.share > 0.2 && HANDMADE.has(mood.mood) ? 0.1 : 0
+      return clamp(0.46 + 0.3 * Math.min(1, paper.cut / stills) + suits, 0, 0.85)
+    },
+    shots: (reel) => {
+      const pool = [...reel.pictures]
+      const last = take(pool, (p) => standing(p.read))
+      const line = [...chained(pool), last]
+      return line.map((p, i): ConceptShot => ({
+        assetId: p.assetId,
+        part: i === 0 ? 'open' : i === line.length - 1 ? 'close' : 'build',
+        weight: i === 0 ? 1.3 : 1,
+      }))
+    },
+  },
 }
+
+/** Moods that go with scissors and glue. */
+const HANDMADE: ReadonlySet<PictureMood> = new Set(['playful', 'joyful', 'nostalgic', 'cosy'])
 
 /** The ideas that go with an edit style. */
 const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
@@ -525,13 +565,13 @@ const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
   hype: ['match', 'pulse'],
   beatdrop: ['pulse', 'match'],
   cinematic: ['daylight', 'chapters', 'closer'],
-  travel: ['chapters', 'closer', 'daylight'],
-  aesthetic: ['colours', 'closer'],
+  travel: ['chapters', 'collage', 'closer', 'daylight'],
+  aesthetic: ['collage', 'colours', 'closer'],
   chill: ['daylight', 'colours'],
   minimal: ['closer', 'colours'],
-  vlog: ['chapters'],
-  story: ['chapters'],
-  retro: ['chapters', 'colours'],
+  vlog: ['chapters', 'collage'],
+  story: ['chapters', 'collage'],
+  retro: ['collage', 'chapters', 'colours'],
 }
 
 /** The least an idea has to suit the pictures to be tried on them. */
@@ -544,6 +584,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   closer: 0,
   match: 0,
   pulse: 0.05,
+  collage: 0,
 }
 /** What the idea of the last reel loses, of the one before it, and so on. */
 const AGAIN = [0.45, 0.25, 0.12]
@@ -561,6 +602,7 @@ const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
   closer: 0,
   match: 3,
   pulse: 2,
+  collage: 3,
 }
 const NO_FORM = 0.35
 
@@ -579,7 +621,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   /** An idea of the last reels steps back, the more so the later it was. */
   const again = (id: ConceptId): number => AGAIN[(o.recent ?? []).indexOf(id)] ?? 0
   return CONCEPT_IDS.flatMap((id) => {
-    const fit = IDEAS[id].fit(reel) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0)
+    const fit = IDEAS[id].fit(reel, o) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0)
     if (fit < FIT_MIN) return []
     const asked = o.words && IDEA_WORDS[id].test(o.words) ? 0.5 : 0
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
@@ -734,6 +776,9 @@ function moveOf(
       return shot.part === 'close' ? 'in' : 'still'
     case 'pulse':
       return own
+    case 'collage':
+      // The paper is what moves.
+      return shot.part === 'close' ? 'in' : 'still'
     case 'daylight':
       // The camera turns one way, like the sun.
       return own === 'left' ? 'right' : own === 'out' ? 'in' : own
@@ -809,6 +854,7 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   closer: ['closer', 'stand-out', 'word-behind', 'poster-title'],
   match: ['match', 'whip', 'poster-title'],
   pulse: ['stand-out', 'whip', 'word-behind', 'poster-title'],
+  collage: [],
 }
 
 /* ------------------------------------------------------------------ onto the plan */
@@ -847,6 +893,8 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
         .slice(0, 1)
         .map((x) => x.i)
     }
+    case 'collage':
+      return []
     case 'match':
       return middle.slice(0, 1).map((x) => x.i)
   }
@@ -862,6 +910,7 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   closer: 1.6,
   match: 1.6,
   pulse: 1.6,
+  collage: 2.4,
 }
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
@@ -902,7 +951,7 @@ export function applyConcept(
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
   const target = creative.target ?? 30 * SEC
-  const formed = target / given.shots.length >= FORM_LEAST
+  const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
   const turns = formed ? turnsOf(given, reel) : []
   const weights = formed
     ? withRoom(

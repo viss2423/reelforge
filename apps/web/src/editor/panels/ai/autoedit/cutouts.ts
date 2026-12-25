@@ -4,10 +4,10 @@
  * them step into the shot before. The host does one AI job at a time, so this comes after
  * everything the edit itself needs, and no edit waits for it: the next version has them.
  */
-import type { Asset } from '@reelforge/core'
+import { canCutOut, type Asset } from '@reelforge/core'
 import { api } from '@/api/index.ts'
 
-/** A reel has one or two ideas: more cut-outs than this are never used. */
+/** What most ideas can use; a handmade reel asks the host for more itself (`/api/papers`). */
 const MOST = 2
 
 /** The photos worth cutting out, clearest first; the opening one leads, the title is on it. */
@@ -16,9 +16,7 @@ export const worthCutting = (photos: readonly Asset[]): string[] =>
     .flatMap((a, i) => {
       const s = a.subject
       if (a.kind !== 'image' || !s || a.matte?.status === 'processing') return []
-      const thing = s.source === 'face' || !!s.labels?.length
-      const area = s.w * s.h
-      if (!thing || area < 0.06 || area > 0.8 || s.faces > 2) return []
+      if (!canCutOut(s)) return []
       return [{ a, score: s.confidence + (i === 0 ? 0.5 : 0) }]
     })
     .toSorted((x, y) => y.score - x.score)

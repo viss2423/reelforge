@@ -4,7 +4,7 @@
  * the project that uses them, multi-select with order numbers (the pick order is the reel
  * order), filter by type and search by file name.
  */
-import type { Asset } from '@reelforge/core'
+import { isMade, type Asset } from '@reelforge/core'
 import { ChevronLeft, ChevronRight, X, Check, Image as ImageIcon, Search } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
@@ -102,13 +102,15 @@ interface LibraryProps {
 export function LibraryPicker(props: LibraryProps) {
   return props.open ? <OpenLibrary {...props} /> : null
 }
+const choosable = (all: Asset[]): Asset[] => all.filter((a) => !isMade(a))
+
 function OpenLibrary({
   open,
   onClose,
   onPick,
   confirmLabel = (n: number) => `Use ${n} item${n === 1 ? '' : 's'}`,
 }: LibraryProps) {
-  const assets = useAssets()
+  const assets = useAssets(choosable)
   const usage = useAssetUsage(open)
   const [kind, setKind] = useState<Kind>('all')
   const [group, setGroup] = useState<Group>('date')

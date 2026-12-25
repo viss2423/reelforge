@@ -1,4 +1,4 @@
-import type { Asset } from '@reelforge/core'
+import { isMade, type Asset } from '@reelforge/core'
 import { ChevronLeft, ChevronRight, ImagePlus, Music } from 'lucide-react'
 import {
   lazy,
@@ -243,7 +243,7 @@ const AutoEditSheet = lazy(async () => ({
   default: (await import('./AutoEditSheet.tsx')).AutoEditSheet,
 }))
 
-const isVisual = (a: Asset) => a.kind === 'video' || a.kind === 'image'
+const isVisual = (a: Asset) => (a.kind === 'video' || a.kind === 'image') && !isMade(a)
 
 /**
  * Pick once for either Auto edit or manual placement. The selected assets stay here

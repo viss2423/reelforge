@@ -9,6 +9,9 @@ import {
   fingerprintPlan,
   insertMediaClip,
   mainTrack,
+  sheetId,
+  SOUND_KIT_ID,
+  tornId,
   type Asset,
   type ChatMessage,
   type Project,
@@ -269,6 +272,28 @@ describe('library usage and deletes', () => {
     expect((await api('DELETE', `/api/projects/${a.id}?media=unused`)).statusCode).toBe(204)
     expect(h.store.getAsset(shared.id)).toBeDefined()
     expect(h.store.getAsset(only.id)).toBeUndefined()
+  })
+
+  it('what all reels share stays, and paper goes with its photo', async () => {
+    const still = { kind: 'image', name: 'x.webp' } as const
+    const photo = await addAsset(randomBytes(100), still)
+    const sounds = await addAsset(randomBytes(101), { ...still, id: SOUND_KIT_ID })
+    const sheet = await addAsset(randomBytes(102), {
+      ...still,
+      id: sheetId('kraft'),
+      paper: { as: 'sheet' },
+    })
+    const torn = await addAsset(randomBytes(103), {
+      ...still,
+      id: tornId(photo.id),
+      paper: { as: 'torn', of: photo.id },
+    })
+    const a = saveProject('A', [photo, sounds, sheet])
+    expect((await api('DELETE', `/api/projects/${a.id}?media=unused`)).statusCode).toBe(204)
+    expect(h.store.getAsset(photo.id)).toBeUndefined()
+    expect(h.store.getAsset(torn.id)).toBeUndefined()
+    expect(h.store.getAsset(sounds.id)).toBeDefined()
+    expect(h.store.getAsset(sheet.id)).toBeDefined()
   })
 
   it('deleting a project keeps all media by default', async () => {

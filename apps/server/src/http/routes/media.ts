@@ -1,11 +1,14 @@
 /** Chunked uploads, the asset library and asset file streaming. */
 import { rm } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
-import type { Asset } from '@reelforge/core'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { canCutOut, isMade, type Asset } from '@reelforge/core'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { matteProxyFile } from '../../ai/matte/index.ts'
+import { cutsAnything } from '../../ai/matte/models.ts'
 import { findDuplicate } from '../../media/fingerprint.ts'
+import { piecesOf, sheets } from '../../media/paper/index.ts'
 import { assetDir, assetFile, type AssetVariant } from '../../paths.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -27,8 +30,24 @@ const CreateUpload = z.object({
 })
 const DeleteQuery = z.object({ force: z.enum(['0', '1', 'true', 'false']).optional() })
 
-/** Deletes an asset's record and files (cancelling its jobs first). */
+/** Cut-outs asked for at once, and how long a request for paper waits for them. */
+const CUTS = 12
+const CUTS_WAIT_MS = 15_000
+
+const PaperBody = z.object({ assetIds: z.array(IdParams.shape.id).min(1).max(100) })
+
+/**
+ * Deletes an asset's record and files (cancelling its jobs first), and the paper pieces made of
+ * it that no reel uses. What all reels share, the sounds and the paper, always stays.
+ */
 export const removeAsset = async (deps: AppDeps, id: string): Promise<void> => {
+  const asset = deps.store.getAsset(id)
+  if (asset && isMade(asset) && !asset.paper?.of) return
+  if (asset && !asset.paper) {
+    const used = deps.store.assetUsage()
+    for (const a of deps.store.listAssets())
+      if (a.paper?.of === id && !used.has(a.id)) await removeAsset(deps, a.id)
+  }
   deps.queue.cancelWhere((job) => job.assetId === id)
   deps.store.deleteAsset(id)
   // Cancelled FFmpeg processes may hold files open for a moment (Windows): retry briefly.
@@ -124,6 +143,56 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       })
     await removeAsset(deps, asset.id)
     return reply.code(204).send()
+  })
+
+  // Photos as paper pieces for a handmade edit, with the sheets they are laid on. Made once each.
+  app.post('/api/papers', async (req) => {
+    const { assetIds } = parse(PaperBody, req.body)
+    const d = {
+      paths,
+      store,
+      ffmpeg: deps.tools.ffmpeg,
+      onMade: (asset: Asset) => {
+        bus.emit({ type: 'asset', asset })
+        queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id, priority: 60 })
+      },
+    }
+    const ids = [...new Set(assetIds)]
+    const missing = cutsAnything(paths)
+      ? ids
+          .filter((id) => {
+            const a = store.getAsset(id)
+            return a?.kind === 'image' && !a.paper && canCutOut(a.subject) && !a.matte
+          })
+          .slice(0, CUTS)
+      : []
+    const queued = new Set(
+      store
+        .listJobs({ active: true })
+        .flatMap((j) => (j.kind === 'matte' ? (j.assetId ?? []) : [])),
+    )
+    for (const assetId of missing)
+      if (!queued.has(assetId))
+        queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
+    const until = Date.now() + CUTS_WAIT_MS
+    const made = await Promise.allSettled([
+      sheets(d),
+      ...ids.map(async (id) => {
+        const photo = store.getAsset(id)
+        if (!photo) return []
+        // The print is there at once; the cut-out follows when the subject is separated.
+        const first = await piecesOf(d, photo)
+        const cutting = (): boolean =>
+          missing.includes(id) && !/ready|failed/.test(store.getAsset(id)?.matte?.status ?? '')
+        while (cutting() && Date.now() < until && !req.raw.destroyed) await sleep(150)
+        const now = store.getAsset(id)
+        return now?.matte?.status === 'ready' ? piecesOf(d, now) : first
+      }),
+    ])
+    // A photo that cannot be read has no paper; the edit then does without.
+    for (const m of made)
+      if (m.status === 'rejected') req.log.warn({ err: m.reason as unknown }, 'no paper')
+    return made.flatMap((m) => (m.status === 'fulfilled' ? m.value : []))
   })
 
   const stream =

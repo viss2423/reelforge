@@ -31,6 +31,7 @@ import { configureMusic, musicServiceFor } from './music/index.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
 import { detectTailscale, publicUrl } from './net/tailscale.ts'
+import { sheets } from './media/paper/index.ts'
 import { ensureSoundKit } from './media/soundkit.ts'
 import { PacksService } from './packs/service.ts'
 import { detectToolchain, type EncoderCache, type PlatformToolchain } from './toolchain.ts'
@@ -197,6 +198,16 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(
       (err: unknown) => log.warn({ err }, 'sound effects unavailable'),
     )
+    // So that the first handmade reel does not wait for them. Only where pictures are read:
+    // without that there is no such reel.
+    if (pictureModel(paths))
+      void sheets({
+        paths,
+        store,
+        ffmpeg: tools.ffmpeg,
+        onMade: (asset) =>
+          queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id, priority: 60 }),
+      }).catch((err: unknown) => log.warn({ err }, 'sheets of paper unavailable'))
     const backfill = backfillSubjects(
       store.listAssets(),
       (kind, payload, o) => queue.enqueue(kind, payload, o),

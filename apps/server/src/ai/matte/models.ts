@@ -8,6 +8,7 @@
  *   videos whose subject is not a person. The 1024 px exports need 7-12 GB and seconds a frame.
  * - `modnet` MODNet portrait matting, Apache-2.0: people in videos, several times faster.
  */
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { DataPaths } from '../../contracts.ts'
 
@@ -77,3 +78,7 @@ export const inputSize = (
   const s = i.short / Math.min(width, height)
   return { width: roundTo(width * s, i.align), height: roundTo(height * s, i.align) }
 }
+
+/** Whether the model is here that separates any subject, not only people. */
+export const cutsAnything = (paths: DataPaths): boolean =>
+  existsSync(matteModelPath(paths, 'birefnet'))
