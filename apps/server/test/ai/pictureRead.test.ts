@@ -5,6 +5,7 @@ import {
   facingHead,
   headAt,
   interpret,
+  maybeHead,
   measure,
   printOf,
   readPicture,
@@ -192,4 +193,12 @@ describe('where the head of an animal is', () => {
     expect(headAt([], 0.5)).toBeUndefined()
     expect(headAt(at(0.1, 0.2, 0.505, 0.51, 0.2, 0.1), 0.45)).toBeUndefined()
   })
+})
+
+it('looks for a head, which takes long, only where an animal may have one', () => {
+  const box = { x: 0.1, y: 0.1, w: 0.5, h: 0.5, fx: 0.3, fy: 0.3, faces: 0, confidence: 0.8 }
+  expect(maybeHead({ ...box, source: 'saliency', labels: ['dog'] }, [])).toBe(true)
+  expect(maybeHead({ ...box, source: 'saliency' }, ['cat'])).toBe(true)
+  expect(maybeHead({ ...box, source: 'saliency' }, ['mountains'])).toBe(false)
+  expect(maybeHead({ ...box, source: 'face' }, ['dog'])).toBe(false)
 })

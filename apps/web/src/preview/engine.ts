@@ -42,7 +42,7 @@ import { resetEffectState } from './effects/effects.ts'
 import type { PreviewEngine, PreviewEngineOptions, PreviewEvent, PreviewStats } from './index.ts'
 import { HttpByteSource } from './media/byteSource.ts'
 import { ElementSource } from './media/element.ts'
-import { ImageCache, ImageSource } from './media/image.ts'
+import { ImageCache, ImageSource, MAX_IMAGE_SIDE, TOUCH_IMAGE_SIDE } from './media/image.ts'
 import { MediaFiles } from './media/mediaFile.ts'
 import { poolKey, SourcePool } from './media/pool.ts'
 import { createMediaStats, type PixelSource } from './media/source.ts'
@@ -69,8 +69,14 @@ const STALL_FRAMES = 8
 const MAX_VIDEO_DRIFT_US = 120_000
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
-/** Play holds the first frame this long at most for its sound (the device starting, decoding). */
+/** Play holds the first frame this long at most for the audio device to start. */
 const SOUND_HOLD_MS = 1000
+/** And this long for the sound itself: a reel does not run on without its song. */
+const SOUND_LOAD_MS = 20_000
+/** The most that one frame counts of it. */
+const FRAME_GAP_MS = 500
+/** A wait shorter than this is not worth saying. */
+const SAY_WAIT_MS = 250
 /** Running AudioContexts can report a frozen clock when their output device is unavailable. */
 const AUDIO_CLOCK_CHECK_MS = 500
 /** ASS regeneration debounce (ms). */
@@ -82,6 +88,7 @@ function deviceBudget(): {
   elementDecoders: number
   audioBytes: number
   imageBytes: number
+  imageSide: number
   touch: boolean
 } {
   const nav = globalThis.navigator as Navigator & { deviceMemory?: number }
@@ -93,6 +100,7 @@ function deviceBudget(): {
     elementDecoders: small ? 2 : 4,
     audioBytes: (small ? 48 : 128) * 1024 * 1024,
     imageBytes: (small ? 96 : 256) * 1024 * 1024,
+    imageSide: small ? TOUCH_IMAGE_SIDE : MAX_IMAGE_SIDE,
     touch: coarse,
   }
 }
@@ -194,6 +202,16 @@ class Engine implements PreviewEngine {
   #complete = false
   #picturePending = false
   #pictureUnavailable = false
+  #soundUnavailable = false
+  #waitingFor: 'picture' | 'sound' = 'picture'
+  /** When the hold for the sound began. */
+  /** Waiting for the sound alone, with the picture there: nothing to draw meanwhile. */
+  #holding = false
+  /** How long it has been waited for, and when that was last looked at. */
+  #soundWaited = 0
+  #soundSeen: number | undefined
+  /** A previewed song on its way through the decoder. */
+  #overlayLoading = false
   #dirty = true
   #lost = false
   #destroyed = false
@@ -227,7 +245,7 @@ class Engine implements PreviewEngine {
     const budget = deviceBudget()
     const open = opts.openMedia ?? ((url: string) => new HttpByteSource(url))
     this.#files = new MediaFiles(open)
-    this.#images = new ImageCache(budget.imageBytes)
+    this.#images = new ImageCache(budget.imageBytes, undefined, budget.imageSide)
     this.#touch = budget.touch
     this.#images.onLoad = this.#wake
     this.#mediaStats.wake = this.#wake
@@ -322,7 +340,11 @@ class Engine implements PreviewEngine {
     const a = this.#assets[assetId]
     if (!a) return undefined
     if (proxyPending(a)) return undefined
-    return this.#opts.mediaUrl(a.id, a.proxy === 'ready' ? 'proxy' : 'original')
+    const original = this.#opts.mediaUrl(a.id, 'original')
+    if (a.proxy !== 'ready') return original
+    // The light version of a song came while the song was playing: it goes on as it is.
+    if (a.kind === 'audio' && this.#audio?.holds(original)) return original
+    return this.#opts.mediaUrl(a.id, 'proxy')
   }
 
   /**
@@ -384,7 +406,9 @@ class Engine implements PreviewEngine {
     if (!url) return null
     this.#sourceUrls.set(key, url)
     if (clip.type !== 'video' || asset?.kind === 'image') {
-      return previous && !photoFallback ? null : new ImageSource(url, this.#images)
+      const { width, height } = asset?.kind === 'image' ? asset : {}
+      const size = width && height ? { width, height } : undefined
+      return previous && !photoFallback ? null : new ImageSource(url, this.#images, size)
     }
     if (previous?.kind === 'element') return null
     if (previous || !this.#useWebCodecs) return new ElementSource(url, this.#mediaStats)
@@ -511,7 +535,10 @@ class Engine implements PreviewEngine {
     }
     const token = ++this.#overlayToken
     // Decoding detaches its input: decode a copy so the caller keeps the bytes.
-    const buffer = audio ? await this.#audio.decode(audio.slice(0)) : undefined
+    this.#overlayLoading = !!audio
+    const buffer = await (audio && this.#audio.decode(audio.slice(0)))?.finally(() => {
+      if (token === this.#overlayToken) this.#overlayLoading = false
+    })
     if (token !== this.#overlayToken) return
     this.#audio.setOverlay(buffer)
     this.#rebuildVoices()
@@ -659,6 +686,9 @@ class Engine implements PreviewEngine {
     if (this.#touch) this.#audio?.wake()
     else this.#audio?.prime()
     this.#soundUntil = Number.POSITIVE_INFINITY
+    this.#soundWaited = 0
+    this.#soundSeen = undefined
+    this.#audio?.retryLost()
     if (this.#pictureUnavailable) {
       for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
       this.#pool.retryFailed()
@@ -676,6 +706,7 @@ class Engine implements PreviewEngine {
     this.#playing = false
     this.#waiting = false
     this.stats.waiting = false
+    this.#soundUntil = undefined
     this.#clock.stop()
     this.#audio?.stop()
     if (this.#touch && !this.#hidden) this.#audio?.idle()
@@ -694,13 +725,15 @@ class Engine implements PreviewEngine {
     this.#clock.stop()
     this.#audio?.stop()
     this.#waiting = true
+    this.#holding = false
     this.#starved = 0
   }
 
-  #buffer(): void {
+  #buffer(on: 'picture' | 'sound' = 'picture'): void {
     if (!this.#waiting) this.#startWhenReady()
-    if (!this.stats.waiting) {
+    if (!this.stats.waiting || this.#waitingFor !== on) {
       this.stats.waiting = true
+      this.#waitingFor = on
       this.#emit('waiting')
     }
   }
@@ -708,10 +741,45 @@ class Engine implements PreviewEngine {
   #holdForSound(): boolean {
     if (this.#soundUntil === undefined) return false
     const now = performance.now()
+    // A page that stood still (another app in front, a busy phone) gave the song no chance.
+    this.#soundWaited += Math.min(FRAME_GAP_MS, now - (this.#soundSeen ?? now))
+    this.#soundSeen = now
+    const on = this.#overlayLoading ? 'sound' : this.#audio?.starting(this.#time)
+    if (on === 'sound') {
+      if (this.#soundWaited < SOUND_LOAD_MS) {
+        if (this.#soundWaited > SAY_WAIT_MS) this.#buffer('sound')
+        return true
+      }
+      return this.#withoutSound()
+    }
+    if (this.#audio?.lost(this.#time)) return this.#withoutSound()
     this.#soundUntil = Math.min(this.#soundUntil, now + SOUND_HOLD_MS)
-    if (now < this.#soundUntil && this.#audio?.starting(this.#time)) return true
+    if (now < this.#soundUntil && on) return true
     this.#soundUntil = undefined
+    this.#sayUnavailable(false)
     return false
+  }
+
+  /** The first time playback stops and says so; asked again it goes on in silence. */
+  #withoutSound(): boolean {
+    this.#soundUntil = undefined
+    if (this.#soundUnavailable) return false
+    this.#sayUnavailable(true)
+    this.pause()
+    return true
+  }
+
+  #sayUnavailable(on: boolean): void {
+    if (on === this.#soundUnavailable) return
+    this.#soundUnavailable = on
+    this.#emit('sound-status')
+  }
+
+  /** The song ran dry in the middle: wait for it with the picture. */
+  #songMissing(): boolean {
+    const audio = this.#audio
+    if (!audio?.ticking || this.#audioClockFallback || this.#soundUnavailable) return false
+    return audio.loading(this.#time, true)
   }
 
   #startClock(t: number): void {
@@ -761,6 +829,14 @@ class Engine implements PreviewEngine {
     return master
   }
 
+  get soundUnavailable(): boolean {
+    return this.#soundUnavailable
+  }
+
+  get waitingFor(): 'picture' | 'sound' {
+    return this.#waitingFor
+  }
+
   get pictureUnavailable(): boolean {
     return this.#pictureUnavailable
   }
@@ -806,7 +882,9 @@ class Engine implements PreviewEngine {
       this.#time = Math.min(t, this.duration)
       this.#emit('time')
     }
-    if (!this.#lost && this.#comp) {
+    // Drawing the same frame over and over keeps a slow device from reading the song.
+    const still = this.#playing && this.#waiting && this.#holding && !this.#dirty
+    if (!still && !this.#lost && this.#comp) {
       const t0 = performance.now()
       this.#render(this.#time)
       if (this.#playing && this.#picturePending) {
@@ -822,9 +900,8 @@ class Engine implements PreviewEngine {
     }
     if (this.#playing) {
       if (this.#waiting) {
-        if (this.#complete && this.#holdForSound()) {
-          this.#dirty = true // look again next frame
-        } else if (this.#complete) {
+        this.#holding = this.#complete && this.#holdForSound()
+        if (this.#complete && !this.#holding) {
           this.#waiting = false
           this.stats.waiting = false
           this.#starved = 0
@@ -835,6 +912,14 @@ class Engine implements PreviewEngine {
         if (++this.#starved >= STALL_FRAMES) {
           // decoders cannot keep up (network / seek): hold picture AND sound together
           this.#buffer()
+        }
+      } else if (this.#songMissing()) {
+        if (++this.#starved >= STALL_FRAMES) {
+          this.#buffer('sound')
+          this.#soundUntil = Number.POSITIVE_INFINITY
+          this.#soundWaited = 0
+          this.#soundSeen = undefined
+          this.#holding = true // the picture is complete: nothing else would look again
         }
       } else {
         this.#starved = 0
@@ -851,7 +936,7 @@ class Engine implements PreviewEngine {
     // A frame waiting for pixels wakes on source progress, with a slow safety re-check.
     clearTimeout(this.#recheckTimer)
     this.#recheckTimer = undefined
-    if (!this.#raf && ((this.#playing && !this.#waiting) || this.#dirty))
+    if (!this.#raf && ((this.#playing && (!this.#waiting || this.#holding)) || this.#dirty))
       this.#raf = requestAnimationFrame(this.#frame)
     else if (!this.#raf && !this.#complete && !this.#pictureUnavailable)
       this.#recheckTimer = setTimeout(() => this.#invalidate(), PAUSED_RECHECK_MS)

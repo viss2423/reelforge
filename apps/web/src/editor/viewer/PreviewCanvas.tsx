@@ -10,8 +10,7 @@ import { cn } from '@/lib/cn.ts'
 import { packFonts } from '@/lib/packs.ts'
 import { useIsDesktop } from '@/lib/useMediaQuery.ts'
 import { createPreviewEngine, type PreviewEngine } from '@/preview/index.ts'
-import { editorStore } from '@/state/editorStore.ts'
-import { Logo } from '@/screens/Logo.tsx'
+import { editorStore, type Working } from '@/state/editorStore.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { useImporting } from '../ImportBar.tsx'
 import { enqueueUploads } from '@/state/uploads.ts'
@@ -34,7 +33,9 @@ export function PreviewCanvas({ className }: { className?: string }) {
   const engineRef = useRef<PreviewEngine | null>(null)
   const [css, setCss] = useState({ width: 0, height: 0 })
   const [failure, setFailure] = useState<string | null>(null)
-  const [waiting, setWaiting] = useState(false)
+  const [waiting, setWaiting] = useState<false | 'picture' | 'sound'>(false)
+  const [soundUnavailable, setSoundUnavailable] = useState(false)
+  const working = useEditor((s) => s.working)
   const [pictureUnavailable, setPictureUnavailable] = useState(false)
   const qc = useQueryClient()
   const packs = usePacks()
@@ -83,6 +84,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
     const unbind = bindPreviewEngine(engine, editorStore, {
       onWaiting: setWaiting,
       onPictureUnavailable: setPictureUnavailable,
+      onSoundUnavailable: setSoundUnavailable,
     })
     return () => {
       unbind()
@@ -118,13 +120,24 @@ export function PreviewCanvas({ className }: { className?: string }) {
               <p className="text-xs text-white/50">{failure}</p>
             </div>
           )}
-          {waiting && failure === null && (
+          {waiting && !working && failure === null && (
             <div
-              className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 text-white"
+              className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/30 text-white"
               data-testid="preview-buffering"
             >
               <Spinner size={28} />
+              {waiting === 'sound' && (
+                <span className="text-small font-medium">Loading the song</span>
+              )}
             </div>
+          )}
+          {soundUnavailable && !pictureUnavailable && failure === null && !working && (
+            <p
+              role="status"
+              className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/75 p-2 text-center text-xs text-white"
+            >
+              The song did not load. Press Play to try again.
+            </p>
           )}
           {pictureUnavailable && failure === null && (
             <p
@@ -137,7 +150,48 @@ export function PreviewCanvas({ className }: { className?: string }) {
         </div>
         <TransformOverlay width={css.width} height={css.height} />
         {empty && css.width > 0 && <EmptyStage />}
+        {working && css.width > 0 && <WorkingStage working={working} />}
       </div>
+    </div>
+  )
+}
+
+/** Says what is being done to the reel, over its picture, until it can be played. */
+function WorkingStage({ working }: { working: Working }) {
+  const pct = Math.round(working.progress * 100)
+  return (
+    <div
+      className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-black/70 px-6 text-center text-white"
+      data-testid="preview-working"
+    >
+      <p role="status" className="text-body font-semibold text-balance">
+        {working.message}
+      </p>
+      <div
+        role="progressbar"
+        aria-label={working.message}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="h-0.5 w-32 max-w-full overflow-hidden bg-white/25"
+      >
+        <div
+          className={cn(
+            'h-full origin-left bg-white transition-transform duration-300',
+            pct === 0 && 'animate-pulse',
+          )}
+          style={{ transform: `scaleX(${pct ? pct / 100 : 1})` }}
+        />
+      </div>
+      {working.cancel && (
+        <button
+          type="button"
+          onClick={working.cancel}
+          className="pressable min-h-11 px-4 text-small font-medium text-white/75 hover:text-white"
+        >
+          Cancel
+        </button>
+      )}
     </div>
   )
 }
@@ -161,7 +215,6 @@ function EmptyStage() {
       className="@container/picture absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-surface text-center"
       data-testid="empty-stage"
     >
-      <Logo className="pointer-events-none h-16 w-auto text-surface-3 @max-[145px]/picture:hidden" />
       {importing ? null : desktop && mode === 'pro' && projectId ? (
         <FileButton
           label="Add clips"

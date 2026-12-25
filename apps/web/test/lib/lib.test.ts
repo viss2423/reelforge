@@ -243,6 +243,36 @@ describe('IndexedDB helpers', () => {
     expect(await idbGet('drafts', 'k1')).toBeUndefined()
   })
 
+  it('works again after the phone dropped the connection', async () => {
+    await idbSet('drafts', 'k3', 'kept')
+    const real = IDBDatabase.prototype.transaction
+    const dropped = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new DOMException('The database connection is closing', 'InvalidStateError')
+    })
+    dropped.mockImplementation(function (this: IDBDatabase, ...a: Parameters<typeof real>) {
+      return real.apply(this, a)
+    })
+    expect(await idbGet('drafts', 'k3')).toBe('kept')
+    dropped.mockRestore()
+  })
+
+  it('gives up on storage that never answers, so the reel opens from the host', async () => {
+    await idbGet('drafts', 'k3')
+    const silent = vi
+      .spyOn(IDBDatabase.prototype, 'transaction')
+      .mockReturnValue({ objectStore: () => ({ get: () => ({}) }) } as unknown as IDBTransaction)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const read = idbGet('drafts', 'k3').catch((e: Error) => e.message)
+      await vi.advanceTimersByTimeAsync(4_100)
+      expect(await read).toMatch('does not answer')
+    } finally {
+      vi.useRealTimers()
+      silent.mockRestore()
+    }
+    expect(await idbGet('drafts', 'k3')).toBe('kept')
+  })
+
   it('share inbox parks files without reading them', async () => {
     const file = new File(['abc'], 'clip.mp4', { type: 'video/mp4' })
     const read = vi.spyOn(file, 'arrayBuffer')

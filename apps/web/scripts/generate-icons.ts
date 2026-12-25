@@ -12,15 +12,31 @@ const OUT = new URL('../public/icons/', import.meta.url)
 
 /* Geometry in a 512×512 design box. */
 const BOX = 512
-const CORNER = 124
-const INK = [0x0a, 0x0a, 0x0a] as const
+const CORNER = 116
+const INK = [0, 0, 0] as const
 const PAPER = [0xff, 0xff, 0xff] as const
-const SIGNAL = [0xe8, 0x43, 0x1a] as const
-const FRAME = { cx: 256, cy: 256, w: 198, h: 352, r: 56 }
-const PLAY: readonly [number, number][] = [
-  [226, 192],
-  [226, 320],
-  [326, 256],
+/**
+ * Play, cut into three shots that get longer. The same shapes are in src/screens/Logo.tsx.
+ * It sits right of the centre by its box and left of it by its weight, which looks centred.
+ */
+const MARK: readonly (readonly [number, number])[][] = [
+  [
+    [118, 84],
+    [186, 119.9],
+    [186, 392.1],
+    [118, 428],
+  ],
+  [
+    [210, 132.5],
+    [300, 180],
+    [300, 332],
+    [210, 379.5],
+  ],
+  [
+    [324, 192.7],
+    [444, 256],
+    [324, 319.3],
+  ],
 ]
 
 interface Variant {
@@ -46,14 +62,13 @@ const sdRoundRect = (
   return Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - r
 }
 
-const inTriangle = (px: number, py: number, t: readonly [number, number][]) => {
-  const [a, b, c] = t as [[number, number], [number, number], [number, number]]
-  const s = (p: [number, number], q: [number, number]) =>
-    (px - q[0]) * (p[1] - q[1]) - (p[0] - q[0]) * (py - q[1])
-  const d1 = s(a, b)
-  const d2 = s(b, c)
-  const d3 = s(c, a)
-  return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
+/** Inside a convex shape: on the same side of all its edges. */
+const inside = (px: number, py: number, shape: readonly (readonly [number, number])[]) => {
+  const sides = shape.map(([x, y], i) => {
+    const [nx, ny] = shape[(i + 1) % shape.length]!
+    return (nx - x) * (py - y) - (ny - y) * (px - x)
+  })
+  return sides.every((s) => s >= 0) || sides.every((s) => s <= 0)
 }
 
 /** The colour at a design-space point (undefined outside the icon). */
@@ -62,10 +77,7 @@ const sample = (x: number, y: number, v: Variant): readonly number[] | undefined
   // Map into the mark's unscaled space.
   const mx = 256 + (x - 256) / v.markScale
   const my = 256 + (y - 256) / v.markScale
-  if (inTriangle(mx, my, PLAY)) return SIGNAL
-  return sdRoundRect(mx, my, FRAME.cx, FRAME.cy, FRAME.w / 2, FRAME.h / 2, FRAME.r) <= 0
-    ? PAPER
-    : INK
+  return MARK.some((shape) => inside(mx, my, shape)) ? PAPER : INK
 }
 
 const render = (size: number, v: Variant): Uint8Array => {
@@ -140,15 +152,14 @@ const hex = (c: readonly number[]) => `#${c.map((n) => n.toString(16).padStart(2
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="${CORNER}" fill="${hex(INK)}"/>
-  <rect x="${FRAME.cx - FRAME.w / 2}" y="${FRAME.cy - FRAME.h / 2}" width="${FRAME.w}" height="${FRAME.h}" rx="${FRAME.r}" fill="${hex(PAPER)}"/>
-  <path d="M${PLAY.map((p) => p.join(' ')).join('L')}Z" fill="${hex(SIGNAL)}"/>
+  <path fill="${hex(PAPER)}" d="${MARK.map((s) => `M${s.map((p) => p.join(' ')).join('L')}Z`).join('')}"/>
 </svg>
 `
 
 mkdirSync(OUT, { recursive: true })
 const any: Variant = { rounded: true, markScale: 1 }
-const maskable: Variant = { rounded: false, markScale: 0.72 }
-const touch: Variant = { rounded: false, markScale: 0.86 }
+const maskable: Variant = { rounded: false, markScale: 0.74 }
+const touch: Variant = { rounded: false, markScale: 0.9 }
 
 writeFileSync(new URL('icon.svg', OUT), svg)
 writeFileSync(new URL('../favicon.svg', OUT), svg)

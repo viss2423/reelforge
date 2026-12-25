@@ -21,6 +21,7 @@ describe('job registry', () => {
         'beats',
         'scenes',
         'film',
+        'head',
         'denoise',
         'reframe',
         'matte',
@@ -46,10 +47,14 @@ describe('job registry', () => {
   it('lets the short jobs an edit waits for go before the thumbnails of an import', () => {
     const of = (kind: string) => allJobDefinitions().find((d) => d.kind === kind)!
     const thumbnails = of('thumbnails')
-    for (const kind of ['beats', 'scenes', 'music.suggest']) {
+    for (const kind of ['beats', 'scenes']) {
       expect(of(kind).resource).toBe(thumbnails.resource)
       expect(of(kind).defaultPriority).toBeLessThan(thumbnails.defaultPriority)
     }
+    // Looking for a song mostly waits for the web: photos being read never hold it up.
+    expect(of('music.suggest').resource).toBe('io')
+    // Not needed to begin an edit: after every photo has been read.
+    expect(of('head').defaultPriority).toBeGreaterThan(thumbnails.defaultPriority)
   })
 
   it('assigns every job a resource class and a numeric default priority', () => {

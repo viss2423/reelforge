@@ -40,7 +40,8 @@ export interface PreviewEngineOptions {
   jassub?: { workerUrl?: string; wasmUrl?: string; modernWasmUrl?: string } | undefined
 }
 
-export type PreviewEvent = 'time' | 'play' | 'pause' | 'ended' | 'waiting' | 'picture-status'
+export type PreviewEvent =
+  'time' | 'play' | 'pause' | 'ended' | 'waiting' | 'picture-status' | 'sound-status'
 
 /** Live counters (also published as `window.__rfPreviewStats` for Playwright). */
 export interface PreviewStats {
@@ -81,6 +82,10 @@ export interface PreviewEngine {
   readonly playing: boolean
   readonly time: Us
   readonly pictureUnavailable: boolean
+  /** The song did not arrive: Play asks for it again. */
+  readonly soundUnavailable: boolean
+  /** What 'waiting' is about. */
+  readonly waitingFor: 'picture' | 'sound'
   on(event: PreviewEvent, cb: (t: Us) => void): () => void
   setQuality(q: 'auto' | 'low' | 'high'): void
   /** Draw the frame at the current time into the canvas (used for thumbnails/snapshots). */

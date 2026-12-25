@@ -22,7 +22,7 @@ import {
 } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { rgbToTensor } from './matte/image.ts'
-import { withSession } from './onnx.ts'
+import { PHOTO_THREADS, withSession } from './onnx.ts'
 import { PICTURE_DIM, PICTURE_SCALE, PICTURE_STATS, PICTURE_VECTORS } from './pictureVectors.ts'
 import {
   ALL_PROMPTS,
@@ -195,7 +195,7 @@ const vectors = (): Int8Array => {
 
 /** A frame as the model sees it: a unit vector. */
 export const look = (model: string, frame: Frame): Promise<Float32Array> =>
-  withSession(model, { provider: 'cpu', threads: 2 }, async (s) => {
+  withSession(model, { provider: 'cpu', threads: PHOTO_THREADS }, async (s) => {
     const values = new Float32Array(3 * SIDE * SIDE)
     rgbToTensor(frame.data, frame.width, frame.height, SIDE, SIDE, HALF, HALF, values)
     const input = new ort.Tensor('float32', values, [1, 3, SIDE, SIDE])
@@ -404,6 +404,10 @@ export function facingHead(
   return { ...subject, fx: r3(fx) }
 }
 
+/** Whether `findHead` has anything to look for. */
+export const maybeHead = (subject: AssetSubject, seen: readonly string[]): boolean =>
+  subject.source !== 'face' && [...(subject.labels ?? []), ...seen].some((l) => ANIMALS.test(l))
+
 /**
  * The face detector knows people. For an animal in a picture wider than the reel the upright
  * cuts of it are compared instead: the one that shows a face is where to look. Returns the
@@ -417,8 +421,7 @@ export async function findHead(
 ): Promise<AssetSubject> {
   const { width, height, data } = frame
   const cut = Math.round((height * 9) / 16)
-  if (subject.source === 'face' || width < cut * 1.15) return subject
-  if (![...(subject.labels ?? []), ...seen].some((l) => ANIMALS.test(l))) return subject
+  if (!maybeHead(subject, seen) || width < cut * 1.15) return subject
   const steps = Math.min(6, Math.ceil((width - cut) / (cut * 0.4)) + 1)
   const [there, not] = HEAD_PROMPTS
   const cuts: { x: number; face: number }[] = []

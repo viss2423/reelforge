@@ -1,7 +1,14 @@
 import { QueryClient } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { api, auth } from '@/api/index.ts'
-import { isCopy, openProject, readCopy, requestProject, writeCopy } from '@/api/projectCopy.ts'
+import {
+  closeProject,
+  isCopy,
+  openProject,
+  readCopy,
+  requestProject,
+  writeCopy,
+} from '@/api/projectCopy.ts'
 import { forgetHost } from '@/app/forget.ts'
 import { idbClear, idbGet, idbKeys, idbSet } from '@/lib/idb.ts'
 import { makeProject } from '../fixtures.ts'
@@ -61,5 +68,37 @@ describe('project copies', () => {
     expect(qc.getQueryData(['projects'])).toBeUndefined()
     expect(await idbKeys('cache')).toEqual([])
     expect(await idbGet('drafts', 'a')).toBeDefined()
+  })
+
+  it('opened again at once, waits for the edits it was left with', async () => {
+    let onHost = 4
+    host.mockImplementation(async () => makeProject({ id: 'c', revision: onHost }))
+    await writeCopy(makeProject({ id: 'c', revision: 4 }))
+    const save = Promise.withResolvers<void>()
+    closeProject('c', save.promise)
+    // The tap on Home, with a list that still has the old revision.
+    requestProject('c')
+    const opened = openProject('c', 4)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(host).not.toHaveBeenCalled()
+    onHost = 5
+    save.resolve()
+    expect((await opened).revision).toBe(5)
+  })
+
+  it('opens all the same when that save fails or never ends', async () => {
+    host.mockResolvedValue(makeProject({ id: 'd', revision: 2 }))
+    closeProject('d', Promise.reject(new Error('offline')))
+    expect((await openProject('d', 2)).revision).toBe(2)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      closeProject('d', new Promise(() => undefined))
+      const opened = openProject('d', 2)
+      await vi.advanceTimersByTimeAsync(4_000)
+      vi.useRealTimers()
+      expect((await opened).revision).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

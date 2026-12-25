@@ -20,7 +20,7 @@ import { allJobDefinitions } from './jobs/registry.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
-import { backfillSubjects } from './media/jobs.ts'
+import { backfillSongs, backfillSubjects } from './media/jobs.ts'
 import { backfillTaken } from './media/taken.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
@@ -218,6 +218,10 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     const films = backfillFilms(store.listAssets(), (kind, payload, o) =>
       queue.enqueue(kind, payload, o),
     )
+    const songs = backfillSongs(store.listAssets(), (kind, payload, o) =>
+      queue.enqueue(kind, payload, o),
+    )
+    if (songs) log.info({ songs }, 'making light versions of earlier songs')
     void backfillTaken(store.listAssets(), paths, (id, taken) => {
       if (store.getAsset(id)) store.patchAsset(id, { taken })
     }).catch((err: unknown) => log.warn({ err }, 'dates of earlier photos not read'))

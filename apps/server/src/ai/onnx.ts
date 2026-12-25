@@ -7,6 +7,12 @@
 import os from 'node:os'
 import { createSession, type Session } from './session.ts'
 
+/**
+ * Threads of the models an edit waits for, two pictures at a time: half of the machine, and no
+ * more than still makes them faster.
+ */
+export const PHOTO_THREADS = Math.min(4, Math.max(2, Math.floor(os.availableParallelism() / 4)))
+
 export type ExecutionProvider = 'cpu' | 'dml'
 
 /** Release a session after this long without a `use` (ms). */

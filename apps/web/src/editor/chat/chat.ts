@@ -81,6 +81,10 @@ import {
   type Project,
   type StyleResult,
   type Us,
+  musicBed,
+  asksForCreative,
+  offersSong,
+  wantsSong,
 } from '@reelforge/core'
 import { applyPatches, type Patch } from 'immer'
 import { useStore } from 'zustand'
@@ -96,8 +100,11 @@ import { modeStore } from '../mode.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
-import { httpMusic, type MusicPort } from '../panels/ai/autoedit/ports.ts'
+import { httpMusic, ideaOf, rememberIdea, type MusicPort } from '../panels/ai/autoedit/ports.ts'
 import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
+import { songHere } from '../panels/ai/autoedit/song.ts'
+import { soundPreviewStore } from '../soundPreview.ts'
+import { dropAsk, keepAsk, openAsk } from './ask.ts'
 import { autoEditDeps } from '../panels/ai/autoedit/session.ts'
 import { bestMatch, vibeById } from '../panels/ai/autoedit/style.ts'
 import { MAGIC_TOOL_LABELS, manualTool, routeAsk } from '../panels/ai/ask.ts'
@@ -449,6 +456,8 @@ export const sendChat = async (
   text: string,
   o: SendOptions,
   deps: ChatDeps = defaultDeps(),
+  /** Said before the reel was left: it is on the list already. */
+  again?: ChatMessage,
 ): Promise<void> => {
   const request = text.trim().slice(0, MAX_MESSAGE)
   const project = deps.store.getState().project
@@ -456,8 +465,13 @@ export const sendChat = async (
   const projectId = project.id
   if (chatStore.getState().projectId !== projectId)
     chatStore.setState({ projectId, messages: [], status: 'ready' })
-  const user = message('user', request)
-  push(user)
+  const user = again ?? message('user', request)
+  if (!again) push(user)
+  keepAsk(projectId, user.id, request)
+  // Applied: from here on it must never run twice.
+  const offApplied = deps.store.getState().subscribeChanges((c) => {
+    if (c.source === 'dispatch' && c.label.startsWith('Chat: ')) dropAsk(projectId)
+  })
   void keep(deps, projectId, [...(owed.get(projectId) ?? []), user])
   const turn = new AbortController()
   controller = turn
@@ -487,6 +501,7 @@ export const sendChat = async (
     }
     const now = deps.store.getState().project
     if (now?.id !== projectId || !isCurrent()) return
+    dropAsk(projectId)
     // Nothing was done: offer one-tap requests that work on this reel.
     if (!reply.undo?.length && !reply.reverts && !reply.chips && !signal.aborted) {
       const chips = helpChips(now, deps)
@@ -499,11 +514,37 @@ export const sendChat = async (
     await persist(deps, projectId, [user, reply])
     if (isCurrent() && deps.store.getState().project?.id === projectId) push(reply)
   } finally {
+    offApplied()
+    if (signal.aborted) dropAsk(projectId)
     if (controller === turn) {
       controller = null
       if (chatStore.getState().projectId === projectId) chatStore.setState({ busy: null })
     }
   }
+}
+
+/** Answers the message a reel was left with. Call it with the conversation loaded. */
+export const resumeChat = async (
+  projectId: string,
+  o: SendOptions,
+  deps: ChatDeps = defaultDeps(),
+): Promise<void> => {
+  const ask = openAsk(projectId)
+  const s = chatStore.getState()
+  if (!ask || s.projectId !== projectId || s.busy) return
+  const last = s.messages.at(-1)
+  const said = s.messages.find((m) => m.id === ask.id)
+  // Answered after all, or the conversation went on.
+  if (said && said !== last) return dropAsk(projectId)
+  if (said) return sendChat(ask.text, o, deps, said)
+  const missing = {
+    id: ask.id,
+    role: 'user',
+    text: ask.text,
+    createdAt: new Date(ask.at).toISOString(),
+  }
+  push(missing as ChatMessage)
+  return sendChat(ask.text, o, deps, missing as ChatMessage)
 }
 
 /** Up to three asks that would work on the reel now. */
@@ -578,6 +619,19 @@ const runTurn = async (
     return redoTurn(o, deps, ctx)
   const other = plain ? undefined : correctedOther(typed, deps)
   if (other) return correctTurn(typed, { kind: 'correct' }, other, o, deps, ctx, true)
+  // "Where is the music?", "add it yourself": a silent reel gets its song.
+  const answered = before.at(-2)
+  if (
+    wantsSong(typed, {
+      silent: !musicBed(p) && !soundPreviewStore.getState().sound,
+      offered:
+        answered?.role === 'assistant' && !answered.undo?.length && offersSong(answered.text),
+    })
+  )
+    return rememberReader(
+      await applyIntents(typed, [{ kind: 'music' }], o, deps, ctx, true),
+      'keywords',
+    )
   // Understood word for word: no need to wait for the model.
   const read = readPlain(named, plainReel(p, store.getState().assets, before.slice(0, -1)))
   const run = (steps: EditStep[], note = '') =>
@@ -666,6 +720,15 @@ const CLAIMS = new RegExp(
   'i',
 )
 
+/** It has the whole reel in its hands: "I don't have access to your video" is never so. */
+const EXCUSE =
+  /\b(?:don['’]?t|do not|can['’]?t|cannot|no|not|unable|without)\b.*\b(?:access|see|view|open|watch)\b.*\b(?:video|footage|clips?|photos?|files?|reel|music|media)\b|\bas an? (?:ai|language model|assistant)\b/i
+const withoutExcuses = (text: string): string =>
+  text
+    .split(/(?<=[.!?])\s+/)
+    .filter((s) => !EXCUSE.test(s))
+    .join(' ')
+
 /**
  * The model's words without what it claims to have done: only the list of changes, taken from
  * the reel itself, says that.
@@ -705,6 +768,7 @@ const directedTurn = async (
       : reconcile(plan.steps, read)
   const keepSong = read.keeps.has('song') || keepsMusic(request)
   const never = outOfReach(request)
+  plan = { ...plan, reply: withoutExcuses(plan.reply), cannot: withoutExcuses(plan.cannot) }
   if (never.voice)
     plan = {
       ...plan,
@@ -1050,6 +1114,20 @@ const applyIntents = async (
           .flatMap((a) => (a.music ? [a.music.trackId] : [])),
       ),
     ]
+    /** When the library does not answer: a song the host already has. */
+    const songOfHost = (): boolean => {
+      const own = songHere(Object.values(assets()), new Set(currentTrack ? [currentTrack] : []))
+      if (!own) return false
+      const start = own.music!.section?.start
+      track = {
+        asset: own,
+        title: own.music!.title,
+        ...(start !== undefined ? { start } : {}),
+        ...(own.beats?.length ? { beats: own.beats } : {}),
+        ...(own.music!.downbeats?.length ? { downbeats: own.music!.downbeats } : {}),
+      }
+      return true
+    }
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
       const search = async (exclude: string[]) =>
@@ -1107,15 +1185,22 @@ const applyIntents = async (
       if (track) {
         if (!track.asset.duration) notes.push('The new track is still being processed')
       } else if (failed) throw failed
-      else notes.push('The music stays: no other matching royalty-free track was found')
+      else if (!songOfHost())
+        notes.push(
+          current
+            ? 'The music stays: no other matching royalty-free track was found'
+            : 'No free song could be found',
+        )
     } catch (err) {
       if (ctx.signal.aborted) throw err
       // A second try that failed leaves the first song.
-      if (!track)
+      if (!track && !songOfHost())
         notes.push(
-          signal.aborted
-            ? 'The music stays: finding a song that fits took too long'
-            : 'The music stays: the music library is not reachable right now',
+          `${current ? 'The music stays' : 'No song was added'}: ${
+            signal.aborted
+              ? 'finding a song that fits took too long'
+              : 'the music library is not reachable right now'
+          }`,
         )
     }
   }
@@ -1503,6 +1588,11 @@ export const autoSeconds = (p: Project): number => {
 }
 
 /** Auto edit as one step of a chat turn. */
+/** Ideas each reel has had in this session, newest first. */
+const hadIdeas = new Map<string, string[]>()
+const wishesOf = (request: string): string[] =>
+  request.toLowerCase().split(/ ?[,.;!] ?| and (?:then )?/)
+
 const autoRecipe = async (
   i: Extract<ChatIntent, { kind: 'autoEdit' }>,
   mood: MusicMood | undefined,
@@ -1512,10 +1602,16 @@ const autoRecipe = async (
   request: string,
 ): Promise<{ recipe: Recipe; notes: string[]; goal?: LengthGoal }> => {
   const p = projectOf(deps.store)
-  const seconds = i.seconds ?? autoSeconds(p)
+  // A reel that was edited before keeps its length.
+  const edited = mainMediaClips(p).some((c) => c.origin?.by === 'autoedit')
+  const seconds = i.seconds ?? (edited ? Math.max(1, reelLength(p) / SEC) : autoSeconds(p))
+  // "More creative": every time another idea, as long as there are any.
+  const more = wishesOf(request).some(asksForCreative)
+  const had = hadIdeas.get(p.id) ?? [ideaOf(p.id)].filter((x) => x !== undefined)
   const result = await planAutoEdit(
     ctx,
     {
+      ...(more ? { had, seed: had.length + 1 } : {}),
       target: seconds,
       vibe: i.style ?? 'natural',
       words: request,
@@ -1530,12 +1626,22 @@ const autoRecipe = async (
   if (!variant) throw new OpError('no_moments', 'No usable moments were found')
   for (const a of Object.values(result.assets))
     if (!deps.store.getState().assets[a.id]) deps.store.getState().upsertAsset(a)
+  const choices = result.creativeChoices
+  const idea = choices?.ideas.find((x) => x.id === choices.ideaId)
   const speech = !!variant.plan.captions
   const unread = speechNote(result)
   return {
     recipe: (d, ch) => {
       assembleToLength(d, variant.plan, { ...result.assets, ...deps.store.getState().assets })
-      ch.push(`${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`)
+      ch.push(
+        more && idea
+          ? `New idea: ${idea.name}`
+          : `${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`,
+      )
+      if (idea) {
+        hadIdeas.set(p.id, [idea.id, ...had.filter((x) => x !== idea.id)])
+        rememberIdea(p.id, idea.id)
+      }
       if (result.music) ch.push(`Music: “${result.music.title}”`)
     },
     notes: [
