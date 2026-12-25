@@ -116,8 +116,9 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
         images.map((a) => a.id).toSorted(),
       )
       expect(Math.abs(projectDuration(p) - 15 * SEC)).toBeLessThan(34_000)
-      // Close-ups of the picture beside it, and one that shares the canvas with it, hide none of it.
-      const forms = layers(p).filter((c) => !/Detail|Page/.test(c.name!))
+      // Close-ups of the picture beside it, one that shares the canvas with it, and one it lies on
+      // hide none of it.
+      const forms = layers(p).filter((c) => !/Detail|Page|Under/.test(c.name!))
       for (const e of shots) {
         const over = forms
           .filter((c) => c.start < e.end && c.start + c.duration > e.start)

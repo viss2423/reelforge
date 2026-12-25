@@ -233,25 +233,24 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     goOn(s, to)
     st.touched.add(s.clip.id)
   }
-  // At the end all of them lie there together.
+  // At the end all of them lie there together, and the camera goes into the last one and stays.
   const room = st.room(last, 1_500_000, 900_000)
   const frames = framesFor(last)
-  if (room && frames.length && last !== first) {
-    const to = last.e.end
-    const from = st.frame(to - room)
-    if (st.free(from, to)) {
-      sheet(
-        st,
-        frames,
-        from,
-        to,
-        [{ t: from, on: last }, { t: st.frame(from + 700_000), easing: 'easeInOut' }, { t: to }],
-        paper,
-        0,
-      )
-      st.touched.add(last.clip.id)
-    }
-  }
+  if (!room || !frames.length || last === first) return
+  const from = last.e.start
+  const to = st.frame(from + room)
+  if (!st.free(from, to)) return
+  sheet(
+    st,
+    frames,
+    from,
+    to,
+    [{ t: from }, { t: st.frame(to - 620_000) }, { t: to, on: last, easing: 'easeInOut' }],
+    paper,
+    0,
+  )
+  goOn(last, to)
+  st.touched.add(last.clip.id)
 }
 
 /* ------------------------------------------------------------------ daylight */

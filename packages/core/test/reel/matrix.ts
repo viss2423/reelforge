@@ -39,6 +39,8 @@ export interface Cell {
 export interface Source {
   asset: Asset
   file?: string
+  /** Where its subject is at some times, as the app finds it before an edit (videos). */
+  seen?: NonNullable<Core.AutoEditPlan['creative']>['sightings']
 }
 
 /** Pictures without files, as different from each other as those of a real day. */
@@ -178,14 +180,23 @@ export function makeReel(
   const energy = beats.map((_, i) => (i % 32 < 12 ? 0.35 : i % 32 < 16 ? 0.55 : 0.9))
   // A recording is shown in as many parts as the reel has room for, its best ones.
   const room = Math.max(1, Math.round(target / (2.4 * SEC) / list.length))
-  const moments = list.flatMap(({ asset }) => {
+  const moments = list.flatMap(({ asset, seen }) => {
     if (asset.kind === 'image') return [{ assetId: asset.id, start: 0, end: 2 * SEC }]
     const parts = asset.film?.parts ?? [{ start: 0, end: asset.duration!, score: 0.5 }]
     return parts
       .toSorted((a, b) => b.score - a.score)
       .slice(0, room)
       .toSorted((a, b) => a.start - b.start)
-      .map((x) => ({ assetId: asset.id, start: x.start, end: x.end, score: x.score }))
+      .map((x) => {
+        const focus = seen?.find((s) => s.at >= x.start && s.at < x.end)?.focus
+        return {
+          assetId: asset.id,
+          start: x.start,
+          end: x.end,
+          score: x.score,
+          ...(focus ? { focus } : {}),
+        }
+      })
   })
   const style = (cell.style ?? 'natural') as 'natural'
   const parts = core.reelOfParts(moments, assets)
@@ -206,11 +217,19 @@ export function makeReel(
           concept.id === 'chapters' ? 'order' : 'whole',
         )
       : undefined
+  const sightings = list.flatMap((s) => s.seen ?? [])
   const plan: Core.AutoEditPlan = {
     moments,
     music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
     ...(title ? { hookText: { text: title, onOpening: true } } : {}),
-    creative: { style, seed: cell.seed, target, energy, ending: false },
+    creative: {
+      style,
+      seed: cell.seed,
+      target,
+      energy,
+      ending: false,
+      ...(sightings.length ? { sightings } : {}),
+    },
   }
   const told =
     parts && concept

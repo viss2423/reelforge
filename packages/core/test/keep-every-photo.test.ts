@@ -89,7 +89,10 @@ describe('every photo is in the reel', () => {
     const cuts = mainTrackLayout(p).map((e) => e.end - e.start)
     expect(cuts).toHaveLength(15)
     expect(Math.min(...cuts)).toBeGreaterThan(150_000)
-    expect(Math.max(...cuts)).toBeLessThan(900_000)
+    expect(Math.max(...cuts.slice(0, -1))).toBeLessThan(900_000)
+    // The last one lands and is held, for no more than about a fifth of the reel.
+    expect(cuts.at(-1)!).toBeGreaterThan(700_000)
+    expect(cuts.at(-1)!).toBeLessThan(1_100_000)
   })
 
   it('and the cuts are on the beat or half of one', () => {

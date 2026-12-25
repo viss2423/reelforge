@@ -613,6 +613,53 @@ const NO_FORM = 0.35
 /** Below this a picture is nearly black. */
 const DARK = 0.15
 
+/** How much it makes one stop: good, wide, and not something dim that says nothing. */
+const stopping = (r: PictureRead): number =>
+  opening(r) + 0.6 * Math.min(0.4, r.brightness) + 0.3 * r.colour + 0.2 * r.contrast
+
+/**
+ * The first picture is one to stop at and the last one the best of the set. The idea keeps its
+ * order: they come from the pictures next to them, and only change places. A video ends a reel only
+ * where the idea has put it there.
+ */
+const strongEnds = (shots: readonly ConceptShot[], reel: ReelRead): ConceptShot[] => {
+  const n = shots.length
+  const out = [...shots]
+  if (n < 4) return out
+  const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const swap = (a: number, b: number): void => {
+    const [x, y] = [out[a]!, out[b]!]
+    out[a] = { ...x, assetId: y.assetId }
+    out[b] = { ...y, assetId: x.assetId }
+  }
+  const pick = (
+    from: number,
+    to: number,
+    stay: number,
+    score: (r: PictureRead) => number,
+  ): number => {
+    const worth = (i: number): number => {
+      const p = read.get(out[i]!.assetId)
+      return p && !p.moving ? score(p.read) : -1
+    }
+    let best = stay
+    // What the idea chose stays unless another one is clearly better.
+    for (let i = from; i < to; i++)
+      if (worth(i) > worth(best) + (best === stay ? 0.08 : 0)) best = i
+    return best
+  }
+  const share = Math.max(2, Math.round(n / 4))
+  if (!read.get(out[n - 1]!.assetId)?.moving) {
+    const at = pick(n - share, n - 1, n - 1, standing)
+    if (at !== n - 1) swap(at, n - 1)
+  }
+  if (!read.get(out[0]!.assetId)?.moving) {
+    const at = pick(1, Math.min(share + 1, n - 1), 0, stopping)
+    if (at) swap(at, 0)
+  }
+  return out
+}
+
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
@@ -631,7 +678,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const shots = spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel)
+    const shots = strongEnds(spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel), reel)
     return [
       {
         concept: { id, fit, shots, ...(mood ? { mood } : {}) },

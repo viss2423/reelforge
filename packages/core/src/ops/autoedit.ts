@@ -757,6 +757,7 @@ export function assembleAutoEdit(
       sourceEnds(mediaMain(), assets, min),
       creative.sightings ?? [],
       speech,
+      !!creative.signature,
     )
     if (creative.wrapOpening && !speech) wrapOpening(p, grid)
     if (!template || style.dropHit)
@@ -1079,6 +1080,7 @@ export function assembleAutoEdit(
       travels:
         !style?.motion.moves || style.motion.moves.some((m) => m === 'left' || m === 'right'),
       kept: quick && formedBy,
+      loops: creative.wrapOpening,
     })
     if (creative.wrapOpening) endAsItBegins(p, assets)
   }
@@ -1743,6 +1745,7 @@ function moveShots(
   limits: ReadonlyMap<string, Us>,
   sightings: readonly Sighting[],
   speech: boolean,
+  told: boolean,
 ): void {
   // Looks at every recording, the ranked moments' own included.
   const looks = new Map<string, Sighting[]>()
@@ -1761,9 +1764,10 @@ function moveShots(
     return [focusAt(known, c.in + edge, scenes), focusAt(known, c.in + span - edge, scenes)]
   }
   // One shot of the reel may be fitted on a blurred backdrop: the longest without a head, not
-  // the opening, the closing or half of a split one, nor beside clips the creator fitted.
+  // the opening, the closing or half of a split one, nor beside clips the creator fitted. None in
+  // a reel with an idea: its canvas is always full.
   const fitted =
-    speech || layout.some((e) => e.clip.fit !== 'cover')
+    speech || told || layout.some((e) => e.clip.fit !== 'cover')
       ? undefined
       : layout
           .slice(1, -1)

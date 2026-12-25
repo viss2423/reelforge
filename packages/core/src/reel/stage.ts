@@ -85,6 +85,8 @@ export interface Shot {
   moving: boolean
   /** Shown in a way the geometry here does not cover: no form goes on it. */
   fixed: boolean
+  /** The style never goes along a photo. */
+  still?: boolean
 }
 
 export const FULL: Rect = { x: 0, y: 0, w: W, h: H }

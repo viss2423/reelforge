@@ -32,7 +32,7 @@ import {
   wholeFrame,
   type Pose,
 } from './layers.ts'
-import { filling, windowOn, type Rect, type Shot } from './stage.ts'
+import { filling, FULL, windowOn, type Rect, type Shot } from './stage.ts'
 
 const SEC = 1_000_000
 /** A photo is all there for at least this long, or for most of a shorter shot. */
@@ -165,6 +165,34 @@ interface Beside extends Row {
   comes?: Us
 }
 
+/** Fastest the camera goes over an upright photo (canvas px a second). */
+const SWEEP_MOST = 560
+/**
+ * An upright photo a little wider than the canvas (3:4 is): it fills the canvas and the camera
+ * goes from one side of it to the other, so nothing is lost and there are no bars. Not when what
+ * it is of needs all of its width.
+ */
+export const sweeps = (s: Pick<Shot, 'w' | 'h' | 'subject' | 'still'>): boolean =>
+  !s.still && !isShort(s) && s.w > s.h * (W / H) && lostBy(s) > LOSS && (s.subject?.w ?? 0) <= 0.72
+
+/** The two ends of that move; it ends on the side of what the photo is of. */
+export const sweepOver = (
+  s: Pick<Shot, 'w' | 'h' | 'fx'>,
+  from: Us,
+  to: Us,
+  zoom: readonly [number, number] = [1, 1],
+): Key[] => {
+  const room = (s.w - W) / 2
+  const half = Math.min(room, (SWEEP_MOST * (to - from)) / SEC / 2)
+  // With little time it stays around the subject.
+  const mid = clamp(-(s.fx - 0.5) * s.w, half - room, room - half)
+  const side = s.fx >= 0.5 ? 1 : -1
+  return [
+    { t: from, pose: { x: W / 2 + mid + side * half, y: H / 2, s: zoom[0] } },
+    { t: to, pose: { x: W / 2 + mid - side * half, y: H / 2, s: zoom[1] }, easing: 'easeInOut' },
+  ]
+}
+
 /** One view of the photo from `from` to `to`; the first key says where it begins. */
 const viewOf = (
   s: Shot,
@@ -211,6 +239,7 @@ const viewOf = (
     }
     case 'rest':
       if (short) return viewOf(s, 'beside', from, to, beats, n)
+      if (sweeps(s)) return { keys: sweepOver(s, from, to), beside: [] }
       return {
         keys: [
           { t: from, pose: n % 2 ? later : all },
@@ -219,6 +248,7 @@ const viewOf = (
         beside: [],
       }
     case 'open': {
+      if (sweeps(s)) return { keys: sweepOver(s, from, to, [1.14, 1]), beside: [] }
       const at = near(beats, from + clamp(long * 0.36, 0.25 * SEC, 1.1 * SEC), long * 0.14)
       const takes = Math.min(380_000, (to - at) * 0.45)
       const near0 = begin ?? closeOn(s, 1.16)
@@ -279,11 +309,11 @@ const viewOf = (
 const VIEW_MOST: Us = 2.9 * SEC
 
 /** How the photos of a reel take turns; which of these it is follows from the seed. */
-const SCRIPTS: readonly (readonly (View | 'stack')[])[] = [
-  ['open', 'stack', 'travel', 'rest', 'stack', 'beside'],
-  ['stack', 'travel', 'open', 'stack', 'rest'],
-  ['travel', 'stack', 'beside', 'rest', 'stack', 'open'],
-  ['rest', 'stack', 'open', 'travel', 'stack'],
+const SCRIPTS: readonly (readonly (View | 'stack' | 'take')[])[] = [
+  ['take', 'travel', 'take', 'stack'],
+  ['travel', 'take', 'stack', 'take'],
+  ['take', 'take', 'travel', 'stack', 'travel'],
+  ['stack', 'travel', 'take', 'travel', 'take'],
 ]
 
 /** Which views a photo gets in `long`, beginning with `first`; the last one shows all of it. */
@@ -368,6 +398,8 @@ export interface WholeRun {
   pairs: boolean
   /** The camera may go along a photo. */
   travels: boolean
+  /** The end runs on into the beginning. */
+  loops?: boolean | undefined
 }
 
 /** The clip is framed by the edit and not by the creator. */
@@ -417,6 +449,7 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     }
     return { from: best.from - start, to: best.to - start }
   }
+  if (!run.travels) for (const s of shots) s.still = true
   const script = SCRIPTS[run.seed % SCRIPTS.length]!
   /** What the last photo began with: the next one never begins the same way. */
   let begun: View | undefined
@@ -464,14 +497,13 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
         s.w / s.h > 1.2 &&
         long <= 3.4 * SEC &&
         own.to - own.from >= long - 1000
-      // One more would make all of them narrower than the canvas.
-      const high = [...out, s].reduce((sum, x) => sum + (W * x.h) / x.w, ROOM * (out.length + 2))
-      if (!fits || (out.length > 1 && high > H * 1.04)) break
+      if (!fits || out.length > 1) break
       out.push(s)
     }
     // The last picture of a reel has the canvas to itself, and so has at least one other.
     if (out.at(-1) === shots.at(-1)) out.pop()
-    return out.length < shots.length - 1 ? out : out.slice(0, 2)
+    // The two of them have to fill the canvas, or there are bars.
+    return out.length === 2 && columnOf(out).total >= H - 2 ? out : []
   }
   for (const [i, s] of shots.entries()) {
     if (done.has(s) || s.moving || !isFilling(s.clip)) continue
@@ -513,7 +545,27 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
       }
     }
     if (step === 'stack') step = script[++turn % script.length]!
-    const first = step === 'stack' ? 'rest' : step
+    const prev = shots[i - 1]
+    if (
+      (step === 'take' || !canTravel(s, long)) &&
+      bare &&
+      !blends &&
+      // Wide, or upright and not to be gone along: bars beside it otherwise.
+      (isShort(s) || (!fills && !sweeps(s))) &&
+      prev &&
+      !prev.moving &&
+      !prev.fixed &&
+      long >= 0.95 * SEC &&
+      !isRead(s)
+    ) {
+      take(p, prev, s, run, (from) =>
+        show(s, viewsFor(s, long - from, 'near', run.travels, turn), from, long, beatsIn(s), turn),
+      )
+      begun = undefined
+      turn++
+      continue
+    }
+    const first = step === 'stack' || step === 'take' ? 'travel' : step
     const ground = run.ground(s)
     const paper = !!s.clip.backdrop
     if (!fills) s.clip.backdrop ??= ground
@@ -527,7 +579,9 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     const span = own.to - own.from
     if (isShort(s) && span >= 0.25 * SEC) {
       // Whatever lies over the rest of it, by itself it fills the canvas.
-      const views: View[] = span < 0.95 * SEC ? ['beside'] : viewsOf(s, span, first)
+      // So it does at the end, where it then takes the canvas.
+      const closes = s === shots.at(-1) && !run.loops && span < 2.4 * SEC
+      const views: View[] = closes || span < 0.95 * SEC ? ['beside'] : viewsOf(s, span, first)
       const { keys, beside } = show(
         s,
         views,
@@ -617,6 +671,139 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     )
     turn++
   }
+  endFull(p, shots, run)
+}
+
+/**
+ * The photo lands whole on the one that was there, and with a beat it takes the canvas from it.
+ * `rest`: what happens after that when there is much time left.
+ */
+const take = (
+  p: Project,
+  prev: Shot,
+  s: Shot,
+  run: WholeRun,
+  rest: (from: Us) => { keys: Key[]; beside: Beside[] },
+): void => {
+  const { fps } = p.settings
+  const { start } = s.e
+  const long = s.clip.duration
+  const go = wholeFrame(
+    near(run.beats, start + clamp(long * 0.42, 0.62 * SEC, 1.3 * SEC), 0.3 * SEC),
+    fps,
+  )
+  const full = wholeFrame(go + Math.min(300_000, (s.e.end - go) * 0.5), fps)
+  // The one before stands as it ended, or close if it was not all over the canvas then.
+  const under = layerOf(prev.clip, RUNS.under, run.origin, start, full - start)
+  under.fit = 'cover'
+  under.crop = { left: 0, right: 0, top: 0, bottom: 0 }
+  const stood = poseAt(prev.clip, prev.clip.duration)
+  const covers = prev.clip.fit === 'cover' && prev.w * stood.s >= W - 2 && prev.h * stood.s >= H - 2
+  setPoses(under, [{ t: 0, pose: covers ? stood : closeOn(prev, 1) }])
+  layOnTop(p, under)
+  const own = layerOf(s.clip, RUNS.page, run.origin, start, full - start)
+  own.fit = 'cover'
+  own.border = { width: 14, color: '#FBFAF6' }
+  const there = wholePose(s, 0.95)
+  setPoses(own, [
+    { t: 0, pose: { ...there, s: there.s * 1.28 } },
+    { t: 200_000, pose: there, easing: 'easeOut' },
+    { t: go - start, pose: { ...there, s: there.s * 1.03 } },
+    { t: full - start, pose: closeOn(s, 1), easing: 'easeIn' },
+  ])
+  layOnTop(p, own)
+  s.clip.motionOrigin = clone(run.origin)
+  const from = full - start
+  if (long - from > 2.2 * SEC) {
+    const { keys, beside } = rest(from)
+    setPoses(s.clip, keysOf([{ t: 0, pose: closeOn(s, 1) }, ...keys], fps))
+    putBeside(p, s, beside, run)
+    return
+  }
+  setPoses(s.clip, [
+    { t: 0, pose: closeOn(s, 1) },
+    { t: from, pose: closeOn(s, 1) },
+    { t: long, pose: closeOn(s, 1 + Math.min(0.08, (0.05 * (long - from)) / SEC)) },
+  ])
+}
+
+/** A picture grows out of where it stands until it is all there is. */
+export const growFull = (
+  p: Project,
+  s: Shot,
+  there: Pose,
+  from: Us,
+  end: Us,
+  run: Pick<WholeRun, 'origin'>,
+  name: string = RUNS.detail,
+): MediaClip => {
+  const c = layerOf(s.clip, name, run.origin, from, end - from)
+  c.fit = 'cover'
+  const takes = Math.min(280_000, wholeFrame((end - from) * 0.45, p.settings.fps))
+  setPoses(c, [
+    { t: 0, pose: there },
+    { t: takes, pose: filling(s, FULL), easing: 'easeOut' },
+    { t: end - from, pose: filling(s, FULL, 1.05) },
+  ])
+  layOnTop(p, c)
+  return c
+}
+
+/** The last thing one sees: with a beat the last photo takes the canvas, whatever it stood in. */
+const endFull = (p: Project, shots: readonly Shot[], run: WholeRun): void => {
+  const s = shots.at(-1)!
+  const { end } = s.e
+  const { fps } = p.settings
+  if (run.loops || s.moving || s.fixed || s.clip.duration < 0.9 * SEC) return
+  const a = run.assets[s.clip.assetId]
+  if (!a || s.clip.fit !== 'cover' || Object.values(s.clip.crop).some(Boolean)) return
+  const last = poseAt(s.clip, s.clip.duration)
+  const own = p.tracks.flatMap((t) =>
+    t.kind === 'overlay' && !t.hidden
+      ? t.clips.filter(
+          (c): c is MediaClip =>
+            (c.type === 'image' || c.type === 'video') && c.start + c.duration > end - 200_000,
+        )
+      : [],
+  )
+  // A form that closes the reel has the last word.
+  if (own.some((c) => ![RUNS.detail, RUNS.page].some((n) => c.name?.endsWith(n)))) return
+  const full = s.w * last.s >= W - 2 && s.h * last.s >= H - 2
+  if (full && !own.length) return
+  // What lies on top has taken the canvas already.
+  const covers = own.some((c) => {
+    const unit = c.fit === 'contain' ? Math.min(W / s.w, H / s.h) : 1
+    const k = poseAt(c, c.duration).s * unit
+    return (
+      c.assetId === s.clip.assetId &&
+      c.start + c.duration >= end - 1000 &&
+      !Object.values(c.crop).some((x) => x > 0.004) &&
+      s.w * k >= W - 2 &&
+      s.h * k >= H - 2
+    )
+  })
+  if (covers) return
+  const want = end - clamp(s.clip.duration * 0.4, 0.5 * SEC, 1.4 * SEC)
+  // What a form lays over the beginning of the shot hides it: all of it is still seen first.
+  const seen = Math.max(
+    s.e.start,
+    ...p.tracks.flatMap((t) =>
+      t.kind === 'overlay' && !t.hidden
+        ? t.clips
+            .filter(
+              (c) => (c.type === 'image' || c.type === 'video') && !own.includes(c as MediaClip),
+            )
+            .map((c) => c.start + c.duration)
+            .filter((x) => x <= end - 200_000)
+        : [],
+    ),
+  )
+  const least = seen + Math.min(0.45 * SEC, (end - seen) * 0.45)
+  const go = wholeFrame(Math.max(near(run.beats, want, 0.3 * SEC), least), fps)
+  if (go <= s.e.start + 0.3 * SEC || end - go < 0.35 * SEC) return
+  growFull(p, s, poseAt(s.clip, go - s.e.start), go, end, run)
+  // Out of sight behind it.
+  for (const c of own) if (c.start < go) c.duration = Math.min(end, go + 300_000) - c.start
 }
 
 /** One photo by itself for the time of its shot, the canvas full. */
@@ -678,12 +865,19 @@ const keysOf = (keys: readonly Key[], fps: number): Key[] => {
   return out
 }
 
-/** Space between and around the photos of a stack. */
-const ROOM = 18
+/** Two photos one above the other, edge to edge: as wide as it takes to fill the canvas. */
+const columnOf = (all: readonly Shot[]): { w: number; lap: number; total: number } => {
+  const high = all.reduce((sum, s) => sum + (W * s.h) / s.w, 0)
+  // Wider than the canvas by no more than may be off it.
+  const w = clamp((H / high) * W, W, W / (1 - LOSS))
+  const total = (high * w) / W
+  // Too high together: the first lies over the edge of the second.
+  return { w, total, lap: all.length > 1 ? Math.max(0, total - H) / (all.length - 1) : 0 }
+}
 
 /**
- * Whole photos in a column, uncut: the first stands alone in the middle, and with every cut the
- * ones that are there move up (or down) and the next one comes in beside them.
+ * Two photos that share the canvas: the first has all of it, and with the cut it makes room and
+ * the next one comes in beside it.
  */
 const stack = (p: Project, group: readonly Shot[], run: WholeRun, n: number): void => {
   const up = (run.seed + n) % 2 === 0
@@ -693,16 +887,13 @@ const stack = (p: Project, group: readonly Shot[], run: WholeRun, n: number): vo
   /** Where each of the first `k` stands when there are `k` of them. */
   const column = (k: number): Pose[] => {
     const all = group.slice(0, k)
-    const high = all.reduce((sum, s) => sum + (W * s.h) / s.w, 0)
-    // Wider than the canvas by what may be off it, where that fills more of its height.
-    const w = Math.min(W * 1.17, ((H - ROOM * (k + 1)) / high) * W)
-    const total = (high * w) / W + ROOM * (k - 1)
-    let y = (H - total) / 2
+    const { w, lap, total } = columnOf(all)
+    let y = (H - (total - lap * (k - 1))) / 2
     return (up ? all : all.toReversed())
       .map((s) => {
         const h = (w * s.h) / s.w
         const pose: Pose = { x: W / 2, y: y + h / 2, s: w / s.w }
-        y += h + ROOM
+        y += h - lap
         return { s, pose }
       })
       .toSorted((a, b) => group.indexOf(a.s) - group.indexOf(b.s))
@@ -713,7 +904,10 @@ const stack = (p: Project, group: readonly Shot[], run: WholeRun, n: number): vo
     const here = i ? column(i + 1)[i]! : closeOn(s, 1.02)
     const land = Math.min(260_000, Math.round(s.clip.duration * 0.4))
     // In from the open end of the column, or for the first one from close by.
-    const from: Pose = i ? { ...here, y: here.y + (up ? 1 : -1) * H * 0.62 } : closeOn(s, 1.14)
+    // The next one keeps to the edge of the first as that makes room.
+    const from: Pose = i
+      ? { ...here, y: up ? H + (here.s * s.h) / 2 : -(here.s * s.h) / 2 }
+      : closeOn(s, 1.14)
     const keys: Key[] = [
       { t: 0, pose: from },
       { t: land, pose: here, easing: 'easeOut' },
