@@ -234,6 +234,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       })
     }
     reels.start()
+    void push?.resume()
     queue.start()
     // Reels do without the effects when they cannot be stored.
     await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(

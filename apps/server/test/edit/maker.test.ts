@@ -284,6 +284,40 @@ it('goes on after a restart, once, and does not edit twice', async () => {
   expect(new Set(names(p.id)).size).toBe(4)
 })
 
+it('closed between the edit and ready: goes on waiting, and edits nothing again', async () => {
+  const { paths, cleanup } = await tempData()
+  cleanups.push(cleanup)
+  const slow = (handler: () => Promise<void>) => ({
+    data: paths,
+    definitions: [
+      { kind: 'proxy' as const, resource: 'gpu-proxy' as const, defaultPriority: 0, handler },
+    ],
+  })
+  await host(slow(() => new Promise(() => undefined)))
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(3))
+  const [first] = mainTrack(h.store.getProject(p.id)!).clips
+  const assetId = 'assetId' in first! ? first.assetId : ''
+  h.queue.enqueue('proxy', { assetId }, { assetId })
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Finishing'), 10_000)
+  const { revision } = h.store.getProject(p.id)!
+  await h.cleanup()
+
+  let finish = () => {}
+  await host(slow(() => new Promise<void>((r) => (finish = r))))
+  const done: ReelStatus[] = []
+  h.reels!.onDone((s) => done.push(s))
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Finishing'))
+  await new Promise((r) => setTimeout(r, 300))
+  expect(state(p.id)).toBe('working')
+  finish()
+  await until(p.id, 'ready')
+  expect(h.store.getProject(p.id)!.revision).toBe(revision)
+  expect(done.map((s) => s.state)).toEqual(['ready'])
+})
+
 it('keeps what the creator did to the clips meanwhile, and says nothing about ready', async () => {
   await host({ held: true })
   const p = newReel()
