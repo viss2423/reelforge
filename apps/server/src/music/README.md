@@ -88,9 +88,13 @@ somebody asks for a song. Its terms allow free use of the API "for non-commercia
 kept in advance, and only its CC BY and CC0 songs would be used.
 
 Hardening: sources only fetch `https` URLs to public host names (no IP literals, no
-`localhost`/`.local`), downloads must answer `audio/*`, are capped at 80 MiB and 120 s, and
+`localhost`/`.local`), downloads must answer `audio/*`, are capped at 80 MiB and 5 minutes, and
 a 429/503 cools the source down for `Retry-After`. Searches fall back to the stale cache and
 to already-downloaded tracks when offline; the UI shows a warning, never an exception.
+
+A download that breaks off goes on from where it stopped (up to four times, `Range` with the file's
+version), so a lost connection does not cost the song; half a file is never kept as a song. A server
+that sends nothing at all is left alone for a while and another song is taken.
 
 A source's cooldown is kept on disk, so restarting the server does not ask again early. The
 host's own lists answer first, in well under a second. A catalogue across the network is asked only

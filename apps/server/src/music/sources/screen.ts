@@ -27,7 +27,7 @@ const LOOP =
   /^\s*(loop|beat|untitled|track|test)\s*[#_-]?\d*\s*$|^\d{2,4}[-._/]\d\d?[-._/]\d{2,4}$/i
 /** Titles nobody wants to find in their song list, or in the credit of their reel. */
 const OFFENSIVE =
-  /\b(n[i1]gg\w*|cunts?|porn\w*|rap(e|ist)|fagg?ots?|nazis?|hitler|whores?|sluts?|sex)\b|долбо[её]б|хуй|пизд/i
+  /\b(n[i1]gg\w*|cunts?|porn\w*|rap(e|ist)|fagg?ots?|nazis?|hitler|whores?|sluts?|sex|fuck\w*|motherfuck\w*|bitch\w*|cocks?|dicks?|puss(y|ies)|homos?|shit\w*|kkk)\b|долбо[её]б|хуй|пизд/i
 /** Sound collages their uploaders file under "electronic": nothing a reel can be cut to. */
 const COLLAGES = /^(salakapakka sound system|ars sonor.*|groundwalker|m\.? ?nomized)$/i
 /** Songs everybody knows, uploaded again and again by people who only play them. */

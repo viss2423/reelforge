@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LibraryTrack } from '@reelforge/core'
@@ -45,7 +46,10 @@ const GRACE_MS = 1_500
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024
 /** A download that sends nothing for this long is given up; a slow one that moves is not. */
 const STALL_MS = 15_000
-const DOWNLOAD_MAX_MS = 120_000
+const DOWNLOAD_MAX_MS = 5 * 60_000
+/** A download that broke off goes on from there, this many times, after a short wait. */
+const RESUMES = 4
+const RESUME_WAIT_MS = 1_000
 /** Songs fetched from one public server at the same time (Wikimedia's robot policy: two). */
 const PER_HOST = 2
 const PUBLIC_HOSTS = new Set(['upload.wikimedia.org', 'archive.org', 'open.audio'])
@@ -86,6 +90,8 @@ export interface MusicLibraryOptions {
   now?: () => number
   /** Give up a download that is silent for this long (default 15 s). */
   stallMs?: number
+  /** Wait before a download that broke off goes on (default 1 s, doubled each time). */
+  resumeWaitMs?: number
 }
 
 export interface SearchOutcome {
@@ -98,6 +104,7 @@ const EXT_BY_TYPE: Record<string, string> = {
   'audio/mp3': '.mp3',
   'audio/ogg': '.ogg',
   'application/ogg': '.ogg',
+  'video/ogg': '.ogg',
   'audio/opus': '.opus',
   'audio/wav': '.wav',
   'audio/x-wav': '.wav',
@@ -107,6 +114,9 @@ const EXT_BY_TYPE: Record<string, string> = {
   'audio/mp4': '.m4a',
   'audio/aac': '.m4a',
 }
+
+/** What servers call a song when they go by its container. */
+const OTHER_AUDIO_TYPES = new Set(['application/octet-stream', 'application/ogg', 'video/ogg'])
 
 const tenth = (v: number): number => Math.round(v * 10) / 10
 
@@ -135,6 +145,13 @@ const toWire = (t: SourceTrack | StoredMeta, cached: boolean, a?: TrackAnalysis)
 }
 
 const isDiskError = (err: unknown): boolean => err instanceof Error && 'syscall' in err
+
+/** What has arrived of a song, and which version of the file it is a part of. */
+interface Part {
+  file: string
+  bytes: number
+  version?: string | undefined
+}
 
 /** The server answered, with something that is not the song. */
 class RefusedDownload extends Error {}
@@ -433,29 +450,57 @@ export class MusicLibrary {
       await mkdir(dir, { recursive: true })
       const leave = await this.#place(url.host, signal)
       this.stats.downloads++
-      const stalled = new AbortController()
-      const stall = setTimeout(
-        () => stalled.abort(new DOMException('the song server stopped answering', 'TimeoutError')),
-        this.#opts.stallMs ?? STALL_MS,
-      )
-      const limits = [stalled.signal, AbortSignal.timeout(DOWNLOAD_MAX_MS)]
+      const whole = AbortSignal.timeout(DOWNLOAD_MAX_MS)
+      const part: Part = { file: path.join(dir, 'audio.download'), bytes: 0 }
       try {
-        const file = await this.#download(
-          track,
-          url,
-          dir,
-          AbortSignal.any(signal ? [signal, ...limits] : limits),
-          () => stall.refresh(),
-        )
-        this.#rest.answered(track.audioUrl)
-        return file
+        for (let resumes = 0; ; resumes++) {
+          const before = part.bytes
+          const stalled = new AbortController()
+          const stall = setTimeout(
+            () =>
+              stalled.abort(new DOMException('the song server stopped answering', 'TimeoutError')),
+            this.#opts.stallMs ?? STALL_MS,
+          )
+          const limits = [stalled.signal, whole]
+          try {
+            // eslint-disable-next-line no-await-in-loop -- one attempt after the other
+            const file = await this.#download(
+              track,
+              url,
+              dir,
+              part,
+              AbortSignal.any(signal ? [signal, ...limits] : limits),
+              () => stall.refresh(),
+            )
+            this.#rest.answered(track.audioUrl)
+            return file
+          } catch (err) {
+            // Lost on the way, not refused: the phone line, the Wi-Fi or the server hiccuped.
+            // A server that sends nothing at all is left alone, so one more costs no second wait.
+            const lost =
+              !signal?.aborted &&
+              !whole.aborted &&
+              !(err instanceof RefusedDownload) &&
+              !isDiskError(err) &&
+              part.bytes > before
+            if (!lost || resumes >= RESUMES) throw err
+          } finally {
+            clearTimeout(stall)
+          }
+          // eslint-disable-next-line no-await-in-loop -- see above
+          await delay(
+            (this.#opts.resumeWaitMs ?? RESUME_WAIT_MS) * 2 ** resumes,
+            undefined,
+            signal ? { signal } : {},
+          )
+        }
       } catch (err) {
+        await rm(part.file, { force: true }).catch(() => undefined)
         // Stopped by the caller: says nothing about the server.
         if (!signal?.aborted && !(err instanceof RefusedDownload) && !isDiskError(err))
           this.#rest.failed(track.audioUrl)
         throw err
       } finally {
-        clearTimeout(stall)
         leave()
       }
     })
@@ -465,12 +510,19 @@ export class MusicLibrary {
     track: SourceTrack,
     url: URL,
     dir: string,
+    part: Part,
     signal: AbortSignal,
     moving: () => void,
   ): Promise<string> {
     const { id } = track
+    const go = part.bytes > 0 && part.version
     const res = await this.#fetch(url, {
-      headers: { 'user-agent': USER_AGENT, accept: 'audio/*' },
+      headers: {
+        'user-agent': USER_AGENT,
+        accept: 'audio/*',
+        // The same file from where it broke off; a changed one comes whole (200).
+        ...(go ? { range: `bytes=${part.bytes}-`, 'if-range': part.version! } : {}),
+      },
       signal,
       redirect: 'follow',
     })
@@ -479,39 +531,52 @@ export class MusicLibrary {
     if (res.status === 404 || res.status === 410) this.#refused.set(id, `HTTP ${res.status}`)
     if (!res.ok || !res.body) throw new RefusedDownload(`download failed (HTTP ${res.status})`)
     if (res.url) assertPublicHttps(res.url)
+    const goesOn =
+      res.status === 206 &&
+      (res.headers.get('content-range') ?? '').startsWith(`bytes ${part.bytes}-`)
+    if (res.status === 206 && !goesOn) throw new RefusedDownload('not the part that was asked for')
     const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
-    if (
-      type &&
-      !type.startsWith('audio/') &&
-      type !== 'application/octet-stream' &&
-      type !== 'application/ogg'
-    )
+    if (type && !type.startsWith('audio/') && !OTHER_AUDIO_TYPES.has(type))
       throw new RefusedDownload(`not an audio file (${type})`)
-    const declared = Number(res.headers.get('content-length') ?? 0)
-    if (declared > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
+    if (!goesOn) part.bytes = 0
+    const etag = res.headers.get('etag')
+    part.version =
+      etag && !etag.startsWith('W/') ? etag : (res.headers.get('last-modified') ?? undefined)
+    // Without a compressed transfer the length is that of the file: a short one broke off.
+    const declared = res.headers.get('content-encoding')
+      ? 0
+      : Number(res.headers.get('content-length') ?? 0)
+    if (part.bytes + declared > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
+    const expected = declared ? part.bytes + declared : 0
     const ext = EXT_BY_TYPE[type] ?? '.mp3'
-    const tmp = path.join(dir, `audio.download`)
-    let bytes = 0
     const limit = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         moving()
-        bytes += chunk.length
-        cb(bytes > MAX_DOWNLOAD_BYTES ? new RefusedDownload('track is too large') : null, chunk)
+        part.bytes += chunk.length
+        cb(
+          part.bytes > MAX_DOWNLOAD_BYTES ? new RefusedDownload('track is too large') : null,
+          chunk,
+        )
       },
     })
     try {
       await pipeline(
         Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
         limit,
-        createWriteStream(tmp),
+        createWriteStream(part.file, { flags: goesOn ? 'a' : 'w' }),
       )
-      if (!bytes) throw new Error('empty recording')
     } catch (err) {
-      await rm(tmp, { force: true })
+      // What reached the disk counts, not what was on its way there.
+      part.bytes = await stat(part.file).then(
+        (s) => s.size,
+        () => 0,
+      )
       throw err
     }
+    if (!part.bytes) throw new Error('empty recording')
+    if (expected && part.bytes < expected) throw new Error('the connection was lost')
     const file = path.join(dir, `audio${ext}`)
-    await rename(tmp, file)
+    await rename(part.file, file)
     const meta: StoredMeta = { ...track, ext, lastUsedAt: new Date(this.#now()).toISOString() }
     await writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta))
     this.#known.set(id, meta)
