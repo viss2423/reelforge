@@ -75,7 +75,7 @@ test('a known project opens without waiting for the host, then follows it', asyn
   await page.goto('/')
   await cardOf(page, id)
   // The list on this device has the project (written with a short delay).
-  await expect.poll(() => cacheKeys(page)).toContain('queries')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('rf.home') ?? '')).toContain(id)
   await page.waitForTimeout(1_500)
 
   // No answer to anything from here on: Home, then the editor.

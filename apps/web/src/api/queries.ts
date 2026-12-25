@@ -14,30 +14,19 @@ import {
 import { ApiError, type CreateProjectInput } from './client.ts'
 import { onServedBuild } from '@/app/updates.ts'
 import { api } from './index.ts'
+import { qk } from './keys.ts'
+import { applyChanges, cursorOf, sameItems, withCursor } from './library.ts'
+import { restoreLibrary } from './persist.ts'
 import { requestProject } from './projectCopy.ts'
 import { yieldBackground } from '@/app/background.ts'
 import { undoVote, withVote } from '@/lib/trends.ts'
 import { noteReel } from '@/state/reels.ts'
 import type { ProjectSummary, Trends, TrendSettings, TrendVote } from './schemas.ts'
 
-export const qk = {
-  health: ['health'] as const,
-  projects: ['projects'] as const,
-  project: (id: string) => ['project', id] as const,
-  assets: ['assets'] as const,
-  assetUsage: ['assets', 'usage'] as const,
-  jobs: ['jobs'] as const,
-  packs: ['packs'] as const,
-  trends: ['trends'] as const,
-  system: ['system'] as const,
-  devices: ['devices'] as const,
-  remote: ['remote'] as const,
-  updates: ['updates'] as const,
-  assistLog: ['assistLog'] as const,
-}
+export { qk }
 
-export const createQueryClient = (): QueryClient =>
-  new QueryClient({
+export const createQueryClient = (): QueryClient => {
+  const qc = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -49,6 +38,14 @@ export const createQueryClient = (): QueryClient =>
       mutations: { retry: false },
     },
   })
+  // Megabytes after a year: replaced item by item (library.ts), and kept, since the next screen
+  // needs it again.
+  qc.setQueryDefaults(qk.assets, {
+    structuralSharing: sameItems,
+    gcTime: Number.POSITIVE_INFINITY,
+  })
+  return qc
+}
 
 /** Replace-by-id or prepend. Returns the same array when nothing changed. */
 export const upsertById = <T extends { id: string }>(
@@ -66,7 +63,10 @@ export const upsertById = <T extends { id: string }>(
 /** A single change must never turn an incomplete or stale snapshot into a fresh library. */
 export function patchAssets(qc: QueryClient, patch: (list: Asset[]) => Asset[] | undefined) {
   const stale = qc.getQueryState(qk.assets)?.isInvalidated
-  qc.setQueryData<Asset[]>(qk.assets, (list) => list && patch(list))
+  qc.setQueryData<Asset[]>(qk.assets, (list) => {
+    const next = list && patch(list)
+    return next && next !== list ? withCursor(next, cursorOf(list)) : next
+  })
   if (stale) void qc.invalidateQueries({ queryKey: qk.assets, exact: true, refetchType: 'none' })
 }
 
@@ -134,14 +134,21 @@ const projectsOptions = {
 
 export const useProjects = () => useQuery(projectsOptions)
 
-const assetListOptions = {
+export const assetsOptions = {
   queryKey: qk.assets,
-  queryFn: ({ signal }: { signal: AbortSignal }) => api.assets(signal),
+  queryFn: async ({ signal, client: qc }: { signal: AbortSignal; client: QueryClient }) => {
+    // The list of the last visit is shown meanwhile.
+    await restoreLibrary(qc)
+    const mine = qc.getQueryData<Asset[]>(qk.assets)
+    const answer = await api.assets(signal, cursorOf(mine))
+    if ('list' in answer) return withCursor(answer.list, answer.cursor)
+    return applyChanges(qc.getQueryData<Asset[]>(qk.assets) ?? [], mine ?? [], answer.changes)
+  },
   staleTime: Number.POSITIVE_INFINITY,
 }
 
 /** Clip metadata, unless it is here already (the socket keeps it current). */
-export const prefetchAssets = (qc: QueryClient): Promise<void> => qc.prefetchQuery(assetListOptions)
+export const prefetchAssets = (qc: QueryClient): Promise<void> => qc.prefetchQuery(assetsOptions)
 
 /** Start fetching the project and clip metadata alongside the editor chunk, on an actual open. */
 export function usePrepareEditor() {
@@ -170,7 +177,7 @@ export const prefetchRoute = (qc: QueryClient, pathname: string): void => {
 /** Assets are event-driven; never consider them stale on their own. */
 export const useAssets = <T = Asset[]>(select?: (a: Asset[]) => T): UseQueryResult<T> =>
   useQuery({
-    ...assetListOptions,
+    ...assetsOptions,
     select,
   })
 
@@ -185,7 +192,7 @@ export const useAssetUsage = (enabled = true) =>
 export const useJobs = <T = Job[]>(select?: (j: Job[]) => T): UseQueryResult<T> =>
   useQuery({
     queryKey: qk.jobs,
-    queryFn: ({ signal }) => api.jobs({}, signal),
+    queryFn: ({ signal }) => api.jobs({ brief: true }, signal),
     staleTime: Number.POSITIVE_INFINITY,
     select,
   })

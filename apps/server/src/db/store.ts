@@ -91,6 +91,14 @@ export const bitmapIndices = (bits: Uint8Array, count: number): number[] => {
 }
 
 type Row = Record<string, unknown>
+/** What changed in the library since a cursor was handed out. */
+export interface AssetChanges {
+  cursor: string
+  changed: Asset[]
+  /** Ids that are gone. */
+  removed: string[]
+}
+
 /** SQLite TEXT column → string; NULL → undefined. */
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
@@ -98,6 +106,8 @@ export class SqliteStore implements Store {
   readonly db: DatabaseSync
   readonly #s: Record<string, StatementSync>
   #seq = 0
+  /** Tells cursors of this library from those of another one (a new data folder). */
+  readonly #library: string
 
   constructor(file: string) {
     this.db = new DatabaseSync(file)
@@ -142,6 +152,10 @@ export class SqliteStore implements Store {
       updateChat: p('UPDATE chat_messages SET data = ? WHERE project_id = ? AND id = ?'),
       clearChat: p('DELETE FROM chat_messages WHERE project_id = ?'),
       deleteAsset: p('DELETE FROM assets WHERE id = ?'),
+      assetSeq: p('SELECT COALESCE(MAX(seq), 0) AS seq FROM asset_changes'),
+      assetsSince: p(
+        'SELECT c.id, a.data FROM asset_changes c LEFT JOIN assets a ON a.id = c.id WHERE c.seq > ? ORDER BY c.seq DESC',
+      ),
       getJob: p('SELECT data, payload, priority, attempts, seq FROM jobs WHERE id = ?'),
       listJobsAll: p('SELECT data FROM jobs ORDER BY created_at DESC, seq DESC LIMIT ?'),
       maxSeq: p('SELECT COALESCE(MAX(seq), 0) AS seq FROM jobs'),
@@ -189,6 +203,7 @@ export class SqliteStore implements Store {
       listUploads: p('SELECT * FROM uploads ORDER BY created_at'),
     }
     this.#seq = Number((this.#s.maxSeq!.get() as Row).seq)
+    this.#library = this.getSetting<string>('library.id') ?? ''
   }
 
   #stmt(name: string): StatementSync {
@@ -339,6 +354,33 @@ export class SqliteStore implements Store {
     return (this.#stmt('listAssets').all() as Row[]).map((r) => JSON.parse(String(r.data)) as Asset)
   }
 
+  /** `listAssets` as JSON: the documents are stored as such, and there can be megabytes of them. */
+  assetsJson(): string {
+    return `[${(this.#stmt('listAssets').all() as Row[]).map((r) => String(r.data)).join(',')}]`
+  }
+
+  /** Changes with every asset written or removed (triggers: migration 5). */
+  get assetsCursor(): string {
+    return `${this.#library}.${Number((this.#stmt('assetSeq').get() as Row).seq)}`
+  }
+
+  /**
+   * What changed since `cursor`, so that a phone does not fetch the whole library again because
+   * of one photo. Undefined for a cursor of another library.
+   */
+  assetsSince(cursor: string): AssetChanges | undefined {
+    const now = this.assetsCursor
+    const [library, at] = cursor.split('.')
+    const since = Number(at)
+    if (library !== this.#library || !Number.isInteger(since) || since > Number(now.split('.')[1]))
+      return undefined
+    const out: AssetChanges = { cursor: now, changed: [], removed: [] }
+    for (const r of this.#stmt('assetsSince').all(since) as Row[])
+      if (typeof r.data === 'string') out.changed.push(JSON.parse(r.data) as Asset)
+      else out.removed.push(String(r.id))
+    return out
+  }
+
   putAsset(asset: Asset): void {
     this.#stmt('putAsset').run(
       asset.id,
@@ -391,7 +433,14 @@ export class SqliteStore implements Store {
   }
 
   listJobs(
-    filter: { projectId?: string; assetId?: string; active?: boolean; limit?: number } = {},
+    filter: {
+      projectId?: string
+      assetId?: string
+      active?: boolean
+      /** Active jobs and exports only. */
+      brief?: boolean
+      limit?: number
+    } = {},
   ): Job[] {
     const where: string[] = []
     const params: Array<string | number> = []
@@ -407,6 +456,10 @@ export class SqliteStore implements Store {
       const set = filter.active ? ACTIVE : FINISHED
       where.push(`status IN (${set.map(() => '?').join(',')})`)
       params.push(...set)
+    }
+    if (filter.brief) {
+      where.push(`(kind = 'export' OR status IN (${ACTIVE.map(() => '?').join(',')}))`)
+      params.push(...ACTIVE)
     }
     const limit = filter.limit ?? 500
     if (where.length === 0)

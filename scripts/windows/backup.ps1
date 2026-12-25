@@ -54,6 +54,10 @@ const { DatabaseSync } = require('node:sqlite')
 const d = new DatabaseSync(process.argv[2])
 d.exec("VACUUM INTO '" + process.argv[3].replace(/'/g, "''") + "'")
 d.close()
+// A library of its own: after a restore, devices ask for all of it, not for "what changed".
+const copy = new DatabaseSync(process.argv[3])
+copy.exec("UPDATE settings SET value = json_quote(lower(hex(randomblob(6)))) WHERE key = 'library.id'")
+copy.close()
 '@
     & $NodePath $js $db $out
     if ($LASTEXITCODE -ne 0) { throw 'VACUUM INTO failed' }

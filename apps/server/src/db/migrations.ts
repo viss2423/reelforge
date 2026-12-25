@@ -132,6 +132,33 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE uploads ADD COLUMN slot INTEGER;
     `,
   },
+  {
+    version: 5,
+    name: 'what changed in the library',
+    // One row per asset, moved to the end by every change. Triggers, so that an older build
+    // (after a rollback) keeps it right too.
+    sql: /* sql */ `
+      CREATE TABLE asset_changes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id  TEXT NOT NULL UNIQUE
+      ) STRICT;
+      INSERT INTO asset_changes (id) SELECT id FROM assets ORDER BY created_at;
+      CREATE TRIGGER assets_inserted AFTER INSERT ON assets BEGIN
+        DELETE FROM asset_changes WHERE id = NEW.id;
+        INSERT INTO asset_changes (id) VALUES (NEW.id);
+      END;
+      CREATE TRIGGER assets_updated AFTER UPDATE ON assets BEGIN
+        DELETE FROM asset_changes WHERE id = NEW.id;
+        INSERT INTO asset_changes (id) VALUES (NEW.id);
+      END;
+      CREATE TRIGGER assets_deleted AFTER DELETE ON assets BEGIN
+        DELETE FROM asset_changes WHERE id = OLD.id;
+        INSERT INTO asset_changes (id) VALUES (OLD.id);
+      END;
+      INSERT INTO settings (key, value)
+        VALUES ('library.id', json_quote(lower(hex(randomblob(6)))));
+    `,
+  },
 ]
 
 /** Applies pending migrations; returns the versions that were applied. */

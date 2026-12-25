@@ -54,6 +54,7 @@ import {
   type Packs,
 } from './schemas.ts'
 import { toSystemInfo } from './system.ts'
+import type { AssetChanges } from './library.ts'
 
 /** Manifests may arrive as an array or keyed by pack id; the app always sees an array. */
 const normalizePacks = (wire: PacksWire): Packs => ({
@@ -118,6 +119,8 @@ export interface RequestOptions<T> {
    * caller.
    */
   abandon?: boolean
+  /** For what an answer says in its headers. */
+  onResponse?: (res: Response) => void
 }
 
 export interface ApiClientOptions {
@@ -150,6 +153,8 @@ export interface Transfer {
 }
 
 export interface JobFilter {
+  /** Only what is going on, and the exports: not everything that was ever done to a photo. */
+  brief?: boolean
   active?: boolean
   projectId?: string
   assetId?: string
@@ -279,6 +284,7 @@ export class ApiClient {
       throw new ApiError(0, err instanceof Error ? err.message : 'Network error')
     }
     this.onNetwork?.(true)
+    opts.onResponse?.(res)
     let data: unknown = undefined
     if (text) {
       try {
@@ -571,11 +577,31 @@ export class ApiClient {
       timeoutMs: 120_000,
     })
   }
-  assets(signal?: AbortSignal): Promise<Asset[]> {
-    return this.request('GET', '/api/assets', {
-      schema: import.meta.env.DEV && z.array(Asset),
+  /** The library: all of it, or with the cursor of an earlier answer what changed since. */
+  async assets(
+    signal?: AbortSignal,
+    since?: string,
+  ): Promise<{ list: Asset[]; cursor?: string } | { changes: AssetChanges }> {
+    let cursor: string | null = null
+    const data = await this.request<Asset[] | AssetChanges>('GET', '/api/assets', {
+      // Made here: outside, the schemas would be part of what Home has to load.
+      schema:
+        import.meta.env.DEV &&
+        z.union([
+          z.array(Asset),
+          z.object({
+            cursor: z.string(),
+            changed: z.array(Asset),
+            removed: z.array(z.string()),
+          }),
+        ]),
       signal,
+      ...(since ? { headers: { 'x-assets-since': since } } : {}),
+      onResponse: (res) => {
+        cursor = res.headers.get('x-assets-cursor')
+      },
     })
+    return Array.isArray(data) ? { list: data, ...(cursor ? { cursor } : {}) } : { changes: data }
   }
   asset(id: string, signal?: AbortSignal): Promise<Asset> {
     return this.request('GET', `/api/assets/${enc(id)}`, {
@@ -643,6 +669,7 @@ export class ApiClient {
   }
   jobs(filter: JobFilter = {}, signal?: AbortSignal): Promise<Job[]> {
     const q = new URLSearchParams()
+    if (filter.brief) q.set('brief', '1')
     if (filter.active) q.set('active', '1')
     if (filter.projectId) q.set('projectId', filter.projectId)
     if (filter.assetId) q.set('assetId', filter.assetId)

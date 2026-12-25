@@ -224,6 +224,61 @@ describe('SqliteStore', () => {
   })
 })
 
+describe('what changed in the library', () => {
+  it('is told since a cursor, also after a restart, and never across libraries', async () => {
+    const { dir, cleanup } = await tempDir()
+    const file = path.join(dir, 'db.sqlite')
+    let store = new SqliteStore(file)
+    try {
+      for (const id of ['a', 'b', 'c']) store.putAsset(asset(id))
+      const cursor = store.assetsCursor
+      expect(store.assetsSince(cursor)).toEqual({ cursor, changed: [], removed: [] })
+
+      store.putAsset({ ...asset('b'), name: 'renamed.mp4' })
+      store.putAsset({ ...asset('b'), name: 'again.mp4' })
+      store.putAsset(asset('d'))
+      store.deleteAsset('a')
+      store.close()
+      store = new SqliteStore(file)
+      const since = store.assetsSince(cursor)!
+      expect(since.changed.map((a) => a.name).toSorted()).toEqual(['again.mp4', 'd.mp4'])
+      expect(since.removed).toEqual(['a'])
+      expect(since.cursor).toBe(store.assetsCursor)
+      expect(store.assetsSince(since.cursor)?.changed).toEqual([])
+      expect(JSON.parse(store.assetsJson())).toEqual(store.listAssets())
+
+      for (const bad of ['', 'x', 'other.1', `${cursor.split('.')[0]}.999`, 'a.b.c'])
+        expect(store.assetsSince(bad)).toBeUndefined()
+    } finally {
+      store.close()
+      await cleanup()
+    }
+  })
+
+  it('knows the media that was there before it kept track', async () => {
+    const { dir, cleanup } = await tempDir()
+    const file = path.join(dir, 'db.sqlite')
+    const old = new DatabaseSync(file)
+    migrate(
+      old,
+      MIGRATIONS.filter((m) => m.version < 5),
+    )
+    old
+      .prepare('INSERT INTO assets (id, created_at, data) VALUES (?, ?, ?)')
+      .run('a', asset('a').createdAt, JSON.stringify(asset('a')))
+    old.close()
+    const store = new SqliteStore(file)
+    try {
+      const cursor = store.assetsCursor
+      store.deleteAsset('a')
+      expect(store.assetsSince(cursor)?.removed).toEqual(['a'])
+    } finally {
+      store.close()
+      await cleanup()
+    }
+  })
+})
+
 describe('migrations', () => {
   it('apply once, are recorded, and roll back atomically on failure', async () => {
     const { dir, cleanup } = await tempDir()
