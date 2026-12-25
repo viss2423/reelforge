@@ -80,7 +80,14 @@ const day = [0.9, 0.2, 0.5, 0.8, 0.3, 0.45, 0.7, 0.15].map((b): Partial<PictureR
 
 const run = (
   media: Asset[],
-  o: { seconds?: number; style?: EditStyleId; idea?: ConceptId; words?: string; p?: Project } = {},
+  o: {
+    seconds?: number
+    style?: EditStyleId
+    idea?: ConceptId
+    words?: string
+    p?: Project
+    look?: boolean
+  } = {},
 ) => {
   const target = (o.seconds ?? 12) * SEC
   const reel = readReel(media)!
@@ -97,6 +104,7 @@ const run = (
     moments: media.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC })),
     music: { beats: Array.from({ length: 60 }, (_, i) => (i + 1) * 500_000) },
     creative: { style: request.style, seed: 1, target, ending: false },
+    ...(o.look ? { look: true } : {}),
   }
   const p = o.p ?? project()
   assembleAutoEdit(p, applyConcept(plan, concept, reel, assets)!, assets)
@@ -243,13 +251,13 @@ describe('An idea on the timeline', () => {
         }
       })
 
-  it('gives each picture its own grade, and a second run replaces it', () => {
+  it('gives each picture its own grade where a look was asked for, and a second run replaces it', () => {
     const media = photos(day)
-    const first = run(media)
+    const first = run(media, { look: true })
     const shades = new Set(first.clips.map((c) => JSON.stringify((c as MediaClip).adjustments)))
     expect(shades.size).toBeGreaterThan(1)
     const before = first.clips.map((c) => [c.assetId, (c as MediaClip).adjustments] as const)
-    const again = run(media, { p: structuredClone(first.p) })
+    const again = run(media, { p: structuredClone(first.p), look: true })
     for (const [id, adjustments] of before)
       expect(again.clips.find((c) => c.assetId === id)!.adjustments).toEqual(adjustments)
   })
