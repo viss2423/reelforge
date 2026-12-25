@@ -34,10 +34,14 @@ import {
   type Section,
   trackEnergy,
 } from './sections.ts'
+import { faultOf, measureSound, type SongSound } from './quality.ts'
 import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
+const ANALYSES_IN_MEMORY = 24
 const DAY = 24 * 3600 * 1000
+/** All shelves full take about 5 GB (404 songs of 12 MB with their light version). */
+export const DEFAULT_CACHE_BYTES = 8 * 1024 ** 3
 /** With fewer songs than this from the host's own lists, the network is asked as well. */
 const FEW_TRACKS = 6
 /** Songs that make a search worth answering, and how long the others are still waited for. */
@@ -65,13 +69,29 @@ export interface TrackAnalysis {
   low?: number[]
   /** Which tracker found the beats; analyses without one are from the DSP tracker. */
   engine?: 'dsp' | 'neural'
+  /** How clear the beat is, 0..1 (tracker `pulse`). */
+  pulse?: number
   /** Analysis wall time (ms), for measurements. */
   ms: number
+}
+
+/** What the host found out about a song, small enough to keep for every one of them. */
+interface Heard {
+  bpm: number
+  energy: number
+  engine: 'dsp' | 'neural'
+  beat?: number
+  lift: number
+  /** Real length (µs, to a tenth of a second); catalogues are sometimes wrong. */
+  length?: number
 }
 
 interface StoredMeta extends SourceTrack {
   ext: string
   lastUsedAt: string
+  heard?: Heard
+  /** Passed the check of `inspect`. */
+  sound?: SongSound
 }
 
 export interface MusicLibraryOptions {
@@ -85,7 +105,7 @@ export interface MusicLibraryOptions {
   beatModel?: () => NeuralBeatModel | undefined
   /** Search cache lifetime (default 24 h). */
   searchTtlMs?: number
-  /** Audio cache budget (default 1 GiB). */
+  /** Audio cache budget (default 8 GiB). */
   maxCacheBytes?: number
   now?: () => number
   /** Give up a download that is silent for this long (default 15 s). */
@@ -132,16 +152,38 @@ export const trackKey = (id: string): string => {
   return `${source}-${sha1(id).slice(0, 16)}`
 }
 
-const toWire = (t: SourceTrack | StoredMeta, cached: boolean, a?: TrackAnalysis): LibraryTrack => {
+const toWire = (t: SourceTrack | StoredMeta, cached: boolean, heard?: Heard): LibraryTrack => {
   const { audioUrl: _url, ...rest } = t
-  const out: LibraryTrack = { ...rest, cached, analyzed: Boolean(a) }
-  delete (out as Partial<StoredMeta>).ext
-  delete (out as Partial<StoredMeta>).lastUsedAt
-  if (a) {
-    if (a.bpm > 0) out.bpm = Math.round(a.bpm * 10) / 10
-    out.energy = a.energy
+  const out: LibraryTrack = { ...rest, cached, analyzed: Boolean(heard) }
+  for (const own of ['ext', 'lastUsedAt', 'heard', 'sound'] as const)
+    delete (out as Partial<StoredMeta>)[own]
+  if (heard) {
+    if (heard.bpm > 0) out.bpm = Math.round(heard.bpm * 10) / 10
+    out.energy = heard.energy
+    if (heard.beat !== undefined) out.beat = heard.beat
+    out.lift = heard.lift
+    if (heard.length && Math.abs(heard.length - out.duration) > 1_000_000)
+      out.duration = heard.length
   }
   return out
+}
+
+/** Length of the excerpt whose loudness is compared with the quiet parts of the song. */
+const LIFT_SECTION = 15_000_000
+
+const heardOf = (a: TrackAnalysis): Heard => {
+  const quiet = a.envelope.toSorted((x, y) => x - y)[Math.floor(a.envelope.length / 4)] ?? 0
+  const best = MusicLibrary.section(a, LIFT_SECTION)
+  const part = a.envelope.slice(Math.round(best.start / 100_000), Math.round(best.end / 100_000))
+  const loud = part.reduce((n, v) => n + v, 0) / Math.max(1, part.length)
+  return {
+    bpm: a.bpm,
+    energy: a.energy,
+    engine: a.engine ?? 'dsp',
+    ...(a.pulse === undefined ? {} : { beat: a.pulse }),
+    lift: tenth(Math.max(0, loud - quiet)),
+    length: a.envelope.length * 100_000,
+  }
 }
 
 const isDiskError = (err: unknown): boolean => err instanceof Error && 'syscall' in err
@@ -165,12 +207,14 @@ export class MusicLibrary {
   readonly #rest: HostRest
   /** Every track seen in a search or on disk, by id. */
   readonly #known = new Map<string, SourceTrack>()
+  /** The analyses used last: each holds a loudness value for every tenth of a second. */
   readonly #analysis = new Map<string, TrackAnalysis>()
   readonly #inflight = new Map<string, { dir: string; task: Promise<unknown> }>()
   readonly #evicting = new Map<string, Promise<void>>()
   /** Songs that turned out broken, silent or not there: never offered again. */
   readonly #refused = new Map<string, string>()
   readonly #downloading = new Map<string, Set<Promise<void>>>()
+  #savingRefused: Promise<void> = Promise.resolve()
   #pruning: Promise<{ removed: number; bytes: number }> | undefined
   #protectedDirs = new Set<string>()
   #pruneAgain = false
@@ -190,8 +234,8 @@ export class MusicLibrary {
   }
 
   /** The song would come from a server that gave no answer lately (see HostRest). */
-  resting(id: string): boolean {
-    const url = this.#known.get(id)?.audioUrl
+  resting(id: string, at?: string): boolean {
+    const url = this.#known.get(id)?.audioUrl ?? at
     return url !== undefined && !this.isCached(id) && this.#rest.resting(url)
   }
 
@@ -202,6 +246,10 @@ export class MusicLibrary {
   /** Loads cached track metadata once (cheap: one small JSON per cached track). */
   async #load(): Promise<void> {
     this.#loaded ??= (async () => {
+      const refused = await readFile(this.#refusedFile, 'utf8')
+        .then((s) => Object.entries(JSON.parse(s) as Record<string, string>))
+        .catch(() => [])
+      for (const [id, why] of refused) this.#refused.set(id, why)
       const root = path.join(this.dir, 'tracks')
       let names: string[] = []
       try {
@@ -226,14 +274,57 @@ export class MusicLibrary {
     return this.#loaded
   }
 
-  async #meta(id: string): Promise<StoredMeta | undefined> {
-    try {
-      return JSON.parse(
-        await readFile(path.join(this.#trackDir(id), 'meta.json'), 'utf8'),
-      ) as StoredMeta
-    } catch {
-      return undefined
-    }
+  get #refusedFile(): string {
+    return path.join(this.dir, 'refused.json')
+  }
+
+  refused(id: string): string | undefined {
+    return this.#refused.get(id)
+  }
+
+  /** Not worth offering, or not there any more: its files go, and it is not fetched again. */
+  async refuse(id: string, why: string): Promise<void> {
+    this.#refused.set(id, why)
+    this.#analysis.delete(id)
+    this.#known.delete(id)
+    await rm(this.#trackDir(id), { recursive: true, force: true, maxRetries: 3 }).catch(
+      () => undefined,
+    )
+    await this.#saveRefused()
+  }
+
+  async #saveRefused(): Promise<void> {
+    const tmp = `${this.#refusedFile}.tmp`
+    this.#savingRefused = this.#savingRefused
+      .then(async () => {
+        await mkdir(this.dir, { recursive: true })
+        await writeFile(tmp, JSON.stringify(Object.fromEntries(this.#refused)))
+        await rename(tmp, this.#refusedFile)
+      })
+      .catch((err: unknown) => this.#opts.log?.warn({ err }, 'refused songs not saved'))
+    await this.#savingRefused
+  }
+
+  /** Changes what is stored about a downloaded song. */
+  async #patch(id: string, change: Partial<StoredMeta>): Promise<void> {
+    const known = this.#known.get(id) as StoredMeta | undefined
+    if (!known?.ext) return
+    const meta = { ...known, ...change }
+    this.#known.set(id, meta)
+    const file = path.join(this.#trackDir(id), 'meta.json')
+    await writeFile(file, JSON.stringify(meta)).catch(() => undefined)
+  }
+
+  /** Tempo, energy and beat of a song on the host; songs of an older version are read once. */
+  async #heard(id: string): Promise<Heard | undefined> {
+    const known = this.#known.get(id) as Partial<StoredMeta> | undefined
+    if (!known?.ext) return undefined
+    if (known.heard) return known.heard
+    const a = await this.#readAnalysis(id)
+    if (!a) return undefined
+    const heard = heardOf(a)
+    await this.#patch(id, { heard })
+    return heard
   }
 
   isCached(id: string): boolean {
@@ -246,12 +337,17 @@ export class MusicLibrary {
     await this.#load()
     const t = this.#known.get(id)
     if (!t) return undefined
-    return toWire(t, this.isCached(id), await this.#readAnalysis(id))
+    return toWire(t, this.isCached(id), await this.#heard(id))
   }
 
   async get(id: string): Promise<SourceTrack | undefined> {
     await this.#load()
     return this.#known.get(id)
+  }
+
+  /** Makes a song from a source's own list known, so it can be fetched by its id. */
+  offer(t: SourceTrack): void {
+    if (!this.isCached(t.id)) this.#known.set(t.id, t)
   }
 
   /* ------------------------------------------------------------------ search */
@@ -409,7 +505,7 @@ export class MusicLibrary {
   /** Wire views for search results (adds cache + analysis state). */
   async toWire(tracks: readonly SourceTrack[]): Promise<LibraryTrack[]> {
     return Promise.all(
-      tracks.map(async (t) => toWire(t, this.isCached(t.id), await this.#readAnalysis(t.id))),
+      tracks.map(async (t) => toWire(t, this.isCached(t.id), await this.#heard(t.id))),
     )
   }
 
@@ -527,8 +623,11 @@ export class MusicLibrary {
       redirect: 'follow',
     })
     moving()
-    // Taken down there: not offered again while this host runs.
-    if (res.status === 404 || res.status === 410) this.#refused.set(id, `HTTP ${res.status}`)
+    // Taken down there: not offered again.
+    if (res.status === 404 || res.status === 410) {
+      this.#refused.set(id, `HTTP ${res.status}`)
+      void this.#saveRefused()
+    }
     if (!res.ok || !res.body) throw new RefusedDownload(`download failed (HTTP ${res.status})`)
     if (res.url) assertPublicHttps(res.url)
     const goesOn =
@@ -614,28 +713,30 @@ export class MusicLibrary {
   }
 
   async #touch(id: string): Promise<void> {
-    const meta = await this.#meta(id)
-    if (!meta) return
-    meta.lastUsedAt = new Date(this.#now()).toISOString()
-    await writeFile(path.join(this.#trackDir(id), 'meta.json'), JSON.stringify(meta)).catch(
-      () => undefined,
-    )
+    await this.#patch(id, { lastUsedAt: new Date(this.#now()).toISOString() })
   }
 
   /* ------------------------------------------------------------------ analysis */
 
   async #readAnalysis(id: string): Promise<TrackAnalysis | undefined> {
     const mem = this.#analysis.get(id)
-    if (mem) return mem
+    if (mem) return this.#remember(id, mem)
     try {
       const a = JSON.parse(
         await readFile(path.join(this.#trackDir(id), 'analysis.json'), 'utf8'),
       ) as TrackAnalysis
-      this.#analysis.set(id, a)
-      return a
+      return this.#remember(id, a)
     } catch {
       return undefined
     }
+  }
+
+  #remember(id: string, a: TrackAnalysis): TrackAnalysis {
+    this.#analysis.delete(id)
+    this.#analysis.set(id, a)
+    if (this.#analysis.size > ANALYSES_IN_MEMORY)
+      this.#analysis.delete(this.#analysis.keys().next().value!)
+    return a
   }
 
   /** Downloads (if needed) and analyses the track once; cached on disk. */
@@ -659,7 +760,7 @@ export class MusicLibrary {
 
   async #keep(
     id: string,
-    found: { bpm: number; beats: number[]; downbeats: number[] },
+    found: { bpm: number; beats: number[]; downbeats: number[]; pulse?: number | undefined },
     env: EnergyEnvelope,
     engine: 'dsp' | 'neural',
     started: number,
@@ -673,14 +774,30 @@ export class MusicLibrary {
       envelope: Array.from(envelope, tenth),
       low: Array.from(env.low, tenth),
       engine,
+      ...(found.pulse === undefined ? {} : { pulse: found.pulse }),
       ms: Math.round(performance.now() - started),
     }
     const file = path.join(this.#trackDir(id), 'analysis.json')
     // Written beside and renamed: a reader never sees half of it.
     await writeFile(`${file}.tmp`, JSON.stringify(a))
     await rename(`${file}.tmp`, file)
-    this.#analysis.set(id, a)
-    return a
+    await this.#patch(id, { heard: heardOf(a) })
+    return this.#remember(id, a)
+  }
+
+  /**
+   * Listens for what is wrong with a song: cut short, silent, one side missing. Songs that fail
+   * are refused for good; returns the reason, or undefined for a sound one.
+   */
+  async inspect(id: string, signal?: AbortSignal): Promise<string | undefined> {
+    const known = this.#known.get(id) as Partial<StoredMeta> | undefined
+    if (known?.sound) return undefined
+    const file = await this.ensureAudio(id, signal)
+    const sound = await measureSound(this.#opts.ffmpeg, file, signal)
+    const why = faultOf(sound, (known?.duration ?? 0) / 1e6)
+    if (why) await this.refuse(id, why)
+    else await this.#patch(id, { sound })
+    return why
   }
 
   /** The beats come from the neural model, or there is no model to do better with. */
@@ -700,6 +817,7 @@ export class MusicLibrary {
         ffmpeg: this.#opts.ffmpeg,
         input: await this.ensureAudio(id, signal),
         output,
+        lowPriority: true,
         ...(signal ? { signal } : {}),
       })
       return output
@@ -707,7 +825,7 @@ export class MusicLibrary {
   }
 
   async refined(id: string): Promise<boolean> {
-    return (await this.#readAnalysis(id))?.engine === 'neural' || !this.#opts.beatModel?.()
+    return (await this.#heard(id))?.engine === 'neural' || !this.#opts.beatModel?.()
   }
 
   /**
@@ -735,7 +853,13 @@ export class MusicLibrary {
         })
         // Too few beats for a song: the first answer is the better one.
         const enough = beats.beats.length >= Math.max(8, first.beats.length / 4)
-        return this.#keep(id, enough ? beats : first, env, 'neural', started)
+        return this.#keep(
+          id,
+          { ...(enough ? beats : first), pulse: first.pulse },
+          env,
+          'neural',
+          started,
+        )
       })
       this.#refining = run.catch(() => undefined)
       try {
@@ -823,6 +947,15 @@ export class MusicLibrary {
 
   /* ------------------------------------------------------------------ cache budget */
 
+  /** Less than a tenth of the budget is left. */
+  async nearlyFull(): Promise<boolean> {
+    return (await this.prune()).bytes > 0.9 * this.#budget
+  }
+
+  get #budget(): number {
+    return this.#opts.maxCacheBytes ?? DEFAULT_CACHE_BYTES
+  }
+
   /** Coalesce overlapping scans. Downloads that finish mid-scan need a fresh accounting. */
   prune(): Promise<{ removed: number; bytes: number }> {
     this.#pruning ??= this.#runPrune()
@@ -852,7 +985,7 @@ export class MusicLibrary {
 
   /** Deletes least-recently-used cached tracks until the cache fits its budget. */
   async #prunePass(): Promise<{ removed: number; bytes: number }> {
-    const budget = this.#opts.maxCacheBytes ?? 1024 ** 3
+    const budget = this.#budget
     const root = path.join(this.dir, 'tracks')
     let names: string[] = []
     try {
@@ -892,7 +1025,7 @@ export class MusicLibrary {
         this.#analysis.delete(e.id)
         const t = this.#known.get(e.id) as Partial<StoredMeta> | undefined
         if (t?.ext) {
-          const { ext: _e, lastUsedAt: _l, ...plain } = t as StoredMeta
+          const { ext: _e, lastUsedAt: _l, heard: _h, sound: _s, ...plain } = t as StoredMeta
           this.#known.set(e.id, plain)
         }
       }

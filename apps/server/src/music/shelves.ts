@@ -1,0 +1,136 @@
+/**
+ * What the host keeps ready: a shelf for every mood and style a reel asks for, each with songs of
+ * its own, so any request is answered at once and by more than one artist.
+ *
+ * Catalogues say what a song is called and roughly what it is; how fast it is and whether it has a
+ * beat is measured once it is here. A shelf therefore has a rule for choosing (`wants`) and one for
+ * counting (`holds`).
+ */
+import type { LibraryTrack } from '@reelforge/core'
+import { freshness } from './sources/catalogue.ts'
+import type { SourceTrack } from './types.ts'
+import { wordsOf } from './types.ts'
+
+export interface Shelf {
+  id: string
+  /** Songs to keep. */
+  songs: number
+  /** Styles or moods in the catalogue's words, any of them. */
+  words: readonly string[]
+  /** Not under these, whatever else it says. */
+  not?: readonly string[]
+  /** Measured limits; a song that has not been measured passes. */
+  bpm?: readonly [number, number]
+  energy?: readonly [number, number]
+  /** Least clear beat (0..1). */
+  beat?: number
+  /** Songs by one artist (default 2). */
+  perArtist?: number
+}
+
+const CALM = ['ambient', 'piano', 'classical', 'sad', 'chill', 'relaxing']
+/**
+ * Uploaders label club music "sad" and rock "cinematic", and mastering makes a lullaby as loud
+ * as a dance track. For moods the style decides, then, not the measured energy.
+ */
+const CLUB = [
+  'house', 'techno', 'trance', 'edm', 'club', 'dance', 'dubstep', 'dnb', 'jungle', 'hardstyle',
+  'electro', 'rave', 'futurebass', 'metal', 'punk', 'hardcore',
+] // prettier-ignore
+const BAND = [
+  'rock', 'rap', 'hiphop', 'trap', 'pop', 'reggae', 'lofi', 'chiptune', '8bit', 'synthpop',
+] // prettier-ignore
+
+export const SHELVES: readonly Shelf[] = [
+  // What people say a reel should feel like.
+  { id: 'happy', songs: 20, words: ['upbeat', 'happy', 'positive', 'fun'], not: ['sad', 'dark'], bpm: [85, 180], energy: [0.45, 1], beat: 0.4 }, // prettier-ignore
+  { id: 'party', songs: 20, words: ['dance', 'house', 'club', 'disco', 'edm', 'party', 'techhouse'], bpm: [98, 150], energy: [0.55, 1], beat: 0.6 }, // prettier-ignore
+  { id: 'energetic', songs: 20, words: ['energetic', 'energy', 'workout', 'powerful'], not: CALM, bpm: [95, 185], energy: [0.6, 1], beat: 0.45 }, // prettier-ignore
+  { id: 'fast', songs: 14, words: ['dnb', 'jungle', 'techno', 'trance', 'dubstep', 'breakbeat', 'punk', 'electro'], bpm: [128, 200], beat: 0.4 }, // prettier-ignore
+  { id: 'slow', songs: 14, words: ['downtempo', 'triphop', 'soul', 'rnb', 'dub', 'blues', 'ballad'], bpm: [50, 98] }, // prettier-ignore
+  { id: 'chill', songs: 18, words: ['chill', 'relaxing', 'calm', 'lounge', 'chillwave'], not: [...CLUB, 'energetic'] }, // prettier-ignore
+  { id: 'sad', songs: 18, words: ['sad', 'emotional', 'melancholic', 'nostalgic'], not: [...CLUB, 'chiptune', 'upbeat', 'energetic'], energy: [0, 0.9] }, // prettier-ignore
+  { id: 'romantic', songs: 16, words: ['romantic', 'love', 'tender', 'intimate'], not: [...CLUB, 'chiptune', 'energetic'], energy: [0, 0.9] }, // prettier-ignore
+  { id: 'cinematic', songs: 20, words: ['cinematic', 'epic', 'orchestral', 'trailer', 'film'], not: [...CLUB, ...BAND] }, // prettier-ignore
+  { id: 'inspiring', songs: 14, words: ['inspiring', 'inspirational', 'uplifting', 'motivational', 'hopeful'], not: [...CLUB, 'dark'] }, // prettier-ignore
+  {
+    id: 'dark',
+    songs: 12,
+    words: ['dark', 'suspense', 'tension', 'mysterious'],
+    not: ['metal', 'punk'],
+  },
+  { id: 'funny', songs: 10, words: ['funny', 'comedy', 'quirky', 'playful'] },
+  // What it is.
+  { id: 'lofi', songs: 18, words: ['lofi', 'chillhop', 'jazzhop', 'hiphopbeats'], not: CLUB },
+  { id: 'hiphop', songs: 18, words: ['hiphop', 'rap', 'boombap', 'abstracthiphop'], beat: 0.4 },
+  { id: 'trap', songs: 14, words: ['trap', 'phonk', 'drill'], beat: 0.35 },
+  { id: 'synth', songs: 14, words: ['synthwave', 'synthpop', 'vaporwave', 'retrowave', 'outrun'] },
+  { id: 'pop', songs: 16, words: ['pop', 'indiepop', 'electropop', 'dreampop'], not: ['experimental'], beat: 0.35 }, // prettier-ignore
+  { id: 'funk', songs: 12, words: ['funk', 'disco', 'soul', 'nudisco'], beat: 0.4 },
+  { id: 'jazz', songs: 12, words: ['jazz', 'nujazz', 'swing', 'bossanova'] },
+  { id: 'rock', songs: 14, words: ['rock', 'indierock', 'alternative', 'surf'], beat: 0.3 },
+  {
+    id: 'acoustic',
+    songs: 16,
+    words: ['folk', 'acoustic', 'singersongwriter', 'ukulele'],
+    not: CLUB,
+  },
+  { id: 'latin', songs: 14, words: ['latin', 'cumbia', 'reggaeton', 'salsa', 'reggae', 'dancehall', 'afro', 'afrobeat', 'tropical'] }, // prettier-ignore
+  { id: 'indian', songs: 40, words: ['indian', 'raga', 'rabindra', 'carnatic', 'dhol', 'sitar', 'tabla', 'punjabi', 'hindi', 'bollywood', 'tamil'], perArtist: 14 }, // prettier-ignore
+  { id: 'piano', songs: 12, words: ['piano', 'contemporaryclassical'], not: [...CLUB, 'indian'] },
+  { id: 'games', songs: 8, words: ['chiptune', '8bit'] },
+]
+
+const REEL_SECONDS = 30
+/** Beyond this a file is an album side. Ragas are long and are used by the half minute. */
+const LONGEST = 960
+
+const has = (t: LibraryTrack, words: readonly string[]): boolean => {
+  const { style } = wordsOf(t)
+  return words.some((w) => style.has(w))
+}
+
+const within = (v: number | undefined, [lo, hi]: readonly [number, number]): boolean =>
+  v === undefined || (v >= lo && v <= hi)
+
+/** The song belongs here by what its catalogue says. */
+export const wants = (shelf: Shelf, t: LibraryTrack): boolean =>
+  t.duration >= REEL_SECONDS * 1e6 &&
+  t.duration <= LONGEST * 1e6 &&
+  has(t, shelf.words) &&
+  !(shelf.not && has(t, shelf.not))
+
+/** And by how it sounds: tempo (or its half or double), energy, beat. */
+export const holds = (shelf: Shelf, t: LibraryTrack): boolean =>
+  wants(shelf, t) &&
+  (!shelf.bpm ||
+    within(t.bpm, shelf.bpm) ||
+    // Twice as fast is the same beat, but only to a listener who hears the halves clearly.
+    (t.bpm !== undefined && shelf.id !== 'slow' && within(t.bpm * 2, shelf.bpm))) &&
+  (!shelf.energy || within(t.energy, shelf.energy)) &&
+  (shelf.beat === undefined || t.beat === undefined || t.beat >= shelf.beat)
+
+/** A number from the id, so songs nothing else tells apart are not taken in list order. */
+const lot = (id: string): number => {
+  let h = 2166136261
+  for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619)
+  return ((h >>> 0) % 1000) / 1000
+}
+
+/** The order in which songs are fetched for a shelf: new ones, played ones, then by lot. */
+export const line = (shelf: Shelf, songs: readonly SourceTrack[], now: number): SourceTrack[] =>
+  songs
+    .filter((t) => wants(shelf, t))
+    .map((t) => {
+      const style = t.genres.some((g) => shelf.words.includes(g)) ? 0.2 : 0
+      return {
+        t,
+        s:
+          0.6 * freshness(t.releasedAt, now) +
+          0.3 * (t.popularity ?? 0.3) +
+          style +
+          0.4 * lot(t.id),
+      }
+    })
+    .toSorted((a, b) => b.s - a.s)
+    .map((x) => x.t)

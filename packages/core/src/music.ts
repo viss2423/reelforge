@@ -51,6 +51,10 @@ export const LibraryTrack = z.object({
   instrumental: z.boolean().optional(),
   /** 0..1, from the host analysis. */
   energy: z.number().optional(),
+  /** How clear the beat is (host analysis): 0 free time, 1 a drum machine. */
+  beat: z.number().optional(),
+  /** How much louder the best part is than the quiet ones, in dB (host analysis). */
+  lift: z.number().optional(),
   /** When it came out (ISO), where the catalogue says. */
   releasedAt: z.string().optional(),
   /** 0..1: how much it is played now, where the catalogue says. */

@@ -56,9 +56,9 @@ const listen = async (app: FastifyInstance, port: number, host: string): Promise
 }
 
 const ENCODER_CACHE_KEY = 'toolchain.encoders'
-/** The song library is filled once the app has settled, then daily. */
+/** The song library is filled once the app has settled, some songs at a time until it is full. */
 const STOCK_DELAY_MS = 60_000
-const DAY_MS = 24 * 3_600_000
+const STOCK_EVERY_MS = 20 * 60_000
 const MAINTENANCE_INTERVAL_MS = 3_600_000
 const INTERFACE_POLL_MS = 30_000
 
@@ -168,6 +168,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     configureMusic({
       online: config.musicOnline,
       jamendoClientId: config.jamendoClientId,
+      ...(config.musicCacheBytes ? { maxCacheBytes: config.musicCacheBytes } : {}),
       log,
       trendSounds: () => trends.soundProfiles(),
       usedTracks: () => {
@@ -264,12 +265,12 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       // The song lists of a new host, so its first reel need not wait for them.
       void musicServiceFor(paths, tools).warm(stopped.signal)
       const first = setTimeout(stock, STOCK_DELAY_MS)
-      const daily = setInterval(stock, DAY_MS)
+      const again = setInterval(stock, STOCK_EVERY_MS)
       first.unref()
-      daily.unref()
+      again.unref()
       cleanup.push(() => {
         clearTimeout(first)
-        clearInterval(daily)
+        clearInterval(again)
         stopped.abort()
       })
     }

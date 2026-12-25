@@ -59,7 +59,9 @@ export const creditsAnother = (title: string, uploader: string): boolean => {
   if (parts.length < 2) return false
   const me = plain(uploader)
   // "Singer - Song (My Edit)": mine is only the edit.
-  const edit = /[([]\s*([^)\]]+?)\s+(edit|version|mix|re-?work|flip)\s*[)\]]/i.exec(title)?.[1]
+  const edit = /[([]\s*([^)\]]+?)\s+(edit|version|mix|blend|re-?work|flip)\s*[)\]]/i.exec(
+    title,
+  )?.[1]
   if (edit && me && plain(edit).includes(me) && !plain(parts[0]!).includes(me)) return true
   if (me && parts.some((p) => plain(p).includes(me) || (plain(p) && me.includes(plain(p)))))
     return false

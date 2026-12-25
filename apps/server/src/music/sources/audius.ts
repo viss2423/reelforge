@@ -277,7 +277,12 @@ export class AudiusSource extends CatalogueSource {
 
   protected async load(signal?: AbortSignal): Promise<SourceTrack[]> {
     // What was found before stays, with what is read about it now.
-    const out = new Map(this.known.map((t) => [t.id, t]))
+    const doubtful = new Set(
+      this.known.filter((t) => creditsAnother(t.title, t.artist)).map((t) => t.artist),
+    )
+    const out = new Map(
+      this.known.filter((t) => !doubtful.has(t.artist)).map((t) => [t.id, t] as const),
+    )
     const again = new Set<string>()
     const turn = out.size >= SETTLED ? Math.floor(Date.now() / 43_200_000) % TURNS : undefined
     let read = 0
