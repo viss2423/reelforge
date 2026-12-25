@@ -268,9 +268,10 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   await row
     .getByTestId('add-sound-file')
     .setInputFiles(await mp4Fixture(FLOW_MEDIA.music, `photo-bed-${tag(info)}.m4a`, 'audio/mp4'))
+  // (The edit, made by the host, can have found a song of its own: this one takes its place.)
   await expect
-    .poll(async () => songsOf(await getProject(page, id)).length, { timeout: 60_000 })
-    .toBe(1)
+    .poll(async () => songsOf(await getProject(page, id)).map((c) => c.name), { timeout: 60_000 })
+    .toEqual([`photo-bed-${tag(info)}.m4a`])
   await page.keyboard.press('Escape')
   await openChat(page)
   await expect(await say(page, 'add text "Day out" at the start')).toContainText(/Day out/i)
