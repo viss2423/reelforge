@@ -60,3 +60,32 @@ describe.each(['landscape', 'portrait', 'mixed'] satisfies Kind[])(
     })
   },
 )
+
+describe('A photo that is up for long', () => {
+  it('never stands frozen: each look at it has moved all its way before the cut to the next', () => {
+    const waits: number[] = []
+    for (const [items, seconds] of [
+      [1, 10],
+      [1, 30],
+      [3, 15],
+      [5, 30],
+    ] as const)
+      for (const seed of [1, 2, 3, 4]) {
+        const { project } = makeReel(core, pool, {
+          seconds,
+          items,
+          kind: 'landscape',
+          song: fast!,
+          seed,
+        })
+        for (const { clip } of core.mainTrackLayout(project))
+          for (const a of [clip.transform.x, clip.transform.scale])
+            a.keyframes.forEach((k, i) => {
+              if (i && k.easing === 'hold') waits.push(k.t - a.keyframes[i - 1]!.t)
+            })
+      }
+    expect(waits.length).toBeGreaterThan(20)
+    // One frame, and no more.
+    expect(Math.max(...waits)).toBeLessThan(40_000)
+  })
+})
