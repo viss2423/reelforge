@@ -154,6 +154,11 @@ const ON_PICTURE = {
   shadowBlur: 14,
 } as const
 
+/** Layers of a form that runs through the reel: each shot has its own, and does without alone. */
+export const RUNS = { band: 'Band', wall: 'Wall', print: 'Print' } as const
+const runs = (c: Named): boolean =>
+  isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
+
 /** Shorter than this a layer cannot be read as what it is. */
 const LAYER_LEAST = 200_000
 
@@ -195,6 +200,7 @@ export function holdToCuts(p: Project): () => void {
     if (!held.size && !behind.length) return
     const now = new Map(mainTrackLayout(p).map((e) => [e.clip.id, e]))
     let fits = true
+    const without = new Set<string>()
     for (const t of p.tracks) {
       if (t.locked) continue
       for (const c of t.clips) {
@@ -202,9 +208,15 @@ export function holdToCuts(p: Project): () => void {
         if (!h) continue
         const e = now.get(h.shot)
         const room = e ? e.end - e.start : 0
+        if (h.by === 'whole' && e && runs(c)) {
+          c.start = e.start
+          c.duration = room
+          continue
+        }
         const taken = h.by === 'start' ? h.after + c.duration : c.duration
         if (!e || room < LAYER_LEAST || (h.by !== 'whole' && taken > room - LAYER_LEAST)) {
-          fits = false
+          if (runs(c)) without.add(c.id)
+          else fits = false
           continue
         }
         if (h.by === 'whole') {
@@ -221,6 +233,7 @@ export function holdToCuts(p: Project): () => void {
       }
       sortTrack(t)
     }
+    if (without.size) takeOut(p, (c) => without.has(c.id))
     if (!fits) {
       takeOut(p, (c) => held.has(c.id))
       for (const t of p.tracks)

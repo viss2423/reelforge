@@ -10,6 +10,13 @@
  *   match     the subject stays in its place while the picture around it changes on the beat
  *   pulse     the same strip three times over, hard on the beat
  *
+ * Those need time: a second or so at each place. Where the pictures go by faster, or a form
+ * found no room, one of three runs through the whole reel instead, a step with every cut:
+ *
+ *   bands     the canvas in three, and on every cut one of them goes on to the next picture
+ *   wall      the newest large, those before it in a wall that grows until all are in it
+ *   pile      prints that land on each other, on a colour out of the one on top
+ *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
  * framing, length and order, so each picture is still shown by itself.
  *
@@ -46,6 +53,7 @@ import {
   layerOf,
   poseAt,
   PREFIX,
+  RUNS,
   setPoses,
   TYPE,
   W,
@@ -62,6 +70,8 @@ export interface Signature {
   turns: readonly number[]
   /** Words may be added that say what is seen (they are English). */
   words?: boolean
+  /** The pictures go by quickly: the form runs through all of them. */
+  fast?: boolean
 }
 
 export interface SignatureRun {
@@ -322,7 +332,7 @@ class Stage {
 
   /** Beats (or their halves) in a shot at which a form changes, `n` of them within `long`. */
   steps(from: Us, long: Us, n: number): Us[] {
-    const units = [2, 1, 0.5].map((k) => k * this.run.beat)
+    const units = [2, 1, 0.5, 0.25].map((k) => k * this.run.beat)
     const on = units.find((u) => u * n <= long * 1.02 && u >= 230_000)
     if (on) {
       const first = this.run.beats.find((b) => b >= from - 40_000) ?? from
@@ -975,7 +985,8 @@ const matched = (st: Stage): void => {
       .toSorted((a, b) => a.off - b.off)
       .map((o) => o.x)
   }
-  const step = [1, 2].map((k) => k * st.run.beat).find((u) => u >= GLANCE)
+  // Of a slow song the halves and quarters of a beat.
+  const step = [0.25, 0.5, 1, 2].map((k) => k * st.run.beat).find((u) => u >= GLANCE)
   if (!step) return
   /** Runs through the others over a shot; `lead`: its own picture is seen first. */
   const run = (s: Shot, long: Us | undefined, lead: boolean): void => {
@@ -1137,6 +1148,196 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
   }
 }
 
+/* ------------------------------------------------------------------ through the whole reel */
+
+/** How long a piece takes to its place: quick, and on the cut. */
+const LAND: Us = 170_000
+const landing = (s: Shot): Us => Math.min(LAND, Math.round(s.clip.duration * 0.4))
+
+/** Type that stands still while the pictures go by behind it. */
+const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
+  if (!st.title) return
+  // Until a cut, once it can have been read, and over by the middle of the reel.
+  const end = st.shots.at(-1)!.e.end
+  const least = Math.max(1_300_000, st.reading)
+  const to = Math.min(
+    st.shots.find((s) => s.e.start >= least)?.e.start ?? end,
+    Math.max(least, Math.round(end * 0.5)),
+  )
+  if (to > end) return
+  st.type(
+    st.title,
+    0,
+    st.frame(to),
+    { fontWeight: 400, color: '#FFFFFF', shadowColor: '#00000080', shadowBlur: 30, ...look },
+    { x: W / 2, y: 960, align: 'center', edge: 'middle', width: 940, cap: [110, 300], lines: 3 },
+  )
+}
+const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
+  chapters: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
+  daylight: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
+  colours: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
+  closer: { fontFamily: 'Bebas Neue', uppercase: true },
+  match: { fontFamily: 'Bebas Neue', uppercase: true },
+  pulse: { fontFamily: 'Anton', uppercase: true },
+}
+
+/** A video plays in its own shot only; what stays on the canvas after its shot is a photo. */
+const bands = (st: Stage): void => {
+  const { shots } = st
+  const rects = [0, 1, 2].map((i) => ({ x: 0, y: i * 640 - 1, w: W, h: 642 }))
+  const photo = shots.find((s) => !s.moving)
+  if (!photo) return
+  /** The picture in each band; the opening one is still whole. */
+  const held: Array<{ s: Shot; whole: boolean }> = rects.map(() => ({
+    s: photo,
+    whole: photo === shots[0],
+  }))
+  const piece = (h: { s: Shot; whole: boolean }, on: Shot, at: Rect): MediaClip =>
+    windowOn(
+      st.layer(h.s, RUNS.band, on.e.start, on.e.end),
+      h.s,
+      h.whole ? st.pose(h.s, h.s.e.end) : filling(h.s, at),
+      at,
+    )
+  let k = 0
+  for (const s of shots.slice(1, -1)) {
+    if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    const turn = [1, 0, 2][k % 3]!
+    // Through the band whose turn it is a video is seen itself.
+    const layers = held.flatMap((h, i) => (s.moving && i === turn ? [] : [piece(h, s, rects[i]!)]))
+    if (!s.moving) {
+      held[turn] = { s, whole: false }
+      const at = rects[turn]!
+      const c = piece(held[turn], s, at)
+      const there = placed(at)
+      const side = k % 2 ? -W : W
+      move(c, { ...there, x: there.x + side }, there, 0, landing(s), 'easeOut')
+      layers.push(c)
+    }
+    st.lay(layers, s)
+    k++
+  }
+}
+
+/** `n` cells in rows that fill `area` to its edges, whatever `n` is. */
+const mosaic = (n: number, area: Rect): Rect[] => {
+  if (!n) return []
+  // Cells as close to the shape of a portrait photo as the rows allow.
+  const cell = (rows: number): number =>
+    Math.abs(Math.log((area.w * rows * rows) / (n * area.h) / 0.72))
+  const rows = Array.from({ length: Math.min(n, 6) }, (_, i) => i + 1).toSorted(
+    (a, b) => cell(a) - cell(b),
+  )[0]!
+  const h = area.h / rows
+  const least = Math.floor(n / rows)
+  // The rows with one more stand at the bottom.
+  const short = rows - (n % rows)
+  return Array.from({ length: rows }, (_, i) => i).flatMap((i) => {
+    const cols = least + (i >= short ? 1 : 0)
+    const w = area.w / cols
+    return Array.from({ length: cols }, (_, k) => ({
+      x: area.x + k * w - 1,
+      y: area.y + i * h - 1,
+      w: w + 2,
+      h: h + 2,
+    }))
+  })
+}
+/** More than this at once are stamps, and too much for a phone to draw. */
+const MOSAIC_MOST = 16
+
+/** The newest picture large, those before it in a wall over it that grows with every cut. */
+const wall = (st: Stage): void => {
+  const photos = st.shots.filter((s) => !s.moving)
+  if (photos.length < SHEET_MIN) return bands(st)
+  const last = st.shots.at(-1)!
+  const put = (x: Shot, on: Shot, at: Rect, from = on.e.start): MediaClip =>
+    windowOn(st.layer(x, RUNS.wall, from, on.e.end), x, filling(x, at), at)
+  for (const [n, s] of photos.entries()) {
+    if (!n || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    if (s === last) {
+      // By itself first, then all of them.
+      const from = st.frame(s.e.start + Math.max(ALONE, s.clip.duration * 0.4))
+      if (s.e.end - from < SEEN) continue
+      const all = photos.slice(-MOSAIC_MOST)
+      const cells = mosaic(all.length, FULL)
+      st.lay(
+        all.map((x, i) => put(x, s, cells[i]!, from)),
+        s,
+      )
+      continue
+    }
+    const before = photos.slice(Math.max(0, n + 1 - MOSAIC_MOST), n)
+    const high = before.length < 4 ? 640 : 860
+    const cells = mosaic(before.length, { x: 0, y: 0, w: W, h: high })
+    const at = { x: -1, y: high - 1, w: W + 2, h: H - high + 2 }
+    const c = put(s, s, at)
+    const there = placed(at)
+    move(c, { ...there, y: there.y + at.h }, there, 0, landing(s), 'easeOut')
+    // Under the one that comes in, the one before it stays until it is covered.
+    const under = put(before.at(-1)!, s, at)
+    st.lay([under, ...before.map((x, i) => put(x, s, cells[i]!)), c], s)
+  }
+}
+
+/** Where the prints of a pile come to lie, and how far they are turned. */
+const PLACES = [
+  { x: -20, y: -40, turn: -3.5 },
+  { x: 110, y: 330, turn: 4 },
+  { x: -120, y: -330, turn: -5 },
+  { x: 90, y: -120, turn: 3 },
+  { x: -110, y: 380, turn: 6 },
+  { x: 120, y: -400, turn: -2.5 },
+] as const
+
+const pile = (st: Stage): void => {
+  const { shots } = st
+  const photos = shots.filter((s) => !s.moving)
+  const print = (s: Shot, on: Shot, n: number): MediaClip => {
+    const ratio = clamp(s.h / s.w, 0.8, 1.3)
+    const w = ratio > 1 ? 720 : 860
+    const place = PLACES[n % PLACES.length]!
+    const at = {
+      x: W / 2 - w / 2 + place.x,
+      y: H / 2 - (w * ratio) / 2 + place.y,
+      w,
+      h: w * ratio,
+    }
+    const c = windowOn(st.layer(s, RUNS.print, on.e.start, on.e.end), s, filling(s, at), at)
+    c.transform.rotation.value = place.turn
+    return c
+  }
+  let ground = ''
+  let since = 0
+  for (const s of shots.slice(0, -1)) {
+    const n = photos.indexOf(s)
+    // The colour changes with the picture, but never faster than twice a second.
+    if (n < 0 || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    if (!ground || s.e.start - since >= 480_000) {
+      ground = [fieldOf(s), darkOf(s), '#FAFAF8'].find((c) => st.legible(c)) ?? fieldOf(s)
+      since = s.e.start
+    }
+    const layers = photos
+      .slice(Math.max(0, n - 3), n + 1)
+      .map((x) => print(x, s, photos.indexOf(x)))
+    const top = layers.at(-1)!
+    const there = poseAt(top, 0)
+    if (n) move(top, { ...there, s: there.s * 1.28 }, there, 0, landing(s), 'easeOut')
+    layers[0]!.backdrop = ground
+    st.lay(layers, s)
+  }
+}
+
+const RUNNING: Readonly<Record<ConceptId, (st: Stage) => void>> = {
+  chapters: wall,
+  daylight: wall,
+  colours: pile,
+  closer: pile,
+  match: bands,
+  pulse: bands,
+}
+
 const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
   chapters,
   daylight,
@@ -1148,17 +1349,24 @@ const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => v
 
 /**
  * Lays the form of the idea over the reel. Returns the shots it is on, which nothing else should
- * touch; none when the reel leaves no room for it (many pictures in a few seconds).
+ * touch.
  */
 export function applySignature(p: Project, sign: Signature, run: SignatureRun): Set<string> {
   const st = new Stage(p, run, !!sign.words)
   const all = mainTrackLayout(p)
   if (st.shots.length !== all.length || all.length < 4) return new Set()
   // Without room for it at the opening there is none later either: it would come from nowhere.
-  if (!st.room(st.shots[0]!, 700_000)) return new Set()
-  FORMS[sign.id](
-    st,
-    sign.turns.flatMap((i) => (i > 0 && i < st.shots.length - 1 ? (st.shots[i] ?? []) : [])),
-  )
+  if (!sign.fast && st.room(st.shots[0]!, 700_000))
+    FORMS[sign.id](
+      st,
+      sign.turns.flatMap((i) => (i > 0 && i < st.shots.length - 1 ? (st.shots[i] ?? []) : [])),
+    )
+  // No reel is left with bare cuts because its form did not fit.
+  if (!st.touched.size) {
+    // The title first: it must not be in the way of what it will stand over.
+    st.takeTitle()
+    RUNNING[sign.id](st)
+    typeOver(st, BIG[sign.id])
+  }
   return st.touched
 }
