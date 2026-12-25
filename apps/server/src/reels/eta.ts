@@ -17,7 +17,8 @@ const FIRST: Readonly<Record<string, Line>> = {
   proxy: [1500, 150],
   waveform: [500, 5],
   beats: [1500, 10],
-  edit: [9000, 400],
+  edit: [2500, 150],
+  song: [8000, 0],
 }
 const OTHER: Line = [2000, 50]
 const KEEP = 60
@@ -79,6 +80,21 @@ export class Timings {
     return line[0] + line[1] * size
   }
 
+  /**
+   * What is left of work that has been going on for `past`: as long as such work still took that
+   * had got this far. (A song that is not there after two seconds is being downloaded.)
+   */
+  left(kind: string, size: number, past: number): number {
+    const line = Math.max(1, this.expect(kind, size))
+    if (past <= 0) return line
+    const rows = this.#get.all(kind, KEEP) as { size: number; ms: number }[]
+    const totals = rows.map((r) => (r.ms / Math.max(1, this.expect(kind, r.size))) * line)
+    const longer = totals.filter((ms) => ms > past)
+    if (longer.length) return median(longer) - past
+    // Longer than ever before: then it will not be over in a moment either.
+    return Math.max(line - past, past * 0.4)
+  }
+
   /** What a finished job took. */
   learn(job: Job, size: number): void {
     if (job.status !== 'done' || !job.startedAt || !job.finishedAt) return
@@ -89,6 +105,8 @@ export class Timings {
 /** Behind by this much of what was expected at first, and it is said. */
 const LATE = 1.4
 const LATE_MS = 8_000
+/** Nobody believes a last second that lasts longer than this. */
+const UP_MS = 3_000
 
 /**
  * What is left as a person is told it: it runs down with the clock, follows better news at
@@ -101,6 +119,9 @@ export class Countdown {
   /** The end the estimates point to, on average, and the one that was told. */
   #seen = 0
   #end = 0
+  /** Since when the time that was told is up. */
+  #up: number | undefined
+  #late = false
 
   constructor(now: () => number = Date.now) {
     this.#now = now
@@ -124,9 +145,13 @@ export class Countdown {
     }
     const past = now - this.#start
     const eta = Math.max(1000, this.#end - now)
+    if (this.#end - now > 1500) this.#up = undefined
+    else this.#up ??= now
+    this.#late ||=
+      past > this.#first * LATE + LATE_MS || (this.#up !== undefined && now - this.#up > UP_MS)
     return {
       eta: Math.round(eta / 1000),
-      late: past > this.#first * LATE + LATE_MS,
+      late: this.#late,
       progress: Math.min(0.99, past / (past + eta)),
     }
   }

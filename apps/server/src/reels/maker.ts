@@ -33,6 +33,7 @@ import type {
   AutoEditDeps,
   AutoEditOptions,
   AutoEditResult,
+  MusicPort,
   Request,
 } from '../../../web/src/headless.ts'
 import { cutsAnything } from '../ai/matte/models.ts'
@@ -116,7 +117,7 @@ export interface MakerDeps {
   /** The language model writes titles here (tests). */
   llm?: () => boolean
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
-  waits?: { cutOuts?: number; all?: number; clips?: number }
+  waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
 
 /** Where songs and ideas of the last reels are kept: the next one gets others. */
@@ -126,6 +127,10 @@ const REMIND_TICKS = 10
 /** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
 const CUT_OUTS_WAIT_MS = 60_000
 const ALL_WAIT_MS = 30 * 60_000
+const SONG_TRIES = 3
+const SONG_AGAIN_MS = 3_000
+/** As the edit says it (headless.ts is only loaded when it is needed). */
+const SONG_LABEL = 'Getting the song'
 /** Nothing has come from the phone for this long: the app was closed too early. */
 const CLIPS_WAIT_MS = 60_000
 
@@ -170,6 +175,9 @@ interface Live {
   phase: 'look' | 'edit' | 'finish'
   message: string
   editing?: number
+  /** The search for a song and its download; what of it nothing else was waiting for. */
+  song?: { from: number; to?: number }
+  waiting?: number
   countdown: Countdown
   told: { eta: number; late: boolean; progress: number }
 }
@@ -597,9 +605,7 @@ export class ReelMaker {
     const byClass = new Map<ResourceClass, number>()
     const add = (kind: JobKind, size: number, done = 0) => {
       const c = CLASS[kind] ?? 'cpu'
-      const all = this.timings.expect(kind, size)
-      // Longer than expected already: some of it is always left.
-      const ms = Math.max(all - done, all * 0.15) / DEFAULT_CONCURRENCY[c]
+      const ms = this.timings.left(kind, size, done) / DEFAULT_CONCURRENCY[c]
       byClass.set(c, (byClass.get(c) ?? 0) + ms)
     }
     for (const j of jobs)
@@ -622,9 +628,7 @@ export class ReelMaker {
           if (cutsAnything(paths)) add('matte', 0)
         }
       }
-    const edit = live.phase === 'finish' ? 0 : this.timings.expect('edit', this.#size(run))
-    const past = live.editing === undefined ? 0 : Date.now() - live.editing
-    const rest = edit && Math.max(edit - past, edit * 0.1)
+    const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
     // The looking comes before the edit; videos are made lighter beside it.
     const looks = Math.max(
       0,
@@ -632,6 +636,20 @@ export class ReelMaker {
     )
     const beside = byClass.get('gpu-proxy') ?? 0
     return Math.max(looks + rest, beside)
+  }
+
+  /** The cut is planned while the song is fetched: the longer of the two counts. */
+  #editLeft(run: Run, live: Live): number {
+    const { song, editing } = live
+    const cut = this.timings.left('edit', this.#size(run), editing ? Date.now() - editing : 0)
+    if (song?.to) return cut
+    if (!song && (editing || !this.#findsSong(run))) return cut
+    const left = this.timings.left('song', 0, song ? Date.now() - song.from : 0)
+    return live.waiting ? left : Math.max(cut, left)
+  }
+
+  #findsSong({ options, slots }: Run): boolean {
+    return options.autoMusic !== false && !slots.some((s) => s.soundtrack && !s.out)
   }
 
   #size(run: Run): number {
@@ -716,14 +734,22 @@ export class ReelMaker {
       if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
       enter('edit', 'Editing')
       const began = Date.now()
-      const done = await this.#edit(ctx, run, (message) => enter('edit', message))
+      const done = await this.#edit(ctx, run, (message) => {
+        enter('edit', message)
+        const live = this.#live.get(id)
+        if (!live || live.waiting !== undefined) return
+        if (message === SONG_LABEL) live.waiting = Date.now()
+      })
       if (!done) {
         // The creator went on with it by hand: that is the reel now.
         const now = mine()
         delete now.jobId
         return this.#enter(now, 'cancelled')
       }
-      this.timings.record('edit', this.#size(run), Date.now() - began)
+      const { song, waiting } = this.#live.get(id) ?? {}
+      const alone = song?.to && waiting ? Math.max(0, song.to - waiting) : 0
+      this.timings.record('edit', this.#size(run), Date.now() - began - alone)
+      if (song?.to) this.timings.record('song', 0, song.to - song.from)
     }
     enter('finish', 'Finishing')
     this.#say(mine())
@@ -795,7 +821,7 @@ export class ReelMaker {
           },
         },
       }
-      const deps = this.#ports(h, request)
+      const deps = this.#ports(h, request, id)
       let result: AutoEditResult | undefined
       try {
         if (by === 'pro') await h.layOutReel(flow, o, deps)
@@ -860,13 +886,38 @@ export class ReelMaker {
     }
   }
 
-  #ports(h: Headless, request: Request): AutoEditDeps {
+  /** The song library, with an eye on the clock, and a second try: catalogues can be slow to answer. */
+  #music(h: Headless, request: Request, id: string): MusicPort {
+    const music = h.musicOver(request)
+    const timed = async <T>(work: () => Promise<T>): Promise<T> => {
+      const live = this.#live.get(id)
+      if (live) live.song = { from: live.song?.from ?? Date.now() }
+      try {
+        return await work()
+      } finally {
+        if (live?.song) live.song.to = Date.now()
+      }
+    }
+    return {
+      suggest: (req, signal) =>
+        timed(async () => {
+          for (let i = 1; ; i++) {
+            const tracks = await music.suggest(req, signal)
+            if (tracks.length || i === SONG_TRIES) return tracks
+            await h.sleep(this.#d.waits?.song ?? SONG_AGAIN_MS, signal)
+          }
+        }),
+      import: (track, signal, length) => timed(() => music.import(track, signal, length)),
+    }
+  }
+
+  #ports(h: Headless, request: Request, id: string): AutoEditDeps {
     const { tools, paths, store } = this.#d
     return {
       sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
       papers: (assetIds, signal) =>
         request<Asset[]>('POST', '/api/papers', { body: { assetIds }, signal }),
-      music: h.musicOver(request),
+      music: this.#music(h, request, id),
       trends: h.trendsOver(request),
       soundBeats: (sound, signal) =>
         request('POST', '/api/trends/sounds/beats', { body: sound, signal }),

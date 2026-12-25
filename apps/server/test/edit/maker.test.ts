@@ -68,7 +68,14 @@ afterEach(async () => {
 })
 
 /** The host with the real edit; only the song library is a stand-in. `held`: it has to wait. */
-const host = async (o: HarnessOptions & { held?: boolean; maker?: Partial<MakerDeps> } = {}) => {
+interface Host extends HarnessOptions {
+  held?: boolean
+  /** So often the song library has nothing to offer before it does. */
+  empty?: number
+  maker?: Partial<MakerDeps>
+}
+const host = async (o: Host = {}) => {
+  let empty = o.empty ?? 0
   const gate = o.held ? new Promise<void>((r) => (release = r)) : undefined
   h = await makeApp({
     ...o,
@@ -85,7 +92,7 @@ const host = async (o: HarnessOptions & { held?: boolean; maker?: Partial<MakerD
                   signal?.addEventListener('abort', () => no(signal.reason as Error)),
                 ),
               ])
-              return [{ id: 't1', title: 'One' }]
+              return empty-- > 0 ? [] : [{ id: 't1', title: 'One' }]
             },
             import: async () => {
               h.store.putAsset(song)
@@ -173,6 +180,19 @@ it('makes the reel from fifteen photos after the phone has gone, as long as aske
     { reel?: ReelStatus }[]
   >()
   expect(list[0]!.reel?.state).toBe('ready')
+})
+
+it('asks for a song again when the catalogues did not answer in time', async () => {
+  await host({ empty: 2, maker: { waits: { song: 5 } } })
+  const p = newReel()
+  await make(
+    p.id,
+    Array.from({ length: 3 }, () => ({})),
+  )
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await until(p.id, 'ready')
+  const clips = h.store.getProject(p.id)!.tracks.flatMap((t) => t.clips)
+  expect(clips.some((c) => 'assetId' in c && c.assetId === 'song')).toBe(true)
 })
 
 it('is not ready while something it plays is still being made', async () => {
