@@ -13,7 +13,6 @@ import {
 } from '../schema.ts'
 import { newId } from '../ids.ts'
 import { OpError, clone } from './errors.ts'
-import { photoFit } from './framing.ts'
 import { assertUnlocked, defaultTrack, getTrack, minClipDuration, placeClip } from './project.ts'
 import { editMain, mainIndexAt } from './main.ts'
 
@@ -68,7 +67,6 @@ export function insertMediaClip(
     start: args.at ?? 0,
     duration,
     name: asset.name.slice(0, 200),
-    ...(asset.kind === 'image' && track.kind === 'main' ? { fit: photoFit(asset) } : {}),
   })
   if (track.kind === 'main') {
     assertUnlocked(track)

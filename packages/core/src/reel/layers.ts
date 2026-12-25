@@ -124,31 +124,6 @@ export const lay = (p: Project, layers: readonly MediaClip[]): void => {
   }
 }
 
-/** Puts a layer over everything Auto edit has laid at the same time. */
-export const layOnTop = (p: Project, c: MediaClip): void => {
-  const end = c.start + c.duration
-  let above = -1
-  p.tracks.forEach((t, i) => {
-    if (
-      t.kind === 'overlay' &&
-      t.clips.some((o) => o.start < end && o.start + o.duration > c.start)
-    )
-      above = i
-  })
-  let track = p.tracks.find(
-    (t, i) =>
-      i > above &&
-      t.kind === 'overlay' &&
-      !t.locked &&
-      !t.hidden &&
-      !t.muted &&
-      t.clips.every((o) => o.origin?.by === 'autoedit'),
-  )
-  track ??= addTrack(p, 'overlay')
-  track.clips.push(c)
-  sortTrack(track)
-}
-
 export type Named = { origin?: Origin | undefined; name?: string | undefined; type: string }
 export const isLaid = (c: Named): boolean =>
   c.origin?.by === 'autoedit' && c.type !== 'text' && !!c.name?.startsWith(PREFIX)
@@ -181,19 +156,14 @@ const ON_PICTURE = {
 
 /** Layers of a form that runs through the reel: each shot has its own, and does without alone. */
 export const RUNS = {
-  page: 'Page',
-  roll: 'Roll',
+  band: 'Band',
+  wall: 'Wall',
   print: 'Print',
   sheet: 'Sheet',
   paper: 'Paper',
-  detail: 'Detail',
-  under: 'Under',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
-
-const PACED: readonly string[] = [RUNS.page, RUNS.roll, RUNS.print, RUNS.detail, RUNS.under]
-const keepsPace = (c: Named): boolean => isLaid(c) && PACED.some((n) => c.name === PREFIX + n)
 
 /** Shorter than this a layer cannot be read as what it is. */
 const LAYER_LEAST = 200_000
@@ -215,8 +185,7 @@ export function holdToCuts(p: Project): () => void {
     own.flatMap((c) => {
       const end = c.start + c.duration
       const e = cuts.find((x) => c.start >= x.start - 20_000 && end <= x.end + 20_000)
-      // Those that change within a shot, or stay over several, go by its share instead (below).
-      if (!e || (c.type !== 'text' && keepsPace(c))) return []
+      if (!e) return []
       const [first, last] = [near(c.start, e.start), near(end, e.end)]
       return [
         [
@@ -230,48 +199,11 @@ export function holdToCuts(p: Project): () => void {
       ]
     }),
   )
-  // Pictures that share the canvas: every time in them is a share of the shot it falls into, and
-  // so are the moves of the photos below them.
-  const place = (t: Us): { shot: string; share: number } | undefined => {
-    const e = cuts.findLast((x) => x.start <= t + 5_000)
-    return e && { shot: e.clip.id, share: clamp((t - e.start) / (e.end - e.start), 0, 1) }
-  }
-  const spans = own.flatMap((c) =>
-    'transform' in c && keepsPace(c)
-      ? [
-          {
-            c,
-            from: place(c.start),
-            to: cuts.some((e) => near(c.start + c.duration, e.end))
-              ? { shot: cuts.find((e) => near(c.start + c.duration, e.end))!.clip.id, share: 1 }
-              : place(c.start + c.duration),
-            keys: [c.transform.x, c.transform.y, c.transform.scale]
-              .flatMap((a) => a.keyframes)
-              .map((k) => ({ k, at: place(c.start + k.t) })),
-          },
-        ]
-      : [],
-  )
-  const paced = cuts.flatMap((e) =>
-    e.clip.type === 'image' && e.clip.motionOrigin?.by === 'autoedit' && e.clip.backdrop
-      ? [
-          {
-            id: e.clip.id,
-            shares: (['x', 'y', 'scale'] as const).map((k) =>
-              (e.clip as MediaClip).transform[k].keyframes.map((f) => ({
-                ...f,
-                t: f.t / e.clip.duration,
-              })),
-            ),
-          },
-        ]
-      : [],
-  )
   const behind = textSpans(p).flatMap(({ clip }) =>
     clip.behindSubject && clip.origin?.by === 'autoedit' ? [clip.id] : [],
   )
   return () => {
-    if (!held.size && !behind.length && !spans.length && !paced.length) return
+    if (!held.size && !behind.length) return
     const now = new Map(mainTrackLayout(p).map((e) => [e.clip.id, e]))
     let fits = true
     const without = new Set<string>()
@@ -306,43 +238,6 @@ export function holdToCuts(p: Project): () => void {
         c.duration = to - c.start
       }
       sortTrack(t)
-    }
-    const timeOf = (x: { shot: string; share: number } | undefined): Us | undefined => {
-      const e = x && now.get(x.shot)
-      return e && e.start + x.share * (e.end - e.start)
-    }
-    for (const { c, from, to, keys } of spans) {
-      const [a, b] = [timeOf(from), timeOf(to)]
-      if (a === undefined || b === undefined || b - a < 60_000) {
-        without.add(c.id)
-        continue
-      }
-      // On a cut exactly there, anywhere else on a whole frame.
-      const edge = (t: Us, share: number): Us =>
-        share < 0.002 || share > 0.998 ? Math.round(t) : wholeFrame(t, p.settings.fps)
-      c.start = edge(a, from!.share)
-      c.duration = edge(b, to!.share) - c.start
-      for (const { k, at } of keys) k.t = Math.max(0, Math.round((timeOf(at) ?? a) - c.start))
-    }
-    for (const { id, shares } of paced) {
-      const c = now.get(id)?.clip
-      if (c?.type !== 'image') continue
-      ;(['x', 'y', 'scale'] as const).forEach((k, i) => {
-        c.transform[k].keyframes = shares[i]!.map((f) => ({
-          ...f,
-          t: Math.round(f.t * c.duration),
-        }))
-      })
-    }
-    for (const t of p.tracks) {
-      if (!spans.length || t.kind !== 'overlay' || t.locked) continue
-      sortTrack(t)
-      // One on a cut and one on the frame beside it meet on the later of the two.
-      t.clips.forEach((c, i) => {
-        const next = t.clips[i + 1]
-        const over = next ? c.start + c.duration - next.start : 0
-        if (isLaid(c) && over > 0 && over < 40_000) c.duration -= over
-      })
     }
     if (without.size) takeOut(p, (c) => without.has(c.id))
     if (!fits) {

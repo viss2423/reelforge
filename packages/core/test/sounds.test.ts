@@ -94,9 +94,9 @@ describe('The sound kit', () => {
 
 describe('Sound for the pictures', () => {
   it.each([
-    [RUNS.page, ['slide', 'slideBack']],
+    [RUNS.band, ['slide', 'slideBack']],
     [RUNS.print, ['paper', 'paperLow']],
-    ['Contact sheet', ['shutter', 'shutter']],
+    [RUNS.wall, ['shutter', 'shutter']],
   ] as const)('gives each %s its sound as it arrives', (form, names) => {
     const p = reel(form)
     scoreReel(p, assets, { origin })
@@ -150,7 +150,7 @@ describe('Sound for the pictures', () => {
   })
 
   it('replaces its own sounds alone, and keeps them off when their track was muted', () => {
-    const p = reel(RUNS.page)
+    const p = reel(RUNS.band)
     const mine = insertAudioClip(p, {
       asset: { ...kit, id: 'mine', duration: SEC },
       at: 0,
@@ -174,11 +174,11 @@ describe('Sound for the pictures', () => {
 
   it('has none without the kit', () => {
     const { [SOUND_KIT_ID]: _, ...without } = assets
-    expect(scoreReel(reel(RUNS.page), without, { origin })).toBe(0)
+    expect(scoreReel(reel(RUNS.band), without, { origin })).toBe(0)
   })
 
   it('stays with the pictures when the reel gets another length or a picture goes', () => {
-    const p = reel(RUNS.page)
+    const p = reel(RUNS.band)
     scoreReel(p, assets, { origin })
     const late = (q: Project) => {
       const cuts = mainTrackLayout(q)
@@ -207,7 +207,7 @@ describe('Sound for the pictures', () => {
   })
 
   it('writes nothing when no picture moved', () => {
-    const p = reel(RUNS.page)
+    const p = reel(RUNS.band)
     scoreReel(p, assets, { origin })
     const next = structuredClone(p)
     insertTextClip(next, { at: 0, text: 'hello' })
@@ -218,7 +218,7 @@ describe('Sound for the pictures', () => {
   })
 
   it('gives a sound that is heard again an input of its own in the export', () => {
-    const p = reel('Contact sheet')
+    const p = reel(RUNS.wall)
     scoreReel(p, assets, { origin })
     const plan = compileRender(p, {
       assets: Object.fromEntries(
