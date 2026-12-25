@@ -362,6 +362,7 @@ export const fetchWaveform: NonNullable<AutoEditDeps['waveform']> = async (asset
 export const autoEditDeps: AutoEditDeps = {
   sampleFilmstrips,
   cutOut: cutOutSubjects,
+  papers: (ids, signal) => api.papers(ids, signal),
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,

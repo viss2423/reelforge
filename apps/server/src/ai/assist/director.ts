@@ -77,7 +77,7 @@ captions {color, value: size in %, place}: subtitles of what is said, made autom
 music {text: mood (${MusicMood.options.join(', ')}) and/or what to look for; "" when they just want another song}: a new song.
 music_volume {value: 0 to 200 %} | music_start {text: "beginning" or "chorus", or value: second of the song} | music_fade {value: seconds} | music_remove | music_duck {text: "on" or "off"}: lower under speech | beats: cut on the beat of the song.
 clip_volume {clips, value: 0 to 400 %}: the own sound of videos, 0 = mute | clean_voice: remove noise | silences {text: natural, tight or fast}: cut pauses | fillers: cut ums.
-auto_edit {text: style (${EDIT_STYLE_IDS.join(', ')}), value: seconds}: edit the whole reel from the clips: cuts, music, motion, texts. For "edit it for me", "turn these into a reel", "start over with another style", mostly when nothing is edited yet. It sets the length and adds a song by itself; extra wishes (a text, other colours) are steps after it.
+auto_edit {text: style (${EDIT_STYLE_IDS.join(', ')}), value: seconds}: edit the whole reel from the clips: cuts, music, motion, texts. For "edit it for me", "turn these into a reel", "start over with another style", "make it a handmade collage / scrapbook / stop motion", mostly when nothing is edited yet. It sets the length and adds a song by itself; extra wishes (a text, other colours) are steps after it.
 undo {value: how many of the latest changes; or match: words of one earlier message, to take back only that one and keep what came after} | restore {text: ${ASPECTS.join(', ')}; value: 0 = as before the last change of it, 1 = as at the very start}: only that side of the reel as it was, everything else stays | redo | revert: back to the original.
 
 RULES

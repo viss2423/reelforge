@@ -102,6 +102,10 @@ const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: stri
     description: 'The subject stays in one place while everything around it changes.',
   },
   pulse: { name: 'Hold and burst', description: 'Long calm shots, broken by quick ones.' },
+  collage: {
+    name: 'Handmade',
+    description: 'Your photos cut out, torn and laid down on paper, frame by frame.',
+  },
 }
 
 const routes = {

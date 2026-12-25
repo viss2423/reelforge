@@ -5,8 +5,12 @@ import {
   insertMediaClip,
   mainTrack,
   mainTrackLayout,
+  PAPER_SHEETS,
   READ_VERSION,
+  scrapId,
   sec,
+  sheetId,
+  tornId,
   type Asset,
   type Job,
   type PictureRead,
@@ -258,3 +262,52 @@ it('follows the same ideas when a recording is shown in parts', async () => {
   expect(tryAnother(store)).toBe(true)
   expect(order().toSorted()).toEqual(['p0', 'p2', 'p3', 'v', 'v'])
 })
+
+/** Prints of the photos and the sheets, as the host makes them. */
+const paper = (): Asset[] => {
+  const made = (id: string, of: Asset['paper']) =>
+    makeAsset({ id, kind: 'image', hasAudio: false, width: 1000, height: 800, paper: of })
+  return [
+    ...PAPER_SHEETS.flatMap((n) => [
+      made(sheetId(n), { as: 'sheet' }),
+      made(scrapId(n), { as: 'scrap' }),
+    ]),
+    ...every.map((a) => made(tornId(a.id), { as: 'torn', of: a.id })),
+  ]
+}
+const edited = async (papers: AutoEditDeps['papers'], words = 'a handmade collage') => {
+  startAutoEdit(
+    {
+      target: 10,
+      vibe: 'natural',
+      language: 'en',
+      llm: false,
+      packs: packsFixture(),
+      words,
+    },
+    { ...deps, ...(papers ? { papers } : {}) },
+    tasks,
+  )
+  await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull(), 9_000)
+}
+const laid = () =>
+  store
+    .getState()
+    .project!.tracks.flatMap((t) => (t.kind === 'overlay' ? t.clips : []))
+    .filter((c) => 'assetId' in c && c.assetId?.startsWith('paper-'))
+
+it('makes the reel of paper when the host has made some', async () => {
+  const papers = vi.fn<NonNullable<AutoEditDeps['papers']>>(async () => paper())
+  await edited(papers)
+  expect(papers.mock.calls[0]![0].toSorted()).toEqual(every.map((a) => a.id))
+  expect(choices().ideaId).toBe('collage')
+  expect(laid().length).toBeGreaterThan(5)
+})
+
+it('does without when there is none, or it never comes', async () => {
+  await edited(async () => Promise.reject(new Error('no host')))
+  expect(choices().ideaId).not.toBe('collage')
+  open(every)
+  await edited(() => new Promise(() => undefined), 'something nice')
+  expect(laid()).toEqual([])
+}, 20_000)

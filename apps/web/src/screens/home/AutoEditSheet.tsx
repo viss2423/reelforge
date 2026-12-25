@@ -5,7 +5,7 @@
  * song's beat to work on. Opened with `?autoedit=1&topic=…&vibe=…` from the trends screen,
  * which also hands over the song that was tapped.
  */
-import { isSoundKit, type Asset, type MusicMood } from '@reelforge/core'
+import { isMade, type Asset, type MusicMood } from '@reelforge/core'
 import { ChevronDown, FolderOpen, Music, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -523,7 +523,7 @@ function SavedAudio({ onPick }: { onPick: (asset: Asset) => void }) {
 
 function SavedAudioPicker({ onPick }: { onPick: (asset: Asset) => void }) {
   const assets = useAssets((list) =>
-    list.filter((a) => a.kind === 'audio' && !isSoundKit(a) && (a.duration ?? 0) > 0),
+    list.filter((a) => a.kind === 'audio' && !isMade(a) && (a.duration ?? 0) > 0),
   )
   if (assets.isPending)
     return (

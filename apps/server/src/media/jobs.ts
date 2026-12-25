@@ -3,9 +3,10 @@
  * state field and emits an `asset` event so every connected device sees progress live.
  */
 import { mkdir } from 'node:fs/promises'
-import { needsFilm, needsRead, type Asset, type AssetSubject } from '@reelforge/core'
+import { canCutOut, needsFilm, needsRead, type Asset, type AssetSubject } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
+import { cutsAnything } from '../ai/matte/models.ts'
 import type { RgbFrame } from '../ai/reframe/frames.ts'
 import { findHead, pictureModel, readPicture } from '../ai/pictureRead.ts'
 import { inferScene, sceneModel } from '../ai/sceneHint.ts'
@@ -211,6 +212,17 @@ const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
   }
 }
 
+/**
+ * Has the subject of a new photo cut out before an edit asks for it, after everything that is
+ * waited for. Only with the model that can cut out anything; the one for people spoils pets.
+ */
+const cutOutAhead = (ctx: JobContext, assetId: string): void => {
+  const asset = ctx.store.getAsset(assetId)
+  if (ctx.signal.aborted || !asset || asset.matte || !canCutOut(asset.subject)) return
+  if (!cutsAnything(ctx.paths)) return
+  ctx.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 70 })
+}
+
 const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
   kind: 'thumbnails',
   resource: 'cpu',
@@ -240,7 +252,10 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
         },
       }),
     )
-    if (asset.kind === 'image') await analysePhoto(ctx, asset)
+    if (asset.kind === 'image' && !asset.paper) {
+      await analysePhoto(ctx, asset)
+      cutOutAhead(ctx, asset.id)
+    }
     await videoScene
     return layout
   },
@@ -266,7 +281,7 @@ export const backfillSubjects = (
   let n = 0
   for (const a of assets) {
     const done = a.subject && (!labels || a.subject.labels)
-    if (a.kind === 'audio' || a.thumbnails !== 'ready') continue
+    if (a.kind === 'audio' || a.paper || a.thumbnails !== 'ready') continue
     const sceneOnly = a.kind === 'video' || !!done
     if (sceneOnly && (!scenes || a.sceneHint) && (!pictures || !needsRead(a, true))) continue
     enqueue(
