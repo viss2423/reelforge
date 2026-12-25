@@ -22,6 +22,7 @@ import { usePacks, useSystem } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { cutOutSubjects } from './cutouts.ts'
 import { sleep } from '@/lib/backoff.ts'
+import { isLeaving } from '@/lib/leaving.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import {
   lostClips,
@@ -47,6 +48,7 @@ import {
   type AutoEditResult,
   type AutoEditMusicOptions,
   type TargetSeconds,
+  isEdited,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
 import { activeConcept, nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
@@ -403,12 +405,6 @@ const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
  * app, a call) is made when it is opened again. A person's Cancel ends it for good.
  */
 const MAX_TRIES = 3
-/** The page is being taken away: requests fail then because of it, which ends no edit. */
-let leaving = false
-if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => (leaving = true))
-  window.addEventListener('pageshow', () => (leaving = false))
-}
 /** Runs `then` when the host has the reel as it is now (never, when it is left before that). */
 const onceSaved = (store: FlowContext['store'], id: string, then: () => void): void => {
   const look = (): boolean => {
@@ -442,7 +438,7 @@ const owedWhile = async <T>(ctx: FlowContext, o: object, run: () => Promise<T>):
     onceSaved(ctx.store, id, settle)
     return out
   } catch (err) {
-    if (ctx.signal.aborted || (!leaving && ctx.store.getState().project?.id === id)) settle()
+    if (ctx.signal.aborted || (!isLeaving() && ctx.store.getState().project?.id === id)) settle()
     throw err
   }
 }
@@ -535,12 +531,6 @@ export const pendingAutoEdit = (projectId: string): PendingAutoEdit | undefined 
 const isEditing = (projectId: string): boolean => {
   const t = aiTasks.store.getState().tasks.autoedit
   return t?.status === 'running' && t.projectId === projectId
-}
-
-/** Every shot as Auto edit left it. */
-const isEdited = (p: Project | null): boolean => {
-  const clips = p ? mainMediaClips(p) : []
-  return clips.length > 0 && clips.every((c) => c.origin?.by === 'autoedit')
 }
 
 /** True once every timeline upload of the project is placed (or failed) and clips exist. */

@@ -48,6 +48,7 @@ import {
 } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import { sleep } from '@/lib/backoff.ts'
+import { untilStays } from '@/lib/leaving.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { isVideo, mainMediaClips } from '../../model/draft.ts'
 import {
@@ -1181,6 +1182,12 @@ export const changedMeanwhile = (was: Project, now: Project): Meanwhile => {
   return untouched && !copied && after.length ? 'other clips' : 'reworked'
 }
 
+/** Every shot as Auto edit left it. */
+export const isEdited = (p: Project | null): boolean => {
+  const clips = p ? mainMediaClips(p) : []
+  return clips.length > 0 && clips.every((c) => c.origin?.by === 'autoedit')
+}
+
 /** How often a reel that keeps changing is planned anew. */
 const MAX_PLANS = 3
 
@@ -1198,10 +1205,15 @@ export const autoEdit = async (
     const planned = projectOf(ctx.store)
     const result = await planAutoEdit(ctx, o, deps)
     const first = result.variants[0]
+    // Made of requests that were broken off: nothing to keep.
+    if (await untilStays(ctx.signal)) continue
     if (!first) throw new OpError('no_moments', 'No usable moments were found')
     const stats = ensureSameProject(ctx, projectId, () => {
-      const change = changedMeanwhile(planned, projectOf(ctx.store))
-      if (change === 'other clips' && plans < MAX_PLANS) return undefined
+      const now = projectOf(ctx.store)
+      const change = changedMeanwhile(planned, now)
+      // The same edit, from the page this reel was left on: not the creator's work.
+      const ours = change === 'reworked' && !isEdited(planned) && isEdited(now)
+      if ((change === 'other clips' || ours) && plans < MAX_PLANS) return undefined
       if (change === 'other clips' || change === 'reworked')
         throw new OpError(
           'timeline_changed',
