@@ -15,8 +15,8 @@ import type {
   TransitionPreset,
 } from '@reelforge/core'
 import { BUILTIN_ANIMATIONS } from '@reelforge/core'
-import type { Packs } from '@/api/schemas.ts'
-import { presetName } from '@/lib/presetName.ts'
+import type { Packs } from '../../../api/schemas.ts'
+import { presetName } from '../../../lib/presetName.ts'
 
 export interface CatalogItem<T> {
   /** `<packId>/<itemId>` */

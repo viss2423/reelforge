@@ -5,7 +5,6 @@
  * endpoint (older host, feature off) the HTTP implementations degrade to "nothing found".
  */
 import { CONCEPT_IDS, type Asset, type ConceptId, type Us } from '@reelforge/core'
-import { api, ApiError } from '@/api/index.ts'
 
 export interface MusicTrack {
   id: string
@@ -255,18 +254,38 @@ export const parseTrends = (data: unknown): Trends | undefined => {
 }
 
 /** 404/501 → the host does not offer the feature. */
-const missing = (err: unknown): boolean =>
-  err instanceof ApiError && (err.status === 404 || err.status === 501)
+const missing = (err: unknown): boolean => isObj(err) && (err.status === 404 || err.status === 501)
+
+/** The slice of the API client these ports use; on the host its own routes, without a network. */
+export type Request = <T>(
+  method: 'GET' | 'POST',
+  path: string,
+  init?: { body?: unknown; signal?: AbortSignal },
+) => Promise<T>
+
+/** Where the songs and ideas of the last reels are kept: on the device, or by the host. */
+export interface Memory {
+  get(key: string): unknown
+  set(key: string, value: unknown): void
+}
+// (Throws in private windows: then songs and ideas may repeat.)
+let memory: Memory = {
+  get: (key) => JSON.parse(localStorage.getItem(key) ?? '[]'),
+  set: (key, value) => localStorage.setItem(key, JSON.stringify(value)),
+}
+export const rememberIn = (m: Memory): void => {
+  memory = m
+}
 
 /**
  * Songs picked lately on this device, newest first. The next reel gets another one: without
  * this, the best match of a mood would be on every reel.
  */
-const RECENT_KEY = 'rf.recentSongs'
+export const RECENT_KEY = 'rf.recentSongs'
 const RECENT_MAX = 12
 export const recentSongs = (): string[] => {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    const v = memory.get(RECENT_KEY)
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
   } catch {
     return []
@@ -275,7 +294,7 @@ export const recentSongs = (): string[] => {
 const rememberSong = (id: string): void => {
   try {
     const next = [id, ...recentSongs().filter((x) => x !== id)].slice(0, RECENT_MAX)
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+    memory.set(RECENT_KEY, next)
   } catch {
     // Private windows: songs may repeat.
   }
@@ -285,11 +304,11 @@ const rememberSong = (id: string): void => {
  * The ideas of the last reels on this device, newest first and one for each reel, so that the
  * next one does not look like them. The idea a reel ends up with counts, not all it tried.
  */
-const IDEAS_KEY = 'rf.recentIdeas'
+export const IDEAS_KEY = 'rf.recentIdeas'
 const IDEAS_MAX = 3
 const ideasOfReels = (): [reel: string, idea: string][] => {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '[]')
+    const v = memory.get(IDEAS_KEY)
     return Array.isArray(v)
       ? v.filter(
           (x): x is [string, string] =>
@@ -308,19 +327,19 @@ export const ideaOf = (reel: string): string | undefined =>
 export const rememberIdea = (reel: string, idea: string): void => {
   try {
     const next = [[reel, idea], ...ideasOfReels().filter(([r]) => r !== reel)].slice(0, IDEAS_MAX)
-    localStorage.setItem(IDEAS_KEY, JSON.stringify(next))
+    memory.set(IDEAS_KEY, next)
   } catch {
     // Private windows: ideas may repeat.
   }
 }
 
-export const httpMusic: MusicPort = {
+export const musicOver = (request: Request): MusicPort => ({
   async suggest(req, signal) {
     const asked = req.exclude ?? []
     const avoid = recentSongs().filter((id) => !asked.includes(id))
     const ask = async (body: MusicSuggestRequest) =>
       parseTracks(
-        await api.request('POST', '/api/music/suggest', { body, ...(signal ? { signal } : {}) }),
+        await request('POST', '/api/music/suggest', { body, ...(signal ? { signal } : {}) }),
       )
     try {
       const fresh = await ask({ ...req, avoid })
@@ -332,7 +351,7 @@ export const httpMusic: MusicPort = {
     }
   },
   async import(track, signal, length) {
-    const data = await api.request<unknown>('POST', '/api/music/import', {
+    const data = await request<unknown>('POST', '/api/music/import', {
       body: { trackId: track.id, ...(length ? { length: Math.round(length) } : {}) },
       ...(signal ? { signal } : {}),
     })
@@ -356,15 +375,15 @@ export const httpMusic: MusicPort = {
       ...(start !== undefined && end !== undefined ? { section: { start, end } } : {}),
     }
   },
-}
+})
 
-export const httpTrends: TrendsPort = {
+export const trendsOver = (request: Request): TrendsPort => ({
   async get(signal) {
     try {
-      return parseTrends(await api.request('GET', '/api/trends', signal ? { signal } : {}))
+      return parseTrends(await request('GET', '/api/trends', signal ? { signal } : {}))
     } catch (err) {
       if (missing(err)) return undefined
       throw err
     }
   },
-}
+})

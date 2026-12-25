@@ -46,10 +46,10 @@ import {
   type ReelRead,
   type TrendRecipe,
 } from '@reelforge/core'
-import type { Packs } from '@/api/schemas.ts'
-import { sleep } from '@/lib/backoff.ts'
-import { untilStays } from '@/lib/leaving.ts'
-import type { EditorStoreApi } from '@/state/editorStore.ts'
+import type { Packs } from '../../../../api/schemas.ts'
+import { sleep } from '../../../../lib/backoff.ts'
+import { untilStays } from '../../../../lib/leaving.ts'
+import type { EditorStoreApi } from '../../../../state/editorStore.ts'
 import { isVideo, mainMediaClips } from '../../model/draft.ts'
 import {
   analyze,
