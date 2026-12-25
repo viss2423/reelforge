@@ -19,7 +19,9 @@ const pack = PackManifest.parse(
 )
 const reveal = pack.templates.find((t) => t.id === 'reveal-carousel')!
 const beats = Array.from({ length: 60 }, (_, i) => (i + 1) * 500_000)
-const photos = (count: number) => Array.from({ length: count }, () => asset({ kind: 'image' }))
+/** Photos that fill the canvas: the moves here are the template's (others: reel/whole.ts). */
+const photos = (count: number) =>
+  Array.from({ length: count }, () => asset({ kind: 'image', width: 1200, height: 1800 }))
 
 const run = (media: Asset[], extra: Partial<AutoEditPlan> = {}) => {
   const p = project()
@@ -145,7 +147,7 @@ describe('Template timing on Auto edit', () => {
     })
     const transform = layout[0]!.clip.transform
     const subjectX = transform.scale.keyframes.map(
-      (k, i) => transform.x.keyframes[i]!.value + (((0.7 - 0.5) * 1920 * 1920) / 1080) * k.value,
+      (k, i) => transform.x.keyframes[i]!.value + (0.7 - 0.5) * 1280 * k.value,
     )
     expect(Math.abs(subjectX[0]! - subjectX[1]!)).toBeLessThan(1)
     expect(layout[1]!.clip.transform.scale.keyframes.map((k) => k.value)).toEqual([1, 1])

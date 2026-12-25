@@ -113,7 +113,10 @@ interface Key {
 /** How fast a camera may go along a photo and still show it (canvas px per second). */
 const TRAVEL_MOST = 1050
 const canTravel = (s: Shot, long: Us): boolean =>
-  s.w / s.h > 1.05 && ((s.w - W) / long) * SEC <= TRAVEL_MOST
+  s.w / s.h > 1.05 &&
+  // What fills most of it is only an ear or a sleeve on the way.
+  (s.subject?.w ?? 0) < 0.5 &&
+  ((s.w - W) / long) * SEC <= TRAVEL_MOST
 
 /** The beat nearest to `at`, no further from it than `off`; else `at`. */
 const near = (beats: readonly Us[], at: Us, off: Us): Us =>
@@ -150,8 +153,6 @@ const roomBeside = (s: Shot, n: number): { y: number; row: Row } | undefined => 
 interface Beside extends Row {
   from: Us
   to: Us
-  /** Slides in from there. */
-  side?: 'left' | 'right'
 }
 
 /** One view of the photo from `from` to `to`; the first key says where it begins. */
@@ -167,7 +168,6 @@ const viewOf = (
   // One that loses next to nothing by it fills the canvas: no bars for the sake of a few pixels.
   const all = lostBy(s) <= LOSS ? { x: W / 2, y: H / 2, s: 1 } : wholePose(s)
   const later = { ...all, s: all.s * (1 + Math.min(0.07, (0.03 * long) / SEC)) }
-  const sides = ['left', 'right'] as const
   switch (view) {
     case 'beside': {
       const room = roomBeside(s, n)
@@ -182,17 +182,14 @@ const viewOf = (
         ],
         beside: [
           { ...row, from, to },
-          // On the beat it gives way to another part of the photo.
+          // On the beat it comes closer once more.
           ...(long > 1.5 * SEC
             ? [
                 {
                   ...row,
-                  fx: s.fx > 0.5 ? 0.25 : 0.75,
-                  fy: 0.55,
-                  zoom: 1.9,
+                  zoom: 2.5,
                   from: second,
                   to,
-                  side: sides[n % 2]!,
                 },
               ]
             : []),
@@ -202,8 +199,8 @@ const viewOf = (
     case 'rest':
       return {
         keys: [
-          { t: from, pose: all },
-          { t: to, pose: later },
+          { t: from, pose: n % 2 ? later : all },
+          { t: to, pose: n % 2 ? all : later },
         ],
         beside: [],
       }
@@ -525,7 +522,6 @@ const putBeside = (p: Project, s: Shot, beside: readonly Beside[], run: WholeRun
     if (to - from < 200_000) continue
     const c = layerOf(s.clip, RUNS.detail, run.origin, from, to - from)
     windowOn(c, s, filling({ ...s, fx: b.fx, fy: b.fy }, b.rect, b.zoom), b.rect)
-    if (b.side) arrive(c, b.side, 1, 300_000)
     layOnTop(p, c)
   }
 }
