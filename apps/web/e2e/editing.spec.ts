@@ -114,18 +114,18 @@ const mockApi = async (page: Page, project: Project, perf = false): Promise<Mock
 
 test.use({ serviceWorkers: 'block' })
 
-for (const [label, missingPoster, missingOriginal, heif] of [
-  ['large mobile photo preview uses the poster', false, false],
+for (const [label, missingPhoto, missingOriginal, heif] of [
+  ['a large photo is shown from the host copy, not its thumbnail', false, false],
   ['large mobile photo preview falls back to the original', true, false],
   ['large mobile photo preview reports a failed photo load', true, true],
   [
-    'small HEIC photo preview uses the poster',
+    'a small HEIC photo is shown from the host copy',
     false,
     true,
     { name: 'camera.HEIC', mime: 'application/octet-stream' },
   ],
   [
-    'HEIF photo preview uses the poster without a file extension',
+    'an HEIF photo without a file extension is shown from the host copy',
     false,
     true,
     { name: 'still', mime: 'image/heif' },
@@ -166,15 +166,15 @@ for (const [label, missingPoster, missingOriginal, heif] of [
       route.fulfill({ json: route.request().url().endsWith('/a1') ? photo : [photo] }),
     )
     let originals = 0
-    await page.route(/\/api\/assets\/a1\/(original|poster\.jpg)$/, (route) => {
+    await page.route(/\/api\/assets\/a1\/(original|photo\?side=\d+)$/, (route) => {
       const original = route.request().url().endsWith('/original')
       if (original) originals++
       if (original && missingOriginal) return route.fulfill({ status: 404 })
-      if (!original && missingPoster) return route.fulfill({ status: 404 })
+      if (!original && missingPhoto) return route.fulfill({ status: 404 })
       return route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64') })
     })
     await page.goto(`/p/${PROJECT_ID}`)
-    if (missingOriginal && missingPoster) {
+    if (missingOriginal && missingPhoto) {
       await expect(page.getByText('Picture unavailable')).toBeVisible()
       await page.getByTestId('play-toggle').click()
       await expect(page.getByTestId('play-toggle')).toHaveAccessibleName('Play')
@@ -205,7 +205,7 @@ for (const [label, missingPoster, missingOriginal, heif] of [
           .toBeGreaterThan(0.6)
       }
     }
-    expect(originals).toBe(missingPoster ? 1 : 0)
+    expect(originals).toBe(missingPhoto ? 1 : 0)
   })
 }
 

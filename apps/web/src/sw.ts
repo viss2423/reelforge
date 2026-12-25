@@ -10,6 +10,7 @@
  * - Preview proxies (`/api/assets/:id/proxy`, small and immutable) are kept in a capped LRU
  *   cache filled by one background download per file (lib/proxyCache.ts), so reopening a
  *   project on mobile data — or offline — costs no proxy bytes.
+ * - Photos as the preview shows them (`/api/assets/:id/photo`, some 300 KB) → cache-first.
  * - Everything else under `/api/*` (JSON, originals, exports, WebSocket) is NEVER cached:
  *   it is live editing state or multi-GB media that would blow the storage quota.
  *
@@ -60,6 +61,18 @@ registerRoute(
   new CacheFirst({
     cacheName: 'rf-pack-files',
     plugins: [new ExpirationPlugin({ maxEntries: 600, purgeOnQuotaError: true })],
+  }),
+)
+
+const PHOTO_CACHE = 'rf-photos'
+registerRoute(
+  ({ url, request }) =>
+    url.origin === self.location.origin &&
+    request.method === 'GET' &&
+    /^\/api\/assets\/[^/]+\/photo$/.test(url.pathname),
+  new CacheFirst({
+    cacheName: PHOTO_CACHE,
+    plugins: [new ExpirationPlugin({ maxEntries: 300, purgeOnQuotaError: true })],
   }),
 )
 
@@ -132,7 +145,7 @@ self.addEventListener('message', (event) => {
   // The device was unpaired.
   if (type === 'FORGET') {
     proxies.stop()
-    event.waitUntil(caches.delete(PROXY_CACHE))
+    event.waitUntil(Promise.all([caches.delete(PROXY_CACHE), caches.delete(PHOTO_CACHE)]))
   }
 })
 

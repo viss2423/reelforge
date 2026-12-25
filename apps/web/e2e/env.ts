@@ -32,6 +32,8 @@ export const FLOW_MEDIA = {
   music: path.join(E2E_FIXTURES, 'flow-music.m4a'),
   /** A whole song: 4 minutes of MP3, 90 MB when decoded. */
   song: path.join(E2E_FIXTURES, 'flow-song.mp3'),
+  /** 12 megapixels in Display P3 as phones take them: fine lines above, one skin tone below. */
+  photo: path.join(E2E_FIXTURES, 'flow-photo.jpg'),
 } as const
 /** Seconds of each picture clip in FLOW_MEDIA. */
 export const FLOW_CLIP_SECONDS = 4

@@ -285,7 +285,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   if (!('assetId' in next)) throw new Error('Expected a second photo')
   let releasePhoto!: () => void
   const gate = new Promise<void>((resolve) => (releasePhoto = resolve))
-  await page.route(`**/api/assets/${next.assetId}/original*`, async (route) => {
+  await page.route(new RegExp(`/api/assets/${next.assetId}/(original|photo)`), async (route) => {
     await gate
     await route.continue()
   })

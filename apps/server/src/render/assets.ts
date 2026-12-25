@@ -11,6 +11,7 @@ import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Asset, CompileAsset, Project } from '@reelforge/core'
 import type { DataPaths, Store } from '../contracts.ts'
+import { photoFile } from '../media/photo.ts'
 import { assetDir, assetFile } from '../paths.ts'
 
 /** Ids of every asset referenced by the project's clips. */
@@ -115,7 +116,7 @@ export class MissingAssetError extends Error {
 /** Resolve every referenced asset to a compiler asset (path + colour info), in parallel. */
 export async function collectAssets(
   p: Project,
-  o: { store: Store; paths: DataPaths; ffprobe: string; signal?: AbortSignal },
+  o: { store: Store; paths: DataPaths; ffprobe: string; ffmpeg: string; signal?: AbortSignal },
 ): Promise<Record<string, CompileAsset>> {
   const entries = await Promise.all(
     [...projectAssetIds(p)].map(async (id): Promise<[string, CompileAsset]> => {
@@ -128,7 +129,7 @@ export async function collectAssets(
         throw new MissingAssetError(id, `original is missing (${file})`)
       }
       const color = await colorOf(asset, file, o)
-      return [id, { ...asset, ...color, path: file }]
+      return [id, { ...asset, ...color, path: await photoFile(o, asset) }]
     }),
   )
   return Object.fromEntries(entries)

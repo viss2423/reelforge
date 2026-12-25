@@ -9,6 +9,7 @@ import { matteProxyFile } from '../../ai/matte/index.ts'
 import { cutsAnything } from '../../ai/matte/models.ts'
 import { findDuplicate } from '../../media/fingerprint.ts'
 import { piecesOf, sheets } from '../../media/paper/index.ts'
+import { PHOTO_SIDES, photoFile } from '../../media/photo.ts'
 import { assetDir, assetFile, type AssetVariant } from '../../paths.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -27,6 +28,9 @@ const CreateUpload = z.object({
     .optional(),
   /** Preferred chunk size (slow links ask for smaller chunks); clamped by the host. */
   chunkSize: z.number().int().positive().optional(),
+})
+const PhotoQuery = z.object({
+  side: z.coerce.number().pipe(z.literal(PHOTO_SIDES)).optional(),
 })
 const DeleteQuery = z.object({ force: z.enum(['0', '1', 'true', 'false']).optional() })
 
@@ -207,6 +211,17 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     }
   app.get('/api/assets/:id/original', stream('original'))
   app.get('/api/assets/:id/proxy', stream('proxy'))
+  // A photo in its true colours, no larger than the preview needs it.
+  app.get('/api/assets/:id/photo', async (req, reply) => {
+    const asset = getAsset(parse(IdParams, req.params).id)
+    const { side } = parse(PhotoQuery, req.query)
+    const file = await photoFile({ paths, ffmpeg: deps.tools.ffmpeg }, asset, side)
+    const original = file === assetFile(paths, asset, 'original')
+    return sendFile(req, reply, file, {
+      cache: 'immutable',
+      ...(original ? { type: asset.mime || 'application/octet-stream' } : {}),
+    })
+  })
   // Preview mask of the AI matte (H.264 for videos, PNG for stills). Clients add `?v=<matte
   // version>` so the immutable cache never serves a rebuilt matte stale.
   app.get('/api/assets/:id/matte', async (req, reply) => {
