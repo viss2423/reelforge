@@ -71,7 +71,12 @@ export interface HistoryEntry {
   inversePatches: Patch[]
   coalesce?: string | undefined
   at: number
+  /** Adopted, on this version of the host's. */
+  revision?: number
 }
+
+/** The step that brings back what could not be merged with the host's version. */
+export const YOUR_VERSION = 'Your version'
 
 export type ChangeSource = 'dispatch' | 'transaction' | 'undo' | 'redo'
 
@@ -159,7 +164,8 @@ export interface EditorActions {
   clearHistory(): void
   /**
    * The project came from the host with one more step done to it: `before` is what Undo goes
-   * back to. Nothing changes and nothing is saved.
+   * back to. Nothing changes and nothing is saved. (On a version that Undo already takes back
+   * to the creator's own, that stays the last step.)
    */
   adopt(label: string, before: Project): boolean
   /** Subscribe to committed project changes (autosave). Returns unsubscribe. */
@@ -480,7 +486,11 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
           inversePatches.push(put(was![key]))
         }
         if (!patches.length) return false
-        past.push({ label, patches, inversePatches, at: now() })
+        const { revision } = project
+        const top = past.at(-1)
+        if (label !== YOUR_VERSION && top?.label === YOUR_VERSION && top.revision === revision)
+          return true
+        past.push({ label, patches, inversePatches, at: now(), revision })
         future = []
         set({ history: flags() })
         return true
