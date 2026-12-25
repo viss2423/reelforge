@@ -156,6 +156,72 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     expect((await lib.search(q)).tracks).toHaveLength(4)
   })
 
+  it('leaves the network alone when the lists on the host have enough', async () => {
+    const list = (n: number) =>
+      Object.assign(
+        new FakeSource(
+          'own',
+          Array.from({ length: n }, (_, i) => sourceTrack({ id: `own:${i}` })),
+        ),
+        { searchTtlMs: 0, deeper: async () => [sourceTrack({ id: 'own:deep' })] },
+      )
+    const far = new FakeSource('far', [sourceTrack({ id: 'far:1' })])
+    const search = (own: FakeSource, only?: string) =>
+      new MusicLibrary({
+        dir: path.join(tmp.dir, `far-${own.tracks.length}`),
+        ffmpeg: FFMPEG_BIN,
+        sources: [own, far],
+      }).search(q, only ? { only } : {})
+    expect((await search(list(8))).tracks).toHaveLength(8)
+    expect(far.calls).toHaveLength(0)
+    expect((await search(list(1))).tracks.map((t) => t.id)).toEqual(['own:0', 'far:1', 'own:deep'])
+    // Asked for by name, it answers.
+    expect((await search(list(8), 'far')).tracks.map((t) => t.id)).toEqual(['far:1'])
+  })
+
+  it('does not offer a song again that its server no longer has', async () => {
+    const lib = new MusicLibrary({
+      dir: path.join(tmp.dir, 'gone'),
+      ffmpeg: FFMPEG_BIN,
+      sources: [new FakeSource('fake', [sourceTrack({ id: 'fake:1' }), sourceTrack({ id: 'fake:2', title: 'B' })])], // prettier-ignore
+      fetch: scriptedFetch({}).fetch,
+    })
+    await lib.search(q)
+    await expect(lib.ensureAudio('fake:1')).rejects.toThrow(/404/)
+    expect((await lib.search(q)).tracks.map((t) => t.id)).toEqual(['fake:2'])
+  })
+
+  it('fetches at most two songs at a time from a public server', async () => {
+    let now = 0
+    let most = 0
+    const lib = new MusicLibrary({
+      dir: path.join(tmp.dir, 'places'),
+      ffmpeg: FFMPEG_BIN,
+      sources: [
+        new FakeSource(
+          'fake',
+          [1, 2, 3, 4, 5].map((i) =>
+            sourceTrack({
+              id: `fake:${i}`,
+              title: `S${i}`,
+              audioUrl: `https://upload.wikimedia.org/${i}.ogg`,
+            }),
+          ),
+        ),
+      ],
+      fetch: (async () => {
+        most = Math.max(most, ++now)
+        await new Promise((r) => setTimeout(r, 15))
+        now--
+        return new Response(new Uint8Array([1]), { headers: { 'content-type': 'application/ogg' } })
+      }) as typeof fetch,
+    })
+    await lib.search(q)
+    const files = await Promise.all([1, 2, 3, 4, 5].map((i) => lib.ensureAudio(`fake:${i}`)))
+    expect(most).toBe(2)
+    expect(files.every((f) => f.endsWith('.ogg'))).toBe(true)
+  })
+
   it('returns working providers when another search reaches its deadline', async () => {
     const quick = new FakeSource('quick', [sourceTrack({ id: 'quick:1' })])
     const slow = {

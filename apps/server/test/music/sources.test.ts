@@ -10,7 +10,8 @@ import {
   RateGate,
   SourceUnavailableError,
 } from '../../src/music/net.ts'
-import { AudiusSource, creditsAnother, mapAudius } from '../../src/music/sources/audius.ts'
+import { AudiusSource, mapAudius } from '../../src/music/sources/audius.ts'
+import { creditsAnother } from '../../src/music/sources/screen.ts'
 import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
 import { IncompetechSource, mapIncompetech } from '../../src/music/sources/incompetech.ts'
 import { JamendoSource } from '../../src/music/sources/jamendo.ts'
