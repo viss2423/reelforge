@@ -177,6 +177,11 @@ export interface AutoEditPlan {
   /** Look applied to every clip. */
   filter?: FilterRef
   /**
+   * Whether the style may change the colours of the clips: only when the creator asked for a look.
+   * Without it photos and videos stay as they were taken.
+   */
+  look?: boolean
+  /**
    * Legacy: transition into every `every`-th clip after the hook (default every clip).
    * With `creative`, only its type is used, as the style's preferred transition.
    */
@@ -304,15 +309,26 @@ export function musicSyncOptions(
 const NEUTRAL: Adjustments = Adjustments.parse({})
 
 /** Neutral, or exactly the grade an earlier Auto edit gave it, which a re-run replaces. */
-const isAutoGrade = (a: Adjustments, given?: Partial<Adjustments>): boolean => {
+const isAutoGrade = (
+  a: Adjustments,
+  given?: Partial<Adjustments>,
+  neutralOnly = false,
+): boolean => {
   const same = (g: Partial<Adjustments>): boolean =>
     (Object.keys(NEUTRAL) as Array<keyof Adjustments>).every(
       (k) => (a[k] ?? 0) === (g[k] ?? NEUTRAL[k]),
     )
+  if (neutralOnly) return same({})
   return (
     same({}) || (!!given && same(given)) || Object.values(EDIT_STYLES).some((s) => same(s.grade))
   )
 }
+
+/** Colours an Auto edit of before gave the clip unasked: it graded and filtered in one go. */
+const isAutoLook = (c: MediaClip): boolean =>
+  c.origin?.by === 'autoedit' &&
+  isAutoGrade(c.adjustments, c.autoGrade) &&
+  !isAutoGrade(c.adjustments, undefined, true)
 
 /** The style's grade with the shot's own on top, inside the sliders' range. */
 const gradeOf = (style: EditStyle, own: Partial<Adjustments> = {}): Adjustments => {
@@ -332,7 +348,7 @@ const carryOver = (from: MediaClip, to: MediaClip, asset: Asset): void => {
   to.effects = []
   to.blendMode = from.blendMode
   if (from.chromaKey) to.chromaKey = clone(from.chromaKey)
-  if (from.filter) to.filter = clone(from.filter)
+  if (from.filter && !isAutoLook(from)) to.filter = clone(from.filter)
   // Keyframed transforms (e.g. a reframe path) are tied to the old source window.
   const t = from.transform
   const animated = [t.x, t.y, t.scale, t.rotation, t.opacity].some((a) => a.keyframes.length > 0)
@@ -455,7 +471,7 @@ export function assembleAutoEdit(
   const mediaMain = (): MediaClip[] =>
     main.clips.filter((c): c is MediaClip => c.type === 'video' || c.type === 'image')
   const grade =
-    plan.filter ??
+    (plan.look ? plan.filter : undefined) ??
     (creative && style?.id !== 'natural' ? mediaMain().find((c) => c.filter)?.filter : undefined)
   mediaMain().forEach((c, i) => {
     // A cut-only edit is still an edit. Persist the assembly origin across reopen.
@@ -465,8 +481,8 @@ export function assembleAutoEdit(
     // The style's light grade, unless the user graded the clip themselves.
     if (style && isAutoGrade(c.adjustments, c.autoGrade)) {
       const own = momentOf.get(c)?.direction?.grade
-      c.adjustments = gradeOf(style, own)
-      if (own) c.autoGrade = clone(c.adjustments)
+      c.adjustments = plan.look ? gradeOf(style, own) : clone(NEUTRAL)
+      if (own && plan.look) c.autoGrade = clone(c.adjustments)
       else delete c.autoGrade
     }
     delete c.transitionIn

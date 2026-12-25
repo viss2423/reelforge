@@ -1,0 +1,193 @@
+/** Photos keep their colours and their detail, with real FFmpeg on made-up pictures. */
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { newId, type Asset } from '@reelforge/core'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { DataPaths } from '../../src/contracts.ts'
+import { run } from '../../src/media/ffmpeg.ts'
+import { photoFile } from '../../src/media/photo.ts'
+import { probeFile, writeMediaInfo } from '../../src/media/probe.ts'
+import { assetDir, assetFile } from '../../src/paths.ts'
+import { realToolchain, tempDir } from '../helpers.ts'
+
+const tools = await realToolchain()
+
+/** A warm skin-like tone, and what a Display P3 file with these numbers means in sRGB. */
+const TONE = [208, 128, 96] as const
+const COLOUR = '0xD08060'
+const P3_IN_SRGB = (() => {
+  const line = (v: number) =>
+    v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4
+  const curve = (v: number) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)
+  const [r, g, b] = TONE.map(line) as [number, number, number]
+  return [
+    1.2249 * r - 0.2247 * g,
+    -0.042 * r + 1.0419 * g,
+    -0.0196 * r - 0.0786 * g + 1.0979 * b,
+  ].map(curve)
+})()
+
+describe.skipIf(!tools)('photos (FFmpeg)', () => {
+  const t = tools!
+  let root: string
+  let cleanup: () => Promise<void>
+  let paths: DataPaths
+
+  beforeAll(async () => {
+    ;({ dir: root, cleanup } = await tempDir('rf-photo-'))
+    paths = { root, media: path.join(root, 'media') } as DataPaths
+  })
+  afterAll(() => cleanup())
+
+  const still = async (
+    size: string,
+    o: { p3?: boolean; out: string; source?: string },
+  ): Promise<void> => {
+    const profile = [
+      'format=gbrp',
+      'setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=gbr:range=pc',
+      'iccgen=color_primaries=smpte432:color_trc=iec61966-2-1',
+    ]
+    const jpg = o.out.endsWith('.jpg')
+    const vf = [
+      ...(o.p3 ? profile : []),
+      ...(jpg ? ['scale=out_color_matrix=bt601:out_range=pc', 'format=yuvj444p'] : []),
+    ]
+    const source = o.source ?? `color=c=${COLOUR}:s=${size},format=gbrp`
+    await run(t.ffmpeg, [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      source,
+      '-frames:v',
+      '1',
+      ...(vf.length ? ['-vf', vf.join(',')] : []),
+      ...(jpg ? ['-q:v', '1'] : []),
+      '-update',
+      '1',
+      o.out,
+    ])
+  }
+
+  /** Puts a file into the library the way an upload does. */
+  const added = async (file: string, mime: string): Promise<Asset> => {
+    const id = newId('a_')
+    const asset = { id, kind: 'image', name: path.basename(file), mime } as Asset
+    await mkdir(assetDir(paths, id), { recursive: true })
+    await copyFile(file, assetFile(paths, asset, 'original'))
+    const info = await probeFile(t.ffprobe, assetFile(paths, asset, 'original'), { mime })
+    await writeMediaInfo(paths, id, info)
+    return { ...asset, width: info.width!, height: info.height! }
+  }
+
+  const pixels = async (file: string, vf: string, fmt = 'rgb24'): Promise<number[]> => {
+    const out = ['-frames:v', '1', '-vf', vf, '-pix_fmt', fmt, '-f', 'rawvideo', '-']
+    const { stdout } = await run(t.ffmpeg, ['-v', 'error', '-i', file, ...out], {
+      captureStdout: true,
+    })
+    return [...stdout]
+  }
+  const sizeOf = async (file: string): Promise<[number, number]> => {
+    const i = await probeFile(t.ffprobe, file, { mime: 'image/jpeg' })
+    return [i.width!, i.height!]
+  }
+  const deps = () => ({ paths, ffmpeg: t.ffmpeg })
+  const near = (got: number[], want: number[], by = 5): void =>
+    want.forEach((w, i) =>
+      expect(Math.abs(got[i]! - w), `${got.join()} for ${want.join()}`).toBeLessThan(by),
+    )
+
+  it('tells the two apart', () => {
+    expect(P3_IN_SRGB[0]! - TONE[0]).toBeGreaterThan(8)
+  })
+
+  it('gives a Display P3 photo the colours it was taken in', async () => {
+    const f = path.join(root, 'p3.jpg')
+    await still('800x600', { p3: true, out: f })
+    const a = await added(f, 'image/jpeg')
+    const before = await readFile(assetFile(paths, a, 'original'))
+    for (const side of [3240, 2160, 1440] as const)
+      near(await pixels(await photoFile(deps(), a, side), 'crop=2:2:300:300'), P3_IN_SRGB)
+    // What was uploaded is what stays.
+    expect(await readFile(assetFile(paths, a, 'original'))).toEqual(before)
+  })
+
+  it('leaves the colours of an ordinary photo alone', async () => {
+    const f = path.join(root, 'srgb.jpg')
+    await still('800x600', { out: f })
+    const file = await photoFile(deps(), await added(f, 'image/jpeg'), 1440)
+    expect(path.basename(file)).toMatch(/^photo-/)
+    near(await pixels(file, 'crop=2:2:300:300'), [...TONE])
+  })
+
+  it('has the sizes the preview and the export need, and never blows a photo up', async () => {
+    const f = path.join(root, 'big.jpg')
+    await still('', { p3: true, out: f, source: 'testsrc2=s=4032x3024' })
+    const a = await added(f, 'image/jpeg')
+    expect(await sizeOf(await photoFile(deps(), a))).toEqual([3240, 2430])
+    expect(await sizeOf(await photoFile(deps(), a, 2160))).toEqual([2160, 1620])
+    expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1440, 1080])
+    const small = path.join(root, 'small.jpg')
+    await still('800x600', { out: small })
+    const b = await added(small, 'image/jpeg')
+    expect(await sizeOf(await photoFile(deps(), b))).toEqual([800, 600])
+  })
+
+  it('stands a photo upright that the phone stored on its side', async () => {
+    const f = path.join(root, 'side.jpg')
+    await still('', { p3: true, out: f, source: 'testsrc2=s=2400x1800' })
+    // EXIF orientation 6, as phones write it.
+    const exif = Buffer.from(
+      'ffe1002245786966000049492a0008000000010012010300010000000600000000000000',
+      'hex',
+    )
+    const j = await readFile(f)
+    await writeFile(f, Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]))
+    const a = await added(f, 'image/jpeg')
+    expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
+  })
+
+  it('keeps what is see-through, and corrects its colours too', async () => {
+    const f = path.join(root, 'clear.png')
+    await run(t.ffmpeg, [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=${COLOUR}@0.5:s=400x300,format=gbrap`,
+      '-frames:v',
+      '1',
+      '-vf',
+      'setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=gbr:range=pc,iccgen=color_primaries=smpte432:color_trc=iec61966-2-1,format=rgba',
+      '-update',
+      '1',
+      f,
+    ])
+    const a = await added(f, 'image/png')
+    const [r, g, b, alpha] = await pixels(await photoFile(deps(), a, 1440), 'crop=2:2:8:8', 'rgba')
+    near([r!, g!, b!], P3_IN_SRGB)
+    expect(Math.abs(alpha! - 128)).toBeLessThan(3)
+  })
+
+  it('makes a photo once, however many ask at the same time', async () => {
+    const f = path.join(root, 'once.jpg')
+    await still('800x600', { out: f })
+    const a = await added(f, 'image/jpeg')
+    const files = await Promise.all(Array.from({ length: 8 }, () => photoFile(deps(), a, 2160)))
+    expect(new Set(files).size).toBe(1)
+    expect(files[0]).not.toBe(assetFile(paths, a, 'original'))
+  })
+
+  it('falls back to the original of a photo that cannot be read', async () => {
+    const f = path.join(root, 'broken.jpg')
+    await still('80x60', { out: f })
+    const a = await added(f, 'image/jpeg')
+    await writeFile(assetFile(paths, a, 'original'), 'not a photo')
+    expect(await photoFile(deps(), a, 1440)).toBe(assetFile(paths, a, 'original'))
+  })
+})

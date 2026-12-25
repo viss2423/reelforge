@@ -767,6 +767,10 @@ export class ApiClient {
   mediaUrl(assetId: string, variant: 'proxy' | 'original'): string {
     return this.url(`/api/assets/${enc(assetId)}/${variant}`)
   }
+  /** A photo in sRGB, its long side at most `side` px (server media/photo.ts). */
+  photoUrl(assetId: string, side: 1440 | 2160): string {
+    return this.url(`/api/assets/${enc(assetId)}/photo?side=${side}`)
+  }
   /** Preview mask of an asset's AI matte; `version` busts the immutable cache on rebuilds. */
   matteUrl(assetId: string, version: number): string {
     return this.url(`/api/assets/${enc(assetId)}/matte?v=${version}`)

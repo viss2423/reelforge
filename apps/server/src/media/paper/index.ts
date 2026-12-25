@@ -19,6 +19,7 @@ import { matteProxyFile } from '../../ai/matte/index.ts'
 import type { DataPaths, Store } from '../../contracts.ts'
 import { streamFrames, type RgbFrame } from '../../ai/reframe/frames.ts'
 import { assetDir, assetFile } from '../../paths.ts'
+import { photoFile } from '../photo.ts'
 import { cutPiece, scrapOf, sheetOf, tornPiece } from './pixels.ts'
 
 /** Long side of a piece's photo: a print is never larger than the canvas is wide. */
@@ -165,7 +166,7 @@ export const piecesOf = (d: PaperDeps, photo: Asset): Promise<Asset[]> =>
     const width = Math.max(2, Math.round((w * Math.min(1, LONG / Math.max(w, h))) / 2) * 2)
     let frame: RgbFrame | undefined
     const picture = async (): Promise<RgbFrame> =>
-      (frame ??= await still(d.ffmpeg, assetFile(d.paths, photo, 'original'), width))
+      (frame ??= await still(d.ffmpeg, await photoFile(d, photo), width))
     if (!out[0]) {
       const f = await picture()
       const focus = { x: photo.subject?.fx ?? 0.5, y: photo.subject?.fy ?? 0.45 }

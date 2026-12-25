@@ -112,6 +112,7 @@ function harness() {
   })
   const engine = createPreviewEngine(canvas as unknown as HTMLCanvasElement, {
     mediaUrl: (id) => id,
+    photoUrl: (id, side) => `${id}@${side}`,
     posterUrl: (id) => 'poster/' + id,
     assUrl: () => '',
     packFileUrl: () => '',
@@ -301,6 +302,30 @@ it('stands in the poster while the first video loads, and never again after that
     engine.setProject({ ...p, id: 'other' }, assets)
     frame()
     expect(pictures()).toEqual(['poster/b'])
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('shows photos as large as the reel leaves room for, never the thumbnail', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const { engine, frame } = harness()
+  try {
+    const photos = (n: number) => {
+      const ids = Array.from({ length: n }, (_, i) => `p${i}`)
+      const clips = ids.map((assetId) => ({ ...video({ assetId }), type: 'image' as const }))
+      const of = ids.map((id) => {
+        const size = { width: 5712, height: 4284, size: 5_000_000, mime: 'image/jpeg' }
+        return [id, asset({ id, kind: 'image', thumbnails: 'ready', ...size })] as const
+      })
+      engine.setProject(project([mainTrack(clips)]), Object.fromEntries(of))
+      fake.layer.mockClear()
+      frame()
+      return pictures()
+    }
+    expect(photos(3)).toEqual(['p0@2160'])
+    expect(photos(21)).toEqual(['p0@1440'])
+    expect(photos(3)).toEqual(['p0@2160'])
   } finally {
     engine.destroy()
   }

@@ -14,6 +14,7 @@ import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
+import { photoFile } from './photo.ts'
 import { makeAudioProxy, makeProxy, wantsAudioProxy } from './proxy.ts'
 import {
   assetFieldsFromInfo,
@@ -226,7 +227,7 @@ const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
     let seen: RgbFrame | undefined
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
-      file: assetFile(ctx.paths, asset, 'original'),
+      file: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset),
       onFrame: (frame) => {
         seen = frame
         return analyseScene(ctx, asset, frame)
@@ -294,11 +295,11 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
-    const layout = await tracked(ctx, asset, 'thumbnails', (info) =>
+    const layout = await tracked(ctx, asset, 'thumbnails', async (info) =>
       makeThumbnails({
         tools: ctx.tools,
         info,
-        input: assetFile(ctx.paths, asset, 'original'),
+        input: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset),
         sprite: assetFile(ctx.paths, asset, 'thumbs'),
         index: assetFile(ctx.paths, asset, 'thumbsIndex'),
         poster: assetFile(ctx.paths, asset, 'poster'),

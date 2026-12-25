@@ -143,6 +143,24 @@ const wholeSong = () =>
     FLOW_MEDIA.song,
   ])
 
+/** Lines 6 px wide are gone in a thumbnail, and the tone is another one without its profile. */
+const phonePhoto = (): Promise<unknown> =>
+  ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    "color=c=0xD08060:s=4032x3024,format=gbrp,geq=r='if(lt(Y,1512),255*lt(mod(X,12),6),r(X,Y))':g='if(lt(Y,1512),255*lt(mod(X,12),6),g(X,Y))':b='if(lt(Y,1512),255*lt(mod(X,12),6),b(X,Y))'",
+    '-frames:v',
+    '1',
+    '-vf',
+    'setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=gbr:range=pc,iccgen=color_primaries=smpte432:color_trc=iec61966-2-1,scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p',
+    '-q:v',
+    '2',
+    '-update',
+    '1',
+    FLOW_MEDIA.photo,
+  ])
+
 /** Older than this, a `reelforge-e2e-<startMs>-<pid>` dir can't belong to a live run. */
 const STALE_MS = 6 * 3_600_000
 
@@ -164,6 +182,7 @@ export default async function globalSetup(): Promise<void> {
   await mkdir(E2E_FIXTURES, { recursive: true })
   await Promise.all([
     toneClip('testsrc2', 440, SAMPLE_SECONDS, SAMPLE_VIDEO),
+    phonePhoto(),
     toneClip('testsrc2', 330, FLOW_CLIP_SECONDS, FLOW_MEDIA.clipA),
     toneClip('smptehdbars', 550, FLOW_CLIP_SECONDS, FLOW_MEDIA.clipB),
     speechClip(),

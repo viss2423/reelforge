@@ -170,6 +170,7 @@ export async function renderProject(
         store: ctx.store,
         paths: ctx.paths,
         ffprobe: ctx.tools.ffprobe,
+        ffmpeg: ctx.tools.ffmpeg,
         signal: ctx.signal,
       }),
       activeLocalDir(localPacksRoot(ctx.paths.root)).then((local) =>
