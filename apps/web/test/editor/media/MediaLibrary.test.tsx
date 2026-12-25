@@ -62,3 +62,20 @@ it('a tap still adds one at once', () => {
   expect(onMain()).toEqual(['old', 'b'])
   expect(onAdded).toHaveBeenCalledOnce()
 })
+
+it('draws a large library a page at a time', () => {
+  cleanup()
+  const qc = createQueryClient()
+  const many = Array.from({ length: 130 }, (_, i) => makeAsset({ id: `m${i}`, name: `m${i}.mp4` }))
+  qc.setQueryData(qk.assets, many)
+  render(
+    <QueryClientProvider client={qc}>
+      <MediaLibrary onAdded={onAdded} />
+    </QueryClientProvider>,
+  )
+  expect(screen.getAllByTestId('media-item')).toHaveLength(60)
+  fireEvent.click(screen.getByRole('button', { name: /^Show more/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^Show more/ }))
+  expect(screen.getAllByTestId('media-item')).toHaveLength(130)
+  expect(screen.queryByRole('button', { name: /^Show more/ })).toBeNull()
+})
