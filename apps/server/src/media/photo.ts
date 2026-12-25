@@ -9,12 +9,13 @@
  * fetch and decode the original of up to 48 megapixels. The original stays as it was uploaded.
  */
 import { existsSync } from 'node:fs'
-import { open, rename, rm } from 'node:fs/promises'
+import { rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { Asset } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
+import { inDisplayP3 } from './icc.ts'
 import { readMediaInfo } from './probe.ts'
 
 /** Long sides kept. The first fills 1080×1920 with a 4:3 photo lying on its side, zoomed 1.25×. */
@@ -26,34 +27,21 @@ const VERSION = 1
 
 const CLEAR = /^(rgba|bgra|argb|abgr|ya|yuva|gbrap|pal8)/
 
-/** Where a profile says what the colours are: JPEG, PNG and WebP keep it near the start. */
-const HEAD = 512 * 1024
-const hasProfile = async (file: string): Promise<boolean> => {
-  const h = await open(file, 'r')
-  try {
-    const { buffer, bytesRead } = await h.read(Buffer.alloc(HEAD), 0, HEAD, 0)
-    const head = buffer.subarray(0, bytesRead)
-    return ['ICC_PROFILE\0', 'iCCP', 'ICCP', 'colrprof', 'colrrICC'].some((m) => head.includes(m))
-  } finally {
-    await h.close()
-  }
-}
-
 /** FFmpeg argv that makes all sizes at once. Pure (unit-tested). */
 export const photoArgs = (
   input: string,
   outputs: readonly { side: number; file: string }[],
-  o: { profile: boolean; clear: boolean },
+  o: { p3: boolean; clear: boolean },
 ): string[] => {
   const planar = o.clear ? 'gbrap' : 'gbrp'
   // Never larger than it is; the longer side is the limit, however it is held.
   const fit = (side: number): string =>
     `scale=w='if(gte(iw,ih),min(iw,${side}),-2)':h='if(gte(iw,ih),-2,min(ih,${side}))':flags=lanczos`
-  const colours = o.profile
+  const colours = o.p3
     ? [
         `format=${planar}`,
-        // The primaries and the curve come from the profile, read by iccdetect.
-        'zscale=min=gbr:rin=pc:p=bt709:t=iec61966-2-1:m=gbr:r=pc',
+        // Display P3 has the curve of sRGB and wider primaries.
+        'zscale=pin=smpte432:tin=iec61966-2-1:min=gbr:rin=pc:p=bt709:t=iec61966-2-1:m=gbr:r=pc',
       ]
     : []
   const out = o.clear
@@ -63,7 +51,7 @@ export const photoArgs = (
   const [largest] = outputs
   const names = outputs.map((_, i) => `[s${i}]`)
   const graph = [
-    `[0:v]${[...(o.profile ? ['iccdetect'] : []), fit(largest!.side), ...colours, `format=${planar}`, `split=${outputs.length}`].join(',')}${names.join('')}`,
+    `[0:v]${[fit(largest!.side), ...colours, `format=${planar}`, `split=${outputs.length}`].join(',')}${names.join('')}`,
     ...outputs.map(
       (x, i) => `[s${i}]${[...(i ? [fit(x.side)] : []), ...(i ? small : out)].join(',')}[o${i}]`,
     ),
@@ -117,12 +105,8 @@ const make = async (d: PhotoDeps, asset: Asset): Promise<void> => {
       return { side, to: file, file: `${file}.part` }
     })
     parts.push(...outputs.map((x) => x.file))
-    const go = (profile: boolean) =>
-      run(d.ffmpeg, photoArgs(input, outputs, { profile, clear }), { timeoutMs: 60_000 })
-    const profile = await hasProfile(input)
-    // A profile FFmpeg cannot name (a scanner's, say): its colours stay as they are.
-    if (profile) await go(true).catch(() => go(false))
-    else await go(false)
+    const p3 = await inDisplayP3(input)
+    await run(d.ffmpeg, photoArgs(input, outputs, { p3, clear }), { timeoutMs: 60_000 })
     // The large one last: where it is, all are.
     for (const x of outputs.toReversed()) await rename(x.file, x.to)
   } finally {

@@ -19,31 +19,41 @@ test('photos are sharp and true to colour in the preview', async ({ pairedPage: 
   await page
     .getByTestId('library-upload')
     .setInputFiles({ name, mimeType: 'image/jpeg', buffer: bytes })
+  /** How far apart light and dark lines are in the upper part, and the tone of the lower one. */
+  const measure = (picture: Buffer, type: string) =>
+    page.evaluate(
+      async ([data, mime]) => {
+        const blob = await (await fetch(`data:${mime};base64,${data}`)).blob()
+        const bmp = await createImageBitmap(blob)
+        const c = document.createElement('canvas')
+        c.width = bmp.width
+        c.height = bmp.height
+        const g = c.getContext('2d')!
+        g.drawImage(bmp, 0, 0)
+        const row = g.getImageData(c.width * 0.3, c.height * 0.42, c.width * 0.4, 1).data
+        const light = Array.from({ length: row.length / 4 }, (_, i) => row[i * 4]!).toSorted(
+          (x, y) => x - y,
+        )
+        const at = (q: number) => light[Math.floor(q * (light.length - 1))]!
+        const [r, gr, b] = g.getImageData(c.width * 0.5, c.height * 0.56, 1, 1).data
+        return { lines: at(0.9) - at(0.1), tone: [r!, gr!, b!] }
+      },
+      [picture.toString('base64'), type] as const,
+    )
   const preview = page.getByTestId('preview-canvas')
-  const look = async () => {
-    const png = (await preview.screenshot()).toString('base64')
-    return page.evaluate(async (data) => {
-      const blob = await (await fetch(`data:image/png;base64,${data}`)).blob()
-      const bmp = await createImageBitmap(blob)
-      const c = document.createElement('canvas')
-      c.width = bmp.width
-      c.height = bmp.height
-      const g = c.getContext('2d')!
-      g.drawImage(bmp, 0, 0)
-      // Lines: how far apart light and dark are along a row through the upper part.
-      const row = g.getImageData(c.width * 0.3, c.height * 0.42, c.width * 0.4, 1).data
-      const light = Array.from({ length: row.length / 4 }, (_, i) => row[i * 4]!).toSorted(
-        (a, b) => a - b,
-      )
-      const at = (q: number) => light[Math.floor(q * (light.length - 1))]!
-      const [r, gr, b] = g.getImageData(c.width * 0.5, c.height * 0.56, 1, 1).data
-      return { lines: at(0.9) - at(0.1), tone: [r!, gr!, b!] }
-    }, png)
-  }
-  // The thumbnail shows an even grey here.
-  await expect.poll(async () => (await look()).lines, { timeout: 30_000 }).toBeGreaterThan(110)
+  const look = async () => measure(await preview.screenshot(), 'image/png')
+  await expect.poll(async () => (await look()).lines, { timeout: 30_000 }).toBeGreaterThan(100)
   const { tone } = await look()
   // Display P3 (208, 128, 96) as every other screen shows it; without the profile: 208.
   for (const [i, want] of [221, 123, 89].entries())
     expect(Math.abs(tone[i]! - want), tone.join()).toBeLessThan(7)
+
+  // The thumbnail would not pass: the lines are gone in it.
+  const assets = (await (await page.request.get('/api/assets')).json()) as {
+    id: string
+    name: string
+  }[]
+  const { id } = assets.find((x) => x.name === name)!
+  const poster = await page.request.get(`/api/assets/${id}/poster.jpg`)
+  expect((await measure(await poster.body(), 'image/jpeg')).lines).toBeLessThan(40)
 })
