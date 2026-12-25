@@ -90,17 +90,19 @@ const SPARES = 3
 const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
 /** Songs one `stock` run fetches: a few minutes of quiet work. */
-const SONGS_PER_RUN = 25
+const SONGS_PER_RUN = 10
 /** The rest of the shelves fills over days, not in one night. */
-const SONGS_PER_DAY = 25
+const SONGS_PER_DAY = 10
 const DAY_MS = 86_400_000
 const BUSY_CHECK_MS = 500
 /** Asking Windows costs about a second of processor time. */
 const POWER_CHECK_MS = 120_000
 /** A shelf that took this many times its songs and is still not full stays as it is. */
 const MISFITS = 3
-/** Songs a `stock` run gives better beats: 3 to 6 s on several cores each. */
-const REFINE_PER_RUN = 24
+/** Songs a `stock` run gives better beats: some 35 s of processor time each, on one core. */
+const REFINE_PER_RUN = 12
+/** A long one costs minutes, for the half minute of it that a reel uses. */
+const REFINE_MAX = 6 * 60_000_000
 
 /** What import needs from the host (a JobContext or the HTTP deps both fit). */
 export interface ImportContext {
@@ -656,7 +658,7 @@ export class MusicService {
     for (const t of await this.library.toWire(await this.library.searchCached([]))) {
       if (left <= 0 || this.#busy()) return
       signal?.throwIfAborted()
-      if (!t.analyzed || (await this.library.refined(t.id))) continue
+      if (!t.analyzed || t.duration > REFINE_MAX || (await this.library.refined(t.id))) continue
       await this.library.refine(t.id, signal)
       left--
     }

@@ -883,7 +883,9 @@ export class MusicLibrary {
           ffmpeg: this.#opts.ffmpeg,
           file,
           model,
+          // Nobody waits for it: as little work as possible, not as fast as possible.
           concurrency: 1,
+          threads: 1,
           tap: (s) => env.push(s),
           ...(signal ? { signal } : {}),
         })

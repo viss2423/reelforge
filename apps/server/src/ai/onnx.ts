@@ -22,6 +22,8 @@ export interface SessionOptions {
   provider: ExecutionProvider
   /** Intra-op threads (default: a quarter of the cores, leaving room for FFmpeg). */
   threads?: number
+  /** Idle threads wait busily for the next step (default true): quicker for some models, never free. */
+  spin?: boolean
   /** Idle time before release (default `IDLE_MS`); large models that load slowly keep longer. */
   idleMs?: number
 }
@@ -35,7 +37,7 @@ interface Entry {
 const entries = new Map<string, Entry>()
 
 const keyOf = (model: string, o: SessionOptions): string =>
-  `${o.provider}\0${o.threads ?? 0}\0${model}`
+  `${o.provider}\0${o.threads ?? 0}\0${o.spin ?? true}\0${model}`
 
 const create = (model: string, o: SessionOptions): Promise<Session> =>
   createSession(model, {
@@ -43,6 +45,7 @@ const create = (model: string, o: SessionOptions): Promise<Session> =>
     graphOptimizationLevel: 'all',
     intraOpNumThreads: o.threads ?? Math.max(1, Math.floor(os.availableParallelism() / 4)),
     interOpNumThreads: 1,
+    ...(o.spin === false ? { extra: { session: { intra_op: { allow_spinning: '0' } } } } : {}),
     // DirectML requires sequential execution and no memory pattern optimisation.
     ...(o.provider === 'dml' ? { executionMode: 'sequential', enableMemPattern: false } : {}),
   })
