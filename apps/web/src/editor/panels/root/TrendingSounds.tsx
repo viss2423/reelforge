@@ -448,6 +448,19 @@ function SoundRow({
               .join(' · ')}
           </p>
         </div>
+        <FileButton
+          testId="add-sound-file"
+          accept="audio/*"
+          multiple={false}
+          disabled={pending}
+          label={`Add audio file for ${sound.title}`}
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
+          onFiles={([file]) => {
+            if (file) void addFile(file)
+          }}
+        >
+          {busy === 'file' ? <Spinner size={16} /> : <Upload size={18} strokeWidth={1.75} />}
+        </FileButton>
         {compact ? (
           <Button
             size="sm"
@@ -522,20 +535,6 @@ function SoundRow({
             </Button>
           )}
           {!compact && !previewEnabled && matchCuts}
-          <FileButton
-            testId="add-sound-file"
-            accept="audio/*"
-            multiple={false}
-            disabled={pending}
-            label={`Add audio file for ${sound.title}`}
-            className="h-11 gap-1.5 rounded-lg px-3 text-small font-medium hover:bg-surface-2"
-            onFiles={([file]) => {
-              if (file) void addFile(file)
-            }}
-          >
-            {busy === 'file' ? <Spinner size={14} /> : <Upload size={14} />}
-            My own file
-          </FileButton>
         </div>
       )}
       {noPreview && (

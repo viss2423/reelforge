@@ -446,8 +446,9 @@ test.describe('trending sounds', () => {
     await expect(row).toContainText('Club Hit')
     await expect(row).toContainText('126 BPM')
     await expect(row).toContainText('New today')
-    await row.getByRole('button', { name: 'More for Club Hit' }).click()
+    // A file of one's own: one tap, nothing to open first.
     await expect(row.getByTestId('add-sound-file')).toBeAttached()
+    await row.getByRole('button', { name: 'More for Club Hit' }).click()
     await row.getByRole('button', { name: 'Copy name' }).click()
     expect(await page.evaluate(() => (window as { __copied?: string }).__copied)).toBe(
       'Club Hit – DJ Y',
