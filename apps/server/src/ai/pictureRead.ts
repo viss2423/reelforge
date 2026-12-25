@@ -195,7 +195,7 @@ const vectors = (): Int8Array => {
 
 /** A frame as the model sees it: a unit vector. */
 export const look = (model: string, frame: Frame): Promise<Float32Array> =>
-  withSession(model, { provider: 'cpu', threads: PHOTO_THREADS }, async (s) => {
+  withSession(model, { provider: 'cpu', threads: PHOTO_THREADS, spin: false }, async (s) => {
     const values = new Float32Array(3 * SIDE * SIDE)
     rgbToTensor(frame.data, frame.width, frame.height, SIDE, SIDE, HALF, HALF, values)
     const input = new ort.Tensor('float32', values, [1, 3, SIDE, SIDE])
