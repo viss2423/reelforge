@@ -58,6 +58,9 @@ export const photoArgs = (
   ].join(';')
   return [
     ...FFMPEG_BASE,
+    // More make it slower: the threads wait for each other.
+    '-filter_complex_threads',
+    '4',
     '-i',
     input,
     '-filter_complex',
@@ -68,6 +71,9 @@ export const photoArgs = (
       '-map_metadata',
       '-1',
       '-frames:v',
+      '1',
+      // Else room for one picture per core, for the one there is: 3.6 GB for a photo.
+      '-threads',
       '1',
       ...(o.clear ? ['-c:v', 'png'] : ['-c:v', 'mjpeg', '-q:v', i ? '3' : '2']),
       '-update',
