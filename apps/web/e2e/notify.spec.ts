@@ -6,11 +6,18 @@
 import { createDecipheriv, createECDH, createHmac, randomBytes } from 'node:crypto'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { Page } from '@playwright/test'
-import { BASE_URL, PUSH_PORT } from './env.ts'
+import { BASE_URL, PUSH_PORT, softwareGl } from './env.ts'
 import { expect, test } from './fixtures.ts'
 import { photos } from './photos.ts'
 
-// The browser's own controls reach the worker in Chromium only.
+// `ignoreHTTPSErrors` does not cover service workers, and the small headless browser refuses
+// notifications: the whole Chromium, told to trust the certificate.
+test.use({
+  launchOptions: async ({ browserName }, use) => {
+    const args = [...(softwareGl.launchOptions?.args ?? []), '--ignore-certificate-errors']
+    await use(browserName === 'chromium' ? { channel: 'chromium', args } : {})
+  },
+})
 test.beforeEach(({ page }, info) =>
   test.skip(!page || info.project.name !== 'Pixel 9', 'one Chromium phone'),
 )
