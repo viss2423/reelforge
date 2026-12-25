@@ -113,8 +113,9 @@ export type JobHandler<P = unknown> = (ctx: JobContext<P>) => Promise<unknown>
  * an export never starves interactive proxy generation, and GPU encodes don't oversubscribe.
  * `gpu-proxy` is its own class: a fresh clip's proxy never waits behind a running export
  * (the 780M's VCN runs two AMF sessions; a small 640 px proxy barely dents the export).
+ * `edit` jobs only wait for others: they must not take a slot those need.
  */
-export type ResourceClass = 'io' | 'cpu' | 'gpu-encode' | 'gpu-proxy' | 'ai'
+export type ResourceClass = 'io' | 'cpu' | 'gpu-encode' | 'gpu-proxy' | 'ai' | 'edit'
 
 export interface JobDefinition<P = unknown> {
   kind: JobKind

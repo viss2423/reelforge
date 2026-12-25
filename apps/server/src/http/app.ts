@@ -3,7 +3,7 @@
  * without listening, so tests drive it with `app.inject()` / `app.injectWS()` and `index.ts`
  * passes TLS material to serve it over HTTPS.
  */
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Http2SecureServer } from 'node:http2'
 import { constants as zlib } from 'node:zlib'
 import compress from '@fastify/compress'
@@ -11,6 +11,7 @@ import websocket from '@fastify/websocket'
 import Fastify, { LogController, type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import { tokenFromRequest } from '../auth/index.ts'
 import { clientAddress } from '../net/connection.ts'
+import { HOST_HEADER, HOST_ORIGIN } from '../reels/maker.ts'
 import type { AppDeps } from './deps.ts'
 import { errorHandler } from './errors.ts'
 import { adminRoutes } from './routes/admin.ts'
@@ -24,6 +25,7 @@ import { assistRoutes } from './routes/assist.ts'
 import { chatRoutes } from './routes/chat.ts'
 import { diagnosticsRoutes } from './routes/diagnostics.ts'
 import { projectRoutes } from './routes/projects.ts'
+import { reelRoutes } from './routes/reels.ts'
 import { remoteRoutes } from './routes/remote.ts'
 import { systemRoutes } from './routes/system.ts'
 import { trendRoutes } from './routes/trends.ts'
@@ -52,6 +54,9 @@ const queryParam = (query: unknown, name: string): string | undefined => {
 
 const header = (value: string | string[] | undefined): string | undefined =>
   Array.isArray(value) ? value[0] : value
+
+const sameSecret = (a: string, b: string): boolean =>
+  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
 /** Compress text-like responses only; media is already compressed and served with ranges. */
 const COMPRESSIBLE =
@@ -110,6 +115,12 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
     // normalises paths, so `/%61pi/projects` reaches `/api/projects` too.
     const route = req.routeOptions.url
     if (route === undefined || !route.startsWith('/api/') || req.routeOptions.config.public) return
+    // The host asking itself, in this process (an edit it makes).
+    const own = header(req.headers[HOST_HEADER])
+    if (own !== undefined && deps.reels && sameSecret(own, deps.reels.token)) {
+      req.device = { id: HOST_ORIGIN, name: 'This computer', createdAt: '', lastSeenAt: '' }
+      return
+    }
     // Browsers cannot set headers on a WebSocket, so the event socket also takes ?token=.
     // Only there: tokens in other URLs would end up in history and proxy logs.
     const events = route === EVENTS_ROUTE
@@ -183,6 +194,7 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   chatRoutes(app, deps)
   assistRoutes(app, deps)
   mediaRoutes(app, deps)
+  reelRoutes(app, deps)
   jobRoutes(app, deps)
   packRoutes(app, deps)
   musicRoutes(app, deps)

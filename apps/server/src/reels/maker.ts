@@ -1,0 +1,898 @@
+/**
+ * Makes reels by itself, from "these clips, like this" to one that can be watched: the phone
+ * only has to stay until its files are sent.
+ *
+ *   waiting   for clips that are still being sent; each has its place in the order picked,
+ *             and goes into the reel at that place as soon as it can be read
+ *   working   job `autoedit`: the clips are looked at, the app's own Auto edit runs here
+ *             (web src/headless.ts), then everything the reel plays is waited for
+ *   ready     edited, and nothing of it is being prepared any more
+ *
+ * What is known about a reel is one record in the database, written together with the project
+ * it belongs to, so a restart goes on where it was and nothing is done twice. The edit is
+ * saved like any device's: on the newest revision, in one step, and not at all when the
+ * creator has reworked the reel in the meantime.
+ */
+import { randomBytes } from 'node:crypto'
+import {
+  insertAudioClip,
+  insertMediaClip,
+  insertMusicClip,
+  mainTrack,
+  newId,
+  spokenLanguage,
+  type Asset,
+  type Job,
+  type JobKind,
+  type Project,
+  type ReelStatus,
+  type ServerEvent,
+} from '@reelforge/core'
+import type { FastifyInstance } from 'fastify'
+import type {
+  AutoEditDeps,
+  AutoEditOptions,
+  AutoEditResult,
+  Request,
+} from '../../../web/src/headless.ts'
+import { cutsAnything } from '../ai/matte/models.ts'
+import { llmStatus } from '../ai/llm/index.ts'
+import type {
+  DataPaths,
+  JobContext,
+  JobDefinition,
+  ResourceClass,
+  Toolchain,
+} from '../contracts.ts'
+import type { SqliteStore, UploadPlace } from '../db/store.ts'
+import type { EventBus } from '../jobs/events.ts'
+import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
+import type { AppLogger } from '../logger.ts'
+import type { PacksService } from '../packs/service.ts'
+import { Countdown, Timings } from './eta.ts'
+import { sampleFilmstrips } from './filmstrips.ts'
+
+type Headless = typeof import('../../../web/src/headless.ts')
+
+/** Requests the host makes to its own routes carry this, with a secret of this process. */
+export const HOST_HEADER = 'x-reelforge-host'
+/** Who saved a revision, when it was the host. */
+export const HOST_ORIGIN = 'host'
+
+/** What the phone asks for; the edit's own options are checked by the edit. */
+export interface MakeOptions extends Partial<AutoEditOptions> {
+  target: number
+  vibe: string
+  by?: 'ai' | 'pro'
+}
+
+export interface MakeClip {
+  /** Already in the library; otherwise it is about to be sent. */
+  assetId?: string
+  soundtrack?: { length: number; start: 'start' | 'drop' }
+}
+
+interface Slot extends MakeClip {
+  clipId?: string
+  /** Cannot be read, or the creator goes on without it. */
+  out?: 'unreadable' | 'dropped'
+}
+
+interface Run {
+  projectId: string
+  run: string
+  state: ReelStatus['state'] | 'cancelled'
+  since: string
+  options: MakeOptions
+  slots: Slot[]
+  jobId?: string
+  /** The edit is in the project: what is left is waiting for the rest. */
+  edited?: boolean
+  revision?: number
+  error?: string
+}
+
+/** The edit as the app goes on with it: undo, another version, another song. */
+export interface ReelOutcome {
+  revision: number
+  options: MakeOptions
+  before: Project
+  /** Without the assets, which every device has. */
+  result?: unknown
+}
+
+export interface MakerDeps {
+  store: SqliteStore
+  queue: () => JobQueue
+  bus: EventBus
+  paths: DataPaths
+  tools: Toolchain
+  packs: PacksService
+  log: AppLogger
+  /** The edit's code (tests). */
+  load?: () => Promise<Headless>
+  /** The language model writes titles here (tests). */
+  llm?: () => boolean
+  /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
+  waits?: { cutOuts?: number; all?: number }
+}
+
+/** Where songs and ideas of the last reels are kept: the next one gets others. */
+const MEMORY_KEY = 'reels.memory'
+const TICK_MS = 1000
+/** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
+const CUT_OUTS_WAIT_MS = 60_000
+const ALL_WAIT_MS = 30 * 60_000
+
+/** What looks at a clip before the edit. */
+const LOOKS: ReadonlySet<JobKind> = new Set(['probe', 'thumbnails', 'head'])
+const CUTS: ReadonlySet<JobKind> = new Set(['matte'])
+/** What the reel needs to play and look right. */
+const NEEDS: ReadonlySet<JobKind> = new Set([
+  'probe',
+  'thumbnails',
+  'head',
+  'matte',
+  'proxy',
+  'waveform',
+  'beats',
+  'denoise',
+])
+const CLASS: Partial<Record<JobKind, ResourceClass>> = {
+  probe: 'io',
+  proxy: 'gpu-proxy',
+  matte: 'ai',
+}
+
+const seconds = (a: Asset | undefined): number =>
+  a && a.kind !== 'image' ? (a.duration ?? 0) / 1_000_000 : 0
+
+const isFinal = (j: Job): boolean =>
+  j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
+
+/** Pixel samples are bytes, which JSON has no word for. */
+const packed = (_: string, v: unknown): unknown =>
+  v instanceof Uint8Array ? { $bytes: Buffer.from(v).toString('base64') } : v
+
+export const assetsOf = (p: Project): Set<string> =>
+  new Set(
+    p.tracks.flatMap((t) =>
+      t.clips.flatMap((c) => ('assetId' in c && c.assetId ? [c.assetId] : [])),
+    ),
+  )
+
+interface Live {
+  phase: 'look' | 'edit' | 'finish'
+  message: string
+  editing?: number
+  countdown: Countdown
+  told: { eta: number; late: boolean; progress: number }
+}
+
+export class ReelMaker {
+  readonly #d: MakerDeps
+  readonly timings: Timings
+  /** Lets the host's own requests through the door. */
+  readonly token = randomBytes(32).toString('hex')
+  readonly #live = new Map<string, Live>()
+  readonly #said = new Map<string, string>()
+  readonly #listeners = new Set<(s: ReelStatus) => void>()
+  #app: ((app: FastifyInstance) => void) | undefined
+  readonly #ready = new Promise<FastifyInstance>((resolve) => {
+    this.#app = resolve
+  })
+  #headless: Promise<Headless> | undefined
+  #timer: ReturnType<typeof setInterval> | undefined
+  #off: (() => void) | undefined
+  #stopping = false
+
+  constructor(d: MakerDeps) {
+    this.#d = d
+    this.timings = new Timings(d.store.db)
+  }
+
+  /* ------------------------------------------------------------ the record */
+
+  #get(projectId: string): Run | undefined {
+    const row = this.#d.store.db
+      .prepare('SELECT data FROM reel_runs WHERE project_id = ?')
+      .get(projectId) as { data: string } | undefined
+    return row && (JSON.parse(row.data) as Run)
+  }
+
+  #all(open = false): Run[] {
+    const only = open ? ` WHERE data ->> '$.state' NOT IN ('ready', 'failed')` : ''
+    const rows = this.#d.store.db.prepare('SELECT data FROM reel_runs' + only).all() as {
+      data: string
+    }[]
+    return rows.map((r) => JSON.parse(r.data) as Run)
+  }
+
+  #put(run: Run): void {
+    this.#d.store.db
+      .prepare(
+        `INSERT INTO reel_runs (project_id, updated_at, data) VALUES (?, ?, ?)
+         ON CONFLICT (project_id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data`,
+      )
+      .run(run.projectId, new Date().toISOString(), JSON.stringify(run))
+  }
+
+  #enter(run: Run, state: Run['state']): void {
+    if (run.state !== state) run.since = new Date().toISOString()
+    run.state = state
+    this.#put(run)
+    if (state !== 'working') this.#live.delete(run.projectId)
+    this.#say(run)
+  }
+
+  /** What the phone gets to know. A reel nobody is making has none. */
+  #status(run: Run): ReelStatus | undefined {
+    if (run.state === 'cancelled') return undefined
+    const live = this.#live.get(run.projectId)
+    const working = run.state === 'working'
+    const missing = run.slots.flatMap((s, i) => (s.assetId || s.out ? [] : [i]))
+    const lost = run.slots.filter((s) => s.out === 'unreadable').length
+    return {
+      projectId: run.projectId,
+      run: run.run,
+      state: run.state,
+      message:
+        run.state === 'waiting'
+          ? 'Adding your clips'
+          : working
+            ? (live?.message ?? 'Looking at your clips')
+            : run.state === 'ready'
+              ? lost
+                ? `${lost === 1 ? '1 clip' : `${lost} clips`} could not be read`
+                : 'Ready'
+              : 'Not finished',
+      progress: run.state === 'ready' ? 1 : working ? (live?.told.progress ?? 0) : 0,
+      ...(working && live ? { eta: live.told.eta, ...(live.told.late ? { late: true } : {}) } : {}),
+      clips: { there: run.slots.length - missing.length, of: run.slots.length, missing },
+      ...(run.error ? { error: run.error } : {}),
+      ...(run.revision !== undefined ? { revision: run.revision } : {}),
+      since: run.since,
+    }
+  }
+
+  status(projectId: string): ReelStatus | undefined {
+    const run = this.#get(projectId)
+    return run && this.#status(run)
+  }
+
+  statuses(): Map<string, ReelStatus> {
+    return new Map(
+      this.#all().flatMap((r) => {
+        const s = this.#status(r)
+        return s ? [[r.projectId, s] as const] : []
+      }),
+    )
+  }
+
+  /** Told when a reel becomes ready or fails, once each. */
+  onDone(cb: (s: ReelStatus) => void): () => void {
+    this.#listeners.add(cb)
+    return () => this.#listeners.delete(cb)
+  }
+
+  #say(run: Run): void {
+    const status: ReelStatus = this.#status(run) ?? {
+      projectId: run.projectId,
+      run: run.run,
+      state: 'cancelled',
+      message: '',
+      progress: 0,
+      since: run.since,
+    }
+    const text = JSON.stringify(status)
+    if (this.#said.get(run.projectId) === text) return
+    this.#said.set(run.projectId, text)
+    this.#d.bus.emit({ type: 'reel', reel: status })
+  }
+
+  #tellDone(run: Run): void {
+    const s = this.#status(run)
+    if (s) for (const cb of this.#listeners) cb(s)
+  }
+
+  /* ------------------------------------------------------------ what the phone asks for */
+
+  /** False on an installation without the app's code: the phone then edits itself. */
+  async able(): Promise<boolean> {
+    return this.#load().then(
+      () => true,
+      () => false,
+    )
+  }
+
+  #load(): Promise<Headless> {
+    this.#headless ??= (this.#d.load ?? (() => import('../../../web/src/headless.ts')))().then(
+      (h) => {
+        h.rememberIn({
+          get: (key) => this.#memory()[key] ?? [],
+          set: (key, value) =>
+            this.#d.store.setSetting(MEMORY_KEY, { ...this.#memory(), [key]: value }),
+        })
+        return h
+      },
+    )
+    this.#headless.catch((err: unknown) => {
+      this.#headless = undefined
+      this.#d.log.warn({ err }, 'reels cannot be made on this computer')
+    })
+    return this.#headless
+  }
+
+  #memory(): Record<string, unknown> {
+    return this.#d.store.getSetting<Record<string, unknown>>(MEMORY_KEY) ?? {}
+  }
+
+  /** Makes the reel from `clips` (in order; none: from what is in it). Replaces an earlier wish. */
+  make(projectId: string, options: MakeOptions, clips: readonly MakeClip[] = []): ReelStatus {
+    const before = this.#get(projectId)
+    if (before?.jobId) this.#d.queue().cancel(before.jobId)
+    const run: Run = {
+      projectId,
+      run: newId('r'),
+      state: 'waiting',
+      since: new Date().toISOString(),
+      options,
+      slots: clips.map((c) => ({ ...c })),
+    }
+    this.#live.delete(projectId)
+    this.#d.store.db
+      .prepare('UPDATE reel_runs SET outcome = NULL WHERE project_id = ?')
+      .run(projectId)
+    this.#put(run)
+    this.#proceed(run)
+    return this.#status(run)!
+  }
+
+  /** The file for one place has arrived. Repeating it changes nothing. */
+  fill(place: UploadPlace, assetId: string): void {
+    const run = this.#get(place.projectId)
+    const slot = run?.slots[place.slot]
+    if (!run || !slot || slot.assetId) return
+    slot.assetId = assetId
+    // Given up and here after all: it goes in, unless the edit is under way without it.
+    if (slot.out === 'dropped' && run.state === 'waiting') delete slot.out
+    this.#put(run)
+    this.#proceed(run)
+  }
+
+  /** More clips for a reel that still waits: their places. */
+  expect(projectId: string, clips: number): number[] {
+    const run = this.#get(projectId)
+    if (!run || run.state !== 'waiting') return []
+    const from = run.slots.length
+    for (let i = 0; i < clips; i++) run.slots.push({})
+    this.#put(run)
+    this.#say(run)
+    return Array.from({ length: clips }, (_, i) => from + i)
+  }
+
+  /** Without the clips that did not arrive. */
+  goOn(projectId: string): void {
+    const run = this.#get(projectId)
+    if (!run || run.state !== 'waiting') return
+    for (const s of run.slots) if (!s.assetId) s.out = 'dropped'
+    this.#put(run)
+    this.#proceed(run)
+  }
+
+  /** No edit. The clips stay, and the ones on their way still go in. */
+  cancel(projectId: string): void {
+    const run = this.#get(projectId)
+    if (!run || (run.state !== 'waiting' && run.state !== 'working')) return
+    const { jobId } = run
+    delete run.jobId
+    this.#enter(run, 'cancelled')
+    if (jobId) this.#d.queue().cancel(jobId)
+  }
+
+  again(projectId: string): void {
+    const run = this.#get(projectId)
+    if (!run || run.state !== 'failed') return
+    delete run.error
+    run.state = 'waiting'
+    this.#proceed(run)
+  }
+
+  outcome(projectId: string): string | undefined {
+    const row = this.#d.store.db
+      .prepare('SELECT outcome FROM reel_runs WHERE project_id = ?')
+      .get(projectId) as { outcome: string | null } | undefined
+    return row?.outcome ?? undefined
+  }
+
+  /** The project is gone. */
+  forget(projectId: string): void {
+    this.#d.store.db.prepare('DELETE FROM reel_runs WHERE project_id = ?').run(projectId)
+    this.#live.delete(projectId)
+    this.#said.delete(projectId)
+  }
+
+  /* ------------------------------------------------------------ clips into the reel */
+
+  /** Puts what can be read into the reel, and starts the edit once every clip is there. */
+  #proceed(run: Run): void {
+    this.#place(run)
+    if (run.state === 'waiting' && run.slots.every((s) => s.assetId || s.out)) {
+      const job = this.#d
+        .queue()
+        .enqueue('autoedit', { run: run.run }, { projectId: run.projectId })
+      run.jobId = job.id
+      this.#begin(run)
+      this.#enter(run, 'working')
+    } else this.#say(run)
+  }
+
+  #place(run: Run): void {
+    const { store, bus, log } = this.#d
+    const open = run.slots.filter((s) => s.assetId && !s.clipId && !s.out)
+    if (!open.length) return
+    const project = store.getProject(run.projectId)
+    if (!project) return
+    let changed = false
+    for (const slot of open) {
+      const asset = store.getAsset(slot.assetId!)
+      const read = asset && (asset.kind === 'image' ? !!asset.width : (asset.duration ?? 0) > 0)
+      if (asset && !read && asset.thumbnails !== 'failed') continue
+      changed = true
+      try {
+        if (!asset || !read) throw new Error('the file could not be read')
+        slot.clipId = this.#insert(project, run, slot, asset)
+      } catch (err) {
+        log.warn({ err, assetId: slot.assetId }, 'clip left out of a reel')
+        slot.out = 'unreadable'
+      }
+    }
+    if (!changed) return
+    const placed = open.some((s) => s.clipId)
+    const revision = store.transaction(() => {
+      this.#put(run)
+      return placed
+        ? store.saveProject({ ...project, updatedAt: new Date().toISOString() }, project.revision)
+        : undefined
+    })
+    if (revision !== undefined)
+      bus.emit({ type: 'project', projectId: run.projectId, revision, origin: HOST_ORIGIN })
+  }
+
+  #insert(p: Project, run: Run, slot: Slot, asset: Asset): string {
+    if (slot.soundtrack)
+      return insertMusicClip(p, {
+        asset: { ...asset, kind: 'audio' },
+        length: slot.soundtrack.length,
+        ...(slot.soundtrack.start === 'start' ? { sourceStart: 0 } : {}),
+        replaceExisting: false,
+      }).id
+    if (asset.kind === 'audio') return insertAudioClip(p, { asset, at: 0 }).id
+    // After the last one before it that is in the reel, wherever the creator has moved it.
+    const main = mainTrack(p)
+    const earlier = run.slots.slice(0, run.slots.indexOf(slot)).map((s) => s.clipId)
+    const at = main.clips.findLastIndex((c) => earlier.includes(c.id))
+    return insertMediaClip(p, { trackId: main.id, asset, index: at + 1 }).id
+  }
+
+  /* ------------------------------------------------------------ life of the server */
+
+  start(): void {
+    this.#off = this.#d.bus.subscribe((e) => this.#hear(e))
+    this.#timer = setInterval(() => this.#tick(), TICK_MS)
+    this.#timer.unref()
+    for (const run of this.#all(true)) {
+      if (run.state === 'waiting' || run.state === 'cancelled') this.#proceed(run)
+      if (run.state !== 'working') continue
+      const job = run.jobId ? this.#d.queue().active(run.jobId) : undefined
+      if (job) this.#begin(run)
+      else {
+        run.error = 'It was interrupted too often'
+        this.#enter(run, 'failed')
+      }
+    }
+  }
+
+  /** The routes are there: jobs that asked for them go on. */
+  attach(app: FastifyInstance): void {
+    this.#app?.(app)
+  }
+
+  /** Before the routes close: an edit that loses them would go on without a song. */
+  stop(): void {
+    this.#stopping = true
+    clearInterval(this.#timer)
+    this.#off?.()
+  }
+
+  #hear(e: ServerEvent): void {
+    if (e.type === 'asset') {
+      if (!e.asset.width && !e.asset.duration && e.asset.thumbnails !== 'failed') return
+      for (const run of this.#all(true))
+        if (run.slots.some((s) => s.assetId === e.asset.id && !s.clipId && !s.out)) {
+          this.#place(run)
+          this.#say(run)
+        }
+    } else if (e.type === 'job' && isFinal(e.job)) {
+      if (e.job.kind === 'autoedit') return this.#jobEnded(e.job)
+      if (e.job.assetId && NEEDS.has(e.job.kind))
+        this.timings.learn(e.job, seconds(this.#d.store.getAsset(e.job.assetId)))
+    }
+  }
+
+  /** The job says how it ended; `ready` was written by itself. */
+  #jobEnded(job: Job): void {
+    const run = job.projectId ? this.#get(job.projectId) : undefined
+    if (!run || run.jobId !== job.id || run.state !== 'working' || job.status === 'done') return
+    if (job.status === 'cancelled') return this.#enter(run, 'cancelled')
+    run.error = job.error ?? 'Something went wrong'
+    this.#enter(run, 'failed')
+    this.#tellDone(run)
+  }
+
+  /* ------------------------------------------------------------ the time left */
+
+  #begin(run: Run): void {
+    const live: Live = {
+      phase: run.edited ? 'finish' : 'look',
+      message: run.edited ? 'Finishing' : 'Looking at your clips',
+      countdown: new Countdown(),
+      told: { eta: 0, late: false, progress: 0 },
+    }
+    this.#live.set(run.projectId, live)
+    live.told = live.countdown.tell(this.#left(run, live))
+  }
+
+  #tick(): void {
+    for (const [id, live] of this.#live) {
+      const run = this.#get(id)
+      if (run?.state !== 'working') {
+        this.#live.delete(id)
+        continue
+      }
+      const told = live.countdown.tell(this.#left(run, live))
+      // Coarse, and never back: not every second is news for a phone.
+      live.told = {
+        ...told,
+        progress: Math.max(live.told.progress, Math.floor(told.progress * 50) / 50),
+        eta: Math.abs(told.eta - live.told.eta) >= 3 || told.eta < 10 ? told.eta : live.told.eta,
+      }
+      this.#say(run)
+    }
+  }
+
+  /** Milliseconds, from what is queued now and what such an edit took before. */
+  #left(run: Run, live: Live): number {
+    const { store, paths } = this.#d
+    const jobs = this.#jobsOf(run, NEEDS)
+    const byClass = new Map<ResourceClass, number>()
+    const add = (kind: JobKind, size: number, done = 0) => {
+      const c = CLASS[kind] ?? 'cpu'
+      const all = this.timings.expect(kind, size)
+      // Longer than expected already: some of it is always left.
+      const ms = Math.max(all - done, all * 0.15) / DEFAULT_CONCURRENCY[c]
+      byClass.set(c, (byClass.get(c) ?? 0) + ms)
+    }
+    for (const j of jobs)
+      add(
+        j.kind,
+        seconds(store.getAsset(j.assetId!)),
+        j.startedAt ? Date.now() - Date.parse(j.startedAt) : 0,
+      )
+    const has = new Set(jobs.map((j) => `${j.kind}:${j.assetId}`))
+    // Steps that only follow from the ones under way.
+    if (live.phase === 'look')
+      for (const s of run.slots) {
+        const a = s.assetId && !s.out ? store.getAsset(s.assetId) : undefined
+        if (!a || a.kind === 'audio' || a.thumbnails !== 'pending') continue
+        if (!has.has(`thumbnails:${a.id}`)) add('thumbnails', seconds(a))
+        if (a.kind === 'video') {
+          if (!has.has(`proxy:${a.id}`)) add('proxy', seconds(a))
+        } else {
+          add('head', 0)
+          if (cutsAnything(paths)) add('matte', 0)
+        }
+      }
+    const edit = live.phase === 'finish' ? 0 : this.timings.expect('edit', this.#size(run))
+    const past = live.editing === undefined ? 0 : Date.now() - live.editing
+    const rest = edit && Math.max(edit - past, edit * 0.1)
+    // The looking comes before the edit; videos are made lighter beside it.
+    const looks = Math.max(
+      0,
+      ...['cpu', 'ai', 'io'].map((c) => byClass.get(c as ResourceClass) ?? 0),
+    )
+    const beside = byClass.get('gpu-proxy') ?? 0
+    return Math.max(looks + rest, beside)
+  }
+
+  #size(run: Run): number {
+    const p = this.#d.store.getProject(run.projectId)
+    return p ? mainTrack(p).clips.length : run.slots.length
+  }
+
+  /** Running and queued jobs for anything in the reel, or on its way into it. */
+  #jobsOf(run: Run, kinds: ReadonlySet<JobKind>): Job[] {
+    const { store } = this.#d
+    const p = store.getProject(run.projectId)
+    const ids = p ? assetsOf(p) : new Set<string>()
+    for (const s of run.slots) if (s.assetId && !s.out) ids.add(s.assetId)
+    return store
+      .listJobs({ active: true })
+      .filter((j) => kinds.has(j.kind) && j.assetId !== undefined && ids.has(j.assetId))
+  }
+
+  /** Resolves when none of those jobs is left; false when that takes longer than `ms`. */
+  #quiet(id: string, kinds: ReadonlySet<JobKind>, signal: AbortSignal, ms: number) {
+    return new Promise<boolean>((resolve, reject) => {
+      const end = (fn: () => void) => {
+        clearTimeout(timer)
+        clearInterval(poll)
+        off()
+        signal.removeEventListener('abort', aborted)
+        fn()
+      }
+      const look = () => {
+        const run = this.#get(id)
+        const placing = run?.slots.some((s) => s.assetId && !s.clipId && !s.out)
+        if (!run || (!placing && !this.#jobsOf(run, kinds).length)) end(() => resolve(true))
+      }
+      const aborted = () => end(() => reject(signal.reason as Error))
+      const off = this.#d.bus.subscribe((e) => {
+        if (e.type === 'job' && isFinal(e.job) && kinds.has(e.job.kind)) queueMicrotask(look)
+      })
+      const poll = setInterval(look, 2000)
+      const timer = setTimeout(() => end(() => resolve(false)), ms)
+      if (signal.aborted) return aborted()
+      signal.addEventListener('abort', aborted, { once: true })
+      look()
+    })
+  }
+
+  /* ------------------------------------------------------------ the job */
+
+  async handle(ctx: JobContext): Promise<void> {
+    try {
+      await this.#work(ctx)
+    } catch (err) {
+      // The server is closing: the queue is about to say so, and runs this again later.
+      if (this.#stopping && !ctx.signal.aborted)
+        await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve))
+      throw err
+    }
+  }
+
+  async #work(ctx: JobContext): Promise<void> {
+    const { signal } = ctx
+    const id = ctx.job.projectId!
+    const mine = (): Run => {
+      signal.throwIfAborted()
+      const run = this.#get(id)
+      if (!run || run.jobId !== ctx.job.id) throw new Error('This reel is made anew')
+      return run
+    }
+    const enter = (phase: Live['phase'], message: string) => {
+      if (!this.#live.has(id)) this.#begin(mine())
+      const live = this.#live.get(id)!
+      live.phase = phase
+      live.message = message
+      if (phase === 'edit') live.editing ??= Date.now()
+    }
+    const cap = this.#d.waits?.all ?? ALL_WAIT_MS
+    if (!mine().edited) {
+      enter('look', 'Looking at your clips')
+      await this.#quiet(id, LOOKS, signal, cap)
+      await this.#cutOuts(ctx, mine())
+      const run = mine()
+      const slots = run.slots.filter((s) => !s.soundtrack)
+      if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
+      enter('edit', 'Editing')
+      const began = Date.now()
+      const done = await this.#edit(ctx, run, (message) => enter('edit', message))
+      if (!done) {
+        // The creator went on with it by hand: that is the reel now.
+        const now = mine()
+        delete now.jobId
+        return this.#enter(now, 'cancelled')
+      }
+      this.timings.record('edit', this.#size(run), Date.now() - began)
+    }
+    enter('finish', 'Finishing')
+    this.#say(mine())
+    if (!(await this.#quiet(id, NEEDS, signal, cap)))
+      ctx.log.warn({ projectId: id }, 'reel called ready with work left')
+    const run = mine()
+    delete run.jobId
+    this.#enter(run, 'ready')
+    this.#tellDone(run)
+  }
+
+  /** The clearest photos cut out before the edit, which can then use them. */
+  async #cutOuts(ctx: JobContext, run: Run): Promise<void> {
+    if (run.options.by === 'pro') return
+    const { store, paths, queue } = { ...this.#d, queue: this.#d.queue() }
+    const p = store.getProject(run.projectId)
+    if (!p) return
+    const h = await this.#load()
+    if (cutsAnything(paths)) {
+      const busy = new Set(this.#jobsOf(run, CUTS).map((j) => j.assetId))
+      const photos = [
+        ...new Set(mainTrack(p).clips.flatMap((c) => ('assetId' in c ? (c.assetId ?? []) : []))),
+      ]
+      for (const assetId of h.worthCutting(photos.flatMap((id) => store.getAsset(id) ?? [])))
+        if (!busy.has(assetId))
+          queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
+    }
+    await this.#quiet(run.projectId, CUTS, ctx.signal, this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS)
+  }
+
+  /** Runs the app's edit on the project; false when the creator has reworked it. */
+  async #edit(ctx: JobContext, run: Run, say: (message: string) => void): Promise<boolean> {
+    const { store, bus, paths, packs } = this.#d
+    const { signal } = ctx
+    const id = run.projectId
+    const [h, request] = [await this.#load(), await this.#request()]
+    const project = store.getProject(id)
+    if (!project) throw new Error('The project is gone')
+    const editor = h.createEditorStore()
+    editor.getState().load(project, store.listAssets())
+    const off = bus.subscribe((e) => {
+      if (e.type === 'asset') editor.getState().upsertAsset(e.asset)
+      // Nothing here is unsaved until the edit itself: theirs is simply the newer one.
+      if (e.type === 'project' && e.projectId === id) {
+        const now = store.getProject(id)
+        if (now) editor.getState().replaceProject(now)
+      }
+    })
+    try {
+      const { by, ...o } = run.options
+      const flow = {
+        store: editor,
+        signal,
+        report: (_: number, message: string) => say(message.replace(/…$/, '')),
+        jobs: {
+          api: {
+            createJob: (input: object) => request<Job>('POST', '/api/jobs', { body: input }),
+            job: (job: string, s?: AbortSignal) =>
+              request<Job>('GET', `/api/jobs/${job}`, s ? { signal: s } : {}),
+            cancelJob: async (job: string) => {
+              await request('POST', `/api/jobs/${job}/cancel`)
+            },
+          },
+          events: {
+            on: (_: 'job', cb: (e: { type: 'job'; job: Job }) => void) =>
+              bus.subscribe((e) => {
+                if (e.type === 'job') cb({ type: 'job', job: e.job })
+              }),
+          },
+        },
+      }
+      const deps = this.#ports(h, request)
+      let result: AutoEditResult | undefined
+      try {
+        if (by === 'pro') await h.layOutReel(flow, o, deps)
+        else {
+          const noSong = run.slots.some((s) => s.soundtrack && s.out)
+          const { index, manifests } = packs.snapshot
+          ;({ result } = await h.autoEdit(
+            flow,
+            {
+              ...o,
+              patient: true,
+              language: spokenLanguage(project),
+              llm: this.#d.llm?.() ?? llmStatus(paths).installed,
+              ...(noSong ? { autoMusic: false } : {}),
+              ...(index ? { packs: { index, manifests } } : {}),
+            },
+            deps,
+          ))
+        }
+      } catch (err) {
+        if ((err as { code?: string }).code === 'timeline_changed') return false
+        throw err
+      }
+      signal.throwIfAborted()
+      // In the same turn as the edit was laid on the newest revision: nothing can come between.
+      const after = editor.getState().project!
+      editor.getState().undo()
+      const before = editor.getState().project!
+      const revision = store.transaction(() => {
+        const next = store.saveProject(
+          { ...after, updatedAt: new Date().toISOString() },
+          before.revision,
+        )
+        const now = this.#get(id)
+        if (now?.jobId !== ctx.job.id) throw new Error('This reel is made anew')
+        now.edited = true
+        now.revision = next
+        this.#put(now)
+        const {
+          assets: _assets,
+          words: _words,
+          ...rest
+        } = result ?? ({} as Partial<AutoEditResult>)
+        const outcome: ReelOutcome = {
+          revision: next,
+          options: run.options,
+          before,
+          ...(result ? { result: rest } : {}),
+        }
+        store.db
+          .prepare('UPDATE reel_runs SET outcome = ? WHERE project_id = ?')
+          .run(JSON.stringify(outcome, packed), id)
+        return next
+      })
+      off()
+      bus.emit({ type: 'project', projectId: id, revision, origin: HOST_ORIGIN })
+      const idea = result?.creativeChoices && h.activeConcept(result.creativeChoices)
+      if (idea) h.rememberIdea(id, idea.id)
+      return true
+    } finally {
+      off()
+    }
+  }
+
+  #ports(h: Headless, request: Request): AutoEditDeps {
+    const { tools, paths, store } = this.#d
+    return {
+      sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
+      papers: (assetIds, signal) =>
+        request<Asset[]>('POST', '/api/papers', { body: { assetIds }, signal }),
+      music: h.musicOver(request),
+      trends: h.trendsOver(request),
+      soundBeats: (sound, signal) =>
+        request('POST', '/api/trends/sounds/beats', { body: sound, signal }),
+      waitForAsset: async (asset, signal) => {
+        for (;;) {
+          const a = store.getAsset(asset.id)
+          if (a?.duration) return a
+          if (!a || a.waveform === 'failed') throw new Error('The song cannot be read')
+          await h.sleep(200, signal)
+        }
+      },
+      waveform: async (assetId, signal) => {
+        for (;;) {
+          if (store.getAsset(assetId)?.waveform === 'ready')
+            return request('GET', `/api/assets/${assetId}/waveform.json`, { signal })
+          await h.sleep(200, signal)
+        }
+      },
+    }
+  }
+
+  /** The host's own routes, asked in the process: the same checks and answers as a phone's. */
+  async #request(): Promise<Request> {
+    const app = await this.#ready
+    return async <T>(
+      method: 'GET' | 'POST',
+      url: string,
+      { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
+    ): Promise<T> => {
+      signal?.throwIfAborted()
+      const res = await app.inject({
+        method,
+        url,
+        headers: { [HOST_HEADER]: this.token },
+        ...(body === undefined ? {} : { payload: body as object }),
+        ...(signal ? { signal } : {}),
+      })
+      signal?.throwIfAborted()
+      if (res.statusCode >= 400) {
+        const said = res.headers['content-type']?.toString().includes('json')
+          ? (res.json() as { error?: { message?: string } }).error?.message
+          : undefined
+        throw Object.assign(new Error(said ?? `${method} ${url} failed (${res.statusCode})`), {
+          status: res.statusCode,
+        })
+      }
+      return res.json<T>()
+    }
+  }
+}
+
+/** The queue is made before the maker, which needs it. */
+export const reelJob = (maker: () => ReelMaker): JobDefinition => ({
+  kind: 'autoedit',
+  resource: 'edit',
+  defaultPriority: 10,
+  handler: (ctx) => maker().handle(ctx),
+})

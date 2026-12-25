@@ -1,0 +1,353 @@
+/** A reel is finished by the host from the moment its clips are there, whatever the phone does. */
+import {
+  createProject,
+  mainTrack,
+  reelLength,
+  type Asset,
+  type Project,
+  type ReelStatus,
+} from '@reelforge/core'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as headless from '../../../web/src/headless.ts'
+import type { JobDefinition } from '../../src/contracts.ts'
+import type { MakerDeps } from '../../src/reels/maker.ts'
+import { tempData } from '../helpers.ts'
+import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
+
+const song: Asset = {
+  id: 'song',
+  kind: 'audio',
+  name: 'One.mp3',
+  size: 1,
+  mime: 'audio/mpeg',
+  createdAt: '2026-01-01T00:00:00Z',
+  duration: 60_000_000,
+  hasAudio: true,
+  hasVideo: false,
+  proxy: 'not-needed',
+  thumbnails: 'ready',
+  waveform: 'ready',
+  beats: Array.from({ length: 120 }, (_, i) => i * 500_000),
+}
+
+/** Reads a photo like the host does; a file that starts with `x` cannot be read. */
+const probe: JobDefinition = {
+  kind: 'probe',
+  resource: 'io',
+  defaultPriority: 0,
+  handler: async (ctx) => {
+    const id = ctx.job.assetId!
+    const bad = ctx.store.getAsset(id)!.name.startsWith('x')
+    const asset = ctx.store.patchAsset(
+      id,
+      bad
+        ? { thumbnails: 'failed', proxy: 'failed', waveform: 'failed' }
+        : {
+            width: 1080,
+            height: 1440,
+            hasVideo: true,
+            thumbnails: 'ready',
+            proxy: 'not-needed',
+            waveform: 'not-needed',
+          },
+    )
+    ctx.emit({ type: 'asset', asset })
+    if (bad) throw new Error('unreadable')
+  },
+}
+
+let h: Harness
+let release: (() => void) | undefined
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+  release?.()
+  release = undefined
+  await h.cleanup()
+  for (const c of cleanups.splice(0)) await c()
+})
+
+/** The host with the real edit; only the song library is a stand-in. `held`: it has to wait. */
+const host = async (o: HarnessOptions & { held?: boolean; maker?: Partial<MakerDeps> } = {}) => {
+  const gate = o.held ? new Promise<void>((r) => (release = r)) : undefined
+  h = await makeApp({
+    ...o,
+    definitions: [probe, ...(o.definitions ?? [])],
+    reels: {
+      load: () =>
+        Promise.resolve({
+          ...headless,
+          musicOver: () => ({
+            suggest: async (_req, signal) => {
+              await Promise.race([
+                gate,
+                new Promise((_, no) =>
+                  signal?.addEventListener('abort', () => no(signal.reason as Error)),
+                ),
+              ])
+              return [{ id: 't1', title: 'One' }]
+            },
+            import: async () => {
+              h.store.putAsset(song)
+              return { asset: song, beats: song.beats! }
+            },
+          }),
+        } as typeof headless),
+      ...o.maker,
+    },
+  })
+  return h
+}
+
+const newReel = (): Project => {
+  const p = createProject({ name: 'Reel' })
+  h.store.saveProject(p, 0)
+  return p
+}
+const post = (url: string, payload?: object) =>
+  h.app.inject({ method: 'POST', url, headers: h.headers, ...(payload ? { payload } : {}) })
+const make = (id: string, clips: object[], options: object = {}) =>
+  post(`/api/projects/${id}/make`, { options: { target: 5, vibe: 'natural', ...options }, clips })
+
+/** Sends all bytes of a photo, and never says that it is complete: the app is closed by then. */
+const send = async (projectId: string, slot: number, name = `${slot}.jpg`) => {
+  const bytes = Buffer.from(`photo ${name} of ${projectId}`)
+  const res = await post('/api/uploads', {
+    name,
+    size: bytes.length,
+    mime: 'image/jpeg',
+    reel: { projectId, slot },
+  })
+  const { uploadId } = res.json<{ uploadId: string }>()
+  await h.app.inject({
+    method: 'PUT',
+    url: `/api/uploads/${uploadId}/chunks/0`,
+    headers: { ...h.headers, 'content-type': 'application/octet-stream' },
+    payload: bytes,
+  })
+}
+const state = (id: string) => h.reels!.status(id)?.state
+const until = (id: string, s: ReelStatus['state'] | undefined) =>
+  vi.waitFor(() => expect(state(id)).toBe(s), { timeout: 20_000, interval: 20 })
+const namesIn = (p: Project) =>
+  mainTrack(p).clips.map((c) =>
+    'assetId' in c && c.assetId ? h.store.getAsset(c.assetId)?.name : undefined,
+  )
+const names = (id: string) => namesIn(h.store.getProject(id)!)
+
+it('makes the reel from fifteen photos after the phone has gone, as long as asked, with a song', async () => {
+  await host()
+  const p = newReel()
+  const told: string[] = []
+  h.bus.subscribe((e) => {
+    if (e.type === 'reel' && told.at(-1) !== e.reel.state) told.push(e.reel.state)
+  })
+  const done: ReelStatus[] = []
+  h.reels!.onDone((s) => done.push(s))
+  await make(
+    p.id,
+    Array.from({ length: 15 }, () => ({})),
+  )
+  expect(state(p.id)).toBe('waiting')
+  // In no particular order, as parallel uploads arrive.
+  for (const i of [3, 0, 14, 1, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12]) await send(p.id, i)
+  await until(p.id, 'ready')
+  const made = h.store.getProject(p.id)!
+  expect(reelLength(made)).toBe(5_000_000)
+  const used = new Set(names(p.id))
+  expect(used.size).toBe(15)
+  expect(
+    made.tracks.flatMap((t) => t.clips).some((c) => 'assetId' in c && c.assetId === 'song'),
+  ).toBe(true)
+  expect(told).toEqual(['waiting', 'working', 'ready'])
+  expect(done.map((s) => s.state)).toEqual(['ready'])
+  expect(done[0]!.revision).toBe(made.revision)
+  // What the app needs to go on with it: the reel before the edit, in the order picked.
+  const outcome = (
+    await h.app.inject({ url: `/api/projects/${p.id}/make/outcome`, headers: h.headers })
+  ).json<{ before: Project; revision: number; result: { variants: unknown[] } }>()
+  expect(namesIn(outcome.before)).toEqual(Array.from({ length: 15 }, (_, i) => `${i}.jpg`))
+  expect(outcome.result.variants.length).toBeGreaterThan(0)
+  // Home knows it from the list.
+  const list = (await h.app.inject({ url: '/api/projects', headers: h.headers })).json<
+    { reel?: ReelStatus }[]
+  >()
+  expect(list[0]!.reel?.state).toBe('ready')
+})
+
+it('is not ready while something it plays is still being made', async () => {
+  let finish = () => {}
+  await host({
+    definitions: [
+      {
+        kind: 'proxy',
+        resource: 'gpu-proxy',
+        defaultPriority: 0,
+        handler: () => new Promise<void>((r) => (finish = r)),
+      },
+    ],
+  })
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(3))
+  const [first] = mainTrack(h.store.getProject(p.id)!).clips
+  const assetId = 'assetId' in first! ? first.assetId : ''
+  h.queue.enqueue('proxy', { assetId }, { assetId })
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Finishing'), 10_000)
+  expect(state(p.id)).toBe('working')
+  finish()
+  await until(p.id, 'ready')
+})
+
+it('goes on after a restart, once, and does not edit twice', async () => {
+  const { paths, cleanup } = await tempData()
+  cleanups.push(cleanup)
+  await host({ data: paths, held: true })
+  const p = newReel()
+  await make(p.id, [{}, {}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(3))
+  await h.cleanup()
+  // Still waiting for the fourth; then closed in the middle of the edit.
+  await host({ data: paths, held: true })
+  expect(state(p.id)).toBe('waiting')
+  await send(p.id, 3)
+  await vi.waitFor(() => expect(state(p.id)).toBe('working'))
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(4))
+  await new Promise((r) => setTimeout(r, 300))
+  await h.cleanup()
+  await host({ data: paths })
+  await until(p.id, 'ready')
+  const { revision } = h.store.getProject(p.id)!
+  await h.cleanup()
+  await host({ data: paths })
+  await new Promise((r) => setTimeout(r, 200))
+  expect(state(p.id)).toBe('ready')
+  expect(h.store.getProject(p.id)!.revision).toBe(revision)
+  expect(new Set(names(p.id)).size).toBe(4)
+})
+
+it('keeps what the creator did to the clips meanwhile, and says nothing about ready', async () => {
+  await host({ held: true })
+  const p = newReel()
+  const done: ReelStatus[] = []
+  h.reels!.onDone((s) => done.push(s))
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(3))
+  await new Promise((r) => setTimeout(r, 200))
+  const theirs = structuredClone(h.store.getProject(p.id)!)
+  mainTrack(theirs).clips[1]!.duration = 1_234_000
+  await h.app.inject({
+    method: 'PUT',
+    url: `/api/projects/${p.id}`,
+    headers: h.headers,
+    payload: { project: theirs, expectedRevision: theirs.revision, deviceId: 'phone' },
+  })
+  release!()
+  await until(p.id, undefined)
+  expect(mainTrack(h.store.getProject(p.id)!).clips[1]!.duration).toBe(1_234_000)
+  expect(done).toEqual([])
+})
+
+it('a text put over the reel meanwhile stays, with the edit under it', async () => {
+  await host({ held: true })
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(3))
+  await new Promise((r) => setTimeout(r, 200))
+  const theirs = { ...h.store.getProject(p.id)!, name: 'My name for it' }
+  await h.app.inject({
+    method: 'PUT',
+    url: `/api/projects/${p.id}`,
+    headers: h.headers,
+    payload: { project: theirs, expectedRevision: theirs.revision, deviceId: 'phone' },
+  })
+  release!()
+  await until(p.id, 'ready')
+  expect(h.store.getProject(p.id)!.name).toBe('My name for it')
+  expect(headless.isEdited(h.store.getProject(p.id)!)).toBe(true)
+})
+
+it('cancelled: no edit, and no photo is lost', async () => {
+  await host()
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  await send(p.id, 0)
+  await post(`/api/projects/${p.id}/make/cancel`)
+  expect(state(p.id)).toBeUndefined()
+  await send(p.id, 2)
+  await send(p.id, 1)
+  await vi.waitFor(() => expect(names(p.id)).toEqual(['0.jpg', '1.jpg', '2.jpg']))
+  await h.queue.idle()
+  expect(headless.isEdited(h.store.getProject(p.id)!)).toBe(false)
+})
+
+it('goes on without a clip that never came, and one that cannot be read', async () => {
+  await host()
+  const p = newReel()
+  await make(p.id, [{}, {}, {}, {}])
+  await send(p.id, 0)
+  await send(p.id, 1, 'x.jpg')
+  await send(p.id, 2)
+  await vi.waitFor(() => expect(names(p.id)).toEqual(['0.jpg', '2.jpg']))
+  expect(h.reels!.status(p.id)!.clips).toEqual({ there: 3, of: 4, missing: [3] })
+  await post(`/api/projects/${p.id}/make/go`)
+  await until(p.id, 'ready')
+  expect(h.reels!.status(p.id)!.message).toBe('1 clip could not be read')
+})
+
+it('photos of the library and added ones are in the order picked', async () => {
+  await host()
+  const p = newReel()
+  await make(p.id, [{}])
+  await send(p.id, 0, 'old.jpg')
+  await until(p.id, 'ready')
+  const old = h.store.listAssets().find((a) => a.name === 'old.jpg')!
+  const q = newReel()
+  await make(q.id, [{}, { assetId: old.id }, {}])
+  const more = await post(`/api/projects/${q.id}/make/clips`, { count: 1 })
+  expect(more.json()).toEqual({ slots: [3] })
+  for (const i of [3, 2]) await send(q.id, i)
+  await vi.waitFor(() => expect(names(q.id)).toEqual(['old.jpg', '2.jpg', '3.jpg']))
+  await send(q.id, 0)
+  await vi.waitFor(() => expect(names(q.id)[0]).toBe('0.jpg'))
+  await until(q.id, 'ready')
+})
+
+it('says when it failed, tries again when asked, and forgets a deleted reel', async () => {
+  let broken = true
+  await host({
+    maker: {
+      load: () =>
+        Promise.resolve({
+          ...headless,
+          autoEdit: (...args: Parameters<typeof headless.autoEdit>) =>
+            broken ? Promise.reject(new Error('no luck')) : headless.autoEdit(...args),
+          musicOver: () => ({ suggest: async () => [], import: () => Promise.reject(new Error()) }),
+        } as typeof headless),
+    },
+  })
+  const p = newReel()
+  const done: ReelStatus[] = []
+  h.reels!.onDone((s) => done.push(s))
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await until(p.id, 'failed')
+  expect(h.reels!.status(p.id)!.error).toBe('no luck')
+  broken = false
+  await post(`/api/projects/${p.id}/make/again`)
+  await until(p.id, 'ready')
+  expect(done.map((s) => s.state)).toEqual(['failed', 'ready'])
+  await h.app.inject({ method: 'DELETE', url: `/api/projects/${p.id}`, headers: h.headers })
+  expect(h.reels!.statuses().size).toBe(0)
+})
+
+it('only its own requests get in without a paired device', async () => {
+  await host()
+  const ask = (secret: string) =>
+    h.app.inject({ url: '/api/projects', headers: { 'x-reelforge-host': secret } })
+  expect((await ask('0'.repeat(64))).statusCode).toBe(401)
+  expect((await ask(h.reels!.token)).statusCode).toBe(200)
+})

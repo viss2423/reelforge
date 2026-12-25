@@ -1,0 +1,133 @@
+/**
+ * How long a reel still takes, from how long such work took on this computer before: every
+ * finished job leaves its kind, its size and its time, and a countdown says it calmly.
+ */
+import type { Job } from '@reelforge/core'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
+
+/** Milliseconds: at once, and per unit of size (a photo, a second of video). */
+type Line = readonly [base: number, each: number]
+
+/** Until this computer has done some: measured on a laptop. */
+const FIRST: Readonly<Record<string, Line>> = {
+  probe: [300, 0],
+  thumbnails: [1500, 20],
+  head: [800, 0],
+  matte: [2500, 6000],
+  proxy: [1500, 150],
+  waveform: [500, 5],
+  beats: [1500, 10],
+  edit: [9000, 400],
+}
+const OTHER: Line = [2000, 50]
+const KEEP = 60
+/** Fewer than this say little: the first guess counts as much. */
+const ENOUGH = 5
+
+const median = (v: number[]): number => {
+  const s = v.toSorted((a, b) => a - b)
+  const m = s.length >> 1
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2
+}
+
+/** The line most of the measurements lie on (Theil and Sen: a few odd ones do not move it). */
+export const fit = (v: readonly { size: number; ms: number }[], first: Line): Line => {
+  if (!v.length) return first
+  const slopes: number[] = []
+  for (const [i, a] of v.entries())
+    for (const b of v.slice(i + 1))
+      if (Math.abs(b.size - a.size) > 0.5) slopes.push((b.ms - a.ms) / (b.size - a.size))
+  // All of one size: what a larger one takes is still a guess.
+  const each = slopes.length >= 3 ? Math.max(0, median(slopes)) : first[1]
+  const base = Math.max(0, median(v.map((x) => x.ms - each * x.size)))
+  if (v.length >= ENOUGH) return [base, each]
+  const w = v.length / ENOUGH
+  return [first[0] * (1 - w) + base * w, first[1] * (1 - w) + each * w]
+}
+
+export class Timings {
+  readonly #add: StatementSync
+  readonly #get: StatementSync
+  readonly #trim: StatementSync
+  readonly #lines = new Map<string, Line>()
+
+  constructor(db: DatabaseSync) {
+    this.#add = db.prepare('INSERT INTO timings (kind, size, ms, at) VALUES (?, ?, ?, ?)')
+    this.#get = db.prepare(
+      'SELECT size, ms FROM timings WHERE kind = ? ORDER BY rowid DESC LIMIT ?',
+    )
+    this.#trim = db.prepare(
+      'DELETE FROM timings WHERE kind = ? AND rowid NOT IN (SELECT rowid FROM timings WHERE kind = ? ORDER BY rowid DESC LIMIT ?)',
+    )
+  }
+
+  record(kind: string, size: number, ms: number): void {
+    if (!(ms >= 0) || !Number.isFinite(size)) return
+    this.#add.run(kind, size, Math.round(ms), new Date().toISOString())
+    this.#trim.run(kind, kind, KEEP)
+    this.#lines.delete(kind)
+  }
+
+  /** Milliseconds such work takes here. */
+  expect(kind: string, size: number): number {
+    let line = this.#lines.get(kind)
+    if (!line) {
+      const rows = this.#get.all(kind, KEEP) as { size: number; ms: number }[]
+      line = fit(rows, FIRST[kind] ?? OTHER)
+      this.#lines.set(kind, line)
+    }
+    return line[0] + line[1] * size
+  }
+
+  /** What a finished job took. */
+  learn(job: Job, size: number): void {
+    if (job.status !== 'done' || !job.startedAt || !job.finishedAt) return
+    this.record(job.kind, size, Date.parse(job.finishedAt) - Date.parse(job.startedAt))
+  }
+}
+
+/** Behind by this much of what was expected at first, and it is said. */
+const LATE = 1.4
+const LATE_MS = 8_000
+
+/**
+ * What is left as a person is told it: it runs down with the clock, follows better news at
+ * once a little, and puts off the end only when it is clearly wrong.
+ */
+export class Countdown {
+  readonly #now: () => number
+  #start: number | undefined
+  #first = 0
+  /** The end the estimates point to, on average, and the one that was told. */
+  #seen = 0
+  #end = 0
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now
+  }
+
+  /** `left`: the estimate (ms). Answers with seconds to say, and whether it is overdue. */
+  tell(left: number): { eta: number; late: boolean; progress: number } {
+    const now = this.#now()
+    const end = now + Math.max(0, left)
+    if (this.#start === undefined) {
+      this.#start = now
+      this.#first = Math.max(1000, left)
+      this.#seen = this.#end = end
+    } else {
+      // The estimates swing from one moment to the next: their average is what counts.
+      this.#seen += (end - this.#seen) * 0.25
+      const off = this.#seen - this.#end
+      const shown = Math.max(0, this.#end - now)
+      if (off < 0) this.#end += off * 0.25
+      else if (off > Math.max(4000, shown * 0.25)) this.#end += off * 0.25
+    }
+    const past = now - this.#start
+    const eta = Math.max(1000, this.#end - now)
+    return {
+      eta: Math.round(eta / 1000),
+      late: past > this.#first * LATE + LATE_MS,
+      progress: Math.min(0.99, past / (past + eta)),
+    }
+  }
+}
