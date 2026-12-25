@@ -96,6 +96,10 @@ export const slowLink = async ({ target, oneWayMs = 60, bitsPerSecond = 5e6, por
         s.pause()
       }
     },
+    /** Closes what is open, as a phone does with the sockets of an app put away. */
+    drop: () => {
+      for (const s of sockets) s.destroy()
+    },
     set dead(v) {
       dead = v
     },
