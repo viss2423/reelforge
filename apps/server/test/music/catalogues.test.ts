@@ -305,6 +305,9 @@ describe('what no source offers', () => {
     expect(unfit({ title: 'Levels (Kid Remix)' })).toBe('built on another song')
     expect(unfit({ title: 'Dance Monkey' })).toBe('built on another song')
     expect(unfit({ title: '2025-10-26' })).toBe('not a song')
+    // The title goes into the credit line of the reel.
+    expect(unfit({ title: 'Oh Shit (Radio)' })).toBe('offensive')
+    expect(unfit({ title: 'Cocktail Hour in Essex' })).toBeUndefined()
     expect(unfit({ title: 'Hum', tags: ['drone', 'ambient'] })).toBe('noise')
     for (const title of ['Said It Again', 'Maiden Voyage', 'Rain', 'Recover', 'Undercover'])
       expect(unfit({ title, artist: 'Kai Aikawa', tags: ['lofi'] })).toBeUndefined()
