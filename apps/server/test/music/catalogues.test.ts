@@ -311,6 +311,8 @@ describe('what no source offers', () => {
     expect(unfit({ title: '2025-10-26' })).toBe('not a song')
     // The title goes into the credit line of the reel.
     expect(unfit({ title: 'Oh Shit (Radio)' })).toBe('offensive')
+    expect(unfit({ title: 'Spank that ass' })).toBe('offensive')
+    expect(unfit({ title: 'Classic Passion' })).toBeUndefined()
     expect(unfit({ title: 'Cocktail Hour in Essex' })).toBeUndefined()
     expect(unfit({ title: 'Hum', tags: ['drone', 'ambient'] })).toBe('noise')
     for (const title of ['Said It Again', 'Maiden Voyage', 'Rain', 'Recover', 'Undercover'])

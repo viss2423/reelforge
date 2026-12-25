@@ -35,6 +35,7 @@ import {
 } from './sections.ts'
 import { oggPiece } from './ogg.ts'
 import { faultOf, measureSound, type SongSound } from './quality.ts'
+import { unfit } from './sources/screen.ts'
 import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
@@ -504,7 +505,8 @@ export class MusicLibrary {
     await this.#load()
     const out: SourceTrack[] = []
     for (const t of this.#known.values()) {
-      if (!this.isCached(t.id)) continue
+      // The rules for what is offered get stricter: songs fetched earlier follow them too.
+      if (!this.isCached(t.id) || unfit(t)) continue
       const hay = `${t.title} ${t.artist} ${t.tags.join(' ')} ${t.genres.join(' ')}`
         .normalize('NFKC')
         .toLowerCase()

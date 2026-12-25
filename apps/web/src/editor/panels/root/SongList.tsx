@@ -174,6 +174,8 @@ export function SongList({
     // Songs become ready by themselves meanwhile.
     staleTime: 60_000,
   })
+  // Without a connection the last answer says nothing about what is asked for now.
+  const waits = songs.fetchStatus === 'paused' && (songs.isPending || songs.isPlaceholderData)
   const inReel = onPick ? undefined : songInReel(project, assets)
 
   const add = async (track: LibraryTrack) => {
@@ -227,7 +229,11 @@ export function SongList({
           setCount(FIRST)
         }}
       />
-      {songs.isPending ? (
+      {waits ? (
+        <p className="py-3 text-small text-muted" role="status">
+          No connection
+        </p>
+      ) : songs.isPending || (songs.isPlaceholderData && !songs.data.tracks.length) ? (
         <div className="flex justify-center py-6" role="status" aria-label="Loading songs">
           <Spinner />
         </div>
@@ -277,7 +283,7 @@ export function SongList({
           )}
         </>
       )}
-      {query.length >= 2 && songs.isSuccess && (
+      {query.length >= 2 && songs.isSuccess && !songs.isPlaceholderData && !waits && (
         <div className="flex items-center gap-3 text-small text-muted">
           <p className="min-w-0 flex-1">
             Chart songs are not free to download. You can add your own file.

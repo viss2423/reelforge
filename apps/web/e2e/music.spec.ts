@@ -364,6 +364,13 @@ test.describe('songs', () => {
     await expect(list).toContainText('No free song for “Tum Hi Ho”')
     await expect(list).toContainText('Chart songs are not free to download')
     await expect(list).not.toContainText('Openverse')
+    // Without a connection the list does not claim that there is no such song.
+    await page.context().setOffline(true)
+    await page.getByRole('searchbox', { name: 'Search music' }).fill('night')
+    await expect(list).toContainText('No connection')
+    await expect(list).not.toContainText('No free song')
+    await page.context().setOffline(false)
+    await expect(list.getByTestId('music-track').first()).toBeVisible()
     await list.getByRole('button', { name: 'My file' }).click()
     await expect(page.getByText('Upload', { exact: true })).toBeVisible()
   })

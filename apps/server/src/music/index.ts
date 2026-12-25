@@ -684,7 +684,7 @@ export class MusicService {
   }
 
   /**
-   * Light versions of the songs on the host. 9 s of processor time each, and worth it: on a slow
+   * Light versions of the songs on the host. 15 s of processor time each, and worth it: on a slow
    * line the sound starts 2 to 5 s after a song is added, without one after 9 to 19 s.
    */
   async #lightenStock(signal?: AbortSignal): Promise<void> {
