@@ -1,4 +1,5 @@
 /** Run the real clock, source pool and transition gating with no GPU or decoder. */
+import type { Asset } from '@reelforge/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPreviewEngine } from './engine.ts'
 import { createMediaStats } from './media/source.ts'
@@ -20,6 +21,8 @@ const fake = vi.hoisted(() => ({
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
   lag: 0,
+  sound: undefined as
+    { urlOf(id: string): string | undefined; coming(id: string): boolean } | undefined,
 }))
 vi.mock('./gl/compositor.ts', async (orig) => ({
   ...(await orig<typeof import('./gl/compositor.ts')>()),
@@ -40,6 +43,9 @@ vi.mock('./gl/lut.ts', () => ({
 }))
 vi.mock('./audio/engine.ts', () => ({
   AudioEngine: class {
+    constructor(opts: NonNullable<typeof fake.sound>) {
+      fake.sound = opts
+    }
     get ctx() {
       return { currentTime: fake.device.currentTime }
     }
@@ -111,7 +117,7 @@ function harness() {
     getContext: () => ({}),
   })
   const engine = createPreviewEngine(canvas as unknown as HTMLCanvasElement, {
-    mediaUrl: (id) => id,
+    mediaUrl: (id, version) => (version === 'original' ? `${id}/original` : id),
     photoUrl: (id, side) => `${id}@${side}`,
     posterUrl: (id) => 'poster/' + id,
     assUrl: () => '',
@@ -177,6 +183,23 @@ it('shows a fresh video poster but waits for moving pictures before starting mus
     frame()
     expect(fake.play).toHaveBeenCalledOnce()
     expect(engine.stats?.waiting).toBe(false)
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('never loads the original of a song whose light version is on its way', () => {
+  const { engine } = harness()
+  try {
+    const p = project([mainTrack([video()])])
+    const song = (proxy: Asset['proxy']) => {
+      engine.setProject(p, { a1: asset(), s: asset({ id: 's', kind: 'audio', proxy }) })
+      return [fake.sound!.urlOf('s'), fake.sound!.coming('s')]
+    }
+    expect(song('pending')).toEqual([undefined, true])
+    expect(song('ready')).toEqual(['s', false])
+    // It could not be made.
+    expect(song('not-needed')).toEqual(['s/original', false])
   } finally {
     engine.destroy()
   }

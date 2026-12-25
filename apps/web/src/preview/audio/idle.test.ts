@@ -51,7 +51,7 @@ class Output {
   }
 }
 
-function harness() {
+function harness(over: Partial<ConstructorParameters<typeof AudioEngine>[0]> = {}) {
   vi.useFakeTimers()
   const ctx = new Output()
   const made = vi.fn<() => Output>(() => ctx)
@@ -64,6 +64,7 @@ function harness() {
     files: new MediaFiles(),
     cacheBytes: 1024,
     urlOf: () => undefined,
+    ...over,
   })
   const ready = vi.fn<() => void>()
   audio.onUnlock = ready
@@ -94,6 +95,22 @@ it('keeps a brief pause or seek warm and parks a longer pause', async () => {
   await vi.advanceTimersByTimeAsync(0)
   expect(audio.play(400000)).toBeDefined()
   expect(audio.anchor?.t).toBe(400000)
+  audio.destroy()
+})
+it('waits for a song whose light version is still being made, not for one there is none of', () => {
+  let coming = true
+  const { audio } = harness({ coming: () => coming })
+  const song = {
+    clipId: 'c', assetId: 'song', trackId: 't', start: 0, end: 5_000_000, in: 0, speed: 1,
+    reverse: false, volume: 1, fadeIn: 0, fadeOut: 0, duck: false, dialogue: false,
+    preservePitch: false, music: true,
+  } // prettier-ignore
+  audio.setVoices([song])
+  audio.prime()
+  expect(audio.starting(0)).toBe('sound')
+  expect(audio.loading(0, true)).toBe(true)
+  coming = false
+  expect(audio.loading(0, true)).toBe(false)
   audio.destroy()
 })
 it('returns a context to sleep when the tap that opened it never led to Play', async () => {

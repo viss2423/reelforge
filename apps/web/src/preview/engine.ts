@@ -120,9 +120,9 @@ export const projectHasText = (p: Project): boolean =>
   (p.captions?.enabled !== false && (p.captions?.words.length ?? 0) > 0) ||
   p.tracks.some((t) => t.kind === 'text' && !t.hidden && t.clips.length > 0)
 
-/** A video whose proxy is not made yet (it will be: pending/processing). */
+/** A video or a song whose light version is not made yet (it will be: pending/processing). */
 const proxyPending = (a: Asset): boolean =>
-  a.kind === 'video' && (a.proxy === 'pending' || a.proxy === 'processing')
+  (a.kind === 'video' || a.kind === 'audio') && (a.proxy === 'pending' || a.proxy === 'processing')
 
 /** A decoder can have dimensions long before its first usable frame. */
 const isFrameAt = (src: PixelSource, t: number): boolean => {
@@ -276,6 +276,10 @@ class Engine implements PreviewEngine {
       this.#audio = new AudioEngine({
         files: this.#files,
         urlOf: (id) => this.#assetUrl(id),
+        coming: (id) => {
+          const a = this.#assets[id]
+          return !!a && a.kind === 'audio' && proxyPending(a)
+        },
         cacheBytes: budget.audioBytes,
       })
       this.#audio.onUnlock = () => {
@@ -345,7 +349,9 @@ class Engine implements PreviewEngine {
    * URL to decode an asset from: the proxy once ready. While a video's proxy is still being
    * made there is none — streaming the (often 4K, ~60 Mb/s) original to a phone on mobile
    * data would cost far more than waiting; visuals show the poster meanwhile
-   * ({@link #posterOf}) and switch over when the 'asset' event marks the proxy ready.
+   * ({@link #posterOf}) and switch over when the 'asset' event marks the proxy ready. A song
+   * just added is the same: its original (8 MB and more) has to be loaded whole before the
+   * first sound, its light version is there in seconds and plays after 200 kB.
    */
   #assetUrl(assetId: string): string | undefined {
     const a = this.#assets[assetId]
