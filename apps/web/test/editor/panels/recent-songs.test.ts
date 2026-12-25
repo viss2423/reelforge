@@ -1,12 +1,8 @@
 /** Reels in a row get different songs; an old one is better than none. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/index.ts'
-import {
-  httpMusic,
-  recentIdeas,
-  recentSongs,
-  rememberIdea,
-} from '@/editor/panels/ai/autoedit/ports.ts'
+import { httpMusic } from '@/editor/panels/ai/autoedit/httpPorts.ts'
+import { recentIdeas, recentSongs, rememberIdea } from '@/editor/panels/ai/autoedit/ports.ts'
 
 const library = ['a', 'b', 'c'].map((id) => ({ id, title: id }))
 

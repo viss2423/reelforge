@@ -12,9 +12,7 @@ import {
   type Asset,
   type Us,
 } from '@reelforge/core'
-import { untilStays } from '@/lib/leaving.ts'
-import { setEditorMode } from '../../../mode.ts'
-import { soundPreviewStore } from '../../../soundPreview.ts'
+import { untilStays } from '../../../../lib/leaving.ts'
 import {
   analyze,
   beatsJob,
@@ -156,7 +154,6 @@ export const layOutReel = async (
   if (o.song?.use === 'song') {
     beats = (await songBeats(deps, o.song, target + 5_000_000, ctx.signal))?.beats ?? []
     title = songName(o.song)
-    soundPreviewStore.getState().pick(o.song)
   } else {
     // The creator's own song is on the timeline already.
     const own = musicClips(project)[0]
@@ -222,7 +219,6 @@ export const layOutReel = async (
       )
     })
     if (found) ctx.store.getState().upsertAsset(found.asset)
-    setEditorMode('pro')
     return {
       clips: mainMediaClips(projectOf(ctx.store)).length,
       ...(title ? { title } : {}),

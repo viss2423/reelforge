@@ -11,14 +11,16 @@ const set = (on: boolean): void => {
   leaving = on
 }
 
-if (typeof window !== 'undefined') {
+/** Not there on the host, which runs this code too and does not go away. */
+const page = (globalThis as { window?: EventTarget }).window
+if (page) {
   // Before the requests are broken off; the page can still stay (a download, a refusal).
-  window.addEventListener('beforeunload', () => {
+  page.addEventListener('beforeunload', () => {
     set(true)
     timer = setTimeout(() => (leaving = false), 3000)
   })
-  window.addEventListener('pagehide', () => set(true))
-  window.addEventListener('pageshow', () => set(false))
+  page.addEventListener('pagehide', () => set(true))
+  page.addEventListener('pageshow', () => set(false))
 }
 
 export const isLeaving = (): boolean => leaving
