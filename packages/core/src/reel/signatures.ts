@@ -30,7 +30,7 @@ import type { Easing, MediaClip, Project, TextStyle, Us } from '../schema.ts'
 import type { ConceptId } from './concept.ts'
 import { clamp, H, poseAt, setPoses, W, type Pose } from './layers.ts'
 import { collage } from './collage.ts'
-import { layQuick, type QuickPlan } from './quick.ts'
+import { layQuick, pageOf, type QuickPlan } from './quick.ts'
 import type { PictureRead } from './read.ts'
 import {
   ALONE,
@@ -55,7 +55,7 @@ import {
   type SignatureRun,
 } from './stage.ts'
 
-import { isFilling, lostBy, lostIn, rowsOf } from './whole.ts'
+import { isFilling, lostBy, lostIn } from './whole.ts'
 
 export type { Signature, SignatureRun } from './stage.ts'
 
@@ -64,7 +64,7 @@ export type { Signature, SignatureRun } from './stage.ts'
 /** Fewer pictures than this do not make a sheet. */
 const SHEET_MIN = 4
 /** Room for the title above the pictures; without one they fill the canvas. */
-const SHEET_HEAD = 300
+const SHEET_HEAD = 330
 /** The share of a photo that may be off its place on the sheet. */
 const ON_SHEET = 0.27
 /** The ways to lay a sheet: pictures in each row, across or two side by side, never smaller. */
@@ -88,8 +88,9 @@ const sheetOf = (frames: readonly Shot[], top: number): Rect[] | undefined => {
   // Each has its own shot in which all of it is seen, so an edge of it may be off here.
   return SHEETS.filter((rows) => rows.reduce((a, b) => a + b, 0) === frames.length)
     .flatMap((rows) => {
-      const cells = rowsOf(
-        frames.map((s) => s.w / s.h),
+      const cells = pageOf(
+        frames.map((s) => ({ aspect: s.w / s.h })),
+        0,
         rows,
         ON_SHEET,
         H - top,
@@ -196,10 +197,10 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     st.takeTitle()
     if (st.title)
       st.type(st.title, from, go, serif, {
-        x: 70,
+        x: 112,
         y: SHEET_HEAD - 40,
         edge: 'bottom',
-        width: 900,
+        width: 856,
         cap: [58, 104],
         lines: 1,
       })

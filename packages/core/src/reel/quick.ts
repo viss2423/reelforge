@@ -122,10 +122,12 @@ const PATTERNS: readonly (readonly number[])[] = [
 ]
 
 /** The page these pictures make, whichever of them stands where. */
-const pageOf = (
-  items: readonly QuickItem[],
+export const pageOf = (
+  items: readonly Pick<QuickItem, 'aspect'>[],
   at: number,
   pattern: readonly number[],
+  most = LOSS,
+  high = H,
 ): Cell[] | undefined => {
   const n = pattern.reduce((a, b) => a + b, 0)
   const of = Array.from({ length: n }, (_, i) => i)
@@ -142,7 +144,7 @@ const pageOf = (
     pickBy(single, t),
   ]
   for (const o of orders) {
-    const cells = rowsOf(o.map(aspect), pattern)
+    const cells = rowsOf(o.map(aspect), pattern, most, high)
     if (cells) return cells.map((c) => ({ ...c, i: o[c.i]! })).toSorted((a, b) => a.i - b.i)
   }
   return undefined
@@ -433,7 +435,15 @@ const solo = (st: Stage, s: Shot, last: boolean, ground: string): void => {
       for (const u of under) u.duration = s.e.end - u.start
       const own = layerFrom(st, s, RUNS.page, s.e.end)
       own.border = { width: 14, color: '#FBFAF6' }
-      const there = { ...all, s: all.s * 0.95 }
+      // A video of that page is gone with its cut: the print lies where it was, edge to edge.
+      const left = under.map((u) => cellOf.get(u) ?? FULL)
+      const top = Math.min(...left.map((r) => r.y))
+      const foot = H - Math.max(...left.map((r) => r.y + r.h))
+      const high = s.h * all.s
+      const bare = Math.max(top, foot) > 40
+      const there = bare
+        ? { ...all, y: top > foot ? high / 2 : H - high / 2 }
+        : { ...all, s: all.s * 0.95 }
       setPoses(own, [
         { t: 0, pose: { ...there, s: there.s * 1.3 } },
         { t: land, pose: there, easing: 'easeOut' },
@@ -444,7 +454,7 @@ const solo = (st: Stage, s: Shot, last: boolean, ground: string): void => {
       return
     }
     if (isShort(s)) {
-      showAlone(st.p, s, long >= 0.6 * SEC ? 'open' : 'beside', st.run, s.e.index)
+      showAlone(st.p, s, long >= 1.3 * SEC ? 'open' : 'beside', st.run, s.e.index)
       return
     }
   }
@@ -528,11 +538,13 @@ const page = (
         layOnTop(st.p, rest)
         return
       }
-      const at = last.e.start + 170_000 - c.start
+      // With little time left it is all there as soon as the last one lands.
+      const quick = end - last.e.start < 0.75 * SEC
+      const at = last.e.start + (quick ? 30_000 : 170_000) - c.start
       setPoses(c, [
         { t: 0, pose: filling(s, FULL, 1) },
         { t: at, pose: filling(s, FULL, 1.05) },
-        { t: at + 240_000, pose: filling(s, cell), easing: 'easeOut' },
+        { t: at + (quick ? 170_000 : 240_000), pose: filling(s, cell), easing: 'easeOut' },
       ])
       cellOf.set(c, FULL)
       layOnTop(st.p, c)
@@ -571,11 +583,12 @@ const roll = (st: Stage, rows: readonly Scene[], ground: string): void => {
   const middle = (r: Scene): number => r.cells[0]!.y + r.cells[0]!.h / 2
   const [top, foot] = [rows[0]!.cells[0]!.y, rows.at(-1)!.cells[0]!.y + rows.at(-1)!.cells[0]!.h]
   // From the first row at the top of the canvas to the last one at its foot: no step shows more
-  // than the strip, and every step goes on.
+  // than the strip, and every step goes on. A little ahead, so that the last row, which has the
+  // least time, is in view a step before its turn.
   const cam = rows.map((r, k) =>
     foot - top <= H
       ? middle(r)
-      : top + H / 2 + ((foot - top - H) * k) / Math.max(1, rows.length - 1),
+      : top + H / 2 + (foot - top - H) * Math.min(1, k / Math.max(1, rows.length - 1.5)),
   )
   const land = (k: number): Us =>
     Math.min(240_000, Math.round(((starts[k + 1] ?? end) - starts[k]!) * 0.55))

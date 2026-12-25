@@ -61,6 +61,26 @@ describe.each(['landscape', 'portrait', 'mixed'] satisfies Kind[])(
   },
 )
 
+describe('The canvas', () => {
+  // One pass over every length and number, so that no pair of them is left out.
+  it.each(['landscape', 'portrait', 'mixed', 'both'] satisfies Kind[])(
+    'is never bare for more than a third, and never empty: %s',
+    (kind) => {
+      const bare: string[] = []
+      for (const seconds of [5, 7, 10, 15, 30])
+        for (const items of [1, 2, 3, 5, 8, 15, 21, 40]) {
+          const seed = 1 + ((seconds + items) % 4)
+          const song = SONGS[(seconds + items) % SONGS.length]!
+          const { project, assets } = makeReel(core, pool, { seconds, items, kind, song, seed })
+          const m = measureReel(project, assets)
+          if (m.empty > 150_000 || m.none > 0)
+            bare.push(`${items} in ${seconds} s, ${song.name} ${seed}: ${m.emptiest}`)
+        }
+      expect(bare).toEqual([])
+    },
+  )
+})
+
 describe('A photo that is up for long', () => {
   it('never stands frozen: each look at it has moved all its way before the cut to the next', () => {
     const waits: number[] = []

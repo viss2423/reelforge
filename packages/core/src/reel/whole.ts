@@ -464,7 +464,9 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
         s.w / s.h > 1.2 &&
         long <= 3.4 * SEC &&
         own.to - own.from >= long - 1000
-      if (!fits) break
+      // One more would make all of them narrower than the canvas.
+      const high = [...out, s].reduce((sum, x) => sum + (W * x.h) / x.w, ROOM * (out.length + 2))
+      if (!fits || (out.length > 1 && high > H * 1.04)) break
       out.push(s)
     }
     // The last picture of a reel has the canvas to itself, and so has at least one other.
@@ -662,7 +664,7 @@ const putBeside = (
 const keysOf = (keys: readonly Key[], fps: number): Key[] => {
   const out: Key[] = []
   for (const k of keys) {
-    const t = wholeFrame(k.t, fps)
+    const t = Math.max(0, wholeFrame(k.t, fps))
     const last = out.at(-1)
     // A cut from one view to the next: the old one has gone all its way a frame before.
     if (last && t <= last.t) {
