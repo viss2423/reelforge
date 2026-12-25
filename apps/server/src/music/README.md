@@ -118,6 +118,12 @@ quiet or missing one side are thrown away and never offered again (`refused.json
 clear the beat is (`beat`) and how far the best part stands out (`lift`) decide whether a song counts
 for a shelf and how it is ranked.
 
+A song the host does not have plays all the same: a 450 kB piece from its middle becomes a 10 s
+sample (`samples/`, the last 200), and the whole song is fetched and analysed meanwhile, so adding it
+is quick too. Measured on 25 December 2026, 5 or 6 random songs of each source: 1.6 s (Scott Buckley),
+2.1 s (Commons, Open Audio), 3.0 s (Audius), 3.1 s (Incompetech), 4.7 to 6.1 s (Internet Archive) until
+it plays; the whole song takes 2 to 80 s.
+
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with
 what was heard), `analysis.json` (BPM, beats, bars, loudness envelope) and `preview.m4a`. Budget 5 GiB
