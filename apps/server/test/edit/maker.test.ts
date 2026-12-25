@@ -7,6 +7,7 @@ import {
   type Project,
   type ReelStatus,
 } from '@reelforge/core'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
@@ -361,4 +362,38 @@ it('only its own requests get in without a paired device', async () => {
     h.app.inject({ url: '/api/projects', headers: { 'x-reelforge-host': secret } })
   expect((await ask('0'.repeat(64))).statusCode).toBe(401)
   expect((await ask(h.reels!.token)).statusCode).toBe(200)
+})
+
+it('says once that the rest is still on the phone, and again when it stops again', async () => {
+  await host({ maker: { waits: { clips: 150 } } })
+  const p = newReel()
+  const said: string[] = []
+  h.reels!.onDone((s) => said.push(`${s.state} ${s.clips?.missing.length}`))
+  await make(p.id, [{}, {}, {}])
+  await send(p.id, 0)
+  await vi.waitFor(() => expect(said).toEqual(['waiting 2']), 15_000)
+  await send(p.id, 1)
+  await vi.waitFor(() => expect(said).toEqual(['waiting 2', 'waiting 1']), 15_000)
+  await send(p.id, 2)
+  await until(p.id, 'ready')
+  expect(said).toEqual(['waiting 2', 'waiting 1', 'ready 0'])
+}, 40_000)
+
+it('tells of a reel that was interrupted too often', async () => {
+  const { paths, cleanup } = await tempData()
+  cleanups.push(cleanup)
+  await host({ data: paths, held: true })
+  const p = newReel()
+  await make(p.id, [{}])
+  await send(p.id, 0)
+  await vi.waitFor(() => expect(state(p.id)).toBe('working'))
+  await h.cleanup()
+  // The queue has given the job up.
+  const db = new DatabaseSync(paths.db)
+  db.exec("DELETE FROM jobs WHERE kind = 'autoedit'")
+  db.close()
+  const said: string[] = []
+  const onDone = (s: ReelStatus) => said.push(s.state)
+  await host({ data: paths, listen: onDone })
+  expect([state(p.id), said]).toEqual(['failed', ['failed']])
 })

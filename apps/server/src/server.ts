@@ -214,7 +214,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       cleanup.push(() => push.stop())
       bus.subscribe((e) => push.onEvent(e))
       reels.onDone((s) => {
-        void push.notify(s.state === 'ready' ? 'reel-ready' : 'reel-failed', s.projectId)
+        if (s.state !== 'working' && s.state !== 'cancelled')
+          void push.notify(`reel-${s.state}`, s.projectId)
       })
     }
     reels.start()

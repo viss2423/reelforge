@@ -90,6 +90,8 @@ interface Run {
   edited?: boolean
   revision?: number
   error?: string
+  /** Its creator has been told that the rest is still on the phone. */
+  reminded?: boolean
 }
 
 /** The edit as the app goes on with it: undo, another version, another song. */
@@ -114,15 +116,18 @@ export interface MakerDeps {
   /** The language model writes titles here (tests). */
   llm?: () => boolean
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
-  waits?: { cutOuts?: number; all?: number }
+  waits?: { cutOuts?: number; all?: number; clips?: number }
 }
 
 /** Where songs and ideas of the last reels are kept: the next one gets others. */
 const MEMORY_KEY = 'reels.memory'
 const TICK_MS = 1000
+const REMIND_TICKS = 10
 /** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
 const CUT_OUTS_WAIT_MS = 60_000
 const ALL_WAIT_MS = 30 * 60_000
+/** Nothing has come from the phone for this long: the app was closed too early. */
+const CLIPS_WAIT_MS = 60_000
 
 /** What looks at a clip before the edit. */
 const LOOKS: ReadonlySet<JobKind> = new Set(['probe', 'thumbnails', 'head'])
@@ -185,6 +190,7 @@ export class ReelMaker {
   #timer: ReturnType<typeof setInterval> | undefined
   #off: (() => void) | undefined
   #stopping = false
+  #ticks = 0
 
   constructor(d: MakerDeps) {
     this.#d = d
@@ -269,7 +275,7 @@ export class ReelMaker {
     )
   }
 
-  /** Told when a reel becomes ready or fails, once each. */
+  /** Told when a reel becomes ready or fails, and when it waits for clips nobody is sending. */
   onDone(cb: (s: ReelStatus) => void): () => void {
     this.#listeners.add(cb)
     return () => this.#listeners.delete(cb)
@@ -354,6 +360,7 @@ export class ReelMaker {
     const slot = run?.slots[place.slot]
     if (!run || !slot || slot.assetId) return
     slot.assetId = assetId
+    delete run.reminded
     // Given up and here after all: it goes in, unless the edit is under way without it.
     if (slot.out === 'dropped' && run.state === 'waiting') delete slot.out
     this.#put(run)
@@ -489,6 +496,7 @@ export class ReelMaker {
       else {
         run.error = 'It was interrupted too often'
         this.#enter(run, 'failed')
+        this.#tellDone(run)
       }
     }
   }
@@ -543,7 +551,28 @@ export class ReelMaker {
     live.told = live.countdown.tell(this.#left(run, live))
   }
 
+  /** The phone was put away before everything was sent: only its owner can change that. */
+  #remind(): void {
+    const { db } = this.#d.store
+    const since = new Date(Date.now() - (this.#d.waits?.clips ?? CLIPS_WAIT_MS)).toISOString()
+    const silent = db
+      .prepare(
+        `SELECT data FROM reel_runs r
+         WHERE data ->> '$.state' = 'waiting' AND data ->> '$.reminded' IS NULL AND updated_at < ?
+         AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.project_id = r.project_id AND u.updated_at >= ?)`,
+      )
+      .all(since, since) as { data: string }[]
+    for (const { data } of silent) {
+      const run = JSON.parse(data) as Run
+      if (run.slots.every((s) => s.assetId || s.out)) continue
+      run.reminded = true
+      this.#put(run)
+      this.#tellDone(run)
+    }
+  }
+
   #tick(): void {
+    if (this.#ticks++ % REMIND_TICKS === 0) this.#remind()
     for (const [id, live] of this.#live) {
       const run = this.#get(id)
       if (run?.state !== 'working') {

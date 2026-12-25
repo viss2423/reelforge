@@ -16,7 +16,8 @@ const SETTING = 'push.subscriptions'
 /** Kept by the push service for a phone that is off. */
 const TTL_S = 24 * 3600
 const TIMEOUT_MS = 15_000
-const RETRY_MS = [5_000, 30_000, 120_000, 600_000]
+/** The computer can be without a network for a while. */
+const RETRY_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000, 3_600_000, 3 * 3_600_000]
 const TOLD_MAX = 200
 
 export interface Subscription extends PushTarget {
@@ -24,11 +25,13 @@ export interface Subscription extends PushTarget {
   origin: string
 }
 
-export type PushKind = 'reel-ready' | 'reel-failed' | 'export-ready' | 'export-failed' | 'test'
+export type PushKind =
+  'reel-ready' | 'reel-failed' | 'reel-waiting' | 'export-ready' | 'export-failed' | 'test'
 
 const TITLE: Record<PushKind, string> = {
   'reel-ready': 'Your reel is ready',
   'reel-failed': 'Your reel was not finished',
+  'reel-waiting': 'Open the app to send the rest',
   'export-ready': 'Your video is ready',
   'export-failed': 'The export failed',
   test: 'Notifications are on',

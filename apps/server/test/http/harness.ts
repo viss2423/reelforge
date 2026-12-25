@@ -1,4 +1,5 @@
 /** Builds the Fastify app over real services (temp data dir) for `inject`-driven route tests. */
+import type { ReelStatus } from '@reelforge/core'
 import type { FastifyInstance } from 'fastify'
 import type { DataPaths, JobDefinition } from '../../src/contracts.ts'
 import { AuthService } from '../../src/auth/index.ts'
@@ -38,6 +39,8 @@ export interface HarnessOptions {
   heartbeatMs?: number
   /** Makes reels by itself. */
   reels?: Partial<MakerDeps>
+  /** Told of finished reels from the start. */
+  listen?: (s: ReelStatus) => void
   /** Data of an earlier server, kept by the caller (restarts). */
   data?: DataPaths
   /** Extra AppDeps (build, updates, requestRestart). */
@@ -85,6 +88,7 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
     definitions: [...(opts.definitions ?? []), ...(reels ? [reelJob(() => reels)] : [])],
   })
   queue.recover()
+  if (opts.listen) reels?.onDone(opts.listen)
   reels?.start()
   queue.start()
   const uploads = new Uploads({
