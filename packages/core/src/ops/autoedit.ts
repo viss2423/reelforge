@@ -67,6 +67,7 @@ import {
   isGenerated,
   isRestyled,
   isUntouchedTemplateText,
+  signTemplateText,
   newRun,
   origin,
   reoriginate,
@@ -997,6 +998,8 @@ export function assembleAutoEdit(
       except: formed,
     })
   }
+  // Moved behind the title, a template's text is still the template's.
+  for (const { clip } of textSpans(p)) if (fromTemplate.has(clip.id)) signTemplateText(clip)
   // A look that differs from this one later is the creator's.
   for (const { clip } of textSpans(p))
     if (clip.origin && clip.origin.by !== 'template' && !(title?.set && title.id === clip.id))
