@@ -17,7 +17,6 @@ import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LibraryTrack } from '@reelforge/core'
 import type { Logger } from '../contracts.ts'
@@ -34,11 +33,16 @@ import {
   type Section,
   trackEnergy,
 } from './sections.ts'
+import { oggPiece } from './ogg.ts'
 import { faultOf, measureSound, type SongSound } from './quality.ts'
 import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
 const ANALYSES_IN_MEMORY = 24
+/** Ten seconds at the highest usual quality; samples kept, and how long one may take. */
+const SAMPLE_BYTES = 450_000
+const SAMPLES_KEPT = 200
+const SAMPLE_MAX_MS = 10_000
 const DAY = 24 * 3600 * 1000
 /** All shelves full take about 5 GB (404 songs of 12 MB with their light version). */
 export const DEFAULT_CACHE_BYTES = 8 * 1024 ** 3
@@ -191,7 +195,10 @@ const isDiskError = (err: unknown): boolean => err instanceof Error && 'syscall'
 /** What has arrived of a song, and which version of the file it is a part of. */
 interface Part {
   file: string
+  /** On the disk: where to go on. */
   bytes: number
+  /** Sent by the server in all, saved or not: whether it is worth asking again. */
+  received: number
   version?: string | undefined
 }
 
@@ -209,7 +216,11 @@ export class MusicLibrary {
   readonly #known = new Map<string, SourceTrack>()
   /** The analyses used last: each holds a loudness value for every tenth of a second. */
   readonly #analysis = new Map<string, TrackAnalysis>()
-  readonly #inflight = new Map<string, { dir: string; task: Promise<unknown> }>()
+  #following: AbortController | undefined
+  readonly #inflight = new Map<
+    string,
+    { dir: string; task: Promise<unknown>; stop: AbortController; waiting: number }
+  >()
   readonly #evicting = new Map<string, Promise<void>>()
   /** Songs that turned out broken, silent or not there: never offered again. */
   readonly #refused = new Map<string, string>()
@@ -511,29 +522,55 @@ export class MusicLibrary {
 
   /* ------------------------------------------------------------------ download */
 
-  /** Single-flight per key. */
+  /**
+   * One piece of work per key, shared by all who ask for it. Somebody who no longer wants it
+   * leaves at once; the work stops only when the last one has left, so ending a sample does not
+   * break off the download that adding the same song waits for.
+   */
   #once<T>(
     kind: 'dl' | 'an' | 'light' | 'nn' | 'pv',
     id: string,
-    fn: () => Promise<T>,
+    signal: AbortSignal | undefined,
+    fn: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
+    if (signal?.aborted) return Promise.reject(signal.reason as Error)
     const key = `${kind}:${id}`
-    const running = this.#inflight.get(key)
-    if (running) return running.task as Promise<T>
-    const dir = this.#trackDir(id)
-    if (this.#pruning) this.#protectedDirs.add(dir)
-    // Never recreate a directory while an earlier eviction is still removing it.
-    const task = (this.#evicting.get(dir) ?? Promise.resolve())
-      .then(fn)
-      .finally(() => this.#inflight.delete(key))
-    this.#inflight.set(key, { dir, task })
-    return task
+    let job = this.#inflight.get(key)
+    if (!job || job.stop.signal.aborted) {
+      const dir = this.#trackDir(id)
+      if (this.#pruning) this.#protectedDirs.add(dir)
+      const stop = new AbortController()
+      // Never recreate a directory while an earlier eviction is still removing it, nor write
+      // beside work that was stopped and is still tidying up.
+      const task = Promise.allSettled([this.#evicting.get(dir), job?.task])
+        .then(() => fn(stop.signal))
+        .finally(() => {
+          if (this.#inflight.get(key) === made) this.#inflight.delete(key)
+        })
+      const made = { dir, task, stop, waiting: 0 }
+      task.catch(() => undefined)
+      this.#inflight.set(key, made)
+      job = made
+    }
+    const shared = job
+    shared.waiting++
+    if (!signal) return shared.task as Promise<T>
+    return new Promise<T>((resolve, reject) => {
+      const leave = () => {
+        reject(signal.reason as Error)
+        if (--shared.waiting === 0) shared.stop.abort(signal.reason)
+      }
+      signal.addEventListener('abort', leave, { once: true })
+      void (shared.task as Promise<T>)
+        .finally(() => signal.removeEventListener('abort', leave))
+        .then(resolve, reject)
+    })
   }
 
   /** Downloads the track once; returns the local audio file. */
-  async ensureAudio(id: string, signal?: AbortSignal): Promise<string> {
+  async ensureAudio(id: string, asked?: AbortSignal): Promise<string> {
     await this.#load()
-    return this.#once('dl', id, async () => {
+    return this.#once('dl', id, asked, async (signal) => {
       const track = this.#known.get(id)
       if (!track) throw new Error(`unknown track ${id} — search again`)
       const dir = this.#trackDir(id)
@@ -547,10 +584,10 @@ export class MusicLibrary {
       const leave = await this.#place(url.host, signal)
       this.stats.downloads++
       const whole = AbortSignal.timeout(DOWNLOAD_MAX_MS)
-      const part: Part = { file: path.join(dir, 'audio.download'), bytes: 0 }
+      const part: Part = { file: path.join(dir, 'audio.download'), bytes: 0, received: 0 }
       try {
         for (let resumes = 0; ; resumes++) {
-          const before = part.bytes
+          const before = part.received
           const stalled = new AbortController()
           const stall = setTimeout(
             () =>
@@ -578,7 +615,7 @@ export class MusicLibrary {
               !whole.aborted &&
               !(err instanceof RefusedDownload) &&
               !isDiskError(err) &&
-              part.bytes > before
+              part.received > before
             if (!lost || resumes >= RESUMES) throw err
           } finally {
             clearTimeout(stall)
@@ -648,24 +685,24 @@ export class MusicLibrary {
     if (part.bytes + declared > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
     const expected = declared ? part.bytes + declared : 0
     const ext = EXT_BY_TYPE[type] ?? '.mp3'
-    const limit = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
+    const body = res.body as import('node:stream/web').ReadableStream<Uint8Array>
+    // Counted as it comes in: a stream in between drops what it holds when the line breaks.
+    const arriving = async function* (): AsyncGenerator<Uint8Array> {
+      for await (const chunk of body) {
         moving()
+        part.received += chunk.length
         part.bytes += chunk.length
-        cb(
-          part.bytes > MAX_DOWNLOAD_BYTES ? new RefusedDownload('track is too large') : null,
-          chunk,
-        )
-      },
-    })
+        if (part.bytes > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
+        yield chunk
+      }
+    }
+    const disk = createWriteStream(part.file, { flags: goesOn ? 'a' : 'w' })
     try {
-      await pipeline(
-        Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
-        limit,
-        createWriteStream(part.file, { flags: goesOn ? 'a' : 'w' }),
-      )
+      await pipeline(arriving, disk)
     } catch (err) {
-      // What reached the disk counts, not what was on its way there.
+      // What reached the disk counts, not what was on its way there. Only a closed file is
+      // certain: emptied for a new version, and with no write still under way.
+      if (!disk.closed) await new Promise<void>((r) => disk.once('close', r))
       part.bytes = await stat(part.file).then(
         (s) => s.size,
         () => 0,
@@ -740,8 +777,8 @@ export class MusicLibrary {
   }
 
   /** Downloads (if needed) and analyses the track once; cached on disk. */
-  async analyze(id: string, signal?: AbortSignal): Promise<TrackAnalysis> {
-    return this.#once('an', id, async () => {
+  async analyze(id: string, asked?: AbortSignal): Promise<TrackAnalysis> {
+    return this.#once('an', id, asked, async (signal) => {
       const cached = await this.#readAnalysis(id)
       if (cached) return cached
       const file = await this.ensureAudio(id, signal)
@@ -800,7 +837,6 @@ export class MusicLibrary {
     return why
   }
 
-  /** The beats come from the neural model, or there is no model to do better with. */
   /** The light version for the preview (media/proxy.ts), when it has been made. */
   light(id: string): string | undefined {
     const file = path.join(this.#trackDir(id), 'light.mp4')
@@ -808,8 +844,8 @@ export class MusicLibrary {
   }
 
   /** Takes some seconds: made ahead of the reel that uses the song. */
-  makeLight(id: string, signal?: AbortSignal): Promise<string> {
-    return this.#once('light', id, async () => {
+  makeLight(id: string, asked?: AbortSignal): Promise<string> {
+    return this.#once('light', id, asked, async (signal) => {
       const made = this.light(id)
       if (made) return made
       const output = path.join(this.#trackDir(id), 'light.mp4')
@@ -824,6 +860,7 @@ export class MusicLibrary {
     })
   }
 
+  /** The beats come from the neural model, or there is no model to do better with. */
   async refined(id: string): Promise<boolean> {
     return (await this.#heard(id))?.engine === 'neural' || !this.#opts.beatModel?.()
   }
@@ -833,11 +870,11 @@ export class MusicLibrary {
    * `analyze` (seconds, not one), and right about bars. One song at a time; a failure keeps
    * the analysis there is.
    */
-  async refine(id: string, signal?: AbortSignal): Promise<TrackAnalysis> {
-    const first = await this.analyze(id, signal)
+  async refine(id: string, asked?: AbortSignal): Promise<TrackAnalysis> {
+    const first = await this.analyze(id, asked)
     const model = this.#opts.beatModel?.()
     if (!model || first.engine === 'neural') return first
-    return this.#once('nn', id, async () => {
+    return this.#once('nn', id, asked, async (signal) => {
       const run = this.#refining.then(async () => {
         signal?.throwIfAborted()
         const started = performance.now()
@@ -896,53 +933,124 @@ export class MusicLibrary {
   /* ------------------------------------------------------------------ preview */
 
   /**
-   * 10 s AAC preview from the chorus (rendered once, then served from disk). Finding the
-   * chorus needs the loudness only, so a song nobody has used yet plays without the wait for
-   * its beats.
+   * 10 s of the song as AAC. From the chorus when the host has the song (rendered once). One
+   * that nobody has used yet plays from a small piece out of its middle, fetched in a second or
+   * two; the whole song follows meanwhile, so that adding it is quick as well.
    */
-  async preview(id: string, signal?: AbortSignal): Promise<string> {
-    return this.#once('pv', id, async () => {
+  async preview(id: string, asked?: AbortSignal): Promise<string> {
+    await this.#load()
+    return this.#once('pv', id, asked, async (signal) => {
       const out = path.join(this.#trackDir(id), 'preview.m4a')
       if (existsSync(out)) return out
+      if (!this.isCached(id) && !this.#inflight.has(`dl:${id}`)) {
+        const sample = await this.#sample(id, signal)
+        if (sample) return sample
+      }
       const file = await this.ensureAudio(id, signal)
       const a = await this.#readAnalysis(id)
       const { start } = a
         ? MusicLibrary.section(a, PREVIEW_LENGTH)
         : await this.#loudest(file, PREVIEW_LENGTH, signal)
-      const tmp = `${out}.tmp.m4a`
-      const len = PREVIEW_LENGTH / 1e6
-      await runChecked(
-        'ffmpeg',
-        this.#opts.ffmpeg,
-        [
-          ...FF_BASE,
-          '-ss',
-          String(start / 1e6),
-          '-t',
-          String(len),
-          '-i',
-          file,
-          '-vn',
-          '-map',
-          '0:a:0',
-          '-af',
-          `afade=t=in:d=0.15,afade=t=out:st=${len - 0.6}:d=0.6`,
-          '-c:a',
-          'aac',
-          '-b:a',
-          '128k',
-          '-ac',
-          '2',
-          '-movflags',
-          '+faststart',
-          '-y',
-          tmp,
-        ],
-        signal ? { signal } : {},
-      )
-      await rename(tmp, out)
-      return out
+      return this.#cut(['-ss', String(start / 1e6)], file, out, signal)
     })
+  }
+
+  /** Ten seconds of `file` as AAC, faded at both ends. */
+  async #cut(from: string[], file: string, out: string, signal: AbortSignal): Promise<string> {
+    const tmp = `${out}.tmp.m4a`
+    const len = PREVIEW_LENGTH / 1e6
+    // prettier-ignore
+    const args = [
+      ...FF_BASE, ...from, '-t', String(len), '-i', file, '-vn', '-map', '0:a:0',
+      '-af', `asetpts=N/SR/TB,afade=t=in:d=0.15,afade=t=out:st=${len - 0.6}:d=0.6`,
+      '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-movflags', '+faststart', '-y', tmp,
+    ]
+    await runChecked('ffmpeg', this.#opts.ffmpeg, args, { signal })
+    await rename(tmp, out)
+    return out
+  }
+
+  /** A sample from a piece of the song; undefined when its server or format does not allow it. */
+  async #sample(id: string, signal: AbortSignal): Promise<string | undefined> {
+    const dir = path.join(this.dir, 'samples')
+    const out = path.join(dir, `${path.basename(this.#trackDir(id))}.m4a`)
+    if (existsSync(out)) return this.#follow(id, out)
+    const track = this.#known.get(id)
+    if (!track) return undefined
+    const raw = `${out}.part`
+    try {
+      const url = assertPublicHttps(track.audioUrl)
+      // Between a sixth and a half into the song, whatever its quality.
+      const at = Math.floor((track.duration / 1e6) * 0.35 * 20_000)
+      const [head, piece] = await Promise.all([
+        /\.og[ga]$|\.opus$/i.test(url.pathname) ? this.#piece(url, 0, 100_000, signal) : undefined,
+        this.#piece(url, at, SAMPLE_BYTES, signal),
+      ])
+      const audio = head ? oggPiece(head, piece) : piece
+      if (!audio) return undefined
+      await mkdir(dir, { recursive: true })
+      await writeFile(raw, audio)
+      await this.#cut([], raw, out, signal)
+      // Too little of it: the whole song has more to offer.
+      if ((await stat(out)).size < 60_000) {
+        await rm(out, { force: true })
+        return undefined
+      }
+      void this.#tidySamples(dir)
+      return this.#follow(id, out)
+    } catch (err) {
+      signal.throwIfAborted()
+      this.#opts.log?.info({ err, track: id }, 'no quick sample of this song')
+      return undefined
+    } finally {
+      await rm(raw, { force: true }).catch(() => undefined)
+    }
+  }
+
+  async #piece(url: URL, at: number, bytes: number, signal: AbortSignal): Promise<Buffer> {
+    const res = await this.#fetch(url, {
+      headers: {
+        'user-agent': USER_AGENT,
+        accept: 'audio/*',
+        range: `bytes=${at}-${at + bytes - 1}`,
+      },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SAMPLE_MAX_MS)]),
+      redirect: 'follow',
+    })
+    const length = Number(res.headers.get('content-length') ?? 0)
+    if (res.status !== 206 || length > bytes) {
+      await res.body?.cancel()
+      throw new Error(`no piece of the song (HTTP ${res.status})`)
+    }
+    if (res.url) assertPublicHttps(res.url)
+    return Buffer.from(await res.arrayBuffer())
+  }
+
+  /** Fetches and analyses the song that was listened to last: it may be added next. */
+  #follow(id: string, sample: string): string {
+    this.#following?.abort(new DOMException('another song is listened to', 'AbortError'))
+    this.#following = new AbortController()
+    void this.analyze(id, this.#following.signal).catch((err: unknown) =>
+      this.#opts.log?.info({ err, track: id }, 'song not fetched ahead'),
+    )
+    return sample
+  }
+
+  async #tidySamples(dir: string): Promise<void> {
+    const files = await readdir(dir).catch(() => [] as string[])
+    if (files.length <= SAMPLES_KEPT) return
+    const aged = await Promise.all(
+      files.map(async (f) => ({
+        f,
+        at: (await stat(path.join(dir, f)).catch(() => undefined))?.mtimeMs ?? 0,
+      })),
+    )
+    await Promise.all(
+      aged
+        .toSorted((a, b) => a.at - b.at)
+        .slice(0, files.length - SAMPLES_KEPT)
+        .map(({ f }) => rm(path.join(dir, f), { force: true }).catch(() => undefined)),
+    )
   }
 
   /* ------------------------------------------------------------------ cache budget */

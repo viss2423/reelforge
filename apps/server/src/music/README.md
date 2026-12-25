@@ -118,6 +118,12 @@ quiet or missing one side are thrown away and never offered again (`refused.json
 clear the beat is (`beat`) and how far the best part stands out (`lift`) decide whether a song counts
 for a shelf and how it is ranked.
 
+A song the host does not have plays all the same: a 450 kB piece from its middle becomes a 10 s
+sample (`samples/`, the last 200), and the whole song is fetched and analysed meanwhile, so adding it
+is quick too. Measured on 25 December 2026, 5 or 6 random songs of each source: 1.6 s (Scott Buckley),
+2.1 s (Commons, Open Audio), 3.0 s (Audius), 3.1 s (Incompetech), 4.7 to 6.1 s (Internet Archive) until
+it plays; the whole song takes 2 to 80 s.
+
 What filling costs, measured on 25 December 2026 (20-thread laptop with other work running): 8.5 MB
 download and 12 MB on disk per song, some 25 s of processor time (three quarters of it the light
 version), 30 to 45 s from start to end. All 404 songs: 3.4 GB downloaded once, about 5 GB on disk, 3
