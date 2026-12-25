@@ -32,6 +32,8 @@ export interface DraftRecord {
   baseRevision: number
   patches: Patch[]
   savedAt: number
+  /** The project they were made on. */
+  base?: Project
   /** Saves of (the first of) these patches that got no answer. */
   unanswered?: UnansweredSave[]
 }
@@ -93,28 +95,65 @@ const content = (p: Project): string => {
   return JSON.stringify({ ...(parsed.success ? parsed.data : p), revision: 0, updatedAt: '' })
 }
 
+/** The same content; the host may give the fields in another order. */
+const same = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>]
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => same(x[k], y[k]))
+}
+const idOf = (v: unknown): unknown => (v as { id?: unknown } | undefined)?.id
+
 /**
- * Whether changes made to `mine` are about the same clips in `server`: they name a clip by its
- * place, and an edit of the host puts others there. `inside`: `mine` has the changes already, so
- * only those within a clip can be told.
+ * Whether patches made on `from` mean the same on `server`. They name a clip by its place, and
+ * another device or the host's edit may have put others there. So a list that was reordered or
+ * shortened here has to be as it was, and a change inside a clip has to find that clip. (Putting
+ * one more at the end is always possible.)
  */
-const sameClips = (
-  mine: Project,
-  server: Project,
-  patches: readonly Patch[],
-  inside = false,
-): boolean =>
-  patches.every(({ op, path }) => {
-    if (path[0] !== 'tracks' || typeof path[1] !== 'number') return true
-    const [a, b] = [mine.tracks[path[1]], server.tracks[path[1]]]
-    if (path.length < 3 || !a) return true
-    if (a.id !== b?.id) return false
-    if (path[2] !== 'clips' || (inside && path.length < 5)) return true
-    if (path[3] === 'length') return a.clips.length === b.clips.length
-    // (A clip put in moves the others up.)
-    if (typeof path[3] !== 'number' || (op === 'add' && path.length === 4)) return true
-    return a.clips[path[3]]?.id === b.clips[path[3]]?.id
+export const fits = (from: Project, server: Project, patches: readonly Patch[]): boolean => {
+  /** Put at the end of a list by these patches: they are where they were put. */
+  const grown = new Map<string, number>()
+  return patches.every(({ op, path }) => {
+    let a: unknown = from
+    let b: unknown = server
+    for (const [i, key] of path.entries()) {
+      if (Array.isArray(a) && Array.isArray(b)) {
+        const list = path.slice(0, i).join('/')
+        const size = grown.get(list) ?? a.length
+        if (typeof key === 'number' && key >= a.length && key < size) return true
+        const last = i === path.length - 1
+        const named = a.concat(b).every((x) => idOf(x) !== undefined)
+        if (last && op === 'add' && key === size && named) {
+          grown.set(list, size + 1)
+          return true
+        }
+        if (last || !named) return same(a, b)
+        if (idOf(a[key as number]) !== idOf(b[key as number])) return false
+      }
+      a = (a as Record<string | number, unknown> | undefined)?.[key]
+      b = (b as Record<string | number, unknown> | undefined)?.[key]
+      // A whole list is put there.
+      if (i === path.length - 1 && Array.isArray(a)) return same(a, b)
+    }
+    return true
   })
+}
+
+const clipIds = (p: Project): Set<string> =>
+  new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)))
+
+/** Whether a save without an answer did get to the host: the clips it added and removed say so. */
+const arrived = (from: Project | undefined, sent: Project, server: Project): boolean => {
+  if (!from) return true
+  const [was, is, there] = [from, sent, server].map(clipIds)
+  const added = [...is!].filter((id) => !was!.has(id))
+  return (
+    added.length > 0 &&
+    added.every((id) => there!.has(id)) &&
+    [...was!].every((id) => is!.has(id) || !there!.has(id))
+  )
+}
 
 const hasTwins = (p: Project): boolean => {
   const ids = p.tracks.flatMap((t) => t.clips.map((c) => c.id))
@@ -183,18 +222,19 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       open.push({ project: now, patches: patches.length })
     void drafts.set(projectId, {
       baseRevision: base.revision,
+      base,
       patches,
       savedAt: Date.now(),
       unanswered: open,
     })
   }
 
-  /** Our patches the server's project does not hold yet. */
-  const notYetIn = (server: Project): Patch[] => {
-    if (unanswered.length === 0) return unsaved
+  /** Our patches the server's project does not hold yet, and what they were made on. */
+  const notYetIn = (server: Project, from: Project | undefined): [Patch[], Project | undefined] => {
+    if (unanswered.length === 0) return [unsaved, from]
     const now = content(server)
     const landed = unanswered.findLast((u) => content(u.project) === now)
-    if (landed) return unsaved.slice(landed.patches)
+    if (landed) return [unsaved.slice(landed.patches), landed.project]
     // Saved, then edited on another device: applying ours again would add our clips twice.
     const twice = (patches: Patch[]): boolean => {
       try {
@@ -203,26 +243,31 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
         return false // They no longer apply: the caller finds out and says so.
       }
     }
-    if (hasTwins(server) || !twice(unsaved)) return unsaved
+    if (hasTwins(server) || !twice(unsaved)) return [unsaved, from]
     for (const u of unanswered) {
       const rest = unsaved.slice(u.patches)
-      if (!twice(rest)) return rest
+      if (arrived(from, u.project, server) && !twice(rest)) return [rest, u.project]
     }
-    return unsaved
+    return [unsaved, from]
   }
 
   /** Replace local state with `server` + our unsaved patches (if they still apply). */
-  const rebaseOnto = (server: Project, draft?: Project): SyncNotice => {
-    const local = notYetIn(server)
-    const mine = draft ?? store.getState().project
+  const rebaseOnto = (server: Project, draft?: DraftRecord): SyncNotice => {
+    const mine = draft ? draft.unanswered?.at(-1)?.project : store.getState().project
+    const [left, from] = notYetIn(server, draft ? draft.base : base)
+    // (The same was done there.)
+    const local = left.length && mine && content(mine) === content(server) ? [] : left
     unanswered = []
     let next = server
     let discarded = false
     if (local.length) {
       try {
         const candidate = applyPatches(server, local)
-        const same = draft ? sameClips(draft, server, local, true) : sameClips(base, server, local)
-        if (same && validate(candidate)) next = candidate
+        // (Drafts of earlier versions do not say what they were made on.)
+        const ok = from
+          ? fits(from, server, local)
+          : draft?.baseRevision === server.revision || local.every((p) => p.path.length === 1)
+        if (ok && validate(candidate)) next = candidate
         else discarded = true
       } catch {
         discarded = true
@@ -418,7 +463,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       const open = draft.unanswered ?? []
       const same = draft.baseRevision === base.revision
       if (!same) unanswered = open
-      const notice = rebaseOnto(base, same ? undefined : open.at(-1)?.project)
+      const notice = rebaseOnto(base, draft)
       // That save may still be on its way and land after this: then ours are not applied again.
       if (same && notice === 'merged') unanswered = open
       if (notice === 'local-discarded') {
