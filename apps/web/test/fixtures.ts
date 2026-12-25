@@ -54,6 +54,7 @@ export const makeAsset = (overrides: Partial<Asset> = {}): Asset =>
     hasVideo: true,
     hasAudio: true,
     proxy: 'ready',
+    thumbnails: 'ready',
     ...overrides,
   })
 

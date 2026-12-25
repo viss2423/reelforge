@@ -22,6 +22,7 @@ import { usePacks, useSystem } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { cutOutSubjects } from './cutouts.ts'
 import { sleep } from '@/lib/backoff.ts'
+import { isLeaving } from '@/lib/leaving.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import {
   lostClips,
@@ -33,7 +34,7 @@ import {
 import { useEditor } from '@/state/selectors.ts'
 import { uploadsStore, soundtrackFailure } from '@/state/uploads.ts'
 import type { EditorMode } from '../../../mode.ts'
-import { soundPreviewStore } from '../../../soundPreview.ts'
+import { previewSong, soundPreviewStore } from '../../../soundPreview.ts'
 import { mainMediaClips } from '../../model/draft.ts'
 import { aiTasks, type AiTasks } from '../tasks.ts'
 import {
@@ -47,10 +48,12 @@ import {
   type AutoEditResult,
   type AutoEditMusicOptions,
   type TargetSeconds,
+  isEdited,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
 import { activeConcept, nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
 import { httpMusic, httpTrends, rememberIdea, type MusicTrack } from './ports.ts'
+import type { FlowContext } from '../flows.ts'
 import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
 /* ------------------------------------------------------------------ variants */
@@ -397,13 +400,66 @@ const everyClip = (p: Project | null): string => {
 
 const seconds = (us: number): string => `${Math.round(us / 1_000_000)} s`
 
+/**
+ * An edit is owed until it is done: a reel left while it is being made (another screen, another
+ * app, a call) is made when it is opened again. A person's Cancel ends it for good.
+ */
+const MAX_TRIES = 3
+/** Runs `then` when the host has the reel as it is now (never, when it is left before that). */
+const onceSaved = (store: FlowContext['store'], id: string, then: () => void): void => {
+  const look = (): boolean => {
+    const s = store.getState()
+    if (s.project?.id !== id) return true
+    // `idle`: nothing is being saved here.
+    if (s.sync.status !== 'saved' && s.sync.status !== 'idle') return false
+    then()
+    return true
+  }
+  if (look()) return
+  const off = store.subscribe(() => {
+    if (look()) off()
+  })
+}
+const newest = new Map<string, symbol>()
+const owedWhile = async <T>(ctx: FlowContext, o: object, run: () => Promise<T>): Promise<T> => {
+  const id = ctx.store.getState().project?.id
+  if (!id) return run()
+  const me = Symbol()
+  newest.set(id, me)
+  const tries = ((rememberedEdit(id) as PendingAutoEdit | undefined)?.tries ?? 0) + 1
+  const { packs: _packs, ...rest } = o as { packs?: unknown }
+  rememberEdit(id, tries > MAX_TRIES ? undefined : { ...rest, tries })
+  const settle = () => {
+    if (newest.get(id) === me) rememberEdit(id, undefined)
+  }
+  try {
+    const out = await run()
+    // The app can be closed between the two: then it is made again, or found to be there.
+    onceSaved(ctx.store, id, settle)
+    return out
+  } catch (err) {
+    if (ctx.signal.aborted || (!isLeaving() && ctx.store.getState().project?.id === id)) settle()
+    throw err
+  }
+}
+
+/** The song the creator adds when posting plays under the reel here, from its preview. */
+const hearSong = async (song: ReelSong | undefined, signal: AbortSignal): Promise<void> => {
+  if (!song) return
+  await previewSong(song, AbortSignal.any([signal, AbortSignal.timeout(12_000)])).catch(
+    () => undefined,
+  )
+}
+
 export const startAutoEdit = (
   o: AutoEditOptions,
   deps: AutoEditDeps = autoEditDeps,
   tasks: AiTasks = aiTasks,
 ): void =>
   tasks.start('autoedit', 'Auto edit', async (ctx) => {
-    const { result, stats } = await autoEdit(ctx, { wordsLater: true, ...o }, deps)
+    const { result, stats } = await owedWhile(ctx, o, () =>
+      autoEdit(ctx, { wordsLater: true, ...o }, deps),
+    )
     const projectId = ctx.store.getState().project?.id ?? ''
     autoEditSessions.setState({
       session: { projectId, result, active: 0 },
@@ -411,13 +467,17 @@ export const startAutoEdit = (
     void addWords(result, ctx.store)
     const added = result.music?.addWhenPosting
     // The export then leaves the music out: Instagram adds it.
-    if (added) soundPreviewStore.getState().pick(o.song)
+    if (added) {
+      soundPreviewStore.getState().pick(o.song)
+      ctx.report(0.97, 'Loading the song')
+      await hearSong(o.song, ctx.signal)
+    }
     const bits = [
       everyClip(ctx.store.getState().project),
       seconds(stats.duration),
       added ? `cut to ${result.music?.title}` : stats.beatSynced && 'on the beat',
       stats.captionWords > 0 && 'captioned',
-      result.notes.includes('music library unavailable') && 'song unavailable',
+      !result.music && 'no song found',
       speechNote(result),
     ].filter(Boolean)
     return { kind: 'done', message: bits.join(' · ') }
@@ -429,7 +489,7 @@ export const startProReel = (
   tasks: AiTasks = aiTasks,
 ): void =>
   tasks.start('autoedit', 'New reel', async (ctx) => {
-    const r = await layOutReel(ctx, o, deps)
+    const r = await owedWhile(ctx, { ...o, by: 'pro' }, () => layOutReel(ctx, o, deps))
     const bits = [
       everyClip(ctx.store.getState().project),
       `${o.target} s`,
@@ -453,6 +513,8 @@ export interface PendingAutoEdit {
   song?: ReelSong
   /** `pro`: the clips laid out on the song's beat, the rest by hand. Default `ai`. */
   by?: EditorMode
+  /** Times it was begun and not finished. */
+  tries?: number
 }
 
 const pending = new Map<string, PendingAutoEdit>()
@@ -465,6 +527,11 @@ export const queueAutoEdit = (projectId: string, o: PendingAutoEdit): void => {
 
 export const pendingAutoEdit = (projectId: string): PendingAutoEdit | undefined =>
   pending.get(projectId)
+
+const isEditing = (projectId: string): boolean => {
+  const t = aiTasks.store.getState().tasks.autoedit
+  return t?.status === 'running' && t.projectId === projectId
+}
 
 /** True once every timeline upload of the project is placed (or failed) and clips exist. */
 export const uploadsLanded = (projectId: string, project: Project | null): boolean => {
@@ -491,8 +558,12 @@ export const useAutoEditLauncher = (projectId: string): void => {
     const check = (): void => {
       const o = pending.get(projectId)
       if (!o || !uploadsLanded(projectId, editorStore.getState().project)) return
+      // Left while it was being made and back before it was done: it goes on by itself.
+      if (isEditing(projectId)) return void pending.delete(projectId)
       pending.delete(projectId)
-      rememberEdit(projectId, undefined)
+      // Finished after all, a moment before the app was closed.
+      if (o.tries && isEdited(editorStore.getState().project))
+        return rememberEdit(projectId, undefined)
       const failure = soundtrackFailure(projectId)
       if (failure)
         toast.error(

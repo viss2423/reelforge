@@ -210,17 +210,17 @@ it('opens no audio device until something is to be heard, then in the tap itself
   audio.idle(true)
   await vi.advanceTimersByTimeAsync(5000)
   expect(made).not.toHaveBeenCalled()
-  expect(audio.starting(0)).toBe(false)
+  expect(audio.starting(0)).toBeUndefined()
 
   audio.wake() // no await: iPhones allow this only before the tap's handler returns
   expect(made).toHaveBeenCalledOnce()
   expect(ctx.resume).toHaveBeenCalledOnce()
   expect(ctx.started).toHaveLength(1)
-  expect(audio.starting(0)).toBe(true)
+  expect(audio.starting(0)).toBe('device')
   await vi.advanceTimersByTimeAsync(0)
-  expect(audio.starting(0)).toBe(true) // "running", but nothing has come out yet
+  expect(audio.starting(0)).toBe('device') // "running", but nothing has come out yet
   ctx.currentTime = 0.01
-  expect(audio.starting(0)).toBe(false)
+  expect(audio.starting(0)).toBeUndefined()
   expect(ready).not.toHaveBeenCalled() // Play has not started the sound yet
 
   // The song asked for before there was a device plays in step with the picture.
@@ -244,7 +244,7 @@ it('plays again after the app was in the background, on the same device', async 
   await vi.advanceTimersByTimeAsync(0)
   expect(ctx.state).toBe('suspended')
   audio.wake()
-  expect(audio.starting(0)).toBe(true)
+  expect(audio.starting(0)).toBe('device')
   await vi.advanceTimersByTimeAsync(0)
   ctx.currentTime = 9
   expect(audio.play(1_000_000)).toBeCloseTo(9.05)
@@ -282,7 +282,7 @@ it('plays without sound when the browser gives no audio device, and asks again n
     throw new DOMException('no more', 'NotSupportedError')
   })
   expect(audio.play(0)).toBeUndefined()
-  expect(audio.starting(0)).toBe(false)
+  expect(audio.starting(0)).toBeUndefined()
   audio.stop()
   audio.wake()
   expect(made).toHaveBeenCalledTimes(3)

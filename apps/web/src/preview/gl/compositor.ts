@@ -144,7 +144,8 @@ export class Compositor {
   readonly #trans: Program
   readonly #quad: WebGLVertexArrayObject
   readonly #blur: DualKawase
-  readonly #sources = new Map<string, SourceTexture>()
+  /** By layer; a decoded still by itself, so that ten layers of one photo share its texture. */
+  readonly #sources = new Map<string | ImageBitmap, SourceTexture>()
   readonly #targets: Record<TargetName | 'dst', Target | null> = {
     acc: null,
     a: null,
@@ -271,13 +272,16 @@ export class Compositor {
   #sourceTexture(d: TextureRef): SourceTexture | undefined {
     if (!d.image) return undefined
     const gl = this.gl
-    let s = this.#sources.get(d.key)
+    const still = typeof ImageBitmap !== 'undefined' && d.image instanceof ImageBitmap
+    const key = still ? (d.image as ImageBitmap) : d.key
+    let s = this.#sources.get(key)
     if (!s) {
       s = { tex: createTexture(gl), image: null, version: -1, width: 0, height: 0, used: 0 }
-      this.#sources.set(d.key, s)
+      this.#sources.set(key, s)
     }
     s.used = this.#frame
-    if (s.image !== d.image || s.version !== d.version) {
+    // (The pixels of a bitmap never change, whatever version its layer gives it.)
+    if (s.image !== d.image || (!still && s.version !== d.version)) {
       const [w, h] = imageSize(d.image)
       if (w === 0 || h === 0) return undefined
       gl.bindTexture(gl.TEXTURE_2D, s.tex)

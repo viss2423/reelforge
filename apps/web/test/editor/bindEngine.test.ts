@@ -13,6 +13,8 @@ const fakeEngine = () => {
     playing: false,
     time: 0,
     pictureUnavailable: false,
+    soundUnavailable: false,
+    waitingFor: 'picture' as const,
     setProject: vi.fn<PreviewEngine['setProject']>(),
     seek: vi.fn<PreviewEngine['seek']>((t) => void (engine.time = t)),
     resize: vi.fn<PreviewEngine['resize']>(),
@@ -113,11 +115,11 @@ describe('bindPreviewEngine', () => {
 
   it('ended stops playback at the reported time; waiting toggles the spinner', () => {
     const e = fakeEngine()
-    const onWaiting = vi.fn<(waiting: boolean) => void>()
+    const onWaiting = vi.fn<(waiting: false | 'picture' | 'sound') => void>()
     bindPreviewEngine(e, store, { onWaiting })
     s().setPlaying(true)
     e.emit('waiting', 0)
-    expect(onWaiting).toHaveBeenLastCalledWith(true)
+    expect(onWaiting).toHaveBeenLastCalledWith('picture')
     e.emit('time', sec(1))
     expect(onWaiting).toHaveBeenLastCalledWith(false)
     e.emit('ended', sec(5))
@@ -128,7 +130,7 @@ describe('bindPreviewEngine', () => {
   it('unbinding removes every listener and subscription', () => {
     const e = fakeEngine()
     const unbind = bindPreviewEngine(e, store)
-    expect(e.listenerCount()).toBe(6)
+    expect(e.listenerCount()).toBe(7)
     unbind()
     expect(e.listenerCount()).toBe(0)
     e.setProject.mockClear()

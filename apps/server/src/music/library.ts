@@ -24,6 +24,7 @@ import { analyzeBeats, analyzeBeatsNeural, type NeuralBeatModel } from '../ai/be
 import { BEAT_SAMPLE_RATE } from '../ai/beats/tracker.ts'
 import { FF_BASE, streamPcm } from '../ai/media.ts'
 import { runChecked } from '../ai/proc.ts'
+import { makeAudioProxy } from '../media/proxy.ts'
 import { assertPublicHttps, type FetchLike, HostRest, USER_AGENT } from './net.ts'
 import {
   EnergyEnvelope,
@@ -343,7 +344,11 @@ export class MusicLibrary {
   /* ------------------------------------------------------------------ download */
 
   /** Single-flight per key. */
-  #once<T>(kind: 'dl' | 'an' | 'nn' | 'pv', id: string, fn: () => Promise<T>): Promise<T> {
+  #once<T>(
+    kind: 'dl' | 'an' | 'light' | 'nn' | 'pv',
+    id: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
     const key = `${kind}:${id}`
     const running = this.#inflight.get(key)
     if (running) return running.task as Promise<T>
@@ -524,6 +529,28 @@ export class MusicLibrary {
   }
 
   /** The beats come from the neural model, or there is no model to do better with. */
+  /** The light version for the preview (media/proxy.ts), when it has been made. */
+  light(id: string): string | undefined {
+    const file = path.join(this.#trackDir(id), 'light.mp4')
+    return existsSync(file) ? file : undefined
+  }
+
+  /** Takes some seconds: made ahead of the reel that uses the song. */
+  makeLight(id: string, signal?: AbortSignal): Promise<string> {
+    return this.#once('light', id, async () => {
+      const made = this.light(id)
+      if (made) return made
+      const output = path.join(this.#trackDir(id), 'light.mp4')
+      await makeAudioProxy({
+        ffmpeg: this.#opts.ffmpeg,
+        input: await this.ensureAudio(id, signal),
+        output,
+        ...(signal ? { signal } : {}),
+      })
+      return output
+    })
+  }
+
   async refined(id: string): Promise<boolean> {
     return (await this.#readAnalysis(id))?.engine === 'neural' || !this.#opts.beatModel?.()
   }

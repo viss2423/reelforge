@@ -302,6 +302,9 @@ const ideasOfReels = (): [reel: string, idea: string][] => {
 }
 export const recentIdeas = (): ConceptId[] =>
   ideasOfReels().flatMap(([, idea]) => CONCEPT_IDS.filter((id) => id === idea))
+/** The idea a reel has now. */
+export const ideaOf = (reel: string): string | undefined =>
+  ideasOfReels().find(([r]) => r === reel)?.[1]
 export const rememberIdea = (reel: string, idea: string): void => {
   try {
     const next = [[reel, idea], ...ideasOfReels().filter(([r]) => r !== reel)].slice(0, IDEAS_MAX)

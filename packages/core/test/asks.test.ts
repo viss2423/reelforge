@@ -1,0 +1,89 @@
+/** Wishes that are no command: a silent reel should have a song, an edit more ideas. */
+import { describe, expect, it } from 'vitest'
+import { asksForCreative, offersSong, wantsSong } from '../src/asks.ts'
+
+const silent = { silent: true }
+const offered = { silent: true, offered: true }
+
+describe('a song', () => {
+  it.each([
+    'add music',
+    'add music pls',
+    'Add some music to this',
+    'can you add the music yourself',
+    'please add a song',
+    'put music on it',
+    'give it some music',
+    'add a trending song',
+    'add background music',
+    'music please',
+    'music',
+    'Where is the music?',
+    'where’s the song',
+    'why is there no sound',
+    'there is no music',
+    'the reel has no music',
+    'no music?',
+    'music is missing',
+    'it needs a song',
+    'bro where is the music',
+    'it is silent',
+  ])('%s', (q) => expect(wantsSong(q, silent)).toBe(true))
+
+  it.each(['Add yourself pls', 'add it', 'yes', 'yes add it', 'you do it', 'ok', 'add one for me'])(
+    '%s, after an answer about the missing song',
+    (q) => {
+      expect(wantsSong(q, offered)).toBe(true)
+      expect(wantsSong(q, silent)).toBe(false)
+    },
+  )
+
+  it.each([
+    'no music please',
+    'i want no music',
+    'i dont want music',
+    "don't add music",
+    'remove the music',
+    'keep it without music',
+    'add the text music',
+    'the music is too loud',
+    'the song does not fit',
+    'add sound of rain',
+    'add music and sync to the beats',
+    'where is the photo of the dog',
+    'yes make it brighter',
+    '',
+  ])('not: %s', (q) => expect(wantsSong(q, offered)).toBe(false))
+
+  it('leaves a reel that has a song to the other readers', () => {
+    for (const q of ['where is the music?', 'why is there no sound', 'it needs a song'])
+      expect(wantsSong(q, { silent: false })).toBe(false)
+  })
+
+  it('knows an answer that was about the missing song', () => {
+    expect(offersSong('There is no music on this reel yet. You can add a song in Audio.')).toBe(
+      true,
+    )
+    expect(offersSong('Done: brighter.')).toBe(false)
+  })
+})
+
+describe('more creative', () => {
+  it.each([
+    'be more creative',
+    'make it more creative',
+    'more creative editing pls',
+    '0 creativity',
+    'zero creativity here',
+    'there is no creativity in this',
+    'its not creative at all',
+    'the edit is not creative enough',
+    'the editing is so basic',
+    'surprise me',
+    'try something else',
+  ])('%s', (q) => expect(asksForCreative(q)).toBe(true))
+  it.each(['make it brighter', 'add the text be creative', 'original', 'make clip 2 plain', ''])(
+    'not: %s',
+    (q) => expect(asksForCreative(q)).toBe(false),
+  )
+})
