@@ -17,11 +17,14 @@ import {
   assembleAutoEdit,
   beatEnergy,
   distinctSources,
+  editStyle,
   hashSeed,
   keepToPicture,
   meetGoal,
   OpError,
+  origin,
   reelLength,
+  scoreReel,
   type AudioClip,
   type EditStyleId,
   type Asset,
@@ -1006,6 +1009,16 @@ export const assembleToLength = (
     keepToPicture(d, assets, () => {
       meetGoal(d, { seconds: target / SEC, atMost: !!plan.captions }, assets)
     })
+  // Last, on the pictures as they now are. Nothing sounds over somebody talking.
+  const style = plan.creative && !plan.captions ? editStyle(plan.creative.style) : undefined
+  scoreReel(
+    d,
+    assets,
+    style && {
+      origin: origin('autoedit', stats.run),
+      calm: style.id === 'natural' || style.transitions.feel === 'soft',
+    },
+  )
   return { ...stats, duration: reelLength(d) }
 }
 

@@ -437,7 +437,9 @@ test('Auto applies a social format and Try another changes the cut but keeps the
       .filter((t) => t.kind === 'overlay')
       .flatMap((t) => t.clips.filter((c) => c.name === 'Auto edit · Film strip'))
   const song = (q: Project) =>
-    q.tracks.flatMap((t) => t.clips.flatMap((c) => (c.type === 'audio' ? [c.assetId] : [])))
+    q.tracks.flatMap((t) =>
+      t.clips.flatMap((c) => (c.type === 'audio' && c.role === 'music' ? [c.assetId] : [])),
+    )
   expect(bands(p)).toHaveLength(2)
   expect(song(p)).toHaveLength(1)
   // The narrowest phones have it in the Auto edit tray only.

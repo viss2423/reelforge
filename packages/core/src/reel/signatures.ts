@@ -1154,6 +1154,51 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
 const LAND: Us = 170_000
 const landing = (s: Shot): Us => Math.min(LAND, Math.round(s.clip.duration * 0.4))
 
+/**
+ * The height at which a title covers least of who and what is in the pictures behind it until
+ * `to`: over a face it is in the way, however good it looks.
+ */
+const clearOf = (st: Stage, to: Us): number => {
+  const high = 460
+  /** What is on the canvas: the subjects of the layers, else of the shot below. */
+  const boxes: Array<{ top: number; bottom: number; long: number }> = []
+  const add = (s: Shot, c: MediaClip | undefined, from: Us, end: Us): void => {
+    const b = s.subject
+    const long = Math.min(end, to) - Math.max(0, from)
+    if (!b || long <= 0) return
+    const pose = c ? poseAt(c, c.duration) : st.pose(s, from)
+    const [t, l] = c ? [c.crop.top, 1 - c.crop.top - c.crop.bottom] : [0, 1]
+    if (l <= 0) return
+    // `contain`: a layer is as high as its cut-out part, in the shape it was given.
+    const wide = c ? s.w * (1 - c.crop.left - c.crop.right) : s.w
+    const tall = c ? s.h * l * Math.min(W / wide, H / (s.h * l)) * pose.s : s.h * pose.s
+    const at = (v: number): number => pose.y + (clamp((v - t) / l, 0, 1) - 0.5) * tall
+    // Heads are at the top of who is in the picture.
+    boxes.push({ top: at(b.y), bottom: at(b.y + b.h * 0.6), long })
+  }
+  const laid = st.p.tracks.flatMap((t) => (t.kind === 'overlay' ? t.clips : []))
+  for (const s of st.shots) {
+    if (s.e.start >= to) break
+    const over = laid.filter((c) => c.start < s.e.end && c.start + c.duration > s.e.start)
+    if (!over.length) add(s, undefined, s.e.start, s.e.end)
+    for (const c of over) {
+      const own = st.shots.find(
+        (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
+      )
+      if (own && c.type === 'image') add(own, c, c.start, c.start + c.duration)
+    }
+  }
+  const cost = (y: number): number =>
+    boxes.reduce((n, b) => {
+      const shared = Math.min(b.bottom, y + high / 2) - Math.max(b.top, y - high / 2)
+      return n + (Math.max(0, shared) / high) * (b.long / to)
+    }, 0)
+  // Inside what the buttons and captions of the apps leave free; the middle when all are equal.
+  return [960, 1240, 700, 500, 1330].toSorted(
+    (a, b) => cost(a) - cost(b) || Math.abs(a - 960) - Math.abs(b - 960),
+  )[0]!
+}
+
 /** Type that stands still while the pictures go by behind it. */
 const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
   if (!st.title) return
@@ -1170,7 +1215,15 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
     0,
     st.frame(to),
     { fontWeight: 400, color: '#FFFFFF', shadowColor: '#00000080', shadowBlur: 30, ...look },
-    { x: W / 2, y: 960, align: 'center', edge: 'middle', width: 940, cap: [110, 300], lines: 3 },
+    {
+      x: W / 2,
+      y: clearOf(st, to),
+      align: 'center',
+      edge: 'middle',
+      width: 940,
+      cap: [110, 270],
+      lines: 3,
+    },
   )
 }
 const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
