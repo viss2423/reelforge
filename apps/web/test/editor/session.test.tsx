@@ -45,7 +45,7 @@ const open = (created?: Project) => {
 beforeEach(async () => {
   auth.setSession({ token: 't', deviceId: 'd' })
   vi.spyOn(api, 'asset').mockResolvedValue(clip)
-  vi.spyOn(api, 'assets').mockResolvedValue([clip])
+  vi.spyOn(api, 'assets').mockResolvedValue({ list: [clip] })
   resetImportsForTests()
   uploadsStore.setState({ tasks: [] })
   localStorage.setItem(

@@ -38,6 +38,11 @@ const CreateUpload = z.object({
 const PhotoQuery = z.object({
   side: z.coerce.number().pipe(z.literal(PHOTO_SIDES)).optional(),
 })
+
+/** Asset list: the cursor of an answer, and (in a request) of the last one received. */
+const ASSETS_CURSOR = 'x-assets-cursor'
+const ASSETS_SINCE = 'x-assets-since'
+
 const DeleteQuery = z.object({ force: z.enum(['0', '1', 'true', 'false']).optional() })
 
 /** Cut-outs asked for at once, and how long a request for paper waits for them. */
@@ -157,7 +162,20 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   /* ------------------------------------------------------------ assets */
 
-  app.get('/api/assets', async () => store.listAssets())
+  // With the cursor of its last answer a device gets only what changed since: the library of a
+  // year is megabytes, and it is asked for on every start and every reconnect.
+  app.get('/api/assets', async (req, reply) => {
+    const since = req.headers[ASSETS_SINCE]
+    const changes = typeof since === 'string' ? store.assetsSince(since) : undefined
+    if (changes) return reply.header('cache-control', 'no-store').send(changes)
+    const etag = `W/"${store.assetsCursor}"`
+    void reply
+      .header(ASSETS_CURSOR, store.assetsCursor)
+      .header('etag', etag)
+      .header('cache-control', 'private, no-cache')
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send()
+    return reply.type('application/json; charset=utf-8').send(store.assetsJson())
+  })
 
   // Which projects use each asset: { [assetId]: [{ id, name }] } (unused assets are absent).
   app.get('/api/assets/usage', async () => Object.fromEntries(store.assetUsage()))

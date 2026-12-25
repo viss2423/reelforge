@@ -20,6 +20,8 @@ const CreateJob = z.object({
 })
 const ListQuery = z.object({
   active: z.enum(['0', '1', 'true', 'false']).optional(),
+  /** Only active jobs and exports, which is what a device lists. */
+  brief: z.enum(['0', '1']).optional(),
   projectId: z.string().max(64).optional(),
   assetId: z.string().max(64).optional(),
   limit: z.coerce.number().int().min(1).max(1000).optional(),
@@ -71,6 +73,7 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         ...(q.projectId ? { projectId: q.projectId } : {}),
         ...(q.assetId ? { assetId: q.assetId } : {}),
         ...(active !== undefined ? { active } : {}),
+        ...(q.brief === '1' ? { brief: true } : {}),
         ...(q.limit ? { limit: q.limit } : {}),
       })
       .map(fresh)

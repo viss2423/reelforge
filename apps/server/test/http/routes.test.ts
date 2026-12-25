@@ -826,6 +826,23 @@ describe('REST API', () => {
       expect(out.headers['clear-site-data']).toBe('"cache"')
     })
 
+    it('sends a device with a cursor only what changed since', async () => {
+      const kept = await addAsset(randomBytes(10), { name: 'kept.mp4' })
+      const gone = await addAsset(randomBytes(10), { name: 'gone.mp4' })
+      const cursor = (await api('GET', '/api/assets')).headers['x-assets-cursor'] as string
+      const ask = async (since: string) =>
+        (await api('GET', '/api/assets', undefined, { 'x-assets-since': since })).json()
+      expect(await ask(cursor)).toEqual({ cursor, changed: [], removed: [] })
+      const added = await addAsset(randomBytes(10), { name: 'new.mp4' })
+      h.store.deleteAsset(gone.id)
+      const { changed, removed } = await ask(cursor)
+      expect(changed.map((a: { id: string }) => a.id)).toEqual([added.id])
+      expect(removed).toEqual([gone.id])
+      // Everything, for one it does not know (another library).
+      const all = (await ask('elsewhere.3')) as { id: string }[]
+      expect(all.map((a) => a.id).toSorted()).toEqual([kept.id, added.id].toSorted())
+    })
+
     it('compresses JSON (not media) for clients that accept it', async () => {
       for (let i = 0; i < 30; i++)
         await addAsset(randomBytes(10), { name: `clip-${i}-${'x'.repeat(40)}.mp4` })
