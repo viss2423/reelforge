@@ -33,7 +33,7 @@ import {
 } from '@/state/imports.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { uploadsStore, soundtrackFailure } from '@/state/uploads.ts'
-import type { EditorMode } from '../../../mode.ts'
+import { setEditorMode, type EditorMode } from '../../../mode.ts'
 import { previewSong, soundPreviewStore } from '../../../soundPreview.ts'
 import { mainMediaClips } from '../../model/draft.ts'
 import { aiTasks, type AiTasks } from '../tasks.ts'
@@ -52,7 +52,8 @@ import {
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
 import { activeConcept, nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
-import { httpMusic, httpTrends, rememberIdea, type MusicTrack } from './ports.ts'
+import { httpMusic, httpTrends } from './httpPorts.ts'
+import { rememberIdea, type MusicTrack } from './ports.ts'
 import type { FlowContext } from '../flows.ts'
 import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
@@ -489,7 +490,9 @@ export const startProReel = (
   tasks: AiTasks = aiTasks,
 ): void =>
   tasks.start('autoedit', 'New reel', async (ctx) => {
+    if (o.song?.use === 'song') soundPreviewStore.getState().pick(o.song)
     const r = await owedWhile(ctx, { ...o, by: 'pro' }, () => layOutReel(ctx, o, deps))
+    setEditorMode('pro')
     const bits = [
       everyClip(ctx.store.getState().project),
       `${o.target} s`,

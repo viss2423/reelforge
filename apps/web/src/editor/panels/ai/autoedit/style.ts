@@ -15,9 +15,9 @@ import {
   type TransitionType,
   type Us,
 } from '@reelforge/core'
-import type { Packs } from '@/api/schemas.ts'
+import type { Packs } from '../../../../api/schemas.ts'
 import { catalog, type CatalogItem } from '../../model/catalog.ts'
-import { DEFAULT_CAPTION_STYLE } from '../launch.ts'
+import { DEFAULT_CAPTION_STYLE } from '../captionStyle.ts'
 import type { Trends } from './ports.ts'
 
 export interface Vibe {
