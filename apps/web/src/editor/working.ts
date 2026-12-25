@@ -2,6 +2,7 @@
  * What the app is doing to the open reel. While it is at it the picture says so and Play is
  * off: a half-made reel would play without its song or change under the viewer.
  */
+import type { Project } from '@reelforge/core'
 import { useEffect } from 'react'
 import { editorStore, type Working } from '@/state/editorStore.ts'
 import { lostClips } from '@/state/imports.ts'
@@ -25,13 +26,20 @@ const away = (projectId: string): Pick<Working, 'detail' | 'note'> => {
   return { ...(detail ? { detail } : {}), note: 'You can close the app' }
 }
 
+/** Out of reach, or with edits that are not sent yet: what is open can be worked with. */
+const busyHere = (project: Project): boolean => {
+  const { status } = editorStore.getState().sync
+  const waiting = status !== 'saved' && status !== 'idle'
+  return mainMediaClips(project).length > 0 && (waiting || navigator.onLine === false)
+}
+
 /** Files on their way to a reel the host makes: only the open app can send them. */
 const sending = (projectId: string): Working | null => {
   const reel = reelOf(projectId)
   if (reel?.state === 'working') return { message: reel.message, progress: 0, ...away(projectId) }
   // Never an empty reel without a word, whatever news got lost on the way.
   const { project } = editorStore.getState()
-  if (project?.id === projectId && isBehind(project))
+  if (project?.id === projectId && isBehind(project) && !busyHere(project))
     return { message: 'Opening your reel', progress: 0 }
   if (reel?.state !== 'waiting') return null
   const mine = uploadsStore
