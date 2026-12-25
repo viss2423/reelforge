@@ -13,7 +13,12 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { newId, type Asset, type AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
-import { bitmapIndices, type SqliteStore, type UploadPlace, type UploadRecord } from '../db/store.ts'
+import {
+  bitmapIndices,
+  type SqliteStore,
+  type UploadPlace,
+  type UploadRecord,
+} from '../db/store.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { fileFingerprint, findDuplicate, indexedDuplicate } from './fingerprint.ts'
 

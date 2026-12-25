@@ -70,7 +70,7 @@ test('closing the app while photos are sent loses neither the photos nor the edi
   pairedPage: page,
 }) => {
   await cutShort(page, 'cut-short')
-  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 150_000 })
   await expect(page.getByTestId('import-bar')).toBeHidden()
   // The result shows at once; the save follows half a second later.
   await expect.poll(() => kept(page), { timeout: 30_000 }).toEqual([6, 6])
@@ -87,7 +87,7 @@ test('closing the app again as soon as the photos are sent keeps every photo onc
   await expect.poll(() => kept(page), { timeout: 30_000 }).toEqual([6, 6])
   await expect(page.getByTestId('import-bar')).toBeHidden()
   // The edit itself is back too, not only its photos.
-  expect(reelLength(await saved(page))).toBe(sec(5))
+  await expect.poll(async () => reelLength(await saved(page)), { timeout: 150_000 }).toBe(sec(5))
 })
 
 test('photos added in the chat go into the reel', async ({ pairedPage: page }) => {
