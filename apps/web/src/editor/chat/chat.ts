@@ -93,6 +93,7 @@ import { api, ApiError, events } from '@/api/index.ts'
 import type { Packs } from '@/api/schemas.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isAbortError } from '@/lib/backoff.ts'
+import { untilStays } from '@/lib/leaving.ts'
 import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { describeError } from '../panels/model/commands.ts'
@@ -499,6 +500,8 @@ export const sendChat = async (
               { error: true },
             )
     }
+    // Broken off because the page is closing: still to be answered when it is opened again.
+    if (!reply.undo?.length) await untilStays(signal).catch(() => false)
     const now = deps.store.getState().project
     if (now?.id !== projectId || !isCurrent()) return
     dropAsk(projectId)

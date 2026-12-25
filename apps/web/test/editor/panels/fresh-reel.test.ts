@@ -18,6 +18,7 @@ import { autoEditSessions, startAutoEdit } from '@/editor/panels/ai/autoedit/ses
 import type { JobApi } from '@/editor/panels/ai/jobs.ts'
 import { createAiTasks, type AiTasks } from '@/editor/panels/ai/tasks.ts'
 import { createEditorStore, type EditorStoreApi } from '@/state/editorStore.ts'
+import { isEdited } from '@/editor/panels/ai/autoedit/flow.ts'
 import { rememberedEdit, resetImportsForTests } from '@/state/imports.ts'
 import { makeAsset } from '../../fixtures.ts'
 import { packsFixture } from './helpers.ts'
@@ -197,6 +198,52 @@ it('is owed until the host has it, and is not forgotten because the page went aw
   expect(rememberedEdit(id)).toMatchObject({ target: 5 })
   store.getState().setSync({ status: 'saved' })
   expect(rememberedEdit(id)).toBeUndefined()
+})
+
+it('a page that is closing does not finish the edit without its song', async () => {
+  // Leaving breaks the request for the song off.
+  let breakOff: (e: Error) => void = () => {}
+  suggest.mockImplementationOnce(() => new Promise((_, no) => (breakOff = no)))
+  start()
+  for (let i = 0; i < N; i++) lookAt(i)
+  await wait(10_000)
+  expect(suggest).toHaveBeenCalledOnce()
+  window.dispatchEvent(new Event('beforeunload'))
+  window.dispatchEvent(new Event('pagehide'))
+  breakOff(new Error('Load failed'))
+  await wait(30_000)
+  expect(isEdited(project())).toBe(false)
+  // The page came back after all (iPhones keep it for a while).
+  window.dispatchEvent(new Event('pageshow'))
+  await done()
+  expect(songs()).toEqual(['lib'])
+})
+
+it('goes on when the edit of the page before arrives in the middle of it', async () => {
+  // That one, as the host sends it: made, but without a song.
+  suggest.mockResolvedValue([])
+  start()
+  for (let i = 0; i < N; i++) lookAt(i)
+  await done()
+  const earlier = structuredClone(project())
+  expect(songs()).toEqual([])
+
+  open()
+  store.getState().load({ ...project(), id: earlier.id }, fresh)
+  let answer: (t: { id: string; title: string }[]) => void = () => {}
+  suggest.mockReset().mockImplementationOnce(() => new Promise((yes) => (answer = yes)))
+  suggest.mockResolvedValue([{ id: 't:lib', title: 'Found' }])
+  start()
+  for (let i = 0; i < N; i++) lookAt(i)
+  await wait(10_000)
+  store
+    .getState()
+    .dispatch('Newer version', (d) => void Object.assign(d, { tracks: earlier.tracks }))
+  answer([{ id: 't:lib', title: 'Found' }])
+  await done()
+  expect(tasks.store.getState().tasks.autoedit?.status).not.toBe('error')
+  expect(songs()).toEqual(['lib'])
+  expect(new Set(mainTrackLayout(project()).map((e) => e.clip.assetId)).size).toBe(N)
 })
 
 it.each([

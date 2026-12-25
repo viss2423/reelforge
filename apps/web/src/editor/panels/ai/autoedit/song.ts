@@ -12,6 +12,7 @@ import {
   type Asset,
   type Us,
 } from '@reelforge/core'
+import { untilStays } from '@/lib/leaving.ts'
 import { setEditorMode } from '../../../mode.ts'
 import { soundPreviewStore } from '../../../soundPreview.ts'
 import {
@@ -193,6 +194,8 @@ export const layOutReel = async (
       }
     if (found) title = found.track.title
   }
+  // The song was not found because the page was about to close: from the start, if it stays.
+  if (await untilStays(ctx.signal)) return layOutReel(ctx, o, deps)
   ctx.report(0.9, 'Cutting to the beat')
   return ensureSameProject(ctx, project.id, () => {
     ctx.store.getState().dispatch('New reel', (d) => {
