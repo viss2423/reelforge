@@ -8,7 +8,7 @@ import { FLOW_MEDIA } from './env.ts'
 import { openAiChat } from './dock.ts'
 import { createProject, expect, isDesktop, test } from './fixtures.ts'
 import { mp4Fixture } from './media-fixture.ts'
-import { photos } from './photos.ts'
+import { editsHere, photos } from './photos.ts'
 
 test.use({ serviceWorkers: 'block' })
 test.beforeEach(({ page }) => test.skip(isDesktop(page), 'phones'))
@@ -133,12 +133,14 @@ test('a song that never comes is said, and Play tries again', async ({ pairedPag
   await expect(lost).toBeHidden()
 })
 
+// (Where the host cannot make it: away.spec.ts has the other.)
 test('left in the middle of the edit, the reel says so on Home and is finished when opened', async ({
   pairedPage: page,
 }) => {
   const { asset } = await withSong(page, 'song-for-later')
   let release = () => {}
   await library(page, await asset(), new Promise<void>((r) => (release = r)))
+  await editsHere(page)
   await page.goto('/')
   await page.getByTestId('auto-edit').click()
   await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, 6, 'left-early'))

@@ -213,6 +213,9 @@ without a code.
 | GET    | `/api/projects/:id/cover.jpg?size=thumb&download=1`                              | rendered reel cover (job `cover`); `GET /api/projects` summaries carry `coverAt`                         |
 | GET    | `/api/projects/:id/chat` · POST · PATCH `/chat/:messageId` · DELETE              | reel chat history (messages, change lists, undo patches); deleted with the project                       |
 | GET    | `/api/assist/log?limit=` · POST · DELETE                                         | learning log: chat / Ask requests not understood or undone right away (`<data>/assist/requests.jsonl`)   |
+| POST   | `/api/projects/:id/make`                                                         | `{ options, clips }` → ReelStatus: the host makes the reel (job `autoedit`) once the clips are there     |
+| GET    | `/api/projects/:id/make` · `/make/outcome`                                       | state, step, time left · the finished edit and the reel before it (Undo, Try another)                    |
+| POST   | `/api/projects/:id/make/clips` · `/go` · `/cancel` · `/again`                    | more places for files · go on without the missing ones · stop · try again                                |
 | POST   | `/api/projects/:id/remake`                                                       | "make another reel from these": new project from the same photos/videos (no upload)                      |
 | DELETE | `/api/projects/:id?media=unused`                                                 | also deletes media no other project uses (default keeps all media)                                       |
 | GET    | `/api/assets/usage`                                                              | asset id → projects using it; `DELETE /api/assets/:id` answers 409 `in_use` unless `?force=1`            |

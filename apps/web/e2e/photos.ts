@@ -30,3 +30,9 @@ export const photos = async (page: Page, n: number, tag: string) => {
     ]),
   }))
 }
+
+/** A host that does not make reels itself: the app does it, as with an older host. */
+export const editsHere = (page: Page) =>
+  page.route(/\/api\/projects\/[^/]+\/make$/, (route) =>
+    route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'none' } } }),
+  )

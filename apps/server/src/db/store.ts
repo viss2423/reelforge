@@ -570,6 +570,7 @@ export class SqliteStore implements Store {
 
   #upload(r: Row): UploadRecord {
     const deviceId = str(r.device_id)
+    const projectId = str(r.project_id)
     return {
       id: String(r.id),
       name: String(r.name),
@@ -579,9 +580,7 @@ export class SqliteStore implements Store {
       chunks: Number(r.chunks),
       received: r.received as Uint8Array,
       ...(deviceId ? { deviceId } : {}),
-      ...(r.project_id !== null && r.slot !== null
-        ? { reel: { projectId: String(r.project_id), slot: Number(r.slot) } }
-        : {}),
+      ...(projectId ? { reel: { projectId, slot: Number(r.slot) } } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }

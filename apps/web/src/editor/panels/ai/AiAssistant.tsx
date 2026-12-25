@@ -16,8 +16,8 @@ import { toast } from '@/components/Toast.tsx'
 import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { Chips } from '../ui.tsx'
+import { startReel } from './autoedit/host.ts'
 import {
-  startAutoEdit,
   switchVariant,
   tryAnother,
   useAutoEditOnTop,
@@ -155,7 +155,7 @@ export function useStartAutoEdit(): (recipe?: TrendRecipe) => void {
   return (recipe) => {
     // Read at the tap: always what was chosen last.
     const { seconds, vibe } = autoEditChoice.getState()
-    startAutoEdit({
+    startReel({
       target: seconds,
       vibe,
       language,

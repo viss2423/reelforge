@@ -57,6 +57,7 @@ import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { chatListHeight, MEDIA_PANEL } from '../layout.ts'
 import { pendingAutoEdit } from '../panels/ai/autoedit/session.ts'
 import { useImporting } from '../ImportBar.tsx'
+import { useReel } from '@/state/reels.ts'
 import { AutoEditCard, AutoEditRow, useLlmInstalled } from '../panels/ai/AiAssistant.tsx'
 import { TaskStrip } from '../panels/ai/TaskStrip.tsx'
 import { useAnyAiRunning } from '../panels/ai/tasks.ts'
@@ -303,9 +304,13 @@ function Start({
   onOptions: () => void
 }) {
   const running = useAnyAiRunning()
-  const importing = useImporting(project?.id)
+  const sending = useImporting(project?.id)
   const owed = useLostClips(project?.id) > 0
-  const queued = !!project && pendingAutoEdit(project.id) !== undefined
+  const reel = useReel(project?.id)
+  // The host can have the last clip before its answer is here.
+  const importing = sending && reel?.state !== 'working'
+  const queued =
+    !!project && (reel?.state === 'waiting' || pendingAutoEdit(project.id) !== undefined)
   // The bar above counts them in. An edit asked for on Home starts by itself after that.
   if (importing || (queued && (owed || isUnedited(project))))
     return (

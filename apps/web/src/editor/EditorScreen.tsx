@@ -55,6 +55,7 @@ import { TopBar } from './TopBar.tsx'
 import { AutoEditResultBar } from './chat/AutoEditResult.tsx'
 import { ReelChat } from './chat/ReelChat.tsx'
 import { SHOT_STRIP, ShotStrip } from './chat/ShotStrip.tsx'
+import { useHostReel } from './panels/ai/autoedit/host.ts'
 import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
 import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
@@ -66,6 +67,7 @@ export function EditorScreen() {
   const session = useProjectSession(projectId)
   useAutoInsertUploads(projectId)
   useAutoEditLauncher(projectId)
+  useHostReel(projectId, session.status === 'ready')
   useWorking(projectId)
 
   if (session.status === 'error') return <SessionError error={session.error} />

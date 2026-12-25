@@ -92,6 +92,10 @@ export interface Working {
   message: string
   /** 0..1, 0 while unknown. */
   progress: number
+  /** How long it still takes. */
+  detail?: string
+  /** What the person can do meanwhile. */
+  note?: string
   cancel?: () => void
 }
 
@@ -153,6 +157,11 @@ export interface EditorActions {
    */
   undoTo(project: Project): boolean
   clearHistory(): void
+  /**
+   * The project came from the host with one more step done to it: `before` is what Undo goes
+   * back to. Nothing changes and nothing is saved.
+   */
+  adopt(label: string, before: Project): boolean
   /** Subscribe to committed project changes (autosave). Returns unsubscribe. */
   subscribeChanges(listener: (change: ProjectChange) => void): () => void
 
@@ -454,6 +463,29 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
         set({ history: NO_HISTORY })
       },
 
+      adopt(label, before) {
+        const { project } = get()
+        if (!project || tx) return false
+        const patches: Patch[] = []
+        const inversePatches: Patch[] = []
+        const [was, is] = [before, project].map((p) => ({ ...p }) as Record<string, unknown>)
+        for (const key of new Set([...Object.keys(was!), ...Object.keys(is!)])) {
+          if (key === 'revision' || key === 'updatedAt') continue
+          if (JSON.stringify(was![key]) === JSON.stringify(is![key])) continue
+          const put = (value: unknown): Patch =>
+            value === undefined
+              ? { op: 'remove', path: [key] }
+              : { op: 'replace', path: [key], value: freeze(value, true) }
+          patches.push(put(is![key]))
+          inversePatches.push(put(was![key]))
+        }
+        if (!patches.length) return false
+        past.push({ label, patches, inversePatches, at: now() })
+        future = []
+        set({ history: flags() })
+        return true
+      },
+
       subscribeChanges(listener) {
         changeListeners.add(listener)
         return () => changeListeners.delete(listener)
@@ -517,6 +549,8 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
         if (
           was?.message === working?.message &&
           was?.progress === working?.progress &&
+          was?.detail === working?.detail &&
+          was?.note === working?.note &&
           !was === !working
         )
           return

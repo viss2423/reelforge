@@ -20,7 +20,8 @@ import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { setEditorMode, type EditorMode } from '@/editor/mode.ts'
 import { ReferencePicker } from '@/editor/panels/ai/autoedit/ReferencePicker.tsx'
 import type { ReferenceTiming } from '@/editor/panels/ai/autoedit/reference.ts'
-import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
+import { makeFromClips } from '@/editor/panels/ai/autoedit/host.ts'
+import { queueAutoEdit, type PendingAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { songName, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
@@ -116,7 +117,7 @@ export function AutoEditSheet({
         ? (await api.musicImport(recording.id, target * 1_000_000)).asset
         : file
       const project = await create.mutateAsync({ name: topic.trim() || newProjectName() })
-      queueAutoEdit(project.id, {
+      const wish: PendingAutoEdit = {
         target,
         vibe,
         by,
@@ -134,16 +135,21 @@ export function AutoEditSheet({
           start: startFrom,
           beatSync,
         },
-      })
+      }
       setEditorMode(by)
       if (song && !music && songUse === 'song')
         void navigator.clipboard?.writeText(songName(song)).catch(() => undefined)
       // Clips first (pick order = main track order), then the song onto the audio track.
-      enqueueUploads(audio ? [...clips, audio] : clips, {
-        projectId: project.id,
-        addToTimeline: true,
-        ...(audio ? { soundtrack: { length: target * 1_000_000, start: startFrom } } : {}),
-      })
+      const all = audio ? [...clips, audio] : clips
+      const soundtrack = audio ? { length: target * 1_000_000, start: startFrom } : undefined
+      if (!(await makeFromClips(project.id, wish, all, soundtrack))) {
+        queueAutoEdit(project.id, wish)
+        enqueueUploads(all, {
+          projectId: project.id,
+          addToTimeline: true,
+          ...(soundtrack ? { soundtrack } : {}),
+        })
+      }
       onClose()
       void navigate(`/p/${project.id}`)
     } catch (err) {
