@@ -147,3 +147,38 @@ test('several items of the media sheet are added together, and back closes the s
   await expect(sheet).toBeHidden()
   await expect.poll(() => kept(page)).toEqual([3, 3])
 })
+
+test('an edit made without a signal is one Undo away when the host finished meanwhile', async ({
+  pairedPage: page,
+  context,
+}) => {
+  await createProject(page)
+  await page.getByRole('radio', { name: 'AI', exact: true }).click()
+  await addFirstClips(page)
+  await page.getByTestId('library-upload').setInputFiles(await photos(page, 5, 'no-signal'))
+  await expect.poll(async () => pictures(await saved(page)), { timeout: 30_000 }).toBe(5)
+  await page.getByRole('radio', { name: 'Pro', exact: true }).click()
+  const first = page.getByRole('button', { name: /no-signal-1\.jpg/ })
+  const make = page.url().replace('/p/', '/api/projects/') + '/make'
+
+  await context.setOffline(true)
+  await first.click()
+  await page.getByRole('toolbar', { name: 'Tools' }).locator('[data-tool="delete"]').click()
+  await expect(first).toBeHidden()
+  // (Asked past the page, which has no signal.)
+  await page.request.post(make, { data: { options: { target: 5, vibe: 'natural', by: 'ai' } } })
+  await expect
+    .poll(async () => ((await (await page.request.get(make)).json()) as { state: string }).state, {
+      timeout: 150_000,
+    })
+    .toBe('ready')
+  // Nothing is in the way of going on with it.
+  await expect(page.getByTestId('preview-working')).toBeHidden()
+
+  await context.setOffline(false)
+  await expect(page.getByText('Undo brings your version back')).toBeVisible({ timeout: 60_000 })
+  await expect.poll(async () => reelLength(await saved(page))).toBe(sec(5))
+  await page.getByRole('button', { name: /^Undo/ }).first().click()
+  await expect.poll(async () => pictures(await saved(page)), { timeout: 30_000 }).toBe(4)
+  await expect(first).toBeHidden()
+})

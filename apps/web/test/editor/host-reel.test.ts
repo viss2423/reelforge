@@ -18,7 +18,7 @@ import { autoEditSessions } from '@/editor/panels/ai/autoedit/session.ts'
 import { aiTasks } from '@/editor/panels/ai/tasks.ts'
 import * as session from '@/editor/session.ts'
 import { workingOn } from '@/editor/working.ts'
-import { editorStore } from '@/state/editorStore.ts'
+import { editorStore, YOUR_VERSION } from '@/state/editorStore.ts'
 import { noteReel, reelsStore, timeLeft } from '@/state/reels.ts'
 import { resetUploadsForTests, uploadsStore } from '@/state/uploads.ts'
 
@@ -185,6 +185,26 @@ describe('going on with it', () => {
     expect(editorStore.getState().project!.tracks).toEqual(before.tracks)
     editorStore.getState().redo()
     expect(editorStore.getState().project!.tracks).toEqual(after.tracks)
+    stop()
+  })
+
+  it('what was done here meanwhile is the first thing Undo brings back', async () => {
+    const { before, after } = edited()
+    vi.spyOn(api, 'reel').mockResolvedValue(reel({ state: 'ready' }))
+    vi.spyOn(api, 'reelOutcome').mockResolvedValue({
+      revision: 4,
+      options: {},
+      before,
+      result: { notes: [] },
+    })
+    const mine = structuredClone(before)
+    mainTrack(mine).clips.shift()
+    editorStore.getState().load(after, [])
+    editorStore.getState().adopt(YOUR_VERSION, mine)
+    const stop = watchHostReel('p1')
+    await vi.waitFor(() => expect(autoEditSessions.getState().session).not.toBeNull())
+    editorStore.getState().undo()
+    expect(editorStore.getState().project!.tracks).toEqual(mine.tracks)
     stop()
   })
 
