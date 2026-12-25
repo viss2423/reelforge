@@ -67,6 +67,8 @@ export interface Config {
   musicOnline: boolean
   /** Optional free Jamendo API client id (REELFORGE_JAMENDO_CLIENT_ID). */
   jamendoClientId: string | undefined
+  /** Disk space for songs kept ready (REELFORGE_MUSIC_CACHE, e.g. `5gb`). */
+  musicCacheBytes: number | undefined
   /** Local trend engine (src/trends). */
   trends: TrendsConfig
   /** HTTP/2 with HTTP/1.1 fallback on the HTTPS port (REELFORGE_HTTP2, default on). */
@@ -158,6 +160,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     testPairCode,
     musicOnline: bool(pick(env, 'MUSIC_ONLINE'), true),
     jamendoClientId: pick(env, 'JAMENDO_CLIENT_ID'),
+    musicCacheBytes: ((v) => (v ? parseSize(v) : undefined))(pick(env, 'MUSIC_CACHE')),
     trends: trendsConfig(env, packsUrl),
     http2: bool(pick(env, 'HTTP2'), true),
   })

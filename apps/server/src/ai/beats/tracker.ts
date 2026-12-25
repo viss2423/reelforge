@@ -39,6 +39,8 @@ export interface BeatResult {
   beats: number[]
   /** Subset of `beats` estimated to be bar starts (4/4). */
   downbeats: number[]
+  /** How clearly the onsets repeat at this tempo, 0 (free time) to 1 (a drum machine). */
+  pulse?: number
 }
 
 /** Growable Float32 array (amortised O(1) append). */
@@ -456,6 +458,25 @@ export const fixMetre = (
   return peak(kick, best[0] ?? 0) >= 0.3 * strength(kick, best) ? best : best.slice(1)
 }
 
+/**
+ * How much of the onset envelope repeats at the beat found: its autocorrelation there or one bar
+ * later (a swung or sparse beat repeats by the bar), relative to the envelope itself.
+ */
+export const pulseOf = (env: Float32Array, period: number): number => {
+  const m = mean(env)
+  const at = (lag: number): number => {
+    let s = 0
+    for (let i = lag; i < env.length; i++) s += (env[i]! - m) * (env[i - lag]! - m)
+    return env.length > lag ? s / (env.length - lag) : 0
+  }
+  const zero = at(0)
+  if (zero <= 0 || period < 1) return 0
+  const near = (lag: number): number =>
+    Math.max(at(Math.floor(lag) - 1), at(Math.floor(lag)), at(Math.floor(lag) + 1))
+  const best = Math.max(near(period), near(4 * period)) / zero
+  return Math.round(Math.min(1, Math.max(0, best)) * 1000) / 1000
+}
+
 /** Full analysis from precomputed envelopes (exported for tests). */
 export const trackBeats = (
   flux: Float32Array,
@@ -492,5 +513,6 @@ export const trackBeats = (
   const beats = times.map((t) => Math.round(t * 1_000_000))
   const downbeats = beats.length >= 8 ? beats.filter((_, i) => i % 4 === phase) : []
   const refined = bpmFromBeats(times)
-  return { bpm: Math.round((refined || tempo) * 100) / 100, beats, downbeats }
+  const pulse = pulseOf(env, (60 * fps) / (refined || tempo))
+  return { bpm: Math.round((refined || tempo) * 100) / 100, beats, downbeats, pulse }
 }

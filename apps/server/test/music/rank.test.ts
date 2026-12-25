@@ -139,4 +139,18 @@ describe('choice', () => {
     )
     expect(r[0]!.id).toBe('a:2')
   })
+
+  it('wants a clear beat where the reel is cut to one, and not for a calm reel', () => {
+    const songs = [
+      track({ id: 'x:free', beat: 0.1, bpm: 125, artist: 'a', tags: ['upbeat', 'calm'] }),
+      track({ id: 'x:beat', beat: 0.8, bpm: 125, artist: 'b', tags: ['upbeat', 'calm'] }),
+    ]
+    const q = { duration: 30_000_000, hasSpeech: false }
+    const score = (over: object) =>
+      Object.fromEntries(rankTracks(songs, { ...q, ...over }).map((t) => [t.id, t.score]))
+    const upbeat = score({ mood: 'upbeat' })
+    expect(upbeat['x:beat']! - upbeat['x:free']!).toBeGreaterThan(0.08)
+    const calm = score({ mood: 'chill' })
+    expect(calm['x:beat']).toBeCloseTo(calm['x:free']!, 3)
+  })
 })
