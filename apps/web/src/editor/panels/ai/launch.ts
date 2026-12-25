@@ -7,6 +7,7 @@ import type { CaptionStyle, Us } from '@reelforge/core'
 import type { Packs } from '@/api/schemas.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { catalog } from '../model/catalog.ts'
+import { DEFAULT_CAPTION_STYLE } from './captionStyle.ts'
 import {
   applyCutPlan,
   autoCaptions,
@@ -24,40 +25,10 @@ import {
 } from './flows.ts'
 import { aiTasks, type AiTasks } from './tasks.ts'
 
+export { DEFAULT_CAPTION_STYLE }
+
 const seconds = (us: Us): string => `${(us / 1_000_000).toFixed(1)} s`
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-
-/** Schema-default caption look (used when no pack style is available). */
-export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
-  base: {
-    fontFamily: 'Montserrat',
-    fontWeight: 800,
-    italic: false,
-    fontSize: 72,
-    color: '#FFFFFF',
-    strokeColor: '#000000',
-    strokeWidth: 6,
-    shadowColor: '#00000099',
-    shadowBlur: 0,
-    shadowX: 0,
-    shadowY: 4,
-    backgroundPadding: 16,
-    backgroundRadius: 12,
-    align: 'center',
-    letterSpacing: 0,
-    lineHeight: 1.1,
-    uppercase: false,
-    maxWidth: 900,
-  },
-  activeColor: '#FFE400',
-  activeScale: 1.15,
-  mode: 'karaoke',
-  maxWordsPerLine: 3,
-  maxLines: 1,
-  y: 1300,
-  emphasizeKeywords: true,
-  keywordColor: '#00E5FF',
-}
 
 /** Style for new captions: the project's current one, else the most trending pack style. */
 export const captionStyleFor = (

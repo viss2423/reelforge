@@ -19,8 +19,8 @@ import {
 } from '@reelforge/core'
 import { sequence, type Footage } from './visual.ts'
 import { referenceTemplate, type ReferenceTiming } from './reference.ts'
-import { listTemplates, LIVE_PACK } from '@/lib/packs.ts'
-import { platformLabel } from '@/lib/trends.ts'
+import { listTemplates, LIVE_PACK } from '../../../../lib/packs.ts'
+import { platformLabel } from '../../../../lib/trends.ts'
 import type { AutoEditOptions, AutoEditVariant } from './flow.ts'
 
 export function montageOf(t?: TemplatePreset) {

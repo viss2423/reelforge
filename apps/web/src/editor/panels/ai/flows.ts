@@ -23,7 +23,7 @@ import {
   type Us,
   type Word,
 } from '@reelforge/core'
-import type { EditorStoreApi } from '@/state/editorStore.ts'
+import type { EditorStoreApi } from '../../../state/editorStore.ts'
 import { allClips, hasAudio, isAudioClip, isVideo, locate, mainMediaClips } from '../model/draft.ts'
 import { clipRanges, fillerRanges, mergeRanges, overlapLength } from '../model/ranges.ts'
 import { runJobs, type JobDeps, type JobInput } from './jobs.ts'

@@ -1,6 +1,6 @@
 /** Helpers for the trend engine's data (`GET /api/trends`). */
-import type { ReelIdea, Trends, TrendVote } from '@/api/schemas.ts'
-import { formatRelative } from '@/lib/format.ts'
+import type { ReelIdea, Trends, TrendVote } from '../api/schemas.ts'
+import { formatRelative } from './format.ts'
 
 /**
  * Integration points. `autoEditPath`: route of the Auto Edit flow. "Make this reel" opens

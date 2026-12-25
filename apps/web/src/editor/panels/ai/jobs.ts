@@ -4,7 +4,7 @@
  * sleeps or the socket reconnects), so a flow can never hang on a lost event.
  */
 import type { Job, JobKind } from '@reelforge/core'
-import { sleep } from '@/lib/backoff.ts'
+import { sleep } from '../../../lib/backoff.ts'
 
 export interface JobInput {
   kind: JobKind

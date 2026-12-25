@@ -1,6 +1,6 @@
 /** Helpers over the synced trend packs (`GET /api/packs`). */
 import type { TemplatePreset } from '@reelforge/core'
-import type { Packs, Trends } from '@/api/schemas.ts'
+import type { Packs, Trends } from '../api/schemas.ts'
 import { presetName } from './presetName.ts'
 
 /** The pack the host's trend engine regenerates daily. */
