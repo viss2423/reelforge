@@ -73,7 +73,7 @@ export const findSimilarFreeTrack = async (
     musicSuggest(req: MusicSuggestRequest, signal?: AbortSignal): Promise<MusicSuggestResult>
   },
   sound: TrendSound,
-  opts: { store?: EditorStoreApi; signal?: AbortSignal } = {},
+  opts: { store?: EditorStoreApi; signal?: AbortSignal; exclude?: string[] } = {},
 ): Promise<{ pick: RankedTrack; clipId: string | undefined }> => {
   const store = opts.store ?? editorStore
   const { project, assets } = store.getState()
@@ -86,6 +86,7 @@ export const findSimilarFreeTrack = async (
       hasSpeech,
       analyze: 1,
       limit: 3,
+      ...(opts.exclude?.length ? { exclude: opts.exclude } : {}),
     },
     opts.signal,
   )

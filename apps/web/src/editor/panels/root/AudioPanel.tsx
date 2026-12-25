@@ -1,7 +1,6 @@
 /**
- * Audio tool, in three tabs: Trending (the songs reels use today), Free songs (one-tap music
- * for this reel and the royalty-free library, newest first) and Mine (your uploads and a voiceover recorded on the
- * device). New audio lands at the playhead; a voiceover lands where recording started, so it
+ * Audio tool, in three tabs: Trending (the songs reels use today), Songs (what the host can
+ * fetch by itself) and Mine (your uploads and a voiceover recorded on the device). New audio lands at the playhead; a voiceover lands where recording started, so it
  * lines up with the picture that was playing while it was spoken.
  */
 import {
@@ -17,7 +16,6 @@ import {
 } from '@reelforge/core'
 import { Download, Mic, Music, Square, Upload, X } from 'lucide-react'
 import { api } from '@/api/index.ts'
-import { ReadyMusic } from './ReadyMusic.tsx'
 import { Tabs } from '@/components/Tabs.tsx'
 import { cn } from '@/lib/cn.ts'
 import { useEffect, useRef, useState } from 'react'
@@ -32,7 +30,7 @@ import { isAssetPlaceable } from '../../actions.ts'
 import { primeSound } from '../../soundPreview.ts'
 import { describeError, edit } from '../model/commands.ts'
 import { uploadAndWait } from '../upload.ts'
-import { AutoMusicSection, MusicLibrarySection } from './AutoMusic.tsx'
+import { SongList } from './SongList.tsx'
 import { TrendingSounds } from './TrendingSounds.tsx'
 import { PanelBody, Section } from '../ui.tsx'
 import { canRecord, startRecording, type ActiveRecording } from './recorder.ts'
@@ -270,11 +268,10 @@ function MineTab() {
   )
 }
 
-type AudioTab = 'trending' | 'library' | 'mine' | 'ready'
+type AudioTab = 'trending' | 'songs' | 'mine'
 const AUDIO_TABS = [
   { id: 'trending', label: 'Trending' },
-  { id: 'ready', label: 'Downloads' },
-  { id: 'library', label: 'Free songs' },
+  { id: 'songs', label: 'Songs' },
   { id: 'mine', label: 'Mine' },
 ] as const
 
@@ -295,18 +292,7 @@ export function AudioPanel() {
         }}
         className="-mt-2"
       />
-      {tab === 'trending' ? (
-        <TrendingSounds />
-      ) : tab === 'ready' ? (
-        <ReadyMusic />
-      ) : tab === 'library' ? (
-        <>
-          <AutoMusicSection />
-          <MusicLibrarySection />
-        </>
-      ) : (
-        <MineTab />
-      )}
+      {tab === 'trending' ? <TrendingSounds /> : tab === 'songs' ? <SongList /> : <MineTab />}
     </PanelBody>
   )
 }

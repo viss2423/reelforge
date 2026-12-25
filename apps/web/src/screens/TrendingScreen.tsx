@@ -49,7 +49,7 @@ import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { EmptyState } from '@/components/EmptyState.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { Skeleton } from '@/components/Skeleton.tsx'
-import { ReadyMusic } from '@/editor/panels/root/ReadyMusic.tsx'
+import { SongList } from '@/editor/panels/root/SongList.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import type { ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
@@ -629,7 +629,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
   const player = usePreviewPlayer()
   const [downloads, setDownloads] = useState(!sounds.length)
   const [all, setAll] = useState(false)
-  // Share the Downloads query. Never make one provider request per chart row.
+  // What the host has ready. Never make one provider request per chart row.
   const library = useQuery({
     queryKey: ['music', 'available'],
     queryFn: ({ signal }) => api.musicAvailable(signal),
@@ -678,17 +678,21 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
               }}
               className="min-h-11 text-small font-medium text-muted hover:text-fg aria-pressed:font-semibold aria-pressed:text-fg aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-8 disabled:opacity-50"
             >
-              {local ? 'Downloads' : 'Charts'}
+              {local ? 'Songs' : 'Charts'}
             </button>
           ))}
         </div>
       </div>
       {downloads ? (
-        <ReadyMusic
-          make={({ id, title, artist }) =>
-            void navigate('/?autoedit=1', { state: { recording: { id, title, artist } } })
-          }
-        />
+        <div className="pt-2">
+          <SongList
+            wide
+            action="Create"
+            onPick={({ id, title, artist }) =>
+              void navigate('/?autoedit=1', { state: { recording: { id, title, artist } } })
+            }
+          />
+        </div>
       ) : (
         <ol className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10" data-testid="trend-sounds">
           {(all ? sounds : sounds.slice(0, SONGS)).map((s, i) => {

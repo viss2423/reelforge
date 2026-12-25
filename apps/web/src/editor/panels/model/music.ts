@@ -1,10 +1,11 @@
 /**
- * Auto music: ask the host for ranked royalty-free tracks for this reel, import the pick
- * (download + BPM/chorus analysis on the host) and place it with core `insertMusicClip`
- * (trimmed to the reel, entering at the chorus, fades, beat markers, ducking under speech).
+ * Puts a song of the host's library in the reel: import (download + BPM/chorus analysis on the
+ * host), then core `insertMusicClip` (trimmed to the reel, entering at the chorus, fades, beat
+ * markers, ducking under speech).
  */
 import {
   insertMusicClip,
+  musicClips,
   reelLength,
   resolvePackItem,
   type Asset,
@@ -14,8 +15,8 @@ import {
   type MusicSuggestResult,
   type PackManifest,
   type Project,
-  type RankedTrack,
 } from '@reelforge/core'
+import { pauseForNetwork } from '@/api/uploader.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
 import { edit } from './commands.ts'
 
@@ -32,7 +33,7 @@ export const MOOD_OPTIONS: readonly { value: MusicMood; label: string }[] = [
   { value: 'dark', label: 'Dark' },
 ]
 
-/** The slice of the API client auto music needs (injectable for tests). */
+/** The slice of the API client songs need (injectable for tests). */
 export interface MusicApi {
   musicSuggest(
     req: {
@@ -85,6 +86,43 @@ export const trendingHint = (
     ? resolvePackItem(manifests, 'templates', p.templateRef)?.musicHint
     : undefined
 
+/** The library song that plays in the reel now. */
+export const songInReel = (
+  p: Project | null,
+  assets: Readonly<Record<string, Asset>>,
+): string | undefined => {
+  for (const c of p ? musicClips(p) : []) {
+    const id = assets[c.assetId]?.music?.trackId
+    if (id) return id
+  }
+  return undefined
+}
+
+const TRIES = 4
+
+/**
+ * Asks the host for the song, again when the phone lost its line meanwhile (locked, or from
+ * Wi-Fi to mobile data): the host goes on fetching, so the next answer is quick.
+ */
+const importSong = async (
+  api: MusicApi,
+  id: string,
+  length: number,
+  signal?: AbortSignal,
+): Promise<MusicImportResult> => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- one try after the other
+      return await api.musicImport(id, length, signal)
+    } catch (err) {
+      const lost = (err as { status?: unknown }).status === 0
+      if (!lost || signal?.aborted || attempt >= TRIES) throw err
+      // eslint-disable-next-line no-await-in-loop -- see above
+      await pauseForNetwork(1000 * attempt, signal)
+    }
+  }
+}
+
 /** Imports `track` and places it as the music bed. Returns the new clip id. */
 export const placeTrack = async (
   api: MusicApi,
@@ -94,7 +132,7 @@ export const placeTrack = async (
   const store = opts.store ?? editorStore
   const projectId = store.getState().project?.id
   const length = musicLength(store.getState().project)
-  const imported = await api.musicImport(track.id, length, opts.signal)
+  const imported = await importSong(api, track.id, length, opts.signal)
   if (!projectId || store.getState().project?.id !== projectId) throw new Error('Project changed')
   store.getState().upsertAsset(imported.asset)
   const clip = edit(
@@ -112,51 +150,4 @@ export const placeTrack = async (
   )
   if (clip) store.getState().select([clip.id])
   return { clipId: clip?.id, imported }
-}
-
-export interface AutoMusicResult {
-  pick: RankedTrack
-  /** Every suggestion (best first) for "Try another". */
-  suggestions: RankedTrack[]
-  clipId: string | undefined
-  warnings: string[]
-}
-
-/** One tap: suggest for this reel's length/speech, then place the best pick. */
-export const autoMusic = async (
-  api: MusicApi,
-  opts: {
-    mood?: MusicMood
-    vibe?: string
-    duck?: boolean
-    store?: EditorStoreApi
-    signal?: AbortSignal
-    onStatus?: (s: string) => void
-  },
-): Promise<AutoMusicResult> => {
-  const store = opts.store ?? editorStore
-  const { project, assets } = store.getState()
-  const hasSpeech = opts.duck ?? detectSpeech(project, assets)
-  opts.onStatus?.('Finding music on your computer…')
-  const res = await api.musicSuggest(
-    {
-      ...(opts.mood ? { mood: opts.mood } : {}),
-      ...(opts.vibe?.trim() ? { vibe: opts.vibe.trim() } : {}),
-      duration: musicLength(project),
-      hasSpeech,
-      analyze: 2,
-      limit: 6,
-      ...(project ? { projectId: project.id } : {}),
-    },
-    opts.signal,
-  )
-  const pick = res.tracks[0]
-  if (!pick) throw new Error(res.warnings[0] ?? 'No royalty-free music matched — try another vibe')
-  opts.onStatus?.(`Adding “${pick.title}”…`)
-  const { clipId } = await placeTrack(api, pick, {
-    duck: hasSpeech,
-    store,
-    ...(opts.signal ? { signal: opts.signal } : {}),
-  })
-  return { pick, suggestions: res.tracks, clipId, warnings: res.warnings }
 }

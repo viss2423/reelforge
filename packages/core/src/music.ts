@@ -76,7 +76,7 @@ export const MusicSearchQuery = z.object({
   /** Length of the reel (µs), and whether somebody speaks in it: then without singing. */
   length: z.coerce.number().int().min(1_000_000).max(600_000_000).optional(),
   speech: z.enum(['0', '1']).optional(),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
 })
 export type MusicSearchQuery = z.infer<typeof MusicSearchQuery>
 

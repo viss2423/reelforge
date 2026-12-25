@@ -135,14 +135,16 @@ function CaptionRow({ credits }: { credits: string }) {
   )
 }
 
-function SoundRow() {
-  const sound = useTrendingSound()
-  if (!sound) return null
+function SoundRow({ sound }: { sound: string }) {
   return (
     <Row testId="share-sound">
       <Music size={18} className="shrink-0 text-muted" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-small text-muted">In Instagram, tap Add audio and search for</span>
+        <span className="text-small text-muted">
+          {canShareFiles()
+            ? 'In Instagram, tap Add audio and paste. Copied when you share'
+            : 'In Instagram, tap Add audio and search for'}
+        </span>
         <span className="font-medium text-fg [overflow-wrap:anywhere]">{sound}</span>
       </span>
       <Button
@@ -224,17 +226,19 @@ function FileActions({
   job,
   projectName,
   credits,
+  sound,
 }: {
   job: Job
   projectName: string
   credits: string
+  sound: string | undefined
 }) {
   const [saving, setSaving] = useState(false)
   const name = exportFileName(projectName, job.id)
   const share = canShareFiles()
   const save = !share && canStreamSave()
   // Just exported: sharing is what comes next, so a small video is fetched ahead of the tap.
-  const sharing = useShareExport(job, name, credits, { prefetch: true })
+  const sharing = useShareExport(job, name, credits, { prefetch: true, copy: sound })
   const labels = shareLabels(share, sharing.tapAgain)
   const saveToDisk = async () => {
     setSaving(true)
@@ -304,18 +308,20 @@ export function ShareStep({
     const first = s.project ? mainMediaClips(s.project)[0] : undefined
     return first && api.posterUrl(first.assetId)
   })
+  const suggested = useTrendingSound()
   const lines = exportCredits(job.result)
   const credits = creditsCaption(lines)
+  const sound = !musicIncluded && !credits ? suggested : undefined
   return (
     <div className="flex flex-col gap-4" data-testid="export-done">
       <div className="flex justify-center">
         <ExportPlayer job={job} poster={poster} className="h-[44dvh]" />
       </div>
-      <FileActions job={job} projectName={projectName} credits={credits} />
+      <FileActions job={job} projectName={projectName} credits={credits} sound={sound} />
       <section aria-label="Post kit" className="flex flex-col" data-testid="share-kit">
         <h3 className="mb-3 text-headline">For your post</h3>
         <CaptionRow credits={credits} />
-        {!musicIncluded && !credits && <SoundRow />}
+        {sound && <SoundRow sound={sound} />}
         <CoverRow onClose={onClose} />
       </section>
       <MusicCredits saved={lines} />
