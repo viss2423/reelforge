@@ -36,6 +36,7 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   'Band of the day': 'slide',
   'Row of colours': 'slide',
   Strip: 'slide',
+  'Film strip': 'slide',
   'Four at once': 'shutter',
   'Contact sheet': 'shutter',
   Window: 'shutter',
@@ -62,7 +63,7 @@ const clearSounds = (p: Project): boolean => {
 
 export interface SoundRun {
   origin: Origin
-  /** Calm reels have the small sounds alone, softer. */
+  /** Calm reels have softer sounds, and nothing that builds up. */
   calm?: boolean
 }
 
@@ -109,9 +110,9 @@ export function scoreReel(
   }
   // The last picture arrives, when there is time to look at it.
   const last = cuts.at(-1)!
-  if (!run.calm && cuts.length >= 4 && last.end - last.start >= 700_000) {
+  if (cuts.length >= 4 && last.end - last.start >= 700_000) {
     wanted.push({ at: last.start, name: 'land', weight: 4 })
-    if (length >= 8_000_000) wanted.push({ at: last.start, name: 'rise', weight: 3 })
+    if (!run.calm && length >= 8_000_000) wanted.push({ at: last.start, name: 'rise', weight: 3 })
   }
 
   // The weightier ones first; a small one too close to another is left out.

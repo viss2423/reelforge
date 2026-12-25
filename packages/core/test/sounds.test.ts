@@ -116,8 +116,13 @@ describe('Sound for the pictures', () => {
     scoreReel(p, assets, { origin })
     expect(sounds(p).map(nameOf)).toEqual(['land'])
     expect(heard(sounds(p)[0]!)).toBe(mainTrackLayout(p).at(-1)!.start)
-    const calm = reel(undefined)
-    expect(scoreReel(calm, assets, { origin, calm: true })).toBe(0)
+    const calm = reel(undefined, 2 * SEC)
+    const lively = reel(undefined, 2 * SEC)
+    scoreReel(calm, assets, { origin, calm: true })
+    scoreReel(lively, assets, { origin })
+    expect(sounds(calm).map(nameOf)).toEqual(['land'])
+    expect(sounds(lively).map(nameOf)).toEqual(['rise', 'land'])
+    expect(sounds(calm)[0]!.audio.volume).toBeLessThan(sounds(lively)[1]!.audio.volume)
   })
 
   it('follows a whip', () => {
@@ -125,7 +130,7 @@ describe('Sound for the pictures', () => {
     const e = mainTrackLayout(p)[2]!
     ;(e.clip as MediaClip).transitionIn = { type: 'whip', duration: 260_000 }
     scoreReel(p, assets, { origin, calm: true })
-    expect(sounds(p).map(nameOf)).toEqual(['whoosh'])
+    expect(sounds(p).map(nameOf)).toEqual(['whoosh', 'land'])
   })
 
   it('never rattles, overlaps or outlasts the reel, however quick the cuts', () => {
