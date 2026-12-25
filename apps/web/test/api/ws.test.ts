@@ -318,6 +318,29 @@ describe('EventSocket', () => {
     expect(restored).toHaveBeenCalledExactlyOnceWith(true)
   })
 
+  it('says at once that lists may be old when the page is back, not after the new socket', () => {
+    const woke = vi.fn<() => void>()
+    create().start()
+    sock.onWake(woke)
+    latest().open()
+    const away = (ms: number, gone: boolean) => {
+      doc.visibilityState = 'hidden'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      if (gone) latest().drop()
+      vi.advanceTimersByTime(ms)
+      woke.mockClear()
+      doc.visibilityState = 'visible'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      win.dispatchEvent(new Event('pageshow'))
+      return woke.mock.calls.length
+    }
+    // Another app for a moment: the socket has told everything.
+    expect(away(2_000, false)).toBe(0)
+    // Long enough for it to be dead without a word.
+    expect(away(60_000, false)).toBe(1)
+    expect(away(2_000, true)).toBe(1)
+  })
+
   it('does not connect a hidden launch until first visible', () => {
     doc.visibilityState = 'hidden'
     const catchUp = vi.fn<() => void>()

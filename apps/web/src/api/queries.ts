@@ -102,6 +102,14 @@ export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
   }
 }
 
+/**
+ * The app is looked at again and what it shows may be old: asked for at once, next to the
+ * socket. What changes before that is open is caught by `refetchAfterReconnect`, as always.
+ */
+export const refetchOnWake = (qc: QueryClient): void => {
+  for (const key of [qk.jobs, qk.assets, qk.projects]) void qc.invalidateQueries({ queryKey: key })
+}
+
 /** After a reconnect we may have missed events: refetch everything event-driven. */
 export const refetchAfterReconnect = (qc: QueryClient, silent = false): void => {
   // Reads still waiting on the connection that died go out again on the new one.
