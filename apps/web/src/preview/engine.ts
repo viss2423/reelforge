@@ -1183,7 +1183,7 @@ class Engine implements PreviewEngine {
     const comp = this.#comp!
     comp.clear(target, bg[0], bg[1], bg[2])
     const clip = main.clip
-    if (fill && clip && clip.type !== 'sticker') {
+    if (fill && clip && clip.type !== 'sticker' && !clip.backdrop) {
       const srcT = sourceTimeAt(clip, main.local)
       const src = this.#sourceOf(clip, srcT)
       const info = src && asLayerSource(src)

@@ -224,3 +224,30 @@ export const isOwnFraming = (c: MediaClip, asset?: Pick<Asset, 'width' | 'height
   (c.fit === 'contain'
     ? c.transform.scale.value === wholeScale(asset)
     : [1, ...CLOSE_UPS].includes(c.transform.scale.value))
+
+/** This much of its long side may be off the canvas without a photo reading as cut off. */
+export const LOSS = 0.16
+/**
+ * A photo stands whole in the canvas when it is added, unless filling it costs next to nothing:
+ * a wide one would lose more than half of itself.
+ */
+export const photoFit = (asset: Pick<Asset, 'width' | 'height'>): 'cover' | 'contain' => {
+  if (!asset.width || !asset.height) return 'cover'
+  const { w, h } = coverSize(asset.width, asset.height)
+  return 1 - Math.min(CANVAS_W / w, CANVAS_H / h) > LOSS ? 'contain' : 'cover'
+}
+/** Just as it was added: nobody has framed it yet. */
+export const isUntouchedPhoto = (c: MediaClip): boolean => {
+  const t = c.transform
+  return (
+    c.type === 'image' &&
+    c.fit === 'contain' &&
+    !c.origin &&
+    !Object.values(c.crop).some(Boolean) &&
+    ![t.x, t.y, t.scale, t.rotation].some((a) => a.keyframes.length) &&
+    t.x.value === CANVAS_W / 2 &&
+    t.y.value === CANVAS_H / 2 &&
+    t.scale.value === 1 &&
+    t.rotation.value === 0
+  )
+}
