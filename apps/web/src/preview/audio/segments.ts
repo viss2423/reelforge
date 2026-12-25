@@ -7,8 +7,9 @@
  * included, and decodes off the main thread). The result is trimmed to exactly
  * [seg·L, (seg+1)·L) so pieces from consecutive segments butt together sample-accurately.
  *
- * Anything else (MP3/WAV/OGG music uploaded without a proxy) is decoded whole once and
- * treated as a single segment.
+ * Anything else (MP3/WAV/OGG without a proxy) is decoded whole, and only the pieces around the
+ * one asked for are kept: a song of five minutes takes 110 MB, more than all the sound of a
+ * reel may take on a phone, and it and the other sounds would push each other out for ever.
  */
 import { LruCache } from '../lru.ts'
 import { coalesceRanges } from '../media/byteSource.ts'
@@ -22,17 +23,29 @@ export const SEGMENT_US = 10_000_000
 const PREROLL_FRAMES = 3
 /** Byte gap below which sample ranges are merged into one request. */
 const COALESCE_GAP = 64 * 1024
-/** Segment length used for whole-file decodes (finite so segment arithmetic stays exact). */
-export const WHOLE_FILE_SEGMENT = 1e15
-const WHOLE = WHOLE_FILE_SEGMENT
+/** Pieces kept after the one asked for when a file had to be decoded whole. */
+const AHEAD = 5
 
 interface AssetAudio {
-  /** Segment length (us), WHOLE for whole-file decodes; undefined while probing. */
+  /** Segment length (us); undefined while probing. */
   seg: number | undefined
   track: Mp4Track | undefined
   file: MediaFile
   failed: boolean
+  /** Failed on the way here, not in the decoder: worth asking for again. */
+  lost: boolean
+  tries: number
+  /** The file being decoded whole; pieces asked for meanwhile are cut from the same one. */
+  whole?: Promise<AudioBuffer> | undefined
+  isWhole: boolean
 }
+
+/** A sound that did not arrive is asked for this often, a little later each time. */
+const MAX_TRIES = 4
+const RETRY_MS = 400
+
+/** The bytes are here, the browser cannot read them. */
+class Undecodable extends Error {}
 
 /** Index range [first, last] of samples whose presentation span intersects [t0, t1). */
 export function sampleRange(
@@ -85,9 +98,16 @@ export class AudioSegments {
         track: undefined,
         file: this.#files.open(url),
         failed: false,
+        lost: false,
+        tries: 0,
+        isWhole: false,
       }
       a = entry
       this.#assets.set(url, entry)
+      const whole = () => {
+        entry.seg = SEGMENT_US
+        entry.isWhole = true
+      }
       entry.file.info().then(
         (info) => {
           const t = info.audio
@@ -95,14 +115,14 @@ export class AudioSegments {
             entry.track = t
             entry.seg = SEGMENT_US
           } else if (t) {
-            entry.seg = WHOLE // e.g. Opus/ALAC in MP4: let the browser decode the whole file
+            whole() // e.g. Opus/ALAC in MP4: let the browser decode the whole file
           } else {
             entry.failed = true
           }
           this.onReady?.()
         },
         () => {
-          entry.seg = WHOLE // not MP4 at all
+          whole() // not MP4 at all
           this.onReady?.()
         },
       )
@@ -125,17 +145,24 @@ export class AudioSegments {
     const a = this.#asset(url)
     if (a.seg === undefined || a.failed || this.#loading.has(key)) return undefined
     this.#loading.add(key)
-    const job = a.seg === WHOLE ? this.#decodeWhole(a) : this.#decodeSegment(a, seg)
+    const job = a.isWhole ? this.#pieceOfWhole(a, url, seg) : this.#decodeSegment(a, seg)
     job
       .then((buf) => {
+        a.tries = 0
         this.#cache.set(key, buf, bufferBytes(buf))
+        this.#loading.delete(key)
         this.onReady?.()
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        if (!(err instanceof Undecodable) && ++a.tries < MAX_TRIES) {
+          setTimeout(() => this.#loading.delete(key), RETRY_MS * 2 ** a.tries)
+          return
+        }
         // a corrupt / unsupported stream: stay silent rather than retrying every frame
         a.failed = true
+        a.lost = !(err instanceof Undecodable)
+        this.#loading.delete(key)
       })
-      .finally(() => this.#loading.delete(key))
     return undefined
   }
 
@@ -144,15 +171,52 @@ export class AudioSegments {
     return this.#asset(url).failed
   }
 
+  /** The sound did not get here (a dropped connection): `retryLost` asks again. */
+  lost(url: string): boolean {
+    return this.#asset(url).lost
+  }
+
+  retryLost(): void {
+    for (const a of this.#assets.values())
+      if (a.lost) Object.assign(a, { failed: false, lost: false, tries: 0 })
+  }
+
+  /** Whether pieces of this file are here already. */
+  has(url: string): boolean {
+    return this.#cache.some((key) => key.startsWith(`${url}|`))
+  }
+
   /** True while the segment is on its way: neither decoded nor given up. */
   pending(url: string, seg: number, reversed: boolean): boolean {
     return this.get(url, seg, reversed) === undefined && !this.failed(url)
   }
 
+  async #pieceOfWhole(a: AssetAudio, url: string, seg: number): Promise<AudioBuffer> {
+    const mine = (a.whole ??= this.#decodeWhole(a))
+    let whole: AudioBuffer
+    try {
+      whole = await mine
+    } finally {
+      // Not held on to: the pieces are.
+      if (a.whole === mine) a.whole = undefined
+    }
+    const ctx = this.#decoder()
+    const cut = (i: number) =>
+      trimBuffer(ctx, whole, (i * SEGMENT_US) / 1e6, Math.min(SEGMENT_US / 1e6, whole.duration))
+    // What comes next is needed soon, and decoding it all again would be a waste.
+    for (let i = seg + 1; i <= seg + AHEAD && i * SEGMENT_US < whole.duration * 1e6; i++) {
+      const key = `${url}|${i}|f`
+      if (this.#cache.has(key)) continue
+      const b = cut(i)
+      this.#cache.set(key, b, bufferBytes(b))
+    }
+    return cut(seg)
+  }
+
   async #decodeWhole(a: AssetAudio): Promise<AudioBuffer> {
     const res = await fetch(a.file.url, { credentials: 'include' })
     if (!res.ok) throw new Error(`GET ${a.file.url} → HTTP ${res.status}`)
-    return this.#decoder().decodeAudioData(await res.arrayBuffer())
+    return this.#decode(await res.arrayBuffer())
   }
 
   async #decodeSegment(a: AssetAudio, seg: number): Promise<AudioBuffer> {
@@ -180,9 +244,17 @@ export class AudioSegments {
       frames.push(chunks[ri]!.subarray(off - base, off - base + s.size[i]!))
     }
     const adts = toAdts(parseAsc(t.description!), frames)
-    const decoded = await ctx.decodeAudioData(adts.buffer as ArrayBuffer)
+    const decoded = await this.#decode(adts.buffer as ArrayBuffer)
     // decoded sample 0 corresponds to the cts of the first fed frame
     return trimBuffer(ctx, decoded, (t0 - s.cts[first]!) / 1e6, SEGMENT_US / 1e6)
+  }
+
+  #decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    return this.#decoder()
+      .decodeAudioData(data)
+      .catch((err: unknown) => {
+        throw new Undecodable(String(err))
+      })
   }
 
   /** Bytes held by decoded segments. */

@@ -31,7 +31,7 @@ import { cn } from '@/lib/cn.ts'
 import { useAppHeight } from '@/lib/keyboard.ts'
 import { useIsDesktop, useMediaQuery } from '@/lib/useMediaQuery.ts'
 import { editorStore } from '@/state/editorStore.ts'
-import { useActivePanel } from '@/state/selectors.ts'
+import { useActivePanel, useProjectId } from '@/state/selectors.ts'
 import { Inspector } from './inspector/index.tsx'
 import {
   DESKTOP_CHAT_WIDTH,
@@ -49,6 +49,7 @@ import { ROOT_PANEL } from './panels/panelIds.ts'
 import { panelDef } from './panels/registry.tsx'
 import { useProjectSession } from './session.ts'
 import { useEditorShortcuts } from './shortcuts.ts'
+import { restoreSong } from './soundPreview.ts'
 import { Timeline, useTimelineNeed } from './timeline/index.tsx'
 import { TopBar } from './TopBar.tsx'
 import { AutoEditResultBar } from './chat/AutoEditResult.tsx'
@@ -58,12 +59,14 @@ import { useAutoEditLauncher } from './panels/ai/autoedit/session.ts'
 import { useQuickToolLauncher } from './panels/ai/pendingTool.ts'
 import { useAutoInsertUploads } from './useAutoInsertUploads.ts'
 import { PreviewArea } from './viewer/PreviewArea.tsx'
+import { useWorking } from './working.ts'
 
 export function EditorScreen() {
   const { projectId = '' } = useParams()
   const session = useProjectSession(projectId)
   useAutoInsertUploads(projectId)
   useAutoEditLauncher(projectId)
+  useWorking(projectId)
 
   if (session.status === 'error') return <SessionError error={session.error} />
   if (session.status === 'loading') return <Splash />
@@ -72,6 +75,13 @@ export function EditorScreen() {
 
 /** Mounted only once the project is in the store, so slots can assume `project !== null`. */
 function EditorShell() {
+  const id = useProjectId()
+  useEffect(() => {
+    if (!id) return
+    const ac = new AbortController()
+    void restoreSong(id, ac.signal)
+    return () => ac.abort()
+  }, [id])
   useEditorShortcuts()
   useQuickToolLauncher()
   const desktop = useIsDesktop()

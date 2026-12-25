@@ -102,6 +102,7 @@ function History() {
  */
 function PlayButton({ onHold }: { onHold: () => void }) {
   const playing = usePlaying()
+  const working = useEditor((s) => s.working !== null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const held = useRef(false)
   const cancel = () => clearTimeout(timer.current)
@@ -114,6 +115,7 @@ function PlayButton({ onHold }: { onHold: () => void }) {
     <button
       type="button"
       aria-label={playing ? 'Pause' : 'Play'}
+      disabled={working}
       title={playing ? 'Pause (Space)' : 'Play (Space) · hold for frame step'}
       data-testid="play-toggle"
       onPointerDown={(e) => {
@@ -137,7 +139,7 @@ function PlayButton({ onHold }: { onHold: () => void }) {
         }
         editorStore.getState().togglePlaying()
       }}
-      className="pressable grid size-11 shrink-0 place-items-center text-fg select-none [-webkit-touch-callout:none] hover:opacity-80"
+      className="pressable grid size-11 shrink-0 place-items-center text-fg select-none [-webkit-touch-callout:none] hover:opacity-80 disabled:text-subtle disabled:opacity-60"
     >
       {playing ? (
         <Pause size={26} strokeWidth={1} fill="currentColor" />

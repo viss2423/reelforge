@@ -48,6 +48,8 @@ export interface Voice {
   /** This voice is dialogue (drives ducking). */
   dialogue: boolean
   preservePitch: boolean
+  /** The song under the reel. */
+  music?: boolean
 }
 
 export interface CollectOptions {
@@ -108,8 +110,8 @@ export function collectVoices(
         if (c.type === 'video' && audible(c, assets)) {
           addVideo(c, voiceOf(c, track.id, c.start, c.start + c.duration, 0, 0, false, true))
         } else if (c.type === 'audio' && audible(c, assets)) {
-          out.push(
-            voiceOf(
+          out.push({
+            ...voiceOf(
               c,
               track.id,
               c.start,
@@ -119,7 +121,8 @@ export function collectVoices(
               c.duckUnderVoice,
               c.role === 'voiceover',
             ),
-          )
+            ...(c.role === 'music' ? { music: true } : {}),
+          })
         }
       }
     }

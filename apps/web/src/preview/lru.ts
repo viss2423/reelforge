@@ -35,6 +35,11 @@ export class LruCache<K, V> {
     return e.value
   }
 
+  some(test: (key: K) => boolean): boolean {
+    for (const k of this.#map.keys()) if (test(k)) return true
+    return false
+  }
+
   /** Read without touching recency. */
   peek(key: K): V | undefined {
     return this.#map.get(key)?.value

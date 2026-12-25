@@ -14,7 +14,7 @@
  *   - skin tone (YCbCr rule; ignored when most of the frame is skin-coloured, e.g. sunsets),
  *
  * under a mild centre prior. When U²-Netp (4.5 MB, installed for reframe) is present, its
- * salient-object map (a few hundred ms on two CPU threads at 320²) is blended in at 70 %: it
+ * salient-object map (a few hundred ms at 320²) is blended in at 70 %: it
  * isolates the object a person would call the subject where the hand-made cues also pick up
  * busy surroundings. The box is the mass-weighted centre ± 1.6 σ of the most salient
  * pixels; the focus point leans toward the peak. Results are cached on the asset
@@ -28,7 +28,7 @@ import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../contracts.ts'
 import { FFMPEG_BASE, run } from '../media/ffmpeg.ts'
 import { detectThings, labelsOf, mainThing } from './labels.ts'
-import { withSession } from './onnx.ts'
+import { PHOTO_THREADS, withSession } from './onnx.ts'
 import { YunetDetector } from './reframe/detector.ts'
 import { PpmStreamParser, type RgbFrame } from './reframe/frames.ts'
 import { preprocessSaliency, SALIENCY_SIZE } from './reframe/saliency.ts'
@@ -479,11 +479,11 @@ export const blendModelMap = (
 /** A learned saliency map (`SALIENCY_SIZE`², 0..1) of a frame, or undefined. */
 export type SaliencyModel = (frame: RgbFrame) => Promise<Float32Array | undefined>
 
-/** U²-Netp through the shared session cache (CPU, two threads). */
+/** U²-Netp through the shared session cache (CPU). */
 export const u2netp =
   (model: string): SaliencyModel =>
   (frame) =>
-    withSession(model, { provider: 'cpu', threads: 2 }, async (s) => {
+    withSession(model, { provider: 'cpu', threads: PHOTO_THREADS }, async (s) => {
       const input = new Float32Array(3 * SALIENCY_SIZE * SALIENCY_SIZE)
       preprocessSaliency(frame.data, frame.width, frame.height, input)
       const out = await s.run({
@@ -544,7 +544,11 @@ export const analyzeSubject = async (o: {
     ...(o.seek !== undefined ? { seek: o.seek } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
   })
-  await o.onFrame?.(frame)
+  // Side by side: each of them leaves most of the processor idle.
+  const also = o.onFrame?.(frame)
+  const things = o.objectModel
+    ? detectThings(o.objectModel, frame).catch(() => undefined)
+    : undefined
   let detector: YunetDetector | undefined
   if (o.faceModel && existsSync(o.faceModel)) {
     try {
@@ -557,13 +561,8 @@ export const analyzeSubject = async (o: {
     }
   }
   const model = o.saliencyModel && existsSync(o.saliencyModel) ? u2netp(o.saliencyModel) : undefined
-  const found = await subjectOfFrame(frame, detector, model)
+  const [found, dets] = await Promise.all([subjectOfFrame(frame, detector, model), things, also])
   if (!o.objectModel) return found
-  try {
-    const dets = await detectThings(o.objectModel, frame)
-    return withThings(found, dets, frame.width, frame.height)
-  } catch {
-    // Looked at, nothing to say: a broken model must not bring the photo back every start.
-    return { ...found, labels: [] }
-  }
+  // Looked at, nothing to say: a broken model must not bring the photo back every start.
+  return dets ? withThings(found, dets, frame.width, frame.height) : { ...found, labels: [] }
 }

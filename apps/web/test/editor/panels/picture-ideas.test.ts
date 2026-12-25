@@ -16,6 +16,7 @@ import {
   type PictureRead,
 } from '@reelforge/core'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { resetChatForTests, sendChat } from '@/editor/chat/chat.ts'
 import type { AutoEditDeps, AutoEditOptions } from '@/editor/panels/ai/autoedit/flow.ts'
 import { autoEditSessions, startAutoEdit, tryAnother } from '@/editor/panels/ai/autoedit/session.ts'
 import type { JobApi } from '@/editor/panels/ai/jobs.ts'
@@ -311,3 +312,30 @@ it('does without when there is none, or it never comes', async () => {
   await edited(() => new Promise(() => undefined), 'something nice')
   expect(laid()).toEqual([])
 }, 20_000)
+
+it('has a new idea each time the chat is asked for more creativity', async () => {
+  await edit()
+  resetChatForTests()
+  const chat = {
+    store,
+    jobs,
+    host: { load: async () => [], append: async () => undefined, patch: async () => undefined },
+    music: deps.music!,
+  }
+  const seen = [order().join()]
+  const names = new Set<string>()
+  for (const ask of ['make it more creative', '0 creativity', 'be more creative pls']) {
+    // One after the other, as a person asks.
+    // oxlint-disable-next-line no-await-in-loop
+    await sendChat(ask, { llm: false, packs: packsFixture() }, chat)
+    const text = store.getState().history.undoLabel
+    expect(text).toMatch(/^Chat: /)
+    seen.push(order().join())
+    names.add(localStorage.getItem('rf.recentIdeas')!)
+    expect(order().toSorted()).toEqual(every.map((a) => a.id))
+    // The length they chose stays.
+    expect(layout().at(-1)!.end).toBe(sec(10))
+  }
+  expect(names.size).toBe(3)
+  expect(new Set(seen).size).toBeGreaterThan(2)
+})

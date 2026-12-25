@@ -45,12 +45,31 @@ export const dropCopy = (id: string): Promise<unknown> =>
 
 /* ------------------------------------------------------------------ opening */
 
+/** A project just left whose last edits are on their way to the host. */
+const closing = new Map<string, Promise<void>>()
+const CLOSING_MS = 4_000
+
+/**
+ * Opened again at once, it must not be read as it was before those edits: opening waits for
+ * them, for a moment. (Out of reach they are a draft, which the editor brings back.)
+ */
+export const closeProject = (id: string, saved: Promise<unknown>): void => {
+  early.delete(id)
+  const done = Promise.race([
+    saved.catch(() => undefined),
+    new Promise((r) => setTimeout(r, CLOSING_MS)),
+  ]).then(() => {
+    if (closing.get(id) === done) closing.delete(id)
+  })
+  closing.set(id, done)
+}
+
 const EARLY_MS = 10_000
 const early = new Map<string, { at: number; project: Promise<Project> }>()
 
 /** Asks for a project the moment it is tapped, while the editor's code is still loading. */
 export const requestProject = (id: string): void => {
-  const project = api.project(id)
+  const project = closing.get(id)?.then(() => api.project(id)) ?? api.project(id)
   project.catch(() => undefined)
   early.set(id, { at: Date.now(), project })
 }
@@ -72,6 +91,12 @@ export const openProject = async (
   listed: number | undefined,
   signal?: AbortSignal,
 ): Promise<Project> => {
+  const left = closing.get(id)
+  if (left) {
+    // The list may not know of that save yet either: only the host does.
+    await left
+    return latestProject(id, signal)
+  }
   const copy = listed === undefined ? undefined : await readCopy(id)
   if (!copy || copy.revision < listed!) return latestProject(id, signal)
   copies.add(copy)

@@ -18,6 +18,7 @@ export * from './reel/concept.ts'
 export * from './chat.ts'
 export * from './fingerprint.ts'
 export * from './plan.ts'
+export * from './asks.ts'
 export * from './plain.ts'
 export * from './spelling.ts'
 /** Text block measurement shared by the ASS generator and on-canvas editing (hit boxes). */

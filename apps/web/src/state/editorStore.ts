@@ -88,6 +88,13 @@ export interface DispatchOptions {
   coalesce?: string
 }
 
+export interface Working {
+  message: string
+  /** 0..1, 0 while unknown. */
+  progress: number
+  cancel?: () => void
+}
+
 export interface EditorState {
   /** Changes on load and unload, including a reopen of the same project. */
   readonly sessionToken: symbol
@@ -97,6 +104,8 @@ export interface EditorState {
   playhead: Us
   playheadSource: PlayheadSource
   playing: boolean
+  /** The reel is being made or changed: until that is done it does not play. */
+  working: Working | null
   /** Pixels per second. */
   zoom: number
   /** Timeline scroll offset in px. */
@@ -155,6 +164,7 @@ export interface EditorActions {
   setPlayhead(t: Us, source?: PlayheadSource): void
   setPlaying(playing: boolean): void
   togglePlaying(): void
+  setWorking(working: Working | null): void
   setZoom(pxPerSecond: number): void
   zoomBy(factor: number): void
   setScroll(scroll: Partial<{ x: number; y: number }>): void
@@ -187,6 +197,7 @@ const initialState = (): EditorState => ({
   playhead: 0,
   playheadSource: 'user',
   playing: false,
+  working: null,
   zoom: ZOOM_DEFAULT,
   scroll: { x: 0, y: 0 },
   activeTool: null,
@@ -271,6 +282,7 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
         resetHistory()
         set({
           ...initialState(),
+          working: get().working,
           project: freeze(project, true),
           assets: assets ? assetMap(assets) : get().assets,
           sync: { status: 'idle', revision: project.revision, lastSavedAt: null, error: null },
@@ -491,11 +503,24 @@ export const createEditorStore = (now: () => number = Date.now): EditorStoreApi 
       },
 
       setPlaying(playing) {
+        if (playing && get().working) return
         if (get().playing !== playing) set({ playing })
       },
 
       togglePlaying() {
-        set((s) => ({ playing: !s.playing }))
+        get().setPlaying(!get().playing)
+      },
+
+      setWorking(working) {
+        const was = get().working
+        if (was === working) return
+        if (
+          was?.message === working?.message &&
+          was?.progress === working?.progress &&
+          !was === !working
+        )
+          return
+        set(working ? { working, playing: false } : { working })
       },
 
       setZoom(pxPerSecond) {

@@ -165,16 +165,39 @@ export class AudioEngine {
     return this.running && this.#out!.ctx.currentTime > 0
   }
 
-  /** True while sound for time t is on its way: the device starting, or a piece decoding. */
-  starting(t: number): boolean {
-    if (this.#destroyed || !this.#out) return false
-    if (!this.running || this.#suspending) return this.#suspending || !!this.#resuming
-    if (!this.ticking) return true
+  /** What sound for time t still waits for: the device starting, or the sound itself. */
+  starting(t: number): 'device' | 'sound' | undefined {
+    if (this.#destroyed || !this.#out) return undefined
+    if (this.loading(t)) return 'sound'
+    if (!this.running || this.#suspending)
+      return this.#suspending || this.#resuming ? 'device' : undefined
+    return this.ticking ? undefined : 'device'
+  }
+
+  /** True while sound that is due at t has not arrived. `bed`: only the music counts. */
+  loading(t: number, bed = false): boolean {
     return this.#voices.some((v) => {
-      if (t < v.start || t >= v.end) return false
+      if (t < v.start || t >= v.end || (bed && !v.music)) return false
       const p = this.#pieceAt(v, t)
       return p === 'probing' || (p !== undefined && this.#segments.pending(p.url, p.seg, v.reverse))
     })
+  }
+
+  /** True when sound that is due at t could not be fetched. */
+  lost(t: number): boolean {
+    return this.#voices.some((v) => {
+      const url = t >= v.start && t < v.end ? this.#opts.urlOf(v.assetId) : undefined
+      return url !== undefined && this.#segments.lost(url)
+    })
+  }
+
+  /** Whether sound of this file is here already. */
+  holds(url: string): boolean {
+    return this.#segments.has(url)
+  }
+
+  retryLost(): void {
+    this.#segments.retryLost()
   }
 
   get anchor(): AudioAnchor | undefined {

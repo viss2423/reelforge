@@ -26,7 +26,12 @@ import {
 } from '../flows.ts'
 import { mainMediaClips } from '../../model/draft.ts'
 import type { AutoEditDeps, AutoEditMusicOptions } from './flow.ts'
-import type { ImportedMusic, MusicSuggestRequest, MusicTrack } from './ports.ts'
+import {
+  recentSongs,
+  type ImportedMusic,
+  type MusicSuggestRequest,
+  type MusicTrack,
+} from './ports.ts'
 
 /** A song from the Trending page and how the reel uses it. */
 export interface ReelSong {
@@ -50,6 +55,28 @@ export const songProfile = (s: ReelSong): NonNullable<MusicSuggestRequest['sound
   return profile
 }
 
+/** A song of an earlier reel that can play right away: the one heard longest ago. */
+export const songHere = (
+  assets: readonly Asset[],
+  not: ReadonlySet<string> = new Set(),
+): Asset | undefined => {
+  const heard = recentSongs()
+  const age = (a: Asset): number => {
+    const i = heard.indexOf(a.music!.trackId)
+    return i < 0 ? heard.length : i
+  }
+  return assets
+    .filter(
+      (a) =>
+        a.kind === 'audio' &&
+        a.music &&
+        a.duration &&
+        (a.beats?.length ?? 0) >= 8 &&
+        !not.has(a.music.trackId),
+    )
+    .toSorted((a, b) => age(b) - age(a) || a.createdAt.localeCompare(b.createdAt))[0]
+}
+
 /** A song that will not download gives way to the next match. */
 export const importFirst = async (
   deps: Pick<AutoEditDeps, 'music' | 'waitForAsset'>,
@@ -66,7 +93,7 @@ export const importFirst = async (
       // Leave time in Auto Edit's overall budget for another provider.
       // A single explicit recording always gets the full caller budget.
       const attempt =
-        i + 1 < tracks.length ? AbortSignal.any([signal, AbortSignal.timeout(2200)]) : signal
+        i + 1 < tracks.length ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : signal
       const imported = await deps.music.import(track, attempt, length)
       let { asset } = imported
       if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, attempt)

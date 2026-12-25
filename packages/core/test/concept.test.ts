@@ -106,15 +106,22 @@ const run = (
 }
 
 describe('Reading a reel', () => {
-  it('needs every picture looked at, and enough of them', () => {
+  it('needs most pictures looked at, and enough of them', () => {
     const media = photos(wedding)
     expect(readReel(media)?.occasion).toBe('wedding')
     expect(readReel(media.slice(0, 3))).toBeUndefined()
     const { read: _r, ...blind } = media[0]!
-    expect(readReel([blind, ...media.slice(1)])).toBeUndefined()
-    expect(
-      readReel([{ ...media[0]!, read: read(1, { seen: false }) }, ...media.slice(1)]),
-    ).toBeUndefined()
+    const unread = (n: number) =>
+      readReel(media.map((a, i) => (i < n ? { ...blind, id: a.id } : a)))
+    // One that could not be read is still one of them, and costs the others nothing.
+    expect(unread(1)?.occasion).toBe('wedding')
+    expect(unread(1)!.pictures).toHaveLength(media.length)
+    expect(unread(Math.floor(media.length / 3) + 1)).toBeUndefined()
+    expect(readReel([blind, ...media.slice(1, 4)])).toBeUndefined()
+    // Only light and colour are known without the model: those are kept.
+    const dim = { ...media[0]!, read: read(1, { seen: false, brightness: 0.07 }) }
+    expect(readReel([dim, ...media.slice(1)])!.pictures[0]!.read.brightness).toBe(0.07)
+    expect(readReel(media.map((a) => ({ ...a, read: dim.read })))).toBeUndefined()
   })
 
   it('knows two takes of one moment', () => {
@@ -212,6 +219,8 @@ describe('An idea on the timeline', () => {
     day: photos(day),
     four: photos(day.slice(0, 4)),
     fifteen: photos(Array.from({ length: 15 }, (_, i) => ({ ...day[i % 8], ...wedding[i % 8] }))),
+    // One of them could not be read.
+    unread: photos(wedding).map(({ read: r, ...a }, i) => (i === 2 ? a : { ...a, read: r! })),
     boxed: photos(day.map((d, i) => ({ ...d, subject: { x: 0.05 * i, y: 0.2, w: 0.3, h: 0.5 } }))),
   }
   for (const [name, media] of Object.entries(sets))

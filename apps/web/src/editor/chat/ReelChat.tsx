@@ -68,6 +68,7 @@ import { clipPanelApplies } from '../panels/registry.tsx'
 import {
   cancelChat,
   loadChat,
+  resumeChat,
   pendingChatText,
   sendChat,
   suggestionsFor,
@@ -589,6 +590,14 @@ export function ReelChat({
   useEffect(() => {
     if (projectId) void loadChat(projectId)
   }, [projectId])
+  // A message this reel was left with is answered now.
+  const mine = useChat((s) => s.projectId === projectId)
+  useEffect(() => {
+    if (!projectId || !mine || (status !== 'ready' && status !== 'error')) return
+    void resumeChat(projectId, { llm: llm !== false, ...(packs ? { packs } : {}) })
+    // Once for each opening of the conversation.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, mine, status])
   // Opening a photo edit shouldn't load a multi-GB model. Warm it as typing starts.
   const composing = q.length > 0
   useEffect(() => {

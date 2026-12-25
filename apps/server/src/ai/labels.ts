@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../contracts.ts'
-import { withSession } from './onnx.ts'
+import { PHOTO_THREADS, withSession } from './onnx.ts'
 import type { RgbFrame } from './reframe/frames.ts'
 import { decodeDetr, preprocessDetr, SALIENT_CLASSES, type Detection } from './reframe/objects.ts'
 
@@ -76,7 +76,7 @@ export const detectThings = (
   size: number = SIZE,
   minScore: number = MIN_SCORE,
 ): Promise<Detection[]> =>
-  withSession(model, { provider: 'cpu', threads: 2 }, async (s) => {
+  withSession(model, { provider: 'cpu', threads: PHOTO_THREADS }, async (s) => {
     const input = new Float32Array(3 * size * size)
     preprocessDetr(frame.data, frame.width, frame.height, size, input)
     const r = await s.run({

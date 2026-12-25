@@ -80,7 +80,7 @@ import {
   type TrendingSound,
   type TrendsPort,
 } from './ports.ts'
-import { importFirst, songBeats, songName, songProfile, type ReelSong } from './song.ts'
+import { importFirst, songHere, songBeats, songName, songProfile, type ReelSong } from './song.ts'
 import {
   chooseCut,
   montageOf,
@@ -91,6 +91,7 @@ import {
   selectedPreset,
   shapeVariant,
   type CreativeChoices,
+  freshIdea,
 } from './creative.ts'
 import { compatibleTempo, type ReferenceTiming } from './reference.ts'
 import { distinctViews, type Footage } from './visual.ts'
@@ -101,12 +102,19 @@ const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
 /** When the edit is already on screen the words may take this long. */
 const LATE_HOOK_BUDGET_MS = 60_000
-const MUSIC_BUDGET_MS = 8_000
+const MUSIC_BUDGET_MS = 20_000
 /** A song the creator chose is worth waiting for. */
 const CHOSEN_MUSIC_BUDGET_MS = 30_000
 
 /** Pictures that are still being looked at when the edit starts are waited for this long. */
-const READ_BUDGET_MS = 2_500
+const READS_BUDGET_MS = 60_000
+/** The next picture is this far away at most: its thumbnail still to be made, or only read. */
+const MAKING_STALL_MS = 25_000
+const READ_STALL_MS = 6_000
+/** After this long the edit goes on with what it knows, if that is most of them. */
+const ENOUGH_MS = 30_000
+/** Added just now: its reading is on the way. */
+const FRESH_MS = 3 * 60_000
 
 /** Lengths offered first; any other length can be typed. */
 export const TARGETS = [5, 10, 15] as const
@@ -138,6 +146,8 @@ export interface AutoEditOptions {
   packs?: Packs
   /** Do not wait for the hook text: `AutoEditResult.words` has the variants with it later. */
   wordsLater?: boolean
+  /** Ideas this reel has had, newest first: it gets another one. */
+  had?: readonly string[]
   /** Creative seed (default: from the project id, so a re-run gives the same edit). */
   seed?: number
 }
@@ -407,26 +417,58 @@ const PAPER_BUDGET_MS = 4000
 const PAPER_ASKED_MS = 40_000
 
 /**
- * What the pictures show, together. The host reads them right after the import: when it is
- * still at it the last ones are waited for, a moment only.
+ * What the pictures show, together. The host reads them right after the import, a few at a
+ * time: an edit made before that has no idea and no mood for its song, so they are waited for
+ * as long as they keep coming. Old pictures nobody is reading are not.
  */
 const seeReel = async (
   store: EditorStoreApi,
   media: readonly Asset[],
   signal: AbortSignal,
+  report: FlowContext['report'],
 ): Promise<ReelRead | undefined> => {
   const now = () => media.map((a) => store.getState().assets[a.id] ?? a)
-  const reading = () => now().some((a) => a.read?.seen) && now().some((a) => !a.read)
-  if (reading())
+  const state = () => {
+    const unread = now().filter((a) => !a.read && a.kind !== 'audio')
+    const making = unread.filter((a) => a.thumbnails === 'pending')
+    const coming =
+      making.length > 0 ||
+      now().some((a) => a.read?.seen) ||
+      unread.some((a) => Date.now() - Date.parse(a.createdAt) < FRESH_MS)
+    return { left: coming ? unread.length : 0, making: making.length }
+  }
+  if (state().left)
     await new Promise<void>((resolve) => {
-      const stop = AbortSignal.any([signal, AbortSignal.timeout(READ_BUDGET_MS)])
+      const stop = AbortSignal.any([signal, AbortSignal.timeout(READS_BUDGET_MS)])
+      let last = state()
+      let late = false
+      const enough = setTimeout(() => {
+        late = true
+        if (last.left * 4 <= media.length) done()
+      }, ENOUGH_MS)
+      let stall: ReturnType<typeof setTimeout> | undefined
       const done = () => {
+        clearTimeout(stall)
+        clearTimeout(enough)
         unsubscribe()
         resolve()
       }
+      const say = () => {
+        clearTimeout(stall)
+        stall = setTimeout(done, last.making ? MAKING_STALL_MS : READ_STALL_MS)
+        report(
+          0.1 + 0.4 * (1 - last.left / media.length),
+          `Looking at your clips, ${media.length - last.left} of ${media.length}`,
+        )
+      }
       const unsubscribe = store.subscribe(() => {
-        if (!reading()) done()
+        const next = state()
+        if (next.left === last.left && next.making === last.making) return
+        last = next
+        if (next.left > (late ? media.length / 4 : 0)) say()
+        else done()
       })
+      say()
       stop.addEventListener('abort', done, { once: true })
     })
   return readReel(now())
@@ -458,7 +500,7 @@ export const planAutoEdit = async (
     const signal = AbortSignal.any([ctx.signal, filmController.signal, AbortSignal.timeout(1500)])
     return deps.sampleFilmstrips?.(media, signal, partial).catch(() => undefined)
   }
-  const reelP = seeReel(ctx.store, media, ctx.signal)
+  const reelP = seeReel(ctx.store, media, ctx.signal, ctx.report)
   const photos = [...new Set(clips.flatMap((c) => (c.type === 'image' ? [c.assetId] : [])))]
   const papersP: Promise<void> =
     deps.papers && photos.length >= 3 && !o.templateRef && !o.reference
@@ -578,6 +620,8 @@ export const planAutoEdit = async (
       music = { beats: grid?.beats ?? [], downbeats: grid?.downbeats ?? [], ...musicOpts }
       musicInfo = { title: songName(o.song), imported: false, addWhenPosting: true }
     } else if (o.autoMusic !== false && deps.music) {
+      // Before the clock starts: the pictures say what kind of song it is.
+      const reel = hasSpeech || mo.track ? undefined : await reelP
       const signal = mo.track
         ? ctx.signal
         : AbortSignal.any([
@@ -585,7 +629,6 @@ export const planAutoEdit = async (
             AbortSignal.timeout(o.song ? CHOSEN_MUSIC_BUDGET_MS : MUSIC_BUDGET_MS),
           ])
       try {
-        const reel = hasSpeech ? undefined : await reelP
         const mood = (reel && musicFor(reel, words)) ?? choices.context?.mood
         // Many short shots need a beat for each: half as many beats is half the cuts off them.
         const cuts = (60 * media.length) / o.target
@@ -669,6 +712,22 @@ export const planAutoEdit = async (
       } catch (err) {
         if (ctx.signal.aborted) throw err
         notes.push('music library unavailable')
+      }
+      // Never silent for want of an answer: a song of an earlier reel is on the host already.
+      const own = !music && !mo.track && songHere(Object.values(ctx.store.getState().assets))
+      if (own) {
+        for (const n of ['music library unavailable', 'no matching music found'])
+          if (notes.includes(n)) notes.splice(notes.indexOf(n), 1)
+        assets[own.id] = own
+        const start = mo.start === 'start' ? 0 : own.music?.section?.start
+        music = {
+          asset: own,
+          ...(start !== undefined ? { in: start } : {}),
+          beats: own.beats ?? [],
+          ...(own.music?.downbeats?.length ? { downbeats: own.music.downbeats } : {}),
+          ...musicOpts,
+        }
+        musicInfo = { title: own.music!.title, id: own.music!.trackId, imported: true }
       }
     }
   }
@@ -935,6 +994,7 @@ export const planAutoEdit = async (
         paper,
         ...(words ? { words } : {}),
       })
+    if (o.had) choices = freshIdea(choices, o.had)
     if (pictured && choices.concepts) {
       choices.titles = titleLook(style)
       // The words are English: nobody who writes in another language gets them.
