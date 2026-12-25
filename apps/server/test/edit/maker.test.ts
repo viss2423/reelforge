@@ -195,6 +195,18 @@ it('asks for a song again when the catalogues did not answer in time', async () 
   expect(clips.some((c) => 'assetId' in c && c.assetId === 'song')).toBe(true)
 })
 
+it('gets the cut-outs ready while the photos are still being sent', async () => {
+  const warm = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('no such model'))
+  await host({ maker: { warm } })
+  const p = newReel()
+  await make(p.id, [{}])
+  expect(warm).not.toHaveBeenCalled()
+  await send(p.id, 0)
+  expect(warm).toHaveBeenCalledOnce()
+  // It is only a head start: without it the reel is made all the same.
+  await until(p.id, 'ready')
+})
+
 it('is not ready while something it plays is still being made', async () => {
   let finish = () => {}
   await host({

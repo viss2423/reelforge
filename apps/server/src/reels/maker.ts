@@ -22,6 +22,7 @@ import {
   newId,
   spokenLanguage,
   type Asset,
+  type AssetKind,
   type Job,
   type JobKind,
   type Project,
@@ -116,6 +117,8 @@ export interface MakerDeps {
   load?: () => Promise<Headless>
   /** The language model writes titles here (tests). */
   llm?: () => boolean
+  /** Gets ready what photos need, while they are still being sent. */
+  warm?: () => Promise<void>
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
   waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
@@ -522,6 +525,12 @@ export class ReelMaker {
     this.#stopping = true
     clearInterval(this.#timer)
     this.#off?.()
+  }
+
+  /** A file for a reel is about to be sent. */
+  coming(kind: AssetKind | undefined): void {
+    if (kind !== 'image') return
+    this.#d.warm?.().catch((err: unknown) => this.#d.log.warn({ err }, 'cut-outs not warmed up'))
   }
 
   #hear(e: ServerEvent): void {
