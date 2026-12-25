@@ -1,9 +1,15 @@
 /** Trend packs: manifests, pack files (LUTs, stickers, thumbs, fonts) and manual sync. */
+import { readFile } from 'node:fs/promises'
 import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
 import { PackSyncError } from '../../packs/service.ts'
-import type { AppDeps } from '../deps.ts'
+import { formatCube, parseCube, thinCube } from '../../render/lut.ts'
+import { parse, type AppDeps } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
-import { sendFile } from '../send.ts'
+import { CACHE_HEADER, contentTypeFor, sendFile } from '../send.ts'
+
+/** `?grid=17`: a look with every second point, a tenth of the bytes, for tiles. */
+const FileQuery = z.object({ grid: z.coerce.number().pipe(z.literal(17)).optional() })
 
 export const packRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   const { packs } = deps
@@ -25,6 +31,17 @@ export const packRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const rel = (req.params as { '*': string })['*']
     const file = packs.resolveFile(rel)
     if (!file) throw notFound('pack file')
+    const { grid } = parse(FileQuery, req.query)
+    if (grid && rel.endsWith('.cube')) {
+      const lut = await readFile(file, 'utf8')
+        .then((text) => thinCube(parseCube(text), grid))
+        .catch(() => undefined) // sent as it is
+      if (lut)
+        return reply
+          .type(contentTypeFor(rel))
+          .header('cache-control', CACHE_HEADER.immutable)
+          .send(formatCube(lut, 3))
+    }
     // Pack file paths are content-stable within a pack version; clients add ?v=<packs version>.
     return sendFile(req, reply, file, { cache: 'immutable' })
   })
