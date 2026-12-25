@@ -124,6 +124,8 @@ export interface TechniqueSlot {
   title?: TextClip
   /** The title is the only text of the reel. */
   alone: boolean
+  /** Shots (clip ids) with a form of their own, that no neighbour may change. */
+  formed?: ReadonlySet<string> | undefined
 }
 
 export interface TechniqueParams {
@@ -489,6 +491,130 @@ const strips: Technique = {
 }
 const stripStep = (slot: TechniqueSlot): Us =>
   Math.round(clamp(slot.beat / 2, 200_000, 340_000) / slot.frame) * slot.frame
+
+/** Width of the print, of the canvas. */
+const INSIDE = 0.36
+const EDGE = 34
+/** How far the dive goes: until the printed edge has left the canvas. */
+const PAST = 1 + (2 * (EDGE + 6)) / W
+/** How many cuts in a row it goes through: a picture in a picture in a picture. */
+const DIVES = 3
+
+/** The next picture lies in this one as a print, and the camera goes through it on the cut. */
+const inside: Technique = {
+  id: 'inside',
+  name: 'Inside',
+  role: 'main',
+  needs: [],
+  layers: 1,
+  max: 1,
+  fits(reads, slot) {
+    const way = insideWay(reads, slot)
+    return way ? clamp(0.62 + 0.15 * slot.lively + 0.2 * (1 - 3 * way.hides), 0, 1) : 0
+  },
+  apply(p, slot, { reads, origin }, rng) {
+    let turn = rng.chance(0.5) ? 1 : -1
+    let done = 0
+    for (let i = slot.index; i < slot.index + DIVES && i < slot.shots.length; i++) {
+      const here = { ...slot, index: i }
+      const way = insideWay(reads, here)
+      if (!way) break
+      const e = shotOf(here)
+      const prev = slot.shots[i - 1]!
+      const { start, dive, spot } = way
+      const pose = poseAt(e.clip, 0)
+      const r = reads[e.clip.assetId]!
+      const size = coverSize(r.width, r.height)
+      const [w, h] = [size.w * pose.s, size.h * pose.s]
+      const u = (x: number): number => clamp((x - pose.x) / w + 0.5, 0, 1)
+      const v = (y: number): number => clamp((y - pose.y) / h + 0.5, 0, 1)
+      const c = layerOf(e.clip, inside.name, origin, start, e.start - start)
+      // What the canvas shows of it at the cut.
+      c.crop = { left: u(0), right: 1 - u(W), top: v(0), bottom: 1 - v(H) }
+      c.fit = 'contain'
+      c.border = { width: EDGE, color: '#F7F5F0' }
+      const [land, go, cut] = [170_000, c.duration - dive, c.duration]
+      const print: Pose = { ...spot, s: INSIDE }
+      setPoses(c, [
+        { t: 0, pose: { ...print, s: INSIDE * 1.25 } },
+        { t: land, pose: print, easing: 'easeOut' },
+        { t: go, pose: print },
+        { t: cut, pose: { x: W / 2, y: H / 2, s: PAST }, easing: 'easeIn' },
+      ])
+      const tilt = 3 * turn
+      c.transform.rotation.value = tilt * 2
+      c.transform.rotation.keyframes = [
+        key(0, tilt * 2),
+        key(land, tilt, 'easeOut'),
+        key(go, tilt),
+        key(cut, 0, 'easeIn'),
+      ]
+      // The same camera takes the picture around it along, about the one point that stays.
+      const k = PAST / INSIDE
+      const still = { x: (W / 2 - k * spot.x) / (1 - k), y: (H / 2 - k * spot.y) / (1 - k) }
+      const off = prev.clip.duration - dive
+      const before = poseAt(prev.clip, off)
+      setPoses(prev.clip, [
+        ...posesUntil(prev.clip, off),
+        { t: off, pose: before },
+        { t: prev.clip.duration, pose: about(before, k, still), easing: 'easeIn' },
+      ])
+      // And comes to rest in the new one.
+      const rest = Math.min(300_000, Math.round(e.clip.duration * 0.4))
+      setPoses(e.clip, [
+        { t: 0, pose: about(pose, PAST, { x: W / 2, y: H / 2 }) },
+        { t: rest, pose: poseAt(e.clip, rest), easing: 'easeOut' },
+        { t: e.clip.duration, pose: poseAt(e.clip, e.clip.duration) },
+      ])
+      prev.clip.motionOrigin = clone(origin)
+      e.clip.motionOrigin = clone(origin)
+      lay(p, [c])
+      turn = -turn
+      done++
+    }
+    return done > 0
+  },
+}
+/** The start of a shot that came to rest from the dive before it is kept. */
+const posesUntil = (c: MediaClip, t: Us): { t: Us; pose: Pose; easing?: 'easeOut' }[] => {
+  const mid = c.transform.scale.keyframes.find((k) => k.t > 0 && k.t < t && k.easing === 'easeOut')
+  return [
+    { t: 0, pose: poseAt(c, 0) },
+    ...(mid ? [{ t: mid.t, pose: poseAt(c, mid.t), easing: 'easeOut' as const }] : []),
+  ]
+}
+const insideWay = (
+  reads: TechniqueReads,
+  slot: TechniqueSlot,
+): { start: Us; dive: Us; spot: { x: number; y: number }; hides: number } | undefined => {
+  const e = shotOf(slot)
+  const prev = slot.shots[slot.index - 1]
+  const [a, b] = [prev && reads[prev.clip.assetId], reads[e.clip.assetId]]
+  if (!prev || !a?.image || !b?.image || prev.clip.assetId === e.clip.assetId) return undefined
+  if (e.overlap || ![prev.clip, e.clip].every((c) => isPlain(c) && isOurs(c))) return undefined
+  if (slot.formed?.has(prev.clip.id) || slot.formed?.has(e.clip.id)) return undefined
+  if (e.clip.duration < 450_000) return undefined
+  // From a beat, with time to see what it is before the camera leaves.
+  const room = prev.end - prev.start - prev.overlap - 450_000
+  const on = slot.beats.findLast((t) => t <= e.start - 600_000)
+  const lead = on !== undefined && e.start - on <= Math.min(room, 1.3 * SEC) ? e.start - on : room
+  if (lead < 600_000) return undefined
+  const start = onFrame(slot, e.start - Math.min(lead, 1.1 * SEC))
+  if (!slot.free(start, e.start) || slot.worded(start, e.start)) return undefined
+  const dive = Math.round(clamp(slot.beat * 0.7, 260_000, 400_000) / slot.frame) * slot.frame
+  // Where it hides least of who is in the picture; clear of the app's own buttons below.
+  const box = boxOn(a, poseAt(prev.clip, prev.clip.duration - dive))
+  const [hw, hh] = [(W * INSIDE) / 2, (H * INSIDE) / 2]
+  const spots = [0.7, 0.3].flatMap((x) =>
+    [0.3, 0.42, 0.56].map((y) => {
+      const at = { x: x * W, y: y * H }
+      const rect = { x0: at.x - hw, x1: at.x + hw, y0: at.y - hh, y1: at.y + hh }
+      return { spot: at, hides: box ? overlapShare(box, rect) : 0 }
+    }),
+  )
+  const best = spots.toSorted((x, y) => x.hides - y.hides)[0]!
+  return best.hides > 0.3 ? undefined : { start, dive, ...best }
+}
 
 /** Prints of the shots before land on the picture, one a beat. */
 const prints: Technique = {
@@ -905,10 +1031,9 @@ const overlapShare = (a: Rect, b: Rect): number => {
 
 /** Every technique, by id. */
 export const TECHNIQUES: Readonly<Record<string, Technique>> = Object.fromEntries(
-  [behind, stepIn, depth, standOut, strips, prints, matchRun, whip, closer, poster].map((t) => [
-    t.id,
-    t,
-  ]),
+  [behind, stepIn, depth, standOut, strips, prints, inside, matchRun, whip, closer, poster].map(
+    (t) => [t.id, t],
+  ),
 )
 
 /* ------------------------------------------------------------------ choosing */
@@ -935,12 +1060,15 @@ export interface TechniqueRun {
  */
 const ONLY_NAMED: ReadonlySet<string> = new Set(['strips', 'step-in'])
 
+/** Too much for a reel whose pictures nobody has looked at: only where its idea has it. */
+const WITH_AN_IDEA: ReadonlySet<string> = new Set(['inside'])
+
 const SUITS_LEAST = 0.4
 
 /** The shots of a project as slots. */
 export function techniqueSlots(
   p: Project,
-  run: Pick<TechniqueRun, 'beats' | 'beat' | 'lively' | 'origin'>,
+  run: Pick<TechniqueRun, 'beats' | 'beat' | 'lively' | 'origin' | 'except'>,
 ): TechniqueSlot[] {
   const shots = mainTrackLayout(p)
   const over = p.tracks.flatMap((t) =>
@@ -967,6 +1095,7 @@ export function techniqueSlots(
       !texts.some((s) => s.clip.behindSubject && meets(s, from, to)),
     worded: (from: Us, to: Us) => texts.some((s) => meets(s, from, to)),
     alone: texts.length === 1,
+    formed: run.except,
     ...(title ? { title } : {}),
   }
   return shots.map((_, index) => ({ ...slot, index }))
@@ -983,7 +1112,11 @@ export function applyTechniques(p: Project, run: TechniqueRun): string[] {
   // Drawn per technique and shot: a title that arrives later does not reshuffle the rest.
   const seed = run.rng.int(2 ** 31)
   const luck = (id: string, index: number): Rng => seededRng(hashSeed(`${seed} ${id} ${index}`))
-  const ids = run.only ?? (run.among ?? Object.keys(TECHNIQUES)).filter((id) => !ONLY_NAMED.has(id))
+  const ids =
+    run.only ??
+    (run.among ?? Object.keys(TECHNIQUES).filter((id) => !WITH_AN_IDEA.has(id))).filter(
+      (id) => !ONLY_NAMED.has(id),
+    )
   const go = (role: Technique['role'], least: number): void => {
     const slots = techniqueSlots(p, run)
     const ends = new Set([slots[0]?.shots[0]?.clip.assetId])
