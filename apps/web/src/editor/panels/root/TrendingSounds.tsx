@@ -481,10 +481,10 @@ function SoundRow({
         />
       </div>
       {free && (
-        <div className="flex items-center gap-2.5" data-testid="free-like-it">
+        <div className="mt-1 flex items-center gap-2.5" data-testid="free-like-it">
           <MusicPreviewButton track={free} />
           <p className="min-w-0 flex-1 truncate text-small">
-            <span className="text-muted">Free, like it · </span>
+            <span className="text-muted">Similar · </span>
             {free.title}
             <span className="text-muted"> · {free.artist}</span>
           </p>

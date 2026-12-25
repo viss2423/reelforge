@@ -30,6 +30,7 @@ describe('a category of songs', () => {
   it('does not take club music for cinematic because its uploader said so', async () => {
     const search = host([
       song('club', ['house', 'cinematic', 'epic', 'orchestral'], { popularity: 1 }),
+      song('game', ['chiptune', 'cinematic', 'epic', 'orchestral'], { popularity: 1 }),
       song('score', ['cinematic', 'epic', 'orchestral']),
     ])
     expect((await search({ mood: 'cinematic' }))[0]).toBe('fake:score')

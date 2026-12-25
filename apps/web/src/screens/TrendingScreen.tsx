@@ -678,7 +678,7 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
               }}
               className="min-h-11 text-small font-medium text-muted hover:text-fg aria-pressed:font-semibold aria-pressed:text-fg aria-pressed:underline aria-pressed:decoration-2 aria-pressed:underline-offset-8 disabled:opacity-50"
             >
-              {local ? 'Songs' : 'Charts'}
+              {local ? 'Free' : 'Charts'}
             </button>
           ))}
         </div>

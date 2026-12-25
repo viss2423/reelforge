@@ -226,11 +226,9 @@ function MineTab() {
           </button>
         </div>
       )}
-      <p className="-mt-2 text-small text-muted">
-        {recordable
-          ? 'Recording starts at the playhead and plays your edit.'
-          : 'Recording needs ReelForge opened over HTTPS on your phone.'}
-      </p>
+      {!recordable && (
+        <p className="-mt-2 text-small text-muted">Recording needs an HTTPS address.</p>
+      )}
       {music.length > 0 && (
         <Section title="Your music">
           <ul className="flex flex-col gap-1" aria-label="Audio library">

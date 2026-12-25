@@ -277,6 +277,21 @@ const NOT_CLUB = [
   'cinematic', 'epic', 'orchestral', 'sad', 'emotional', 'romantic', 'tender', 'calm',
 ] // prettier-ignore
 
+/** Nor is a rock song or a game tune film music. */
+const BAND = [
+  'rock',
+  'punk',
+  'metal',
+  'rap',
+  'hiphop',
+  'trap',
+  'reggae',
+  'lofi',
+  'chiptune',
+  '8bit',
+]
+const NOT_BAND = ['cinematic', 'epic', 'orchestral']
+
 /** The words a song is found by; worked out once for each entry of a list. */
 export const wordsOf = (
   t: Pick<LibraryTrack, 'title' | 'artist' | 'tags' | 'genres'>,
@@ -285,6 +300,7 @@ export const wordsOf = (
   if (!w) {
     const style = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
     if (CLUB.some((x) => style.has(x))) for (const x of NOT_CLUB) style.delete(x)
+    if (BAND.some((x) => style.has(x))) for (const x of NOT_BAND) style.delete(x)
     w = { style, all: new Set([...style, ...tokens(t.title), ...tokens(t.artist)]) }
     words.set(t, w)
   }

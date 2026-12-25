@@ -350,7 +350,7 @@ export function AutoEditSheet({
                     >
                       {music ? 'Change song' : 'Choose a song'}
                     </Button>
-                    {music ? (
+                    {music && (
                       <button
                         type="button"
                         aria-label="Use auto music"
@@ -359,10 +359,6 @@ export function AutoEditSheet({
                       >
                         <X size={16} />
                       </button>
-                    ) : (
-                      <span className="min-w-0 flex-1 truncate text-xs text-muted">
-                        Or one is picked to fit
-                      </span>
                     )}
                   </div>
                   {!song && !music && (

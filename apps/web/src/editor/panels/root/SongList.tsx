@@ -198,7 +198,7 @@ export function SongList({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           maxLength={200}
-          placeholder="Song, artist, style or occasion"
+          placeholder="Song, artist or style"
           aria-label="Search music"
           className="h-full min-w-0 flex-1 bg-transparent outline-none"
         />
