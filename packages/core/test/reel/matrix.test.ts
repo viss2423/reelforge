@@ -81,6 +81,28 @@ describe('The canvas', () => {
   )
 })
 
+describe('A reel of many photos', () => {
+  it('has something happen on the beat, also once a page is complete', () => {
+    const still: string[] = []
+    for (const [items, seconds] of [
+      [8, 5],
+      [8, 10],
+      [15, 10],
+      [15, 15],
+      [21, 10],
+      [21, 15],
+    ] as const)
+      for (const seed of [1, 2, 3, 4]) {
+        const song = SONGS[2]!
+        const cell = { seconds, items, kind: 'landscape' as const, song, seed }
+        const { project, assets } = makeReel(core, pool, cell)
+        const { idle } = measureReel(project, assets)
+        if (idle > 1_750_000) still.push(`${items} in ${seconds} s, ${seed}: ${idle / SEC} s`)
+      }
+    expect(still).toEqual([])
+  })
+})
+
 describe('A photo that is up for long', () => {
   it('never stands frozen: each look at it has moved all its way before the cut to the next', () => {
     const waits: number[] = []

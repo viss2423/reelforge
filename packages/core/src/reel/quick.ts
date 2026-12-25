@@ -193,8 +193,15 @@ const pagesOf = (
     const alone: Cell = { i: 0, x: 0, y: 0, w: W, h: H }
     for (const w of ways) {
       const bare = i === from && to - from > 1 && items[i]!.aspect > 0.68
+      // A wide video that fills the canvas keeps a third of itself: better a row of a page.
+      const third = items[i]!.moving && items[i]!.aspect > 1.2 ? 0.8 : 0
       add(1, {
-        cost: (bare ? 9 : 0) + w.cost + 0.5 * Math.abs(ideal - 1) + (w.last === '1' ? 0.6 : 0.15),
+        cost:
+          (bare ? 9 : 0) +
+          third +
+          w.cost +
+          0.5 * Math.abs(ideal - 1) +
+          (w.last === '1' ? 0.6 : 0.15),
         scenes: [...w.scenes, { at: i, n: 1, kind: 'solo', cells: [alone] }],
         last: '1',
       })
@@ -451,6 +458,14 @@ const solo = (st: Stage, s: Shot, last: boolean, ground: string): void => {
       ])
       layOnTop(st.p, own)
       setPoses(c, [{ t: 0, pose: all }])
+      // The last word: on the beat it takes the whole canvas.
+      const go = beatFrom(st, s.e.start + Math.max(0.5 * SEC, long * 0.42))
+      if (last && s.e.end - go > 0.32 * SEC) {
+        const y = there.y - (s.h * there.s) / 2
+        growOut(st, s, { x: 0, y, w: W, h: s.h * there.s }, go, s.e.end)
+        own.duration = Math.min(s.e.end, go + 300_000) - own.start
+        for (const u of under) u.duration = Math.min(s.e.end, go + 300_000) - u.start
+      }
       return
     }
     if (isShort(s)) {
@@ -500,6 +515,7 @@ const page = (
   k: number,
   first: boolean,
   opens: boolean,
+  turn: number,
 ): void => {
   const shots = scene.cells.map((_, i) => st.shots[scene.at + i]!)
   const end = shots.at(-1)!.e.end
@@ -563,8 +579,106 @@ const page = (
     if (!first) arriveLike(s.clip, c)
     layOnTop(st.p, c)
   })
+  playPage(st, scene, shots, end, (k + turn) % 2 === 0 || scene.n < 3)
 }
 const cellOf = new WeakMap<MediaClip, Rect>()
+
+/** A page is left alone for this long once the last picture is in, so that each is seen. */
+const STAND: Us = 0.42 * SEC
+/** The first beat, or half of one, from `at` on. */
+const beatFrom = (st: Stage, at: Us): Us => {
+  const { beats, beat } = st.run
+  const all = beats.flatMap((b) => [b, b + beat / 2])
+  return st.frame(all.find((b) => b >= at - 20_000) ?? at)
+}
+
+/** Which picture of a page is worth the canvas: a good one, that has a row to itself. */
+const starOf = (shots: readonly Shot[], cells: readonly Cell[]): number => {
+  const worth = (i: number): number =>
+    shots[i]!.moving
+      ? -1
+      : (shots[i]!.read?.quality ?? 0.5) +
+        (cells[i]!.w > W * 0.75 ? 0.4 : 0) +
+        // Not the one that came in last or is there longest already.
+        (i > 0 && i < shots.length - 1 ? 0.1 : 0)
+  return shots.reduce((best, _, i) => (worth(i) > worth(best) ? i : best), 0)
+}
+
+/** A picture grows out of its place on the page until it is all there is. */
+const growOut = (st: Stage, s: Shot, cell: Rect, from: Us, end: Us): void => {
+  const c = st.layer(s, RUNS.page, from, end)
+  const takes = Math.min(260_000, st.frame((end - from) * 0.45))
+  setPoses(c, [
+    { t: 0, pose: filling(s, cell) },
+    { t: takes, pose: filling(s, FULL), easing: 'easeOut' },
+    { t: end - from, pose: filling(s, FULL, 1.05) },
+  ])
+  cellOf.set(c, FULL)
+  layOnTop(st.p, c)
+}
+
+/**
+ * A page that is complete does not just stand there. On the beat one picture takes the whole
+ * canvas (and what it covers is not drawn any more), or rows go closer one after the other.
+ */
+const playPage = (
+  st: Stage,
+  scene: Scene,
+  shots: readonly Shot[],
+  end: Us,
+  grows: boolean,
+): void => {
+  const last = shots.at(-1)!
+  const go = beatFrom(st, last.e.start + 0.2 * SEC + STAND)
+  if (last.moving || end - go < 0.36 * SEC) return
+  const mine = st.p.tracks.flatMap((t) =>
+    t.kind === 'overlay'
+      ? t.clips.filter(
+          (c): c is MediaClip =>
+            c.type === 'image' &&
+            !!c.name?.endsWith(RUNS.page) &&
+            c.start < go &&
+            c.start + c.duration === end,
+        )
+      : [],
+  )
+  if (grows) {
+    const i = starOf(shots, scene.cells)
+    // With time left the ones after it follow, close, every other beat.
+    const step = Math.max(2 * st.run.beat, 0.8 * SEC)
+    const more = clamp(Math.floor((end - go) / step - 0.4), 0, Math.min(2, shots.length - 1))
+    growOut(st, shots[i]!, scene.cells[i]!, go, more ? st.frame(go + step) : end)
+    for (let m = 1; m <= more; m++) {
+      const s = shots[(i + m) % shots.length]!
+      const from = st.frame(go + m * step)
+      const to = m === more ? end : st.frame(go + (m + 1) * step)
+      const c = st.layer(s, RUNS.page, from, to)
+      setPoses(c, [
+        { t: 0, pose: filling(s, FULL, 1.16) },
+        { t: to - from, pose: filling(s, FULL, 1.04) },
+      ])
+      cellOf.set(c, FULL)
+      layOnTop(st.p, c)
+    }
+    // Out of sight behind it.
+    for (const c of mine) c.duration = Math.min(end, go + 300_000) - c.start
+    return
+  }
+  const step = Math.max(st.run.beat, 0.4 * SEC)
+  const wide = scene.cells
+    .map((cell, i) => ({ cell, s: shots[i]! }))
+    .filter((x) => x.cell.w > W * 0.75)
+    .toSorted((a, b) => a.cell.y - b.cell.y)
+  const list = wide.length > 1 ? wide : scene.cells.map((cell, i) => ({ cell, s: shots[i]! }))
+  list.slice(0, 3).forEach(({ cell, s }, k) => {
+    const from = st.frame(go + k * step)
+    if (end - from < 0.3 * SEC) return
+    const c = st.layer(s, RUNS.page, from, end)
+    windowOn(c, s, filling(s, cell, 1.75), cell)
+    cellOf.set(c, cell)
+    layOnTop(st.p, c)
+  })
+}
 
 /** The shot under a layer moves with it. */
 const arriveLike = (under: MediaClip, over: MediaClip): void => {
@@ -693,7 +807,7 @@ export function layQuick(st: Stage, plan: QuickPlan, hard: boolean): void {
   scenes.forEach((s, k) => {
     const first = st.shots[s.at]!
     if (s.kind === 'solo') solo(st, first, k === scenes.length - 1, darkOf(first))
-    if (s.kind === 'page') page(st, s, hard, pages++, !k && !calm, !k && calm)
+    if (s.kind === 'page') page(st, s, hard, pages++, !k && !calm, !k && calm, plan.seed % 2)
     if (s.kind === 'pile') {
       const ground = [fieldOf(first), dark, '#FAFAF8'][(piles + (plan.seed % 3)) % 3]!
       pile(st, s, ground, piles++)
