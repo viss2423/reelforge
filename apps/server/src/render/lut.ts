@@ -95,7 +95,7 @@ export function mixWithIdentity(lut: CubeLut, k: number): CubeLut {
 }
 
 /** Serialise a LUT as `.cube` text. */
-export function formatCube(lut: CubeLut): string {
+export function formatCube(lut: CubeLut, digits = 6): string {
   const lines = [
     `LUT_3D_SIZE ${lut.size}`,
     `DOMAIN_MIN ${lut.domainMin.join(' ')}`,
@@ -103,9 +103,28 @@ export function formatCube(lut: CubeLut): string {
   ]
   const d = lut.data
   for (let i = 0; i < d.length; i += 3) {
-    lines.push(`${d[i]!.toFixed(6)} ${d[i + 1]!.toFixed(6)} ${d[i + 2]!.toFixed(6)}`)
+    lines.push([d[i]!, d[i + 1]!, d[i + 2]!].map((v) => v.toFixed(digits)).join(' '))
   }
   return `${lines.join('\n')}\n`
+}
+
+/**
+ * Every n-th point of a LUT, `size` along each edge, for looks shown small: what is left is
+ * exact. Undefined when the points do not fall on those of the LUT.
+ */
+export function thinCube(lut: CubeLut, size: number): CubeLut | undefined {
+  const every = (lut.size - 1) / (size - 1)
+  if (!Number.isInteger(every)) return undefined
+  const data = new Float32Array(size ** 3 * 3)
+  let n = 0
+  for (let b = 0; b < size; b++)
+    for (let g = 0; g < size; g++)
+      for (let r = 0; r < size; r++) {
+        const at = (r + g * lut.size + b * lut.size ** 2) * every * 3
+        data.set(lut.data.subarray(at, at + 3), n)
+        n += 3
+      }
+  return { ...lut, size, data }
 }
 
 /** Intensity is quantised to 1 % so near-identical slider values share a baked file. */
