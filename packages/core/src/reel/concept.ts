@@ -1030,7 +1030,12 @@ export function applyConcept(
     creative: {
       ...rest,
       techniques: TOLD_WITH[concept.id],
-      signature: { id: concept.id, turns, ...(formed ? {} : { fast: true }) },
+      signature: {
+        id: concept.id,
+        turns,
+        seed: creative.seed,
+        ...(formed ? {} : { fast: true }),
+      },
       template: { slots: concept.shots.map((s) => ({ duration: Math.round(each * s.weight) })) },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
     },
