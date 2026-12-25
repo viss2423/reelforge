@@ -13,6 +13,8 @@ const host = (songs: SourceTrack[], ready: Record<string, Partial<LibraryTrack>>
   const svc = new MusicService({
     dir: tmp.dir,
     ffmpeg: 'unused',
+    // Equal songs take turns from day to day.
+    now: () => Date.parse('2026-12-25'),
     sources: [new FakeSource('fake', songs)],
   })
   vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) =>
@@ -35,7 +37,7 @@ describe('a category of songs', () => {
 
   it('starts with songs the host has, when they fit about as well', async () => {
     const search = host(
-      [song('far', ['happy']), song('here', ['happy']), song('other', ['doom'])],
+      [song('far', ['happy'], { popularity: 1 }), song('here', ['happy']), song('other', ['doom'])],
       {
         'fake:here': {},
         'fake:other': {},
@@ -60,7 +62,7 @@ describe('a category of songs', () => {
 
   it('prefers songs without singing where somebody speaks', async () => {
     const search = host([
-      song('sung', ['happy'], { instrumental: false }),
+      song('sung', ['happy'], { instrumental: false, popularity: 1 }),
       song('played', ['happy'], { instrumental: true }),
     ])
     expect((await search({ mood: 'upbeat', speech: '1' }))[0]).toBe('fake:played')
