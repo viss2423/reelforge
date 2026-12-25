@@ -245,12 +245,9 @@ describe('IndexedDB helpers', () => {
 
   it('works again after the phone dropped the connection', async () => {
     await idbSet('drafts', 'k3', 'kept')
-    const real = IDBDatabase.prototype.transaction
+    // Once: after that the real one answers.
     const dropped = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
       throw new DOMException('The database connection is closing', 'InvalidStateError')
-    })
-    dropped.mockImplementation(function (this: IDBDatabase, ...a: Parameters<typeof real>) {
-      return real.apply(this, a)
     })
     expect(await idbGet('drafts', 'k3')).toBe('kept')
     dropped.mockRestore()
