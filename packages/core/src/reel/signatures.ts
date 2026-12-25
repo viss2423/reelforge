@@ -3,10 +3,10 @@
  * sound off, at the opening, at a turn or the peak, and at the end. Between them the pictures
  * stand alone and fill the frame.
  *
- *   chapters  a contact sheet: the camera moves over it from one frame to the next
+ *   chapters  a sheet of whole photos that fills the canvas; the camera goes into one and out
  *   daylight  the whole day in bands of sky, from morning at the top to night at the bottom
- *   colours   fields of one colour out of the picture, with the picture as a print on them
- *   closer    a dark frame with a window on the detail that opens in steps to the whole
+ *   closer    so close that it is a riddle, and back a step with each beat; later a window that
+ *             opens on the picture before in steps to the whole
  *   match     the subject stays in its place while the picture around it changes on the beat
  *   pulse     the same strip three times over, hard on the beat
  *
@@ -28,7 +28,7 @@ import { LOSS } from '../ops/framing.ts'
 import { mainTrackLayout } from '../ops/project.ts'
 import type { Easing, MediaClip, Project, TextStyle, Us } from '../schema.ts'
 import type { ConceptId } from './concept.ts'
-import { clamp, H, setPoses, W, type Pose } from './layers.ts'
+import { clamp, H, poseAt, setPoses, W, type Pose } from './layers.ts'
 import { collage } from './collage.ts'
 import { layQuick, type QuickPlan } from './quick.ts'
 import type { PictureRead } from './read.ts'
@@ -55,7 +55,7 @@ import {
   type SignatureRun,
 } from './stage.ts'
 
-import { isFilling, lostBy, wholePose } from './whole.ts'
+import { isFilling, lostBy, lostIn, rowsOf } from './whole.ts'
 
 export type { Signature, SignatureRun } from './stage.ts'
 
@@ -63,37 +63,43 @@ export type { Signature, SignatureRun } from './stage.ts'
 
 /** Fewer pictures than this do not make a sheet. */
 const SHEET_MIN = 4
-/** Where the pictures begin, with the title above them. */
-const SHEET_TOP = 384
-/** Narrower than this a picture on the sheet is a stamp. */
-const FRAME_LEAST = 340
-/** How a picture lies on the sheet: as it stands in its own shot. */
-const shapeOf = (s: Shot): number => (lostBy(s) > LOSS ? s.w / s.h : W / H)
-/** Rows of two, each picture in its own shape and as high as the one beside it. */
-const sheetOf = (frames: readonly Shot[], top: number): Rect[] => {
-  const gap = 22
-  const across = W - 2 * 70
-  const high = Math.min(1840 - top, 1660)
-  const rows = Array.from({ length: Math.ceil(frames.length / 2) }, (_, r) => {
-    const row = frames.slice(r * 2, r * 2 + 2).map(shapeOf)
-    // One by itself is no larger than the others.
-    const all = row.length > 1 ? row[0]! + row[1]! : row[0]! * 2
-    return { row, h: (across - gap) / all }
-  })
-  const own = rows.reduce((n, r) => n + r.h, 0)
-  const k = Math.min(1, (high - gap * (rows.length - 1)) / own)
-  let y = top + Math.max(0, (high - own * k - gap * (rows.length - 1)) / 2) * 0.35
-  return rows.flatMap(({ row, h }) => {
-    let x = (W - row.reduce((n, r) => n + r * h * k, 0) - gap * (row.length - 1)) / 2
-    const cells = row.map((r) => {
-      const cell = { x, y, w: r * h * k, h: h * k }
-      x += cell.w + gap
-      return cell
+/** Room for the title above the pictures; without one they fill the canvas. */
+const SHEET_HEAD = 300
+/** The share of a photo that may be off its place on the sheet. */
+const ON_SHEET = 0.27
+/** The ways to lay a sheet: pictures in each row, across or two side by side, never smaller. */
+const SHEETS: readonly (readonly number[])[] = [
+  [1, 2, 1],
+  [2, 1, 1],
+  [1, 1, 2],
+  [2, 2],
+  [2, 1, 2],
+  [1, 2, 2],
+  [2, 2, 1],
+  [2, 2, 2],
+  [1, 2, 1, 2],
+  [2, 1, 2, 2],
+  [2, 2, 2, 2],
+]
+/** The sheet these pictures make below `top`, full to its edges; none where one would be cut. */
+const sheetOf = (frames: readonly Shot[], top: number): Rect[] | undefined => {
+  const lost = (cells: readonly Rect[]): number =>
+    Math.max(...cells.map((c, i) => lostIn(frames[i]!.w / frames[i]!.h, c)))
+  // Each has its own shot in which all of it is seen, so an edge of it may be off here.
+  return SHEETS.filter((rows) => rows.reduce((a, b) => a + b, 0) === frames.length)
+    .flatMap((rows) => {
+      const cells = rowsOf(
+        frames.map((s) => s.w / s.h),
+        rows,
+        ON_SHEET,
+        H - top,
+      )
+      return cells ? [cells.map((c) => ({ ...c, y: c.y + top }))] : []
     })
-    y += h * k + gap
-    return cells
-  })
+    .toSorted((a, b) => lost(a) - lost(b))[0]
 }
+/** The whole photo as it stands when its cell has come so close that it fills the canvas. */
+const landing = (s: Shot): Pose => filling(s, FULL, 1 / (1 - ON_SHEET))
 
 /** The sheet with the camera going through `stops` (a cell, or all of it) at the given times. */
 const sheet = (
@@ -102,22 +108,23 @@ const sheet = (
   from: Us,
   to: Us,
   stops: readonly { t: Us; on?: Shot; easing?: Easing }[],
-  poses: ReadonlyMap<Shot, Pose>,
   paper: string,
+  top: number,
 ): void => {
-  const cells = sheetOf(frames, SHEET_TOP)
+  const cells = sheetOf(frames, top)!
   const camera = (on: Shot | undefined) => {
     if (!on) return { x: W / 2, y: H / 2, k: 1 }
-    const c = cells[frames.indexOf(on)]!
-    return { x: c.x + c.w / 2, y: c.y + c.h / 2, k: W / c.w }
+    // Where the photo of this cell is when the cell fills the canvas.
+    const [cell, full] = [filling(on, cells[frames.indexOf(on)]!), landing(on)]
+    const k = full.s / cell.s
+    return { x: cell.x - (full.x - W / 2) / k, y: cell.y - (full.y - H / 2) / k, k }
   }
   st.lay(
     frames.map((s, i) => {
       const c = st.layer(s, 'Contact sheet', from, to)
-      const whole = lostBy(s) > LOSS
-      windowOn(c, s, whole ? wholePose(s) : (poses.get(s) ?? st.pose(s, s.e.start)), FULL)
       const at = cells[i]!
-      const cell = whole ? { x: at.x + at.w / 2, y: at.y + at.h / 2, s: at.w / W } : placed(at)
+      windowOn(c, s, filling(s, at), at)
+      const cell = placed(at)
       setPoses(
         c,
         stops.map(({ t, on, easing }) => ({
@@ -141,20 +148,28 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     const all = st.with(...on)
     if (all.length < SHEET_MIN) return []
     const must = [...on, ...usual].filter((s) => all.includes(s))
-    for (let n = 8; n > SHEET_MIN; n -= 2) {
+    const top = on[0] === first && st.title ? SHEET_HEAD : 0
+    for (let n = 8; n >= SHEET_MIN; n--) {
       const frames = pick(all, n, must)
-      if (sheetOf(frames, SHEET_TOP).every((c) => c.w >= FRAME_LEAST)) return frames
+      if (frames.length === n && sheetOf(frames, top)) return frames
     }
-    return pick(all, SHEET_MIN, must)
+    return []
   }
   const paper = paperOf(st)
-  // The camera goes into a picture that is all there, and stays on it.
-  for (const s of new Set(usual))
-    if (!s.moving && !s.fixed && lostBy(s) > LOSS && isFilling(s.clip)) {
-      setPoses(s.clip, [{ t: 0, pose: wholePose(s) }])
-      s.clip.backdrop = paper
-      s.clip.motionOrigin = clone(st.run.origin)
-    }
+  /** The camera goes into a picture, and the shot goes on from there. */
+  const goOn = (s: Shot, at: Us): void => {
+    if (s.moving || s.fixed || !isFilling(s.clip)) return
+    const from = st.frame(at - s.e.start)
+    const long = s.clip.duration
+    const end = lostBy(s) > LOSS ? landing(s) : poseAt(s.clip, long)
+    setPoses(s.clip, [
+      { t: 0, pose: landing(s) },
+      { t: from, pose: landing(s) },
+      { t: Math.min(long, from + 420_000), pose: end, easing: 'easeOut' },
+      { t: long, pose: { ...end, s: end.s * 1.03 } },
+    ])
+    s.clip.motionOrigin = clone(st.run.origin)
+  }
   const serif = {
     fontFamily: 'Instrument Serif',
     fontWeight: 400,
@@ -173,15 +188,16 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
       from,
       to,
       [{ t: from }, { t: go }, { t: to, on: first, easing: 'easeInOut' }],
-      new Map([[first, st.pose(first, to)]]),
       paper,
+      st.title ? SHEET_HEAD : 0,
     )
+    goOn(first, to)
     st.touched.add(first.clip.id)
     st.takeTitle()
     if (st.title)
       st.type(st.title, from, go, serif, {
-        x: sheetOf(opening, SHEET_TOP)[0]!.x,
-        y: sheetOf(opening, SHEET_TOP)[0]!.y - 36,
+        x: 70,
+        y: SHEET_HEAD - 40,
         edge: 'bottom',
         width: 900,
         cap: [58, 104],
@@ -210,12 +226,10 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
         { t: go },
         { t: to, on: s, easing: 'easeInOut' },
       ],
-      new Map([
-        [before, st.pose(before, before.e.end)],
-        [s, st.pose(s, to)],
-      ]),
       paper,
+      0,
     )
+    goOn(s, to)
     st.touched.add(s.clip.id)
   }
   // At the end all of them lie there together.
@@ -231,8 +245,8 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
         from,
         to,
         [{ t: from, on: last }, { t: st.frame(from + 700_000), easing: 'easeInOut' }, { t: to }],
-        new Map([[last, st.pose(last, from)]]),
         paper,
+        0,
       )
       st.touched.add(last.clip.id)
     }
@@ -366,16 +380,18 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
 const colours = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
-  const print = (s: Shot, k: number, titled: boolean): void => {
-    const long = st.room(s, 1_800_000, titled ? st.reading + 350_000 : 700_000)
+  const print = (s: Shot, k: number): void => {
+    const long = st.room(s, 1_800_000, 700_000)
     if (!long) return
     const from = s.e.start
     const to = st.frame(from + long)
     if (!st.free(from, to)) return
     const field = fieldOf(s)
-    if (s === first && !st.legible(field)) return
-    const c = st.layer(s, 'Colour field', from, to)
-    c.backdrop = field
+    // On the photo that was there, never on a bare field.
+    const below = st.under(s, from, to)
+    if (!below) return
+    const c = st.layer(s, 'Colour print', from, to)
+    c.border = { width: 22, color: field }
     // As large as a print on a page: all of a photo, as much of a wide video as fits a 4:5.
     const end = st.pose(s, to)
     const part = s.moving ? Math.min(1, 0.8 / (s.w / s.h)) : 1
@@ -386,65 +402,41 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
     /** What `contain` makes of the cropped picture before it is scaled. */
     const base = Math.min(W / w, H / h)
     const size = Math.min(880 / w, 1180 / h)
-    const y = H - 110 - (h * size) / 2
-    const small = { x: W / 2, y: titled ? y : k % 2 ? 1080 : 840, s: size / base }
+    const small = { x: W / 2, y: k % 2 ? 1080 : 840, s: size / base }
     const full = {
       x: end.x + (middle - 0.5) * s.w * end.s,
       y: end.y,
       s: end.s / base,
     }
-    const go = st.frame(long - Math.min(480_000, long * 0.4, titled ? long - st.reading : long))
+    const go = st.frame(long - Math.min(480_000, long * 0.4))
     setPoses(c, [
       { t: 0, pose: small },
       { t: go, pose: { ...small, s: small.s * 1.03 } },
       { t: to - from, pose: full, easing: 'easeInOut' },
     ])
-    st.lay([c], s)
-    if (titled) st.takeTitle()
-    if (titled && st.title) {
-      const top = small.y - (h * size) / 2
-      st.type(
-        st.title,
-        from,
-        from + go,
-        { fontFamily: 'Poppins', fontWeight: 700, color: inkOn(field), letterSpacing: -5 },
-        {
-          x: (W - w * size) / 2,
-          y: top - 60,
-          edge: 'bottom',
-          width: 880,
-          cap: [76, 150],
-          lines: 2,
-        },
-      )
-    }
+    st.lay([below, c], s)
   }
-  print(first, 2, !!st.title)
-  turns.forEach((s, k) => print(s, k, false))
-  // All of them side by side: the reel as a row of colours, that parts for the last one.
-  const long = st.room(last, 1_500_000, 800_000)
-  const all = st.with(last)
-  if (all.length < 4) {
-    if (last !== first) print(last, 1, false)
-  } else if (long && last !== first) {
-    const from = last.e.start
+  /** A slice of every picture side by side: the reel as a row of colours, that parts for one. */
+  const row = (s: Shot, titled: boolean): boolean => {
+    const long = st.room(s, 1_700_000, titled ? st.reading + 300_000 : 800_000)
+    const all = st.with(s)
+    if (!long || all.length < 4) return false
+    const from = s.e.start
     const to = st.frame(from + long)
-    if (!st.free(from, to)) return
-    const row = pick(
+    if (!st.free(from, to)) return false
+    const slices = pick(
       all,
       5,
-      [first, last].filter((s) => all.includes(s)),
+      [first, last].filter((x) => all.includes(x)),
     )
-    const wide = W / row.length
-    const go = st.frame(long * 0.5)
+    const wide = W / slices.length
+    const go = st.frame(Math.max(long * 0.5, titled ? st.reading : 0))
     st.lay(
-      row.map((s, i) => {
+      slices.map((x, i) => {
         const at = { x: Math.floor(i * wide) - 1, y: 0, w: Math.ceil(wide) + 2, h: H }
-        // Out of focus and close: what is left of a picture is its colour, however busy it is.
-        const c = windowOn(st.layer(s, 'Row of colours', from, to), s, filling(s, at, 2.4), at)
-        c.adjustments = { ...c.adjustments, blur: 100, sharpen: 0, grain: 0 }
+        const c = windowOn(st.layer(x, 'Row of colours', from, to), x, filling(x, at), at)
         const home = placed(at)
-        const start = go + (i / row.length) * (long - go) * 0.4
+        const start = go + (i / slices.length) * (long - go) * 0.4
         move(
           c,
           home,
@@ -455,9 +447,46 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
         )
         return c
       }),
-      last,
+      s,
     )
+    if (titled) {
+      st.takeTitle()
+      st.type(
+        st.title!,
+        from,
+        from + go,
+        {
+          fontFamily: 'Poppins',
+          fontWeight: 700,
+          color: '#FFFFFF',
+          letterSpacing: -5,
+          shadowColor: '#00000080',
+          shadowBlur: 30,
+        },
+        { x: W / 2, y: 960, align: 'center', edge: 'middle', width: 920, cap: [90, 190], lines: 3 },
+      )
+    }
+    return true
   }
+  // Videos alone make no row: a phone would have to play all of them at once.
+  if (!row(first, !!st.title)) stepBack(st, first)
+  turns.forEach((s, k) => print(s, k))
+  if (last !== first && !row(last, false)) print(last, 1)
+}
+
+/** Nothing was there before: so close that it is a riddle, and back a step with each beat. */
+const stepBack = (st: Stage, s: Shot): void => {
+  const long = st.room(s, 2_100_000, 800_000)
+  if (!long) return
+  const cuts = [s.e.start, ...st.steps(s.e.start, long, 3)]
+  const to = cuts.at(-1)!
+  if (!st.free(s.e.start, to) || to > st.clear(s).to - ALONE * 0.8) return
+  st.lay(
+    [3.2, 2.1, 1.4].map((zoom, i) =>
+      windowOn(st.layer(s, 'Step back', cuts[i]!, cuts[i + 1]!), s, filling(s, FULL, zoom), FULL),
+    ),
+    s,
+  )
 }
 
 /* ------------------------------------------------------------------ closer */
@@ -465,8 +494,8 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
 const closer = (st: Stage, turns: readonly Shot[]): void => {
   const { shots } = st
   const [first, last] = [shots[0]!, shots.at(-1)!]
-  const open = (s: Shot, titled: boolean): void => {
-    const long = st.room(s, 2_100_000, titled ? st.reading : 800_000)
+  const open = (s: Shot): void => {
+    const long = st.room(s, 2_100_000, 800_000)
     if (!long) return
     const from = s.e.start
     const cuts = [from, ...st.steps(from, long, 3)]
@@ -477,39 +506,31 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
       x: clamp(pose.x + (s.fx - 0.5) * s.w * pose.s, 260, W - 260),
       y: clamp(pose.y + (s.fy - 0.5) * s.h * pose.s, 460, H - 560),
     }
-    const dark = darkOf(s)
-    if (s === first && !st.legible(dark)) return
+    const below = st.under(s, from, to)
+    if (!below) {
+      stepBack(st, s)
+      return
+    }
     const sizes = [
       { w: 400, h: 400 },
       { w: 660, h: 860 },
       { w: 900, h: 1380 },
     ]
     st.lay(
-      sizes.map((size, i) => {
-        const x = clamp(at.x - size.w / 2, 60, W - 60 - size.w)
-        const y = clamp(at.y - size.h / 2, 60, H - 340 - size.h)
-        const c = windowOn(st.layer(s, 'Window', cuts[i]!, cuts[i + 1]!), s, pose, {
-          x,
-          y,
-          ...size,
-        })
-        c.backdrop = dark
-        return c
-      }),
+      [
+        below,
+        ...sizes.map((size, i) => {
+          const x = clamp(at.x - size.w / 2, 60, W - 60 - size.w)
+          const y = clamp(at.y - size.h / 2, 60, H - 340 - size.h)
+          const c = st.layer(s, 'Window', cuts[i]!, cuts[i + 1]!)
+          c.border = { width: 8, color: '#FBFAF6' }
+          return windowOn(c, s, pose, { x, y, ...size })
+        }),
+      ],
       s,
     )
-    if (titled) st.takeTitle()
-    // Like the line under a plate, where the window never comes.
-    if (titled && st.title)
-      st.type(
-        st.title,
-        from,
-        to,
-        { fontFamily: 'DM Mono', fontWeight: 500, color: '#F4F1EA', letterSpacing: 0 },
-        { x: 90, y: H - 290, width: 860, cap: [34, 42], lines: 2 },
-      )
   }
-  open(first, !!st.title)
+  open(first)
   // A closer look, on the picture itself.
   const s = turns.find((x) => x !== first && x !== last)
   if (s) {
@@ -540,7 +561,7 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
       )
     }
   }
-  if (last !== first) open(last, false)
+  if (last !== first) open(last)
 }
 
 /* ------------------------------------------------------------------ match */

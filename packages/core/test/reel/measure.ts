@@ -37,6 +37,12 @@ export interface ReelMeasure {
   narrowest: number
   /** Longest time in which nothing arrives, leaves or moves with force. */
   idle: Us
+  /** Longest time in which more than a third of the canvas is without a picture. */
+  empty: Us
+  /** Time in which there is no picture at all. */
+  none: Us
+  /** What was on screen in the emptiest moment (the names of the layers), to find the cause. */
+  emptiest: string
   /** Most pictures drawn at once, and most videos played at once. */
   layers: number
   videos: number
@@ -100,6 +106,7 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
   const widths = new Map<string, Us>()
   const prints: string[] = []
   let [narrowest, idle, last, layers, videos, printed] = [1, 0, 0, 0, 0, -1]
+  let [empty, bare, none, emptiest] = [0, 0, 0, '']
   let before: { ids: string; at: Map<string, Drawn> } | undefined
   const top = new Int16Array(COLS * ROWS)
   for (let f = 0; f * STEP < length - 1000; f++) {
@@ -136,6 +143,13 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
       }
     })
     for (const i of top) if (i >= 0) cells[i]!++
+    const ground = top.filter((i) => i < 0).length / top.length
+    bare = ground > 0.345 ? bare + STEP : 0
+    if (ground > 0.98) none += STEP
+    if (bare > empty) {
+      empty = bare
+      emptiest = `${(t / 1e6).toFixed(1)} s ${now.map((d) => d.clip.name?.replace('Auto edit · ', '') ?? 'shot').join('+')}`
+    }
     const shown = new Map<string, { part: number; wide: number }>()
     now.forEach((d, i) => {
       const area = (cells[i]! * W * H) / (COLS * ROWS)
@@ -223,6 +237,9 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
     })),
     narrowest,
     idle: Math.round(idle),
+    empty,
+    none,
+    emptiest,
     layers,
     videos,
     overlays: over.length,

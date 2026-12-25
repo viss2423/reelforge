@@ -32,7 +32,16 @@ import {
   type Shot,
   type Stage,
 } from './stage.ts'
-import { arrive, lostBy, lostIn, rowsOf, wholePose, type Cell } from './whole.ts'
+import {
+  arrive,
+  isShort,
+  lostBy,
+  lostIn,
+  rowsOf,
+  showAlone,
+  wholePose,
+  type Cell,
+} from './whole.ts'
 
 const SEC = 1_000_000
 
@@ -434,6 +443,10 @@ const solo = (st: Stage, s: Shot, last: boolean, ground: string): void => {
       setPoses(c, [{ t: 0, pose: all }])
       return
     }
+    if (isShort(s)) {
+      showAlone(st.p, s, long >= 0.6 * SEC ? 'open' : 'beside', st.run, s.e.index)
+      return
+    }
   }
   if (last && long >= 0.85 * SEC) {
     // The end: close, and with the music out to all of it.
@@ -481,13 +494,16 @@ const page = (
   const shots = scene.cells.map((_, i) => st.shots[scene.at + i]!)
   const end = shots.at(-1)!.e.end
   const ground = darkOf(shots[0]!)
-  // The page before stays until the new pictures lie over it: no bare canvas in between.
-  if (shots.every((s) => !s.moving))
-    for (const c of standing(st, shots[0]!.e.start)) {
-      const at = cellOf.get(c) ?? FULL
-      const by = shots[coveredBy(at, scene.cells)]!
-      c.duration = Math.min(end, wholeFrame(by.e.start + 200_000, st.fps)) - c.start
-    }
+  // The page before stays until the new pictures lie over it: no bare canvas in between. A video
+  // plays below all layers, so there it cannot.
+  const below = shots.every((s) => !s.moving) ? standing(st, shots[0]!.e.start) : []
+  // On nothing at all the first picture has the canvas until the others have come in.
+  const alone = opens || (!first && !below.length)
+  for (const c of below) {
+    const at = cellOf.get(c) ?? FULL
+    const by = shots[coveredBy(at, scene.cells)]!
+    c.duration = Math.min(end, wholeFrame(by.e.start + 200_000, st.fps)) - c.start
+  }
   scene.cells.forEach((cell, i) => {
     const s = shots[i]!
     put(s.clip, s, cell, ground)
@@ -495,9 +511,24 @@ const page = (
     if (s.moving) return
     // The reel opens on a whole page; its pictures close up to each other.
     const c = first ? st.layer(s, RUNS.page, 0, end) : layerFrom(st, s, RUNS.page, end)
-    if (opens && !i) {
+    if (alone && !i) {
       // Close on the first one; it lies under the others until the last of them is there.
-      const at = shots.at(-1)!.e.start + 170_000
+      const last = shots.at(-1)!
+      if (last.moving) {
+        // The video plays below all layers: from its cut on the first one keeps to its own place.
+        c.duration = last.e.start - c.start
+        setPoses(c, [
+          { t: 0, pose: filling(s, FULL, 1) },
+          { t: c.duration, pose: filling(s, FULL, 1.05) },
+        ])
+        layOnTop(st.p, c)
+        const rest = st.layer(s, RUNS.page, last.e.start, end)
+        windowOn(rest, s, filling(s, cell), cell)
+        cellOf.set(rest, cell)
+        layOnTop(st.p, rest)
+        return
+      }
+      const at = last.e.start + 170_000 - c.start
       setPoses(c, [
         { t: 0, pose: filling(s, FULL, 1) },
         { t: at, pose: filling(s, FULL, 1.05) },
@@ -538,7 +569,14 @@ const roll = (st: Stage, rows: readonly Scene[], ground: string): void => {
   const starts = rows.map((r) => st.shots[r.at]!.e.start)
   const end = st.shots[rows.at(-1)!.at + rows.at(-1)!.n - 1]!.e.end
   const middle = (r: Scene): number => r.cells[0]!.y + r.cells[0]!.h / 2
-  const cam = rows.map(middle)
+  const [top, foot] = [rows[0]!.cells[0]!.y, rows.at(-1)!.cells[0]!.y + rows.at(-1)!.cells[0]!.h]
+  // From the first row at the top of the canvas to the last one at its foot: no step shows more
+  // than the strip, and every step goes on.
+  const cam = rows.map((r, k) =>
+    foot - top <= H
+      ? middle(r)
+      : top + H / 2 + ((foot - top - H) * k) / Math.max(1, rows.length - 1),
+  )
   const land = (k: number): Us =>
     Math.min(240_000, Math.round(((starts[k + 1] ?? end) - starts[k]!) * 0.55))
   rows.forEach((row, k) => {
@@ -599,6 +637,9 @@ const pile = (st: Stage, scene: Scene, ground: string, k: number): void => {
   const shots = Array.from({ length: scene.n }, (_, i) => st.shots[scene.at + i]!)
   const end = shots.at(-1)!.e.end
   const light = ground === '#FAFAF8'
+  // The prints fall on the photo that was there.
+  const below = st.under(shots[0]!, shots[0]!.e.start, end, RUNS.under)
+  if (below) layOnTop(st.p, below)
   shots.forEach((s, i) => {
     const spot = SPOTS[(i + 2 * (k % 2)) % SPOTS.length]!
     const a = s.w / s.h

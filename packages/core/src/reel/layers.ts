@@ -187,11 +187,12 @@ export const RUNS = {
   sheet: 'Sheet',
   paper: 'Paper',
   detail: 'Detail',
+  under: 'Under',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
 
-const PACED: readonly string[] = [RUNS.page, RUNS.roll, RUNS.print, RUNS.detail]
+const PACED: readonly string[] = [RUNS.page, RUNS.roll, RUNS.print, RUNS.detail, RUNS.under]
 const keepsPace = (c: Named): boolean => isLaid(c) && PACED.some((n) => c.name === PREFIX + n)
 
 /** Shorter than this a layer cannot be read as what it is. */

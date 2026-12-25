@@ -42,6 +42,8 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   'Four at once': 'shutter',
   'Contact sheet': 'shutter',
   Window: 'shutter',
+  'Step back': 'shutter',
+  'Colour print': 'paper',
   'Closer look': 'shutter',
   'Match cut': 'shutter',
   Repeat: 'shutter',

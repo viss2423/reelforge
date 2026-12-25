@@ -339,6 +339,23 @@ export class Stage {
     return c
   }
 
+  /**
+   * The photo before this one, filling the canvas: what a form over `s` is laid on, so that it
+   * never stands on bare ground. None: it is the first, or a video.
+   */
+  under(s: Shot, from: Us, to: Us, name = 'Before'): MediaClip | undefined {
+    const last = this.shots[this.shots.indexOf(s) - 1]
+    if (!last || last.moving || last.fixed) return undefined
+    const c = this.layer(last, name, from, to)
+    windowOn(c, last, filling(last, FULL), FULL)
+    const there = placed(FULL)
+    setPoses(c, [
+      { t: 0, pose: there },
+      { t: to - from, pose: { ...there, s: 1.06 } },
+    ])
+    return c
+  }
+
   /** Where the shot's own picture is at a time of the reel. */
   pose(s: Shot, t: Us): Pose {
     return poseAt(s.clip, clamp(t - s.e.start, 0, s.clip.duration))
