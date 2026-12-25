@@ -252,7 +252,7 @@ const SCRIPTS: readonly (readonly (View | 'stack')[])[] = [
 ]
 
 /** Which views a photo gets in `long`, beginning with `first`; the last one shows all of it. */
-const viewsFor = (s: Shot, long: Us, first: View, travels: boolean): View[] => {
+const viewsFor = (s: Shot, long: Us, first: View, travels: boolean, turn: number): View[] => {
   const n = Math.max(1, Math.round(long / (2.3 * SEC)))
   const each = long / n
   if (each < 0.95 * SEC) return ['rest']
@@ -261,8 +261,11 @@ const viewsFor = (s: Shot, long: Us, first: View, travels: boolean): View[] => {
     (v === 'travel' && !goes) || (v === 'beside' && !roomBeside(s, 0)) ? 'open' : v
   if (n === 1) return [may(first)]
   const run: View[] = goes ? ['open', 'near', 'travel', 'beside'] : ['open', 'near', 'beside']
-  const from = Math.max(0, run.indexOf(first))
+  // What stands still at first is for one view; else each photo begins with another one.
+  const from = run.includes(first) ? run.indexOf(first) : turn
   const views = Array.from({ length: n }, (_, i) => may(run[(from + i) % run.length]!))
+  // Two of the same in a row are one long look.
+  for (let i = 1; i < n; i++) if (views[i] === views[i - 1]) views[i] = 'near'
   if (views.at(-1) === 'near') views[n - 1] = views[n - 2] === 'rest' ? 'open' : 'rest'
   return views
 }
@@ -375,6 +378,18 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     return { from: best.from - start, to: best.to - start }
   }
   const script = SCRIPTS[run.seed % SCRIPTS.length]!
+  /** What the last photo began with: the next one never begins the same way. */
+  let begun: View | undefined
+  const viewsOf = (s: Shot, long: Us, first: View): View[] => {
+    const views = viewsFor(s, long, first, run.travels, turn)
+    if (views[0] === begun) {
+      const other = begun === 'rest' ? 'open' : 'rest'
+      if (views[1] === other) views[1] = views[0]!
+      views[0] = other
+    }
+    begun = views[0]
+    return views
+  }
   let turn = 0
   const done = new Set<Shot>()
   const beatsIn = (s: Shot): Us[] => run.beats.map((b) => b - s.e.start)
@@ -434,14 +449,7 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     const paper = !!s.clip.backdrop
     if (!fills) s.clip.backdrop ??= ground
     if (bare) {
-      const { keys, beside } = show(
-        s,
-        viewsFor(s, long, first, run.travels),
-        0,
-        long,
-        beatsIn(s),
-        turn,
-      )
+      const { keys, beside } = show(s, viewsOf(s, long, first), 0, long, beatsIn(s), turn)
       setPoses(s.clip, keysOf(keys, fps))
       if (!blends) putBeside(p, s, beside, run)
       turn++
@@ -468,7 +476,7 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     }
     if (span > VIEW_MOST * 1.25) {
       const end = after ? own.to - move : own.to
-      const views = viewsFor(s, end - own.from, first, run.travels)
+      const views = viewsOf(s, end - own.from, first)
       const { keys, beside } = show(s, views, own.from, end, beatsIn(s), turn)
       if (before) keys[0] = { ...keys[0]!, easing: 'hold' }
       const out = after
