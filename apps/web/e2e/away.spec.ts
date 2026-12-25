@@ -65,3 +65,34 @@ test('fifteen photos and a song, and the app closed: the reel is there', async (
   await expect(page.getByTestId('autoedit-result')).toBeVisible()
   await shot(page, 'ready')
 })
+
+test('photos the host has already: finished before the editor is open, and shown all the same', async ({
+  pairedPage: page,
+}) => {
+  const { request } = page.context()
+  await page.goto('/')
+  const card = page
+    .getByTestId('template-carousel')
+    .getByRole('button', { name: /^Use template / })
+    .first()
+  await card.click()
+  await page.getByTestId('template-clips').setInputFiles(await photos(page, 4, 'known'))
+  const autoEdit = page.getByTestId('template-autoedit')
+  await expect(autoEdit).toContainText('4', { timeout: 60_000 })
+  await expect(page.getByTestId('template-manual')).toBeEnabled()
+  await autoEdit.click()
+  await page.getByRole('radio', { name: '5 s', exact: true }).click()
+
+  // Nothing has to be sent: it is done before its first answer is read.
+  await page.route(/\/api\/projects\/[^/]+\/make$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    const state = async () =>
+      ((await (await request.get(route.request().url())).json()) as { state: string }).state
+    await expect.poll(state, { timeout: 120_000 }).toBe('ready')
+    await route.fulfill({ response })
+  })
+  await page.getByTestId('autoedit-start').click()
+  await expect(page.getByTestId('play-toggle').first()).toBeEnabled({ timeout: 150_000 })
+  await expect(page.getByTestId('timecode')).toContainText('0:05')
+})

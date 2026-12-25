@@ -11,9 +11,9 @@ import type { MakeClip, ReelOutcome } from '@/api/client.ts'
 import { toast } from '@/components/Toast.tsx'
 import { sleep } from '@/lib/backoff.ts'
 import { editorStore, type EditorStoreApi } from '@/state/editorStore.ts'
-import { noteReel, reelOf, reelsStore } from '@/state/reels.ts'
+import { isBehind, noteReel, reelOf, reelsStore } from '@/state/reels.ts'
 import { enqueueUploads, type UploadTask } from '@/state/uploads.ts'
-import { flushProject } from '../../../session.ts'
+import { flushProject, refreshProject } from '../../../session.ts'
 import { previewSong, soundPreviewStore } from '../../../soundPreview.ts'
 import type { FlowContext } from '../flows.ts'
 import { aiTasks, type AiTasks, type TaskOutcome } from '../tasks.ts'
@@ -25,6 +25,8 @@ const TRIES = 3
 /** Missed events (the phone slept): asked again this often while following. */
 const ASK_MS = 10_000
 const ARRIVE_MS = 15_000
+/** The news of the finished reel did not get here: fetched, until it is here. */
+const CATCH_UP_MS = 2_000
 
 const status = (err: unknown): number => (err instanceof ApiError ? err.status : 0)
 
@@ -255,7 +257,11 @@ export const watchHostReel = (projectId: string): (() => void) => {
   }
   void refreshReel(projectId).then(check)
   const offs = [reelsStore.subscribe(check), events.onReconnect(() => void refreshReel(projectId))]
+  const catchUp = setInterval(() => {
+    if (isBehind(editorStore.getState().project)) void refreshProject()
+  }, CATCH_UP_MS)
   return () => {
+    clearInterval(catchUp)
     for (const off of offs) off()
   }
 }

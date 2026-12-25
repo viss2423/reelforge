@@ -16,6 +16,7 @@ import {
 } from '@/editor/panels/ai/autoedit/host.ts'
 import { autoEditSessions } from '@/editor/panels/ai/autoedit/session.ts'
 import { aiTasks } from '@/editor/panels/ai/tasks.ts'
+import * as session from '@/editor/session.ts'
 import { workingOn } from '@/editor/working.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { noteReel, reelsStore, timeLeft } from '@/state/reels.ts'
@@ -56,6 +57,8 @@ const edited = () => {
   for (const c of mainTrack(after).clips) c.duration = 500_000
   return { before, after }
 }
+
+vi.mock(import('@/editor/session.ts'), { spy: true })
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {} }))
@@ -102,6 +105,27 @@ describe('what is said', () => {
     })
     noteReel(reel({ state: 'ready', since: '2026-01-01T00:01:00Z' }))
     expect(workingOn('p1')).toBeNull()
+  })
+
+  it('is never empty without a word: a finished reel that is not here yet is fetched', async () => {
+    vi.useFakeTimers()
+    const refresh = vi.spyOn(session, 'refreshProject').mockResolvedValue()
+    vi.spyOn(api, 'reel').mockRejectedValue(new ApiError(0, 'offline'))
+    vi.spyOn(api, 'reelOutcome').mockRejectedValue(new ApiError(0, 'offline'))
+    const { before, after } = edited()
+    editorStore.getState().load(before, [])
+    const stop = watchHostReel('p1')
+    noteReel(reel({ state: 'ready', message: 'Ready', progress: 1, revision: 4 }))
+    expect(workingOn('p1')?.message).toBe('Opening your reel')
+    // As often as it takes.
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    editorStore.getState().load(after, [])
+    expect(workingOn('p1')).toBeNull()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    stop()
+    vi.useRealTimers()
   })
 
   it('clips picked again go to the open places, more of them to new ones', async () => {

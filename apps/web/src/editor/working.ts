@@ -5,7 +5,7 @@
 import { useEffect } from 'react'
 import { editorStore, type Working } from '@/state/editorStore.ts'
 import { lostClips } from '@/state/imports.ts'
-import { reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
+import { isBehind, reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
 import { uploadsStore } from '@/state/uploads.ts'
 import { cancelChat, chatStore } from './chat/chat.ts'
 import { pendingAutoEdit } from './panels/ai/autoedit/session.ts'
@@ -29,6 +29,10 @@ const away = (projectId: string): Pick<Working, 'detail' | 'note'> => {
 const sending = (projectId: string): Working | null => {
   const reel = reelOf(projectId)
   if (reel?.state === 'working') return { message: reel.message, progress: 0, ...away(projectId) }
+  // Never an empty reel without a word, whatever news got lost on the way.
+  const { project } = editorStore.getState()
+  if (project?.id === projectId && isBehind(project))
+    return { message: 'Opening your reel', progress: 0 }
   if (reel?.state !== 'waiting') return null
   const mine = uploadsStore
     .getState()

@@ -9,6 +9,7 @@ import { writeCopy } from '@/api/projectCopy.ts'
 import { createQueryClient, qk } from '@/api/queries.ts'
 import { useProjectSession } from '@/editor/session.ts'
 import { editorStore } from '@/state/editorStore.ts'
+import { noteReel } from '@/state/reels.ts'
 import { hasOpenImport, resetImportsForTests, watchImports } from '@/state/imports.ts'
 import { idbDraftStore } from '@/state/sync.ts'
 import { uploadsStore } from '@/state/uploads.ts'
@@ -29,8 +30,9 @@ const assetIds = () =>
     .getState()
     .project?.tracks.flatMap((t) => t.clips.flatMap((c) => ('assetId' in c ? [c.assetId] : [])))
 
-const open = () => {
+const open = (created?: Project) => {
   const qc = createQueryClient()
+  if (created) qc.setQueryData(qk.project('p1'), created)
   qc.setQueryData(qk.projects, [
     { id: 'p1', name: 'x', createdAt: '', updatedAt: '', duration: 0, revision: 1 },
   ])
@@ -98,4 +100,22 @@ it('does not open a copy older than the unsent edits', async () => {
   expect(project).toHaveBeenCalledOnce()
   await waitFor(() => expect(editorStore.getState().project?.name).toBe('mine'))
   expect(assetIds()).toEqual(['a1'])
+})
+
+it('shows the reel that was finished before the editor listened', async () => {
+  localStorage.removeItem('rf.imports')
+  const project = vi.spyOn(api, 'project').mockResolvedValue(after)
+  // Home opens what it created itself; the host has the photos already, and is done.
+  noteReel({
+    projectId: 'p1',
+    run: 'r1',
+    state: 'ready',
+    message: 'Ready',
+    progress: 1,
+    revision: 2,
+    since: '2026-01-01T00:00:00Z',
+  })
+  open(before)
+  await waitFor(() => expect(assetIds()).toEqual(['a1']))
+  expect(project).toHaveBeenCalledOnce()
 })

@@ -2,7 +2,7 @@
  * The reels the host makes by itself, as it last said: how far each is, and what to tell about
  * it. Home and the editor read the same record, so they never say different things.
  */
-import type { ReelStatus } from '@reelforge/core'
+import type { Project, ReelStatus } from '@reelforge/core'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 
@@ -20,6 +20,12 @@ export const reelOf = (projectId: string): ReelStatus | undefined =>
 
 export const useReel = (projectId: string | null | undefined): ReelStatus | undefined =>
   useStore(reelsStore, (s) => (projectId ? s[projectId] : undefined))
+
+/** The host has finished a newer version of the reel than the one that is open. */
+export const isBehind = (open: Pick<Project, 'id' | 'revision'> | null): boolean => {
+  const s = open ? reelOf(open.id) : undefined
+  return s?.state === 'ready' && s.revision !== undefined && open!.revision < s.revision
+}
 
 /** "About 40 s left", in steps a person would use. */
 export const timeLeft = (s: ReelStatus): string | undefined => {
