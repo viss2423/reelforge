@@ -4,6 +4,8 @@ import {
   insertMediaClip,
   mainTrack,
   mainTrackLayout,
+  SOUND_KIT_DURATION,
+  SOUND_KIT_ID,
   READ_VERSION,
   sec,
   type Asset,
@@ -98,7 +100,13 @@ describe('Edit my reel', () => {
       for (const a of media)
         insertMediaClip(p, { trackId: mainTrack(p).id, asset: a, duration: sec(2) })
       const store = createEditorStore()
-      store.getState().load(p, media)
+      const kit = makeAsset({
+        id: SOUND_KIT_ID,
+        kind: 'audio',
+        hasVideo: false,
+        duration: SOUND_KIT_DURATION,
+      })
+      store.getState().load(p, [...media, kit])
       startAutoEdit(
         { target: seconds, vibe, language: 'en', llm: false, packs: packsFixture() },
         { music: song(bpm) },
@@ -110,8 +118,14 @@ describe('Edit my reel', () => {
       expect(new Set(mainTrackLayout(done).map((e) => e.clip.assetId)).size).toBe(8)
       const laid = done.tracks.filter((t) => t.kind === 'overlay').flatMap((t) => t.clips)
       expect(laid.length).toBeGreaterThan(0)
+      // What moves is heard, and undoing the edit takes that back as well.
+      const heard = (q: typeof done) =>
+        q.tracks.flatMap((t) => t.clips.filter((c) => c.type === 'audio' && c.role === 'sfx'))
+      expect(heard(done).length).toBeGreaterThan(0)
       // Something to read, too.
       expect(done.tracks.some((t) => t.kind === 'text' && t.clips.length)).toBe(true)
+      store.getState().undo()
+      expect(heard(store.getState().project!)).toEqual([])
     },
   )
 })

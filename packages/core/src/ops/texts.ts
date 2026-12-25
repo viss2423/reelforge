@@ -16,6 +16,7 @@ import { bringInside } from './inside.ts'
 import { reelLength } from './music.ts'
 import { AUTO_TEXT_PREFIX, inheritLook, isGenerated, origin, reoriginate } from './origin.ts'
 import { mainTrackLayout, minClipDuration, pruneEmptyTracks } from './project.ts'
+import { holdSounds } from '../reel/sounds.ts'
 import { sliceInPlace } from './slice.ts'
 
 import {
@@ -245,7 +246,9 @@ export function keepToPicture(
   edit: () => void,
 ): void {
   const before = reelLength(p)
+  const sounds = holdSounds(p)
   edit()
+  sounds(p)
   if (reelLength(p) !== before) {
     fitMusicToPicture(p, assets)
     bringInside(p, before, assets)
@@ -265,6 +268,7 @@ export function followPicture(
   prev: Project,
   assets: Readonly<Record<string, Asset>>,
 ): void {
+  if (p.tracks !== prev.tracks) holdSounds(prev)(p)
   const before = reelLength(prev)
   const after = reelLength(p)
   if (before <= 0 || after <= 0 || before === after) return

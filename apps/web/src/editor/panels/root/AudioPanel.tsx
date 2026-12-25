@@ -7,6 +7,7 @@
 import {
   insertAudioClip,
   minClipDuration,
+  isSoundKit,
   musicClips,
   OpError,
   reelLength,
@@ -118,7 +119,7 @@ function MineTab() {
   }, [state])
 
   const music = Object.values(assets)
-    .filter((a) => a.kind === 'audio' && isAssetPlaceable(a))
+    .filter((a) => a.kind === 'audio' && !isSoundKit(a) && isAssetPlaceable(a))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
   const upload = async (files: File[]) => {

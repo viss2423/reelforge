@@ -150,6 +150,25 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
   })
 
+  it('keeps the title of a quick reel off the heads in the pictures', () => {
+    const at = (y: number): number => {
+      const images = photos(8).map((a) => ({
+        ...a,
+        width: 1080,
+        height: 1920,
+        read: { ...a.read!, subject: { x: 0.2, y, w: 0.6, h: 0.3 } },
+      }))
+      const { p } = make(id, 8, 5, { title: 'and then cake', images })
+      return texts(p)[0]!.transform.y.value
+    }
+    // Somebody in the opening picture, high up and further down.
+    expect(at(0.05)).not.toBe(at(0.42))
+    for (const y of [0.05, 0.42]) {
+      expect(at(y)).toBeGreaterThan(300)
+      expect(at(y)).toBeLessThan(1500)
+    }
+  })
+
   it('never leaves a reel with bare cuts, whatever its length and song', () => {
     for (const n of [5, 8, 15])
       for (const seconds of [5, 10, 15, 30])
