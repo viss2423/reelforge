@@ -238,6 +238,11 @@ export class EventSocket {
     if (set) for (const l of set) l(event)
   }
 
+  /** A word to the host, if it can be reached right now. */
+  say(message: { type: string } & Record<string, string>): void {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message))
+  }
+
   private scheduleReconnect(): void {
     if (!this.running || this.opts.doc?.visibilityState === 'hidden') return
     clearTimeout(this.reconnectTimer)

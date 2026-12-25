@@ -1,0 +1,229 @@
+/**
+ * "Your reel is ready" on the phone, with the app closed. One subscription per paired device,
+ * gone with the device or when the push service says so. A device that shows the reel at that
+ * moment is not told what it can see: it is asked first, over its open socket, and a page that
+ * sleeps does not answer.
+ */
+import { createHash } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import type { ServerEvent } from '@reelforge/core'
+import type { SqliteStore } from '../db/store.ts'
+import type { AppLogger } from '../logger.ts'
+import { createPushKeys, encrypt, Vapid, type PushKeys, type PushTarget } from './webpush.ts'
+
+const SETTING = 'push.subscriptions'
+/** Kept by the push service for a phone that is off. */
+const TTL_S = 24 * 3600
+const TIMEOUT_MS = 15_000
+const RETRY_MS = [5_000, 30_000, 120_000, 600_000]
+const TOLD_MAX = 200
+
+export interface Subscription extends PushTarget {
+  /** Where the device has the app: a host has several addresses. */
+  origin: string
+}
+
+export type PushKind = 'reel-ready' | 'reel-failed' | 'export-ready' | 'export-failed' | 'test'
+
+const TITLE: Record<PushKind, string> = {
+  'reel-ready': 'Your reel is ready',
+  'reel-failed': 'Your reel was not finished',
+  'export-ready': 'Your video is ready',
+  'export-failed': 'The export failed',
+  test: 'Notifications are on',
+}
+
+/** The push services of the browsers; the host sends to nobody else. */
+const SERVICES = [
+  'push.apple.com',
+  'googleapis.com',
+  'google.com',
+  'push.services.mozilla.com',
+  'notify.windows.com',
+]
+
+export const isPushService = (endpoint: string): boolean => {
+  let u: URL
+  try {
+    u = new URL(endpoint)
+  } catch {
+    return false
+  }
+  return (
+    u.protocol === 'https:' &&
+    u.port === '' &&
+    !u.username &&
+    SERVICES.some((s) => u.hostname.endsWith(`.${s}`))
+  )
+}
+
+export interface PushOptions {
+  /** Folder of the key pair. */
+  dir: string
+  store: Pick<SqliteStore, 'getSetting' | 'setSetting' | 'getProject'>
+  log: AppLogger
+  /** `sub` of the signature: an address or a page, which Apple insists on. */
+  contact?: string
+  allowed?: (endpoint: string) => boolean
+  fetch?: typeof fetch
+  retryMs?: readonly number[]
+}
+
+/** The host's key pair, made once: a new one would silence every subscription. */
+export const pushKeys = async (dir: string): Promise<PushKeys> => {
+  const file = path.join(dir, 'vapid.json')
+  try {
+    return JSON.parse(await readFile(file, 'utf8')) as PushKeys
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  const keys = createPushKeys()
+  await mkdir(dir, { recursive: true })
+  await writeFile(`${file}.tmp`, JSON.stringify(keys), { mode: 0o600 })
+  await chmod(`${file}.tmp`, 0o600)
+  await rename(`${file}.tmp`, file)
+  return keys
+}
+
+export class PushService {
+  readonly #o: PushOptions
+  readonly #vapid: Vapid
+  readonly #retryMs: readonly number[]
+  readonly #timers = new Set<NodeJS.Timeout>()
+  readonly #stop = new AbortController()
+  readonly #told = new Set<string>()
+  /** Is the device showing this reel right now? (Set by the event socket.) */
+  watching: (deviceId: string, projectId: string) => Promise<boolean> = () => Promise.resolve(false)
+
+  constructor(o: PushOptions, keys: PushKeys) {
+    this.#o = o
+    this.#vapid = new Vapid(keys, o.contact ?? 'https://example.com')
+    this.#retryMs = o.retryMs ?? RETRY_MS
+  }
+
+  static async open(o: PushOptions): Promise<PushService> {
+    return new PushService(o, await pushKeys(o.dir))
+  }
+
+  get publicKey(): string {
+    return this.#vapid.publicKey
+  }
+
+  has(deviceId: string): boolean {
+    return deviceId in this.#all()
+  }
+
+  #all(): Record<string, Subscription> {
+    return this.#o.store.getSetting<Record<string, Subscription>>(SETTING) ?? {}
+  }
+
+  /** False: not the address of a push service. */
+  subscribe(deviceId: string, s: Subscription): boolean {
+    if (!(this.#o.allowed ?? isPushService)(s.endpoint)) return false
+    // Paired again, the same browser comes back as another device.
+    const others = Object.entries(this.#all()).filter(([, o]) => o.endpoint !== s.endpoint)
+    this.#o.store.setSetting(SETTING, { ...Object.fromEntries(others), [deviceId]: s })
+    return true
+  }
+
+  unsubscribe(deviceId: string): void {
+    const { [deviceId]: gone, ...rest } = this.#all()
+    if (gone) this.#o.store.setSetting(SETTING, rest)
+  }
+
+  /** Exports, from the queue's own events. */
+  onEvent(event: ServerEvent): void {
+    if (event.type !== 'job' || event.job.kind !== 'export') return
+    const { id, status, projectId } = event.job
+    if (!projectId || (status !== 'done' && status !== 'failed') || this.#told.has(id)) return
+    this.#told.add(id)
+    if (this.#told.size > TOLD_MAX) this.#told.delete(this.#told.values().next().value!)
+    void this.notify(status === 'done' ? 'export-ready' : 'export-failed', projectId)
+  }
+
+  /** Tells every device that is not looking at the reel. */
+  async notify(kind: PushKind, projectId: string): Promise<void> {
+    const name = this.#o.store.getProject(projectId)?.name
+    if (name === undefined) return
+    await Promise.all(
+      Object.keys(this.#all()).map(async (id) => {
+        if (await this.watching(id, projectId).catch(() => false)) return
+        await this.#send(id, kind, { name, projectId })
+      }),
+    )
+  }
+
+  async test(deviceId: string): Promise<boolean> {
+    return this.#send(deviceId, 'test')
+  }
+
+  async #send(
+    deviceId: string,
+    kind: PushKind,
+    reel?: { name: string; projectId: string },
+    tried = 0,
+  ): Promise<boolean> {
+    const to = this.#all()[deviceId]
+    if (!to || this.#stop.signal.aborted) return false
+    const tag = reel?.projectId ?? kind
+    // Safari 18.4 and later show this without the service worker; others hand it to ours.
+    const message = {
+      web_push: 8030,
+      notification: {
+        title: TITLE[kind],
+        ...(reel ? { body: reel.name.slice(0, 200) } : {}),
+        tag,
+        navigate: new URL(
+          reel ? `/p/${encodeURIComponent(reel.projectId)}` : '/settings',
+          to.origin,
+        ).href,
+      },
+    }
+    let status = 0
+    try {
+      const res = await (this.#o.fetch ?? fetch)(to.endpoint, {
+        method: 'POST',
+        headers: {
+          authorization: this.#vapid.header(to.endpoint),
+          'content-encoding': 'aes128gcm',
+          'content-type': 'application/octet-stream',
+          ttl: String(TTL_S),
+          urgency: 'high',
+          // A newer one about the same reel replaces one that was not delivered yet.
+          topic: createHash('sha256').update(tag).digest('base64url').slice(0, 32),
+        },
+        body: new Uint8Array(encrypt(Buffer.from(JSON.stringify(message)), to)),
+        redirect: 'error',
+        signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+      })
+      status = res.status
+      await res.body?.cancel()
+    } catch (err) {
+      if (this.#stop.signal.aborted) return false
+      this.#o.log.debug({ err }, 'push service not reached')
+    }
+    if (status >= 200 && status < 300) return true
+    if (status === 404 || status === 410) {
+      // Only if the device has not subscribed anew meanwhile.
+      if (this.#all()[deviceId]?.endpoint === to.endpoint) this.unsubscribe(deviceId)
+      return false
+    }
+    const wait = this.#retryMs[tried]
+    if ((status === 0 || status === 429 || status >= 500) && wait !== undefined) {
+      const timer = setTimeout(() => {
+        this.#timers.delete(timer)
+        void this.#send(deviceId, kind, reel, tried + 1)
+      }, wait)
+      timer.unref()
+      this.#timers.add(timer)
+    } else this.#o.log.warn({ status, kind }, 'notification not accepted')
+    return false
+  }
+
+  stop(): void {
+    this.#stop.abort()
+    for (const t of this.#timers) clearTimeout(t)
+    this.#timers.clear()
+  }
+}

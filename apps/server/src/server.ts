@@ -4,6 +4,7 @@
  * `close()` shuts everything down in order; `index.ts` adds signals and the banner.
  */
 import type { AddressInfo } from 'node:net'
+import path from 'node:path'
 import type { Server as HttpsServer } from 'node:https'
 import type { FastifyInstance } from 'fastify'
 import { sharedBatchLlm, sharedLlm, shutdownLlms } from './ai/llm/index.ts'
@@ -17,6 +18,7 @@ import { EventBus } from './jobs/events.ts'
 import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
+import { isPushService, PushService } from './push/service.ts'
 import { ReelMaker, reelJob } from './reels/maker.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
@@ -195,6 +197,23 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     const recovered = queue.recover()
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
+    const { testPushOrigin } = config
+    // Reels are made without them too.
+    const push = await PushService.open({
+      dir: path.join(paths.root, 'push'),
+      store,
+      log,
+      ...(testPushOrigin
+        ? { allowed: (e) => e.startsWith(`${testPushOrigin}/`) || isPushService(e) }
+        : {}),
+    }).catch((err: unknown) => void log.warn({ err }, 'notifications unavailable'))
+    if (push) {
+      cleanup.push(() => push.stop())
+      bus.subscribe((e) => push.onEvent(e))
+      reels.onDone((s) => {
+        void push.notify(s.state === 'ready' ? 'reel-ready' : 'reel-failed', s.projectId)
+      })
+    }
     reels.start()
     queue.start()
     // Reels do without the effects when they cannot be stored.
@@ -346,6 +365,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       packs,
       trends,
       reels,
+      ...(push ? { push } : {}),
       log,
       urls,
       tailscale: () => detectTailscale(),
