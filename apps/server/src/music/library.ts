@@ -843,7 +843,7 @@ export class MusicLibrary {
     return existsSync(file) ? file : undefined
   }
 
-  /** Takes some seconds: made ahead of the reel that uses the song. */
+  /** Takes some seconds: made while the song is listened to, else once it is in a reel. */
   makeLight(id: string, asked?: AbortSignal): Promise<string> {
     return this.#once('light', id, asked, async (signal) => {
       const made = this.light(id)
@@ -853,7 +853,6 @@ export class MusicLibrary {
         ffmpeg: this.#opts.ffmpeg,
         input: await this.ensureAudio(id, signal),
         output,
-        lowPriority: true,
         ...(signal ? { signal } : {}),
       })
       return output
@@ -884,7 +883,9 @@ export class MusicLibrary {
           ffmpeg: this.#opts.ffmpeg,
           file,
           model,
+          // Nobody waits for it: as little work as possible, not as fast as possible.
           concurrency: 1,
+          threads: 1,
           tap: (s) => env.push(s),
           ...(signal ? { signal } : {}),
         })
@@ -939,7 +940,7 @@ export class MusicLibrary {
    */
   async preview(id: string, asked?: AbortSignal): Promise<string> {
     await this.#load()
-    return this.#once('pv', id, asked, async (signal) => {
+    const file = await this.#once('pv', id, asked, async (signal) => {
       const out = path.join(this.#trackDir(id), 'preview.m4a')
       if (existsSync(out)) return out
       if (!this.isCached(id) && !this.#inflight.has(`dl:${id}`)) {
@@ -953,6 +954,8 @@ export class MusicLibrary {
         : await this.#loudest(file, PREVIEW_LENGTH, signal)
       return this.#cut(['-ss', String(start / 1e6)], file, out, signal)
     })
+    this.#follow(id)
+    return file
   }
 
   /** Ten seconds of `file` as AAC, faded at both ends. */
@@ -974,7 +977,7 @@ export class MusicLibrary {
   async #sample(id: string, signal: AbortSignal): Promise<string | undefined> {
     const dir = path.join(this.dir, 'samples')
     const out = path.join(dir, `${path.basename(this.#trackDir(id))}.m4a`)
-    if (existsSync(out)) return this.#follow(id, out)
+    if (existsSync(out)) return out
     const track = this.#known.get(id)
     if (!track) return undefined
     const raw = `${out}.part`
@@ -997,7 +1000,7 @@ export class MusicLibrary {
         return undefined
       }
       void this.#tidySamples(dir)
-      return this.#follow(id, out)
+      return out
     } catch (err) {
       signal.throwIfAborted()
       this.#opts.log?.info({ err, track: id }, 'no quick sample of this song')
@@ -1026,14 +1029,23 @@ export class MusicLibrary {
     return Buffer.from(await res.arrayBuffer())
   }
 
-  /** Fetches and analyses the song that was listened to last: it may be added next. */
-  #follow(id: string, sample: string): string {
-    this.#following?.abort(new DOMException('another song is listened to', 'AbortError'))
-    this.#following = new AbortController()
-    void this.analyze(id, this.#following.signal).catch((err: unknown) =>
-      this.#opts.log?.info({ err, track: id }, 'song not fetched ahead'),
-    )
-    return sample
+  /**
+   * Makes the song that was listened to last ready to be added: fetched, analysed, and with its
+   * light version.
+   */
+  #follow(id: string): void {
+    this.unfollow()
+    const { signal } = (this.#following = new AbortController())
+    void this.analyze(id, signal)
+      .then(() => this.makeLight(id, signal))
+      .catch((err: unknown) => {
+        if (!signal.aborted) this.#opts.log?.info({ err, track: id }, 'song not made ready')
+      })
+  }
+
+  /** The song listened to is added, or another one is listened to. */
+  unfollow(): void {
+    this.#following?.abort(new DOMException('no longer listened to', 'AbortError'))
   }
 
   async #tidySamples(dir: string): Promise<void> {

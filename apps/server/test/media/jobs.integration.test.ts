@@ -278,6 +278,8 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
   it('makes a light version of a song that is in step with the original', async () => {
     const asset = await ingest('song.mp3', 'audio/mpeg')
     expect(asset).toMatchObject({ kind: 'audio', proxy: 'ready' })
+    // Not in the queue of the videos, which are made one after the other and take minutes.
+    expect(store.listJobs().filter((j) => j.assetId === asset.id && j.kind === 'proxy')).toEqual([])
     const files = (['original', 'proxy'] as const).map((v) => assetFile(paths, asset, v))
     const clicks = await Promise.all(
       files.map(async (file) => {

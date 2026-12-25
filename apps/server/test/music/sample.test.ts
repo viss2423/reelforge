@@ -1,7 +1,7 @@
 /** Songs the host does not have yet: a sample at once, and work shared by all who ask. */
 import { readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MusicLibrary } from '../../src/music/index.ts'
 import { measureSound } from '../../src/music/quality.ts'
 import { ffmpeg, FFMPEG_BIN, makeTempDir, NO_FFMPEG } from '../ai/helpers.ts'
@@ -9,7 +9,11 @@ import { FakeSource, sourceTrack } from './helpers.ts'
 
 describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
   const tmp = makeTempDir('rf-sample-')
-  afterAll(() => tmp.cleanup())
+  const used: MusicLibrary[] = []
+  afterAll(() => {
+    for (const lib of used) lib.unfollow()
+    tmp.cleanup()
+  })
   const songs = new Map<string, Buffer>()
   beforeAll(() => {
     const make = (name: string, codec: string[]) => {
@@ -76,6 +80,7 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
         ),
       ],
     })
+    used.push(lib)
     await lib.search({ terms: 'x', tags: [], limit: 5 })
     return lib
   }
@@ -94,6 +99,25 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
     await expect.poll(() => lib.isCached(`fake:${f}`), { timeout: 10_000 }).toBe(true)
     await lib.analyze(`fake:${f}`)
     expect(s.asked.filter((a) => a.endsWith('all'))).toHaveLength(1)
+    // And its light version for the phone: it may be added next.
+    await expect.poll(() => lib.light(`fake:${f}`), { timeout: 20_000 }).toBeDefined()
+  })
+
+  it('makes a light version only of the song listened to last', async () => {
+    const s = server()
+    s.open()
+    const lib = await library(s, 'last')
+    await lib.analyze('fake:song.mp3')
+    await lib.analyze('fake:song.ogg')
+    const made = new Map<string, AbortSignal>()
+    vi.spyOn(lib, 'makeLight').mockImplementation(
+      (id, signal) => new Promise(() => void made.set(id, signal!)),
+    )
+    await lib.preview('fake:song.mp3')
+    await expect.poll(() => [...made.keys()]).toEqual(['fake:song.mp3'])
+    await lib.preview('fake:song.ogg')
+    await expect.poll(() => made.size).toBe(2)
+    expect([...made.values()].map((x) => x.aborted)).toEqual([true, false])
   })
 
   it('fetches the whole song when its server sends no pieces', async () => {
