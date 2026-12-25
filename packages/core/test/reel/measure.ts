@@ -51,6 +51,8 @@ export interface ReelMeasure {
   techniques: string[]
   /** Time the last picture is up. */
   ending: Us
+  /** Time at the end in which one picture fills all of the canvas. */
+  full: Us
   /** What is where, at forty moments of the reel. */
   prints: string[]
 }
@@ -106,7 +108,7 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
   const widths = new Map<string, Us>()
   const prints: string[] = []
   let [narrowest, idle, last, layers, videos, printed] = [1, 0, 0, 0, 0, -1]
-  let [empty, bare, none, emptiest] = [0, 0, 0, '']
+  let [empty, bare, none, emptiest, full] = [0, 0, 0, '', 0]
   let before: { ids: string; at: Map<string, Drawn> } | undefined
   const top = new Int16Array(COLS * ROWS)
   for (let f = 0; f * STEP < length - 1000; f++) {
@@ -143,6 +145,9 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
       }
     })
     for (const i of top) if (i >= 0) cells[i]!++
+    const one = now[top[0]!]?.key
+    full =
+      one && top.every((i) => now[i]?.key === one) && cells.includes(top.length) ? full + STEP : 0
     const ground = top.filter((i) => i < 0).length / top.length
     bare = ground > 0.345 ? bare + STEP : 0
     if (ground > 0.98) none += STEP
@@ -247,6 +252,7 @@ export function measureReel(p: Project, assets: Readonly<Record<string, Asset>>)
       ...new Set([...over.map((c) => c.name?.replace('Auto edit · ', '') ?? 'layer'), ...moves]),
     ].toSorted(),
     ending: length - (main.at(-1)?.start ?? 0),
+    full: Math.round(full),
     prints,
   }
 }

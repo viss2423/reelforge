@@ -113,7 +113,8 @@ export function titleOf(
     if (last === 'sunset' && first) return `${NAMES[first]!} until sunset`
     if (first) return `${NAMES[first]!}, then ${NAMES[last]!}`
   }
-  const closing = late.find(([, where]) => where.length === 1)?.[0]
+  // What it ends on has to be at the end: with more after it the title is not true of the reel.
+  const closing = late.find(([, where]) => where.length === 1 && where[0] === n - 1)?.[0]
   if (closing === 'coffee' && at.get('coffee')![0] === n - 1) return 'coffee last'
   if (closing) return `and then ${NAMES[closing]!}`
   return undefined

@@ -7,6 +7,11 @@
  *          of it. They come in one after the other over the page before, then the page stands
  *   roll   one long strip of all of them; the camera steps along it and stops at some
  *   pile   whole prints that land on each other, on a colour of their own
+ *   held   one photo has the canvas while others land on it, quick, quick, quick; the last of them
+ *          takes the canvas on the beat and is what the next ones land on
+ *   split  the canvas is two halves that change by turns; then they slide apart, and what stood
+ *          behind them has it all
+ *   relay  each one slides in whole over the one before, which has the canvas behind it
  *
  * The rhythm is that of groups and not of a metronome: quick, quick, quick, stop. The first
  * picture and the last have the canvas to themselves, the last one the longest.
@@ -18,7 +23,7 @@ import { clone } from '../ops/errors.ts'
 import { LOSS } from '../ops/framing.ts'
 import type { MusicGrid } from '../ops/rhythm.ts'
 import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
-import type { MediaClip, Us } from '../schema.ts'
+import type { MediaClip, Project, Us } from '../schema.ts'
 import type { ConceptId } from './concept.ts'
 import { clamp, H, layOnTop, poseAt, RUNS, setPoses, W, wholeFrame, type Pose } from './layers.ts'
 import {
@@ -48,7 +53,7 @@ import {
 
 const SEC = 1_000_000
 
-export const QUICK_FORMS = ['pages', 'roll', 'pile'] as const
+export const QUICK_FORMS = ['pages', 'roll', 'pile', 'held', 'split', 'relay'] as const
 export type QuickForm = (typeof QUICK_FORMS)[number]
 
 export interface QuickItem {
@@ -61,7 +66,7 @@ export interface Scene {
   /** Its shots: `n` of them from `at` on. */
   at: number
   n: number
-  kind: 'solo' | 'page' | 'roll' | 'pile'
+  kind: 'solo' | 'page' | 'roll' | 'pile' | 'held' | 'split' | 'relay'
   /** One for each shot, in the order of the shots. */
   cells: Cell[]
 }
@@ -80,19 +85,19 @@ export const QUICK_MOST: Us = 1.3 * SEC
 const CALM: Us = 0.42 * SEC
 /** A video that is there for less than this is a flicker. */
 const FILM: Us = 0.5 * SEC
-/** What a picture should be there for. */
-const SEEN_FOR: Us = 0.62 * SEC
-
-/** What each idea runs in, the most fitting first; `chance` between those that suit. */
+/** What each idea runs in; one take after the other uses the next that suits. */
 const FORM_FOR: Readonly<Record<ConceptId, readonly QuickForm[]>> = {
-  chapters: ['roll', 'pages'],
-  daylight: ['roll', 'pages'],
+  chapters: ['roll', 'split', 'relay', 'pages'],
+  daylight: ['relay', 'split', 'roll'],
   colours: ['pile'],
-  closer: ['pile', 'pages'],
-  match: ['roll', 'pile'],
-  pulse: ['pages', 'pile'],
-  collage: ['pile', 'roll'],
+  closer: ['held', 'split'],
+  match: ['relay', 'split', 'held'],
+  pulse: ['split', 'held', 'pages'],
+  collage: ['pile', 'held'],
 }
+
+/** From the one with the least to draw at once. */
+const LIGHT: readonly QuickForm[] = ['relay', 'pile', 'split', 'held', 'roll', 'pages']
 
 const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean => {
   const videos = items.filter((i) => i.moving).length
@@ -105,20 +110,29 @@ const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean 
       return !videos && items.length >= 5 && each >= 0.34 * SEC
     case 'pile':
       return items.length >= 5
+    case 'held':
+      return items.length - videos >= 6 && each >= 0.22 * SEC
+    case 'split':
+      // A half is as wide as a landscape photo needs it; an upright one would lose its ends.
+      return (
+        items.length - videos >= 6 &&
+        each >= 0.22 * SEC &&
+        items.every((i) => i.moving || i.aspect >= 1.2)
+      )
+    case 'relay':
+      return each >= 0.42 * SEC
   }
 }
 
 /* ------------------------------------------------------------------ which pictures go together */
 
-/** The ways to put this many on one page, as pictures per row from the top. No more than four: a
+/** The ways to put this many on one page, as pictures per row from the top. No more than three: a
  * phone draws each of them. */
 const PATTERNS: readonly (readonly number[])[] = [
   [1, 1],
   [1, 2],
   [2, 1],
   [1, 1, 1],
-  [2, 2],
-  [1, 2, 1],
 ]
 
 /** The page these pictures make, whichever of them stands where. */
@@ -293,6 +307,29 @@ const within = (
 ): Us[] => {
   if (n === 1) return [from]
   const long = to - from
+  if (kind === 'held' || kind === 'split') {
+    // Quick ones on parts of a beat, and a stop on the last.
+    const unit = [1, 0.5, 0.25]
+      .map((k) => k * beat)
+      .find((u) => u >= 85_000 && Math.floor(long / (n + 0.9) / u) * u >= 130_000)
+    if (!unit) {
+      // Too many for one step each: long and short ones, still on parts of a beat.
+      const even = long / (n + 1.4)
+      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.45 * u)
+      return Array.from(
+        { length: n },
+        (_, i) => from + (part ? Math.round((i * even) / part) * part : i * even),
+      )
+    }
+    const step = Math.floor(long / (n + 0.9) / unit) * unit
+    // What is over after a stop of two goes to the ones before it, the later first.
+    const more = Math.max(0, Math.floor((long - (n + 1.4) * step) / unit))
+    const some = Math.min(n - 1, more)
+    return Array.from(
+      { length: n },
+      (_, i) => from + i * step + Math.max(0, i - (n - 1 - some)) * unit,
+    )
+  }
   if (kind === 'pile') {
     // Prints land on beats, or on parts of one, and what is over goes to the later ones: quick
     // ones first, then longer looks, and none that eats the time of the others.
@@ -335,8 +372,14 @@ export function planQuick(
   const rng = seededRng(hashSeed(`${o.seed}|quick`))
   const fit = QUICK_FORMS.filter((f) => suits(f, items, each))
   const liked = o.idea ? FORM_FOR[o.idea].filter((f) => fit.includes(f)) : fit
-  const may = liked.length ? liked : fit.length ? fit : (['pages'] as const)
-  const form = may[o.idea ? (rng.next() < 0.62 ? 0 : may.length - 1) : rng.int(may.length)]!
+  // An idea that has fewer forms left for so many pictures takes others besides, so that the next
+  // take is another reel; colours are told on colours.
+  const more =
+    o.idea === 'colours' ? [] : LIGHT.filter((f) => fit.includes(f) && !liked.includes(f))
+  const all = [...liked, ...more.slice(0, Math.max(0, 3 - liked.length))]
+  const may = all.length ? all : fit.length ? fit : (['pages'] as const)
+  // Two takes with one idea still run in different forms.
+  const form = may[(hashSeed(o.idea ?? 'quick') + o.seed) % may.length]!
   const alone = (i: number): Scene => ({
     at: i,
     n: 1,
@@ -350,13 +393,18 @@ export function planQuick(
   const strip = form === 'roll' ? rollOf(items, 0, to) : []
   const head: Scene =
     strip[0] ??
-    (form === 'pile' && !items[0]!.moving && !items[1]!.moving
-      ? { at: 0, n: 1, kind: 'pile', cells: [] }
+    ((form === 'pile' || form === 'held' || form === 'split') &&
+    !items[0]!.moving &&
+    !items[1]!.moving
+      ? { at: 0, n: 1, kind: form, cells: [] }
       : alone(0))
   const middle = ((): Scene[] => {
     if (form === 'roll') return strip.slice(1)
-    if (form === 'pile') {
-      const per = clamp(Math.round((2.1 * SEC) / each), 3, 6)
+    if (form === 'pile' || form === 'held' || form === 'split' || form === 'relay') {
+      const per =
+        form === 'held' || form === 'split'
+          ? clamp(Math.round((1.7 * SEC) / each), 3, 6)
+          : clamp(Math.round((2.1 * SEC) / each), form === 'relay' ? 2 : 3, 6)
       const out: Scene[] = []
       // A video has the canvas to itself; between them the prints go in groups.
       for (let a = from; a < to;) {
@@ -367,7 +415,12 @@ export function planQuick(
         let b = a
         while (b < to && !items[b]!.moving) b++
         // One print by itself would lie on bare ground; on a video it is fine.
-        if (b - a === 1 && !items[a - 1]?.moving && !(a === from && head.kind === 'pile')) {
+        if (
+          form === 'pile' &&
+          b - a === 1 &&
+          !items[a - 1]?.moving &&
+          !(a === from && head.kind === 'pile')
+        ) {
           out.push(alone(a++))
           continue
         }
@@ -375,7 +428,7 @@ export function planQuick(
         for (let k = 0; k < many; k++) {
           const at = a + Math.round((k * (b - a)) / many)
           const n = a + Math.round(((k + 1) * (b - a)) / many) - at
-          out.push({ at, n, kind: 'pile', cells: [] })
+          out.push({ at, n, kind: form, cells: [] })
         }
         a = b
       }
@@ -401,10 +454,12 @@ export function planQuick(
       ? clamp((0.36 * SEC) / each, 1, 1.7)
       : s.kind === 'roll'
         ? s.n
-        : s.kind === 'pile'
-          ? // The last one before a video has no time after its own.
-            s.n + 0.8
-          : 0.55 + 0.62 * s.n
+        : s.kind === 'held' || s.kind === 'split'
+          ? s.n + 1.6
+          : s.kind === 'pile'
+            ? // The last one before a video has no time after its own.
+              s.n + 0.8
+            : 0.55 + 0.62 * s.n
   // It comes in, and with a beat it takes the canvas; with many of them in a few seconds it does
   // not eat the time of the others.
   const held = clamp(
@@ -428,7 +483,10 @@ export function planQuick(
   const need = rest.map((s, k) => {
     if (!items[s.at + s.n - 1]!.moving) return 0
     // It goes on under the prints that land on it.
-    return (rest[k + 1]?.kind === 'pile' ? 0.7 * FILM : FILM) + 0.1 * SEC * (s.n - 1)
+    return (
+      (['pile', 'held', 'split', 'relay'].includes(rest[k + 1]?.kind ?? '') ? 0.7 * FILM : FILM) +
+      0.1 * SEC * (s.n - 1)
+    )
   })
   const taken = need.reduce((a, b) => a + b, 0)
   // But never at the cost of a photo that is only a flash.
@@ -476,11 +534,20 @@ const put = (c: MediaClip, s: Shot, r: Rect, ground: string): void => {
  * A photo that lies on the canvas takes all of it, in the layer it is in: nothing more to draw. One
  * that is not all of its picture there needs a second layer.
  */
-const takeAll = (st: Stage, s: Shot, c: MediaClip, there: Pose, go: Us, end: Us, name: string) => {
+const takeAll = (
+  st: Stage,
+  s: Shot,
+  c: MediaClip,
+  there: Pose,
+  go: Us,
+  end: Us,
+  name: string,
+): MediaClip => {
   if (Object.values(c.crop).some((x) => x > 0.004)) {
-    growFull(st.p, s, there, go, end, st.run, name)
+    const own = growFull(st.p, s, there, go, end, st.run, name)
+    // Until that is the whole canvas.
     c.duration = Math.min(c.duration, go + 300_000 - c.start)
-    return
+    return own
   }
   const at = go - c.start
   const stood = poseAt(c, at)
@@ -509,11 +576,15 @@ const takeAll = (st: Stage, s: Shot, c: MediaClip, there: Pose, go: Us, end: Us,
       { t: at, value: turn.value, easing: 'linear' },
       { t: at + takes, value: 0, easing: 'easeOut' },
     ]
+  return c
 }
 
+/** Layers that have taken the whole canvas and have nothing on them any more. */
+const whole = new WeakSet<MediaClip>()
+
 /** The layers of a page or a pile that are up when `at` comes. */
-const standing = (st: Stage, at: Us): MediaClip[] =>
-  st.p.tracks.flatMap((t) =>
+const standing = (st: Stage, at: Us): MediaClip[] => {
+  const all = st.p.tracks.flatMap((t) =>
     t.kind === 'overlay'
       ? t.clips.filter(
           (c): c is MediaClip =>
@@ -523,6 +594,10 @@ const standing = (st: Stage, at: Us): MediaClip[] =>
         )
       : [],
   )
+  // One that has the canvas hides the rest: they need not go on.
+  const full = all.find((c) => whole.has(c))
+  return full ? [full] : all
+}
 
 /** The last word: on the beat the last picture takes the whole canvas from where it stands. */
 const endOn = (
@@ -541,7 +616,7 @@ const endOn = (
 }
 
 /** One picture with the canvas to itself: whole, and it settles. */
-const solo = (st: Stage, s: Shot, last: boolean, ground: string): void => {
+const solo = (st: Stage, s: Shot, last: boolean, ground: string, onPage = true): void => {
   if (s.moving) return
   const c = s.clip
   c.motionOrigin = clone(st.run.origin)
@@ -553,7 +628,7 @@ const solo = (st: Stage, s: Shot, last: boolean, ground: string): void => {
   if (!fills) {
     c.backdrop = ground
     // On top of the page before it, like one more print: no bare canvas around it.
-    const under = standing(st, s.e.start)
+    const under = onPage ? standing(st, s.e.start) : []
     if (under.length) {
       for (const u of under) u.duration = s.e.end - u.start
       const own = layerFrom(st, s, RUNS.page, s.e.end)
@@ -908,7 +983,7 @@ const TURNS = [-2, 2.5, 1.5, -3, 2, -1.5] as const
 const spotOf = (s: Shot, i: number): Rect => {
   const own = s.w / s.h
   // A very wide one loses a little at its sides and is higher for it.
-  const a = own > 1.49 ? Math.max(1.49, own * (1 - LOSS)) : Math.max(own, W / H)
+  const a = own > 1.53 ? Math.max(1.5, own * (1 - LOSS)) : Math.max(own, W / H)
   // Two narrow ones lie further over each other: larger, or too much around them is bare.
   const w = Math.min(1016, Math.sqrt((a < 0.66 ? 0.46 : PRINT) * W * H * a))
   const h = w / a
@@ -918,6 +993,242 @@ const spotOf = (s: Shot, i: number): Rect => {
   return { x: w > 940 ? (W - w) / 2 : x, y, w, h }
 }
 
+/** A video before this shot goes on under what lands on it, for a while. */
+const filmUnder = (st: Stage, s: Shot, to: Us): MediaClip | undefined => {
+  const film = st.shots[st.shots.indexOf(s) - 1]
+  if (!film?.moving || film.fixed) return undefined
+  const from = s.e.start
+  const c = st.layer(film, RUNS.under, from, Math.min(to, from + 1.6 * SEC))
+  c.fit = film.clip.fit
+  c.crop = clone(film.clip.crop)
+  setPoses(c, [{ t: 0, pose: poseAt(film.clip, film.clip.duration) }])
+  return c
+}
+
+/** A close look that goes along all of it while others land on it. */
+const goAlong = (c: MediaClip, s: Shot): void => {
+  const room = Math.max(0, s.w - W) / 2
+  const half = Math.min(room, (0.5 * 620 * c.duration) / SEC)
+  const side = s.fx >= 0.5 ? 1 : -1
+  const mid = clamp(-(s.fx - 0.5) * s.w, half - room, room - half)
+  const at = (d: number): Pose => ({ x: W / 2 + mid + side * d, y: H / 2, s: 1.02 })
+  setPoses(c, [
+    { t: 0, pose: at(half) },
+    { t: c.duration, pose: at(-half) },
+  ])
+}
+
+/** One photo holds the canvas and the others land on it; those of `stars` take it over. */
+const heldOn = (st: Stage, shots: readonly Shot[], stars: ReadonlySet<Shot>): void => {
+  const end = shots.at(-1)!.e.end
+  const first = shots[0]!
+  /** When each of them has the canvas. */
+  const taken = new Map<Shot, Us>()
+  for (const s of shots) {
+    if (!stars.has(s)) continue
+    const long = s.clip.duration
+    const go = beatFrom(st, s.e.start + clamp(long * 0.4, 0.3 * SEC, 0.8 * SEC))
+    const last = wholeFrame(s.e.end - Math.min(0.3 * SEC, long * 0.45), st.fps)
+    taken.set(s, Math.min(go, last))
+  }
+  let ground = filmUnder(st, first, end)
+  let filmed = ground
+  if (!ground) {
+    // It opens on this one, close, and goes along all of it while the first others land.
+    ground = layerFrom(st, first, RUNS.print, end)
+    layOnTop(st.p, ground)
+    put(first.clip, first, FULL, fieldOf(first))
+    first.clip.motionOrigin = clone(st.run.origin)
+  } else layOnTop(st.p, ground)
+  const opens = filmed ? undefined : ground
+  let k = 0
+  if (opens && lostBy(first) > LOSS) {
+    // All of it lands on its own close-up, the first of the prints.
+    const r = spotOf(first, k++)
+    const from = beatFrom(st, first.e.start + Math.min(0.2 * SEC, first.clip.duration * 0.4))
+    const to = shots[2]?.e.start ?? end
+    const c = st.layer(first, RUNS.print, from, to)
+    c.border = { width: 12, color: '#FBFAF6' }
+    windowOn(c, first, filling(first, r), r)
+    const there = placed(r)
+    setPoses(c, [
+      { t: 0, pose: { ...there, s: there.s * 1.25 } },
+      { t: 120_000, pose: there, easing: 'easeOut' },
+    ])
+    layOnTop(st.p, c)
+  }
+  shots.forEach((s, i) => {
+    if (!i && !filmed) return
+    const star = taken.get(s)
+    // The film is over: what lands next has the canvas.
+    const r = spotOf(s, k++)
+    const next = [...taken].find(([x]) => x.e.start > s.e.start)?.[1]
+    const over = shots[i + 2]?.e.start ?? end
+    const gone = next === undefined ? over : Math.min(over, next + 280_000)
+    const c = layerFrom(st, s, RUNS.print, star === undefined ? wholeFrame(gone, st.fps) : end)
+    c.border = { width: 12, color: '#FBFAF6' }
+    windowOn(c, s, filling(s, r), r)
+    const there = placed(r)
+    setPoses(c, [
+      { t: 0, pose: { ...there, s: there.s * 1.25 } },
+      { t: Math.min(120_000, Math.round(s.clip.duration * 0.5)), pose: there, easing: 'easeOut' },
+    ])
+    layOnTop(st.p, c)
+    put(s.clip, s, r, fieldOf(s))
+    s.clip.motionOrigin = clone(st.run.origin)
+    if (star === undefined) return
+    const full = takeAll(st, s, c, filling(s, r), star, end, RUNS.print)
+    if (ground)
+      ground.duration =
+        Math.min(ground.start + ground.duration, star + 280_000, s.e.end) - ground.start
+    ground = full
+    whole.add(full)
+    filmed = undefined
+    k = 0
+  })
+  if (opens) goAlong(opens, first)
+}
+
+/** Over everything that is there now, and gone from where it was. */
+const raise = (p: Project, c: MediaClip): void => {
+  for (const t of p.tracks) if (t.kind === 'overlay') t.clips = t.clips.filter((o) => o.id !== c.id)
+  layOnTop(p, c)
+}
+
+/** Its place in the upper or the lower half: all of it, or the half full where that costs little. */
+const halfOf = (s: Shot, low: boolean): Rect => {
+  const own = s.w / s.h
+  const fills = W / (H / 2)
+  const h = 1 - Math.min(own, fills) / Math.max(own, fills) <= LOSS ? H / 2 : W / own
+  return { x: 0, y: low ? H / 2 : H / 2 - h, w: W, h: Math.min(h, H / 2) }
+}
+
+/**
+ * Two halves that change by turns, each with a hard cut. The last of a group stands behind them:
+ * they slide apart as far as it is high, so that all of it is seen, and then it takes the canvas.
+ */
+const split = (st: Stage, shots: readonly Shot[], stars: ReadonlySet<Shot>): void => {
+  const end = shots.at(-1)!.e.end
+  const first = shots[0]!
+  let ground = filmUnder(st, first, end)
+  const filmed = !!ground
+  if (!ground) {
+    ground = layerFrom(st, first, RUNS.page, end)
+    put(first.clip, first, FULL, darkOf(first))
+    first.clip.motionOrigin = clone(st.run.origin)
+  }
+  layOnTop(st.p, ground)
+  const opens = filmed ? undefined : ground
+  /** What stands in the upper and in the lower half. */
+  let halves: { c: MediaClip; r: Rect }[] = []
+  let k = 0
+  const lands = (s: Shot, from: Us): void => {
+    const low = k++ % 2 === 1
+    const r = halfOf(s, low)
+    const c = st.layer(s, RUNS.page, from, end)
+    windowOn(c, s, filling(s, r), r)
+    const there = placed(r)
+    setPoses(c, [{ t: 0, pose: there }])
+    layOnTop(st.p, c)
+    const was = halves[low ? 1 : 0]
+    if (was) was.c.duration = from - was.c.start
+    halves[low ? 1 : 0] = { c, r }
+  }
+  if (opens && lostBy(first) > LOSS)
+    lands(first, beatFrom(st, first.e.start + Math.min(0.2 * SEC, first.clip.duration * 0.4)))
+  shots.forEach((s, i) => {
+    if (!i && !filmed) return
+    s.clip.motionOrigin = clone(st.run.origin)
+    if (!stars.has(s)) {
+      const r = halfOf(s, k % 2 === 1)
+      lands(s, s.e.start)
+      put(s.clip, s, r, darkOf(s))
+      return
+    }
+    const long = s.clip.duration
+    const all = wholePose(s)
+    const c = layerFrom(st, s, RUNS.page, end)
+    c.crop = { left: 0, right: 0, top: 0, bottom: 0 }
+    setPoses(c, [{ t: 0, pose: all }])
+    // Under the halves, which go on over it.
+    layOnTop(st.p, c)
+    const apart = Math.min(200_000, wholeFrame(long * 0.32, st.fps))
+    const go = Math.min(
+      beatFrom(st, s.e.start + clamp(long * 0.5, 0.36 * SEC, 0.9 * SEC)),
+      wholeFrame(s.e.end - Math.min(0.28 * SEC, long * 0.4), st.fps),
+    )
+    const gap = (s.h * all.s) / 2
+    halves.forEach(({ c: h, r }, low) => {
+      const at = s.e.start - h.start
+      const there = placed(r)
+      const off = { ...there, y: there.y + (low ? gap : -gap) }
+      h.duration = Math.min(go + 260_000, s.e.end) - h.start
+      setPoses(h, [
+        { t: 0, pose: there },
+        { t: at, pose: there },
+        { t: at + apart, pose: off, easing: 'easeOut' },
+        // It takes the canvas from under them.
+        { t: go - h.start, pose: off },
+        {
+          t: h.duration,
+          pose: { ...there, y: there.y + (low ? H / 2 : -H / 2) },
+          easing: 'easeOut',
+        },
+      ])
+      raise(st.p, h)
+    })
+    put(s.clip, s, FULL, darkOf(s))
+    const full = takeAll(st, s, c, all, go, end, RUNS.page)
+    if (ground)
+      ground.duration = Math.min(ground.start + ground.duration, go + 280_000) - ground.start
+    ground = full
+    whole.add(full)
+    halves = []
+    k = 0
+  })
+  if (opens) goAlong(opens, first)
+}
+
+/** Each slides in whole over the one before; now and then one takes the canvas. */
+const relay = (st: Stage, shots: readonly Shot[]): void => {
+  shots.forEach((s, i) => {
+    const { start, end } = s.e
+    const c = s.clip
+    c.motionOrigin = clone(st.run.origin)
+    if (lostBy(s) <= LOSS) {
+      setPoses(c, [
+        { t: 0, pose: { x: W / 2, y: H / 2, s: 1.12 } },
+        { t: c.duration, pose: { x: W / 2, y: H / 2, s: 1 }, easing: 'easeOut' },
+      ])
+      return
+    }
+    const under = filmUnder(st, s, end) ?? st.under(s, start, end, RUNS.under)
+    const all = wholePose(s)
+    if (!under) {
+      solo(st, s, false, darkOf(s))
+      return
+    }
+    layOnTop(st.p, under)
+    const own = layerFrom(st, s, RUNS.page, end)
+    const h = s.h * all.s
+    const from = [H + h / 2, -h / 2][i % 2]!
+    const comes = Math.min(180_000, wholeFrame(c.duration * 0.3, st.fps))
+    setPoses(own, [
+      { t: 0, pose: { ...all, y: from + (all.y - from) * 0.35 } },
+      { t: comes, pose: all, easing: 'easeOut' },
+      { t: c.duration, pose: { ...all, s: all.s * 1.03 } },
+    ])
+    layOnTop(st.p, own)
+    c.backdrop = darkOf(s)
+    setPoses(c, [{ t: 0, pose: all }])
+    if (c.duration < 1.1 * SEC && i % 3 !== 1) return
+    const go = beatFrom(st, start + Math.max(0.42 * SEC, c.duration * 0.42))
+    if (end - go < 0.26 * SEC) return
+    takeAll(st, s, own, all, go, end, RUNS.page)
+    under.duration = Math.min(under.duration, go + 300_000 - start)
+  })
+}
+
 /**
  * Whole prints that land on each other, high and low by turns, and with every one of them the
  * colour behind changes to its own. No more than three are there at once. The first one has all
@@ -925,21 +1236,16 @@ const spotOf = (s: Shot, i: number): Rect => {
  */
 const pile = (st: Stage, shots: readonly Shot[]): void => {
   const end = shots.at(-1)!.e.end
-  const film = st.shots[st.shots.indexOf(shots[0]!) - 1]
-  let below = st.under(shots[0]!, shots[0]!.e.start, shots[1]?.e.start ?? end, RUNS.under)
-  if (film?.moving && !film.fixed) {
-    // A video goes on while the first two land on it.
-    const from = shots[0]!.e.start
-    const over = shots[2]
-    const to = over
-      ? wholeFrame(over.e.start + Math.min(140_000, over.clip.duration / 2), st.fps)
-      : end
-    below = st.layer(film, RUNS.under, from, Math.min(to, from + 1.6 * SEC))
-    below.fit = film.clip.fit
-    below.crop = clone(film.clip.crop)
-    setPoses(below, [{ t: 0, pose: poseAt(film.clip, film.clip.duration) }])
-    layOnTop(st.p, below)
-  } else if (below) {
+  const over = shots[2]
+  const film = filmUnder(
+    st,
+    shots[0]!,
+    over ? wholeFrame(over.e.start + Math.min(140_000, over.clip.duration / 2), st.fps) : end,
+  )
+  const below = film ?? st.under(shots[0]!, shots[0]!.e.start, shots[1]?.e.start ?? end, RUNS.under)
+  // It goes on while the first two land on it.
+  if (film) layOnTop(st.p, film)
+  else if (below) {
     below.duration =
       Math.min(end, wholeFrame(below.start + below.duration + 200_000, st.fps)) - below.start
     layOnTop(st.p, below)
@@ -1009,22 +1315,32 @@ export function layQuick(st: Stage, plan: QuickPlan, hard: boolean): void {
   const calm = plan.cuts.at(-1)! / st.shots.length > CALM
   let pages = 0
   // Prints go on landing over the borders between groups.
-  let prints: Shot[] = []
-  const land = (): void => {
-    if (prints.length) pile(st, prints)
-    prints = []
+  let run: Shot[] = []
+  let stars = new Set<Shot>()
+  const land = (kind: Scene['kind'] | undefined): void => {
+    if (!run.length) return
+    if (kind === 'held') heldOn(st, run, stars)
+    else if (kind === 'split') split(st, run, stars)
+    else if (kind === 'relay') relay(st, run)
+    else pile(st, run)
+    run = []
+    stars = new Set()
   }
   scenes.forEach((s, k) => {
     const shots = st.shots.slice(s.at, s.at + s.n)
-    if (s.kind === 'pile') prints.push(...shots)
-    else land()
+    if (s.kind !== 'solo' && s.kind !== 'page' && s.kind !== 'roll') {
+      run.push(...shots)
+      // It opens on the first one; after that the last of each group takes the canvas.
+      if (s.at) stars.add(shots.at(-1)!)
+    } else land(scenes[k - 1]?.kind)
     if (s.kind === 'solo') {
       const ground = scenes[k - 1]?.kind === 'pile' ? fieldOf(shots[0]!) : darkOf(shots[0]!)
-      solo(st, shots[0]!, k === scenes.length - 1, ground)
+      // What the relay leaves is one print: the photo itself is what this one lands on.
+      solo(st, shots[0]!, k === scenes.length - 1, ground, scenes[k - 1]?.kind !== 'relay')
     }
     if (s.kind === 'page') page(st, s, hard, pages++, !k && !calm, !k && calm)
     for (const x of shots) st.touched.add(x.clip.id)
   })
-  land()
+  land(scenes.at(-1)?.kind)
   if (rows.length) roll(st, rows, dark)
 }

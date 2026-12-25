@@ -32,7 +32,9 @@ describe.each(['landscape', 'portrait', 'mixed'] satisfies Kind[])(
       const least = Math.min(300_000, (seconds / items) * 0.8 * SEC)
       const reels = [slow!, fast!].flatMap((song) =>
         [1, 2].map((seed) => {
-          const { project, assets } = makeReel(core, pool, { seconds, items, kind, song, seed })
+          const idea = IDEAS[(seconds + 2 * items) % IDEAS.length]!
+          const cell = { seconds, items, kind, song, seed, idea }
+          const { project, assets } = makeReel(core, pool, cell)
           const m = measureReel(project, assets)
           return {
             reel: `${song.name} ${seed}`,
@@ -61,27 +63,47 @@ describe.each(['landscape', 'portrait', 'mixed'] satisfies Kind[])(
   },
 )
 
+/** So that every form of telling is looked at (reel/quick.ts), not only that of the best idea. */
+const IDEAS = ['colours', 'pulse', 'chapters', 'closer', 'daylight', 'match']
+
 describe('The canvas', () => {
   // One pass over every length and number, so that no pair of them is left out.
   it.each(['landscape', 'portrait', 'mixed', 'both'] satisfies Kind[])(
-    'is never bare for more than a third, and never empty: %s',
+    'is never bare for more than a third, and one picture has all of it at the end: %s',
     (kind) => {
-      const bare: string[] = []
+      const [bare, weak, deep]: string[][] = [[], [], []]
       for (const seconds of [5, 7, 10, 15, 30])
         for (const items of [1, 2, 3, 5, 8, 15, 21, 40]) {
           const seed = 1 + ((seconds + items) % 4)
           const song = SONGS[(seconds + items) % SONGS.length]!
-          const { project, assets } = makeReel(core, pool, { seconds, items, kind, song, seed })
+          const idea = IDEAS[(seconds + 2 * items) % IDEAS.length]!
+          const cell = { seconds, items, kind, song, seed, idea }
+          const { project, assets } = makeReel(core, pool, cell)
           const m = measureReel(project, assets)
-          if (m.empty > 150_000 || m.none > 0)
-            bare.push(`${items} in ${seconds} s, ${song.name} ${seed}: ${m.emptiest}`)
+          const name = `${items} in ${seconds} s, ${song.name} ${seed} ${idea}`
+          if (m.empty > 150_000 || m.none > 0) bare!.push(`${name}: ${m.emptiest}`)
+          if (m.full < 250_000) weak!.push(`${name}: ${m.full / SEC} s`)
+          // A phone draws all of them, thirty times a second.
+          if (m.layers > 6 || m.videos > 2) deep!.push(`${name}: ${m.layers}, ${m.videos} videos`)
         }
-      expect(bare).toEqual([])
+      expect({ bare, weak, deep }).toEqual({ bare: [], weak: [], deep: [] })
     },
   )
 })
 
 describe('A reel of many photos', () => {
+  it('has every layer once', () => {
+    const twice: string[] = []
+    for (const idea of IDEAS)
+      for (const seed of [1, 2, 3]) {
+        const cell = { seconds: 5, items: 15, kind: 'landscape' as const, song: fast!, seed, idea }
+        const { project } = makeReel(core, pool, cell)
+        const ids = project.tracks.flatMap((t) => t.clips.map((c) => c.id))
+        if (new Set(ids).size < ids.length) twice.push(`${idea} ${seed}`)
+      }
+    expect(twice).toEqual([])
+  })
+
   it('has something happen on the beat, also once a page is complete', () => {
     const still: string[] = []
     for (const [items, seconds] of [
@@ -94,10 +116,12 @@ describe('A reel of many photos', () => {
     ] as const)
       for (const seed of [1, 2, 3, 4]) {
         const song = SONGS[2]!
-        const cell = { seconds, items, kind: 'landscape' as const, song, seed }
+        const idea = IDEAS[(seed + items) % IDEAS.length]!
+        const cell = { seconds, items, kind: 'landscape' as const, song, seed, idea }
         const { project, assets } = makeReel(core, pool, cell)
         const { idle } = measureReel(project, assets)
-        if (idle > 1_750_000) still.push(`${items} in ${seconds} s, ${seed}: ${idle / SEC} s`)
+        if (idle > 1_750_000)
+          still.push(`${items} in ${seconds} s, ${seed} ${idea}: ${idle / SEC} s`)
       }
     expect(still).toEqual([])
   })

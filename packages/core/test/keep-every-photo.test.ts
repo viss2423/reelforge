@@ -20,6 +20,7 @@ import {
   type TemplatePreset,
 } from '../src/index.ts'
 import { asset, projectWithMain } from './helpers.ts'
+import { measureReel } from './reel/measure.ts'
 
 const SEC = 1_000_000
 const styles = Object.keys(EDIT_STYLES) as EditStyleId[]
@@ -85,10 +86,12 @@ describe('every photo is in the reel', () => {
   })
 
   it.each(styles)('15 photos in 5 seconds, %s: none is a flash, none eats the time', (style) => {
-    const { p } = reel(15, 5, style, 120)
+    const { p, assets } = reel(15, 5, style, 120)
     const cuts = mainTrackLayout(p).map((e) => e.end - e.start)
     expect(cuts).toHaveLength(15)
-    expect(Math.min(...cuts)).toBeGreaterThan(150_000)
+    // How long it can be seen: the next ones land on it while it is still there.
+    for (const i of measureReel(p, assets).items) expect(i.seen).toBeGreaterThanOrEqual(300_000)
+    expect(Math.min(...cuts)).toBeGreaterThan(120_000)
     expect(Math.max(...cuts.slice(0, -1))).toBeLessThan(900_000)
     // The last one lands and is held, for no more than about a fifth of the reel.
     expect(cuts.at(-1)!).toBeGreaterThan(700_000)

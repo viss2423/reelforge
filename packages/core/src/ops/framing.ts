@@ -244,7 +244,7 @@ export const isUntouchedPhoto = (c: MediaClip): boolean => {
     c.fit === 'contain' &&
     !c.origin &&
     !Object.values(c.crop).some(Boolean) &&
-    ![t.x, t.y, t.scale, t.rotation].some((a) => a.keyframes.length) &&
+    // An animation says nothing about the framing, and an edit does not take it over.
     t.x.value === CANVAS_W / 2 &&
     t.y.value === CANVAS_H / 2 &&
     t.scale.value === 1 &&

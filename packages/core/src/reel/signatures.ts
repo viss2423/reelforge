@@ -356,7 +356,7 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
       )
     }
   }
-  const room = st.room(last, 1_700_000, 1_000_000)
+  const room = st.room(last, 2_300_000, 1_500_000)
   const day = dayFor(last)
   if (room && day.length >= 4 && last !== first) {
     const high = H / day.length
@@ -366,8 +366,20 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
     st.lay(
       day.map((s, i) => {
         const { c, at } = band(s, i, high, from, to)
-        const start = (i / day.length) * room * 0.35
-        move(c, away(at, i), placed(at), st.frame(start), st.frame(start + room * 0.45), 'easeOut')
+        const start = (i / day.length) * room * 0.16
+        const there = placed(at)
+        const comes = [st.frame(start), st.frame(start + room * 0.24)] as const
+        // It parts again, night last, and the end is one whole picture and not a strip.
+        const off = st.frame(room * 0.56 + (i / day.length) * room * 0.08)
+        const gone = st.frame(room * 0.56 + (i / day.length) * room * 0.08 + room * 0.14)
+        setPoses(c, [
+          { t: 0, pose: away(at, i) },
+          ...(comes[0] > 0 ? [{ t: comes[0], pose: away(at, i) }] : []),
+          { t: comes[1], pose: there, easing: 'easeOut' },
+          { t: off, pose: there },
+          { t: gone, pose: away(at, i), easing: 'easeInOut' },
+        ])
+        c.duration = Math.min(c.duration, gone)
         return c
       }),
       last,

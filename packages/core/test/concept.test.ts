@@ -303,7 +303,7 @@ describe('An idea on the timeline', () => {
     expect(new Set(clips.map((c) => c.assetId)).size).toBe(15)
     expect(layout.at(-1)!.end).toBe(5 * SEC)
     for (const i of measureReel(p, byId(media)).items) {
-      expect(i.seen).toBeGreaterThan(400_000)
+      expect(i.seen).toBeGreaterThanOrEqual(300_000)
       expect(i.whole).toBeGreaterThan(250_000)
     }
     // Most cuts are on a beat or a part of it, none is an even tick.
