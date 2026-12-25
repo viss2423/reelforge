@@ -30,7 +30,9 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
     const gate = new Promise<void>((r) => (open = r))
     const stopped: string[] = []
     const fetchLike = async (input: string | URL | Request, init?: RequestInit) => {
-      const name = path.posix.basename(new URL(String(input)).pathname)
+      const name = path.posix.basename(
+        new URL(input instanceof Request ? input.url : input).pathname,
+      )
       const all = songs.get(name)!
       const range = new Headers(init?.headers).get('range')
       asked.push(`${name} ${range ?? 'all'}`)
@@ -61,8 +63,9 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
       ffmpeg: FFMPEG_BIN,
       fetch: s.fetch,
       sources: [
-        new FakeSource('fake', [
-          ...['song.mp3', 'song.ogg'].map((f) =>
+        new FakeSource(
+          'fake',
+          ['song.mp3', 'song.ogg'].map((f) =>
             sourceTrack({
               id: `fake:${f}`,
               title: f,
@@ -70,7 +73,7 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
               audioUrl: `https://cdn.example.org/${f}`,
             }),
           ),
-        ]),
+        ),
       ],
     })
     await lib.search({ terms: 'x', tags: [], limit: 5 })
