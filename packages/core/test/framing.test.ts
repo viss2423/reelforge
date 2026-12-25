@@ -274,7 +274,7 @@ const planFor = (r: ReturnType<typeof reel>, style: EditStyleId, seed: number): 
 
 const build = (style: EditStyleId, seed = 1, hookStyle?: Partial<TextStyle>) => {
   const r = reel()
-  const plan = planFor(r, style, seed)
+  const plan = { ...planFor(r, style, seed), look: true }
   if (hookStyle) plan.hookText = { ...plan.hookText!, style: hookStyle }
   const stats = assembleAutoEdit(r.p, plan, r.assets)
   return { ...r, stats }
