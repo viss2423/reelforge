@@ -32,7 +32,20 @@ const OFFENSIVE =
 const COLLAGES = /^(salakapakka sound system|ars sonor.*|groundwalker|m\.? ?nomized)$/i
 /** Songs everybody knows, uploaded again and again by people who only play them. */
 const FAMOUS =
-  /^(dance monkey|blinding lights|shape of you|old town road|bad guy|levitating|watermelon sugar|heat waves|as it was|flowers|espresso|someone you loved|perfect|havana|senorita|closer|faded|despacito|calm down|unholy|snowman|let her go|believer|counting stars|see you again|uptown funk|rolling in the deep|hallelujah|all of me|a thousand years|kesariya|tum hi ho|raataan lambiyan|channa mereya|apna bana le|pasoori|excuses|brown munde|heeriye|sajni|tera ban jaunga)$/i
+  /^(dance monkey|blinding lights|shape of you|old town road|bad guy|levitating|watermelon sugar|heat waves|as it was|flowers|espresso|someone you loved|perfect|havana|senorita|closer|faded|despacito|calm down|unholy|snowman|let her go|believer|counting stars|see you again|uptown funk|rolling in the deep|hallelujah|all of me|a thousand years|kesariya|tum hi ho|raataan lambiyan|channa mereya|apna bana le|pasoori|excuses|brown munde|heeriye|sajni|tera ban jaunga|santa tell me|all i want for christmas is you|last christmas|jingle bell rock)$/i
+/** Named in a tag, it is their song somebody has worked on. Squeezed: "Ariana Grande", "#arianagrande". */
+const STARS = new Set(
+  (
+    'arianagrande beyonce rihanna drake kanyewest kanye travisscott taylorswift billieeilish ' +
+    'theweeknd justinbieber dualipa edsheeran sza eminem kendricklamar tylerthecreator adele ' +
+    'childishgambino gorillaz skepta dannybrown bustarhymes frankocean postmalone brunomars ' +
+    'ladygaga mileycyrus selenagomez oliviarodrigo sabrinacarpenter badbunny coldplay daftpunk ' +
+    'michaeljackson britneyspears nickiminaj cardib megantheestallion futurama strangerthings ' +
+    'arijitsingh diljitdosanjh karanaujla apdhillon sidhumoosewala badshah shreyaghoshal'
+  ).split(' '),
+)
+/** Letters of another alphabet read with the wrong table: "Âèêòîð". */
+const GARBLED = /[\u00c0-\u00ff]{4,}|\ufffd/
 /** Free catalogues hold a lot of art that is not meant to be danced to. */
 const UNPLEASANT =
   /\b(noise(core)?|harsh|hnw|drones?|field ?recordings?|phonography|musique ?concr[eè]te|sound ?art|silence|gore\w*|grind(core|noise)?|(black|death|doom) ?metal|speedcore|breakcore|avant[\s_-]?garde|free improv\w*|power electronics|lobit|electro-?acoustic|acousmatic|csound|supercollider|algorave)\b/i
@@ -85,7 +98,10 @@ export const unfit = (t: Screened): string | undefined => {
   if (SOMEONE_ELSES.test(about)) return 'built on another song'
   if (NOT_A_SONG.test(about) || LOOP.test(t.title)) return 'not a song'
   if (OFFENSIVE.test(`${t.title} ${t.artist ?? ''}`)) return 'offensive'
-  if (FAMOUS.test(t.title.replace(/\s*[([].*$/, '').trim())) return 'built on another song'
+  const names = t.title.replace(/\s*[([].*$/, '').split(/\s+[-–—]\s+/)
+  if (names.some((x) => FAMOUS.test(x.trim()))) return 'built on another song'
+  if (t.tags?.some((x) => STARS.has(plain(x)))) return 'built on another song'
+  if (GARBLED.test(t.title) || GARBLED.test(t.artist ?? '')) return 'unreadable name'
   if (UNPLEASANT.test(tags) || COLLAGES.test(t.artist ?? '')) return 'noise'
   // "Experimental" beside nothing but "electronic" or "ambient" is seldom music with a pulse.
   if (EXPERIMENT.test(tags)) {

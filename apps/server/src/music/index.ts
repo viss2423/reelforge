@@ -25,6 +25,7 @@ import {
   MusicSuggestRequest,
   type MusicSuggestResult,
   newId,
+  type RankedTrack,
   type ServerEvent,
   type TrendSoundProfile,
 } from '@reelforge/core'
@@ -114,6 +115,13 @@ const safeName = (s: string) =>
 const readyFirst = (tracks: RankedTrack[]): RankedTrack[] => {
   const worth = (t: RankedTrack) => t.score + (t.analyzed ? 0.15 : 0)
   return tracks.toSorted((a, b) => worth(b) - worth(a))
+}
+
+/** How well a song fits words: its style first ("house" before "Gingerbread House"), then near ones. */
+const fit = (t: LibraryTrack, words: readonly string[]): number => {
+  const { style, all } = wordsOf(t)
+  const hit = words.reduce((n, w) => n + (style.has(w) ? 1 : all.has(w) ? 0.7 : 0), 0)
+  return hit || (related(words).some((w) => all.has(w)) ? 0.5 : 0)
 }
 
 const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
@@ -235,18 +243,15 @@ export class MusicService {
     // Nothing asked for: what came out last, the most played of it first.
     else wire = newestFirst(wire, this.#now())
     // Words that were typed decide before the mood does: "sitar" in Romantic is a sitar.
-    const typed = tokens(q.q)
-    if (typed.length) {
-      const near = related(typed)
-      const fit = new Map(
-        wire.map((t) => {
-          const { style, all } = wordsOf(t)
-          // Its style, or its name: "house" is a style before it is "Gingerbread House".
-          const hit = typed.reduce((n, w) => n + (style.has(w) ? 1 : all.has(w) ? 0.7 : 0), 0)
-          return [t.id, hit || (near.some((w) => all.has(w)) ? 0.5 : 0)]
-        }),
-      )
-      wire = wire.toSorted((a, b) => fit.get(b.id)! - fit.get(a.id)!)
+    if (q.q && q.genre) {
+      const kind = tokens(q.genre)
+      const inKind = wire.filter((t) => fit(t, kind) > 0)
+      if (inKind.length) wire = inKind
+    }
+    const asked = tokens(q.q || q.genre)
+    if (asked.length) {
+      const fits = new Map(wire.map((t) => [t.id, fit(t, asked)]))
+      wire = wire.toSorted((a, b) => fits.get(b.id)! - fits.get(a.id)!)
     }
     return { tracks: wire.slice(0, q.limit), warnings }
   }

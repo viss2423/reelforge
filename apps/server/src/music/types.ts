@@ -168,6 +168,17 @@ const RELATED: Readonly<Record<string, readonly string[]>> = {
   desi: INDIAN,
   indian: INDIAN,
   india: INDIAN,
+  latin: [
+    'latino',
+    'salsa',
+    'cumbia',
+    'reggaeton',
+    'bossanova',
+    'flamenco',
+    'tango',
+    'brazilian',
+    'samba',
+  ],
   spanish: ['latin', 'flamenco', 'latino', 'salsa'],
   reggaeton: ['latin', 'latino'],
   arabic: ['oud', 'arabian', 'middleeastern'],
@@ -252,6 +263,18 @@ export interface TrackWords {
 }
 const words = new WeakMap<object, TrackWords>()
 
+/**
+ * Uploaders pick a mood from a short list, so club music comes labelled "cinematic" or "sad".
+ * What it is counts: these moods are not believed of music made for dancing.
+ */
+const CLUB = [
+  'house', 'techno', 'trance', 'edm', 'club', 'dance', 'dubstep', 'dnb', 'hardstyle', 'disco',
+  'jungle', 'garage', 'electrohouse', 'futurebass', 'dancepop', 'breakbeat',
+] // prettier-ignore
+const NOT_CLUB = [
+  'cinematic', 'epic', 'orchestral', 'sad', 'emotional', 'romantic', 'tender', 'calm',
+] // prettier-ignore
+
 /** The words a song is found by; worked out once for each entry of a list. */
 export const wordsOf = (
   t: Pick<LibraryTrack, 'title' | 'artist' | 'tags' | 'genres'>,
@@ -259,6 +282,7 @@ export const wordsOf = (
   let w = words.get(t)
   if (!w) {
     const style = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
+    if (CLUB.some((x) => style.has(x))) for (const x of NOT_CLUB) style.delete(x)
     w = { style, all: new Set([...style, ...tokens(t.title), ...tokens(t.artist)]) }
     words.set(t, w)
   }
