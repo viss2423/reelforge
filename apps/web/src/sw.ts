@@ -29,6 +29,7 @@ import {
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
 import { foregroundIdle } from '@/app/background.ts'
+import { openFromNotification, toNotification } from '@/lib/notification.ts'
 import { isProxyUrl, PROXY_CACHE, ProxyCache } from '@/lib/proxyCache.ts'
 import { putSharedBatch } from '@/lib/shareInbox.ts'
 
@@ -145,8 +146,25 @@ self.addEventListener('message', (event) => {
   // The device was unpaired.
   if (type === 'FORGET') {
     proxies.stop()
-    event.waitUntil(Promise.all([caches.delete(PROXY_CACHE), caches.delete(PHOTO_CACHE)]))
+    event.waitUntil(
+      Promise.all([
+        caches.delete(PROXY_CACHE),
+        caches.delete(PHOTO_CACHE),
+        self.registration.pushManager?.getSubscription().then((s) => s?.unsubscribe()),
+      ]),
+    )
   }
+})
+
+self.addEventListener('push', (event) => {
+  const { title, options } = toNotification(event.data?.text(), self.location.origin)
+  event.waitUntil(self.registration.showNotification(title, options))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  const { path } = (event.notification.data ?? {}) as { path?: string }
+  event.notification.close()
+  event.waitUntil(openFromNotification(self.clients, path ?? '/'))
 })
 
 clientsClaim()

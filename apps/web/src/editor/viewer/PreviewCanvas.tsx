@@ -17,6 +17,7 @@ import { enqueueUploads } from '@/state/uploads.ts'
 import { MEDIA_PANEL } from '../layout.ts'
 import { useEditorMode } from '../mode.ts'
 import { bindPreviewEngine, startFallbackClock } from './bindEngine.ts'
+import { NotifyMe } from './NotifyMe.tsx'
 import { fitAspect } from './fit.ts'
 import { packLookups } from './packLookups.ts'
 import { TransformOverlay } from './overlay/TransformOverlay.tsx'
@@ -160,6 +161,7 @@ export function PreviewCanvas({ className }: { className?: string }) {
 /** Says what is being done to the reel, over its picture, until it can be played. */
 function WorkingStage({ working }: { working: Working }) {
   const pct = Math.round(working.progress * 100)
+  const unknown = pct === 0 && !working.detail
   return (
     <div
       className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-black/70 px-3 text-center text-white"
@@ -182,12 +184,14 @@ function WorkingStage({ working }: { working: Working }) {
         <div
           className={cn(
             'h-full origin-left bg-white transition-transform duration-300',
-            pct === 0 && 'animate-pulse',
+            // Nothing is known of how far it is: a bar that breathes. Otherwise it starts small.
+            unknown && 'animate-pulse',
           )}
-          style={{ transform: `scaleX(${pct ? pct / 100 : 1})` }}
+          style={{ transform: `scaleX(${unknown ? 1 : Math.max(0.02, pct / 100)})` }}
         />
       </div>
       {working.note && <p className="text-small text-white/75">{working.note}</p>}
+      <NotifyMe />
       {working.cancel && (
         <button
           type="button"

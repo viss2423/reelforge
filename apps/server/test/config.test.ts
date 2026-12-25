@@ -47,6 +47,7 @@ describe('config', () => {
       repoPacksDir: path.join(REPO_ROOT, 'packs'),
       packsSync: true,
       testPairCode: undefined,
+      testPushOrigin: undefined,
     })
     expect(Object.isFrozen(c)).toBe(true)
     expect(existsSync(path.join(REPO_ROOT, 'pnpm-workspace.yaml'))).toBe(true)

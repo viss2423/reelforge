@@ -63,6 +63,8 @@ export interface Config {
    * (end-to-end runs). Never set in production.
    */
   testPairCode: string | undefined
+  /** Test-only: the origin of a stand-in push service. Never set in production. */
+  testPushOrigin: string | undefined
   /** Search royalty-free music catalogues online (REELFORGE_MUSIC_ONLINE, default on). */
   musicOnline: boolean
   /** Optional free Jamendo API client id (REELFORGE_JAMENDO_CLIENT_ID). */
@@ -132,6 +134,9 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     throw new Error(`invalid REELFORGE_TEST_PAIR_CODE (6 digits): ${testPairCode}`)
   if (testPairCode !== undefined && production)
     throw new Error('REELFORGE_TEST_PAIR_CODE must not be set in production')
+  const testPushOrigin = env.REELFORGE_TEST_PUSH_ORIGIN || undefined
+  if (testPushOrigin && env.NODE_ENV === 'production')
+    throw new Error('REELFORGE_TEST_PUSH_ORIGIN must not be set in production')
   const packsUrl = (
     env.PACKS_URL || 'https://raw.githubusercontent.com/viss2423/reelforge/main/packs'
   ).replace(/\/+$/, '')
@@ -158,6 +163,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     ffmpegPath: env.FFMPEG_PATH || undefined,
     packsSync: bool(pick(env, 'PACKS_SYNC'), true),
     testPairCode,
+    testPushOrigin,
     musicOnline: bool(pick(env, 'MUSIC_ONLINE'), true),
     jamendoClientId: pick(env, 'JAMENDO_CLIENT_ID'),
     musicCacheBytes: ((v) => (v ? parseSize(v) : undefined))(pick(env, 'MUSIC_CACHE')),

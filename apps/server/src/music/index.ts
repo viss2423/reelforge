@@ -89,7 +89,7 @@ const SPARES = 3
 /** After this long one ready song is enough, and after the maximum none is waited for. */
 const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
-/** Songs one `stock` run fetches: a few minutes of quiet work. */
+/** Songs one `stock` run fetches, every 20 minutes. */
 const SONGS_PER_RUN = 10
 /** The rest of the shelves fills over days, not in one night. */
 const SONGS_PER_DAY = 10
