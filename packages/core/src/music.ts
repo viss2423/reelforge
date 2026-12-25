@@ -73,6 +73,9 @@ export const MusicSearchQuery = z.object({
   bpmMax: z.coerce.number().min(30).max(300).optional(),
   /** Restrict to one source id. */
   source: z.string().max(40).optional(),
+  /** Length of the reel (µs), and whether somebody speaks in it: then without singing. */
+  length: z.coerce.number().int().min(1_000_000).max(600_000_000).optional(),
+  speech: z.enum(['0', '1']).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 })
 export type MusicSearchQuery = z.infer<typeof MusicSearchQuery>

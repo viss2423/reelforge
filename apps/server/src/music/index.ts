@@ -107,6 +107,15 @@ const UNSAFE_NAME = /[\u0000-\u001f<>:"/\\|?*]+/g
 const safeName = (s: string) =>
   s.replace(UNSAFE_NAME, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Music'
 
+/**
+ * Songs the host has played through come before songs it only knows by name, when they fit
+ * about as well: they start at once and are known to be good.
+ */
+const readyFirst = (tracks: RankedTrack[]): RankedTrack[] => {
+  const worth = (t: RankedTrack) => t.score + (t.analyzed ? 0.15 : 0)
+  return tracks.toSorted((a, b) => worth(b) - worth(a))
+}
+
 const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
   const score = (t: LibraryTrack) => freshness(t.releasedAt, now) + 0.8 * (t.popularity ?? 0)
   return spreadArtists(
@@ -213,14 +222,16 @@ export class MusicService {
         (t) => t.bpm === undefined || ((q.bpmMin ?? 0) <= t.bpm && t.bpm <= (q.bpmMax ?? 999)),
       )
     if (q.mood || q.q || q.genre)
-      wire = rankTracks(wire, {
-        mood: q.mood,
-        vibe: q.q,
-        genre: q.genre,
-        duration: 30_000_000,
-        hasSpeech: false,
-        now: this.#now(),
-      })
+      wire = readyFirst(
+        rankTracks(wire, {
+          mood: q.mood,
+          vibe: q.q,
+          genre: q.genre,
+          duration: q.length ?? 30_000_000,
+          hasSpeech: q.speech === '1',
+          now: this.#now(),
+        }),
+      )
     // Nothing asked for: what came out last, the most played of it first.
     else wire = newestFirst(wire, this.#now())
     // Words that were typed decide before the mood does: "sitar" in Romantic is a sitar.
