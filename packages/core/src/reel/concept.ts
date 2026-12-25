@@ -852,8 +852,17 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
   }
 }
 
-/** Below this per picture there is only time for the pictures. */
-const FORM_LEAST: Us = 0.75 * SEC
+/** Below this per picture the form runs through the whole reel (signatures.ts). */
+const FORM_LEAST: Us = 1.3 * SEC
+/** Then the last picture is up this much longer than the others, for all of them together. */
+const FAST_LAST: Readonly<Record<ConceptId, number>> = {
+  chapters: 2.4,
+  daylight: 2.4,
+  colours: 1.6,
+  closer: 1.6,
+  match: 1.6,
+  pulse: 1.6,
+}
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
 function withRoom(weights: readonly number[], target: Us, turns: readonly number[]): number[] {
@@ -901,7 +910,7 @@ export function applyConcept(
         target,
         turns,
       )
-    : given.shots.map((s) => s.weight)
+    : given.shots.map((s, i, all) => (i === all.length - 1 ? FAST_LAST[given.id] : s.weight))
   const mid = weights.reduce((a, b) => a + b, 0) / weights.length
   const concept: Concept = {
     ...given,
@@ -942,7 +951,8 @@ export function applyConcept(
     const before = concept.shots[i - 1]
     // A dissolve says that time has passed; anywhere else the cut is hard.
     const dissolve =
-      !(formed && concept.id !== 'daylight') &&
+      formed &&
+      concept.id === 'daylight' &&
       soft &&
       shot.turn &&
       before &&
@@ -971,7 +981,7 @@ export function applyConcept(
     creative: {
       ...rest,
       techniques: TOLD_WITH[concept.id],
-      ...(formed ? { signature: { id: concept.id, turns } } : {}),
+      signature: { id: concept.id, turns, ...(formed ? {} : { fast: true }) },
       template: { slots: concept.shots.map((s) => ({ duration: Math.round(each * s.weight) })) },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
     },
