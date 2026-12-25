@@ -249,8 +249,11 @@ export interface AutoEditStats {
   run: string
 }
 
-/** What goes with an idea's own form: only what a cut-out adds to a shot that stands alone. */
-const WITH_A_FORM: ReadonlySet<string> = new Set(['depth', 'stand-out'])
+/**
+ * What goes with an idea's own form: what a cut-out adds to a shot that stands alone, and the
+ * dive from one plain shot into the next.
+ */
+const WITH_A_FORM: ReadonlySet<string> = new Set(['depth', 'stand-out', 'inside'])
 
 const MUSIC_FADE_OUT: Us = 1_200_000
 const HOOK_TEXT_MIN: Us = 1_500_000
