@@ -1,0 +1,476 @@
+/**
+ * A reel made by hand: the photos as torn prints and cut-outs (reel/paper.ts), laid on sheets of
+ * paper, in stop motion: a new position ten times a second while a piece arrives, and after that
+ * the small shake of something that is laid down again for every frame. Three pages take turns,
+ *
+ *   stand   the print, and on a beat whoever is in it stands up out of it, larger
+ *   spill   the photo itself fills the frame, with cut-outs stuck over its edges
+ *   spread  the print large, over what is left of the ones before it
+ *
+ * and in the end every piece of the reel is laid on one page.
+ */
+import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
+import { Adjustments, type Asset, type MediaClip, type TextStyle, type Us } from '../schema.ts'
+import { clamp, H, key, poseAt, r1, r4, RUNS, W, wholeFrame } from './layers.ts'
+import {
+  PAPER_COLOURS,
+  papersOf,
+  scrapId,
+  sheetId,
+  sheetsOf,
+  type PaperPieces,
+  type PaperSheet,
+} from './paper.ts'
+import { hueGap, hueOf, signature } from './read.ts'
+import { ALONE, type Shot, type Stage } from './signatures.ts'
+
+/** Where a piece lies: its middle, its width and how far it is turned, in degrees. */
+interface Spot {
+  x: number
+  y: number
+  w: number
+  turn: number
+}
+type From = 'above' | 'left' | 'right' | 'below' | 'there'
+
+/** Ten positions a second while something arrives. */
+const STEP: Us = 100_000
+/** Then five: more is a tremble, and work for the phone. */
+const REST: Us = 200_000
+
+/** The least time for a second piece to come in on the same page. */
+const SECOND: Us = 620_000
+/** At once on the last page; more are stamps. */
+const MOST = 10
+
+/** The size of a piece where it just fits the canvas, which is its scale 1. */
+const wide = (a: Asset): number => a.width! * Math.min(W / a.width!, H / a.height!)
+const tall = (a: Asset, w: number): number => (w * a.height!) / a.width!
+/** As wide as asked, but no higher than `h`. */
+const within = (a: Asset, w: number, h: number): number => Math.min(w, (h * a.width!) / a.height!)
+
+/** Lays a piece down in stop motion. */
+const byHand = (c: MediaClip, a: Asset, spot: Spot, from: From, rng: Rng, fps: number): void => {
+  const t = c.transform
+  const k = spot.w / wide(a)
+  const off = { x: 0, y: 0 }
+  if (from === 'left') off.x = -(spot.x + spot.w / 2 + 40)
+  if (from === 'right') off.x = W - spot.x + spot.w / 2 + 40
+  if (from === 'below') off.y = H - spot.y + tall(a, spot.w) / 2 + 40
+  /** How far along each position on the way is, the size and the extra turn there. */
+  const way =
+    from === 'there'
+      ? []
+      : from === 'above'
+        ? [
+            { left: 0, size: 1.32, turn: 7 },
+            { left: 0, size: 1.12, turn: -3 },
+          ]
+        : [
+            { left: 0.62, size: 1, turn: 9 },
+            { left: 0.2, size: 1, turn: -5 },
+          ]
+  const side = rng.chance(0.5) ? 1 : -1
+  const at: { t: Us; x: number; y: number; s: number; turn: number }[] = way.map((p, i) => ({
+    t: i * STEP,
+    x: spot.x + off.x * p.left,
+    y: spot.y + off.y * p.left,
+    s: k * p.size,
+    turn: spot.turn + p.turn * side,
+  }))
+  for (let when = way.length * STEP; when < c.duration; when += REST)
+    at.push({
+      t: when,
+      x: spot.x + (rng.next() - 0.5) * 7,
+      y: spot.y + (rng.next() - 0.5) * 7,
+      s: k,
+      turn: spot.turn + (rng.next() - 0.5) * 1.7,
+    })
+  const first = at[0]!
+  t.x.value = r1(first.x)
+  t.y.value = r1(first.y)
+  t.scale.value = r4(first.s)
+  t.rotation.value = r1(first.turn)
+  if (at.length < 2) return
+  const keys = (of: (p: (typeof at)[number]) => number) =>
+    at.map((p) => key(wholeFrame(p.t, fps), of(p), 'hold'))
+  t.x.keyframes = keys((p) => r1(p.x))
+  t.y.keyframes = keys((p) => r1(p.y))
+  t.scale.keyframes = keys((p) => r4(p.s))
+  t.rotation.keyframes = keys((p) => r1(p.turn))
+}
+
+/**
+ * The papers of a reel: two it is laid on and the card torn up behind the prints, in the colour
+ * that is furthest from those of the photos.
+ */
+const papersFor = (
+  st: Stage,
+  have: readonly PaperSheet[],
+): { on: PaperSheet[]; card: PaperSheet } => {
+  const reads = st.shots.flatMap((s) => s.read ?? [])
+  const light = reads.reduce((n, r) => n + r.brightness, 0) / (reads.length || 1)
+  const hues = reads.flatMap((r) => signature(r) ?? [])
+  const apart = (n: PaperSheet): number => {
+    const h = hueOf(PAPER_COLOURS[n]).h
+    const all = hues.reduce((k, x) => k + x.weight, 0)
+    return hues.reduce((k, x) => k + hueGap(h, x.h) * x.weight, 0) / (all || 1)
+  }
+  const card = (['red', 'yellow', 'blue', 'green'] as const)
+    .filter((n) => have.includes(n))
+    .toSorted((a, b) => apart(b) - apart(a))[0]
+  // Dark for a night, else brown and a plain one.
+  const base: PaperSheet[] = light < 0.33 ? ['black', 'kraft'] : ['kraft', 'grid']
+  const wanted = [...base, 'cream', 'black'] as PaperSheet[]
+  // A title the creator has set must be readable on them.
+  const clear = wanted.filter((n) => have.includes(n) && st.legible(PAPER_COLOURS[n]))
+  const on = [...new Set(clear.length ? clear : wanted.filter((n) => have.includes(n)))].slice(0, 2)
+  return { on, card: card ?? 'cream' }
+}
+
+/** A part of the canvas. */
+interface Box {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+const shared = (a: Box, b: Box): number =>
+  Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) *
+  Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
+
+export const collage = (st: Stage): void => {
+  const { shots } = st
+  const { assets } = st.run
+  const papers = papersOf(assets)
+  const own = (s: Shot): PaperPieces | undefined =>
+    s.moving ? undefined : papers.get(s.clip.assetId)
+  const photos = shots.filter((s) => !s.moving)
+  const { on: sheets, card } = papersFor(st, sheetsOf(assets))
+  if (!sheets.length || photos.length < 3 || !photos.every((s) => own(s)?.torn)) return
+  const rng = seededRng(hashSeed(shots.map((s) => s.clip.assetId).join()))
+  const last = shots.at(-1)!
+
+  /** A piece over a shot as a layer of its own, in the colours of the shot it is of. */
+  const lay = (of: Shot, a: Asset, on: Shot, spot: Spot, from: From, start = on.e.start) => {
+    const c = st.layer(of, RUNS.paper, start, on.e.end)
+    c.assetId = a.id
+    c.fit = 'contain'
+    byHand(c, a, spot, from, rng, st.fps)
+    return c
+  }
+  const ground = (on: Shot, name: PaperSheet, start = on.e.start): MediaClip => {
+    const c = st.layer(photos[0]!, RUNS.sheet, start, on.e.end)
+    c.assetId = sheetId(name)
+    delete c.filter
+    c.adjustments = Adjustments.parse({})
+    c.fit = 'cover'
+    c.transform.x.value = W / 2
+    c.transform.y.value = H / 2
+    c.transform.scale.value = 1.02
+    return c
+  }
+  /** Torn card behind a print, reaching out past two of its sides. */
+  const scrap = (on: Shot, y: number, start = on.e.start): MediaClip => {
+    const a = assets[scrapId(card)]!
+    const spot = { x: W / 2 + 90 * side, y, w: 1180, turn: 78 * side }
+    const c = lay(photos[0]!, a, on, spot, 'there', start)
+    c.adjustments = Adjustments.parse({})
+    delete c.filter
+    return c
+  }
+  /** Where who or what a shot shows is on the canvas; the upper part, where the head is. */
+  const head = (s: Shot): Box | undefined => {
+    const b = s.subject
+    if (!b) return undefined
+    const pose = st.pose(s, s.e.start)
+    const [w, h] = [s.w * pose.s, s.h * pose.s]
+    const [x, y] = [pose.x + (b.x - 0.5) * w, pose.y + (b.y - 0.5) * h]
+    return { x0: x, y0: y, x1: x + b.w * w, y1: y + b.h * h * 0.65 }
+  }
+  /** Those shown before this one, newest first. */
+  const before = (s: Shot): Shot[] => photos.filter((x) => x.e.index < s.e.index).toReversed()
+
+  let page = 0
+  let turn = 0
+  let since: Us = -1e9
+  let side = rng.chance(0.5) ? 1 : -1
+  for (const s of shots) {
+    if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    const { start, end } = s.e
+    const long = end - start
+    // Another sheet is another page, but never faster than one can look at it.
+    if (start - since >= 480_000) {
+      turn++
+      since = start
+    }
+    const sheet = sheets[turn % sheets.length]!
+    side = -side
+    const mine = own(s)
+    const layers: MediaClip[] = []
+
+    if (s === last) {
+      // By itself first, then everything on one page.
+      const alone = long >= 2 * ALONE ? Math.max(ALONE, long * 0.36) : long * 0.4
+      const from = st.frame(start + alone)
+      const all = photos.slice(-MOST)
+      const every = clamp(Math.floor((end - from - 420_000) / all.length), 0, 170_000)
+      if (end - from >= 380_000 && all.length > 2) {
+        layers.push(ground(s, sheet, from), scrap(s, 940, from))
+        // The one of this shot is the last to be laid, in the middle.
+        const others = all.filter((x) => x !== s)
+        const spots = spread(others.length, rng)
+        others.forEach((x, i) => {
+          const at = st.frame(from + every * i)
+          if (end - at < 200_000) return
+          const p = own(x)!
+          const a = i % 3 === 2 ? p.torn! : (p.cut ?? p.torn!)
+          const spot = spots[i]!
+          const w = within(a, spot.w, 760)
+          layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at))
+        })
+        const at = st.frame(from + every * others.length)
+        const a = mine?.cut ?? mine?.torn
+        if (a && end - at >= 200_000)
+          layers.push(
+            lay(
+              s,
+              a,
+              s,
+              { x: W / 2, y: 940, w: within(a, 900, 900), turn: -2 * side },
+              'above',
+              at,
+            ),
+          )
+      }
+    } else if (!mine?.torn) {
+      // A video plays on by itself, with pieces of the photos around it stuck to its edges.
+      layers.push(...edges(s, before(s).slice(0, 2)))
+    } else {
+      const old = before(s)
+      const up = mine.cut && risen(s, mine.cut)
+      const turns = mine.cut
+        ? (['stand', up ? 'spill' : 'stand', 'spread'] as const)
+        : (['spread', 'spill'] as const)
+      const kind = turns[page++ % turns.length]!
+      if (kind === 'stand' || (kind === 'spill' && !mine.cut && !old.length))
+        stand(s, mine, sheet, layers)
+      else if (kind === 'spill') {
+        layers.push(...edges(s, old.slice(0, up ? 1 : 2)), ...(up ? [up] : []))
+      } else {
+        layers.push(ground(s, sheet))
+        old.slice(0, 2).forEach((x, i) => {
+          const p = own(x)!
+          const a = p.cut ?? p.torn!
+          const low = i === 0
+          layers.push(
+            lay(
+              x,
+              a,
+              s,
+              {
+                x: W / 2 + (low ? side : -side) * 300,
+                y: low ? 1500 : 400,
+                w: within(a, 640, 720),
+                turn: (low ? side : -side) * 7,
+              },
+              'there',
+            ),
+          )
+        })
+        const a = mine.torn
+        const w = within(a, 1060, 1240)
+        layers.push(
+          lay(s, a, s, { x: W / 2, y: 950, w, turn: -2.2 * side }, side > 0 ? 'right' : 'left'),
+        )
+      }
+    }
+    if (layers.length) st.lay(layers, s)
+  }
+
+  /** The print, and who is in it standing up out of it. */
+  function stand(s: Shot, p: PaperPieces, sheet: PaperSheet, layers: MediaClip[]): void {
+    layers.push(ground(s, sheet))
+    const a = p.torn!
+    const w = within(a, p.cut ? 1000 : 1060, p.cut ? 1080 : 1240)
+    const y = p.cut ? 780 : 950
+    layers.push(scrap(s, y + 60))
+    const first = s === shots[0] ? 'there' : 'above'
+    layers.push(lay(s, a, s, { x: W / 2 - 40 * side, y, w, turn: 3 * side }, first))
+    if (!p.cut) return
+    const long = s.e.end - s.e.start
+    const beat = st.run.beats.find((b) => b >= s.e.start + 300_000) ?? s.e.start + 400_000
+    const at =
+      long >= SECOND + 200_000 ? st.frame(Math.min(beat, s.e.start + long * 0.5)) : s.e.start
+    const size = within(p.cut, 1040, 1180)
+    const foot = Math.min(1700, y + tall(a, w) / 2 + 380)
+    layers.push(
+      lay(
+        s,
+        p.cut,
+        s,
+        { x: W / 2 + 50 * side, y: foot - tall(p.cut, size) / 2, w: size, turn: -2.5 * side },
+        at === s.e.start ? 'above' : 'below',
+        at,
+      ),
+    )
+  }
+
+  /** Over the photo itself: its subject in the same place, a little larger, cut out. */
+  function risen(s: Shot, a: Asset): MediaClip | undefined {
+    const pose = st.pose(s, s.e.start)
+    const box = a.paper?.box ?? { x: 0, y: 0, w: 1, h: 1 }
+    const [w, h] = [s.w * pose.s, s.h * pose.s]
+    const grown = 1.12
+    const spot = {
+      x: pose.x + (box.x + box.w / 2 - 0.5) * w,
+      y: pose.y + (box.y + box.h / 2 - 0.5) * h - 0.04 * box.h * h,
+      w: box.w * w * grown,
+      turn: 1.6 * side,
+    }
+    const high = tall(a, spot.w)
+    const all = {
+      x0: spot.x - spot.w / 2,
+      x1: spot.x + spot.w / 2,
+      y0: spot.y - high / 2,
+      y1: spot.y + high / 2,
+    }
+    // Cut off by the frame, or filling it, nobody rises out of anything.
+    const seen = shared(all, { x0: 0, y0: 0, x1: W, y1: H })
+    if (seen < 0.72 * spot.w * high || seen > 0.66 * W * H) return undefined
+    const long = s.e.end - s.e.start
+    const at = long >= SECOND ? st.frame(s.e.start + Math.min(260_000, long * 0.3)) : s.e.start
+    return lay(s, a, s, spot, 'above', at)
+  }
+
+  /** Pieces that reach in over the edges of the frame. */
+  function edges(s: Shot, of: readonly Shot[]): MediaClip[] {
+    const face = head(s)
+    const taken: Box[] = []
+    return of.map((x) => {
+      const p = own(x)!
+      const a = p.cut ?? p.torn!
+      const w = within(a, 560, 600)
+      const h = tall(a, w)
+      const [spot] = [1400, 400]
+        .flatMap((y) => [side, -side].map((to) => ({ y, to, x: to > 0 ? W - w * 0.4 : w * 0.4 })))
+        .map((c) => {
+          const box = { x0: c.x - w / 2, x1: c.x + w / 2, y0: c.y - h / 2, y1: c.y + h / 2 }
+          const over =
+            (face ? shared(box, face) : 0) + 4 * taken.reduce((n, b) => n + shared(box, b), 0)
+          return { ...c, box, over }
+        })
+        // Not where the face or the thing of this picture is.
+        .toSorted((m, n) => m.over - n.over)
+      taken.push(spot!.box)
+      return lay(
+        x,
+        a,
+        s,
+        { x: spot!.x, y: spot!.y, w, turn: 8 * spot!.to },
+        spot!.to > 0 ? 'right' : 'left',
+      )
+    })
+  }
+
+  if (!st.touched.size) return
+  /** Heads on the canvas while the title is up: of the pieces laid, else of the shot. */
+  const heads = (to: Us): { box: Box; long: number }[] =>
+    shots
+      .filter((s) => s.e.start < to)
+      .flatMap((s) => {
+        const long = Math.min(s.e.end, to) - s.e.start
+        const top = st.p.tracks
+          .flatMap((t) => (t.kind === 'overlay' ? t.clips : []))
+          .flatMap((c) => {
+            const a = 'assetId' in c && c.assetId ? assets[c.assetId] : undefined
+            if (c.type !== 'image' || a?.paper?.as !== 'cut') return []
+            if (c.start < s.e.start || c.start >= s.e.end) return []
+            const pose = poseAt(c, c.duration)
+            const w = wide(a) * pose.s
+            const h = tall(a, w)
+            const y0 = pose.y - h / 2
+            return [{ x0: pose.x - w / 2, x1: pose.x + w / 2, y0, y1: y0 + h * 0.5 }]
+          })
+        const own = head(s)
+        return (top.length ? top : own ? [own] : []).map((box) => ({ box, long }))
+      })
+  labels(st, heads)
+}
+
+/** Places all over a page for `n` pieces around its middle, in the order they are laid. */
+const spread = (n: number, rng: Rng): Spot[] => {
+  const cols = n <= 6 ? 2 : 3
+  const rows = Math.ceil(n / cols)
+  const cells = Array.from({ length: n }, (_, i) => {
+    const row = Math.floor(i / cols)
+    const many = row === rows - 1 ? n - row * cols : cols
+    const col = i - row * cols
+    return {
+      x: (W * (col + 0.5)) / many + (rng.next() - 0.5) * 60,
+      y: 170 + (1580 * (row + 0.5)) / rows + (rng.next() - 0.5) * 80,
+      w: cols === 2 ? 700 : 560,
+      turn: (rng.next() - 0.5) * 20,
+    }
+  })
+  return rng.shuffle(cells)
+}
+
+/** The title on strips of paper, one line each, laid down one after the other. */
+const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): void => {
+  if (!st.title) return
+  st.takeTitle()
+  const words = st.title.trim().split(/\s+/)
+  const n = st.asked ? 1 : words.length <= 1 ? 1 : words.length <= 4 ? 2 : 3
+  const lines: string[] = []
+  // Lines about as long as each other.
+  const each = st.title.length / n
+  let left = [...words]
+  for (let i = 0; i < n && left.length; i++) {
+    let line = left.shift()!
+    while (left.length > n - i - 1 && (i === n - 1 || line.length + left[0]!.length / 2 < each))
+      line += ` ${left.shift()!}`
+    lines.push(line)
+  }
+  const end = st.shots.at(-1)!.e.end
+  const least = Math.max(1_300_000, st.reading)
+  const to = st.frame(
+    Math.min(
+      st.shots.find((s) => s.e.start >= least)?.e.start ?? end,
+      Math.max(least, Math.round(end * 0.5)),
+    ),
+  )
+  const size = clamp(Math.floor(1500 / Math.max(...lines.map((l) => l.length))), 64, 150)
+  const high = size * 1.62
+  const all = high * lines.length
+  const over = heads(to)
+  const cost = (y: number): number =>
+    over.reduce(
+      (n, { box, long }) =>
+        n + long * shared(box, { x0: 100, x1: 980, y0: y - all / 2, y1: y + all / 2 }),
+      0,
+    )
+  const middle = [1420, 380, 1240, 560].toSorted((a, b) => cost(a) - cost(b))[0]!
+  const top = middle - all / 2
+  lines.forEach((text, i) => {
+    const dark = i % 2 === 1
+    const style: Partial<TextStyle> = {
+      fontFamily: 'Permanent Marker',
+      fontWeight: 400,
+      fontSize: size,
+      lineHeight: 1,
+      align: 'center',
+      color: dark ? '#F8F4EA' : '#1C1A18',
+      backgroundColor: dark ? '#1C1A18' : '#F8F4EA',
+      backgroundPadding: Math.round(size * 0.2),
+      backgroundRadius: 3,
+      strokeWidth: 0,
+      shadowColor: '#00000000',
+      maxWidth: 1000,
+    }
+    const clip = st.label(text, st.frame(i * 130_000), to, style)
+    clip.transform.x.value = W / 2 + (i % 2 ? 60 : -50) * Number(lines.length > 1)
+    clip.transform.y.value = Math.round(top + high * (i + 0.5))
+    clip.transform.rotation.value = i % 2 ? 2 : -2.5
+  })
+}

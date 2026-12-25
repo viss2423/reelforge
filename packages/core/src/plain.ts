@@ -12,6 +12,7 @@ import { colorOf, type EditStep } from './director.ts'
 import { ASPECTS, type Aspect } from './ops/aspects.ts'
 import { LOOK_IDS, type LookId } from './ops/style.ts'
 import { editDistance, normalizeRequest, TYPO_PROTECTED } from './spelling.ts'
+import { asksForHandmade } from './reel/paper.ts'
 
 export interface PlainClip {
   /** File name, what it shows, what kind of place it is. */
@@ -1023,6 +1024,7 @@ const readClause = (c: string, s: State): boolean => {
   }
 
   /* The whole edit */
+  if (asksForHandmade(c)) return add({ do: 'auto_edit' })
   m =
     /^(?:make|create|build|do|turn|edit|cut|get)(?: me| us)?(?: (?:these|this|them|all of (?:these|it|them)))?(?: into)?(?: an?| the)? ?(.*?) ?(?:reel|edit|montage|tiktok|short)(?: (?:from|out of|of|with|using) (?:all )?(?:of )?(?:these|this|them|it|those|(?:the|my|these) (?:photos|pics|pictures|clips|videos)))?$/.exec(
       c,

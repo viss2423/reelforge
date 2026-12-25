@@ -678,6 +678,16 @@ export const MusicMeta = z.object({
 })
 export type MusicMeta = z.infer<typeof MusicMeta>
 
+/** A picture the host made of paper for Auto edit (reel/paper.ts). */
+export const AssetPaper = z.object({
+  as: z.enum(['cut', 'torn', 'sheet', 'scrap']),
+  /** The photo it was made of. */
+  of: Id.optional(),
+  /** Where a cut-out is on its photo, 0..1 of it; its rim may reach past the edges. */
+  box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional(),
+})
+export type AssetPaper = z.infer<typeof AssetPaper>
+
 /** Metadata about an uploaded media file. Owned by the server; read-only for the client. */
 export const Asset = z.object({
   id: Id,
@@ -730,6 +740,8 @@ export const Asset = z.object({
   read: PictureRead.optional().catch(undefined),
   /** The stretches of a video worth showing, and what they show (reel/film.ts). */
   film: FilmRead.optional().catch(undefined),
+  /** Made by the host out of another picture, for its own edits. */
+  paper: AssetPaper.optional(),
   /** Library / generated music provenance and licence (music imports only). */
   music: MusicMeta.optional(),
   /**

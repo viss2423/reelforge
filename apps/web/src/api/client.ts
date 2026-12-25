@@ -499,6 +499,10 @@ export class ApiClient {
   deleteAsset(id: string, o: { force?: boolean } = {}): Promise<void> {
     return this.request('DELETE', `/api/assets/${enc(id)}${o.force ? '?force=1' : ''}`)
   }
+  /** The paper pieces of these photos and the sheets they go on, made where missing. */
+  papers(assetIds: readonly string[], signal?: AbortSignal): Promise<Asset[]> {
+    return this.request('POST', '/api/papers', { body: { assetIds }, signal })
+  }
   /** Which projects use each asset (unused assets are absent). */
   assetUsage(signal?: AbortSignal): Promise<AssetUsage> {
     return this.request('GET', '/api/assets/usage', { signal })

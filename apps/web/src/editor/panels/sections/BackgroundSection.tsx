@@ -3,7 +3,7 @@
  * subject of a video or photo. The host separates the subject once per asset (`matte` job,
  * cached); the preview and the export then apply the chosen background live.
  */
-import type { Asset, BackgroundMode, MediaClip } from '@reelforge/core'
+import { isMade, type Asset, type BackgroundMode, type MediaClip } from '@reelforge/core'
 import {
   AlertTriangle,
   Ban,
@@ -110,7 +110,9 @@ export function MatteStatus({ clip, asset }: { clip: MediaClip; asset: Asset | u
 
 function ImagePicker({ clip, value }: { clip: MediaClip; value: string | undefined }) {
   const assets = useAssetsMap()
-  const images = Object.values(assets).filter((a) => a.kind === 'image' && a.id !== clip.assetId)
+  const images = Object.values(assets).filter(
+    (a) => a.kind === 'image' && !isMade(a) && a.id !== clip.assetId,
+  )
   if (images.length === 0)
     return <Hint>Upload a photo to your media to use it as the background.</Hint>
   return (
