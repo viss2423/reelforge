@@ -37,13 +37,18 @@ import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
 const DAY = 24 * 3600 * 1000
-/** Songs from the host's own lists that make a search worth answering, and the wait after. */
+/** With fewer songs than this from the host's own lists, the network is asked as well. */
+const FEW_TRACKS = 6
+/** Songs that make a search worth answering, and how long the others are still waited for. */
 const ENOUGH_TRACKS = 4
 const GRACE_MS = 1_500
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024
 /** A download that sends nothing for this long is given up; a slow one that moves is not. */
 const STALL_MS = 15_000
 const DOWNLOAD_MAX_MS = 120_000
+/** Songs fetched from one public server at the same time (Wikimedia's robot policy: two). */
+const PER_HOST = 2
+const PUBLIC_HOSTS = new Set(['upload.wikimedia.org', 'archive.org', 'open.audio'])
 
 export interface TrackAnalysis {
   bpm: number
@@ -92,6 +97,7 @@ const EXT_BY_TYPE: Record<string, string> = {
   'audio/mpeg': '.mp3',
   'audio/mp3': '.mp3',
   'audio/ogg': '.ogg',
+  'application/ogg': '.ogg',
   'audio/opus': '.opus',
   'audio/wav': '.wav',
   'audio/x-wav': '.wav',
@@ -145,6 +151,9 @@ export class MusicLibrary {
   readonly #analysis = new Map<string, TrackAnalysis>()
   readonly #inflight = new Map<string, { dir: string; task: Promise<unknown> }>()
   readonly #evicting = new Map<string, Promise<void>>()
+  /** Songs that turned out broken, silent or not there: never offered again. */
+  readonly #refused = new Map<string, string>()
+  readonly #downloading = new Map<string, Set<Promise<void>>>()
   #pruning: Promise<{ removed: number; bytes: number }> | undefined
   #protectedDirs = new Set<string>()
   #pruneAgain = false
@@ -231,8 +240,10 @@ export class MusicLibrary {
   /* ------------------------------------------------------------------ search */
 
   /**
-   * Searches every usable source in parallel (or just `only`). Fresh cached results are
-   * used without a request; on failure the stale cache is used and a warning returned.
+   * The lists on this host answer first, in milliseconds. A catalogue across the network is
+   * asked only when they have too little (one of them allows ten searches a day), or by name.
+   * Fresh cached results are used without a request; on failure the stale cache is used and a
+   * warning returned.
    */
   async search(
     q: SourceQuery,
@@ -240,81 +251,125 @@ export class MusicLibrary {
   ): Promise<SearchOutcome> {
     await this.#load()
     const warnings: string[] = []
-    const asked = this.sources
-      .filter((s) => !opts.only || s.id === opts.only)
-      .map((s) => ({
-        s,
-        list: (async (): Promise<SourceTrack[]> => {
-          const file = path.join(
-            this.dir,
-            'search',
-            `${sha1(`${s.id}\n${JSON.stringify(q)}`)}.json`,
-          )
-          const cached = await readFile(file, 'utf8')
-            .then((txt) => JSON.parse(txt) as { at: number; tracks: SourceTrack[] })
-            .catch(() => undefined)
-          // Sources with their own list answer from it: a copy would hide its new songs.
-          const ttl = s.searchTtlMs ?? this.#opts.searchTtlMs ?? DAY
-          if (cached?.tracks.length && this.#now() - cached.at < ttl) {
-            this.stats.searchCacheHits++
-            return cached.tracks
-          }
-          const why = s.unavailable()
-          if (why) {
-            if (!s.id.startsWith('jamendo') || !why.includes('client id'))
-              warnings.push(`${s.name}: ${why}`)
-            return cached?.tracks ?? []
-          }
-          const timeout =
-            opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs)
-          const signal =
-            timeout && opts.signal
-              ? AbortSignal.any([timeout, opts.signal])
-              : (timeout ?? opts.signal)
-          try {
-            this.stats.searches++
-            const tracks = await s.search(q, signal)
-            // An answer that made it is used, even one that came with the deadline.
-            if (!tracks.length) signal?.throwIfAborted()
-            // Empty responses during first catalogue refresh must not poison a whole day.
-            if (!tracks.length) return cached?.tracks ?? []
-            if (ttl === 0) return tracks
-            await mkdir(path.dirname(file), { recursive: true })
-            await writeFile(file, JSON.stringify({ at: this.#now(), tracks }))
-            return tracks
-          } catch (err) {
-            if (opts.signal?.aborted) throw err
-            warnings.push(
-              `${s.name}: ${timeout?.aborted ? 'timed out' : err instanceof Error ? err.message : String(err)}`,
-            )
-            return cached?.tracks ?? []
-          }
-        })(),
-      }))
-    // Looked at below; until then a cancelled search is not an unhandled rejection.
-    for (const x of asked) x.list.catch(() => undefined)
-    // The host's own lists answer in milliseconds. When they have songs, a catalogue across
-    // the network gets a moment more; what it finds later is kept for the next search.
-    const own = asked.filter((x) => x.s.searchTtlMs === 0).map((x) => x.list)
-    const enough = own.length > 0 && (await Promise.all(own)).flat().length >= ENOUGH_TRACKS
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<SourceTrack[]>((done) => {
-      if (enough) timer = setTimeout(done, GRACE_MS, [])
-    })
-    let lists: SourceTrack[][]
-    try {
-      lists = await Promise.all(asked.map((x) => Promise.race([x.list, late])))
-    } finally {
-      clearTimeout(timer)
+    const mine = this.sources.filter((s) => !opts.only || s.id === opts.only)
+    const limit = (): AbortSignal | undefined => {
+      const timeout = opts.timeoutMs === undefined ? undefined : AbortSignal.timeout(opts.timeoutMs)
+      return timeout && opts.signal
+        ? AbortSignal.any([timeout, opts.signal])
+        : (timeout ?? opts.signal)
+    }
+    const own = mine.filter((s) => s.searchTtlMs === 0)
+    const lists = await this.#gather(
+      own.map((s) => this.#ask(s, q, warnings, opts.signal, limit())),
+    )
+    const found = (): number => new Set(lists.flat().map((t) => t.id)).size
+    if (found() < Math.min(FEW_TRACKS, q.limit)) {
+      const far = mine.filter((s) => s.searchTtlMs !== 0)
+      lists.push(
+        ...(await this.#gather(
+          [
+            ...far.map((s) => this.#ask(s, q, warnings, opts.signal, limit())),
+            ...own.flatMap((s) =>
+              s.deeper && !s.unavailable()
+                ? [
+                    s.deeper(q, limit()).catch((err: unknown) => {
+                      if (opts.signal?.aborted) throw err
+                      return []
+                    }),
+                  ]
+                : [],
+            ),
+          ],
+          found(),
+        )),
+      )
     }
     // Interleave sources so each contributes its best results first.
     const tracks: SourceTrack[] = []
+    const ids = new Set<string>()
     for (let i = 0; lists.some((l) => i < l.length); i++)
-      for (const l of lists) if (i < l.length) tracks.push(l[i]!)
+      for (const l of lists)
+        if (i < l.length && !ids.has(l[i]!.id) && !this.#refused.has(l[i]!.id)) {
+          ids.add(l[i]!.id)
+          tracks.push(l[i]!)
+        }
     // Signed audio URLs can rotate. Keep downloaded metadata, but use
     // fresh provider links for songs that are not yet on disk.
     for (const t of tracks) if (!this.isCached(t.id)) this.#known.set(t.id, t)
     return { tracks, warnings }
+  }
+
+  /** Every answer, or those there are a moment after enough songs have come. */
+  async #gather(asked: Promise<SourceTrack[]>[], have = 0): Promise<SourceTrack[][]> {
+    const here: SourceTrack[][] = asked.map(() => [])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop!: () => void
+    const late = new Promise<void>((r) => (stop = r))
+    const waitNoLonger = (): void => void (timer ??= setTimeout(stop, GRACE_MS))
+    const all = Promise.all(
+      asked.map(async (x, i) => {
+        here[i] = await x
+        if (have + here.flat().length >= ENOUGH_TRACKS) waitNoLonger()
+      }),
+    )
+    // Looked at below; a search cancelled after that is not an unhandled rejection.
+    all.catch(() => undefined)
+    // There is something to show: a slow catalogue does not hold it up.
+    if (have > 0) waitNoLonger()
+    try {
+      await Promise.race([all, late])
+    } finally {
+      clearTimeout(timer)
+    }
+    return here
+  }
+
+  async #ask(
+    s: MusicSource,
+    q: SourceQuery,
+    warnings: string[],
+    caller: AbortSignal | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<SourceTrack[]> {
+    const file = path.join(this.dir, 'search', `${sha1(`${s.id}\n${JSON.stringify(q)}`)}.json`)
+    // Sources with their own list answer from it: a copy would hide its new songs.
+    const ttl = s.searchTtlMs ?? this.#opts.searchTtlMs ?? DAY
+    const cached =
+      ttl === 0
+        ? undefined
+        : await readFile(file, 'utf8')
+            .then((txt) => JSON.parse(txt) as { at: number; tracks: SourceTrack[] })
+            .catch(() => undefined)
+    if (cached?.tracks.length && this.#now() - cached.at < ttl) {
+      this.stats.searchCacheHits++
+      return cached.tracks
+    }
+    const why = s.unavailable()
+    // A list already on the host can be searched while its server rests.
+    if (why && ttl !== 0) {
+      if (!s.id.startsWith('jamendo') || !why.includes('client id'))
+        warnings.push(`${s.name}: ${why}`)
+      return cached?.tracks ?? []
+    }
+    try {
+      this.stats.searches++
+      const tracks = await s.search(q, signal)
+      // An answer that made it is used, even one that came with the deadline.
+      if (!tracks.length) signal?.throwIfAborted()
+      // Empty responses during first catalogue refresh must not poison a whole day.
+      if (!tracks.length) return cached?.tracks ?? []
+      if (ttl === 0) return tracks
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, JSON.stringify({ at: this.#now(), tracks }))
+      return tracks
+    } catch (err) {
+      if (caller?.aborted) throw err
+      const late = signal?.aborted
+      warnings.push(
+        `${s.name}: ${late ? 'timed out' : err instanceof Error ? err.message : String(err)}`,
+      )
+      return cached?.tracks ?? []
+    }
   }
 
   /** Cached (downloaded) tracks matching any of `words` — works fully offline. */
@@ -376,6 +431,7 @@ export class MusicLibrary {
       }
       const url = assertPublicHttps(track.audioUrl)
       await mkdir(dir, { recursive: true })
+      const leave = await this.#place(url.host, signal)
       this.stats.downloads++
       const stalled = new AbortController()
       const stall = setTimeout(
@@ -400,6 +456,7 @@ export class MusicLibrary {
         throw err
       } finally {
         clearTimeout(stall)
+        leave()
       }
     })
   }
@@ -418,10 +475,17 @@ export class MusicLibrary {
       redirect: 'follow',
     })
     moving()
+    // Taken down there: not offered again while this host runs.
+    if (res.status === 404 || res.status === 410) this.#refused.set(id, `HTTP ${res.status}`)
     if (!res.ok || !res.body) throw new RefusedDownload(`download failed (HTTP ${res.status})`)
     if (res.url) assertPublicHttps(res.url)
     const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
-    if (type && !type.startsWith('audio/') && type !== 'application/octet-stream')
+    if (
+      type &&
+      !type.startsWith('audio/') &&
+      type !== 'application/octet-stream' &&
+      type !== 'application/ogg'
+    )
       throw new RefusedDownload(`not an audio file (${type})`)
     const declared = Number(res.headers.get('content-length') ?? 0)
     if (declared > MAX_DOWNLOAD_BYTES) throw new RefusedDownload('track is too large')
@@ -456,6 +520,32 @@ export class MusicLibrary {
       this.#opts.log?.warn({ err }, 'music cache prune failed'),
     )
     return file
+  }
+
+  /** Waits for a place among the downloads from this server; returns what gives it back. */
+  async #place(host: string, signal?: AbortSignal): Promise<() => void> {
+    if (!PUBLIC_HOSTS.has(host)) return () => undefined
+    while ((this.#downloading.get(host)?.size ?? 0) >= PER_HOST)
+      // eslint-disable-next-line no-await-in-loop -- until one of them is done
+      await Promise.race([
+        ...this.#downloading.get(host)!,
+        ...(signal
+          ? [
+              new Promise((_, stop) => {
+                if (signal.aborted) stop(signal.reason)
+                signal.addEventListener('abort', () => stop(signal.reason), { once: true })
+              }),
+            ]
+          : []),
+      ])
+    let done!: () => void
+    const mine = new Promise<void>((r) => (done = r))
+    const all = this.#downloading.get(host) ?? new Set()
+    this.#downloading.set(host, all.add(mine))
+    return () => {
+      all.delete(mine)
+      done()
+    }
   }
 
   async #touch(id: string): Promise<void> {

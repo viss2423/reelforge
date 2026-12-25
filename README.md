@@ -22,8 +22,8 @@ phone, tablet and laptop get the same installable app and edit in sync.
 - **Trending Now**: a free local trend engine (weekly lists of Instagram and TikTok formats,
   Spotify and Apple Music charts) generates fresh caption styles, hooks and templates daily with the local
   LLM; "Make this reel" opens Auto Edit with the topic and vibe
-- **Music that follows the trends, never AI-generated**: royalty-free tracks (Openverse,
-  Audius, Incompetech, Jamendo) ranked by similarity to today's trending sounds; "Trending sounds today"
+- **Music that follows the trends, never AI-generated**: about 7,000 free songs from Wikimedia
+  Commons, Audius, Open Audio, netlabels and others, fetched by the app itself and ranked by similarity to today's trending sounds; "Trending sounds today"
   with Add file for your own recording, a similar free track, or Cut for Instagram to match
   the beat and add the song when posting. Copying or previewing keeps timeline music in exports.
 - **Full-track downloads** in Trending and the audio panel. Search tracks stored on the host by

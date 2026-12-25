@@ -85,6 +85,8 @@ export const jamendoSpeed = (bpm: number | undefined): string | undefined => {
 export class JamendoSource implements MusicSource {
   readonly id = 'jamendo'
   readonly name = 'Jamendo'
+  /** "Applications must not be specifically designed to cache the content" (its API terms). */
+  readonly onRequestOnly = true
   readonly homepage = 'https://www.jamendo.com'
   readonly #clientId: string | undefined
   readonly #fetch: FetchLike

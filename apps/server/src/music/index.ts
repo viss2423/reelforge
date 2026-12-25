@@ -35,12 +35,16 @@ import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
 import { type FetchLike, RateGate } from './net.ts'
 import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
 import { freshness } from './sources/catalogue.ts'
+import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
+import { CommonsSource } from './sources/commons.ts'
 import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
+import { OpenAudioSource } from './sources/openaudio.ts'
 import { OpenverseSource } from './sources/openverse.ts'
+import { ScottBuckleySource } from './sources/scottbuckley.ts'
 import { MusicMood } from '@reelforge/core'
-import { MOODS, type MusicSource, related, type SourceQuery, tokens } from './types.ts'
+import { MOODS, type MusicSource, related, type SourceQuery, tokens, wordsOf } from './types.ts'
 
 export { MusicLibrary } from './library.ts'
 export type { MusicSource, SourceTrack } from './types.ts'
@@ -48,7 +52,7 @@ export type { MusicSource, SourceTrack } from './types.ts'
 export interface MusicServiceOptions {
   dir: string
   ffmpeg: string
-  /** Defaults to Audius + Incompetech + Openverse (+ Jamendo with a client id); [] when offline. */
+  /** Defaults to every source in `sources/` (Jamendo only with a client id); [] when offline. */
   sources?: readonly MusicSource[]
   jamendoClientId?: string | undefined
   online?: boolean
@@ -123,16 +127,18 @@ export class MusicService {
 
   constructor(opts: MusicServiceOptions) {
     const f = opts.fetch ? { fetch: opts.fetch } : {}
+    const list = (name: string): string => path.join(opts.dir, 'catalogues', `${name}.json`)
     const sources =
       opts.sources ??
       (opts.online === false
         ? []
         : [
-            new AudiusSource({ ...f, file: path.join(opts.dir, 'catalogues', 'audius-2.json') }),
-            new IncompetechSource({
-              ...f,
-              file: path.join(opts.dir, 'catalogues', 'incompetech.json'),
-            }),
+            new AudiusSource({ ...f, file: list('audius-3') }),
+            new CommonsSource({ ...f, file: list('commons') }),
+            new OpenAudioSource({ ...f, file: list('openaudio') }),
+            new ArchiveSource({ ...f, file: list('archive') }),
+            new ScottBuckleySource({ ...f, file: list('scottbuckley') }),
+            new IncompetechSource({ ...f, file: list('incompetech') }),
             new OpenverseSource({
               ...f,
               gate: new RateGate(
@@ -223,9 +229,10 @@ export class MusicService {
       const near = related(typed)
       const fit = new Map(
         wire.map((t) => {
-          const hay = new Set([t.title, t.artist, ...t.tags, ...t.genres].flatMap((x) => tokens(x)))
-          const hit = typed.filter((w) => hay.has(w)).length
-          return [t.id, hit || (near.some((w) => hay.has(w)) ? 0.5 : 0)]
+          const { style, all } = wordsOf(t)
+          // Its style, or its name: "house" is a style before it is "Gingerbread House".
+          const hit = typed.reduce((n, w) => n + (style.has(w) ? 1 : all.has(w) ? 0.7 : 0), 0)
+          return [t.id, hit || (near.some((w) => all.has(w)) ? 0.5 : 0)]
         }),
       )
       wire = wire.toSorted((a, b) => fit.get(b.id)! - fit.get(a.id)!)
