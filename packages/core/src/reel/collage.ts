@@ -22,7 +22,7 @@ import {
   type PaperSheet,
 } from './paper.ts'
 import { hueGap, hueOf, signature } from './read.ts'
-import { ALONE, type Shot, type Stage } from './stage.ts'
+import { ALONE, type Shot, type Stage } from './signatures.ts'
 
 /** Where a piece lies: its middle, its width and how far it is turned, in degrees. */
 interface Spot {
@@ -101,14 +101,12 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, from: From, rng: Rng, fps: n
 }
 
 /**
- * The papers of a reel: two it is laid on and the card torn up behind the prints. Its colour is
- * one that stands off from most of the photos or comes back in a few of them; which of those is
- * up to the seed. (The one furthest from the photos is blue for nearly every reel there is.)
+ * The papers of a reel: two it is laid on and the card torn up behind the prints, in the colour
+ * that is furthest from those of the photos.
  */
 const papersFor = (
   st: Stage,
   have: readonly PaperSheet[],
-  seed: number,
 ): { on: PaperSheet[]; card: PaperSheet } => {
   const reads = st.shots.flatMap((s) => s.read ?? [])
   const light = reads.reduce((n, r) => n + r.brightness, 0) / (reads.length || 1)
@@ -118,18 +116,9 @@ const papersFor = (
     const all = hues.reduce((k, x) => k + x.weight, 0)
     return hues.reduce((k, x) => k + hueGap(h, x.h) * x.weight, 0) / (all || 1)
   }
-  /** Some of the photos have this colour, but it is not what most of them are. */
-  const echo = (n: PaperSheet): number => {
-    const h = hueOf(PAPER_COLOURS[n]).h
-    const some = hues.filter((x) => hueGap(h, x.h) < 28).length / (hues.length || 1)
-    return some > 0.05 && some < 0.45 ? 1 : 0
-  }
-  const cards = (['red', 'yellow', 'blue', 'green'] as const)
+  const card = (['red', 'yellow', 'blue', 'green'] as const)
     .filter((n) => have.includes(n))
-    .map((n) => ({ n, score: Math.min(apart(n), 80) / 80 + 0.5 * echo(n) }))
-    .toSorted((a, b) => b.score - a.score)
-  const fitting = cards.filter((c) => c.score >= cards[0]!.score * 0.6)
-  const card = fitting[seed % (fitting.length || 1)]?.n
+    .toSorted((a, b) => apart(b) - apart(a))[0]
   // Dark for a night, else brown and a plain one.
   const base: PaperSheet[] = light < 0.33 ? ['black', 'kraft'] : ['kraft', 'grid']
   const wanted = [...base, 'cream', 'black'] as PaperSheet[]
@@ -150,14 +139,14 @@ const shared = (a: Box, b: Box): number =>
   Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) *
   Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
 
-export const collage = (st: Stage, seed = 0): void => {
+export const collage = (st: Stage): void => {
   const { shots } = st
   const { assets } = st.run
   const papers = papersOf(assets)
   const own = (s: Shot): PaperPieces | undefined =>
     s.moving ? undefined : papers.get(s.clip.assetId)
   const photos = shots.filter((s) => !s.moving)
-  const { on: sheets, card } = papersFor(st, sheetsOf(assets), seed)
+  const { on: sheets, card } = papersFor(st, sheetsOf(assets))
   if (!sheets.length || photos.length < 3 || !photos.every((s) => own(s)?.torn)) return
   const rng = seededRng(hashSeed(shots.map((s) => s.clip.assetId).join()))
   const last = shots.at(-1)!

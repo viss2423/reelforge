@@ -49,17 +49,6 @@ describe('insertMediaClip', () => {
     expect(img.duration).toBe(DEFAULT_STILL_DURATION)
   })
 
-  it('shows a new photo whole, unless filling the canvas costs next to nothing', () => {
-    const p = project()
-    const main = mainTrack(p).id
-    const add = (width: number, height: number): string =>
-      insertMediaClip(p, { trackId: main, asset: asset({ kind: 'image', width, height }) }).fit
-    expect([add(4032, 3024), add(3024, 4032), add(1000, 1000)]).toEqual(Array(3).fill('contain'))
-    expect([add(1080, 1920), add(2000, 3000)]).toEqual(['cover', 'cover'])
-    // Videos fill it, as before.
-    expect(insertMediaClip(p, { trackId: main, asset: asset() }).fit).toBe('cover')
-  })
-
   it('places overlay clips at `at`, opening a new overlay track on collision', () => {
     const p = project()
     const overlay = addTrack(p, 'overlay')

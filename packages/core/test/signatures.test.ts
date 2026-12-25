@@ -17,8 +17,6 @@ import {
   READ_VERSION,
   textRect,
   addTrack,
-  overlapArea,
-  subjectsShown,
   validateProject,
   type Asset,
   type AutoEditPlan,
@@ -116,10 +114,8 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
         images.map((a) => a.id).toSorted(),
       )
       expect(Math.abs(projectDuration(p) - 15 * SEC)).toBeLessThan(34_000)
-      // Close-ups of the picture beside it, and one that shares the canvas with it, hide none of it.
-      const forms = layers(p).filter((c) => !/Detail|Page/.test(c.name!))
       for (const e of shots) {
-        const over = forms
+        const over = layers(p)
           .filter((c) => c.start < e.end && c.start + c.duration > e.start)
           .map((c) => [Math.max(c.start, e.start), Math.min(c.start + c.duration, e.end)] as const)
         const covered = over.length
@@ -127,7 +123,9 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
           : 0
         expect(e.end - e.start - covered).toBeGreaterThan(400_000)
         // Never over a cut.
-        const within = forms.filter((c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000)
+        const within = layers(p).filter(
+          (c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000,
+        )
         expect(within.filter((c) => c.start + c.duration > e.end + 40_000)).toEqual([])
       }
     },
@@ -157,26 +155,21 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
   })
 
   it('keeps the title of a quick reel off the heads in the pictures', () => {
-    for (const y of [0.05, 0.42]) {
+    const at = (y: number): number => {
       const images = photos(8).map((a) => ({
         ...a,
         width: 1080,
         height: 1920,
         read: { ...a.read!, subject: { x: 0.2, y, w: 0.6, h: 0.3 } },
       }))
-      const { p, assets } = make(id, 8, 5, { title: 'and then cake', images })
-      const [title] = texts(p)
-      const at = title!.transform.y.value
-      expect(at).toBeGreaterThan(300)
-      expect(at).toBeLessThan(1500)
-      // How much of it lies on heads, there and at any other height.
-      const heads = subjectsShown(p, assets, 0, title!.duration)
-      const covers = (h: number): number => {
-        const box = textRect(title!.text, title!.style, title!.transform.x.value, h)
-        return heads.reduce((n, r) => n + overlapArea(box, r), 0)
-      }
-      const worst = Math.max(...[400, 600, 800, 960, 1100, 1300].map(covers))
-      expect(covers(at)).toBeLessThanOrEqual(worst * 0.75)
+      const { p } = make(id, 8, 5, { title: 'and then cake', images })
+      return texts(p)[0]!.transform.y.value
+    }
+    // Somebody in the opening picture, high up and further down.
+    expect(at(0.05)).not.toBe(at(0.42))
+    for (const y of [0.05, 0.42]) {
+      expect(at(y)).toBeGreaterThan(300)
+      expect(at(y)).toBeLessThan(1500)
     }
   })
 

@@ -236,8 +236,8 @@ export const focusOfAsset = (
 ): Focus | undefined => (asset ? (overrides[asset.id] ?? subjectFocus(asset.subject)) : undefined)
 
 /**
- * The subject's box on the canvas at clip time `t`, as much of it as the clip shows; undefined
- * when the asset has no subject box, the clip is turned or its crop leaves the subject out.
+ * The subject's box on the canvas at clip time `t` (for cover / contain / fill clips without
+ * crop or rotation); undefined when the asset has no subject box.
  */
 export function subjectRect(
   clip: MediaClip,
@@ -248,17 +248,10 @@ export function subjectRect(
   const box = (focus ?? focusOfAsset(asset))?.box
   if (!box || !asset) return undefined
   const c = clip.crop
-  const [u0, u1, v0, v1] = [c.left, 1 - c.right, c.top, 1 - c.bottom]
-  const part = {
-    x0: (Math.max(box.x, u0) - u0) / (u1 - u0),
-    x1: (Math.min(box.x + box.w, u1) - u0) / (u1 - u0),
-    y0: (Math.max(box.y, v0) - v0) / (v1 - v0),
-    y1: (Math.min(box.y + box.h, v1) - v0) / (v1 - v0),
-  }
-  if (!(part.x1 > part.x0 && part.y1 > part.y0)) return undefined
+  if (c.left || c.right || c.top || c.bottom) return undefined
   if (evaluate(clip.transform.rotation, t) % 360 !== 0) return undefined
-  const sw = (asset.width ?? CANVAS_W) * (u1 - u0)
-  const sh = (asset.height ?? CANVAS_H) * (v1 - v0)
+  const sw = asset.width ?? CANVAS_W
+  const sh = asset.height ?? CANVAS_H
   const fit =
     clip.fit === 'fill'
       ? { w: CANVAS_W, h: CANVAS_H }
@@ -275,8 +268,8 @@ export function subjectRect(
   const H = fit.h * s
   const fx = (u: number): number => cx + (clip.transform.flipH ? 0.5 - u : u - 0.5) * W
   const fy = (v: number): number => cy + (clip.transform.flipV ? 0.5 - v : v - 0.5) * H
-  const xs = [fx(part.x0), fx(part.x1)]
-  const ys = [fy(part.y0), fy(part.y1)]
+  const xs = [fx(box.x), fx(box.x + box.w)]
+  const ys = [fy(box.y), fy(box.y + box.h)]
   return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }
 }
 
@@ -328,30 +321,6 @@ export function subjectRects(
     }
   }
   return out
-}
-
-/** The subjects one sees in this time: also of the pictures that lie over the main track. */
-export function subjectsShown(
-  p: Project,
-  assets: Readonly<Record<string, Asset>>,
-  start: Us,
-  end: Us,
-  overrides: Readonly<Record<string, Focus>> = {},
-): Rect[] {
-  const over = p.tracks.flatMap((t) =>
-    t.kind === 'overlay' && !t.hidden
-      ? t.clips.filter((c): c is MediaClip => c.type === 'image' || c.type === 'video')
-      : [],
-  )
-  const out = over.flatMap((c) => {
-    const [a, b] = [Math.max(start, c.start), Math.min(end, c.start + c.duration)]
-    const focus = focusOfAsset(assets[c.assetId], overrides)
-    const core = focus && coreFocus(focus)
-    if (b - a < 100_000 || !core) return []
-    const r = subjectRect(c, assets[c.assetId], (a + b) / 2 - c.start, core)
-    return r ? [r, r, r] : []
-  })
-  return [...subjectRects(p, assets, start, end, overrides), ...out]
 }
 
 export const overlapArea = (a: Rect, b: Rect): number =>
