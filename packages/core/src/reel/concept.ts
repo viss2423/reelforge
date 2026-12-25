@@ -384,6 +384,10 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
     shots: (reel) => {
       const line = reel.pictures.toSorted((a, b) => dayTime(a.read) - dayTime(b.read))
       const n = line.length
+      // It ends late in the day, but on the best picture of then and not on the darkest.
+      const late = line.splice(-Math.max(2, Math.round(n / 4)))
+      const last = take(late, (p) => standing(p.read) + Math.min(0.35, p.read.brightness))
+      line.push(...late, last)
       return line.map((p, i) => {
         const before = line[i - 1]
         const turned = !!before && dayTime(p.read) - dayTime(before.read) >= 0.25
