@@ -285,6 +285,63 @@ describe('409 conflict → rebase', () => {
   })
 })
 
+describe('the host finishes the reel while edits made here are not sent', () => {
+  /** Other clips, in another order, as an automatic edit leaves them. */
+  const finish = () =>
+    host.remoteEdit((d) => {
+      const clips = d.tracks[0]!.clips
+      clips.reverse()
+      clips.forEach((c, i) => (c.id = `made-${i}`))
+    })
+  const mine = () =>
+    s().dispatch('Edit clip', (d) => {
+      d.tracks[0]!.clips[1]!.name = 'mine'
+    })
+  const names = () => s().project!.tracks[0]!.clips.map((c) => c.name)
+
+  it('the finished reel is shown, untouched, and Undo has the version made here', async () => {
+    start()
+    mine()
+    const here = names()
+    finish()
+    await vi.runAllTimersAsync()
+    expect(notices).toEqual(['local-discarded'])
+    expect(s().project!.revision).toBe(2)
+    expect(names()).not.toContain('mine')
+    s().undo()
+    expect(names()).toEqual(here)
+    await vi.runAllTimersAsync()
+    // And that is what the host has then.
+    expect(host.saves.at(-1)?.project.tracks[0]!.clips.map((c) => c.name)).toEqual(here)
+  })
+
+  it('also when the app was closed in between', async () => {
+    start()
+    online = false
+    mine()
+    const here = names()
+    await vi.advanceTimersByTimeAsync(1)
+    sync.dispose()
+    finish()
+    s().load(await host.api.project('p1'))
+    start()
+    await sync.recoverDraft()
+    expect(names()).not.toContain('mine')
+    s().undo()
+    expect(names()).toEqual(here)
+  })
+
+  it('what is not about a clip goes on top of it', async () => {
+    start()
+    rename('Holiday')
+    finish()
+    await vi.runAllTimersAsync()
+    expect(notices).toEqual(['merged'])
+    expect(s().project!.name).toBe('Holiday')
+    expect(s().project!.tracks[0]!.clips[0]!.id).toBe('made-0')
+  })
+})
+
 describe('live sync', () => {
   it('fetches and applies another device’s revision', async () => {
     start()

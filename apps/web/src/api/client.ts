@@ -450,6 +450,27 @@ export class ApiClient {
     return this.request('POST', `/api/projects/${enc(projectId)}/make/${action}`)
   }
 
+  /* ------------------------------------------------------------ notifications */
+
+  /** The host's public key, and whether it knows where to reach this device. */
+  push(): Promise<{ key: string; on: boolean }> {
+    return this.request('GET', '/api/push')
+  }
+
+  pushOn(
+    body: Pick<PushSubscriptionJSON, 'endpoint' | 'keys'> & { origin: string },
+  ): Promise<void> {
+    return this.request('POST', '/api/push', { body })
+  }
+
+  pushOff(): Promise<void> {
+    return this.request('DELETE', '/api/push')
+  }
+
+  pushTest(): Promise<{ sent: boolean }> {
+    return this.request('POST', '/api/push/test')
+  }
+
   /* ---------------------------------------------------------------- reel chat */
 
   chat(projectId: string, signal?: AbortSignal): Promise<{ messages: ChatMessage[] }> {

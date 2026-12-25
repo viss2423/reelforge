@@ -23,6 +23,7 @@ import {
   E2E_WEB_DIST,
   HTTPS_PORT,
   HTTP_PORT,
+  PUSH_PORT,
   softwareGl,
 } from './e2e/env.ts'
 import { linkTools } from './e2e/tools.ts'
@@ -89,6 +90,7 @@ export default defineConfig({
       RF_E2E_WEB_DIST: E2E_WEB_DIST,
       REELFORGE_TEST_PAIR_CODE: E2E_PAIR_CODE,
       REELFORGE_PACKS_SYNC: 'off',
+      REELFORGE_TEST_PUSH_ORIGIN: `http://127.0.0.1:${PUSH_PORT}`,
     },
   },
 })

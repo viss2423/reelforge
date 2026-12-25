@@ -93,6 +93,29 @@ const content = (p: Project): string => {
   return JSON.stringify({ ...(parsed.success ? parsed.data : p), revision: 0, updatedAt: '' })
 }
 
+/**
+ * Whether changes made to `mine` are about the same clips in `server`: they name a clip by its
+ * place, and an edit of the host puts others there. `inside`: `mine` has the changes already, so
+ * only those within a clip can be told.
+ */
+const sameClips = (
+  mine: Project,
+  server: Project,
+  patches: readonly Patch[],
+  inside = false,
+): boolean =>
+  patches.every(({ op, path }) => {
+    if (path[0] !== 'tracks' || typeof path[1] !== 'number') return true
+    const [a, b] = [mine.tracks[path[1]], server.tracks[path[1]]]
+    if (path.length < 3 || !a) return true
+    if (a.id !== b?.id) return false
+    if (path[2] !== 'clips' || (inside && path.length < 5)) return true
+    if (path[3] === 'length') return a.clips.length === b.clips.length
+    // (A clip put in moves the others up.)
+    if (typeof path[3] !== 'number' || (op === 'add' && path.length === 4)) return true
+    return a.clips[path[3]]?.id === b.clips[path[3]]?.id
+  })
+
 const hasTwins = (p: Project): boolean => {
   const ids = p.tracks.flatMap((t) => t.clips.map((c) => c.id))
   return new Set(ids).size < ids.length
@@ -189,15 +212,17 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
   }
 
   /** Replace local state with `server` + our unsaved patches (if they still apply). */
-  const rebaseOnto = (server: Project): SyncNotice => {
+  const rebaseOnto = (server: Project, draft?: Project): SyncNotice => {
     const local = notYetIn(server)
+    const mine = draft ?? store.getState().project
     unanswered = []
     let next = server
     let discarded = false
     if (local.length) {
       try {
         const candidate = applyPatches(server, local)
-        if (validate(candidate)) next = candidate
+        const same = draft ? sameClips(draft, server, local, true) : sameClips(base, server, local)
+        if (same && validate(candidate)) next = candidate
         else discarded = true
       } catch {
         discarded = true
@@ -206,6 +231,8 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
     base = freeze(server, true)
     unsaved = discarded ? [] : local
     store.getState().replaceProject(next)
+    // What was done here is not lost for that: one Undo away.
+    if (discarded && mine) store.getState().adopt('Your version', mine)
     setSync({
       revision: server.revision,
       status: unsaved.length ? 'pending' : 'saved',
@@ -391,7 +418,7 @@ export const createProjectSync = (opts: ProjectSyncOptions): ProjectSync => {
       const open = draft.unanswered ?? []
       const same = draft.baseRevision === base.revision
       if (!same) unanswered = open
-      const notice = rebaseOnto(base)
+      const notice = rebaseOnto(base, same ? undefined : open.at(-1)?.project)
       // That save may still be on its way and land after this: then ours are not applied again.
       if (same && notice === 'merged') unanswered = open
       if (notice === 'local-discarded') {
