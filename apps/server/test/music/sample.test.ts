@@ -1,5 +1,5 @@
 /** Songs the host does not have yet: a sample at once, and work shared by all who ask. */
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MusicLibrary } from '../../src/music/index.ts'
@@ -9,7 +9,12 @@ import { FakeSource, sourceTrack } from './helpers.ts'
 
 describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
   const tmp = makeTempDir('rf-sample-')
-  afterAll(() => tmp.cleanup())
+  const used: MusicLibrary[] = []
+  afterAll(() => {
+    // A program that is being stopped holds its file for a moment on Windows.
+    for (const lib of used) lib.unfollow()
+    rmSync(tmp.dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 })
+  })
   const songs = new Map<string, Buffer>()
   beforeAll(() => {
     const make = (name: string, codec: string[]) => {
@@ -76,6 +81,7 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
         ),
       ],
     })
+    used.push(lib)
     await lib.search({ terms: 'x', tags: [], limit: 5 })
     return lib
   }
@@ -122,7 +128,6 @@ describe.skipIf(NO_FFMPEG)('a song the host does not have yet', () => {
     const file = await lib.preview('fake:song.mp3')
     expect(lib.isCached('fake:song.mp3')).toBe(true)
     expect(await loud(file)).toBeGreaterThan(-20)
-    lib.unfollow()
   })
 
   it('goes on for the one who adds a song when the sample is stopped', async () => {
