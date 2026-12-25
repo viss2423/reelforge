@@ -9,6 +9,7 @@
  * - One heartbeat timer pings all clients; a client that missed a pong is terminated, so
  *   dead phones (Wi-Fi switched off) don't hold buffers forever.
  * - Revoking a device closes its sockets immediately.
+ * - Before a notification the device is asked whether it shows the reel already.
  */
 import type { ServerEvent } from '@reelforge/core'
 import type { FastifyInstance } from 'fastify'
@@ -24,6 +25,10 @@ export const WS_CLOSE_REVOKED = 4401
 
 const PING = Buffer.from('{"type":"ping"}')
 const PONG = '{"type":"pong"}'
+/** Longest message a client has a reason to send. */
+const SAID_MAX = 512
+/** A page that is awake answers well within this. */
+const ANSWER_MS = 3_000
 
 interface Client {
   socket: WebSocket
@@ -60,6 +65,39 @@ export const eventRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     for (const client of clients)
       if (client.deviceId === deviceId) client.socket.close(WS_CLOSE_REVOKED, 'device revoked')
   })
+
+  const asked = new Set<(deviceId: string, projectId: string) => void>()
+  if (deps.push)
+    deps.push.watching = (deviceId, projectId) => {
+      const mine = [...clients].filter((c) => c.deviceId === deviceId)
+      if (!mine.length) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        const end = (seen: boolean) => {
+          clearTimeout(timer)
+          asked.delete(answered)
+          resolve(seen)
+        }
+        const answered = (d: string, p: string) => {
+          if (d === deviceId && p === projectId) end(true)
+        }
+        const timer = setTimeout(() => end(false), ANSWER_MS)
+        asked.add(answered)
+        const data = JSON.stringify({ type: 'ask', projectId } satisfies ServerEvent)
+        for (const c of mine) send(c, data, false)
+      })
+    }
+  const heard = (deviceId: string, data: Buffer): void => {
+    if (!asked.size || data.length > SAID_MAX) return
+    let said: unknown
+    try {
+      said = JSON.parse(data.toString())
+    } catch {
+      return
+    }
+    const { type, projectId } = (said ?? {}) as { type?: unknown; projectId?: unknown }
+    if (type === 'showing' && typeof projectId === 'string')
+      for (const answered of asked) answered(deviceId, projectId)
+  }
 
   const heartbeat = setInterval(() => {
     for (const client of clients) {
@@ -99,14 +137,16 @@ export const eventRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     })
     socket.on('close', gone)
     socket.on('error', gone)
-    // Clients only listen, apart from an application-level heartbeat (`{"type":"ping"}`):
+    // Clients only listen, apart from their answer to `ask` and an application-level
+    // heartbeat (`{"type":"ping"}`):
     // browsers cannot send protocol pings, so they detect dead sockets this way.
     socket.on('message', (data, isBinary) => {
       client.alive = true
-      if (!isBinary && Buffer.isBuffer(data) && data.equals(PING)) {
+      if (isBinary || !Buffer.isBuffer(data)) return
+      if (data.equals(PING)) {
         socket.send(PONG)
         if (device) deps.auth.seen(device)
-      }
+      } else heard(deviceId, data)
     })
     // build/webBuild let the PWA notice a deploy and offer "Update available".
     const web = deps.webBuild?.()

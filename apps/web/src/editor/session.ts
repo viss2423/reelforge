@@ -54,7 +54,7 @@ export const hasPendingChanges = (): boolean => current?.pending ?? false
 const NOTICES: Record<SyncNotice, string | null> = {
   'remote-applied': null,
   merged: 'Merged changes from another device',
-  'local-discarded': 'Another device changed this project — your last edits were replaced',
+  'local-discarded': 'This reel was changed elsewhere. Undo brings your version back',
   'draft-restored': 'Recovered unsaved edits',
 }
 

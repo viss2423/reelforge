@@ -128,6 +128,19 @@ describe('what is said', () => {
     vi.useRealTimers()
   })
 
+  it('nor does it keep anyone from work that is not sent yet', () => {
+    const { before } = edited()
+    editorStore.getState().load(before, [])
+    noteReel(reel({ state: 'ready', message: 'Ready', progress: 1, revision: 4 }))
+    expect(workingOn('p1')?.message).toBe('Opening your reel')
+    editorStore.getState().setSync({ status: 'offline' })
+    expect(workingOn('p1')).toBeNull()
+    // Nothing to work with yet: then it says so.
+    editorStore.getState().load({ ...createProject({ name: 'Reel' }), id: 'p1', revision: 1 }, [])
+    editorStore.getState().setSync({ status: 'offline' })
+    expect(workingOn('p1')?.message).toBe('Opening your reel')
+  })
+
   it('clips picked again go to the open places, more of them to new ones', async () => {
     vi.spyOn(api, 'addReelClips').mockResolvedValue([7])
     const files = ['x', 'y', 'z'].map((n) => new File([n], `${n}.jpg`, { type: 'image/jpeg' }))

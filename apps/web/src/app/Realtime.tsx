@@ -12,7 +12,9 @@ import {
 } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
 import { isExportWatched } from '@/exports/watch.ts'
+import { onOpenFromNotification } from '@/lib/notification.ts'
 import { afterUpload, onAssetUploaded } from '@/state/uploads.ts'
+import { wantsPush } from './pushFlag.ts'
 
 /**
  * Connects the realtime socket for the signed-in app and folds every server event into
@@ -30,6 +32,13 @@ export function Realtime() {
         notifyExport(qc, e.job, () => void navigate('/exports'))
       applyServerEvent(qc, e)
     })
+    const offAsk = events.on('ask', ({ projectId }) => {
+      // Seen here already: no notification.
+      if (document.visibilityState === 'visible' && location.pathname === `/p/${projectId}`)
+        events.say({ type: 'showing', projectId })
+    })
+    const offOpen = onOpenFromNotification((path) => void navigate(path))
+    if (wantsPush()) void import('./push.ts').then((m) => m.keepPush()).catch(() => undefined)
     const offReconnect = events.onReconnect((silent) => refetchAfterReconnect(qc, silent))
     const offUploaded = onAssetUploaded((asset) => {
       patchAssets(qc, (l) =>
@@ -44,6 +53,8 @@ export function Realtime() {
     })
     return () => {
       offAny()
+      offAsk()
+      offOpen()
       offReconnect()
       offUploaded()
       events.stop()

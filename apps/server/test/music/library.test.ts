@@ -118,6 +118,7 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     const { lib } = setup('quick')
     await lib.search(q)
     expect(existsSync(await lib.preview('fake:1'))).toBe(true)
+    lib.unfollow()
     expect(await lib.describe('fake:1')).toMatchObject({ cached: true, analyzed: false })
   })
 
@@ -417,6 +418,7 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     expect(d).toBeGreaterThan(9.5)
     expect(d).toBeLessThan(10.5)
     expect(await again.preview('fake:1')).toBe(preview)
+    again.unfollow()
   })
 
   it('prunes the least recently used tracks beyond the budget', async () => {

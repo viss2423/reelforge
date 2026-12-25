@@ -106,14 +106,14 @@ const probe = define<{ assetId: string }>({
     // Thumbnails and waveform first: they are what the timeline shows immediately.
     ctx.enqueue('thumbnails', { assetId: asset.id }, opts)
     if (needsWaveform) ctx.enqueue('waveform', { assetId: asset.id }, opts)
-    // A song takes a second or two: ahead of the videos.
-    if (needsProxy)
-      ctx.enqueue('proxy', { assetId: asset.id }, { ...opts, ...(song ? { priority: 5 } : {}) })
+    // A song takes seconds and the phone waits for it: not behind videos that take minutes.
+    if (song && !made) await songProxy(ctx, asset)
+    else if (needsProxy) ctx.enqueue('proxy', { assetId: asset.id }, opts)
     return info
   },
 })
 
-/** Until it is there, and where it cannot be made, the preview plays the original. */
+/** Where it cannot be made, the preview plays the original. */
 const songProxy = async (ctx: JobContext, asset: Asset): Promise<{ audio: true } | undefined> => {
   try {
     await makeAudioProxy({

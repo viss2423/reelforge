@@ -876,6 +876,8 @@ export const ServerEvent = z.discriminatedUnion('type', [
     origin: z.string(),
   }),
   z.object({ type: z.literal('reel'), reel: ReelStatus }),
+  /** Who has this reel on the screen? The app answers `{ type: 'showing', projectId }`. */
+  z.object({ type: z.literal('ask'), projectId: Id }),
   z.object({ type: z.literal('packs'), version: z.string() }),
   z.object({
     type: z.literal('hello'),

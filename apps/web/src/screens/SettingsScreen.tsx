@@ -38,6 +38,7 @@ import { nicheLabel, platformLabel, sourceLabel, sourceStatusText } from '@/lib/
 import { AppFrame } from './AppFrame.tsx'
 import { AssistLog } from './settings/AssistLog.tsx'
 import { RemoteAccess, Updates } from './settings/HostAccess.tsx'
+import { Notifications } from './settings/Notifications.tsx'
 import { Card, Row, SectionLabel, Switch } from './settings/kit.tsx'
 
 /**
@@ -736,6 +737,7 @@ function DeviceUpdate() {
           </div>
         </div>
         <Install />
+        <Notifications />
       </Card>
     </>
   )

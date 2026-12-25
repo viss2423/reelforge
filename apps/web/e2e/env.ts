@@ -43,6 +43,8 @@ export const E2E_PAIR_CODE = '246810'
 
 export const HTTPS_PORT = Number(process.env.RF_E2E_HTTPS_PORT ?? 18443)
 export const HTTP_PORT = Number(process.env.RF_E2E_HTTP_PORT ?? 18080)
+/** Where the specs stand in for the push service of a browser. */
+export const PUSH_PORT = Number(process.env.RF_E2E_PUSH_PORT ?? HTTP_PORT + 1)
 export const BASE_URL = `https://localhost:${HTTPS_PORT}`
 
 /**

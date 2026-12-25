@@ -90,7 +90,7 @@ const SPARES = 3
 /** After this long one ready song is enough, and after the maximum none is waited for. */
 const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
-/** Songs one `stock` run fetches: a few minutes of quiet work. */
+/** Songs one `stock` run fetches, every 20 minutes. */
 const SONGS_PER_RUN = 10
 /** The rest of the shelves fills over days, not in one night. */
 const SONGS_PER_DAY = 10
@@ -634,6 +634,7 @@ export class MusicService {
       log.songs = today + added - first
       await this.#saveStockLog(log)
     }
+    await this.#lightenStock(signal)
     await this.#refineStock(signal)
     return added
   }
@@ -677,6 +678,22 @@ export class MusicService {
       if (!t.analyzed || t.duration > REFINE_MAX || (await this.library.refined(t.id))) continue
       await this.library.refine(t.id, signal)
       left--
+    }
+  }
+
+  /**
+   * Light versions of the songs on the host. 9 s of processor time each, and worth it: on a slow
+   * line the sound starts 2 to 5 s after a song is added, without one after 9 to 19 s.
+   */
+  async #lightenStock(signal?: AbortSignal): Promise<void> {
+    for (const t of await this.library.toWire(await this.library.searchCached([]))) {
+      if (this.#busy()) return
+      signal?.throwIfAborted()
+      if (!t.analyzed || this.library.light(t.id)) continue
+      await this.library.makeLight(t.id, signal).catch((err: unknown) => {
+        signal?.throwIfAborted()
+        this.#log?.warn({ err, track: t.id }, 'no light version of this song')
+      })
     }
   }
 
