@@ -6,6 +6,8 @@
  *   open    close on what it is of first, then out to all of it on the beat
  *   near    closer on what it is of, only beside a view that shows all of it
  *   travel  the camera goes along a wide photo from one end to the other
+ *   rhythm  closer with every beat, and on the next one all of it
+ *   slices  it comes together from three strips, one on each beat
  *   beside  the whole photo and one large close-up of it share the canvas
  *   stack   two or three wide photos: the one that is there makes room when the next comes in
  *
@@ -99,7 +101,7 @@ export function rowsOf(
 
 /* ------------------------------------------------------------------ one photo by itself */
 
-type View = 'rest' | 'open' | 'near' | 'travel' | 'beside'
+type View = 'rest' | 'open' | 'near' | 'travel' | 'beside' | 'rhythm' | 'slices'
 
 /** The part of the canvas filled with the photo's subject; `zoom` times closer than needed. */
 const closeOn = (s: Shot, zoom: number): Pose => filling(s, { x: 0, y: 0, w: W, h: H }, zoom)
@@ -153,6 +155,8 @@ const roomBeside = (s: Shot, n: number): { y: number; row: Row } | undefined => 
 interface Beside extends Row {
   from: Us
   to: Us
+  /** Cut out of the photo as it stands there, and in from this side; else a close-up. */
+  strip?: { pose: Pose; side: 'up' | 'down' | 'left' | 'right' }
 }
 
 /** One view of the photo from `from` to `to`; the first key says where it begins. */
@@ -217,11 +221,68 @@ const viewOf = (
         beside: [],
       }
     }
+    case 'rhythm': {
+      // Three looks on three beats, or evenly where the beats are too far apart.
+      const until = from + long * 0.62
+      const on = beats.filter((b) => b > from + 200_000 && b < until)
+      const step = Math.max(1, Math.ceil(on.length / 3))
+      const cuts =
+        on.length >= 3
+          ? on.filter((_, i) => i % step === step - 1).slice(0, 3)
+          : [1, 2, 3].map((k) => from + ((until - from) * k) / 3)
+      return {
+        keys: [
+          // Closer all the time, and a step closer on each beat.
+          { t: from, pose: closeOn(s, 1) },
+          { t: cuts[0]!, pose: closeOn(s, 1.08) },
+          { t: cuts[0]!, pose: closeOn(s, 1.4), easing: 'hold' },
+          { t: cuts[1]!, pose: closeOn(s, 1.5) },
+          { t: cuts[1]!, pose: closeOn(s, 1.95), easing: 'hold' },
+          { t: cuts[2]!, pose: closeOn(s, 2.08) },
+          { t: cuts[2]!, pose: { ...all, s: all.s * 1.08 }, easing: 'hold' },
+          { t: Math.min(to, cuts[2]! + 260_000), pose: all, easing: 'easeOut' },
+          { t: to, pose: later },
+        ],
+        beside: [],
+      }
+    }
+    case 'slices': {
+      const [w, h] = [Math.min(W, s.w * all.s), Math.min(H, s.h * all.s)]
+      const tall = h > w
+      const beatly = beats.filter((b) => b > from + 120_000 && b < from + long * 0.5)
+      const step = Math.min(long * 0.17, 420_000)
+      const at = [0, 1, 2].map((k) => (k ? (beatly[k - 1] ?? from + step * k) : from))
+      const [x0, y0] = [all.x - w / 2, all.y - h / 2]
+      const order = n % 2 ? [0, 1, 2] : [1, 0, 2]
+      const done = at[2]! + 220_000
+      return {
+        keys: [
+          // Out of sight until the strips have come together.
+          { t: from, pose: { ...all, x: -2 * W } },
+          { t: done, pose: all, easing: 'hold' },
+          { t: to, pose: later },
+        ],
+        beside: order.map((k, i) => ({
+          rect: tall
+            ? { x: x0, y: y0 + (k * h) / 3, w, h: h / 3 }
+            : { x: x0 + (k * w) / 3, y: y0, w: w / 3, h },
+          fx: 0,
+          fy: 0,
+          zoom: 1,
+          from: at[i]!,
+          to: done,
+          strip: {
+            pose: all,
+            side: tall ? (i % 2 ? 'right' : 'left') : i % 2 ? 'down' : 'up',
+          },
+        })),
+      }
+    }
     case 'near':
       return {
         keys: [
-          { t: from, pose: closeOn(s, 1.25) },
-          { t: to, pose: closeOn(s, 1.36) },
+          { t: from, pose: closeOn(s, 1.2) },
+          { t: to, pose: closeOn(s, 1.45) },
         ],
         beside: [],
       }
@@ -245,30 +306,37 @@ const VIEW_MOST: Us = 2.9 * SEC
 
 /** How the photos of a reel take turns; which of these it is follows from the seed. */
 const SCRIPTS: readonly (readonly (View | 'stack')[])[] = [
-  ['open', 'stack', 'travel', 'rest', 'stack', 'beside'],
-  ['stack', 'travel', 'open', 'stack', 'rest'],
-  ['travel', 'stack', 'beside', 'rest', 'stack', 'open'],
-  ['rest', 'stack', 'open', 'travel', 'stack'],
+  ['open', 'stack', 'travel', 'rhythm', 'stack', 'beside'],
+  ['stack', 'slices', 'open', 'stack', 'travel', 'rest'],
+  ['rhythm', 'stack', 'beside', 'travel', 'stack', 'slices'],
+  ['slices', 'stack', 'open', 'travel', 'stack', 'rhythm'],
 ]
 
 /** Which views a photo gets in `long`, beginning with `first`; the last one shows all of it. */
-const viewsFor = (s: Shot, long: Us, first: View, travels: boolean, turn: number): View[] => {
-  const n = Math.max(1, Math.round(long / (2.3 * SEC)))
+const viewsFor = (s: Shot, long: Us, first: View, run: WholeRun, turn: number): View[] => {
+  const n = Math.max(1, Math.round(long / (1.9 * SEC)))
   const each = long / n
   if (each < 0.95 * SEC) return ['rest']
-  const goes = travels && canTravel(s, each)
+  const goes = run.travels && canTravel(s, each)
   const may = (v: View): View =>
     (v === 'travel' && !goes) || (v === 'beside' && !roomBeside(s, 0)) ? 'open' : v
   if (n === 1) return [may(first)]
-  const run: View[] = goes ? ['open', 'near', 'travel', 'beside'] : ['open', 'near', 'beside']
-  // What stands still at first is for one view; else each photo begins with another one.
-  const from = run.includes(first) ? run.indexOf(first) : turn
-  const views = Array.from({ length: n }, (_, i) => may(run[(from + i) % run.length]!))
-  // Two of the same in a row are one long look.
-  for (let i = 1; i < n; i++) if (views[i] === views[i - 1]) views[i] = 'near'
-  if (views.at(-1) === 'near') views[n - 1] = views[n - 2] === 'rest' ? 'open' : 'rest'
+  const tale = TALES[(run.seed * 2 + turn) % TALES.length]!
+  const views: View[] = []
+  for (let k = 0; views.length < n; k++) {
+    const v = may(tale[k % tale.length]!)
+    // Never the same twice in a row.
+    views.push(v === views.at(-1) ? 'near' : v)
+  }
+  if (views.at(-1) === 'near') views[n - 1] = views[n - 2] === 'rhythm' ? 'open' : 'rhythm'
   return views
 }
+/** What one photo that is up for long is looked at like. */
+const TALES: readonly (readonly View[])[] = [
+  ['slices', 'near', 'travel', 'beside', 'near', 'rhythm'],
+  ['rhythm', 'travel', 'near', 'slices', 'near', 'open', 'beside'],
+  ['open', 'near', 'slices', 'near', 'travel', 'rhythm', 'beside'],
+]
 
 /** Sets the views one after the other; `from`..`to` in clip time. */
 const show = (
@@ -392,8 +460,8 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
         s.clip.duration * 0.3,
     )
   const viewsOf = (s: Shot, long: Us, first: View): View[] => {
-    const views = viewsFor(s, long, first, run.travels, turn)
-    if (isRead(s) && lostBy(s) > LOSS && (views[0] === 'open' || views[0] === 'near')) {
+    const views = viewsFor(s, long, first, run, turn)
+    if (isRead(s) && lostBy(s) > LOSS && ['open', 'near', 'rhythm'].includes(views[0]!)) {
       views[0] = 'rest'
       if (views[1] === 'rest') views[1] = 'near'
       if (views.length > 1 && views.at(-1) === 'near') views[views.length - 1] = 'open'
@@ -463,7 +531,8 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     const first = step === 'stack' ? 'rest' : step
     const ground = run.ground(s)
     const paper = !!s.clip.backdrop
-    if (!fills) s.clip.backdrop ??= ground
+    // Also one that fills it comes together from strips now and then.
+    if (!fills || long > VIEW_MOST * 1.25) s.clip.backdrop ??= ground
     if (bare) {
       const { keys, beside } = show(s, viewsOf(s, long, first), 0, long, beatsIn(s), turn)
       setPoses(s.clip, keysOf(keys, fps))
@@ -545,7 +614,9 @@ const putBeside = (p: Project, s: Shot, beside: readonly Beside[], run: WholeRun
     const to = b.to >= s.clip.duration ? s.e.end : wholeFrame(s.e.start + b.to, fps)
     if (to - from < 200_000) continue
     const c = layerOf(s.clip, RUNS.detail, run.origin, from, to - from)
-    windowOn(c, s, filling({ ...s, fx: b.fx, fy: b.fy }, b.rect, b.zoom), b.rect)
+    const pose = b.strip?.pose ?? filling({ ...s, fx: b.fx, fy: b.fy }, b.rect, b.zoom)
+    windowOn(c, s, pose, b.rect)
+    if (b.strip) arrive(c, b.strip.side, 0.7, 190_000)
     layOnTop(p, c)
   }
 }

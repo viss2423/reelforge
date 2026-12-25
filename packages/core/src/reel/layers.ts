@@ -187,11 +187,22 @@ export const RUNS = {
   sheet: 'Sheet',
   paper: 'Paper',
   detail: 'Detail',
+  tour: 'Tour',
+  table: 'Table',
+  pulled: 'Pulled back',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
 
-const PACED: readonly string[] = [RUNS.page, RUNS.roll, RUNS.print, RUNS.detail]
+const PACED: readonly string[] = [
+  RUNS.page,
+  RUNS.roll,
+  RUNS.print,
+  RUNS.detail,
+  RUNS.tour,
+  RUNS.table,
+  RUNS.pulled,
+]
 const keepsPace = (c: Named): boolean => isLaid(c) && PACED.some((n) => c.name === PREFIX + n)
 
 /** Shorter than this a layer cannot be read as what it is. */
@@ -244,7 +255,7 @@ export function holdToCuts(p: Project): () => void {
             to: cuts.some((e) => near(c.start + c.duration, e.end))
               ? { shot: cuts.find((e) => near(c.start + c.duration, e.end))!.clip.id, share: 1 }
               : place(c.start + c.duration),
-            keys: [c.transform.x, c.transform.y, c.transform.scale]
+            keys: [c.transform.x, c.transform.y, c.transform.scale, c.transform.rotation]
               .flatMap((a) => a.keyframes)
               .map((k) => ({ k, at: place(c.start + k.t) })),
           },

@@ -119,6 +119,7 @@ import {
   type Signature,
   type SignatureRun,
 } from '../reel/signatures.ts'
+import { dressFootage } from '../reel/footage.ts'
 import { papersOf } from '../reel/paper.ts'
 import { planQuick, type QuickPlan } from '../reel/quick.ts'
 import { Stage } from '../reel/stage.ts'
@@ -1069,6 +1070,13 @@ export function assembleAutoEdit(
       { assets, beats: grid.times, beat: grid.beat, origin: generated },
       false,
     )
+    if (!speech)
+      dressFootage(st, {
+        origin: generated,
+        beats: grid.times,
+        seed: creative.seed,
+        except: formedBy,
+      })
     showWhole(p, st.shots, {
       assets,
       beats: grid.times,

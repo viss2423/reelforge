@@ -20,10 +20,12 @@ import type { MusicGrid } from '../ops/rhythm.ts'
 import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
 import type { MediaClip, Us } from '../schema.ts'
 import type { ConceptId } from './concept.ts'
+import { canJourney, JOURNEYS, layJourney, tablesOf, type Journey } from './journeys.ts'
 import { clamp, H, layOnTop, RUNS, setPoses, W, wholeFrame, type Pose } from './layers.ts'
 import {
   darkOf,
   fieldOf,
+  paperOf,
   filling,
   FULL,
   placed,
@@ -37,7 +39,10 @@ import { arrive, lostBy, lostIn, rowsOf, wholePose, type Cell } from './whole.ts
 const SEC = 1_000_000
 
 export const QUICK_FORMS = ['pages', 'roll', 'pile'] as const
-export type QuickForm = (typeof QUICK_FORMS)[number]
+type Dense = (typeof QUICK_FORMS)[number]
+export type QuickForm = Dense | Journey
+
+const isJourney = (f: QuickForm): f is Journey => (JOURNEYS as readonly string[]).includes(f)
 
 export interface QuickItem {
   /** Width over height. */
@@ -70,7 +75,7 @@ const CALM: Us = 0.42 * SEC
 const SEEN_FOR: Us = 0.62 * SEC
 
 /** What each idea runs in, the most fitting first; `chance` between those that suit. */
-const FORM_FOR: Readonly<Record<ConceptId, readonly QuickForm[]>> = {
+const FORM_FOR: Readonly<Record<ConceptId, readonly Dense[]>> = {
   chapters: ['pages', 'roll'],
   daylight: ['roll', 'pages'],
   colours: ['pile', 'pages'],
@@ -80,7 +85,7 @@ const FORM_FOR: Readonly<Record<ConceptId, readonly QuickForm[]>> = {
   collage: ['pile', 'roll'],
 }
 
-const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean => {
+const suits = (form: Dense, items: readonly QuickItem[], each: Us): boolean => {
   const videos = items.filter((i) => i.moving).length
   switch (form) {
     case 'pages':
@@ -307,18 +312,77 @@ const within = (
   return Array.from({ length: n }, (_, i) => from + i * (step ?? most))
 }
 
+/** What each idea can be told as, by one camera. */
+const JOURNEY_FOR: Readonly<Record<ConceptId, readonly Journey[]>> = {
+  chapters: ['table', 'tour'],
+  daylight: ['pulled', 'tour'],
+  colours: ['table', 'pulled'],
+  closer: ['pulled', 'table'],
+  match: ['tour', 'pulled'],
+  pulse: ['tour', 'table'],
+  collage: [],
+}
+/** Longer than this for each photo, and a camera only waits. */
+const JOURNEY_MOST: Us = 3.1 * SEC
+
+const journeyFor = (
+  items: readonly QuickItem[],
+  each: Us,
+  o: { seed: number; idea?: ConceptId },
+): Journey | undefined => {
+  if (each > JOURNEY_MOST || items.some((i) => i.moving)) return undefined
+  const may = (o.idea ? JOURNEY_FOR[o.idea] : JOURNEYS).filter((f) =>
+    canJourney(f, items.length, each),
+  )
+  // One take in three (two of a quick reel) is told with pages or prints, or with the form the idea
+  // has of its own (signatures.ts). The next take is always another one.
+  const all = [...may, ...Array.from({ length: each > QUICK_MOST ? 1 : 2 }, () => undefined)]
+  return all[(o.seed + hashSeed(o.idea ?? 'none')) % all.length]
+}
+
+/** One shot for each photo, some held for longer, the last one the longest; all on the music. */
+const planJourney = (
+  items: readonly QuickItem[],
+  form: Journey,
+  o: { target: Us; grid: MusicGrid; seed: number; fps: number },
+): QuickPlan | undefined => {
+  const n = items.length
+  const rng = seededRng(hashSeed(`${o.seed}|pace`))
+  const phase = rng.int(4)
+  const weights = items.map((_, i): number => {
+    if (i === n - 1) return 1.75
+    return i === 0 ? 1.25 : (i + phase) % 4 === 0 ? 1.35 : 0.9
+  })
+  // A full table is looked at.
+  if (form === 'table') {
+    let at = 0
+    for (const k of tablesOf(n)) {
+      at += k
+      weights[at - 1] = Math.max(weights[at - 1]!, 1.6)
+    }
+  }
+  const sum = weights.reduce((a, b) => a + b, 0)
+  let t = 0
+  const wanted = weights.slice(0, -1).map((w) => (t += (w / sum) * o.target))
+  const cuts = [0, ...onMusic(wanted, o.grid, o.target)].map((c) => wholeFrame(c, o.fps))
+  return { form, scenes: [], cuts: [...cuts, o.target], seed: o.seed }
+}
+
 export function planQuick(
   items: readonly QuickItem[],
   o: { target: Us; grid: MusicGrid; seed: number; idea?: ConceptId; fps: number },
 ): QuickPlan | undefined {
   const n = items.length
   const each = o.target / n
-  if (n < 4 || each > QUICK_MOST) return undefined
+  if (n < 4) return undefined
+  const journey = journeyFor(items, each, o)
+  if (journey) return planJourney(items, journey, o)
+  if (each > QUICK_MOST) return undefined
   // Videos have the canvas to themselves; a reel of mostly videos is not made of pages.
   if (items.filter((i) => i.moving).length > n * 0.6) return undefined
   const rng = seededRng(hashSeed(`${o.seed}|quick`))
   const may = (o.idea ? FORM_FOR[o.idea] : QUICK_FORMS).filter((f) => suits(f, items, each))
-  const form = may[o.idea ? (rng.next() < 0.62 ? 0 : may.length - 1) : rng.int(may.length)]!
+  const form = may[(o.seed + (o.idea ? 0 : rng.int(may.length))) % may.length]!
   const alone = (i: number): Scene => ({
     at: i,
     n: 1,
@@ -630,7 +694,17 @@ const pile = (st: Stage, scene: Scene, ground: string, k: number): void => {
 }
 
 export function layQuick(st: Stage, plan: QuickPlan, hard: boolean): void {
-  const { scenes } = plan
+  const { scenes, form } = plan
+  if (isJourney(form)) {
+    const one = paperOf(st)
+    layJourney(st, form, {
+      hard,
+      seed: plan.seed,
+      ground: plan.seed % 2 ? darkOf : () => one,
+      grounds: [one, darkOf(st.shots[0]!), fieldOf(st.shots.at(-1)!)],
+    })
+    return
+  }
   const rows = scenes.filter((s) => s.kind === 'roll')
   const dark = darkOf(st.shots[0]!)
   const calm = plan.cuts.at(-1)! / st.shots.length > CALM

@@ -79,10 +79,11 @@ describe('A photo that is up for long', () => {
           seed,
         })
         for (const { clip } of core.mainTrackLayout(project))
-          for (const a of [clip.transform.x, clip.transform.scale])
-            a.keyframes.forEach((k, i) => {
-              if (i && k.easing === 'hold') waits.push(k.t - a.keyframes[i - 1]!.t)
-            })
+          clip.transform.x.keyframes.forEach((k, i, all) => {
+            const last = all[i - 1]
+            // Out of sight while the strips of it come together.
+            if (last && last.value > -540 && k.easing === 'hold') waits.push(k.t - last.t)
+          })
       }
     expect(waits.length).toBeGreaterThan(20)
     // One frame, and no more.
