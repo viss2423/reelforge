@@ -10,7 +10,7 @@
  * the caller (`StyleResult.musicMood`).
  */
 import type { MusicMood } from '../music.ts'
-import { holdToCuts } from '../reel/layers.ts'
+import { holdToCuts, isLaid } from '../reel/layers.ts'
 import {
   LookName,
   type Adjustments,
@@ -366,6 +366,8 @@ export function shiftAdjustments(
   const clips = mediaClips(p)
   for (const c of clips)
     for (const [k, v] of Object.entries(delta) as Array<[AdjustKey, number]>) {
+      // The corners of the picture get darker, not those of every piece of paper on it.
+      if (k === 'vignette' && v * amount > 0 && isLaid(c)) continue
       const lo = k === 'sharpen' || k === 'vignette' || k === 'grain' || k === 'blur' ? 0 : -100
       c.adjustments[k] = clamp(Math.round(c.adjustments[k] + v * amount), lo, 100)
     }
@@ -721,6 +723,30 @@ export function settleLength(
 }
 
 /**
+ * Runs an edit of the transitions with every picture still coming when it came before (on the
+ * beat, under its layers): the photo before it stays a little longer, or less long, for the
+ * overlap. A video keeps its cut.
+ */
+export function keepStarts<T>(p: Project, edit: () => T): T {
+  const was = new Map(mainTrackLayout(p).map((e) => [e.clip.id, e.start]))
+  const result = edit()
+  const min = minClipDuration(p.settings.fps)
+  editMain(p, () => {
+    const clips = mainClips(p)
+    clips.slice(1).forEach((c, i) => {
+      const before = clips[i]!
+      const e = mainTrackLayout(p)
+      const at = e.find((x) => x.clip.id === c.id)
+      const want = was.get(c.id)
+      if (before.type !== 'image' || !at || want === undefined || at.start === want) return
+      before.duration = Math.max(min, before.duration + want - at.start)
+      keepEffectsInside(before)
+    })
+  })
+  return result
+}
+
+/**
  * Puts `t` on every `every`-th cut of the main track (talking reels: at most every 3rd)
  * and takes every other transition off: a look's transitions replace the ones already
  * there (Auto edit's, an earlier look's), they never mix with them.
@@ -732,14 +758,16 @@ export function setTransitions(
   const speech = (p.captions?.words.length ?? 0) > 0
   const every = Math.max(1, speech ? Math.max(3, t.every) : t.every)
   let n = 0
-  editMain(p, () => {
-    mainClips(p).forEach((c, i) => {
-      if (i > 0 && i % every === 0) {
-        c.transitionIn = { type: t.type, duration: t.duration }
-        n++
-      } else delete c.transitionIn
-    })
-  })
+  keepStarts(p, () =>
+    editMain(p, () => {
+      mainClips(p).forEach((c, i) => {
+        if (i > 0 && i % every === 0) {
+          c.transitionIn = { type: t.type, duration: t.duration }
+          n++
+        } else delete c.transitionIn
+      })
+    }),
+  )
   return n
 }
 
@@ -754,7 +782,9 @@ export function stepTransitions(p: Project, amount: number): StyleResult {
   if (amount < 0) {
     if (!now.length) return { changes: ['There are no transitions: every cut is already hard'] }
     const drop = amount <= -2 || now.length === 1 ? now : now.filter((_, i) => i % 2 === 1)
-    for (const c of drop) delete c.transitionIn
+    keepStarts(p, () => {
+      for (const c of drop) delete c.transitionIn
+    })
     return {
       changes: [
         drop.length === now.length
@@ -770,13 +800,15 @@ export function stepTransitions(p: Project, amount: number): StyleResult {
     (p.look ? LOOKS[p.look.id].transition.type : 'dissolve')
   const duration = p.look ? LOOKS[p.look.id].transition.duration : 500_000
   let n = 0
-  editMain(p, () => {
-    clips.forEach((c, i) => {
-      if (i === 0 || c.transitionIn) return
-      c.transitionIn = { type, duration }
-      n++
-    })
-  })
+  keepStarts(p, () =>
+    editMain(p, () => {
+      clips.forEach((c, i) => {
+        if (i === 0 || c.transitionIn) return
+        c.transitionIn = { type, duration }
+        n++
+      })
+    }),
+  )
   const after = mainClips(p).filter((c) => c.transitionIn).length
   if (!n || after === now.length) return { changes: ['Every cut already has a transition'] }
   return { changes: [`More transitions (${now.length} → ${after})`] }
@@ -785,11 +817,13 @@ export function stepTransitions(p: Project, amount: number): StyleResult {
 /** Removes transitions of `type` (all when undefined). */
 export function removeTransitions(p: Project, type?: TransitionType): number {
   let n = 0
-  for (const c of mainClips(p))
-    if (c.transitionIn && (!type || c.transitionIn.type === type)) {
-      delete c.transitionIn
-      n++
-    }
+  keepStarts(p, () => {
+    for (const c of mainClips(p))
+      if (c.transitionIn && (!type || c.transitionIn.type === type)) {
+        delete c.transitionIn
+        n++
+      }
+  })
   return n
 }
 
@@ -959,6 +993,9 @@ function stepLook(p: Project, look: LookId, amount: number, o: LookOptions): Sty
     const bars = stepLetterbox(p, o.assets, step)
     if (bars) changes.push(bars)
   }
+  // (Before the pace: the photos give back what they stayed for the transitions.)
+  const hard =
+    target <= 0 && !keep.has('transitions') && removeTransitions(p, preset.transition.type) > 0
   let paced = 1
   if (preset.pace !== 1 && !keep.has('length')) {
     const factor = preset.pace ** step
@@ -972,7 +1009,7 @@ function stepLook(p: Project, look: LookId, amount: number, o: LookOptions): Sty
   } else if (target > 0) {
     const n = setTransitions(p, preset.transition)
     if (n > 0 && now === 0) changes.push(`${transitionName(preset.transition.type)} between shots`)
-  } else if (removeTransitions(p, preset.transition.type) > 0) changes.push('Back to hard cuts')
+  } else if (hard) changes.push('Back to hard cuts')
   if (keep.has('movement')) {
     // It stays as it is.
   } else if (preset.zoom === 'gentle' || preset.zoom === 'mix') {
@@ -1038,8 +1075,9 @@ export function dropLook(p: Project, assets: StyleAssets): string[] {
   shiftAdjustments(p, preset.adjust, -cur.level)
   for (const c of mediaClips(p)) if (cur.filter && c.filter?.ref === cur.filter) delete c.filter
   if (preset.letterbox) stepLetterbox(p, assets, -cur.level)
-  if (cur.pace) retimeShots(p, 1 / cur.pace, assets)
+  // (Before the pace: the photos give back what they stayed for the transitions.)
   removeTransitions(p)
+  if (cur.pace) retimeShots(p, 1 / cur.pace, assets)
   removeGentleZoom(p)
   resetType(p)
   removeEffect(p, cur.effect)

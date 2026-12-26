@@ -1233,6 +1233,21 @@ const SINGLE: ReadonlySet<EditStep['do']> = new Set([
   'fillers',
   'captions',
 ])
+/** Steps that dress a reel, and the words that ask for them. */
+const DRESSING: Partial<Record<EditStep['do'], RegExp>> = {
+  look: /\b(looks?|moods?|vibes?|feel\w*|style|aesthetic|happy|sad|romantic|epic|cinema\w*|vintage|retro|dream\w*|dark\w*|cosy|cozy|party|energ\w*|calm\w*|chill|fun|summer\w*|moody|like)\b/i,
+  transition:
+    /\b(transitions?|fad\w*|dissolv\w*|slid\w*|wip\w*|whip\w*|cuts?|flash\w*|glitch\w*|spin\w*)\b/i,
+  bars: /\b(bars?|letterbox|cinema\w*|widescreen|film|movie)\b/i,
+  filter: /\b(filters?|colou?rs?|tones?|grad\w*|lut)\b/i,
+  effect: /\b(effects?|fx|glow|glitch|grain|retro|vhs)\b/i,
+  adjust:
+    /\b(bright\w*|dark\w*|light\w*|warm\w*|cool\w*|contrast|colou?rs?|satur\w*|sharp\w*|vivid|fad\w*|grain|vignette|pale|dull)\b/i,
+  zoom: /\b(zoom\w*|mov\w*|motion|pan\w*)\b/i,
+  crop: /\b(crop\w*|clos\w*|wid\w*|frame|framing)\b/i,
+  clip_length: /\b(\d+|long\w*|short\w*|fast\w*|slow\w*|quick\w*|seconds?|secs?|equal\w*)\b/i,
+  music: /\b(music|songs?|tracks?|audio|sounds?|tune|beats?|bgm)\b/i,
+}
 const MOVES_CLIPS: ReadonlySet<EditStep['do']> = new Set(['order', 'move', 'swap', 'reverse_order'])
 
 /**
@@ -1242,6 +1257,12 @@ const MOVES_CLIPS: ReadonlySet<EditStep['do']> = new Set(['order', 'move', 'swap
 export function reconcile(plan: readonly EditStep[], read: PlainRead): EditStep[] {
   if (!plan.length) return [...plan]
   let out = [...plan]
+  // A new idea brings its own colours, cuts and song: what the model lays over it unasked
+  // spoils it. What the rest of the message does speak of stays.
+  if (read.steps.some((s) => s.do === 'auto_edit')) {
+    const unread = read.rest.join(' ')
+    out = out.filter((x) => !DRESSING[x.do] || DRESSING[x.do]!.test(unread))
+  }
   for (const s of read.steps) {
     const same = (x: EditStep): boolean =>
       s.do === 'order'
