@@ -156,6 +156,13 @@ Decoding ahead uses an OfflineAudioContext and needs no device. Play holds the f
 to a second for the device to start and the first piece to be decoded; after that the picture goes ahead and
 the sound joins it in step.
 
+A long sound without a light version yet (just added, or a 60-minute mix) comes from the host in
+pieces of ten seconds, cut when asked for (`/api/assets/:id/sound/:index`), the next one asked for
+with the one before it; the original is never loaded whole. The pieces meet to the sample. When the
+music for the next moment is not here, playback stops just before the sound does (`songMissing`), says
+"Loading the song" when it takes a while, and goes on from the same place; a piece that cannot be
+fetched pauses the reel and says so.
+
 ## Touch devices
 
 - The host supplies JPEG posters for HEIC and HEIF stills. This keeps the

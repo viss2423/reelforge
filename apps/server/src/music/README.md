@@ -133,9 +133,10 @@ for 30 s of music instead of 11), and not for songs over 6 minutes. A run stops 
 a job starts.
 
 The light version is made ahead because of slow lines. Measured at 2 Mbit/s with three songs of 7.5 to
-13.6 MB, from the tap on Add to the first sound: 1.8 to 4.8 s with it. Without it 9 to 19 s, while it
-is made; the phone waits for it and loads 0.24 MB. Before, the phone loaded the whole original
-meanwhile (4 to 13 MB), and one song in three did not start within two minutes.
+13.6 MB, from the tap on Add to the first sound: 1.8 to 4.8 s with it. Without it the
+song plays in pieces of ten seconds cut by the host: 4.4 to 9.2 s (five songs of 5 to 14 minutes) and
+0.25 to 0.37 MB loaded. Before, the phone loaded the whole original meanwhile (4 to 13 MB), and one song
+in three did not start within two minutes.
 
 Cache (`<data>/music`): `catalogues/` (the lists), `search/` (Openverse and Jamendo answers),
 `refused.json`, `tracks/<source>-<hash>/` with the original audio, a light version, `meta.json` (with

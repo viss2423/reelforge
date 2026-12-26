@@ -169,6 +169,10 @@ export class MusicService {
   readonly #usedTracks: () => ReadonlyMap<string, number>
   readonly #busy: () => boolean
   readonly #mains: () => Promise<boolean>
+  /** Songs no light version could be made of since the start. */
+  readonly #heavy = new Set<string>()
+  /** Why no songs are fetched ahead, as last logged. */
+  #resting: string | undefined
   readonly #perDay: number
   #stocking: Promise<number> | undefined
   /** Songs fetched by this run so far. */
@@ -519,7 +523,8 @@ export class MusicService {
     work: (idle: AbortSignal) => Promise<number>,
   ): Promise<number> {
     this.#stocked = 0
-    if (this.#busy() || !(await this.#mains())) return 0
+    if (this.#busy()) return this.#rest('the host has work to do')
+    if (!(await this.#mains())) return this.#rest('the host runs on its battery')
     const busy = new AbortController()
     const watch = setInterval(() => {
       if (this.#busy()) busy.abort(new DOMException('the host has work to do', 'AbortError'))
@@ -540,6 +545,13 @@ export class MusicService {
       clearInterval(watch)
       clearInterval(power)
     }
+  }
+
+  /** Says once why no songs are fetched ahead, not every 20 minutes. */
+  #rest(why: string | undefined): number {
+    if (why && why !== this.#resting) this.#log?.info({ why }, 'no songs fetched ahead for now')
+    this.#resting = why
+    return 0
   }
 
   async #stock(signal: AbortSignal, most: number): Promise<number> {
@@ -636,6 +648,10 @@ export class MusicService {
       log.songs = today + added - first
       await this.#saveStockLog(log)
     }
+    if (added) this.#rest(undefined)
+    else if (lost >= 3) this.#rest('downloads fail')
+    else if (today >= this.#perDay) this.#rest(`${today} songs fetched today, that is enough`)
+    else if (full) this.#rest('the song library is full')
     await this.#lightenStock(signal)
     await this.#refineStock(signal)
     return added
@@ -691,9 +707,11 @@ export class MusicService {
     for (const t of await this.library.toWire(await this.library.searchCached([]))) {
       if (this.#busy()) return
       signal?.throwIfAborted()
-      if (!t.analyzed || this.library.light(t.id)) continue
+      if (!t.analyzed || this.library.light(t.id) || this.#heavy.has(t.id)) continue
       await this.library.makeLight(t.id, signal).catch((err: unknown) => {
         signal?.throwIfAborted()
+        // Not every 20 minutes again: made when it is in a reel, and played in pieces till then.
+        this.#heavy.add(t.id)
         this.#log?.warn({ err, track: t.id }, 'no light version of this song')
       })
     }

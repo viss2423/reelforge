@@ -97,21 +97,46 @@ it('keeps a brief pause or seek warm and parks a longer pause', async () => {
   expect(audio.anchor?.t).toBe(400000)
   audio.destroy()
 })
-it('waits for a song whose light version is still being made, not for one there is none of', () => {
-  let coming = true
-  const { audio } = harness({ coming: () => coming })
+it('waits for the piece of a song it needs, and says when it does not come', async () => {
+  const asked = vi.fn<(url: string) => Promise<Response>>(() => new Promise(() => undefined))
+  vi.stubGlobal('fetch', asked)
+  const { audio } = harness({ urlOf: () => 'song/{n}' })
   const song = {
-    clipId: 'c', assetId: 'song', trackId: 't', start: 0, end: 5_000_000, in: 0, speed: 1,
+    clipId: 'c', assetId: 'song', trackId: 't', start: 0, end: 5_000_000, in: 61_000_000, speed: 1,
     reverse: false, volume: 1, fadeIn: 0, fadeOut: 0, duck: false, dialogue: false,
     preservePitch: false, music: true,
   } // prettier-ignore
   audio.setVoices([song])
   audio.prime()
   expect(audio.starting(0)).toBe('sound')
-  expect(audio.loading(0, true)).toBe(true)
-  coming = false
-  expect(audio.loading(0, true)).toBe(false)
+  expect(audio.songMissing(0)).toBe(true)
+  expect(asked.mock.calls.map(([u]) => u)).toEqual(['song/6'])
   audio.destroy()
+
+  // The next one is asked for with it, not when it is due; past the end of the clip there is none.
+  const pieces = (clip: object) => {
+    asked.mockClear()
+    const { audio: a } = harness({ urlOf: () => 'song/{n}' })
+    a.setVoices([{ ...song, ...clip }])
+    a.prefetch(0)
+    a.destroy()
+    return asked.mock.calls.map(([u]) => u)
+  }
+  expect(pieces({ end: 30_000_000 })).toEqual(['song/6', 'song/7'])
+  expect(pieces({ end: 5_000_000 })).toEqual(['song/6'])
+  expect(pieces({ end: 30_000_000, in: 0, reverse: true })).toEqual(['song/2', 'song/1'])
+
+  asked.mockRejectedValue(new Error('offline'))
+  const { audio: cut } = harness({ urlOf: () => 'song/{n}' })
+  cut.setVoices([song])
+  cut.prime()
+  for (let i = 0; i < 700 && !cut.lost(0); i++) {
+    cut.prefetch(0)
+    await vi.advanceTimersByTimeAsync(16)
+  }
+  // Given up, not on its way; the song is still missing: the reel must not run on without it.
+  expect([cut.lost(0), cut.loading(0), cut.songMissing(0)]).toEqual([true, false, true])
+  cut.destroy()
 })
 it('returns a context to sleep when the tap that opened it never led to Play', async () => {
   const { ctx, audio, ready } = harness()

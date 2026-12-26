@@ -32,7 +32,7 @@ import {
   type AudioAnchor,
   type PieceStart,
 } from './schedule.ts'
-import { AudioSegments } from './segments.ts'
+import { AudioSegments, cutByHost, SEGMENT_US } from './segments.ts'
 import { duckIntervals, type Interval, type Voice } from './voices.ts'
 
 /** How far ahead (us) sources and automation are scheduled. */
@@ -61,8 +61,6 @@ export interface AudioEngineOptions {
   files: MediaFiles
   /** Proxy/original URL for an asset id. */
   urlOf(assetId: string): string | undefined
-  /** There is no URL yet, but there will be: playback waits for it. */
-  coming?(assetId: string): boolean
   /** Decoded-audio cache budget in bytes. */
   cacheBytes: number
 }
@@ -176,12 +174,23 @@ export class AudioEngine {
     return this.ticking ? undefined : 'device'
   }
 
-  /** True while sound that is due at t has not arrived. `bed`: only the music counts. */
-  loading(t: number, bed = false): boolean {
+  /** True while sound that is due at t has not arrived. */
+  loading(t: number): boolean {
     return this.#voices.some((v) => {
-      if (t < v.start || t >= v.end || (bed && !v.music)) return false
+      if (t < v.start || t >= v.end) return false
       const p = this.#pieceAt(v, t)
       return p === 'probing' || (p !== undefined && this.#segments.pending(p.url, p.seg, v.reverse))
+    })
+  }
+
+  /** True when the music due at t is not here: on its way, or it could not be fetched. */
+  songMissing(t: number): boolean {
+    return this.#voices.some((v) => {
+      if (!v.music || t < v.start || t >= v.end) return false
+      const p = this.#pieceAt(v, t)
+      if (!p || p === 'probing') return p === 'probing'
+      if (this.#segments.get(p.url, p.seg, v.reverse)) return false
+      return !this.#segments.failed(p.url) || this.#segments.lost(p.url)
     })
   }
 
@@ -333,14 +342,20 @@ export class AudioEngine {
     for (const v of this.#voices) {
       if (t < v.start - LOOKAHEAD_US || t >= v.end) continue
       const p = this.#pieceAt(v, t)
-      if (p && p !== 'probing') this.#segments.get(p.url, p.seg, v.reverse)
+      if (!p || p === 'probing') continue
+      this.#segments.get(p.url, p.seg, v.reverse)
+      // The host needs a second or two to cut a piece: the next one is asked for right away.
+      if (!cutByHost(p.url)) continue
+      const later = Math.max(t, v.start) + SEGMENT_US / v.speed
+      const next = this.#pieceAt(v, Math.min(v.end - 1, later))
+      if (next && next !== 'probing') this.#segments.get(next.url, next.seg, v.reverse)
     }
   }
 
   /** Which decoded piece a voice needs at t (its start, when t is before it). */
   #pieceAt(v: Voice, t: number): { url: string; seg: number } | 'probing' | undefined {
     const url = this.#opts.urlOf(v.assetId)
-    if (!url) return this.#opts.coming?.(v.assetId) ? 'probing' : undefined
+    if (!url) return undefined
     const seg = this.#segments.segmentLength(url)
     if (seg === undefined) return this.#segments.failed(url) ? undefined : 'probing'
     const local = Math.max(t, v.start) - v.start

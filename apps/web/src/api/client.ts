@@ -858,6 +858,10 @@ export class ApiClient {
   mediaUrl(assetId: string, variant: 'proxy' | 'original'): string {
     return this.url(`/api/assets/${enc(assetId)}/${variant}`)
   }
+  /** A long sound in pieces of ten seconds, `{n}` counting them (server media/soundPiece.ts). */
+  soundUrl(assetId: string): string {
+    return this.url(`/api/assets/${enc(assetId)}/sound/{n}`)
+  }
   /** A photo in sRGB, its long side at most `side` px (server media/photo.ts). */
   photoUrl(assetId: string, side: 1440 | 2160): string {
     return this.url(`/api/assets/${enc(assetId)}/photo?side=${side}`)
