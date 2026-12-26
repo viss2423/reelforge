@@ -92,8 +92,8 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\install-autostart.ps1 -
 - **Power**: Settings → System → Power: never sleep when plugged in; lid close on AC: do
   nothing; set a 75–80 % charge limit in the vendor utility. Keep Windows Update active hours.
 - **Updates** (`update.ps1`, every 5 min): see [docs/remote.md](../../docs/remote.md#updates).
-  It deploys only commits whose CI passed, builds in `<data>\releases\<sha>`, smoke-tests
-  on ports 38443/38080 (`-SmokeHttpsPort`/`-SmokeHttpPort`), waits for idle, backs up,
+  It deploys only commits whose CI passed, builds in `<data>\releases\<sha>`, waits for idle,
+  smoke-tests on ports 38443/38080 (`-SmokeHttpsPort`/`-SmokeHttpPort`), backs up,
   switches `<data>\app`, restarts and rolls back on failure. Log: `<data>\logs\update.log`.
   Run once by hand with `update.ps1 -Now`. A `GITHUB_TOKEN` environment variable raises the
   API limit (not needed for a 5-minute poll).

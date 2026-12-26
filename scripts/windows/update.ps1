@@ -17,12 +17,14 @@
       still run or one failed, the newest commit of <Branch> that did pass is taken, when it is
       newer than the deployed one: merges in quick succession must not hold each other up.
    3. Build out of place: releases\repo.git (bare cache) -> worktree releases\<sha>,
-      pnpm install --frozen-lockfile, web build; the previous release's hashed assets are
-      copied in so open tabs can still lazy-load their chunks.
-   4. Smoke test on spare ports with a throw-away data dir holding a copy of the database
-      (this runs the migrations): /api/health reports the new commit, / and /api/projects work.
-   5. Wait for idle (GET /api/admin/status): deferred while jobs or uploads run; after 6 h of
+      pnpm install --frozen-lockfile, web build; the hashed assets of the builds before are
+      linked in so open tabs can still lazy-load their chunks (web-files.mjs). Each step leaves
+      a mark (.checked-out, .installed, .web-built): a run that was cut off is continued.
+   4. Wait for idle (GET /api/admin/status): deferred while jobs or uploads run; after 6 h of
       deferral it goes ahead between 03:00 and 05:00.
+   5. Smoke test on spare ports with a throw-away data dir holding a copy of the database
+      (this runs the migrations): /api/health reports the new commit, / and /api/projects work.
+      Then the question of 4 again.
    6. Back up the database (VACUUM INTO backups\pre-<sha>.sqlite).
    7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart. The running
       version starts the new one next to itself and answers until that is ready
@@ -374,6 +376,14 @@ $StartSeconds = 300
 $PrepareSeconds = 1800
 
 # --- Build + smoke test ---------------------------------------------------------------------
+function Test-Step([string]$Dir, [string]$Step, [string]$Commit) {
+  $file = Join-Path $Dir ".$Step"
+  return (Test-Path $file) -and ([string](Get-Content $file -Raw)).Trim() -eq $Commit
+}
+function Complete-Step([string]$Dir, [string]$Step, [string]$Commit) {
+  Set-Content (Join-Path $Dir ".$Step") $Commit -Encoding ASCII
+}
+
 # The bare copy of the repository, with the newest commits of the branch.
 function Get-Repository {
   $bare = Join-Path $Releases 'repo.git'
@@ -393,25 +403,33 @@ function Get-Release([string]$Commit) {
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     Invoke-Checked git @('worktree', 'prune') $bare
     Invoke-Checked git @('worktree', 'add', '--detach', $dir, $Commit) $bare
+  } elseif (-not (Test-Step $dir 'checked-out' $Commit)) {
+    # cut off while the files were being written
+    Remove-Item (Join-Path $bare "worktrees\$short\index.lock") -ErrorAction SilentlyContinue
+    Invoke-Checked git @('reset', '--hard', $Commit) $dir
   }
+  Complete-Step $dir 'checked-out' $Commit
   $date = (& git -C $dir log -1 --format=%cI).Trim()
   (@{ sha = $short; date = $date } | ConvertTo-Json -Compress) | Set-Content (Join-Path $dir 'build.json') -Encoding ASCII
   $env:REELFORGE_BUILD_SHA = $short
   $env:REELFORGE_BUILD_DATE = $date
-  Set-Priority
-  Write-Log 'install' @{ sha = $short }
-  Invoke-Checked pnpm.cmd @('install', '--frozen-lockfile', '--prefer-offline') $dir
-  Set-Priority
-  Write-Log 'build' @{ sha = $short }
-  Invoke-Checked pnpm.cmd @('--filter', '@reelforge/web', 'build') $dir
-  # keep the previous release's hashed chunks: tabs that have not reloaded still need them
-  $prev = Get-JunctionTarget
-  if ($prev -and (Test-Path (Join-Path $prev 'apps\web\dist\assets'))) {
-    $dest = Join-Path $dir 'apps\web\dist\assets'
-    Get-ChildItem (Join-Path $prev 'apps\web\dist\assets') -File | ForEach-Object {
-      $target = Join-Path $dest $_.Name
-      if (-not (Test-Path $target)) { Copy-Item $_.FullName $target }
-    }
+  # Each step says when it is complete, so that a run that was cut off (the task may take an hour)
+  # or that has to wait for the user's work goes on from there instead of doing it all again.
+  if (-not (Test-Step $dir 'installed' $Commit)) {
+    Set-Priority
+    Write-Log 'install' @{ sha = $short }
+    Invoke-Checked pnpm.cmd @('install', '--frozen-lockfile', '--prefer-offline') $dir
+    Complete-Step $dir 'installed' $Commit
+  }
+  if (-not (Test-Step $dir 'web-built' $Commit)) {
+    Set-Priority
+    Write-Log 'build' @{ sha = $short }
+    Invoke-Checked pnpm.cmd @('--filter', '@reelforge/web', 'build') $dir
+    # tabs that have not reloaded still need the files of the builds before
+    $prev = [string](Get-JunctionTarget)
+    if (-not $prev -or $prev -eq $dir) { $prev = 'none' }
+    Invoke-Checked (Find-Node) @((Join-Path $PSScriptRoot 'web-files.mjs'), $dir, $prev, $short) $dir
+    Complete-Step $dir 'web-built' $Commit
   }
   return $dir
 }
@@ -484,6 +502,31 @@ function Remove-OldReleases {
     Select-Object -Skip $KeepBackups | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
+# --- Waiting for the user's work ------------------------------------------------------------
+# Deferred runs come back every 5 minutes. After 6 h, between 3 and 5 in the morning, it goes ahead.
+function Test-Force([string]$Short) {
+  $state = Get-State
+  # The 6 h count is for THIS commit: a deferral left over from an earlier one (since
+  # deployed, rolled back or replaced by a newer commit) must not force a restart mid-job.
+  $same = $state.PSObject.Properties['deferredSha'] -and $state.deferredSha -eq $Short
+  if (-not $same -or -not $state.PSObject.Properties['deferredSince'] -or -not $state.deferredSince) { return $false }
+  $now = Get-Date
+  return ($now - [datetime]$state.deferredSince).TotalHours -ge 6 -and $now.Hour -ge 3 -and $now.Hour -lt 5
+}
+
+function Test-MayRestart([string]$Short) {
+  $status = Invoke-Local GET '/api/admin/status'
+  if ($status.idle -or (Test-Force $Short)) { return $true }
+  $state = Get-State
+  $same = $state.PSObject.Properties['deferredSha'] -and $state.deferredSha -eq $Short
+  if (-not $same -or -not $state.PSObject.Properties['deferredSince'] -or -not $state.deferredSince) {
+    Save-State @{ deferredSince = (Get-Date).ToString('o'); deferredSha = $Short }
+  }
+  Save-State @{ result = 'deferred'; message = "waiting: $($status.jobs) job(s), $($status.uploads) upload(s) running" }
+  Write-Log 'deferred' @{ jobs = $status.jobs; uploads = $status.uploads }
+  return $false
+}
+
 # --- Main -----------------------------------------------------------------------------------
 $lock = $null
 try {
@@ -534,6 +577,9 @@ try {
   Save-State @{ result = 'checking'; availableSha = $short; currentSha = $current; message = "building $short" }
   Write-Log 'deploy-start' @{ sha = $short; from = $current }
   $dir = Get-Release $Sha
+  # The self test runs only when the switch can follow: every five minutes it would slow down the
+  # very work the update waits for.
+  if (-not $Prepare -and -not (Test-MayRestart $short)) { exit 0 }
   Test-Release $dir $short
 
   if ($Prepare) {
@@ -543,20 +589,9 @@ try {
     exit 0
   }
 
-  # wait for idle (deferred runs come back every 5 minutes)
-  $status = Invoke-Local GET '/api/admin/status'
-  $state = Get-State
-  # The 6 h count is for THIS commit: a deferral left over from an earlier one (since
-  # deployed, rolled back or replaced by a newer commit) must not force a restart mid-job.
-  $sameSha = $state.PSObject.Properties['deferredSha'] -and $state.deferredSha -eq $short
-  $since = if ($sameSha -and $state.PSObject.Properties['deferredSince'] -and $state.deferredSince) { [datetime]$state.deferredSince } else { $null }
-  $force = $since -and ((Get-Date) - $since).TotalHours -ge 6 -and (Get-Date).Hour -ge 3 -and (Get-Date).Hour -lt 5
-  if (-not $status.idle -and -not $force) {
-    if (-not $since) { Save-State @{ deferredSince = (Get-Date).ToString('o'); deferredSha = $short } }
-    Save-State @{ result = 'deferred'; message = "waiting: $($status.jobs) job(s), $($status.uploads) upload(s) running" }
-    Write-Log 'deferred' @{ jobs = $status.jobs; uploads = $status.uploads }
-    exit 0
-  }
+  # The test took a while, and somebody may have begun something.
+  if (-not (Test-MayRestart $short)) { exit 0 }
+  $force = Test-Force $short
 
   $backup = Join-Path $Backups "pre-$short.sqlite"
   [void](Copy-Database $Db $backup)
