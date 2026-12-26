@@ -421,6 +421,12 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
     const all = before(s)
       .filter((x) => own(x)?.cut)
       .slice(0, 5)
+    // The large one covers the inner side of the lower two: their faces are on the outer one.
+    const face = (x: Shot): number => {
+      const b = own(x)!.cut!.paper?.box
+      return b ? ((assets[x.clip.assetId]?.subject?.fx ?? b.x + b.w / 2) - b.x) / b.w : 0.5
+    }
+    if (all.length > 3 && face(all[2]!) > face(all[3]!)) all.splice(2, 2, all[3]!, all[2]!)
     const every = st.frame(clamp((long * 0.34) / (all.length + 1), 34_000, 100_000))
     // Round the middle, upper ones first, so that the lower ones stand before them.
     const places = [
