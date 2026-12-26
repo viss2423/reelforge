@@ -196,6 +196,9 @@ export const assetsOf = (p: Project): Set<string> =>
     ),
   )
 
+/** What the photos show is not known yet: done sooner than told pleases, later does not. */
+const UNSURE = 1.15
+
 type Beside = 'song' | 'prints' | 'pieces'
 
 interface Live {
@@ -765,12 +768,11 @@ export class ReelMaker {
               [0, 0],
             )
         : [0, 0]
-    // No cut-out starts before its model is loaded.
+    // No cut-out starts before its model is loaded, which is itself what makes the rest slow.
     if (this.#warming !== undefined && byClass.has('ai'))
       byClass.set(
         'ai',
-        byClass.get('ai')! +
-          pace * this.timings.left('warm', 0, (Date.now() - this.#warming) / pace),
+        byClass.get('ai')! + this.timings.left('warm', 0, Date.now() - this.#warming),
       )
     const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
     const of = (c: ResourceClass) => byClass.get(c) ?? 0
@@ -783,7 +785,8 @@ export class ReelMaker {
     )
     const beside = of('gpu-proxy')
     const light = scans ? beside + scan / Math.min(scans, DEFAULT_CONCURRENCY.cpu) : 0
-    return Math.max(looks + rest, light + rest, beside)
+    const all = Math.max(looks + rest, light + rest, beside)
+    return live.phase === 'look' ? all * UNSURE : all
   }
 
   /** The cut is planned while the song is fetched: the longer of the two counts. */

@@ -11,7 +11,6 @@ import { Uploads } from '../../src/media/uploads.ts'
 import { PacksService } from '../../src/packs/service.ts'
 import { ReelMaker, reelJob, type MakerDeps } from '../../src/reels/maker.ts'
 import { fakeToolchain, log, tempData } from '../helpers.ts'
-import type { PlatformToolchain } from '../../src/toolchain.ts'
 
 export interface Harness {
   app: FastifyInstance
@@ -33,7 +32,6 @@ export interface Harness {
 export interface HarnessOptions {
   maxUploadBytes?: number
   definitions?: JobDefinition[]
-  tools?: Partial<PlatformToolchain>
   webDist?: string
   bundledPacks?: string
   packsUrl?: string
@@ -67,7 +65,7 @@ export const makeApp = async (opts: HarnessOptions = {}): Promise<Harness> => {
     requestTimeoutMs: 2_000,
   })
   await packs.init()
-  const tools = fakeToolchain(opts.tools)
+  const tools = fakeToolchain()
   const reels = opts.reels
     ? new ReelMaker({
         store,
