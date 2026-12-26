@@ -163,6 +163,7 @@ export class Uploads {
       mime: string
       chunkSize?: number | undefined
       reel?: UploadPlace | undefined
+      fingerprint?: string | undefined
     },
     deviceId?: string,
   ): Promise<UploadStatus> {
@@ -208,6 +209,7 @@ export class Uploads {
       chunks: Math.ceil(input.size / chunkSize),
       ...(deviceId ? { deviceId } : {}),
       ...(input.reel ? { reel: input.reel } : {}),
+      ...(input.fingerprint ? { fingerprint: input.fingerprint } : {}),
       createdAt: new Date().toISOString(),
     })
     this.#touched.set(id, Date.now())
@@ -401,6 +403,10 @@ export class Uploads {
     // Hashing a long video takes seconds. It happens before the file moves, so a restart
     // meanwhile leaves an upload that can simply be completed again.
     const fingerprint = await fileFingerprint(temp, u.size).catch(() => undefined)
+    if (fingerprint && u.fingerprint && fingerprint !== u.fingerprint) {
+      store.clearChunks(id)
+      throw new UploadError(409, 'damaged', 'the file did not arrive as it was sent')
+    }
     if (fingerprint) {
       asset.fingerprint = fingerprint
       await findDuplicate(store, paths, fingerprint, u.size)

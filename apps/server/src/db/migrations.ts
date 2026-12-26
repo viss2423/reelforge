@@ -132,6 +132,13 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE uploads ADD COLUMN slot INTEGER;
     `,
   },
+  {
+    version: 6,
+    name: 'what an upload has to be when it is here',
+    sql: /* sql */ `
+      ALTER TABLE uploads ADD COLUMN fingerprint TEXT;
+    `,
+  },
 ]
 
 /** Applies pending migrations; returns the versions that were applied. */

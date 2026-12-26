@@ -306,6 +306,11 @@ export class Uploader {
     const onOuterAbort = () => ctrl.abort(signal?.reason)
     signal?.addEventListener('abort', onOuterAbort, { once: true })
     const headers = this.api.authHeaders()
+    let inMemory = false
+    const piece = async (index: number): Promise<Blob> => {
+      const part = file.slice(index * chunkSize, index * chunkSize + sizeOf(index))
+      return inMemory ? new Blob([await part.arrayBuffer()]) : part
+    }
     let next = 0
     let sent = 0
     const started = this.now()
@@ -315,7 +320,7 @@ export class Uploader {
         await this.sendWithRetry(
           {
             url: this.api.chunkUrl(uploadId, index),
-            blob: file.slice(index * chunkSize, index * chunkSize + sizeOf(index)),
+            blob: await piece(index),
             headers,
             signal: ctrl.signal,
             onProgress: (loaded) => {
@@ -331,8 +336,8 @@ export class Uploader {
         report()
       }
     }
-    try {
-      await Promise.all(
+    const send = () =>
+      Promise.all(
         Array.from({ length: Math.min(this.parallel, pending.length) }, async () => {
           try {
             await worker()
@@ -342,20 +347,47 @@ export class Uploader {
           }
         }),
       )
+    // Repeating this is safe: the host answers with the asset it already registered.
+    const finish = () =>
+      this.retrying(() => this.api.completeUpload(uploadId, signal), signal, expired)
+    try {
+      await send()
+      signal?.throwIfAborted()
+      // What the link really carried (outages included): sizes the next upload's chunks.
+      this.link.record(sent, this.now() - started)
+      let asset: Asset
+      try {
+        asset = await finish()
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.status !== 409) throw err
+        // The host has not got what is on the phone. A browser that sends the wrong part of a
+        // file still reads the right one: what is missing goes again, read here first.
+        inMemory = true
+        const here = new Set(
+          (await this.retrying(() => this.api.uploadStatus(uploadId, signal), signal, expired))
+            .received,
+        )
+        done = 0
+        next = 0
+        pending.length = 0
+        for (let i = 0; i < count; i++) {
+          if (here.has(i)) done += sizeOf(i)
+          else pending.push(i)
+        }
+        report()
+        await send()
+        signal?.throwIfAborted()
+        asset = await finish()
+      }
+      await this.resume.delete(fp)
+      return asset
+    } catch (err) {
+      // Not even then: the next try starts from nothing, with the file as it is by then.
+      if (err instanceof ApiError && err.status === 409) await this.resume.delete(fp)
+      throw err
     } finally {
       signal?.removeEventListener('abort', onOuterAbort)
     }
-    signal?.throwIfAborted()
-    // What the link really carried (outages included): sizes the next upload's chunks.
-    this.link.record(sent, this.now() - started)
-    // Repeating this is safe: the host answers with the asset it already registered.
-    const asset = await this.retrying(
-      () => this.api.completeUpload(uploadId, signal),
-      signal,
-      expired,
-    )
-    await this.resume.delete(fp)
-    return asset
   }
 
   /** Resumes a known upload for this file or starts a new one. */
