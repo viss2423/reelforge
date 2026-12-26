@@ -100,6 +100,27 @@ describe('shelves', () => {
     ]
     expect(line(shelf('happy'), songs, now).map((t) => t.id)).toEqual(['x:new', 'x:old'])
   })
+
+  it('fetches what dances before newer calm songs for a celebration, and nothing for Christmas', () => {
+    const now = Date.parse('2026-12-01')
+    const songs = [
+      sourceTrack({ id: 'x:calm', tags: ['rabindra', 'indian'], releasedAt: '2026-11-01' }),
+      sourceTrack({ id: 'x:dhol', tags: ['dhol', 'indian'], releasedAt: '2012-01-01' }),
+      sourceTrack({ id: 'x:raga', tags: ['raga', 'sitar'], releasedAt: '2026-01-01' }),
+    ]
+    expect(line(shelf('festive'), songs, now).map((t) => t.id)).toEqual(['x:dhol', 'x:calm'])
+    const carol = sourceTrack({ id: 'x:c', title: 'Carol Of The Techno', tags: ['house', 'party'] })
+    expect(wants(shelf('party'), carol)).toBe(false)
+    expect(wants(shelf('party'), { ...carol, title: 'Feeling Alive' })).toBe(true)
+  })
+
+  it('keeps old and undated songs off the shelves of today’s sound', () => {
+    const t = (releasedAt?: string) =>
+      sourceTrack({ id: 'x:a', tags: ['deephouse'], ...(releasedAt ? { releasedAt } : {}) })
+    expect(wants(shelf('evening'), t('2022-01-01'))).toBe(true)
+    expect(wants(shelf('evening'), t('2009-01-01'))).toBe(false)
+    expect(wants(shelf('evening'), t())).toBe(false)
+  })
 })
 
 describe('filling the shelves', () => {

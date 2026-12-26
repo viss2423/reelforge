@@ -19,6 +19,8 @@ export interface Shelf {
   first?: number
   /** Styles or moods in the catalogue's words, any of them. */
   words: readonly string[]
+  /** Of those, the ones to fetch before the rest, new or not. */
+  before?: readonly string[]
   /** Not under these, whatever else it says. */
   not?: readonly string[]
   /** Measured limits; a song that has not been measured passes. */
@@ -56,7 +58,7 @@ export const SHELVES: readonly Shelf[] = [
   { id: 'heartfelt', songs: 14, first: 8, words: ['love', 'romantic', 'acoustic', 'indiefolk', 'singersongwriter', 'indiepop'], not: [...CLUB, 'chiptune', 'rap', 'trap', 'experimental', 'raga'], since: 2017 }, // prettier-ignore
   { id: 'outdoors', songs: 14, first: 8, words: ['folk', 'indiefolk', 'inspiring', 'uplifting', 'postrock', 'indierock', 'acoustic'], not: [...CLUB, 'chiptune', 'rap', 'trap', 'experimental', 'raga'], since: 2017 }, // prettier-ignore
   { id: 'feast', songs: 14, first: 8, words: ['funk', 'nudisco', 'disco', 'house', 'electropop', 'pop'], not: ['techno', 'experimental', 'sad', 'dark'], bpm: [95, 135], beat: 0.5, since: 2017 }, // prettier-ignore
-  { id: 'festive', songs: 10, first: 6, words: ['dhol', 'punjabi', 'bhangra', 'bollywood', 'sitar', 'rabindra'], not: ['raga', 'lofi', 'experimental'], perArtist: 4 }, // prettier-ignore
+  { id: 'festive', songs: 10, first: 6, words: ['dhol', 'punjabi', 'bhangra', 'bollywood', 'sitar', 'rabindra'], before: ['dhol', 'punjabi', 'bhangra', 'bollywood', 'sitar'], not: ['raga', 'lofi', 'experimental', 'guzheng'], perArtist: 4 }, // prettier-ignore
   { id: 'happy', songs: 20, words: ['upbeat', 'happy', 'positive', 'fun'], not: ['sad', 'dark'], bpm: [85, 180], energy: [0.45, 1], beat: 0.4 }, // prettier-ignore
   { id: 'party', songs: 20, words: ['dance', 'house', 'club', 'disco', 'edm', 'party', 'techhouse'], bpm: [98, 150], energy: [0.55, 1], beat: 0.6 }, // prettier-ignore
   { id: 'energetic', songs: 20, words: ['energetic', 'energy', 'workout', 'powerful'], not: CALM, bpm: [95, 185], energy: [0.6, 1], beat: 0.45 }, // prettier-ignore
@@ -150,6 +152,7 @@ export const line = (shelf: Shelf, songs: readonly SourceTrack[], now: number): 
         s:
           0.6 * freshness(t.releasedAt, now) +
           modern +
+          (shelf.before && has(t, shelf.before) ? 1 : 0) +
           0.3 * (t.popularity ?? 0.3) +
           style +
           0.4 * lot(t.id),
