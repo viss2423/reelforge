@@ -5,6 +5,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Http2SecureServer } from 'node:http2'
+import type { Socket } from 'node:net'
 import { constants as zlib } from 'node:zlib'
 import compress from '@fastify/compress'
 import websocket from '@fastify/websocket'
@@ -35,6 +36,8 @@ import { securityHeaders } from './security.ts'
 
 export type { AppDeps } from './deps.ts'
 
+/** How long answers under way may take once the server is closing. */
+const LAST_ANSWERS_MS = 1_000
 /**
  * How much a phone may send ahead of our acknowledgement over HTTP/2. Node's 64 KB allows one
  * such window per round trip: at most 4 Mbit/s of upload over a relayed 120 ms link, however
@@ -106,10 +109,32 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
       session.setLocalWindowSize(UPLOAD_WINDOW),
     )
   }
+  const sockets = new Set<Socket>()
+  app.server.on(deps.https ? 'secureConnection' : 'connection', (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+  app.addHook('preClose', async () => {
+    // Nobody new is let in from here on, so a video on its way to a phone must not hold up the
+    // next version: the phone gets the rest from that.
+    setTimeout(() => {
+      for (const socket of sockets) socket.destroy()
+    }, LAST_ANSWERS_MS).unref()
+  })
   app.decorateRequest('device', null)
   app.setErrorHandler(errorHandler)
 
   const headers = Object.entries(securityHeaders(Boolean(deps.https)))
+  const { writes } = deps
+  if (writes)
+    app.addHook('onRequest', async (req, reply) => {
+      // (Not the updater's own question whether anything is running.)
+      if (/^(GET|HEAD|OPTIONS)$/.test(req.method) || req.url.startsWith('/api/admin/')) return
+      writes.open++
+      // Answered, or its phone is gone.
+      reply.raw.once('close', () => writes.open--)
+    })
+
   app.addHook('onRequest', async (req, reply) => {
     for (const [k, v] of headers) reply.header(k, v)
     // Decide on the matched route pattern, not the raw URL: the router decodes and

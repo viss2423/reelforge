@@ -91,9 +91,14 @@ The host updates itself from GitHub (`scripts/windows/update.ps1`, every 5 minut
 2. It builds it in its own folder (`<data>\releases\<commit>`), never in the development
    checkout, and test-runs it on spare ports with a copy of the database.
 3. It waits until no export, AI job or upload is running, backs the database up, switches
-   `<data>\app` to the new folder and restarts (about 2–3 s on an idle machine).
-4. If the new version does not answer within 5 min it switches back (restoring the database
-   if its schema changed) and skips that commit from then on.
+   `<data>\app` to the new folder and restarts. The version that is running loads the new one
+   next to itself and answers until that is ready, so phones miss the host for a second or two,
+   however busy the computer is. The new one opens the database only when the old one has closed
+   it, and copies it before it changes its schema.
+4. If the new version does not load, the old one never stops. If it fails after that, the old one
+   is back in about 10 s, with the database as it was; so it is after a power cut in the middle.
+   Should even that not work, the updater switches back after 5 min. That commit is skipped from
+   then on.
 
 Phones notice the new version on their next connection. On Home and Settings it applies by
 itself after five seconds without a touch, unless a sheet, the photo picker, an upload or
