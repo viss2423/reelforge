@@ -102,6 +102,7 @@ import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 /** Said while nothing but the song is waited for. */
 export const SONG_LABEL = 'Getting the song'
+export const PAPER_LABEL = 'Cutting out your photos'
 const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
 /** When the edit is already on screen the words may take this long. */
@@ -518,7 +519,8 @@ export const planAutoEdit = async (
   }
   const reelP = seeReel(ctx.store, media, ctx.signal, ctx.report, !o.patient)
   const photos = [...new Set(clips.flatMap((c) => (c.type === 'image' ? [c.assetId] : [])))]
-  const papersP: Promise<void> =
+  let papersHere = false
+  const papersP: Promise<void> = (
     deps.papers && photos.length >= 3 && !o.templateRef && !o.reference
       ? deps.papers(photos, ctx.signal).then(
           (made) => {
@@ -527,6 +529,7 @@ export const planAutoEdit = async (
           () => undefined,
         )
       : Promise.resolve()
+  ).then(() => void (papersHere = true))
   const words = [o.words, o.topic].filter(Boolean).join(' ')
   let film = media.length >= 3 && media.length <= 40 ? sample() : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
@@ -1018,7 +1021,7 @@ export const planAutoEdit = async (
     const parts = reelOfParts(selected, assets)
     // What has been made by now, whether or not the rest is.
     const asked = wantsHandmade(words)
-    if (asked) ctx.report(0.9, 'Cutting out your photos')
+    if (!papersHere) ctx.report(0.9, PAPER_LABEL)
     const budget = asked || o.patient ? PAPER_ASKED_MS : PAPER_BUDGET_MS
     await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
     for (const a of Object.values(ctx.store.getState().assets)) if (a.paper) assets[a.id] = a
@@ -1086,7 +1089,7 @@ export const planAutoEdit = async (
       ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
       : undefined
   late?.catch(() => undefined)
-  ctx.report(0.96, 'Cleaning voices')
+  if (speechAssets.length) ctx.report(0.96, 'Cleaning voices')
   const cleaned = (await cleanP).filter(
     (id) => (transcripts[id]?.filter((w) => !w.filler).length ?? 0) >= 8,
   )

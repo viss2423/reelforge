@@ -3,6 +3,7 @@ import {
   createProject,
   mainTrack,
   reelLength,
+  tornId,
   type Asset,
   type Project,
   type ReelStatus,
@@ -14,9 +15,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
+import { assetDir, assetFile } from '../../src/paths.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
-import { tempData } from '../helpers.ts'
+import { lavfi, realToolchain, tempData } from '../helpers.ts'
 import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
+
+const tools = await realToolchain()
 
 const song: Asset = {
   id: 'song',
@@ -347,9 +351,7 @@ it('the time left counts how large a video is, and the search for its cuts', asy
 it('the time left counts the model that has to be loaded first', async () => {
   const told = async (warm: () => Promise<void>) => {
     await host({ maker: { warm } })
-    const model = matteModelPath(h.paths, 'birefnet')
-    await mkdir(path.dirname(model), { recursive: true })
-    await writeFile(model, '')
+    await cutOut()
     const etas: number[] = []
     h.bus.subscribe((e) => {
       if (e.type === 'reel' && e.reel.eta) etas.push(e.reel.eta)
@@ -363,6 +365,95 @@ it('the time left counts the model that has to be loaded first', async () => {
   const loaded = await told(() => Promise.resolve())
   await h.cleanup()
   expect(await told(() => new Promise(() => undefined))).toBeGreaterThan(loaded + 3)
+})
+
+const cutOut = async () => {
+  const model = matteModelPath(h.paths, 'birefnet')
+  await mkdir(path.dirname(model), { recursive: true })
+  await writeFile(model, '')
+}
+
+it.skipIf(!tools)('photos become prints while one is being cut out, not after it', async () => {
+  let cut = () => {}
+  await host({
+    definitions: [
+      {
+        kind: 'matte',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: () => new Promise<void>((r) => (cut = r)),
+      },
+    ],
+  })
+  await cutOut()
+  const ids = ['a', 'b', 'c']
+  for (const id of ids) {
+    const photo: Asset = {
+      ...song,
+      id,
+      kind: 'image',
+      name: `${id}.jpg`,
+      mime: 'image/jpeg',
+      width: 640,
+      height: 800,
+      hasAudio: false,
+      hasVideo: true,
+      subject: {
+        x: 0.2,
+        y: 0.1,
+        w: 0.5,
+        h: 0.8,
+        fx: 0.5,
+        fy: 0.3,
+        confidence: 0.95,
+        source: 'face',
+        faces: 1,
+      },
+    }
+    h.store.putAsset(photo)
+    await mkdir(assetDir(h.paths, id), { recursive: true })
+    await lavfi(
+      tools!,
+      assetFile(h.paths, photo, 'original'),
+      ['-f', 'lavfi', '-i', 'color=c=0x204060:s=640x800'],
+      ['-frames:v', '1'],
+    )
+  }
+  const p = newReel()
+  await make(
+    p.id,
+    ids.map((assetId) => ({ assetId })),
+  )
+  await vi.waitFor(
+    () => expect(ids.filter((id) => h.store.getAsset(tornId(id)))).toEqual(ids),
+    15_000,
+  )
+  expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
+  cut()
+})
+
+it('the time left counts the photos that are made into paper', async () => {
+  await host({ held: true })
+  for (let i = 0; i < 6; i++) {
+    h.reels!.timings.record('plan', 3, 2000)
+    h.reels!.timings.record('song', 0, 300)
+    h.reels!.timings.record('prints', 3, 20_000)
+    h.reels!.timings.record('pieces', 3, 10_000)
+  }
+  const told = async (options: object) => {
+    const p = newReel()
+    const etas: number[] = []
+    const off = h.bus.subscribe((e) => {
+      if (e.type === 'reel' && e.reel.projectId === p.id && e.reel.eta) etas.push(e.reel.eta)
+    })
+    await make(p.id, [{}, {}, {}], options)
+    for (const i of [0, 1, 2]) await send(p.id, i)
+    await vi.waitFor(() => expect(etas).not.toHaveLength(0), 10_000)
+    off()
+    return etas[0]!
+  }
+  expect(await told({})).toBeGreaterThan(20)
+  expect(await told({ templateRef: 'x' })).toBeLessThan(12)
 })
 
 it('is not ready while something it plays is still being made', async () => {
