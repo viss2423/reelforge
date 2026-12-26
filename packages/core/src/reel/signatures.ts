@@ -53,7 +53,7 @@ import type { ConceptId } from './concept.ts'
 import {
   clamp,
   DRIFT_MOST,
-  drifted,
+  driftOf,
   H,
   lay,
   layerOf,
@@ -1180,36 +1180,30 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
 /** How long a piece takes to its place: quick, and on the cut. */
 const LAND: Us = 250_000
 const landing = (s: Shot): Us => Math.min(LAND, Math.round(s.clip.duration * 0.55))
+const gone = (p: Pose, to: { x: number; y: number }, far: number): Pose => ({
+  ...p,
+  x: p.x + to.x * far,
+  y: p.y + to.y * far,
+})
 /** Comes from `a` to its place on the cut, and drifts on from there. */
 const land = (c: MediaClip, s: Shot, a: Pose, to: { x: number; y: number }): void => {
   const there = poseAt(c, 0)
   const at = landing(s)
-  const far = drifted(c.duration - at)
   setPoses(c, [
     { t: 0, pose: a },
     { t: at, pose: there, easing: 'easeOut' },
-    {
-      t: c.duration,
-      pose: { ...there, x: there.x + to.x * far, y: there.y + to.y * far },
-      easing: 'easeOut',
-    },
+    ...driftOf(0, c.duration - at)
+      .slice(1)
+      .map((w) => ({ t: at + w.t, pose: gone(there, to, w.far) })),
   ])
 }
 /** Lies there since `since`, and is still drifting. */
 const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaClip => {
   const there = poseAt(c, 0)
-  const at = (t: Us): Pose => {
-    const far = drifted(t - since)
-    return { ...there, x: there.x + to.x * far, y: there.y + to.y * far }
-  }
-  // (An even walk between points of the curve: the rest of one is no curve there is a name for.)
-  const n = Math.max(1, Math.round(c.duration / 250_000))
+  const from = Math.max(0, c.start - since)
   setPoses(
     c,
-    Array.from({ length: n + 1 }, (_, i) => {
-      const t = Math.round((c.duration * i) / n)
-      return { t, pose: at(c.start + t) }
-    }),
+    driftOf(from, from + c.duration).map((w) => ({ t: w.t, pose: gone(there, to, w.far) })),
   )
   return c
 }
@@ -1444,6 +1438,8 @@ const pile = (st: Stage): void => {
       ground = [fieldOf(s), darkOf(s), '#FAFAF8'].find((c) => st.legible(c)) ?? fieldOf(s)
       since = s.e.start
     }
+    /** Since when it lies there: the first one from the start. */
+    const down = (x: Shot): Us => x.e.start + (x === photos[0] ? 0 : landing(x))
     /** Each its own way, for as long as it lies there. */
     const way = (x: Shot): { x: number; y: number } => {
       const k = photos.indexOf(x) % 4
@@ -1456,11 +1452,11 @@ const pile = (st: Stage): void => {
     }
     const layers = photos
       .slice(Math.max(0, n - 3), n)
-      .map((x) => adrift(print(x, s, photos.indexOf(x)), x.e.start + landing(x), way(x)))
+      .map((x) => adrift(print(x, s, photos.indexOf(x)), down(x), way(x)))
     const top = print(s, s, n)
     const there = poseAt(top, 0)
     if (n) land(top, s, { ...there, s: there.s * 1.28 }, way(s))
-    else adrift(top, s.e.start + landing(s), way(s))
+    else adrift(top, down(s), way(s))
     layers.push(top)
     layers[0]!.backdrop = ground
     st.lay(layers, s)

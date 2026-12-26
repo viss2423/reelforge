@@ -18,7 +18,7 @@ import {
   type TextStyle,
   type Us,
 } from '../schema.ts'
-import { clamp, drifted, H, key, poseAt, r1, r4, RUNS, W, wholeFrame } from './layers.ts'
+import { clamp, driftOf, H, key, poseAt, r1, r4, RUNS, W, wholeFrame } from './layers.ts'
 import {
   PAPER_COLOURS,
   papersOf,
@@ -55,6 +55,9 @@ const tall = (a: Asset, w: number): number => (w * a.height!) / a.width!
 /** As wide as asked, but no higher than `h`. */
 const within = (a: Asset, w: number, h: number): number => Math.min(w, (h * a.width!) / a.height!)
 
+/** How far (px) a piece may drift on a long page. */
+const FAR = 90
+
 /** Lays a piece down in one go, and lets it drift on a little. */
 const byHand = (c: MediaClip, a: Asset, spot: Spot, from: From, rng: Rng, fps: number): void => {
   const t = c.transform
@@ -77,22 +80,23 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, from: From, rng: Rng, fps: n
     above: { x: side, y: 0 },
     there: { x: -side, y: 0 },
   }[from]
-  const far = drifted(c.duration - land)
+  const way = driftOf(0, c.duration - land, FAR)
   const lie = (
     p: { value: number; keyframes: Keyframe[] },
     first: number,
-    then: number[],
+    there: number,
+    to = 0,
   ): void => {
-    p.value = land ? first : then[0]!
-    const keys = land ? [key(0, first), key(land, then[0]!, 'easeOut')] : [key(0, then[0]!)]
-    if (then.length > 1) keys.push(key(c.duration, then[1]!, 'easeOut'))
+    p.value = land ? first : there
+    const keys = land ? [key(0, first), key(land, there, 'easeOut')] : [key(0, there)]
+    if (to) keys.push(...way.slice(1).map((w) => key(land + w.t, r1(there + to * w.far))))
     p.keyframes = keys.length > 1 ? keys : []
   }
-  lie(t.x, r1(spot.x + off.x), [r1(spot.x), r1(spot.x + far * on.x)])
-  lie(t.y, r1(spot.y + off.y), [r1(spot.y), r1(spot.y + far * on.y)])
+  lie(t.x, r1(spot.x + off.x), r1(spot.x), on.x)
+  lie(t.y, r1(spot.y + off.y), r1(spot.y), on.y)
   // Size and turn change on the way only.
-  lie(t.scale, r4(k * size), [r4(k)])
-  lie(t.rotation, r1(spot.turn + turn * side), [r1(spot.turn)])
+  lie(t.scale, r4(k * size), r4(k))
+  lie(t.rotation, r1(spot.turn + turn * side), r1(spot.turn))
 }
 
 /**

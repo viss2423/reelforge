@@ -74,17 +74,30 @@ export const setPoses = (
   t.scale.keyframes = many ? poses.map((k) => key(k.t, r4(k.pose.s), k.easing)) : []
 }
 
+/** How far (px) what was laid down runs on, slower and slower, and for how long. */
+const RUN = 27
+const RUN_OUT: Us = 1_000_000
+/** px a second it never gets slower than: a save places it on every second pixel, so 4 a second. */
+const CREEP = 9
+/** The furthest that pictures with an edge to hide may come. */
+export const DRIFT_MOST = 54
 /**
- * How far (px) something goes on after it was laid down, slower and slower: a page that stands
- * still until the next cut looks like a video that stutters. By its place alone: a save works out
- * every frame anew in which a layer turns or grows.
+ * How far (px) something has come `after` it was laid down: a page that stands still until the
+ * next cut looks like a video that stutters. By its place alone: a save works out every frame
+ * anew in which a layer turns or grows.
  */
-export const DRIFT_MOST = 36
-/** And for how long. */
-const TAIL: Us = 1_800_000
-/** How far it has come `after` it was laid down. */
-export const drifted = (after: Us): number =>
-  DRIFT_MOST * ease('easeOut', clamp(after / TAIL, 0, 1))
+export const drifted = (after: Us, most = DRIFT_MOST): number =>
+  Math.min(most, RUN * ease('easeOut', clamp(after / RUN_OUT, 0, 1)) + (CREEP * after) / RUN_OUT)
+
+/** The points between which it goes evenly, from `from` until `to` after it was laid down. */
+export const driftOf = (from: Us, to: Us, most = DRIFT_MOST): { t: Us; far: number }[] => {
+  const full = ((most - RUN) / CREEP) * RUN_OUT
+  const bends = [...[1, 2, 3, 4].map((n) => (n * RUN_OUT) / 4), full]
+  return [from, ...bends.filter((t) => t > from && t < to), to].map((t) => ({
+    t: Math.round(t - from),
+    far: drifted(t, most),
+  }))
+}
 
 /** A copy of a shot's picture as a layer of its own, with the shot's look. */
 export const layerOf = (

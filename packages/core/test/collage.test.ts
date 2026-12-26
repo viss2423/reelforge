@@ -175,6 +175,19 @@ describe('A reel made by hand', () => {
     }
   })
 
+  it('never stands for a quarter of a second, on a long page neither', () => {
+    const pages = (n: number, seconds: number): MediaClip[] =>
+      layers(make({ n, seconds }).p).filter((c) => c.name?.endsWith('Paper'))
+    for (const c of [...pages(5, 10), ...pages(15, 10), ...pages(15, 5)]) {
+      const at = (t: number): number => evaluate(c.transform.x, t) + evaluate(c.transform.y, t)
+      const long = Math.min(c.duration, 5_000_000)
+      // A save places it on every second pixel.
+      const lies = c.transform.scale.keyframes.at(-1)?.t ?? 0
+      for (let t = lies + 250_000; t <= long; t += 50_000)
+        expect(Math.abs(at(t) - at(t - 250_000))).toBeGreaterThanOrEqual(2)
+    }
+  })
+
   it('gathers every photo on the last page', () => {
     const { p, assets, images } = make()
     const last = mainTrackLayout(p).at(-1)!
