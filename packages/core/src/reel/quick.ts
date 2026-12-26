@@ -830,7 +830,9 @@ const pile = (
   )
   // It goes on while the first ones land on it.
   if (film) layOnTop(st.p, film)
-  const laid: MediaClip[] = []
+  let laid: MediaClip[] = []
+  /** The one that has taken the canvas, under the prints after it. */
+  let ground = film
   shots.forEach((s, i) => {
     const r = spotOf(s, i, spread)
     const turn = TURNS[i % TURNS.length]!
@@ -874,8 +876,8 @@ const pile = (
     laid.push(c)
     if (isLast(st, s)) {
       const go = sweepAway(st, s, laid, r, grounds.get(s)!)
-      // The film they lie on goes with them.
-      if (film) film.duration = Math.min(film.duration, go - film.start)
+      // What they lie on goes with them.
+      if (ground) ground.duration = Math.min(ground.duration, go - ground.start)
       return
     }
     // Now and then one of them takes the canvas, and the next ones land on it. So does one the
@@ -885,8 +887,9 @@ const pile = (
     if (held || (i % 4 === 2 && s.clip.duration >= 0.62 * SEC)) {
       const go = beatFrom(st, s.e.start + Math.max(0.46 * SEC, s.clip.duration * 0.4))
       if (until - go >= 0.24 * SEC) {
-        takeAll(st, s, c, filling(s, r), go, to, RUNS.print)
+        ground = takeAll(st, s, c, filling(s, r), go, to, RUNS.print)
         for (const x of laid) if (x !== c) x.duration = Math.min(x.duration, go + 300_000 - x.start)
+        laid = laid.filter((x) => x !== ground)
       }
     }
   })
