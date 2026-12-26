@@ -40,6 +40,7 @@ import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
 import { CommonsSource } from './sources/commons.ts'
+import { HandpickedSource } from './sources/handpicked.ts'
 import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenAudioSource } from './sources/openaudio.ts'
@@ -191,10 +192,11 @@ export class MusicService {
         ? []
         : [
             new AudiusSource({ ...f, file: list('audius-3') }),
-            new CommonsSource({ ...f, file: list('commons') }),
+            new CommonsSource({ ...f, file: list('commons-2'), seed: list('commons') }),
             new OpenAudioSource({ ...f, file: list('openaudio') }),
             new ArchiveSource({ ...f, file: list('archive') }),
             new ScottBuckleySource({ ...f, file: list('scottbuckley') }),
+            new HandpickedSource(),
             new IncompetechSource({ ...f, file: list('incompetech') }),
             new OpenverseSource({
               ...f,
