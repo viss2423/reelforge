@@ -45,8 +45,8 @@ const START_LEAD_S = 0.05
 const STOP_FADE_S = 0.015
 /** Let the stop fade finish and brief transport taps reuse the hardware. */
 const IDLE_MS = 1000
-/** A device woken up that has played nothing after this long never will. */
-const DEAD_MS = 3000
+/** A device woken up that has played nothing after this long never will: a slow one took 3.6 s. */
+const DEAD_MS = 5000
 
 interface Output {
   ctx: AudioContext
