@@ -76,7 +76,7 @@ export const detectThings = (
   size: number = SIZE,
   minScore: number = MIN_SCORE,
 ): Promise<Detection[]> =>
-  withSession(model, { provider: 'cpu', threads: PHOTO_THREADS }, async (s) => {
+  withSession(model, { provider: 'cpu', threads: PHOTO_THREADS, spin: false }, async (s) => {
     const input = new Float32Array(3 * size * size)
     preprocessDetr(frame.data, frame.width, frame.height, size, input)
     const r = await s.run({
