@@ -118,6 +118,7 @@ import {
   type Signature,
   type SignatureRun,
 } from '../reel/signatures.ts'
+import { stopping } from '../reel/concept.ts'
 import { wordsOffFaces } from '../reel/faces.ts'
 import { papersOf } from '../reel/paper.ts'
 import { planQuick, type QuickPlan } from '../reel/quick.ts'
@@ -1299,7 +1300,11 @@ function planCreative(
   const sizes = shown.map((c) => {
     const a = assets[c.assetId]
     return a?.width && a.height && c.fit === 'cover' && !Object.values(c.crop).some(Boolean)
-      ? { aspect: a.width / a.height, moving: c.type === 'video' }
+      ? {
+          aspect: a.width / a.height,
+          moving: c.type === 'video',
+          ...(a.read ? { worth: stopping(a.read) } : {}),
+        }
       : undefined
   })
   const quick =

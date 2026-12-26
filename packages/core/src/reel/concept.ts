@@ -603,7 +603,7 @@ const DARK = 0.15
  * One that makes somebody stop: sharp, light enough to be read in a moment, strong in colour, and
  * of something. A wide view of a dark street is none of it.
  */
-const stopping = (r: PictureRead): number =>
+export const stopping = (r: PictureRead): number =>
   1.4 * r.quality +
   0.9 * Math.min(0.45, r.brightness) +
   0.3 * r.colour +

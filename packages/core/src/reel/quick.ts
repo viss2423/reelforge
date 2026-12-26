@@ -12,6 +12,10 @@
  *   split  the canvas is two halves that change by turns; then they slide apart, and what stood
  *          behind them has it all
  *
+ * How long the reel is decides how it is told: five seconds are one of these with one hit in the
+ * middle; ten are two of them, the second one quicker; from fifteen on they are chapters, and each
+ * begins with one picture that is held.
+ *
  * The rhythm is that of groups and not of a metronome: quick, quick, quick, stop. The first
  * picture and the last have the canvas to themselves, the last one the longest. Each form has an
  * ending of its own.
@@ -57,6 +61,8 @@ export interface QuickItem {
   /** Width over height. */
   aspect: number
   moving: boolean
+  /** How well it carries a moment by itself. */
+  worth?: number
 }
 
 export interface Scene {
@@ -66,10 +72,11 @@ export interface Scene {
   kind: 'solo' | QuickForm
   /** One for each shot, in the order of the shots. */
   cells: Cell[]
+  /** One picture a part of the reel begins with; what follows lands on it. */
+  opens?: boolean
 }
 
 export interface QuickPlan {
-  form: QuickForm
   scenes: Scene[]
   /** When each shot begins, and at last the end of the reel. */
   cuts: Us[]
@@ -102,16 +109,16 @@ const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean 
   switch (form) {
     case 'roll':
       // Two beside each other would be a wall of small ones, and all of them to draw at once.
-      return !videos && items.length >= 5 && each >= 0.34 * SEC
+      return !videos && items.length >= 4 && each >= 0.34 * SEC
     case 'pile':
       // Three upright ones at once leave too much colour, or lie over each other.
       return each >= DENSE || items.filter((i) => i.aspect < 1.2).length <= items.length * 0.25
     case 'held':
-      return items.length - videos >= 5
+      return items.length - videos >= 4
     case 'split':
       // A half is as wide as a landscape photo needs it; an upright one would lose its ends.
       return (
-        items.length - videos >= 5 &&
+        items.length - videos >= 4 &&
         each >= DENSE &&
         items.every((i) => i.moving || i.aspect >= 0.97)
       )
@@ -178,7 +185,7 @@ const within = (from: Us, to: Us, n: number, beat: Us, kind: Scene['kind']): Us[
     if (!unit) {
       // Too many for one step each: long and short ones, still on parts of a beat.
       const even = long / (n + 1.4)
-      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.45 * u)
+      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.3 * u)
       return Array.from(
         { length: n },
         (_, i) => from + (part ? Math.round((i * even) / part) * part : i * even),
@@ -201,7 +208,14 @@ const within = (from: Us, to: Us, n: number, beat: Us, kind: Scene['kind']): Us[
       .find((u) => long / u >= n * 0.98 && u >= 155_000)
     const units = unit ? Math.max(n, Math.floor(long / unit + 0.02)) : n
     // The last one has no time after its own, while the others are still there under the next.
-    if (!unit) return Array.from({ length: n }, (_, i) => from + (i * long) / (n + 0.45))
+    if (!unit) {
+      const even = long / (n + 0.45)
+      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.2 * u)
+      return Array.from(
+        { length: n },
+        (_, i) => from + (part ? Math.round((i * even) / part) * part : i * even),
+      )
+    }
     if (units === n && long - (n - 1) * unit < 0.27 * SEC) {
       const last = Math.max((n - 1.4) * unit, long - 0.27 * SEC)
       return Array.from({ length: n }, (_, i) => from + (i < n - 1 ? i * unit : last))
@@ -213,6 +227,43 @@ const within = (from: Us, to: Us, n: number, beat: Us, kind: Scene['kind']): Us[
     )
   }
   return Array.from({ length: n }, (_, i) => from + (i * long) / n)
+}
+
+/** Up to here a reel is one thing with one hit. */
+const SHORT: Us = 7.5 * SEC
+
+/** The parts a reel is told in: which pictures each has, and the form it runs in. */
+const partsOf = (
+  items: readonly QuickItem[],
+  forms: readonly QuickForm[],
+  target: Us,
+): { from: number; to: number; form: QuickForm }[] => {
+  const n = items.length
+  const each = target / n
+  const want =
+    target < SHORT ? 1 : target < 12.5 * SEC ? 2 : clamp(Math.round(target / (5.2 * SEC)), 3, 7)
+  // A part needs enough of them to be one, and time for the look it begins with.
+  const many = Math.max(1, Math.min(want, Math.floor(n / 4), each < DENSE ? 1 : want))
+  const cuts = [0]
+  for (let k = 1; k < many; k++) {
+    // The best one near there begins it.
+    const mid = (n * k) / many
+    const near = items
+      .map((x, i) => ({ i, x, cost: Math.abs(i - mid) * 0.12 - (x.worth ?? 0) }))
+      .filter(({ i, x }) => !x.moving && Math.abs(i - mid) <= Math.max(1, n / many / 3))
+      .filter(({ i }) => i - cuts.at(-1)! >= 4 && n - i >= 4 * (many - k))
+      .toSorted((a, b) => a.cost - b.cost)[0]
+    if (near) cuts.push(near.i)
+  }
+  let last: QuickForm | undefined
+  return cuts.map((from, k) => {
+    const to = cuts[k + 1] ?? n
+    const own = items.slice(from, to)
+    // Each part in the next form that suits it.
+    const turned = [...forms.slice(k % forms.length), ...forms, ...LIGHT]
+    last = turned.find((f) => f !== last && suits(f, own, each)) ?? 'pile'
+    return { from, to, form: last }
+  })
 }
 
 export function planQuick(
@@ -234,48 +285,49 @@ export function planQuick(
   const some = [...liked, ...more.slice(0, Math.max(0, 3 - liked.length))]
   const may = some.length ? some : fit.length ? fit : (['pile'] as const)
   // Two takes with one idea still run in different forms.
-  const form = may[((o.idea ? CONCEPT_IDS.indexOf(o.idea) : 0) + o.seed) % may.length]!
+  const turn = (o.idea ? CONCEPT_IDS.indexOf(o.idea) : 0) + o.seed
+  const forms = [...may.slice(turn % may.length), ...may.slice(0, turn % may.length)]
+  const parts = partsOf(items, forms, o.target)
   const alone = (i: number): Scene => ({
     at: i,
     n: 1,
     kind: 'solo',
     cells: [{ i: 0, x: 0, y: 0, w: W, h: H }],
   })
-  /** One picture that opens or closes the form. */
-  const one = (i: number): Scene =>
+  /** One picture that opens or closes a form. */
+  const one = (i: number, form: QuickForm): Scene =>
     items[i]!.moving ? alone(i) : { at: i, n: 1, kind: form, cells: [] }
-  const to = n - 1
-  // The first one is part of the form, and has the canvas until that begins; the last one is
-  // what the form ends on.
-  const strip = form === 'roll' ? rollOf(items) : []
-  const head = strip[0] ?? one(0)
-  const foot = strip.at(-1) ?? one(to)
-  const middle = ((): Scene[] => {
-    if (form === 'roll') return strip.slice(1, -1)
-    const per =
-      form === 'pile'
-        ? clamp(Math.round((2.1 * SEC) / each), 3, 6)
-        : clamp(Math.round((1.7 * SEC) / each), 3, 6)
-    const out: Scene[] = []
+  const short = o.target < SHORT
+  const scenes = parts.flatMap(({ from, to, form }, k): Scene[] => {
+    const ends = k === parts.length - 1
+    if (form === 'roll')
+      return rollOf(items.slice(from, to)).map((x, m) => ({
+        ...x,
+        at: from + x.at,
+        ...(m ? {} : { opens: true }),
+      }))
+    // The first one has the canvas until the form begins; the last one is what the reel ends on.
+    const until = ends ? to - 1 : to
+    const per = clamp(Math.round(((form === 'pile' ? 2.1 : 1.7) * SEC) / each), 3, 6)
+    const out: Scene[] = [{ ...one(from, form), opens: true }]
     // A video has the canvas to itself; between them the photos go in groups.
-    for (let a = 1; a < to;) {
+    for (let a = from + 1; a < until;) {
       if (items[a]!.moving) {
         out.push(alone(a++))
         continue
       }
       let b = a
-      while (b < to && !items[b]!.moving) b++
-      const many = Math.max(1, Math.round((b - a) / per))
-      for (let k = 0; k < many; k++) {
-        const at = a + Math.round((k * (b - a)) / many)
-        const next = a + Math.round(((k + 1) * (b - a)) / many)
+      while (b < until && !items[b]!.moving) b++
+      const many = Math.max(1, Math.min(Math.round((b - a) / per), short ? 2 : Infinity))
+      for (let m = 0; m < many; m++) {
+        const at = a + Math.round((m * (b - a)) / many)
+        const next = a + Math.round(((m + 1) * (b - a)) / many)
         out.push({ at, n: next - at, kind: form, cells: [] })
       }
       a = b
     }
-    return out
-  })()
-  const scenes = [head, ...middle, foot]
+    return ends ? [...out, one(to - 1, form)] : out
+  })
   // Time for each: more for more pictures, but not as much more; the first and the last held.
   const own = (s: Scene): number =>
     s.kind === 'solo'
@@ -294,12 +346,20 @@ export function planQuick(
     2.4 * SEC,
   )
   const open = clamp(o.target * 0.1, 0.42 * SEC, 1.2 * SEC)
-  const rest = middle
+  const rest = scenes.slice(1, -1)
+  /** A new part begins with a look at one picture, the longer the more time there is. */
+  const calm = clamp(o.target * 0.105, 0.8 * SEC, 1.9 * SEC)
+  const paceOf = (s: Scene): number => {
+    const k = parts.findIndex((p) => s.at < p.to)
+    // Ten seconds build up: the second half goes faster.
+    return parts.length === 2 ? (k ? 0.85 : 1.15) : 1
+  }
   const units = rest.map((s, k) => {
+    if (s.opens) return 0
     // On the strip the camera stops at every fourth or so.
     const stop = s.kind === 'roll' && k % 4 === 3 ? 2 : 1
     // A video has had its time already.
-    return own(s) * stop * (s.n === 1 && items[s.at]!.moving ? 0.4 : 1)
+    return own(s) * stop * (s.n === 1 && items[s.at]!.moving ? 0.4 : 1) * paceOf(s)
   })
   const sum = units.reduce((a, b) => a + b, 0) || 1
   const left = o.target - held - open
@@ -307,6 +367,7 @@ export function planQuick(
   const wanted: Us[] = [open]
   // Videos first get what they need to be seen, all share the rest.
   const need = rest.map((s, k) => {
+    if (s.opens && !items[s.at]!.moving) return calm
     if (!items[s.at + s.n - 1]!.moving) return 0
     // It goes on under the prints that land on it.
     return rest[k + 1] && rest[k + 1]!.kind !== 'solo' ? 0.7 * FILM : FILM
@@ -330,7 +391,7 @@ export function planQuick(
     if (frames[i]! - frames[i - 1]! < frame * 1.5)
       frames[i] = wholeFrame(frames[i - 1]! + 2 * frame, o.fps)
   if (frames.at(-1)! > o.target - 0.3 * SEC) return undefined
-  return { form, scenes, cuts: [...frames, o.target], dense }
+  return { scenes, cuts: [...frames, o.target], dense }
 }
 
 /* ------------------------------------------------------------------ over the reel */
@@ -608,7 +669,7 @@ const goAlong = (c: MediaClip, s: Shot): void => {
 const isLast = (st: Stage, s: Shot): boolean => s === st.shots.at(-1)
 
 /** All of a photo, as a print on its own close-up. */
-const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): void => {
+const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): MediaClip => {
   const c = st.layer(s, RUNS.print, from, to)
   c.border = { width: 12, color: '#FBFAF6' }
   windowOn(c, s, filling(s, r), r)
@@ -618,6 +679,7 @@ const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): void => {
     { t: 120_000, pose: there, easing: 'easeOut' },
   ])
   layOnTop(st.p, c)
+  return c
 }
 
 /** Until when the prints of a run lie there: those that had little time a moment longer, over the
@@ -852,7 +914,13 @@ const pile = (
     const c = layerFrom(st, s, RUNS.print, to)
     c.border = { width: 14, color: '#FBFAF6' }
     const next = shots[i + 1]
-    if (!i && !film && next) {
+    const calm = !i && !film && !!next && s.clip.duration >= 0.75 * SEC && lostBy(s) > LOSS
+    if (calm) {
+      // There is time for a close look and then all of it, the first of the prints. The close look
+      // is what they lie on until there are enough of them.
+      c.duration = (shots[up - 1] ?? next).e.start - s.e.start
+      goAlong(c, s)
+    } else if (!i && !film && next) {
       // It goes to its place while the next one lands: there is no half of a canvas without one.
       const at = next.e.start - s.e.start
       setPoses(c, [
@@ -881,6 +949,10 @@ const pile = (
     put(s.clip, s, r, grounds.get(s)!)
     s.clip.transform.rotation.value = !i && !film ? 0 : turn
     s.clip.motionOrigin = clone(st.run.origin)
+    if (calm) {
+      laid.push(allOf(st, s, r, beatFrom(st, s.e.start + s.clip.duration * 0.4), to))
+      return
+    }
     laid.push(c)
     if (isLast(st, s)) {
       const go = sweepAway(st, s, laid, r, grounds.get(s)!)
@@ -890,7 +962,7 @@ const pile = (
     }
     // Now and then one of them takes the canvas, and the next ones land on it. So does one the
     // music holds: nothing else would happen until the next.
-    const held = s.clip.duration >= 1.4 * SEC
+    const held = i > 0 && s.clip.duration >= 1.4 * SEC
     const until = next?.e.start ?? end
     if (held || (i % 4 === 2 && s.clip.duration >= 0.62 * SEC)) {
       const go = beatFrom(st, s.e.start + Math.max(0.46 * SEC, s.clip.duration * 0.4))
@@ -992,49 +1064,55 @@ const alone = (st: Stage, s: Shot): void => {
 
 /** Lays the scenes over the reel, once its shots are cut and before anything else is. */
 export function layQuick(st: Stage, plan: QuickPlan): void {
-  const { scenes, dense, form } = plan
+  const { scenes, dense } = plan
   const spread: Spread = {
     up: dense ? 3 : 2,
     corners: dense && st.shots.some((s) => !s.moving && s.w / s.h < 0.9),
   }
   for (const s of st.shots) st.touched.add(s.clip.id)
-  if (form === 'roll') {
-    roll(st, scenes, darkOf(st.shots[0]!))
-    return
-  }
   /** Which group each photo is in: from the second scene on; a reel opens on its first. */
   const all = scenes.flatMap((scene, k) =>
     Array.from({ length: scene.n }, (_, i) => ({
       s: st.shots[scene.at + i]!,
       group: Math.max(0, k - 1),
+      scene,
       star:
-        scene.at > 0 &&
+        !scene.opens &&
         i === scene.n - 1 &&
-        // Two halves are left to slide apart from the last one of the reel.
-        !(form === 'split' && k === scenes.length - 2 && scene.n > 1),
+        // The last one of the reel lands on others, and not on one that has just had the canvas.
+        !(k === scenes.length - 2 && scene.n > 1),
     })),
   )
   const photos = all.filter((x) => !x.s.moving)
   const grounds = new Map<Shot, string>()
-  if (form === 'pile')
-    groundsOf(
-      photos.map((x) => x.s),
-      photos.map((x) => x.group),
-    ).forEach((hex, i) => grounds.set(photos[i]!.s, hex))
-  // Prints go on landing over the borders between groups; only a video parts them.
+  const prints = photos.filter((x) => x.scene.kind === 'pile')
+  groundsOf(
+    prints.map((x) => x.s),
+    prints.map((x) => x.group),
+  ).forEach((hex, i) => grounds.set(prints[i]!.s, hex))
+  // Prints go on landing over the borders between groups; only a video parts them, or
+  // a new part of the reel.
   let run: typeof all = []
   const land = (): void => {
     const shots = run.map((x) => x.s)
     const stars = new Set(run.filter((x) => x.star).map((x) => x.s))
+    const rows = run.map((x) => x.scene)
     run = []
     if (!shots.length) return
-    if (shots.length === 1 && shots[0]!.e.index === 0) alone(st, shots[0]!)
+    const form = rows[0]!.kind
+    if (form === 'roll') {
+      roll(st, rows, darkOf(shots[0]!))
+      return
+    }
+    const before = st.shots[shots[0]!.e.index - 1]
+    if (shots.length === 1 && !before?.moving && !isLast(st, shots[0]!)) alone(st, shots[0]!)
     else if (form === 'held') heldOn(st, shots, stars, spread)
     else if (form === 'split') split(st, shots, stars)
     else pile(st, shots, grounds, spread)
   }
-  for (const x of all)
-    if (x.s.moving) land()
-    else run.push(x)
+  for (const x of all) {
+    if (x.s.moving || x.scene.opens) land()
+    if (!x.s.moving) run.push(x)
+  }
   land()
 }

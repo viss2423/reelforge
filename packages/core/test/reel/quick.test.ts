@@ -69,8 +69,11 @@ describe('A fast reel', () => {
 
   it('lies on no more than three colours', () => {
     const many = reels.flatMap(({ cell, project }) => {
-      const main = core.mainTrackLayout(project)
-      if (!layersOf(project).some((c) => c.transform.rotation.value)) return []
+      // Only the prints lie on them; the other parts of a longer reel have none to be seen.
+      const main = core
+        .mainTrackLayout(project)
+        .filter((e) => (e.clip as MediaClip).transform.rotation.value)
+      if (main.length < 4) return []
       const grounds = new Set(main.map((e) => (e.clip as MediaClip).backdrop))
       let turns = 0
       main.forEach((e, i) => {

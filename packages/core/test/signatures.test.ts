@@ -156,9 +156,10 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
       expect(
         layers(p).filter((c) => c.start < e.end && c.start + c.duration > e.start).length,
       ).toBeLessThanOrEqual(18)
-    // The title is one text, up long enough to be read.
+    // The title is one text, up long enough to be read and no longer: there are five seconds.
     expect(texts(p).map((c) => c.text)).toEqual(['and then cake'])
-    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
+    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(0.95 * SEC)
+    expect(texts(p)[0]!.duration).toBeLessThanOrEqual(1.25 * SEC)
   })
 
   it('keeps the title of a quick reel off the heads in the pictures', () => {
