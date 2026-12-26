@@ -89,7 +89,7 @@ describe.skipIf(!tools)('soundPiece', () => {
     expect((await stat(files[0]!)).mtimeMs).toBe(made)
 
     const none = { ...asset, id: newId('a') }
-    await expect(soundPiece(d, none, 0)).rejects.toThrow()
+    await expect(soundPiece(d, none, 0)).rejects.toThrow('No such file')
     // Nothing is stuck afterwards.
     await expect(soundPiece(d, asset, 1)).resolves.toContain('1.mp4')
   })

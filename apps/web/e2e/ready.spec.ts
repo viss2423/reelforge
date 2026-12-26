@@ -25,6 +25,8 @@ const clock = async (page: Page) => (await page.getByTestId('timecode').first().
 /** A project with 4 photos and a whole song, made by hand. */
 const withSong = async (page: Page, tag: string) => {
   const id = await createProject(page)
+  // Nothing in the reel, nothing to play.
+  await expect(play(page)).toBeDisabled()
   await page.getByRole('radio', { name: 'AI', exact: true }).click()
   await page.getByRole('button', { name: 'Add clips' }).last().click()
   await page.getByTestId('library-upload').setInputFiles(await photos(page, 4, tag))

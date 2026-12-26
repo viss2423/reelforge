@@ -103,6 +103,7 @@ function History() {
 function PlayButton({ onHold }: { onHold: () => void }) {
   const playing = usePlaying()
   const working = useEditor((s) => s.working !== null)
+  const empty = useDuration() === 0
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const held = useRef(false)
   const cancel = () => clearTimeout(timer.current)
@@ -115,7 +116,7 @@ function PlayButton({ onHold }: { onHold: () => void }) {
     <button
       type="button"
       aria-label={playing ? 'Pause' : 'Play'}
-      disabled={working}
+      disabled={working || empty}
       title={playing ? 'Pause (Space)' : 'Play (Space) · hold for frame step'}
       data-testid="play-toggle"
       onPointerDown={(e) => {
