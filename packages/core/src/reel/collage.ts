@@ -188,6 +188,7 @@ const orders = <T>(all: readonly T[]): T[][] =>
 /** Smaller than this a cut-out would be blown up to be seen. */
 const CUT_LEAST = 360
 const COUNTED = /^(\d+) (.*)$/
+const PERSON = /^(person|people)$/
 const ALIVE = /^(person|people|cat|dog|bird|horse)s?$/
 
 /**
@@ -204,6 +205,8 @@ export const oneThing = (of: Asset | undefined, cut: Asset): boolean => {
   // What the photo has been read as; nothing is known of one that has not been.
   if (!subjects.length && !labels.length) return true
   if (labels.length > 2 || labels.some((l) => l.n > 2)) return false
+  // Somebody whose face was not found: a back, or a body that the photo cuts off at the neck.
+  if (labels.some((l) => PERSON.test(l.what)) && of?.subject?.source !== 'face') return false
   const alive = subjects.some((s) => LIVING.has(s))
   if (!alive && subjects.some((s) => s !== 'home' && SETTINGS.has(s))) return false
   return alive || subjects.some((s) => FOOD.has(s)) || labels.some((l) => ALIVE.test(l.what))
@@ -376,14 +379,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         others.forEach((x, i) => {
           const a = i % 3 === 2 ? own(x)!.torn! : piece(x)
           const spot = spots[i]!
-          const w = within(a, spot.w, 760)
+          const w = within(a, spot.w, 580)
           const at = st.frame(start + every * i)
           layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at, go))
         })
         if (mine?.torn) {
           const a = piece(s)
           const at = st.frame(start + every * others.length)
-          const spot = { x: W / 2, y: 940, w: within(a, 900, 900), turn: -2 * side }
+          const spot = { x: W / 2, y: 940, w: within(a, 820, 780), turn: -2 * side }
           layers.push(lay(s, a, s, spot, 'above', at, go))
         }
         if (!s.moving) wholeCanvas(s, go - start)
@@ -720,17 +723,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
 
 /** Places all over a page for `n` pieces around its middle, in the order they are laid. */
 const spread = (n: number, rng: Rng): Spot[] => {
-  const cols = n <= 6 ? 2 : 3
-  const rows = Math.ceil(n / cols)
+  const upper = Math.ceil(n / 2)
   const cells = Array.from({ length: n }, (_, i) => {
-    const row = Math.floor(i / cols)
-    const many = row === rows - 1 ? n - row * cols : cols
-    const col = i - row * cols
+    const [row, col, many] = i < upper ? [0, i, upper] : [1, i - upper, n - upper]
     return {
-      x: (W * (col + 0.5)) / many + (rng.next() - 0.5) * 60,
-      y: 170 + (1580 * (row + 0.5)) / rows + (rng.next() - 0.5) * 80,
-      w: cols === 2 ? 700 : 560,
-      turn: (rng.next() - 0.5) * 20,
+      x: (W * (col + 0.5)) / many + (rng.next() - 0.5) * 50,
+      y: (row ? 1580 : 330) + (rng.next() - 0.5) * 60,
+      w: many <= 2 ? 640 : many === 3 ? 500 : 420,
+      turn: (rng.next() - 0.5) * 16,
     }
   })
   return rng.shuffle(cells)

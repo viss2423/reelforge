@@ -179,6 +179,29 @@ describe('A reel made by hand', () => {
     expect(last.end - over).toBeGreaterThan(0.45 * SEC)
   })
 
+  it.each([4, 5, 6, 8])('lays nothing on the others on the page of all %i', (n) => {
+    const { p, assets } = make({ images: Array.from({ length: n }, (_, i) => photo(i)) })
+    const last = mainTrackLayout(p).at(-1)!
+    const page = layers(p).filter(
+      (c) => c.start >= last.start - 1000 && assets[c.assetId]?.paper?.of !== undefined,
+    )
+    const boxes = page.map((c) => {
+      const a = assets[c.assetId]!
+      const at = (x: { value: number; keyframes: { value: number }[] }): number =>
+        x.keyframes.at(-1)?.value ?? x.value
+      const fit = Math.min(1080 / a.width!, 1920 / a.height!) * at(c.transform.scale)
+      const [w, h] = [a.width! * fit, a.height! * fit]
+      const [x, y] = [at(c.transform.x), at(c.transform.y)]
+      return { x0: x - w / 2, x1: x + w / 2, y0: y - h / 2, y1: y + h / 2, area: w * h }
+    })
+    const front = boxes.at(-1)!
+    for (const b of boxes.slice(0, -1)) {
+      const w = Math.min(b.x1, front.x1) - Math.max(b.x0, front.x0)
+      const h = Math.min(b.y1, front.y1) - Math.max(b.y0, front.y0)
+      expect(Math.max(0, w) * Math.max(0, h)).toBeLessThan(0.35 * b.area)
+    }
+  })
+
   it('does without cut-outs, with the prints alone', () => {
     const { p, assets } = make({ cut: () => false })
     expect(validateProject(p, assets)).toEqual([])
@@ -300,7 +323,11 @@ describe('A longer one builds up to something', () => {
 })
 
 describe('What is worth cutting out', () => {
-  const of = (subjects: string[], labels: string[]): Asset => {
+  const of = (
+    subjects: string[],
+    labels: string[],
+    source: 'face' | 'saliency' = labels.includes('person') ? 'face' : 'saliency',
+  ): Asset => {
     const a = photo(1)
     return {
       ...a,
@@ -312,7 +339,7 @@ describe('What is worth cutting out', () => {
         h: 0.5,
         fx: 0.5,
         fy: 0.4,
-        source: 'saliency',
+        source,
         faces: 0,
         confidence: 1,
         labels,
@@ -339,6 +366,11 @@ describe('What is worth cutting out', () => {
     ['one of many', ['dog'], ['3 dogs']],
   ])('is not %s', (_, subjects, labels) => {
     expect(oneThing(of(subjects, labels), cut())).toBe(false)
+  })
+
+  it('is nobody whose face was not found: often a body without a head', () => {
+    expect(oneThing(of(['bride'], ['person'], 'saliency'), cut())).toBe(false)
+    expect(oneThing(of(['bride'], ['person'], 'face'), cut())).toBe(true)
   })
 })
 
