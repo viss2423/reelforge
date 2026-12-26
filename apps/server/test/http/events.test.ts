@@ -2,7 +2,7 @@
 import type { Job, ServerEvent } from '@reelforge/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { WebSocket } from 'ws'
-import { WS_CLOSE_REVOKED } from '../../src/http/routes/events.ts'
+import { WS_CLOSE_REVOKED, WS_CLOSE_UPDATE } from '../../src/http/routes/events.ts'
 import { waitFor } from '../helpers.ts'
 import { makeApp, type Harness } from './harness.ts'
 
@@ -117,6 +117,18 @@ describe('/api/events', () => {
     await waitFor(() => ra.messages.length === 3)
     expect(ra.state.code).toBeUndefined()
     ra.ws.terminate()
+  })
+
+  it.each([
+    ['waiting', WS_CLOSE_UPDATE],
+    ['failed', 1001],
+    [undefined, 1001],
+  ] as const)('says goodbye with a reason (restart: %s)', async (state, code) => {
+    h = await makeApp({ deps: { restart: { request: () => undefined, state } } })
+    const phone = await connect(h, h.headers)
+    await h.app.close()
+    await waitFor(() => phone.state.code !== undefined)
+    expect(phone.state.code).toBe(code)
   })
 
   it('heartbeat keeps responsive clients and terminates dead ones', async () => {
