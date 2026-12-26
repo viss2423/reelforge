@@ -1044,7 +1044,7 @@ export function assembleAutoEdit(
   else if (!speech && grid && style && rng) {
     const formRun = { assets, beats: grid.times, beat: grid.beat, origin: generated, title }
     const formed = quick
-      ? applyQuick(p, quick, formRun, style.transitions.feel !== 'soft', creative?.signature)
+      ? applyQuick(p, quick, formRun, creative?.signature)
       : creative?.signature
         ? applySignature(p, creative.signature, formRun)
         : undefined

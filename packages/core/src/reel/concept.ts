@@ -13,6 +13,7 @@ import { hashSeed } from '../ops/seed.ts'
 import type { Adjustments, Asset, Us } from '../schema.ts'
 import {
   hueGap,
+  likeness,
   rhyme,
   signature,
   type PictureMood,
@@ -613,16 +614,28 @@ const NO_FORM = 0.35
 /** Below this a picture is nearly black. */
 const DARK = 0.15
 
-/** How much it makes one stop: good, wide, and not something dim that says nothing. */
+/**
+ * One that makes somebody stop: sharp, light enough to be read in a moment, strong in colour, and
+ * of something. A wide view of a dark street is none of it.
+ */
 const stopping = (r: PictureRead): number =>
-  opening(r) + 0.6 * Math.min(0.4, r.brightness) + 0.3 * r.colour + 0.2 * r.contrast
+  1.4 * r.quality +
+  0.9 * Math.min(0.45, r.brightness) +
+  0.3 * r.colour +
+  0.15 * r.contrast +
+  (r.subject ? 0.2 : 0) -
+  (r.light === 'night' && r.brightness < 0.25 ? 0.15 : 0)
 
 /**
  * The first picture is one to stop at and the last one the best of the set. The idea keeps its
  * order: they come from the pictures next to them, and only change places. A video ends a reel only
  * where the idea has put it there.
  */
-const strongEnds = (shots: readonly ConceptShot[], reel: ReelRead): ConceptShot[] => {
+const strongEnds = (
+  shots: readonly ConceptShot[],
+  reel: ReelRead,
+  id: ConceptId,
+): ConceptShot[] => {
   const n = shots.length
   const out = [...shots]
   if (n < 4) return out
@@ -648,13 +661,20 @@ const strongEnds = (shots: readonly ConceptShot[], reel: ReelRead): ConceptShot[
       if (worth(i) > worth(best) + (best === stay ? 0.08 : 0)) best = i
     return best
   }
-  const share = Math.max(2, Math.round(n / 4))
+  // An idea that tells something in time keeps to it; in the others the good ones are looked for
+  // further from the ends.
+  const told = id === 'daylight' || id === 'chapters'
+  const share = Math.max(2, Math.round(n / (told ? 4 : 2)))
   if (!read.get(out[n - 1]!.assetId)?.moving) {
     const at = pick(n - share, n - 1, n - 1, standing)
     if (at !== n - 1) swap(at, n - 1)
   }
   if (!read.get(out[0]!.assetId)?.moving) {
-    const at = pick(1, Math.min(share + 1, n - 1), 0, stopping)
+    const last = read.get(out[n - 1]!.assetId)
+    /** It would end as it began. */
+    const same = (r: PictureRead): boolean =>
+      !!last && last.read !== r && (likeness(last.read, r) ?? 0) > 0.9
+    const at = pick(1, Math.min(share + 1, n - 1), 0, (r) => (same(r) ? 0 : stopping(r)))
     if (at) swap(at, 0)
   }
   return out
@@ -678,7 +698,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const shots = strongEnds(spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel), reel)
+    const shots = strongEnds(spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel), reel, id)
     return [
       {
         concept: { id, fit, shots, ...(mood ? { mood } : {}) },

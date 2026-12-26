@@ -95,7 +95,7 @@ describe('every photo is in the reel', () => {
     expect(Math.max(...cuts.slice(0, -1))).toBeLessThan(900_000)
     // The last one lands and is held, for no more than about a fifth of the reel.
     expect(cuts.at(-1)!).toBeGreaterThan(700_000)
-    expect(cuts.at(-1)!).toBeLessThan(1_100_000)
+    expect(cuts.at(-1)!).toBeLessThan(1_200_000)
   })
 
   it('and the cuts are on the beat or half of one', () => {

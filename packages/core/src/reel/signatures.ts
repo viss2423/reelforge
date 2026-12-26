@@ -30,7 +30,7 @@ import type { Easing, MediaClip, Project, TextStyle, Us } from '../schema.ts'
 import type { ConceptId } from './concept.ts'
 import { clamp, H, poseAt, setPoses, W, type Pose } from './layers.ts'
 import { collage } from './collage.ts'
-import { layQuick, pageOf, type QuickPlan } from './quick.ts'
+import { layQuick, type QuickPlan } from './quick.ts'
 import type { PictureRead } from './read.ts'
 import {
   ALONE,
@@ -55,7 +55,7 @@ import {
   type SignatureRun,
 } from './stage.ts'
 
-import { isFilling, lostBy, lostIn } from './whole.ts'
+import { isFilling, lostBy, lostIn, rowsOf, type Cell } from './whole.ts'
 
 export type { Signature, SignatureRun } from './stage.ts'
 
@@ -81,6 +81,48 @@ const SHEETS: readonly (readonly number[])[] = [
   [2, 1, 2, 2],
   [2, 2, 2, 2],
 ]
+/** Singles take from the front of `from`, the others from its back. */
+const pickBy = (single: readonly boolean[], from: readonly number[]): number[] => {
+  const left = [...from]
+  const out = single.map(() => -1)
+  single.forEach((s, k) => {
+    if (s) out[k] = left.shift()!
+  })
+  single.forEach((s, k) => {
+    if (!s) out[k] = left.pop()!
+  })
+  return out
+}
+
+/** The page these pictures make, whichever of them stands where. */
+const pageOf = (
+  items: readonly { aspect: number }[],
+  at: number,
+  pattern: readonly number[],
+  most = LOSS,
+  high = H,
+): Cell[] | undefined => {
+  const n = pattern.reduce((a, b) => a + b, 0)
+  const of = Array.from({ length: n }, (_, i) => i)
+  const aspect = (i: number): number => items[at + i]!.aspect
+  const wide = of.toSorted((a, b) => aspect(b) - aspect(a))
+  // In their order if that works; else the wide ones where a row has one.
+  const single = pattern.flatMap((k) => Array.from({ length: k }, () => k === 1))
+  const [w, t] = [[...wide], wide.toReversed()]
+  const orders = [
+    of,
+    wide,
+    wide.toReversed(),
+    single.map((s) => (s ? w : w.toReversed())).length ? pickBy(single, w) : of,
+    pickBy(single, t),
+  ]
+  for (const o of orders) {
+    const cells = rowsOf(o.map(aspect), pattern, most, high)
+    if (cells) return cells.map((c) => ({ ...c, i: o[c.i]! })).toSorted((a, b) => a.i - b.i)
+  }
+  return undefined
+}
+
 /** The sheet these pictures make below `top`, full to its edges; none where one would be cut. */
 const sheetOf = (frames: readonly Shot[], top: number): Rect[] | undefined => {
   const lost = (cells: readonly Rect[]): number =>
@@ -826,12 +868,11 @@ export function applyQuick(
   p: Project,
   plan: QuickPlan,
   run: SignatureRun,
-  hard: boolean,
   sign?: Signature,
 ): Set<string> {
   const st = new Stage(p, run, !!sign?.words)
   if (sign) st.takeTitle()
-  layQuick(st, plan, hard)
+  layQuick(st, plan)
   if (sign) typeOver(st, BIG[sign.id])
   return st.touched
 }
