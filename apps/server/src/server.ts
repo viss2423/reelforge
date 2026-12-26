@@ -64,6 +64,8 @@ const ENCODER_CACHE_KEY = 'toolchain.encoders'
 /** The song library is filled once the app has settled, some songs at a time until it is full. */
 const STOCK_DELAY_MS = 60_000
 const STOCK_EVERY_MS = 20 * 60_000
+/** An upload without a chunk for this long is not going on (a chunk takes long on a phone). */
+const UPLOAD_QUIET_MS = 60_000
 const MAINTENANCE_INTERVAL_MS = 3_600_000
 const INTERFACE_POLL_MS = 30_000
 
@@ -182,7 +184,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
           if (a.music) used.set(a.music.trackId, (used.get(a.music.trackId) ?? 0) + 1)
         return used
       },
-      busy: () => queue.busyJobs().length > 0,
+      // Photos on their way need the line as much as a reel needs the processor.
+      busy: () => queue.busyJobs().length > 0 || uploads.activeCount(UPLOAD_QUIET_MS) > 0,
       mains: () => onMains(),
     })
     cleanup.push(() => trends.close())

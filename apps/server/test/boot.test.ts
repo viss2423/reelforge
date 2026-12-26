@@ -2,8 +2,10 @@ import https from 'node:https'
 import http from 'node:http'
 import http2 from 'node:http2'
 import os from 'node:os'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.ts'
+import { Uploads } from '../src/media/uploads.ts'
+import { musicServiceFor } from '../src/music/index.ts'
 import { startServer, type ServerHandle } from '../src/server.ts'
 import { log, realToolchain, tempDir } from './helpers.ts'
 
@@ -40,6 +42,7 @@ describe.skipIf(!tools)('boot smoke test', () => {
       PACKS_URL: 'http://127.0.0.1:9/packs',
       FFMPEG_PATH: tools!.ffmpeg,
       LOG_PRETTY: '0',
+      REELFORGE_MUSIC_ONLINE: '0',
       PATH: process.env.PATH,
     })
     const t0 = performance.now()
@@ -72,6 +75,23 @@ describe.skipIf(!tools)('boot smoke test', () => {
       get(`https://localhost:${server.httpsPort}/api/health`, { agent: new https.Agent() }),
     ).rejects.toThrow(/self[- ]signed|unable to verify|certificate/i)
     agent.destroy()
+  })
+
+  it('fetches no songs ahead while photos are being uploaded', async () => {
+    const said = vi.spyOn(log, 'info')
+    const jobs = vi.spyOn(server.queue, 'busyJobs').mockReturnValue([])
+    const uploading = vi.spyOn(Uploads.prototype, 'activeCount').mockReturnValue(1)
+    try {
+      expect(await musicServiceFor(server.paths, server.tools).stock()).toBe(0)
+      expect(said).toHaveBeenCalledWith(
+        { why: 'the host has work to do' },
+        'no songs fetched ahead for now',
+      )
+    } finally {
+      uploading.mockRestore()
+      jobs.mockRestore()
+      said.mockRestore()
+    }
   })
 
   // The default host is dual stack: `localhost` may resolve to ::1 first.
