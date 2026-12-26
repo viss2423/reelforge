@@ -99,6 +99,45 @@ describe('Uploader', () => {
     expect(await contentFingerprint(new Blob([bytes]))).not.toBe(original)
   })
 
+  it('sends a file again, read here first, when it did not arrive as it is', async () => {
+    const file = makeFile(25)
+    const slices: Blob[] = []
+    const cut = file.slice.bind(file)
+    vi.spyOn(file, 'slice').mockImplementation((...a) => {
+      const part = cut(...a)
+      slices.push(part)
+      return part
+    })
+    // A browser that sends the beginning of the file for every part of it.
+    const host = new Map<number, Uint8Array>()
+    const { api, send, uploader } = setup(async (req) => {
+      const ok = new Uint8Array(await req.blob.arrayBuffer())
+      const wrong = new Uint8Array(await cut(0, req.blob.size).arrayBuffer())
+      host.set(chunkIndex(req), slices.includes(req.blob) ? wrong : ok)
+      req.onProgress(req.blob.size)
+    })
+    const whole = new Uint8Array(await file.arrayBuffer())
+    api.completeUpload.mockImplementation(async (id) => {
+      const here = [0, 1, 2].flatMap((i) => [...host.get(i)!])
+      if (here.every((b, i) => b === whole[i])) return makeAsset({ id: `asset-${id}` })
+      host.clear()
+      throw new ApiError(409, 'the file did not arrive as it was sent')
+    })
+    const progress: number[] = []
+    const asset = await uploader.upload(file, { onProgress: (p) => progress.push(p.loaded) })
+    expect(asset.id).toBe('asset-u1')
+    expect(send).toHaveBeenCalledTimes(6)
+    expect(progress.at(-1)).toBe(25)
+  })
+
+  it('starts from nothing the next time when a file never arrives whole', async () => {
+    const { api, send, uploader, resume } = setup()
+    api.completeUpload.mockRejectedValue(new ApiError(409, 'damaged'))
+    await expect(uploader.upload(makeFile(25))).rejects.toMatchObject({ status: 409 })
+    expect(send).toHaveBeenCalledTimes(6)
+    expect(resume.map.size).toBe(0)
+  })
+
   it('slices the file into server-sized chunks and completes', async () => {
     const { api, send, uploader, resume } = setup()
     const file = makeFile(25)

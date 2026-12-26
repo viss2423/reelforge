@@ -18,6 +18,7 @@ import {
   insertAudioClip,
   insertMediaClip,
   insertMusicClip,
+  unreadableNote,
   mainTrack,
   newId,
   spokenLanguage,
@@ -277,13 +278,16 @@ export class ReelMaker {
           : working
             ? (live?.message ?? 'Looking at your clips')
             : run.state === 'ready'
-              ? lost
-                ? `${lost === 1 ? '1 clip' : `${lost} clips`} could not be read`
-                : 'Ready'
+              ? (unreadableNote(lost) ?? 'Ready')
               : 'Not finished',
       progress: run.state === 'ready' ? 1 : working ? (live?.told.progress ?? 0) : 0,
       ...(working && live ? { eta: live.told.eta, ...(live.told.late ? { late: true } : {}) } : {}),
-      clips: { there: run.slots.length - missing.length, of: run.slots.length, missing },
+      clips: {
+        there: run.slots.length - missing.length,
+        of: run.slots.length,
+        missing,
+        ...(lost ? { lost } : {}),
+      },
       ...(run.error ? { error: run.error } : {}),
       ...(run.revision !== undefined ? { revision: run.revision } : {}),
       since: run.since,

@@ -510,10 +510,13 @@ it('goes on without a clip that never came, and one that cannot be read', async 
   await send(p.id, 1, 'x.jpg')
   await send(p.id, 2)
   await vi.waitFor(() => expect(names(p.id)).toEqual(['0.jpg', '2.jpg']))
-  expect(h.reels!.status(p.id)!.clips).toEqual({ there: 3, of: 4, missing: [3] })
+  expect(h.reels!.status(p.id)!.clips).toEqual({ there: 3, of: 4, missing: [3], lost: 1 })
   await post(`/api/projects/${p.id}/make/go`)
   await until(p.id, 'ready')
-  expect(h.reels!.status(p.id)!.message).toBe('1 clip could not be read')
+  expect(h.reels!.status(p.id)).toMatchObject({
+    message: '1 clip could not be read',
+    clips: { lost: 1 },
+  })
 })
 
 it('photos of the library and added ones are in the order picked', async () => {
