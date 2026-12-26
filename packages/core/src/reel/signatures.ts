@@ -19,7 +19,7 @@
  *
  * And one is made by hand from end to end, of paper pieces the host cut out of the photos:
  *
- *   collage   prints and cut-outs laid on a sheet in stop motion (collage.ts)
+ *   collage   prints and cut-outs laid on a sheet of paper (collage.ts)
  *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
  * framing, length and order, so each picture is still shown by itself.
@@ -52,6 +52,8 @@ import type {
 import type { ConceptId } from './concept.ts'
 import {
   clamp,
+  DRIFT_MOST,
+  drifted,
   H,
   lay,
   layerOf,
@@ -1176,8 +1178,32 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
 /* ------------------------------------------------------------------ through the whole reel */
 
 /** How long a piece takes to its place: quick, and on the cut. */
-const LAND: Us = 170_000
-const landing = (s: Shot): Us => Math.min(LAND, Math.round(s.clip.duration * 0.4))
+const LAND: Us = 250_000
+const landing = (s: Shot): Us => Math.min(LAND, Math.round(s.clip.duration * 0.55))
+/** Comes from `a` to its place on the cut, and drifts on from there. */
+const land = (c: MediaClip, s: Shot, a: Pose, to: { x: number; y: number }): void => {
+  const there = poseAt(c, 0)
+  const at = landing(s)
+  const far = drifted(c.duration - at)
+  setPoses(c, [
+    { t: 0, pose: a },
+    { t: at, pose: there, easing: 'easeOut' },
+    { t: c.duration, pose: { ...there, x: there.x + to.x * far, y: there.y + to.y * far } },
+  ])
+}
+/** Lies there since `since`, and is still drifting. */
+const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaClip => {
+  const there = poseAt(c, 0)
+  const at = (t: Us): Pose => {
+    const far = drifted(t - since)
+    return { ...there, x: there.x + to.x * far, y: there.y + to.y * far }
+  }
+  setPoses(c, [
+    { t: 0, pose: at(c.start) },
+    { t: c.duration, pose: at(c.start + c.duration) },
+  ])
+  return c
+}
 
 /**
  * The height at which a title covers least of who and what is in the pictures behind it until
@@ -1265,33 +1291,39 @@ const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
 const bands = (st: Stage): void => {
   const { shots } = st
   const rects = [0, 1, 2].map((i) => ({ x: 0, y: i * 640 - 1, w: W, h: 642 }))
+  /** The same with something over at both sides, for as far as they drift. */
+  const wide = rects.map((r) => ({ ...r, x: -DRIFT_MOST, w: W + 2 * DRIFT_MOST }))
   const photo = shots.find((s) => !s.moving)
   if (!photo) return
   /** The picture in each band; the opening one is still whole. */
-  const held: Array<{ s: Shot; whole: boolean }> = rects.map(() => ({
+  const held: Array<{ s: Shot; whole: boolean; since: Us; to: number }> = rects.map(() => ({
     s: photo,
     whole: photo === shots[0],
+    since: 0,
+    to: 0,
   }))
-  const piece = (h: { s: Shot; whole: boolean }, on: Shot, at: Rect): MediaClip =>
-    windowOn(
-      st.layer(h.s, RUNS.band, on.e.start, on.e.end),
-      h.s,
-      h.whole ? st.pose(h.s, h.s.e.end) : filling(h.s, at),
-      at,
-    )
+  const piece = (h: (typeof held)[number], on: Shot, i: number): MediaClip => {
+    const at = h.to ? wide[i]! : rects[i]!
+    const pose = h.whole ? st.pose(h.s, h.s.e.end) : filling(h.s, at)
+    return windowOn(st.layer(h.s, RUNS.band, on.e.start, on.e.end), h.s, pose, at)
+  }
   let k = 0
   for (const s of shots.slice(1, -1)) {
     if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     const turn = [1, 0, 2][k % 3]!
     // Through the band whose turn it is a video is seen itself.
-    const layers = held.flatMap((h, i) => (s.moving && i === turn ? [] : [piece(h, s, rects[i]!)]))
+    const layers = held.flatMap((h, i) => {
+      if (s.moving && i === turn) return []
+      const c = piece(h, s, i)
+      return [h.to ? adrift(c, h.since, { x: h.to, y: 0 }) : c]
+    })
     if (!s.moving) {
-      held[turn] = { s, whole: false }
-      const at = rects[turn]!
-      const c = piece(held[turn], s, at)
-      const there = placed(at)
-      const side = k % 2 ? -W : W
-      move(c, { ...there, x: there.x + side }, there, 0, landing(s), 'easeOut')
+      // On in the direction it came in.
+      const to = k % 2 ? 1 : -1
+      held[turn] = { s, whole: false, since: s.e.start + landing(s), to }
+      const c = piece(held[turn], s, turn)
+      const there = poseAt(c, 0)
+      land(c, s, { ...there, x: there.x - to * wide[turn]!.w }, { x: to, y: 0 })
       layers.push(c)
     }
     st.lay(layers, s)
@@ -1331,6 +1363,8 @@ const wall = (st: Stage): void => {
   const photos = st.shots.filter((s) => !s.moving)
   if (photos.length < SHEET_MIN) return bands(st)
   const last = st.shots.at(-1)!
+  /** With something over at both sides, for as far as it drifts. */
+  const over = (r: Rect): Rect => ({ ...r, x: r.x - DRIFT_MOST, w: r.w + 2 * DRIFT_MOST })
   const put = (x: Shot, on: Shot, at: Rect, from = on.e.start): MediaClip =>
     windowOn(st.layer(x, RUNS.wall, from, on.e.end), x, filling(x, at), at)
   for (const [n, s] of photos.entries()) {
@@ -1340,23 +1374,27 @@ const wall = (st: Stage): void => {
       const from = st.frame(s.e.start + Math.max(ALONE, s.clip.duration * 0.4))
       if (s.e.end - from < SEEN) continue
       const all = photos.slice(-MOSAIC_MOST)
-      const cells = mosaic(all.length, FULL)
+      const cells = mosaic(all.length, over(FULL))
       st.lay(
-        all.map((x, i) => put(x, s, cells[i]!, from)),
+        all.map((x, i) => adrift(put(x, s, cells[i]!, from), from, { x: 1, y: 0 })),
         s,
       )
       continue
     }
     const before = photos.slice(Math.max(0, n + 1 - MOSAIC_MOST), n)
     const high = before.length < 4 ? 640 : 860
-    const cells = mosaic(before.length, { x: 0, y: 0, w: W, h: high })
-    const at = { x: -1, y: high - 1, w: W + 2, h: H - high + 2 }
+    const cells = mosaic(before.length, over({ x: 0, y: 0, w: W, h: high }))
+    const at = over({ x: 0, y: high - 1, w: W, h: H - high + 2 })
     const c = put(s, s, at)
     const there = placed(at)
-    move(c, { ...there, y: there.y + at.h }, there, 0, landing(s), 'easeOut')
+    const to = n % 2 ? 1 : -1
+    land(c, s, { ...there, y: there.y + at.h }, { x: to, y: 0 })
     // Under the one that comes in, the one before it stays until it is covered.
-    const under = put(before.at(-1)!, s, at)
-    st.lay([under, ...before.map((x, i) => put(x, s, cells[i]!)), c], s)
+    const prev = before.at(-1)!
+    const under = adrift(put(prev, s, at), prev.e.start + landing(prev), { x: -to, y: 0 })
+    // The wall as one: its pictures stay joined.
+    const up = before.map((x, i) => adrift(put(x, s, cells[i]!), s.e.start, { x: -to, y: 0 }))
+    st.lay([under, ...up, c], s)
   }
 }
 
@@ -1397,12 +1435,19 @@ const pile = (st: Stage): void => {
       ground = [fieldOf(s), darkOf(s), '#FAFAF8'].find((c) => st.legible(c)) ?? fieldOf(s)
       since = s.e.start
     }
+    /** Each its own way, for as long as it lies there. */
+    const way = (x: Shot): { x: number; y: number } => {
+      const a = photos.indexOf(x) * 2.4
+      return { x: Math.cos(a), y: Math.sin(a) }
+    }
     const layers = photos
-      .slice(Math.max(0, n - 3), n + 1)
-      .map((x) => print(x, s, photos.indexOf(x)))
-    const top = layers.at(-1)!
+      .slice(Math.max(0, n - 3), n)
+      .map((x) => adrift(print(x, s, photos.indexOf(x)), x.e.start + landing(x), way(x)))
+    const top = print(s, s, n)
     const there = poseAt(top, 0)
-    if (n) move(top, { ...there, s: there.s * 1.28 }, there, 0, landing(s), 'easeOut')
+    if (n) land(top, s, { ...there, s: there.s * 1.28 }, way(s))
+    else adrift(top, s.e.start + landing(s), way(s))
+    layers.push(top)
     layers[0]!.backdrop = ground
     st.lay(layers, s)
   }

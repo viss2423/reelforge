@@ -74,6 +74,18 @@ export const setPoses = (
   t.scale.keyframes = many ? poses.map((k) => key(k.t, r4(k.pose.s), k.easing)) : []
 }
 
+/**
+ * px a second that something goes on moving after it was laid down: a page that stands still until
+ * the next cut looks like a video that stutters. By its place alone: a save works out every frame
+ * anew in which a layer turns or grows.
+ */
+export const DRIFT = 18
+/** And the most of it (px), so that it stays where it was put. */
+export const DRIFT_MOST = 48
+/** How far it has come `after` it was laid down. */
+export const drifted = (after: Us): number =>
+  Math.min(DRIFT_MOST, (DRIFT * Math.max(0, after)) / 1_000_000)
+
 /** A copy of a shot's picture as a layer of its own, with the shot's look. */
 export const layerOf = (
   from: MediaClip,

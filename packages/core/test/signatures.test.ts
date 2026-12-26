@@ -8,6 +8,7 @@ import {
   signLook,
   CONCEPT_IDS,
   createProject,
+  evaluate,
   insertMediaClip,
   insertTextClip,
   mainTrackLayout,
@@ -267,6 +268,56 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(after[0]!.style).toEqual(style)
     expect(after[0]!.transform).toEqual(transform)
     expect(layers(q).some((c) => c.start < 600_000)).toBe(true)
+  })
+})
+
+describe('Looks of a quick reel', () => {
+  it.each<[ConceptId, string]>([
+    ['chapters', 'Wall'],
+    ['match', 'Band'],
+    ['colours', 'Print'],
+  ])('goes on moving until the next cut, with no edge bare: %s', (id, name) => {
+    const { p, assets } = make(id, 15, 5)
+    const all = p.tracks
+      .flatMap((x) => (x.kind === 'overlay' ? x.clips : []))
+      .filter((c): c is MediaClip => c.type === 'image' && !!c.name?.endsWith(name))
+    expect(all.length).toBeGreaterThan(12)
+    const pages = Map.groupBy(all, (c) => c.start)
+    for (const on of pages.values()) {
+      const long = Math.min(...on.map((c) => c.duration))
+      // Something is somewhere else in the last quarter of a second, by its place alone.
+      const at = (c: MediaClip, t: number): number =>
+        evaluate(c.transform.x, t) + evaluate(c.transform.y, t)
+      expect(on.some((c) => Math.abs(at(c, long) - at(c, long - 150_000)) > 0.5)).toBe(true)
+      for (const c of on) {
+        const end = c.transform.scale.keyframes.findLast(
+          (k, i, l) => i > 0 && k.value !== l[i - 1]!.value,
+        )
+        expect(end?.t ?? 0).toBeLessThanOrEqual(270_000)
+      }
+      if (name === 'Print') continue
+      // Pictures side by side reach over both edges at any time.
+      for (const t of [long * 0.6, long * 0.8, long]) {
+        const boxes = on.map((c) => {
+          const a = assets[c.assetId]!
+          const w = a.width! * (1 - c.crop.left - c.crop.right)
+          const h = a.height! * (1 - c.crop.top - c.crop.bottom)
+          const k = Math.min(1080 / w, 1920 / h) * evaluate(c.transform.scale, t)
+          const [x, y] = [evaluate(c.transform.x, t), evaluate(c.transform.y, t)]
+          return {
+            x0: x - (w * k) / 2,
+            x1: x + (w * k) / 2,
+            y0: y - (h * k) / 2,
+            y1: y + (h * k) / 2,
+          }
+        })
+        for (const y of [100, 700, 1300, 1800]) {
+          const row = boxes.filter((b) => b.y0 <= y && b.y1 >= y)
+          expect(Math.min(...row.map((b) => b.x0))).toBeLessThanOrEqual(0.5)
+          expect(Math.max(...row.map((b) => b.x1))).toBeGreaterThanOrEqual(1079.5)
+        }
+      }
+    }
   })
 })
 

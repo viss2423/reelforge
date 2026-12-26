@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  evaluate,
   assembleAutoEdit,
   createProject,
   cutId,
@@ -153,14 +154,25 @@ describe('A reel made by hand', () => {
       ).toBe(true)
   })
 
-  it('moves in steps, not smoothly', () => {
+  it('lands in one go and drifts on, by its place alone', () => {
     const pieces = layers(make().p).filter((c) => c.name?.endsWith('Paper'))
     expect(pieces.length).toBeGreaterThan(8)
-    const moving = pieces.filter((c) => c.transform.x.keyframes.length)
-    expect(moving.length).toBeGreaterThan(5)
-    for (const c of moving)
-      for (const k of [...c.transform.x.keyframes, ...c.transform.rotation.keyframes])
-        expect(k.easing).toBe('hold')
+    const landing = pieces.filter((c) => c.transform.scale.keyframes.length)
+    expect(landing.length).toBeGreaterThan(3)
+    for (const c of pieces) {
+      const { x, y, scale, rotation } = c.transform
+      for (const k of [x, y, scale, rotation].flatMap((v) => v.keyframes))
+        expect(k.easing).not.toBe('hold')
+      // It moves until the cut.
+      const at = (t: number): number => evaluate(x, t) + evaluate(y, t)
+      expect(at(c.duration)).not.toBe(at(c.duration - 200_000))
+      // A save works a layer that turns or grows out anew for every frame.
+      for (const v of [scale, rotation]) {
+        const end = v.keyframes.at(-1)?.t ?? 0
+        expect(end).toBeLessThanOrEqual(270_000)
+        expect(end).toBeLessThan(0.65 * c.duration)
+      }
+    }
   })
 
   it('gathers every photo on the last page', () => {
