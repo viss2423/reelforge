@@ -9,7 +9,7 @@ import { clone, OpError } from './errors.ts'
 import { editMain } from './main.ts'
 import { musicBed, reelLength, removeMusic } from './music.ts'
 import { defaultTrack, isMediaClip, mainTrack, placeClip } from './project.ts'
-import { fitMusicToReel, settleLength, type StyleAssets } from './style.ts'
+import { fitMusicToReel, keepStarts, settleLength, type StyleAssets } from './style.ts'
 import { textSpans } from './textlayout.ts'
 
 export const ASPECTS = [
@@ -191,7 +191,7 @@ export function restoreAspect(
       break
     }
     case 'transitions':
-      editMain(p, () => copyBack(p, from, ['transitionIn']))
+      keepStarts(p, () => editMain(p, () => copyBack(p, from, ['transitionIn'])))
       break
     case 'movement':
       copyBack(p, from, MOTION)

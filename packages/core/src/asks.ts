@@ -84,8 +84,19 @@ const CREATIVE = [
   /^(?:it|this|that|the reel|the edit|the editing)(?: is|'?s| isn'?t| is not| looks| needs?) ?(?:not |so |too |very |really |just |to be )*(?:un)?(?:more |very |that )*(?:creative|creativity|uncreative|basic|a slideshow|like a slideshow)(?: enough| at all)?$/,
   /^(?:surprise me|try something (?:else|new|different|creative)|(?:another|a new|a different) (?:edit|idea|version|style)|(?:edit|make) it (?:differently|again))$/,
 ]
+const KINDS_OF_EDIT =
+  '(?:templates?|styles?|ideas?|layouts?|formats?|concepts?|looks?|techniques?|edits?)'
+/** "Think about which templates you can combine", "mix different styles": no style is named. */
+const COMBINES = [
+  new RegExp(
+    `^(?:and |also |then )*(?:think|see|look|find out|figure out|consider|check|decide)\\b.*\\b(?:what|which|how|different|other|new|more|several|multiple)\\b.*\\b${KINDS_OF_EDIT}\\b(?: (?:you|we|to|that|which|can|could|and|together|combine|mix|use|try|with|it|this|here|fits?|work|works|best))*$`,
+  ),
+  new RegExp(
+    `^(?:and |also |then )*(?:combine|mix|blend|use|try|include|merge)(?: (?:and match|a|the|some|few|many|of|up|together|two|three|different|differnt|other|new|more|several|multiple|various|creative|trending|kinds?|mix))* (?:different|differnt|other|new|more|several|multiple|various|two|three|creative|trending) ${KINDS_OF_EDIT}(?: (?:together|for it|for this|in it|in this|in one reel|here))*$`,
+  ),
+]
 /** One wish, in lower case: another, better idea for the whole reel. */
 export const asksForCreative = (wish: string): boolean => {
   const q = plain(wish)
-  return q.length > 0 && CREATIVE.some((re) => re.test(q))
+  return q.length > 0 && (CREATIVE.some((re) => re.test(q)) || COMBINES.some((re) => re.test(q)))
 }

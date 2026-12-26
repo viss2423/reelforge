@@ -33,7 +33,7 @@ import { num, piecewise } from './expr.ts'
 import { inverseAffinePoint, perspectiveFilter, rotateZoomInverse } from './geometry.ts'
 import type { Graph } from './graph.ts'
 import type { ClipWindow } from './layout.ts'
-import { adjustmentFilters, applyLut, chromaKeyFilter } from './look.ts'
+import { adjustmentFilters, adjustmentsNeutral, applyLut, chromaKeyFilter } from './look.ts'
 import {
   add,
   constant,
@@ -719,7 +719,17 @@ function mediaPre(
           ? 'format=yuva420p'
           : 'format=yuv420p',
     ])
-    return applyLook(env, scaled, { adjustments: clip.adjustments, filter: clip.filter })
+    const look = { adjustments: clip.adjustments, filter: clip.filter }
+    const plain =
+      !(look.filter && look.filter.intensity > 0) && adjustmentsNeutral(look.adjustments, env.S)
+    if (plain || src.hdr || !size.alpha || src.kind !== 'image') return applyLook(env, scaled, look)
+    // Colour filters know no transparency: it is set aside and put back, or a cut-out would
+    // stand in a black box.
+    const [colour, shape] = env.g.pair(scaled)
+    return env.g.add(
+      [applyLook(env, colour, look), env.g.chain(shape, ['alphaextract'])],
+      ['alphamerge'],
+    )[0]!
   }
 }
 
