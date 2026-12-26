@@ -25,6 +25,7 @@ import { parseAsc, toAdts } from './adts.ts'
 export const SEGMENT_US = SOUND_PIECE
 /** Where the number of a piece goes in the URL of a sound the host cuts. */
 const PIECE_NUMBER = '{n}'
+export const cutByHost = (url: string): boolean => url.includes(PIECE_NUMBER)
 /** AAC frames decoded before the segment start to settle the decoder (MDCT overlap). */
 const PREROLL_FRAMES = 3
 /** Byte gap below which sample ranges are merged into one request. */
@@ -109,7 +110,7 @@ export class AudioSegments {
         lost: false,
         tries: 0,
         isWhole: false,
-        inPieces: url.includes(PIECE_NUMBER),
+        inPieces: cutByHost(url),
       }
       a = entry
       this.#assets.set(url, entry)

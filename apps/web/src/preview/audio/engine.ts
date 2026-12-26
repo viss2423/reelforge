@@ -32,7 +32,7 @@ import {
   type AudioAnchor,
   type PieceStart,
 } from './schedule.ts'
-import { AudioSegments } from './segments.ts'
+import { AudioSegments, cutByHost, SEGMENT_US } from './segments.ts'
 import { duckIntervals, type Interval, type Voice } from './voices.ts'
 
 /** How far ahead (us) sources and automation are scheduled. */
@@ -331,7 +331,13 @@ export class AudioEngine {
     for (const v of this.#voices) {
       if (t < v.start - LOOKAHEAD_US || t >= v.end) continue
       const p = this.#pieceAt(v, t)
-      if (p && p !== 'probing') this.#segments.get(p.url, p.seg, v.reverse)
+      if (!p || p === 'probing') continue
+      this.#segments.get(p.url, p.seg, v.reverse)
+      // The host needs a second or two to cut a piece: the next one is asked for right away.
+      if (!cutByHost(p.url)) continue
+      const later = Math.max(t, v.start) + SEGMENT_US / v.speed
+      const next = this.#pieceAt(v, Math.min(v.end - 1, later))
+      if (next && next !== 'probing') this.#segments.get(next.url, next.seg, v.reverse)
     }
   }
 

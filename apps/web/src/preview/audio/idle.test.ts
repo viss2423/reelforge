@@ -113,6 +113,19 @@ it('waits for the piece of a song it needs, and says when it does not come', asy
   expect(asked.mock.calls.map(([u]) => u)).toEqual(['song/6'])
   audio.destroy()
 
+  // The next one is asked for with it, not when it is due; past the end of the clip there is none.
+  const pieces = (clip: object) => {
+    asked.mockClear()
+    const { audio: a } = harness({ urlOf: () => 'song/{n}' })
+    a.setVoices([{ ...song, ...clip }])
+    a.prefetch(0)
+    a.destroy()
+    return asked.mock.calls.map(([u]) => u)
+  }
+  expect(pieces({ end: 30_000_000 })).toEqual(['song/6', 'song/7'])
+  expect(pieces({ end: 5_000_000 })).toEqual(['song/6'])
+  expect(pieces({ end: 30_000_000, in: 0, reverse: true })).toEqual(['song/2', 'song/1'])
+
   asked.mockRejectedValue(new Error('offline'))
   const { audio: cut } = harness({ urlOf: () => 'song/{n}' })
   cut.setVoices([song])
