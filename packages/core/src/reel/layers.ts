@@ -194,6 +194,8 @@ export function holdToCuts(p: Project): () => void {
             shot: e.clip.id,
             by: first && last ? 'whole' : last ? 'end' : 'start',
             after: c.start - e.start,
+            // What was left of the shot without it: a piece may come in a moment after the cut.
+            spare: Math.min(LAYER_LEAST, e.end - e.start - c.duration),
           },
         ] as const,
       ]
@@ -220,7 +222,11 @@ export function holdToCuts(p: Project): () => void {
           continue
         }
         const taken = h.by === 'start' ? h.after + c.duration : c.duration
-        if (!e || room < LAYER_LEAST || (h.by !== 'whole' && taken > room - LAYER_LEAST)) {
+        if (
+          !e ||
+          room < LAYER_LEAST ||
+          (h.by !== 'whole' && taken > room - Math.max(0, h.spare - 20_000))
+        ) {
           if (runs(c)) without.add(c.id)
           else fits = false
           continue
