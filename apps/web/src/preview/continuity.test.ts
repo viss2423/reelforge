@@ -14,7 +14,8 @@ const fake = vi.hoisted(() => ({
   prime: vi.fn<() => void>(),
   starting: undefined as 'device' | 'sound' | undefined,
   lost: false,
-  dry: false,
+  /** The music is here up to this time of the reel. */
+  dry: Number.POSITIVE_INFINITY,
   retried: vi.fn<() => void>(),
   device: { running: true, ticking: true, currentTime: 0 },
   prefetch: vi.fn<(t: number) => void>(),
@@ -60,7 +61,7 @@ vi.mock('./audio/engine.ts', () => ({
     prefetch = fake.prefetch
     prime = fake.prime
     starting = () => fake.starting
-    loading = () => fake.dry
+    songMissing = (t: number) => t >= fake.dry
     lost = () => fake.lost
     retryLost = fake.retried
     holds = () => false
@@ -131,7 +132,7 @@ afterEach(() => {
   fake.lag = 0
   fake.starting = undefined
   fake.lost = false
-  fake.dry = false
+  fake.dry = Number.POSITIVE_INFINITY
   fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -551,18 +552,45 @@ it('holds the picture when the song runs dry in the middle', () => {
       }
     }
     run(5)
-    fake.dry = true
-    fake.starting = 'sound'
-    run(12)
+    fake.dry = engine.time + 200_000
+    run(30)
     const held = engine.time
     expect(engine.waitingFor).toBe('sound')
+    // It stopped before the sound did, and goes on from there: no silence, nothing left out.
+    expect(held).toBeLessThan(fake.dry)
+    expect(held).toBeGreaterThan(fake.dry - 100_000)
     run(10)
     expect(engine.time).toBe(held)
-    fake.dry = false
-    fake.starting = undefined
+    fake.dry = Number.POSITIVE_INFINITY
+    run(1)
+    expect(fake.play).toHaveBeenLastCalledWith(held)
     run(5)
     expect(engine.playing).toBe(true)
     expect(engine.time).toBeGreaterThan(held)
+  } finally {
+    end()
+  }
+})
+
+it('stops and says so when the next part of the song cannot be fetched', () => {
+  const { engine, at, end } = songReel()
+  try {
+    engine.play()
+    let ms = 1100
+    const run = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        ms += 16
+        fake.device.currentTime = ms / 1000
+        at(ms)
+      }
+    }
+    run(5)
+    fake.dry = engine.time + 200_000
+    fake.lost = true
+    run(30)
+    expect(engine.playing).toBe(false)
+    expect(engine.soundUnavailable).toBe(true)
+    expect(engine.time).toBeLessThan(fake.dry)
   } finally {
     end()
   }

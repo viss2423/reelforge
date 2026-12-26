@@ -109,7 +109,7 @@ it('waits for the piece of a song it needs, and says when it does not come', asy
   audio.setVoices([song])
   audio.prime()
   expect(audio.starting(0)).toBe('sound')
-  expect(audio.loading(0, true)).toBe(true)
+  expect(audio.songMissing(0)).toBe(true)
   expect(asked.mock.calls.map(([u]) => u)).toEqual(['song/6'])
   audio.destroy()
 
@@ -130,8 +130,9 @@ it('waits for the piece of a song it needs, and says when it does not come', asy
   const { audio: cut } = harness({ urlOf: () => 'song/{n}' })
   cut.setVoices([song])
   cut.prime()
-  for (let i = 0; i < 700 && cut.loading(0, true); i++) await vi.advanceTimersByTimeAsync(16)
-  expect([cut.loading(0, true), cut.lost(0)]).toEqual([false, true])
+  for (let i = 0; i < 700 && !cut.lost(0); i++) await vi.advanceTimersByTimeAsync(16)
+  // Given up, not on its way; the song is still missing: the reel must not run on without it.
+  expect([cut.lost(0), cut.loading(0), cut.songMissing(0)]).toEqual([true, false, true])
   cut.destroy()
 })
 it('returns a context to sleep when the tap that opened it never led to Play', async () => {

@@ -174,12 +174,23 @@ export class AudioEngine {
     return this.ticking ? undefined : 'device'
   }
 
-  /** True while sound that is due at t has not arrived. `bed`: only the music counts. */
-  loading(t: number, bed = false): boolean {
+  /** True while sound that is due at t has not arrived. */
+  loading(t: number): boolean {
     return this.#voices.some((v) => {
-      if (t < v.start || t >= v.end || (bed && !v.music)) return false
+      if (t < v.start || t >= v.end) return false
       const p = this.#pieceAt(v, t)
       return p === 'probing' || (p !== undefined && this.#segments.pending(p.url, p.seg, v.reverse))
+    })
+  }
+
+  /** True when the music due at t is not here: on its way, or it could not be fetched. */
+  songMissing(t: number): boolean {
+    return this.#voices.some((v) => {
+      if (!v.music || t < v.start || t >= v.end) return false
+      const p = this.#pieceAt(v, t)
+      if (!p || p === 'probing') return p === 'probing'
+      if (this.#segments.get(p.url, p.seg, v.reverse)) return false
+      return !this.#segments.failed(p.url) || this.#segments.lost(p.url)
     })
   }
 
