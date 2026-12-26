@@ -312,6 +312,16 @@ it('starts the installed version again after a crash, and ends together with the
   expect(await ended).toBe(0)
 }, 60_000)
 
+it('a keeper that does not load is done without', async () => {
+  const one = await release('one')
+  const file = path.join(one, 'apps', 'server', 'src', 'keeper.ts')
+  await writeFile(file, `throw new Error('broken keeper')\n${await readFile(file, 'utf8')}`)
+  await install(one)
+  launch(one)
+  expect((await answered('one')).pid).toBe(keeper!.pid)
+  expect(out).toContain('broken keeper')
+}, 60_000)
+
 it('anywhere else the server runs by itself', async () => {
   await install(await release('one'))
   const checkout = await release('checkout')

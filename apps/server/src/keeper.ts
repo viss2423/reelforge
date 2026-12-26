@@ -269,26 +269,29 @@ const replace = (): void => {
   })
 }
 
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const)
-  process.on(signal, () => {
-    next?.child.kill()
-    next = undefined
-    ready = false
-    stopping = true
-    if (!current?.child.connected) process.exit(0)
-    tell(current, 'stop')
-  })
+/** (Loading this file starts nothing: index.ts can do without a keeper that does not load.) */
+export const keep = async (): Promise<void> => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const)
+    process.on(signal, () => {
+      next?.child.kill()
+      next = undefined
+      ready = false
+      stopping = true
+      if (!current?.child.connected) process.exit(0)
+      tell(current, 'stop')
+    })
 
-// Started a second time, it waits: two servers would do the same work twice. Should the first one
-// end, this one is there.
-await waitForLock(path.join(data, 'keeper.lock'), Infinity, () =>
-  say('ReelForge is running already; waiting for it to end'),
-)
-const { good, back } = readState()
-if (back && good && there(good)) goBack(good)
-else {
-  const release = releaseNow()
-  // Not up before: switched off in the middle of an update, or one that needed the launcher.
-  const untried = good !== undefined && good !== release && there(good)
-  run(start(release), untried ? good : undefined, READY_MS)
+  // Started a second time, it waits: two servers would do the same work twice. Should the first one
+  // end, this one is there.
+  await waitForLock(path.join(data, 'keeper.lock'), Infinity, () =>
+    say('ReelForge is running already; waiting for it to end'),
+  )
+  const { good, back } = readState()
+  if (back && good && there(good)) goBack(good)
+  else {
+    const release = releaseNow()
+    // Not up before: switched off in the middle of an update, or one that needed the launcher.
+    const untried = good !== undefined && good !== release && there(good)
+    run(start(release), untried ? good : undefined, READY_MS)
+  }
 }

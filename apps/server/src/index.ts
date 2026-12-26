@@ -29,6 +29,13 @@ const installed = (data: string | undefined): boolean => {
   }
 }
 
+let keep: (() => Promise<void>) | undefined
 if (!process.env.REELFORGE_KEPT && installed(process.env.REELFORGE_DATA))
-  await import('./keeper.ts')
+  try {
+    ;({ keep } = await import('./keeper.ts'))
+  } catch (err) {
+    // Better a server without a keeper than none until the updater goes back, minutes later.
+    console.error('the keeper did not load; starting without it', err)
+  }
+if (keep) await keep()
 else await import('./main.ts')
