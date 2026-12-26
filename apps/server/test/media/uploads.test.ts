@@ -1,7 +1,8 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
+import { fingerprintPlan } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
 import { SqliteStore } from '../../src/db/store.ts'
@@ -22,6 +23,15 @@ const body = (buf: Buffer, piece = 7_919): Readable => {
   const parts: Buffer[] = []
   for (let i = 0; i < buf.length; i += piece) parts.push(buf.subarray(i, i + piece))
   return Readable.from(parts)
+}
+
+/** What a phone says of its file. */
+const contentOf = async (data: Buffer): Promise<string> => {
+  const plan = fingerprintPlan(data.length)
+  const hash = createHash('sha256').update(plan.prefix)
+  for (const [from, to] of plan.ranges)
+    hash.update(createHash('sha256').update(data.subarray(from, to)).digest())
+  return hash.digest('hex')
 }
 
 const chunkOf = (data: Buffer, i: number): Buffer => data.subarray(i * CHUNK, (i + 1) * CHUNK)
@@ -75,6 +85,30 @@ describe('Uploads', () => {
     expect(s).toMatchObject({ chunkSize: 2 * MiB, chunks: 3 })
     // Resuming reports the layout the upload was created with.
     expect(big.status(s.uploadId)).toMatchObject({ chunkSize: 2 * MiB, chunks: 3 })
+  })
+
+  it('wants a file again that did not arrive as it was on the phone', async () => {
+    const data = randomBytes(CHUNK * 2 + 10)
+    const s = await uploads.create({
+      name: 'clip.mov',
+      size: data.length,
+      mime: 'video/quicktime',
+      fingerprint: await contentOf(data),
+    })
+    await uploads.writeChunk(s.uploadId, 0, body(chunkOf(data, 0)))
+    // The beginning of the file once more, where its middle should be.
+    await uploads.writeChunk(s.uploadId, 1, body(chunkOf(data, 0)))
+    await uploads.writeChunk(s.uploadId, 2, body(chunkOf(data, 2)))
+    await expect(uploads.complete(s.uploadId)).rejects.toMatchObject({
+      status: 409,
+      code: 'damaged',
+    })
+    expect(store.listAssets()).toEqual([])
+    expect(uploads.status(s.uploadId).received).toEqual([])
+
+    for (const i of [0, 1, 2]) await uploads.writeChunk(s.uploadId, i, body(chunkOf(data, i)))
+    const asset = await uploads.complete(s.uploadId)
+    expect((await readFile(assetFile(paths, asset, 'original'))).equals(data)).toBe(true)
   })
 
   it('accepts out-of-order, parallel chunks and assembles the exact bytes', async () => {

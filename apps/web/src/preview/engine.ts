@@ -13,6 +13,7 @@
  * runner (software GL) the busy loop would otherwise hog the main thread and delay input.
  */
 import {
+  AUDIO_PROXY_MIN,
   BACKGROUND_BLUR_SIGMA,
   buildAss,
   letterboxBar,
@@ -72,9 +73,13 @@ const MAX_VIDEO_DRIFT_US = 120_000
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
 /** Play holds the first frame this long at most for the audio device to start. */
-const SOUND_HOLD_MS = 1000
+const SOUND_HOLD_MS = 2000
+/** A device that takes longer than this is worth saying: nothing moves meanwhile. */
+const SAY_DEVICE_MS = 1000
 /** And this long for the sound itself: a reel does not run on without its song. */
 const SOUND_LOAD_MS = 20_000
+/** Playback stops this long before the song runs dry: no silence, and nothing of it is lost. */
+const DRY_AHEAD_US = 80_000
 /** The most that one frame counts of it. */
 const FRAME_GAP_MS = 500
 /** A wait shorter than this is not worth saying. */
@@ -276,10 +281,6 @@ class Engine implements PreviewEngine {
       this.#audio = new AudioEngine({
         files: this.#files,
         urlOf: (id) => this.#assetUrl(id),
-        coming: (id) => {
-          const a = this.#assets[id]
-          return !!a && a.kind === 'audio' && proxyPending(a)
-        },
         cacheBytes: budget.audioBytes,
       })
       this.#audio.onUnlock = () => {
@@ -356,12 +357,16 @@ class Engine implements PreviewEngine {
   #assetUrl(assetId: string): string | undefined {
     const a = this.#assets[assetId]
     if (!a) return undefined
+    if (a.kind === 'audio') {
+      const pieces = this.#opts.soundUrl(a.id)
+      // Its light version came while it was playing: it goes on as it is.
+      if (this.#audio?.holds(pieces)) return pieces
+      // Never the original of a long sound: a phone would have to decode all of it.
+      if (proxyPending(a) || (a.proxy !== 'ready' && (a.duration ?? 0) > AUDIO_PROXY_MIN))
+        return pieces
+    }
     if (proxyPending(a)) return undefined
-    const original = this.#opts.mediaUrl(a.id, 'original')
-    if (a.proxy !== 'ready') return original
-    // The light version of a song came while the song was playing: it goes on as it is.
-    if (a.kind === 'audio' && this.#audio?.holds(original)) return original
-    return this.#opts.mediaUrl(a.id, 'proxy')
+    return this.#opts.mediaUrl(a.id, a.proxy === 'ready' ? 'proxy' : 'original')
   }
 
   /**
@@ -770,7 +775,11 @@ class Engine implements PreviewEngine {
     // A page that stood still (another app in front, a busy phone) gave the song no chance.
     this.#soundWaited += Math.min(FRAME_GAP_MS, now - (this.#soundSeen ?? now))
     this.#soundSeen = now
-    const on = this.#overlayLoading ? 'sound' : this.#audio?.starting(this.#time)
+    const lost = this.#audio?.lost(this.#time) ?? false
+    const on =
+      this.#overlayLoading || (!lost && this.#audio?.songMissing(this.#time + DRY_AHEAD_US))
+        ? 'sound'
+        : this.#audio?.starting(this.#time)
     if (on === 'sound') {
       if (this.#soundWaited < SOUND_LOAD_MS) {
         if (this.#soundWaited > SAY_WAIT_MS) this.#buffer('sound')
@@ -778,9 +787,12 @@ class Engine implements PreviewEngine {
       }
       return this.#withoutSound()
     }
-    if (this.#audio?.lost(this.#time)) return this.#withoutSound()
+    if (lost) return this.#withoutSound()
     this.#soundUntil = Math.min(this.#soundUntil, now + SOUND_HOLD_MS)
-    if (now < this.#soundUntil && on) return true
+    if (now < this.#soundUntil && on) {
+      if (this.#soundWaited > SAY_DEVICE_MS) this.#buffer('sound')
+      return true
+    }
     this.#soundUntil = undefined
     this.#sayUnavailable(false)
     return false
@@ -801,11 +813,11 @@ class Engine implements PreviewEngine {
     this.#emit('sound-status')
   }
 
-  /** The song ran dry in the middle: wait for it with the picture. */
+  /** The song is about to run dry in the middle: wait for it with the picture. */
   #songMissing(): boolean {
     const audio = this.#audio
     if (!audio?.ticking || this.#audioClockFallback || this.#soundUnavailable) return false
-    return audio.loading(this.#time, true)
+    return audio.songMissing(this.#time) || audio.songMissing(this.#time + DRY_AHEAD_US)
   }
 
   #startClock(t: number): void {
@@ -833,6 +845,8 @@ class Engine implements PreviewEngine {
     if (!audio || !ctx) return
     const current = ctx.currentTime
     if (this.#audioClockFallback) {
+      // A new device counts from zero again.
+      if (current < this.#audioClockTime) this.#audioClockTime = 0
       if (now >= this.#audioClockCheckAt && current > this.#audioClockTime)
         this.#startClock(this.#time)
       return
@@ -940,13 +954,12 @@ class Engine implements PreviewEngine {
           this.#buffer()
         }
       } else if (this.#songMissing()) {
-        if (++this.#starved >= STALL_FRAMES) {
-          this.#buffer('sound')
-          this.#soundUntil = Number.POSITIVE_INFINITY
-          this.#soundWaited = 0
-          this.#soundSeen = undefined
-          this.#holding = true // the picture is complete: nothing else would look again
-        }
+        // Said only when it takes a while (`#holdForSound`).
+        this.#startWhenReady()
+        this.#soundUntil = Number.POSITIVE_INFINITY
+        this.#soundWaited = 0
+        this.#soundSeen = undefined
+        this.#holding = true // the picture is complete: nothing else would look again
       } else {
         this.#starved = 0
       }

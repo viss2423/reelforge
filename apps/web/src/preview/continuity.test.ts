@@ -7,6 +7,7 @@ import { asset, mainTrack, project, video } from './test/model.ts'
 
 const fake = vi.hoisted(() => ({
   play: vi.fn<(t: number) => void>(),
+  anchor: undefined as { t: number; ctxTime: number } | undefined,
   stop: vi.fn<() => void>(),
   closed: vi.fn<() => void>(),
   idle: vi.fn<(immediate?: boolean) => void>(),
@@ -14,15 +15,15 @@ const fake = vi.hoisted(() => ({
   prime: vi.fn<() => void>(),
   starting: undefined as 'device' | 'sound' | undefined,
   lost: false,
-  dry: false,
+  /** The music is here up to this time of the reel. */
+  dry: Number.POSITIVE_INFINITY,
   retried: vi.fn<() => void>(),
   device: { running: true, ticking: true, currentTime: 0 },
   prefetch: vi.fn<(t: number) => void>(),
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
   lag: 0,
-  sound: undefined as
-    { urlOf(id: string): string | undefined; coming(id: string): boolean } | undefined,
+  sound: undefined as { urlOf(id: string): string | undefined } | undefined,
 }))
 vi.mock('./gl/compositor.ts', async (orig) => ({
   ...(await orig<typeof import('./gl/compositor.ts')>()),
@@ -61,11 +62,14 @@ vi.mock('./audio/engine.ts', () => ({
     prefetch = fake.prefetch
     prime = fake.prime
     starting = () => fake.starting
-    loading = () => fake.dry
+    songMissing = (t: number) => t >= fake.dry
     lost = () => fake.lost
     retryLost = fake.retried
     holds = () => false
     play = fake.play
+    get anchor() {
+      return fake.anchor
+    }
     stop = fake.stop
     schedule() {}
     destroy() {}
@@ -118,6 +122,7 @@ function harness() {
   })
   const engine = createPreviewEngine(canvas as unknown as HTMLCanvasElement, {
     mediaUrl: (id, version) => (version === 'original' ? `${id}/original` : id),
+    soundUrl: (id) => `${id}/{n}`,
     photoUrl: (id, side) => `${id}@${side}`,
     posterUrl: (id) => 'poster/' + id,
     assUrl: () => '',
@@ -131,7 +136,8 @@ afterEach(() => {
   fake.lag = 0
   fake.starting = undefined
   fake.lost = false
-  fake.dry = false
+  fake.anchor = undefined
+  fake.dry = Number.POSITIVE_INFINITY
   fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -188,18 +194,21 @@ it('shows a fresh video poster but waits for moving pictures before starting mus
   }
 })
 
-it('never loads the original of a song whose light version is on its way', () => {
+it('plays a song in pieces while it has no light version, never the original of a long one', () => {
   const { engine } = harness()
   try {
     const p = project([mainTrack([video()])])
-    const song = (proxy: Asset['proxy']) => {
-      engine.setProject(p, { a1: asset(), s: asset({ id: 's', kind: 'audio', proxy }) })
-      return [fake.sound!.urlOf('s'), fake.sound!.coming('s')]
+    const song = (proxy: Asset['proxy'], duration = 200_000_000) => {
+      engine.setProject(p, { a1: asset(), s: asset({ id: 's', kind: 'audio', proxy, duration }) })
+      return fake.sound!.urlOf('s')
     }
-    expect(song('pending')).toEqual([undefined, true])
-    expect(song('ready')).toEqual(['s', false])
+    expect(song('pending')).toBe('s/{n}')
+    expect(song('processing')).toBe('s/{n}')
+    expect(song('ready')).toBe('s')
     // It could not be made.
-    expect(song('not-needed')).toEqual(['s/original', false])
+    expect(song('not-needed')).toBe('s/{n}')
+    // As small as its light version would be.
+    expect(song('not-needed', 2_000_000)).toBe('s/original')
   } finally {
     engine.destroy()
   }
@@ -392,7 +401,7 @@ it('starts the first Play with its sound, but never holds the picture long for i
     engine.play()
     frame()
     expect(fake.play).toHaveBeenCalledOnce()
-    now.mockReturnValue(2350)
+    now.mockReturnValue(3350)
     frame()
     expect(fake.play).toHaveBeenCalledTimes(2)
   } finally {
@@ -411,15 +420,55 @@ it('goes ahead without a device that takes too long, and lets the sound join in 
     fake.device.ticking = false
     engine.play()
     frame(1000)
-    now.mockReturnValue(2000)
-    frame(2000)
-    frame(2200)
+    now.mockReturnValue(1500)
+    frame(1500)
+    expect(engine.stats!.waiting).toBe(false)
+    for (const ms of [2000, 2300]) {
+      now.mockReturnValue(ms)
+      frame(ms)
+    }
+    // Nothing moves: said, not left to be guessed.
+    expect(engine.stats!.waiting).toBe(true)
+    now.mockReturnValue(3000)
+    frame(3000)
+    frame(3200)
     expect(engine.time).toBe(200_000)
     expect(fake.play).not.toHaveBeenCalled()
     fake.device = { running: true, ticking: true, currentTime: 0.02 }
-    now.mockReturnValue(2300)
-    frame(2300)
+    now.mockReturnValue(3300)
+    frame(3300)
     expect(fake.play).toHaveBeenCalledExactlyOnceWith(200_000)
+  } finally {
+    now.mockRestore()
+    engine.destroy()
+  }
+})
+
+it('lets the sound join from a new device, whose clock starts at zero', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const { engine, frame } = harness()
+  try {
+    engine.setProject(project([mainTrack([video({ duration: 9_000_000 })])]), { a1: asset() })
+    frame()
+    // It says it runs and stands still.
+    fake.device = { running: true, ticking: true, currentTime: 40 }
+    fake.anchor = { t: 0, ctxTime: 40.05 }
+    engine.play()
+    for (const ms of [1000, 1300, 1600, 1900, 2200, 2500]) {
+      now.mockReturnValue(ms)
+      frame(ms)
+    }
+    fake.play.mockClear()
+    fake.anchor = undefined
+    fake.device = { running: true, ticking: false, currentTime: 0 }
+    now.mockReturnValue(4000)
+    frame(4000)
+    expect(fake.play).not.toHaveBeenCalled()
+    fake.device = { running: true, ticking: true, currentTime: 0.1 }
+    const before = engine.time
+    now.mockReturnValue(4100)
+    frame(4100)
+    expect(fake.play).toHaveBeenCalledExactlyOnceWith(before)
   } finally {
     now.mockRestore()
     engine.destroy()
@@ -548,18 +597,45 @@ it('holds the picture when the song runs dry in the middle', () => {
       }
     }
     run(5)
-    fake.dry = true
-    fake.starting = 'sound'
-    run(12)
+    fake.dry = engine.time + 200_000
+    run(30)
     const held = engine.time
     expect(engine.waitingFor).toBe('sound')
+    // It stopped before the sound did, and goes on from there: no silence, nothing left out.
+    expect(held).toBeLessThan(fake.dry)
+    expect(held).toBeGreaterThan(fake.dry - 100_000)
     run(10)
     expect(engine.time).toBe(held)
-    fake.dry = false
-    fake.starting = undefined
+    fake.dry = Number.POSITIVE_INFINITY
+    run(1)
+    expect(fake.play).toHaveBeenLastCalledWith(held)
     run(5)
     expect(engine.playing).toBe(true)
     expect(engine.time).toBeGreaterThan(held)
+  } finally {
+    end()
+  }
+})
+
+it('stops and says so when the next part of the song cannot be fetched', () => {
+  const { engine, at, end } = songReel()
+  try {
+    engine.play()
+    let ms = 1100
+    const run = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        ms += 16
+        fake.device.currentTime = ms / 1000
+        at(ms)
+      }
+    }
+    run(5)
+    fake.dry = engine.time + 200_000
+    fake.lost = true
+    run(30)
+    expect(engine.playing).toBe(false)
+    expect(engine.soundUnavailable).toBe(true)
+    expect(engine.time).toBeLessThan(fake.dry)
   } finally {
     end()
   }

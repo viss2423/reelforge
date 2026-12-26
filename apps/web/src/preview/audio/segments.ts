@@ -7,18 +7,25 @@
  * included, and decodes off the main thread). The result is trimmed to exactly
  * [seg·L, (seg+1)·L) so pieces from consecutive segments butt together sample-accurately.
  *
- * Anything else (MP3/WAV/OGG without a proxy) is decoded whole, and only the pieces around the
+ * A long sound without a proxy comes from the host in pieces, each a small MP4 of its own with a
+ * little of its surroundings (`{n}` in the URL is its number, server media/soundPiece.ts).
+ *
+ * Anything else (short MP3/WAV/OGG) is decoded whole, and only the pieces around the
  * one asked for are kept: a song of five minutes takes 110 MB, more than all the sound of a
  * reel may take on a phone, and it and the other sounds would push each other out for ever.
  */
 import { LruCache } from '../lru.ts'
-import { coalesceRanges } from '../media/byteSource.ts'
+import { SOUND_LEAD, SOUND_PIECE } from '@reelforge/core'
+import { coalesceRanges, MemoryByteSource, type ByteSource } from '../media/byteSource.ts'
 import type { MediaFile, MediaFiles } from '../media/mediaFile.ts'
-import type { Mp4Track } from '../media/mp4.ts'
+import { readMp4Info, type Mp4Track } from '../media/mp4.ts'
 import { parseAsc, toAdts } from './adts.ts'
 
 /** Segment length (us): ~3.8 MB of stereo float at 48 kHz, decoded in ~10–30 ms. */
-export const SEGMENT_US = 10_000_000
+export const SEGMENT_US = SOUND_PIECE
+/** Where the number of a piece goes in the URL of a sound the host cuts. */
+const PIECE_NUMBER = '{n}'
+export const cutByHost = (url: string): boolean => url.includes(PIECE_NUMBER)
 /** AAC frames decoded before the segment start to settle the decoder (MDCT overlap). */
 const PREROLL_FRAMES = 3
 /** Byte gap below which sample ranges are merged into one request. */
@@ -38,6 +45,8 @@ interface AssetAudio {
   /** The file being decoded whole; pieces asked for meanwhile are cut from the same one. */
   whole?: Promise<AudioBuffer> | undefined
   isWhole: boolean
+  /** The host cuts the pieces. */
+  inPieces: boolean
 }
 
 /** A sound that did not arrive is asked for this often, a little later each time. */
@@ -101,9 +110,14 @@ export class AudioSegments {
         lost: false,
         tries: 0,
         isWhole: false,
+        inPieces: cutByHost(url),
       }
       a = entry
       this.#assets.set(url, entry)
+      if (entry.inPieces) {
+        entry.seg = SEGMENT_US
+        return entry
+      }
       const whole = () => {
         entry.seg = SEGMENT_US
         entry.isWhole = true
@@ -145,7 +159,11 @@ export class AudioSegments {
     const a = this.#asset(url)
     if (a.seg === undefined || a.failed || this.#loading.has(key)) return undefined
     this.#loading.add(key)
-    const job = a.isWhole ? this.#pieceOfWhole(a, url, seg) : this.#decodeSegment(a, seg)
+    const job = a.inPieces
+      ? this.#piece(url, seg)
+      : a.isWhole
+        ? this.#pieceOfWhole(a, url, seg)
+        : this.#tenSeconds(a.file.source, a.track!, seg * SEGMENT_US)
     job
       .then((buf) => {
         a.tries = 0
@@ -219,10 +237,19 @@ export class AudioSegments {
     return this.#decode(await res.arrayBuffer())
   }
 
-  async #decodeSegment(a: AssetAudio, seg: number): Promise<AudioBuffer> {
-    const t = a.track!
+  async #piece(url: string, seg: number): Promise<AudioBuffer> {
+    const at = url.replace(PIECE_NUMBER, String(seg))
+    const res = await fetch(at, { credentials: 'include' })
+    if (!res.ok) throw new Error(`GET ${at} → HTTP ${res.status}`)
+    const source = new MemoryByteSource(new Uint8Array(await res.arrayBuffer()))
+    const { audio } = await readMp4Info(source)
+    if (!audio?.description) throw new Undecodable('no sound in the piece')
+    return this.#tenSeconds(source, audio, seg > 0 ? SOUND_LEAD : 0)
+  }
+
+  /** The ten seconds from `t0` (µs) of a track, to the sample. */
+  async #tenSeconds(source: ByteSource, t: Mp4Track, t0: number): Promise<AudioBuffer> {
     const s = t.samples
-    const t0 = seg * SEGMENT_US
     const t1 = t0 + SEGMENT_US
     const ctx = this.#decoder()
     const [hitFirst, last] = sampleRange(s.cts, s.duration, s.count, t0, t1)
@@ -232,9 +259,7 @@ export class AudioSegments {
     for (let i = first; i <= last; i++)
       ranges.push({ start: s.offset[i]!, end: s.offset[i]! + s.size[i]! })
     const merged = coalesceRanges(ranges, COALESCE_GAP)
-    const chunks = await Promise.all(
-      merged.map((r) => a.file.source.read(r.start, r.end - r.start)),
-    )
+    const chunks = await Promise.all(merged.map((r) => source.read(r.start, r.end - r.start)))
     const frames: Uint8Array[] = []
     let ri = 0
     for (let i = first; i <= last; i++) {

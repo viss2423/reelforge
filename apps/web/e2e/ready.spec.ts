@@ -25,6 +25,8 @@ const clock = async (page: Page) => (await page.getByTestId('timecode').first().
 /** A project with 4 photos and a whole song, made by hand. */
 const withSong = async (page: Page, tag: string) => {
   const id = await createProject(page)
+  // Nothing in the reel, nothing to play.
+  await expect(play(page)).toBeDisabled()
   await page.getByRole('radio', { name: 'AI', exact: true }).click()
   await page.getByRole('button', { name: 'Add clips' }).last().click()
   await page.getByTestId('library-upload').setInputFiles(await photos(page, 4, tag))
@@ -131,6 +133,51 @@ test('a song that never comes is said, and Play tries again', async ({ pairedPag
   await page.unrouteAll({ behavior: 'ignoreErrors' })
   await play(page).click()
   await expect(lost).toBeHidden()
+})
+
+test('a song without a light version plays in pieces, and a late piece is waited for', async ({
+  pairedPage: page,
+}) => {
+  await needsSound(page)
+  const { assetId } = await withSong(page, 'in-pieces')
+  // As it is while the host still makes the light version.
+  const unmade = (a: { id: string }) => (a.id === assetId ? { ...a, proxy: 'processing' } : a)
+  await page.route(/\/api\/assets$/, async (route) => {
+    const res = await route.fetch()
+    await route.fulfill({
+      response: res,
+      json: ((await res.json()) as { id: string }[]).map(unmade),
+    })
+  })
+  const whole: string[] = []
+  await onSong(page, assetId, async (route) => {
+    whole.push(route.request().url())
+    await route.abort()
+  })
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  const asked: number[] = []
+  await page.route(new RegExp(`/api/assets/${assetId}/sound/`), async (route) => {
+    asked.push(Number(route.request().url().split('/').at(-1)))
+    // The one after the first does not come in time.
+    if (asked.at(-1) !== asked[0]) await held
+    await route.continue().catch(() => undefined)
+  })
+  await page.reload()
+  await expect(page.getByTestId('editor')).toBeVisible()
+  const start = await clock(page)
+  await play(page).click()
+  await expect.poll(() => clock(page), { timeout: 30_000 }).not.toBe(start)
+  // Where the next piece begins the reel stands still and says why.
+  await expect(page.getByText('Loading the song')).toBeVisible({ timeout: 30_000 })
+  const stands = await clock(page)
+  await page.waitForTimeout(1500)
+  expect(await clock(page)).toBe(stands)
+  release()
+  await expect(page.getByText('Loading the song')).toBeHidden({ timeout: 30_000 })
+  await expect.poll(() => clock(page)).not.toBe(stands)
+  expect(whole).toEqual([])
+  expect(asked[1]).toBe(asked[0]! + 1)
 })
 
 // (Where the host cannot make it: away.spec.ts has the other.)

@@ -42,6 +42,8 @@ export interface UploadRecord {
   deviceId?: string
   /** For a reel the host makes. */
   reel?: UploadPlace
+  /** Of the file on the phone (core `fingerprintPlan`): what arrives has to be the same. */
+  fingerprint?: string
   createdAt: string
   updatedAt: string
 }
@@ -180,8 +182,8 @@ export class SqliteStore implements Store {
         'UPDATE devices SET last_seen_at = ?, last_address = coalesce(?, last_address), client_build = coalesce(?, client_build) WHERE id = ?',
       ),
       insertUpload:
-        p(`INSERT INTO uploads (id, name, mime, size, chunk_size, chunks, received, device_id, created_at, updated_at, project_id, slot)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+        p(`INSERT INTO uploads (id, name, mime, size, chunk_size, chunks, received, device_id, created_at, updated_at, project_id, slot, fingerprint)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
       uploadFor: p('UPDATE uploads SET project_id = ?, slot = ? WHERE id = ?'),
       getUpload: p('SELECT * FROM uploads WHERE id = ?'),
       setReceived: p('UPDATE uploads SET received = ?, updated_at = ? WHERE id = ?'),
@@ -564,6 +566,7 @@ export class SqliteStore implements Store {
       u.createdAt,
       u.reel?.projectId ?? null,
       u.reel?.slot ?? null,
+      u.fingerprint ?? null,
     )
     return { ...u, received, updatedAt: u.createdAt }
   }
@@ -571,6 +574,7 @@ export class SqliteStore implements Store {
   #upload(r: Row): UploadRecord {
     const deviceId = str(r.device_id)
     const projectId = str(r.project_id)
+    const fingerprint = str(r.fingerprint)
     return {
       id: String(r.id),
       name: String(r.name),
@@ -581,6 +585,7 @@ export class SqliteStore implements Store {
       received: r.received as Uint8Array,
       ...(deviceId ? { deviceId } : {}),
       ...(projectId ? { reel: { projectId, slot: Number(r.slot) } } : {}),
+      ...(fingerprint ? { fingerprint } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }
@@ -613,6 +618,13 @@ export class SqliteStore implements Store {
       this.#stmt('setReceived').run(bits, new Date().toISOString(), id)
       return { received: popcount(bits), chunks: u.chunks }
     })
+  }
+
+  /** What arrived is not the file: all of it is wanted again. */
+  clearChunks(id: string): void {
+    const u = this.getUpload(id)
+    if (u)
+      this.#stmt('setReceived').run(new Uint8Array(u.received.length), new Date().toISOString(), id)
   }
 
   deleteUpload(id: string): void {

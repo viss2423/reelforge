@@ -854,7 +854,13 @@ export const ReelStatus = z.object({
   late: z.boolean().optional(),
   /** Clips that are here, of how many, and the places of the others. */
   clips: z
-    .object({ there: z.number().int(), of: z.number().int(), missing: z.array(z.number().int()) })
+    .object({
+      there: z.number().int(),
+      of: z.number().int(),
+      missing: z.array(z.number().int()),
+      /** Left out: they could not be read. */
+      lost: z.number().int().optional(),
+    })
     .optional(),
   error: z.string().optional(),
   /** The project's revision the edit was saved as. */
@@ -863,6 +869,10 @@ export const ReelStatus = z.object({
   since: z.string(),
 })
 export type ReelStatus = z.infer<typeof ReelStatus>
+
+/** Said wherever such a reel is: a clip never goes missing without a word. */
+export const unreadableNote = (n: number | undefined): string | undefined =>
+  n ? `${n === 1 ? '1 clip' : `${n} clips`} could not be read` : undefined
 
 /* ------------------------------------------------------------------ realtime events (server -> client, WebSocket) */
 

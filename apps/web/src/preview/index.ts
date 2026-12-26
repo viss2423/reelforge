@@ -7,6 +7,8 @@ import type { ByteSource } from './media/byteSource.ts'
 
 export interface PreviewEngineOptions {
   mediaUrl(assetId: string, variant: 'proxy' | 'original'): string
+  /** Pieces of a sound without a light version (core `SOUND_PIECE`): `{n}` is their number. */
+  soundUrl(assetId: string): string
   /**
    * A photo from the host in sRGB, upright, its long side at most `side` px. Without it the
    * original is shown.

@@ -23,6 +23,7 @@ import {
   writeMediaInfo,
   type MediaInfo,
 } from './probe.ts'
+import { dropPieces } from './soundPiece.ts'
 import { makeThumbnails } from './thumbnails.ts'
 import { makeWaveform } from './waveform.ts'
 
@@ -106,23 +107,29 @@ const probe = define<{ assetId: string }>({
     // Thumbnails and waveform first: they are what the timeline shows immediately.
     ctx.enqueue('thumbnails', { assetId: asset.id }, opts)
     if (needsWaveform) ctx.enqueue('waveform', { assetId: asset.id }, opts)
-    // A song takes seconds and the phone waits for it: not behind videos that take minutes.
-    if (song && !made) await songProxy(ctx, asset)
+    // A song takes seconds: not behind videos that take minutes. A mix of an hour waits its turn,
+    // the phone plays it in pieces meanwhile (soundPiece.ts).
+    if (song && !made && (info.duration ?? 0) <= SONG_MAX) await songProxy(ctx, asset)
     else if (needsProxy) ctx.enqueue('proxy', { assetId: asset.id }, opts)
     return info
   },
 })
 
-/** Where it cannot be made, the preview plays the original. */
+/** Longer than this (µs) it is a mix or a recording. */
+const SONG_MAX = 600_000_000
+
+/** Where it cannot be made, the preview goes on playing the sound in pieces. */
 const songProxy = async (ctx: JobContext, asset: Asset): Promise<{ audio: true } | undefined> => {
   try {
     await makeAudioProxy({
       ffmpeg: ctx.tools.ffmpeg,
       input: assetFile(ctx.paths, asset, 'original'),
       output: assetFile(ctx.paths, asset, 'proxy'),
+      duration: ctx.store.getAsset(asset.id)?.duration,
       signal: ctx.signal,
     })
     update(ctx, asset.id, { proxy: 'ready' })
+    await dropPieces(ctx.paths, asset.id)
     return { audio: true }
   } catch (err) {
     if (ctx.signal.aborted) throw err

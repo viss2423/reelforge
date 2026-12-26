@@ -68,6 +68,16 @@ export const LibraryTrack = z.object({
 })
 export type LibraryTrack = z.infer<typeof LibraryTrack>
 
+/** A sound longer than this (µs) gets a light version; a shorter one is as small as that. */
+export const AUDIO_PROXY_MIN = 30_000_000
+/** The preview plays long sounds in pieces of this length (µs). */
+export const SOUND_PIECE = 10_000_000
+/**
+ * What the host adds before and after a piece it makes (µs; nothing before the first): an encoder
+ * is least exact at its ends, and cut off, two pieces meet without a click.
+ */
+export const SOUND_LEAD = 100_000
+
 export const MusicSearchQuery = z.object({
   /** Free text. */
   q: z.string().max(200).optional(),

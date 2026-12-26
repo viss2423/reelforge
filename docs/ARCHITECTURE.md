@@ -204,6 +204,7 @@ without a code.
 | POST   | `/api/uploads/:id/complete`                                                      | → Asset (enqueues probe→proxy/thumbnails/waveform)                                                       |
 | GET    | `/api/assets` · `/api/assets/:id` · DELETE `/api/assets/:id`                     |                                                                                                          |
 | GET    | `/api/assets/:id/original` · `/proxy`                                            | video/audio bytes, HTTP Range                                                                            |
+| GET    | `/api/assets/:id/sound/:index`                                                   | ten seconds of a sound (MP4), for the preview until its light version is there                           |
 | GET    | `/api/assets/:id/thumbs.jpg` · `/thumbs.json` · `/poster.jpg` · `/waveform.json` |                                                                                                          |
 | GET    | `/api/assets/:id/matte?v=`                                                       | AI subject mask proxy (H.264 video / PNG still), 404 until the `matte` job is done                       |
 | POST   | `/api/jobs`                                                                      | `{ kind, payload, projectId?, assetId? }` → Job                                                          |

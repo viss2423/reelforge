@@ -15,7 +15,7 @@
  * RTX 4070 laptop. Any failure there falls back to the paths above.
  */
 import { rename, rm } from 'node:fs/promises'
-import type { Asset } from '@reelforge/core'
+import { AUDIO_PROXY_MIN, type Asset } from '@reelforge/core'
 import type { Toolchain } from '../contracts.ts'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
 import { gpuScale, hwaccelInputArgs, withHwDecodeFallback } from './hwdecode.ts'
@@ -247,12 +247,18 @@ export const makeProxy = async (opts: {
   throw lastError
 }
 
-/** Shorter sounds are as small as their proxy would be. */
-export const AUDIO_PROXY_MIN = 30_000_000
-
 /** A song has a proxy of its own: whole songs are too much for a phone to fetch and to hold. */
 export const wantsAudioProxy = (a: Pick<Asset, 'kind' | 'duration'>): boolean =>
   a.kind === 'audio' && (a.duration ?? 0) > AUDIO_PROXY_MIN
+
+/** FFmpeg options for sound as the preview reads it: AAC in MP4, its index in front. */
+export const audioProxyArgs = (output: string, kbps = 128): string[] =>
+  // prettier-ignore
+  [
+    '-map', '0:a:0', '-vn', '-c:a', 'aac', '-aac_coder', 'fast', '-b:a', `${kbps}k`, '-ar', '48000',
+    '-ac', '2', '-map_metadata', '-1', '-map_chapters', '-1', '-movflags', '+faststart',
+    '-f', 'mp4', output,
+  ]
 
 /**
  * The sound of a file as AAC in MP4, which the preview reads in pieces of ten seconds (about
@@ -264,46 +270,19 @@ export const makeAudioProxy = async (o: {
   input: string
   output: string
   signal?: AbortSignal
+  /** Length of the sound (µs): a long one may take longer. */
+  duration?: number | undefined
   /** Made ahead: gives way to everything else on the host. */
   lowPriority?: boolean
 }): Promise<void> => {
   const part = `${o.output}.part`
   try {
-    await run(
-      o.ffmpeg,
-      [
-        ...FFMPEG_BASE,
-        '-i',
-        o.input,
-        '-map',
-        '0:a:0',
-        '-vn',
-        '-c:a',
-        'aac',
-        '-aac_coder',
-        'fast',
-        '-b:a',
-        '128k',
-        '-ar',
-        '48000',
-        '-ac',
-        '2',
-        '-map_metadata',
-        '-1',
-        '-map_chapters',
-        '-1',
-        '-movflags',
-        '+faststart',
-        '-f',
-        'mp4',
-        part,
-      ],
-      {
-        ...(o.signal ? { signal: o.signal } : {}),
-        ...(o.lowPriority ? { lowPriority: true } : {}),
-        timeoutMs: 120_000,
-      },
-    )
+    await run(o.ffmpeg, [...FFMPEG_BASE, '-i', o.input, ...audioProxyArgs(part)], {
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.lowPriority ? { lowPriority: true } : {}),
+      // An hour takes 45 s on a quiet laptop; on a busy one it may take as long as it plays.
+      timeoutMs: 120_000 + (o.duration ?? 0) / 1000,
+    })
     await rename(part, o.output)
   } catch (err) {
     await rm(part, { force: true })
