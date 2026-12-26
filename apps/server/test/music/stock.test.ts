@@ -3,6 +3,7 @@ import type { LibraryTrack } from '@reelforge/core'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { Logger } from '../../src/contracts.ts'
 import { MusicLibrary, MusicService } from '../../src/music/index.ts'
 import { faultOf, measureSound } from '../../src/music/quality.ts'
 import { holds, line, SHELVES, wants } from '../../src/music/shelves.ts'
@@ -247,6 +248,37 @@ describe('filling the shelves', () => {
       await h.svc.stock(undefined, 500)
       expect(light.mock.calls.map(([id]) => id).toSorted()).toEqual([...h.here.keys()].toSorted())
       expect(light).toHaveBeenCalledTimes(3)
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
+  it('says once why it fetches nothing, and does not try for ever where a song is too heavy', async () => {
+    const said: unknown[] = []
+    const log = { info: (x: unknown) => said.push(x), warn: () => undefined } as unknown as Logger
+    let on = false
+    let now = Date.parse('2026-12-25')
+    const h = host(many('happy', 60), undefined, {
+      log,
+      mains: async () => on,
+      stockPerDay: 2,
+      now: () => now,
+    })
+    const light = vi.spyOn(h.svc.library, 'makeLight').mockRejectedValue(new Error('timed out'))
+    try {
+      await h.svc.stock(undefined, 100)
+      await h.svc.stock(undefined, 100)
+      expect(said).toEqual([{ why: 'the host runs on its battery' }])
+      on = true
+      await h.svc.stock(undefined, 100)
+      const tried = light.mock.calls.length
+      expect(tried).toBe(h.here.size)
+      await h.svc.stock(undefined, 100)
+      await h.svc.stock(undefined, 100)
+      expect(said.slice(1)).toEqual([{ why: '2 songs fetched today, that is enough' }])
+      expect(light.mock.calls.length).toBe(tried)
+      now += 86_400_000
+      expect(await h.svc.stock(undefined, 100)).toBe(2)
     } finally {
       h.tmp.cleanup()
     }

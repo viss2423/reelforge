@@ -49,14 +49,17 @@ const NO_JUMP = 600_000_000
 const pieceArgs = (input: string, index: number, output: string, ogg: boolean): string[] => {
   const lead = index > 0 ? SOUND_LEAD : 0
   const from = index * SOUND_PIECE - lead
-  const early = ogg && from <= NO_JUMP ? from : Math.min(from, RUN_UP)
+  const whole = ogg && from <= NO_JUMP
+  const early = whole ? from : Math.min(from, RUN_UP)
   const length = lead + SOUND_PIECE + SOUND_LEAD
   const s = (us: number): string => String(us / 1e6)
+  // Its timestamps can be some milliseconds off in places too: the samples are counted.
+  const count = whole ? 'asetpts=round(N/SR/TB),' : ''
   // prettier-ignore
   return [
     ...FFMPEG_BASE,
     '-ss', s(from - early), '-t', s(early + length), '-i', input,
-    '-af', `apad=whole_dur=${s(early + length)}`, '-ss', s(early), '-t', s(length),
+    '-af', `${count}apad=whole_dur=${s(early + length)}`, '-ss', s(early), '-t', s(length),
     // More than a light version has: drum hits come out as exact as there, which reads them on.
     ...audioProxyArgs(output, 192),
   ]
