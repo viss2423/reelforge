@@ -444,7 +444,10 @@ describe('songs from artists’ own sites', () => {
     const own = sourceTrack({ id: 'fake:1', title: 'Hindi beat', tags: ['hindi', 'romantic'] })
     const service = (sources: MusicSource[]) =>
       new MusicService({ dir, ffmpeg: 'unused', sources, fetch: scriptedFetch({}).fetch })
-    const both = service([new HandpickedSource(), new FakeSource('fake', [own])])
+    const both = service([
+      new HandpickedSource(),
+      Object.assign(new FakeSource('fake', [own]), { searchTtlMs: 0 }),
+    ])
     const found = await both.search({ q: 'hindi', limit: 20 })
     expect(found.tracks.filter((t) => t.mayClaim)).toHaveLength(HANDPICKED.length)
     expect(found.tracks.find((t) => t.id === own.id)!.mayClaim).toBeUndefined()
@@ -453,8 +456,20 @@ describe('songs from artists’ own sites', () => {
     expect((await service([new HandpickedSource()]).suggest(ask)).tracks).toEqual([])
   })
 
-  it('never has the generated versions of the same songs, and is not fetched ahead', () => {
+  it('is never fetched ahead, not even when a shelf has nothing else', async () => {
+    const { fetch, calls } = scriptedFetch({})
+    const run = async (sources: MusicSource[]) => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'rf-ahead-'))
+      await new MusicService({ dir, ffmpeg: 'unused', sources, fetch }).stock()
+    }
+    await run([new HandpickedSource()])
+    expect(calls).toEqual([])
+    // The same songs from a source without the mark are what the shelves would take.
+    await run([new FakeSource('fake', HANDPICKED.map((t) => ({ ...t })))]) // prettier-ignore
+    expect(calls.length).toBeGreaterThan(0)
+  })
+
+  it('never has the generated versions of the same songs', () => {
     expect(HANDPICKED.some((t) => /reimagined/i.test(t.audioUrl + t.title))).toBe(false)
-    expect(new HandpickedSource().onRequestOnly).toBe(true)
   })
 })
