@@ -17,16 +17,16 @@ import { buildAudio, type LoudnessPass } from './audio.ts'
 import { CompileError } from './errors.ts'
 import { secs } from './expr.ts'
 import { Graph } from './graph.ts'
-import { renderLayout, renderDuration, renderWindow, type FrameSpan } from './layout.ts'
+import { frameToUs, renderLayout, renderDuration, renderWindow, type FrameSpan } from './layout.ts'
 import type { CompileContext, RenderPlan } from './types.ts'
 import {
   applyBehindText,
   applyLetterbox,
   applyText,
-  buildMainTrack,
-  buildOverlays,
+  buildPicture,
   finishVideo,
   hasSubject,
+  pictureParts,
 } from './video.ts'
 import { CANVAS_W, type VideoEnv } from './visual.ts'
 
@@ -76,7 +76,7 @@ interface Prepared {
   layout: ReturnType<typeof renderLayout>
 }
 
-function prepare(project: Project, ctx: CompileContext): Prepared {
+function prepare(project: Project, ctx: Pick<CompileContext, 'settings'>): Prepared {
   const fps = ctx.settings.fps ?? project.settings.fps
   const layout = renderLayout(project)
   const total = renderDuration(project, layout)
@@ -89,11 +89,39 @@ function prepare(project: Project, ctx: CompileContext): Prepared {
 
 const durationUs = (frames: number, fps: number): number => Math.round((frames * 1e6) / fps)
 
-/** Compile a project into the full export command. */
-export function compileRender(project: Project, ctx: CompileContext): RenderPlan {
-  const { fps, window, frames, layout } = prepare(project, ctx)
+/** Shorter pieces of a reel are not worth a program of their own. */
+const PIECE_MIN_S = 0.75
+
+/**
+ * The stretches of a reel that can be rendered side by side (`only: 'picture'` with that range) and
+ * joined without encoding them again (`only: 'sound'`). Undefined where one run does better: FFmpeg
+ * works on one stretch after the other, which only takes long where many layers are laid.
+ */
+export function renderPieces(
+  project: Project,
+  ctx: Pick<CompileContext, 'settings'>,
+): { start: number; end: number }[] | undefined {
+  const { fps, window, layout } = prepare(project, ctx)
+  const cuts = pictureParts(project, layout, window, fps)
+  const pieces: FrameSpan[] = []
+  for (const part of cuts) {
+    const last = pieces.at(-1)
+    if (last && last.end - last.start < PIECE_MIN_S * fps) last.end = part.end
+    else pieces.push({ ...part })
+  }
+  const tail = pieces.at(-1)!
+  if (pieces.length > 1 && tail.end - tail.start < PIECE_MIN_S * fps) {
+    pieces.pop()
+    pieces.at(-1)!.end = tail.end
+  }
+  if (pieces.length < 2) return undefined
+  return pieces.map((s) => ({ start: frameToUs(s.start, fps), end: frameToUs(s.end, fps) }))
+}
+
+/** The picture from its layers to the pixel format of the encoder; returns the output label. */
+function buildVideo(g: Graph, project: Project, ctx: CompileContext, p: Prepared): string {
+  const { fps, window, layout } = p
   const { width: W, height: H } = ctx.size ?? exportSize(ctx.settings.resolution)
-  const g = new Graph()
   const env: VideoEnv = {
     g,
     ctx,
@@ -103,8 +131,7 @@ export function compileRender(project: Project, ctx: CompileContext): RenderPlan
     fps,
     scaler: SCALERS[ctx.settings.quality],
   }
-  let video = buildMainTrack(env, project, layout, window)
-  video = buildOverlays(env, project, video, window)
+  let video = buildPicture(env, project, layout, window)
   if (ctx.assBehindPath) {
     const behind = { path: ctx.assBehindPath, fontsDir: ctx.fontsDir }
     // Without a matte there is no subject to hide behind: the text is drawn normally.
@@ -119,25 +146,49 @@ export function compileRender(project: Project, ctx: CompileContext): RenderPlan
     window,
     ctx.assPath ? { path: ctx.assPath, fontsDir: ctx.fontsDir } : undefined,
   )
-  video = finishVideo(env, video, ctx.encoder.pixFmt ?? 'yuv420p')
-  const audio = buildAudio({ g, ctx, fps, analysis: false }, project, layout, window)
+  return finishVideo(env, video, ctx.encoder.pixFmt ?? 'yuv420p')
+}
+
+/** Compile a project into the full export command, or into the picture or the sound of it. */
+export function compileRender(
+  project: Project,
+  ctx: CompileContext,
+  only?: 'picture' | { sound: string },
+): RenderPlan {
+  const prepared = prepare(project, ctx)
+  const { fps, window, frames, layout } = prepared
+  const { width, height } = ctx.size ?? exportSize(ctx.settings.resolution)
+  const g = new Graph()
+  // The pictures come from a list of files (concat demuxer) when only the sound is to be made.
+  const joined = typeof only === 'object' ? only.sound : undefined
+  const video = joined === undefined ? buildVideo(g, project, ctx, prepared) : undefined
+  const audio =
+    only === 'picture'
+      ? undefined
+      : buildAudio({ g, ctx, fps, analysis: false }, project, layout, window)
   const duration = durationUs(frames, fps)
+  const tag = ctx.encoder.args.indexOf('-tag:v')
   const args = [
     '-hide_banner',
     '-nostdin',
     '-y',
     ...g.inputArgs(),
+    ...(joined === undefined ? [] : ['-f', 'concat', '-safe', '0', '-i', joined]),
     '-/filter_complex',
     ctx.filterGraphPath,
-    '-map',
-    `[${video}]`,
-    '-map',
-    `[${audio}]`,
-    '-c:v',
-    ctx.encoder.video,
-    ...ctx.encoder.args,
-    '-fps_mode',
-    'cfr',
+    ...(video === undefined
+      ? [
+          '-map',
+          `${g.inputCount}:v`,
+          '-c:v',
+          'copy',
+          ...(tag < 0 ? [] : ctx.encoder.args.slice(tag, tag + 2)),
+        ]
+      : ['-map', `[${video}]`]),
+    ...(audio === undefined ? ['-an'] : ['-map', `[${audio}]`]),
+    ...(video === undefined
+      ? []
+      : ['-c:v', ctx.encoder.video, ...ctx.encoder.args, '-fps_mode', 'cfr']),
     '-color_primaries',
     'bt709',
     '-color_trc',
@@ -146,20 +197,15 @@ export function compileRender(project: Project, ctx: CompileContext): RenderPlan
     'bt709',
     '-color_range',
     'tv',
-    '-c:a',
-    'aac',
-    '-profile:a',
-    'aac_low',
-    '-b:a',
-    '320k',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
+    ...(audio === undefined
+      ? []
+      : ['-c:a', 'aac', '-profile:a', 'aac_low', '-b:a', '320k', '-ar', '48000', '-ac', '2']),
     '-t',
     secs(duration),
     '-map_metadata',
     '-1',
+    // Fine enough that where the pieces meet no frame moves.
+    ...(only === undefined ? [] : ['-video_track_timescale', '90000']),
     '-movflags',
     '+faststart',
     '-f',
@@ -172,8 +218,8 @@ export function compileRender(project: Project, ctx: CompileContext): RenderPlan
     filterGraphPath: ctx.filterGraphPath,
     duration,
     frames,
-    width: W,
-    height: H,
+    width,
+    height,
   }
 }
 
