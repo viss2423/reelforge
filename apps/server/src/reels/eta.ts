@@ -24,8 +24,13 @@ const FIRST: Readonly<Record<string, Line>> = {
   // A song: only its sound is made lighter.
   'proxy:audio': [1500, 20],
   beats: [1500, 10],
-  edit: [2500, 150],
+  plan: [3000, 150],
   song: [8000, 0],
+  // Photos printed on paper, and their cut-outs laid beside them.
+  prints: [1500, 1500],
+  pieces: [1500, 300],
+  // Not a time: how many of so many photos are worth cutting out, in thousandths.
+  cuts: [500, 250],
 }
 const OTHER: Line = [2000, 50]
 const KEEP = 60
