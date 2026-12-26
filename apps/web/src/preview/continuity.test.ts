@@ -21,8 +21,7 @@ const fake = vi.hoisted(() => ({
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
   lag: 0,
-  sound: undefined as
-    { urlOf(id: string): string | undefined; coming(id: string): boolean } | undefined,
+  sound: undefined as { urlOf(id: string): string | undefined } | undefined,
 }))
 vi.mock('./gl/compositor.ts', async (orig) => ({
   ...(await orig<typeof import('./gl/compositor.ts')>()),
@@ -118,6 +117,7 @@ function harness() {
   })
   const engine = createPreviewEngine(canvas as unknown as HTMLCanvasElement, {
     mediaUrl: (id, version) => (version === 'original' ? `${id}/original` : id),
+    soundUrl: (id) => `${id}/{n}`,
     photoUrl: (id, side) => `${id}@${side}`,
     posterUrl: (id) => 'poster/' + id,
     assUrl: () => '',
@@ -188,18 +188,21 @@ it('shows a fresh video poster but waits for moving pictures before starting mus
   }
 })
 
-it('never loads the original of a song whose light version is on its way', () => {
+it('plays a song in pieces while it has no light version, never the original of a long one', () => {
   const { engine } = harness()
   try {
     const p = project([mainTrack([video()])])
-    const song = (proxy: Asset['proxy']) => {
-      engine.setProject(p, { a1: asset(), s: asset({ id: 's', kind: 'audio', proxy }) })
-      return [fake.sound!.urlOf('s'), fake.sound!.coming('s')]
+    const song = (proxy: Asset['proxy'], duration = 200_000_000) => {
+      engine.setProject(p, { a1: asset(), s: asset({ id: 's', kind: 'audio', proxy, duration }) })
+      return fake.sound!.urlOf('s')
     }
-    expect(song('pending')).toEqual([undefined, true])
-    expect(song('ready')).toEqual(['s', false])
+    expect(song('pending')).toBe('s/{n}')
+    expect(song('processing')).toBe('s/{n}')
+    expect(song('ready')).toBe('s')
     // It could not be made.
-    expect(song('not-needed')).toEqual(['s/original', false])
+    expect(song('not-needed')).toBe('s/{n}')
+    // As small as its light version would be.
+    expect(song('not-needed', 2_000_000)).toBe('s/original')
   } finally {
     engine.destroy()
   }

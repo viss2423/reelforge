@@ -43,6 +43,7 @@ addEventListener('unhandledrejection', (e) => log(String(e.reason)))
 function createEngine(): PreviewEngine {
   const e = createPreviewEngine(canvas, {
     mediaUrl: (assetId) => urls[assetId] ?? '',
+    soundUrl: (assetId) => urls[assetId] ?? '',
     assUrl: () => '',
     packFileUrl: (p) => `/packs/${p}`,
     fonts,

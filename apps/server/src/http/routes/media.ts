@@ -10,6 +10,7 @@ import { cutsAnything } from '../../ai/matte/models.ts'
 import { findDuplicate } from '../../media/fingerprint.ts'
 import { piecesOf, sheets } from '../../media/paper/index.ts'
 import { PHOTO_SIDES, photoFile } from '../../media/photo.ts'
+import { soundPiece } from '../../media/soundPiece.ts'
 import { assetDir, assetFile, type AssetVariant } from '../../paths.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -17,6 +18,8 @@ import { sendFile } from '../send.ts'
 
 const IdParams = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) })
 const ChunkParams = IdParams.extend({ index: z.coerce.number().int().nonnegative() })
+/** Up to six hours. */
+const PieceParams = IdParams.extend({ index: z.coerce.number().int().min(0).max(2160) })
 const UploadPlace = z.object({
   projectId: z.string().min(1).max(64),
   slot: z.number().int().min(0).max(1000),
@@ -244,6 +247,14 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     }
   app.get('/api/assets/:id/original', stream('original'))
   app.get('/api/assets/:id/proxy', stream('proxy'))
+  // Ten seconds of a sound that has no light version yet.
+  app.get('/api/assets/:id/sound/:index', async (req, reply) => {
+    const { id, index } = parse(PieceParams, req.params)
+    const asset = getAsset(id)
+    if (asset.kind !== 'audio') throw notFound('sound')
+    const file = await soundPiece({ paths, ffmpeg: deps.tools.ffmpeg }, asset, index)
+    return sendFile(req, reply, file, { cache: 'immutable', type: 'audio/mp4' })
+  })
   // A photo in its true colours, no larger than the preview needs it.
   app.get('/api/assets/:id/photo', async (req, reply) => {
     const asset = getAsset(parse(IdParams, req.params).id)

@@ -13,6 +13,7 @@
  * runner (software GL) the busy loop would otherwise hog the main thread and delay input.
  */
 import {
+  AUDIO_PROXY_MIN,
   BACKGROUND_BLUR_SIGMA,
   buildAss,
   letterboxBar,
@@ -276,10 +277,6 @@ class Engine implements PreviewEngine {
       this.#audio = new AudioEngine({
         files: this.#files,
         urlOf: (id) => this.#assetUrl(id),
-        coming: (id) => {
-          const a = this.#assets[id]
-          return !!a && a.kind === 'audio' && proxyPending(a)
-        },
         cacheBytes: budget.audioBytes,
       })
       this.#audio.onUnlock = () => {
@@ -356,12 +353,16 @@ class Engine implements PreviewEngine {
   #assetUrl(assetId: string): string | undefined {
     const a = this.#assets[assetId]
     if (!a) return undefined
+    if (a.kind === 'audio') {
+      const pieces = this.#opts.soundUrl(a.id)
+      // Its light version came while it was playing: it goes on as it is.
+      if (this.#audio?.holds(pieces)) return pieces
+      // Never the original of a long sound: a phone would have to decode all of it.
+      if (proxyPending(a) || (a.proxy !== 'ready' && (a.duration ?? 0) > AUDIO_PROXY_MIN))
+        return pieces
+    }
     if (proxyPending(a)) return undefined
-    const original = this.#opts.mediaUrl(a.id, 'original')
-    if (a.proxy !== 'ready') return original
-    // The light version of a song came while the song was playing: it goes on as it is.
-    if (a.kind === 'audio' && this.#audio?.holds(original)) return original
-    return this.#opts.mediaUrl(a.id, 'proxy')
+    return this.#opts.mediaUrl(a.id, a.proxy === 'ready' ? 'proxy' : 'original')
   }
 
   /**

@@ -61,8 +61,6 @@ export interface AudioEngineOptions {
   files: MediaFiles
   /** Proxy/original URL for an asset id. */
   urlOf(assetId: string): string | undefined
-  /** There is no URL yet, but there will be: playback waits for it. */
-  coming?(assetId: string): boolean
   /** Decoded-audio cache budget in bytes. */
   cacheBytes: number
 }
@@ -340,7 +338,7 @@ export class AudioEngine {
   /** Which decoded piece a voice needs at t (its start, when t is before it). */
   #pieceAt(v: Voice, t: number): { url: string; seg: number } | 'probing' | undefined {
     const url = this.#opts.urlOf(v.assetId)
-    if (!url) return this.#opts.coming?.(v.assetId) ? 'probing' : undefined
+    if (!url) return undefined
     const seg = this.#segments.segmentLength(url)
     if (seg === undefined) return this.#segments.failed(url) ? undefined : 'probing'
     const local = Math.max(t, v.start) - v.start
