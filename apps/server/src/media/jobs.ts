@@ -23,6 +23,7 @@ import {
   writeMediaInfo,
   type MediaInfo,
 } from './probe.ts'
+import { dropPieces } from './soundPiece.ts'
 import { makeThumbnails } from './thumbnails.ts'
 import { makeWaveform } from './waveform.ts'
 
@@ -128,6 +129,7 @@ const songProxy = async (ctx: JobContext, asset: Asset): Promise<{ audio: true }
       signal: ctx.signal,
     })
     update(ctx, asset.id, { proxy: 'ready' })
+    await dropPieces(ctx.paths, asset.id)
     return { audio: true }
   } catch (err) {
     if (ctx.signal.aborted) throw err
