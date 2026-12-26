@@ -100,6 +100,39 @@ export const LIVING: ReadonlySet<string> = new Set([
   'bird',
 ])
 
+/** What one eats or drinks. */
+export const FOOD: ReadonlySet<string> = new Set([
+  'pizza',
+  'burger',
+  'pasta',
+  'sushi',
+  'soup',
+  'salad',
+  'meat',
+  'breakfast',
+  'fruit',
+  'dessert',
+  'cake',
+  'coffee',
+  'drinks',
+])
+/** Rooms, signs and things to read: what is around the subject of a reel, never the subject. */
+export const SETTINGS: ReadonlySet<string> = new Set([
+  'table',
+  'kitchen',
+  'neon',
+  'lights',
+  'street',
+  'building',
+  'shop',
+  'museum',
+  'market',
+  'home',
+  'stage',
+  'screen',
+  'document',
+])
+
 /** Bytes in `PictureRead.print`. */
 export const PRINT_SIZE = 128
 

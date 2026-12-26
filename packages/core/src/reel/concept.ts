@@ -14,7 +14,9 @@ import type { Adjustments, Asset, Us } from '../schema.ts'
 import {
   hueGap,
   likeness,
+  FOOD,
   LIVING,
+  SETTINGS,
   rhyme,
   signature,
   type PictureMood,
@@ -643,6 +645,29 @@ const nearness = (r: PictureRead, as: Presence | undefined): number =>
       (r.subjects.includes('selfie') ? 0.3 : 0)
 
 /**
+ * How much a picture is about what the whole set is about: in a set of dishes it is food seen from
+ * near. A room, a shop or a sign is where it was, and nothing to begin or end with.
+ */
+const aptIn = (reel: ReelRead): ((p: ReelPicture) => number) => {
+  const has = (p: ReelPicture, of: ReadonlySet<string>): boolean =>
+    p.read.subjects.slice(0, 2).some((s) => of.has(s))
+  const dishes = reel.pictures.filter((p) => has(p, FOOD)).length > reel.pictures.length / 2
+  return (p) => {
+    const near = p.read.shot === 'close' || p.read.shot === 'detail'
+    if (dishes)
+      return SETTINGS.has(p.read.subjects[0] ?? '')
+        ? -0.6
+        : has(p, FOOD)
+          ? near
+            ? 0.45
+            : 0.3
+          : -0.4
+    if (has(p, LIVING)) return 0
+    return p.read.subjects.slice(0, 2).some((s) => SETTINGS.has(s) || s === 'tower') ? -0.5 : 0
+  }
+}
+
+/**
  * By hand, where nothing is told in order: the first picture is the one to stop at, the last one the
  * best of the others and the held one the next. They only change places. A video stays where it is.
  */
@@ -677,9 +702,11 @@ const strongEnds = (
       if (worth(i) > worth(best) + (best === stay ? 0.08 : 0)) best = i
     return best
   }
+  const apt = aptIn(reel)
   /** Among good ones it is not always the same. */
   const best = (p: ReelPicture): number =>
     stopping(p.read, p.presence) +
+    apt(p) +
     ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? 0.16 : 0)
   /** By hand these two have all of the canvas: there as much of whoever it is should be on it. */
   const tall = (p: ReelPicture): number => 0.35 * (p.presence?.fits ?? 0.5)
@@ -715,9 +742,12 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const n = given.shots.length
   if (!take || given.id !== 'collage' || n < 6) return given
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const apt = aptIn(reel)
   const worth = (id: string): number => {
     const p = read.get(id)
-    return p && !p.moving ? stopping(p.read, p.presence) + 0.35 * (p.presence?.fits ?? 0.5) : -1
+    return p && !p.moving
+      ? stopping(p.read, p.presence) + apt(p) + 0.35 * (p.presence?.fits ?? 0.5)
+      : -1
   }
   const ids = given.shots.map((s) => s.assetId)
   const [first, last] = [ids[0]!, ids[n - 1]!]

@@ -48,6 +48,13 @@ describe('paper pieces', () => {
     expect(both.box).toEqual(alone.box)
   })
 
+  it('cuts nothing out where it cannot tell which of two parts is meant', () => {
+    const a = matte(false)
+    // Half the body's size: too much to drop, too little to be the same thing.
+    for (let y = 310; y < 395; y++) for (let x = 170; x < 295; x++) a[y * W + x] = 255
+    expect(cutPiece(rgb, a, W, H, 1)).toBeUndefined()
+  })
+
   it('has nothing to cut out of an empty matte, or one that is all subject', () => {
     expect(cutPiece(rgb, new Uint8Array(W * H), W, H, 1)).toBeUndefined()
     expect(cutPiece(rgb, new Uint8Array(W * H).fill(255), W, H, 1)).toBeUndefined()

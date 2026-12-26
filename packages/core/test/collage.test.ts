@@ -31,6 +31,8 @@ import {
 } from '../src/index.ts'
 import { asset } from './helpers.ts'
 
+import { oneThing } from '../src/reel/collage.ts'
+
 const SEC = 1_000_000
 const photo = (i: number, over: Partial<Asset> = {}): Asset =>
   asset({
@@ -297,6 +299,49 @@ describe('A longer one builds up to something', () => {
   })
 })
 
+describe('What is worth cutting out', () => {
+  const of = (subjects: string[], labels: string[]): Asset => {
+    const a = photo(1)
+    return {
+      ...a,
+      read: { ...a.read!, subjects },
+      subject: {
+        x: 0.3,
+        y: 0.2,
+        w: 0.4,
+        h: 0.5,
+        fx: 0.5,
+        fy: 0.4,
+        source: 'saliency',
+        faces: 0,
+        confidence: 1,
+        labels,
+      },
+    }
+  }
+  const cut = (width = 600): Asset => made('c', { as: 'cut', of: 'p1' }, width, width)
+
+  it.each([
+    [['cat'], ['cat']],
+    [['bed', 'home'], ['cat']],
+    [['bride'], ['person']],
+    [['dessert', 'breakfast'], ['2 carrots']],
+  ])('is one whole thing: %j, %j', (subjects, labels) => {
+    expect(oneThing(of(subjects, labels), cut())).toBe(true)
+    expect(oneThing(of(subjects, labels), cut(300))).toBe(false)
+  })
+
+  it.each([
+    ['a sign', ['neon', 'lights'], ['2 people']],
+    ['a shop', ['shop', 'building'], []],
+    ['what stands on a beach', ['beach'], ['2 umbrellas']],
+    ['a table full of things', ['pasta', 'table'], ['4 wine glasss', '2 sandwichs', 'cup']],
+    ['one of many', ['dog'], ['3 dogs']],
+  ])('is not %s', (_, subjects, labels) => {
+    expect(oneThing(of(subjects, labels), cut())).toBe(false)
+  })
+})
+
 describe('What it shows first and last', () => {
   const near = { x: 0.1, y: 0.05, w: 0.6, h: 0.85 }
   const far = { x: 0.3, y: 0.4, w: 0.2, h: 0.2 }
@@ -349,6 +394,28 @@ describe('What it shows first and last', () => {
     for (const k of ['ends', 'middle'] as const)
       expect(new Set(takes.map((x) => x[k])).size).toBe(takes.length)
     expect(new Set(takes.slice(0, 3).map((x) => x.places)).size).toBe(3)
+  })
+
+  it('is what the set is about: of dishes a dish, never the room', () => {
+    // The hall is the sharpest and most colourful of all.
+    const { shots, concept } = whole((i) => {
+      const read = photo(i).read!
+      return i === 4 || i === 8
+        ? {
+            read: {
+              ...read,
+              print: print(i),
+              subjects: ['table', 'neon'],
+              shot: 'wide',
+              quality: 0.75,
+              colour: 1,
+            },
+          }
+        : { read: { ...read, print: print(i), subjects: ['pizza'], shot: 'close' } }
+    })
+    const ids = shots.map((e) => (e.clip as MediaClip).assetId)
+    const held = concept.shots.findIndex((s) => s.part === 'peak')
+    for (const id of [ids[0], ids[held], ids.at(-1)]) expect(['p4', 'p8']).not.toContain(id)
   })
 
   it('has no group where there are too few good cut-outs', () => {

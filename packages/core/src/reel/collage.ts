@@ -24,7 +24,7 @@ import {
   type PaperPieces,
   type PaperSheet,
 } from './paper.ts'
-import { hueGap, hueOf, signature } from './read.ts'
+import { FOOD, hueGap, hueOf, LIVING, SETTINGS, signature } from './read.ts'
 import { filling, FULL, type Shot, type Stage } from './signatures.ts'
 
 /** Where a piece lies: its middle, its width and how far it is turned, in degrees. */
@@ -185,6 +185,30 @@ const orders = <T>(all: readonly T[]): T[][] =>
     ? [[...all]]
     : all.flatMap((x, i) => orders(all.filter((_, k) => k !== i)).map((o) => [x, ...o]))
 
+/** Smaller than this a cut-out would be blown up to be seen. */
+const CUT_LEAST = 360
+const COUNTED = /^(\d+) (.*)$/
+const ALIVE = /^(person|people|cat|dog|bird|horse)s?$/
+
+/**
+ * Whether a cut-out is one whole thing that the photo is of: somebody, an animal, a dish. A sign, what
+ * stood around, or a table full of things is not; then the print is laid down as it is.
+ */
+export const oneThing = (of: Asset | undefined, cut: Asset): boolean => {
+  if (Math.max(cut.width ?? 0, cut.height ?? 0) < CUT_LEAST) return false
+  const subjects = of?.read?.subjects.slice(0, 2) ?? []
+  const labels = (of?.subject?.labels ?? []).map((l) => {
+    const [, n, what] = COUNTED.exec(l) ?? [undefined, '1', l]
+    return { n: Number(n), what: what! }
+  })
+  // What the photo has been read as; nothing is known of one that has not been.
+  if (!subjects.length && !labels.length) return true
+  if (labels.length > 2 || labels.some((l) => l.n > 2)) return false
+  const alive = subjects.some((s) => LIVING.has(s))
+  if (!alive && subjects.some((s) => s !== 'home' && SETTINGS.has(s))) return false
+  return alive || subjects.some((s) => FOOD.has(s)) || labels.some((l) => ALIVE.test(l.what))
+}
+
 /** A group is at least these, and the one of the shot. */
 const GROUP = 3
 
@@ -192,8 +216,16 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const { shots } = st
   const { assets } = st.run
   const papers = papersOf(assets)
-  const own = (s: Shot): PaperPieces | undefined =>
-    s.moving ? undefined : papers.get(s.clip.assetId)
+  const pieces = new Map<string, PaperPieces | undefined>()
+  const own = (s: Shot): PaperPieces | undefined => {
+    if (s.moving) return undefined
+    const id = s.clip.assetId
+    if (!pieces.has(id)) {
+      const p = papers.get(id)
+      pieces.set(id, p?.cut && !oneThing(assets[id], p.cut) ? { ...p, cut: undefined } : p)
+    }
+    return pieces.get(id)
+  }
   const photos = shots.filter((s) => !s.moving)
   const { on: sheets, card } = papersFor(st, sheetsOf(assets), seed)
   if (!sheets.length || photos.length < 3 || !photos.every((s) => own(s)?.torn)) return
