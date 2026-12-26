@@ -10,8 +10,10 @@
  *   3. the new one is told to `go`: it opens the library and listens.
  *
  * A version that does not get as far as `ready` is dropped and the old one, still answering,
- * stays. Whatever else happens is left to the launcher as before: the keeper ends with the
- * server's exit code (75: start again at once, another one: after 3 s, 0: do not).
+ * stays. After a crash the server is started again from here too: the launcher runs below normal
+ * priority, and on a computer with every core busy what it starts did not get as far as raising
+ * its own within minutes. What only a new start can do is left to it: the keeper then ends with
+ * the exit code it understands (75: start again at once, another one: after 3 s, 0: do not).
  *
  * Only Node's own modules here: the release this came from may be deleted after some updates.
  */
@@ -25,6 +27,8 @@ const RESTART = 75
 /** A new version that takes longer to load than this will not come. */
 const READY_MS = Number(process.env.REELFORGE_READY_MS) || 10 * 60_000
 const LEFT_MS = 15_000
+/** As long as the launcher waits after a crash: the updater puts the database back meanwhile. */
+const AGAIN_MS = 3_000
 /** The launcher puts a log of this size aside, which it can only do between two starts. */
 const LOG_BYTES = 10 * 1024 * 1024
 
@@ -68,6 +72,7 @@ const needsLauncher = (release: string): boolean => {
 let current: ChildProcess
 let next: ChildProcess | undefined
 let ready = false
+let stopping = false
 
 /** The library is closed: the next version may open it. */
 const switchOver = (): void => {
@@ -95,8 +100,26 @@ const keep = (child: ChildProcess): void => {
     // (Died while the next one was ready.)
     if (next && ready) return switchOver()
     next?.kill()
-    process.exit(code ?? (signal ? 1 : 0))
+    next = undefined
+    const ended = code ?? (signal ? 1 : 0)
+    if (ended === 0 || ended === RESTART || stopping) process.exit(ended)
+    say(`the server ended with ${ended}, starting it again`)
+    setTimeout(again, AGAIN_MS, ended)
   })
+}
+
+/** After a crash, or when the updater ended a version that did not answer. */
+const again = (ended: number): void => {
+  let release: string
+  try {
+    release = releaseNow()
+  } catch {
+    process.exit(ended)
+  }
+  if (stopping || needsLauncher(release)) process.exit(ended)
+  const child = start(release)
+  keep(child)
+  tell(child, 'go')
 }
 
 const replace = (): void => {
@@ -136,6 +159,8 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const)
     next?.kill()
     next = undefined
     ready = false
+    stopping = true
+    if (!current.connected) process.exit(0)
     tell(current, 'stop')
   })
 

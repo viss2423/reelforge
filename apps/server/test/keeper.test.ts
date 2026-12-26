@@ -10,10 +10,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { tempDir } from './helpers.ts'
 
 const SRC = path.join(import.meta.dirname, '..', 'src')
-/** Answers with its name and "holds the library" as a file, which two may never do at once. */
+/** Answers with its name and "holds the library", which two may never do at once. */
 const MAIN = `
   import { createServer } from 'node:http'
-  import { closeSync, existsSync, openSync, rmSync, writeFileSync } from 'node:fs'
+  import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
   import path from 'node:path'
   import { keptServer } from './kept.ts'
   const NAME = '%NAME%', FAIL = '%FAIL%'
@@ -24,6 +24,7 @@ const MAIN = `
   const server = createServer((req, res) => {
     if (req.url === '/restart') kept.say('restart')
     if (req.url === '/crash') process.exit(3)
+    if (req.url === '/end') end(0)
     res.setHeader('connection', 'close')
     res.end(JSON.stringify({ name: NAME, pid: process.pid, stayed }))
   })
@@ -39,7 +40,12 @@ const MAIN = `
   kept?.onAlone(() => process.exit(1))
   const go = new Promise((r) => kept?.on('go', r))
   if (kept) { kept.say('ready'); await go }
-  closeSync(openSync(library, 'wx'))
+  if (existsSync(library)) {
+    let there = true
+    try { process.kill(Number(readFileSync(library, 'utf8')), 0) } catch { there = false }
+    if (there) throw new Error('two in the library')
+  }
+  writeFileSync(library, String(process.pid))
   server.listen(Number(process.env.TEST_PORT ?? 0), () => writeFileSync(path.join(dir, 'port'), String(server.address().port)))
 `
 
@@ -123,8 +129,7 @@ it('the next version takes over, and only then does the old one stop answering',
   await install(await release('two'))
   await ask('restart')
   const two = await answered('two')
-  // Never both in the library (the second would have stopped at the file of the first).
-  expect(out).not.toContain('EEXIST')
+  expect(out).not.toContain('two in the library')
   expect(keeper!.exitCode).toBeNull()
 
   // And again: the keeper goes on from there.
@@ -174,20 +179,26 @@ it('leaves to the launcher what only a new start can do', async () => {
   expect(await ended).toBe(75)
 }, 90_000)
 
-it('ends with the server, and the server with it', async () => {
+it('starts the installed version again after a crash, and ends together with the server', async () => {
   const one = await release('one')
   await install(one)
   launch(one)
-  await answered('one')
+  const before = await answered('one')
+  // (The updater goes back like this: the link first, then it ends what does not answer.)
+  const two = await release('two')
+  await install(two)
   await ask('crash')
-  expect(await ended).toBe(3)
-  await rm(path.join(data, 'library'))
+  const after = await answered('two')
+  expect(after.pid).not.toBe(before.pid)
+  expect(keeper!.exitCode).toBeNull()
 
-  launch(one)
-  await answered('one')
   keeper!.kill('SIGKILL')
   await until(async () => (await ask()) === undefined, 10_000)
-  await rm(path.join(data, 'library'))
+
+  launch(two)
+  await answered('two')
+  await ask('end')
+  expect(await ended).toBe(0)
 }, 60_000)
 
 it('anywhere else the server runs by itself', async () => {
