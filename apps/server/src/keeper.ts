@@ -33,7 +33,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  rmdirSync,
+  unlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -65,7 +65,7 @@ const library = path.join(data, 'reelforge.sqlite')
 const copy = path.join(data, 'backups', 'before-migration.sqlite')
 const stateFile = path.join(data, 'releases', 'keeper.json')
 
-const releaseNow = (): string => realpathSync(app)
+const releaseNow = (): string => realpathSync.native(app)
 const say = (msg: string): void =>
   console.log(JSON.stringify({ level: 30, time: Date.now(), name: 'keeper', msg }))
 
@@ -218,7 +218,7 @@ const goBack = (to: string): void => {
       }
       if (!existsSync(app) || releaseNow() !== to) {
         // (The link only, never the release behind it; which may be gone.)
-        if (lstatSync(app, { throwIfNoEntry: false })) rmdirSync(app)
+        if (lstatSync(app, { throwIfNoEntry: false })) unlinkSync(app)
         symlinkSync(to, app, 'junction')
       }
       break

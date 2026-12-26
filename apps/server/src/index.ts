@@ -22,8 +22,8 @@ try {
 const installed = (data: string | undefined): boolean => {
   if (!data) return false
   try {
-    const release = realpathSync(path.join(data, 'app'))
-    return release === realpathSync(path.join(import.meta.dirname, '..', '..', '..'))
+    const release = realpathSync.native(path.join(data, 'app'))
+    return release === realpathSync.native(path.join(import.meta.dirname, '..', '..', '..'))
   } catch {
     return false
   }
