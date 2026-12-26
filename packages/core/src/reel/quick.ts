@@ -906,12 +906,13 @@ const sweepAway = (
     })
   // Until then it lies out of sight below its own print.
   const c = s.clip
+  c.fit = 'cover'
   c.crop = { left: 0, right: 0, top: 0, bottom: 0 }
   c.transform.rotation.value = 0
   c.backdrop = ground
-  const [below, at] = [placed(r), go - start]
+  const at = go - start
   setPoses(c, [
-    { t: 0, pose: { x: below.x, y: below.y, s: (r.w * 0.86) / s.w } },
+    { t: 0, pose: filling(s, r, 0.86) },
     { t: at, pose: filling(s, FULL, 1.12), easing: 'hold' },
     { t: c.duration, pose: filling(s, FULL), easing: 'easeOut' },
   ])

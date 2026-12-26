@@ -14,6 +14,7 @@ import type { Adjustments, Asset, Us } from '../schema.ts'
 import {
   hueGap,
   likeness,
+  LIVING,
   rhyme,
   signature,
   type PictureMood,
@@ -260,22 +261,6 @@ const PEAK: Readonly<Record<PictureOccasion, number>> = {
   sport: 0.6,
   family: 0.7,
 }
-
-/** A face or a body can be held in one spot; a view or a plate has no such middle. */
-const LIVING: ReadonlySet<string> = new Set([
-  'person',
-  'people',
-  'friends',
-  'couple',
-  'child',
-  'baby',
-  'selfie',
-  'bride',
-  'dog',
-  'cat',
-  'horse',
-  'bird',
-])
 
 const deviation = (xs: readonly number[]): number => {
   const m = mean(xs)
@@ -623,7 +608,10 @@ const stopping = (r: PictureRead): number =>
   0.9 * Math.min(0.45, r.brightness) +
   0.3 * r.colour +
   0.15 * r.contrast +
-  (r.subject ? 0.2 : 0) -
+  (r.subject ? 0.2 : 0) +
+  // Somebody, and near enough to be seen.
+  (r.subjects.slice(0, 2).some((x) => LIVING.has(x)) ? 0.12 : 0) +
+  (r.shot === 'wide' ? 0 : 0.1) -
   (r.light === 'night' && r.brightness < 0.25 ? 0.15 : 0)
 
 /**

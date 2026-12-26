@@ -63,7 +63,6 @@ import {
   fitText,
   focusOfAsset,
   subjectRects,
-  subjectsShown,
   textBlock,
   type Rect,
 } from './textfit.ts'
@@ -119,6 +118,7 @@ import {
   type Signature,
   type SignatureRun,
 } from '../reel/signatures.ts'
+import { wordsOffFaces } from '../reel/faces.ts'
 import { papersOf } from '../reel/paper.ts'
 import { planQuick, type QuickPlan } from '../reel/quick.ts'
 import { Stage } from '../reel/stage.ts'
@@ -1017,28 +1017,6 @@ export function assembleAutoEdit(
     })
   }
 
-  /** Where the pictures have come to stand decides where our own words can. */
-  function offTheHeads(): void {
-    const spans = textSpans(p)
-    for (const { clip } of spans) {
-      if (clip.origin?.run !== run || (title?.set && title.id === clip.id)) continue
-      const [from, to] = [clip.start, clip.start + clip.duration]
-      // Words that are set as one stay together.
-      if (spans.some((s) => s.clip !== clip && s.start < to && s.end > from)) continue
-      const [x, y] = [clip.transform.x.value, clip.transform.y.value]
-      if (clip.transform.y.keyframes.length || clip.behindSubject) continue
-      const avoid = subjectsShown(p, assets, from, to, creative?.focus)
-      if (!avoid.length) continue
-      const covers = (at: number): number => {
-        const box = textRect(clip.text, clip.style, x, at)
-        return avoid.reduce((n, r) => n + overlapArea(box, r), 0) / avoid.length
-      }
-      const b = textBlock(clip.text, clip.style)
-      const at = chooseTextY(b.width, b.height, avoid, y, captionBand, x, areasIn(own, from, to))
-      if (covers(at) < covers(y) * 0.7) clip.transform.y.value = Math.round(at)
-    }
-  }
-
   let formedBy: ReadonlySet<string> | undefined
   if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
   else if (!speech && grid && style && rng) {
@@ -1084,7 +1062,16 @@ export function assembleAutoEdit(
     })
     if (creative.wrapOpening) endAsItBegins(p, assets)
   }
-  if (creative && grid) offTheHeads()
+  if (creative && grid) {
+    const lost = wordsOffFaces(p, assets, {
+      run,
+      ...(title ? { title } : {}),
+      ...(creative.focus ? { focus: creative.focus } : {}),
+      captions: captionBand,
+      own: (from, to) => areasIn(own, from, to),
+    })
+    if (title && lost.has(title.id)) hookText = false
+  }
   // A look that differs from this one later is the creator's.
   for (const { clip } of textSpans(p))
     if (clip.origin && clip.origin.by !== 'template' && !(title?.set && title.id === clip.id))

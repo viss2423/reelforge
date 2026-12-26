@@ -84,6 +84,22 @@ export const PictureRead = z.object({
 })
 export type PictureRead = z.infer<typeof PictureRead>
 
+/** A face or a body can be held in one spot; a view or a plate has no such middle. */
+export const LIVING: ReadonlySet<string> = new Set([
+  'person',
+  'people',
+  'friends',
+  'couple',
+  'child',
+  'baby',
+  'selfie',
+  'bride',
+  'dog',
+  'cat',
+  'horse',
+  'bird',
+])
+
 /** Bytes in `PictureRead.print`. */
 export const PRINT_SIZE = 128
 
