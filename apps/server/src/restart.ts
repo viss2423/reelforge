@@ -19,6 +19,8 @@ export interface RestartOptions {
   /** Work that takes longer is interrupted; it goes on after the restart. */
   patienceMs?: number
   checkMs?: number
+  /** This version was brought back: the one meant to replace it did not come up. */
+  stayed?: boolean
 }
 
 export class Restart {
@@ -28,6 +30,7 @@ export class Restart {
 
   constructor(o: RestartOptions) {
     this.#o = o
+    if (o.stayed) this.#state = 'failed'
     o.kept?.on('leave', () => this.#leave())
     o.kept?.on('stay', () => {
       this.#state = 'failed'
@@ -52,6 +55,7 @@ export class Restart {
     this.#state = 'waiting'
     const until = Date.now() + (this.#ifIdle ? (this.#o.patienceMs ?? 15 * 60_000) : 0)
     const look = (): void => {
+      if (this.#state !== 'waiting') return
       if (this.#o.busy() && Date.now() < until) setTimeout(look, this.#o.checkMs ?? 250)
       else this.#o.leave()
     }

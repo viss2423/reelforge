@@ -7,25 +7,49 @@
  *   1. the version `<data>/app` leads to by now is started next to the old one. It loads and
  *      probes, but leaves the library alone, and says `ready`;
  *   2. the old one is told to `leave`: it finishes, closes the library and says `left`;
- *   3. the new one is told to `go`: it opens the library and listens.
+ *   3. the new one is told to `go`: it opens the library, listens and says `up`.
  *
- * A version that does not get as far as `ready` is dropped and the old one, still answering,
- * stays. After a crash the server is started again from here too: the launcher runs below normal
- * priority, and on a computer with every core busy what it starts did not get as far as raising
- * its own within minutes. What only a new start can do is left to it: the keeper then ends with
- * the exit code it understands (75: start again at once, another one: after 3 s, 0: do not).
+ * Nobody has to be there when that fails:
+ * - A version that does not get as far as `ready` is dropped; the old one never stopped.
+ * - One that does not get `up` is ended. The library is put back if it was migrated (nobody was
+ *   answered since), `<data>/app` leads to the old version again and that is started.
+ * - `releases/swap.json` says what was under way, for a computer that was switched off meanwhile.
+ * - After a crash the server is started again from here: the launcher runs below normal priority,
+ *   and on a computer with every core busy what it starts did not get as far as raising its own
+ *   within minutes.
+ *
+ * What only a new start can do is left to the launcher: the keeper then ends with the exit code it
+ * understands (75: start again at once, another one: after 3 s, 0: do not).
  *
  * Only Node's own modules here: the release this came from may be deleted after some updates.
  */
 import { fork, type ChildProcess } from 'node:child_process'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import type { FromKeeper, ToKeeper } from './kept.ts'
+import { waitForLock } from './lock.ts'
 
 /** Same as RESTART_EXIT_CODE (http/routes/admin.ts, not loaded here). */
 const RESTART = 75
 /** A new version that takes longer to load than this will not come. */
 const READY_MS = Number(process.env.REELFORGE_READY_MS) || 10 * 60_000
+/**
+ * From `go` to `up` takes a second or two, and as long as a migration needs. Shorter than the
+ * updater waits (300 s), so that only one of the two puts things back.
+ */
+const UP_MS = Math.min(READY_MS, 2 * 60_000)
 const LEFT_MS = 15_000
 /** As long as the launcher waits after a crash: the updater puts the database back meanwhile. */
 const AGAIN_MS = 3_000
@@ -33,24 +57,58 @@ const AGAIN_MS = 3_000
 const LOG_BYTES = 10 * 1024 * 1024
 
 const data = process.env.REELFORGE_DATA!
-const releaseNow = (): string => realpathSync(path.join(data, 'app'))
+const app = path.join(data, 'app')
+const library = path.join(data, 'reelforge.sqlite')
+/** Made by a version that is about to migrate (db/store.ts). */
+const copy = path.join(data, 'backups', 'before-migration.sqlite')
+const swapFile = path.join(data, 'releases', 'swap.json')
+
+const releaseNow = (): string => realpathSync(app)
 const say = (msg: string): void =>
   console.log(JSON.stringify({ level: 30, time: Date.now(), name: 'keeper', msg }))
 
-const start = (release: string): ChildProcess => {
+/** Under way: `to` takes over from `from`. `back`: it did not come up, `from` is put back. */
+interface Swap {
+  from: string
+  to: string
+  back?: boolean
+}
+const readSwap = (): Swap | undefined => {
+  try {
+    return JSON.parse(readFileSync(swapFile, 'utf8')) as Swap
+  } catch {
+    return undefined
+  }
+}
+const writeSwap = (swap: Swap): void => {
+  mkdirSync(path.dirname(swapFile), { recursive: true })
+  writeFileSync(`${swapFile}.tmp`, JSON.stringify(swap))
+  renameSync(`${swapFile}.tmp`, swapFile)
+}
+const endSwap = (): void => rmSync(swapFile, { force: true })
+
+interface Server {
+  child: ChildProcess
+  release: string
+}
+/** `stayed`: it runs because the version meant to replace it failed (for the updater). */
+const start = (release: string, stayed = false): Server => {
   const server = path.join(release, 'apps', 'server')
-  return fork(path.join(server, 'src', 'index.ts'), [], {
+  // So that the release this came from can be removed.
+  process.chdir(release)
+  const child = fork(path.join(server, 'src', 'index.ts'), [], {
     cwd: server,
-    env: { ...process.env, REELFORGE_KEPT: '1' },
+    env: { ...process.env, REELFORGE_KEPT: '1', ...(stayed ? { REELFORGE_STAYED: '1' } : {}) },
     stdio: 'inherit',
   })
+  return { child, release }
 }
-const tell = (child: ChildProcess | undefined, message: FromKeeper): void => {
-  if (child?.connected) child.send(message, () => undefined)
+const tell = (server: Server | undefined, message: FromKeeper): void => {
+  if (server?.child.connected) server.child.send(message, () => undefined)
 }
 
 const own = (release: string): string =>
-  ['index.ts', 'keeper.ts']
+  ['index.ts', 'keeper.ts', 'lock.ts']
     .map((f) => readFileSync(path.join(release, 'apps', 'server', 'src', f), 'utf8'))
     .join('\n')
 const mine = own(path.join(import.meta.dirname, '..', '..', '..'))
@@ -69,9 +127,14 @@ const needsLauncher = (release: string): boolean => {
   }
 }
 
-let current: ChildProcess
-let next: ChildProcess | undefined
+let current: Server | undefined
+let next: Server | undefined
+/** `next` is loaded. */
 let ready = false
+/** The version to go back to, until the current one is `up`. */
+let former: string | undefined
+let late: NodeJS.Timeout | undefined
+let toLauncher = false
 let stopping = false
 
 /** The library is closed: the next version may open it. */
@@ -79,33 +142,48 @@ const switchOver = (): void => {
   const taking = next!
   next = undefined
   ready = false
-  keep(taking)
-  tell(taking, 'go')
+  rmSync(copy, { force: true })
+  writeSwap({ from: current!.release, to: taking.release })
+  run(taking, current!.release, UP_MS)
   say('the new version takes over')
 }
 
-const keep = (child: ChildProcess): void => {
-  current = child
+/** `from`: where to go back to when it is not up within `ms`. */
+const run = (server: Server, from?: string, ms = UP_MS): void => {
+  current = server
+  former = from
+  clearTimeout(late)
+  if (from) late = setTimeout(() => server.child.kill(), ms)
+  const { child } = server
   child.on('message', (message: ToKeeper) => {
-    if (child !== current) return
+    if (server !== current) return
     if (message === 'restart') replace()
-    else if (message === 'left' && next && ready) {
+    else if (message === 'up' && former) {
+      clearTimeout(late)
+      former = undefined
+      endSwap()
+    } else if (message === 'left' && next && ready) {
       switchOver()
       // It has nothing left to do but end.
       setTimeout(() => child.kill(), LEFT_MS).unref()
     }
   })
   child.once('exit', (code, signal) => {
-    if (child !== current) return
+    if (server !== current) return
+    clearTimeout(late)
     // (Died while the next one was ready.)
     if (next && ready) return switchOver()
-    next?.kill()
+    next?.child.kill()
     next = undefined
     const ended = code ?? (signal ? 1 : 0)
-    if (ended === 0 || ended === RESTART || stopping) process.exit(ended)
+    if (ended === 0 || stopping || toLauncher) process.exit(ended)
+    if (former) return goBack(former, server.release)
+    // It left for a version that has died since.
+    if (ended === RESTART) return goBack(server.release, releaseNow())
     say(`the server ended with ${ended}, starting it again`)
     setTimeout(again, AGAIN_MS, ended)
   })
+  tell(server, 'go')
 }
 
 /** After a crash, or when the updater ended a version that did not answer. */
@@ -117,37 +195,71 @@ const again = (ended: number): void => {
     process.exit(ended)
   }
   if (stopping || needsLauncher(release)) process.exit(ended)
-  const child = start(release)
-  keep(child)
-  tell(child, 'go')
+  run(start(release))
+}
+
+const pause = (ms: number): void =>
+  void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+/** Every step may be repeated: switched off in the middle, the next start begins anew. */
+const goBack = (to: string, failed: string): void => {
+  if (!existsSync(path.join(to, 'apps', 'server', 'src', 'index.ts'))) {
+    endSwap()
+    process.exit(1)
+  }
+  say('the new version did not come up; going back to the one before')
+  writeSwap({ from: to, to: failed, back: true })
+  for (let tries = 20; ; tries--)
+    try {
+      if (existsSync(copy)) {
+        copyFileSync(copy, `${library}.back`)
+        for (const f of ['-wal', '-shm']) rmSync(library + f, { force: true })
+        renameSync(`${library}.back`, library)
+        rmSync(copy)
+        say('the library is as it was before the new version')
+      }
+      if (!existsSync(app) || releaseNow() !== to) {
+        // (The link only, never the release behind it.)
+        if (existsSync(app)) rmdirSync(app)
+        symlinkSync(to, app, 'junction')
+      }
+      break
+    } catch (err) {
+      // A process that just ended may hold a file for a moment.
+      if (tries === 0) throw err
+      pause(250)
+    }
+  endSwap()
+  run(start(to, true))
 }
 
 const replace = (): void => {
-  if (next) return
+  if (next || toLauncher) return
   const release = releaseNow()
   if (needsLauncher(release)) {
     say('restarting through the launcher')
+    toLauncher = true
+    rmSync(copy, { force: true })
+    writeSwap({ from: current!.release, to: release })
     tell(current, 'leave')
     return
   }
-  // So that the release this came from can be removed.
-  process.chdir(release)
-  const child = start(release)
-  next = child
+  const server = start(release)
+  next = server
   const drop = (why: string): void => {
-    if (next !== child) return
+    if (next !== server) return
     next = undefined
     ready = false
     clearTimeout(timer)
-    child.kill()
+    server.child.kill()
     say(`the new version did not start (${why}); staying with the old one`)
     tell(current, 'stay')
   }
   const timer = setTimeout(() => drop('it took too long'), READY_MS)
-  child.once('error', (err) => drop(err.message))
-  child.once('exit', (code) => drop(`exit ${code}`))
-  child.on('message', (message: ToKeeper) => {
-    if (message !== 'ready' || next !== child) return
+  server.child.once('error', (err) => drop(err.message))
+  server.child.once('exit', (code) => drop(`exit ${code}`))
+  server.child.on('message', (message: ToKeeper) => {
+    if (message !== 'ready' || next !== server) return
     clearTimeout(timer)
     ready = true
     tell(current, 'leave')
@@ -156,14 +268,25 @@ const replace = (): void => {
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const)
   process.on(signal, () => {
-    next?.kill()
+    next?.child.kill()
     next = undefined
     ready = false
     stopping = true
-    if (!current.connected) process.exit(0)
+    if (!current?.child.connected) process.exit(0)
     tell(current, 'stop')
   })
 
-const first = start(releaseNow())
-keep(first)
-tell(first, 'go')
+// Started a second time, it waits: two servers would do the same work twice. Should the first one
+// end, this one is there.
+await waitForLock(path.join(data, 'keeper.lock'), Infinity, () =>
+  say('ReelForge is running already; waiting for it to end'),
+)
+const swap = readSwap()
+if (swap?.back) goBack(swap.from, swap.to)
+else {
+  const release = releaseNow()
+  // Interrupted, or handed to the launcher: the version before is still there to go back to.
+  const from = swap?.to === release && swap.from !== release ? swap.from : undefined
+  if (!from) endSwap()
+  run(start(release), from, READY_MS)
+}

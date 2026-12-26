@@ -6,7 +6,8 @@
  * than it saves. Documents (projects, assets, jobs) are stored as JSON with the columns we
  * filter/sort on denormalised next to them. All statements are prepared once.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import path from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
   projectDuration,
@@ -17,7 +18,7 @@ import {
   type Project,
 } from '@reelforge/core'
 import { RevisionConflictError, type Store } from '../contracts.ts'
-import { migrate } from './migrations.ts'
+import { migrate, MIGRATIONS, type Migration } from './migrations.ts'
 
 export interface DeviceRecord {
   id: string
@@ -110,6 +111,37 @@ export const readSetting = <T>(file: string, key: string): T | undefined => {
     }
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Before a new version changes the library, a copy of it as the last one left it: the way back
+ * when the new one does not come up (keeper.ts, update.ps1). Without anything to change, none.
+ */
+export const copyBeforeMigrating = (
+  file: string,
+  to: string,
+  migrations: readonly Migration[] = MIGRATIONS,
+): boolean => {
+  if (!existsSync(file)) return false
+  const db = new DatabaseSync(file)
+  try {
+    const known = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'migrations'").get()
+    if (!known) return false
+    const done = new Set(
+      db
+        .prepare('SELECT version FROM migrations')
+        .all()
+        .map((r) => Number(r.version)),
+    )
+    if (migrations.every((m) => done.has(m.version))) return false
+    mkdirSync(path.dirname(to), { recursive: true })
+    rmSync(`${to}.tmp`, { force: true })
+    db.prepare('VACUUM INTO ?').run(`${to}.tmp`)
+    renameSync(`${to}.tmp`, to)
+    return true
+  } finally {
+    db.close()
   }
 }
 

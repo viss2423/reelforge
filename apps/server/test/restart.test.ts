@@ -60,6 +60,14 @@ it('stays when the next version does not start, and can be asked again', () => {
   expect([t.leave.mock.calls.length, t.restart.state]).toEqual([0, 'failed'])
   t.restart.request(true)
   expect(t.said).toEqual(['restart', 'restart'])
+
+  // It died while this one waited for somebody's work.
+  t.work.busy = true
+  t.hear('leave')
+  t.hear('stay')
+  t.work.busy = false
+  vi.advanceTimersByTime(60_000)
+  expect(t.leave).not.toHaveBeenCalled()
 })
 
 it('without a keeper the launcher starts the next one', () => {

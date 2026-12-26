@@ -13,7 +13,7 @@ import { AuthService } from './auth/index.ts'
 import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
 import { type Config, dataPaths, ensureDataPaths, REPO_ROOT } from './config.ts'
 import type { DataPaths } from './contracts.ts'
-import { readSetting, SqliteStore } from './db/store.ts'
+import { copyBeforeMigrating, readSetting, SqliteStore } from './db/store.ts'
 import { buildApp } from './http/app.ts'
 import { busyOf } from './http/routes/admin.ts'
 import { EventBus } from './jobs/events.ts'
@@ -22,6 +22,7 @@ import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import { isPushService, PushService } from './push/service.ts'
 import { HOST_ORIGIN, ReelMaker, reelJob } from './reels/maker.ts'
+import { waitForLock } from './lock.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
@@ -63,6 +64,8 @@ const listen = async (app: FastifyInstance, port: number, host: string): Promise
   return (app.server.address() as AddressInfo).port
 }
 
+/** A server that is just ending closes the library within 10 s. */
+const LIBRARY_WAIT_MS = 20_000
 const ENCODER_CACHE_KEY = 'toolchain.encoders'
 /** The song library is filled once the app has settled, some songs at a time until it is full. */
 const STOCK_DELAY_MS = 60_000
@@ -107,6 +110,8 @@ export interface StartOptions {
   scheduleTrends?: boolean
   /** What a loopback `POST /api/admin/restart` asks for the next version (main.ts). */
   restart?: Pick<Restart, 'request' | 'state'>
+  /** How long to wait for another server to let go of the library. */
+  libraryWaitMs?: number
   /** From `prepareServer`; without it the start finds these things itself. */
   prepared?: Prepared
 }
@@ -182,6 +187,16 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
   }
 
   try {
+    // One server at a time: a second one would take the jobs of the first for interrupted ones.
+    const release = await waitForLock(
+      path.join(paths.root, 'library.lock'),
+      opts.libraryWaitMs ?? LIBRARY_WAIT_MS,
+      () => log.info('another ReelForge has this library open; waiting for it to end'),
+    )
+    if (!release) throw new Error('another ReelForge is running with this library')
+    cleanup.push(release)
+    if (copyBeforeMigrating(paths.db, path.join(paths.root, 'backups', 'before-migration.sqlite')))
+      log.info('library copied before its migration')
     const store = new SqliteStore(paths.db)
     cleanup.push(() => store.close())
 

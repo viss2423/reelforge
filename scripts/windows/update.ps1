@@ -27,8 +27,9 @@
       (apps/server/src/keeper.ts); one from before the keeper exits with 75 and the launcher
       starts the new release.
    8. Verify /api/health reports the new commit within 5 min of the last sign of progress, else
-      roll back: junction back, the commit added to bad.txt and, unless the old version never
-      stopped, the new one ended and the database restored when its schema changed.
+      roll back: junction back, the commit added to bad.txt and, unless the old version still
+      answers (or does again: the keeper brings it back within seconds, with the database), the
+      new one ended and the database restored when its schema changed.
    9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
       llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
   10. Log (logs\update.log, one JSON object per line), state (releases\state.json, shown in
@@ -440,7 +441,7 @@ try {
 
   $t0 = Get-Date
   $ok = $false
-  # The old version still answers because the new one could not start.
+  # The old version answers, still or again, because the new one could not start.
   $stayed = $false
   $lastSeen = $t0
   $deadline = $t0.AddSeconds($StartSeconds)
@@ -480,7 +481,7 @@ try {
     Add-Content -Path $BadFile -Value $short
     if ($previous) { Set-Junction $previous }
     if ($stayed) {
-      # It never stopped, and the new version never opened the database.
+      # It never stopped, or the keeper has brought it back, with the database as it was.
       Write-Log 'stayed' @{ sha = $current }
     } else {
       $schemaNow = if (Test-Path $Db) { Get-SchemaVersion $Db } else { '' }
@@ -488,6 +489,9 @@ try {
       if ($listener) { Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue }
       if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
         Start-Sleep -Seconds 2
+        # The new version's own copy has what was changed after the backup, while it loaded.
+        $copy = Join-Path $Backups 'before-migration.sqlite'
+        if ((Test-Path $copy) -and (Get-Item $copy).LastWriteTime -gt $t0) { $backup = $copy }
         Copy-Item -Force $backup $Db
         Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
         Write-Log 'db-restored' @{ from = $backup }

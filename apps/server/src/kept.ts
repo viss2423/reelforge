@@ -2,9 +2,9 @@
 
 /**
  * `ready`: loaded, may be told to go. `restart`: somebody asked for the installed version. `left`:
- * the library is closed.
+ * the library is closed. `up`: it answers.
  */
-export type ToKeeper = 'ready' | 'restart' | 'left'
+export type ToKeeper = 'ready' | 'restart' | 'left' | 'up'
 /**
  * `go`: open the library and listen. `leave`: the next version is ready, finish up. `stay`: it is
  * not coming. `stop`: end for good.

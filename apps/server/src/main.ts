@@ -79,6 +79,7 @@ const main = async (): Promise<void> => {
     busy: () => server?.busy() ?? false,
     // A planned restart (self-update): exit with 75 so the launcher relaunches at once.
     leave: () => shutdown('restart', RESTART_EXIT_CODE),
+    stayed: process.env.REELFORGE_STAYED === '1',
   })
   try {
     const go = new Promise<void>((resolve) => kept?.on('go', resolve))
@@ -90,6 +91,7 @@ const main = async (): Promise<void> => {
       await go
     }
     server = await startServer(config, { log, prepared, restart })
+    kept?.say('up')
   } catch (err) {
     log.error({ err }, 'ReelForge failed to start')
     process.exitCode = 1

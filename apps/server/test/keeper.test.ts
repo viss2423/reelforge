@@ -3,7 +3,17 @@
  * real files, with a small server in place of main.ts.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { appendFile, copyFile, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -13,22 +23,24 @@ const SRC = path.join(import.meta.dirname, '..', 'src')
 /** Answers with its name and "holds the library", which two may never do at once. */
 const MAIN = `
   import { createServer } from 'node:http'
-  import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+  import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
   import path from 'node:path'
   import { keptServer } from './kept.ts'
   const NAME = '%NAME%', FAIL = '%FAIL%'
   const kept = keptServer(), dir = process.env.REELFORGE_DATA
-  const library = path.join(dir, 'library')
+  const library = path.join(dir, 'library'), db = path.join(dir, 'reelforge.sqlite')
+  const copy = path.join(dir, 'backups', 'before-migration.sqlite')
   if (FAIL === 'load') throw new Error('broken release')
   if (FAIL === 'hang') await new Promise(() => setInterval(() => {}, 1000))
+  let stayed = process.env.REELFORGE_STAYED === '1'
   const server = createServer((req, res) => {
     if (req.url === '/restart') kept.say('restart')
     if (req.url === '/crash') process.exit(3)
     if (req.url === '/end') end(0)
+    if (req.url === '/write') writeFileSync(db, 'written by ' + NAME)
     res.setHeader('connection', 'close')
     res.end(JSON.stringify({ name: NAME, pid: process.pid, stayed }))
   })
-  let stayed = false
   const end = (code) => server.close(() => {
     rmSync(library)
     kept?.say('left'); kept?.release()
@@ -46,7 +58,18 @@ const MAIN = `
     if (there) throw new Error('two in the library')
   }
   writeFileSync(library, String(process.pid))
-  server.listen(Number(process.env.TEST_PORT ?? 0), () => writeFileSync(path.join(dir, 'port'), String(server.address().port)))
+  if (FAIL.startsWith('migrated')) {
+    mkdirSync(path.dirname(copy), { recursive: true })
+    copyFileSync(db, copy)
+    writeFileSync(db, 'migrated by ' + NAME)
+    if (FAIL === 'migrated, crash') process.exit(1)
+    await new Promise(() => setInterval(() => {}, 1000))
+  }
+  if (FAIL === 'go') process.exit(1)
+  server.listen(Number(0), () => {
+    writeFileSync(path.join(dir, 'port'), String(server.address().port))
+    kept?.say('up')
+  })
 `
 
 let data: string
@@ -59,7 +82,7 @@ const release = async (name: string, fail = ''): Promise<string> => {
   const root = path.join(data, name)
   const src = path.join(root, 'apps', 'server', 'src')
   await mkdir(src, { recursive: true })
-  for (const f of ['index.ts', 'keeper.ts', 'kept.ts'])
+  for (const f of ['index.ts', 'keeper.ts', 'kept.ts', 'lock.ts'])
     await copyFile(path.join(SRC, f), path.join(src, f))
   await writeFile(path.join(root, 'package.json'), '{"type":"module"}')
   await writeFile(
@@ -72,20 +95,23 @@ const install = async (root: string): Promise<void> => {
   await rm(path.join(data, 'app'), { force: true })
   await symlink(root, path.join(data, 'app'), 'junction')
 }
-const launch = (root: string, port = 0): void => {
+const launch = (root: string): void => {
   out = ''
-  keeper = spawn(process.execPath, [path.join('src', 'index.ts')], {
+  keeper = run(root)
+  ended = new Promise((r) => keeper!.once('exit', r))
+}
+const run = (root: string): ChildProcess => {
+  const child = spawn(process.execPath, [path.join('src', 'index.ts')], {
     cwd: path.join(root, 'apps', 'server'),
     env: {
       ...process.env,
       REELFORGE_DATA: data,
       REELFORGE_KEPT: '',
       REELFORGE_READY_MS: '4000',
-      TEST_PORT: String(port),
     },
   })
-  for (const s of [keeper.stdout, keeper.stderr]) s!.on('data', (d) => (out += String(d)))
-  ended = new Promise((r) => keeper!.once('exit', r))
+  for (const s of [child.stdout, child.stderr]) s!.on('data', (d) => (out += String(d)))
+  return child
 }
 interface Said {
   name: string
@@ -158,6 +184,70 @@ it.each(['load', 'hang'])(
   },
   90_000,
 )
+
+it.each(['go', 'migrated, crash', 'migrated, hangs'])(
+  'a version that fails after the old one left (%s) is undone, with the library',
+  async (fail) => {
+    const one = await release('one')
+    await install(one)
+    launch(one)
+    const before = await answered('one')
+    await install(await release('two', fail))
+    await ask('restart')
+    // Changed in the last moment before the switch.
+    await ask('write')
+    await until(async () => (await ask())?.stayed === true, 30_000)
+    expect(await ask()).toMatchObject({ name: 'one' })
+    expect((await ask())!.pid).not.toBe(before.pid)
+    expect(await readFile(path.join(data, 'reelforge.sqlite'), 'utf8')).toBe('written by one')
+    expect(await realpath(path.join(data, 'app'))).toBe(await realpath(one))
+    expect(existsSync(path.join(data, 'releases', 'swap.json'))).toBe(false)
+    expect(keeper!.exitCode).toBeNull()
+  },
+  90_000,
+)
+
+it.each([undefined, true])(
+  'switched off during the switch (going back: %s), the next start still finds a version that works',
+  async (back) => {
+    const one = await release('one')
+    const two = await release('two', 'go')
+    await install(two)
+    await mkdir(path.join(data, 'releases'))
+    await mkdir(path.join(data, 'backups'))
+    const [from, to] = [await realpath(one), await realpath(two)]
+    await writeFile(path.join(data, 'releases', 'swap.json'), JSON.stringify({ from, to, back }))
+    // Migrated already when the power went.
+    await writeFile(path.join(data, 'reelforge.sqlite'), 'migrated by two')
+    await writeFile(path.join(data, 'backups', 'before-migration.sqlite'), 'written by one')
+    launch(two)
+    await answered('one')
+    expect(await readFile(path.join(data, 'reelforge.sqlite'), 'utf8')).toBe('written by one')
+    expect(await realpath(path.join(data, 'app'))).toBe(from)
+  },
+  60_000,
+)
+
+it('started a second time it waits, and takes over when the first one ends', async () => {
+  const one = await release('one')
+  await install(one)
+  launch(one)
+  const first = await answered('one')
+  const second = run(one)
+  try {
+    await until(async () => out.includes('running already'), 20_000)
+    await delay(500)
+    expect((await ask())!.pid).toBe(first.pid)
+    keeper!.kill('SIGKILL')
+    await until(async () => ((await ask())?.pid ?? first.pid) !== first.pid, 20_000)
+    expect(out).not.toContain('two in the library')
+  } finally {
+    second.kill('SIGKILL')
+    await new Promise((r) =>
+      (second.exitCode ?? second.signalCode) ? r(0) : second.once('exit', r),
+    )
+  }
+}, 60_000)
 
 it('leaves to the launcher what only a new start can do', async () => {
   const one = await release('one')

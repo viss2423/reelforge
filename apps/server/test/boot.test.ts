@@ -2,6 +2,7 @@ import https from 'node:https'
 import http from 'node:http'
 import http2 from 'node:http2'
 import os from 'node:os'
+import type { Job } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import { Uploads } from '../src/media/uploads.ts'
@@ -53,6 +54,17 @@ describe.skipIf(!tools)('boot smoke test', () => {
   afterAll(async () => {
     await server?.close()
     await cleanup?.()
+  })
+
+  it('is alone with its library: a second start leaves it untouched', async () => {
+    const now = new Date().toISOString()
+    // The second one would take it for a job its last run was interrupted in, and do it again.
+    const job = { id: 'mine', kind: 'export', status: 'running', progress: 0.5, createdAt: now }
+    server.store.putJob(job as Job)
+    await expect(
+      startServer(server.config, { log, syncPacks: false, libraryWaitMs: 200 }),
+    ).rejects.toThrow('another ReelForge is running')
+    expect(server.store.getJob('mine')).toMatchObject({ status: 'running', progress: 0.5 })
   })
 
   it('serves /api/health over HTTPS trusted only via the generated CA', async () => {
