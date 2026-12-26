@@ -59,7 +59,14 @@ import {
   type LayerContext,
   type SourceInfo as LayerSource,
 } from './timeline/layers.ts'
-import { createFramePlan, TimelineIndex, type Slot, type VisualClip } from './timeline/resolve.ts'
+import { CoverIndex } from './timeline/covered.ts'
+import {
+  createFramePlan,
+  type FramePlan,
+  type Slot,
+  TimelineIndex,
+  type VisualClip,
+} from './timeline/resolve.ts'
 import { sourceRateAt, sourceTimeAt } from './timeline/sourceTime.ts'
 
 /** Decode-ahead horizon while playing (us). */
@@ -186,6 +193,7 @@ class Engine implements PreviewEngine {
   #mainIds: ReadonlySet<string> = new Set()
   #assets: Readonly<Record<string, Asset>> = {}
   #index: TimelineIndex | undefined
+  #cover: CoverIndex | undefined
   #solo = new Set<string>()
   // frame state (reused, never reallocated per frame)
   readonly #plan = createFramePlan()
@@ -454,8 +462,8 @@ class Engine implements PreviewEngine {
   }
 
   /** True when a main clip plays under text that goes behind its subject. */
-  #underBehindText(clip: VisualClip): boolean {
-    if (this.#behindClips.length === 0 || !this.#mainIds.has(clip.id)) return false
+  #underBehindText(clip: VisualClip | null): boolean {
+    if (!clip || this.#behindClips.length === 0 || !this.#mainIds.has(clip.id)) return false
     const end = clip.start + clip.duration
     return this.#behindClips.some((c) => c.start < end && c.start + c.duration > clip.start)
   }
@@ -503,7 +511,10 @@ class Engine implements PreviewEngine {
         p.tracks.flatMap((t) => (t.kind === 'main' ? t.clips.map((c) => c.id) : [])),
       )
     }
-    if (tracksChanged || assetsChanged) this.#rebuildVoices()
+    if (tracksChanged || assetsChanged) {
+      this.#cover = new CoverIndex(p, assets)
+      this.#rebuildVoices()
+    }
     const side = this.#photoSideOf(p)
     const sideChanged = side !== this.#photoSide
     this.#photoSide = side
@@ -1042,10 +1053,13 @@ class Engine implements PreviewEngine {
     this.#complete = true
     this.#drawCount = 0
     const plan = index?.resolve(frameTime, this.#plan)
-    if (index && plan) this.#updatePool(frameTime, index)
-    // Both sides of a transition must be ready before replacing the presented picture.
-    const a = plan ? this.#pictureStatus(plan.mainA) : undefined
-    const b = plan?.transition ? this.#pictureStatus(plan.mainB) : undefined
+    const cover = plan ? this.#coverOf(plan) : -1
+    if (index && plan) this.#updatePool(frameTime, index, cover)
+    // Both sides of a transition must be ready before replacing the presented picture, or what
+    // lies over both.
+    const under = cover < 0 ? undefined : plan!.overlays[cover]
+    const a = plan ? this.#pictureStatus(under ?? plan.mainA) : undefined
+    const b = plan?.transition && !under ? this.#pictureStatus(plan.mainB) : undefined
     const unavailable = a === 'unavailable' || b === 'unavailable'
     if (unavailable !== this.#pictureUnavailable) {
       this.#pictureUnavailable = unavailable
@@ -1075,14 +1089,18 @@ class Engine implements PreviewEngine {
       return
     }
     const fill = p.settings.backgroundBlur
-    if (plan.transition && plan.mainB.clip) {
+    // Nothing below a picture that fills the canvas can be seen. (A reel just opened shows the
+    // poster of the main picture until that one is here.)
+    const covered = !!under && a === undefined
+    if (covered) comp.clear('acc', bg[0], bg[1], bg[2])
+    else if (plan.transition && plan.mainB.clip) {
       this.#mainFrame('a', plan.mainA, plan.overlays, plan.overlaysBelowMain, bg, fill, frameTime)
       this.#mainFrame('b', plan.mainB, plan.overlays, plan.overlaysBelowMain, bg, fill, frameTime)
       comp.transition(TRANSITION_ID[plan.transition], 1 - plan.progress)
     } else {
       this.#mainFrame('acc', plan.mainA, plan.overlays, plan.overlaysBelowMain, bg, fill, frameTime)
     }
-    for (let i = plan.overlaysBelowMain; i < plan.overlayCount; i++)
+    for (let i = covered ? cover : plan.overlaysBelowMain; i < plan.overlayCount; i++)
       this.#layer('acc', plan.overlays[i]!, frameTime)
     const bar = letterboxBar(p.settings.letterbox)
     if (bar > 0) comp.bars('acc', bar / 1920)
@@ -1109,7 +1127,8 @@ class Engine implements PreviewEngine {
     s.drawCalls = comp.stats.draws
     s.renderWidth = w
     s.renderHeight = h
-    if ((s.framesComposited & 255) === 0) comp.sweep()
+    this.#warm(comp)
+    if ((s.framesComposited & 31) === 0) comp.sweep()
   }
 
   /**
@@ -1354,11 +1373,59 @@ class Engine implements PreviewEngine {
     return true
   }
 
+  /** The topmost overlay of a frame that hides all below it, or -1. */
+  #coverOf(plan: FramePlan): number {
+    if (!this.#cover?.any) return -1
+    for (let i = plan.overlayCount - 1; i >= plan.overlaysBelowMain; i--) {
+      const { clip } = plan.overlays[i]!
+      if (!this.#cover.covers(clip) || this.#pool.failed(clip!)) continue
+      // Whoever stands in front of the text is cut out of the main picture.
+      return this.#underBehindText(plan.mainA.clip) || this.#underBehindText(plan.mainB.clip)
+        ? -1
+        : i
+    }
+    return -1
+  }
+
+  /** Whether a clip can be seen now or before `end`. */
+  #seenSoon(s: Slot, t: number, end: number, cover: number): boolean {
+    const clip = s.clip!
+    if (s.start <= t && s.trackIndex >= cover) return true
+    if (this.#underBehindText(clip)) return true
+    return this.#cover!.seenFrom(s.trackIndex, Math.max(t, s.start), s.start + clip.duration) <= end
+  }
+
+  /**
+   * Hands the graphics chip the next picture that is to come, one a frame. At its cut it would
+   * have to take all of them at once, and the picture stands still for as long as that lasts.
+   */
+  #warm(comp: Compositor): void {
+    if (comp.stats.uploads > 0) return
+    for (const clip of this.#needed) {
+      const src = this.#pool.get(clip)
+      if (src?.kind !== 'image') continue
+      const frame = src.frame(0)
+      if (frame && comp.prepare(frame.image)) return
+    }
+  }
+
   /** Keep decoders for visible + upcoming clips open and tell them what is wanted. */
-  #updatePool(t: number, index: TimelineIndex): void {
+  #updatePool(t: number, index: TimelineIndex, cover: number): void {
     const horizon = this.#playing ? PLAY_HORIZON_US : PAUSE_HORIZON_US
     const slots = this.#collect
-    const n = index.collect(t, horizon, slots)
+    let n = index.collect(t, horizon, slots)
+    if (this.#cover?.any) {
+      // What lies under something else until then is neither loaded nor kept.
+      const top = cover < 0 ? -1 : this.#plan.overlays[cover]!.trackIndex
+      let k = 0
+      for (let i = 0; i < n; i++) {
+        const s = slots[i]!
+        if (!this.#seenSoon(s, t, t + horizon, top)) continue
+        slots[i] = slots[k]!
+        slots[k++] = s
+      }
+      n = k
+    }
     // visible-first priority = ascending rendered start (insertion sort: n is tiny)
     for (let i = 1; i < n; i++) {
       const s = slots[i]!

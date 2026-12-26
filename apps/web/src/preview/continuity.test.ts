@@ -3,7 +3,7 @@ import type { Asset } from '@reelforge/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPreviewEngine } from './engine.ts'
 import { createMediaStats } from './media/source.ts'
-import { asset, mainTrack, project, video } from './test/model.ts'
+import { asset, image, mainTrack, project, track, video } from './test/model.ts'
 
 const fake = vi.hoisted(() => ({
   play: vi.fn<(t: number) => void>(),
@@ -21,6 +21,10 @@ const fake = vi.hoisted(() => ({
   device: { running: true, ticking: true, currentTime: 0 },
   prefetch: vi.fn<(t: number) => void>(),
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
+  prepare: vi.fn<(image: unknown) => boolean>(() => false),
+  opened: vi.fn<(url: string) => void>(),
+  /** Pictures that are not here yet. */
+  missing: new Set<string>(),
   present: vi.fn<() => void>(),
   lag: 0,
   sound: undefined as { urlOf(id: string): string | undefined } | undefined,
@@ -32,6 +36,8 @@ vi.mock('./gl/compositor.ts', async (orig) => ({
     begin() {}
     clear() {}
     layer = fake.layer
+    prepare = fake.prepare
+    sweep() {}
     transition() {}
     present = fake.present
     dispose() {}
@@ -76,9 +82,14 @@ vi.mock('./audio/engine.ts', () => ({
   },
 }))
 class Source {
-  info = { width: 720, height: 1280, rotation: 0, duration: 10000000 }
   kind = 'element'
-  constructor(readonly url: string) {}
+  constructor(readonly url: string) {
+    fake.opened(url)
+  }
+  get info() {
+    if (fake.missing.has(this.url)) return undefined
+    return { width: 720, height: 1280, rotation: 0, duration: 10000000 }
+  }
   want() {}
   frame(t: number) {
     const lag = this.url === 'b' ? fake.lag : 0
@@ -137,6 +148,7 @@ afterEach(() => {
   fake.starting = undefined
   fake.lost = false
   fake.anchor = undefined
+  fake.missing.clear()
   fake.dry = Number.POSITIVE_INFINITY
   fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
@@ -638,5 +650,95 @@ it('stops and says so when the next part of the song cannot be fetched', () => {
     expect(engine.time).toBeLessThan(fake.dry)
   } finally {
     end()
+  }
+})
+
+/** Photos of a second each under sheets of paper; the last one is seen by itself. */
+function paperReel() {
+  const S = 1_000_000
+  const h = harness()
+  fake.opened.mockClear()
+  fake.prepare.mockClear()
+  const photo = (id: string) => asset({ id, kind: 'image', mime: 'image/jpeg', duration: 0 })
+  const paper = (id: string, as: 'sheet' | 'torn') =>
+    asset({ id, kind: 'image', mime: 'image/webp', duration: 0, paper: { as } })
+  const ids = ['p0', 'p1', 'p2']
+  h.engine.setProject(
+    project([
+      mainTrack(ids.map((assetId) => image({ assetId, duration: S }))),
+      track('overlay', [image({ assetId: 'sheet', start: 0, duration: 2 * S })]),
+      track(
+        'overlay',
+        [0, 1].map((i) =>
+          image({
+            assetId: `t${i}`,
+            start: i * S,
+            duration: S,
+            transform: { scale: { value: 0.6 } },
+          }),
+        ),
+      ),
+    ]),
+    Object.fromEntries(
+      [...ids.map(photo), paper('sheet', 'sheet'), paper('t0', 'torn'), paper('t1', 'torn')].map(
+        (a) => [a.id, a],
+      ),
+    ),
+  )
+  const drawn = () => {
+    fake.layer.mockClear()
+    h.frame()
+    return fake.layer.mock.calls.map(([, d]) => d.image)
+  }
+  const opened = () => fake.opened.mock.calls.map(([url]) => url)
+  return { ...h, S, drawn, opened }
+}
+
+it('neither loads nor draws what lies under a sheet of paper, until the sheet is gone', () => {
+  const { engine, S, drawn, opened } = paperReel()
+  try {
+    expect(drawn()).toEqual(['sheet', 't0'])
+    expect(opened()).not.toContain('p0@2160')
+    engine.seek(1.5 * S)
+    expect(drawn()).toEqual(['sheet', 't1'])
+    expect(opened().filter((u) => u.startsWith('p'))).toEqual([])
+    // Shortly before it comes out it is there.
+    engine.seek(1.8 * S)
+    drawn()
+    expect(opened()).toContain('p2@2160')
+    engine.seek(2.5 * S)
+    expect(drawn()).toEqual(['p2@2160'])
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('keeps the picture that was there while the paper is still to come', () => {
+  const { engine, S, drawn } = paperReel()
+  try {
+    engine.seek(2.5 * S)
+    drawn()
+    fake.missing.add('sheet')
+    engine.seek(0)
+    expect(drawn()).toEqual([])
+    fake.missing.clear()
+    engine.seek(1)
+    expect(drawn()).toEqual(['sheet', 't0'])
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('hands the pictures of the next cut over before it, one a frame', () => {
+  const { engine, S, drawn } = paperReel()
+  try {
+    engine.seek(0.8 * S)
+    fake.prepare.mockImplementation((im) => im === 't1')
+    drawn()
+    expect(fake.prepare.mock.calls.map(([im]) => im)).toContain('t1')
+    expect(fake.prepare.mock.calls.map(([im]) => im)).not.toContain('p1@2160')
+  } finally {
+    fake.prepare.mockImplementation(() => false)
+    engine.destroy()
   }
 })

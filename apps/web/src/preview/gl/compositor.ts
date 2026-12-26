@@ -295,6 +295,17 @@ export class Compositor {
     return s
   }
 
+  /**
+   * Upload a still that will be drawn soon. Returns whether there was anything to do; one that is
+   * here already is kept for as long as it is asked for.
+   */
+  prepare(image: TexImageSource): boolean {
+    if (typeof ImageBitmap === 'undefined' || !(image instanceof ImageBitmap)) return false
+    const before = this.#sources.has(image)
+    const s = this.#sourceTexture({ key: '', image, version: 0 })
+    return !before && !!s
+  }
+
   /** Draw one layer into `name`. */
   layer(name: TargetName, d: LayerDraw): void {
     const src = this.#sourceTexture(d)
@@ -539,7 +550,7 @@ export class Compositor {
   }
 
   /** Delete source textures not used for `frames` frames, and idle blur pools. */
-  sweep(frames = 120): void {
+  sweep(frames = 60): void {
     for (const [k, s] of this.#sources) {
       if (this.#frame - s.used > frames) {
         this.gl.deleteTexture(s.tex)
