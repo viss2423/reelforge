@@ -105,10 +105,23 @@ const SCENES = {
   festival: {
     styles: [
       ['dhol', 'punjabi', 'bollywood', 'bhangra', 'hindi', 'sitar'],
-      ['indian', 'tamil', 'rabindra', 'tabla'],
-      ['romantic', 'love', 'afro', 'world'],
+      ['tabla', 'tamil'],
+      ['indian', 'rabindra'],
     ],
-    not: [...CLUB, 'metal', 'punk', 'aggressive', 'raga', 'carnatic', 'lofi'],
+    not: [
+      ...CLUB,
+      'metal',
+      'punk',
+      'aggressive',
+      'raga',
+      'carnatic',
+      'lofi',
+      'guzheng',
+      'latin',
+      'reggaeton',
+      'dancehall',
+      'tropical',
+    ],
   },
   wedding: LOVE,
   hike: OUTDOORS,
@@ -159,6 +172,19 @@ const SCENES = {
   },
 } as const satisfies Record<string, Sound>
 export type SongScene = keyof typeof SCENES
+
+/** The mood of a scene whose pictures do not agree on one. */
+const SCENE_MOOD: Partial<Record<SongScene, MusicMood>> = {
+  wedding: 'romantic',
+  hike: 'inspiring',
+  beach: 'upbeat',
+  food: 'lofi',
+  concert: 'energetic',
+  party: 'upbeat',
+  sport: 'energetic',
+}
+/** And of those that have their own whatever the pictures look like: "playful" is not comedy. */
+const OWN_MOOD: Partial<Record<SongScene, MusicMood>> = { festival: 'upbeat', pets: 'upbeat' }
 
 const FEELS: Readonly<Record<PictureMood, Sound>> = {
   calm: OUTDOORS,
@@ -281,7 +307,10 @@ export const songWish = (reel: ReelRead, words?: string, taste?: MusicMood): Son
   const asked = (words?.toLowerCase().match(/[\p{L}\d-]+/gu) ?? []).filter((w) => STYLES.has(w))
   const not = new Set([...(sound.not ?? []), ...NEVER])
   for (const w of [...asked, ...own]) not.delete(w)
-  const mood = taste ?? (feel && MOOD_MUSIC[feel])
+  const mood =
+    taste ??
+    (wantedMood(words) ? undefined : scene && OWN_MOOD[scene]) ??
+    (feel ? MOOD_MUSIC[feel] : scene && SCENE_MOOD[scene])
   return {
     ...(mood ? { mood } : {}),
     styles: [...(asked.length ? [asked] : []), ...styles],

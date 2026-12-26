@@ -176,17 +176,10 @@ export const bestTrendMatch = (
 }
 
 /** Old recordings of these do not sound old (home-made folk and rock of 2008 do). */
-const TIMELESS = [
-  'jazz',
-  'swing',
-  'blues',
-  'soul',
-  'classical',
-  'indian',
-  'dhol',
-  'sitar',
-  'bossanova',
-]
+const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'indian', 'bossanova']
+
+/** So rare in these catalogues that they say what the song is, whatever else is tagged. */
+const TELLING = ['dhol', 'sitar']
 
 const counted = new WeakMap<LibraryTrack, number>()
 /** How many styles the catalogue names for it. */
@@ -207,10 +200,11 @@ export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>):
   const more = Math.min(1, (hits.reduce((a, b) => a + b, 0) - 1) / 3)
   // An album tagged with every style there is says little about the song.
   const many = stylesOf(t)
-  const vague = many > 5 ? 5 / many : 1
+  const telling = TELLING.some((w) => style.has(w))
+  const vague = many > 5 && !telling ? 5 / many : 1
   const year = Number(t.releasedAt?.slice(0, 4) ?? 0)
   const dated =
-    !year || year >= 2016
+    !year || year >= 2016 || telling
       ? 0
       : TIMELESS.some((w) => t.genres.includes(w) || (many <= 3 && style.has(w)))
         ? 0.05

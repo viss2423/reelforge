@@ -231,6 +231,28 @@ describe('styles from the pictures', () => {
     )
   })
 
+  it('takes the sitar song of 2014 for an Indian celebration, not the newest house', () => {
+    const sitar = track({
+      id: 'sitar',
+      tags: ['sitar', 'upbeat', 'cinematic', 'epic', 'orchestral', 'synth', 'electronic'],
+      releasedAt: '2014-11-17',
+      bpm: 97,
+    })
+    const house = track({
+      id: 'house',
+      tags: ['house', 'afro', 'upbeat'],
+      releasedAt: '2026-11-25',
+      bpm: 97,
+    })
+    const ranked = rankTracks([house, sitar], {
+      ...q,
+      mood: 'upbeat',
+      styles: [['dhol', 'sitar'], ['tabla'], ['indian']],
+      not: [],
+    })
+    expect(ranked[0]!.id).toBe('sitar')
+  })
+
   it('believes a song with one style more than one tagged with all of them', () => {
     const styles = [['jazz', 'soul'], ['funk']]
     const fit = (tags: string[]) => styleFit(track({ id: tags.join(), tags }), { styles, not: [] })

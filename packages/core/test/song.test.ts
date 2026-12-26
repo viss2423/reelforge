@@ -61,6 +61,17 @@ describe('the song that goes with the pictures', () => {
     expect(songWish(all(4, { occasions: { wedding: 0.8 } })).not).not.toContain('sad')
   })
 
+  it('has a mood for a celebration, and none of the comedy for a playful dog', () => {
+    const feast = songWish(reel({ subjects: ['sari'] }, { subjects: ['henna'] }, {}))
+    expect(feast.mood).toBe('upbeat')
+    expect(feast.not).toEqual(expect.arrayContaining(['raga', 'guzheng']))
+    expect(songWish(all(4, { occasions: { pets: 0.9 }, moods: { playful: 0.6 } })).mood).toBe(
+      'upbeat',
+    )
+    // Somebody's own words about the mood win.
+    expect(songWish(all(4, { occasions: { pets: 0.9 } }), 'dreamy').mood).not.toBe('upbeat')
+  })
+
   it('takes one lamp at night for a lamp', () => {
     const night = { light: 'night' as const, occasions: { city: 0.6 } }
     expect(songScene(reel({ ...night, subjects: ['oil lamps'] }, night, night))).toBe('night')
