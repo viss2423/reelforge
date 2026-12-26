@@ -242,13 +242,15 @@ describe('styles from the pictures', () => {
       id: 'house',
       tags: ['house', 'afro', 'upbeat'],
       releasedAt: '2026-11-25',
-      bpm: 97,
+      bpm: 126,
+      energy: 0.91,
     })
     const ranked = rankTracks([house, sitar], {
       ...q,
       mood: 'upbeat',
       styles: [['dhol', 'sitar'], ['tabla'], ['indian']],
       not: [],
+      now: Date.parse('2026-12-26'),
     })
     expect(ranked[0]!.id).toBe('sitar')
   })
@@ -270,6 +272,27 @@ describe('styles from the pictures', () => {
       ['folk', 4],
     ])
     expect(rankTracks([misfit, love, folk], { ...q, ...wish, used })[0]!.id).toBe('love')
+  })
+
+  it('takes the newer of two songs that fit equally, in soft styles too', () => {
+    const now = Date.parse('2026-12-26')
+    const styles = [['lofi', 'jazz'], ['chill']]
+    const at = (year: number, tag = 'lofi') =>
+      track({
+        id: `${tag}${year}`,
+        artist: `A${year}`,
+        tags: [tag],
+        bpm: 84,
+        releasedAt: `${year}-06-01`,
+      })
+    const order = (...l: LibraryTrack[]) =>
+      rankTracks(l, { ...q, mood: 'chill', styles, not: [], now }).map((t) => t.id)
+    expect(order(at(2019), at(2023), at(2025))).toEqual(['lofi2025', 'lofi2023', 'lofi2019'])
+    // New does not make up for a style that does not fit.
+    expect(order(at(2019), at(2026, 'rock'))[0]).toBe('lofi2019')
+    // Nobody knows how old it is: after one that is known to be of today, before one of 2006.
+    const { releasedAt: _, ...undated } = at(2000, 'jazz')
+    expect(order({ ...undated, id: 'undated' }, at(2025))[0]).toBe('lofi2025')
   })
 
   it('believes a song with one style more than one tagged with all of them', () => {

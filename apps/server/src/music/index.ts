@@ -92,6 +92,9 @@ const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
 /** Songs one `stock` run fetches, every 20 minutes. */
 const SONGS_PER_RUN = 10
+/** Of a host that has enough to choose from: it is in use, and the rest can wait for the next run. */
+const SONGS_PER_RUN_LATER = 2
+const ENOUGH_SONGS = 60
 /** The rest of the shelves fills over days, not in one night. */
 const SONGS_PER_DAY = 10
 const DAY_MS = 86_400_000
@@ -513,7 +516,7 @@ export class MusicService {
    * for that shelf. Once full, some songs are exchanged for new ones each day. One download at a
    * time, none while the host works for somebody, and none on battery.
    */
-  stock(signal?: AbortSignal, most = SONGS_PER_RUN): Promise<number> {
+  stock(signal?: AbortSignal, most?: number): Promise<number> {
     // A slow evening: the last run is still busy when the next one is due.
     this.#stocking ??= this.#whileIdle(signal, (idle) => this.#stock(idle, most)).finally(
       () => (this.#stocking = undefined),
@@ -561,7 +564,7 @@ export class MusicService {
     return 0
   }
 
-  async #stock(signal: AbortSignal, most: number): Promise<number> {
+  async #stock(signal: AbortSignal, atMost?: number): Promise<number> {
     // Lists that have become old are read again meanwhile.
     void this.warm(signal)
     const lists = await Promise.all(
@@ -574,6 +577,7 @@ export class MusicService {
     const here = (await this.library.toWire(await this.library.searchCached([]))).filter(
       (t) => t.analyzed && !used.has(t.id),
     )
+    const most = atMost ?? (here.length < ENOUGH_SONGS ? SONGS_PER_RUN : SONGS_PER_RUN_LATER)
     const tried = new Set(here.map((t) => t.id))
     const lines = new Map<string, SourceTrack[]>()
     const next = (shelf: Shelf, onlyNew: boolean): SourceTrack | undefined => {

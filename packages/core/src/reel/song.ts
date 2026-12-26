@@ -35,7 +35,7 @@ const STREET = ['trap', 'phonk', 'drill', 'rap']
 const NEVER = [
   'chiptune', '8bit', 'bitpop', 'vgm', 'comedy', 'experimental', 'avant-garde', 'noise', 'gabber',
   'hardtechno', 'hardcore', 'raggacore', 'horror', 'eerie', 'unnerving', 'spoken', 'audiobook',
-  'christmas', 'xmas', 'carol', 'halloween',
+  'christmas', 'xmas', 'carol', 'halloween', 'sexy',
 ] // prettier-ignore
 
 interface Sound {

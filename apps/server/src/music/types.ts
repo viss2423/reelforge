@@ -263,7 +263,8 @@ export interface TrackWords {
   /** The same with the words of its title and artist. */
   all: ReadonlySet<string>
 }
-const words = new WeakMap<object, TrackWords>()
+// By its list of tags: the entry itself is copied for each answer, that list is not.
+const words = new WeakMap<object, { of: Pick<LibraryTrack, 'title' | 'genres'>; w: TrackWords }>()
 
 /**
  * Uploaders pick a mood from a short list, so club music comes labelled "cinematic" or "sad".
@@ -296,13 +297,12 @@ const NOT_BAND = ['cinematic', 'epic', 'orchestral']
 export const wordsOf = (
   t: Pick<LibraryTrack, 'title' | 'artist' | 'tags' | 'genres'>,
 ): TrackWords => {
-  let w = words.get(t)
-  if (!w) {
-    const style = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
-    if (CLUB.some((x) => style.has(x))) for (const x of NOT_CLUB) style.delete(x)
-    if (BAND.some((x) => style.has(x))) for (const x of NOT_BAND) style.delete(x)
-    w = { style, all: new Set([...style, ...tokens(t.title), ...tokens(t.artist)]) }
-    words.set(t, w)
-  }
+  const known = words.get(t.tags)
+  if (known && known.of.title === t.title && known.of.genres === t.genres) return known.w
+  const style = new Set([...t.tags, ...t.genres].flatMap((x) => [x, ...tokens(x)]))
+  if (CLUB.some((x) => style.has(x))) for (const x of NOT_CLUB) style.delete(x)
+  if (BAND.some((x) => style.has(x))) for (const x of NOT_BAND) style.delete(x)
+  const w = { style, all: new Set([...style, ...tokens(t.title), ...tokens(t.artist)]) }
+  words.set(t.tags, { of: { title: t.title, genres: t.genres }, w })
   return w
 }

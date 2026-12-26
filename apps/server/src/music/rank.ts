@@ -16,7 +16,7 @@
  * analysis compete fairly.
  *
  * With `styles` (what goes with the pictures, `songWish`) those lead: they add up to 0.35, a song
- * that does not fit loses 0.6, one from before 2016 0.2, and the trend counts 0.15 instead of 0.45:
+ * that does not fit loses 0.6, one from before 2016 0.2, one of this year gains 0.2, and the trend counts 0.15 instead of 0.45:
  * having the tempo of today's hit does not make techno a wedding song.
  *
  * Trend order (the default for Auto music and Auto Edit): with trending-sound profiles the
@@ -183,12 +183,25 @@ const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'indian', 'boss
 /** So rare in these catalogues that they say what the song is, whatever else is tagged. */
 const TELLING = ['dhol', 'sitar']
 
-const counted = new WeakMap<LibraryTrack, number>()
+const counted = new WeakMap<object, { genres: readonly string[]; n: number }>()
 /** How many styles the catalogue names for it. */
 const stylesOf = (t: LibraryTrack): number => {
-  let n = counted.get(t)
-  if (n === undefined) counted.set(t, (n = stylesIn([...t.genres, ...t.tags]).styles.length))
+  const known = counted.get(t.tags)
+  if (known?.genres === t.genres) return known.n
+  const n = stylesIn([...t.genres, ...t.tags]).styles.length
+  counted.set(t.tags, { genres: t.genres, n })
   return n
+}
+
+/** With styles: how much a song of this year gains; nothing after five years. */
+const NEW = 0.2
+/** A fit from which being new counts in full. */
+const FITS = 0.2
+const YEAR = 365.25 * 86_400_000
+/** Between songs that fit the newer one wins: 0 .. 0.2, falling evenly with its age. */
+export const newness = (releasedAt: string | undefined, now: number): number => {
+  const age = (now - Date.parse(releasedAt ?? '')) / YEAR
+  return Number.isFinite(age) ? NEW * Math.min(1, Math.max(0, 1 - age / 5)) : 0
 }
 
 /** How well the song goes with the pictures: -0.6 .. 0.35. */
@@ -206,11 +219,13 @@ export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>):
   const vague = many > 5 && !telling ? 5 / many : 1
   const year = Number(t.releasedAt?.slice(0, 4) ?? 0)
   const dated =
-    !year || year >= 2016 || telling
+    year >= 2016 || telling
       ? 0
       : TIMELESS.some((w) => t.genres.includes(w) || (many <= 3 && style.has(w)))
         ? 0.05
-        : 0.2
+        : year
+          ? 0.2
+          : 0.1
   return vague * (0.29 * fit + (first < 0 ? 0 : 0.06 * more)) - dated
 }
 
@@ -334,9 +349,12 @@ const current = (r: RankedTrack, q: RankQuery): RankedTrack => {
   // Not capped at 1 here: the best matches would all tie and fall back to source order.
   const now = q.now ?? Date.now()
   const fresh = freshness(r.releasedAt, now)
+  // Being new is worth nothing in a song that does not go with the pictures.
+  const fits = q.styles?.length ? Math.min(1, Math.max(0, styleFit(r, q)) / FITS) : 1
   const score =
     r.score +
-    0.14 * fresh +
+    0.14 * fresh * fits +
+    (q.styles?.length ? newness(r.releasedAt, now) * fits : 0) +
     0.08 * (r.popularity ?? 0) +
     (q.now === undefined ? 0 : 0.05 * turn(r.id, Math.floor(now / 86_400_000))) -
     // With styles `heard` takes care of the change; after fifty reels every fitting song was used.

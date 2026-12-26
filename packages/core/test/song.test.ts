@@ -68,6 +68,7 @@ describe('the song that goes with the pictures', () => {
     expect(songWish(all(4, { occasions: { pets: 0.9 }, moods: { playful: 0.6 } })).mood).toBe(
       'upbeat',
     )
+    expect(songWish(all(4, { occasions: { pets: 0.9 } })).not).toContain('sexy')
     // Somebody's own words about the mood win.
     expect(songWish(all(4, { occasions: { pets: 0.9 } }), 'dreamy').mood).not.toBe('upbeat')
   })

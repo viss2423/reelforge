@@ -214,6 +214,18 @@ describe('filling the shelves', () => {
     }
   })
 
+  it('fetches much on an empty host, and two songs a run once there is enough to choose from', async () => {
+    const h = host([...many('happy', 80), ...many('dark', 80), ...many('spoken', 60)])
+    try {
+      expect(await h.svc.stock()).toBe(10)
+      for (const t of h.songs.filter((x) => x.tags.includes('spoken')))
+        h.here.set(t.id, { ...t, cached: true, analyzed: true, bpm: 90, energy: 0.3 })
+      expect(await h.svc.stock()).toBe(2)
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
   it('gives every shelf its first songs before any gets more, and the rest over days', async () => {
     let now = Date.parse('2026-12-20')
     const h = host([...many('happy', 60), ...many('dark', 60), ...many('raga', 60)], undefined, {
