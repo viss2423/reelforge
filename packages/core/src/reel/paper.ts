@@ -60,6 +60,10 @@ export interface PaperPieces {
   cut?: Asset
 }
 
+/** One or two without a print are shown whole between the others; more would stand out. */
+export const enoughPrints = (prints: number, photos: number): boolean =>
+  prints >= 3 && prints >= photos * 0.8
+
 /** The paper pieces there are, by the photo they are of; the newest cut-out of each. */
 export function papersOf(assets: Readonly<Record<string, Asset>>): Map<string, PaperPieces> {
   const out = new Map<string, PaperPieces>()

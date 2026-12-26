@@ -317,11 +317,21 @@ it('says that it waits for the photos, and not for a song that is there', async 
   const said: string[] = []
   const off = tasks.store.subscribe((s) => said.push(s.tasks.autoedit?.message ?? ''))
   let give = () => {}
-  const wait = edited(() => new Promise((r) => (give = () => r(paper()))), 'something nice')
+  const wait = edited(() => new Promise((r) => (give = () => r(paper()))))
   await vi.waitFor(() => expect(said.at(-1)).toBe('Cutting out your photos'), 9_000)
   give()
   await wait
   off()
+})
+
+it('does not wait for paper that another idea would beat, and stops asking for it', async () => {
+  let asked: AbortSignal | undefined
+  const said: string[] = []
+  const off = tasks.store.subscribe((s) => said.push(s.tasks.autoedit?.message ?? ''))
+  await edited((_, signal) => new Promise(() => (asked = signal)), 'something nice')
+  off()
+  expect(said).not.toContain('Cutting out your photos')
+  expect(asked?.aborted).toBe(true)
 })
 
 it('has a new idea each time the chat is asked for more creativity', async () => {

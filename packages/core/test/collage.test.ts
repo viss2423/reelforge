@@ -193,8 +193,22 @@ describe('A reel made by hand', () => {
     expect(over.some((c) => assets[c.assetId]?.paper?.as === 'sheet')).toBe(false)
   })
 
-  it('has another form when some of the paper is missing', () => {
-    const { p, assets } = make({ paper: (all) => all.filter((a) => a.id !== tornId('p3')) })
+  it('shows a photo without a print whole, between the others', () => {
+    const { p, assets, images } = make({
+      paper: (all) => all.filter((a) => a.paper?.of !== 'p3'),
+    })
+    expect(validateProject(p, assets)).toEqual([])
+    const i = images.findIndex((a) => a.id === 'p3')
+    const shot = mainTrackLayout(p)[i]!
+    const over = layers(p).filter((c) => c.start >= shot.start && c.start < shot.end)
+    expect(over.some((c) => assets[c.assetId]?.paper?.as === 'sheet')).toBe(false)
+    expect(layers(p).some((c) => assets[c.assetId]?.paper?.as === 'sheet')).toBe(true)
+  })
+
+  it('has another form when much of the paper is missing', () => {
+    const { p, assets } = make({
+      paper: (all) => all.filter((a) => !/^p[345]$/.test(a.paper?.of ?? '')),
+    })
     expect(layers(p).length).toBeGreaterThan(0)
     expect(layers(p).some((c) => assets[c.assetId]?.paper)).toBe(false)
   })
@@ -230,9 +244,10 @@ describe('The idea of it', () => {
       ...(paper ? { paper } : {}),
       ...(words ? { words } : {}),
     }).map((c) => c.id)
-  it('needs the paper of every photo', () => {
+  it('needs the paper of nearly every photo', () => {
     expect(ids()).not.toContain('collage')
-    expect(ids({ torn: 7, cut: 7 })).not.toContain('collage')
+    expect(ids({ torn: 6, cut: 6 })).not.toContain('collage')
+    expect(ids({ torn: 7, cut: 7 })).toContain('collage')
     expect(ids({ torn: 8, cut: 0 })).toContain('collage')
   })
   it('comes first when it is asked for', () => {

@@ -866,10 +866,7 @@ export class ReelMaker {
       paths,
       store,
       ffmpeg: tools.ffmpeg,
-      onMade: (asset: Asset) => {
-        bus.emit({ type: 'asset', asset })
-        this.#d.queue().enqueue('probe', { assetId: asset.id }, { assetId: asset.id, priority: 60 })
-      },
+      onMade: (asset: Asset) => bus.emit({ type: 'asset', asset }),
     }
     void this.#beside(run.projectId, 'prints', photos.length, async () => {
       const made = await Promise.allSettled([sheets(d), ...photos.map((a) => piecesOf(d, a))])
