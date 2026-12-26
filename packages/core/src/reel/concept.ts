@@ -679,11 +679,13 @@ const strongEnds = (
   // An idea that tells something in time keeps to it and ends where that ends; in the others the
   // good ones are looked for everywhere. A look at the best to begin with is no lie.
   const told = id === 'daylight' || id === 'chapters'
-  const share = told ? Math.max(2, Math.round(n / 4)) : n - 2
+  const share = told ? Math.max(2, Math.round(n / 4)) : n - 1
   /** Among good ones it is not always the same. */
-  const best = (p: ReelPicture, luck = 0.16): number =>
+  const best = (p: ReelPicture): number =>
     stopping(p.read, p.presence) +
-    ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? luck : 0)
+    ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? 0.16 : 0)
+  /** By hand these two have all of the canvas: there as much of whoever it is should be on it. */
+  const tall = (p: ReelPicture): number => (id === 'collage' ? 0.35 * (p.presence?.fits ?? 0.5) : 0)
   if (!read.get(out[0]!.assetId)?.moving) {
     const at = pick(1, id === 'daylight' ? share + 1 : told ? n - 1 : n, 0, (p) => best(p))
     if (at) swap(at, 0)
@@ -693,13 +695,13 @@ const strongEnds = (
     /** It would end as it began. */
     const same = (p: ReelPicture): boolean =>
       !!first && first !== p && (likeness(first.read, p.read) ?? 0) > 0.9
-    const at = pick(Math.max(1, n - share), n - 1, n - 1, (p) => (same(p) ? 0 : best(p, 0.3)))
+    const at = pick(Math.max(1, n - share), n - 1, n - 1, (p) => (same(p) ? 0 : best(p) + tall(p)))
     if (at !== n - 1) swap(at, n - 1)
   }
   // One that is held in the middle has to be worth it.
   const held = out.findIndex((s) => s.part === 'peak')
   if (id === 'collage' && held > 0 && !read.get(out[held]!.assetId)?.moving) {
-    const at = pick(1, n - 1, held, (p) => best(p, 0.3))
+    const at = pick(1, n - 1, held, (p) => best(p) + tall(p))
     if (at !== held) swap(at, held)
   }
   return out

@@ -493,7 +493,8 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
     const taken: Box[] = []
     return of.map((x) => {
       const p = own(x)!
-      const a = p.cut ?? p.torn!
+      // Without a face in it a cut-out is a piece of something: then the whole print.
+      const a = p.cut && known(x) ? p.cut : p.torn!
       const w = within(a, 560, 600)
       const h = tall(a, w)
       const [spot] = [1400, 400]
@@ -584,7 +585,7 @@ const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): voi
       Math.max(least, Math.round(end * 0.5)),
     ),
   )
-  const size = clamp(Math.floor(1500 / Math.max(...lines.map((l) => l.length))), 64, 150)
+  const size = clamp(Math.floor(1500 / Math.max(...lines.map((l) => l.length))), 64, 124)
   const high = size * 1.62
   const all = high * lines.length
   const over = heads(to)
@@ -594,7 +595,8 @@ const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): voi
         n + long * shared(box, { x0: 100, x1: 980, y0: y - all / 2, y1: y + all / 2 }),
       0,
     )
-  const middle = [1420, 300, 380, 1240, 560].toSorted((a, b) => cost(a) - cost(b))[0]!
+  // Below what the phone's own bar covers.
+  const middle = [1420, 130 + all / 2, 380, 1240, 560].toSorted((a, b) => cost(a) - cost(b))[0]!
   const top = middle - all / 2
   lines.forEach((text, i) => {
     const dark = i % 2 === 1
