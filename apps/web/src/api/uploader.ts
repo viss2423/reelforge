@@ -158,7 +158,7 @@ const isNetworkError = (err: unknown): boolean =>
  * Sleeps `ms`, but wakes as soon as the browser reports it is back online (when it is
  * offline now), so an upload resumes the moment the phone reconnects.
  */
-const pauseForNetwork = (ms: number, signal: AbortSignal | undefined): Promise<void> => {
+export const pauseForNetwork = (ms: number, signal: AbortSignal | undefined): Promise<void> => {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   if (!offline || typeof window === 'undefined') return sleep(ms, signal)
   const ctrl = new AbortController()

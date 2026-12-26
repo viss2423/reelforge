@@ -126,9 +126,9 @@ it plays; the whole song takes 2 to 80 s.
 
 What filling costs, measured on 26 December 2026 on an empty host (20-thread laptop with other work
 running, everything started for it counted, 60 of the 69 songs read from the disk instead of the
-network): the first set is 69 songs and takes 47 minutes of processor time, 41 s for each song, most
-of it for the exact beats, plus some 9 s each for the light version. After that 10 songs a day are
-some 8 minutes a day. The beat model runs on one thread without busy waiting (5 s of processor time
+network): the first set is 69 songs and takes 64 minutes of processor time: 47 for the download, the
+checks and the exact beats (41 s for each song) and 17 for the light versions (15 s each). After that
+10 songs a day are some 9 minutes a day. The beat model runs on one thread without busy waiting (5 s of processor time
 for 30 s of music instead of 11), and not for songs over 6 minutes. A run stops within 0.1 to 4 s when
 a job starts.
 

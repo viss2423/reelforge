@@ -594,15 +594,16 @@ preview stats: ${JSON.stringify(await stats())}`)
     await closeSheet()
   })
 
-  test('auto music: a real trend-matched royalty-free track lands on the timeline', async () => {
+  test('songs: a real free song lands on the timeline', async () => {
     test.setTimeout(180_000)
     await openTool('audio')
     const before = await audioClips()
     const t0 = Date.now()
-    await tab.tapOn('[data-testid="auto-music"]', 0)
+    await tab.tapOn('[role="tab"][aria-selected="false"]', 0)
+    await tab.tapOn('[data-testid="music-track"] button[aria-label^="Add "]', 0)
     const pick = await tab.waitFor<string>(
-      'auto music pick',
-      `(${String(failure)})() || document.querySelector('[data-testid="auto-music-pick"]')?.textContent`,
+      'the added song',
+      `(${String(failure)})() || document.querySelector('[data-testid="music-track"] button[aria-label^="Add again"]')?.textContent`,
       { timeout: 150_000 },
     )
     expect(pick).not.toMatch(/^ERROR/)

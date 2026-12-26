@@ -25,6 +25,7 @@ import {
   MusicSuggestRequest,
   type MusicSuggestResult,
   newId,
+  type RankedTrack,
   type ServerEvent,
   type TrendSoundProfile,
 } from '@reelforge/core'
@@ -127,6 +128,22 @@ const UNSAFE_NAME = /[\u0000-\u001f<>:"/\\|?*]+/g
 
 const safeName = (s: string) =>
   s.replace(UNSAFE_NAME, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Music'
+
+/**
+ * Songs the host has played through come before songs it only knows by name, when they fit
+ * about as well: they start at once and are known to be good.
+ */
+const readyFirst = (tracks: RankedTrack[]): RankedTrack[] => {
+  const worth = (t: RankedTrack) => t.score + (t.analyzed ? 0.15 : 0)
+  return tracks.toSorted((a, b) => worth(b) - worth(a))
+}
+
+/** How well a song fits words: its style first ("house" before "Gingerbread House"), then near ones. */
+const fit = (t: LibraryTrack, words: readonly string[]): number => {
+  const { style, all } = wordsOf(t)
+  const hit = words.reduce((n, w) => n + (style.has(w) ? 1 : all.has(w) ? 0.7 : 0), 0)
+  return hit || (related(words).some((w) => all.has(w)) ? 0.5 : 0)
+}
 
 const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
   const score = (t: LibraryTrack) => freshness(t.releasedAt, now) + 0.8 * (t.popularity ?? 0)
@@ -248,29 +265,30 @@ export class MusicService {
         (t) => t.bpm === undefined || ((q.bpmMin ?? 0) <= t.bpm && t.bpm <= (q.bpmMax ?? 999)),
       )
     if (q.mood || q.q || q.genre)
-      wire = rankTracks(wire, {
-        mood: q.mood,
-        vibe: q.q,
-        genre: q.genre,
-        duration: 30_000_000,
-        hasSpeech: false,
-        now: this.#now(),
-      })
+      wire = readyFirst(
+        rankTracks(wire, {
+          mood: q.mood,
+          vibe: q.q,
+          genre: q.genre,
+          duration: q.length ?? 30_000_000,
+          hasSpeech: q.speech === '1',
+          now: this.#now(),
+        }),
+      )
     // Nothing asked for: what came out last, the most played of it first.
     else wire = newestFirst(wire, this.#now())
     // Words that were typed decide before the mood does: "sitar" in Romantic is a sitar.
-    const typed = tokens(q.q)
-    if (typed.length) {
-      const near = related(typed)
-      const fit = new Map(
-        wire.map((t) => {
-          const { style, all } = wordsOf(t)
-          // Its style, or its name: "house" is a style before it is "Gingerbread House".
-          const hit = typed.reduce((n, w) => n + (style.has(w) ? 1 : all.has(w) ? 0.7 : 0), 0)
-          return [t.id, hit || (near.some((w) => all.has(w)) ? 0.5 : 0)]
-        }),
-      )
-      wire = wire.toSorted((a, b) => fit.get(b.id)! - fit.get(a.id)!)
+    if (q.q && q.genre) {
+      const kind = tokens(q.genre)
+      const inKind = wire.filter((t) => fit(t, kind) > 0)
+      if (inKind.length) wire = inKind
+    }
+    const asked = tokens(q.q || q.genre)
+    if (asked.length) {
+      const fits = new Map(wire.map((t) => [t.id, fit(t, asked)]))
+      // Asked for by name: rather nothing than songs that have nothing to do with it.
+      if (q.q) wire = wire.filter((t) => fits.get(t.id)! > 0)
+      wire = wire.toSorted((a, b) => fits.get(b.id)! - fits.get(a.id)!)
     }
     return { tracks: wire.slice(0, q.limit), warnings }
   }
@@ -666,7 +684,7 @@ export class MusicService {
   }
 
   /**
-   * Light versions of the songs on the host. 9 s of processor time each, and worth it: on a slow
+   * Light versions of the songs on the host. 15 s of processor time each, and worth it: on a slow
    * line the sound starts 2 to 5 s after a song is added, without one after 9 to 19 s.
    */
   async #lightenStock(signal?: AbortSignal): Promise<void> {

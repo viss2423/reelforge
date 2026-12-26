@@ -6,7 +6,7 @@
  * which also hands over the song that was tapped.
  */
 import { isMade, type Asset, type MusicMood } from '@reelforge/core'
-import { ChevronDown, FolderOpen, Music, X } from 'lucide-react'
+import { ChevronDown, FolderOpen, Music, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/api/index.ts'
@@ -23,6 +23,7 @@ import type { ReferenceTiming } from '@/editor/panels/ai/autoedit/reference.ts'
 import { makeFromClips } from '@/editor/panels/ai/autoedit/host.ts'
 import { queueAutoEdit, type PendingAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { songName, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
+import { SongList } from '@/editor/panels/root/SongList.tsx'
 import { VIBES, vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 import { MOOD_OPTIONS } from '@/editor/panels/model/music.ts'
 import { listTemplates } from '@/lib/packs.ts'
@@ -72,6 +73,7 @@ export function AutoEditSheet({
   const [library, setLibrary] = useState(false)
   const [recording, setRecording] = useState(prefill?.recording)
   const [importing, setImporting] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const [file, setFile] = useState<File | Asset | null>(prefill?.audioFile ?? null)
   const music = file ?? (recording ? { name: recording.title } : null)
   const setMusic = (f: File | Asset | null) => {
@@ -234,6 +236,19 @@ export function AutoEditSheet({
             onRemove={() => setSong(undefined)}
           />
         )}
+        <AdaptiveModal open={choosing} onClose={() => setChoosing(false)} title="Songs">
+          <SongList
+            action="Choose"
+            onOwn={() => setChoosing(false)}
+            onPick={({ id, title, artist }) => {
+              setFile(null)
+              setRecording({ id, title, artist })
+              setChoosing(false)
+              // On its way while the rest is chosen.
+              void api.fetchSongAhead(id)
+            }}
+          />
+        </AdaptiveModal>
         <Steps step={step} clips={n} onStep={setStep} />
 
         {step === 1 ? (
@@ -329,17 +344,14 @@ export function AutoEditSheet({
               {extras && (
                 <div className="flex flex-col gap-3 pb-4">
                   <div className="flex items-center gap-2">
-                    <FileButton
-                      testId="autoedit-music"
-                      accept="audio/*"
-                      multiple={false}
-                      onFiles={(f) => setMusic(f[0] ?? null)}
-                      className="pressable h-11 gap-2 rounded-md bg-surface-2 px-4 text-small font-medium"
+                    <Button
+                      icon={<Music size={16} aria-hidden />}
+                      onClick={() => setChoosing(true)}
+                      data-testid="autoedit-choose-song"
                     >
-                      <Music size={16} aria-hidden />
-                      {music ? 'Change song' : 'Add a song'}
-                    </FileButton>
-                    {music ? (
+                      {music ? 'Change song' : 'Choose a song'}
+                    </Button>
+                    {music && (
                       <button
                         type="button"
                         aria-label="Use auto music"
@@ -348,13 +360,24 @@ export function AutoEditSheet({
                       >
                         <X size={16} />
                       </button>
-                    ) : (
-                      <span className="min-w-0 flex-1 truncate text-xs text-muted">
-                        Or one is picked to fit
-                      </span>
                     )}
                   </div>
-                  {!song && !music && <SavedAudio onPick={setMusic} />}
+                  {!song && !music && (
+                    <div className="flex items-center gap-5">
+                      <FileButton
+                        testId="autoedit-music"
+                        accept="audio/*"
+                        multiple={false}
+                        label="Use my own audio file"
+                        onFiles={(f) => setMusic(f[0] ?? null)}
+                        className="pressable h-11 gap-2 rounded-lg text-small font-medium"
+                      >
+                        <Upload size={16} aria-hidden />
+                        My own file
+                      </FileButton>
+                      <SavedAudio onPick={setMusic} />
+                    </div>
+                  )}
                   <label className="flex flex-col gap-1.5 text-small font-medium">
                     {by === 'ai' && vibe === 'natural' ? 'Opening title (optional)' : 'Topic'}
                     <input
