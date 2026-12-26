@@ -81,15 +81,16 @@ describe('The sound kit', () => {
     for (const s of Object.values(SOUND_KIT)) {
       expect(level(s.in, s.in + s.duration)).toBeCloseTo(0.7, 1)
       expect(level(s.in + s.duration + 1000, s.in + s.duration + 99_000)).toBe(0)
-      // Loudest where it is put to the picture (as heard: over 10 ms).
+      // At full loudness where it is put to the picture (as heard: over 10 ms).
       const loud = Array.from({ length: s.duration / 1000 - 10 }, (_, ms) => {
         const from = Math.round((s.in + ms * 1000) * 0.048)
         let sum = 0
         for (let i = from; i < from + 480; i++) sum += v.getInt16(44 + i * 2, true) ** 2
         return sum
       })
-      const peak = loud.indexOf(Math.max(...loud)) + 5
-      expect(Math.abs(peak - s.hit / 1000)).toBeLessThanOrEqual(12)
+      const full = Math.max(...loud) * 0.95 ** 2
+      const attack = loud.findIndex((v) => v >= full) + 5
+      expect(Math.abs(attack - s.hit / 1000)).toBeLessThanOrEqual(12)
     }
     expect((wav.length - 44) / 2 / SOUND_KIT_RATE).toBeCloseTo(SOUND_KIT_DURATION / SEC, 3)
     expect(soundKitWav()).toEqual(wav)

@@ -18,17 +18,19 @@ import {
 const origin = { by: 'autoedit', run: 'r' } as const
 const RATE = 48_000
 
-/** When (ms) the sound is loudest within 100 ms of `at`, measured over 10 ms as the ear does. */
+/**
+ * The attack nearest to `at` (ms): when the sound first has 95 % of its full loudness, measured
+ * over 10 ms. The strike of what is struck and rings on, the crest of what swells.
+ */
 const attackNear = (pcm: Float32Array, at: number): { at: number; level: number } => {
-  let best = { at: 0, level: 0 }
-  for (let ms = Math.round(at / 1000) - 100; ms <= at / 1000 + 100; ms++) {
-    const from = Math.round(((ms - 5) * RATE) / 1000)
+  const levels = Array.from({ length: 201 }, (_, k) => {
+    const from = Math.round(((at / 1000 - 100 + k - 5) * RATE) / 1000)
     let sum = 0
     for (let i = Math.max(0, from); i < from + RATE / 100; i++) sum += (pcm[i] ?? 0) ** 2
-    const level = Math.sqrt(sum / (RATE / 100))
-    if (level > best.level) best = { at: ms, level }
-  }
-  return best
+    return Math.sqrt(sum / (RATE / 100))
+  })
+  const level = Math.max(...levels)
+  return { at: at / 1000 - 100 + levels.findIndex((v) => v >= level * 0.95), level }
 }
 
 let env: Env | undefined
@@ -95,8 +97,8 @@ it.skipIf(!ffmpegAvailable()).each([
     .map((e) => e.start + ('transitionIn' in e.clip ? (e.clip.transitionIn?.duration ?? 0) / 2 : 0))
   const heard = cuts.map((t) => ({ t, ...attackNear(pcm, t) }))
   expect(heard).toHaveLength(sounds)
-  for (const h of heard) {
-    expect(h.level).toBeGreaterThan(0.005)
-    expect(Math.abs(h.at - h.t / 1000)).toBeLessThanOrEqual(20)
-  }
+  const off = heard.map((h) => Math.round(h.at - h.t / 1000))
+  console.info(`[sounds e2e] attack after its cut (ms): ${off.join(' ')}`)
+  for (const h of heard) expect(h.level).toBeGreaterThan(0.005)
+  expect(off.filter((ms) => Math.abs(ms) > 20)).toEqual([])
 })
