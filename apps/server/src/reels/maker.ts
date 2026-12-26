@@ -169,7 +169,8 @@ const CLASS: Partial<Record<JobKind, ResourceClass>> = {
 
 /** What a job's time is remembered as: songs are not videos. */
 const timed = (kind: JobKind, a: Asset | undefined): string =>
-  (kind === 'proxy' || kind === 'thumbnails') && a && a.kind !== 'image'
+  ((kind === 'proxy' || kind === 'thumbnails') && a && a.kind !== 'image') ||
+  (kind === 'probe' && a?.kind === 'audio')
     ? `${kind}:${a.kind}`
     : kind
 /** Seconds of it; of 1080p at 30 frames where every picture is read as it was filmed. */
@@ -203,6 +204,7 @@ interface Live {
   editing?: number
   /** What goes on beside the edit: a song is found and made ready, photos become paper. */
   beside: Partial<Record<Beside, { from: number; to?: number; size: number }>>
+  song?: string
   /** The edit only waits for one of those. */
   waiting: boolean
   countdown: Countdown
@@ -230,6 +232,8 @@ export class ReelMaker {
   #ticks = 0
   /** Since when the model for cut-outs is being loaded. */
   #warming: number | undefined
+  /** Since when the model for the cut-outs is there. */
+  #warm = 0
 
   constructor(d: MakerDeps) {
     this.#d = d
@@ -589,6 +593,7 @@ export class ReelMaker {
       .catch((err: unknown) => this.#d.log.warn({ err }, 'cut-outs not warmed up'))
       .finally(() => {
         this.#warming = undefined
+        this.#warm = Date.now()
       })
   }
 
@@ -655,10 +660,18 @@ export class ReelMaker {
     }
   }
 
+  /** When a job really began: a cut-out first waits until its model is loaded. */
+  #from(j: Job): number {
+    const at = Date.parse(j.startedAt!)
+    if (j.kind !== 'matte') return at
+    return Math.max(at, this.#warming === undefined ? this.#warm : Date.now())
+  }
+
   /** Only from what the creator sent: the cut-outs an edit makes are small and quick. */
   #learn(job: Job, asset: Asset | undefined): void {
     if (!asset || asset.id.startsWith('paper-')) return
-    this.timings.learn(job, sizeFor(job.kind, asset), timed(job.kind, asset))
+    const startedAt = job.startedAt && new Date(this.#from(job)).toISOString()
+    this.timings.learn({ ...job, startedAt }, sizeFor(job.kind, asset), timed(job.kind, asset))
   }
 
   #tick(): void {
@@ -710,11 +723,12 @@ export class ReelMaker {
       add(
         j.kind,
         j.assetId ? store.getAsset(j.assetId) : undefined,
-        j.startedAt ? Date.now() - Date.parse(j.startedAt) : 0,
+        j.startedAt ? Math.max(0, Date.now() - this.#from(j)) : 0,
       )
     const has = new Set(jobs.map((j) => `${j.kind}:${j.assetId}`))
     // Steps that only follow from the ones under way.
     let unseen = 0
+    let last = 0
     if (live.phase === 'look')
       for (const s of run.slots) {
         const a = s.assetId && !s.out ? store.getAsset(s.assetId) : undefined
@@ -733,7 +747,10 @@ export class ReelMaker {
       const more =
         this.timings.expect('cuts', photos.length) / 1000 - photos.filter((a) => a.matte).length
       const each = (pace * this.timings.expect('matte', 0)) / DEFAULT_CONCURRENCY.ai
-      if (more > 0) byClass.set('ai', (byClass.get('ai') ?? 0) + Math.min(more, unseen) * each)
+      if (more > 0) {
+        byClass.set('ai', (byClass.get('ai') ?? 0) + Math.min(more, unseen) * each)
+        last = each
+      }
     }
     // Where the cuts of a video are is looked for in its light copy, before the edit.
     const [scan, scans] =
@@ -757,11 +774,13 @@ export class ReelMaker {
       )
     const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
     const of = (c: ResourceClass) => byClass.get(c) ?? 0
-    // Photos are looked at, then cut out and printed, then the edit comes; videos are made
-    // lighter beside all that.
-    const looks =
-      Math.max(of('cpu'), of('io')) +
-      Math.max(of('ai'), live.phase === 'look' ? this.#paperLeft(run, live, 'prints') : 0)
+    // Photos are cut out while the others are still looked at, and printed after it; then the
+    // edit comes. Videos are made lighter beside all that.
+    const looks = Math.max(
+      Math.max(of('cpu') + scan / DEFAULT_CONCURRENCY.cpu, of('io')) +
+        Math.max(last, live.phase === 'look' ? this.#paperLeft(run, live, 'prints') : 0),
+      of('ai'),
+    )
     const beside = of('gpu-proxy')
     const light = scans ? beside + scan / Math.min(scans, DEFAULT_CONCURRENCY.cpu) : 0
     return Math.max(looks + rest, light + rest, beside)
@@ -774,13 +793,29 @@ export class ReelMaker {
     const cut =
       pace * this.timings.left('plan', this.#size(run), editing ? (Date.now() - editing) / pace : 0)
     const { song } = beside
+    const read = pace * this.timings.expect('probe:audio', 0)
     // Not asked for by now: this one does without.
     const none = song ? song.to !== undefined : editing !== undefined || !this.#findsSong(run)
     const rest = Math.max(
-      none ? 0 : this.timings.left('song', 0, song ? Date.now() - song.from : 0),
+      // How loud it is is measured beside the edit, and has to be known in the end.
+      song?.to !== undefined
+        ? this.#probing(live.song, pace)
+        : none
+          ? 0
+          : this.timings.left('song', 0, song ? Date.now() - song.from : 0) + read,
       (editing ? this.#paperLeft(run, live, 'prints') : 0) + this.#paperLeft(run, live, 'pieces'),
     )
     return live.waiting ? rest : Math.max(cut, rest)
+  }
+
+  /** How long the song is still listened to. */
+  #probing(assetId: string | undefined, pace: number): number {
+    const job = assetId
+      ? this.#d.store.listJobs({ assetId, active: true }).find((j) => j.kind === 'probe')
+      : undefined
+    if (!job) return 0
+    const past = job.startedAt ? Date.now() - Date.parse(job.startedAt) : 0
+    return pace * this.timings.left('probe:audio', 0, past / pace)
   }
 
   #paperLeft(run: Run, live: Live, kind: 'prints' | 'pieces'): number {
@@ -1132,7 +1167,13 @@ export class ReelMaker {
             await h.sleep(this.#d.waits?.song ?? SONG_AGAIN_MS, signal)
           }
         }),
-      import: (track, signal, length) => timed(() => music.import(track, signal, length)),
+      import: (track, signal, length) =>
+        timed(async () => {
+          const got = await music.import(track, signal, length)
+          const live = this.#live.get(id)
+          if (live) live.song = got.asset.id
+          return got
+        }),
     }
   }
 

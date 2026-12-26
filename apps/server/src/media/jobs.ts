@@ -277,6 +277,10 @@ const head = define<{ assetId: string; added?: boolean }>({
   },
 })
 
+/** An animal: where it looks at us is found first. Others are cut out while photos are read. */
+export const looksCloser = (a: Asset | undefined): boolean =>
+  !!a?.subject && !!a.read?.seen && maybeHead(a.subject, a.read.subjects)
+
 /**
  * Has the subject of a new photo cut out before an edit asks for it, after everything that is
  * waited for. Only with the model that can cut out anything; the one for people spoils pets.
@@ -321,7 +325,8 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
     )
     if (asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly) {
       await analysePhoto(ctx, asset)
-      if (!ctx.signal.aborted)
+      if (!looksCloser(ctx.store.getAsset(asset.id))) cutOutAhead(ctx, asset.id)
+      else if (!ctx.signal.aborted)
         ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })
     }
     await videoScene
