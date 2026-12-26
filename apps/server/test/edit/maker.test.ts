@@ -14,7 +14,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
-import { piecesOf, type sheets } from '../../src/media/paper/index.ts'
+import { piecesOf, sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
 import { tempData } from '../helpers.ts'
 import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
@@ -376,6 +376,29 @@ const cutOut = async () => {
   await mkdir(path.dirname(model), { recursive: true })
   await writeFile(model, '')
 }
+
+it('no paper can be made: the reel is there as long as asked, with every photo', async () => {
+  const broken = () => Promise.reject(new Error('no memory for a worker'))
+  vi.mocked(piecesOf).mockImplementation(broken)
+  vi.mocked(sheets).mockImplementation(broken)
+  try {
+    await host()
+    const p = newReel()
+    await make(
+      p.id,
+      Array.from({ length: 6 }, () => ({})),
+      { words: 'a handmade collage' },
+    )
+    for (let i = 0; i < 6; i++) await send(p.id, i)
+    await until(p.id, 'ready')
+    expect(vi.mocked(piecesOf)).toHaveBeenCalled()
+    expect(reelLength(h.store.getProject(p.id)!)).toBe(5_000_000)
+    expect(new Set(names(p.id)).size).toBe(6)
+  } finally {
+    vi.mocked(piecesOf).mockImplementation(async () => [])
+    vi.mocked(sheets).mockImplementation(async () => [])
+  }
+})
 
 it('photos become prints while one is being cut out, not after it', async () => {
   vi.mocked(piecesOf).mockClear()
