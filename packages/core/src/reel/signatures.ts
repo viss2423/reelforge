@@ -73,6 +73,8 @@ export interface Signature {
   id: ConceptId
   /** Shots where something new begins, or the peak: the form comes back there. */
   turns: readonly number[]
+  /** Another one gives another version of it. */
+  seed?: number
   /** Words may be added that say what is seen (they are English). */
   words?: boolean
   /** The pictures go by quickly: the form runs through all of them. */
@@ -112,7 +114,7 @@ export interface Shot {
   fixed: boolean
 }
 
-const FULL: Rect = { x: 0, y: 0, w: W, h: H }
+export const FULL: Rect = { x: 0, y: 0, w: W, h: H }
 /** The picture is always seen by itself for at least this long in its own shot. */
 export const ALONE: Us = 700_000
 /** A title is up for at least this long; without the time it stays the usual one. */
@@ -147,7 +149,7 @@ const placed = (r: Rect): Pose => ({
 
 /** Where the picture stands when `rect` shows its point of interest, `zoom` times closer than
  * needed to fill it. `at`: where in the rect that point goes, 0..1. */
-const filling = (s: Shot, rect: Rect, zoom = 1, at = { x: 0.5, y: 0.5 }): Pose => {
+export const filling = (s: Shot, rect: Rect, zoom = 1, at = { x: 0.5, y: 0.5 }): Pose => {
   const k = Math.max(rect.w / s.w, rect.h / s.h) * zoom
   const [w, h] = [s.w * k, s.h * k]
   const x = rect.x + rect.w * at.x - (s.fx - 0.5) * w
@@ -1437,7 +1439,7 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   const all = mainTrackLayout(p)
   if (st.shots.length !== all.length || all.length < 4) return new Set()
   // Made of its own pictures, it runs through the whole reel at any pace.
-  if (sign.id === 'collage') collage(st)
+  if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0])
   // Without room for it at the opening there is none later either: it would come from nowhere.
   else if (!sign.fast && st.room(st.shots[0]!, 700_000))
     FORMS[sign.id](

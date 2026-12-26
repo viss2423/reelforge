@@ -141,7 +141,14 @@ export interface AutoEditCreative {
   template?: {
     slots: readonly {
       duration: Us
-      transitionIn?: { type: TransitionType; duration: Us } | undefined
+      transitionIn?:
+        | {
+            type: TransitionType
+            duration: Us
+          }
+        | undefined
+      /** Its time is part of the idea. */
+      firm?: boolean
     }[]
     musicHint?: { bpm?: number | undefined } | undefined
     /** The joins are what the format is known for: made as given, not as the style would. */
@@ -1200,6 +1207,7 @@ function planCreative(
         ...(left !== undefined ? { maxLen: left } : {}),
         hero: i === heroAt,
         canPunch: true,
+        ...(slots?.[i]?.firm ? { firm: true } : {}),
       }
     })
   const photos = clips.filter((c) => c.type === 'image').length

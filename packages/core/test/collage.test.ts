@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyConcept,
   assembleAutoEdit,
   createProject,
   cutId,
@@ -14,6 +15,7 @@ import {
   Project,
   projectDuration,
   readReel,
+  reelOfParts,
   READ_VERSION,
   scoreReel,
   scrapId,
@@ -218,6 +220,142 @@ describe('A reel made by hand', () => {
     const { p, assets } = make()
     assets[SOUND_KIT_ID] = asset({ id: SOUND_KIT_ID, kind: 'audio', duration: 5 * SEC })
     expect(scoreReel(p, assets, { origin: origin('autoedit') })).toBeGreaterThan(5)
+  })
+})
+
+/** As the idea itself is made: 15 photos in 10 s, a cut-out of each. */
+const whole = (over: (i: number) => Partial<Asset> = () => ({}), n = 15) => {
+  const images = Array.from({ length: n }, (_, i) => photo(i, over(i)))
+  const assets = Object.fromEntries(
+    [...images, ...paperOf(images, () => true)].map((a) => [a.id, a]),
+  )
+  const moments = images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC }))
+  const parts = reelOfParts(moments, assets)!
+  const concept = makeConcepts(parts.reel, {
+    target: 10 * SEC,
+    style: 'aesthetic',
+    paper: { torn: n, cut: n },
+  }).find((c) => c.id === 'collage')!
+  const beats = Array.from({ length: 200 }, (_, i) => i * 0.5 * SEC)
+  const plan = applyConcept(
+    {
+      moments: parts.moments,
+      music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
+      creative: { style: 'aesthetic', seed: 1, target: 10 * SEC, ending: false },
+    },
+    concept,
+    parts.reel,
+    parts.assets,
+  )!
+  const p = createProject({ name: 'by hand' })
+  assembleAutoEdit(p, plan, assets)
+  meetGoal(p, { seconds: 10, atMost: false }, assets)
+  expect(validateProject(p, assets)).toEqual([])
+  return { p, assets, concept, shots: mainTrackLayout(p) }
+}
+/** Prints of nothing in common, so that none is taken for another. */
+const print = (i: number): string =>
+  btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === i ? 100 : 3))))
+
+describe('A longer one builds up to something', () => {
+  const { p, assets, concept, shots } = whole()
+  const held = concept.shots.findIndex((s) => s.part === 'peak')
+  const over = (i: number): MediaClip[] =>
+    layers(p).filter((c) => c.start >= shots[i]!.start - 1000 && c.start < shots[i]!.end - 1000)
+
+  it('holds one photo with nothing on it, longer than the others', () => {
+    expect(held).toBeGreaterThan(4)
+    expect(held).toBeLessThan(11)
+    expect(over(held)).toEqual([])
+    const long = shots.map((e) => e.end - e.start)
+    expect(long[held]).toBeGreaterThan(1.4 * long.toSorted((a, b) => a - b)[7]!)
+  })
+
+  it('has many cut-outs at once after it, on a paper of its own', () => {
+    const crowd = over(held + 1)
+    expect(crowd.filter((c) => assets[c.assetId]?.paper?.as === 'cut').length).toBeGreaterThan(4)
+    const sheets = (i: number): string[] =>
+      over(i).flatMap((c) => (assets[c.assetId]?.paper?.as === 'sheet' ? [c.assetId] : []))
+    const others = shots.flatMap((_, i) => (i === held + 1 ? [] : sheets(i)))
+    expect(others).not.toContain(sheets(held + 1)[0])
+  })
+
+  it('ends on a photo that has all of the canvas', () => {
+    const { start, end } = shots.at(-1)!
+    const last = Math.max(...layers(p).map((c) => c.start + c.duration))
+    expect(end - last).toBeGreaterThan(0.45 * SEC)
+    expect(last).toBeGreaterThan(start)
+  })
+})
+
+describe('What it shows first and last', () => {
+  const near = { x: 0.1, y: 0.05, w: 0.6, h: 0.85 }
+  const far = { x: 0.3, y: 0.4, w: 0.2, h: 0.2 }
+  const looks = (i: number): Partial<Asset> => {
+    const close = i === 6 || i === 9
+    const box = close ? near : far
+    const read = photo(i).read!
+    return {
+      subject: {
+        ...box,
+        fx: 0.4,
+        fy: box.y + box.h * 0.25,
+        source: close ? 'face' : 'saliency',
+        faces: 0,
+        confidence: 0.9,
+        labels: ['dog'],
+      },
+      // The near ones are dark around a face that is lit.
+      read: {
+        ...read,
+        print: print(i),
+        subject: box,
+        shot: close ? 'close' : 'wide',
+        brightness: close ? 0.27 : 0.6,
+      },
+    }
+  }
+
+  it('is whoever is nearest and looks at us, dark or not', () => {
+    const { shots } = whole(looks)
+    const ends = [shots[0]!, shots.at(-1)!].map((e) => (e.clip as MediaClip).assetId)
+    expect(ends.toSorted()).toEqual(['p6', 'p9'])
+  })
+
+  it('has a photo once that is there twice under two names', () => {
+    const { shots } = whole((i) => {
+      const own = looks(i)
+      return i === 14 ? { ...own, read: { ...own.read!, print: print(3) } } : own
+    })
+    const ids = shots.map((e) => (e.clip as MediaClip).assetId)
+    expect(ids).toHaveLength(14)
+    expect(ids).not.toContain('p14')
+  })
+
+  it('lets nobody look over an edge without a face', () => {
+    const { p, assets, concept, shots } = whole((i) => {
+      const own = looks(i)
+      // The face of every second one is at the bottom of its cut-out.
+      const box = { x: 0.3, y: 0.2, w: 0.35, h: 0.5 }
+      return {
+        ...own,
+        subject: { ...own.subject!, ...box, source: 'face', fy: i % 2 ? 0.65 : 0.25 },
+      }
+    })
+    // Those of the crowd are there as a whole.
+    const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
+    const guests = shots.flatMap((e) =>
+      e === crowd
+        ? []
+        : layers(p)
+            .filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)
+            .flatMap((c) => {
+              const a = assets[c.assetId]?.paper
+              return a?.as === 'cut' && a.of !== (e.clip as MediaClip).assetId ? [a.of!] : []
+            }),
+    )
+    expect(guests.length).toBeGreaterThan(2)
+    expect(guests.filter((id) => Number(id.slice(1)) % 2)).toEqual([])
   })
 })
 

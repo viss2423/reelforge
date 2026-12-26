@@ -13,11 +13,14 @@ import { hashSeed } from '../ops/seed.ts'
 import type { Adjustments, Asset, Us } from '../schema.ts'
 import {
   hueGap,
+  likeness,
+  LIVING,
   rhyme,
   signature,
   type PictureMood,
   type PictureOccasion,
   type PictureRead,
+  type Presence,
   type ReelPicture,
   type ReelRead,
 } from './read.ts'
@@ -259,22 +262,6 @@ const PEAK: Readonly<Record<PictureOccasion, number>> = {
   sport: 0.6,
   family: 0.7,
 }
-
-/** A face or a body can be held in one spot; a view or a plate has no such middle. */
-const LIVING: ReadonlySet<string> = new Set([
-  'person',
-  'people',
-  'friends',
-  'couple',
-  'child',
-  'baby',
-  'selfie',
-  'bride',
-  'dog',
-  'cat',
-  'horse',
-  'bird',
-])
 
 const deviation = (xs: readonly number[]): number => {
   const m = mean(xs)
@@ -543,19 +530,33 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const suits = mood && mood.share > 0.2 && HANDMADE.has(mood.mood) ? 0.1 : 0
       return clamp(0.46 + 0.3 * Math.min(1, paper.cut / stills) + suits, 0, 0.85)
     },
-    shots: (reel) => {
+    shots: (reel, _tempo, turn) => {
       const pool = [...reel.pictures]
       const last = take(pool, (p) => standing(p.read))
-      const line = [...chained(pool), last]
-      return line.map((p, i): ConceptShot => ({
-        assetId: p.assetId,
-        part: i === 0 ? 'open' : i === line.length - 1 ? 'close' : 'build',
-        weight: i === 0 ? 1.3 : 1,
-      }))
+      // Another take of it begins somewhere else in the same story.
+      const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
+      const line = [...chained(pool, first), last]
+      const n = line.length
+      // Enough of them build up to something: one is held, and then many are there at once.
+      const middle = Math.round(n * 0.52)
+      const held =
+        n >= HELD_LEAST
+          ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
+          : undefined
+      return line.map((p, i): ConceptShot => {
+        const build = held === undefined ? 1 : i < held ? 1.1 : 0.9
+        return {
+          assetId: p.assetId,
+          part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
+          weight: i === 0 ? 2.1 : i === held ? 2.4 : i - 1 === held ? 2.2 : build,
+        }
+      })
     },
   },
 }
 
+/** With fewer than this each has time enough of its own. */
+const HELD_LEAST = 9
 /** Moods that go with scissors and glue. */
 const HANDMADE: ReadonlySet<PictureMood> = new Set(['playful', 'joyful', 'nostalgic', 'cosy'])
 
@@ -609,6 +610,101 @@ const NO_FORM = 0.35
 /** Below this a picture is nearly black. */
 const DARK = 0.15
 
+/**
+ * One that makes somebody stop: sharp, light enough to be read in a moment, strong in colour, and
+ * of something. A wide view of a dark street is none of it.
+ */
+const stopping = (r: PictureRead, as?: Presence): number => {
+  const near = nearness(r, as)
+  return (
+    1.4 * r.quality +
+    // A face that is lit may have the dark around it.
+    0.9 * Math.min(0.45, near > 0.45 && r.contrast > 0.5 ? r.brightness + 0.2 : r.brightness) +
+    0.3 * r.colour +
+    0.15 * r.contrast +
+    (r.subject ? 0.2 : 0) +
+    near +
+    (r.shot === 'wide' ? 0 : 0.1) -
+    (r.light === 'night' && r.brightness < 0.25 ? 0.15 : 0)
+  )
+}
+
+/** Somebody or an animal: how near, and whether it looks at us. A face from close by beats all. */
+const nearness = (r: PictureRead, as: Presence | undefined): number =>
+  !r.subjects.slice(0, 2).some((x) => LIVING.has(x))
+    ? 0
+    : 0.12 +
+      0.4 * clamp(((r.subject?.h ?? 0) - 0.3) / 0.45, 0, 1) +
+      (as?.faced ? 0.12 : 0) +
+      // Half of an animal is not what one stops at.
+      0.25 * Math.min(1, 1.4 * (as?.fits ?? 0.5)) +
+      (r.subjects.includes('selfie') ? 0.3 : 0)
+
+/**
+ * The first picture is the one to stop at and the last one the best of the others. The idea keeps its
+ * order: they come from the pictures next to them, and only change places. A video ends a reel only
+ * where the idea has put it there.
+ */
+const strongEnds = (
+  shots: readonly ConceptShot[],
+  reel: ReelRead,
+  id: ConceptId,
+  seed: number,
+): ConceptShot[] => {
+  const n = shots.length
+  const out = [...shots]
+  if (n < 4) return out
+  const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const swap = (a: number, b: number): void => {
+    const [x, y] = [out[a]!, out[b]!]
+    out[a] = { ...x, assetId: y.assetId }
+    out[b] = { ...y, assetId: x.assetId }
+  }
+  const pick = (
+    from: number,
+    to: number,
+    stay: number,
+    score: (p: ReelPicture) => number,
+  ): number => {
+    const worth = (i: number): number => {
+      const p = read.get(out[i]!.assetId)
+      return p && !p.moving ? score(p) : -1
+    }
+    let best = stay
+    // What the idea chose stays unless another one is clearly better.
+    for (let i = from; i < to; i++)
+      if (worth(i) > worth(best) + (best === stay ? 0.08 : 0)) best = i
+    return best
+  }
+  // An idea that tells something in time keeps to it and ends where that ends; in the others the
+  // good ones are looked for everywhere. A look at the best to begin with is no lie.
+  const told = id === 'daylight' || id === 'chapters'
+  const share = told ? Math.max(2, Math.round(n / 4)) : n - 2
+  /** Among good ones it is not always the same. */
+  const best = (p: ReelPicture, luck = 0.16): number =>
+    stopping(p.read, p.presence) +
+    ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? luck : 0)
+  if (!read.get(out[0]!.assetId)?.moving) {
+    const at = pick(1, id === 'daylight' ? share + 1 : told ? n - 1 : n, 0, (p) => best(p))
+    if (at) swap(at, 0)
+  }
+  if (!read.get(out[n - 1]!.assetId)?.moving) {
+    const first = read.get(out[0]!.assetId)
+    /** It would end as it began. */
+    const same = (p: ReelPicture): boolean =>
+      !!first && first !== p && (likeness(first.read, p.read) ?? 0) > 0.9
+    const at = pick(Math.max(1, n - share), n - 1, n - 1, (p) => (same(p) ? 0 : best(p, 0.3)))
+    if (at !== n - 1) swap(at, n - 1)
+  }
+  // One that is held in the middle has to be worth it.
+  const held = out.findIndex((s) => s.part === 'peak')
+  if (id === 'collage' && held > 0 && !read.get(out[held]!.assetId)?.moving) {
+    const at = pick(1, n - 1, held, (p) => best(p, 0.3))
+    if (at !== held) swap(at, held)
+  }
+  return out
+}
+
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
@@ -627,7 +723,12 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const shots = spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel)
+    const shots = strongEnds(
+      spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel),
+      reel,
+      id,
+      o.seed ?? 0,
+    )
     return [
       {
         concept: { id, fit, shots, ...(mood ? { mood } : {}) },
@@ -910,7 +1011,7 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   closer: 1.6,
   match: 1.6,
   pulse: 1.6,
-  collage: 2.4,
+  collage: 4,
 }
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
@@ -952,7 +1053,11 @@ export function applyConcept(
     return undefined
   const target = creative.target ?? 30 * SEC
   const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
-  const turns = formed ? turnsOf(given, reel) : []
+  const turns = formed
+    ? turnsOf(given, reel)
+    : given.id === 'collage'
+      ? given.shots.flatMap((s, i) => (s.part === 'peak' ? [i] : []))
+      : []
   const weights = formed
     ? withRoom(
         given.shots.map((s) => s.weight),
@@ -1030,8 +1135,16 @@ export function applyConcept(
     creative: {
       ...rest,
       techniques: TOLD_WITH[concept.id],
-      signature: { id: concept.id, turns, ...(formed ? {} : { fast: true }) },
-      template: { slots: concept.shots.map((s) => ({ duration: Math.round(each * s.weight) })) },
+      signature: { id: concept.id, turns, seed: creative.seed, ...(formed ? {} : { fast: true }) },
+      template: {
+        slots: concept.shots.map((s, i, all) => ({
+          duration: Math.round(each * s.weight),
+          // It opens, stops and ends for longer than the others are up, on beats or between them.
+          ...(concept.id === 'collage' && (s.weight > 1.5 || i === all.length - 1)
+            ? { firm: true }
+            : {}),
+        })),
+      },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
     },
   }
