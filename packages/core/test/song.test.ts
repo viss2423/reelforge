@@ -56,7 +56,7 @@ describe('the song that goes with the pictures', () => {
   })
 
   it('asks for a love song at a wedding and never for a video game', () => {
-    const w = songWish(all(8, { occasions: { wedding: 0.6 }, moods: { joyful: 0.4 } }))!
+    const w = songWish(all(8, { occasions: { wedding: 0.6 }, moods: { joyful: 0.4 } }))
     expect(w.styles[0]).toContain('love')
     expect(w.not).toEqual(expect.arrayContaining(['techno', 'chiptune', 'comedy', 'christmas']))
     expect(w.mood).toBe('upbeat')
@@ -64,32 +64,35 @@ describe('the song that goes with the pictures', () => {
 
   it('listens to the words before the pictures', () => {
     const dogs = all(4, { occasions: { pets: 0.9 }, moods: { playful: 0.6 } })
-    expect(songWish(dogs, 'our wedding day')!.styles[0]).toContain('love')
-    const own = songWish(dogs, 'phonk edit of my dog')!
+    expect(songWish(dogs, 'our wedding day').styles[0]).toContain('love')
+    const own = songWish(dogs, 'phonk edit of my dog')
     expect(own.styles[0]).toEqual(['phonk'])
     // Asked for by name: allowed, whatever the pictures are.
-    const loud = songWish(dogs, 'techno')!
+    const loud = songWish(dogs, 'techno')
     expect(loud.styles[0]).toEqual(['techno'])
     expect(loud.not).not.toContain('techno')
-    expect(songWish(dogs)!.not).toContain('techno')
+    expect(songWish(dogs).not).toContain('techno')
   })
 
   it('keeps the style somebody chose, and takes what suits the pictures from it', () => {
     const cat = all(27, { light: 'indoor', occasions: { pets: 0.9 }, moods: { playful: 0.5 } })
-    const soft = songWish(cat, undefined, 'chill')!
+    const soft = songWish(cat, undefined, 'chill')
     expect(soft.mood).toBe('chill')
     expect(soft.styles[0]).toEqual(expect.arrayContaining(['funk', 'lofi', 'indiepop']))
     expect(soft.styles[0]).not.toContain('deephouse')
     expect(soft.not).toContain('techno')
     // Hype was asked for: a hike does not forbid it.
-    const loud = songWish(all(8, { occasions: { hike: 0.9 } }), undefined, 'energetic')!
+    const loud = songWish(all(8, { occasions: { hike: 0.9 } }), undefined, 'energetic')
     expect(loud.not).not.toContain('trap')
     expect(loud.styles[0]).toContain('trap')
     // Pictures that say nothing leave the style as it is.
-    expect(songWish(all(3, { seen: false }), undefined, 'lofi')!.styles[0]).toContain('lofi')
+    expect(songWish(all(3, { seen: false }), undefined, 'lofi').styles[0]).toContain('lofi')
   })
 
-  it('has no wish for pictures that say nothing', () => {
-    expect(songWish(all(3, { seen: false }))).toBeUndefined()
+  it('asks for an easy song of today when the pictures say nothing', () => {
+    const w = songWish(all(3, { seen: false }))
+    expect(w.mood).toBeUndefined()
+    expect(w.styles[0]).toContain('indiepop')
+    expect(w.not).toEqual(expect.arrayContaining(['techno', 'chiptune', 'christmas']))
   })
 })

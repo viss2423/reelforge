@@ -192,6 +192,23 @@ describe('styles from the pictures', () => {
     expect(['club', 'game']).toContain(rankTracks(songs, base)[0]!.id)
   })
 
+  it('counts more than the mood word, and tells good songs apart', () => {
+    const happy = track({
+      id: 'happy',
+      tags: ['upbeat', 'happy', 'positive', 'piano'],
+      bpm: 118,
+      releasedAt: '2026-11-01',
+    })
+    const [a, b] = rankTracks([happy, { ...love, bpm: 118, releasedAt: '2026-11-01' }], {
+      ...q,
+      mood: 'upbeat',
+      ...wish,
+      now: Date.parse('2026-12-01'),
+    })
+    expect(a!.id).toBe('love')
+    expect(a!.score).toBeGreaterThan(b!.score)
+  })
+
   it('finds a carol by its title, out of any reel that did not ask', () => {
     const carol = track({ id: 'c', title: 'A Christmas Night', tags: ['love', 'folk'] })
     expect(styleFit(carol, wish)).toBeLessThan(0)

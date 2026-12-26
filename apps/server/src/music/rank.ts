@@ -175,14 +175,13 @@ export const bestTrendMatch = (
   return best
 }
 
-/** Old recordings of these do not sound old. */
+/** Old recordings of these do not sound old (home-made folk and rock of 2008 do). */
 const TIMELESS = [
   'jazz',
   'swing',
   'blues',
   'soul',
   'classical',
-  'folk',
   'indian',
   'dhol',
   'sitar',
@@ -285,7 +284,8 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   )
 
   const score =
-    0.3 * match +
+    // "Upbeat" is on half of all songs: the styles say more than the mood.
+    (q.styles?.length ? 0.1 : 0.3) * match +
     0.2 * tempo +
     0.15 * length +
     0.15 * speech +
@@ -384,7 +384,11 @@ export const rankTracks = (tracks: readonly LibraryTrack[], q: RankQuery): Ranke
       .map((t, i) => ({ r: current(scoreTrack(t, q), q), i }))
       .toSorted((a, b) => b.r.score - a.r.score || a.i - b.i)
       .map((x) => x.r),
-  ).map((r) => ({ ...r, score: Math.round(Math.min(1, Math.max(0, r.score)) * 1000) / 1000 }))
+  ).map((r) => ({
+    ...r,
+    // With styles the difference between good songs counts further on: not all of them are a 1.
+    score: Math.round(Math.min(q.styles?.length ? 2 : 1, Math.max(0, r.score)) * 1000) / 1000,
+  }))
 
 const norm = (s: string) =>
   s

@@ -25,6 +25,7 @@ const CLUB = [
   'rave',
   'edm',
 ]
+const DANCE = ['house', 'disco', 'club']
 const LOUD = ['metal', 'punk', 'heavy', 'aggressive', 'intense', 'industrial', 'dark']
 /** Not "sad": the catalogues file every folk song and every piano under it. */
 const DOWN = ['dark', 'ambient', 'suspense']
@@ -48,7 +49,7 @@ const LOVE: Sound = {
     ['acoustic', 'folk', 'indiefolk', 'singersongwriter', 'soul', 'rnb', 'indiepop', 'strings'],
     ['piano', 'inspiring', 'uplifting', 'chill'],
   ],
-  not: [...CLUB, ...LOUD, ...STREET, 'raga'],
+  not: [...DANCE, 'lofi', ...CLUB, ...LOUD, ...STREET, 'raga'],
 }
 const OUTDOORS: Sound = {
   styles: [
@@ -56,7 +57,7 @@ const OUTDOORS: Sound = {
     ['indierock', 'postrock', 'indiepop', 'dreampop', 'chillwave', 'cinematic'],
     ['chill', 'downtempo', 'electronica', 'lofi'],
   ],
-  not: [...CLUB, ...LOUD, ...STREET, 'raga'],
+  not: [...DANCE, ...CLUB, ...LOUD, ...STREET, 'raga'],
 }
 const CELEBRATION: Sound = {
   styles: [
@@ -264,25 +265,21 @@ const TASTE: Readonly<Record<MusicMood, readonly string[]>> = {
  * The wish for a reel. `taste` is the mood of a style somebody chose: that stays, and the pictures
  * say which of its songs fit them; without one the pictures decide alone.
  */
-export const songWish = (
-  reel: ReelRead,
-  words?: string,
-  taste?: MusicMood,
-): SongWish | undefined => {
+export const songWish = (reel: ReelRead, words?: string, taste?: MusicMood): SongWish => {
   const feel = moodOfReel(reel, words)
   // What somebody writes counts more than what is in the pictures.
   const scene = sceneSaid(words) ?? (wantedMood(words) ? undefined : songScene(reel))
-  const sound: Sound | undefined = scene ? SCENES[scene] : feel && FEELS[feel]
-  if (!sound && !taste) return undefined
+  // A bit of everything, or nothing anybody could make out: easy, today's sound.
+  const sound: Sound = scene ? SCENES[scene] : feel ? FEELS[feel] : SCENES.travel
   const own = taste ? TASTE[taste] : []
-  const scenes = (sound?.styles ?? []).map((s) => [...s])
+  const scenes = sound.styles.map((s) => [...s])
   const both = scenes
     .slice(0, 2)
     .flat()
     .filter((w) => own.includes(w))
   const styles = taste ? [both, [...own], scenes[0] ?? []].filter((s) => s.length) : scenes
   const asked = (words?.toLowerCase().match(/[\p{L}\d-]+/gu) ?? []).filter((w) => STYLES.has(w))
-  const not = new Set([...(sound?.not ?? []), ...NEVER])
+  const not = new Set([...(sound.not ?? []), ...NEVER])
   for (const w of [...asked, ...own]) not.delete(w)
   const mood = taste ?? (feel && MOOD_MUSIC[feel])
   return {
