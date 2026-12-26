@@ -288,7 +288,7 @@ const cutOutAhead = (ctx: JobContext, assetId: string): void => {
   ctx.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 70 })
 }
 
-const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
+const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: boolean }>({
   kind: 'thumbnails',
   resource: 'cpu',
   defaultPriority: PRIORITY.thumbnails,
@@ -319,7 +319,7 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean }>({
         },
       }),
     )
-    if (asset.kind === 'image' && !asset.paper) {
+    if (asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly) {
       await analysePhoto(ctx, asset)
       if (!ctx.signal.aborted)
         ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })

@@ -176,6 +176,7 @@ export {
 } from './rhythm.ts'
 export { distinctSources, spreadOnBeat, withEverySource, type ReelSource } from './coverage.ts'
 export { focusAt, headEnd, type Sighting } from './framing.ts'
+export { reshapePhoto, type PictureSize } from './shape.ts'
 export {
   DEFAULT_FOCUS,
   classifyMove,

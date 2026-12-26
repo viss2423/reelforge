@@ -169,7 +169,8 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
       kind: 'video',
       width: 720,
       height: 1280,
-      rotation: 270,
+      // The size is that of the picture as it is seen: nobody has to turn it again.
+      rotation: 0,
       fps: 30,
       hasAudio: true,
       hasVideo: true,

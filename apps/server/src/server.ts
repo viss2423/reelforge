@@ -20,12 +20,13 @@ import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import { isPushService, PushService } from './push/service.ts'
-import { ReelMaker, reelJob } from './reels/maker.ts'
+import { HOST_ORIGIN, ReelMaker, reelJob } from './reels/maker.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
 import { backfillSongs, backfillSubjects } from './media/jobs.ts'
 import { backfillTaken } from './media/taken.ts'
+import { uprightPhotos } from './media/upright.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
 import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/interfaces.ts'
@@ -233,6 +234,22 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
           void push.notify(`reel-${s.state}`, s.projectId)
       })
     }
+    // Before anything is edited: reels are laid out by the size of their photos.
+    const turned = await uprightPhotos({
+      store,
+      paths,
+      ffprobe: tools.ffprobe,
+      remake: (id, anew) => {
+        queue.enqueue('thumbnails', { assetId: id, pictureOnly: !anew }, { assetId: id })
+        if (anew && store.getAsset(id)?.matte)
+          queue.enqueue('matte', { assetId: id, model: 'auto', force: true }, { assetId: id })
+      },
+      onProject: (projectId, revision) =>
+        bus.emit({ type: 'project', projectId, revision, origin: HOST_ORIGIN }),
+      onReel: (id, from, to, fix) => reels.corrected(id, from, to, fix),
+      warn: (err, assetId) => log.warn({ err, assetId }, 'size of a photo not read again'),
+    })
+    if (turned) log.info({ photos: turned }, 'photos kept on their side have their true shape now')
     reels.start()
     void push?.resume()
     queue.start()

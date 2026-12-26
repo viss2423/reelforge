@@ -629,6 +629,10 @@ describe('REST API', () => {
         assetFile(h.paths, asset, 'waveform'),
         '{"bucketUs":10000,"count":0,"peaks":[]}',
       )
+      // Being made again: what is sent now is not to be kept.
+      const early = await api('GET', `/api/assets/${asset.id}/thumbs.json`)
+      expect(early.headers['cache-control']).toBe('no-cache')
+      h.store.patchAsset(asset.id, { thumbnails: 'ready' })
       const thumbs = await api('GET', `/api/assets/${asset.id}/thumbs.json`)
       expect(thumbs.json()).toEqual(index)
       expect(thumbs.headers['cache-control']).toContain('immutable')

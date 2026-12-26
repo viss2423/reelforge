@@ -280,10 +280,10 @@ describe('URLs', () => {
   const client = new ApiClient({ baseUrl: '', getToken: () => 'se cret' })
   it('media URLs', () => {
     expect(client.mediaUrl('a1', 'proxy')).toBe('/api/assets/a1/proxy')
-    expect(client.posterUrl('a1')).toBe('/api/assets/a1/poster.jpg')
+    expect(client.posterUrl('a1')).toBe('/api/assets/a1/poster.jpg?v=2')
     expect(client.waveformUrl('a1')).toBe('/api/assets/a1/waveform.json')
-    expect(client.thumbsUrl('a1')).toBe('/api/assets/a1/thumbs.jpg')
-    expect(client.thumbsIndexUrl('a1')).toBe('/api/assets/a1/thumbs.json')
+    expect(client.thumbsUrl('a1')).toBe('/api/assets/a1/thumbs.jpg?v=2')
+    expect(client.thumbsIndexUrl('a1')).toBe('/api/assets/a1/thumbs.json?v=2')
     expect(client.exportFileUrl('j1')).toBe('/api/exports/j1/file')
     expect(client.exportFileUrl('j1', true)).toBe('/api/exports/j1/file?download=1')
     expect(client.assUrl('p1', 7)).toBe('/api/projects/p1/ass?rev=7')
