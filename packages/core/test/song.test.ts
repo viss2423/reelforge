@@ -50,6 +50,11 @@ describe('the song that goes with the pictures', () => {
     ).toBe('festival')
   })
 
+  it('takes one lamp at night for a lamp', () => {
+    const night = { light: 'night' as const, occasions: { city: 0.6 } }
+    expect(songScene(reel({ ...night, subjects: ['oil lamps'] }, night, night))).toBe('night')
+  })
+
   it('asks for a love song at a wedding and never for a video game', () => {
     const w = songWish(all(8, { occasions: { wedding: 0.6 }, moods: { joyful: 0.4 } }))!
     expect(w.styles[0]).toContain('love')

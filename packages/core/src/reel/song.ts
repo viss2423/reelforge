@@ -103,11 +103,11 @@ const SCENES = {
   /** A celebration in India: the songs we may use are few, and these are the ones that dance. */
   festival: {
     styles: [
-      ['dhol', 'punjabi', 'bollywood', 'bhangra', 'hindi'],
-      ['indian', 'tamil', 'rabindra', 'sitar', 'tabla'],
+      ['dhol', 'punjabi', 'bollywood', 'bhangra', 'hindi', 'sitar'],
+      ['indian', 'tamil', 'rabindra', 'tabla'],
       ['romantic', 'love', 'afro', 'world'],
     ],
-    not: [...CLUB, ...LOUD, 'raga', 'carnatic'],
+    not: [...CLUB, 'metal', 'punk', 'aggressive', 'raga', 'carnatic', 'lofi'],
   },
   wedding: LOVE,
   hike: OUTDOORS,
@@ -227,8 +227,8 @@ export const songScene = (reel: ReelRead): SongScene | undefined => {
   const top = at[0]!
   const of = (o: PictureOccasion): number => at.find((x) => x.o === o)!.s
 
-  if (reads.length > 1 && share('sari', 'henna', 'marigolds', 'oil lamps') >= 0.25)
-    return 'festival'
+  const festive = share('sari', 'henna', 'marigolds', 'oil lamps', 'rangoli', 'dhol')
+  if (festive >= 0.25 && festive * reads.length >= 2) return 'festival'
   // A wedding is also a family at a party in a garden: it needs less than they do.
   if (of('wedding') >= 0.35 && of('wedding') >= 0.7 * top.s) return 'wedding'
   if (share('stage', 'crowd') >= 0.5 && of('party') >= 0.4) return 'concert'

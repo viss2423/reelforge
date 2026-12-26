@@ -174,7 +174,18 @@ export const bestTrendMatch = (
 }
 
 /** Old recordings of these do not sound old. */
-const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'folk', 'indian', 'bossanova']
+const TIMELESS = [
+  'jazz',
+  'swing',
+  'blues',
+  'soul',
+  'classical',
+  'folk',
+  'indian',
+  'dhol',
+  'sitar',
+  'bossanova',
+]
 
 const counted = new WeakMap<LibraryTrack, number>()
 /** How many styles the catalogue names for it. */
