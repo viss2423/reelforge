@@ -68,6 +68,7 @@ export class ImageCache {
   readonly #lru: LruCache<string, Entry>
   readonly #fetch: Fetcher
   readonly #side: number
+  readonly #failed = new Set<string>()
   /** Called when a bitmap finishes loading (or fails). */
   onLoad: (() => void) | undefined
 
@@ -96,6 +97,7 @@ export class ImageCache {
         })
         .catch((err: unknown) => {
           entry.error = err instanceof Error ? err : new Error(String(err))
+          if (this.#lru.peek(url) === entry) this.#failed.add(url)
         })
         .finally(() => this.onLoad?.())
       this.#lru.set(url, entry, 1)
@@ -104,8 +106,15 @@ export class ImageCache {
     return e
   }
 
-  retryFailed(url: string): void {
-    if (this.#lru.peek(url)?.error) this.#lru.delete(url)
+  /** How many could not be had. */
+  get failedCount(): number {
+    return this.#failed.size
+  }
+
+  /** Forgets what failed, so that it is fetched again when it is next wanted. */
+  retryFailed(): void {
+    for (const url of this.#failed) if (this.#lru.peek(url)?.error) this.#lru.delete(url)
+    this.#failed.clear()
   }
 
   get bytes(): number {

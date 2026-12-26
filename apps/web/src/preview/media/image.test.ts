@@ -33,6 +33,24 @@ it('a reel of twenty photos stays decoded on a phone', async () => {
   expect(reel[0]!.info).toMatchObject({ width: 1440, height: 1080 })
 })
 
+it('fetches what failed again once it is told to, and nothing else', async () => {
+  browser()
+  let down = true
+  const fetched = vi.fn<(url: string) => Promise<Blob>>(async (url) => {
+    if (down && url !== 'here') throw new Error('no connection')
+    return new Blob()
+  })
+  const cache = new ImageCache(160 * MB, fetched, 1440)
+  const [here, small] = [new ImageSource('here', cache), new ImageSource('small', cache)]
+  await Promise.all([here.ready, small.ready])
+  expect([small.error?.message, cache.failedCount]).toEqual(['no connection', 1])
+  down = false
+  cache.retryFailed()
+  await small.ready
+  expect([small.error, cache.failedCount]).toEqual([undefined, 0])
+  expect(fetched.mock.calls.map(([url]) => url)).toEqual(['here', 'small', 'small'])
+})
+
 it('keeps the shape and the limit when the size it was told is wrong', async () => {
   browser()
   const cache = new ImageCache(160 * MB, async () => new Blob(), 1440)

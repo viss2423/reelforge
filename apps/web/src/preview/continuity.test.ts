@@ -233,6 +233,35 @@ it('shows a picture that was lost with the connection once the computer is back'
   }
 })
 
+it('asks again by itself for pictures that failed, less and less often, and then stops', () => {
+  vi.useFakeTimers()
+  const { engine, frame } = harness()
+  try {
+    fake.broken = true
+    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+    const asked: number[] = []
+    let before = 0
+    for (let s = 0; s < 300; s++) {
+      frame()
+      frame()
+      if (fake.opened.mock.calls.length > before) asked.push(s)
+      before = fake.opened.mock.calls.length
+      vi.advanceTimersByTime(1000)
+    }
+    expect(asked.length).toBe(7)
+    const gaps = asked.slice(1).map((s, i) => s - asked[i]!)
+    expect(gaps).toEqual(gaps.toSorted((a, b) => a - b))
+    // Back again: Play asks at once.
+    fake.broken = false
+    engine.play()
+    frame()
+    expect(engine.pictureUnavailable).toBe(false)
+  } finally {
+    engine.destroy()
+    vi.useRealTimers()
+  }
+})
+
 it('plays a song in pieces while it has no light version, never the original of a long one', () => {
   const { engine } = harness()
   try {

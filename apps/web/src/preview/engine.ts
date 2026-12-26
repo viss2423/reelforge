@@ -69,6 +69,10 @@ import {
 } from './timeline/resolve.ts'
 import { sourceRateAt, sourceTimeAt } from './timeline/sourceTime.ts'
 
+/** Pictures that failed are asked for again after this long (ms), doubled so many times. */
+const RETRY_MS = 1000
+const RETRIES = 6
+
 /** Decode-ahead horizon while playing (us). */
 const PLAY_HORIZON_US = 1_000_000
 /** Look-ahead while paused: pre-roll the next clip's first frame for instant play. */
@@ -194,6 +198,9 @@ class Engine implements PreviewEngine {
   #assets: Readonly<Record<string, Asset>> = {}
   #index: TimelineIndex | undefined
   #cover: CoverIndex | undefined
+  #retryTimer: ReturnType<typeof setTimeout> | undefined
+  #retries = 0
+  #retriedAt = 0
   #solo = new Set<string>()
   // frame state (reused, never reallocated per frame)
   readonly #plan = createFramePlan()
@@ -731,6 +738,7 @@ class Engine implements PreviewEngine {
     this.#soundWaited = 0
     this.#soundSeen = undefined
     this.#audio?.retryLost()
+    this.#retries = 0
     if (this.#pictureUnavailable) this.#retryPictures()
     if (this.#time >= this.duration) this.#time = 0
     this.#playing = true
@@ -743,15 +751,40 @@ class Engine implements PreviewEngine {
   /** The computer can be reached again: ask for what did not get here meanwhile. */
   retryLost(): void {
     this.#audio?.retryLost()
-    for (const id of this.#posters.keys())
-      this.#images.retryFailed(this.#opts.posterUrl?.(id) ?? '')
+    this.#retries = 0
     this.#retryPictures()
+  }
+
+  /** Also the small version of a photo whose original was tried in its place. */
+  #retryPictures(): void {
+    clearTimeout(this.#retryTimer)
+    this.#retryTimer = undefined
+    this.#images.retryFailed()
+    this.#pool.retryFailed()
     this.#invalidate()
   }
 
-  #retryPictures(): void {
-    for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
-    this.#pool.retryFailed()
+  /**
+   * Asks again for pictures that failed, those of the next cuts too: after a second, then after
+   * twice as long each time. A file that is not there is left alone after a minute, until Play.
+   */
+  #retryLater(): void {
+    if (this.#retryTimer !== undefined) return
+    const now = performance.now()
+    if (this.#pool.failedCount + this.#images.failedCount === 0) {
+      // They came, and nothing has failed since.
+      if (this.#retries && now - this.#retriedAt > RETRY_MS * 2 ** RETRIES) this.#retries = 0
+      return
+    }
+    if (this.#retries >= RETRIES) return
+    this.#retryTimer = setTimeout(
+      () => {
+        this.#retries++
+        this.#retriedAt = performance.now()
+        this.#retryPictures()
+      },
+      RETRY_MS * 2 ** this.#retries,
+    )
   }
 
   pause(): void {
@@ -1469,6 +1502,7 @@ class Engine implements PreviewEngine {
     for (let i = 0; i < n; i++) if (this.#matteUrl(clips[i]!)) matted[m++] = clips[i]!
     matted.length = m
     this.#mattes.update(matted, m, now)
+    this.#retryLater()
     const playing = this.#playing && !this.#waiting
     for (let i = 0; i < n; i++) {
       const s = slots[i]!
@@ -1529,6 +1563,7 @@ class Engine implements PreviewEngine {
     cancelAnimationFrame(this.#raf)
     clearTimeout(this.#assTimer)
     clearTimeout(this.#recheckTimer)
+    clearTimeout(this.#retryTimer)
     this.#canvas.removeEventListener('webglcontextlost', this.#onLost)
     this.#canvas.removeEventListener('webglcontextrestored', this.#onRestored)
     this.#pool.closeAll()
