@@ -167,11 +167,12 @@ const d = new DatabaseSync(process.argv[2])
 d.exec("VACUUM INTO '" + process.argv[3].replace(/'/g, "''") + "'")
 d.close()
 '@
-# Highest applied migration (src/db/migrations.ts keeps them in the migrations table).
+# The applied migrations (src/db/migrations.ts keeps them in the migrations table): all of them, one
+# with a lower number may come later.
 $SchemaJs = @'
 const { DatabaseSync } = require('node:sqlite')
 const d = new DatabaseSync(process.argv[2], { readOnly: true })
-try { console.log(d.prepare('SELECT MAX(version) AS v FROM migrations').get().v ?? 0) } catch { console.log(0) }
+try { console.log(d.prepare('SELECT version FROM migrations ORDER BY version').all().map((r) => r.version).join(',') || 0) } catch { console.log(0) }
 d.close()
 '@
 
