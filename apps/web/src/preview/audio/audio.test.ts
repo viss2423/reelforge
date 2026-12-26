@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { SOUND_KIT, SOUND_KIT_DURATION, SOUND_KIT_ID, scoreReel } from '@reelforge/core'
 import { afterAll, describe, expect, it } from 'vitest'
 import { LruCache } from '../lru.ts'
 import { MemoryByteSource } from '../media/byteSource.ts'
@@ -181,6 +182,39 @@ describe('voices', () => {
     for (const t of [1_500_000, 1_700_000, 1_999_999]) {
       expect(voiceGainAt(a, t) + voiceGainAt(b, t)).toBeCloseTo(1, 4)
     }
+  })
+
+  it('plays every sound effect so that its loudest moment is on the cut', () => {
+    const shots = Array.from({ length: 8 }, () => video({ duration: S, assetId: 'silent' }))
+    const main = mainTrack(shots)
+    const layers = shots.slice(1, -1).map((_, i) =>
+      video({
+        start: (i + 1) * S,
+        duration: S,
+        assetId: 'silent',
+        name: `Auto edit · ${['Film strip', 'Next subject', 'Contact sheet'][i % 3]}`,
+        origin: { by: 'autoedit', run: 'r' },
+      }),
+    )
+    const p = project([main, track('overlay', layers)])
+    const kit = asset({
+      id: SOUND_KIT_ID,
+      kind: 'audio',
+      hasVideo: false,
+      duration: SOUND_KIT_DURATION,
+    })
+    const all = { ...assets, [SOUND_KIT_ID]: kit }
+    expect(scoreReel(p, all, { origin: { by: 'autoedit', run: 'r' }, calm: true })).toBe(7)
+    const voices = collectVoices(p, mainTrackLayout(main), all)
+    const pieces: PieceStart[] = []
+    const n = new PiecePlanner().plan(voices, 0, 8 * S, () => 2 * S, () => true, pieces) // prettier-ignore
+    const heard = pieces.slice(0, n).flatMap((x) =>
+      Object.values(SOUND_KIT)
+        .map((k) => k.in + k.hit)
+        .filter((hit) => hit >= x.srcStart && hit < x.srcEnd)
+        .map((hit) => x.when + hit - x.srcStart),
+    )
+    expect(heard.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7].map((t) => t * S))
   })
 
   it('honours muted tracks/clips, zero volume and solo', () => {
