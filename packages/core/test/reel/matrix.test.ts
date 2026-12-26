@@ -91,6 +91,19 @@ describe('The canvas', () => {
   )
 })
 
+describe('The end of a reel of prints', () => {
+  it('is the last picture, also when the one before it has just had the canvas', () => {
+    const under: string[] = []
+    for (const seed of [1, 3])
+      for (const idea of ['colours', 'chapters']) {
+        const cell = { seconds: 8, items: 7, kind: 'landscape' as const, song: fast!, seed, idea }
+        const { project, assets } = makeReel(core, pool, cell)
+        if (measureReel(project, assets).full < 250_000) under.push(`${idea} ${seed}`)
+      }
+    expect(under).toEqual([])
+  })
+})
+
 describe('A reel of many photos', () => {
   it('has every layer once', () => {
     const twice: string[] = []
