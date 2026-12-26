@@ -5,6 +5,7 @@
 import { unreadableNote, type Project, type ReelStatus } from '@reelforge/core'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
+import { secondsLeft } from '@/lib/format.ts'
 
 export const reelsStore = createStore<Readonly<Record<string, ReelStatus>>>()(() => ({}))
 
@@ -35,12 +36,10 @@ export const lostFrom = (open: Pick<Project, 'id' | 'revision'> | null): string 
     : undefined
 }
 
-/** "About 40 s left", in steps a person would use. */
+/** What is said of the time a reel still takes. */
 export const timeLeft = (s: ReelStatus): string | undefined => {
   if (s.state !== 'working') return undefined
   if (s.late) return 'Taking longer than usual'
   if (s.eta === undefined) return undefined
-  if (s.eta <= 5) return 'A few seconds left'
-  if (s.eta <= 55) return `About ${Math.ceil(s.eta / 5) * 5} s left`
-  return `About ${Math.max(1, Math.round(s.eta / 60))} min left`
+  return secondsLeft(s.eta)
 }
