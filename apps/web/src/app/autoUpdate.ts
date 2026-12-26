@@ -23,6 +23,15 @@ const alreadyTried = (): boolean => {
   }
 }
 
+/** Photos or videos on their way to the host. */
+export const sending = (): boolean =>
+  uploadsStore
+    .getState()
+    .tasks.some(
+      (t) =>
+        t.status === 'queued' || t.status === 'uploading' || (t.status === 'error' && t.retryable),
+    )
+
 /** Whether reloading right now would lose or interrupt nothing. */
 export const canReloadNow = (doc: Document = document): boolean => {
   const { pathname, search } = doc.location
@@ -32,12 +41,7 @@ export const canReloadNow = (doc: Document = document): boolean => {
   if (doc.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) return false
   // Still set while the last edits of a closed project are being sent.
   if (editorStore.getState().project) return false
-  return !uploadsStore
-    .getState()
-    .tasks.some(
-      (t) =>
-        t.status === 'queued' || t.status === 'uploading' || (t.status === 'error' && t.retryable),
-    )
+  return !sending()
 }
 
 let step: AutoStep | undefined

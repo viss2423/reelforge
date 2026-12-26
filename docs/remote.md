@@ -89,8 +89,9 @@ The host updates itself from GitHub (`scripts/windows/update.ps1`, every 5 minut
 
 1. It looks at the newest commit of `main` and deploys it only once every CI check passed.
 2. It builds it in its own folder (`<data>\releases\<commit>`), never in the development
-   checkout, and test-runs it on spare ports with a copy of the database.
-3. It waits until no export, AI job or upload is running, backs the database up, switches
+   checkout. A run that is cut off, by a restart or after an hour, goes on where it stopped.
+3. It waits until no export, AI job or upload is running, test-runs the new version on spare
+   ports with a copy of the database, asks again, backs the database up, switches
    `<data>\app` to the new folder and restarts. The version that is running loads the new one
    next to itself and answers until that is ready, so phones miss the host for a second or two,
    however busy the computer is. The new one opens the database only when the old one has closed
@@ -103,7 +104,10 @@ The host updates itself from GitHub (`scripts/windows/update.ps1`, every 5 minut
 Phones notice the new version on their next connection. On Home and Settings it applies by
 itself after five seconds without a touch, unless a sheet, the photo picker, an upload or
 unsaved edits are open. In the editor nothing reloads by itself: **Update available →
-Reload** stays, and the update applies on the way back to Home. Settings → **Updates** has the
+Reload** stays, and the update applies on the way back to Home. The files of earlier versions
+are kept for open tabs, for a week at least; a tab that is older still and asks for a missing
+one reloads by itself, on the same screen, unless photos are being sent, an edit is not saved or
+words in the chat are not sent. Settings → **Updates** has the
 on/off switch, the last result and **Check for updates now**. The log is
 `<data>\logs\update.log`.
 

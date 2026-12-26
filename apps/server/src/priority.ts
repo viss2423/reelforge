@@ -6,6 +6,9 @@
  * work nobody waits for gives it back.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 /** PROCESSINFOCLASS: ProcessIoPriority, ProcessPagePriority. */
 const DISK = 33
@@ -29,7 +32,15 @@ let native: { set: Native; open: Native; close: Native } | undefined
 
 const load = (): NonNullable<typeof native> => {
   if (native) return native
-  const ffi = process.getBuiltinModule('node:ffi') as unknown as Ffi | undefined
+  // It says at every start that it is experimental; that is known (see askForUsualPriority).
+  const emitWarning = process.emitWarning.bind(process)
+  process.emitWarning = () => undefined
+  let ffi: Ffi | undefined
+  try {
+    ffi = process.getBuiltinModule('node:ffi') as unknown as Ffi | undefined
+  } finally {
+    process.emitWarning = emitWarning
+  }
   if (!ffi) throw new Error('this Node has no node:ffi')
   const nt = ffi.dlopen('ntdll.dll', {
     NtSetInformationProcess: { arguments: ['pointer', 'i32', 'pointer', 'u32'], return: 'i32' },
@@ -59,11 +70,28 @@ const give = (process: bigint, to: typeof USUAL): void => {
   }
 }
 
-/** This process and all it starts from now on. Returns what went wrong; the app runs without it. */
-export const askForUsualPriority = (): string | undefined => {
+/**
+ * This process and all it starts from now on. Returns what went wrong; the app runs without it.
+ *
+ * An experimental part of Node calls Windows here, and a mistake in that ends the process instead
+ * of throwing. The file `tried` is there only during the calls: found at a start, the start before
+ * ended in them, and this Node does not try again. A newer one does.
+ */
+export const askForUsualPriority = (
+  tried = path.join(
+    process.env.REELFORGE_DATA ?? os.tmpdir(),
+    `priority-failed-${process.version}`,
+  ),
+): string | undefined => {
   if (process.platform !== 'win32') return undefined
   try {
+    if (existsSync(tried)) return `an earlier start ended while asking (${tried})`
+    writeFileSync(tried, '')
     give(THIS_PROCESS, USUAL)
+    // The calls giveWay makes later, so that they are not made for the first time during a job.
+    const { open, close } = load()
+    close(open(PROCESS_SET_INFORMATION, 0, process.pid))
+    rmSync(tried)
     return undefined
   } catch (err) {
     return err instanceof Error ? err.message : String(err)

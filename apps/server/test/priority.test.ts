@@ -1,9 +1,11 @@
 /** Disk and memory priority (src/priority.ts), read back from Windows. */
 import { execFile } from 'node:child_process'
+import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
+import { tempDir } from './helpers.ts'
 
 const src = (file: string): string =>
   JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', file)).href)
@@ -91,6 +93,35 @@ it.runIf(windows)(
       'unhurried 1 2, 1 2',
       'afterwards 2 5, 2 5 itself 2 5',
     ])
+  },
+  60_000,
+)
+
+it.runIf(windows)(
+  'a crash inside the calls happens once, not at every start',
+  async () => {
+    const { dir, cleanup } = await tempDir()
+    const start = (crash: boolean): Promise<{ stdout: string; stderr: string }> =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `${crash ? "const get = process.getBuiltinModule; process.getBuiltinModule = (m) => m === 'node:ffi' ? process.exit(134) : get(m)" : ''}
+        const { askForUsualPriority } = await import(${src('priority.ts')})
+        console.log(askForUsualPriority() ?? 'usual')`,
+        ],
+        { env: { ...process.env, NODE_OPTIONS: '', REELFORGE_DATA: dir } },
+      )
+    try {
+      // Nothing is left behind and nothing is said when it works.
+      expect(await start(false)).toEqual({ stdout: 'usual\n', stderr: '' })
+      expect(await readdir(dir)).toEqual([])
+      await expect(start(true)).rejects.toMatchObject({ code: 134 })
+      expect((await start(true)).stdout).toMatch(/^an earlier start ended while asking/)
+    } finally {
+      await cleanup()
+    }
   },
   60_000,
 )

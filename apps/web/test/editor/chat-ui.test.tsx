@@ -32,6 +32,7 @@ const wrap = (ui: ReactNode) => {
 
 beforeEach(() => {
   resetChatForTests()
+  sessionStorage.clear()
   s().load(richProject(), Object.values(richAssets()))
   vi.spyOn(api, 'chat').mockResolvedValue({ messages: [] })
   vi.spyOn(api, 'appendChat').mockImplementation(async (_p, messages) => ({
@@ -89,6 +90,22 @@ describe('reel chat on a phone', () => {
     expect(open.textContent).toBe('Open Stickers')
     fireEvent.click(open)
     await waitFor(() => expect(s().activePanel).toBe(ROOT_PANEL.stickers))
+  })
+})
+
+describe('words typed and not sent', () => {
+  it('are there again after the field was taken away, and gone once sent', async () => {
+    act(() => s().setActivePanel(ROOT_PANEL.chat))
+    const field = async () => (await screen.findByTestId('chat-input')) as HTMLTextAreaElement
+    const before = wrap(<ToolPanels variant="mobile" />)
+    fireEvent.change(await field(), { target: { value: 'make it slower at the end' } })
+    before.unmount()
+    const after = wrap(<ToolPanels variant="mobile" />)
+    expect((await field()).value).toBe('make it slower at the end')
+    fireEvent.click(screen.getByTestId('chat-send'))
+    after.unmount()
+    wrap(<ToolPanels variant="mobile" />)
+    expect((await field()).value).toBe('')
   })
 })
 

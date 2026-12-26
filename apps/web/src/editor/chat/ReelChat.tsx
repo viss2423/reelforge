@@ -79,6 +79,7 @@ import {
 import { AutoEditSummary } from './AutoEditResult.tsx'
 import { TrendRow } from './TrendRow.tsx'
 import { MAX_MESSAGE } from './director.ts'
+import { keepUnsentWords, unsentWords } from '@/state/unsentWords.ts'
 import { alternativeFor, mergeChips, selectionChips, type Alternative } from './context.ts'
 
 const CHIP =
@@ -557,8 +558,9 @@ export function ReelChat({
   const [q, setQ] = useState(() => {
     const text = pendingChatText.value
     pendingChatText.value = ''
-    return text
+    return text || unsentWords(projectId)
   })
+  useEffect(() => keepUnsentWords(projectId, q), [projectId, q])
   const list = useRef<HTMLUListElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [tray, setTrayState] = useState<Tray | null>(null)
