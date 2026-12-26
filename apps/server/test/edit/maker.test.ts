@@ -3,7 +3,6 @@ import {
   createProject,
   mainTrack,
   reelLength,
-  tornId,
   type Asset,
   type Project,
   type ReelStatus,
@@ -15,12 +14,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
-import { assetDir, assetFile } from '../../src/paths.ts'
+import { piecesOf, type sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
-import { lavfi, realToolchain, tempData } from '../helpers.ts'
+import { tempData } from '../helpers.ts'
 import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
 
-const tools = await realToolchain()
+/** Paper is asked for with every reel; making it is FFmpeg's work, and tested by itself. */
+vi.mock(import('../../src/media/paper/index.ts'), async (load) => ({
+  ...(await load()),
+  sheets: vi.fn<typeof sheets>(async () => []),
+  piecesOf: vi.fn<typeof piecesOf>(async () => []),
+}))
 
 const song: Asset = {
   id: 'song',
@@ -85,8 +89,6 @@ const host = async (o: Host = {}) => {
   let empty = o.empty ?? 0
   const gate = o.held ? new Promise<void>((r) => (release = r)) : undefined
   h = await makeApp({
-    // No paper is made, which is tried for every reel, but where it is asked for.
-    tools: { ffmpeg: 'not-here' },
     ...o,
     definitions: [probe, ...(o.definitions ?? [])],
     reels: {
@@ -375,10 +377,10 @@ const cutOut = async () => {
   await writeFile(model, '')
 }
 
-it.skipIf(!tools)('photos become prints while one is being cut out, not after it', async () => {
+it('photos become prints while one is being cut out, not after it', async () => {
+  vi.mocked(piecesOf).mockClear()
   let cut = () => {}
   await host({
-    tools: { ffmpeg: tools!.ffmpeg },
     definitions: [
       {
         kind: 'matte',
@@ -418,20 +420,16 @@ it.skipIf(!tools)('photos become prints while one is being cut out, not after it
       },
     }
     h.store.putAsset(photo)
-    await mkdir(assetDir(h.paths, id), { recursive: true })
-    await lavfi(
-      tools!,
-      assetFile(h.paths, photo, 'original'),
-      ['-f', 'lavfi', '-i', 'color=c=0x204060:s=640x800'],
-      ['-frames:v', '1'],
-    )
   }
   const p = newReel()
   await make(
     p.id,
     ids.map((assetId) => ({ assetId })),
   )
-  await vi.waitFor(() => expect(ids.some((id) => h.store.getAsset(tornId(id)))).toBe(true), 15_000)
+  await vi.waitFor(
+    () => expect(vi.mocked(piecesOf).mock.calls.map(([, a]) => a.id)).toEqual(ids),
+    10_000,
+  )
   expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
   cut()
 })
