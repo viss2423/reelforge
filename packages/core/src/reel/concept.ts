@@ -643,9 +643,8 @@ const nearness = (r: PictureRead, as: Presence | undefined): number =>
       (r.subjects.includes('selfie') ? 0.3 : 0)
 
 /**
- * The first picture is the one to stop at and the last one the best of the others. The idea keeps its
- * order: they come from the pictures next to them, and only change places. A video ends a reel only
- * where the idea has put it there.
+ * By hand, where nothing is told in order: the first picture is the one to stop at, the last one the
+ * best of the others and the held one the next. They only change places. A video stays where it is.
  */
 const strongEnds = (
   shots: readonly ConceptShot[],
@@ -655,7 +654,7 @@ const strongEnds = (
 ): ConceptShot[] => {
   const n = shots.length
   const out = [...shots]
-  if (n < 4) return out
+  if (id !== 'collage' || n < 4) return out
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const swap = (a: number, b: number): void => {
     const [x, y] = [out[a]!, out[b]!]
@@ -678,18 +677,14 @@ const strongEnds = (
       if (worth(i) > worth(best) + (best === stay ? 0.08 : 0)) best = i
     return best
   }
-  // An idea that tells something in time keeps to it and ends where that ends; in the others the
-  // good ones are looked for everywhere. A look at the best to begin with is no lie.
-  const told = id === 'daylight' || id === 'chapters'
-  const share = told ? Math.max(2, Math.round(n / 4)) : n - 1
   /** Among good ones it is not always the same. */
   const best = (p: ReelPicture): number =>
     stopping(p.read, p.presence) +
     ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? 0.16 : 0)
   /** By hand these two have all of the canvas: there as much of whoever it is should be on it. */
-  const tall = (p: ReelPicture): number => (id === 'collage' ? 0.35 * (p.presence?.fits ?? 0.5) : 0)
+  const tall = (p: ReelPicture): number => 0.35 * (p.presence?.fits ?? 0.5)
   if (!read.get(out[0]!.assetId)?.moving) {
-    const at = pick(1, id === 'daylight' ? share + 1 : told ? n - 1 : n, 0, (p) => best(p))
+    const at = pick(1, n, 0, best)
     if (at) swap(at, 0)
   }
   if (!read.get(out[n - 1]!.assetId)?.moving) {
@@ -697,12 +692,12 @@ const strongEnds = (
     /** It would end as it began. */
     const same = (p: ReelPicture): boolean =>
       !!first && first !== p && (likeness(first.read, p.read) ?? 0) > 0.9
-    const at = pick(Math.max(1, n - share), n - 1, n - 1, (p) => (same(p) ? 0 : best(p) + tall(p)))
+    const at = pick(1, n - 1, n - 1, (p) => (same(p) ? 0 : best(p) + tall(p)))
     if (at !== n - 1) swap(at, n - 1)
   }
   // One that is held in the middle has to be worth it.
   const held = out.findIndex((s) => s.part === 'peak')
-  if (id === 'collage' && held > 0 && !read.get(out[held]!.assetId)?.moving) {
+  if (held > 0 && !read.get(out[held]!.assetId)?.moving) {
     const at = pick(1, n - 1, held, (p) => best(p) + tall(p))
     if (at !== held) swap(at, held)
   }

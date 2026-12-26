@@ -121,7 +121,7 @@ const mainParts = (set: Uint8Array, w: number, h: number): number => {
   const all = sizes.reduce((a, b) => a + b, 0)
   let kept = 0
   for (let i = 0; i < set.length; i++) {
-    if (set[i] && sizes[label[i]!]! < most * 0.2) set[i] = 0
+    if (set[i] && sizes[label[i]!]! < most * 0.45) set[i] = 0
     kept += set[i]!
   }
   return all ? kept / all : 0

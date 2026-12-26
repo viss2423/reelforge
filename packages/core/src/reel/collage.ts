@@ -25,7 +25,7 @@ import {
   type PaperSheet,
 } from './paper.ts'
 import { hueGap, hueOf, signature } from './read.ts'
-import { ALONE, filling, FULL, type Shot, type Stage } from './signatures.ts'
+import { filling, FULL, type Shot, type Stage } from './signatures.ts'
 
 /** Where a piece lies: its middle, its width and how far it is turned, in degrees. */
 interface Spot {
@@ -253,6 +253,17 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     // Where no face was found, one that is upright has it on top.
     return a.source === 'face' ? (a.fy - b.y) / b.h < 0.5 : cut.height! > 1.15 * cut.width!
   }
+  /** Whether a cut-out is there as a whole: the frame of the photo cuts it off on one side at most. */
+  function entire(s: Shot): boolean {
+    const a = own(s)?.cut
+    const b = a?.paper?.box
+    if (!b) return false
+    // Its box has the rim and the room for the shadow round it (the server's `cutPiece`).
+    const rim = 1.5 * clamp(0.022 * Math.sqrt(a.width! * a.height!), 7, 20) + 26
+    const [x, y] = [(rim / a.width!) * b.w, (rim / a.height!) * b.h]
+    const cut = [b.x + x, b.y + y, 1 - b.x - b.w + x, 1 - b.y - b.h + y].filter((v) => v < 0.008)
+    return cut.length < 2
+  }
   /** Those shown before this one, newest first. */
   const before = (s: Shot): Shot[] => photos.filter((x) => x.e.index < s.e.index).toReversed()
 
@@ -313,38 +324,38 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       stand(s, mine, sheet, layers, go)
       wholeCanvas(s, go - start)
     } else if (s === last) {
-      // By itself first, then everything on one page.
-      const alone = long >= 2 * ALONE ? Math.max(ALONE, long * 0.36) : long * 0.4
-      const from = st.frame(start + alone)
+      // Everything on one page, and then this one has all of the canvas.
       const all = photos.slice(-MOST)
-      const every = clamp(Math.floor((end - from - 420_000) / all.length), 0, 170_000)
-      if (end - from >= 380_000 && all.length > 2) {
-        layers.push(ground(s, sheet, from), scrap(s, 940, from))
+      const go = st.frame(
+        Math.min(
+          st.run.beats.find((b) => b >= start + 0.5 * long) ?? end,
+          start + Math.max(0.5 * long, long - 1_600_000),
+        ),
+      )
+      const every = clamp(Math.floor((go - start - 420_000) / all.length), 0, 170_000)
+      if (go - start >= 420_000 && all.length > 2) {
+        layers.push(ground(s, sheet, start, go), scrap(s, 940, start, go))
         // The one of this shot is the last to be laid, in the middle.
         const others = all.filter((x) => x !== s)
         const spots = spread(others.length, rng)
-        others.forEach((x, i) => {
-          const at = st.frame(from + every * i)
-          if (end - at < 200_000) return
+        const piece = (x: Shot): Asset => {
           const p = own(x)!
-          const a = i % 3 === 2 ? p.torn! : (p.cut ?? p.torn!)
+          return p.cut && (known(x) || entire(x)) ? p.cut : p.torn!
+        }
+        others.forEach((x, i) => {
+          const a = i % 3 === 2 ? own(x)!.torn! : piece(x)
           const spot = spots[i]!
           const w = within(a, spot.w, 760)
-          layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at))
+          const at = st.frame(start + every * i)
+          layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at, go))
         })
-        const at = st.frame(from + every * others.length)
-        const a = mine?.cut ?? mine?.torn
-        if (a && end - at >= 200_000)
-          layers.push(
-            lay(
-              s,
-              a,
-              s,
-              { x: W / 2, y: 940, w: within(a, 900, 900), turn: -2 * side },
-              'above',
-              at,
-            ),
-          )
+        if (mine?.torn) {
+          const a = piece(s)
+          const at = st.frame(start + every * others.length)
+          const spot = { x: W / 2, y: 940, w: within(a, 900, 900), turn: -2 * side }
+          layers.push(lay(s, a, s, spot, 'above', at, go))
+        }
+        if (!s.moving) wholeCanvas(s, go - start)
       }
     } else if (!mine?.torn) {
       // A video plays on by itself, with pieces of the photos around it stuck to its edges.
@@ -470,12 +481,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   function familiar(s: Shot): Shot[] {
     return (
       before(s)
-        .filter((x) => {
-          const b = own(x)?.cut?.paper?.box
-          if (!b) return false
-          const inside = b.x > 0.01 && b.y > 0.01 && b.x + b.w < 0.99 && b.y + b.h < 0.99
-          return known(x) || inside
-        })
+        .filter((x) => !!own(x)?.cut && (known(x) || entire(x)))
         // Who is near and looks at us before the others.
         .toSorted((x, y) => near(y) - near(x))
     )

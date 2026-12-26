@@ -165,13 +165,16 @@ describe('A reel made by hand', () => {
         expect(k.easing).toBe('hold')
   })
 
-  it('gathers every photo on the last page', () => {
+  it('gathers every photo on one page and ends on one of them by itself', () => {
     const { p, assets, images } = make()
     const last = mainTrackLayout(p).at(-1)!
     const of = layers(p)
-      .filter((c) => c.start + c.duration > last.end - 100_000)
+      .filter((c) => c.start >= last.start - 1000)
       .flatMap((c) => assets[c.assetId]?.paper?.of ?? [])
     expect(new Set(of).size).toBe(images.length)
+    // And then the last one has all of the canvas.
+    const over = Math.max(...layers(p).map((c) => c.start + c.duration))
+    expect(last.end - over).toBeGreaterThan(0.45 * SEC)
   })
 
   it('does without cut-outs, with the prints alone', () => {
