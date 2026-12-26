@@ -73,7 +73,9 @@ const MAX_VIDEO_DRIFT_US = 120_000
 /** Safety re-check (ms) of a paused frame that is still waiting for pixels. */
 const PAUSED_RECHECK_MS = 500
 /** Play holds the first frame this long at most for the audio device to start. */
-const SOUND_HOLD_MS = 1000
+const SOUND_HOLD_MS = 2000
+/** A device that takes longer than this is worth saying: nothing moves meanwhile. */
+const SAY_DEVICE_MS = 1000
 /** And this long for the sound itself: a reel does not run on without its song. */
 const SOUND_LOAD_MS = 20_000
 /** Playback stops this long before the song runs dry: no silence, and nothing of it is lost. */
@@ -787,7 +789,10 @@ class Engine implements PreviewEngine {
     }
     if (lost) return this.#withoutSound()
     this.#soundUntil = Math.min(this.#soundUntil, now + SOUND_HOLD_MS)
-    if (now < this.#soundUntil && on) return true
+    if (now < this.#soundUntil && on) {
+      if (this.#soundWaited > SAY_DEVICE_MS) this.#buffer('sound')
+      return true
+    }
     this.#soundUntil = undefined
     this.#sayUnavailable(false)
     return false
@@ -840,6 +845,8 @@ class Engine implements PreviewEngine {
     if (!audio || !ctx) return
     const current = ctx.currentTime
     if (this.#audioClockFallback) {
+      // A new device counts from zero again.
+      if (current < this.#audioClockTime) this.#audioClockTime = 0
       if (now >= this.#audioClockCheckAt && current > this.#audioClockTime)
         this.#startClock(this.#time)
       return

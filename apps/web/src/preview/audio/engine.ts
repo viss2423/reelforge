@@ -45,6 +45,8 @@ const START_LEAD_S = 0.05
 const STOP_FADE_S = 0.015
 /** Let the stop fade finish and brief transport taps reuse the hardware. */
 const IDLE_MS = 1000
+/** A device woken up that has played nothing after this long never will. */
+const DEAD_MS = 3000
 
 interface Output {
   ctx: AudioContext
@@ -83,6 +85,7 @@ export class AudioEngine {
   #rest: 'paused' | 'hidden' | undefined
   #suspending = false
   #interrupted = false
+  #watchTimer: ReturnType<typeof setTimeout> | undefined
   #resuming: Promise<void> | undefined
   #destroyed = false
   #unlockCleanup: (() => void) | undefined
@@ -278,7 +281,37 @@ export class AudioEngine {
     this.#rest = undefined
     setAudioPlaying(true)
     if (!this.#out) this.#open()
-    else if (!this.running || this.#suspending) this.#resume()
+    else {
+      if (!this.running || this.#suspending) this.#resume()
+      this.#watch(this.#out.ctx)
+    }
+  }
+
+  /**
+   * After the app was in the background WebKit's `resume()` may never settle, or the context says
+   * `running` while its time stands still (WebKit bugs 281566, 263627, 291892). Nothing brings such
+   * a context back, and every later Play would be silent: it is replaced. Where the browser starts
+   * the new one only in a tap, the next tap anywhere does (`#unlock`).
+   */
+  #watch(ctx: AudioContext): void {
+    const from = ctx.currentTime
+    clearTimeout(this.#watchTimer)
+    this.#watchTimer = setTimeout(() => {
+      if (this.#destroyed || this.#rest || this.#out?.ctx !== ctx) return
+      if (ctx.currentTime > from + 0.05) return
+      this.#stopSources(false)
+      this.#overlay?.gain?.disconnect()
+      if (this.#overlay) this.#overlay.gain = undefined
+      this.#anchor = undefined
+      this.#resuming = undefined
+      this.#suspending = false
+      this.#interrupted = false
+      this.#unlockCleanup?.()
+      ctx.onstatechange = null
+      void ctx.close().catch(() => undefined)
+      this.#out = undefined
+      this.#open()
+    }, DEAD_MS)
   }
 
   #resume(): void {
@@ -564,6 +597,7 @@ export class AudioEngine {
     if (this.#destroyed) return
     this.#destroyed = true
     clearTimeout(this.#idleTimer)
+    clearTimeout(this.#watchTimer)
     this.#resuming = undefined
     this.onUnlock = undefined
     this.onInterrupted = undefined
