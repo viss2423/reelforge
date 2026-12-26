@@ -326,6 +326,7 @@ export class MusicService {
       trend,
       styles: r.styles,
       not: r.not,
+      unlike: r.styles.length && r.avoid[0] ? await this.library.get(r.avoid[0]) : undefined,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
       ts.filter((t) => !r.exclude.includes(t.id))

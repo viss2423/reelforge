@@ -11,6 +11,8 @@ export interface MusicTrack {
   title: string
   artist?: string
   bpm?: number
+  /** How well the host thinks it fits. */
+  score?: number
   /** Where the energetic section starts (µs into the track). */
   startAt?: Us
   license?: string
@@ -146,6 +148,7 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
     const id = str(t.id)
     if (!id) continue
     const bpm = num(t.bpm)
+    const score = num(t.score)
     const startAt =
       num(t.startAt) ??
       num(t.energyStart) ??
@@ -162,6 +165,7 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
       title: str(t.title) ?? str(t.name) ?? 'Track',
       ...(artist ? { artist } : {}),
       ...(bpm ? { bpm } : {}),
+      ...(score !== undefined ? { score } : {}),
       ...(startAt !== undefined && startAt >= 0 ? { startAt: Math.round(startAt) } : {}),
       ...(license ? { license } : {}),
       ...(tmTitle

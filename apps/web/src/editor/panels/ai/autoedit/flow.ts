@@ -97,7 +97,7 @@ import {
 } from './creative.ts'
 import { compatibleTempo, type ReferenceTiming } from './reference.ts'
 import { distinctViews, type Footage } from './visual.ts'
-import { suggestMusic } from './selection.ts'
+import { quickFirst, suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 /** Said while nothing but the song is waited for. */
@@ -667,10 +667,10 @@ export const planAutoEdit = async (
                   !hasSpeech && vibe.id === 'natural' && mood && !mo.mood && !o.song
                     ? { ...vibe, mood }
                     : vibe,
-                // A style, a template or a reel to copy was chosen: that says what it sounds like.
+                // A template or a reel to copy says itself what it sounds like.
                 wish:
-                  reel && vibe.id === 'natural' && !o.templateRef && !o.reference
-                    ? songWish(reel, words)
+                  reel && !o.templateRef && !o.reference
+                    ? songWish(reel, words, vibe.id === 'natural' ? undefined : vibe.mood)
                     : undefined,
                 mood: mo.mood,
                 song: o.song,
@@ -686,9 +686,7 @@ export const planAutoEdit = async (
               signal,
             )
         // The host takes 80 BPM for 160 as well: here the faster one has the beats.
-        const tracks: MusicTrack[] = quick
-          ? found.toSorted((a, b) => Number((b.bpm ?? 0) >= 115) - Number((a.bpm ?? 0) >= 115))
-          : found
+        const tracks: MusicTrack[] = quick ? quickFirst(found) : found
         const first = await importFirst(
           deps,
           mo.track ? [mo.track] : tracks.slice(0, 3),

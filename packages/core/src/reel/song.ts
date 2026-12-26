@@ -246,18 +246,48 @@ const STYLES = new Set([
   ...CLUB, ...STREET, 'metal', 'punk', 'chiptune', '8bit', 'ambient', 'classical', 'orchestral',
 ]) // prettier-ignore
 
-export const songWish = (reel: ReelRead, words?: string): SongWish | undefined => {
+/** What a chosen style sounds like, by the mood it asks for: today's sounds of it. */
+const TASTE: Readonly<Record<MusicMood, readonly string[]>> = {
+  upbeat: ['pop', 'indiepop', 'funk', 'disco', 'nudisco', 'house', 'electropop', 'soul', 'dance'],
+  energetic: ['house', 'techhouse', 'edm', 'electro', 'trap', 'phonk', 'dnb', 'rock', 'hiphop', 'dance'],
+  chill: ['lofi', 'chillhop', 'indiepop', 'dreampop', 'chillwave', 'deephouse', 'soul', 'rnb', 'nujazz', 'jazz', 'acoustic', 'funk'],
+  emotional: ['piano', 'strings', 'indiefolk', 'folk', 'acoustic', 'singersongwriter', 'postrock'],
+  cinematic: ['cinematic', 'orchestral', 'strings', 'postrock', 'epic'],
+  dark: ['phonk', 'trap', 'drill', 'synthwave', 'triphop', 'techhouse', 'dark'],
+  romantic: ['romantic', 'love', 'acoustic', 'soul', 'rnb', 'singersongwriter', 'strings', 'indiefolk'],
+  funny: ['funk', 'swing', 'ukulele', 'electroswing', 'pop', 'quirky'],
+  inspiring: ['indiefolk', 'folk', 'indierock', 'indiepop', 'inspiring', 'uplifting', 'house', 'chillwave'],
+  lofi: ['lofi', 'chillhop', 'jazz', 'soul', 'vaporwave', 'synthwave', 'hiphopbeats'],
+} // prettier-ignore
+
+/**
+ * The wish for a reel. `taste` is the mood of a style somebody chose: that stays, and the pictures
+ * say which of its songs fit them; without one the pictures decide alone.
+ */
+export const songWish = (
+  reel: ReelRead,
+  words?: string,
+  taste?: MusicMood,
+): SongWish | undefined => {
   const feel = moodOfReel(reel, words)
   // What somebody writes counts more than what is in the pictures.
   const scene = sceneSaid(words) ?? (wantedMood(words) ? undefined : songScene(reel))
   const sound: Sound | undefined = scene ? SCENES[scene] : feel && FEELS[feel]
-  if (!sound) return undefined
+  if (!sound && !taste) return undefined
+  const own = taste ? TASTE[taste] : []
+  const scenes = (sound?.styles ?? []).map((s) => [...s])
+  const both = scenes
+    .slice(0, 2)
+    .flat()
+    .filter((w) => own.includes(w))
+  const styles = taste ? [both, [...own], scenes[0] ?? []].filter((s) => s.length) : scenes
   const asked = (words?.toLowerCase().match(/[\p{L}\d-]+/gu) ?? []).filter((w) => STYLES.has(w))
-  const not = new Set([...(sound.not ?? []), ...NEVER])
-  for (const w of asked) not.delete(w)
+  const not = new Set([...(sound?.not ?? []), ...NEVER])
+  for (const w of [...asked, ...own]) not.delete(w)
+  const mood = taste ?? (feel && MOOD_MUSIC[feel])
   return {
-    ...(feel ? { mood: MOOD_MUSIC[feel] } : {}),
-    styles: [...(asked.length ? [asked] : []), ...sound.styles.map((s) => [...s])],
+    ...(mood ? { mood } : {}),
+    styles: [...(asked.length ? [asked] : []), ...styles],
     not: [...not],
   }
 }

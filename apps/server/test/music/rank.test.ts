@@ -1,6 +1,13 @@
 import type { LibraryTrack } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
-import { dedupeTracks, rankTracks, scoreTrack, styleFit, tempoMatch } from '../../src/music/rank.ts'
+import {
+  dedupeTracks,
+  rankTracks,
+  sameAgain,
+  scoreTrack,
+  styleFit,
+  tempoMatch,
+} from '../../src/music/rank.ts'
 
 const track = (over: Partial<LibraryTrack> & { id: string }): LibraryTrack => ({
   source: 'x',
@@ -189,6 +196,22 @@ describe('styles from the pictures', () => {
     const carol = track({ id: 'c', title: 'A Christmas Night', tags: ['love', 'folk'] })
     expect(styleFit(carol, wish)).toBeLessThan(0)
     expect(styleFit(carol, { ...wish, not: [] })).toBeGreaterThan(0)
+  })
+
+  it('gives the next reel another artist and another kind of music', () => {
+    const last = track({ id: 'last', artist: 'P', tags: ['deephouse', 'house'] })
+    const same = track({ id: 'same', artist: 'P', tags: ['deephouse', 'house'], bpm: 122 })
+    const other = track({ id: 'other', artist: 'Q', tags: ['funk'], bpm: 118 })
+    const styles = [['house', 'funk']]
+    const first = (unlike?: LibraryTrack) =>
+      rankTracks([same, other], { ...q, styles, not: [], unlike })[0]!.id
+    expect(first(last)).toBe('other')
+    expect(sameAgain(same, last)).toBeGreaterThan(sameAgain(other, last))
+    // Not so much that an unfitting song wins.
+    const wrong = track({ id: 'wrong', artist: 'Z', tags: ['techno'] })
+    expect(rankTracks([wrong, same], { ...q, styles, not: ['techno'], unlike: last })[0]!.id).toBe(
+      'same',
+    )
   })
 
   it('believes a song with one style more than one tagged with all of them', () => {

@@ -45,6 +45,8 @@ export interface RankQuery {
   /** Styles wanted, best fitting first, and what must not be in it. */
   styles?: readonly (readonly string[])[] | undefined
   not?: readonly string[] | undefined
+  /** The song of the last reel: the next one should not sound like it. */
+  unlike?: LibraryTrack | undefined
   /** Trending sounds to resemble (trend order). */
   trend?: readonly TrendSoundProfile[] | undefined
 }
@@ -217,6 +219,19 @@ export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>):
   return vague * (0.29 * fit + (first < 0 ? 0 : 0.06 * more)) - dated
 }
 
+/** Names of kinds, not "upbeat" or "calm": those are on half of all songs. */
+const kindsOf = (t: LibraryTrack): string[] => stylesIn([...t.genres, ...t.tags]).styles
+
+/** Costs up to 0.2 for the artist and the kind of music that was on the last reel. */
+export const sameAgain = (t: LibraryTrack, last: LibraryTrack | undefined): number => {
+  if (!last || t.id === last.id) return 0
+  const before = new Set(kindsOf(last))
+  const now = kindsOf(t)
+  const both = now.filter((w) => before.has(w)).length
+  const alike = both / Math.max(1, Math.min(4, new Set([...now, ...before]).size))
+  return (t.artist === last.artist ? 0.1 : 0) + 0.1 * Math.min(1, alike)
+}
+
 /** Cuts and energy need a beat that can be heard; a calm reel does well without one. */
 const pulse = (t: LibraryTrack, q: RankQuery): number =>
   t.beat !== undefined && (q.targetBpm || (q.mood && MOODS[q.mood].energy >= 0.6))
@@ -278,7 +293,8 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
     0.07 * licence +
     0.03 * (t.cached ? 1 : 0) +
     pulse(t, q) +
-    styleFit(t, q) +
+    styleFit(t, q) -
+    sameAgain(t, q.unlike) +
     // A part that stands out gives the reel its moment.
     (t.lift === undefined ? 0 : 0.03 * (Math.min(8, t.lift) / 8 - 0.5))
   const trend = q.trend?.length ? bestTrendMatch(t, q.trend) : undefined

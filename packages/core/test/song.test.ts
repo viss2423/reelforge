@@ -74,6 +74,21 @@ describe('the song that goes with the pictures', () => {
     expect(songWish(dogs)!.not).toContain('techno')
   })
 
+  it('keeps the style somebody chose, and takes what suits the pictures from it', () => {
+    const cat = all(27, { light: 'indoor', occasions: { pets: 0.9 }, moods: { playful: 0.5 } })
+    const soft = songWish(cat, undefined, 'chill')!
+    expect(soft.mood).toBe('chill')
+    expect(soft.styles[0]).toEqual(expect.arrayContaining(['funk', 'lofi', 'indiepop']))
+    expect(soft.styles[0]).not.toContain('deephouse')
+    expect(soft.not).toContain('techno')
+    // Hype was asked for: a hike does not forbid it.
+    const loud = songWish(all(8, { occasions: { hike: 0.9 } }), undefined, 'energetic')!
+    expect(loud.not).not.toContain('trap')
+    expect(loud.styles[0]).toContain('trap')
+    // Pictures that say nothing leave the style as it is.
+    expect(songWish(all(3, { seen: false }), undefined, 'lofi')!.styles[0]).toContain('lofi')
+  })
+
   it('has no wish for pictures that say nothing', () => {
     expect(songWish(all(3, { seen: false }))).toBeUndefined()
   })

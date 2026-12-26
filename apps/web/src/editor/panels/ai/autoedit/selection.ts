@@ -133,6 +133,12 @@ function clean(hint: MusicHint): MusicHint {
   }
 }
 
+/** For many short shots: a song with the beats for them before one a little better, no more. */
+export const quickFirst = (tracks: readonly MusicTrack[]): MusicTrack[] => {
+  const at = (t: MusicTrack): number => (t.score ?? 0) + ((t.bpm ?? 0) >= 115 ? 0.12 : 0)
+  return tracks.toSorted((a, b) => at(b) - at(a))
+}
+
 /** Called only for automatic library music, after checking manual audio,
  * explicit track picks, no-music mode and Instagram-only beat matching. */
 export async function suggestMusic(
