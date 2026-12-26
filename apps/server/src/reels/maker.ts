@@ -445,6 +445,24 @@ export class ReelMaker {
     return row?.outcome ?? undefined
   }
 
+  /**
+   * The host has put a reel right that nobody worked on (media/upright.ts): what is known of the
+   * reel at revision `from` is true of it at `to`, and Undo leads to a version put right as well.
+   */
+  corrected(projectId: string, from: number, to: number, fix: (p: Project) => unknown): void {
+    const run = this.#get(projectId)
+    if (run?.revision === from) this.#put({ ...run, revision: to })
+    const text = this.outcome(projectId)
+    if (!text) return
+    const outcome = JSON.parse(text) as ReelOutcome
+    if (outcome.revision === from) outcome.revision = to
+    fix(outcome.before)
+    // (Bytes are packed already.)
+    this.#d.store.db
+      .prepare('UPDATE reel_runs SET outcome = ? WHERE project_id = ?')
+      .run(JSON.stringify(outcome), projectId)
+  }
+
   /** The project is gone. */
   forget(projectId: string): void {
     this.#d.store.db.prepare('DELETE FROM reel_runs WHERE project_id = ?').run(projectId)

@@ -246,6 +246,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       },
       onProject: (projectId, revision) =>
         bus.emit({ type: 'project', projectId, revision, origin: HOST_ORIGIN }),
+      onReel: (id, from, to, fix) => reels.corrected(id, from, to, fix),
       warn: (err, assetId) => log.warn({ err, assetId }, 'size of a photo not read again'),
     })
     if (turned) log.info({ photos: turned }, 'photos kept on their side have their true shape now')

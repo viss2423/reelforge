@@ -16,12 +16,12 @@ import { run } from '../../src/media/ffmpeg.ts'
 import { platformJobs } from '../../src/media/jobs.ts'
 import { piecesOf } from '../../src/media/paper/index.ts'
 import { photoArgs, photoFile } from '../../src/media/photo.ts'
-import { readMediaInfo, tiledSize, writeMediaInfo } from '../../src/media/probe.ts'
+import { readMediaInfo, tiledSize, writeMediaInfo, type MediaInfo } from '../../src/media/probe.ts'
 import { uprightPhotos, UPRIGHT_KEY } from '../../src/media/upright.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { runExport } from '../../src/render/index.ts'
 import { makeQueue, realToolchain, tempDir } from '../helpers.ts'
-import { fakeJob, frameAt, mainClips, makeProject, type Env } from '../render/harness.ts'
+import { createEnv, fakeJob, frameAt, mainClips, makeProject, type Env } from '../render/harness.ts'
 
 const tools = await realToolchain()
 
@@ -306,7 +306,12 @@ describe.skipIf(!tools)('photos keep their shape (FFmpeg)', { timeout: 120_000 }
     const right = { x: { value: 1280 }, y: { value: 960 }, scale: { value: 1 } }
     const clips = mainClips([{ ...still, transform: right, motionOrigin: by }])
     const p = makeProject([{ kind: 'main', clips }])
-    store.saveProject(p, 0)
+    // Of other days, and saved in another order than they were worked on.
+    for (const [i, day] of ['2026-02-03', '2026-02-01', '2026-02-02'].entries())
+      store.saveProject({ ...p, id: `p_day${i}`, updatedAt: `${day}T10:00:00.000Z` }, 0)
+    store.saveProject({ ...p, updatedAt: '2026-01-01T10:00:00.000Z' }, 0)
+    const listed = () => store.listProjects().map((x) => [x.id, x.updatedAt])
+    const order = listed()
     store.setSetting(UPRIGHT_KEY, 0)
     const [remade, saved]: [string[], string[]] = [[], []]
     const once = () =>
@@ -321,7 +326,10 @@ describe.skipIf(!tools)('photos keep their shape (FFmpeg)', { timeout: 120_000 }
     expect(await once()).toBe(1)
     expect(store.getAsset(a.id)).toMatchObject({ width: 600, height: 800, thumbnails: 'pending' })
     expect(await readMediaInfo(paths, a.id)).toMatchObject({ width: 600, height: 800 })
-    expect([remade, saved]).toEqual([[a.id], [p.id]])
+    expect(remade).toEqual([a.id])
+    expect(new Set(saved)).toEqual(new Set([p.id, 'p_day0', 'p_day1', 'p_day2']))
+    // Nobody has worked on them: the latest reel is still the latest.
+    expect(listed()).toEqual(order)
     const now = store.getProject(p.id)!
     expect(now.revision).toBe(2)
     // At the right edge of the photo, as before, and not past it.
@@ -334,6 +342,57 @@ describe.skipIf(!tools)('photos keep their shape (FFmpeg)', { timeout: 120_000 }
     queue.enqueue('thumbnails', { assetId: a.id, pictureOnly: true }, { assetId: a.id })
     await expect.poll(() => store.getAsset(a.id)!.thumbnails, { timeout: 60_000 }).toBe('ready')
     round(await frame(assetFile(paths, a, 'poster')), 'poster')
+  })
+})
+
+describe.skipIf(!tools)('a photo that cannot be read just then', () => {
+  it('is tried again at the next start, and a broken one not forever', async () => {
+    const env = await createEnv()
+    try {
+      const add = async (id: string) => {
+        const a = { id, kind: 'image', name: 'x.jpg', mime: 'image/jpeg', width: 800, height: 600 }
+        env.store.putAsset(a as Asset)
+        await mkdir(assetDir(env.paths, id), { recursive: true })
+        await writeMediaInfo(env.paths, id, {
+          kind: 'image',
+          rotation: 0,
+          videoCodec: 'mjpeg',
+          codedWidth: 800,
+          codedHeight: 600,
+          width: 800,
+          height: 600,
+        } as MediaInfo)
+        return assetFile(env.paths, a as Asset, 'original')
+      }
+      const photo = Buffer.concat([
+        Buffer.from('ffd8ffe10024', 'hex'),
+        Buffer.from('Exif\0\0', 'latin1'),
+        tiff(6),
+      ])
+      await writeFile(await add('good'), photo)
+      const late = await add('late')
+      await add('gone')
+      const failed: string[] = []
+      const start = () =>
+        uprightPhotos({
+          store: Object.assign(env.store, { transaction: <T>(f: () => T) => f() }),
+          paths: env.paths,
+          ffprobe: tools!.ffprobe,
+          remake: () => undefined,
+          onProject: () => undefined,
+          warn: (_, id) => failed.push(id),
+        })
+      expect(await start()).toBe(1)
+      expect(failed).toEqual(['late', 'gone'])
+      await writeFile(late, photo)
+      failed.length = 0
+      expect(await start()).toBe(1)
+      expect(env.store.getAsset('late')).toMatchObject({ width: 600, height: 800 })
+      for (let i = 0; i < 6; i++) await start() // oxlint-disable-line no-await-in-loop
+      expect(failed).toEqual(Array.from({ length: 4 }, () => 'gone'))
+    } finally {
+      await env.dispose()
+    }
   })
 })
 

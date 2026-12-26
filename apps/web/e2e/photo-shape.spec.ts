@@ -10,7 +10,9 @@ test.use({ serviceWorkers: 'block' })
 /** A disc on an upright photo, stored the way a camera that writes this orientation has it. */
 const discPhoto = async (page: Page, o: number): Promise<Buffer> => {
   const url = await page.evaluate((how) => {
-    const seen = new OffscreenCanvas(600, 800)
+    const seen = document.createElement('canvas')
+    seen.width = 600
+    seen.height = 800
     const g = seen.getContext('2d')!
     g.fillStyle = '#203080'
     g.fillRect(0, 0, 600, 800)

@@ -286,7 +286,8 @@ export const seenAs = async (
   file: string,
   info: MediaInfo,
   head: Buffer | undefined,
-  opts: { signal?: AbortSignal },
+  /** `strict`: throws when it could not be found out, instead of leaving it as it is. */
+  opts: { signal?: AbortSignal; strict?: boolean },
 ): Promise<Partial<MediaInfo>> => {
   const [w, h] = [info.codedWidth, info.codedHeight]
   // Turned by the container: `parseProbe` has done it.
@@ -296,7 +297,11 @@ export const seenAs = async (
       captureStdout: true,
       timeoutMs: 60_000,
       ...(opts.signal ? { signal: opts.signal } : {}),
-    }).catch(() => undefined)
+    }).catch((err: unknown) => {
+      // (Of an option it does not know, FFmpeg says so: asking again would not help.)
+      if (opts.strict && !/option not found|unrecognized option/i.test(String(err))) throw err
+      return undefined
+    })
     return r && (JSON.parse(r.stdout.toString('utf8')) as T)
   }
   if (info.videoCodec === 'hevc' || info.videoCodec === 'av1') {
