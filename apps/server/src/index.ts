@@ -1,9 +1,15 @@
 /**
- * What the launcher starts. Windows' task scheduler starts its programs below normal priority, and
- * on a computer busy with other work loading the server then took a minute or more, with nobody
- * answering the phone meanwhile. So the priority comes first, the server after it.
+ * What the launcher starts. Two things before the server itself is loaded:
+ *
+ * - The priority. Windows' task scheduler starts its programs below normal, and on a computer
+ *   busy with other work loading the server then took a minute or more, with nobody answering
+ *   the phone meanwhile.
+ * - Whether this is the installed release (`<data>/app` leads here). Then a keeper runs the
+ *   server, so that an update is ready before the version it replaces stops (keeper.ts).
  */
+import { realpathSync } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 
 try {
   // It answers taps: on a computer busy with other work it goes first. It uses little
@@ -12,4 +18,17 @@ try {
 } catch {
   // Not permitted for this user: normal priority.
 }
-await import('./main.ts')
+
+const installed = (data: string | undefined): boolean => {
+  if (!data) return false
+  try {
+    const release = realpathSync(path.join(data, 'app'))
+    return release === realpathSync(path.join(import.meta.dirname, '..', '..', '..'))
+  } catch {
+    return false
+  }
+}
+
+if (!process.env.REELFORGE_KEPT && installed(process.env.REELFORGE_DATA))
+  await import('./keeper.ts')
+else await import('./main.ts')

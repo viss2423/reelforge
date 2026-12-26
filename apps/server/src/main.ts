@@ -9,7 +9,9 @@ import { createLogger } from './logger.ts'
 import { RESTART_EXIT_CODE } from './http/routes/admin.ts'
 import { pairUrl } from './http/routes/auth.ts'
 import { primaryLanAddress } from './net/interfaces.ts'
-import { startServer, type ServerHandle } from './server.ts'
+import { keptServer } from './kept.ts'
+import { Restart } from './restart.ts'
+import { prepareServer, startServer, type ServerHandle } from './server.ts'
 
 const SHUTDOWN_TIMEOUT_MS = 10_000
 
@@ -41,28 +43,15 @@ const banner = async (server: ServerHandle): Promise<string> => {
 const main = async (): Promise<void> => {
   const config = loadConfig()
   const log = createLogger(config)
-  let server: ServerHandle
-  let shutdown: (signal: string, exitCode?: number) => void = () => undefined
-  try {
-    // A planned restart (self-update): exit with 75 so the launcher relaunches at once.
-    server = await startServer(config, {
-      log,
-      onRestart: () => shutdown('restart', RESTART_EXIT_CODE),
-    })
-  } catch (err) {
-    log.error({ err }, 'ReelForge failed to start')
-    process.exitCode = 1
-    return
-  }
-  // The banner is for humans at a terminal; headless (autostart) runs only log the URLs.
-  if (process.stdout.isTTY) process.stdout.write(`${await banner(server)}\n`)
-  else log.info({ urls: server.urls() }, 'ReelForge is running')
-
+  const kept = keptServer()
+  let server: ServerHandle | undefined
   let stopping = false
-  shutdown = (signal: string, exitCode = 0): void => {
+  const shutdown = (signal: string, exitCode = 0): void => {
     if (stopping) return
     stopping = true
     log.info({ signal }, 'shutting down')
+    // Only ready so far: the library was never opened.
+    if (!server) process.exit(exitCode)
     const force = setTimeout(() => {
       log.error('shutdown timed out; exiting')
       process.exit(exitCode || 1)
@@ -70,6 +59,8 @@ const main = async (): Promise<void> => {
     force.unref()
     server.close().then(
       () => {
+        kept?.say('left')
+        kept?.release()
         log.flush()
         process.exitCode = exitCode
         // a restart must not wait for stray handles (sockets of unreachable phones)
@@ -78,9 +69,37 @@ const main = async (): Promise<void> => {
       (err: unknown) => {
         log.error({ err }, 'shutdown failed')
         process.exitCode = 1
+        kept?.release()
       },
     )
   }
+
+  const restart = new Restart({
+    kept,
+    busy: () => server?.busy() ?? false,
+    // A planned restart (self-update): exit with 75 so the launcher relaunches at once.
+    leave: () => shutdown('restart', RESTART_EXIT_CODE),
+  })
+  try {
+    const go = new Promise<void>((resolve) => kept?.on('go', resolve))
+    kept?.on('stop', () => shutdown('stop'))
+    kept?.onAlone(() => shutdown('no keeper', 1))
+    const prepared = await prepareServer(config, log)
+    if (kept) {
+      kept.say('ready')
+      await go
+    }
+    server = await startServer(config, { log, prepared, restart })
+  } catch (err) {
+    log.error({ err }, 'ReelForge failed to start')
+    process.exitCode = 1
+    kept?.release()
+    return
+  }
+  // The banner is for humans at a terminal; headless (autostart) runs only log the URLs.
+  if (process.stdout.isTTY) process.stdout.write(`${await banner(server)}\n`)
+  else log.info({ urls: server.urls() }, 'ReelForge is running')
+
   process.once('SIGINT', () => shutdown('SIGINT'))
   process.once('SIGTERM', () => shutdown('SIGTERM'))
   // Windows console close / Ctrl+Break.

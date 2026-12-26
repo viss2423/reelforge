@@ -66,8 +66,11 @@ describe('admin routes', () => {
 
   it('restart answers 202 then drains; ifIdle refuses while busy', async () => {
     const probe = blockingProbe()
-    const restart = vi.fn<() => void>()
-    h = await makeApp({ definitions: [probe.def], deps: { requestRestart: restart } })
+    const request = vi.fn<(ifIdle: boolean) => void>()
+    h = await makeApp({
+      definitions: [probe.def],
+      deps: { restart: { request, state: 'preparing' } },
+    })
     expect(
       (await h.app.inject({ method: 'POST', url: '/api/admin/restart', remoteAddress: REMOTE }))
         .statusCode,
@@ -83,7 +86,9 @@ describe('admin routes', () => {
     const ok = await h.app.inject({ method: 'POST', url: '/api/admin/restart' })
     expect(ok.statusCode).toBe(202)
     expect(ok.json()).toEqual({ restarting: true, exitCode: 75 })
-    await waitFor(() => restart.mock.calls.length === 1)
+    await waitFor(() => request.mock.calls.length === 1)
+    // The updater follows it here while this version still answers.
+    expect((await h.app.inject({ url: '/api/admin/status' })).json().restart).toBe('preparing')
     probe.release()
   })
 

@@ -6,6 +6,7 @@
  * than it saves. Documents (projects, assets, jobs) are stored as JSON with the columns we
  * filter/sort on denormalised next to them. All statements are prepared once.
  */
+import { existsSync } from 'node:fs'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
   projectDuration,
@@ -95,6 +96,22 @@ export const bitmapIndices = (bits: Uint8Array, count: number): number[] => {
 type Row = Record<string, unknown>
 /** SQLite TEXT column → string; NULL → undefined. */
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+
+/** One setting of a library that is not opened yet (or by another process), if it can be read. */
+export const readSetting = <T>(file: string, key: string): T | undefined => {
+  if (!existsSync(file)) return undefined
+  try {
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
+      return row ? (JSON.parse(String(row.value)) as T) : undefined
+    } finally {
+      db.close()
+    }
+  } catch {
+    return undefined
+  }
+}
 
 export class SqliteStore implements Store {
   readonly db: DatabaseSync

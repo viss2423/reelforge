@@ -26,7 +26,7 @@ const requireLoopback = (req: FastifyRequest): void => {
     throw new HttpError(403, 'loopback_only', 'only available on the host machine')
 }
 
-const busyOf = (deps: AppDeps) => {
+export const busyOf = (deps: Pick<AppDeps, 'queue' | 'uploads'>) => {
   const jobs = deps.queue.busyJobs()
   const uploads = deps.uploads.activeCount()
   return {
@@ -51,6 +51,7 @@ export const adminRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       pid: process.pid,
       uptime: Math.round(process.uptime()),
       ...busyOf(deps),
+      restart: deps.restart?.state ?? null,
       updates: { enabled: deps.updates?.settings.enabled ?? false },
     }
   })
@@ -58,14 +59,14 @@ export const adminRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   app.post('/api/admin/restart', pub, async (req, reply) => {
     requireLoopback(req)
     const body = parse(RestartBody, req.body)
-    const restart = deps.requestRestart
+    const { restart } = deps
     if (!restart) throw new HttpError(501, 'not_supported', 'restart is not available')
     const busy = busyOf(deps)
     if (body?.ifIdle && !busy.idle)
       throw new HttpError(409, 'busy', 'jobs or uploads are running', busy)
     req.log.info({ busy }, 'restart requested')
     // answer first, then drain: the caller waits for /api/health of the new process
-    reply.raw.once('finish', () => setImmediate(restart))
+    reply.raw.once('finish', () => setImmediate(() => restart.request(body?.ifIdle ?? false)))
     return reply.code(202).send({ restarting: true, exitCode: RESTART_EXIT_CODE })
   })
 

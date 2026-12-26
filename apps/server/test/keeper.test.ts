@@ -1,0 +1,199 @@
+/**
+ * The installed release keeps itself running through updates (src/index.ts, src/keeper.ts): the
+ * real files, with a small server in place of main.ts.
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { appendFile, copyFile, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { setTimeout as delay } from 'node:timers/promises'
+import { tempDir } from './helpers.ts'
+
+const SRC = path.join(import.meta.dirname, '..', 'src')
+/** Answers with its name and "holds the library" as a file, which two may never do at once. */
+const MAIN = `
+  import { createServer } from 'node:http'
+  import { closeSync, existsSync, openSync, rmSync, writeFileSync } from 'node:fs'
+  import path from 'node:path'
+  import { keptServer } from './kept.ts'
+  const NAME = '%NAME%', FAIL = '%FAIL%'
+  const kept = keptServer(), dir = process.env.REELFORGE_DATA
+  const library = path.join(dir, 'library')
+  if (FAIL === 'load') throw new Error('broken release')
+  if (FAIL === 'hang') await new Promise(() => setInterval(() => {}, 1000))
+  const server = createServer((req, res) => {
+    if (req.url === '/restart') kept.say('restart')
+    if (req.url === '/crash') process.exit(3)
+    res.setHeader('connection', 'close')
+    res.end(JSON.stringify({ name: NAME, pid: process.pid, stayed }))
+  })
+  let stayed = false
+  const end = (code) => server.close(() => {
+    rmSync(library)
+    kept?.say('left'); kept?.release()
+    process.exitCode = code
+  })
+  kept?.on('stay', () => (stayed = true))
+  kept?.on('leave', () => end(75))
+  kept?.on('stop', () => end(0))
+  kept?.onAlone(() => process.exit(1))
+  const go = new Promise((r) => kept?.on('go', r))
+  if (kept) { kept.say('ready'); await go }
+  closeSync(openSync(library, 'wx'))
+  server.listen(Number(process.env.TEST_PORT ?? 0), () => writeFileSync(path.join(dir, 'port'), String(server.address().port)))
+`
+
+let data: string
+let clean: () => Promise<void>
+let keeper: ChildProcess | undefined
+let ended: Promise<number | null>
+let out = ''
+
+const release = async (name: string, fail = ''): Promise<string> => {
+  const root = path.join(data, name)
+  const src = path.join(root, 'apps', 'server', 'src')
+  await mkdir(src, { recursive: true })
+  for (const f of ['index.ts', 'keeper.ts', 'kept.ts'])
+    await copyFile(path.join(SRC, f), path.join(src, f))
+  await writeFile(path.join(root, 'package.json'), '{"type":"module"}')
+  await writeFile(
+    path.join(src, 'main.ts'),
+    MAIN.replace('%NAME%', name).replace('%FAIL%', () => fail),
+  )
+  return root
+}
+const install = async (root: string): Promise<void> => {
+  await rm(path.join(data, 'app'), { force: true })
+  await symlink(root, path.join(data, 'app'), 'junction')
+}
+const launch = (root: string, port = 0): void => {
+  out = ''
+  keeper = spawn(process.execPath, [path.join('src', 'index.ts')], {
+    cwd: path.join(root, 'apps', 'server'),
+    env: {
+      ...process.env,
+      REELFORGE_DATA: data,
+      REELFORGE_KEPT: '',
+      REELFORGE_READY_MS: '4000',
+      TEST_PORT: String(port),
+    },
+  })
+  for (const s of [keeper.stdout, keeper.stderr]) s!.on('data', (d) => (out += String(d)))
+  ended = new Promise((r) => keeper!.once('exit', r))
+}
+interface Said {
+  name: string
+  pid: number
+  stayed: boolean
+}
+const ask = async (what = ''): Promise<Said | undefined> => {
+  const port = await readFile(path.join(data, 'port'), 'utf8').catch(() => '')
+  if (!port) return undefined
+  return fetch(`http://localhost:${port}/${what}`)
+    .then((r) => r.json() as Promise<Said>)
+    .catch(() => undefined)
+}
+const until = async (fn: () => Promise<boolean>, ms: number): Promise<void> => {
+  for (const end = Date.now() + ms; !(await fn()); await delay(20))
+    if (Date.now() > end) throw new Error(`still waiting; the servers said: ${out}`)
+}
+const answered = async (name: string): Promise<Said> => {
+  let said: Said | undefined
+  await until(async () => (said = await ask())?.name === name, 30_000)
+  return said!
+}
+
+beforeEach(async () => {
+  ;({ dir: data, cleanup: clean } = await tempDir('rf-keeper-'))
+  await mkdir(path.join(data, 'logs'))
+})
+afterEach(async () => {
+  keeper?.kill('SIGKILL')
+  await ended
+  // Its server ends with it.
+  await until(async () => (await ask()) === undefined, 10_000)
+  await clean()
+})
+
+it('the next version takes over, and only then does the old one stop answering', async () => {
+  const one = await release('one')
+  await install(one)
+  launch(one)
+  await answered('one')
+  await install(await release('two'))
+  await ask('restart')
+  const two = await answered('two')
+  // Never both in the library (the second would have stopped at the file of the first).
+  expect(out).not.toContain('EEXIST')
+  expect(keeper!.exitCode).toBeNull()
+
+  // And again: the keeper goes on from there.
+  await install(await release('three'))
+  await ask('restart')
+  const three = await answered('three')
+  expect(three.pid).not.toBe(two.pid)
+}, 90_000)
+
+it.each(['load', 'hang'])(
+  'a version that fails (%s) never replaces the one running',
+  async (fail) => {
+    const one = await release('one')
+    await install(one)
+    launch(one)
+    const before = await answered('one')
+    await install(await release('two', fail))
+    await ask('restart')
+    await until(async () => (await ask())?.stayed === true, 30_000)
+    expect(await ask()).toEqual({ ...before, stayed: true })
+
+    // The next good one still gets its turn.
+    await install(await release('three'))
+    await ask('restart')
+    await answered('three')
+  },
+  90_000,
+)
+
+it('leaves to the launcher what only a new start can do', async () => {
+  const one = await release('one')
+  await install(one)
+  launch(one)
+  await answered('one')
+  // Another keeper.
+  const two = await release('two')
+  await appendFile(path.join(two, 'apps', 'server', 'src', 'keeper.ts'), '\n// newer\n')
+  await install(two)
+  await ask('restart')
+  expect(await ended).toBe(75)
+
+  // A long log, put aside between two starts.
+  launch(two)
+  await answered('two')
+  await writeFile(path.join(data, 'logs', 'server.log'), Buffer.alloc(11 * 1024 * 1024))
+  await ask('restart')
+  expect(await ended).toBe(75)
+}, 90_000)
+
+it('ends with the server, and the server with it', async () => {
+  const one = await release('one')
+  await install(one)
+  launch(one)
+  await answered('one')
+  await ask('crash')
+  expect(await ended).toBe(3)
+  await rm(path.join(data, 'library'))
+
+  launch(one)
+  await answered('one')
+  keeper!.kill('SIGKILL')
+  await until(async () => (await ask()) === undefined, 10_000)
+  await rm(path.join(data, 'library'))
+}, 60_000)
+
+it('anywhere else the server runs by itself', async () => {
+  await install(await release('one'))
+  const checkout = await release('checkout')
+  launch(checkout)
+  const { pid } = await answered('checkout')
+  expect(pid).toBe(keeper!.pid)
+}, 60_000)

@@ -22,10 +22,13 @@
    5. Wait for idle (GET /api/admin/status): deferred while jobs or uploads run; after 6 h of
       deferral it goes ahead between 03:00 and 05:00.
    6. Back up the database (VACUUM INTO backups\pre-<sha>.sqlite).
-   7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart (exit 75:
-      the launcher starts the new release at once, no fixed sleep).
-   8. Verify /api/health reports the new commit within 5 min, else roll back: junction back,
-      database restored when its schema changed, the commit added to bad.txt.
+   7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart. The running
+      version starts the new one next to itself and answers until that is ready
+      (apps/server/src/keeper.ts); one from before the keeper exits with 75 and the launcher
+      starts the new release.
+   8. Verify /api/health reports the new commit within 5 min of the last sign of progress, else
+      roll back: junction back, the commit added to bad.txt and, unless the old version never
+      stopped, the new one ended and the database restored when its schema changed.
    9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
       llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
   10. Log (logs\update.log, one JSON object per line), state (releases\state.json, shown in
@@ -258,6 +261,9 @@ function Invoke-Watchdog {
 # good version once needed 140 s and was rolled back, and a rollback is never tried again. A
 # version that cannot start at all does not get this far: the smoke test sees it exit.
 $StartSeconds = 300
+# The next version is made ready while the old one still answers, and work that began meanwhile may
+# finish: longer than the server itself waits for either (keeper.ts, restart.ts).
+$PrepareSeconds = 1800
 
 # --- Build + smoke test ---------------------------------------------------------------------
 function Get-Release([string]$Commit) {
@@ -434,16 +440,31 @@ try {
 
   $t0 = Get-Date
   $ok = $false
-  while (((Get-Date) - $t0).TotalSeconds -lt $StartSeconds) {
-    Start-Sleep -Milliseconds 500
+  # The old version still answers because the new one could not start.
+  $stayed = $false
+  $lastSeen = $t0
+  $deadline = $t0.AddSeconds($StartSeconds)
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 250
     $h = Get-Health
-    if ($h -and $h.build -and $h.build.sha -eq $short) { $ok = $true; break }
+    if (-not $h) { continue }
+    $seen = Get-Date
+    if ($h.build -and $h.build.sha -eq $short) { $ok = $true; break }
+    $lastSeen = $seen
+    $restart = ''
+    try {
+      $s = Invoke-Local GET '/api/admin/status'
+      if ($s.PSObject.Properties['restart']) { $restart = [string]$s.restart }
+    } catch { }
+    if ($restart -eq 'failed') { $stayed = $true; break }
+    if ($restart -and ($seen - $t0).TotalSeconds -lt $PrepareSeconds) { $deadline = $seen.AddSeconds($StartSeconds) }
   }
-  $downtime = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+  # Only what a phone notices: from the last answer of the old version to the first of the new one.
+  $downtime = [math]::Round(((Get-Date) - $lastSeen).TotalSeconds, 1)
   if ($ok) {
-    Save-State @{ result = 'deployed'; currentSha = $short; deployedAt = (Get-Date).ToUniversalTime().ToString('o'); deferredSince = $null; message = "restart took $downtime s" }
-    Write-Log 'deployed' @{ sha = $short; seconds = $downtime }
-    Send-Notice "ReelForge updated to $short ($downtime s restart)."
+    Save-State @{ result = 'deployed'; currentSha = $short; deployedAt = (Get-Date).ToUniversalTime().ToString('o'); deferredSince = $null; message = "not reachable for $downtime s" }
+    Write-Log 'deployed' @{ sha = $short; seconds = $downtime; total = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1) }
+    Send-Notice "ReelForge updated to $short (not reachable for $downtime s)."
     # The AI model: a release that changes the recommended model (or the llama.cpp pin)
     # downloads it now; a model the owner picked with --llm-model is kept. Verified and
     # resumable; the server loads it on its next AI request. A failure only gets logged.
@@ -458,14 +479,19 @@ try {
     Write-Log 'rollback' @{ sha = $short }
     Add-Content -Path $BadFile -Value $short
     if ($previous) { Set-Junction $previous }
-    $schemaNow = if (Test-Path $Db) { Get-SchemaVersion $Db } else { '' }
-    $listener = Get-NetTCPConnection -LocalPort $HttpsPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($listener) { Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue }
-    if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
-      Start-Sleep -Seconds 2
-      Copy-Item -Force $backup $Db
-      Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
-      Write-Log 'db-restored' @{ from = $backup }
+    if ($stayed) {
+      # It never stopped, and the new version never opened the database.
+      Write-Log 'stayed' @{ sha = $current }
+    } else {
+      $schemaNow = if (Test-Path $Db) { Get-SchemaVersion $Db } else { '' }
+      $listener = Get-NetTCPConnection -LocalPort $HttpsPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($listener) { Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue }
+      if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
+        Start-Sleep -Seconds 2
+        Copy-Item -Force $backup $Db
+        Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
+        Write-Log 'db-restored' @{ from = $backup }
+      }
     }
     Save-State @{ result = 'rolled-back'; currentSha = $current; deferredSince = $null; message = "$short did not come up healthy; back on $current" }
     Send-Notice "ReelForge update to $short failed and was rolled back."
