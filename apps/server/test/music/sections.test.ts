@@ -4,6 +4,7 @@ import {
   ENVELOPE_RATE,
   EnergyEnvelope,
   findBestSection,
+  findBuild,
   normalizeEnvelope,
   phraseStarts,
   trackEnergy,
@@ -156,5 +157,41 @@ describe('drops', () => {
     const drop = findBestSection(env, { length: s(10), candidates, low: e.low })
     expect(loud.start).toBeLessThan(s(29))
     expect(drop.start).toBe(30_030_000)
+  })
+})
+
+describe('findBuild', () => {
+  // Bars of 2 s; a quiet part, then a loud one.
+  const bars = Array.from({ length: 40 }, (_, i) => s(i * 2))
+  const flat = (...blocks: [number, number][]) =>
+    Float32Array.from(blocks.flatMap(([sec, db]) => Array<number>(sec * ENVELOPE_RATE).fill(db)))
+  const verse: [number, number][] = [
+    [2, -60],
+    [22, -22],
+    [32, -12],
+    [2, -60],
+  ]
+
+  it.each([5, 10, 15, 30])('puts the rise near the middle of %i s, both on a bar', (length) => {
+    const b = findBuild(flat(...verse), { length: s(length), bars })!
+    expect(b.rise).toBe(s(24))
+    expect(bars).toContain(b.start)
+    expect(b.end - b.start).toBe(s(length))
+    const at = (b.rise! - b.start) / s(length)
+    expect(at).toBeGreaterThanOrEqual(0.4)
+    expect(at).toBeLessThanOrEqual(0.6)
+  })
+
+  it('finds nothing where nothing clear happens', () => {
+    const none = (...blocks: [number, number][]) =>
+      expect(findBuild(flat(...blocks), { length: s(10), bars })).toBeUndefined()
+    // One level all the way.
+    none([4, -60], [50, -12], [10, -60])
+    // A step too small to hear as one, though it is all the song has.
+    none([30, -14], [30, -12])
+    // Loud for a moment only.
+    none([4, -60], [20, -22], [3, -12], [23, -22], [10, -60])
+    // Silence before it is no opening for a reel.
+    none([24, -60], [30, -12])
   })
 })

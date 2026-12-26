@@ -87,6 +87,8 @@ export interface Section {
   /** µs */
   end: number
   score: number
+  /** µs: the bar on which the section opens up (`findBuild`). */
+  rise?: number
 }
 
 const percentile = (values: Float32Array, p: number): number => {
@@ -184,6 +186,84 @@ export const findBestSection = (
 }
 
 const PHRASE_BONUS = 0.05
+
+/** A rise people hear: this much on the 0..1 curve, and in loudness, over two seconds. */
+const RISE = 0.25
+const RISE_DB = 3
+/** After it the music is this strong at least, to the end of the reel. */
+const RISE_TO = 0.6
+/** And the opening is at most this much quieter: a reel does not start in silence. */
+const OPENING_DB = 14
+/** Where in the reel it may fall, best first: an opening before it, room for the end after it. */
+const RISE_AT = [
+  [0.4, 0.6],
+  [0.3, 0.65],
+] as const
+
+const decibel = (a: number, b: number) => 10 * Math.log10((a + 1e-12) / (b + 1e-12))
+
+/**
+ * A `length` µs excerpt that builds up to something: it starts on a bar, and near its middle, on
+ * another bar, the music gets clearly louder and fuller and stays so. Undefined when the song has
+ * no such place, which is better than a doubtful one: the reel's biggest change of picture is put
+ * on it.
+ */
+export const findBuild = (
+  env: Float32Array,
+  opts: {
+    length: number
+    /** Bar starts (µs). */
+    bars: readonly number[]
+    low?: Float32Array | undefined
+    rate?: number
+  },
+): Section | undefined => {
+  const rate = opts.rate ?? ENVELOPE_RATE
+  const n = env.length
+  const w = Math.round((opts.length / 1_000_000) * rate)
+  if (w < 4 * rate || w > n) return undefined
+  const sums = (v: ArrayLike<number>) => {
+    const out = new Float64Array(n + 1)
+    for (let i = 0; i < n; i++) out[i + 1] = out[i]! + v[i]!
+    return (a: number, b: number) => (out[b]! - out[a]!) / Math.max(1, b - a)
+  }
+  const full = sums(energyCurve(env, opts.low, rate))
+  const power = sums(Float64Array.from(env, (db) => 10 ** (db / 10)))
+  const near = 2 * rate
+  const bars = opts.bars.map((t) => {
+    const f = Math.round((t / 1_000_000) * rate)
+    const inside = f >= near && f + near <= n
+    return {
+      t,
+      f,
+      up: inside ? full(f, f + near) - full(f - near, f) : 0,
+      db: inside ? decibel(power(f, f + near), power(f - near, f)) : 0,
+    }
+  })
+  for (const [from, to] of RISE_AT) {
+    let best: Section | undefined
+    for (const start of bars) {
+      const end = start.f + w
+      if (end > n) break
+      const within = bars.filter((b) => b.f > start.f && b.f < end)
+      const rise = within.reduce((a, b) => (b.up > a.up ? b : a), start)
+      const at = (rise.f - start.f) / w
+      if (rise.up < RISE || rise.db < RISE_DB || at < from || at > to) continue
+      const first = full(rise.f, rise.f + near)
+      const after = full(rise.f, end)
+      const before = full(start.f, rise.f)
+      if (after < Math.max(RISE_TO, first - 0.12)) continue
+      const quieter = decibel(power(rise.f, end), power(start.f, rise.f))
+      // Something has to play before it, and what comes after is more than that all the way.
+      if (quieter > OPENING_DB || after - before < 0.8 * RISE) continue
+      const score = rise.up + 0.5 * after + 0.3 * (after - before)
+      if (score > (best?.score ?? 0) + 1e-6)
+        best = { start: start.t, end: start.t + opts.length, rise: rise.t, score }
+    }
+    if (best) return best
+  }
+  return undefined
+}
 
 /**
  * Phrase starts of a song (µs): every 4th bar, phase chosen where the loudness rises most

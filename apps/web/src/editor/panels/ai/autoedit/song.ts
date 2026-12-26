@@ -82,6 +82,7 @@ export const importFirst = async (
   tracks: readonly MusicTrack[],
   signal: AbortSignal,
   length: Us,
+  build = false,
 ): Promise<
   { track: MusicTrack; imported: ImportedMusic; asset: Asset; index: number } | undefined
 > => {
@@ -93,7 +94,7 @@ export const importFirst = async (
       // A single explicit recording always gets the full caller budget.
       const attempt =
         i + 1 < tracks.length ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : signal
-      const imported = await deps.music.import(track, attempt, length)
+      const imported = await deps.music.import(track, attempt, length, build)
       let { asset } = imported
       if (!asset.duration && deps.waitForAsset) asset = await deps.waitForAsset(asset, attempt)
       attempt.throwIfAborted()

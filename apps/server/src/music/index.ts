@@ -32,6 +32,7 @@ import {
 import type { DataPaths, JobDefinition, Logger, Store, Toolchain } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { MusicLibrary, type TrackAnalysis } from './library.ts'
+import type { Section } from './sections.ts'
 import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
 import { type FetchLike, RateGate } from './net.ts'
 import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
@@ -165,6 +166,15 @@ interface StockLog {
   day?: number
   songs?: number
 }
+
+/** What a clear rise in the music counts for a quick reel, against how well a song fits (0..1). */
+const BUILDS = 0.06
+
+const part = (s: Section) => ({
+  start: s.start,
+  end: s.end,
+  ...(s.rise === undefined ? {} : { rise: s.rise }),
+})
 
 export class MusicService {
   readonly library: MusicLibrary
@@ -373,7 +383,10 @@ export class MusicService {
           ready = dedupeTracks([...ready, ...others])
         }
         const tracks = await Promise.all(
-          rankTracks(ready, rq)
+          (r.build
+            ? await this.#building(rankTracks(ready, rq), r.duration)
+            : rankTracks(ready, rq)
+          )
             // When all were heard lately, the one longest ago (`avoid` is newest first).
             .toSorted(
               (x, y) =>
@@ -383,7 +396,7 @@ export class MusicService {
             )
             .slice(0, r.limit)
             .map(async (t) => {
-              const section = await this.#section(t.id, r.duration)
+              const section = await this.#section(t.id, r.duration, r.build)
               return section ? { ...t, section } : t
             }),
         )
@@ -505,7 +518,7 @@ export class MusicService {
     }
     const out = await Promise.all(
       order.slice(0, r.limit).map(async (t) => {
-        const section = await this.#section(t.id, r.duration)
+        const section = await this.#section(t.id, r.duration, r.build)
         return section ? { ...t, section } : t
       }),
     )
@@ -731,11 +744,18 @@ export class MusicService {
     }
   }
 
-  async #section(id: string, length: number) {
+  async #section(id: string, length: number, build: boolean) {
     const a = await this.#analysisIfAny(id)
-    if (!a) return undefined
-    const s = MusicLibrary.section(a, length)
-    return { start: s.start, end: s.end }
+    return a && part(MusicLibrary.section(a, length, build))
+  }
+
+  /** Of songs that fit equally well, first those that open up in the middle of the reel. */
+  async #building(ranked: RankedTrack[], length: number): Promise<RankedTrack[]> {
+    const near = ranked.filter((t) => t.score >= ranked[0]!.score - BUILDS).slice(0, 24)
+    const opens = await Promise.all(near.map((t) => this.#section(t.id, length, true)))
+    return ranked
+      .map((t, i) => (opens[i]?.rise === undefined ? t : { ...t, score: t.score + BUILDS }))
+      .toSorted((a, b) => b.score - a.score)
   }
 
   async #analysisIfAny(id: string): Promise<TrackAnalysis | undefined> {
@@ -747,14 +767,14 @@ export class MusicService {
   async import(
     ctx: ImportContext,
     trackId: string,
-    opts: { length?: number; signal?: AbortSignal } = {},
+    opts: { length?: number; build?: boolean; signal?: AbortSignal } = {},
   ): Promise<MusicImportResult> {
     const track = await this.library.get(trackId)
     if (!track) throw new Error(`unknown track ${trackId} — search again`)
     const analysis = await this.library.analyze(trackId, opts.signal)
     const file = await this.library.ensureAudio(trackId, opts.signal)
     const ext = path.extname(file).toLowerCase() || '.mp3'
-    const section = MusicLibrary.section(analysis, opts.length ?? 30_000_000)
+    const section = part(MusicLibrary.section(analysis, opts.length ?? 30_000_000, opts.build))
     const name = `${safeName(track.artist ? `${track.artist} - ${track.title}` : track.title)}${ext}`
     const asset: Asset = {
       id: newId('a'),
@@ -781,7 +801,7 @@ export class MusicService {
         ...(track.pageUrl ? { pageUrl: track.pageUrl.slice(0, 500) } : {}),
         ...(analysis.bpm > 0 ? { bpm: Math.round(analysis.bpm * 10) / 10 } : {}),
         energy: analysis.energy,
-        section: { start: section.start, end: section.end },
+        section,
         downbeats: analysis.downbeats,
       },
     }
@@ -806,7 +826,7 @@ export class MusicService {
       bpm: analysis.bpm,
       beats: analysis.beats,
       downbeats: analysis.downbeats,
-      section: { start: section.start, end: section.end },
+      section,
       loudness: analysis.envelope,
     }
   }

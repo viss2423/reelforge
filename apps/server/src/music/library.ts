@@ -29,6 +29,7 @@ import { assertPublicHttps, type FetchLike, HostRest, USER_AGENT } from './net.t
 import {
   EnergyEnvelope,
   findBestSection,
+  findBuild,
   phraseStarts,
   type Section,
   trackEnergy,
@@ -982,11 +983,17 @@ export class MusicLibrary {
     })
   }
 
-  /** Best `length` µs section (chorus), starting on a bar when bars are known. */
-  static section(a: TrackAnalysis, length: number): Section {
+  /**
+   * Best `length` µs section (chorus), starting on a bar when bars are known. `build`: one that
+   * opens up in its middle, when the song has it.
+   */
+  static section(a: TrackAnalysis, length: number, build = false): Section {
     const candidates = a.downbeats.length >= 4 ? a.downbeats : a.beats
     const env = Float32Array.from(a.envelope)
     const low = a.low ? Float32Array.from(a.low) : undefined
+    const opens =
+      build && a.downbeats.length >= 4 && findBuild(env, { length, bars: a.downbeats, low })
+    if (opens) return opens
     const phrases = phraseStarts(env, a.beats, a.downbeats, low)
     return findBestSection(env, { length, candidates, phrases, low })
   }
