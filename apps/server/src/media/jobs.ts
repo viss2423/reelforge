@@ -285,7 +285,7 @@ export const looksCloser = (a: Asset | undefined): boolean =>
   !!a?.subject && !!a.read?.seen && maybeHead(a.subject, a.read.subjects)
 
 /** Cut-outs in line at most, for photos that no edit has asked for yet. */
-const AHEAD = 3
+export const CUT_AHEAD = 3
 
 /**
  * Has the subject of a new photo cut out before an edit asks for it, after everything that is
@@ -296,7 +296,8 @@ const cutOutAhead = (ctx: JobContext, assetId: string): void => {
   if (ctx.signal.aborted || !asset || asset.matte || !canCutOut(asset.subject)) return
   if (!cutsAnything(ctx.paths)) return
   // They take longer than looking at the photos: of many, an edit asks for those it wants most.
-  if (ctx.store.listJobs({ active: true }).filter((j) => j.kind === 'matte').length >= AHEAD) return
+  if (ctx.store.listJobs({ active: true }).filter((j) => j.kind === 'matte').length >= CUT_AHEAD)
+    return
   ctx.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 70 })
 }
 

@@ -44,6 +44,7 @@ import {
   songWish,
   readReel,
   reelOfParts,
+  PAPER_WAIT_MS,
   wantsHandmade,
   type ReelRead,
   type TrendRecipe,
@@ -430,8 +431,6 @@ const musicEnergy = async (
 
 /** The paper pieces are made while everything else is; then they are waited for this long. */
 const PAPER_BUDGET_MS = 4000
-/** Asked for by name it is waited for longer: the first cut-outs take the host a while. */
-const PAPER_ASKED_MS = 40_000
 
 /**
  * What the pictures show, together. The host reads them right after the import, a few at a
@@ -1041,7 +1040,7 @@ export const planAutoEdit = async (
     const byHand = asked || pick({ torn: photos.length, cut: cuts }).ideaId === 'collage'
     if (byHand) {
       if (!papersHere) ctx.report(0.9, PAPER_LABEL)
-      const budget = asked || o.patient ? PAPER_ASKED_MS : PAPER_BUDGET_MS
+      const budget = asked || o.patient ? PAPER_WAIT_MS : PAPER_BUDGET_MS
       await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
     }
     // What is not there now comes too late for this reel.

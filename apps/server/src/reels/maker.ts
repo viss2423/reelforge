@@ -16,6 +16,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   canCutOut,
+  cutId,
   insertAudioClip,
   insertMediaClip,
   insertMusicClip,
@@ -23,7 +24,9 @@ import {
   mainTrack,
   newId,
   spokenLanguage,
+  PAPER_WAIT_MS,
   tornId,
+  wantsHandmade,
   type Asset,
   type AssetKind,
   type Job,
@@ -52,6 +55,7 @@ import type {
 import type { SqliteStore, UploadPlace } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
+import { CUT_AHEAD } from '../media/jobs.ts'
 import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
 import type { AppLogger } from '../logger.ts'
@@ -141,9 +145,12 @@ const SONG_AGAIN_MS = 3_000
 /** As the edit says it (headless.ts is only loaded when it is needed). */
 const SONG_LABEL = 'Getting the song'
 /** The edit does nothing else meanwhile: what it takes itself is measured without that. */
-const WAITS: ReadonlySet<string> = new Set([SONG_LABEL, 'Cutting out your photos'])
+const PAPER_LABEL = 'Cutting out your photos'
+const WAITS: ReadonlySet<string> = new Set([SONG_LABEL, PAPER_LABEL])
 /** The edit asks for paper from this many photos on. */
 const PAPER_FROM = 3
+/** The time left goes up once when the look turns out to be one of paper: never from less. */
+const OPEN_LEAST_S = 6
 /** So many photos looked at say how many of the others are worth cutting out. */
 const SEEN = 3
 /** Nothing has come from the phone for this long: the app was closed too early. */
@@ -203,21 +210,14 @@ export const assetsOf = (p: Project): Set<string> =>
 /** What the photos show is not known yet: done sooner than told pleases, later does not. */
 const UNSURE = 1.15
 
-type Beside = 'song' | 'prints' | 'pieces'
-interface Work {
-  from: number
-  to?: number
-  size: number
-  /** Not needed after all: its time says nothing. */
-  off?: boolean
-}
+type Beside = 'song' | 'paper'
 
 interface Live {
   phase: 'look' | 'edit' | 'finish'
   message: string
   editing?: number
-  /** What goes on beside the edit: a song is found and made ready, photos become paper. */
-  beside: Partial<Record<Beside, Work>>
+  /** What the edit may have to wait for: a song found and made ready, photos made into paper. */
+  beside: Partial<Record<Beside, { from: number; to?: number; size: number }>>
   /** Ends the making of paper. */
   paper: AbortController
   song?: string
@@ -703,14 +703,21 @@ export class ReelMaker {
         this.#live.delete(id)
         continue
       }
-      const told = live.countdown.tell(this.#left(run, live))
-      // Coarse, and never back: not every second is news for a phone.
-      live.told = {
-        ...told,
-        progress: Math.max(live.told.progress, Math.floor(told.progress * 50) / 50),
-        eta: Math.abs(told.eta - live.told.eta) >= 3 || told.eta < 10 ? told.eta : live.told.eta,
-      }
+      this.#clock(run, live)
       this.#say(run)
+    }
+  }
+
+  #clock(run: Run, live: Live): void {
+    const told = live.countdown.tell(this.#left(run, live))
+    // As long as the look may still be one of paper, it is not nearly done.
+    const open = live.phase !== 'finish' && !live.beside.paper && this.#printed(run).length > 0
+    const eta = open ? Math.max(OPEN_LEAST_S, told.eta) : told.eta
+    // Coarse, and never back: not every second is news for a phone.
+    live.told = {
+      ...told,
+      progress: Math.max(live.told.progress, Math.floor(told.progress * 50) / 50),
+      eta: Math.abs(eta - live.told.eta) >= 3 || eta < 10 ? eta : live.told.eta,
     }
   }
 
@@ -764,7 +771,9 @@ export class ReelMaker {
       }
     // Few photos are worth cutting out, and which is only known once they are looked at.
     if (unseen) {
-      const more = this.#toCut(run)
+      // Only so many are ahead of the photos; the edit does not wait for the others.
+      const ahead = jobs.filter((j) => j.kind === 'matte').length
+      const more = Math.min(this.#toCut(run), CUT_AHEAD - ahead)
       const each = (pace * this.timings.expect('matte', 0)) / DEFAULT_CONCURRENCY.ai
       if (more > 0) {
         byClass.set('ai', (byClass.get('ai') ?? 0) + Math.min(more, unseen) * each)
@@ -792,11 +801,10 @@ export class ReelMaker {
       )
     const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
     const of = (c: ResourceClass) => byClass.get(c) ?? 0
-    // Photos are cut out while the others are still looked at, and printed after it; then the
-    // edit comes. Videos are made lighter beside all that.
+    // Photos are cut out while the others are still looked at; then the edit comes. Videos are
+    // made lighter beside all that.
     const looks = Math.max(
-      Math.max(of('cpu') + scan / DEFAULT_CONCURRENCY.cpu, of('io')) +
-        Math.max(last, live.phase === 'look' ? this.#paperLeft(run, live, 'prints') : 0),
+      Math.max(of('cpu') + scan / DEFAULT_CONCURRENCY.cpu, of('io')) + last,
       of('ai'),
     )
     const beside = of('gpu-proxy')
@@ -822,7 +830,7 @@ export class ReelMaker {
         : none
           ? 0
           : this.timings.left('song', 0, song ? Date.now() - song.from : 0) + read,
-      (editing ? this.#paperLeft(run, live, 'prints') : 0) + this.#paperLeft(run, live, 'pieces'),
+      this.#paperLeft(run, live),
     )
     return live.waiting ? rest : Math.max(cut, rest)
   }
@@ -837,24 +845,32 @@ export class ReelMaker {
     return pace * this.timings.left('probe:audio', 0, past / pace)
   }
 
-  #paperLeft(run: Run, live: Live, kind: 'prints' | 'pieces'): number {
-    const b = live.beside[kind]
-    if (b?.to || b?.off || live.beside.prints?.off || (!b && live.editing)) return 0
-    const photos = this.#printed(run).length
-    if (!photos) return 0
-    const size = b?.size ?? (kind === 'prints' ? photos : this.#toCut(run))
-    const pace = this.timings.pace()
-    const past = b ? Math.max(0, Date.now() - this.#pieced(live, kind)) : 0
-    return pace * this.timings.left(kind, size, past / pace)
+  /**
+   * How long the edit still waits for paper. Which look is the best is only known when it has
+   * seen all photos, and few reels are of paper: until then only one asked for in words counts.
+   */
+  #paperLeft(run: Run, live: Live): number {
+    const { paper } = live.beside
+    if (paper?.to) return 0
+    if (!paper && (live.editing || !wantsHandmade(run.options.words))) return 0
+    const size = paper?.size ?? this.#unprinted(run)
+    const past = paper ? Date.now() - paper.from : 0
+    // The clock runs on whatever else is quick at the moment.
+    const pace = Math.max(1, this.timings.pace())
+    const left = pace * this.timings.left('paper', size, past / pace)
+    return Math.max(0, Math.min(left, PAPER_WAIT_MS - past))
   }
 
-  /** Since when work on it is all that goes on: the pieces come after the last print. */
-  #pieced({ beside }: Live, kind: Beside): number {
-    const { from } = beside[kind]!
-    const { prints } = beside
-    return kind === 'pieces' && prints && !prints.off
-      ? Math.max(from, prints.to ?? Date.now())
-      : from
+  /** The pieces a handmade edit would still have to wait for. */
+  #unprinted(run: Run): number {
+    const { store } = this.#d
+    const photos = this.#printed(run)
+    const prints = photos.filter((a) => !store.getAsset(tornId(a.id))).length
+    const clear = photos.filter((a) => canCutOut(a.subject)).length
+    const cut = photos.filter(
+      ({ id, matte }) => matte?.version !== undefined && store.getAsset(cutId(id, matte.version)),
+    ).length
+    return prints + Math.max(0, Math.min(ENOUGH_CUT, clear) - cut)
   }
 
   /** How many photos are still to be cut out for a handmade edit, by those looked at so far. */
@@ -866,20 +882,6 @@ export class ReelMaker {
     const share = seen.length < SEEN ? 0.5 : clear / seen.length
     const most = Math.min(ENOUGH_CUT, Math.round(photos.length * share))
     return Math.max(0, most - photos.filter((a) => a.matte).length)
-  }
-
-  /** The edit goes on without what is not on paper by now. */
-  #noMorePaper(id: string): void {
-    const live = this.#live.get(id)
-    if (!live) return
-    const { prints, pieces } = live.beside
-    if (prints && !prints.to) prints.off = true
-    if (pieces && !pieces.to && !live.waiting) {
-      // Another idea was better: that is much sooner than told.
-      pieces.off = true
-      live.countdown = new Countdown()
-    }
-    live.paper.abort()
   }
 
   #photos({ slots }: Run): Asset[] {
@@ -925,8 +927,7 @@ export class ReelMaker {
       ffmpeg: tools.ffmpeg,
       onMade: (asset: Asset) => bus.emit({ type: 'asset', asset }),
     }
-    void this.#beside(run.projectId, 'prints', photos.length, async () => {
-      const made = await Promise.allSettled([sheets(d), ...photos.map((a) => piecesOf(d, a))])
+    void Promise.allSettled([sheets(d), ...photos.map((a) => piecesOf(d, a))]).then((made) => {
       for (const m of made)
         if (m.status === 'rejected' && !signal?.aborted)
           log.warn({ err: m.reason as unknown }, 'no paper')
@@ -1020,14 +1021,25 @@ export class ReelMaker {
       if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
       enter('edit', 'Editing')
       const began = Date.now()
+      const live = this.#live.get(id)!
       let alone = 0
       let since: number | undefined
       const done = await this.#edit(ctx, run, (message) => {
+        // Cancelled or made anew: it still says something until it hears of that.
+        if (this.#live.get(id) !== live) return
         enter('edit', message)
         if (since) alone += Date.now() - since
         const waiting = WAITS.has(message)
         since = waiting ? Date.now() : undefined
-        this.#live.get(id)!.waiting = waiting
+        live.waiting = waiting
+        const { paper } = live.beside
+        if (message === PAPER_LABEL && !paper) {
+          // The handmade look it is: the time is told anew, once and together with that message.
+          live.beside.paper = { from: Date.now(), size: this.#unprinted(run) }
+          live.countdown = new Countdown()
+          this.#clock(run, live)
+          this.#say(run)
+        } else if (paper && message !== PAPER_LABEL) paper.to ??= Date.now()
       })
       if (!done) {
         // The creator went on with it by hand: that is the reel now.
@@ -1036,10 +1048,8 @@ export class ReelMaker {
         return this.#enter(now, 'cancelled')
       }
       this.timings.record('plan', this.#size(run), Date.now() - began - alone)
-      const live = this.#live.get(id)
-      for (const [kind, b] of Object.entries(live?.beside ?? {}))
-        if (b.to && !b.off)
-          this.timings.record(kind, b.size, Math.max(0, b.to - this.#pieced(live!, kind as Beside)))
+      for (const [kind, b] of Object.entries(live.beside))
+        if (b.to) this.timings.record(kind, b.size, b.to - b.from)
     }
     enter('finish', 'Finishing')
     this.#say(mine())
@@ -1239,21 +1249,20 @@ export class ReelMaker {
     return {
       sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
       papers: (assetIds, signal) => {
-        signal.addEventListener('abort', () => this.#noMorePaper(id), { once: true })
-        const run = this.#get(id)
-        return this.#beside(id, 'pieces', run ? this.#toCut(run) : 0, () =>
-          papersFor(
-            {
-              signal,
-              paths,
-              store,
-              queue: this.#d.queue(),
-              ffmpeg: tools.ffmpeg,
-              onMade: (asset) => bus.emit({ type: 'asset', asset }),
-              warn: (err) => log.warn({ err }, 'no paper'),
-            },
-            assetIds,
-          ),
+        // What is not there when the edit goes on comes too late: the prints begun before it too.
+        const { paper } = this.#live.get(id) ?? {}
+        signal.addEventListener('abort', () => paper?.abort(), { once: true })
+        return papersFor(
+          {
+            signal,
+            paths,
+            store,
+            queue: this.#d.queue(),
+            ffmpeg: tools.ffmpeg,
+            onMade: (asset) => bus.emit({ type: 'asset', asset }),
+            warn: (err) => log.warn({ err }, 'no paper'),
+          },
+          assetIds,
         )
       },
       music: this.#music(h, request, id),

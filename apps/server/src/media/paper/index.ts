@@ -151,7 +151,8 @@ const making = new Map<string, { made: Promise<Asset[]>; asked: (AbortSignal | u
 const once = (
   key: string,
   signal: AbortSignal | undefined,
-  work: () => Promise<Asset[]>,
+  /** `needed` ends it between two steps when nobody waits for it any longer. */
+  work: (needed: () => void) => Promise<Asset[]>,
 ): Promise<Asset[]> => {
   const there = making.get(key)
   if (there) {
@@ -159,12 +160,15 @@ const once = (
     return there.made
   }
   const asked = [signal]
+  const needed = (): void => {
+    if (asked.every((s) => s?.aborted)) throw new DOMException('Not needed', 'AbortError')
+  }
   const go = async (): Promise<Asset[]> => {
     if (busy >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve))
     else busy++
     try {
-      if (asked.every((s) => s?.aborted)) throw new DOMException('Not needed', 'AbortError')
-      return await work()
+      needed()
+      return await work(needed)
     } finally {
       // The place goes straight to the next in line.
       const next = waiting.shift()
@@ -218,18 +222,20 @@ const canBePaper = (a: Asset): boolean =>
   a.kind === 'image' && !a.paper && a.id.length <= 48 && !!a.width && !!a.height
 
 const printOf = (d: PaperDeps, photo: Asset): Promise<Asset[]> =>
-  once(`${photo.id} print`, d.signal, async () => {
+  once(`${photo.id} print`, d.signal, async (needed) => {
     const id = tornId(photo.id)
     const there = known(d, id)
     if (there) return [there]
     const f = await pictureOf(d, photo)
+    needed()
     const focus = { x: photo.subject?.fx ?? 0.5, y: photo.subject?.fy ?? 0.45 }
     const piece = await beside('torn', f.data, f.width, f.height, focus, hashSeed(photo.id))
+    needed()
     return [await keep(d, id, 'Torn print', { as: 'torn', of: photo.id }, piece)]
   })
 
 const cutOf = (d: PaperDeps, photo: Asset, version: number): Promise<Asset[]> =>
-  once(`${photo.id} cut`, d.signal, async () => {
+  once(`${photo.id} cut`, d.signal, async (needed) => {
     const id = cutId(photo.id, version)
     const there = known(d, id)
     if (there) return [there]
@@ -237,7 +243,9 @@ const cutOf = (d: PaperDeps, photo: Asset, version: number): Promise<Asset[]> =>
     if (!existsSync(mask)) return []
     const f = await pictureOf(d, photo)
     const alpha = planeOf(await still(d.ffmpeg, mask, f.width), f.width, f.height)
+    needed()
     const piece = await beside('cut', f.data, alpha, f.width, f.height, hashSeed(photo.id))
+    needed()
     return piece
       ? [await keep(d, id, 'Cut-out', { as: 'cut', of: photo.id, box: piece.box }, piece)]
       : []

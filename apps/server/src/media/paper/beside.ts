@@ -91,6 +91,12 @@ export const beside = async <K extends keyof Makers>(
     worker.once('message', done)
     worker.once('exit', left)
     worker.once('error', broke)
-    worker.postMessage({ kind, args })
+    try {
+      worker.postMessage({ kind, args })
+    } catch (err) {
+      over()
+      give(worker)
+      reject(err as Error)
+    }
   })
 }

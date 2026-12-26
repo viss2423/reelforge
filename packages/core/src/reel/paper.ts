@@ -48,6 +48,12 @@ const HANDMADE_ASK = new RegExp(
 /** One wish, in lower case: a new edit made by hand ("turn these into a scrapbook"). */
 export const asksForHandmade = (wish: string): boolean => HANDMADE_ASK.test(wish.trim())
 
+/**
+ * So long an edit waits for its paper when it is asked for by name, or when nobody has to look
+ * on: the first cut-outs take the host a while.
+ */
+export const PAPER_WAIT_MS = 40_000
+
 /** Whether a photo shows somebody or something that can be cut out of it. */
 export const canCutOut = (s: AssetSubject | undefined): boolean => {
   if (!s) return false

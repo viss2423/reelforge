@@ -129,7 +129,7 @@ it.skipIf(!tools)(
     }
     await Promise.allSettled(photos.map((p) => piecesOf(d, p)))
     expect(made.slice(0, 7)).toEqual(photos.map(() => 'torn'))
-    // Three are worked on at once; the others were never begun.
+    // Three are worked on at once; only one that is being written still gets there.
     expect(made.length).toBeLessThanOrEqual(8 + 2)
   },
   60_000,

@@ -16,7 +16,7 @@ import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
 import { piecesOf, sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
-import { tempData } from '../helpers.ts'
+import { log, tempData } from '../helpers.ts'
 import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
 
 /** Paper is asked for with every reel; making it is FFmpeg's work, and tested by itself. */
@@ -414,8 +414,6 @@ it('an edit of another kind stops the prints nobody needs', async () => {
     await until(p.id, 'ready')
     expect(asked.length).toBeGreaterThanOrEqual(3)
     expect(asked.map((s) => s?.aborted)).toEqual(asked.map(() => true))
-    // How soon they were given up says nothing of how long prints take.
-    expect(h.reels!.timings.expect('prints', 3)).toBeGreaterThan(5000)
   } finally {
     vi.mocked(piecesOf).mockImplementation(async () => [])
   }
@@ -522,28 +520,59 @@ it('the time left counts that the song is listened to from start to end', async 
   expect(await told()).toBeGreaterThan(before + 15)
 })
 
-it('the time left counts the photos that are made into paper', async () => {
-  await host({ held: true })
+it('the time left counts paper when it is asked for, or chosen, and not before', async () => {
+  let choose: ((handmade: boolean) => Promise<void>) | undefined
+  await host({
+    maker: {
+      load: () =>
+        Promise.resolve({
+          ...headless,
+          autoEdit: async (flow: headless.FlowContext) => {
+            const handmade = await new Promise<boolean>((r) => {
+              choose = async (yes) => r(yes)
+            })
+            if (handmade) flow.report(0.9, 'Cutting out your photos…')
+            await headless.sleep(handmade ? 3000 : 0, flow.signal)
+            flow.report(0.97, 'Editing…')
+            await headless.sleep(100, flow.signal)
+            throw new Error('that is enough')
+          },
+        } as unknown as typeof headless),
+    },
+  })
   for (let i = 0; i < 6; i++) {
     h.reels!.timings.record('plan', 3, 2000)
     h.reels!.timings.record('song', 0, 300)
-    h.reels!.timings.record('prints', 3, 20_000)
-    h.reels!.timings.record('pieces', 3, 10_000)
+    h.reels!.timings.record('paper', 3, 20_000)
   }
   const told = async (options: object) => {
+    choose = undefined
     const p = newReel()
-    const etas: number[] = []
-    const off = h.bus.subscribe((e) => {
-      if (e.type === 'reel' && e.reel.projectId === p.id && e.reel.eta) etas.push(e.reel.eta)
+    const said: { eta: number; message: string }[] = []
+    h.bus.subscribe((e) => {
+      const { projectId, eta, message } = e.type === 'reel' ? e.reel : {}
+      if (projectId === p.id && eta) said.push({ eta, message: message ?? '' })
     })
-    await make(p.id, [{}, {}, {}], options)
+    await make(p.id, [{}, {}, {}], { autoMusic: false, ...options })
     for (const i of [0, 1, 2]) await send(p.id, i)
-    await vi.waitFor(() => expect(etas).not.toHaveLength(0), 10_000)
-    off()
-    return etas[0]!
+    await vi.waitFor(() => expect(choose).toBeDefined(), 10_000)
+    return said
   }
-  expect(await told({})).toBeGreaterThan(20)
-  expect(await told({ templateRef: 'x' })).toBeLessThan(12)
+  expect((await told({ words: 'a handmade collage' }))[0]!.eta).toBeGreaterThan(18)
+  await choose!(false)
+  const said = await told({})
+  await headless.sleep(4000)
+  expect(Math.max(...said.map((x) => x.eta))).toBeLessThan(12)
+  // It may still go up: until then it is never said to be nearly done.
+  expect(Math.min(...said.map((x) => x.eta))).toBeGreaterThan(5)
+  // The handmade look is the best for these photos: told anew, together with that message.
+  await choose!(true)
+  await vi.waitFor(() => expect(Math.max(...said.map((x) => x.eta))).toBeGreaterThan(15), 5000)
+  await headless.sleep(2000)
+  const up = said.filter((x, i) => i > 0 && x.eta > said[i - 1]!.eta + 2)
+  expect(up).toHaveLength(1)
+  expect(up[0]!.message).toBe('Cutting out your photos')
+  expect(said.findIndex((x) => x.message === up[0]!.message)).toBe(said.indexOf(up[0]!))
 })
 
 it('is not ready while something it plays is still being made', async () => {
@@ -688,6 +717,40 @@ it('cancelled: no edit, and no photo is lost', async () => {
   await vi.waitFor(() => expect(names(p.id)).toEqual(['0.jpg', '1.jpg', '2.jpg']))
   await h.queue.idle()
   expect(headless.isEdited(h.store.getProject(p.id)!)).toBe(false)
+})
+
+it('cancelled in the middle of the edit, which still says something: it is only cancelled', async () => {
+  let editing: (() => void) | undefined
+  const said = vi.fn<() => void>()
+  await host({
+    maker: {
+      load: () =>
+        Promise.resolve({
+          ...headless,
+          autoEdit: async (flow: headless.FlowContext) => {
+            await new Promise<void>((r) => (editing = r))
+            flow.report(0.9, 'Cutting out your photos…')
+            said()
+            flow.signal.throwIfAborted()
+            throw new Error('not cancelled')
+          },
+        } as unknown as typeof headless),
+    },
+  })
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(editing).toBeDefined(), 10_000)
+  const errors = vi.spyOn(log, 'error')
+  const [job] = h.store.listJobs({ active: true }).filter((j) => j.kind === 'autoedit')
+  await post(`/api/projects/${p.id}/make/cancel`)
+  editing!()
+  await h.queue.idle()
+  expect(said).toHaveBeenCalledOnce()
+  expect(h.store.getJob(job!.id)!.status).toBe('cancelled')
+  expect(state(p.id)).toBeUndefined()
+  expect(errors).not.toHaveBeenCalled()
+  errors.mockRestore()
 })
 
 it('goes on without a clip that never came, and one that cannot be read', async () => {

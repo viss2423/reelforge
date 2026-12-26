@@ -2,7 +2,9 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const how = vi.hoisted(() => ({ now: 'works' as 'works' | 'throws' | 'breaks' | 'leaves' }))
+const how = vi.hoisted(() => ({
+  now: 'works' as 'works' | 'throws' | 'breaks' | 'leaves' | 'refuses',
+}))
 const begun: FakeWorker[] = []
 
 class FakeWorker extends EventEmitter {
@@ -17,6 +19,7 @@ class FakeWorker extends EventEmitter {
       })
   }
   postMessage() {
+    if (how.now === 'refuses') throw new Error('cannot be copied')
     if (how.now === 'leaves') setImmediate(() => this.emit('exit', 1))
     if (how.now === 'works') setImmediate(() => this.emit('message', { made: new Uint8Array(1) }))
   }
@@ -40,7 +43,7 @@ afterEach(() => {
 })
 const sheet = () => beside('sheet', 'cream', 10, 10)
 
-it.each(['throws', 'breaks', 'leaves'] as const)(
+it.each(['throws', 'breaks', 'leaves', 'refuses'] as const)(
   'a worker that %s: every piece asked for is given up, and later ones are made',
   async (fault) => {
     how.now = fault
