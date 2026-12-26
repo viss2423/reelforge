@@ -91,6 +91,22 @@ describe('admin routes', () => {
     expect(await idle()).toBe(true)
   })
 
+  it('ends soon after it was told to, whoever is still being served', async () => {
+    h = await makeApp()
+    const url = await h.app.listen({ port: 0, host: '127.0.0.1' })
+    const phone = request(`${url}/api/projects`, {
+      method: 'POST',
+      headers: { ...h.headers, 'content-type': 'application/json', 'content-length': 20 },
+    })
+    const cut = new Promise((resolve) => phone.once('error', resolve))
+    phone.write('{"name":')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const from = performance.now()
+    await h.app.close()
+    expect(performance.now() - from).toBeLessThan(4_000)
+    await cut
+  }, 15_000)
+
   it('restart answers 202 then drains; ifIdle refuses while busy', async () => {
     const probe = blockingProbe()
     const restart = vi.fn<(ifIdle: boolean) => void>()
