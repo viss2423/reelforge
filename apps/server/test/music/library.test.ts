@@ -13,6 +13,32 @@ import { FakeSource, scriptedFetch, SONG_BPM, sourceTrack, synthSong } from './h
 
 const CDN = 'https://cdn.example.org/'
 
+it('still knows the songs it showed after a restart', async () => {
+  const tmp = makeTempDir('rf-music-shown-')
+  const song = sourceTrack({ id: 'fake:shown' })
+  const net = scriptedFetch({ [song.audioUrl]: () => new Response(new Uint8Array(4096).fill(42)) })
+  const start = (tracks: (typeof song)[]) =>
+    new MusicLibrary({
+      dir: tmp.dir,
+      sources: [new FakeSource('fake', tracks)],
+      ffmpeg: FFMPEG_BIN,
+      fetch: net.fetch,
+    })
+  try {
+    await start([song]).search({ terms: '', tags: [], limit: 2 })
+    // A phone that still shows the list asks the next version for the song.
+    let next = start([])
+    await expect.poll(async () => (next = start([])).get(song.id)).toMatchObject({ id: song.id })
+    await next.ensureAudio(song.id)
+    // On the disk now: what is stored there counts.
+    const last = start([])
+    await last.get(song.id)
+    expect(last.isCached(song.id)).toBe(true)
+  } finally {
+    tmp.cleanup()
+  }
+})
+
 it('keeps an active download without metadata when pruning a full cache', async () => {
   const tmp = makeTempDir('rf-music-stream-')
   const old = sourceTrack({ id: 'fake:old' })
