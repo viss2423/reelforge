@@ -309,7 +309,8 @@ it.each(['never finishes resuming', 'says it runs and stands still'])(
     made.mockReturnValue(fresh)
     audio.wake()
     audio.play(1_000_000)
-    await vi.advanceTimersByTimeAsync(2500)
+    // Slow is not dead: a healthy one took 3.6 s.
+    await vi.advanceTimersByTimeAsync(4500)
     expect(made).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(1000)
     expect(ctx.state).toBe('closed')
@@ -323,7 +324,7 @@ it.each(['never finishes resuming', 'says it runs and stands still'])(
     // One that plays is kept.
     audio.wake()
     fresh.currentTime = 4
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(6000)
     expect(made).toHaveBeenCalledTimes(2)
     audio.destroy()
   },
