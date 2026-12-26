@@ -130,7 +130,10 @@ it('waits for the piece of a song it needs, and says when it does not come', asy
   const { audio: cut } = harness({ urlOf: () => 'song/{n}' })
   cut.setVoices([song])
   cut.prime()
-  for (let i = 0; i < 700 && !cut.lost(0); i++) await vi.advanceTimersByTimeAsync(16)
+  for (let i = 0; i < 700 && !cut.lost(0); i++) {
+    cut.prefetch(0)
+    await vi.advanceTimersByTimeAsync(16)
+  }
   // Given up, not on its way; the song is still missing: the reel must not run on without it.
   expect([cut.lost(0), cut.loading(0), cut.songMissing(0)]).toEqual([true, false, true])
   cut.destroy()
