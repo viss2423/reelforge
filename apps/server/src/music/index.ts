@@ -184,6 +184,7 @@ const part = (s: Section) => ({
   start: s.start,
   end: s.end,
   ...(s.rise === undefined ? {} : { rise: s.rise }),
+  ...(s.soft ? { soft: true } : {}),
 })
 
 export class MusicService {
@@ -799,7 +800,11 @@ export class MusicService {
     const analysis = await this.library.analyze(trackId, opts.signal)
     const file = await this.library.ensureAudio(trackId, opts.signal)
     const ext = path.extname(file).toLowerCase() || '.mp3'
-    const section = part(MusicLibrary.section(analysis, opts.length ?? 30_000_000, opts.build))
+    const length = opts.length ?? 30_000_000
+    const section = part(
+      (opts.build && (await this.library.opening(trackId, analysis, length, opts.signal))) ||
+        MusicLibrary.section(analysis, length),
+    )
     const name = `${safeName(track.artist ? `${track.artist} - ${track.title}` : track.title)}${ext}`
     const asset: Asset = {
       id: newId('a'),

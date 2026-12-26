@@ -5,6 +5,8 @@ import {
   EnergyEnvelope,
   findBestSection,
   findBuild,
+  GAP_DB,
+  VoiceGaps,
   normalizeEnvelope,
   phraseStarts,
   trackEnergy,
@@ -188,10 +190,10 @@ describe('findBuild', () => {
         .start
     expect(at({ phrases: [s(18)] })).toBe(s(18))
     expect(at({ phrases: [s(20)] })).toBe(s(20))
-    // The first beat at 20 s is swallowed: the bar before it is the better start.
+    // Its first beat at 20 s is swallowed: no start, not even with a phrase.
     const env = flat(...verse)
     env.fill(-28, 200, 202)
-    expect(at({ env })).toBe(s(18))
+    expect(at({ env, phrases: [s(20)] })).toBe(s(18))
   })
 
   it('finds nothing where nothing clear happens', () => {
@@ -205,5 +207,27 @@ describe('findBuild', () => {
     none([4, -60], [20, -22], [3, -12], [23, -22], [10, -60])
     // Silence before it is no opening for a reel.
     none([24, -60], [30, -12])
+  })
+})
+
+describe('VoiceGaps', () => {
+  it('tells a word that runs across a start from one that begins there, whatever the kick does', () => {
+    const sung = (from: number, to: number) => (t: number) =>
+      t >= from && t < to
+        ? 0.2 * Math.sin(2 * Math.PI * 440 * t) + 0.1 * Math.sin(2 * Math.PI * 1320 * t)
+        : 0
+    const across = sung(1.5, 2.5)
+    const begins = sung(4, 5)
+    const pcm = Float32Array.from({ length: 6 * SR }, (_, i) => {
+      const t = i / SR
+      return (
+        across(t) + begins(t) + 0.6 * Math.exp(-25 * (t % 0.5)) * Math.sin(2 * Math.PI * 50 * t)
+      )
+    })
+    const gaps = new VoiceGaps(SR, [s(2), s(4)])
+    for (let i = 0; i < pcm.length; i += 7919) gaps.push(pcm.subarray(i, i + 7919))
+    const [mid, clear] = gaps.finish()
+    expect(Math.abs(mid!)).toBeLessThan(GAP_DB)
+    expect(clear).toBeGreaterThan(GAP_DB)
   })
 })

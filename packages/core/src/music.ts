@@ -65,7 +65,9 @@ export const LibraryTrack = z.object({
   /** 0..1: how much it is played now, where the catalogue says. */
   popularity: z.number().optional(),
   /** Most energetic section in source time (host analysis). */
-  section: z.object({ start: Us, end: Us, rise: Us.optional() }).optional(),
+  section: z
+    .object({ start: Us, end: Us, rise: Us.optional(), soft: z.boolean().optional() })
+    .optional(),
   /** Audio is in the host cache (instant preview/import). */
   cached: z.boolean().default(false),
   /** BPM/energy/section come from the host analysis rather than the catalogue. */
@@ -202,7 +204,7 @@ export const MusicImportResult = z.object({
   bpm: z.number(),
   beats: z.array(Us),
   downbeats: z.array(Us),
-  section: z.object({ start: Us, end: Us, rise: Us.optional() }),
+  section: z.object({ start: Us, end: Us, rise: Us.optional(), soft: z.boolean().optional() }),
   /** Loudness (dBFS) per 0.1 s, so an edit can follow the song before its waveform is drawn. */
   loudness: z.array(z.number()).optional(),
 })

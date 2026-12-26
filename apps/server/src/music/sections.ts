@@ -89,6 +89,8 @@ export interface Section {
   score: number
   /** µs: the bar on which the section opens up (`findBuild`). */
   rise?: number
+  /** Somebody may be singing across its start: faded in more slowly. */
+  soft?: boolean
 }
 
 const percentile = (values: Float32Array, p: number): number => {
@@ -208,7 +210,11 @@ const decibel = (a: number, b: number) => 10 * Math.log10((a + 1e-12) / (b + 1e-
  * no such place, which is better than a doubtful one: the reel's biggest change of picture is put
  * on it.
  */
-export const findBuild = (
+export const findBuild = (...args: Parameters<typeof findBuilds>): Section | undefined =>
+  findBuilds(...args)[0]
+
+/** All such places, best first. */
+export const findBuilds = (
   env: Float32Array,
   opts: {
     length: number
@@ -219,11 +225,11 @@ export const findBuild = (
     low?: Float32Array | undefined
     rate?: number
   },
-): Section | undefined => {
+): Section[] => {
   const rate = opts.rate ?? ENVELOPE_RATE
   const n = env.length
   const w = Math.round((opts.length / 1_000_000) * rate)
-  if (w < 4 * rate || w > n) return undefined
+  if (w < 4 * rate || w > n) return []
   const sums = (v: ArrayLike<number>) => {
     const out = new Float64Array(n + 1)
     for (let i = 0; i < n; i++) out[i + 1] = out[i]! + v[i]!
@@ -247,38 +253,97 @@ export const findBuild = (
     }
   })
   // In a very short reel the wider place is on top of its opening or its end.
-  for (const [from, to] of opts.length < 7_000_000 ? RISE_AT.slice(0, 1) : RISE_AT) {
-    let best: Section | undefined
-    for (const start of bars) {
-      const end = start.f + w
-      if (end > n) break
-      const within = bars.filter((b) => b.f > start.f && b.f < end)
-      const rise = within.reduce((a, b) => (b.up > a.up ? b : a), start)
-      const at = (rise.f - start.f) / w
-      if (rise.up < RISE || rise.db < RISE_DB || at < from || at > to) continue
-      const first = full(rise.f, rise.f + near)
-      const after = full(rise.f, end)
-      const before = full(start.f, rise.f)
-      if (after < Math.max(RISE_TO, first - 0.12)) continue
-      const quieter = decibel(power(rise.f, end), power(start.f, rise.f))
-      // Something has to play before it, and what comes after is more than that all the way.
-      if (quieter < OPENING_DB[0] || quieter > OPENING_DB[1] || after - before < 0.8 * RISE)
-        continue
-      const score =
-        rise.up +
-        0.5 * after +
-        0.3 * (after - before) +
-        // Heard as a start, and not as the middle of something.
-        (phrases.has(start.t) ? 0.15 : 0) +
-        (phrases.has(rise.t) ? 0.1 : 0) +
-        (within.indexOf(rise) % 2 ? 0.05 : 0) +
-        0.04 * Math.min(4, Math.max(-4, start.attack))
-      if (score > (best?.score ?? 0) + 1e-6)
-        best = { start: start.t, end: start.t + opts.length, rise: rise.t, score }
-    }
-    if (best) return best
+  const places = opts.length < 7_000_000 ? RISE_AT.slice(0, 1) : RISE_AT
+  const found = places.map((): Section[] => [])
+  for (const start of bars) {
+    // Its first beat is swallowed: no start.
+    if (start.attack < WEAK_DB) continue
+    const end = start.f + w
+    if (end > n) break
+    const within = bars.filter((b) => b.f > start.f && b.f < end)
+    const rise = within.reduce((a, b) => (b.up > a.up ? b : a), start)
+    const at = (rise.f - start.f) / w
+    const place = places.findIndex(([from, to]) => at >= from && at <= to)
+    if (place < 0 || rise.up < RISE || rise.db < RISE_DB) continue
+    const first = full(rise.f, rise.f + near)
+    const after = full(rise.f, end)
+    const before = full(start.f, rise.f)
+    if (after < Math.max(RISE_TO, first - 0.12)) continue
+    const quieter = decibel(power(rise.f, end), power(start.f, rise.f))
+    // Something has to play before it, and what comes after is more than that all the way.
+    if (quieter < OPENING_DB[0] || quieter > OPENING_DB[1] || after - before < 0.8 * RISE) continue
+    const score =
+      rise.up +
+      0.5 * after +
+      0.3 * (after - before) +
+      // Heard as a start, and not as the middle of something.
+      (phrases.has(start.t) ? 0.15 : 0) +
+      (phrases.has(rise.t) ? 0.1 : 0) +
+      (within.indexOf(rise) % 2 ? 0.05 : 0) +
+      0.04 * Math.min(4, start.attack)
+    found[place]!.push({ start: start.t, end: start.t + opts.length, rise: rise.t, score })
   }
-  return undefined
+  return found.flatMap((x) => x.toSorted((a, b) => b.score - a.score))
+}
+
+/** The first moment of a start is at most this much weaker than the one before (dB). */
+const WEAK_DB = -1
+
+/** How long before and after a start its voice is looked at (s). */
+const GAP = 0.15
+/** A word that runs across the start is as loud before it as after it; a gap is this much less. */
+export const GAP_DB = 3
+
+/**
+ * How much louder the band of the voice (200 Hz to 4 kHz) is just after some moments of a song
+ * than just before (dB). Not a detector of voices: instruments are in that band as well.
+ */
+export class VoiceGaps {
+  readonly #rate: number
+  readonly #at: readonly number[]
+  readonly #before: Float64Array
+  readonly #after: Float64Array
+  readonly #high: number
+  readonly #low: number
+  readonly #s = new Float64Array(6)
+  #i = 0
+
+  constructor(sampleRate: number, at: readonly number[]) {
+    this.#rate = sampleRate
+    this.#at = at.map((t) => Math.round((t / 1e6) * sampleRate))
+    this.#before = new Float64Array(at.length)
+    this.#after = new Float64Array(at.length)
+    this.#high = 1 - Math.exp((-2 * Math.PI * 200) / sampleRate)
+    this.#low = 1 - Math.exp((-2 * Math.PI * 4000) / sampleRate)
+  }
+
+  push(samples: Float32Array): void {
+    const s = this.#s
+    const span = Math.round(GAP * this.#rate)
+    const from = Math.min(...this.#at) - span - this.#rate
+    const to = Math.max(...this.#at) + span
+    for (const x of samples) {
+      const i = this.#i++
+      if (i < from || i > to) continue
+      // Four one-pole high-passes in a row (the kick has to go), then two low-passes.
+      let v = x
+      for (let k = 0; k < 4; k++) {
+        s[k]! += this.#high * (v - s[k]!)
+        v -= s[k]!
+      }
+      for (let k = 4; k < 6; k++) v = s[k]! += this.#low * (v - s[k]!)
+      this.#at.forEach((at, k) => {
+        if (i >= at - span && i < at) this.#before[k]! += v * v
+        else if (i >= at && i < at + span) this.#after[k]! += v * v
+      })
+    }
+  }
+
+  finish(): number[] {
+    return this.#at.map(
+      (_, k) => 10 * Math.log10((this.#after[k]! + 1e-9) / (this.#before[k]! + 1e-9)),
+    )
+  }
 }
 
 /**
