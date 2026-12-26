@@ -296,14 +296,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       since = -1e9
       continue
     }
-    const group = s === crowd && mine?.cut ? familiar(s) : []
+    const group = s === crowd && mine?.torn ? familiar(s) : []
     if (group.length >= GROUP) {
-      layers.push(...gathered(s, mine!.cut!, group))
+      layers.push(...gathered(s, mine!.cut ?? mine!.torn!, group))
       since = -1e9
     } else if (long < BRIEF && s !== shots[0] && s !== last && mine?.torn) {
       // Gone in a moment: one large picture, on paper and on all of the canvas in turn.
-      const b = s.subject
-      if (brief++ % 2 && s.h > s.w && (!b || b.w * s.w <= W * 1.05)) {
+      if (brief++ % 2 && upright(s)) {
         wholeCanvas(s, 0)
         st.touched.add(s.clip.id)
         continue
@@ -388,39 +387,48 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       } else if (kind === 'spill') {
         layers.push(...edges(s, old.slice(0, up ? 1 : 2)), ...(up ? [up] : []))
       } else {
+        const guests = old.filter((x) => start >= titled && known(x)).slice(0, 2)
+        if (!guests.length && start >= titled && upright(s)) {
+          // With nobody to look over its edge a tall one has all of the canvas.
+          wholeCanvas(s, 0)
+          st.touched.add(s.clip.id)
+          continue
+        }
         layers.push(ground(s, sheet))
         const a = mine.torn
         const w = within(a, 1060, 1240)
         const y = 1000
         // Others look over its upper edge, with their faces above it.
-        old
-          .filter((x) => start >= titled && known(x))
-          .slice(0, 2)
-          .forEach((x, i) => {
-            const c = own(x)!.cut!
-            const v = within(c, 520, 520)
-            const over = Math.min(0.62 * tall(c, v), y - tall(a, w) / 2 - 30)
-            layers.push(
-              lay(
-                x,
-                c,
-                s,
-                {
-                  x: W / 2 + (i ? -side : side) * 285,
-                  y: y - tall(a, w) / 2 - over + tall(c, v) / 2,
-                  w: v,
-                  turn: (i ? -side : side) * 6,
-                },
-                'there',
-              ),
-            )
-          })
+        guests.forEach((x, i) => {
+          const c = own(x)!.cut!
+          const v = within(c, 520, 520)
+          const over = Math.min(0.62 * tall(c, v), y - tall(a, w) / 2 - 30)
+          layers.push(
+            lay(
+              x,
+              c,
+              s,
+              {
+                x: W / 2 + (i ? -side : side) * 285,
+                y: y - tall(a, w) / 2 - over + tall(c, v) / 2,
+                w: v,
+                turn: (i ? -side : side) * 6,
+              },
+              'there',
+            ),
+          )
+        })
         layers.push(
           lay(s, a, s, { x: W / 2, y, w, turn: -2.2 * side }, side > 0 ? 'right' : 'left'),
         )
       }
     }
     if (layers.length) st.lay(layers, s)
+  }
+
+  /** Whether a photo can have all of the canvas and still show what it is of. */
+  function upright(s: Shot): boolean {
+    return s.h > s.w && (!s.subject || s.subject.w * s.w <= W * 1.05)
   }
 
   /** The photo on all of the canvas from then on, whoever it is of in the middle, slowly nearer. */
