@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MUSIC_FADE_IN,
   MUSIC_FADE_IN_ON_BEAT,
+  MUSIC_FADE_IN_SOFT,
   MUSIC_FADE_OUT_MAX,
   OpError,
   createProject,
@@ -33,6 +34,18 @@ const audioClips = (p: ReturnType<typeof projectWithMain>['p']): AudioClip[] =>
   p.tracks.flatMap((t) => t.clips.filter((c): c is AudioClip => c.type === 'audio'))
 
 describe('insertMusicClip', () => {
+  it('comes up softly only where a word may run across the chosen start', () => {
+    const { p } = projectWithMain([sec(10)])
+    const beats = Array.from({ length: 200 }, (_, i) => i * 500_000)
+    const section = { start: sec(40), end: sec(50), rise: sec(45), soft: true }
+    const a = musicAsset({ beats, music: meta({ section }) })
+    expect(insertMusicClip(p, { asset: a }).audio.fadeIn).toBe(MUSIC_FADE_IN_SOFT)
+    // Moved to another beat: nothing is known about that one.
+    expect(insertMusicClip(p, { asset: a, sourceStart: sec(20) }).audio.fadeIn).toBe(
+      MUSIC_FADE_IN_ON_BEAT,
+    )
+  })
+
   it('fills the reel from the chorus with fades, duck and beat markers', () => {
     const { p, assets } = projectWithMain([sec(10), sec(5)])
     const beats = Array.from({ length: 200 }, (_, i) => i * 500_000) // 120 BPM grid

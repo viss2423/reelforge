@@ -100,6 +100,7 @@ export {
   MUSIC_DEFAULT_LENGTH,
   MUSIC_FADE_IN,
   MUSIC_FADE_IN_ON_BEAT,
+  MUSIC_FADE_IN_SOFT,
   MUSIC_FADE_OUT_MAX,
   applyMusicSetting,
   insertMusicClip,
