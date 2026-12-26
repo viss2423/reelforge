@@ -3,7 +3,7 @@
  * so that they can be changed or deleted like any other clip, are replaced by the next run and
  * stay with their shots when the reel gets another length.
  */
-import { evaluate } from '../animation.ts'
+import { ease, evaluate } from '../animation.ts'
 import { newId } from '../ids.ts'
 import { clone } from '../ops/errors.ts'
 import { makeMediaClip } from '../ops/insert.ts'
@@ -72,6 +72,31 @@ export const setPoses = (
   t.x.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.x), k.easing)) : []
   t.y.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.y), k.easing)) : []
   t.scale.keyframes = many ? poses.map((k) => key(k.t, r4(k.pose.s), k.easing)) : []
+}
+
+/** How far (px) what was laid down runs on, slower and slower, and for how long. */
+const RUN = 27
+const RUN_OUT: Us = 1_000_000
+/** px a second it never gets slower than: a save places it on every second pixel, so 4 a second. */
+const CREEP = 9
+/** The furthest that pictures with an edge to hide may come. */
+export const DRIFT_MOST = 54
+/**
+ * How far (px) something has come `after` it was laid down: a page that stands still until the
+ * next cut looks like a video that stutters. By its place alone: a save works out every frame
+ * anew in which a layer turns or grows.
+ */
+export const drifted = (after: Us, most = DRIFT_MOST): number =>
+  Math.min(most, RUN * ease('easeOut', clamp(after / RUN_OUT, 0, 1)) + (CREEP * after) / RUN_OUT)
+
+/** The points between which it goes evenly, from `from` until `to` after it was laid down. */
+export const driftOf = (from: Us, to: Us, most = DRIFT_MOST): { t: Us; far: number }[] => {
+  const full = ((most - RUN) / CREEP) * RUN_OUT
+  const bends = [...[1, 2, 3, 4].map((n) => (n * RUN_OUT) / 4), full]
+  return [from, ...bends.filter((t) => t > from && t < to), to].map((t) => ({
+    t: Math.round(t - from),
+    far: drifted(t, most),
+  }))
 }
 
 /** A copy of a shot's picture as a layer of its own, with the shot's look. */
@@ -167,6 +192,72 @@ const runs = (c: Named): boolean =>
 
 /** Shorter than this a layer cannot be read as what it is. */
 const LAYER_LEAST = 200_000
+
+/**
+ * Notes which shot each layer of `was` belongs to. The function it returns puts them back there
+ * after `p` was cut anew (a mood, transitions, a photo less); a layer whose shot is gone, or too
+ * short for it now, goes. One that was moved in between stays where it was put, and nothing is
+ * written when no shot moved.
+ */
+export function holdLayers(was: Project): (p: Project) => void {
+  // How long each shot is seen: where the next picture comes in over it, that one's layers come.
+  const shotsOf = (q: Project) =>
+    mainTrackLayout(q).map((e, i, all) => {
+      const next = all[i + 1]
+      return {
+        id: e.clip.id,
+        from: e.start,
+        to: e.end,
+        seen: Math.min(e.end, next?.start ?? e.end),
+      }
+    })
+  const near = (a: Us, b: Us): boolean => Math.abs(a - b) < 20_000
+  const cuts = shotsOf(was)
+  const held = new Map(
+    was.tracks
+      .filter((t) => t.kind === 'overlay' && !t.locked)
+      .flatMap((t) => t.clips.filter(isLaid))
+      .flatMap((c) => {
+        const end = c.start + c.duration
+        const e = cuts.find((x) => c.start >= x.from - 20_000 && end <= x.to + 20_000)
+        if (!e || c.name === `${PREFIX}Film strip`) return []
+        const over = !near(end, e.seen) && near(end, e.to)
+        const by = !over && !near(end, e.seen) ? 'start' : near(c.start, e.from) ? 'whole' : 'end'
+        return [[c.id, { shot: e, by, over, start: c.start, duration: c.duration }] as const]
+      }),
+  )
+  return (p) => {
+    if (!held.size) return
+    const now = new Map(shotsOf(p).map((e) => [e.id, e]))
+    const gone = new Set<string>()
+    const moves = new Map<string, { start: Us; duration: Us }>()
+    for (const t of p.tracks)
+      for (const c of t.clips) {
+        const h = held.get(c.id)
+        if (!h || c.start !== h.start || c.duration !== h.duration) continue
+        const [was, e] = [h.shot, now.get(h.shot.id)]
+        if (!e) {
+          gone.add(c.id)
+          continue
+        }
+        if (e.from === was.from && e.to === was.to && e.seen === was.seen) continue
+        const to = h.over ? e.to : e.seen
+        const at = h.by === 'end' ? to - h.duration : e.from + h.start - was.from
+        // Edges inside a shot are on whole frames, as in holdToCuts.
+        const start = h.by === 'whole' ? e.from : wholeFrame(at, p.settings.fps)
+        const duration = h.by === 'whole' ? to - start : Math.min(h.duration, to - start)
+        if (duration < 60_000 || start < e.from - 20_000) gone.add(c.id)
+        else moves.set(c.id, { start, duration })
+      }
+    if (!moves.size && !gone.size) return
+    for (const t of p.tracks) {
+      if (!t.clips.some((c) => moves.has(c.id))) continue
+      for (const c of t.clips) Object.assign(c, moves.get(c.id))
+      sortTrack(t)
+    }
+    if (gone.size) takeOut(p, (c) => gone.has(c.id))
+  }
+}
 
 /**
  * Notes which shot each layer belongs to and whether it goes with its beginning or its end. The

@@ -1,7 +1,7 @@
 /**
  * A reel made by hand: the photos as torn prints and cut-outs (reel/paper.ts), laid on sheets of
- * paper, in stop motion: a new position ten times a second while a piece arrives, and after that
- * the small shake of something that is laid down again for every frame. Four pages take turns,
+ * paper. A piece comes down in one go and drifts on a little: held steps, as in stop motion, look
+ * like a video that stutters. Four pages take turns,
  *
  *   stand   the print, and on a beat whoever is in it stands up out of it, larger
  *   spill   the photo itself fills the frame, with cut-outs stuck over its edges
@@ -13,8 +13,15 @@
  */
 import { clone } from '../ops/errors.ts'
 import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
-import { Adjustments, type Asset, type MediaClip, type TextStyle, type Us } from '../schema.ts'
-import { clamp, H, key, poseAt, r1, r4, RUNS, setPoses, W, wholeFrame } from './layers.ts'
+import {
+  Adjustments,
+  type Asset,
+  type Keyframe,
+  type MediaClip,
+  type TextStyle,
+  type Us,
+} from '../schema.ts'
+import { clamp, driftOf, H, key, poseAt, r1, r4, RUNS, setPoses, W, wholeFrame } from './layers.ts'
 import {
   PAPER_COLOURS,
   papersOf,
@@ -36,10 +43,9 @@ interface Spot {
 }
 type From = 'above' | 'left' | 'right' | 'below' | 'there'
 
-/** Ten positions a second while something arrives. */
-const STEP: Us = 100_000
-/** Then five: more is a tremble, and work for the phone. */
-const REST: Us = 200_000
+/** How long a piece takes to its place: from above, and from outside the canvas. */
+const DOWN: Us = 233_000
+const ACROSS: Us = 267_000
 
 /** A page that is up for less than this is seen and not watched. */
 const BRIEF: Us = 420_000
@@ -54,58 +60,49 @@ const tall = (a: Asset, w: number): number => (w * a.height!) / a.width!
 /** As wide as asked, but no higher than `h`. */
 const within = (a: Asset, w: number, h: number): number => Math.min(w, (h * a.width!) / a.height!)
 
-/** Lays a piece down in stop motion. */
+/** How far (px) a piece may drift on a long page. */
+const FAR = 90
+
+/** Lays a piece down in one go, and lets it drift on a little. */
 const byHand = (c: MediaClip, a: Asset, spot: Spot, by: From, rng: Rng, fps: number): void => {
   const from = c.duration < BRIEF && by !== 'there' ? 'above' : by
   const t = c.transform
   const k = spot.w / wide(a)
+  const side = rng.chance(0.5) ? 1 : -1
+  // Down and lying there before the next cut, however short the page is.
+  const long = from === 'above' ? DOWN : ACROSS
+  const land = from === 'there' ? 0 : wholeFrame(Math.min(long, c.duration * 0.55), fps)
   const off = { x: 0, y: 0 }
   if (from === 'left') off.x = -(spot.x + spot.w / 2 + 40)
   if (from === 'right') off.x = W - spot.x + spot.w / 2 + 40
   if (from === 'below') off.y = H - spot.y + tall(a, spot.w) / 2 + 40
-  /** How far along each position on the way is, the size and the extra turn there. */
-  const way =
-    from === 'there'
-      ? []
-      : from === 'above'
-        ? [
-            { left: 0, size: 1.32, turn: 7 },
-            { left: 0, size: 1.12, turn: -3 },
-          ]
-        : [
-            { left: 0.62, size: 1, turn: 9 },
-            { left: 0.2, size: 1, turn: -5 },
-          ]
-  // On a page that is gone in a moment it is there at once.
-  if (c.duration < BRIEF) way.shift()
-  const side = rng.chance(0.5) ? 1 : -1
-  const at: { t: Us; x: number; y: number; s: number; turn: number }[] = way.map((p, i) => ({
-    t: i * STEP,
-    x: spot.x + off.x * p.left,
-    y: spot.y + off.y * p.left,
-    s: k * p.size,
-    turn: spot.turn + p.turn * side,
-  }))
-  for (let when = way.length * STEP; when < c.duration; when += REST)
-    at.push({
-      t: when,
-      x: spot.x + (rng.next() - 0.5) * 7,
-      y: spot.y + (rng.next() - 0.5) * 7,
-      s: k,
-      turn: spot.turn + (rng.next() - 0.5) * 1.7,
-    })
-  const first = at[0]!
-  t.x.value = r1(first.x)
-  t.y.value = r1(first.y)
-  t.scale.value = r4(first.s)
-  t.rotation.value = r1(first.turn)
-  if (at.length < 2) return
-  const keys = (of: (p: (typeof at)[number]) => number) =>
-    at.map((p) => key(wholeFrame(p.t, fps), of(p), 'hold'))
-  t.x.keyframes = keys((p) => r1(p.x))
-  t.y.keyframes = keys((p) => r1(p.y))
-  t.scale.keyframes = keys((p) => r4(p.s))
-  t.rotation.keyframes = keys((p) => r1(p.turn))
+  const [size, turn] = from === 'above' ? [1.3, 7] : [1, 9]
+  // On in the direction it came in. Never aslant: a save places it on every second pixel, and
+  // across and down by turns looks like a tremble.
+  const on = {
+    left: { x: 1, y: 0 },
+    right: { x: -1, y: 0 },
+    below: { x: 0, y: -1 },
+    above: { x: side, y: 0 },
+    there: { x: -side, y: 0 },
+  }[from]
+  const way = driftOf(0, c.duration - land, FAR)
+  const lie = (
+    p: { value: number; keyframes: Keyframe[] },
+    first: number,
+    there: number,
+    to = 0,
+  ): void => {
+    p.value = land ? first : there
+    const keys = land ? [key(0, first), key(land, there, 'easeOut')] : [key(0, there)]
+    if (to) keys.push(...way.slice(1).map((w) => key(land + w.t, r1(there + to * w.far))))
+    p.keyframes = keys.length > 1 ? keys : []
+  }
+  lie(t.x, r1(spot.x + off.x), r1(spot.x), on.x)
+  lie(t.y, r1(spot.y + off.y), r1(spot.y), on.y)
+  // Size and turn change on the way only.
+  lie(t.scale, r4(k * size), r4(k))
+  lie(t.rotation, r1(spot.turn + turn * side), r1(spot.turn))
 }
 
 /**

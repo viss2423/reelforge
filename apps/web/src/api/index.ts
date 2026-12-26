@@ -16,6 +16,7 @@ export const api = new ApiClient()
 
 /** Shared realtime connection; started by the app shell once the device is paired. */
 export const events = new EventSocket({ url: () => api.eventsUrl() })
+api.whileUpdating = () => events.back(15_000)
 
 /** The device id used as `origin` for saves. */
 export const deviceId = (): string => auth.deviceId

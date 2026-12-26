@@ -6,10 +6,18 @@ import type { MediaClip, Project, StickerClip } from '../schema.ts'
 import { letterboxBar } from '../ops/style.ts'
 import { filter } from './escape.ts'
 import { num } from './expr.ts'
-import { clipWindow, frameSpan, usToFrame, type FrameSpan, type MainLayout } from './layout.ts'
+import {
+  clipWindow,
+  frameSpan,
+  usToFrame,
+  type ClipWindow,
+  type FrameSpan,
+  type MainLayout,
+} from './layout.ts'
 import { joinTransition } from './transitions.ts'
 import {
   activeBackground,
+  coversEverything,
   ffColor,
   renderMainClip,
   renderOverlayClip,
@@ -37,6 +45,7 @@ export function buildMainTrack(
   project: Project,
   layout: MainLayout,
   window: FrameSpan,
+  hidden?: Hidden,
 ): string {
   const { g, fps } = env
   const total = window.end - window.start
@@ -59,10 +68,12 @@ export function buildMainTrack(
     const win = clipWindow(span, window)
     if (!win) continue
     const label =
-      renderMainClip(env, item.clip, win, {
-        background: bg,
-        backgroundBlur: project.settings.backgroundBlur,
-      }) ?? solid(env, bg, win.frames)
+      (hidden?.under(0, win)
+        ? undefined
+        : renderMainClip(env, item.clip, win, {
+            background: bg,
+            backgroundBlur: project.settings.backgroundBlur,
+          })) ?? solid(env, bg, win.frames)
     const overlap = accFrames + pendingFrames - (win.start - window.start)
     const transition = item.clip.transitionIn
     if (overlap > 0 && transition && (acc !== undefined || pending.length > 0)) {
@@ -95,29 +106,118 @@ export function buildMainTrack(
   return acc
 }
 
+type Laid = MediaClip | StickerClip
+
+/** The clips of all visible overlay tracks as they are laid on the picture, bottom one first. */
+const laidClips = (project: Project): Laid[] =>
+  project.tracks.flatMap((track) =>
+    track.kind !== 'overlay' || track.hidden
+      ? []
+      : track.clips
+          .filter(
+            (c): c is Laid => c.type === 'video' || c.type === 'image' || c.type === 'sticker',
+          )
+          .toSorted((a, b) => a.start - b.start),
+  )
+
+/** What nobody sees: below a sheet of paper that fills the canvas, say. */
+interface Hidden {
+  /** Whether something above `level` covers all of it in every frame (0: the main track). */
+  under(level: number, win: ClipWindow): boolean
+}
+
+const hiddenBelow = (env: VideoEnv, clips: readonly Laid[], window: FrameSpan): Hidden => {
+  /** Per frame, the topmost layer that covers the whole canvas (0: none does). */
+  const top = new Uint32Array(window.end - window.start)
+  clips.forEach((clip, i) => {
+    const win = clipWindow(frameSpan(clip.start, clip.duration, env.fps), window)
+    if (win && coversEverything(env, clip, win))
+      top.fill(i + 1, win.start - window.start, win.start - window.start + win.frames)
+  })
+  return {
+    under(level, win) {
+      const from = win.start - window.start
+      return top.subarray(from, from + win.frames).every((t) => t > level)
+    },
+  }
+}
+
 /** Composite every visible overlay-track clip, bottom track first. */
-export function buildOverlays(
+function buildOverlays(
   env: VideoEnv,
-  project: Project,
+  clips: readonly Laid[],
   comp: string,
   window: FrameSpan,
+  hidden: Hidden,
 ): string {
   const total = window.end - window.start
   let cur = comp
-  for (const track of project.tracks) {
-    if (track.kind !== 'overlay' || track.hidden) continue
-    const clips = track.clips
-      .filter(
-        (c): c is MediaClip | StickerClip =>
-          c.type === 'video' || c.type === 'image' || c.type === 'sticker',
-      )
-      .toSorted((a, b) => a.start - b.start)
-    for (const clip of clips) {
-      const win = clipWindow(frameSpan(clip.start, clip.duration, env.fps), window)
-      if (win) cur = renderOverlayClip(env, cur, clip, win, window.start, total)
-    }
-  }
+  clips.forEach((clip, i) => {
+    const win = clipWindow(frameSpan(clip.start, clip.duration, env.fps), window)
+    if (win && !hidden.under(i + 1, win))
+      cur = renderOverlayClip(env, cur, clip, win, window.start, total)
+  })
   return cur
+}
+
+/** With fewer layers than this over the whole reel they are laid on it in one go. */
+const MANY_LAYERS = 6
+
+/**
+ * The stretches of the window that share no clip: cuts of the main track that no layer and no
+ * transition reaches over.
+ */
+export function sections(
+  main: readonly FrameSpan[],
+  layers: readonly FrameSpan[],
+  window: FrameSpan,
+): FrameSpan[] {
+  const all = [...main, ...layers]
+  const cuts = [...new Set(main.map((s) => s.start))]
+    .filter((f) => f > window.start && f < window.end)
+    .filter((f) => !all.some((s) => s.start < f && s.end > f))
+    .toSorted((a, b) => a - b)
+  return [window.start, ...cuts].map((start, i) => ({ start, end: cuts[i] ?? window.end }))
+}
+
+/** The stretches the picture of a reel is put together from: many where it has many layers. */
+export function pictureParts(
+  project: Project,
+  layout: MainLayout,
+  window: FrameSpan,
+  fps: number,
+): FrameSpan[] {
+  const layers = laidClips(project)
+    .map((c) => frameSpan(c.start, c.duration, fps))
+    .filter((s) => s.end > window.start && s.start < window.end)
+  if (layers.length < MANY_LAYERS) return [window]
+  const main = layout.items.map((i) => ({
+    start: usToFrame(i.start, fps),
+    end: usToFrame(i.end, fps),
+  }))
+  return sections(main, layers, window)
+}
+
+/**
+ * Main track and overlay tracks. Every layer that FFmpeg lays on a picture handles all frames that
+ * pass, also those it is not part of, and has its own picture ready from the first one on. So a
+ * reel with many short layers is put together stretch by stretch, each with its own few.
+ */
+export function buildPicture(
+  env: VideoEnv,
+  project: Project,
+  layout: MainLayout,
+  window: FrameSpan,
+): string {
+  const clips = laidClips(project)
+  return env.g.concatCfr(
+    pictureParts(project, layout, window, env.fps).map((part) => {
+      const hidden = hiddenBelow(env, clips, part)
+      const main = buildMainTrack(env, project, layout, part, hidden)
+      return buildOverlays(env, clips, main, part, hidden)
+    }),
+    env.fps,
+  )
 }
 
 /**

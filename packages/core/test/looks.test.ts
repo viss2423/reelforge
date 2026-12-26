@@ -9,6 +9,8 @@ import {
   LOOK_IDS,
   LOOKS,
   mainTrack,
+  mainTrackLayout,
+  reelLength,
   restoreAspect,
   runStep,
   clipTargets,
@@ -60,7 +62,10 @@ describe('looks', () => {
     words(p)[0]!.style.fontFamily = 'Lilita One'
     const before = clone(p)
     applyLook(p, 'sad', 1, { assets, keep: new Set(['length', 'movement']) })
-    expect(aspectKey(p, 'length')).toBe(aspectKey(before, 'length'))
+    // Every photo comes when it came; its fades are over the one before, which stays for them.
+    const starts = (q: Project) => mainTrackLayout(q).map((e) => e.start)
+    expect(starts(p)).toEqual(starts(before))
+    expect(reelLength(p)).toBe(reelLength(before))
     expect(aspectKey(p, 'movement')).toBe(aspectKey(before, 'movement'))
     expect(words(p)[0]!.style.fontFamily).toBe('Lilita One')
   })

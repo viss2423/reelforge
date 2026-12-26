@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyConcept,
+  evaluate,
+  applyLook,
   assembleAutoEdit,
+  clipTargets,
   createProject,
   cutId,
   isMade,
+  keepToPicture,
+  LOOK_IDS,
+  mainTrack,
   mainTrackLayout,
   makeConcepts,
   meetGoal,
@@ -12,6 +18,10 @@ import {
   PAPER_SHEETS,
   parseChatRequest,
   readPlain,
+  reconcile,
+  runStep,
+  reelLength,
+  removeMainClip,
   Project,
   projectDuration,
   readReel,
@@ -157,14 +167,38 @@ describe('A reel made by hand', () => {
       ).toBe(true)
   })
 
-  it('moves in steps, not smoothly', () => {
+  it('lands in one go and drifts on, by its place alone', () => {
     const pieces = layers(make().p).filter((c) => c.name?.endsWith('Paper'))
     expect(pieces.length).toBeGreaterThan(8)
-    const moving = pieces.filter((c) => c.transform.x.keyframes.length)
-    expect(moving.length).toBeGreaterThan(5)
-    for (const c of moving)
-      for (const k of [...c.transform.x.keyframes, ...c.transform.rotation.keyframes])
-        expect(k.easing).toBe('hold')
+    const landing = pieces.filter((c) => c.transform.scale.keyframes.length)
+    expect(landing.length).toBeGreaterThan(3)
+    for (const c of pieces) {
+      const { x, y, scale, rotation } = c.transform
+      for (const k of [x, y, scale, rotation].flatMap((v) => v.keyframes))
+        expect(k.easing).not.toBe('hold')
+      // It moves until the cut.
+      const at = (t: number): number => evaluate(x, t) + evaluate(y, t)
+      expect(at(c.duration)).not.toBe(at(c.duration - 200_000))
+      // A save works a layer that turns or grows out anew for every frame.
+      for (const v of [scale, rotation]) {
+        const end = v.keyframes.at(-1)?.t ?? 0
+        expect(end).toBeLessThanOrEqual(270_000)
+        expect(end).toBeLessThan(0.65 * c.duration)
+      }
+    }
+  })
+
+  it('never stands for a quarter of a second, on a long page neither', () => {
+    const pages = (n: number, seconds: number): MediaClip[] =>
+      layers(make({ n, seconds }).p).filter((c) => c.name?.endsWith('Paper'))
+    for (const c of [...pages(5, 10), ...pages(15, 10), ...pages(15, 5)]) {
+      const at = (t: number): number => evaluate(c.transform.x, t) + evaluate(c.transform.y, t)
+      const long = Math.min(c.duration, 5_000_000)
+      // A save places it on every second pixel.
+      const lies = c.transform.scale.keyframes.at(-1)?.t ?? 0
+      for (let t = lies + 250_000; t <= long; t += 50_000)
+        expect(Math.abs(at(t) - at(t - 250_000))).toBeGreaterThanOrEqual(2)
+    }
   })
 
   it('gathers every photo on one page and ends on one of them by itself', () => {
@@ -473,14 +507,28 @@ describe('What it shows first and last', () => {
     }
   })
 
-  it('has a photo once that is there twice under two names', () => {
-    const { shots } = whole((i) => {
-      const own = looks(i)
-      return i === 14 ? { ...own, read: { ...own.read!, print: print(3) } } : own
-    })
+  it('shows every photo, also one that was added twice, and never both at once', () => {
+    // Six of the 27 are there under two names.
+    const moment = (i: number): number => (i > 20 ? i - 19 : i)
+    const of = (id: string): number => moment(Number(id.slice(1)))
+    const { p, assets, shots } = whole(
+      (i) => {
+        const own = looks(moment(i))
+        return { ...own, read: { ...own.read!, print: print(moment(i)) } }
+      },
+      { n: 27 },
+    )
     const ids = shots.map((e) => (e.clip as MediaClip).assetId)
-    expect(ids).toHaveLength(14)
-    expect(ids).not.toContain('p14')
+    expect(new Set(ids).size).toBe(27)
+    const all = ids.map(of)
+    for (const [i, m] of all.entries()) expect(all.slice(i + 1, i + 4)).not.toContain(m)
+    for (const e of shots) {
+      const on = layers(p)
+        .filter((c) => c.start < e.end - 1000 && c.start + c.duration > e.start + 1000)
+        .flatMap((c) => assets[c.assetId]?.paper?.of ?? [])
+      const seen = [...new Set(on)].map(of)
+      expect(new Set(seen).size).toBe(seen.length)
+    }
   })
 
   it('lets nobody look over an edge without a face', () => {
@@ -531,6 +579,150 @@ describe('The idea of it', () => {
   it('its pieces are not for choosing', () => {
     expect(isMade({ id: tornId('a'), paper: { as: 'torn', of: 'a' } })).toBe(true)
     expect(isMade({ id: 'a' })).toBe(false)
+  })
+})
+
+describe('A change of a reel made by hand', () => {
+  /** The photos that have the canvas to themselves. */
+  let alone = new Set<string>()
+  /** What is not where it belongs: every page over its own photo, from its first frame to its last. */
+  const astray = (p: Project): string[] => {
+    const cuts = mainTrackLayout(p)
+    const wrong: string[] = []
+    for (const [i, e] of cuts.entries()) {
+      const to = Math.min(e.end, cuts[i + 1]?.start ?? e.end)
+      const over = layers(p).filter(
+        (c) => c.start < to - 20_000 && c.start + c.duration > e.start + 20_000,
+      )
+      for (const c of over)
+        if (c.start < e.start - 20_000 || c.start + c.duration > to + 20_000)
+          wrong.push(`shot ${i}: ${c.name} ${c.start}+${c.duration}, not in ${e.start}-${to}`)
+      const id = (e.clip as MediaClip).assetId
+      if (!over.length !== alone.has(id)) wrong.push(`shot ${i}: ${over.length} on it`)
+    }
+    return wrong
+  }
+  const scored = () => {
+    const { p, assets } = make({ n: 12 })
+    const kit = asset({ id: SOUND_KIT_ID, kind: 'audio', hasAudio: true, duration: 20 * SEC })
+    const all = { ...assets, [kit.id]: kit }
+    expect(scoreReel(p, all, { origin: { by: 'autoedit', run: 'r' } })).toBeGreaterThan(3)
+    alone = new Set(
+      mainTrackLayout(p).flatMap((e) =>
+        layers(p).some((c) => c.start < e.end && c.start + c.duration > e.start)
+          ? []
+          : [(e.clip as MediaClip).assetId],
+      ),
+    )
+    // The one that is held, and a tall one now and then.
+    expect(alone.size).toBeLessThan(4)
+    expect(astray(p)).toEqual([])
+    return { p, assets: all }
+  }
+
+  it.each(LOOK_IDS)('%s keeps paper and sounds with their photo', (look) => {
+    const { p, assets } = scored()
+    const [pieces, shots] = [layers(p).length, mainTrackLayout(p).length]
+    keepToPicture(p, assets, () => void applyLook(p, look, 1, { assets }))
+    expect(astray(p)).toEqual([])
+    expect(layers(p)).toHaveLength(pieces)
+    expect(mainTrackLayout(p)).toHaveLength(shots)
+    expect(projectDuration(p)).toBe(reelLength(p))
+    // Corners go dark on the picture, not on every piece of paper.
+    expect(layers(p).every((c) => c.adjustments.vignette === 0)).toBe(true)
+    expect(validateProject(p)).toEqual([])
+  })
+
+  it('a photo taken out takes its paper with it, and only that', () => {
+    const { p, assets } = scored()
+    const gone = mainTrackLayout(p)[4]!
+    const its = layers(p).filter((c) => c.start >= gone.start - 1 && c.start < gone.end - 1).length
+    const pieces = layers(p).length
+    keepToPicture(p, assets, () => void removeMainClip(p, 5, assets))
+    expect(astray(p)).toEqual([])
+    expect(layers(p)).toHaveLength(pieces - its)
+  })
+
+  it('photos in another order bring their paper along', () => {
+    const { p, assets } = scored()
+    keepToPicture(p, assets, () => {
+      const t = mainTrack(p)
+      t.clips = [
+        ...t.clips.slice(3, 9),
+        ...t.clips.slice(0, 3),
+        ...t.clips.slice(9),
+      ] as typeof t.clips
+      let at = 0
+      for (const c of t.clips) [c.start, at] = [at, at + c.duration]
+    })
+    expect(astray(p)).toEqual([])
+  })
+
+  it('fades leave every cut where it was, on the beat', () => {
+    const { p, assets } = scored()
+    const starts = mainTrackLayout(p).map((e) => e.start)
+    const length = reelLength(p)
+    const step = { do: 'transition', text: 'fade', value: 0.5 } as const
+    keepToPicture(
+      p,
+      assets,
+      () => void runStep(p, step, { assets, targets: clipTargets(p) } as never),
+    )
+    expect(
+      mainTrack(p)
+        .clips.slice(1)
+        .every((c) => 'transitionIn' in c && c.transitionIn),
+    ).toBe(true)
+    expect(mainTrackLayout(p).map((e) => e.start)).toEqual(starts)
+    expect(reelLength(p)).toBe(length)
+    expect(astray(p)).toEqual([])
+  })
+
+  it('no sound of the edit makes the reel longer than its pictures', () => {
+    const { p } = scored()
+    mainTrack(p).clips = mainTrack(p).clips.slice(0, 5)
+    for (const t of p.tracks) if (t.kind !== 'main' && t.kind !== 'audio') t.clips = []
+    expect(projectDuration(p)).toBe(reelLength(p))
+  })
+})
+
+describe('Asking for more creativity in more words', () => {
+  const plain = {
+    seconds: 10,
+    clips: Array.from({ length: 6 }, () => ({ words: [], seconds: 1.6, type: 'image' as const })),
+    texts: [],
+    music: true,
+    captions: false,
+  } as never
+  it('is a new idea and nothing else', () => {
+    const r = readPlain(
+      'Make a more creative edit and think about what different templates you can combine',
+      plain,
+    )
+    expect(r.rest).toEqual([])
+    expect(r.steps).toEqual([{ do: 'auto_edit' }])
+  })
+  it('gets nothing laid over it that nobody asked for', () => {
+    const plan = [
+      { do: 'auto_edit' },
+      { do: 'look', text: 'cinematic', value: 1 },
+      { do: 'transition', text: 'fade', value: 0.5 },
+      { do: 'bars', text: 'on' },
+      { do: 'music', text: 'cinematic' },
+    ] as never
+    const asked = readPlain('make it more creative and surprise my grandma with it', plain)
+    expect(reconcile(plan, asked).map((s) => s.do)).toEqual(['auto_edit'])
+    const faded = readPlain(
+      'make it more creative and give the ending a gentle fade over it',
+      plain,
+    )
+    expect(reconcile(plan, faded).map((s) => s.do)).toContain('transition')
+  })
+  it('keeps a mood that was asked for', () => {
+    const r = readPlain('make it more creative and cinematic', plain)
+    expect(reconcile([{ do: 'auto_edit' }, ...r.steps], r).some((s) => s.do === 'look')).toBe(
+      r.steps.some((s) => s.do === 'look'),
+    )
   })
 })
 

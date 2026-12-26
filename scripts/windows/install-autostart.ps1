@@ -174,9 +174,11 @@ if ($AtStartup) {
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 }
+# Priority 5: normal, like any program. The default (7) is below that, and on a computer busy with
+# other work the server then takes minutes to start.
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
+  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 5 `
   -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
 
 $when = if ($AtStartup) { 'at startup, logged on or not' } else { 'at logon' }

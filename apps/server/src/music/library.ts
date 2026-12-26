@@ -40,6 +40,8 @@ import type { MusicSource, SourceQuery, SourceTrack } from './types.ts'
 
 export const PREVIEW_LENGTH = 10_000_000
 const ANALYSES_IN_MEMORY = 24
+/** Songs shown last that are still known after a restart. */
+const SHOWN = 300
 /** Ten seconds at the highest usual quality; samples kept, and how long one may take. */
 const SAMPLE_BYTES = 450_000
 const SAMPLES_KEPT = 200
@@ -232,6 +234,10 @@ export class MusicLibrary {
   readonly #seenAt = new Map<string, number>()
   readonly #downloading = new Map<string, Set<Promise<void>>>()
   #savingRefused: Promise<void> = Promise.resolve()
+  /** Songs shown last that are not on the disk: a phone still shows them after a restart. */
+  readonly #shown = new Map<string, SourceTrack>()
+  #savingShown = false
+  #shownChanged = false
   #pruning: Promise<{ removed: number; bytes: number }> | undefined
   #protectedDirs = new Set<string>()
   #pruneAgain = false
@@ -268,12 +274,7 @@ export class MusicLibrary {
         .catch(() => [])
       for (const [id, why] of refused) this.#refused.set(id, why)
       const root = path.join(this.dir, 'tracks')
-      let names: string[] = []
-      try {
-        names = await readdir(root)
-      } catch {
-        return
-      }
+      const names = await readdir(root).catch(() => [])
       await Promise.all(
         names.map(async (name) => {
           try {
@@ -287,8 +288,48 @@ export class MusicLibrary {
           }
         }),
       )
+      // (After the songs on the disk: more is known about those.)
+      const shown = await readFile(this.#shownFile, 'utf8')
+        .then((s) => JSON.parse(s) as SourceTrack[])
+        .catch(() => [])
+      for (const t of shown) {
+        this.#shown.set(t.id, t)
+        if (!this.#known.has(t.id)) this.#known.set(t.id, t)
+      }
     })()
     return this.#loaded
+  }
+
+  get #shownFile(): string {
+    return path.join(this.dir, 'shown.json')
+  }
+
+  /** Remembers what a search showed. Without waiting: nobody waits for the disk to see it. */
+  #keepShown(tracks: readonly SourceTrack[]): void {
+    for (const t of tracks) {
+      this.#shown.delete(t.id)
+      this.#shown.set(t.id, t)
+    }
+    for (const id of this.#shown.keys()) {
+      if (this.#shown.size <= SHOWN) break
+      this.#shown.delete(id)
+    }
+    this.#shownChanged = true
+    if (this.#savingShown) return
+    this.#savingShown = true
+    void (async () => {
+      const tmp = `${this.#shownFile}.tmp`
+      while (this.#shownChanged) {
+        this.#shownChanged = false
+        /* oxlint-disable no-await-in-loop -- one write after the other */
+        await mkdir(this.dir, { recursive: true })
+        await writeFile(tmp, JSON.stringify([...this.#shown.values()]))
+        await rename(tmp, this.#shownFile)
+        /* oxlint-enable no-await-in-loop */
+      }
+    })()
+      .catch((err: unknown) => this.#opts.log?.warn({ err }, 'songs shown not saved'))
+      .finally(() => (this.#savingShown = false))
   }
 
   get #refusedFile(): string {
@@ -439,7 +480,9 @@ export class MusicLibrary {
         }
     // Signed audio URLs can rotate. Keep downloaded metadata, but use
     // fresh provider links for songs that are not yet on disk.
-    for (const t of tracks) if (!this.isCached(t.id)) this.#known.set(t.id, t)
+    const fresh = tracks.filter((t) => !this.isCached(t.id))
+    for (const t of fresh) this.#known.set(t.id, t)
+    if (fresh.length) this.#keepShown(fresh)
     return { tracks, warnings }
   }
 

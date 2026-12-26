@@ -21,6 +21,7 @@ import { mainTrack, mainTrackLayout, minClipDuration, isMediaClip } from './ops/
 import { hashSeed, seededRng } from './ops/seed.ts'
 import {
   fitMusicToReel,
+  keepStarts,
   mixMotion,
   removeMotion,
   settleLength,
@@ -924,7 +925,7 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
       const set = new Set(s.clips?.length ? ids() : all.slice(1).map((c) => c.id))
       if (set.has(all[0]!.id)) set.add(all[1]!.id)
       let n = 0
-      editMain(p, () => {
+      const change = () => {
         all.forEach((c, i) => {
           if (!i || !set.has(c.id)) return
           if (none) {
@@ -940,7 +941,8 @@ export function runStep(p: Project, s: EditStep, w: StepWorld): string[] {
           }
           n++
         })
-      })
+      }
+      keepStarts(p, () => editMain(p, change))
       if (none) return [n ? 'Plain cuts, no transitions' : 'There are no transitions on the reel']
       return [
         `${cap(type!)} transition (${n === all.length - 1 ? 'every cut' : `${n} cut${n === 1 ? '' : 's'}`})`,

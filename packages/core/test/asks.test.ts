@@ -81,9 +81,22 @@ describe('more creative', () => {
     'the editing is so basic',
     'surprise me',
     'try something else',
+    'make a more creative edit',
+    'think about what different templates you can combine',
+    'combine different templates',
+    'mix two styles',
+    'use several different layouts',
+    'try other ideas',
   ])('%s', (q) => expect(asksForCreative(q)).toBe(true))
-  it.each(['make it brighter', 'add the text be creative', 'original', 'make clip 2 plain', ''])(
-    'not: %s',
-    (q) => expect(asksForCreative(q)).toBe(false),
-  )
+  it.each([
+    'use the vlog template',
+    'try a style like retro',
+    'mix the songs',
+    'think about adding a text',
+    'make it brighter',
+    'add the text be creative',
+    'original',
+    'make clip 2 plain',
+    '',
+  ])('not: %s', (q) => expect(asksForCreative(q)).toBe(false))
 })
