@@ -10,7 +10,7 @@ class FakeWS {
   closed: { code?: number; reason?: string } | null = null
   onopen: (() => void) | null = null
   onmessage: ((e: { data: unknown }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((e: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
   readonly url: string
 
@@ -33,9 +33,9 @@ class FakeWS {
   message(data: unknown) {
     this.onmessage?.({ data: typeof data === 'string' ? data : JSON.stringify(data) })
   }
-  drop() {
+  drop(code = 1006) {
     this.readyState = 3
-    this.onclose?.()
+    this.onclose?.({ code })
   }
 }
 
@@ -89,6 +89,48 @@ describe('EventSocket', () => {
     latest().open()
     expect(sock.state).toBe('open')
     expect(states).toEqual(['connecting', 'open'])
+  })
+
+  it('knows an update from a lost host: quick retries, and requests can wait for the end', async () => {
+    vi.useFakeTimers()
+    create().start()
+    latest().open()
+    expect(sock.updating).toBe(false)
+    latest().drop(1012)
+    expect(sock.updating).toBe(true)
+    const back = vi.fn<() => void>()
+    void sock.back(15_000).then(back)
+    // Not back yet: tried again about every second, however often it failed.
+    for (let i = 0; i < 12; i++) {
+      const n = FakeWS.instances.length
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(FakeWS.instances.length).toBeGreaterThan(n)
+      latest().drop()
+    }
+    expect(back).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    latest().open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(back).toHaveBeenCalledOnce()
+    expect(sock.updating).toBe(false)
+
+    // An ordinary loss keeps nobody waiting.
+    latest().drop()
+    expect(sock.updating).toBe(false)
+    await sock.back(15_000)
+  })
+
+  it('an update that does not end is a lost host', async () => {
+    vi.useFakeTimers()
+    create().start()
+    latest().open()
+    latest().drop(1012)
+    const back = vi.fn<() => void>()
+    void sock.back(15_000).then(back)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(back).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(46_000)
+    expect(sock.updating).toBe(false)
   })
 
   it('dispatches typed events to type listeners and onAny', () => {

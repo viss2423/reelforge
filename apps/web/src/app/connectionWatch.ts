@@ -6,11 +6,15 @@
  * - when API requests keep failing without any answer, or the live connection keeps failing
  *   to open.
  * At most one offer every few minutes, never on the check screen itself.
+ *
+ * While the computer installs an update nothing is wrong: a word about it when it takes longer
+ * than a moment, gone by itself.
  */
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
-import { api, events, type SocketState } from '@/api/index.ts'
-import { toast } from '@/components/Toast.tsx'
+import { api, events, type EventSocket, type SocketState } from '@/api/index.ts'
+import { dismissToast, toast } from '@/components/Toast.tsx'
+import { keepLostPictures } from './lostPictures.ts'
 import { setNotice } from './notice.ts'
 
 export const CHECK_PATH = '/connection'
@@ -20,6 +24,8 @@ export const API_FAILURES = 3
 /** Consecutive socket connects that never opened. */
 export const SOCKET_FAILURES = 4
 export const OFFER_INTERVAL_MS = 5 * 60_000
+/** Most updates are through before anybody would read about them. */
+export const UPDATE_QUIET_MS = 4_000
 
 /** Called after pairing with a code: the first launch runs a quick check. */
 export const markPaired = (): void => {
@@ -84,6 +90,34 @@ export class FailureWatch {
   }
 }
 
+/** "Updating" while the computer changes to its next version. Returns how to stop. */
+export const tellUpdate = (socket: Pick<EventSocket, 'updating' | 'onState'> = events) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let shown: number | undefined
+  const end = () => {
+    clearTimeout(timer)
+    timer = undefined
+    if (shown !== undefined) dismissToast(shown)
+    shown = undefined
+  }
+  const look = () => {
+    if (!socket.updating) return end()
+    shown ??= toast('Updating', {
+      description: 'Back in a moment. You can go on.',
+      duration: 0,
+    })
+    timer = setTimeout(look, 1_000)
+  }
+  const off = socket.onState(() => {
+    if (!socket.updating) end()
+    else timer ??= setTimeout(look, UPDATE_QUIET_MS)
+  })
+  return () => {
+    off()
+    end()
+  }
+}
+
 /** Mounted with the signed-in app (RequireAuth). Renders nothing. */
 export function ConnectionWatch() {
   const navigate = useNavigate()
@@ -102,8 +136,14 @@ export function ConnectionWatch() {
         action: { label: 'Check', onClick: open },
       })
     })
-    api.onNetwork = (ok) => watch.api(ok)
-    const offState = events.onState((s) => watch.socket(s))
+    api.onNetwork = (ok) => {
+      if (ok || !events.updating) watch.api(ok)
+    }
+    const offState = events.onState((s) => {
+      if (!events.updating) watch.socket(s)
+    })
+    const offUpdate = tellUpdate()
+    const offPictures = keepLostPictures()
 
     // The flag is taken when the timer fires, so a remount (StrictMode) doesn't lose it.
     const ctrl = new AbortController()
@@ -129,6 +169,8 @@ export function ConnectionWatch() {
       clearTimeout(timer)
       api.onNetwork = undefined
       offState()
+      offUpdate()
+      offPictures()
     }
   }, [navigate])
 

@@ -63,6 +63,23 @@ describe('ApiClient.request', () => {
     expect(seen).toEqual([false, true])
   })
 
+  it('waits for a host that installs an update instead of failing', async () => {
+    const { client, fetchMock } = setup(() => json(200, makeProject()))
+    let back!: () => void
+    const update = new Promise<void>((resolve) => (back = resolve))
+    client.whileUpdating = () => update
+    const saved = client.createProject({ name: 'New' })
+    const ctl = new AbortController()
+    const dropped = client.projects(ctl.signal)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetchMock).not.toHaveBeenCalled()
+    ctl.abort()
+    back()
+    await expect(dropped).rejects.toMatchObject({ name: 'AbortError' })
+    await saved
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it('omits the Authorization header without a token', async () => {
     const { client, fetchMock } = setup(() => json(200, { ok: true, version: '1' }), null)
     await client.health()

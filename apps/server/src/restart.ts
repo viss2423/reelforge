@@ -44,7 +44,10 @@ export class Restart {
 
   /** `ifIdle`: nobody's work is to be interrupted. */
   request(ifIdle: boolean): void {
-    if (!this.#o.kept) return this.#o.leave()
+    if (!this.#o.kept) {
+      this.#state = 'waiting'
+      return this.#o.leave()
+    }
     if (this.#state === 'preparing' || this.#state === 'waiting') return
     this.#ifIdle = ifIdle
     this.#state = 'preparing'
