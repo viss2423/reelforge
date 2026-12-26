@@ -253,6 +253,16 @@ describe('styles from the pictures', () => {
     expect(ranked[0]!.id).toBe('sitar')
   })
 
+  it('brings a fitting song of some reels ago before one that does not fit, never the last one', () => {
+    const others = Array.from({ length: 11 }, (_, i) => `h${i}`)
+    const misfit = track({ id: 'misfit', tags: ['reggae'], releasedAt: '2008-01-01', bpm: 84 })
+    const first = (heard: string[]) =>
+      rankTracks([misfit, love, folk], { ...q, ...wish, heard })[0]!.id
+    expect(first([])).toBe('love')
+    expect(first(['love', ...others])).toBe('folk')
+    expect(first(['folk', ...others.slice(1), 'love'])).toBe('love')
+  })
+
   it('believes a song with one style more than one tagged with all of them', () => {
     const styles = [['jazz', 'soul'], ['funk']]
     const fit = (tags: string[]) => styleFit(track({ id: tags.join(), tags }), { styles, not: [] })

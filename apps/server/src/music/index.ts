@@ -326,6 +326,7 @@ export class MusicService {
       trend,
       styles: r.styles,
       not: r.not,
+      heard: r.styles.length ? r.avoid : undefined,
       unlike: r.styles.length && r.avoid[0] ? await this.library.get(r.avoid[0]) : undefined,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
@@ -354,7 +355,9 @@ export class MusicService {
       if (!ready.length && words.length) ready = await on([])
       // One heard lately is better than a minute of searching.
       const unheard = fresh(ready)
-      if (unheard.length) ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
+      // With styles the ranking weighs it: a fitting song of last week before an unheard misfit.
+      if (unheard.length && !r.styles.length)
+        ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
       if (ready.length) {
         // A single tag hit used to remove the song selector from Remix. Keep
         // that first choice, then fill spare slots from unheard local tracks.
@@ -370,7 +373,7 @@ export class MusicService {
               (x, y) =>
                 Number(named(y)) - Number(named(x)) ||
                 Number(matches.has(y.id)) - Number(matches.has(x.id)) ||
-                r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id),
+                (r.styles.length ? 0 : r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id)),
             )
             .slice(0, r.limit)
             .map(async (t) => {

@@ -45,6 +45,8 @@ export interface RankQuery {
   /** Styles wanted, best fitting first, and what must not be in it. */
   styles?: readonly (readonly string[])[] | undefined
   not?: readonly string[] | undefined
+  /** Songs of the last reels, newest first: another one goes first unless it fits much worse. */
+  heard?: readonly string[] | undefined
   /** The song of the last reel: the next one should not sound like it. */
   unlike?: LibraryTrack | undefined
   /** Trending sounds to resemble (trend order). */
@@ -225,6 +227,14 @@ export const sameAgain = (t: LibraryTrack, last: LibraryTrack | undefined): numb
   return (t.artist === last.artist ? 0.1 : 0) + 0.1 * Math.min(1, alike)
 }
 
+/** What it costs to have been on the last reel; less for each reel since. */
+const HEARD = 0.5
+const REELS = 12
+const heardCost = (id: string, heard: readonly string[] | undefined): number => {
+  const i = heard?.indexOf(id) ?? -1
+  return i < 0 ? 0 : HEARD * Math.max(0.1, 1 - i / REELS)
+}
+
 /** Cuts and energy need a beat that can be heard; a calm reel does well without one. */
 const pulse = (t: LibraryTrack, q: RankQuery): number =>
   t.beat !== undefined && (q.targetBpm || (q.mood && MOODS[q.mood].energy >= 0.6))
@@ -288,7 +298,8 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
     0.03 * (t.cached ? 1 : 0) +
     pulse(t, q) +
     styleFit(t, q) -
-    sameAgain(t, q.unlike) +
+    sameAgain(t, q.unlike) -
+    heardCost(t.id, q.heard) +
     // A part that stands out gives the reel its moment.
     (t.lift === undefined ? 0 : 0.03 * (Math.min(8, t.lift) / 8 - 0.5))
   const trend = q.trend?.length ? bestTrendMatch(t, q.trend) : undefined
