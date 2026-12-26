@@ -257,6 +257,11 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     ])
     const { result, job } = await exportProject(project, { loudnessTarget: -14 })
     expect(job.progress.some((x) => x.message?.startsWith('Analysing audio'))).toBe(true)
+    // The sound is measured in a moment, and the pictures are still to come.
+    const first = job.progress.findIndex((x) => x.message?.startsWith('Encoding'))
+    const told = job.progress.slice(0, first).map((x) => x.eta ?? 0)
+    expect(Math.min(...told)).toBeGreaterThan(5_000_000)
+    expect(Math.min(...job.progress.map((x) => x.eta ?? 1e6))).toBeGreaterThanOrEqual(1_000_000)
     const lufs = await integratedLoudness(result.file)
     expect(lufs).toBeGreaterThan(-15.5)
     expect(lufs).toBeLessThan(-12.5)

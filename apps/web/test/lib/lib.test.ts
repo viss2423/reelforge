@@ -64,9 +64,10 @@ describe('format', () => {
 
   it('formatEta', () => {
     expect(formatEta(undefined)).toBe('')
-    expect(formatEta(sec(12))).toBe('12s left')
-    expect(formatEta(sec(125))).toBe('2m 5s left')
-    expect(formatEta(sec(3 * 3600 + 60))).toBe('3h 1m left')
+    expect(formatEta(0)).toBe('A few seconds left')
+    expect(formatEta(sec(12))).toBe('About 15 s left')
+    expect(formatEta(sec(125))).toBe('About 2 min left')
+    expect(formatEta(sec(3 * 3600 + 60))).toBe('About 3 h left')
   })
 
   it('formatRelative', () => {

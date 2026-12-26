@@ -17,6 +17,7 @@ import {
   compileLoudnessAnalysis,
   compileRender,
   exportSize,
+  reelLength,
   isLinearLoudness,
   type AssContext,
   type CompileContext,
@@ -47,6 +48,7 @@ import {
   type FfmpegProgress,
 } from './ffmpeg.ts'
 import { bakeLutMix, quantizeIntensity } from './lut.ts'
+import { exportLeft, exportTime } from './left.ts'
 import { loadPackResolvers, projectRefs, type PackResolvers } from './packs.ts'
 
 /** Pluggable collaborators (tests substitute a handwritten ASS until core's builder lands). */
@@ -76,6 +78,7 @@ export interface RenderOutcome {
   duration: number
   width: number
   height: number
+  fps: number
   encoder: string
   fallbackUsed: boolean
   /** Why the hardware encoder was abandoned (when `fallbackUsed`). */
@@ -129,6 +132,8 @@ function passProgress(
   from: number,
   to: number,
   label: string,
+  /** For more than this pass: what is told instead of its own time. */
+  left?: (done?: number, rest?: number) => number,
 ): (p: FfmpegProgress) => void {
   return (p) => {
     if (p.outTimeUs === undefined) return
@@ -136,10 +141,11 @@ function passProgress(
     const parts = [label]
     if (p.speed !== undefined && p.speed > 0) parts.push(`${p.speed.toFixed(1)}x`)
     if (p.fps !== undefined && p.fps > 0) parts.push(`${Math.round(p.fps)} fps`)
-    const eta =
+    const rest =
       p.speed !== undefined && p.speed > 0
         ? Math.round((durationUs - Math.min(durationUs, p.outTimeUs)) / p.speed)
         : undefined
+    const eta = left ? left(f, rest === undefined ? undefined : rest / 1000) : rest
     ctx.progress(from + (to - from) * f, parts.join(' · '), eta)
   }
 }
@@ -163,8 +169,20 @@ export async function renderProject(
   const partial = `${req.output}.part`
   await mkdir(work, { recursive: true })
   await mkdir(path.dirname(req.output), { recursive: true })
+  const size = req.size ?? exportSize(settings.resolution)
+  const fps = settings.fps ?? project.settings.fps
+  const { start = 0, end = Infinity } = settings.range ?? {}
+  const left = req.preview
+    ? undefined
+    : exportLeft(
+        exportTime(ctx.store.listJobs({ active: false }), {
+          duration: Math.max(0, Math.min(end, reelLength(project)) - start),
+          ...size,
+          fps,
+        }),
+      )
   try {
-    ctx.progress(0, 'Preparing')
+    ctx.progress(0, 'Preparing', left?.())
     const [assets, packs] = await Promise.all([
       collectAssets(project, {
         store: ctx.store,
@@ -204,8 +222,6 @@ export async function renderProject(
       ])
     }
 
-    const size = req.size ?? exportSize(settings.resolution)
-    const fps = settings.fps ?? project.settings.fps
     const target = {
       width: size.width,
       height: size.height,
@@ -260,7 +276,14 @@ export async function renderProject(
           bin: ctx.tools.ffmpeg,
           args: ['-progress', 'pipe:1', '-nostats', ...analysis.args],
           signal: ctx.signal,
-          onProgress: passProgress(ctx, analysis.duration, 0, encodeFrom, 'Analysing audio'),
+          onProgress: passProgress(
+            ctx,
+            analysis.duration,
+            0,
+            encodeFrom,
+            'Analysing audio',
+            left && (() => left()),
+          ),
         })
         return stderr
       }
@@ -292,7 +315,7 @@ export async function renderProject(
         bin: ctx.tools.ffmpeg,
         args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
         signal: ctx.signal,
-        onProgress: passProgress(ctx, plan.duration, encodeFrom, 0.98, 'Encoding'),
+        onProgress: passProgress(ctx, plan.duration, encodeFrom, 0.98, 'Encoding', left),
       })
       return plan.duration
     }
@@ -343,6 +366,7 @@ export async function renderProject(
       duration,
       width: size.width,
       height: size.height,
+      fps,
       encoder: encoder.video,
       fallbackUsed: fallbackReason !== undefined,
       ...(fallbackReason !== undefined ? { fallbackReason } : {}),
