@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   evaluate,
+  applyLook,
   assembleAutoEdit,
+  clipTargets,
   createProject,
   cutId,
   isMade,
+  keepToPicture,
+  LOOK_IDS,
+  mainTrack,
   mainTrackLayout,
   makeConcepts,
   meetGoal,
@@ -12,6 +17,10 @@ import {
   PAPER_SHEETS,
   parseChatRequest,
   readPlain,
+  reconcile,
+  runStep,
+  reelLength,
+  removeMainClip,
   Project,
   projectDuration,
   readReel,
@@ -267,6 +276,138 @@ describe('The idea of it', () => {
   it('its pieces are not for choosing', () => {
     expect(isMade({ id: tornId('a'), paper: { as: 'torn', of: 'a' } })).toBe(true)
     expect(isMade({ id: 'a' })).toBe(false)
+  })
+})
+
+describe('A change of a reel made by hand', () => {
+  /** What is not where it belongs: every page over its own photo, from its first frame to its last. */
+  const astray = (p: Project): string[] => {
+    const cuts = mainTrackLayout(p)
+    const wrong: string[] = []
+    for (const [i, e] of cuts.entries()) {
+      const to = Math.min(e.end, cuts[i + 1]?.start ?? e.end)
+      const over = layers(p).filter(
+        (c) => c.start < to - 20_000 && c.start + c.duration > e.start + 20_000,
+      )
+      for (const c of over)
+        if (c.start < e.start - 20_000 || c.start + c.duration > to + 20_000)
+          wrong.push(`shot ${i}: ${c.name} ${c.start}+${c.duration}, not in ${e.start}-${to}`)
+      if (!over.length && i < cuts.length - 1) wrong.push(`shot ${i}: nothing on it`)
+    }
+    return wrong
+  }
+  const scored = () => {
+    const { p, assets } = make({ n: 12 })
+    const kit = asset({ id: SOUND_KIT_ID, kind: 'audio', hasAudio: true, duration: 20 * SEC })
+    const all = { ...assets, [kit.id]: kit }
+    expect(scoreReel(p, all, { origin: { by: 'autoedit', run: 'r' } })).toBeGreaterThan(3)
+    expect(astray(p)).toEqual([])
+    return { p, assets: all }
+  }
+
+  it.each(LOOK_IDS)('%s keeps paper and sounds with their photo', (look) => {
+    const { p, assets } = scored()
+    const [pieces, shots] = [layers(p).length, mainTrackLayout(p).length]
+    keepToPicture(p, assets, () => void applyLook(p, look, 1, { assets }))
+    expect(astray(p)).toEqual([])
+    expect(layers(p)).toHaveLength(pieces)
+    expect(mainTrackLayout(p)).toHaveLength(shots)
+    expect(projectDuration(p)).toBe(reelLength(p))
+    // Corners go dark on the picture, not on every piece of paper.
+    expect(layers(p).every((c) => c.adjustments.vignette === 0)).toBe(true)
+    expect(validateProject(p)).toEqual([])
+  })
+
+  it('a photo taken out takes its paper with it, and only that', () => {
+    const { p, assets } = scored()
+    const gone = mainTrackLayout(p)[4]!
+    const its = layers(p).filter((c) => c.start >= gone.start - 1 && c.start < gone.end - 1).length
+    const pieces = layers(p).length
+    keepToPicture(p, assets, () => void removeMainClip(p, 5, assets))
+    expect(astray(p)).toEqual([])
+    expect(layers(p)).toHaveLength(pieces - its)
+  })
+
+  it('photos in another order bring their paper along', () => {
+    const { p, assets } = scored()
+    keepToPicture(p, assets, () => {
+      const t = mainTrack(p)
+      t.clips = [
+        ...t.clips.slice(3, 9),
+        ...t.clips.slice(0, 3),
+        ...t.clips.slice(9),
+      ] as typeof t.clips
+      let at = 0
+      for (const c of t.clips) [c.start, at] = [at, at + c.duration]
+    })
+    expect(astray(p)).toEqual([])
+  })
+
+  it('fades leave every cut where it was, on the beat', () => {
+    const { p, assets } = scored()
+    const starts = mainTrackLayout(p).map((e) => e.start)
+    const length = reelLength(p)
+    const step = { do: 'transition', text: 'fade', value: 0.5 } as const
+    keepToPicture(
+      p,
+      assets,
+      () => void runStep(p, step, { assets, targets: clipTargets(p) } as never),
+    )
+    expect(
+      mainTrack(p)
+        .clips.slice(1)
+        .every((c) => 'transitionIn' in c && c.transitionIn),
+    ).toBe(true)
+    expect(mainTrackLayout(p).map((e) => e.start)).toEqual(starts)
+    expect(reelLength(p)).toBe(length)
+    expect(astray(p)).toEqual([])
+  })
+
+  it('no sound of the edit makes the reel longer than its pictures', () => {
+    const { p } = scored()
+    mainTrack(p).clips = mainTrack(p).clips.slice(0, 5)
+    for (const t of p.tracks) if (t.kind !== 'main' && t.kind !== 'audio') t.clips = []
+    expect(projectDuration(p)).toBe(reelLength(p))
+  })
+})
+
+describe('Asking for more creativity in more words', () => {
+  const plain = {
+    seconds: 10,
+    clips: Array.from({ length: 6 }, () => ({ words: [], seconds: 1.6, type: 'image' as const })),
+    texts: [],
+    music: true,
+    captions: false,
+  } as never
+  it('is a new idea and nothing else', () => {
+    const r = readPlain(
+      'Make a more creative edit and think about what different templates you can combine',
+      plain,
+    )
+    expect(r.rest).toEqual([])
+    expect(r.steps).toEqual([{ do: 'auto_edit' }])
+  })
+  it('gets nothing laid over it that nobody asked for', () => {
+    const plan = [
+      { do: 'auto_edit' },
+      { do: 'look', text: 'cinematic', value: 1 },
+      { do: 'transition', text: 'fade', value: 0.5 },
+      { do: 'bars', text: 'on' },
+      { do: 'music', text: 'cinematic' },
+    ] as never
+    const asked = readPlain('make it more creative and surprise my grandma with it', plain)
+    expect(reconcile(plan, asked).map((s) => s.do)).toEqual(['auto_edit'])
+    const faded = readPlain(
+      'make it more creative and give the ending a gentle fade over it',
+      plain,
+    )
+    expect(reconcile(plan, faded).map((s) => s.do)).toContain('transition')
+  })
+  it('keeps a mood that was asked for', () => {
+    const r = readPlain('make it more creative and cinematic', plain)
+    expect(reconcile([{ do: 'auto_edit' }, ...r.steps], r).some((s) => s.do === 'look')).toBe(
+      r.steps.some((s) => s.do === 'look'),
+    )
   })
 })
 
