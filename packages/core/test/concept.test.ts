@@ -3,6 +3,7 @@ import {
   applyConcept,
   assembleAutoEdit,
   Asset as AssetSchema,
+  evaluate,
   hueGap,
   likeness,
   mainTrack,
@@ -360,6 +361,30 @@ describe('An idea on the timeline', () => {
     const [left, right] = [side(0.05), side(0.85)]
     expect(left.at(-1)!.value).toBeGreaterThan(left[0]!.value)
     expect(right.at(-1)!.value).toBeLessThan(right[0]!.value)
+  })
+
+  it('opens and ends a quick reel on a picture that is moving, with every idea', () => {
+    const dogs = day.map((d): Partial<PictureRead> => ({
+      ...d,
+      subjects: ['dog'],
+      subject: { x: 0.3, y: 0.2, w: 0.3, h: 0.5 },
+    }))
+    expect(
+      makeConcepts(readReel(photos(dogs))!, { target: 5 * SEC, style: 'natural' }).map((c) => c.id),
+    ).toContain('match')
+    for (const media of [photos(wedding), photos(day), photos(dogs)])
+      for (const { id } of makeConcepts(readReel(media)!, { target: 5 * SEC, style: 'natural' })) {
+        const { layout, p } = run(media, { idea: id, seconds: 5 })
+        const over = p.tracks.flatMap((x) => (x.kind === 'overlay' ? x.clips : []))
+        for (const e of [layout[0]!, layout.at(-1)!]) {
+          const { x, y, scale } = (e.clip as MediaClip).transform
+          const moved = [x, y, scale].some((v) => evaluate(v, 0) !== evaluate(v, e.clip.duration))
+          expect([
+            id,
+            moved || over.some((c) => c.start < e.end && c.start + c.duration > e.start),
+          ]).toEqual([id, true])
+        }
+      }
   })
 
   it('leaves a recording cut into parts to its own story', () => {
