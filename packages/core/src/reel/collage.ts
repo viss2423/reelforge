@@ -68,7 +68,15 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, from: From, rng: Rng, fps: n
   if (from === 'right') off.x = W - spot.x + spot.w / 2 + 40
   if (from === 'below') off.y = H - spot.y + tall(a, spot.w) / 2 + 40
   const [size, turn] = from === 'above' ? [1.3, 7] : [1, 9]
-  const way = rng.next() * 2 * Math.PI
+  // On in the direction it came in. Never aslant: a save places it on every second pixel, and
+  // across and down by turns looks like a tremble.
+  const on = {
+    left: { x: 1, y: 0 },
+    right: { x: -1, y: 0 },
+    below: { x: 0, y: -1 },
+    above: { x: side, y: 0 },
+    there: { x: -side, y: 0 },
+  }[from]
   const far = drifted(c.duration - land)
   const lie = (
     p: { value: number; keyframes: Keyframe[] },
@@ -77,11 +85,11 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, from: From, rng: Rng, fps: n
   ): void => {
     p.value = land ? first : then[0]!
     const keys = land ? [key(0, first), key(land, then[0]!, 'easeOut')] : [key(0, then[0]!)]
-    if (then.length > 1) keys.push(key(c.duration, then[1]!, 'linear'))
+    if (then.length > 1) keys.push(key(c.duration, then[1]!, 'easeOut'))
     p.keyframes = keys.length > 1 ? keys : []
   }
-  lie(t.x, r1(spot.x + off.x), [r1(spot.x), r1(spot.x + far * Math.cos(way))])
-  lie(t.y, r1(spot.y + off.y), [r1(spot.y), r1(spot.y + far * Math.sin(way))])
+  lie(t.x, r1(spot.x + off.x), [r1(spot.x), r1(spot.x + far * on.x)])
+  lie(t.y, r1(spot.y + off.y), [r1(spot.y), r1(spot.y + far * on.y)])
   // Size and turn change on the way only.
   lie(t.scale, r4(k * size), [r4(k)])
   lie(t.rotation, r1(spot.turn + turn * side), [r1(spot.turn)])

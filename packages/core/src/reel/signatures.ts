@@ -1188,7 +1188,11 @@ const land = (c: MediaClip, s: Shot, a: Pose, to: { x: number; y: number }): voi
   setPoses(c, [
     { t: 0, pose: a },
     { t: at, pose: there, easing: 'easeOut' },
-    { t: c.duration, pose: { ...there, x: there.x + to.x * far, y: there.y + to.y * far } },
+    {
+      t: c.duration,
+      pose: { ...there, x: there.x + to.x * far, y: there.y + to.y * far },
+      easing: 'easeOut',
+    },
   ])
 }
 /** Lies there since `since`, and is still drifting. */
@@ -1198,10 +1202,15 @@ const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaCli
     const far = drifted(t - since)
     return { ...there, x: there.x + to.x * far, y: there.y + to.y * far }
   }
-  setPoses(c, [
-    { t: 0, pose: at(c.start) },
-    { t: c.duration, pose: at(c.start + c.duration) },
-  ])
+  // (An even walk between points of the curve: the rest of one is no curve there is a name for.)
+  const n = Math.max(1, Math.round(c.duration / 250_000))
+  setPoses(
+    c,
+    Array.from({ length: n + 1 }, (_, i) => {
+      const t = Math.round((c.duration * i) / n)
+      return { t, pose: at(c.start + t) }
+    }),
+  )
   return c
 }
 
@@ -1437,8 +1446,13 @@ const pile = (st: Stage): void => {
     }
     /** Each its own way, for as long as it lies there. */
     const way = (x: Shot): { x: number; y: number } => {
-      const a = photos.indexOf(x) * 2.4
-      return { x: Math.cos(a), y: Math.sin(a) }
+      const k = photos.indexOf(x) % 4
+      return [
+        { x: 1, y: 0 },
+        { x: 0, y: -1 },
+        { x: -1, y: 0 },
+        { x: 0, y: 1 },
+      ][k]!
     }
     const layers = photos
       .slice(Math.max(0, n - 3), n)

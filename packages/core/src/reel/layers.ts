@@ -3,7 +3,7 @@
  * so that they can be changed or deleted like any other clip, are replaced by the next run and
  * stay with their shots when the reel gets another length.
  */
-import { evaluate } from '../animation.ts'
+import { ease, evaluate } from '../animation.ts'
 import { newId } from '../ids.ts'
 import { clone } from '../ops/errors.ts'
 import { makeMediaClip } from '../ops/insert.ts'
@@ -75,16 +75,16 @@ export const setPoses = (
 }
 
 /**
- * px a second that something goes on moving after it was laid down: a page that stands still until
- * the next cut looks like a video that stutters. By its place alone: a save works out every frame
- * anew in which a layer turns or grows.
+ * How far (px) something goes on after it was laid down, slower and slower: a page that stands
+ * still until the next cut looks like a video that stutters. By its place alone: a save works out
+ * every frame anew in which a layer turns or grows.
  */
-export const DRIFT = 18
-/** And the most of it (px), so that it stays where it was put. */
-export const DRIFT_MOST = 48
+export const DRIFT_MOST = 36
+/** And for how long. */
+const TAIL: Us = 1_800_000
 /** How far it has come `after` it was laid down. */
 export const drifted = (after: Us): number =>
-  Math.min(DRIFT_MOST, (DRIFT * Math.max(0, after)) / 1_000_000)
+  DRIFT_MOST * ease('easeOut', clamp(after / TAIL, 0, 1))
 
 /** A copy of a shot's picture as a layer of its own, with the shot's look. */
 export const layerOf = (
