@@ -150,6 +150,7 @@ describe('the host', () => {
     vi.fn<(url: string, init: RequestInit & { headers: Record<string, string> }) => void>()
   let h: Harness
   let push: PushService
+  let open: () => PushService
   let projectId: string
   let clean: () => Promise<void>
 
@@ -176,26 +177,28 @@ describe('the host', () => {
     answers.length = 0
     const { paths, cleanup } = await tempData()
     let store: Harness['store'] | undefined
-    push = new PushService(
-      {
-        dir: paths.root,
-        store: {
-          getSetting: (k) => store!.getSetting(k),
-          setSetting: (k, v) => store!.setSetting(k, v),
-          getProject: (id) => store!.getProject(id),
+    open = () =>
+      new PushService(
+        {
+          dir: paths.root,
+          store: {
+            getSetting: (k) => store!.getSetting(k),
+            setSetting: (k, v) => store!.setSetting(k, v),
+            getProject: (id) => store!.getProject(id),
+          },
+          log,
+          retryMs: [5],
+          fetch: ((url: string, init: never) => {
+            sent(url, init)
+            const status = answers.shift() ?? 201
+            return status
+              ? Promise.resolve(new Response(null, { status }))
+              : Promise.reject(new TypeError('fetch failed'))
+          }) as typeof fetch,
         },
-        log,
-        retryMs: [5],
-        fetch: ((url: string, init: never) => {
-          sent(url, init)
-          const status = answers.shift() ?? 201
-          return status
-            ? Promise.resolve(new Response(null, { status }))
-            : Promise.reject(new TypeError('fetch failed'))
-        }) as typeof fetch,
-      },
-      createPushKeys(),
-    )
+        createPushKeys(),
+      )
+    push = open()
     h = await makeApp({ data: paths, deps: { push } })
     ;({ store } = h)
     const made = await h.app.inject({
@@ -277,6 +280,27 @@ describe('the host', () => {
     expect(push.has(h.deviceId)).toBe(false)
     await push.notify('reel-failed', projectId)
     expect(sent).toHaveBeenCalledTimes(3)
+  })
+
+  it('a restart does not swallow what was not handed over, and repeats nothing', async () => {
+    await subscribe()
+    // Closed while the network is out; while it asks who is looking; and with nothing left.
+    answers.push(0)
+    await push.notify('reel-waiting', projectId)
+    push.stop()
+    push = open()
+    push.watching = () => new Promise(() => undefined)
+    void push.notify('reel-ready', projectId)
+    push.stop()
+    expect(sent).toHaveBeenCalledTimes(1)
+    push = open()
+    await push.resume()
+    expect(sent).toHaveBeenCalledTimes(2)
+    expect(message(1)).toMatchObject({ notification: { title: 'Your reel is ready' } })
+    push.stop()
+    push = open()
+    await push.resume()
+    expect(sent).toHaveBeenCalledTimes(2)
   })
 
   it('off, removed or paired again: nobody hears twice, or at all', async () => {

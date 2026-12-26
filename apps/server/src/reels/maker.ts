@@ -22,6 +22,7 @@ import {
   newId,
   spokenLanguage,
   type Asset,
+  type AssetKind,
   type Job,
   type JobKind,
   type Project,
@@ -33,6 +34,7 @@ import type {
   AutoEditDeps,
   AutoEditOptions,
   AutoEditResult,
+  MusicPort,
   Request,
 } from '../../../web/src/headless.ts'
 import { cutsAnything } from '../ai/matte/models.ts'
@@ -115,8 +117,10 @@ export interface MakerDeps {
   load?: () => Promise<Headless>
   /** The language model writes titles here (tests). */
   llm?: () => boolean
+  /** Gets ready what photos need, while they are still being sent. */
+  warm?: () => Promise<void>
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
-  waits?: { cutOuts?: number; all?: number; clips?: number }
+  waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
 
 /** Where songs and ideas of the last reels are kept: the next one gets others. */
@@ -126,6 +130,11 @@ const REMIND_TICKS = 10
 /** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
 const CUT_OUTS_WAIT_MS = 60_000
 const ALL_WAIT_MS = 30 * 60_000
+const WARM_FROM_MS = 1_000
+const SONG_TRIES = 3
+const SONG_AGAIN_MS = 3_000
+/** As the edit says it (headless.ts is only loaded when it is needed). */
+const SONG_LABEL = 'Getting the song'
 /** Nothing has come from the phone for this long: the app was closed too early. */
 const CLIPS_WAIT_MS = 60_000
 
@@ -143,14 +152,27 @@ const NEEDS: ReadonlySet<JobKind> = new Set([
   'beats',
   'denoise',
 ])
+/** What the time left is made of. */
+const COUNTED: ReadonlySet<JobKind> = new Set([...NEEDS, 'scenes'])
 const CLASS: Partial<Record<JobKind, ResourceClass>> = {
   probe: 'io',
   proxy: 'gpu-proxy',
   matte: 'ai',
 }
 
-const seconds = (a: Asset | undefined): number =>
-  a && a.kind !== 'image' ? (a.duration ?? 0) / 1_000_000 : 0
+/** What a job's time is remembered as: songs are not videos. */
+const timed = (kind: JobKind, a: Asset | undefined): string =>
+  (kind === 'proxy' || kind === 'thumbnails') && a && a.kind !== 'image'
+    ? `${kind}:${a.kind}`
+    : kind
+/** Seconds of it; of 1080p at 30 frames where every picture is read as it was filmed. */
+const sizeFor = (kind: JobKind, a: Asset | undefined): number => {
+  if (!a || a.kind === 'image') return 0
+  const s = (a.duration ?? 0) / 1_000_000
+  if (a.kind !== 'video' || (kind !== 'proxy' && kind !== 'thumbnails')) return s
+  const { width = 1080, height = 1920, fps = 30 } = a
+  return s * Math.max(0.25, (width * height * fps) / (1080 * 1920 * 30))
+}
 
 const isFinal = (j: Job): boolean =>
   j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
@@ -170,6 +192,9 @@ interface Live {
   phase: 'look' | 'edit' | 'finish'
   message: string
   editing?: number
+  /** The search for a song and its download; what of it nothing else was waiting for. */
+  song?: { from: number; to?: number }
+  waiting?: number
   countdown: Countdown
   told: { eta: number; late: boolean; progress: number }
 }
@@ -179,6 +204,8 @@ export class ReelMaker {
   readonly timings: Timings
   /** Lets the host's own requests through the door. */
   readonly token = randomBytes(32).toString('hex')
+  /** Videos whose cuts were asked for: once, even when they cannot be found. */
+  readonly #scanned = new Set<string>()
   readonly #live = new Map<string, Live>()
   readonly #said = new Map<string, string>()
   readonly #listeners = new Set<(s: ReelStatus) => void>()
@@ -191,6 +218,8 @@ export class ReelMaker {
   #off: (() => void) | undefined
   #stopping = false
   #ticks = 0
+  /** Since when the model for cut-outs is being loaded. */
+  #warming: number | undefined
 
   constructor(d: MakerDeps) {
     this.#d = d
@@ -513,8 +542,30 @@ export class ReelMaker {
     this.#off?.()
   }
 
+  /** A file for a reel is about to be sent. */
+  coming(kind: AssetKind | undefined): void {
+    if (kind !== 'image') return
+    if (!this.#d.warm || this.#warming !== undefined) return
+    const from = Date.now()
+    this.#warming = from
+    this.#d
+      .warm()
+      .then(() => {
+        const ms = Date.now() - from
+        // Quicker: it was loaded already.
+        if (ms > WARM_FROM_MS) this.timings.record('warm', 0, ms)
+      })
+      .catch((err: unknown) => this.#d.log.warn({ err }, 'cut-outs not warmed up'))
+      .finally(() => {
+        this.#warming = undefined
+      })
+  }
+
   #hear(e: ServerEvent): void {
     if (e.type === 'asset') {
+      if (e.asset.kind === 'video')
+        for (const run of this.#all(true))
+          if (run.slots.some((s) => s.assetId === e.asset.id)) this.#scan(run)
       if (!e.asset.width && !e.asset.duration && e.asset.thumbnails !== 'failed') return
       for (const run of this.#all(true))
         if (run.slots.some((s) => s.assetId === e.asset.id && !s.clipId && !s.out)) {
@@ -523,8 +574,8 @@ export class ReelMaker {
         }
     } else if (e.type === 'job' && isFinal(e.job)) {
       if (e.job.kind === 'autoedit') return this.#jobEnded(e.job)
-      if (e.job.assetId && NEEDS.has(e.job.kind))
-        this.timings.learn(e.job, seconds(this.#d.store.getAsset(e.job.assetId)))
+      if (e.job.assetId && COUNTED.has(e.job.kind))
+        this.#learn(e.job, this.#d.store.getAsset(e.job.assetId))
     }
   }
 
@@ -571,6 +622,12 @@ export class ReelMaker {
     }
   }
 
+  /** Only from what the creator sent: the cut-outs an edit makes are small and quick. */
+  #learn(job: Job, asset: Asset | undefined): void {
+    if (!asset || asset.id.startsWith('paper-')) return
+    this.timings.learn(job, sizeFor(job.kind, asset), timed(job.kind, asset))
+  }
+
   #tick(): void {
     if (this.#ticks++ % REMIND_TICKS === 0) this.#remind()
     for (const [id, live] of this.#live) {
@@ -593,19 +650,33 @@ export class ReelMaker {
   /** Milliseconds, from what is queued now and what such an edit took before. */
   #left(run: Run, live: Live): number {
     const { store, paths } = this.#d
-    const jobs = this.#jobsOf(run, NEEDS)
+    const jobs = this.#jobsOf(run, COUNTED)
     const byClass = new Map<ResourceClass, number>()
-    const add = (kind: JobKind, size: number, done = 0) => {
+    const pace = this.timings.pace()
+    const add = (kind: JobKind, asset: Asset | undefined, done = 0) => {
       const c = CLASS[kind] ?? 'cpu'
-      const all = this.timings.expect(kind, size)
-      // Longer than expected already: some of it is always left.
-      const ms = Math.max(all - done, all * 0.15) / DEFAULT_CONCURRENCY[c]
+      const ms =
+        (pace * this.timings.left(timed(kind, asset), sizeFor(kind, asset), done / pace)) /
+        DEFAULT_CONCURRENCY[c]
       byClass.set(c, (byClass.get(c) ?? 0) + ms)
     }
-    for (const j of jobs)
+    const newest = new Map<ResourceClass | undefined, string>()
+    for (const j of jobs) {
+      const c = CLASS[j.kind]
+      if ((newest.get(c) ?? '') < j.createdAt) newest.set(c, j.createdAt)
+    }
+    // Also what is before them in the same queue, for another reel.
+    const mine = new Set(jobs.map((j) => j.id))
+    const ahead = store
+      .listJobs({ active: true })
+      .filter(
+        (j) =>
+          !mine.has(j.id) && COUNTED.has(j.kind) && j.createdAt < (newest.get(CLASS[j.kind]) ?? ''),
+      )
+    for (const j of [...jobs, ...ahead])
       add(
         j.kind,
-        seconds(store.getAsset(j.assetId!)),
+        j.assetId ? store.getAsset(j.assetId) : undefined,
         j.startedAt ? Date.now() - Date.parse(j.startedAt) : 0,
       )
     const has = new Set(jobs.map((j) => `${j.kind}:${j.assetId}`))
@@ -614,24 +685,59 @@ export class ReelMaker {
       for (const s of run.slots) {
         const a = s.assetId && !s.out ? store.getAsset(s.assetId) : undefined
         if (!a || a.kind === 'audio' || a.thumbnails !== 'pending') continue
-        if (!has.has(`thumbnails:${a.id}`)) add('thumbnails', seconds(a))
+        if (!has.has(`thumbnails:${a.id}`)) add('thumbnails', a)
         if (a.kind === 'video') {
-          if (!has.has(`proxy:${a.id}`)) add('proxy', seconds(a))
+          if (!has.has(`proxy:${a.id}`)) add('proxy', a)
         } else {
-          add('head', 0)
-          if (cutsAnything(paths)) add('matte', 0)
+          add('head', a)
+          if (cutsAnything(paths)) add('matte', a)
         }
       }
-    const edit = live.phase === 'finish' ? 0 : this.timings.expect('edit', this.#size(run))
-    const past = live.editing === undefined ? 0 : Date.now() - live.editing
-    const rest = edit && Math.max(edit - past, edit * 0.1)
+    // Where the cuts of a video are is looked for in its light copy, before the edit.
+    const [scan, scans] =
+      live.phase === 'look' && run.options.by !== 'pro'
+        ? this.#videos(run)
+            .filter((a) => a.scenes === undefined && !has.has(`scenes:${a.id}`))
+            .reduce(
+              ([ms, n], a) => [
+                ms + pace * this.timings.expect('scenes', sizeFor('scenes', a)),
+                n + 1,
+              ],
+              [0, 0],
+            )
+        : [0, 0]
+    // No cut-out starts before its model is loaded.
+    if (this.#warming !== undefined && byClass.has('ai'))
+      byClass.set(
+        'ai',
+        byClass.get('ai')! +
+          pace * this.timings.left('warm', 0, (Date.now() - this.#warming) / pace),
+      )
+    const rest = live.phase === 'finish' ? 0 : this.#editLeft(run, live)
     // The looking comes before the edit; videos are made lighter beside it.
     const looks = Math.max(
       0,
       ...['cpu', 'ai', 'io'].map((c) => byClass.get(c as ResourceClass) ?? 0),
     )
     const beside = byClass.get('gpu-proxy') ?? 0
-    return Math.max(looks + rest, beside)
+    const light = scans ? beside + scan / Math.min(scans, DEFAULT_CONCURRENCY.cpu) : 0
+    return Math.max(looks + rest, light + rest, beside)
+  }
+
+  /** The cut is planned while the song is fetched: the longer of the two counts. */
+  #editLeft(run: Run, live: Live): number {
+    const { song, editing } = live
+    const pace = this.timings.pace()
+    const cut =
+      pace * this.timings.left('edit', this.#size(run), editing ? (Date.now() - editing) / pace : 0)
+    if (song?.to) return cut
+    if (!song && (editing || !this.#findsSong(run))) return cut
+    const left = this.timings.left('song', 0, song ? Date.now() - song.from : 0)
+    return live.waiting ? left : Math.max(cut, left)
+  }
+
+  #findsSong({ options, slots }: Run): boolean {
+    return options.autoMusic !== false && !slots.some((s) => s.soundtrack && !s.out)
   }
 
   #size(run: Run): number {
@@ -711,19 +817,28 @@ export class ReelMaker {
       enter('look', 'Looking at your clips')
       await this.#quiet(id, LOOKS, signal, cap)
       await this.#cutOuts(ctx, mine())
+      await this.#cuts(mine(), signal, cap)
       const run = mine()
       const slots = run.slots.filter((s) => !s.soundtrack)
       if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
       enter('edit', 'Editing')
       const began = Date.now()
-      const done = await this.#edit(ctx, run, (message) => enter('edit', message))
+      const done = await this.#edit(ctx, run, (message) => {
+        enter('edit', message)
+        const live = this.#live.get(id)
+        if (!live || live.waiting !== undefined) return
+        if (message === SONG_LABEL) live.waiting = Date.now()
+      })
       if (!done) {
         // The creator went on with it by hand: that is the reel now.
         const now = mine()
         delete now.jobId
         return this.#enter(now, 'cancelled')
       }
-      this.timings.record('edit', this.#size(run), Date.now() - began)
+      const { song, waiting } = this.#live.get(id) ?? {}
+      const alone = song?.to && waiting ? Math.max(0, song.to - waiting) : 0
+      this.timings.record('edit', this.#size(run), Date.now() - began - alone)
+      if (song?.to) this.timings.record('song', 0, song.to - song.from)
     }
     enter('finish', 'Finishing')
     this.#say(mine())
@@ -733,6 +848,40 @@ export class ReelMaker {
     delete run.jobId
     this.#enter(run, 'ready')
     this.#tellDone(run)
+  }
+
+  #videos(run: Run): Asset[] {
+    const { store } = this.#d
+    return run.slots.flatMap((s) => {
+      const a = s.assetId && !s.out ? store.getAsset(s.assetId) : undefined
+      return a?.kind === 'video' ? [a] : []
+    })
+  }
+
+  /** The cuts in a video, as soon as there is a light copy to look for them in. */
+  #scan(run: Run): void {
+    if (run.options.by === 'pro' || run.edited || run.state === 'cancelled') return
+    for (const a of this.#videos(run)) {
+      if (
+        a.proxy === 'pending' ||
+        a.proxy === 'processing' ||
+        a.scenes !== undefined ||
+        this.#scanned.has(a.id)
+      )
+        continue
+      this.#scanned.add(a.id)
+      this.#d
+        .queue()
+        .enqueue('scenes', { assetId: a.id, quick: true }, { assetId: a.id, priority: 12 })
+    }
+  }
+
+  /** Before the edit, which would otherwise look for them itself, in the large file. */
+  async #cuts(run: Run, signal: AbortSignal, cap: number): Promise<void> {
+    if (run.options.by === 'pro' || !this.#videos(run).some((a) => a.scenes === undefined)) return
+    await this.#quiet(run.projectId, new Set(['proxy']), signal, cap)
+    this.#scan(run)
+    await this.#quiet(run.projectId, new Set(['scenes']), signal, cap)
   }
 
   /** The clearest photos cut out before the edit, which can then use them. */
@@ -795,7 +944,7 @@ export class ReelMaker {
           },
         },
       }
-      const deps = this.#ports(h, request)
+      const deps = this.#ports(h, request, id)
       let result: AutoEditResult | undefined
       try {
         if (by === 'pro') await h.layOutReel(flow, o, deps)
@@ -860,13 +1009,38 @@ export class ReelMaker {
     }
   }
 
-  #ports(h: Headless, request: Request): AutoEditDeps {
+  /** The song library, with an eye on the clock, and a second try: catalogues can be slow to answer. */
+  #music(h: Headless, request: Request, id: string): MusicPort {
+    const music = h.musicOver(request)
+    const timed = async <T>(work: () => Promise<T>): Promise<T> => {
+      const live = this.#live.get(id)
+      if (live) live.song = { from: live.song?.from ?? Date.now() }
+      try {
+        return await work()
+      } finally {
+        if (live?.song) live.song.to = Date.now()
+      }
+    }
+    return {
+      suggest: (req, signal) =>
+        timed(async () => {
+          for (let i = 1; ; i++) {
+            const tracks = await music.suggest(req, signal)
+            if (tracks.length || i === SONG_TRIES) return tracks
+            await h.sleep(this.#d.waits?.song ?? SONG_AGAIN_MS, signal)
+          }
+        }),
+      import: (track, signal, length) => timed(() => music.import(track, signal, length)),
+    }
+  }
+
+  #ports(h: Headless, request: Request, id: string): AutoEditDeps {
     const { tools, paths, store } = this.#d
     return {
       sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
       papers: (assetIds, signal) =>
         request<Asset[]>('POST', '/api/papers', { body: { assetIds }, signal }),
-      music: h.musicOver(request),
+      music: this.#music(h, request, id),
       trends: h.trendsOver(request),
       soundBeats: (sound, signal) =>
         request('POST', '/api/trends/sounds/beats', { body: sound, signal }),

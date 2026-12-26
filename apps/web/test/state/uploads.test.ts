@@ -1,6 +1,7 @@
 import type { Asset } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client.ts'
+import type * as Api from '@/api/index.ts'
 import type { Uploader, UploadFileOptions } from '@/api/uploader.ts'
 import {
   MAX_CONCURRENT_FILES,
@@ -16,6 +17,16 @@ import {
   type UploadTask,
 } from '@/state/uploads.ts'
 import { makeAsset } from '../fixtures.ts'
+
+const host = vi.hoisted(() => ({ back: [] as (() => void)[] }))
+vi.mock(import('@/api/index.ts'), async (original) => {
+  const real: typeof Api = await original()
+  vi.spyOn(real.events, 'onReconnect').mockImplementation((cb) => {
+    host.back.push(() => cb(false))
+    return () => undefined
+  })
+  return real
+})
 
 /** Uploader double whose uploads finish when the test says so. */
 class ManualUploader {
@@ -112,6 +123,16 @@ describe('upload queue', () => {
     expect(tasks().map((t) => t.status)).toEqual(['uploading', 'error'])
     expect(up.calls).toHaveLength(3)
     expect(up.calls[2]?.file.name).toBe('net')
+  })
+
+  it('goes on by itself when the computer can be reached again', async () => {
+    enqueueUploads([file('net')])
+    up.calls[0]?.reject(new ApiError(0, 'network error during chunk upload'))
+    await tick()
+    expect(tasks()[0]?.status).toBe('error')
+    for (const back of host.back) back()
+    expect(tasks()[0]?.status).toBe('uploading')
+    expect(up.calls).toHaveLength(2)
   })
 
   it('cancels running and queued uploads', async () => {

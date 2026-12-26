@@ -74,11 +74,19 @@ const subscribe = async (): Promise<void> => {
   await api.pushOn({ endpoint, keys, origin: location.origin })
 }
 
+let last: Promise<unknown> = Promise.resolve()
+/** One after the other: off is not undone by a start of the app that is still at it. */
+const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+  const next = last.catch(() => undefined).then(work)
+  last = next
+  return next
+}
+
 /** From a tap: the browser asks, and the host is told where to send. False: refused. */
 export const turnPushOn = async (): Promise<boolean> => {
   try {
     if ((await Notification.requestPermission()) !== 'granted') return false
-    await subscribe()
+    await inTurn(subscribe)
     setWantsPush(true)
     return true
   } finally {
@@ -89,12 +97,15 @@ export const turnPushOn = async (): Promise<boolean> => {
 export const turnPushOff = async (): Promise<void> => {
   setWantsPush(false)
   changed()
-  const reg = await navigator.serviceWorker.getRegistration()
-  const sub = await reg?.pushManager.getSubscription()
-  await Promise.all([sub?.unsubscribe(), api.pushOff()])
+  await inTurn(async () => {
+    const reg = await navigator.serviceWorker.getRegistration()
+    const sub = await reg?.pushManager.getSubscription()
+    await Promise.all([sub?.unsubscribe(), api.pushOff()])
+  })
 }
 
 /** At a start of the app: browsers drop subscriptions without a word. */
-export const keepPush = async (): Promise<void> => {
-  if (pushState() === 'on') await subscribe()
-}
+export const keepPush = (): Promise<void> =>
+  inTurn(async () => {
+    if (pushState() === 'on') await subscribe()
+  })

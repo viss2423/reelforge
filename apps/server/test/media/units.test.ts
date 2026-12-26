@@ -378,27 +378,28 @@ describe('PeakAccumulator', () => {
 })
 
 describe('what a reel waits for', () => {
-  const info = (kind: MediaInfo['kind']) =>
-    ({ kind, duration: 1_000_000, width: 16, height: 9, audioStreamIndex: 0 }) as MediaInfo
+  const info = (kind: MediaInfo['kind'], duration: number) =>
+    ({ kind, duration, width: 16, height: 9, audioStreamIndex: 0 }) as MediaInfo
 
   it.each([
-    ['image', 0],
-    ['audio', 0],
-    ['video', 1],
-  ] as const)('%s: only the long work of videos gives way to other programs', async (kind, low) => {
+    ['image', 1_000_000, 0],
+    ['audio', 1_000_000, 0],
+    ['video', 1_000_000, 0],
+    // (No keyframe is found: all of it has to be read.)
+    ['video', 10_000_000, 1],
+  ] as const)('%s of %i us: only long work gives way to other programs', async (kind, us, low) => {
     const lowered = vi.spyOn(os, 'setPriority').mockImplementation(() => {})
     const { signal } = new AbortController()
     const none = path.join(os.tmpdir(), 'rf-no-such-folder', 'x')
     const files = { sprite: none, index: none, poster: none, output: none }
     // (Node stands in for ffmpeg: it starts, and refuses the arguments.)
     const ffmpeg = process.execPath
-    const o = { info: info(kind), input: none, signal, ...files }
+    const o = { info: info(kind, us), input: none, signal, ...files }
     const tools = { ffmpeg, ffprobe: ffmpeg, hwDecode: undefined } as never
     await expect(makeWaveform({ ...o, ffmpeg })).rejects.toThrow('exit')
-    expect(lowered).toHaveBeenCalledTimes(low)
-    lowered.mockClear()
+    expect(lowered).not.toHaveBeenCalled()
     await expect(makeThumbnails({ ...o, tools })).rejects.toThrow('exit')
-    expect(lowered.mock.calls.length > 0).toBe(low > 0)
+    expect(lowered).toHaveBeenCalledTimes(low)
     lowered.mockRestore()
   })
 })
