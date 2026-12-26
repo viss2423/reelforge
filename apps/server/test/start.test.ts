@@ -33,8 +33,8 @@ it.runIf(process.platform === 'win32')(
     const loaded = stdout.trim().split(/\r?\n/)
     expect(loaded[0]).toBe(`index.ts ${PRIORITY_BELOW_NORMAL}`)
     expect(loaded.slice(1)).not.toEqual([])
-    for (const line of loaded.slice(1))
-      expect(line.split(' ')[1], line).toBe(String(PRIORITY_ABOVE_NORMAL))
+    const late = loaded.slice(1).filter((line) => !line.endsWith(` ${PRIORITY_ABOVE_NORMAL}`))
+    expect(late).toEqual([])
   },
   60_000,
 )
