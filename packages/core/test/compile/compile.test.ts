@@ -703,6 +703,25 @@ describe('overlay tracks', () => {
     expect(filtersNamed(graph(), 'lutyuv')).toHaveLength(0)
   })
 
+  it('puts a photo of the main track on its backdrop, and no blurred copy behind it', () => {
+    const graph = (backdrop?: string): string =>
+      compile(
+        project(
+          [
+            main([
+              { type: 'image', assetId: 'img', duration: 2_000_000, fit: 'contain', backdrop },
+            ]),
+          ],
+          { settings: { backgroundBlur: true } },
+        ),
+      ).filterGraph
+    const [fill] = filtersNamed(graph('#ff0000'), 'lutyuv')
+    expect(fill!.options).toEqual({ y: '63', u: '102', v: '240' })
+    const blurs = (g: string): number => names(g).filter((n) => /blur/.test(n)).length
+    expect(blurs(graph('#ff0000'))).toBe(0)
+    expect(blurs(graph())).toBeGreaterThan(0)
+  })
+
   it('overlays a PiP with a frame-exact enable window and animated position', () => {
     const plan = compile(
       project([

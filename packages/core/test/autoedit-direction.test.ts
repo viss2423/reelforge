@@ -14,6 +14,7 @@ import {
   type Focus,
 } from '../src/index.ts'
 import { asset, project } from './helpers.ts'
+import { measureReel } from './reel/measure.ts'
 
 const SEC = 1_000_000
 const beats = Array.from({ length: 60 }, (_, i) => (i + 1) * 500_000)
@@ -61,7 +62,7 @@ const photos = (n: number) => Array.from({ length: n }, () => asset({ kind: 'ima
 
 describe('camera moves in a template', () => {
   it('never repeats a push and moves enough to be seen', () => {
-    const media = photos(6)
+    const media = photos(6).map((a) => ({ ...a, width: 1200, height: 1800 }))
     const focus = Object.fromEntries(media.map((a) => [a.id, box(0.45, 0.1)]))
     const { p, clips } = run(media, 'natural', { focus })
     const moves = varietyReport(p).moves
@@ -72,26 +73,13 @@ describe('camera moves in a template', () => {
     expect(Math.abs(zoom[1]! - zoom[0]!)).toBeGreaterThanOrEqual(0.06)
   })
 
-  it('travels along a subject the canvas cannot hold', () => {
+  it('shows all of a photo the canvas cannot hold, whatever it is of', () => {
     const media = photos(3)
-    const wide = box(0.2, 0.6)
-    const { clips } = run(media, 'natural', { focus: { [media[0]!.id]: wide } })
-    const { x, scale } = clips[0]!.transform
-    const w = coverSize(1920, 1080).w * scale.keyframes[0]!.value
-    // Share of the photo at the canvas edges, at the start and at the end of the shot.
-    const seen = x.keyframes.map((k) => [0.5 - k.value / w, 0.5 + (1080 - k.value) / w])
-    const left = Math.min(...seen.map((s) => s[0]!))
-    const right = Math.max(...seen.map((s) => s[1]!))
-    // Together they show clearly more of it than one crop could.
-    expect(right - left).toBeGreaterThan((1080 / w) * 1.5)
-    expect(left).toBeGreaterThanOrEqual(0)
-    // The shot ends at the end the focus is on.
-    const tail = { ...wide, x: 0.35 }
-    const other = run(media, 'natural', { focus: { [media[0]!.id]: tail } }).clips[0]!
-    const slid = other.transform.x.keyframes.map((k) => k.value)
-    expect(x.keyframes[1]!.value).toBeLessThan(x.keyframes[0]!.value)
-    expect(slid[1]!).toBeGreaterThan(slid[0]!)
-    expect(right).toBeLessThanOrEqual(1)
+    for (const x of [0.05, 0.2, 0.35]) {
+      const { p, assets } = run(media, 'natural', { focus: { [media[0]!.id]: box(x, 0.6) } })
+      for (const i of measureReel(p, assets).items)
+        expect(i.whole > 400_000 || i.covered > 0.9, `${x} ${i.assetId}`).toBe(true)
+    }
   })
 })
 

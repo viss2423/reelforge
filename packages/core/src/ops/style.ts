@@ -613,8 +613,9 @@ export function fitShotsTo(
   if (!n || target < min) return false
   const before = reelLength(p)
   const shrink = (goal: Us) => {
-    // Overlaps shrink with the shots, so the length is not linear in the factor.
-    for (let k = 0; k < 12 && reelLength(p) > goal; k++) {
+    // Overlaps shrink with the shots, so the length is not linear in the factor; and with most of
+    // them as short as they may be, the few long ones come down in small steps.
+    for (let k = 0; k < 40 && reelLength(p) > goal; k++) {
       const factor = goal / reelLength(p)
       editMain(p, () => {
         for (const c of mainClips(p)) {

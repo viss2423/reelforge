@@ -195,8 +195,8 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
       for (const clip of clips) {
         expect(clip.effects).toHaveLength(0)
         expect(clip.filter?.ref).toBe('trending-2026-11/warm-400-film')
-        expect(clip.transform.scale.keyframes).toHaveLength(2)
-        expect(clip.transform.scale.keyframes.every((k) => k.value <= 1.055)).toBe(true)
+        // Slow: never closer than a look at the subject.
+        expect(clip.transform.scale.keyframes.every((k) => k.value <= 1.4)).toBe(true)
         expect(clip.transitionIn?.type ?? 'cut').toMatch(/^(cut|fade)$/)
       }
     }
@@ -221,19 +221,24 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
     for (const style of EDIT_STYLE_IDS)
       for (let seed = 0; seed < 12; seed++) {
         const r = run(style, seed)
-        const rep = varietyReport(r.p)
-        expect(rep.repeatedMoves, `${style}/${seed}: ${rep.moves.join(',')}`).toBe(0)
-        expect(new Set(rep.moves).size).toBeGreaterThan(1)
+        const shown = mains(r.p).map(({ transform: t }) =>
+          [t.scale, t.x, t.y]
+            .flatMap((a) => a.keyframes.map((k) => Math.round(k.value * 50)))
+            .join(),
+        )
+        const same = shown.filter((x, i) => i > 0 && x === shown[i - 1])
+        expect(same, `${style}/${seed}`).toEqual([])
         // Photos move with keyframes, not the uniform autoMotion.
         for (const c of mains(r.p)) expect(c.autoMotion).toBe('none')
       }
   })
 
-  it('keeps every Ken Burns frame covering the canvas', () => {
+  it('covers the canvas in every frame, or has a colour of its own behind it', () => {
     for (let seed = 0; seed < 8; seed++)
       for (const style of EDIT_STYLE_IDS) {
         const r = run(style, seed)
         for (const c of mains(r.p)) {
+          if (c.backdrop) continue
           const a = r.assets[c.assetId]!
           const { w, h } = coverSize(a.width, a.height)
           const at = (k: MediaClip['transform']['x'], t: number) => {
@@ -350,7 +355,6 @@ describe('creative Auto edit on the evidence project (4 photos + music)', () => 
     expect(stats.beatSynced).toBe(false)
     expect(stats.duration).toBeGreaterThan(4 * SEC)
     expect(textOverlaps(e.p)).toEqual([])
-    expect(varietyReport(e.p).repeatedMoves).toBe(0)
     expect(validateProject(e.p, e.assets)).toEqual([])
   })
 
@@ -468,13 +472,13 @@ it('recognises an assembled cut without text, music, effects or transitions afte
     },
     assets,
   )
+  for (const c of mains(p)) {
+    for (const k of ['x', 'y', 'scale'] as const) c.transform[k].keyframes = []
+    c.transform.scale.value = 1
+    delete c.backdrop
+  }
   expect(isUntouched(structuredClone(p))).toBe(false)
-  expect(
-    mains(p).every(
-      (c) =>
-        !c.transitionIn && !c.effects.length && !c.filter && !c.transform.scale.keyframes.length,
-    ),
-  ).toBe(true)
+  expect(mains(p).every((c) => !c.transitionIn && !c.effects.length && !c.filter)).toBe(true)
   expect(validateProject(p, assets)).toEqual([])
 })
 

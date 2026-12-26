@@ -30,8 +30,9 @@ const ARRIVES: Us = 120_000
 /** What each kind of layer sounds like; those that belong to the picture itself have no sound. */
 type SoundKind = 'slide' | 'paper' | 'shutter'
 const KINDS: Readonly<Record<string, SoundKind>> = {
-  [RUNS.band]: 'slide',
-  [RUNS.wall]: 'shutter',
+  [RUNS.page]: 'slide',
+  [RUNS.roll]: 'slide',
+  [RUNS.detail]: 'slide',
   [RUNS.print]: 'paper',
   [RUNS.paper]: 'paper',
   'Band of the day': 'slide',
@@ -41,6 +42,8 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   'Four at once': 'shutter',
   'Contact sheet': 'shutter',
   Window: 'shutter',
+  'Step back': 'shutter',
+  'Colour print': 'paper',
   'Closer look': 'shutter',
   'Match cut': 'shutter',
   Repeat: 'shutter',

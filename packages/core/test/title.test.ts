@@ -23,7 +23,7 @@ describe('titleOf', () => {
   it('says what the pictures do in their order', () => {
     expect(title('order', 'beach', 'waves', 'child', 'boat', 'sunset')).toBe('beach until sunset')
     expect(title('order', 'forest', 'river', 'people', 'snow', 'snow')).toBe('forest, then snow')
-    expect(title('order', 'bride', 'bride', 'people', 'cake', 'table')).toBe('and then cake')
+    expect(title('order', 'bride', 'bride', 'people', 'table', 'cake')).toBe('and then cake')
     expect(title('order', 'table', 'pizza', 'salad', 'fruit', 'coffee')).toBe('coffee last')
   })
 
@@ -33,6 +33,10 @@ describe('titleOf', () => {
     expect(title('order', 'beach', 'waves', 'sunset', 'sunset', 'beach')).not.toBe(
       'beach until sunset',
     )
+    // A cake in the middle is not how it ends.
+    expect(
+      title('order', 'bride', 'bride', 'people', 'cake', 'table', 'people', 'hands'),
+    ).toBeUndefined()
     // Half is not most, and all of them goes without saying.
     expect(title('whole', 'dog', 'cat', 'dog', 'cat')).toBeUndefined()
     expect(title('whole', 'dog', 'dog', 'dog', 'dog')).toBeUndefined()

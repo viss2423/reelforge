@@ -7,7 +7,7 @@
 import { z } from 'zod'
 import type { AutoEditMoment } from '../ops/autoedit.ts'
 import type { Asset, Us } from '../schema.ts'
-import { PictureRead, READ_VERSION, readReel, type ReelRead } from './read.ts'
+import { PictureRead, READ_VERSION, readReel, withoutDoubles, type ReelRead } from './read.ts'
 
 /** Films read before this version are read again (`needsFilm`). */
 export const FILM_VERSION = 1
@@ -73,9 +73,10 @@ export interface ReelParts {
  * as many parts has the same names. Undefined where `readReel` has nothing to go by.
  */
 export function reelOfParts(
-  moments: readonly AutoEditMoment[],
+  given: readonly AutoEditMoment[],
   assets: Readonly<Record<string, Asset>>,
 ): ReelParts | undefined {
+  const moments = withoutDoubles(given, assets)
   const named: AutoEditMoment[] = []
   const shown: Record<string, Asset> = {}
   const real = new Map<string, string>()

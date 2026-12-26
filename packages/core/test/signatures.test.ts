@@ -17,6 +17,8 @@ import {
   READ_VERSION,
   textRect,
   addTrack,
+  overlapArea,
+  subjectsShown,
   validateProject,
   type Asset,
   type AutoEditPlan,
@@ -58,6 +60,10 @@ const photos = (n: number): Asset[] =>
       },
     })
   })
+
+/** The same of things: words may lie on them. */
+const things = (n: number): Asset[] =>
+  photos(n).map((a) => ({ ...a, read: { ...a.read!, subjects: ['cake'] } }))
 
 const make = (
   id: ConceptId,
@@ -114,8 +120,11 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
         images.map((a) => a.id).toSorted(),
       )
       expect(Math.abs(projectDuration(p) - 15 * SEC)).toBeLessThan(34_000)
+      // Close-ups of the picture beside it, one that shares the canvas with it, and one it lies on
+      // hide none of it.
+      const forms = layers(p).filter((c) => !/Detail|Page|Under/.test(c.name!))
       for (const e of shots) {
-        const over = layers(p)
+        const over = forms
           .filter((c) => c.start < e.end && c.start + c.duration > e.start)
           .map((c) => [Math.max(c.start, e.start), Math.min(c.start + c.duration, e.end)] as const)
         const covered = over.length
@@ -123,16 +132,14 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
           : 0
         expect(e.end - e.start - covered).toBeGreaterThan(400_000)
         // Never over a cut.
-        const within = layers(p).filter(
-          (c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000,
-        )
+        const within = forms.filter((c) => c.start < e.end - 40_000 && c.start >= e.start - 40_000)
         expect(within.filter((c) => c.start + c.duration > e.end + 40_000)).toEqual([])
       }
     },
   )
 
   it('runs through the whole reel when many pictures pass in a few seconds', () => {
-    const { p, assets, images } = make(id, 15, 5, { title: 'and then cake' })
+    const { p, assets, images } = make(id, 15, 5, { title: 'and then cake', images: things(15) })
     const shots = mainTrackLayout(p)
     expect(validateProject(p, assets)).toEqual([])
     expect(projectDuration(p)).toBe(5 * SEC)
@@ -149,27 +156,33 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
       expect(
         layers(p).filter((c) => c.start < e.end && c.start + c.duration > e.start).length,
       ).toBeLessThanOrEqual(18)
-    // The title is one text, up long enough to be read.
+    // The title is one text, up long enough to be read and no longer: there are five seconds.
     expect(texts(p).map((c) => c.text)).toEqual(['and then cake'])
-    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
+    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(0.95 * SEC)
+    expect(texts(p)[0]!.duration).toBeLessThanOrEqual(1.25 * SEC)
   })
 
   it('keeps the title of a quick reel off the heads in the pictures', () => {
-    const at = (y: number): number => {
+    for (const y of [0.05, 0.42]) {
       const images = photos(8).map((a) => ({
         ...a,
         width: 1080,
         height: 1920,
         read: { ...a.read!, subject: { x: 0.2, y, w: 0.6, h: 0.3 } },
       }))
-      const { p } = make(id, 8, 5, { title: 'and then cake', images })
-      return texts(p)[0]!.transform.y.value
-    }
-    // Somebody in the opening picture, high up and further down.
-    expect(at(0.05)).not.toBe(at(0.42))
-    for (const y of [0.05, 0.42]) {
-      expect(at(y)).toBeGreaterThan(300)
-      expect(at(y)).toBeLessThan(1500)
+      const { p, assets } = make(id, 8, 5, { title: 'and then cake', images })
+      const [title] = texts(p)
+      const at = title!.transform.y.value
+      expect(at).toBeGreaterThan(300)
+      expect(at).toBeLessThan(1500)
+      // How much of it lies on heads, there and at any other height.
+      const heads = subjectsShown(p, assets, 0, title!.duration)
+      const covers = (h: number): number => {
+        const box = textRect(title!.text, title!.style, title!.transform.x.value, h)
+        return heads.reduce((n, r) => n + overlapArea(box, r), 0)
+      }
+      const worst = Math.max(...[400, 600, 800, 960, 1100, 1300].map(covers))
+      expect(covers(at)).toBeLessThanOrEqual(worst * 0.75)
     }
   })
 
@@ -191,7 +204,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
   })
 
   it('sets the title once, inside the frame', () => {
-    const { p } = make(id, 9, 15, { title: 'and then cake' })
+    const { p } = make(id, 9, 15, { title: 'and then cake', images: things(9) })
     const said = texts(p)
       .filter((c) => c.start < SEC * 2)
       .toSorted((a, b) => a.start - b.start || a.transform.y.value - b.transform.y.value)
@@ -312,10 +325,10 @@ describe('What a form takes from the pictures', () => {
   })
 
   it('a date stays in one piece in pulse', () => {
-    const { p } = make('pulse', 9, 15, { title: '14 – 15 October' })
+    const { p } = make('pulse', 9, 15, { title: '14 – 15 October', images: things(9) })
     const said = texts(p).filter((c) => c.start < SEC)
     expect(said.map((c) => c.text)).toEqual(['14 – 15 October'])
-    const three = texts(make('pulse', 9, 15, { title: 'and then cake' }).p)
+    const three = texts(make('pulse', 9, 15, { title: 'and then cake', images: things(9) }).p)
     expect(three.filter((c) => c.start < SEC)).toHaveLength(3)
   })
 

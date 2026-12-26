@@ -922,6 +922,8 @@ function background(
   fill: string | undefined,
   frames: number,
   color: string,
+  /** The clip's own colour instead, as an overlay clip's would be drawn. */
+  backdrop?: string,
 ): string {
   const { g, W, H, fps } = env
   if (fill) {
@@ -939,6 +941,7 @@ function background(
   return g.source([
     filter('color', { c: ffColor(color), s: `${W}x${H}`, r: fps }),
     'format=yuv420p',
+    backdrop && filter('lutyuv', { ...yuvOf(backdrop) }),
     `trim=end_frame=${frames}`,
   ])
 }
@@ -1076,12 +1079,12 @@ export function renderMainClip(
       base,
       motion: m,
       effects: [],
-      wantFill: project.backgroundBlur && !env.subject,
+      wantFill: project.backgroundBlur && !clip.backdrop && !env.subject,
       keepAlpha: false,
     })
     const bg = env.subject
       ? transparent(env, win.frames)
-      : background(env, fill, win.frames, project.background)
+      : background(env, fill, win.frames, project.background, clip.backdrop)
     const T = localTime(headUs)
     label = g.add(
       [bg, sprite.label],

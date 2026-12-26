@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { Project } from '@reelforge/core'
 import { FLOW_MEDIA } from './env.ts'
 import { createProject, expect, isDesktop, test } from './fixtures.ts'
 
@@ -11,7 +12,7 @@ test.use({ serviceWorkers: 'block' })
 
 test('photos are sharp and true to colour in the preview', async ({ pairedPage: page }, info) => {
   test.skip(isDesktop(page), 'phones')
-  await createProject(page)
+  const project = await createProject(page)
   await page.getByRole('radio', { name: 'AI', exact: true }).click()
   await page.getByRole('button', { name: 'Add clips' }).last().click()
   const bytes = Buffer.concat([await readFile(FLOW_MEDIA.photo), Buffer.from(randomUUID())])
@@ -42,7 +43,24 @@ test('photos are sharp and true to colour in the preview', async ({ pairedPage: 
     )
   const preview = page.getByTestId('preview-canvas')
   const look = async () => measure(await preview.screenshot(), 'image/png')
-  await expect.poll(async () => (await look()).lines, { timeout: 30_000 }).toBeGreaterThan(100)
+  const lines = async () => (await look()).lines
+  // Added, all of it is there, and its lines are little more than two pixels of the phone apart.
+  const saved = async () =>
+    Project.parse(await (await page.request.get(`/api/projects/${project}`)).json())
+  const photo = (p: Project) => p.tracks.find((t) => t.kind === 'main')?.clips[0]
+  await expect
+    .poll(async () => photo(await saved()), { timeout: 30_000 })
+    .toMatchObject({ type: 'image', fit: 'contain' })
+  await expect.poll(lines, { timeout: 30_000 }).toBeGreaterThan(85)
+  // On all of the canvas they are further apart, and as clear as they can be.
+  const p = await saved()
+  Object.assign(photo(p)!, { fit: 'cover' })
+  const put = await page.request.put(`/api/projects/${project}`, {
+    data: { project: p, expectedRevision: p.revision, deviceId: 'e2e' },
+  })
+  expect(put.ok(), await put.text()).toBe(true)
+  await page.reload()
+  await expect.poll(lines, { timeout: 30_000 }).toBeGreaterThan(125)
   const { tone } = await look()
   // Display P3 (208, 128, 96) as every other screen shows it; without the profile: 208.
   for (const [i, want] of [221, 123, 89].entries())
