@@ -7,9 +7,9 @@
  * "Instagram Reels" named among the uses. Only his own recordings: the site has 23 more, marked
  * "reimagined", whose singing and arrangement are generated, and those are never offered.
  *
- * On request only: the same recordings are sold on streaming services, and he writes that those
- * "sit inside Content ID". The licence allows the use, but a platform may ask about it, so the
- * app does not choose them for anybody by itself.
+ * Found by searching, never chosen by the app: the same recordings are sold on streaming services,
+ * and he writes that those "sit inside Content ID". The licence allows the use, but a platform may
+ * ask about it by itself, so the list says so (`mayClaim`) before one is taken.
  */
 import { creditLine, licenceFromCode } from '../licence.ts'
 import type { MusicSource, SourceQuery, SourceTrack } from '../types.ts'
@@ -87,6 +87,9 @@ const HINDI: readonly SourceTrack[] = SONGS.map(([page, title, year, s, words]) 
 })
 
 export const HANDPICKED: readonly SourceTrack[] = [...BHANGRA, ...HINDI]
+
+const ids = new Set(HANDPICKED.map((t) => t.id))
+export const mayClaim = (id: string): boolean => ids.has(id)
 
 export class HandpickedSource implements MusicSource {
   readonly id = 'handpicked'

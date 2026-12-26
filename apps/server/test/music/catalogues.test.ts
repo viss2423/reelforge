@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MusicService } from '../../src/music/index.ts'
 import { RateGate } from '../../src/music/net.ts'
 import { ArchiveSource, chooseReleases, mapRelease } from '../../src/music/sources/archive.ts'
 import { mapAudius } from '../../src/music/sources/audius.ts'
@@ -12,8 +13,8 @@ import { mapOpenAudio, OpenAudioSource } from '../../src/music/sources/openaudio
 import { cleanTitle, creditsAnother, stylesIn, unfit } from '../../src/music/sources/screen.ts'
 import { ScottBuckleySource } from '../../src/music/sources/scottbuckley.ts'
 import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
-import { tokens } from '../../src/music/types.ts'
-import { scriptedFetch, sourceTrack } from './helpers.ts'
+import { tokens, type MusicSource } from '../../src/music/types.ts'
+import { FakeSource, scriptedFetch, sourceTrack } from './helpers.ts'
 
 const gate = () => new RateGate(0)
 const address = (input: string | URL | Request): string =>
@@ -436,6 +437,20 @@ describe('songs from artists’ own sites', () => {
     const [first] = await new HandpickedSource().search({ terms: 'bhangra', tags: ['bhangra'], limit: 3 }) // prettier-ignore
     expect(first).toMatchObject({ title: 'Reaggeton Bhangra', source: 'openverse' })
     expect(first!.id).toMatch(/^openverse:[0-9a-f-]{36}$/)
+  })
+
+  it('says that a post may be claimed, and never chooses such a song by itself', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'rf-claim-'))
+    const own = sourceTrack({ id: 'fake:1', title: 'Hindi beat', tags: ['hindi', 'romantic'] })
+    const service = (sources: MusicSource[]) =>
+      new MusicService({ dir, ffmpeg: 'unused', sources, fetch: scriptedFetch({}).fetch })
+    const both = service([new HandpickedSource(), new FakeSource('fake', [own])])
+    const found = await both.search({ q: 'hindi', limit: 20 })
+    expect(found.tracks.filter((t) => t.mayClaim)).toHaveLength(HANDPICKED.length)
+    expect(found.tracks.find((t) => t.id === own.id)!.mayClaim).toBeUndefined()
+    const ask = { vibe: 'hindi romantic', duration: 15_000_000, limit: 10, analyze: 0 }
+    expect((await both.suggest(ask)).tracks.map((t) => t.id)).toEqual([own.id])
+    expect((await service([new HandpickedSource()]).suggest(ask)).tracks).toEqual([])
   })
 
   it('never has the generated versions of the same songs, and is not fetched ahead', () => {

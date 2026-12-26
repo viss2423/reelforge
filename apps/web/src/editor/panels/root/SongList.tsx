@@ -106,6 +106,9 @@ export function SongRow({
         <p className="truncate text-xs text-muted tabular-nums" aria-live="polite">
           {about}
         </p>
+        {track.mayClaim && (
+          <p className="text-xs text-muted">May get an automatic copyright claim on Instagram</p>
+        )}
       </div>
       <Button
         size="sm"

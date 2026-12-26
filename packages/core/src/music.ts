@@ -43,6 +43,11 @@ export const LibraryTrack = z.object({
   /** Credit line to add to the post caption (when the licence requires attribution). */
   attribution: z.string().optional(),
   pageUrl: z.string().optional(),
+  /**
+   * The artist also sells it through services that report posts with it by themselves. Free to
+   * use all the same; said before it is taken, and never chosen by the app.
+   */
+  mayClaim: z.boolean().optional(),
   duration: Us,
   bpm: z.number().optional(),
   key: z.string().optional(),
