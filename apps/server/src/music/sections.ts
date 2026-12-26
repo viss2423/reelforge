@@ -214,6 +214,8 @@ export const findBuild = (
     length: number
     /** Bar starts (µs). */
     bars: readonly number[]
+    /** Phrase starts (µs, some of the bars). */
+    phrases?: readonly number[]
     low?: Float32Array | undefined
     rate?: number
   },
@@ -230,6 +232,8 @@ export const findBuild = (
   const full = sums(energyCurve(env, opts.low, rate))
   const power = sums(Float64Array.from(env, (db) => 10 ** (db / 10)))
   const near = 2 * rate
+  const phrases = new Set(opts.phrases)
+  const tick = Math.max(1, Math.round(rate / 5))
   const bars = opts.bars.map((t) => {
     const f = Math.round((t / 1_000_000) * rate)
     const inside = f >= near && f + near <= n
@@ -238,6 +242,8 @@ export const findBuild = (
       f,
       up: inside ? full(f, f + near) - full(f - near, f) : 0,
       db: inside ? decibel(power(f, f + near), power(f - near, f)) : 0,
+      /** How much louder its first moment is than the one before (dB). */
+      attack: f >= tick && f + tick <= n ? decibel(power(f, f + tick), power(f - tick, f)) : 0,
     }
   })
   // In a very short reel the wider place is on top of its opening or its end.
@@ -258,7 +264,15 @@ export const findBuild = (
       // Something has to play before it, and what comes after is more than that all the way.
       if (quieter < OPENING_DB[0] || quieter > OPENING_DB[1] || after - before < 0.8 * RISE)
         continue
-      const score = rise.up + 0.5 * after + 0.3 * (after - before)
+      const score =
+        rise.up +
+        0.5 * after +
+        0.3 * (after - before) +
+        // Heard as a start, and not as the middle of something.
+        (phrases.has(start.t) ? 0.15 : 0) +
+        (phrases.has(rise.t) ? 0.1 : 0) +
+        (within.indexOf(rise) % 2 ? 0.05 : 0) +
+        0.04 * Math.min(4, Math.max(-4, start.attack))
       if (score > (best?.score ?? 0) + 1e-6)
         best = { start: start.t, end: start.t + opts.length, rise: rise.t, score }
     }

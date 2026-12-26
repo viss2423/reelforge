@@ -182,6 +182,18 @@ describe('findBuild', () => {
     expect(at).toBeLessThanOrEqual(0.6)
   })
 
+  it('starts where the music starts something: with a phrase, not on a weak first beat', () => {
+    const at = (opts: { phrases?: number[]; env?: Float32Array }) =>
+      findBuild(opts.env ?? flat(...verse), { length: s(10), bars, phrases: opts.phrases ?? [] })!
+        .start
+    expect(at({ phrases: [s(18)] })).toBe(s(18))
+    expect(at({ phrases: [s(20)] })).toBe(s(20))
+    // The first beat at 20 s is swallowed: the bar before it is the better start.
+    const env = flat(...verse)
+    env.fill(-28, 200, 202)
+    expect(at({ env })).toBe(s(18))
+  })
+
   it('finds nothing where nothing clear happens', () => {
     const none = (...blocks: [number, number][]) =>
       expect(findBuild(flat(...blocks), { length: s(10), bars })).toBeUndefined()

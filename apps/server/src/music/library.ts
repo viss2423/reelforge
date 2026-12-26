@@ -991,10 +991,12 @@ export class MusicLibrary {
     const candidates = a.downbeats.length >= 4 ? a.downbeats : a.beats
     const env = Float32Array.from(a.envelope)
     const low = a.low ? Float32Array.from(a.low) : undefined
-    const opens =
-      build && a.downbeats.length >= 4 && findBuild(env, { length, bars: a.downbeats, low })
-    if (opens) return opens
     const phrases = phraseStarts(env, a.beats, a.downbeats, low)
+    const opens =
+      build &&
+      a.downbeats.length >= 4 &&
+      findBuild(env, { length, bars: a.downbeats, phrases, low })
+    if (opens) return opens
     return findBestSection(env, { length, candidates, phrases, low })
   }
 

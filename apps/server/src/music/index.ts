@@ -35,7 +35,14 @@ import { MusicLibrary, type TrackAnalysis } from './library.ts'
 import type { Section } from './sections.ts'
 import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
 import { type FetchLike, RateGate } from './net.ts'
-import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
+import {
+  dedupeTracks,
+  rankTracks,
+  spreadArtists,
+  newness,
+  styleFit,
+  type RankQuery,
+} from './rank.ts'
 import { holds, line, type Shelf, FIRST_SONGS, SHELVES, wants } from './shelves.ts'
 import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
@@ -167,8 +174,11 @@ interface StockLog {
   songs?: number
 }
 
-/** What a clear rise in the music counts for a quick reel, against how well a song fits (0..1). */
-const BUILDS = 0.06
+/**
+ * How far behind the best a song may be for its rise to decide. What lies between them is newness
+ * and how much it is played: it has to go with the pictures at least as well.
+ */
+const BUILDS = 0.15
 
 const part = (s: Section) => ({
   start: s.start,
@@ -384,7 +394,7 @@ export class MusicService {
         }
         const tracks = await Promise.all(
           (r.build
-            ? await this.#building(rankTracks(ready, rq), r.duration)
+            ? await this.#building(rq, rankTracks(ready, rq), r.duration)
             : rankTracks(ready, rq)
           )
             // When all were heard lately, the one longest ago (`avoid` is newest first).
@@ -749,12 +759,27 @@ export class MusicService {
     return a && part(MusicLibrary.section(a, length, build))
   }
 
-  /** Of songs that fit equally well, first those that open up in the middle of the reel. */
-  async #building(ranked: RankedTrack[], length: number): Promise<RankedTrack[]> {
-    const near = ranked.filter((t) => t.score >= ranked[0]!.score - BUILDS).slice(0, 24)
-    const opens = await Promise.all(near.map((t) => this.#section(t.id, length, true)))
+  /**
+   * Of songs that fit about equally well, first those that open up in the middle of the reel: never
+   * one that goes less well with the pictures.
+   */
+  async #building(q: RankQuery, ranked: RankedTrack[], length: number): Promise<RankedTrack[]> {
+    const [best] = ranked
+    if (!best) return ranked
+    const now = this.#now()
+    const opens = await Promise.all(
+      ranked
+        .filter(
+          (t) =>
+            t.score >= best.score - BUILDS &&
+            styleFit(t, q) >= styleFit(best, q) &&
+            (newness(t.releasedAt, now) > 0 || !newness(best.releasedAt, now)),
+        )
+        .slice(0, 16)
+        .map(async (t) => ((await this.#section(t.id, length, true))?.rise ? t.id : '')),
+    )
     return ranked
-      .map((t, i) => (opens[i]?.rise === undefined ? t : { ...t, score: t.score + BUILDS }))
+      .map((t) => (opens.includes(t.id) ? { ...t, score: t.score + BUILDS } : t))
       .toSorted((a, b) => b.score - a.score)
   }
 
