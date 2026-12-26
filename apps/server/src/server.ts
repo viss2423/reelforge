@@ -267,8 +267,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
         paths,
         store,
         ffmpeg: tools.ffmpeg,
-        onMade: (asset) =>
-          queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id, priority: 60 }),
+        onMade: (asset) => bus.emit({ type: 'asset', asset }),
       }).catch((err: unknown) => log.warn({ err }, 'sheets of paper unavailable'))
     const backfill = backfillSubjects(
       store.listAssets(),
