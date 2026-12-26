@@ -4,9 +4,11 @@
  *
  * Store → engine: project/assets changes → `setProject` (the engine diffs internally);
  * `playing` → play/pause; playhead moves made by the USER → `seek`.
+ * The computer is back after a lost connection → `retryLost`.
  * Engine → store: `time` → playhead with source 'engine' (so it isn't echoed back as a
  * seek); play/pause/ended → `playing`.
  */
+import { events } from '@/api/index.ts'
 import type { PreviewEngine } from '@/preview/index.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { timelineEnd } from '@/state/selectors.ts'
@@ -60,6 +62,7 @@ export const bindPreviewEngine = (
   onPrimeSound(() => engine.primeSound?.())
 
   const offs = [
+    events.onReconnect(() => engine.retryLost?.()),
     engine.on('time', (t) => {
       opts.onWaiting?.(false)
       store.getState().setPlayhead(t, 'engine')

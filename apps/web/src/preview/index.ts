@@ -109,6 +109,8 @@ export interface PreviewEngine {
   setSoundPreview?(audio: ArrayBuffer | undefined): Promise<void>
   /** Call in the tap when the sound it asks for comes later: iPhones open audio only there. */
   primeSound?(): void
+  /** Asks again for pictures and sounds a lost connection kept away. */
+  retryLost?(): void
   /** Live counters for overlays and e2e tests. */
   readonly stats?: Readonly<PreviewStats>
 }

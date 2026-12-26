@@ -1,5 +1,6 @@
 import { sec, type Us } from '@reelforge/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { events } from '@/api/index.ts'
 import { bindPreviewEngine, startFallbackClock } from '@/editor/viewer/bindEngine.ts'
 import { setPreviewOverride } from '@/editor/viewer/previewOverride.ts'
 import type { PreviewEngine, PreviewEvent } from '@/preview/index.ts'
@@ -27,6 +28,7 @@ const fakeEngine = () => {
       return () => set.delete(cb)
     }),
     setQuality: vi.fn<PreviewEngine['setQuality']>(),
+    retryLost: vi.fn<() => void>(),
     snapshot: vi.fn<PreviewEngine['snapshot']>(),
     destroy: vi.fn<PreviewEngine['destroy']>(),
     emit(ev: PreviewEvent, t: Us) {
@@ -63,6 +65,16 @@ describe('bindPreviewEngine', () => {
     setPreviewOverride(preview)
     expect(e.setProject).not.toHaveBeenCalled()
     setPreviewOverride(null)
+  })
+
+  it('asks again for what did not get here once the computer is back', () => {
+    const e = fakeEngine()
+    const back = vi.spyOn(events, 'onReconnect')
+    const unbind = bindPreviewEngine(e, store)
+    expect(e.retryLost).not.toHaveBeenCalled()
+    back.mock.calls[0]![0](false)
+    expect(e.retryLost).toHaveBeenCalledOnce()
+    unbind()
   })
 
   it('pushes the initial project, playhead and play state', () => {

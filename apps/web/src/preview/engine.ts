@@ -720,16 +720,27 @@ class Engine implements PreviewEngine {
     this.#soundWaited = 0
     this.#soundSeen = undefined
     this.#audio?.retryLost()
-    if (this.#pictureUnavailable) {
-      for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
-      this.#pool.retryFailed()
-    }
+    if (this.#pictureUnavailable) this.#retryPictures()
     if (this.#time >= this.duration) this.#time = 0
     this.#playing = true
     this.#startWhenReady()
     this.#emit('play')
     if (this.#lost) this.#buffer()
     this.#invalidate()
+  }
+
+  /** The computer can be reached again: ask for what did not get here meanwhile. */
+  retryLost(): void {
+    this.#audio?.retryLost()
+    for (const id of this.#posters.keys())
+      this.#images.retryFailed(this.#opts.posterUrl?.(id) ?? '')
+    this.#retryPictures()
+    this.#invalidate()
+  }
+
+  #retryPictures(): void {
+    for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
+    this.#pool.retryFailed()
   }
 
   pause(): void {

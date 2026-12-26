@@ -23,6 +23,7 @@ const fake = vi.hoisted(() => ({
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
   lag: 0,
+  broken: false,
   sound: undefined as { urlOf(id: string): string | undefined } | undefined,
 }))
 vi.mock('./gl/compositor.ts', async (orig) => ({
@@ -80,7 +81,11 @@ class Source {
   kind = 'element'
   constructor(readonly url: string) {}
   want() {}
+  get error() {
+    return fake.broken ? new Error('no connection') : undefined
+  }
   frame(t: number) {
+    if (fake.broken) return null
     const lag = this.url === 'b' ? fake.lag : 0
     return { image: this.url, exact: lag === 0, timestamp: t + lag, version: 0 }
   }
@@ -134,6 +139,7 @@ function harness() {
 }
 afterEach(() => {
   fake.lag = 0
+  fake.broken = false
   fake.starting = undefined
   fake.lost = false
   fake.anchor = undefined
@@ -189,6 +195,27 @@ it('shows a fresh video poster but waits for moving pictures before starting mus
     frame()
     expect(fake.play).toHaveBeenCalledOnce()
     expect(engine.stats?.waiting).toBe(false)
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('shows a picture that was lost with the connection once the computer is back', () => {
+  const { engine, frame } = harness()
+  try {
+    fake.broken = true
+    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+    frame()
+    frame()
+    expect(engine.pictureUnavailable).toBe(true)
+    fake.broken = false
+    engine.resize()
+    frame()
+    expect(engine.pictureUnavailable).toBe(true)
+    engine.retryLost!()
+    frame()
+    expect(engine.pictureUnavailable).toBe(false)
+    expect(fake.retried).toHaveBeenCalledOnce()
   } finally {
     engine.destroy()
   }
