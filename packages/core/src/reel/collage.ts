@@ -297,7 +297,8 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     return cut.length < 2
   }
   /** Those shown before this one, newest first. */
-  const before = (s: Shot): Shot[] => photos.filter((x) => x.e.index < s.e.index).toReversed()
+  const before = (s: Shot): Shot[] =>
+    st.once(photos.filter((x) => x.e.index < s.e.index && x.moment !== s.moment).toReversed())
 
   const crowd = held === undefined ? undefined : shots[held + 1]
   /** While the title is up nobody looks over the top, where it is. */
@@ -356,7 +357,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       wholeCanvas(s, go - start)
     } else if (s === last) {
       // Everything on one page, and then this one has all of the canvas.
-      const all = photos.slice(-MOST)
+      const all = st.once(photos, [s]).slice(-MOST)
       const go = st.frame(
         Math.min(
           st.run.beats.find((b) => b >= start + 0.5 * long) ?? end,

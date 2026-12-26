@@ -220,6 +220,28 @@ describe('The idea of an edit', () => {
     const ids = concept.shots.map((s) => s.assetId)
     expect(Math.abs(ids.indexOf('p0') - ids.indexOf('p3'))).toBeGreaterThan(1)
   })
+
+  it('shows all of 27 photos with six added twice, two of a kind far apart in a quick reel', () => {
+    const moment = (i: number): number => (i > 20 ? i - 18 : i)
+    const media = photos(
+      Array.from({ length: 27 }, (_, i) => ({
+        ...day[moment(i) % 8],
+        ...wedding[moment(i) % 8],
+        print: print(moment(i) + 1),
+      })),
+    )
+    for (const seconds of [5, 10])
+      for (const { id, shots } of makeConcepts(readReel(media)!, {
+        target: seconds * SEC,
+        style: 'natural',
+        seed: 1,
+      })) {
+        const all = shots.map((s) => Number(s.assetId.slice(1)))
+        expect(new Set(all).size).toBe(27)
+        for (const [i, n] of all.map(moment).entries())
+          expect(all.slice(i + 1, i + 4).map(moment), `${id} in ${seconds} s`).not.toContain(n)
+      }
+  })
 })
 
 describe('An idea on the timeline', () => {

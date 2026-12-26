@@ -68,7 +68,7 @@ import {
 } from './layers.ts'
 import { collage } from './collage.ts'
 import { readAt } from './film.ts'
-import { hueOf, type PictureRead } from './read.ts'
+import { hueOf, sameMoment, type PictureRead } from './read.ts'
 
 /** What an edit wants from its idea's form. */
 export interface Signature {
@@ -116,6 +116,8 @@ export interface Shot {
   moving: boolean
   /** Shown in a way the geometry here does not cover: no form goes on it. */
   fixed: boolean
+  /** Takes of one moment, and a photo that was added twice, have the same number. */
+  moment: number
 }
 
 export const FULL: Rect = { x: 0, y: 0, w: W, h: H }
@@ -300,15 +302,37 @@ export class Stage {
           ...(subject ? { subject } : {}),
           moving,
           fixed: moving && !isPlainVideo(c),
+          moment: 0,
         },
       ]
     })
+    for (const [i, s] of this.shots.entries()) {
+      const twin = this.shots.slice(0, i).find((x) => sameMoment(x.read, s.read))
+      s.moment = twin ? twin.moment : i
+    }
   }
 
   /** What a form over these shots can be made of: the photos, and the one video among them. */
   with(...on: readonly Shot[]): Shot[] {
     if (on.filter((s) => s.moving).length > 1) return []
-    return this.shots.filter((s) => !s.moving || (on.includes(s) && !s.fixed))
+    return this.once(
+      this.shots.filter((s) => !s.moving || (on.includes(s) && !s.fixed)),
+      on,
+    )
+  }
+
+  /**
+   * One of each moment, for what is seen together: twice on one page it looks like one picture
+   * shown again. Those in `first` before the others.
+   */
+  once(shots: readonly Shot[], first: readonly Shot[] = []): Shot[] {
+    const seen = new Set(first.map((s) => s.moment))
+    return shots.filter((s) => {
+      if (first.includes(s)) return true
+      if (seen.has(s.moment)) return false
+      seen.add(s.moment)
+      return true
+    })
   }
 
   frame(t: Us): Us {
@@ -1380,7 +1404,7 @@ const wall = (st: Stage): void => {
       // By itself first, then all of them.
       const from = st.frame(s.e.start + Math.max(ALONE, s.clip.duration * 0.4))
       if (s.e.end - from < SEEN) continue
-      const all = photos.slice(-MOSAIC_MOST)
+      const all = st.once(photos, [s]).slice(-MOSAIC_MOST)
       const cells = mosaic(all.length, over(FULL))
       st.lay(
         all.map((x, i) => adrift(put(x, s, cells[i]!, from), from, { x: 1, y: 0 })),
@@ -1388,7 +1412,9 @@ const wall = (st: Stage): void => {
       )
       continue
     }
-    const before = photos.slice(Math.max(0, n + 1 - MOSAIC_MOST), n)
+    const prev = photos[n - 1]!
+    const others = st.once(photos.slice(0, n), [prev]).filter((x) => x.moment !== s.moment)
+    const before = (others.length ? others : [prev]).slice(1 - MOSAIC_MOST)
     const high = before.length < 4 ? 640 : 860
     const cells = mosaic(before.length, over({ x: 0, y: 0, w: W, h: high }))
     const at = over({ x: 0, y: high - 1, w: W, h: H - high + 2 })
@@ -1397,7 +1423,6 @@ const wall = (st: Stage): void => {
     const to = n % 2 ? 1 : -1
     land(c, s, { ...there, y: there.y + at.h }, { x: to, y: 0 })
     // Under the one that comes in, the one before it stays until it is covered.
-    const prev = before.at(-1)!
     const under = adrift(put(prev, s, at), prev.e.start + landing(prev), { x: -to, y: 0 })
     // The wall as one: its pictures stay joined.
     const up = before.map((x, i) => adrift(put(x, s, cells[i]!), s.e.start, { x: -to, y: 0 }))

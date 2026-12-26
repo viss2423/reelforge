@@ -228,21 +228,51 @@ const chained = (pictures: readonly ReelPicture[], after?: ReelPicture): ReelPic
   return out
 }
 
-/** Two takes of one moment are kept apart where another picture can go between them. */
-const spread = (shots: ConceptShot[], reel: ReelRead): ConceptShot[] => {
+/** So many pictures of a quick reel are on the canvas at once (signatures.ts: bands, prints). */
+const AT_ONCE = 4
+
+/**
+ * Two takes of one moment, or a picture that was added twice, are kept apart: next to each other
+ * they look like one picture shown again. In a quick reel, where several are seen together, by
+ * more than one other picture. The opening, the peak and the end stay what they are.
+ */
+const spread = (shots: readonly ConceptShot[], reel: ReelRead, target: Us): ConceptShot[] => {
   const group = new Map(reel.pictures.map((p) => [p.assetId, p.group]))
-  const same = (i: number, j: number): boolean =>
-    !!shots[i] && !!shots[j] && group.get(shots[i].assetId) === group.get(shots[j].assetId)
-  for (let i = 1; i < shots.length; i++) {
-    if (!same(i - 1, i)) continue
-    const j = shots.findIndex((_, k) => k > i && k < shots.length - 1 && !same(i - 1, k))
-    if (j < 0) continue
-    // Only the pictures change places: the rhythm stays.
-    const [a, b] = [shots[i]!, shots[j]!]
-    shots[i] = { ...a, assetId: b.assetId }
-    shots[j] = { ...b, assetId: a.assetId }
+  const out = [...shots]
+  const reach = target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
+  const of = (i: number): number | undefined => group.get(out[i]!.assetId)
+  /** How close the picture of `a` would be to others of its moment, standing at `i`. */
+  const near = (a: number, i: number): number => {
+    let n = 0
+    for (let k = Math.max(0, i - reach); k <= Math.min(out.length - 1, i + reach); k++)
+      if (k !== i && k !== a && of(k) === of(a)) n += reach + 1 - Math.abs(k - i)
+    return n
   }
-  return shots
+  const peaks = out.filter((s) => s.part === 'peak').length
+  const free = (i: number): boolean =>
+    i > 0 && i < out.length - 1 && (peaks > 1 || out[i]!.part !== 'peak')
+  for (let moved = true, turn = 0; moved && turn < 5; turn++) {
+    moved = false
+    for (let i = 0; i < out.length; i++) {
+      if (!free(i) || !near(i, i)) continue
+      let best = 0
+      let to = i
+      // The nearest place that helps the most: the order says something in some ideas.
+      for (let d = 1; d < out.length; d++)
+        for (const j of [i + d, i - d]) {
+          if (!free(j) || of(j) === of(i)) continue
+          const gain = near(i, i) + near(j, j) - near(i, j) - near(j, i)
+          if (gain > best) [best, to] = [gain, j]
+        }
+      if (to === i) continue
+      // Only the pictures change places: the rhythm stays.
+      const [a, b] = [out[i]!, out[to]!]
+      out[i] = { ...a, assetId: b.assetId }
+      out[to] = { ...b, assetId: a.assetId }
+      moved = true
+    }
+  }
+  return out
 }
 
 interface Idea {
@@ -796,12 +826,8 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const shots = strongEnds(
-      spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel),
-      reel,
-      id,
-      o.seed ?? 0,
-    )
+    const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0)
+    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target)
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
@@ -1121,12 +1147,13 @@ export function applyConcept(
 ): AutoEditPlan | undefined {
   const creative = plan.creative
   const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
-  const given = anotherTake(first, reel, take)
+  const target = creative?.target ?? 30 * SEC
+  const another = anotherTake(first, reel, take)
+  const given = { ...another, shots: spread(another.shots, reel, target) }
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
-  const target = creative.target ?? 30 * SEC
   const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
   const turns = formed
     ? turnsOf(given, reel)

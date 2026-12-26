@@ -243,8 +243,10 @@ export function holdLayers(was: Project): (p: Project) => void {
         if (e.from === was.from && e.to === was.to && e.seen === was.seen) continue
         const to = h.over ? e.to : e.seen
         const at = h.by === 'end' ? to - h.duration : e.from + h.start - was.from
-        // Edges inside a shot are on whole frames, as in holdToCuts.
-        const start = h.by === 'whole' ? e.from : wholeFrame(at, p.settings.fps)
+        // Edges inside a shot are on whole frames, as in holdToCuts; one that begins with its shot
+        // begins with it to the microsecond, or it would lie over the end of the page before.
+        const first = h.by !== 'end' && near(h.start, was.from)
+        const start = first ? e.from : wholeFrame(at, p.settings.fps)
         const duration = h.by === 'whole' ? to - start : Math.min(h.duration, to - start)
         if (duration < 60_000 || start < e.from - 20_000) gone.add(c.id)
         else moves.set(c.id, { start, duration })
