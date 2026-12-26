@@ -196,7 +196,7 @@ describe('music for Auto Edit', () => {
     // The style of today's hit says nothing about these pictures.
     expect(suggest.mock.calls[0]![0]).not.toHaveProperty('sound')
 
-    for (const own of [{ song }, { mood: 'energetic' }]) {
+    for (const own of [{ song: { ...song, use: 'similar' as const } }, { mood: 'energetic' }]) {
       suggest.mockClear()
       await suggestMusic({ suggest }, { ...options, wish, trends, ...own }, signal)
       expect(suggest.mock.calls[0]![0]).not.toHaveProperty('styles')
