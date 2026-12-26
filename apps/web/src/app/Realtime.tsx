@@ -8,6 +8,7 @@ import {
   patchAssets,
   qk,
   refetchAfterReconnect,
+  refetchOnWake,
   upsertById,
 } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
@@ -40,6 +41,7 @@ export function Realtime() {
     const offOpen = onOpenFromNotification((path) => void navigate(path))
     if (wantsPush()) void import('./push.ts').then((m) => m.keepPush()).catch(() => undefined)
     const offReconnect = events.onReconnect((silent) => refetchAfterReconnect(qc, silent))
+    const offWake = events.onWake(() => refetchOnWake(qc))
     const offUploaded = onAssetUploaded((asset) => {
       patchAssets(qc, (l) =>
         upsertById(
@@ -56,6 +58,7 @@ export function Realtime() {
       offAsk()
       offOpen()
       offReconnect()
+      offWake()
       offUploaded()
       events.stop()
     }

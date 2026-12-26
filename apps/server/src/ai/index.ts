@@ -22,7 +22,7 @@
  * processes are killed, workers terminated) and cleans up its temp files. Benchmarks and
  * backend choices are documented in README.md next to this file.
  */
-import type { JobDefinition } from '../contracts.ts'
+import type { DataPaths, JobDefinition } from '../contracts.ts'
 import { beatsJob } from './beats/index.ts'
 import { denoiseJob } from './denoise/index.ts'
 import { filmJob } from './film/index.ts'
@@ -32,6 +32,8 @@ import { scenesJob } from './scenes.ts'
 import { silenceJob } from './silence.ts'
 import { createAssistJobs } from './assist/jobs.ts'
 import { exclusiveAi, llmJobs, sharedLlm, withExclusiveGpu } from './llm/index.ts'
+import { cutsAnything, MATTE_MODELS, matteModelPath } from './matte/models.ts'
+import { Segmenter } from './matte/segmenter.ts'
 import { createTranscribeJob } from './transcribe/index.ts'
 
 /**
@@ -52,3 +54,24 @@ export const aiJobs: JobDefinition[] = [
   ...llmJobs,
   ...createAssistJobs((ctx) => sharedLlm(ctx.paths, ctx.log)),
 ]
+
+const WARM_AGAIN_MS = 30_000
+let warmed = 0
+
+/**
+ * Photos for a reel are on their way: loads what cuts them out while they are sent. The first
+ * cut-out after a pause waits for this otherwise, up to half a minute on a busy computer.
+ */
+export const warmCutOuts = async (paths: DataPaths, signal: AbortSignal): Promise<void> => {
+  if (!cutsAnything(paths) || Date.now() - warmed < WARM_AGAIN_MS) return
+  warmed = Date.now()
+  await withExclusiveGpu({ paths, signal }, async () => {
+    const s = await Segmenter.create(MATTE_MODELS.birefnet, matteModelPath(paths, 'birefnet'))
+    try {
+      // The first picture is the slow one, whatever it shows.
+      await s.run(new Uint8Array(64 * 64 * 3), 64, 64)
+    } finally {
+      s.close()
+    }
+  })
+}

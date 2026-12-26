@@ -7,9 +7,12 @@ import {
   type Project,
   type ReelStatus,
 } from '@reelforge/core'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
+import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
 import { tempData } from '../helpers.ts'
@@ -68,7 +71,14 @@ afterEach(async () => {
 })
 
 /** The host with the real edit; only the song library is a stand-in. `held`: it has to wait. */
-const host = async (o: HarnessOptions & { held?: boolean; maker?: Partial<MakerDeps> } = {}) => {
+interface Host extends HarnessOptions {
+  held?: boolean
+  /** So often the song library has nothing to offer before it does. */
+  empty?: number
+  maker?: Partial<MakerDeps>
+}
+const host = async (o: Host = {}) => {
+  let empty = o.empty ?? 0
   const gate = o.held ? new Promise<void>((r) => (release = r)) : undefined
   h = await makeApp({
     ...o,
@@ -85,7 +95,7 @@ const host = async (o: HarnessOptions & { held?: boolean; maker?: Partial<MakerD
                   signal?.addEventListener('abort', () => no(signal.reason as Error)),
                 ),
               ])
-              return [{ id: 't1', title: 'One' }]
+              return empty-- > 0 ? [] : [{ id: 't1', title: 'One' }]
             },
             import: async () => {
               h.store.putAsset(song)
@@ -175,6 +185,179 @@ it('makes the reel from fifteen photos after the phone has gone, as long as aske
   expect(list[0]!.reel?.state).toBe('ready')
 })
 
+it('asks for a song again when the catalogues did not answer in time', async () => {
+  await host({ empty: 2, maker: { waits: { song: 5 } } })
+  const p = newReel()
+  await make(
+    p.id,
+    Array.from({ length: 3 }, () => ({})),
+  )
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await until(p.id, 'ready')
+  const clips = h.store.getProject(p.id)!.tracks.flatMap((t) => t.clips)
+  expect(clips.some((c) => 'assetId' in c && c.assetId === 'song')).toBe(true)
+})
+
+it('gets the cut-outs ready while the photos are still being sent', async () => {
+  const warm = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('no such model'))
+  await host({ maker: { warm } })
+  const p = newReel()
+  await make(p.id, [{}])
+  expect(warm).not.toHaveBeenCalled()
+  await send(p.id, 0)
+  expect(warm).toHaveBeenCalledOnce()
+  // It is only a head start: without it the reel is made all the same.
+  await until(p.id, 'ready')
+})
+
+/** A film of 20 s, as large as a phone makes them; its light copy is still being made. */
+const film = (o: Partial<Asset> = {}): Asset => ({
+  id: 'film',
+  kind: 'video',
+  name: 'film.mp4',
+  size: 1,
+  mime: 'video/mp4',
+  createdAt: '2026-01-01T00:00:00Z',
+  duration: 20_000_000,
+  width: 2160,
+  height: 3840,
+  fps: 60,
+  hasAudio: false,
+  hasVideo: true,
+  proxy: 'pending',
+  thumbnails: 'ready',
+  waveform: 'not-needed',
+  ...o,
+})
+
+const highlights: JobDefinition = {
+  kind: 'highlights',
+  resource: 'cpu',
+  defaultPriority: 0,
+  handler: () =>
+    Promise.resolve({
+      ranker: 'heuristic',
+      variants: [
+        {
+          id: 'best',
+          label: 'Best',
+          duration: 5_000_000,
+          moments: [
+            { assetId: 'film', start: 8_000_000, end: 13_000_000, role: 'hook', reason: '' },
+          ],
+        },
+      ],
+    }),
+}
+
+it('looks for the cuts of a video in its light copy, before the edit and once', async () => {
+  let [begin, lighten] = [() => {}, () => {}]
+  const asked: unknown[] = []
+  await host({
+    definitions: [
+      highlights,
+      {
+        kind: 'proxy',
+        resource: 'gpu-proxy',
+        defaultPriority: 0,
+        handler: async (ctx) => {
+          await new Promise<void>((r) => (begin = r))
+          ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { proxy: 'processing' }) })
+          await new Promise<void>((r) => (lighten = r))
+          ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { proxy: 'ready' }) })
+        },
+      },
+      {
+        kind: 'scenes',
+        resource: 'cpu',
+        defaultPriority: 0,
+        handler: (ctx) => {
+          asked.push([ctx.store.getAsset('film')!.proxy, ctx.payload])
+          const asset = ctx.store.patchAsset('film', { scenes: [8_000_000] })
+          ctx.emit({ type: 'asset', asset })
+          return Promise.resolve({ scenes: [8_000_000] })
+        },
+      },
+    ],
+  })
+  h.store.putAsset(film())
+  h.queue.enqueue('proxy', { assetId: 'film' }, { assetId: 'film' })
+  const p = newReel()
+  await make(p.id, [{ assetId: 'film' }])
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips'))
+  begin()
+  await new Promise((r) => setTimeout(r, 200))
+  expect(asked).toEqual([])
+  expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
+  lighten()
+  await until(p.id, 'ready')
+  expect(asked).toEqual([['ready', { assetId: 'film', quick: true }]])
+})
+
+it('a video whose cuts and best moments cannot be found still becomes a reel, as long as asked', async () => {
+  await host({
+    definitions: [
+      {
+        kind: 'scenes',
+        resource: 'cpu',
+        defaultPriority: 0,
+        handler: () => Promise.reject(new Error('no frames')),
+      },
+      { ...highlights, handler: () => Promise.reject(new Error('no moments')) },
+    ],
+  })
+  h.store.putAsset(film({ proxy: 'ready' }))
+  const p = newReel()
+  await make(p.id, [{ assetId: 'film' }])
+  await until(p.id, 'ready')
+  expect(reelLength(h.store.getProject(p.id)!)).toBe(5_000_000)
+})
+
+it('the time left counts how large a video is, and the search for its cuts', async () => {
+  const never = (kind: 'proxy' | 'scenes') => ({
+    kind,
+    resource: 'gpu-proxy' as const,
+    defaultPriority: 0,
+    handler: () => new Promise<void>(() => undefined),
+  })
+  const told = async (o: Partial<Asset>, options: object = {}) => {
+    await host({ definitions: [never('proxy'), never('scenes')] })
+    h.store.putAsset(film(o))
+    h.queue.enqueue('proxy', { assetId: 'film' }, { assetId: 'film' })
+    const p = newReel()
+    await make(p.id, [{ assetId: 'film' }], options)
+    await vi.waitFor(() => expect(h.reels!.status(p.id)?.eta).toBeGreaterThan(0))
+    const { eta } = h.reels!.status(p.id)!
+    await h.cleanup()
+    return eta!
+  }
+  const large = await told({})
+  expect(large).toBeGreaterThan((await told({ width: 1080, height: 1920, fps: 30 })) + 5)
+  expect(large).toBeGreaterThan(await told({}, { by: 'pro' }))
+  await host()
+})
+
+it('the time left counts the model that has to be loaded first', async () => {
+  const told = async (warm: () => Promise<void>) => {
+    await host({ maker: { warm } })
+    const model = matteModelPath(h.paths, 'birefnet')
+    await mkdir(path.dirname(model), { recursive: true })
+    await writeFile(model, '')
+    const etas: number[] = []
+    h.bus.subscribe((e) => {
+      if (e.type === 'reel' && e.reel.eta) etas.push(e.reel.eta)
+    })
+    const p = newReel()
+    await make(p.id, [{}])
+    await send(p.id, 0)
+    await vi.waitFor(() => expect(etas).not.toHaveLength(0), 10_000)
+    return etas[0]!
+  }
+  const loaded = await told(() => Promise.resolve())
+  await h.cleanup()
+  expect(await told(() => new Promise(() => undefined))).toBeGreaterThan(loaded + 3)
+})
+
 it('is not ready while something it plays is still being made', async () => {
   let finish = () => {}
   await host({
@@ -226,6 +409,40 @@ it('goes on after a restart, once, and does not edit twice', async () => {
   expect(state(p.id)).toBe('ready')
   expect(h.store.getProject(p.id)!.revision).toBe(revision)
   expect(new Set(names(p.id)).size).toBe(4)
+})
+
+it('closed between the edit and ready: goes on waiting, and edits nothing again', async () => {
+  const { paths, cleanup } = await tempData()
+  cleanups.push(cleanup)
+  const slow = (handler: () => Promise<void>) => ({
+    data: paths,
+    definitions: [
+      { kind: 'proxy' as const, resource: 'gpu-proxy' as const, defaultPriority: 0, handler },
+    ],
+  })
+  await host(slow(() => new Promise(() => undefined)))
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(names(p.id)).toHaveLength(3))
+  const [first] = mainTrack(h.store.getProject(p.id)!).clips
+  const assetId = 'assetId' in first! ? first.assetId : ''
+  h.queue.enqueue('proxy', { assetId }, { assetId })
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Finishing'), 10_000)
+  const { revision } = h.store.getProject(p.id)!
+  await h.cleanup()
+
+  let finish = () => {}
+  await host(slow(() => new Promise<void>((r) => (finish = r))))
+  const done: ReelStatus[] = []
+  h.reels!.onDone((s) => done.push(s))
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Finishing'))
+  await new Promise((r) => setTimeout(r, 300))
+  expect(state(p.id)).toBe('working')
+  finish()
+  await until(p.id, 'ready')
+  expect(h.store.getProject(p.id)!.revision).toBe(revision)
+  expect(done.map((s) => s.state)).toEqual(['ready'])
 })
 
 it('keeps what the creator did to the clips meanwhile, and says nothing about ready', async () => {

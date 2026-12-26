@@ -52,18 +52,21 @@ const phone = () => {
   return { p256dh, auth: auth.toString('base64url'), open }
 }
 
+/** Only what is for this phone: the server also tries those of other tests again. */
 const pushService = async () => {
+  const path = `/${randomBytes(8).toString('hex')}`
   const got: { headers: IncomingHttpHeaders; body: Buffer }[] = []
   const server = createServer((req, res) => {
     const parts: Buffer[] = []
     req.on('data', (d: Buffer) => parts.push(d))
     req.on('end', () => {
-      got.push({ headers: req.headers, body: Buffer.concat(parts) })
+      if (req.url === path) got.push({ headers: req.headers, body: Buffer.concat(parts) })
       res.writeHead(201).end()
     })
   })
   await new Promise<void>((r) => server.listen(PUSH_PORT, '127.0.0.1', r))
-  return { got, close: () => new Promise((r) => server.close(r)) }
+  const url = `http://127.0.0.1:${PUSH_PORT}${path}`
+  return { got, url, close: () => new Promise((r) => server.close(r)) }
 }
 
 /** The browser would ask its maker's service for an address; here it is the stand-in's. */
@@ -84,6 +87,39 @@ const subscribesHere = (page: Page, keys: { p256dh: string; auth: string }, endp
     [keys, endpoint] as const,
   )
 
+/** What the push service would hand to the phone, given to the app's own worker. */
+const deliver = async (page: Page, text: string) => {
+  const cdp = await page.context().newCDPSession(page)
+  const registered = new Promise<string>((resolve) =>
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
+      const r = registrations.find((x) => x.scopeURL.startsWith(BASE_URL) && !x.isDeleted)
+      if (r) resolve(r.registrationId)
+    }),
+  )
+  await cdp.send('ServiceWorker.enable')
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: BASE_URL,
+    registrationId: await registered,
+    data: text,
+  })
+}
+
+const tapOn = async (page: Page) => {
+  const worker = page
+    .context()
+    .serviceWorkers()
+    .find((w) => w.url().startsWith(BASE_URL))!
+  await worker.evaluate(async () => {
+    const sw = globalThis as unknown as {
+      registration: ServiceWorkerRegistration
+      dispatchEvent(e: Event): boolean
+      NotificationEvent: new (type: string, o: { notification: Notification }) => Event
+    }
+    const [notification] = await sw.registration.getNotifications()
+    sw.dispatchEvent(new sw.NotificationEvent('notificationclick', { notification: notification! }))
+  })
+}
+
 test('the app closed, the reel finished: the phone says so, and a tap opens it', async ({
   pairedPage: page,
   context,
@@ -92,11 +128,7 @@ test('the app closed, the reel finished: the phone says so, and a tap opens it',
   const keys = phone()
   try {
     await context.grantPermissions(['notifications'], { origin: BASE_URL })
-    await subscribesHere(
-      page,
-      { p256dh: keys.p256dh, auth: keys.auth },
-      `http://127.0.0.1:${PUSH_PORT}/phone`,
-    )
+    await subscribesHere(page, { p256dh: keys.p256dh, auth: keys.auth }, service.url)
     await page.goto('/')
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
     await page.getByTestId('auto-edit').click()
@@ -131,22 +163,9 @@ test('the app closed, the reel finished: the phone says so, and a tap opens it',
     const state = await (await context.request.get(`/api/projects/${id}/make`)).json()
     expect(state).toMatchObject({ state: 'ready' })
 
-    // What the push service would hand to the phone, given to the app's own worker.
     const away = await context.newPage()
     await away.goto('/connection')
-    const cdp = await context.newCDPSession(away)
-    const registered = new Promise<string>((resolve) =>
-      cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
-        const r = registrations.find((x) => x.scopeURL.startsWith(BASE_URL) && !x.isDeleted)
-        if (r) resolve(r.registrationId)
-      }),
-    )
-    await cdp.send('ServiceWorker.enable')
-    await cdp.send('ServiceWorker.deliverPushMessage', {
-      origin: BASE_URL,
-      registrationId: await registered,
-      data: text,
-    })
+    await deliver(away, text)
     const shown = () =>
       away.evaluate(async () =>
         (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [
@@ -156,18 +175,7 @@ test('the app closed, the reel finished: the phone says so, and a tap opens it',
       )
     await expect.poll(shown).toEqual([['Your reel is ready', reel.name]])
 
-    const worker = context.serviceWorkers().find((w) => w.url().startsWith(BASE_URL))!
-    await worker.evaluate(async () => {
-      const sw = globalThis as unknown as {
-        registration: ServiceWorkerRegistration
-        dispatchEvent(e: Event): boolean
-        NotificationEvent: new (type: string, o: { notification: Notification }) => Event
-      }
-      const [notification] = await sw.registration.getNotifications()
-      sw.dispatchEvent(
-        new sw.NotificationEvent('notificationclick', { notification: notification! }),
-      )
-    })
+    await tapOn(away)
     await expect(away).toHaveURL(`${BASE_URL}/p/${id}`)
     await expect(away.getByTestId('editor')).toBeVisible()
     await expect(away.getByTestId('play-toggle').first()).toBeEnabled()
@@ -175,6 +183,66 @@ test('the app closed, the reel finished: the phone says so, and a tap opens it',
   } finally {
     await service.close()
   }
+})
+
+/** The host still at it, for as long as the test needs: a quick one is done before the tap. */
+const stillMaking = async (page: Page, id: string) => {
+  let making = true
+  await page.route(`**/api/projects/${id}/make`, async (route) => {
+    const res = await route.fetch()
+    const said = making ? { state: 'working', message: 'Looking at your clips', eta: 20 } : {}
+    await route.fulfill({ response: res, json: { ...(await res.json()), ...said } })
+  })
+  await page.routeWebSocket(/\/api\/events/, (ws) => {
+    const host = ws.connectToServer()
+    host.onMessage((m) => {
+      if (!making || !m.toString().includes('"type":"reel"')) ws.send(m)
+    })
+  })
+  return () => void (making = false)
+}
+
+test('a tap that opens a reel still being made shows how far it is, then the reel', async ({
+  pairedPage: page,
+  context,
+}) => {
+  await context.grantPermissions(['notifications'], { origin: BASE_URL })
+  await page.goto('/')
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await page.getByTestId('auto-edit').click()
+  await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, 8, 'tapped-early'))
+  await page.getByRole('radio', { name: '5 s', exact: true }).click()
+  await page.getByTestId('autoedit-start').click()
+  await expect(page.getByText('You can close the app')).toBeVisible({ timeout: 60_000 })
+  const url = page.url()
+  const id = /\/p\/([^/?#]+)/.exec(url)![1]!
+  const done = await stillMaking(page, id)
+  await page.goto('/connection')
+  await deliver(
+    page,
+    JSON.stringify({ web_push: 8030, notification: { title: 'Reel', tag: id, navigate: url } }),
+  )
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () => (await (await navigator.serviceWorker.ready).getNotifications()).length,
+      ),
+    )
+    .toBe(1)
+  await tapOn(page)
+  await expect(page).toHaveURL(url)
+  await expect(page.getByTestId('preview-working')).toBeVisible()
+  await expect(page.getByTestId('play-toggle').first()).toBeDisabled()
+  if (process.env.RF_SHOTS)
+    await page.screenshot({ path: `${process.env.RF_SHOTS}/tapped-early.png` })
+  const state = async () =>
+    ((await (await context.request.get(`/api/projects/${id}/make`)).json()) as { state: string })
+      .state
+  await expect.poll(state, { timeout: 200_000 }).toBe('ready')
+  await expect(page.getByTestId('preview-working')).toBeVisible()
+  done()
+  await expect(page.getByTestId('preview-working')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId('play-toggle').first()).toBeEnabled()
 })
 
 test('the reel on the screen is not announced; the switch in Settings turns it off', async ({
@@ -185,11 +253,7 @@ test('the reel on the screen is not announced; the switch in Settings turns it o
   const keys = phone()
   try {
     await context.grantPermissions(['notifications'], { origin: BASE_URL })
-    await subscribesHere(
-      page,
-      { p256dh: keys.p256dh, auth: keys.auth },
-      `http://127.0.0.1:${PUSH_PORT}/phone`,
-    )
+    await subscribesHere(page, { p256dh: keys.p256dh, auth: keys.auth }, service.url)
     await page.goto('/settings')
     const toggle = page.getByRole('switch', { name: 'Notifications' })
     await toggle.scrollIntoViewIfNeeded()

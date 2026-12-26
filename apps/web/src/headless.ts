@@ -22,6 +22,7 @@ export {
   rememberIn,
   trendsOver,
   type Memory,
+  type MusicPort,
   type Request,
 } from './editor/panels/ai/autoedit/ports.ts'
 export { worthCutting } from './editor/panels/ai/autoedit/worthCutting.ts'

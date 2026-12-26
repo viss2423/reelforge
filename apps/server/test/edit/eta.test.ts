@@ -37,6 +37,53 @@ describe('what work takes on this computer', () => {
     expect(t.expect('head', 0)).toBe(1000)
   })
 
+  it('work that is not done quickly takes as long as the slow ones did', () => {
+    const t = open()
+    // Songs: most are on the host already, the others have to be downloaded.
+    for (const ms of [500, 500, 600, 500, 40_000, 500, 44_000, 600, 42_000]) t.record('song', 0, ms)
+    expect(t.left('song', 0, 0)).toBeLessThan(1000)
+    expect(t.left('song', 0, 2000)).toBe(40_000)
+    expect(t.left('song', 0, 60_000)).toBeGreaterThan(10_000)
+  })
+
+  it('a slow moment of the computer counts at once, and is forgotten again', () => {
+    const db = new DatabaseSync(':memory:')
+    migrate(db)
+    let now = 0
+    const t = new Timings(db, () => now)
+    const job = (ms: number) =>
+      t.learn(
+        {
+          id: 'j',
+          kind: 'thumbnails',
+          status: 'done',
+          progress: 1,
+          createdAt: new Date(0).toISOString(),
+          startedAt: new Date(0).toISOString(),
+          finishedAt: new Date(ms).toISOString(),
+        },
+        0,
+      )
+    for (let i = 0; i < 20; i++) job(1000)
+    expect(t.pace()).toBe(1)
+    for (let i = 0; i < 4; i++) job(3000)
+    expect(t.pace()).toBeGreaterThan(2)
+    now = 120_000
+    expect(t.pace()).toBe(1)
+  })
+
+  it('a song and a video are remembered apart', () => {
+    const t = open()
+    const at = (ms: number) => new Date(ms).toISOString()
+    const job = { id: 'j', kind: 'proxy', status: 'done', progress: 1, createdAt: at(0) } as const
+    for (let i = 0; i < 8; i++) {
+      t.learn({ ...job, startedAt: at(0), finishedAt: at(4000) }, 180, 'proxy:audio')
+      t.learn({ ...job, startedAt: at(0), finishedAt: at(40_000) }, 180)
+    }
+    expect(t.expect('proxy:audio', 180)).toBe(4000)
+    expect(t.expect('proxy', 180)).toBe(40_000)
+  })
+
   it('a longer video never counts as quicker', () => {
     expect(
       fit(
@@ -78,6 +125,14 @@ describe('the countdown', () => {
     const said = run(70, () => 20)
     expect(said[25]!.late).toBe(false)
     expect(said[50]!.late).toBe(true)
+  })
+
+  it('says so when the time that was told is up, and does not take it back', () => {
+    // The estimate runs out after 10 s and stays at next to nothing.
+    const said = run(30, (t) => Math.max(1, 10 - t))
+    expect(said[8]!.late).toBe(false)
+    expect(said[16]!.late).toBe(true)
+    expect(said.at(-1)!.late).toBe(true)
   })
 
   it('gets on, never back, and is not done before it is', () => {

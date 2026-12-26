@@ -4,7 +4,7 @@
  * moment is not told what it can see: it is asked first, over its open socket, and a page that
  * sleeps does not answer.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { ServerEvent } from '@reelforge/core'
@@ -13,6 +13,8 @@ import type { AppLogger } from '../logger.ts'
 import { createPushKeys, encrypt, Vapid, type PushKeys, type PushTarget } from './webpush.ts'
 
 const SETTING = 'push.subscriptions'
+/** What was not handed over yet: a restart does not swallow it. */
+const DUE = 'push.due'
 /** Kept by the push service for a phone that is off. */
 const TTL_S = 24 * 3600
 const TIMEOUT_MS = 15_000
@@ -27,6 +29,14 @@ export interface Subscription extends PushTarget {
 
 export type PushKind =
   'reel-ready' | 'reel-failed' | 'reel-waiting' | 'export-ready' | 'export-failed' | 'test'
+
+interface Due {
+  id: string
+  deviceId: string
+  projectId: string
+  kind: PushKind
+  at: number
+}
 
 const TITLE: Record<PushKind, string> = {
   'reel-ready': 'Your reel is ready',
@@ -147,40 +157,73 @@ export class PushService {
 
   /** Tells every device that is not looking at the reel. */
   async notify(kind: PushKind, projectId: string): Promise<void> {
-    const name = this.#o.store.getProject(projectId)?.name
-    if (name === undefined) return
-    await Promise.all(
-      Object.keys(this.#all()).map(async (id) => {
-        if (await this.watching(id, projectId).catch(() => false)) return
-        await this.#send(id, kind, { name, projectId })
-      }),
-    )
+    if (!this.#o.store.getProject(projectId)) return
+    const due = Object.keys(this.#all()).map((deviceId): Due => ({
+      id: randomUUID(),
+      deviceId,
+      projectId,
+      kind,
+      at: Date.now(),
+    }))
+    if (!due.length) return
+    // Where the reel stands now takes the place of where it stood.
+    const old = (d: Due) =>
+      d.projectId === projectId && d.kind.startsWith('reel-') && kind.startsWith('reel-')
+    this.#owe([...this.#due().filter((d) => !old(d)), ...due])
+    await Promise.all(due.map((d) => this.#tell(d)))
+  }
+
+  /** What the server before this one was not rid of yet. */
+  async resume(): Promise<void> {
+    const due = this.#due()
+    const fresh = due.filter((d) => Date.now() - d.at < TTL_S * 1000)
+    if (fresh.length < due.length) this.#owe(fresh)
+    await Promise.all(fresh.map((d) => this.#tell(d)))
+  }
+
+  #due(): Due[] {
+    return this.#o.store.getSetting<Due[]>(DUE) ?? []
+  }
+
+  #owe(due: Due[]): void {
+    this.#o.store.setSetting(DUE, due)
+  }
+
+  async #tell(due: Due): Promise<void> {
+    const seen = await this.watching(due.deviceId, due.projectId).catch(() => false)
+    if (this.#stop.signal.aborted) return
+    if (seen) this.#settle(due)
+    else await this.#send(due.deviceId, due.kind, due)
+  }
+
+  #settle(due: Due | undefined): void {
+    const all = this.#due()
+    if (due && all.some((d) => d.id === due.id)) this.#owe(all.filter((d) => d.id !== due.id))
   }
 
   async test(deviceId: string): Promise<boolean> {
     return this.#send(deviceId, 'test')
   }
 
-  async #send(
-    deviceId: string,
-    kind: PushKind,
-    reel?: { name: string; projectId: string },
-    tried = 0,
-  ): Promise<boolean> {
+  async #send(deviceId: string, kind: PushKind, due?: Due, tried = 0): Promise<boolean> {
     const to = this.#all()[deviceId]
-    if (!to || this.#stop.signal.aborted) return false
-    const tag = reel?.projectId ?? kind
+    if (this.#stop.signal.aborted) return false
+    if (due && !this.#due().some((d) => d.id === due.id)) return false
+    const name = due && this.#o.store.getProject(due.projectId)?.name
+    if (!to || (due && name === undefined)) {
+      this.#settle(due)
+      return false
+    }
+    const tag = due?.projectId ?? kind
     // Safari 18.4 and later show this without the service worker; others hand it to ours.
     const message = {
       web_push: 8030,
       notification: {
         title: TITLE[kind],
-        ...(reel ? { body: reel.name.slice(0, 200) } : {}),
+        ...(name === undefined ? {} : { body: name.slice(0, 200) }),
         tag,
-        navigate: new URL(
-          reel ? `/p/${encodeURIComponent(reel.projectId)}` : '/settings',
-          to.origin,
-        ).href,
+        navigate: new URL(due ? `/p/${encodeURIComponent(due.projectId)}` : '/settings', to.origin)
+          .href,
       },
     }
     let status = 0
@@ -206,8 +249,12 @@ export class PushService {
       if (this.#stop.signal.aborted) return false
       this.#o.log.debug({ err }, 'push service not reached')
     }
-    if (status >= 200 && status < 300) return true
+    if (status >= 200 && status < 300) {
+      this.#settle(due)
+      return true
+    }
     if (status === 404 || status === 410) {
+      this.#settle(due)
       // Only if the device has not subscribed anew meanwhile.
       if (this.#all()[deviceId]?.endpoint === to.endpoint) this.unsubscribe(deviceId)
       return false
@@ -216,11 +263,14 @@ export class PushService {
     if ((status === 0 || status === 429 || status >= 500) && wait !== undefined) {
       const timer = setTimeout(() => {
         this.#timers.delete(timer)
-        void this.#send(deviceId, kind, reel, tried + 1)
+        void this.#send(deviceId, kind, due, tried + 1)
       }, wait)
       timer.unref()
       this.#timers.add(timer)
-    } else this.#o.log.warn({ status, kind }, 'notification not accepted')
+    } else {
+      this.#settle(due)
+      this.#o.log.warn({ status, kind }, 'notification not accepted')
+    }
     return false
   }
 

@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { matteProxyFile } from '../../ai/matte/index.ts'
 import { cutsAnything } from '../../ai/matte/models.ts'
+import { kindFor } from '../../media/uploads.ts'
 import { findDuplicate } from '../../media/fingerprint.ts'
 import { piecesOf, sheets } from '../../media/paper/index.ts'
 import { PHOTO_SIDES, photoFile } from '../../media/photo.ts'
@@ -101,6 +102,7 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       }
     }
     const status = await uploads.create(body, deviceOf(req).id)
+    if (body.reel) deps.reels?.coming(kindFor(body.mime, body.name))
     return reply.code(201).send(status)
   })
 

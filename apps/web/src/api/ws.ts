@@ -10,6 +10,8 @@
  * - Hidden pages stop client heartbeats and retries. An existing socket can still
  *   deliver job and project events. On return, probe it or reconnect immediately.
  * - Dispatches typed `ServerEvent`s; payloads are zod-validated in development.
+ * - `onWake` fires when the page is shown again and its socket is gone, or probably is: a list
+ *   can be asked for at once instead of after the probe and the new socket's four round trips.
  * - `onReconnect` fires after a dropped connection is restored so callers can refetch
  *   whatever they might have missed.
  */
@@ -20,6 +22,8 @@ import { backoffDelay } from '@/lib/backoff.ts'
 const PROBE_MS = 1_500
 /** Four round trips on a slow relay are about a second; without an answer it is a dead route. */
 const CONNECT_MS = 8_000
+/** Hidden for longer than this, a phone has usually lost its connections without a word. */
+const DOZE_MS = 10_000
 /** A connect older than this when the network changes belongs to the old network. */
 const STALE_CONNECT_MS = 1_500
 
@@ -50,6 +54,7 @@ export class EventSocket {
   private connectTimer: ReturnType<typeof setTimeout> | undefined
   private connectingSince = 0
   private lastMessageAt = 0
+  private hiddenAt: number | undefined
   private needsCatchUp = false
   private running = false
   private readonly listeners = new Map<string, Set<(e: ServerEvent) => void>>()
@@ -58,6 +63,7 @@ export class EventSocket {
   /** The socket before this one went silent instead of closing: its network is gone. */
   private wentSilent = false
   private readonly reconnectListeners = new Set<(silent: boolean) => void>()
+  private readonly wakeListeners = new Set<() => void>()
   private _state: SocketState = 'idle'
 
   constructor(opts: EventSocketOptions) {
@@ -132,17 +138,26 @@ export class EventSocket {
     return () => this.reconnectListeners.delete(cb)
   }
 
+  onWake(cb: () => void): () => void {
+    this.wakeListeners.add(cb)
+    return () => this.wakeListeners.delete(cb)
+  }
+
   private readonly wake = (): void => {
     if (!this.running) return
     if (this.opts.doc?.visibilityState === 'hidden') {
+      this.hiddenAt ??= Date.now()
       clearTimeout(this.reconnectTimer)
       clearTimeout(this.connectTimer)
       this.stopHeartbeat()
       return
     }
+    const dozed = this.hiddenAt !== undefined && Date.now() - this.hiddenAt > DOZE_MS
+    this.hiddenAt = undefined
     if (this._state === 'open') {
       this.startHeartbeat()
       this.ping(true)
+      if (dozed) for (const l of this.wakeListeners) l()
       return
     }
     if (this._state === 'connecting' && this.ws) {
@@ -153,6 +168,7 @@ export class EventSocket {
     clearTimeout(this.reconnectTimer)
     this.attempt = 0
     this.connect()
+    for (const l of this.wakeListeners) l()
   }
 
   private setState(s: SocketState): void {

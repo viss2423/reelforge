@@ -131,17 +131,22 @@ export function rollEdit(
   const { min, max } = rollLimits(p, clipId, opts?.assets)
   const d = Math.round(clamp(delta, min, max)) || 0
   if (d === 0) return 0
+  // Cutting a clip with a speed ramp solves its length anew, a little under what was asked for:
+  // what is missing to one frame comes back from the material just cut off.
+  const short = (c: Clip) => Math.max(0, minClipDuration(p.settings.fps) - c.duration)
   editMain(p, () => {
     if (d > 0) {
       const before = left.duration
       extendClip(left, 0, d, assetDuration(left, opts?.assets))
       const grown = left.duration - before
       sliceInPlace(right, grown, right.duration)
+      extendClip(right, short(right), 0, assetDuration(right, opts?.assets))
     } else {
       const before = right.duration
       extendClip(right, -d, 0, assetDuration(right, opts?.assets))
       const grown = right.duration - before
       sliceInPlace(left, 0, left.duration - grown)
+      extendClip(left, 0, short(left), assetDuration(left, opts?.assets))
     }
   })
   return d

@@ -132,6 +132,26 @@ describe('notifications on this device', () => {
     expect(host.pushOff).toHaveBeenCalled()
   })
 
+  it('off right after a start of the app stays off', async () => {
+    await turnPushOn()
+    onHost = false
+    let answer = () => {}
+    host.push.mockImplementation(
+      () => new Promise((r) => (answer = () => r({ key: KEY, on: false }))),
+    )
+    host.pushOff.mockImplementation(() => {
+      onHost = false
+      return Promise.resolve()
+    })
+    const start = keepPush()
+    await vi.waitFor(() => expect(host.push).toHaveBeenCalledTimes(2))
+    const off = turnPushOff()
+    await new Promise((r) => setTimeout(r, 10))
+    answer()
+    await Promise.all([start, off])
+    expect([pushState(), sub, onHost]).toEqual(['off', null, false])
+  })
+
   it('on an iPhone the app has to be on the Home Screen', () => {
     vi.stubGlobal('navigator', { userAgent: 'iPhone', maxTouchPoints: 5 })
     vi.stubGlobal('matchMedia', () => ({ matches: false }))
