@@ -20,15 +20,18 @@ export const formatDuration = (us: number): string => {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
 }
 
-/** Microseconds remaining → "about 12 s left" style ETA. */
-export const formatEta = (us: number | undefined): string => {
-  if (us === undefined || !Number.isFinite(us)) return ''
-  const s = Math.max(0, Math.round(us / US_PER_SECOND))
-  if (s < 60) return `${s}s left`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${s % 60}s left`
-  return `${Math.floor(m / 60)}h ${m % 60}m left`
+/** "About 40 s left", in steps a person would use. */
+export const secondsLeft = (s: number): string => {
+  if (s <= 5) return 'A few seconds left'
+  if (s <= 55) return `About ${Math.ceil(s / 5) * 5} s left`
+  const m = Math.max(1, Math.round(s / 60))
+  if (m < 60) return `About ${m} min left`
+  return `About ${Math.round(m / 60)} h left`
 }
+
+/** The same from microseconds, as jobs have it. */
+export const formatEta = (us: number | undefined): string =>
+  us === undefined || !Number.isFinite(us) ? '' : secondsLeft(us / US_PER_SECOND)
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 const STEPS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
