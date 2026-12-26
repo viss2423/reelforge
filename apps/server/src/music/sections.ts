@@ -192,8 +192,8 @@ const RISE = 0.25
 const RISE_DB = 3
 /** After it the music is this strong at least, to the end of the reel. */
 const RISE_TO = 0.6
-/** And the opening is at most this much quieter: a reel does not start in silence. */
-const OPENING_DB = 14
+/** The opening is quieter by this much: to be heard as one, and no reel starting in silence. */
+const OPENING_DB = [2, 14] as const
 /** Where in the reel it may fall, best first: an opening before it, room for the end after it. */
 const RISE_AT = [
   [0.4, 0.6],
@@ -255,7 +255,8 @@ export const findBuild = (
       if (after < Math.max(RISE_TO, first - 0.12)) continue
       const quieter = decibel(power(rise.f, end), power(start.f, rise.f))
       // Something has to play before it, and what comes after is more than that all the way.
-      if (quieter > OPENING_DB || after - before < 0.8 * RISE) continue
+      if (quieter < OPENING_DB[0] || quieter > OPENING_DB[1] || after - before < 0.8 * RISE)
+        continue
       const score = rise.up + 0.5 * after + 0.3 * (after - before)
       if (score > (best?.score ?? 0) + 1e-6)
         best = { start: start.t, end: start.t + opts.length, rise: rise.t, score }
