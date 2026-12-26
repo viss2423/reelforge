@@ -219,11 +219,14 @@ export function playbackStart(p: Project, track: Track, clip: Clip): Us {
 /**
  * Whether a clip off the main track can make the reel longer than its picture. Background
  * music cannot: a song that runs on (duplicated, slowed down, dragged) would show a black
- * screen with sound. A voice-over or a text that runs on is kept. `picture` is the rendered
+ * screen with sound. Nor can the sounds an edit made for its pictures. A voice-over or a text
+ * that runs on is kept. `picture` is the rendered
  * length of the main track; without any picture everything counts.
  */
 export const extendsReel = (c: Clip, picture: Us): boolean =>
-  picture <= 0 || c.type !== 'audio' || c.role !== 'music'
+  picture <= 0 ||
+  c.type !== 'audio' ||
+  (c.role !== 'music' && !(c.role === 'sfx' && c.origin?.by === 'autoedit'))
 
 /**
  * Total playback duration: the main track (overlap-adjusted), or the latest clip elsewhere

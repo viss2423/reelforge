@@ -1422,14 +1422,12 @@ const applyIntents = async (
           }
       }
       const was = reelLength(d)
+      // A whole new edit is made first: the order asked for is the order of its shots. What
+      // comes on top is a change of that edit, whose sounds are held to its pictures.
+      if (auto) keepToPicture(d, world.assets, () => run(prepared))
       // Music, texts and stickers keep to the picture when the turn changed its length.
       keepToPicture(d, world.assets, () => {
-        // A whole new edit is made first: the order asked for is the order of its shots.
-        run(
-          auto
-            ? [...prepared, ...shots, ...looks, ...songs]
-            : [...shots, ...prepared, ...looks, ...songs],
-        )
+        run(auto ? [...shots, ...looks, ...songs] : [...shots, ...prepared, ...looks, ...songs])
         // Measured, not assumed: the reel is as long as asked, or the reason is given. Another
         // song on its own never changes the length.
         const now = reelLength(d)
