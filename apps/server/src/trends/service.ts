@@ -184,13 +184,16 @@ export interface TrendsServiceOptions {
   dataRoot: string
   packs: PacksService
   config: TrendsConfig
-  /** Interactive LLM: ideas for one topic on demand, micro-runs. */
+  /** Interactive LLM: ideas for one topic on demand. */
   llm: LlmPort
   /**
-   * LLM for the daily run (default `llm`): a multi-slot instance, so the run's independent
-   * calls decode together.
+   * LLM for the daily run and micro-runs (default `llm`): a multi-slot instance, so the daily
+   * run's independent calls decode together. It leaves memory a minute after a run nobody
+   * asked for; the interactive one stays, up to half an hour, for the next question.
    */
   batchLlm?: LlmPort
+  /** Is the host on mains power? Micro-runs wait for it (default: yes). */
+  mains?: () => Promise<boolean>
   log: Logger
   ffmpeg: string
   userAgent: string
@@ -585,7 +588,7 @@ export class TrendsService {
       const fetched = await this.fetchDue(signal)
       if (fetched > 0 || !this.#state.rerankedAt) await this.rerank(signal)
       if (this.shouldRun()) this.enqueue()
-      else this.#maybeMicro()
+      else if (this.nextMicroTrend() && (await (this.#o.mains?.() ?? true))) this.#maybeMicro()
     } finally {
       this.#ticking = false
     }
@@ -1015,8 +1018,9 @@ export class TrendsService {
     }
     let hooks: string[] = []
     const t0 = performance.now()
-    if (await this.#o.llm.available().catch(() => false)) {
-      const r = await microGenerate({ llm: this.#o.llm, cat, signals, trend, taken, signal })
+    const llm = this.#o.batchLlm ?? this.#o.llm
+    if (await llm.available().catch(() => false)) {
+      const r = await microGenerate({ llm, cat, signals, trend, taken, signal })
       gen.captionStyles.push(...r.captionStyles)
       gen.templates.push(...r.templates)
       gen.errors.push(...r.errors)

@@ -276,7 +276,8 @@ The export pipeline resolves `trending-live/…` refs through the same pointer.
   spec, three hooks and one caption style for it (plus a rule-based beat remix for a sound).
   At most **3 a day**, **2 h apart**, never the same trend within 72 h, formats and topics
   before songs and at most one song a day, never while the daily
-  run is stale or other AI/export work is waiting. Without a model, micro-runs still remix
+  run is stale or other AI/export work is waiting, and only on mains power. It asks the
+  background model, which leaves memory a minute later. Without a model, micro-runs still remix
   rising sounds and write template-based ideas.
 - **Lazy hooks**: any other topic's hooks are written when its card opens (`POST
 /api/trends/ideas`, cached).

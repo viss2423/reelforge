@@ -164,6 +164,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       llm: opts.llm ?? sharedLlm(paths, log),
       // The daily run's calls decode together on the multi-slot instance (README: trends).
       ...(opts.llm ? {} : { batchLlm: sharedBatchLlm(paths, log) }),
+      mains: () => onMains(),
       log,
       ffmpeg: tools.ffmpeg,
       userAgent: `ReelForge/${config.version} (self-hosted trend engine; +https://github.com/viss2423/reelforge)`,
