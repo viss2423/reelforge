@@ -8,6 +8,7 @@ import {
   qk,
   refetchAfterReconnect,
   selectExports,
+  shareItems,
   upsertById,
 } from '@/api/queries.ts'
 import { makeAsset } from '../fixtures.ts'
@@ -34,6 +35,35 @@ describe('upsertById', () => {
     expect(upsertById(list, { id: 'c', v: 1 })?.map((x) => x.id)).toEqual(['c', 'a', 'b'])
     expect(list[1]?.v).toBe(1) // not mutated
     expect(upsertById(undefined, { id: 'x' })).toBeUndefined()
+  })
+})
+
+describe('shareItems', () => {
+  const list = ['a', 'b', 'c', 'd'].map((id) => makeAsset({ id }))
+
+  it('a change of one item is not compared with the rest', () => {
+    // Reading an item would be noticed.
+    const sealed = list.map((a) =>
+      Object.defineProperty({ ...a }, 'name', {
+        enumerable: true,
+        get: () => {
+          throw new Error('compared')
+        },
+      }),
+    )
+    const next = [...sealed.slice(0, 3), makeAsset({ id: 'e' })]
+    expect(shareItems(sealed, next)).toBe(next)
+    expect(shareItems(sealed, [...sealed])).toBe(sealed)
+  })
+
+  it("a new answer of the host keeps the items it repeats, and the list if it's the same", () => {
+    const copy = () => structuredClone(list)
+    expect(shareItems(list, copy())).toBe(list)
+    const [, ...rest] = copy()
+    const next = shareItems(list, [{ ...list[0]!, name: 'new' }, ...rest]) as Asset[]
+    expect(next).not.toBe(list)
+    expect(next[0]!.name).toBe('new')
+    expect(next[1]).toBe(list[1])
   })
 })
 

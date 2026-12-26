@@ -6,6 +6,7 @@
 import type { Asset, ExportSettings, Job, ServerEvent } from '@reelforge/core'
 import {
   QueryClient,
+  replaceEqualDeep,
   useMutation,
   useQuery,
   useQueryClient,
@@ -14,30 +15,31 @@ import {
 import { ApiError, type CreateProjectInput } from './client.ts'
 import { onServedBuild } from '@/app/updates.ts'
 import { api } from './index.ts'
+import { qk } from './keys.ts'
+import { restoreLibrary } from './persist.ts'
 import { requestProject } from './projectCopy.ts'
 import { yieldBackground } from '@/app/background.ts'
 import { undoVote, withVote } from '@/lib/trends.ts'
 import { noteReel } from '@/state/reels.ts'
 import type { ProjectSummary, Trends, TrendSettings, TrendVote } from './schemas.ts'
 
-export const qk = {
-  health: ['health'] as const,
-  projects: ['projects'] as const,
-  project: (id: string) => ['project', id] as const,
-  assets: ['assets'] as const,
-  assetUsage: ['assets', 'usage'] as const,
-  jobs: ['jobs'] as const,
-  packs: ['packs'] as const,
-  trends: ['trends'] as const,
-  system: ['system'] as const,
-  devices: ['devices'] as const,
-  remote: ['remote'] as const,
-  updates: ['updates'] as const,
-  assistLog: ['assistLog'] as const,
+export { qk }
+
+/**
+ * A change of one item (`patchAssets`) leaves all others the very same objects. Comparing the
+ * whole library value by value then, as queries do, takes longer than everything else the change
+ * does; that is for a new answer of the host.
+ */
+export const shareItems = (old: unknown, next: unknown): unknown => {
+  if (!Array.isArray(old) || !Array.isArray(next)) return next
+  const mine = new Set<unknown>(old)
+  const same = next.reduce<number>((n, x) => (mine.has(x) ? n + 1 : n), 0)
+  if (same * 2 <= next.length) return replaceEqualDeep(old, next)
+  return old.length === next.length && old.every((x, i) => x === next[i]) ? old : next
 }
 
-export const createQueryClient = (): QueryClient =>
-  new QueryClient({
+export const createQueryClient = (): QueryClient => {
+  const qc = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -49,6 +51,13 @@ export const createQueryClient = (): QueryClient =>
       mutations: { retry: false },
     },
   })
+  // Megabytes after a year. Kept: the next screen needs it again.
+  qc.setQueryDefaults(qk.assets, {
+    structuralSharing: shareItems,
+    gcTime: Number.POSITIVE_INFINITY,
+  })
+  return qc
+}
 
 /** Replace-by-id or prepend. Returns the same array when nothing changed. */
 export const upsertById = <T extends { id: string }>(
@@ -144,7 +153,11 @@ export const useProjects = () => useQuery(projectsOptions)
 
 const assetListOptions = {
   queryKey: qk.assets,
-  queryFn: ({ signal }: { signal: AbortSignal }) => api.assets(signal),
+  queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+    // The list of the last visit is shown meanwhile.
+    await restoreLibrary(client)
+    return api.assets(signal)
+  },
   staleTime: Number.POSITIVE_INFINITY,
 }
 
