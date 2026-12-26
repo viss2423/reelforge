@@ -200,7 +200,8 @@ Owner rule: **no AI-generated music anywhere**; music follows what is trending t
   never by faces) for dhol and sitar. Each request also says what does not fit (techno on a hike,
   8-bit, comedy and carols anywhere). A chosen style keeps its own sound; the pictures narrow it.
   In `rank.ts` the fit counts up to 0.35, a wrong style -0.6, a recording from before 2016 -0.2,
-  the last reel's artist and kind up to -0.2, and the chart similarity 0.15 instead of 0.45.
+  the last reel's song -0.5 (fading over 12 reels), its artist and kind up to -0.2, and the chart
+  similarity 0.15 instead of 0.45.
   The shelves `seaside`, `evening`, `heartfelt`, `outdoors`, `feast` and `festive` keep songs for it.
 - **"Trending sounds today"** (Audio panel and Export dialog): name, artist, BPM (est.),
   source and freshness (first-seen tracking in the trend state); **Add this sound when you
