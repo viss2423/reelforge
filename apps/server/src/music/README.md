@@ -194,6 +194,14 @@ Owner rule: **no AI-generated music anywhere**; music follows what is trending t
   trending sound (tempo 0.5, genre/mood words 0.25, energy 0.25, scaled by chart rank) and
   records `trendMatch` ("sounds like …"). Auto music, Auto Edit and "Find similar free
   track" (`sound`: one specific chart sound) all use it; `order: 'relevance'` turns it off.
+- **What goes with the pictures comes first** (`songWish` in `packages/core/src/reel/song.ts`). When
+  nobody named a song or a mood, the reel asks for styles: a wedding for love songs and acoustic, a
+  city at night for phonk, R&B and synthwave, an Indian celebration (known by henna, saris, lamps,
+  never by faces) for dhol and sitar. Each request also says what does not fit (techno on a hike,
+  8-bit, comedy and carols anywhere). A chosen style keeps its own sound; the pictures narrow it.
+  In `rank.ts` the fit counts up to 0.35, a wrong style -0.6, a recording from before 2016 -0.2,
+  the last reel's artist and kind up to -0.2, and the chart similarity 0.15 instead of 0.45.
+  The shelves `seaside`, `evening`, `heartfelt`, `outdoors`, `feast` and `festive` keep songs for it.
 - **"Trending sounds today"** (Audio panel and Export dialog): name, artist, BPM (est.),
   source and freshness (first-seen tracking in the trend state); **Add this sound when you
   post** copies the name for Instagram's sound picker; **Find similar free track** inserts
