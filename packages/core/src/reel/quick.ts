@@ -185,7 +185,7 @@ const within = (from: Us, to: Us, n: number, beat: Us, kind: Scene['kind']): Us[
     if (!unit) {
       // Too many for one step each: long and short ones, still on parts of a beat.
       const even = long / (n + 1.4)
-      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.45 * u)
+      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.3 * u)
       return Array.from(
         { length: n },
         (_, i) => from + (part ? Math.round((i * even) / part) * part : i * even),
@@ -208,7 +208,14 @@ const within = (from: Us, to: Us, n: number, beat: Us, kind: Scene['kind']): Us[
       .find((u) => long / u >= n * 0.98 && u >= 155_000)
     const units = unit ? Math.max(n, Math.floor(long / unit + 0.02)) : n
     // The last one has no time after its own, while the others are still there under the next.
-    if (!unit) return Array.from({ length: n }, (_, i) => from + (i * long) / (n + 0.45))
+    if (!unit) {
+      const even = long / (n + 0.45)
+      const part = [0.5, 0.25].map((k) => k * beat).find((u) => u >= 85_000 && even >= 1.2 * u)
+      return Array.from(
+        { length: n },
+        (_, i) => from + (part ? Math.round((i * even) / part) * part : i * even),
+      )
+    }
     if (units === n && long - (n - 1) * unit < 0.27 * SEC) {
       const last = Math.max((n - 1.4) * unit, long - 0.27 * SEC)
       return Array.from({ length: n }, (_, i) => from + (i < n - 1 ? i * unit : last))
@@ -243,7 +250,7 @@ const partsOf = (
     const mid = (n * k) / many
     const near = items
       .map((x, i) => ({ i, x, cost: Math.abs(i - mid) * 0.12 - (x.worth ?? 0) }))
-      .filter(({ i, x }) => !x.moving && Math.abs(i - mid) <= Math.max(1, n / many / 4))
+      .filter(({ i, x }) => !x.moving && Math.abs(i - mid) <= Math.max(1, n / many / 3))
       .filter(({ i }) => i - cuts.at(-1)! >= 4 && n - i >= 4 * (many - k))
       .toSorted((a, b) => a.cost - b.cost)[0]
     if (near) cuts.push(near.i)
@@ -654,7 +661,7 @@ const goAlong = (c: MediaClip, s: Shot): void => {
 const isLast = (st: Stage, s: Shot): boolean => s === st.shots.at(-1)
 
 /** All of a photo, as a print on its own close-up. */
-const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): void => {
+const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): MediaClip => {
   const c = st.layer(s, RUNS.print, from, to)
   c.border = { width: 12, color: '#FBFAF6' }
   windowOn(c, s, filling(s, r), r)
@@ -664,6 +671,7 @@ const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): void => {
     { t: 120_000, pose: there, easing: 'easeOut' },
   ])
   layOnTop(st.p, c)
+  return c
 }
 
 /** Until when the prints of a run lie there: those that had little time a moment longer, over the
@@ -896,7 +904,13 @@ const pile = (
     const c = layerFrom(st, s, RUNS.print, to)
     c.border = { width: 14, color: '#FBFAF6' }
     const next = shots[i + 1]
-    if (!i && !film && next) {
+    const calm = !i && !film && !!next && s.clip.duration >= 0.75 * SEC && lostBy(s) > LOSS
+    if (calm) {
+      // There is time for a close look and then all of it, the first of the prints. The close look
+      // is what they lie on until there are enough of them.
+      c.duration = (shots[up - 1] ?? next).e.start - s.e.start
+      goAlong(c, s)
+    } else if (!i && !film && next) {
       // It goes to its place while the next one lands: there is no half of a canvas without one.
       const at = next.e.start - s.e.start
       setPoses(c, [
@@ -925,6 +939,10 @@ const pile = (
     put(s.clip, s, r, grounds.get(s)!)
     s.clip.transform.rotation.value = !i && !film ? 0 : turn
     s.clip.motionOrigin = clone(st.run.origin)
+    if (calm) {
+      laid.push(allOf(st, s, r, beatFrom(st, s.e.start + s.clip.duration * 0.4), to))
+      return
+    }
     laid.push(c)
     if (isLast(st, s)) {
       const go = sweepAway(st, s, laid, r, grounds.get(s)!)
@@ -934,7 +952,7 @@ const pile = (
     }
     // Now and then one of them takes the canvas, and the next ones land on it. So does one the
     // music holds: nothing else would happen until the next.
-    const held = s.clip.duration >= 1.4 * SEC
+    const held = i > 0 && s.clip.duration >= 1.4 * SEC
     const until = next?.e.start ?? end
     if (held || (i % 4 === 2 && s.clip.duration >= 0.62 * SEC)) {
       const go = beatFrom(st, s.e.start + Math.max(0.46 * SEC, s.clip.duration * 0.4))
@@ -1075,7 +1093,8 @@ export function layQuick(st: Stage, plan: QuickPlan): void {
       roll(st, rows, darkOf(shots[0]!))
       return
     }
-    if (shots.length === 1 && shots[0]!.e.index === 0) alone(st, shots[0]!)
+    const before = st.shots[shots[0]!.e.index - 1]
+    if (shots.length === 1 && !before?.moving && !isLast(st, shots[0]!)) alone(st, shots[0]!)
     else if (form === 'held') heldOn(st, shots, stars, spread)
     else if (form === 'split') split(st, shots, stars)
     else pile(st, shots, grounds, spread)
