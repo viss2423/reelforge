@@ -110,6 +110,16 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   app.setErrorHandler(errorHandler)
 
   const headers = Object.entries(securityHeaders(Boolean(deps.https)))
+  const { writes } = deps
+  if (writes)
+    app.addHook('onRequest', async (req, reply) => {
+      // (Not the updater's own question whether anything is running.)
+      if (/^(GET|HEAD|OPTIONS)$/.test(req.method) || req.url.startsWith('/api/admin/')) return
+      writes.open++
+      // Answered, or its phone is gone.
+      reply.raw.once('close', () => writes.open--)
+    })
+
   app.addHook('onRequest', async (req, reply) => {
     for (const [k, v] of headers) reply.header(k, v)
     // Decide on the matched route pattern, not the raw URL: the router decodes and

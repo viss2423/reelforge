@@ -26,14 +26,16 @@ const requireLoopback = (req: FastifyRequest): void => {
     throw new HttpError(403, 'loopback_only', 'only available on the host machine')
 }
 
-export const busyOf = (deps: Pick<AppDeps, 'queue' | 'uploads'>) => {
+export const busyOf = (deps: Pick<AppDeps, 'queue' | 'uploads' | 'writes'>) => {
   const jobs = deps.queue.busyJobs()
   const uploads = deps.uploads.activeCount()
+  const requests = deps.writes?.open ?? 0
   return {
-    idle: jobs.length === 0 && uploads === 0,
+    idle: jobs.length === 0 && uploads === 0 && requests === 0,
     jobs: jobs.length,
     kinds: [...new Set(jobs.map((j) => j.kind))],
     uploads,
+    requests,
   }
 }
 

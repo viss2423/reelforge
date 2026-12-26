@@ -1,3 +1,4 @@
+import { request } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -64,12 +65,38 @@ describe('admin routes', () => {
     probe.release()
   })
 
+  it('a change that is not answered yet is work, until it is or its phone is gone', async () => {
+    const writes = { open: 0 }
+    h = await makeApp({ deps: { writes } })
+    const idle = async () => (await h!.app.inject({ url: '/api/admin/status' })).json().idle
+    const made = await h.app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: h.headers,
+      payload: { name: 'One' },
+    })
+    expect([made.statusCode < 300, await idle()]).toEqual([true, true])
+
+    const url = await h.app.listen({ port: 0, host: '127.0.0.1' })
+    const phone = request(`${url}/api/projects`, {
+      method: 'POST',
+      headers: { ...h.headers, 'content-type': 'application/json', 'content-length': 20 },
+    })
+    phone.on('error', () => undefined)
+    phone.write('{"name":')
+    await waitFor(() => writes.open === 1)
+    expect(await idle()).toBe(false)
+    phone.destroy()
+    await waitFor(() => writes.open === 0)
+    expect(await idle()).toBe(true)
+  })
+
   it('restart answers 202 then drains; ifIdle refuses while busy', async () => {
     const probe = blockingProbe()
-    const request = vi.fn<(ifIdle: boolean) => void>()
+    const restart = vi.fn<(ifIdle: boolean) => void>()
     h = await makeApp({
       definitions: [probe.def],
-      deps: { restart: { request, state: 'preparing' } },
+      deps: { restart: { request: restart, state: 'preparing' } },
     })
     expect(
       (await h.app.inject({ method: 'POST', url: '/api/admin/restart', remoteAddress: REMOTE }))
@@ -86,7 +113,7 @@ describe('admin routes', () => {
     const ok = await h.app.inject({ method: 'POST', url: '/api/admin/restart' })
     expect(ok.statusCode).toBe(202)
     expect(ok.json()).toEqual({ restarting: true, exitCode: 75 })
-    await waitFor(() => request.mock.calls.length === 1)
+    await waitFor(() => restart.mock.calls.length === 1)
     // The updater follows it here while this version still answers.
     expect((await h.app.inject({ url: '/api/admin/status' })).json().restart).toBe('preparing')
     probe.release()

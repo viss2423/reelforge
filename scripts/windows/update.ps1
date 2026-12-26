@@ -176,6 +176,41 @@ try { console.log(d.prepare('SELECT version FROM migrations ORDER BY version').a
 d.close()
 '@
 
+# Ends the server and puts the database back before the next one can open it: that starts within
+# seconds, and waits for this lock (src/lock.ts). First in line, or a busy computer lets it overtake.
+$RestoreJs = @'
+const { copyFileSync, renameSync, rmSync } = require('node:fs')
+const { DatabaseSync } = require('node:sqlite')
+const os = require('node:os')
+const [, , pid, backup, file, lock] = process.argv
+try { os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL) } catch {}
+copyFileSync(backup, file + '.back')
+const d = new DatabaseSync(lock)
+d.exec('PRAGMA busy_timeout = 20000')
+if (Number(pid)) try { process.kill(Number(pid), 'SIGKILL') } catch {}
+d.exec('BEGIN EXCLUSIVE')
+const put = (tries) => {
+  try {
+    for (const f of ['-wal', '-shm']) rmSync(file + f, { force: true })
+    renameSync(file + '.back', file)
+  } catch (err) {
+    // The process that just ended may hold the file for a moment.
+    if (!tries) throw err
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
+    put(tries - 1)
+  }
+}
+put(20)
+d.close()
+'@
+
+function Restore-Database([int]$ServerPid, [string]$From) {
+  $script = Join-Path $Releases 'restore-db.cjs'
+  Set-Content -Path $script -Value $RestoreJs -Encoding ASCII
+  & { $ErrorActionPreference = 'Continue'; & (Find-Node) $script $ServerPid $From $Db (Join-Path $DataDir 'library.lock') 2>&1 | ForEach-Object { Write-Verbose "$_" } }
+  if ($LASTEXITCODE -ne 0) { throw "restoring the database failed ($From)" }
+}
+
 function Copy-Database([string]$From, [string]$To) {
   if (-not (Test-Path $From)) { return $false }
   if (Test-Path $To) { Remove-Item -Force $To }
@@ -487,17 +522,17 @@ try {
     } else {
       $schemaNow = if (Test-Path $Db) { Get-SchemaVersion $Db } else { '' }
       $listener = Get-NetTCPConnection -LocalPort $HttpsPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-      if ($listener) { Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue }
+      $serverPid = if ($listener) { $listener.OwningProcess } else { 0 }
       if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
-        Start-Sleep -Seconds 2
         # The new version's own copy has what was changed after the backup, while it loaded.
         foreach ($name in 'last-migration.sqlite', 'before-migration.sqlite') {
           $copy = Join-Path $Backups $name
           if ((Test-Path $copy) -and (Get-Item $copy).LastWriteTime -gt $t0) { $backup = $copy }
         }
-        Copy-Item -Force $backup $Db
-        Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
+        Restore-Database $serverPid $backup
         Write-Log 'db-restored' @{ from = $backup }
+      } elseif ($serverPid) {
+        Stop-Process -Id $serverPid -Force -ErrorAction SilentlyContinue
       }
     }
     Save-State @{ result = 'rolled-back'; currentSha = $current; deferredSince = $null; message = "$short did not come up healthy; back on $current" }

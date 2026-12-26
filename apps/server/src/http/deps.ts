@@ -29,6 +29,8 @@ export interface AppDeps {
   updates?: UpdateService
   /** Planned restart: the next version takes over (set by main.ts). */
   restart?: Pick<Restart, 'request' | 'state'>
+  /** Requests that change something and are not answered yet (a song being fetched). */
+  writes?: { open: number }
   /** Built PWA directory, if any. */
   webDist: string | undefined
   paths: DataPaths

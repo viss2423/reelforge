@@ -430,7 +430,9 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     ]
     log.info({ build }, 'build')
     let landingPort: number | undefined
+    const writes = { open: 0 }
     const app = await buildApp({
+      writes,
       version: config.version,
       build,
       webBuild: webBuildReader(config.webDist),
@@ -512,7 +514,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       httpPort,
       caPem: tls.ca,
       urls,
-      busy: () => !busyOf({ queue, uploads }).idle,
+      busy: () => !busyOf({ queue, uploads, writes }).idle,
       close: () =>
         (closing ??= (async () => {
           // Stop accepting first, then let jobs persist their state, then close the DB.
