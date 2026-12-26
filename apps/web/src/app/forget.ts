@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { idbPersistStorage } from '@/api/persist.ts'
+import { devicePersistStorage } from '@/api/persist.ts'
 import { PROXY_CACHE } from '@/lib/proxyCache.ts'
 import { setWantsPush } from './pushFlag.ts'
 
@@ -14,7 +14,7 @@ export const forgetHost = async (qc: QueryClient): Promise<void> => {
   if (typeof navigator !== 'undefined')
     navigator.serviceWorker?.controller?.postMessage({ type: 'FORGET' })
   await Promise.all([
-    idbPersistStorage.clear(),
+    devicePersistStorage.clear(),
     typeof caches === 'undefined' ? undefined : caches.delete(PROXY_CACHE).catch(() => false),
   ])
 }

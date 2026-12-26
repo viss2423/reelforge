@@ -6,7 +6,7 @@ import type { Asset, Project } from '@reelforge/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, ApiError, deviceId, events } from '@/api/index.ts'
-import { cacheRestored } from '@/api/persist.ts'
+import { restoreLibrary } from '@/api/persist.ts'
 import {
   closeProject,
   dropCopy,
@@ -94,7 +94,7 @@ export const useProjectSession = (projectId: string): SessionState => {
   const query = useQuery({
     queryKey: qk.project(projectId),
     queryFn: async ({ signal }) => {
-      await cacheRestored()
+      await restoreLibrary(qc)
       const listed = qc
         .getQueryData<ProjectSummary[]>(qk.projects)
         ?.find((p) => p.id === projectId)?.revision
