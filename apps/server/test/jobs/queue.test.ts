@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { JobContext, JobDefinition, ResourceClass } from '../../src/contracts.ts'
 import { JobQueue, UnknownJobKindError } from '../../src/jobs/queue.ts'
 import { mergeDefinitions } from '../../src/jobs/registry.ts'
+import { somebodyWaits } from '../../src/priority.ts'
 import { delay, fakeToolchain, log, makeQueue, waitFor } from '../helpers.ts'
 
 interface Deferred {
@@ -96,6 +97,23 @@ describe('JobQueue', () => {
     expect(c.started).toEqual(['urgent', 'a', 'b', 'c'])
     expect(c.maxConcurrent).toBe(1)
     expect(store.getJob(a.id)).toMatchObject({ status: 'done', progress: 1, result: { ok: 'a' } })
+  })
+
+  it('lets only old media, films and trends give way, not what one of them starts', async () => {
+    const seen: string[] = []
+    const { queue } = await setup([
+      def('film', 'ai', async (ctx) => {
+        seen.push(`film ${somebodyWaits()}`)
+        // Its own slot is free: it starts while the film is still being read.
+        ctx.enqueue('proxy', {}, { priority: 20 })
+        await waitFor(() => seen.length === 2)
+      }),
+      def('proxy', 'gpu-proxy', async () => void seen.push(`import ${somebodyWaits()}`)),
+    ])
+    queue.enqueue('film', {}, { priority: 60 })
+    queue.start()
+    await queue.idle()
+    expect(seen).toEqual(['film false', 'import true'])
   })
 
   it('enforces per-class concurrency independently', async () => {

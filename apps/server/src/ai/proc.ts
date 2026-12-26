@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { killTree } from '../media/kill.ts'
+import { giveWay } from '../priority.ts'
 
 /** Thrown when a job's AbortSignal fires; the queue maps it to `cancelled`. */
 export class CancelledError extends Error {
@@ -109,6 +110,7 @@ export const run = (
       windowsHide: true,
       stdio: ['ignore', opts.onStdoutData || opts.onStdoutLine ? 'pipe' : 'ignore', 'pipe'],
     })
+    giveWay(child.pid)
     const tailMax = opts.tailLines ?? 40
     const tail: string[] = []
     const errLines = lineSplitter((line) => {

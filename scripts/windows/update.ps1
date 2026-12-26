@@ -302,6 +302,30 @@ $StartSeconds = 300
 # finish: longer than the server itself waits for either (keeper.ts, restart.ts).
 $PrepareSeconds = 1800
 
+# The task scheduler starts this script with low disk and memory priority, and everything it runs
+# inherits that: on a computer in use an install and a build of one minute then took 25. Both go to
+# the usual here; the processor priority stays below normal, so the owner's programs go first.
+# Only for a build: compiling this takes a second, and the watchdog comes by every five minutes.
+function Set-UsualPriority {
+  try {
+    Add-Type @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+public static class RfPriority {
+  [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr process, int what, ref int value, int size);
+  // ProcessIoPriority 2 and ProcessPagePriority 5: what a program started by hand has.
+  public static bool Usual() {
+    int disk = 2, memory = 5;
+    IntPtr self = Process.GetCurrentProcess().Handle;
+    return NtSetInformationProcess(self, 33, ref disk, 4) == 0 & NtSetInformationProcess(self, 39, ref memory, 4) == 0;
+  }
+}
+'@
+    if (-not [RfPriority]::Usual()) { throw 'Windows refused it' }
+  } catch { Write-Log 'priority-unchanged' @{ error = "$_" } }
+}
+
 # --- Build + smoke test ---------------------------------------------------------------------
 function Get-Release([string]$Commit) {
   $short = $Commit.Substring(0, 12)
@@ -434,6 +458,7 @@ try {
   # idle check before the (slow) build only decides whether to bother deploying soon
   Save-State @{ result = 'checking'; availableSha = $short; currentSha = $current; message = "building $short" }
   Write-Log 'deploy-start' @{ sha = $short; from = $current }
+  Set-UsualPriority
   $dir = Get-Release $Sha
   Test-Release $dir $short
 

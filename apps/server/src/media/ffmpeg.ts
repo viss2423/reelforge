@@ -7,6 +7,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
+import { giveWay } from '../priority.ts'
 import { killTree } from './kill.ts'
 
 const STDERR_TAIL = 8 * 1024
@@ -100,6 +101,7 @@ export const run = (
       stdio: ['ignore', wantsStdout ? 'pipe' : 'ignore', 'pipe'],
       windowsHide: true,
     })
+    giveWay(child.pid)
     if (opts.lowPriority && child.pid !== undefined) {
       try {
         os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)

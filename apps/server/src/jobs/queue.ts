@@ -26,6 +26,7 @@ import type {
 } from '../contracts.ts'
 import type { SqliteStore } from '../db/store.ts'
 import type { AppLogger } from '../logger.ts'
+import { runWork } from '../priority.ts'
 import type { EventBus } from './events.ts'
 
 export const DEFAULT_CONCURRENCY: Readonly<Record<ResourceClass, number>> = {
@@ -38,6 +39,8 @@ export const DEFAULT_CONCURRENCY: Readonly<Record<ResourceClass, number>> = {
 }
 
 const CLASSES = Object.keys(DEFAULT_CONCURRENCY) as ResourceClass[]
+/** From here on: media from before a feature, films, trends. What a tap or an import needs is below. */
+const NOBODY_WAITS = 60
 /** A job interrupted this many times by restarts is failed instead of requeued. */
 const MAX_INTERRUPTED_ATTEMPTS = 2
 
@@ -534,7 +537,7 @@ export class JobQueue {
     const started = this.#clock()
     r.done = (async () => {
       try {
-        const result = await def.handler(ctx)
+        const result = await runWork(entry.priority < NOBODY_WAITS, () => def.handler(ctx))
         if (r.ac.signal.aborted) throw r.ac.signal.reason
         clearTimeout(r.timer)
         if (result !== undefined) job.result = result

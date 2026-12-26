@@ -3,7 +3,7 @@
  *
  * - The priority. Windows' task scheduler starts its programs below normal, and on a computer
  *   busy with other work loading the server then took a minute or more, with nobody answering
- *   the phone meanwhile.
+ *   the phone meanwhile. Its disk and memory priority are low as well (priority.ts).
  * - Whether this is the installed release (`<data>/app` leads here). Then a keeper runs the
  *   server, so that an update is ready before the version it replaces stops (keeper.ts).
  */
@@ -18,6 +18,8 @@ try {
 } catch {
   // Not permitted for this user: normal priority.
 }
+const refused = (await import('./priority.ts')).askForUsualPriority()
+if (refused) console.error('disk and memory priority stay as they were:', refused)
 
 const installed = (data: string | undefined): boolean => {
   if (!data) return false
