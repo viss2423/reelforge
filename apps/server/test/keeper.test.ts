@@ -180,6 +180,12 @@ it.each(['load', 'hang'])(
     await until(async () => (await ask())?.stayed === true, 30_000)
     expect(await ask()).toEqual({ ...before, stayed: true })
 
+    // Nor does one that is not there at all.
+    await rm(path.join(data, 'app'))
+    await ask('restart')
+    await until(async () => out.includes('no version is installed'), 10_000)
+    expect((await ask())?.pid).toBe(before.pid)
+
     // The next good one still gets its turn.
     await install(await release('three'))
     await ask('restart')

@@ -28,6 +28,7 @@ import { fork, type ChildProcess } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -216,8 +217,8 @@ const goBack = (to: string): void => {
         say('the library is as it was before the new version')
       }
       if (!existsSync(app) || releaseNow() !== to) {
-        // (The link only, never the release behind it.)
-        if (existsSync(app)) rmdirSync(app)
+        // (The link only, never the release behind it; which may be gone.)
+        if (lstatSync(app, { throwIfNoEntry: false })) rmdirSync(app)
         symlinkSync(to, app, 'junction')
       }
       break
@@ -232,7 +233,14 @@ const goBack = (to: string): void => {
 
 const replace = (): void => {
   if (next || toLauncher) return
-  const release = releaseNow()
+  let release: string
+  try {
+    release = releaseNow()
+  } catch {
+    say('no version is installed; staying with this one')
+    tell(current, 'stay')
+    return
+  }
   if (needsLauncher(release)) {
     say('restarting through the launcher')
     toLauncher = true
