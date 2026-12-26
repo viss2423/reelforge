@@ -24,7 +24,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useId, useState } from 'react'
 import { api } from '@/api/index.ts'
 import { useRefreshTrends, useTrends } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
@@ -213,6 +213,7 @@ function SoundRow({
   }
   const [noPreview, setNoPreview] = useState(false)
   const [open, setOpen] = useState(false)
+  const about = useId()
   const abort = useRef<AbortController | undefined>(undefined)
 
   const addFree = async (track: LibraryTrack) => {
@@ -435,6 +436,7 @@ function SoundRow({
           type="button"
           className="min-h-11 min-w-0 flex-1 text-left"
           aria-label={`More for ${sound.title}`}
+          aria-describedby={about}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
@@ -444,7 +446,7 @@ function SoundRow({
               <span className="shrink-0 text-label font-medium text-muted">{freshness(sound)}</span>
             )}
           </span>
-          <span className="block truncate text-xs text-muted" title={sources}>
+          <span id={about} className="block truncate text-xs text-muted" title={sources}>
             {[
               sound.artist,
               tempoKnown(sound) && `${Math.round(sound.bpm)} BPM${sound.measured ? '' : ' (est.)'}`,
