@@ -7,6 +7,7 @@ import { asset, mainTrack, project, video } from './test/model.ts'
 
 const fake = vi.hoisted(() => ({
   play: vi.fn<(t: number) => void>(),
+  anchor: undefined as { t: number; ctxTime: number } | undefined,
   stop: vi.fn<() => void>(),
   closed: vi.fn<() => void>(),
   idle: vi.fn<(immediate?: boolean) => void>(),
@@ -66,6 +67,9 @@ vi.mock('./audio/engine.ts', () => ({
     retryLost = fake.retried
     holds = () => false
     play = fake.play
+    get anchor() {
+      return fake.anchor
+    }
     stop = fake.stop
     schedule() {}
     destroy() {}
@@ -132,6 +136,7 @@ afterEach(() => {
   fake.lag = 0
   fake.starting = undefined
   fake.lost = false
+  fake.anchor = undefined
   fake.dry = Number.POSITIVE_INFINITY
   fake.device = { running: true, ticking: true, currentTime: 0 }
   vi.clearAllMocks()
@@ -396,7 +401,7 @@ it('starts the first Play with its sound, but never holds the picture long for i
     engine.play()
     frame()
     expect(fake.play).toHaveBeenCalledOnce()
-    now.mockReturnValue(2350)
+    now.mockReturnValue(3350)
     frame()
     expect(fake.play).toHaveBeenCalledTimes(2)
   } finally {
@@ -415,15 +420,55 @@ it('goes ahead without a device that takes too long, and lets the sound join in 
     fake.device.ticking = false
     engine.play()
     frame(1000)
-    now.mockReturnValue(2000)
-    frame(2000)
-    frame(2200)
+    now.mockReturnValue(1500)
+    frame(1500)
+    expect(engine.stats!.waiting).toBe(false)
+    for (const ms of [2000, 2300]) {
+      now.mockReturnValue(ms)
+      frame(ms)
+    }
+    // Nothing moves: said, not left to be guessed.
+    expect(engine.stats!.waiting).toBe(true)
+    now.mockReturnValue(3000)
+    frame(3000)
+    frame(3200)
     expect(engine.time).toBe(200_000)
     expect(fake.play).not.toHaveBeenCalled()
     fake.device = { running: true, ticking: true, currentTime: 0.02 }
-    now.mockReturnValue(2300)
-    frame(2300)
+    now.mockReturnValue(3300)
+    frame(3300)
     expect(fake.play).toHaveBeenCalledExactlyOnceWith(200_000)
+  } finally {
+    now.mockRestore()
+    engine.destroy()
+  }
+})
+
+it('lets the sound join from a new device, whose clock starts at zero', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  const { engine, frame } = harness()
+  try {
+    engine.setProject(project([mainTrack([video({ duration: 9_000_000 })])]), { a1: asset() })
+    frame()
+    // It says it runs and stands still.
+    fake.device = { running: true, ticking: true, currentTime: 40 }
+    fake.anchor = { t: 0, ctxTime: 40.05 }
+    engine.play()
+    for (const ms of [1000, 1300, 1600, 1900, 2200, 2500]) {
+      now.mockReturnValue(ms)
+      frame(ms)
+    }
+    fake.play.mockClear()
+    fake.anchor = undefined
+    fake.device = { running: true, ticking: false, currentTime: 0 }
+    now.mockReturnValue(4000)
+    frame(4000)
+    expect(fake.play).not.toHaveBeenCalled()
+    fake.device = { running: true, ticking: true, currentTime: 0.1 }
+    const before = engine.time
+    now.mockReturnValue(4100)
+    frame(4100)
+    expect(fake.play).toHaveBeenCalledExactlyOnceWith(before)
   } finally {
     now.mockRestore()
     engine.destroy()

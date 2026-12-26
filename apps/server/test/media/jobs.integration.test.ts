@@ -2,6 +2,7 @@
  * Integration tests for the platform media jobs (probe → proxy / thumbnails / waveform) with
  * real FFmpeg on lavfi-generated fixtures. Skipped (with a message) when FFmpeg is missing.
  */
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { newId, type Asset, type ServerEvent } from '@reelforge/core'
@@ -12,6 +13,7 @@ import type { JobQueue } from '../../src/jobs/queue.ts'
 import { run } from '../../src/media/ffmpeg.ts'
 import { backfillSongs, platformJobs } from '../../src/media/jobs.ts'
 import { readMediaInfo } from '../../src/media/probe.ts'
+import { soundPiece } from '../../src/media/soundPiece.ts'
 import type { ThumbsIndex } from '../../src/media/thumbnails.ts'
 import type { WaveformData } from '../../src/media/waveform.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
@@ -301,6 +303,14 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
     // Asked for once: a song that has it is left alone.
     expect(backfillSongs([asset], () => expect.unreachable())).toBe(0)
     expect(backfillSongs([{ ...asset, proxy: 'not-needed' }], () => undefined)).toBe(1)
+
+    // What the preview played in pieces before goes when the light version is there.
+    const piece = await soundPiece({ paths, ffmpeg: t.ffmpeg }, asset, 1)
+    expect(existsSync(piece)).toBe(true)
+    queue.enqueue('proxy', { assetId: asset.id }, { assetId: asset.id })
+    await queue.idle()
+    expect(existsSync(path.dirname(piece))).toBe(false)
+    expect(existsSync(files[1]!)).toBe(true)
   })
 
   it('handles audio-only assets: waveform peaks, waveform poster, no proxy', async () => {
