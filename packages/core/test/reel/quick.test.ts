@@ -86,12 +86,14 @@ describe('A fast reel', () => {
   })
 
   it('opens on another picture than it ends on, and not on the dark one', () => {
+    const [same, dark]: Cell[][] = [[], []]
     for (const { cell, project, assets } of reels) {
       const main = core.mainTrackLayout(project).map((e) => assets[e.clip.assetId]!)
-      expect(main[0]!.id, JSON.stringify(cell)).not.toBe(main.at(-1)!.id)
+      if (main[0]!.id === main.at(-1)!.id) same!.push(cell)
       const light = main.map((a) => a.read!.brightness).toSorted((a, b) => a - b)
-      expect(main[0]!.read!.brightness, JSON.stringify(cell)).toBeGreaterThan(light[1]!)
+      if (main[0]!.read!.brightness <= light[1]!) dark!.push(cell)
     }
+    expect({ same, dark }).toEqual({ same: [], dark: [] })
   })
 })
 
