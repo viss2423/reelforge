@@ -163,6 +163,12 @@ export interface CreateProjectInput {
 
 const enc = encodeURIComponent
 
+/**
+ * Which making of posters and timeline pictures is meant: a device keeps them for a year. 2: in
+ * the true shape of photos that a phone stores on their side.
+ */
+export const PICTURES = 2
+
 /** A trending sound as the host looks it up (title + artist). */
 export interface SoundRef {
   title: string
@@ -871,13 +877,13 @@ export class ApiClient {
     return this.url(`/api/assets/${enc(assetId)}/matte?v=${version}`)
   }
   posterUrl(assetId: string): string {
-    return this.url(`/api/assets/${enc(assetId)}/poster.jpg`)
+    return this.url(`/api/assets/${enc(assetId)}/poster.jpg?v=${PICTURES}`)
   }
   thumbsUrl(assetId: string): string {
-    return this.url(`/api/assets/${enc(assetId)}/thumbs.jpg`)
+    return this.url(`/api/assets/${enc(assetId)}/thumbs.jpg?v=${PICTURES}`)
   }
   thumbsIndexUrl(assetId: string): string {
-    return this.url(`/api/assets/${enc(assetId)}/thumbs.json`)
+    return this.url(`/api/assets/${enc(assetId)}/thumbs.json?v=${PICTURES}`)
   }
   waveformUrl(assetId: string): string {
     return this.url(`/api/assets/${enc(assetId)}/waveform.json`)

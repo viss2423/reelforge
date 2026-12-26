@@ -9,7 +9,7 @@ import type { Asset, AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { assetDir } from '../paths.ts'
 import { run } from './ffmpeg.ts'
-import { photoTaken, videoTaken } from './taken.ts'
+import { exifOrientation, exifTaken, photoHead, videoTaken } from './taken.ts'
 
 export type HdrKind = 'hlg' | 'pq'
 
@@ -26,6 +26,8 @@ export interface MediaInfo {
   codedHeight?: number
   /** Clockwise display rotation in degrees: 0, 90, 180 or 270. */
   rotation: number
+  /** The stream group that holds a photo stored as tiles (HEIC). */
+  tiles?: number
   /** The display matrix also mirrors the picture (not only a rotation). */
   mirrored?: boolean
   fps?: number
@@ -117,7 +119,7 @@ const seconds = (s: string | undefined): number | undefined => {
 }
 
 /** Clockwise rotation from the display matrix (or the legacy `rotate` tag), snapped to 90°. */
-export const streamRotation = (s: ProbeStream): number => {
+export const streamRotation = (s: Partial<ProbeStream>): number => {
   const matrix = s.side_data_list?.find((d) => typeof d.rotation === 'number')
   // The display-matrix angle is counter-clockwise; the legacy tag is clockwise.
   const deg = matrix ? -matrix.rotation! : Number(s.tags?.rotate ?? 0)
@@ -235,7 +237,8 @@ export const assetFieldsFromInfo = (info: MediaInfo): Partial<Asset> => {
     kind: info.kind,
     hasAudio: info.hasAudio,
     hasVideo: info.hasVideo,
-    rotation: info.rotation,
+    // Width and height are those of the picture as it is seen: nobody has to turn it again.
+    rotation: 0,
   }
   if (info.duration !== undefined) out.duration = info.duration
   if (info.taken !== undefined) out.taken = info.taken
@@ -264,11 +267,78 @@ export const probeFile = async (
   )
   const info = parseProbe(JSON.parse(stdout.toString('utf8')) as ProbeJson, opts.mime)
   if (info.kind === 'image') {
+    const head = await photoHead(file).catch(() => undefined)
     // A photo without it is as good.
-    const taken = await photoTaken(file).catch(() => undefined)
+    const taken = head && exifTaken(head)
     if (taken) info.taken = taken
+    Object.assign(info, await seenAs(ffprobe, file, info, head, opts))
   }
   return info
+}
+
+/**
+ * The size of a photo as it is seen. A phone stores a photo it took upright on its side, with a
+ * note how to turn it, and ffprobe tells the size in the file: 4032×3024 for one of 3024×4032.
+ * Of a HEIC it tells the size of the first of its many tiles.
+ */
+export const seenAs = async (
+  ffprobe: string,
+  file: string,
+  info: MediaInfo,
+  head: Buffer | undefined,
+  opts: { signal?: AbortSignal },
+): Promise<Partial<MediaInfo>> => {
+  const [w, h] = [info.codedWidth, info.codedHeight]
+  // Turned by the container: `parseProbe` has done it.
+  if (!w || !h || info.rotation) return {}
+  const ask = async <T>(what: readonly string[]): Promise<T | undefined> => {
+    const r = await run(ffprobe, ['-v', 'error', '-print_format', 'json', ...what, '-i', file], {
+      captureStdout: true,
+      timeoutMs: 60_000,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    }).catch(() => undefined)
+    return r && (JSON.parse(r.stdout.toString('utf8')) as T)
+  }
+  if (info.videoCodec === 'hevc' || info.videoCodec === 'av1') {
+    // (An FFmpeg from before 7.1 does not know of them.)
+    const groups = await ask<{ stream_groups?: TileGroup[] }>(['-show_stream_groups'])
+    return groups ? tiledSize(groups.stream_groups) : {}
+  }
+  if (info.videoCodec === 'mjpeg')
+    return head && exifOrientation(head) >= 5 ? { width: h, height: w } : {}
+  // PNG and WebP can have the note at the very end, and whether FFmpeg minds it is up to its
+  // version: seen on the picture itself.
+  const first = await ask<{ frames?: ProbeStream[] }>(['-read_intervals', '%+#1', '-show_frames'])
+  const frame = first?.frames?.[0]
+  return frame && streamRotation(frame) % 180 !== 0 ? { width: h, height: w } : {}
+}
+
+export interface TileGroup {
+  index: number
+  type?: string
+  disposition?: { default?: number }
+  components?: Array<{
+    width?: number
+    height?: number
+    side_data_list?: ProbeStream['side_data_list']
+  }>
+}
+
+/** The picture that the tiles of a HEIC make: its size as seen, and which group they are. Pure. */
+export const tiledSize = (groups: readonly TileGroup[] = []): Partial<MediaInfo> => {
+  const grids = groups.filter((g) => g.type === 'Tile Grid' && g.components?.[0]?.width)
+  // Beside the photo itself there can be a map of its light, in tiles too.
+  const main = grids.find((g) => g.disposition?.default) ?? grids[0]
+  const c = main?.components?.[0]
+  if (!main || !c?.width || !c.height) return {}
+  const side = streamRotation(c) % 180 !== 0
+  return {
+    tiles: main.index,
+    codedWidth: c.width,
+    codedHeight: c.height,
+    width: side ? c.height : c.width,
+    height: side ? c.width : c.height,
+  }
 }
 
 /** Sidecar file holding the full MediaInfo (HDR/VFR/colour details not in the Asset model). */

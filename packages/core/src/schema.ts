@@ -704,6 +704,7 @@ export const Asset = z.object({
     .catch(undefined),
   /** Probe results */
   duration: Us.optional(),
+  /** Of the picture as it is seen, turned the way it was held. */
   width: z.number().int().optional(),
   height: z.number().int().optional(),
   fps: z.number().optional(),

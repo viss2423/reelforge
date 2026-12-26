@@ -6,6 +6,7 @@
  */
 import type { Clip } from '@reelforge/core'
 import { useCallback, useSyncExternalStore } from 'react'
+import { PICTURES } from '@/api/client.ts'
 import { api } from '@/api/index.ts'
 
 /** Layout of the host's `thumbs.jpg` sprite (times in µs). */
@@ -46,7 +47,8 @@ export interface MediaLoader {
 const enc = encodeURIComponent
 
 let loader: MediaLoader = {
-  thumbs: (id) => api.request<ThumbsIndex>('GET', `/api/assets/${enc(id)}/thumbs.json`),
+  thumbs: (id) =>
+    api.request<ThumbsIndex>('GET', `/api/assets/${enc(id)}/thumbs.json?v=${PICTURES}`),
   waveform: (id) => api.request<WaveformData>('GET', `/api/assets/${enc(id)}/waveform.json`),
 }
 
