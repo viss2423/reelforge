@@ -79,6 +79,19 @@ export const SUBJECT_PROMPTS = [
   ['document', 'a page of text'],
 ] as const satisfies readonly (readonly [string, string])[]
 
+/**
+ * Things of a celebration in India, for the choice of music. Things, never what people look like.
+ * They come after the subjects and take the place of none.
+ */
+export const FESTIVE_PROMPTS = [
+  ['sari', 'an embroidered silk sari with gold border'],
+  ['henna', 'henna patterns on hands'],
+  ['marigolds', 'garlands of orange marigold flowers'],
+  ['oil lamps', 'small clay oil lamps lit for Diwali'],
+  ['rangoli', 'a colourful rangoli pattern on the floor'],
+  ['dhol', 'a man playing a dhol drum'],
+] as const satisfies readonly (readonly [string, string])[]
+
 export const MOOD_PROMPTS = {
   calm: ['a calm and peaceful moment', 'a quiet empty landscape'],
   joyful: ['a joyful moment with laughing people', 'a cheerful bright scene'],
@@ -242,4 +255,5 @@ export const ALL_PROMPTS: readonly string[] = [
   ...Object.values(OCCASION_PROMPTS).flatMap(([is, stages]) => [...is, ...stages]),
   ...QUALITY_PROMPTS.flat(),
   ...HEAD_PROMPTS.flat(),
+  ...FESTIVE_PROMPTS.map(([, ask]) => ask),
 ]

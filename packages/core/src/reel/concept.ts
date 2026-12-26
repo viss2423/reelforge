@@ -135,7 +135,7 @@ const STYLE_TEMPO: Partial<Record<EditStyleId, number>> = {
 const tempoOf = (style: EditStyleId, mood: PictureMood | undefined): number =>
   STYLE_TEMPO[style] ?? (mood ? TEMPO[mood] : 0)
 
-const MOOD_MUSIC: Readonly<Record<PictureMood, MusicMood>> = {
+export const MOOD_MUSIC: Readonly<Record<PictureMood, MusicMood>> = {
   calm: 'chill',
   joyful: 'upbeat',
   romantic: 'romantic',

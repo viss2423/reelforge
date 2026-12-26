@@ -15,6 +15,10 @@
  * Unknown signals (no BPM yet, not analysed) score neutral (0.5) so catalogue metadata and
  * analysis compete fairly.
  *
+ * With `styles` (what goes with the pictures, `songWish`) those lead: they add up to 0.35, a song
+ * that does not fit loses 0.6, one from before 2016 0.2, one of this year gains 0.2, and the trend counts 0.15 instead of 0.45:
+ * having the tempo of today's hit does not make techno a wedding song.
+ *
  * Trend order (the default for Auto music and Auto Edit): with trending-sound profiles the
  * final score is 0.55 × the score above + 0.45 × similarity to the closest trending sound
  * (`trendSimilarity`: style words 0.35, beat-grid tempo fit ±4 % or half/double 0.25, energy
@@ -23,6 +27,7 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack, TrendSoundProfile } from '@reelforge/core'
 import { freshness } from './sources/catalogue.ts'
+import { stylesIn } from './sources/screen.ts'
 import { MOODS, related, tokens, wordsOf } from './types.ts'
 
 export interface RankQuery {
@@ -37,6 +42,13 @@ export interface RankQuery {
   used?: ReadonlyMap<string, number> | undefined
   /** Today (ms): new songs count more, and equal picks take turns from day to day. */
   now?: number | undefined
+  /** Styles wanted, best fitting first, and what must not be in it. */
+  styles?: readonly (readonly string[])[] | undefined
+  not?: readonly string[] | undefined
+  /** Songs of the last reels, newest first: another one goes first unless it fits much worse. */
+  heard?: readonly string[] | undefined
+  /** The song of the last reel: the next one should not sound like it. */
+  unlike?: LibraryTrack | undefined
   /** Trending sounds to resemble (trend order). */
   trend?: readonly TrendSoundProfile[] | undefined
 }
@@ -165,6 +177,79 @@ export const bestTrendMatch = (
   return best
 }
 
+/** Old recordings of these do not sound old (home-made folk and rock of 2008 do). */
+const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'indian', 'bossanova']
+
+/** So rare in these catalogues that they say what the song is, whatever else is tagged. */
+const TELLING = ['dhol', 'sitar']
+
+const counted = new WeakMap<object, { genres: readonly string[]; n: number }>()
+/** How many styles the catalogue names for it. */
+const stylesOf = (t: LibraryTrack): number => {
+  const known = counted.get(t.tags)
+  if (known?.genres === t.genres) return known.n
+  const n = stylesIn([...t.genres, ...t.tags]).styles.length
+  counted.set(t.tags, { genres: t.genres, n })
+  return n
+}
+
+/** With styles: how much a song of this year gains; nothing after five years. */
+const NEW = 0.2
+/** A fit from which being new counts in full. */
+const FITS = 0.2
+const YEAR = 365.25 * 86_400_000
+/** Between songs that fit the newer one wins: 0 .. 0.2, falling evenly with its age. */
+export const newness = (releasedAt: string | undefined, now: number): number => {
+  const age = (now - Date.parse(releasedAt ?? '')) / YEAR
+  return Number.isFinite(age) ? NEW * Math.min(1, Math.max(0, 1 - age / 5)) : 0
+}
+
+/** How well the song goes with the pictures: -0.6 .. 0.35. */
+export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>): number => {
+  if (!q.styles?.length) return 0
+  const { style, all } = wordsOf(t)
+  if (q.not?.some((w) => all.has(w))) return -0.6
+  const hits = q.styles.map((group) => group.filter((w) => style.has(w)).length)
+  const first = hits.findIndex(Boolean)
+  const fit = first < 0 ? 0 : 1 - (0.7 * first) / q.styles.length
+  const more = Math.min(1, (hits.reduce((a, b) => a + b, 0) - 1) / 3)
+  // An album tagged with every style there is says little about the song.
+  const many = stylesOf(t)
+  const telling = TELLING.some((w) => style.has(w))
+  const vague = many > 5 && !telling ? 5 / many : 1
+  const year = Number(t.releasedAt?.slice(0, 4) ?? 0)
+  const dated =
+    year >= 2016 || telling
+      ? 0
+      : TIMELESS.some((w) => t.genres.includes(w) || (many <= 3 && style.has(w)))
+        ? 0.05
+        : year
+          ? 0.2
+          : 0.1
+  return vague * (0.29 * fit + (first < 0 ? 0 : 0.06 * more)) - dated
+}
+
+/** Names of kinds, not "upbeat" or "calm": those are on half of all songs. */
+const kindsOf = (t: LibraryTrack): string[] => stylesIn([...t.genres, ...t.tags]).styles
+
+/** Costs up to 0.2 for the artist and the kind of music that was on the last reel. */
+export const sameAgain = (t: LibraryTrack, last: LibraryTrack | undefined): number => {
+  if (!last || t.id === last.id) return 0
+  const before = new Set(kindsOf(last))
+  const now = kindsOf(t)
+  const both = now.filter((w) => before.has(w)).length
+  const alike = both / Math.max(1, Math.min(4, new Set([...now, ...before]).size))
+  return (t.artist === last.artist ? 0.1 : 0) + 0.1 * Math.min(1, alike)
+}
+
+/** What it costs to have been on the last reel; less for each reel since. */
+const HEARD = 0.5
+const REELS = 12
+const heardCost = (id: string, heard: readonly string[] | undefined): number => {
+  const i = heard?.indexOf(id) ?? -1
+  return i < 0 ? 0 : HEARD * Math.max(0.1, 1 - i / REELS)
+}
+
 /** Cuts and energy need a beat that can be heard; a calm reel does well without one. */
 const pulse = (t: LibraryTrack, q: RankQuery): number =>
   t.beat !== undefined && (q.targetBpm || (q.mood && MOODS[q.mood].energy >= 0.6))
@@ -218,7 +303,8 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   )
 
   const score =
-    0.3 * match +
+    // "Upbeat" is on half of all songs: the styles say more than the mood.
+    (q.styles?.length ? 0.1 : 0.3) * match +
     0.2 * tempo +
     0.15 * length +
     0.15 * speech +
@@ -226,14 +312,18 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
     0.07 * licence +
     0.03 * (t.cached ? 1 : 0) +
     pulse(t, q) +
+    styleFit(t, q) -
+    sameAgain(t, q.unlike) -
+    heardCost(t.id, q.heard) +
     // A part that stands out gives the reel its moment.
     (t.lift === undefined ? 0 : 0.03 * (Math.min(8, t.lift) / 8 - 0.5))
   const trend = q.trend?.length ? bestTrendMatch(t, q.trend) : undefined
   if (!trend) return { ...t, score: Math.round(score * 1000) / 1000, reasons }
+  const alike = q.styles?.length ? 0.15 : 0.45
   if (trend.similarity >= 0.6) reasons.unshift(`sounds like ${trend.sound.title}`)
   return {
     ...t,
-    score: Math.round((0.55 * score + 0.45 * trend.score) * 1000) / 1000,
+    score: Math.round(((1 - alike) * score + alike * trend.score) * 1000) / 1000,
     reasons,
     trendMatch: {
       title: trend.sound.title,
@@ -259,12 +349,16 @@ const current = (r: RankedTrack, q: RankQuery): RankedTrack => {
   // Not capped at 1 here: the best matches would all tie and fall back to source order.
   const now = q.now ?? Date.now()
   const fresh = freshness(r.releasedAt, now)
+  // Being new is worth nothing in a song that does not go with the pictures.
+  const fits = q.styles?.length ? Math.min(1, Math.max(0, styleFit(r, q)) / FITS) : 1
   const score =
     r.score +
-    0.14 * fresh +
+    0.14 * fresh * fits +
+    (q.styles?.length ? newness(r.releasedAt, now) * fits : 0) +
     0.08 * (r.popularity ?? 0) +
     (q.now === undefined ? 0 : 0.05 * turn(r.id, Math.floor(now / 86_400_000))) -
-    0.2 * Math.min(3, used)
+    // With styles `heard` takes care of the change; after fifty reels every fitting song was used.
+    (q.styles?.length ? 0.03 : 0.2) * Math.min(3, used)
   const isNew = now - Date.parse(r.releasedAt ?? '') <= 2 * MONTH
   return {
     ...r,
@@ -314,7 +408,11 @@ export const rankTracks = (tracks: readonly LibraryTrack[], q: RankQuery): Ranke
       .map((t, i) => ({ r: current(scoreTrack(t, q), q), i }))
       .toSorted((a, b) => b.r.score - a.r.score || a.i - b.i)
       .map((x) => x.r),
-  ).map((r) => ({ ...r, score: Math.round(Math.min(1, Math.max(0, r.score)) * 1000) / 1000 }))
+  ).map((r) => ({
+    ...r,
+    // With styles the difference between good songs counts further on: not all of them are a 1.
+    score: Math.round(Math.min(q.styles?.length ? 2 : 1, Math.max(0, r.score)) * 1000) / 1000,
+  }))
 
 const norm = (s: string) =>
   s

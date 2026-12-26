@@ -26,6 +26,7 @@ import { PHOTO_THREADS, withSession } from './onnx.ts'
 import { PICTURE_DIM, PICTURE_SCALE, PICTURE_STATS, PICTURE_VECTORS } from './pictureVectors.ts'
 import {
   ALL_PROMPTS,
+  FESTIVE_PROMPTS,
   LIGHT_PROMPTS,
   MOOD_PROMPTS,
   OCCASION_PROMPTS,
@@ -271,6 +272,9 @@ const best = <T extends string>(of: readonly T[], score: (x: T) => number): T =>
 const subjectSize = (s: AssetSubject | undefined): number | undefined =>
   s && (s.source === 'face' || s.confidence >= 0.5) ? Math.sqrt(s.w * s.h) : undefined
 
+/** How far above usual a festive thing has to be. */
+const FESTIVE_MIN = 2
+
 /** What the descriptions say about a frame. Pure. */
 export function interpret(c: Compared, m: Measured, subject?: AssetSubject): Picture {
   const above = (p: string): number => c.above[at.get(p)!]!
@@ -315,15 +319,18 @@ export function interpret(c: Compared, m: Measured, subject?: AssetSubject): Pic
     if (v >= 0.05) moods[mood] = r3(v)
   }
   const [good, bad] = QUALITY_PROMPTS
+  const clear = (list: readonly (readonly [string, string])[], from: number, most: number) =>
+    list
+      .map(([word, ask]) => ({ word, like: like(ask), above: above(ask) }))
+      .filter((s) => s.like >= 0.08 && s.above >= from)
+      .toSorted((a, b) => b.like - a.like)
+      .slice(0, most)
+      .map((s) => s.word)
   return {
     light: best(PICTURE_LIGHTS, (l) => lights[l]),
     shot: best(PICTURE_SHOTS, (s) => shots[s]),
     moods,
-    subjects: SUBJECT_PROMPTS.map(([word, ask]) => ({ word, like: like(ask), above: above(ask) }))
-      .filter((s) => s.like >= 0.08 && s.above >= 1.4)
-      .toSorted((a, b) => b.like - a.like)
-      .slice(0, 5)
-      .map((s) => s.word),
+    subjects: [...clear(SUBJECT_PROMPTS, 1.4, 5), ...clear(FESTIVE_PROMPTS, FESTIVE_MIN, 1)],
     occasions,
     stages,
     motion: r3(clamp((avg(MOOD_PROMPTS.energetic) + 0.2) / 2.4)),

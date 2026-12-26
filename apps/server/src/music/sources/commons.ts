@@ -80,10 +80,11 @@ const GENRES = [
 ] as const
 /** Indian music from other places, with the words it is asked for by. */
 const INDIAN: Readonly<Record<string, readonly string[]>> = {
-  Raga: ['raga', 'hindustani', 'indian', 'classical'],
+  // Not "classical": that is filed as sad piano music.
+  Raga: ['raga', 'hindustani', 'indian'],
   'Audio files of Rabindra Sangeet': ['rabindra', 'bengali', 'indian'],
   Dhol: ['dhol', 'punjabi', 'indian'],
-  'Audio files of Carnatic music': ['carnatic', 'indian', 'classical'],
+  'Audio files of Carnatic music': ['carnatic', 'indian'],
 }
 const MIN_SECONDS = 40
 const MAX_SECONDS = 600

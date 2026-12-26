@@ -7,7 +7,7 @@ import {
   type Trends,
   type TrendingSound,
 } from '@/editor/panels/ai/autoedit/ports.ts'
-import { suggestMusic } from '@/editor/panels/ai/autoedit/selection.ts'
+import { quickFirst, suggestMusic } from '@/editor/panels/ai/autoedit/selection.ts'
 import { vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 
 const options = { target: 15_000_000, hasSpeech: false, vibe: vibeById('chill') }
@@ -184,6 +184,29 @@ describe('music for Auto Edit', () => {
       expect(suggest).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('prefers a fast song for many short shots, but not one that does not fit', () => {
+    const t = (id: string, bpm: number, score: number) => ({ id, title: id, bpm, score })
+    const ids = (...l: ReturnType<typeof t>[]) => quickFirst(l).map((x) => x.id)
+    expect(ids(t('slow', 84, 0.8), t('fast', 124, 0.75))).toEqual(['fast', 'slow'])
+    expect(ids(t('fits', 84, 0.8), t('techno', 130, 0.4))).toEqual(['fits', 'techno'])
+  })
+
+  it('asks for what goes with the pictures, and lets a chosen song or mood go first', async () => {
+    const wish = { mood: 'romantic' as const, styles: [['love'], ['folk']], not: ['techno'] }
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const trends = Promise.resolve(feed)
+    await suggestMusic({ suggest }, { ...options, wish, trends }, signal)
+    expect(suggest.mock.calls[0]![0]).toMatchObject(wish)
+    // The style of today's hit says nothing about these pictures.
+    expect(suggest.mock.calls[0]![0]).not.toHaveProperty('sound')
+
+    for (const own of [{ song: { ...song, use: 'similar' as const } }, { mood: 'energetic' }]) {
+      suggest.mockClear()
+      await suggestMusic({ suggest }, { ...options, wish, trends, ...own }, signal)
+      expect(suggest.mock.calls[0]![0]).not.toHaveProperty('styles')
     }
   })
 })

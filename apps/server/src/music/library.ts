@@ -176,6 +176,9 @@ const toWire = (t: SourceTrack | StoredMeta, cached: boolean, heard?: Heard): Li
 /** Length of the excerpt whose loudness is compared with the quiet parts of the song. */
 const LIFT_SECTION = 15_000_000
 
+/** How long a list believes that a song's file is still there. */
+const SEEN_MS = 2_000
+
 const heardOf = (a: TrackAnalysis): Heard => {
   const quiet = a.envelope.toSorted((x, y) => x - y)[Math.floor(a.envelope.length / 4)] ?? 0
   const best = MusicLibrary.section(a, LIFT_SECTION)
@@ -225,6 +228,8 @@ export class MusicLibrary {
   readonly #evicting = new Map<string, Promise<void>>()
   /** Songs that turned out broken, silent or not there: never offered again. */
   readonly #refused = new Map<string, string>()
+  /** When the file of a song was last seen on the disk. */
+  readonly #seenAt = new Map<string, number>()
   readonly #downloading = new Map<string, Set<Promise<void>>>()
   #savingRefused: Promise<void> = Promise.resolve()
   #pruning: Promise<{ removed: number; bytes: number }> | undefined
@@ -299,6 +304,7 @@ export class MusicLibrary {
     this.#refused.set(id, why)
     this.#analysis.delete(id)
     this.#known.delete(id)
+    this.#seenAt.delete(id)
     await rm(this.#trackDir(id), { recursive: true, force: true, maxRetries: 3 }).catch(
       () => undefined,
     )
@@ -342,6 +348,19 @@ export class MusicLibrary {
   isCached(id: string): boolean {
     const t = this.#known.get(id) as Partial<StoredMeta> | undefined
     return Boolean(t?.ext) && existsSync(path.join(this.#trackDir(id), `audio${t!.ext}`))
+  }
+
+  /**
+   * For lists only: one request asks about hundreds of songs, more than once, and asking the disk
+   * takes most of its time. What fetches or plays a song asks `isCached`.
+   */
+  #seen(id: string): boolean {
+    const now = performance.now()
+    if (now - (this.#seenAt.get(id) ?? -Infinity) < SEEN_MS) return true
+    const here = this.isCached(id)
+    if (here) this.#seenAt.set(id, now)
+    else this.#seenAt.delete(id)
+    return here
   }
 
   /** Wire view of a known track (with analysis when available). */
@@ -506,11 +525,15 @@ export class MusicLibrary {
     const out: SourceTrack[] = []
     for (const t of this.#known.values()) {
       // The rules for what is offered get stricter: songs fetched earlier follow them too.
-      if (!this.isCached(t.id) || unfit(t)) continue
+      if (unfit(t) || !this.#seen(t.id)) continue
+      if (words.length === 0) {
+        out.push(t)
+        continue
+      }
       const hay = `${t.title} ${t.artist} ${t.tags.join(' ')} ${t.genres.join(' ')}`
         .normalize('NFKC')
         .toLowerCase()
-      if (words.length === 0 || include?.(t) || words.some((w) => hay.includes(w))) out.push(t)
+      if (include?.(t) || words.some((w) => hay.includes(w))) out.push(t)
     }
     return out
   }
@@ -518,7 +541,7 @@ export class MusicLibrary {
   /** Wire views for search results (adds cache + analysis state). */
   async toWire(tracks: readonly SourceTrack[]): Promise<LibraryTrack[]> {
     return Promise.all(
-      tracks.map(async (t) => toWire(t, this.isCached(t.id), await this.#heard(t.id))),
+      tracks.map(async (t) => toWire(t, this.#seen(t.id), await this.#heard(t.id))),
     )
   }
 
@@ -1155,6 +1178,7 @@ export class MusicLibrary {
     }
     await Promise.all(
       victims.map((e) => {
+        this.#seenAt.clear()
         const deleting = rm(e.dir, {
           recursive: true,
           force: true,

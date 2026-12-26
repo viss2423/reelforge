@@ -92,6 +92,9 @@ const PATIENCE_MS = 5_000
 const ANALYZE_MAX_MS = 45_000
 /** Songs one `stock` run fetches, every 20 minutes. */
 const SONGS_PER_RUN = 10
+/** Of a host that has enough to choose from: it is in use, and the rest can wait for the next run. */
+const SONGS_PER_RUN_LATER = 2
+const ENOUGH_SONGS = 60
 /** The rest of the shelves fills over days, not in one night. */
 const SONGS_PER_DAY = 10
 const DAY_MS = 86_400_000
@@ -324,6 +327,10 @@ export class MusicService {
       used: this.#usedTracks(),
       now: this.#now(),
       trend,
+      styles: r.styles,
+      not: r.not,
+      heard: r.styles.length ? r.avoid : undefined,
+      unlike: r.styles.length && r.avoid[0] ? await this.library.get(r.avoid[0]) : undefined,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
       ts.filter((t) => !r.exclude.includes(t.id))
@@ -343,14 +350,17 @@ export class MusicService {
         (await this.library.toWire(allowed(await this.library.searchCached(words, named)))).filter(
           (t) => t.analyzed && t.duration >= r.duration,
         )
-      const words = mood || r.vibe || genre ? tokens(terms) : []
+      // With styles from the pictures the ranking looks at every song: it knows what fits.
+      const words = !r.styles.length && (mood || r.vibe || genre) ? tokens(terms) : []
       let ready = await on(words)
       const hasMatches = words.length > 0 && ready.length > 0
       // No song here is in the style of the sound: the nearest one that is, not a long search.
       if (!ready.length && words.length) ready = await on([])
       // One heard lately is better than a minute of searching.
       const unheard = fresh(ready)
-      if (unheard.length) ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
+      // With styles the ranking weighs it: a fitting song of last week before an unheard misfit.
+      if (unheard.length && !r.styles.length)
+        ready = ready.filter((t) => named(t) || !r.avoid.includes(t.id))
       if (ready.length) {
         // A single tag hit used to remove the song selector from Remix. Keep
         // that first choice, then fill spare slots from unheard local tracks.
@@ -366,7 +376,7 @@ export class MusicService {
               (x, y) =>
                 Number(named(y)) - Number(named(x)) ||
                 Number(matches.has(y.id)) - Number(matches.has(x.id)) ||
-                r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id),
+                (r.styles.length ? 0 : r.avoid.indexOf(y.id) - r.avoid.indexOf(x.id)),
             )
             .slice(0, r.limit)
             .map(async (t) => {
@@ -506,7 +516,7 @@ export class MusicService {
    * for that shelf. Once full, some songs are exchanged for new ones each day. One download at a
    * time, none while the host works for somebody, and none on battery.
    */
-  stock(signal?: AbortSignal, most = SONGS_PER_RUN): Promise<number> {
+  stock(signal?: AbortSignal, most?: number): Promise<number> {
     // A slow evening: the last run is still busy when the next one is due.
     this.#stocking ??= this.#whileIdle(signal, (idle) => this.#stock(idle, most)).finally(
       () => (this.#stocking = undefined),
@@ -554,7 +564,7 @@ export class MusicService {
     return 0
   }
 
-  async #stock(signal: AbortSignal, most: number): Promise<number> {
+  async #stock(signal: AbortSignal, atMost?: number): Promise<number> {
     // Lists that have become old are read again meanwhile.
     void this.warm(signal)
     const lists = await Promise.all(
@@ -567,6 +577,7 @@ export class MusicService {
     const here = (await this.library.toWire(await this.library.searchCached([]))).filter(
       (t) => t.analyzed && !used.has(t.id),
     )
+    const most = atMost ?? (here.length < ENOUGH_SONGS ? SONGS_PER_RUN : SONGS_PER_RUN_LATER)
     const tried = new Set(here.map((t) => t.id))
     const lines = new Map<string, SourceTrack[]>()
     const next = (shelf: Shelf, onlyNew: boolean): SourceTrack | undefined => {
