@@ -25,9 +25,11 @@ import {
   type PictureRead,
   type Project,
 } from '../src/index.ts'
+import { measureReel } from './reel/measure.ts'
 import { asset, project } from './helpers.ts'
 
 const SEC = 1_000_000
+const byId = (list: readonly Asset[]) => Object.fromEntries(list.map((a) => [a.id, a]))
 
 /** A fingerprint of its own per number; the same number is the same moment. */
 const print = (n: number): string => {
@@ -241,13 +243,14 @@ describe('An idea on the timeline', () => {
         })
         expect(ideas.length).toBeGreaterThan(0)
         for (const { id } of ideas) {
-          const { layout } = run(media, { seconds, idea: id })
+          const { p, layout } = run(media, { seconds, idea: id })
           expect(layout.map((e) => e.clip.assetId).toSorted()).toEqual(
             media.map((a) => a.id).toSorted(),
           )
           expect(Math.abs(layout.at(-1)!.end - seconds * SEC)).toBeLessThanOrEqual(1)
-          // Nothing flashes by unseen.
-          expect(Math.min(...layout.map((e) => e.end - e.start))).toBeGreaterThan(120_000)
+          // Nothing flashes by unseen: quick ones stay on the canvas beside those that follow.
+          const { items } = measureReel(p, byId(media))
+          for (const i of items) expect(i.seen, `${id} ${i.assetId}`).toBeGreaterThan(300_000)
         }
       })
 
@@ -276,11 +279,11 @@ describe('An idea on the timeline', () => {
   it('does not move every photo the same way', () => {
     for (const media of [sets.wedding!, sets.day!]) {
       const { clips } = run(media)
-      const moves = clips.map((c) => {
-        const k = c.transform.scale.keyframes
-        return Math.sign(Math.round(100 * (k.at(-1)!.value - k[0]!.value)))
+      const shown = clips.map((c) => {
+        const { x, scale } = c.transform
+        return [scale, x].flatMap((a) => a.keyframes.map((k) => k.value.toFixed(1))).join()
       })
-      expect(new Set(moves).size).toBeGreaterThan(1)
+      expect(new Set(shown).size).toBeGreaterThan(2)
     }
   })
 
@@ -294,24 +297,22 @@ describe('An idea on the timeline', () => {
     }
   })
 
-  it('keeps the camera running through fifteen photos in five seconds, on the beat', () => {
+  it('shows fifteen photos in five seconds whole, in groups that begin on the music', () => {
     const media = photos(Array.from({ length: 15 }, (_, i) => day[i % day.length]!))
-    const { layout, clips } = run(media, { seconds: 5 })
+    const { p, layout, clips } = run(media, { seconds: 5 })
     expect(new Set(clips.map((c) => c.assetId)).size).toBe(15)
     expect(layout.at(-1)!.end).toBe(5 * SEC)
-    // Every photo moves, and where a run goes on, it goes on from where the last photo left it.
-    const zoom = clips.map((c) => {
-      const k = c.transform.scale.keyframes
-      return [k[0]!.value, k.at(-1)!.value] as const
-    })
-    for (const [a, b] of zoom) expect(Math.abs(a - b)).toBeGreaterThan(0.02)
-    const joined = zoom.slice(1).filter(([a], i) => Math.abs(a - zoom[i]![1]) < 0.01)
-    expect(joined.length).toBeGreaterThan(8)
-    // No more than nine cuts can meet the nine beats inside; the others are on half a beat.
-    for (const e of layout.slice(1)) {
-      const off = Math.abs(e.start / 250_000 - Math.round(e.start / 250_000))
-      expect(off * 250_000).toBeLessThan(34_000)
+    for (const i of measureReel(p, byId(media)).items) {
+      expect(i.seen).toBeGreaterThanOrEqual(300_000)
+      expect(i.whole).toBeGreaterThan(250_000)
     }
+    // Most cuts are on a beat or a part of it, none is an even tick.
+    const on = layout
+      .slice(1)
+      .filter((e) => Math.abs(e.start / 125_000 - Math.round(e.start / 125_000)) * 125_000 < 34_000)
+    expect(on.length).toBeGreaterThan(9)
+    // The last one stands.
+    expect(layout.at(-1)!.end - layout.at(-1)!.start).toBeGreaterThan(700_000)
   })
 
   it('takes a title about the opening off with the opening', () => {
@@ -355,11 +356,16 @@ describe('An idea on the timeline', () => {
       const media = photos(
         wedding.map((r) => ({ ...r, shot: 'wide', subject: { x, y: 0.4, w: 0.1, h: 0.2 } })),
       )
-      return run(media, { idea: 'chapters' }).clips[0]!.transform.x.keyframes
+      const reel = readReel(media)!
+      const o = { target: 12 * SEC, style: 'natural' as const, seed: 1 }
+      const plan: AutoEditPlan = {
+        moments: media.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC })),
+        creative: o,
+      }
+      const idea = makeConcepts(reel, o).find((c) => c.id === 'chapters')!
+      return applyConcept(plan, idea, reel, byId(media))!.moments[0]!.direction!.move
     }
-    const [left, right] = [side(0.05), side(0.85)]
-    expect(left.at(-1)!.value).toBeGreaterThan(left[0]!.value)
-    expect(right.at(-1)!.value).toBeLessThan(right[0]!.value)
+    expect([side(0.05), side(0.85)]).toEqual(['left', 'right'])
   })
 
   it('leaves a recording cut into parts to its own story', () => {

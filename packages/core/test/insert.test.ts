@@ -10,6 +10,7 @@ import {
   mainTrack,
   validateProject,
 } from '../src/index.ts'
+import { isUntouchedPhoto } from '../src/ops/framing.ts'
 import { asset, project, projectWithMain } from './helpers.ts'
 
 describe('insertMediaClip', () => {
@@ -47,6 +48,29 @@ describe('insertMediaClip', () => {
     const img = insertMediaClip(p, { trackId: main, asset: asset({ kind: 'image' }) })
     expect(img.type).toBe('image')
     expect(img.duration).toBe(DEFAULT_STILL_DURATION)
+  })
+
+  it('shows a new photo whole, unless filling the canvas costs next to nothing', () => {
+    const p = project()
+    const main = mainTrack(p).id
+    const add = (width: number, height: number): string =>
+      insertMediaClip(p, { trackId: main, asset: asset({ kind: 'image', width, height }) }).fit
+    expect([add(4032, 3024), add(3024, 4032), add(1000, 1000)]).toEqual(Array(3).fill('contain'))
+    expect([add(1080, 1920), add(2000, 3000)]).toEqual(['cover', 'cover'])
+    // An animation is no framing: an edit made twice frames it the same way.
+    const photo = insertMediaClip(p, {
+      trackId: main,
+      asset: asset({ kind: 'image', width: 4032, height: 3024 }),
+    })
+    photo.transform.scale.keyframes = [
+      { t: 0, value: 1, easing: 'linear' },
+      { t: 500_000, value: 1.1, easing: 'linear' },
+    ]
+    expect(isUntouchedPhoto(photo)).toBe(true)
+    photo.transform.y.value = 700
+    expect(isUntouchedPhoto(photo)).toBe(false)
+    // Videos fill it, as before.
+    expect(insertMediaClip(p, { trackId: main, asset: asset() }).fit).toBe('cover')
   })
 
   it('places overlay clips at `at`, opening a new overlay track on collision', () => {

@@ -101,19 +101,21 @@ export function titleOf(
     const other = [...at.keys()].find((t) => t !== most.thing && /^(dog|cat)$/.test(t))
     return most.thing === 'dog' && other ? `mostly dogs, some cats` : `mostly ${NAMES[most.thing]!}`
   }
-  // It ends on something: "beach until sunset", "forest, then snow".
-  const late = [...at]
-    .filter(([thing, where]) => LATE.has(thing) && where[0]! >= n * 0.45)
-    .toSorted((a, b) => b[1].at(-1)! - a[1].at(-1)!)
+  // It ends on something: "beach until sunset", "forest, then snow". The title lies on the first
+  // picture, so that has to show the one, and the last picture the other.
+  const late = [...at].filter(
+    ([thing, where]) => LATE.has(thing) && where[0]! >= n * 0.45 && where.includes(n - 1),
+  )
   const early = [...at]
-    .filter(([thing, where]) => PLACES.has(thing) && where[0]! < n * 0.35)
+    .filter(([thing, where]) => PLACES.has(thing) && where.includes(0))
     .toSorted((a, b) => share(b[0]) - share(a[0]))
   for (const [last, where] of late) {
     const first = early.find(([t, seen]) => t !== last && seen.at(-1)! < where[0]!)?.[0]
     if (last === 'sunset' && first) return `${NAMES[first]!} until sunset`
     if (first) return `${NAMES[first]!}, then ${NAMES[last]!}`
   }
-  const closing = late.find(([, where]) => where.length === 1)?.[0]
+  // What it ends on has to be at the end: with more after it the title is not true of the reel.
+  const closing = late.find(([, where]) => where.length === 1 && where[0] === n - 1)?.[0]
   if (closing === 'coffee' && at.get('coffee')![0] === n - 1) return 'coffee last'
   if (closing) return `and then ${NAMES[closing]!}`
   return undefined

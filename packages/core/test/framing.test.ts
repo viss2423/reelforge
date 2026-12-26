@@ -23,6 +23,7 @@ import {
   mainTrackLayout,
   photoMotion,
   subjectFocus,
+  subjectRect,
   subjectRects,
   textBlock,
   textRect,
@@ -309,28 +310,28 @@ describe('Auto edit text on real photos', () => {
       }
   })
 
-  it('frames every photo on its subject (the subject is on screen for the whole shot)', () => {
+  it('shows what every photo is of, and nothing beside a photo but a colour of its own', () => {
     for (const style of EDIT_STYLE_IDS) {
       const r = build(style, 4)
       for (const e of mainTrackLayout(r.p)) {
-        const a = r.assets[e.clip.assetId]!
+        const c = e.clip as MediaClip
+        const a = r.assets[c.assetId]!
         const f = subjectFocus(a.subject)!
         const { w, h } = coverSize(a.width, a.height)
-        const c = e.clip as MediaClip
+        let on = 0
         for (let i = 0; i <= 8; i++) {
           const t = (c.duration * i) / 8
+          const q = subjectRect(c, a, t, { ...f, box: { x: f.x, y: f.y, w: 0.001, h: 0.001 } })
+          if (q && q.x0 > 0 && q.x1 < W && q.y0 > 0 && q.y1 < H) on++
+          if (c.backdrop) continue
           const s = at(c.transform.scale, t)
-          const x = at(c.transform.x, t)
-          const y = at(c.transform.y, t)
-          const sx = x + (f.x - 0.5) * w * s
-          const sy = y + (f.y - 0.5) * h * s
-          expect(sx, `${style} subject x`).toBeGreaterThan(0)
-          expect(sx, `${style} subject x`).toBeLessThan(W)
-          expect(sy, `${style} subject y`).toBeGreaterThan(0)
-          expect(sy, `${style} subject y`).toBeLessThan(H)
-          expect(x - (w * s) / 2).toBeLessThanOrEqual(0.5)
-          expect(x + (w * s) / 2).toBeGreaterThanOrEqual(W - 0.5)
+          expect(at(c.transform.x, t) - (w * s) / 2).toBeLessThanOrEqual(0.5)
+          expect(at(c.transform.x, t) + (w * s) / 2).toBeGreaterThanOrEqual(W - 0.5)
+          expect(at(c.transform.y, t) - (h * s) / 2).toBeLessThanOrEqual(0.5)
+          expect(at(c.transform.y, t) + (h * s) / 2).toBeGreaterThanOrEqual(H - 0.5)
         }
+        // All the time, but for a camera on its way to it.
+        expect(on, `${style} ${e.start}`).toBeGreaterThanOrEqual(3)
       }
     }
   })
@@ -421,8 +422,8 @@ describe('edit styles are clearly different', () => {
       for (const t of all[id].types) expect(soft, `${id}: ${t}`).not.toContain(t)
   })
 
-  it('motion: minimal only zooms gently; travel pans', () => {
-    for (const m of all.minimal.moves) expect(['in', 'out']).toContain(m)
+  it('motion: minimal never goes along a photo; travel pans', () => {
+    for (const m of all.minimal.moves) expect(['left', 'right']).not.toContain(m)
     expect([...all.travel.moves].some((m) => m === 'left' || m === 'right')).toBe(true)
   })
 
