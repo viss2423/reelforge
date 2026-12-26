@@ -81,9 +81,15 @@ describe('The sound kit', () => {
     for (const s of Object.values(SOUND_KIT)) {
       expect(level(s.in, s.in + s.duration)).toBeCloseTo(0.7, 1)
       expect(level(s.in + s.duration + 1000, s.in + s.duration + 99_000)).toBe(0)
-      // Loudest about where it is put to the picture.
-      const near = level(s.in + s.hit - 60_000, s.in + s.hit + 60_000)
-      expect(near).toBeGreaterThan(0.45)
+      // Loudest where it is put to the picture (as heard: over 10 ms).
+      const loud = Array.from({ length: s.duration / 1000 - 10 }, (_, ms) => {
+        const from = Math.round((s.in + ms * 1000) * 0.048)
+        let sum = 0
+        for (let i = from; i < from + 480; i++) sum += v.getInt16(44 + i * 2, true) ** 2
+        return sum
+      })
+      const peak = loud.indexOf(Math.max(...loud)) + 5
+      expect(Math.abs(peak - s.hit / 1000)).toBeLessThanOrEqual(12)
     }
     expect((wav.length - 44) / 2 / SOUND_KIT_RATE).toBeCloseTo(SOUND_KIT_DURATION / SEC, 3)
     expect(soundKitWav()).toEqual(wav)
@@ -104,8 +110,7 @@ describe('Sound for the pictures', () => {
     expect(small.map(nameOf)).toEqual([names[0], names[1], names[0], names[1]])
     const cuts = mainTrackLayout(p).slice(1, -1)
     small.forEach((c, i) => {
-      expect(heard(c) - cuts[i]!.start).toBeGreaterThanOrEqual(0)
-      expect(heard(c) - cuts[i]!.start).toBeLessThan(180_000)
+      expect(Math.abs(heard(c) - cuts[i]!.start)).toBeLessThanOrEqual(1)
     })
     expect(validateProject(p, assets)).toEqual([])
     expect(() => Project.parse(p)).not.toThrow()
@@ -144,6 +149,9 @@ describe('Sound for the pictures', () => {
       })
       const taps = all.filter((c) => nameOf(c) !== 'rise').map(heard)
       taps.slice(1).forEach((t, i) => expect(t - taps[i]!).toBeGreaterThanOrEqual(259_000))
+      // Each on a cut, whatever the pace.
+      const cuts = mainTrackLayout(p).map((e) => e.start)
+      for (const t of taps) expect(Math.min(...cuts.map((x) => Math.abs(x - t)))).toBeLessThan(2)
       expect(reelLength(p)).toBe(long)
       expect(validateProject(p, assets)).toEqual([])
     }

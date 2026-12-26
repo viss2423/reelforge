@@ -24,9 +24,6 @@ const VOLUME: Readonly<Record<SoundName, number>> = {
   rise: 0.2,
   land: 0.5,
 }
-/** How long a layer takes to arrive after its cut. */
-const ARRIVES: Us = 120_000
-
 /** What each kind of layer sounds like; those that belong to the picture itself have no sound. */
 type SoundKind = 'slide' | 'paper' | 'shutter'
 const KINDS: Readonly<Record<string, SoundKind>> = {
@@ -97,12 +94,18 @@ export function scoreReel(
   let turn = 0
   for (const [at, kinds] of [...arrivals].toSorted((x, y) => x[0] - y[0])) {
     const second = turn++ % 2 === 1
-    // The shutter is the cut itself; the others are heard when the picture is there.
-    if (kinds.has('slide'))
-      wanted.push({ at: at + ARRIVES, name: second ? 'slideBack' : 'slide', weight: 1 })
-    else if (kinds.has('paper'))
-      wanted.push({ at: at + ARRIVES, name: second ? 'paperLow' : 'paper', weight: 1 })
-    else wanted.push({ at, name: 'shutter', weight: 1 })
+    // On the cut, where the beat is and the new picture is first seen. Heard only once a paper
+    // has come to rest, the taps trail the music.
+    const name = kinds.has('slide')
+      ? second
+        ? 'slideBack'
+        : 'slide'
+      : kinds.has('paper')
+        ? second
+          ? 'paperLow'
+          : 'paper'
+        : 'shutter'
+    wanted.push({ at, name, weight: 1 })
   }
   for (const e of cuts.slice(1)) {
     const over =
