@@ -1,3 +1,4 @@
+import { request } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -64,10 +65,55 @@ describe('admin routes', () => {
     probe.release()
   })
 
+  it('a change that is not answered yet is work, until it is or its phone is gone', async () => {
+    const writes = { open: 0 }
+    h = await makeApp({ deps: { writes } })
+    const idle = async () => (await h!.app.inject({ url: '/api/admin/status' })).json().idle
+    const made = await h.app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: h.headers,
+      payload: { name: 'One' },
+    })
+    expect([made.statusCode < 300, await idle()]).toEqual([true, true])
+
+    const url = await h.app.listen({ port: 0, host: '127.0.0.1' })
+    const phone = request(`${url}/api/projects`, {
+      method: 'POST',
+      headers: { ...h.headers, 'content-type': 'application/json', 'content-length': 20 },
+    })
+    phone.on('error', () => undefined)
+    phone.write('{"name":')
+    await waitFor(() => writes.open === 1)
+    expect(await idle()).toBe(false)
+    phone.destroy()
+    await waitFor(() => writes.open === 0)
+    expect(await idle()).toBe(true)
+  })
+
+  it('ends soon after it was told to, whoever is still being served', async () => {
+    h = await makeApp()
+    const url = await h.app.listen({ port: 0, host: '127.0.0.1' })
+    const phone = request(`${url}/api/projects`, {
+      method: 'POST',
+      headers: { ...h.headers, 'content-type': 'application/json', 'content-length': 20 },
+    })
+    const cut = new Promise((resolve) => phone.once('error', resolve))
+    phone.write('{"name":')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const from = performance.now()
+    await h.app.close()
+    expect(performance.now() - from).toBeLessThan(4_000)
+    await cut
+  }, 15_000)
+
   it('restart answers 202 then drains; ifIdle refuses while busy', async () => {
     const probe = blockingProbe()
-    const restart = vi.fn<() => void>()
-    h = await makeApp({ definitions: [probe.def], deps: { requestRestart: restart } })
+    const restart = vi.fn<(ifIdle: boolean) => void>()
+    h = await makeApp({
+      definitions: [probe.def],
+      deps: { restart: { request: restart, state: 'preparing' } },
+    })
     expect(
       (await h.app.inject({ method: 'POST', url: '/api/admin/restart', remoteAddress: REMOTE }))
         .statusCode,
@@ -84,6 +130,8 @@ describe('admin routes', () => {
     expect(ok.statusCode).toBe(202)
     expect(ok.json()).toEqual({ restarting: true, exitCode: 75 })
     await waitFor(() => restart.mock.calls.length === 1)
+    // The updater follows it here while this version still answers.
+    expect((await h.app.inject({ url: '/api/admin/status' })).json().restart).toBe('preparing')
     probe.release()
   })
 

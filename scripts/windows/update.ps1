@@ -22,10 +22,14 @@
    5. Wait for idle (GET /api/admin/status): deferred while jobs or uploads run; after 6 h of
       deferral it goes ahead between 03:00 and 05:00.
    6. Back up the database (VACUUM INTO backups\pre-<sha>.sqlite).
-   7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart (exit 75:
-      the launcher starts the new release at once, no fixed sleep).
-   8. Verify /api/health reports the new commit within 5 min, else roll back: junction back,
-      database restored when its schema changed, the commit added to bad.txt.
+   7. Switch the junction <data>\app -> releases\<sha> and POST /api/admin/restart. The running
+      version starts the new one next to itself and answers until that is ready
+      (apps/server/src/keeper.ts); one from before the keeper exits with 75 and the launcher
+      starts the new release.
+   8. Verify /api/health reports the new commit within 5 min of the last sign of progress, else
+      roll back: junction back, the commit added to bad.txt and, unless the old version still
+      answers (or does again: the keeper brings it back within seconds, with the database), the
+      new one ended and the database restored when its schema changed.
    9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
       llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
   10. Log (logs\update.log, one JSON object per line), state (releases\state.json, shown in
@@ -163,13 +167,49 @@ const d = new DatabaseSync(process.argv[2])
 d.exec("VACUUM INTO '" + process.argv[3].replace(/'/g, "''") + "'")
 d.close()
 '@
-# Highest applied migration (src/db/migrations.ts keeps them in the migrations table).
+# The applied migrations (src/db/migrations.ts keeps them in the migrations table): all of them, one
+# with a lower number may come later.
 $SchemaJs = @'
 const { DatabaseSync } = require('node:sqlite')
 const d = new DatabaseSync(process.argv[2], { readOnly: true })
-try { console.log(d.prepare('SELECT MAX(version) AS v FROM migrations').get().v ?? 0) } catch { console.log(0) }
+try { console.log(d.prepare('SELECT version FROM migrations ORDER BY version').all().map((r) => r.version).join(',') || 0) } catch { console.log(0) }
 d.close()
 '@
+
+# Ends the server and puts the database back before the next one can open it: that starts within
+# seconds, and waits for this lock (src/lock.ts). First in line, or a busy computer lets it overtake.
+$RestoreJs = @'
+const { copyFileSync, renameSync, rmSync } = require('node:fs')
+const { DatabaseSync } = require('node:sqlite')
+const os = require('node:os')
+const [, , pid, backup, file, lock] = process.argv
+try { os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL) } catch {}
+copyFileSync(backup, file + '.back')
+const d = new DatabaseSync(lock)
+d.exec('PRAGMA busy_timeout = 20000')
+if (Number(pid)) try { process.kill(Number(pid), 'SIGKILL') } catch {}
+d.exec('BEGIN EXCLUSIVE')
+const put = (tries) => {
+  try {
+    for (const f of ['-wal', '-shm']) rmSync(file + f, { force: true })
+    renameSync(file + '.back', file)
+  } catch (err) {
+    // The process that just ended may hold the file for a moment.
+    if (!tries) throw err
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
+    put(tries - 1)
+  }
+}
+put(20)
+d.close()
+'@
+
+function Restore-Database([int]$ServerPid, [string]$From) {
+  $script = Join-Path $Releases 'restore-db.cjs'
+  Set-Content -Path $script -Value $RestoreJs -Encoding ASCII
+  & { $ErrorActionPreference = 'Continue'; & (Find-Node) $script $ServerPid $From $Db (Join-Path $DataDir 'library.lock') 2>&1 | ForEach-Object { Write-Verbose "$_" } }
+  if ($LASTEXITCODE -ne 0) { throw "restoring the database failed ($From)" }
+}
 
 function Copy-Database([string]$From, [string]$To) {
   if (-not (Test-Path $From)) { return $false }
@@ -258,6 +298,9 @@ function Invoke-Watchdog {
 # good version once needed 140 s and was rolled back, and a rollback is never tried again. A
 # version that cannot start at all does not get this far: the smoke test sees it exit.
 $StartSeconds = 300
+# The next version is made ready while the old one still answers, and work that began meanwhile may
+# finish: longer than the server itself waits for either (keeper.ts, restart.ts).
+$PrepareSeconds = 1800
 
 # --- Build + smoke test ---------------------------------------------------------------------
 function Get-Release([string]$Commit) {
@@ -434,16 +477,31 @@ try {
 
   $t0 = Get-Date
   $ok = $false
-  while (((Get-Date) - $t0).TotalSeconds -lt $StartSeconds) {
-    Start-Sleep -Milliseconds 500
+  # The old version answers, still or again, because the new one could not start.
+  $stayed = $false
+  $lastSeen = $t0
+  $deadline = $t0.AddSeconds($StartSeconds)
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 250
     $h = Get-Health
-    if ($h -and $h.build -and $h.build.sha -eq $short) { $ok = $true; break }
+    if (-not $h) { continue }
+    $seen = Get-Date
+    if ($h.build -and $h.build.sha -eq $short) { $ok = $true; break }
+    $lastSeen = $seen
+    $restart = ''
+    try {
+      $s = Invoke-Local GET '/api/admin/status'
+      if ($s.PSObject.Properties['restart']) { $restart = [string]$s.restart }
+    } catch { }
+    if ($restart -eq 'failed') { $stayed = $true; break }
+    if ($restart -and ($seen - $t0).TotalSeconds -lt $PrepareSeconds) { $deadline = $seen.AddSeconds($StartSeconds) }
   }
-  $downtime = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+  # Only what a phone notices: from the last answer of the old version to the first of the new one.
+  $downtime = [math]::Round(((Get-Date) - $lastSeen).TotalSeconds, 1)
   if ($ok) {
-    Save-State @{ result = 'deployed'; currentSha = $short; deployedAt = (Get-Date).ToUniversalTime().ToString('o'); deferredSince = $null; message = "restart took $downtime s" }
-    Write-Log 'deployed' @{ sha = $short; seconds = $downtime }
-    Send-Notice "ReelForge updated to $short ($downtime s restart)."
+    Save-State @{ result = 'deployed'; currentSha = $short; deployedAt = (Get-Date).ToUniversalTime().ToString('o'); deferredSince = $null; message = "not reachable for $downtime s" }
+    Write-Log 'deployed' @{ sha = $short; seconds = $downtime; total = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1) }
+    Send-Notice "ReelForge updated to $short (not reachable for $downtime s)."
     # The AI model: a release that changes the recommended model (or the llama.cpp pin)
     # downloads it now; a model the owner picked with --llm-model is kept. Verified and
     # resumable; the server loads it on its next AI request. A failure only gets logged.
@@ -458,14 +516,24 @@ try {
     Write-Log 'rollback' @{ sha = $short }
     Add-Content -Path $BadFile -Value $short
     if ($previous) { Set-Junction $previous }
-    $schemaNow = if (Test-Path $Db) { Get-SchemaVersion $Db } else { '' }
-    $listener = Get-NetTCPConnection -LocalPort $HttpsPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($listener) { Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue }
-    if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
-      Start-Sleep -Seconds 2
-      Copy-Item -Force $backup $Db
-      Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
-      Write-Log 'db-restored' @{ from = $backup }
+    if ($stayed) {
+      # It never stopped, or the keeper has brought it back, with the database as it was.
+      Write-Log 'stayed' @{ sha = $current }
+    } else {
+      $schemaNow = if (Test-Path $Db) { Get-SchemaVersion $Db } else { '' }
+      $listener = Get-NetTCPConnection -LocalPort $HttpsPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+      $serverPid = if ($listener) { $listener.OwningProcess } else { 0 }
+      if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
+        # The new version's own copy has what was changed after the backup, while it loaded.
+        foreach ($name in 'last-migration.sqlite', 'before-migration.sqlite') {
+          $copy = Join-Path $Backups $name
+          if ((Test-Path $copy) -and (Get-Item $copy).LastWriteTime -gt $t0) { $backup = $copy }
+        }
+        Restore-Database $serverPid $backup
+        Write-Log 'db-restored' @{ from = $backup }
+      } elseif ($serverPid) {
+        Stop-Process -Id $serverPid -Force -ErrorAction SilentlyContinue
+      }
     }
     Save-State @{ result = 'rolled-back'; currentSha = $current; deferredSince = $null; message = "$short did not come up healthy; back on $current" }
     Send-Notice "ReelForge update to $short failed and was rolled back."

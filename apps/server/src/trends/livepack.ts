@@ -387,6 +387,7 @@ export const buildLivePack = async (o: BuildLivePackOptions): Promise<BuildLiveP
         fontFiles: await listFontFiles(path.join(o.base.dir, 'fonts')),
         ffmpegPath: o.ffmpeg,
         concurrency: o.concurrency ?? 2,
+        ...(o.signal ? { signal: o.signal } : {}),
       })
       msThumbs = performance.now() - th
     }

@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type { Asset, Job, Project } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RevisionConflictError } from '../../src/contracts.ts'
 import { MIGRATIONS, migrate } from '../../src/db/migrations.ts'
-import { bitmapIndices, SqliteStore } from '../../src/db/store.ts'
+import { bitmapIndices, copyBeforeMigrating, SqliteStore } from '../../src/db/store.ts'
 import { tempDir } from '../helpers.ts'
 
 const project = (id: string, over: Partial<Project> = {}): Project => ({
@@ -233,6 +234,7 @@ describe('migrations', () => {
       expect(migrate(db)).toEqual([])
       const extra = [
         ...MIGRATIONS,
+        { version: 98, name: 'fine', sql: 'CREATE TABLE t0 (x INTEGER)' },
         {
           version: 99,
           name: 'bad',
@@ -240,9 +242,11 @@ describe('migrations', () => {
         },
       ]
       expect(() => migrate(db, extra)).toThrow(/migration 99 \(bad\) failed/)
-      // the failed migration left nothing behind
-      expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 't'").get()).toBeUndefined()
-      expect(db.prepare('SELECT version FROM migrations WHERE version = 99').get()).toBeUndefined()
+      // nothing left behind, of the good one before it neither: the last version can go on
+      expect(
+        db.prepare("SELECT name FROM sqlite_master WHERE name IN ('t', 't0')").get(),
+      ).toBeUndefined()
+      expect(db.prepare('SELECT version FROM migrations WHERE version > 97').get()).toBeUndefined()
       const good = [
         ...MIGRATIONS,
         { version: 100, name: 'add', sql: 'CREATE TABLE t2 (x INTEGER)' },
@@ -250,6 +254,29 @@ describe('migrations', () => {
       expect(migrate(db, good)).toEqual([100])
     } finally {
       db.close()
+      await cleanup()
+    }
+  })
+
+  it('leave a copy of the library as it was, when there is something to change', async () => {
+    const { dir, cleanup } = await tempDir()
+    const [file, copy] = [path.join(dir, 'l.sqlite'), path.join(dir, 'backups', 'copy.sqlite')]
+    const newer = [...MIGRATIONS, { version: 99, name: 'x', sql: 'DROP TABLE projects' }]
+    try {
+      expect(copyBeforeMigrating(file, copy, newer)).toBe(false)
+      const store = new SqliteStore(file)
+      store.saveProject(project('p1'), 0)
+      store.close()
+      expect(copyBeforeMigrating(file, copy)).toBe(false)
+      expect(existsSync(copy)).toBe(false)
+      expect(copyBeforeMigrating(file, copy, newer)).toBe(true)
+      const db = new DatabaseSync(file)
+      migrate(db, newer)
+      db.close()
+      const back = new SqliteStore(copy)
+      expect(back.getProject('p1')?.name).toBe('Project p1')
+      back.close()
+    } finally {
       await cleanup()
     }
   })

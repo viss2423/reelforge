@@ -13,6 +13,7 @@ import type { TailscaleStatus } from '../net/tailscale.ts'
 import type { PacksService } from '../packs/service.ts'
 import type { PushService } from '../push/service.ts'
 import type { ReelMaker } from '../reels/maker.ts'
+import type { Restart } from '../restart.ts'
 import type { PlatformToolchain } from '../toolchain.ts'
 import type { TrendsService } from '../trends/service.ts'
 import type { UpdateService } from '../update/service.ts'
@@ -26,8 +27,10 @@ export interface AppDeps {
   webBuild?: () => BuildInfo | undefined
   /** Self-update settings/state (absent in minimal test apps). */
   updates?: UpdateService
-  /** Planned restart: drain, close and exit with RESTART_EXIT_CODE (set by index.ts). */
-  requestRestart?: () => void
+  /** Planned restart: the next version takes over (set by main.ts). */
+  restart?: Pick<Restart, 'request' | 'state'>
+  /** Requests that change something and are not answered yet (a song being fetched). */
+  writes?: { open: number }
   /** Built PWA directory, if any. */
   webDist: string | undefined
   paths: DataPaths

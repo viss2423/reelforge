@@ -3,6 +3,8 @@
  * certificates → HTTPS app + HTTP landing server. `startServer` returns a handle whose
  * `close()` shuts everything down in order; `index.ts` adds signals and the banner.
  */
+import { existsSync } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Server as HttpsServer } from 'node:https'
@@ -13,14 +15,16 @@ import { AuthService } from './auth/index.ts'
 import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
 import { type Config, dataPaths, ensureDataPaths, REPO_ROOT } from './config.ts'
 import type { DataPaths } from './contracts.ts'
-import { SqliteStore } from './db/store.ts'
+import { copyBeforeMigrating, readSetting, SqliteStore } from './db/store.ts'
 import { buildApp } from './http/app.ts'
+import { busyOf } from './http/routes/admin.ts'
 import { EventBus } from './jobs/events.ts'
 import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import { isPushService, PushService } from './push/service.ts'
 import { HOST_ORIGIN, ReelMaker, reelJob } from './reels/maker.ts'
+import { waitForLock } from './lock.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
@@ -28,12 +32,13 @@ import { backfillSongs, backfillSubjects } from './media/jobs.ts'
 import { backfillTaken } from './media/taken.ts'
 import { uprightPhotos } from './media/upright.ts'
 import { Uploads } from './media/uploads.ts'
-import { CertManager, hostSans } from './net/certs.ts'
+import { CertManager, hostSans, type TlsMaterial } from './net/certs.ts'
 import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/interfaces.ts'
 import { sceneModel } from './ai/sceneHint.ts'
 import { objectModel } from './ai/labels.ts'
 import { configureMusic, musicServiceFor } from './music/index.ts'
 import { onMains } from './power.ts'
+import type { Restart } from './restart.ts'
 import { buildLandingApp } from './net/landing.ts'
 import { MDNS_NAME, startMdns } from './net/mdns.ts'
 import { detectTailscale, publicUrl } from './net/tailscale.ts'
@@ -61,6 +66,8 @@ const listen = async (app: FastifyInstance, port: number, host: string): Promise
   return (app.server.address() as AddressInfo).port
 }
 
+/** A server that is just ending closes the library within 10 s. */
+const LIBRARY_WAIT_MS = 20_000
 const ENCODER_CACHE_KEY = 'toolchain.encoders'
 /** The song library is filled once the app has settled, some songs at a time until it is full. */
 const STOCK_DELAY_MS = 60_000
@@ -90,6 +97,8 @@ export interface ServerHandle {
   caPem: string
   /** Reachable HTTPS base URLs (LAN first). */
   urls: () => string[]
+  /** Whether a restart now would interrupt somebody's work. */
+  busy(): boolean
   close(): Promise<void>
 }
 
@@ -101,11 +110,72 @@ export interface StartOptions {
   llm?: LlmPort
   /** Don't schedule trend refreshes (tests). Manual refreshes still work. */
   scheduleTrends?: boolean
-  /** A loopback `POST /api/admin/restart` arrived (index.ts drains and exits with 75). */
-  onRestart?: () => void
+  /** What a loopback `POST /api/admin/restart` asks for the next version (main.ts). */
+  restart?: Pick<Restart, 'request' | 'state'>
+  /** How long to wait for another server to let go of the library. */
+  libraryWaitMs?: number
+  /** From `prepareServer`; without it the start finds these things itself. */
+  prepared?: Prepared
 }
 
 const TRENDS_SETTINGS_KEY = 'trends.settings'
+
+/** What a start needs to know about the computer. */
+export interface Prepared {
+  tools: PlatformToolchain
+  certs: CertManager
+  tls: TlsMaterial
+  build: BuildInfo
+  /** Newly verified: to be remembered in the settings. */
+  encoders: EncoderCache | undefined
+}
+
+/**
+ * The part of a start that leaves the library alone (it only reads one setting): while an earlier
+ * version still answers, the next one can have this behind it. It is most of the time.
+ */
+export const prepareServer = async (config: Config, log: AppLogger): Promise<Prepared> => {
+  const paths = dataPaths(config.dataDir)
+  await ensureDataPaths(paths)
+  const t0 = performance.now()
+  let encoders: EncoderCache | undefined
+  const hostname = hostName()
+  const certs = new CertManager({
+    dir: paths.certs,
+    hostname,
+    log,
+    sans: async () => {
+      const ts = await detectTailscale()
+      return hostSans({
+        hostname,
+        ips: [...hostAddresses().map((a) => a.address), ...ts.ips],
+        extraDns: ts.dnsName ? [ts.dnsName] : [],
+      })
+    },
+  })
+  const [tools, tls] = await Promise.all([
+    detectToolchain({
+      paths,
+      log,
+      ffmpegPath: config.ffmpegPath,
+      skipEncoderProbe: config.skipEncoderProbe,
+      cache: {
+        get: () => readSetting<EncoderCache>(paths.db, ENCODER_CACHE_KEY),
+        set: (v) => (encoders = v),
+      },
+    }),
+    certs.init(),
+  ])
+  log.info(
+    {
+      ffmpeg: tools.ffmpegVersion,
+      hwEncoders: tools.hwEncoders,
+      ms: Math.round(performance.now() - t0),
+    },
+    'toolchain ready',
+  )
+  return { tools, certs, tls, build: detectServerBuild(REPO_ROOT), encoders }
+}
 
 /** Boots the whole server. Throws (after cleaning up) when a step fails. */
 export const startServer = async (config: Config, opts: StartOptions): Promise<ServerHandle> => {
@@ -119,28 +189,22 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
   }
 
   try {
+    // One server at a time: a second one would take the jobs of the first for interrupted ones.
+    const release = await waitForLock(
+      path.join(paths.root, 'library.lock'),
+      opts.libraryWaitMs ?? LIBRARY_WAIT_MS,
+      () => log.info('another ReelForge has this library open; waiting for it to end'),
+    )
+    if (!release) throw new Error('another ReelForge is running with this library')
+    cleanup.push(release)
+    const copy = path.join(paths.root, 'backups', 'before-migration.sqlite')
+    if (copyBeforeMigrating(paths.db, copy)) log.info('library copied before its migration')
     const store = new SqliteStore(paths.db)
     cleanup.push(() => store.close())
 
-    const t0 = performance.now()
-    const tools = await detectToolchain({
-      paths,
-      log,
-      ffmpegPath: config.ffmpegPath,
-      skipEncoderProbe: config.skipEncoderProbe,
-      cache: {
-        get: () => store.getSetting<EncoderCache>(ENCODER_CACHE_KEY),
-        set: (v) => store.setSetting(ENCODER_CACHE_KEY, v),
-      },
-    })
-    log.info(
-      {
-        ffmpeg: tools.ffmpegVersion,
-        hwEncoders: tools.hwEncoders,
-        ms: Math.round(performance.now() - t0),
-      },
-      'toolchain ready',
-    )
+    const { tools, certs, tls, build, encoders } =
+      opts.prepared ?? (await prepareServer(config, log))
+    if (encoders) store.setSetting(ENCODER_CACHE_KEY, encoders)
 
     const bus = new EventBus((err) => log.error({ err }, 'event listener failed'))
     const packs = new PacksService({
@@ -342,20 +406,6 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     if (config.testPairCode) log.warn('test pairing code enabled (REELFORGE_TEST_PAIR_CODE)')
 
     const hostname = hostName()
-    const certs = new CertManager({
-      dir: paths.certs,
-      hostname,
-      log,
-      sans: async () => {
-        const ts = await detectTailscale()
-        return hostSans({
-          hostname,
-          ips: [...hostAddresses().map((a) => a.address), ...ts.ips],
-          extraDns: ts.dnsName ? [ts.dnsName] : [],
-        })
-      },
-    })
-    const tls = await certs.init()
     cleanup.push(() => certs.stop())
 
     let httpsPort = config.httpsPort
@@ -379,10 +429,11 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       `https://${hostname}.local${portSuffix()}`,
       `https://localhost${portSuffix()}`,
     ]
-    const build = detectServerBuild(REPO_ROOT)
     log.info({ build }, 'build')
     let landingPort: number | undefined
+    const writes = { open: 0 }
     const app = await buildApp({
+      writes,
       version: config.version,
       build,
       webBuild: webBuildReader(config.webDist),
@@ -394,7 +445,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
           set: (v) => store.setSetting('updates.settings', v),
         },
       }),
-      ...(opts.onRestart ? { requestRestart: opts.onRestart } : {}),
+      ...(opts.restart ? { restart: opts.restart } : {}),
       webDist: config.webDist,
       paths,
       tools,
@@ -442,6 +493,11 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
 
     if (opts.syncPacks !== false && config.packsSync) packs.start(config.packsSyncIntervalMs)
 
+    // People work with this version from here on: the copy is no way back for the keeper any more,
+    // only for the updater, should it find that this version is wrong after all.
+    if (existsSync(copy))
+      await rename(copy, path.join(paths.root, 'backups', 'last-migration.sqlite'))
+
     let closing: Promise<void> | undefined
     return {
       config,
@@ -459,6 +515,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       httpPort,
       caPem: tls.ca,
       urls,
+      busy: () => !busyOf({ queue, uploads, writes }).idle,
       close: () =>
         (closing ??= (async () => {
           // Stop accepting first, then let jobs persist their state, then close the DB.
