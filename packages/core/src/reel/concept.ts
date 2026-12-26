@@ -1007,11 +1007,13 @@ export function applyConcept(
       before &&
       length >= 0.9 * SEC &&
       each * before.weight >= 0.5 * SEC
+    // Between them the pictures travel through the bands; these two fill the canvas alone.
+    const alone = concept.id === 'match' && !formed && (i === 0 || i === concept.shots.length - 1)
     const direction: ShotDirection = {
       move,
-      ...camera?.[i],
+      ...(alone ? { move: 'in', push: { base: 1, by: 0.06 } } : camera?.[i]),
       grade: gradeFor(read, reel, concept.mood, natural ? 0.6 : 1),
-      ...(concept.id === 'match' && read.subject && canPin(read)
+      ...(concept.id === 'match' && !alone && read.subject && canPin(read)
         ? { frame: pinned(read.subject, asset?.width, asset?.height) }
         : {}),
       ...(dissolve ? { dissolve: Math.min(500_000, Math.round(length * 0.3)) } : {}),
