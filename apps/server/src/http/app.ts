@@ -17,7 +17,7 @@ import type { AppDeps } from './deps.ts'
 import { errorHandler } from './errors.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { authRoutes } from './routes/auth.ts'
-import { eventRoutes } from './routes/events.ts'
+import { eventRoutes, goodbye } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { mediaRoutes } from './routes/media.ts'
 import { musicRoutes } from './routes/music.ts'
@@ -201,11 +201,12 @@ export const buildApp = async (deps: AppDeps): Promise<FastifyInstance> => {
   })
   await app.register(websocket, {
     options: { maxPayload: 64 * 1024 },
-    // 1001 "going away" (instead of the plugin's code-less close) tells the PWA the server is
-    // restarting, so it reconnects with backoff rather than treating it as an error. Not
-    // waiting for close handshakes keeps shutdown fast when phones are unreachable.
+    // A reason (instead of the plugin's code-less close) tells the PWA to reconnect rather than
+    // treat it as an error. Not waiting for close handshakes keeps shutdown fast when phones
+    // are unreachable.
     preClose(done) {
-      for (const client of this.websocketServer.clients) client.close(1001, 'server shutting down')
+      const bye = goodbye(deps)
+      for (const client of this.websocketServer.clients) client.close(...bye)
       this.websocketServer.close()
       done()
     },
