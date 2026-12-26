@@ -147,19 +147,23 @@ const AT_ONCE = 3
 let busy = 0
 const waiting: (() => void)[] = []
 /** What is being made, so that two requests for one photo make it once. */
-const making = new Map<string, Promise<Asset[]>>()
+const making = new Map<string, { made: Promise<Asset[]>; asked: (AbortSignal | undefined)[] }>()
 const once = (
   key: string,
   signal: AbortSignal | undefined,
   work: () => Promise<Asset[]>,
 ): Promise<Asset[]> => {
   const there = making.get(key)
-  if (there) return there
+  if (there) {
+    there.asked.push(signal)
+    return there.made
+  }
+  const asked = [signal]
   const go = async (): Promise<Asset[]> => {
     if (busy >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve))
     else busy++
     try {
-      signal?.throwIfAborted()
+      if (asked.every((s) => s?.aborted)) throw new DOMException('Not needed', 'AbortError')
       return await work()
     } finally {
       // The place goes straight to the next in line.
@@ -170,7 +174,7 @@ const once = (
     }
   }
   const made = go()
-  making.set(key, made)
+  making.set(key, { made, asked })
   return made
 }
 

@@ -1060,8 +1060,9 @@ export const planAutoEdit = async (
       choices.english = /^(auto|en)$/.test(o.language)
     }
   }
-  // Stop optional thumbnail work when the cut is ready, including speech.
+  // Stop optional work when the cut is ready, including speech.
   filmController.abort()
+  paperController.abort()
   const planned = (copy: Copy | undefined): AutoEditVariant[] => {
     const hookText =
       o.trendHook?.trim().slice(0, 100) ||

@@ -15,6 +15,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import {
+  canCutOut,
   insertAudioClip,
   insertMediaClip,
   insertMusicClip,
@@ -51,6 +52,7 @@ import type {
 import type { SqliteStore, UploadPlace } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
+import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
 import type { AppLogger } from '../logger.ts'
 import type { PacksService } from '../packs/service.ts'
@@ -142,6 +144,8 @@ const SONG_LABEL = 'Getting the song'
 const WAITS: ReadonlySet<string> = new Set([SONG_LABEL, 'Cutting out your photos'])
 /** The edit asks for paper from this many photos on. */
 const PAPER_FROM = 3
+/** So many photos looked at say how many of the others are worth cutting out. */
+const SEEN = 3
 /** Nothing has come from the phone for this long: the app was closed too early. */
 const CLIPS_WAIT_MS = 60_000
 
@@ -200,13 +204,22 @@ export const assetsOf = (p: Project): Set<string> =>
 const UNSURE = 1.15
 
 type Beside = 'song' | 'prints' | 'pieces'
+interface Work {
+  from: number
+  to?: number
+  size: number
+  /** Not needed after all: its time says nothing. */
+  off?: boolean
+}
 
 interface Live {
   phase: 'look' | 'edit' | 'finish'
   message: string
   editing?: number
   /** What goes on beside the edit: a song is found and made ready, photos become paper. */
-  beside: Partial<Record<Beside, { from: number; to?: number; size: number }>>
+  beside: Partial<Record<Beside, Work>>
+  /** Ends the making of paper. */
+  paper: AbortController
   song?: string
   /** The edit only waits for one of those. */
   waiting: boolean
@@ -273,7 +286,10 @@ export class ReelMaker {
     if (run.state !== state) run.since = new Date().toISOString()
     run.state = state
     this.#put(run)
-    if (state !== 'working') this.#live.delete(run.projectId)
+    if (state !== 'working') {
+      this.#live.get(run.projectId)?.paper.abort()
+      this.#live.delete(run.projectId)
+    }
     this.#say(run)
   }
 
@@ -635,6 +651,7 @@ export class ReelMaker {
       phase: run.edited ? 'finish' : 'look',
       message: run.edited ? 'Finishing' : 'Looking at your clips',
       beside: {},
+      paper: new AbortController(),
       waiting: false,
       countdown: new Countdown(),
       told: { eta: 0, late: false, progress: 0 },
@@ -682,6 +699,7 @@ export class ReelMaker {
     for (const [id, live] of this.#live) {
       const run = this.#get(id)
       if (run?.state !== 'working') {
+        live.paper.abort()
         this.#live.delete(id)
         continue
       }
@@ -698,7 +716,7 @@ export class ReelMaker {
 
   /** Milliseconds, from what is queued now and what such an edit took before. */
   #left(run: Run, live: Live): number {
-    const { store, paths } = this.#d
+    const { store } = this.#d
     const jobs = this.#jobsOf(run, COUNTED)
     const byClass = new Map<ResourceClass, number>()
     const pace = this.timings.pace()
@@ -745,10 +763,8 @@ export class ReelMaker {
         }
       }
     // Few photos are worth cutting out, and which is only known once they are looked at.
-    if (unseen && cutsAnything(paths)) {
-      const photos = this.#photos(run)
-      const more =
-        this.timings.expect('cuts', photos.length) / 1000 - photos.filter((a) => a.matte).length
+    if (unseen) {
+      const more = this.#toCut(run)
       const each = (pace * this.timings.expect('matte', 0)) / DEFAULT_CONCURRENCY.ai
       if (more > 0) {
         byClass.set('ai', (byClass.get('ai') ?? 0) + Math.min(more, unseen) * each)
@@ -823,11 +839,47 @@ export class ReelMaker {
 
   #paperLeft(run: Run, live: Live, kind: 'prints' | 'pieces'): number {
     const b = live.beside[kind]
-    if (b?.to || (!b && live.editing)) return 0
-    const size = b?.size ?? this.#printed(run).length
-    if (!size) return 0
+    if (b?.to || b?.off || live.beside.prints?.off || (!b && live.editing)) return 0
+    const photos = this.#printed(run).length
+    if (!photos) return 0
+    const size = b?.size ?? (kind === 'prints' ? photos : this.#toCut(run))
     const pace = this.timings.pace()
-    return pace * this.timings.left(kind, size, b ? (Date.now() - b.from) / pace : 0)
+    const past = b ? Math.max(0, Date.now() - this.#pieced(live, kind)) : 0
+    return pace * this.timings.left(kind, size, past / pace)
+  }
+
+  /** Since when work on it is all that goes on: the pieces come after the last print. */
+  #pieced({ beside }: Live, kind: Beside): number {
+    const { from } = beside[kind]!
+    const { prints } = beside
+    return kind === 'pieces' && prints && !prints.off
+      ? Math.max(from, prints.to ?? Date.now())
+      : from
+  }
+
+  /** How many photos are still to be cut out for a handmade edit, by those looked at so far. */
+  #toCut(run: Run): number {
+    if (!cutsAnything(this.#d.paths)) return 0
+    const photos = this.#photos(run)
+    const seen = photos.filter((a) => a.subject)
+    const clear = seen.filter((a) => canCutOut(a.subject)).length
+    const share = seen.length < SEEN ? 0.5 : clear / seen.length
+    const most = Math.min(ENOUGH_CUT, Math.round(photos.length * share))
+    return Math.max(0, most - photos.filter((a) => a.matte).length)
+  }
+
+  /** The edit goes on without what is not on paper by now. */
+  #noMorePaper(id: string): void {
+    const live = this.#live.get(id)
+    if (!live) return
+    const { prints, pieces } = live.beside
+    if (prints && !prints.to) prints.off = true
+    if (pieces && !pieces.to && !live.waiting) {
+      // Another idea was better: that is much sooner than told.
+      pieces.off = true
+      live.countdown = new Countdown()
+    }
+    live.paper.abort()
   }
 
   #photos({ slots }: Run): Asset[] {
@@ -857,12 +909,17 @@ export class ReelMaker {
     }
   }
 
-  /** Every photo as a print, while its subject is cut out: the edit asks for them all at once. */
+  /**
+   * Every photo as a print, while its subject is cut out: the edit asks for them all at once.
+   * Nothing of it goes on when the edit does without.
+   */
   #print(run: Run): void {
     const { store, paths, tools, bus, log } = this.#d
     const photos = this.#printed(run).filter((a) => !store.getAsset(tornId(a.id)))
     if (!photos.length) return
+    const signal = this.#live.get(run.projectId)?.paper.signal
     const d = {
+      ...(signal ? { signal } : {}),
       paths,
       store,
       ffmpeg: tools.ffmpeg,
@@ -871,7 +928,8 @@ export class ReelMaker {
     void this.#beside(run.projectId, 'prints', photos.length, async () => {
       const made = await Promise.allSettled([sheets(d), ...photos.map((a) => piecesOf(d, a))])
       for (const m of made)
-        if (m.status === 'rejected') log.warn({ err: m.reason as unknown }, 'no paper')
+        if (m.status === 'rejected' && !signal?.aborted)
+          log.warn({ err: m.reason as unknown }, 'no paper')
     })
   }
 
@@ -978,8 +1036,10 @@ export class ReelMaker {
         return this.#enter(now, 'cancelled')
       }
       this.timings.record('plan', this.#size(run), Date.now() - began - alone)
-      for (const [kind, b] of Object.entries(this.#live.get(id)?.beside ?? {}))
-        if (b.to) this.timings.record(kind, b.size, b.to - b.from)
+      const live = this.#live.get(id)
+      for (const [kind, b] of Object.entries(live?.beside ?? {}))
+        if (b.to && !b.off)
+          this.timings.record(kind, b.size, Math.max(0, b.to - this.#pieced(live!, kind as Beside)))
     }
     enter('finish', 'Finishing')
     this.#say(mine())
@@ -1043,9 +1103,6 @@ export class ReelMaker {
           queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
     }
     await this.#quiet(run.projectId, CUTS, ctx.signal, this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS)
-    const photos = this.#photos(run)
-    if (photos.length && cutsAnything(paths))
-      this.timings.record('cuts', photos.length, 1000 * photos.filter((a) => a.matte).length)
   }
 
   /** Runs the app's edit on the project; false when the creator has reworked it. */
@@ -1178,13 +1235,27 @@ export class ReelMaker {
   }
 
   #ports(h: Headless, request: Request, id: string): AutoEditDeps {
-    const { tools, paths, store } = this.#d
+    const { tools, paths, store, bus, log } = this.#d
     return {
       sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
-      papers: (assetIds, signal) =>
-        this.#beside(id, 'pieces', assetIds.length, () =>
-          request<Asset[]>('POST', '/api/papers', { body: { assetIds }, signal }),
-        ),
+      papers: (assetIds, signal) => {
+        signal.addEventListener('abort', () => this.#noMorePaper(id), { once: true })
+        const run = this.#get(id)
+        return this.#beside(id, 'pieces', run ? this.#toCut(run) : 0, () =>
+          papersFor(
+            {
+              signal,
+              paths,
+              store,
+              queue: this.#d.queue(),
+              ffmpeg: tools.ffmpeg,
+              onMade: (asset) => bus.emit({ type: 'asset', asset }),
+              warn: (err) => log.warn({ err }, 'no paper'),
+            },
+            assetIds,
+          ),
+        )
+      },
       music: this.#music(h, request, id),
       trends: h.trendsOver(request),
       soundBeats: (sound, signal) =>

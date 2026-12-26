@@ -28,11 +28,9 @@ const FIRST: Readonly<Record<string, Line>> = {
   beats: [1500, 10],
   plan: [3000, 150],
   song: [8000, 0],
-  // Photos printed on paper, and their cut-outs laid beside them.
+  // Photos printed on paper; then what is still to be cut out for a handmade edit.
   prints: [1500, 1500],
-  pieces: [1500, 300],
-  // Not a time: how many of so many photos are worth cutting out, in thousandths.
-  cuts: [500, 250],
+  pieces: [1500, 1500],
 }
 const OTHER: Line = [2000, 50]
 const KEEP = 60

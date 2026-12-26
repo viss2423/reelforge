@@ -1,5 +1,6 @@
 /** Paper pieces with real FFmpeg: decoded, cut and kept once as pictures with a clear ground. */
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
 import { PAPER_SHEETS, papersOf, sheetsOf, type Asset } from '@reelforge/core'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { matteProxyFile } from '../../src/ai/matte/index.ts'
@@ -130,6 +131,38 @@ it.skipIf(!tools)(
     expect(made.slice(0, 7)).toEqual(photos.map(() => 'torn'))
     // Three are worked on at once; the others were never begun.
     expect(made.length).toBeLessThanOrEqual(8 + 2)
+  },
+  60_000,
+)
+
+it.skipIf(!tools)(
+  'one that two reels want is made when one of them is given up',
+  async () => {
+    const kept = new Map<string, Asset>()
+    const d = {
+      paths,
+      ffmpeg: tools!.ffmpeg,
+      store: {
+        getAsset: (id: string) => kept.get(id),
+        putAsset: (a: Asset) => void kept.set(a.id, a),
+      },
+    }
+    const photos = Array.from({ length: 4 }, (_, i): Asset => ({ ...photo, id: `both${i}` }))
+    const picture = path.join(paths.media, 'both.jpg')
+    const one = ['-frames:v', '1']
+    await lavfi(tools!, picture, ['-f', 'lavfi', '-i', 'color=c=0x204060:s=640x800'], one)
+    for (const p of photos) {
+      kept.set(p.id, p)
+      await mkdir(assetDir(paths, p.id), { recursive: true })
+      await copyFile(picture, assetFile(paths, p, 'original'))
+    }
+    // The last of them has to wait for its turn.
+    const left = new AbortController()
+    const first = Promise.allSettled(photos.map((p) => piecesOf({ ...d, signal: left.signal }, p)))
+    const second = piecesOf(d, photos[3]!)
+    left.abort()
+    expect(await second).toHaveLength(1)
+    await first
   },
   60_000,
 )

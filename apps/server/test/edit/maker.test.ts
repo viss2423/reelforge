@@ -400,6 +400,27 @@ it('no paper can be made: the reel is there as long as asked, with every photo',
   }
 })
 
+it('an edit of another kind stops the prints nobody needs', async () => {
+  const asked: (AbortSignal | undefined)[] = []
+  vi.mocked(piecesOf).mockImplementation(({ signal }) => {
+    asked.push(signal)
+    return new Promise((_, no) => signal?.addEventListener('abort', () => no(new Error('left'))))
+  })
+  try {
+    await host()
+    const p = newReel()
+    await make(p.id, [{}, {}, {}])
+    for (const i of [0, 1, 2]) await send(p.id, i)
+    await until(p.id, 'ready')
+    expect(asked.length).toBeGreaterThanOrEqual(3)
+    expect(asked.map((s) => s?.aborted)).toEqual(asked.map(() => true))
+    // How soon they were given up says nothing of how long prints take.
+    expect(h.reels!.timings.expect('prints', 3)).toBeGreaterThan(5000)
+  } finally {
+    vi.mocked(piecesOf).mockImplementation(async () => [])
+  }
+})
+
 it('photos become prints while one is being cut out, not after it', async () => {
   vi.mocked(piecesOf).mockClear()
   let cut = () => {}
