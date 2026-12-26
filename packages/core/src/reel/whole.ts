@@ -526,7 +526,15 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     // Filling costs next to nothing: only a long look needs more than its slow move.
     if (fills && own.to - own.from <= VIEW_MOST * 1.25) continue
     // Seen whole in what lies over it; where the shot itself is whole, only the rows are missing.
-    if (!fills && !bare && !isWhole(s.clip, a, own.from) && inLayers(s)) continue
+    // With much time left it goes on, though: nothing would happen until the next.
+    if (
+      !fills &&
+      !bare &&
+      own.to - own.from <= VIEW_MOST * 1.25 &&
+      !isWhole(s.clip, a, own.from) &&
+      inLayers(s)
+    )
+      continue
     if (!fills && bare && long <= VIEW_MOST * 1.25)
       if (inLayers(s) || (run.kept?.has(s.clip.id) && wholeFor(s.clip, a, 0, long) >= enough(s)))
         continue
@@ -570,9 +578,16 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     const paper = !!s.clip.backdrop
     if (!fills) s.clip.backdrop ??= ground
     if (bare) {
-      const { keys, beside } = show(s, viewsOf(s, long, first), 0, long, beatsIn(s), turn)
+      // Where it dissolves it fills the canvas; the rows come and go in between.
+      const between = blends && isShort(s) && long >= 2.1 * SEC
+      const views: View[] = between
+        ? ['open', 'beside', 'near']
+        : blends && isShort(s)
+          ? ['near']
+          : viewsOf(s, long, first)
+      const { keys, beside } = show(s, views, 0, long, beatsIn(s), turn)
       setPoses(s.clip, keysOf(keys, fps))
-      if (!blends) putBeside(p, s, beside, run)
+      if (!blends || between) putBeside(p, s, beside, run)
       turn++
       continue
     }

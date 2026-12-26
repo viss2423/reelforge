@@ -97,7 +97,7 @@ const FORM_FOR: Readonly<Record<ConceptId, readonly QuickForm[]>> = {
 }
 
 /** From the one with the least to draw at once. */
-const LIGHT: readonly QuickForm[] = ['relay', 'pile', 'split', 'held', 'roll', 'pages']
+const LIGHT: readonly QuickForm[] = ['pile', 'split', 'held', 'relay', 'roll', 'pages']
 
 const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean => {
   const videos = items.filter((i) => i.moving).length
@@ -120,7 +120,8 @@ const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean 
         items.every((i) => i.moving || i.aspect >= 1.2)
       )
     case 'relay':
-      return each >= 0.42 * SEC
+      // One at a time on a close-up of another: with less time that is only confusion.
+      return each >= 0.6 * SEC
   }
 }
 
@@ -330,7 +331,7 @@ const within = (
       (_, i) => from + i * step + Math.max(0, i - (n - 1 - some)) * unit,
     )
   }
-  if (kind === 'pile') {
+  if (kind === 'pile' || kind === 'relay') {
     // Prints land on beats, or on parts of one, and what is over goes to the later ones: quick
     // ones first, then longer looks, and none that eats the time of the others.
     const unit = [2, 1, 0.5, 0.25]
@@ -338,8 +339,9 @@ const within = (
       .find((u) => long / u >= n * 0.98 && u >= 155_000)
     const units = unit ? Math.max(n, Math.floor(long / unit + 0.02)) : n
     // The last one has no time after its own, while the others are still there under the next.
-    if (!unit) return Array.from({ length: n }, (_, i) => from + (i * long) / (n + 0.45))
-    if (units === n && long - (n - 1) * unit < 0.27 * SEC) {
+    const tail = kind === 'relay' ? 0 : 0.45
+    if (!unit) return Array.from({ length: n }, (_, i) => from + (i * long) / (n + tail))
+    if (kind === 'pile' && units === n && long - (n - 1) * unit < 0.27 * SEC) {
       const last = Math.max((n - 1.4) * unit, long - 0.27 * SEC)
       return Array.from({ length: n }, (_, i) => from + (i < n - 1 ? i * unit : last))
     }
@@ -463,8 +465,8 @@ export function planQuick(
   // It comes in, and with a beat it takes the canvas; with many of them in a few seconds it does
   // not eat the time of the others.
   const held = clamp(
-    o.target * 0.18,
-    Math.min(1.35 * SEC, Math.max(o.target * (n > 16 ? 0.18 : 0.2), each * 2.2)),
+    o.target * 0.23,
+    Math.min(1.5 * SEC, Math.max(o.target * (n > 16 ? 0.19 : 0.215), each * 2.2)),
     2.4 * SEC,
   )
   const open = from ? clamp(o.target * 0.1, 0.42 * SEC, 1.2 * SEC) : 0
@@ -1005,16 +1007,16 @@ const filmUnder = (st: Stage, s: Shot, to: Us): MediaClip | undefined => {
   return c
 }
 
-/** A close look that goes along all of it while others land on it. */
+/** A close look that begins on what the photo is of and goes along the longer part of the rest. */
 const goAlong = (c: MediaClip, s: Shot): void => {
   const room = Math.max(0, s.w - W) / 2
-  const half = Math.min(room, (0.5 * 620 * c.duration) / SEC)
-  const side = s.fx >= 0.5 ? 1 : -1
-  const mid = clamp(-(s.fx - 0.5) * s.w, half - room, room - half)
-  const at = (d: number): Pose => ({ x: W / 2 + mid + side * d, y: H / 2, s: 1.02 })
+  const from = clamp((0.5 - s.fx) * s.w, -room, room)
+  const far = from > 0 ? -room : room
+  const way = clamp(far - from, (-620 * c.duration) / SEC, (620 * c.duration) / SEC)
+  const at = (x: number): Pose => ({ x: W / 2 + x, y: H / 2, s: 1.02 })
   setPoses(c, [
-    { t: 0, pose: at(half) },
-    { t: c.duration, pose: at(-half) },
+    { t: 0, pose: at(from) },
+    { t: c.duration, pose: at(from + way) },
   ])
 }
 
@@ -1210,6 +1212,8 @@ const relay = (st: Stage, shots: readonly Shot[]): void => {
     }
     layOnTop(st.p, under)
     const own = layerFrom(st, s, RUNS.page, end)
+    // Its edge tells it from the one behind it, which may be of the same thing.
+    own.border = { width: 12, color: '#FBFAF6' }
     const h = s.h * all.s
     const from = [H + h / 2, -h / 2][i % 2]!
     const comes = Math.min(180_000, wholeFrame(c.duration * 0.3, st.fps))

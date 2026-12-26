@@ -234,7 +234,7 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     st.touched.add(s.clip.id)
   }
   // At the end all of them lie there together, and the camera goes into the last one and stays.
-  const room = st.room(last, 1_500_000, 900_000)
+  const room = st.room(last, 1_700_000, 900_000)
   const frames = framesFor(last)
   if (!room || !frames.length || last === first) return
   const from = last.e.start
@@ -245,7 +245,13 @@ const chapters = (st: Stage, turns: readonly Shot[]): void => {
     frames,
     from,
     to,
-    [{ t: from }, { t: st.frame(to - 620_000) }, { t: to, on: last, easing: 'easeInOut' }],
+    [
+      { t: from },
+      { t: st.frame(from + room * 0.4) },
+      // In, and there it stays.
+      { t: st.frame(from + room * 0.7), on: last, easing: 'easeInOut' },
+      { t: to, on: last },
+    ],
     paper,
     0,
   )
