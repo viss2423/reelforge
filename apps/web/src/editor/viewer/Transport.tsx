@@ -175,6 +175,7 @@ export function Transport({
   className,
 }: TransportProps) {
   const s = editorStore.getState
+  const empty = useDuration() === 0
   const [stepper, setStepper] = useState(false)
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const showStepper = () => {
@@ -190,6 +191,7 @@ export function Transport({
   const prev = (cls?: string) => (
     <Quiet
       label="Previous frame"
+      disabled={empty}
       icon={<StepBack size={18} />}
       className={cls}
       onClick={() => step(-1)}
@@ -198,6 +200,7 @@ export function Transport({
   const next = (cls?: string) => (
     <Quiet
       label="Next frame"
+      disabled={empty}
       icon={<StepForward size={18} />}
       className={cls}
       onClick={() => step(1)}
@@ -222,6 +225,7 @@ export function Transport({
         <Quiet
           className="@max-[530px]/stage:hidden"
           label="Go to start"
+          disabled={empty}
           icon={<ChevronFirst size={18} />}
           onClick={() => s().setPlayhead(0)}
         />
@@ -231,6 +235,7 @@ export function Transport({
         <Quiet
           className="@max-[530px]/stage:hidden"
           label="Go to end"
+          disabled={empty}
           icon={<ChevronLast size={18} />}
           onClick={() => s().setPlayhead(timelineEnd(s().project))}
         />
