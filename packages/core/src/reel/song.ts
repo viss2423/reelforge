@@ -157,7 +157,7 @@ const SCENES = {
       ['pop', 'electropop', 'hiphop', 'trap', 'dubstep', 'dnb'],
       ['energetic', 'upbeat'],
     ],
-    not: ['sad', 'calm', ...DOWN, ...SCORE, 'lofi'],
+    not: ['techno', 'sad', 'calm', ...DOWN, ...SCORE, 'lofi'],
   },
   party: CELEBRATION,
   sport: LIVELY,

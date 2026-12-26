@@ -339,7 +339,8 @@ const current = (r: RankedTrack, q: RankQuery): RankedTrack => {
     0.14 * fresh +
     0.08 * (r.popularity ?? 0) +
     (q.now === undefined ? 0 : 0.05 * turn(r.id, Math.floor(now / 86_400_000))) -
-    0.2 * Math.min(3, used)
+    // With styles `heard` takes care of the change; after fifty reels every fitting song was used.
+    (q.styles?.length ? 0.03 : 0.2) * Math.min(3, used)
   const isNew = now - Date.parse(r.releasedAt ?? '') <= 2 * MONTH
   return {
     ...r,

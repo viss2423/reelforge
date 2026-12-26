@@ -263,6 +263,15 @@ describe('styles from the pictures', () => {
     expect(first(['folk', ...others.slice(1), 'love'])).toBe('love')
   })
 
+  it('still knows what fits when every fitting song was on several reels', () => {
+    const misfit = track({ id: 'misfit', tags: ['reggae'], releasedAt: '2008-01-01', bpm: 84 })
+    const used = new Map([
+      ['love', 5],
+      ['folk', 4],
+    ])
+    expect(rankTracks([misfit, love, folk], { ...q, ...wish, used })[0]!.id).toBe('love')
+  })
+
   it('believes a song with one style more than one tagged with all of them', () => {
     const styles = [['jazz', 'soul'], ['funk']]
     const fit = (tags: string[]) => styleFit(track({ id: tags.join(), tags }), { styles, not: [] })
