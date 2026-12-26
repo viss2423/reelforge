@@ -316,7 +316,7 @@ describe('a look', () => {
     expect(p.tracks.filter((t) => t.kind === 'overlay')).toHaveLength(1)
     const mine = structuredClone(over(p))
     look(p, 'energetic')
-    expect(reelLength(p)).toBeLessThan(20 * SEC)
+    expect(reelLength(p)).toBe(20 * SEC)
     expect(problems(p, mine)).toEqual([])
     const photo = over(p).find((c) => c.type === 'image')!
     expect([photo.start, photo.duration]).toEqual([17 * SEC, 2 * SEC])

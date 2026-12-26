@@ -157,13 +157,16 @@ export const migrate = (
   )
   const applied: number[] = []
   const record = db.prepare('INSERT INTO migrations (version, name, applied_at) VALUES (?, ?, ?)')
-  for (const m of migrations.toSorted((a, b) => a.version - b.version)) {
-    if (done.has(m.version)) continue
-    db.exec('BEGIN IMMEDIATE')
+  const pending = migrations
+    .filter((m) => !done.has(m.version))
+    .toSorted((a, b) => a.version - b.version)
+  if (!pending.length) return applied
+  // All or none: the version before can go on with the library when one fails.
+  db.exec('BEGIN IMMEDIATE')
+  for (const m of pending) {
     try {
       db.exec(m.sql)
       record.run(m.version, m.name, new Date().toISOString())
-      db.exec('COMMIT')
     } catch (err) {
       db.exec('ROLLBACK')
       throw new Error(`migration ${m.version} (${m.name}) failed: ${(err as Error).message}`, {
@@ -172,5 +175,6 @@ export const migrate = (
     }
     applied.push(m.version)
   }
+  db.exec('COMMIT')
   return applied
 }
