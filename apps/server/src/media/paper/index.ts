@@ -4,7 +4,7 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import {
   cutId,
   hashSeed,
@@ -20,10 +20,14 @@ import type { DataPaths, Store } from '../../contracts.ts'
 import { streamFrames, type RgbFrame } from '../../ai/reframe/frames.ts'
 import { assetDir, assetFile } from '../../paths.ts'
 import { photoFile } from '../photo.ts'
-import { cutPiece, scrapOf, sheetOf, tornPiece } from './pixels.ts'
+import { fitEven } from '../filters.ts'
+import { POSTER_LONG_SIDE, TILE_WIDTH, thumbsLayout } from '../thumbnails.ts'
+import { beside } from './beside.ts'
 
 /** Long side of a piece's photo: a print is never larger than the canvas is wide. */
 const LONG = 1100
+/** The copy of a photo it is made from. */
+const SOURCE = 1440
 
 export interface PaperDeps {
   paths: DataPaths
@@ -31,6 +35,8 @@ export interface PaperDeps {
   ffmpeg: string
   /** Told of every new piece. */
   onMade?: (asset: Asset) => void
+  /** Nobody waits any longer: what has not been begun is left. */
+  signal?: AbortSignal
 }
 
 const still = async (ffmpeg: string, file: string, width: number): Promise<RgbFrame> => {
@@ -40,29 +46,50 @@ const still = async (ffmpeg: string, file: string, width: number): Promise<RgbFr
   return frame
 }
 
-/** Raw pixels to a WebP file. */
-const webp = (
+/** Raw pixels to a WebP file, and to the small pictures of it that lists and the timeline show. */
+const write = (
   ffmpeg: string,
   p: { data: Uint8Array; width: number; height: number },
-  file: string,
+  to: { file: string; poster: string; thumbs: string },
 ): Promise<void> => {
   const clear = p.data.length === p.width * p.height * 4
+  const jpeg = (file: string, scale: string, quality: number): string[] => [
+    '-vf',
+    `scale=${scale},format=yuv420p`,
+    '-frames:v',
+    '1',
+    '-q:v',
+    String(quality),
+    '-update',
+    '1',
+    '-f',
+    'image2',
+    file,
+  ]
   return new Promise((resolve, reject) => {
     const args = ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo']
     args.push('-pix_fmt', clear ? 'rgba' : 'rgb24', '-s', `${p.width}x${p.height}`, '-i', 'pipe:0')
-    args.push('-frames:v', '1', '-c:v', 'libwebp', '-quality', '86', '-compression_level', '4')
-    args.push('-pix_fmt', clear ? 'yuva420p' : 'yuv420p', '-f', 'webp', file)
+    args.push('-frames:v', '1', '-c:v', 'libwebp', '-quality', '86', '-compression_level', '2')
+    args.push('-pix_fmt', clear ? 'yuva420p' : 'yuv420p', '-f', 'webp', to.file)
+    args.push(...jpeg(to.poster, small(p), 3))
+    args.push(...jpeg(to.thumbs, `${TILE_WIDTH}:${tileHeight(p)}`, 5))
     const child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
     let said = ''
     child.stderr.on('data', (d: Buffer) => (said = (said + d.toString()).slice(-400)))
     child.stdin.on('error', () => undefined)
     child.once('error', reject)
     child.once('close', (code) =>
-      code === 0 ? resolve() : reject(new Error(`webp failed (${String(code)}): ${said}`)),
+      code === 0 ? resolve() : reject(new Error(`paper failed (${String(code)}): ${said}`)),
     )
     child.stdin.end(p.data)
   })
 }
+const small = (p: { width: number; height: number }): string => {
+  const { width, height } = fitEven(p.width, p.height, POSTER_LONG_SIDE)
+  return `${width}:${height}`
+}
+const tileHeight = (p: { width: number; height: number }): number =>
+  thumbsLayout(1, p.width, p.height).tileHeight
 
 const keep = async (
   d: PaperDeps,
@@ -83,14 +110,21 @@ const keep = async (
     hasAudio: false,
     hasVideo: true,
     proxy: 'not-needed',
-    thumbnails: 'pending',
+    thumbnails: 'ready',
     waveform: 'not-needed',
     paper,
   }
   const file = assetFile(d.paths, asset, 'original')
   await mkdir(assetDir(d.paths, id), { recursive: true })
-  await webp(d.ffmpeg, piece, `${file}.part`)
-  await rename(`${file}.part`, file)
+  const [poster, thumbs] = [
+    assetFile(d.paths, asset, 'poster'),
+    assetFile(d.paths, asset, 'thumbs'),
+  ]
+  const part = (f: string): string => `${f}.part`
+  await write(d.ffmpeg, piece, { file: part(file), poster: part(poster), thumbs: part(thumbs) })
+  const layout = { ...thumbsLayout(1, piece.width, piece.height), count: 1, columns: 1, rows: 1 }
+  await writeFile(assetFile(d.paths, asset, 'thumbsIndex'), JSON.stringify(layout))
+  for (const f of [poster, thumbs, file]) await rename(part(f), f)
   asset.size = (await stat(file)).size
   // The photo may have been deleted in the meantime.
   if (paper.of && !d.store.getAsset(paper.of)) {
@@ -109,18 +143,23 @@ const known = (d: PaperDeps, id: string): Asset | undefined => {
 }
 
 /** Photos worked on at once: most of the time goes to FFmpeg reading and writing them. */
-const AT_ONCE = 4
+const AT_ONCE = 3
 let busy = 0
 const waiting: (() => void)[] = []
 /** What is being made, so that two requests for one photo make it once. */
 const making = new Map<string, Promise<Asset[]>>()
-const once = (key: string, work: () => Promise<Asset[]>): Promise<Asset[]> => {
+const once = (
+  key: string,
+  signal: AbortSignal | undefined,
+  work: () => Promise<Asset[]>,
+): Promise<Asset[]> => {
   const there = making.get(key)
   if (there) return there
   const go = async (): Promise<Asset[]> => {
     if (busy >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve))
     else busy++
     try {
+      signal?.throwIfAborted()
       return await work()
     } finally {
       // The place goes straight to the next in line.
@@ -135,54 +174,84 @@ const once = (key: string, work: () => Promise<Asset[]>): Promise<Asset[]> => {
   return made
 }
 
-export const sheets = (d: PaperDeps): Promise<Asset[]> =>
-  once('sheets', async () => {
-    const out: Asset[] = []
-    for (const name of PAPER_SHEETS) {
+/** What the pieces are laid on: made once on a computer, for all reels. */
+export const sheets = async (d: PaperDeps): Promise<Asset[]> => {
+  const [width, height] = [1080, 1920]
+  const made = PAPER_SHEETS.map((name) =>
+    once(name, d.signal, async () => {
       const [sheet, scrap] = [sheetId(name), scrapId(name)]
-      const [width, height] = [1080, 1920]
-      const whole = () => ({ data: sheetOf(name, width, height), width, height })
-      out.push(
-        known(d, sheet) ?? (await keep(d, sheet, 'Paper', { as: 'sheet' }, whole())),
+      const whole = async () => ({
+        data: await beside('sheet', name, width, height),
+        width,
+        height,
+      })
+      return [
+        known(d, sheet) ?? (await keep(d, sheet, 'Paper', { as: 'sheet' }, await whole())),
         known(d, scrap) ??
-          (await keep(d, scrap, 'Torn paper', { as: 'scrap' }, scrapOf(name, 1100, 620))),
-      )
-    }
-    return out
+          (await keep(
+            d,
+            scrap,
+            'Torn paper',
+            { as: 'scrap' },
+            await beside('scrap', name, 1100, 620),
+          )),
+      ]
+    }),
+  )
+  return (await Promise.all(made)).flat()
+}
+
+/** Its picture as a piece is made of it, as it was held. */
+const pictureOf = async (d: PaperDeps, photo: Asset): Promise<RgbFrame> => {
+  const turned = Math.round((photo.rotation ?? 0) / 90) % 2 !== 0
+  const [w, h] = turned ? [photo.height!, photo.width!] : [photo.width!, photo.height!]
+  const width = Math.max(2, Math.round((w * Math.min(1, LONG / Math.max(w, h))) / 2) * 2)
+  return still(d.ffmpeg, await photoFile(d, photo, SOURCE), width)
+}
+
+/** Its id with ours around it has to fit where ids go. */
+const canBePaper = (a: Asset): boolean =>
+  a.kind === 'image' && !a.paper && a.id.length <= 48 && !!a.width && !!a.height
+
+const printOf = (d: PaperDeps, photo: Asset): Promise<Asset[]> =>
+  once(`${photo.id} print`, d.signal, async () => {
+    const id = tornId(photo.id)
+    const there = known(d, id)
+    if (there) return [there]
+    const f = await pictureOf(d, photo)
+    const focus = { x: photo.subject?.fx ?? 0.5, y: photo.subject?.fy ?? 0.45 }
+    const piece = await beside('torn', f.data, f.width, f.height, focus, hashSeed(photo.id))
+    return [await keep(d, id, 'Torn print', { as: 'torn', of: photo.id }, piece)]
   })
 
-/** The pieces of a photo: its print, and its cut-out when its subject is separated. */
-export const piecesOf = (d: PaperDeps, photo: Asset): Promise<Asset[]> =>
-  once(photo.id, async () => {
-    // Its id with ours around it has to fit where ids go.
-    if (photo.kind !== 'image' || photo.paper || photo.id.length > 48) return []
-    if (!photo.width || !photo.height) return []
-    const matte = photo.matte?.status === 'ready' ? photo.matte : undefined
-    const [torn, cut] = [tornId(photo.id), matte && cutId(photo.id, matte.version)]
-    const out = [known(d, torn), cut ? known(d, cut) : undefined]
-    const seed = hashSeed(photo.id)
-    const turned = Math.round((photo.rotation ?? 0) / 90) % 2 !== 0
-    const [w, h] = turned ? [photo.height, photo.width] : [photo.width, photo.height]
-    const width = Math.max(2, Math.round((w * Math.min(1, LONG / Math.max(w, h))) / 2) * 2)
-    let frame: RgbFrame | undefined
-    const picture = async (): Promise<RgbFrame> =>
-      (frame ??= await still(d.ffmpeg, await photoFile(d, photo), width))
-    if (!out[0]) {
-      const f = await picture()
-      const focus = { x: photo.subject?.fx ?? 0.5, y: photo.subject?.fy ?? 0.45 }
-      const piece = tornPiece(f.data, f.width, f.height, focus, seed)
-      out[0] = await keep(d, torn, 'Torn print', { as: 'torn', of: photo.id }, piece)
-    }
+const cutOf = (d: PaperDeps, photo: Asset, version: number): Promise<Asset[]> =>
+  once(`${photo.id} cut`, d.signal, async () => {
+    const id = cutId(photo.id, version)
+    const there = known(d, id)
+    if (there) return [there]
     const mask = matteProxyFile(d.paths, photo)
-    if (cut && !out[1] && existsSync(mask)) {
-      const f = await picture()
-      const m = await still(d.ffmpeg, mask, f.width)
-      const piece = cutPiece(f.data, planeOf(m, f.width, f.height), f.width, f.height, seed)
-      if (piece)
-        out[1] = await keep(d, cut, 'Cut-out', { as: 'cut', of: photo.id, box: piece.box }, piece)
-    }
-    return out.flatMap((a) => a ?? [])
+    if (!existsSync(mask)) return []
+    const f = await pictureOf(d, photo)
+    const alpha = planeOf(await still(d.ffmpeg, mask, f.width), f.width, f.height)
+    const piece = await beside('cut', f.data, alpha, f.width, f.height, hashSeed(photo.id))
+    return piece
+      ? [await keep(d, id, 'Cut-out', { as: 'cut', of: photo.id, box: piece.box }, piece)]
+      : []
   })
+
+/**
+ * The pieces of a photo: its print, and its cut-out when its subject is separated. A handmade
+ * reel needs a print of every photo and is only richer with cut-outs, so of several photos asked
+ * for together all prints come first.
+ */
+export const piecesOf = async (d: PaperDeps, photo: Asset): Promise<Asset[]> => {
+  if (!canBePaper(photo)) return []
+  const print = await printOf(d, photo)
+  const { status, version } = photo.matte ?? {}
+  return status === 'ready' && version !== undefined
+    ? [...print, ...(await cutOf(d, photo, version))]
+    : print
+}
 
 /** One channel of a gray frame at another height (rounding may differ by a line or two). */
 const planeOf = (m: RgbFrame, w: number, h: number): Uint8Array => {

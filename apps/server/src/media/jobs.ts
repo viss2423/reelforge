@@ -14,7 +14,7 @@ import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { photoFile } from './photo.ts'
+import { photoCopies, photoFile } from './photo.ts'
 import { makeAudioProxy, makeProxy, wantsAudioProxy } from './proxy.ts'
 import {
   assetFieldsFromInfo,
@@ -228,13 +228,16 @@ const analysePicture = async (
   }
 }
 
+/** The copy of a photo that is looked at: more than any model sees. */
+const LOOKED_AT = 1440
+
 const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
   try {
     const objects = objectModel(ctx.paths)
     let seen: RgbFrame | undefined
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
-      file: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset),
+      file: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset, LOOKED_AT),
       onFrame: (frame) => {
         seen = frame
         return analyseScene(ctx, asset, frame)
@@ -277,6 +280,13 @@ const head = define<{ assetId: string; added?: boolean }>({
   },
 })
 
+/** An animal: where it looks at us is found first. Others are cut out while photos are read. */
+export const looksCloser = (a: Asset | undefined): boolean =>
+  !!a?.subject && !!a.read?.seen && maybeHead(a.subject, a.read.subjects)
+
+/** Cut-outs in line at most, for photos that no edit has asked for yet. */
+const AHEAD = 3
+
 /**
  * Has the subject of a new photo cut out before an edit asks for it, after everything that is
  * waited for. Only with the model that can cut out anything; the one for people spoils pets.
@@ -285,6 +295,8 @@ const cutOutAhead = (ctx: JobContext, assetId: string): void => {
   const asset = ctx.store.getAsset(assetId)
   if (ctx.signal.aborted || !asset || asset.matte || !canCutOut(asset.subject)) return
   if (!cutsAnything(ctx.paths)) return
+  // They take longer than looking at the photos: of many, an edit asks for those it wants most.
+  if (ctx.store.listJobs({ active: true }).filter((j) => j.kind === 'matte').length >= AHEAD) return
   ctx.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 70 })
 }
 
@@ -302,11 +314,14 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
-    const layout = await tracked(ctx, asset, 'thumbnails', async (info) =>
-      makeThumbnails({
+    const layout = await tracked(ctx, asset, 'thumbnails', async (info) => {
+      const at = { paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }
+      const quick = await photoCopies(at, asset, info)
+      if (quick) return quick
+      return makeThumbnails({
         tools: ctx.tools,
         info,
-        input: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset),
+        input: await photoFile(at, asset),
         sprite: assetFile(ctx.paths, asset, 'thumbs'),
         index: assetFile(ctx.paths, asset, 'thumbsIndex'),
         poster: assetFile(ctx.paths, asset, 'poster'),
@@ -317,11 +332,12 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
           if (asset.kind === 'video')
             videoScene = analyseScene(ctx, asset).then(() => analysePicture(ctx, asset))
         },
-      }),
-    )
+      })
+    })
     if (asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly) {
       await analysePhoto(ctx, asset)
-      if (!ctx.signal.aborted)
+      if (!looksCloser(ctx.store.getAsset(asset.id))) cutOutAhead(ctx, asset.id)
+      else if (!ctx.signal.aborted)
         ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })
     }
     await videoScene

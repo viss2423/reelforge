@@ -23,6 +23,7 @@ import {
   meetGoal,
   OpError,
   origin,
+  canCutOut,
   papersOf,
   reelLength,
   scoreReel,
@@ -102,6 +103,7 @@ import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 /** Said while nothing but the song is waited for. */
 export const SONG_LABEL = 'Getting the song'
+export const PAPER_LABEL = 'Cutting out your photos'
 const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
 /** When the edit is already on screen the words may take this long. */
@@ -518,15 +520,18 @@ export const planAutoEdit = async (
   }
   const reelP = seeReel(ctx.store, media, ctx.signal, ctx.report, !o.patient)
   const photos = [...new Set(clips.flatMap((c) => (c.type === 'image' ? [c.assetId] : [])))]
-  const papersP: Promise<void> =
+  let papersHere = false
+  const paperController = new AbortController()
+  const papersP: Promise<void> = (
     deps.papers && photos.length >= 3 && !o.templateRef && !o.reference
-      ? deps.papers(photos, ctx.signal).then(
+      ? deps.papers(photos, AbortSignal.any([ctx.signal, paperController.signal])).then(
           (made) => {
             for (const a of made) if (!assets[a.id]) assets[a.id] = a
           },
           () => undefined,
         )
       : Promise.resolve()
+  ).then(() => void (papersHere = true))
   const words = [o.words, o.topic].filter(Boolean).join(' ')
   let film = media.length >= 3 && media.length <= 40 ? sample() : undefined
   // 1. Analysis (host jobs run in parallel; cached results are reused).
@@ -1018,26 +1023,37 @@ export const planAutoEdit = async (
     const parts = reelOfParts(selected, assets)
     // What has been made by now, whether or not the rest is.
     const asked = wantsHandmade(words)
-    if (asked) ctx.report(0.9, 'Cutting out your photos')
-    const budget = asked || o.patient ? PAPER_ASKED_MS : PAPER_BUDGET_MS
-    await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
+    const pick = (paper: { torn: number; cut: number }): CreativeChoices => {
+      const c = !parts
+        ? choices
+        : withConcepts(choices, parts.reel, {
+            target,
+            style: vibe.id,
+            seed,
+            recent: recentIdeas(),
+            paper,
+            ...(words ? { words } : {}),
+          })
+      return o.had ? freshIdea(c, o.had) : c
+    }
+    // Paper is worth waiting for only where it would be the best idea with all of it there.
+    const cuts = photos.filter((id) => canCutOut(assets[id]?.subject)).length
+    const byHand = asked || pick({ torn: photos.length, cut: cuts }).ideaId === 'collage'
+    if (byHand) {
+      if (!papersHere) ctx.report(0.9, PAPER_LABEL)
+      const budget = asked || o.patient ? PAPER_ASKED_MS : PAPER_BUDGET_MS
+      await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
+    }
+    // What is not there now comes too late for this reel.
+    paperController.abort()
     for (const a of Object.values(ctx.store.getState().assets)) if (a.paper) assets[a.id] = a
     const pieces = papersOf(assets)
     const mine = media.flatMap((a) => pieces.get(a.id) ?? [])
-    const paper = {
+    choices = pick({
       torn: mine.filter((x) => x.torn).length,
-      cut: mine.filter((x) => x.cut).length,
-    }
-    if (parts)
-      choices = withConcepts(choices, parts.reel, {
-        target,
-        style: vibe.id,
-        seed,
-        recent: recentIdeas(),
-        paper,
-        ...(words ? { words } : {}),
-      })
-    if (o.had) choices = freshIdea(choices, o.had)
+      // Chosen for what the photos show: a cut-out that comes too late does not change that.
+      cut: byHand ? cuts : mine.filter((x) => x.cut).length,
+    })
     if (pictured && choices.concepts) {
       choices.titles = titleLook(style)
       // The words are English: nobody who writes in another language gets them.
@@ -1086,7 +1102,7 @@ export const planAutoEdit = async (
       ? copyP.then((c) => (c?.hooks.length ? { copy: c, variants: planned(c) } : undefined))
       : undefined
   late?.catch(() => undefined)
-  ctx.report(0.96, 'Cleaning voices')
+  if (speechAssets.length) ctx.report(0.96, 'Cleaning voices')
   const cleaned = (await cleanP).filter(
     (id) => (transcripts[id]?.filter((w) => !w.filler).length ?? 0) >= 8,
   )

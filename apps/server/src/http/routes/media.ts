@@ -44,8 +44,8 @@ const PhotoQuery = z.object({
 })
 const DeleteQuery = z.object({ force: z.enum(['0', '1', 'true', 'false']).optional() })
 
-/** Cut-outs asked for at once, and how long a request for paper waits for them. */
-const CUTS = 12
+/** Cut-outs a handmade reel has enough with, and how long a request for paper waits for them. */
+const CUTS = 10
 const CUTS_WAIT_MS = 15_000
 
 const PaperBody = z.object({ assetIds: z.array(IdParams.shape.id).min(1).max(100) })
@@ -188,25 +188,28 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   })
 
   // Photos as paper pieces for a handmade edit, with the sheets they are laid on. Made once each.
-  app.post('/api/papers', async (req) => {
+  app.post('/api/papers', async (req, reply) => {
     const { assetIds } = parse(PaperBody, req.body)
+    const gone = new AbortController()
+    reply.raw.once('close', () => gone.abort())
     const d = {
+      signal: gone.signal,
       paths,
       store,
       ffmpeg: deps.tools.ffmpeg,
-      onMade: (asset: Asset) => {
-        bus.emit({ type: 'asset', asset })
-        queue.enqueue('probe', { assetId: asset.id }, { assetId: asset.id, priority: 60 })
-      },
+      onMade: (asset: Asset) => bus.emit({ type: 'asset', asset }),
     }
     const ids = [...new Set(assetIds)]
+    const subjects = ids
+      .flatMap((id) => store.getAsset(id) ?? [])
+      .filter((a) => a.kind === 'image' && !a.paper && canCutOut(a.subject))
+      .toSorted((a, b) => b.subject!.confidence - a.subject!.confidence)
+    // The clearest of those that are not separated yet, up to as many as the reel needs.
     const missing = cutsAnything(paths)
-      ? ids
-          .filter((id) => {
-            const a = store.getAsset(id)
-            return a?.kind === 'image' && !a.paper && canCutOut(a.subject) && !a.matte
-          })
-          .slice(0, CUTS)
+      ? subjects
+          .filter((a) => !a.matte)
+          .slice(0, Math.max(0, CUTS - subjects.filter((a) => a.matte).length))
+          .map((a) => a.id)
       : []
     const queued = new Set(
       store
@@ -226,14 +229,15 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         const first = await piecesOf(d, photo)
         const cutting = (): boolean =>
           missing.includes(id) && !/ready|failed/.test(store.getAsset(id)?.matte?.status ?? '')
-        while (cutting() && Date.now() < until && !req.raw.destroyed) await sleep(150)
+        while (cutting() && Date.now() < until && !gone.signal.aborted) await sleep(150)
         const now = store.getAsset(id)
         return now?.matte?.status === 'ready' ? piecesOf(d, now) : first
       }),
     ])
     // A photo that cannot be read has no paper; the edit then does without.
     for (const m of made)
-      if (m.status === 'rejected') req.log.warn({ err: m.reason as unknown }, 'no paper')
+      if (m.status === 'rejected' && !gone.signal.aborted)
+        req.log.warn({ err: m.reason as unknown }, 'no paper')
     return made.flatMap((m) => (m.status === 'fulfilled' ? m.value : []))
   })
 
