@@ -72,7 +72,7 @@ export interface TechniqueRead {
 
 export type TechniqueReads = Readonly<Record<string, TechniqueRead>>
 
-const ALIVE = /^(\d+ )?(person|people|dogs?|cats?|horses?|birds?|sheep|cows?|elephants?|bears?)$/
+export const ALIVE = /^(\d+ )?(person|people|dogs?|cats?|horses?|birds?|sheep|cows?|elephants?|bears?)$/
 
 /** The reads as far as the host's own analysis goes. */
 export const readsOfAssets = (assets: Readonly<Record<string, Asset>>): TechniqueReads =>

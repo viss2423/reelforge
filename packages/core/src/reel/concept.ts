@@ -20,6 +20,7 @@ import {
   type PictureMood,
   type PictureOccasion,
   type PictureRead,
+  type Presence,
   type ReelPicture,
   type ReelRead,
 } from './read.ts'
@@ -603,19 +604,34 @@ const DARK = 0.15
  * One that makes somebody stop: sharp, light enough to be read in a moment, strong in colour, and
  * of something. A wide view of a dark street is none of it.
  */
-export const stopping = (r: PictureRead): number =>
-  1.4 * r.quality +
-  0.9 * Math.min(0.45, r.brightness) +
-  0.3 * r.colour +
-  0.15 * r.contrast +
-  (r.subject ? 0.2 : 0) +
-  // Somebody, and near enough to be seen.
-  (r.subjects.slice(0, 2).some((x) => LIVING.has(x)) ? 0.12 : 0) +
-  (r.shot === 'wide' ? 0 : 0.1) -
-  (r.light === 'night' && r.brightness < 0.25 ? 0.15 : 0)
+export const stopping = (r: PictureRead, as?: Presence): number => {
+  const near = nearness(r, as)
+  return (
+    1.4 * r.quality +
+    // A face that is lit may have the dark around it.
+    0.9 * Math.min(0.45, near > 0.45 && r.contrast > 0.5 ? r.brightness + 0.2 : r.brightness) +
+    0.3 * r.colour +
+    0.15 * r.contrast +
+    (r.subject ? 0.2 : 0) +
+    near +
+    (r.shot === 'wide' ? 0 : 0.1) -
+    (r.light === 'night' && r.brightness < 0.25 ? 0.15 : 0)
+  )
+}
+
+/** Somebody or an animal: how near, and whether it looks at us. A face from close by beats all. */
+const nearness = (r: PictureRead, as: Presence | undefined): number =>
+  !r.subjects.slice(0, 2).some((x) => LIVING.has(x))
+    ? 0
+    : 0.12 +
+      0.4 * clamp(((r.subject?.h ?? 0) - 0.3) / 0.45, 0, 1) +
+      (as?.faced ? 0.12 : 0) +
+      // Half of an animal is not what one stops at.
+      0.25 * Math.min(1, 1.4 * (as?.fits ?? 0.5)) +
+      (r.subjects.includes('selfie') ? 0.3 : 0)
 
 /**
- * The first picture is one to stop at and the last one the best of the set. The idea keeps its
+ * The first picture is the one to stop at and the last one the best of the others. The idea keeps its
  * order: they come from the pictures next to them, and only change places. A video ends a reel only
  * where the idea has put it there.
  */
@@ -623,6 +639,7 @@ const strongEnds = (
   shots: readonly ConceptShot[],
   reel: ReelRead,
   id: ConceptId,
+  seed: number,
 ): ConceptShot[] => {
   const n = shots.length
   const out = [...shots]
@@ -637,11 +654,11 @@ const strongEnds = (
     from: number,
     to: number,
     stay: number,
-    score: (r: PictureRead) => number,
+    score: (p: ReelPicture) => number,
   ): number => {
     const worth = (i: number): number => {
       const p = read.get(out[i]!.assetId)
-      return p && !p.moving ? score(p.read) : -1
+      return p && !p.moving ? score(p) : -1
     }
     let best = stay
     // What the idea chose stays unless another one is clearly better.
@@ -649,21 +666,25 @@ const strongEnds = (
       if (worth(i) > worth(best) + (best === stay ? 0.08 : 0)) best = i
     return best
   }
-  // An idea that tells something in time keeps to it; in the others the good ones are looked for
-  // further from the ends.
+  // An idea that tells something in time keeps to it and ends where that ends; in the others the
+  // good ones are looked for everywhere. A look at the best to begin with is no lie.
   const told = id === 'daylight' || id === 'chapters'
-  const share = Math.max(2, Math.round(n / (told ? 4 : 2)))
-  if (!read.get(out[n - 1]!.assetId)?.moving) {
-    const at = pick(n - share, n - 1, n - 1, standing)
-    if (at !== n - 1) swap(at, n - 1)
-  }
+  const share = told ? Math.max(2, Math.round(n / 4)) : n - 2
+  /** Among good ones it is not always the same. */
+  const best = (p: ReelPicture): number =>
+    stopping(p.read, p.presence) +
+    ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? 0.16 : 0)
   if (!read.get(out[0]!.assetId)?.moving) {
-    const last = read.get(out[n - 1]!.assetId)
-    /** It would end as it began. */
-    const same = (r: PictureRead): boolean =>
-      !!last && last.read !== r && (likeness(last.read, r) ?? 0) > 0.9
-    const at = pick(1, Math.min(share + 1, n - 1), 0, (r) => (same(r) ? 0 : stopping(r)))
+    const at = pick(1, id === 'daylight' ? share + 1 : told ? n - 1 : n, 0, best)
     if (at) swap(at, 0)
+  }
+  if (!read.get(out[n - 1]!.assetId)?.moving) {
+    const first = read.get(out[0]!.assetId)
+    /** It would end as it began. */
+    const same = (p: ReelPicture): boolean =>
+      !!first && first !== p && (likeness(first.read, p.read) ?? 0) > 0.9
+    const at = pick(Math.max(1, n - share), n - 1, n - 1, (p) => (same(p) ? 0 : best(p)))
+    if (at !== n - 1) swap(at, n - 1)
   }
   return out
 }
@@ -686,7 +707,12 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const shots = strongEnds(spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel), reel, id)
+    const shots = strongEnds(
+      spread(IDEAS[id].shots(reel, tempo, o.seed ?? 0), reel),
+      reel,
+      id,
+      o.seed ?? 0,
+    )
     return [
       {
         concept: { id, fit, shots, ...(mood ? { mood } : {}) },

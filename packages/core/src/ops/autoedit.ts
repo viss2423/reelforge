@@ -118,7 +118,8 @@ import {
   type Signature,
   type SignatureRun,
 } from '../reel/signatures.ts'
-import { stopping } from '../reel/concept.ts'
+import { standsAlone } from '../reel/accent.ts'
+import { presenceOf } from '../reel/read.ts'
 import { wordsOffFaces } from '../reel/faces.ts'
 import { papersOf } from '../reel/paper.ts'
 import { planQuick, type QuickPlan } from '../reel/quick.ts'
@@ -1297,20 +1298,30 @@ function planCreative(
         canPunch: true,
       }
     })
-  const sizes = shown.map((c) => {
-    const a = assets[c.assetId]
-    return a?.width && a.height && c.fit === 'cover' && !Object.values(c.crop).some(Boolean)
-      ? {
-          aspect: a.width / a.height,
-          moving: c.type === 'video',
-          ...(a.read ? { worth: stopping(a.read) } : {}),
-        }
+  const quick = ((): QuickPlan | undefined => {
+    if (!quickly) return undefined
+    const items = shown.flatMap((c) => {
+      const a = assets[c.assetId]
+      return a?.width && a.height && c.fit === 'cover' && !Object.values(c.crop).some(Boolean)
+        ? [
+            {
+              aspect: a.width / a.height,
+              moving: c.type === 'video',
+              read: a.read,
+              presence: presenceOf(a),
+              stands: standsAlone(a),
+            },
+          ]
+        : []
+    })
+    return items.length === shown.length
+      ? planQuick(items, { ...quickly, target, grid, fps: p.settings.fps })
       : undefined
-  })
-  const quick =
-    quickly && sizes.every((x) => x !== undefined)
-      ? planQuick(sizes, { ...quickly, target, grid, fps: p.settings.fps })
-      : undefined
+  })()
+  if (quick) {
+    const before = [...shown]
+    quick.order.forEach((from, to) => (shown[to] = before[from]!))
+  }
   // Pictures that share the canvas are cut to when they come in, not one after the other.
   if (
     quick &&

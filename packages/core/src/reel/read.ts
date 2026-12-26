@@ -133,8 +133,25 @@ export function likeness(
 
 /** From this likeness two pictures are the same moment, taken twice. */
 export const SAME_MOMENT = 0.9
+/** From this on they are one picture, saved twice. */
+const SAME_PICTURE = 0.9995
 /** Fewer pictures than this have no story to tell. */
 export const REEL_MIN = 4
+
+export interface Presence {
+  /** A face was found. */
+  faced: boolean
+  /** The share of the subject's width that is left on an upright canvas, 0..1. */
+  fits: number
+}
+
+export const presenceOf = (a: Pick<Asset, 'subject' | 'width' | 'height'>): Presence => ({
+  faced: a.subject?.source === 'face',
+  fits:
+    a.subject && a.width && a.height
+      ? Math.min(1, ((9 / 16) * a.height) / a.width / Math.max(0.05, a.subject.w))
+      : 1,
+})
 
 export interface ReelPicture {
   assetId: string
@@ -143,6 +160,8 @@ export interface ReelPicture {
   group: number
   /** A video, or part of one. */
   moving?: boolean
+  /** How whoever it is of is seen where the photo fills the canvas. */
+  presence?: Presence
   /** When it was taken by the clock there, in ms as if that were Greenwich. */
   taken?: number
 }
@@ -216,6 +235,7 @@ export function readReel(assets: readonly Asset[]): ReelRead | undefined {
       read,
       group: twin?.group ?? pictures.length,
       ...(a.kind === 'video' ? { moving: true } : {}),
+      ...(a.subject ? { presence: presenceOf(a) } : {}),
       ...(a.taken ? { taken: Date.parse(`${a.taken}Z`) } : {}),
     })
   }
@@ -234,6 +254,24 @@ export function readReel(assets: readonly Asset[]): ReelRead | undefined {
       share: mean(pictures.map((p) => p.read.moods[mood] ?? 0)),
     })).toSorted((a, b) => b.share - a.share),
   }
+}
+
+/** The moments without the photos that are in twice under two names, where enough are left. */
+export function withoutDoubles<T extends { assetId: string }>(
+  moments: readonly T[],
+  assets: Readonly<Record<string, Asset>>,
+): readonly T[] {
+  const seen: Asset[] = []
+  const once = moments.filter((m) => {
+    const a = assets[m.assetId]
+    if (a?.kind !== 'image' || !a.read?.seen) return true
+    const read = a.read
+    if (seen.some((o) => o.id !== a.id && (likeness(o.read!, read) ?? 0) >= SAME_PICTURE))
+      return false
+    seen.push(a)
+    return true
+  })
+  return once.length >= REEL_MIN ? once : moments
 }
 
 /* ------------------------------------------------------------------ colours */

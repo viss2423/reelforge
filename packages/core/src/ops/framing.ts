@@ -229,10 +229,10 @@ export const isOwnFraming = (c: MediaClip, asset?: Pick<Asset, 'width' | 'height
 export const LOSS = 0.16
 /**
  * A photo stands whole in the canvas when it is added, unless filling it costs next to nothing:
- * a wide one would lose more than half of itself.
+ * a wide one would lose more than half of itself. One whose size is not known yet does too.
  */
 export const photoFit = (asset: Pick<Asset, 'width' | 'height'>): 'cover' | 'contain' => {
-  if (!asset.width || !asset.height) return 'cover'
+  if (!asset.width || !asset.height) return 'contain'
   const { w, h } = coverSize(asset.width, asset.height)
   return 1 - Math.min(CANVAS_W / w, CANVAS_H / h) > LOSS ? 'contain' : 'cover'
 }
