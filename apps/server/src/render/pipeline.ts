@@ -9,6 +9,7 @@
  * when the job ends, whatever the outcome.
  */
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import {
   buildAss,
@@ -18,6 +19,7 @@ import {
   compileRender,
   exportSize,
   isLinearLoudness,
+  renderPieces,
   type AssContext,
   type CompileContext,
   type ExportSettings,
@@ -142,6 +144,83 @@ function passProgress(
         : undefined
     ctx.progress(from + (to - from) * f, parts.join(' · '), eta)
   }
+}
+
+/** Programs at once for one export. Each keeps one or two cores busy; the app needs some too. */
+const AT_ONCE = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 4)))
+
+/**
+ * Renders stretches of a reel side by side, then joins them as they are and adds the sound. Returns
+ * its duration. The first failure ends the others.
+ */
+async function encodePieces(
+  ctx: JobContext,
+  project: Project,
+  context: CompileContext,
+  o: { pieces: { start: number; end: number }[]; work: string; from: number },
+): Promise<number> {
+  const stop = new AbortController()
+  const signal = AbortSignal.any([ctx.signal, stop.signal])
+  const started = performance.now()
+  const total = o.pieces.reduce((n, p) => n + p.end - p.start, 0)
+  const done = o.pieces.map(() => 0)
+  const report = (): void => {
+    const us = done.reduce((n, d) => n + d, 0)
+    const speed = us / 1000 / Math.max(1, performance.now() - started)
+    const left = speed > 0 ? Math.round((total - us) / speed) : undefined
+    ctx.progress(o.from + (0.95 - o.from) * Math.min(1, us / total), 'Encoding', left)
+  }
+  const file = (i: number): string => path.join(o.work, `piece-${i}.mp4`)
+  const render = async (i: number): Promise<void> => {
+    const range = o.pieces[i]!
+    const plan = compileRender(
+      project,
+      {
+        ...context,
+        settings: { ...context.settings, range },
+        filterGraphPath: path.join(o.work, `piece-${i}.txt`),
+        output: file(i),
+      },
+      'picture',
+    )
+    await writeFile(plan.filterGraphPath, plan.filterGraph)
+    await runFfmpeg({
+      bin: ctx.tools.ffmpeg,
+      args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
+      signal,
+      onProgress: (p) => {
+        done[i] = Math.min(plan.duration, Math.max(done[i]!, p.outTimeUs ?? 0))
+        report()
+      },
+    })
+    done[i] = plan.duration
+    report()
+  }
+  let next = 0
+  const worker = async (): Promise<void> => {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other in each of the workers
+    while (next < o.pieces.length) await render(next++)
+  }
+  const workers = Array.from({ length: Math.min(AT_ONCE, o.pieces.length) }, worker)
+  try {
+    await Promise.all(workers)
+  } catch (err) {
+    stop.abort()
+    await Promise.allSettled(workers)
+    throw err
+  }
+  const list = path.join(o.work, 'pieces.txt')
+  // (Its own folder: file names need no escaping.)
+  await writeFile(list, o.pieces.map((_, i) => `file 'piece-${i}.mp4'`).join('\n'))
+  const plan = compileRender(project, context, { sound: list })
+  await writeFile(plan.filterGraphPath, plan.filterGraph)
+  await runFfmpeg({
+    bin: ctx.tools.ffmpeg,
+    args: ['-progress', 'pipe:1', '-nostats', ...plan.args],
+    signal: ctx.signal,
+    onProgress: passProgress(ctx, plan.duration, 0.95, 0.98, 'Adding the sound'),
+  })
+  return plan.duration
 }
 
 /** Source codecs decoded on the GPU when the toolchain offers a hardware decoder. */
@@ -279,14 +358,17 @@ export async function renderProject(
     let hwDecode = base.hwaccel !== undefined
     const encodeOnce = async (encoder: EncoderPick): Promise<number> => {
       const { hwaccel: _hw, hwaccelCodecs: _codecs, ...soft } = base
-      const plan = compileRender(project, {
+      const context: CompileContext = {
         ...(hwDecode ? base : soft),
         settings: effective,
         loudness,
         encoder,
         filterGraphPath: path.join(work, 'graph.txt'),
         output: partial,
-      })
+      }
+      const pieces = req.preview ? undefined : renderPieces(project, context)
+      if (pieces) return encodePieces(ctx, project, context, { pieces, work, from: encodeFrom })
+      const plan = compileRender(project, context)
       await writeFile(plan.filterGraphPath, plan.filterGraph)
       await runFfmpeg({
         bin: ctx.tools.ffmpeg,

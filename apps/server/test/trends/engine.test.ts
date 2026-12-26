@@ -18,7 +18,12 @@ import {
 import { PoliteHttp } from '../../src/trends/http.ts'
 import { applyLifecycle, lifecycleOf } from '../../src/trends/lifecycle.ts'
 import { noLlm, type LlmPort } from '../../src/trends/llm-port.ts'
-import { MICRO_PER_DAY, TrendsService, trendsJob } from '../../src/trends/service.ts'
+import {
+  MICRO_PER_DAY,
+  TrendsService,
+  trendsJob,
+  type TrendsServiceOptions,
+} from '../../src/trends/service.ts'
 import { SnapshotStore, itemKey } from '../../src/trends/snapshots.ts'
 import { ALL_SOURCES } from '../../src/trends/sources/index.ts'
 import type { Niche, TrendSignal, TrendSource } from '../../src/trends/types.ts'
@@ -394,7 +399,9 @@ const CREATOR_TOPICS: TrendSource = {
   },
 }
 
-const engine = async (over: { llm?: LlmPort; now?: Date } = {}) => {
+const engine = async (
+  over: { llm?: LlmPort; now?: Date } & Pick<TrendsServiceOptions, 'batchLlm' | 'mains'> = {},
+) => {
   const q = await makeQueue([])
   const packs = new PacksService({
     root: q.paths.packs,
@@ -425,6 +432,8 @@ const engine = async (over: { llm?: LlmPort; now?: Date } = {}) => {
       publishMode: 'pr',
     },
     llm: over.llm ?? fakeLlm(),
+    ...(over.batchLlm && { batchLlm: over.batchLlm }),
+    ...(over.mains && { mains: over.mains }),
     sources: [...ALL_SOURCES, CREATOR_TOPICS],
     log,
     ffmpeg: 'ffmpeg',
@@ -709,6 +718,53 @@ describe('freshness loop', () => {
       const job = q.queue.enqueue('trends', { mode: 'micro', kind: 'topic', text: 'snow day' })
       await q.queue.idle()
       expect(q.store.getJob(job.id)?.status).toBe('done')
+    } finally {
+      await q.cleanup()
+      await t.cleanup()
+    }
+  })
+})
+
+describe('a micro-run nobody asked for', () => {
+  const rising = async (over: Parameters<typeof engine>[0]) => {
+    const t = await engine(over)
+    await t.service.refresh()
+    const ie = t.service.state.byRegion!.IE!
+    for (const s of ie) if (s.lifecycle === 'rising') s.lifecycle = 'steady'
+    const topic = ie.find((s) => s.kind === 'topic' && !s.decaying)!
+    topic.lifecycle = 'rising'
+    return { ...t, topic }
+  }
+
+  it('leaves the model of the chat alone', async () => {
+    const chat: string[] = []
+    const background: string[] = []
+    const t = await rising({
+      llm: fakeLlm({ calls: chat }),
+      batchLlm: fakeLlm({ calls: background }),
+    })
+    try {
+      background.length = 0
+      await t.service.micro({ kind: t.topic.kind, text: t.topic.text })
+      expect(background).toHaveLength(1)
+      expect(chat).toEqual([])
+    } finally {
+      await t.cleanup()
+    }
+  })
+
+  it('waits for mains power', async () => {
+    let mains = false
+    const t = await rising({ llm: fakeLlm(), mains: async () => mains })
+    const q = await makeQueue([trendsJob(() => t.service)])
+    t.service.start(q.queue, { schedule: false })
+    const runs = () => q.store.listJobs().filter((j) => j.kind === 'trends').length
+    try {
+      await t.service.tick()
+      expect(runs()).toBe(0)
+      mains = true
+      await t.service.tick()
+      expect(runs()).toBe(1)
     } finally {
       await q.cleanup()
       await t.cleanup()

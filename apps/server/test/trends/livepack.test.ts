@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { CaptionStylePreset, TemplatePreset, TextPreset } from '@reelforge/core'
 import { PackManifest } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
+import { generateThumbs } from '../../../../scripts/lib-packs/thumbs.mjs'
 import { activeLocalDir, localPacksRoot, readLocalPack } from '../../src/packs/local.ts'
 import { loadPackResolvers } from '../../src/render/packs.ts'
 import { buildCatalogue } from '../../src/trends/catalogue.ts'
@@ -183,6 +184,23 @@ describe('live pack', () => {
       expect(reasons['trending-live/bad-font']).toMatch(/font/)
       expect(reasons['trending-live/bad-ref']).toMatch(/unresolved/)
       expect(res.added).toEqual([])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('stops drawing thumbnails when the server ends', async () => {
+    const { dir, cleanup } = await tempDir('rf-thumbs-')
+    try {
+      const { manifests } = await generated()
+      const manifest = manifests.find((m) => m.id === 'essentials')!
+      const drawn = generateThumbs({
+        manifests: [{ dir, manifest: { id: 'x', captionStyles: manifest.captionStyles } }],
+        fontFiles: [],
+        ffmpegPath: process.execPath,
+        signal: AbortSignal.abort(),
+      })
+      await expect(drawn).rejects.toThrow(/abort/i)
     } finally {
       await cleanup()
     }
