@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import { songScene, songWish, type PictureRead, type ReelRead } from '../src/index.ts'
+
+const read = (o: Partial<PictureRead>): PictureRead =>
+  ({
+    v: 1,
+    seen: true,
+    light: 'day',
+    shot: 'medium',
+    moods: {},
+    subjects: [],
+    occasions: {},
+    ...o,
+  }) as PictureRead
+const reel = (...reads: Partial<PictureRead>[]): ReelRead =>
+  ({
+    pictures: reads.map((r, i) => ({ assetId: `a${i}`, read: read(r), group: i })),
+    moods: Object.entries(reads[0]!.moods ?? {}).map(([mood, share]) => ({ mood, share })),
+    sure: 0.5,
+  }) as unknown as ReelRead
+const all = (n: number, r: Partial<PictureRead>) => reel(...Array.from({ length: n }, () => r))
+
+describe('the song that goes with the pictures', () => {
+  // What the picture model said about real sets of photos (means of the set).
+  it('knows what is going on', () => {
+    const { wedding, ...rest } = {
+      family: 0.65,
+      party: 0.55,
+      wedding: 0.53,
+      sport: 0.47,
+      hike: 0.43,
+    }
+    expect(songScene(all(8, { occasions: { ...rest, wedding } }))).toBe('wedding')
+    expect(songScene(all(8, { occasions: rest }))).not.toBe('wedding')
+    expect(
+      songScene(all(6, { subjects: ['crowd'], occasions: { sport: 0.89, party: 0.87 } })),
+    ).toBe('concert')
+    expect(songScene(all(8, { light: 'night', occasions: { party: 0.63, city: 0.58 } }))).toBe(
+      'night',
+    )
+    expect(songScene(all(8, { occasions: { hike: 0.89, sport: 0.33 } }))).toBe('hike')
+    expect(songScene(all(8, { occasions: { beach: 0.45, hike: 0.42 } }))).toBe('travel')
+    expect(
+      songScene(all(8, { occasions: { sport: 0.27, party: 0.23, food: 0.18 } })),
+    ).toBeUndefined()
+    expect(
+      songScene(
+        reel({ subjects: ['sari'] }, { subjects: ['henna'] }, { occasions: { wedding: 0.9 } }),
+      ),
+    ).toBe('festival')
+  })
+
+  it('asks for a love song at a wedding and never for a video game', () => {
+    const w = songWish(all(8, { occasions: { wedding: 0.6 }, moods: { joyful: 0.4 } }))!
+    expect(w.styles[0]).toContain('love')
+    expect(w.not).toEqual(expect.arrayContaining(['techno', 'chiptune', 'comedy', 'christmas']))
+    expect(w.mood).toBe('upbeat')
+  })
+
+  it('listens to the words before the pictures', () => {
+    const dogs = all(4, { occasions: { pets: 0.9 }, moods: { playful: 0.6 } })
+    expect(songWish(dogs, 'our wedding day')!.styles[0]).toContain('love')
+    const own = songWish(dogs, 'phonk edit of my dog')!
+    expect(own.styles[0]).toEqual(['phonk'])
+    // Asked for by name: allowed, whatever the pictures are.
+    const loud = songWish(dogs, 'techno')!
+    expect(loud.styles[0]).toEqual(['techno'])
+    expect(loud.not).not.toContain('techno')
+    expect(songWish(dogs)!.not).toContain('techno')
+  })
+
+  it('has no wish for pictures that say nothing', () => {
+    expect(songWish(all(3, { seen: false }))).toBeUndefined()
+  })
+})

@@ -324,6 +324,8 @@ export class MusicService {
       used: this.#usedTracks(),
       now: this.#now(),
       trend,
+      styles: r.styles,
+      not: r.not,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
       ts.filter((t) => !r.exclude.includes(t.id))
@@ -343,7 +345,8 @@ export class MusicService {
         (await this.library.toWire(allowed(await this.library.searchCached(words, named)))).filter(
           (t) => t.analyzed && t.duration >= r.duration,
         )
-      const words = mood || r.vibe || genre ? tokens(terms) : []
+      // With styles from the pictures the ranking looks at every song: it knows what fits.
+      const words = !r.styles.length && (mood || r.vibe || genre) ? tokens(terms) : []
       let ready = await on(words)
       const hasMatches = words.length > 0 && ready.length > 0
       // No song here is in the style of the sound: the nearest one that is, not a long search.

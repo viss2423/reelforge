@@ -40,6 +40,7 @@ import {
   type Word,
   withEverySource,
   musicFor,
+  songWish,
   readReel,
   reelOfParts,
   wantsHandmade,
@@ -666,6 +667,11 @@ export const planAutoEdit = async (
                   !hasSpeech && vibe.id === 'natural' && mood && !mo.mood && !o.song
                     ? { ...vibe, mood }
                     : vibe,
+                // A style, a template or a reel to copy was chosen: that says what it sounds like.
+                wish:
+                  reel && vibe.id === 'natural' && !o.templateRef && !o.reference
+                    ? songWish(reel, words)
+                    : undefined,
                 mood: mo.mood,
                 song: o.song,
                 musicHint: wanted

@@ -15,6 +15,10 @@
  * Unknown signals (no BPM yet, not analysed) score neutral (0.5) so catalogue metadata and
  * analysis compete fairly.
  *
+ * With `styles` (what goes with the pictures, `songWish`) those lead: they add up to 0.35, a song
+ * that does not fit loses 0.6, a dated one a little, and the trend counts 0.15 instead of 0.45:
+ * having the tempo of today's hit does not make techno a wedding song.
+ *
  * Trend order (the default for Auto music and Auto Edit): with trending-sound profiles the
  * final score is 0.55 × the score above + 0.45 × similarity to the closest trending sound
  * (`trendSimilarity`: style words 0.35, beat-grid tempo fit ±4 % or half/double 0.25, energy
@@ -37,6 +41,9 @@ export interface RankQuery {
   used?: ReadonlyMap<string, number> | undefined
   /** Today (ms): new songs count more, and equal picks take turns from day to day. */
   now?: number | undefined
+  /** Styles wanted, best fitting first, and what must not be in it. */
+  styles?: readonly (readonly string[])[] | undefined
+  not?: readonly string[] | undefined
   /** Trending sounds to resemble (trend order). */
   trend?: readonly TrendSoundProfile[] | undefined
 }
@@ -165,6 +172,23 @@ export const bestTrendMatch = (
   return best
 }
 
+/** Old recordings of these do not sound old. */
+const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'folk', 'indian', 'bossanova']
+
+/** How well the song goes with the pictures: -0.6 .. 0.35. */
+export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>): number => {
+  if (!q.styles?.length) return 0
+  const { style, all } = wordsOf(t)
+  if (q.not?.some((w) => all.has(w))) return -0.6
+  const hits = q.styles.map((group) => group.filter((w) => style.has(w)).length)
+  const first = hits.findIndex(Boolean)
+  const fit = first < 0 ? 0 : 1 - (0.7 * first) / q.styles.length
+  const more = Math.min(1, (hits.reduce((a, b) => a + b, 0) - 1) / 3)
+  const year = Number(t.releasedAt?.slice(0, 4) ?? 0)
+  const dated = !year || year >= 2016 || TIMELESS.some((w) => style.has(w)) ? 0 : 0.1
+  return 0.29 * fit + (first < 0 ? 0 : 0.06 * more) - dated
+}
+
 /** Cuts and energy need a beat that can be heard; a calm reel does well without one. */
 const pulse = (t: LibraryTrack, q: RankQuery): number =>
   t.beat !== undefined && (q.targetBpm || (q.mood && MOODS[q.mood].energy >= 0.6))
@@ -226,14 +250,16 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
     0.07 * licence +
     0.03 * (t.cached ? 1 : 0) +
     pulse(t, q) +
+    styleFit(t, q) +
     // A part that stands out gives the reel its moment.
     (t.lift === undefined ? 0 : 0.03 * (Math.min(8, t.lift) / 8 - 0.5))
   const trend = q.trend?.length ? bestTrendMatch(t, q.trend) : undefined
   if (!trend) return { ...t, score: Math.round(score * 1000) / 1000, reasons }
+  const alike = q.styles?.length ? 0.15 : 0.45
   if (trend.similarity >= 0.6) reasons.unshift(`sounds like ${trend.sound.title}`)
   return {
     ...t,
-    score: Math.round((0.55 * score + 0.45 * trend.score) * 1000) / 1000,
+    score: Math.round(((1 - alike) * score + alike * trend.score) * 1000) / 1000,
     reasons,
     trendMatch: {
       title: trend.sound.title,

@@ -1,6 +1,6 @@
 /** Choose one chart reference locally. Audio always comes from the host's
  * licensed library, never from the chart, its preview or a template URL. */
-import { MusicMood, type Us } from '@reelforge/core'
+import { MusicMood, type SongWish, type Us } from '@reelforge/core'
 import type { MusicPort, MusicSuggestRequest, MusicTrack, TrendingSound, Trends } from './ports.ts'
 import type { ReelSong } from './song.ts'
 import type { Vibe } from './style.ts'
@@ -11,6 +11,8 @@ interface Selection {
   target: Us
   hasSpeech: boolean
   vibe: Vibe
+  /** What goes with the pictures. */
+  wish?: SongWish | undefined
   mood?: string | undefined
   song?: ReelSong | undefined
   musicHint?: MusicHint | undefined
@@ -144,7 +146,7 @@ export async function suggestMusic(
   const hint = chooseReference(o, feed)
   const profile = hint && clean(hint)
   const sound = profile?.title && !/^any track at\b/i.test(profile.title) ? profile : undefined
-  if (sound) {
+  if (sound && !(o.wish && !o.song && !o.mood)) {
     const { title, ...rest } = sound
     o.onReference?.({ name: title, ...rest })
   }
@@ -155,6 +157,15 @@ export async function suggestMusic(
     limit: 5,
     fast: true,
     analyze: 0,
+  }
+  // Nobody named a song or a mood: the pictures say what goes with them. A template's tempo still
+  // counts, but not the style of whatever hit has that tempo.
+  if (o.wish && !o.song && !o.mood) {
+    const { mood: feel = o.vibe.mood, styles, not } = o.wish
+    return music.suggest(
+      { ...base, mood: feel, styles, not, ...(profile?.bpm ? { targetBpm: profile.bpm } : {}) },
+      signal,
+    )
   }
   const mood = moodOf(o.mood) ?? profile?.mood ?? o.vibe.mood
   const tracks = await music.suggest(
