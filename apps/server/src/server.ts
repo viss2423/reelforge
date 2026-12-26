@@ -3,6 +3,8 @@
  * certificates → HTTPS app + HTTP landing server. `startServer` returns a handle whose
  * `close()` shuts everything down in order; `index.ts` adds signals and the banner.
  */
+import { existsSync } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Server as HttpsServer } from 'node:https'
@@ -195,8 +197,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     )
     if (!release) throw new Error('another ReelForge is running with this library')
     cleanup.push(release)
-    if (copyBeforeMigrating(paths.db, path.join(paths.root, 'backups', 'before-migration.sqlite')))
-      log.info('library copied before its migration')
+    const copy = path.join(paths.root, 'backups', 'before-migration.sqlite')
+    if (copyBeforeMigrating(paths.db, copy)) log.info('library copied before its migration')
     const store = new SqliteStore(paths.db)
     cleanup.push(() => store.close())
 
@@ -487,6 +489,11 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     }
 
     if (opts.syncPacks !== false && config.packsSync) packs.start(config.packsSyncIntervalMs)
+
+    // People work with this version from here on: the copy is no way back for the keeper any more,
+    // only for the updater, should it find that this version is wrong after all.
+    if (existsSync(copy))
+      await rename(copy, path.join(paths.root, 'backups', 'last-migration.sqlite'))
 
     let closing: Promise<void> | undefined
     return {

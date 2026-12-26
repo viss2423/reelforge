@@ -13,7 +13,8 @@
  * - A version that does not get as far as `ready` is dropped; the old one never stopped.
  * - One that does not get `up` is ended. The library is put back if it was migrated (nobody was
  *   answered since), `<data>/app` leads to the old version again and that is started.
- * - `releases/swap.json` says what was under way, for a computer that was switched off meanwhile.
+ * - `releases/keeper.json` names the last version that was up: the way back also for a computer
+ *   that was switched off in the middle.
  * - After a crash the server is started again from here: the launcher runs below normal priority,
  *   and on a computer with every core busy what it starts did not get as far as raising its own
  *   within minutes.
@@ -59,33 +60,33 @@ const LOG_BYTES = 10 * 1024 * 1024
 const data = process.env.REELFORGE_DATA!
 const app = path.join(data, 'app')
 const library = path.join(data, 'reelforge.sqlite')
-/** Made by a version that is about to migrate (db/store.ts). */
+/** Made by a version that is about to migrate, there only until it is up (server.ts). */
 const copy = path.join(data, 'backups', 'before-migration.sqlite')
-const swapFile = path.join(data, 'releases', 'swap.json')
+const stateFile = path.join(data, 'releases', 'keeper.json')
 
 const releaseNow = (): string => realpathSync(app)
 const say = (msg: string): void =>
   console.log(JSON.stringify({ level: 30, time: Date.now(), name: 'keeper', msg }))
 
-/** Under way: `to` takes over from `from`. `back`: it did not come up, `from` is put back. */
-interface Swap {
-  from: string
-  to: string
+/** `good`: the last release that was up. `back`: it is being put back. */
+interface State {
+  good?: string
   back?: boolean
 }
-const readSwap = (): Swap | undefined => {
+const readState = (): State => {
   try {
-    return JSON.parse(readFileSync(swapFile, 'utf8')) as Swap
+    return JSON.parse(readFileSync(stateFile, 'utf8')) as State
   } catch {
-    return undefined
+    return {}
   }
 }
-const writeSwap = (swap: Swap): void => {
-  mkdirSync(path.dirname(swapFile), { recursive: true })
-  writeFileSync(`${swapFile}.tmp`, JSON.stringify(swap))
-  renameSync(`${swapFile}.tmp`, swapFile)
+const writeState = (state: State): void => {
+  mkdirSync(path.dirname(stateFile), { recursive: true })
+  writeFileSync(`${stateFile}.tmp`, JSON.stringify(state))
+  renameSync(`${stateFile}.tmp`, stateFile)
 }
-const endSwap = (): void => rmSync(swapFile, { force: true })
+const there = (release: string): boolean =>
+  existsSync(path.join(release, 'apps', 'server', 'src', 'index.ts'))
 
 interface Server {
   child: ChildProcess
@@ -142,8 +143,6 @@ const switchOver = (): void => {
   const taking = next!
   next = undefined
   ready = false
-  rmSync(copy, { force: true })
-  writeSwap({ from: current!.release, to: taking.release })
   run(taking, current!.release, UP_MS)
   say('the new version takes over')
 }
@@ -158,10 +157,10 @@ const run = (server: Server, from?: string, ms = UP_MS): void => {
   child.on('message', (message: ToKeeper) => {
     if (server !== current) return
     if (message === 'restart') replace()
-    else if (message === 'up' && former) {
+    else if (message === 'up') {
       clearTimeout(late)
       former = undefined
-      endSwap()
+      writeState({ good: server.release })
     } else if (message === 'left' && next && ready) {
       switchOver()
       // It has nothing left to do but end.
@@ -173,21 +172,23 @@ const run = (server: Server, from?: string, ms = UP_MS): void => {
     clearTimeout(late)
     // (Died while the next one was ready.)
     if (next && ready) return switchOver()
+    // (While the next one was loading: that is the installed one by now, and untried.)
+    const back = next && server.release
     next?.child.kill()
     next = undefined
     const ended = code ?? (signal ? 1 : 0)
     if (ended === 0 || stopping || toLauncher) process.exit(ended)
-    if (former) return goBack(former, server.release)
+    if (former) return goBack(former)
     // It left for a version that has died since.
-    if (ended === RESTART) return goBack(server.release, releaseNow())
+    if (ended === RESTART) return goBack(server.release)
     say(`the server ended with ${ended}, starting it again`)
-    setTimeout(again, AGAIN_MS, ended)
+    setTimeout(again, AGAIN_MS, ended, back)
   })
   tell(server, 'go')
 }
 
 /** After a crash, or when the updater ended a version that did not answer. */
-const again = (ended: number): void => {
+const again = (ended: number, back?: string): void => {
   let release: string
   try {
     release = releaseNow()
@@ -195,20 +196,16 @@ const again = (ended: number): void => {
     process.exit(ended)
   }
   if (stopping || needsLauncher(release)) process.exit(ended)
-  run(start(release))
+  run(start(release), back, READY_MS)
 }
 
 const pause = (ms: number): void =>
   void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
 /** Every step may be repeated: switched off in the middle, the next start begins anew. */
-const goBack = (to: string, failed: string): void => {
-  if (!existsSync(path.join(to, 'apps', 'server', 'src', 'index.ts'))) {
-    endSwap()
-    process.exit(1)
-  }
+const goBack = (to: string): void => {
   say('the new version did not come up; going back to the one before')
-  writeSwap({ from: to, to: failed, back: true })
+  writeState({ good: to, back: true })
   for (let tries = 20; ; tries--)
     try {
       if (existsSync(copy)) {
@@ -229,7 +226,7 @@ const goBack = (to: string, failed: string): void => {
       if (tries === 0) throw err
       pause(250)
     }
-  endSwap()
+  writeState({ good: to })
   run(start(to, true))
 }
 
@@ -239,8 +236,6 @@ const replace = (): void => {
   if (needsLauncher(release)) {
     say('restarting through the launcher')
     toLauncher = true
-    rmSync(copy, { force: true })
-    writeSwap({ from: current!.release, to: release })
     tell(current, 'leave')
     return
   }
@@ -281,12 +276,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const)
 await waitForLock(path.join(data, 'keeper.lock'), Infinity, () =>
   say('ReelForge is running already; waiting for it to end'),
 )
-const swap = readSwap()
-if (swap?.back) goBack(swap.from, swap.to)
+const { good, back } = readState()
+if (back && good && there(good)) goBack(good)
 else {
   const release = releaseNow()
-  // Interrupted, or handed to the launcher: the version before is still there to go back to.
-  const from = swap?.to === release && swap.from !== release ? swap.from : undefined
-  if (!from) endSwap()
-  run(start(release), from, READY_MS)
+  // Not up before: switched off in the middle of an update, or one that needed the launcher.
+  const untried = good !== undefined && good !== release && there(good)
+  run(start(release), untried ? good : undefined, READY_MS)
 }

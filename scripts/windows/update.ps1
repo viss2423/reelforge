@@ -491,8 +491,10 @@ try {
       if ($schemaBefore -and $schemaNow -ne $schemaBefore) {
         Start-Sleep -Seconds 2
         # The new version's own copy has what was changed after the backup, while it loaded.
-        $copy = Join-Path $Backups 'before-migration.sqlite'
-        if ((Test-Path $copy) -and (Get-Item $copy).LastWriteTime -gt $t0) { $backup = $copy }
+        foreach ($name in 'last-migration.sqlite', 'before-migration.sqlite') {
+          $copy = Join-Path $Backups $name
+          if ((Test-Path $copy) -and (Get-Item $copy).LastWriteTime -gt $t0) { $backup = $copy }
+        }
         Copy-Item -Force $backup $Db
         Remove-Item -Force "$Db-wal", "$Db-shm" -ErrorAction SilentlyContinue
         Write-Log 'db-restored' @{ from = $backup }

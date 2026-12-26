@@ -1,7 +1,9 @@
 import https from 'node:https'
 import http from 'node:http'
 import http2 from 'node:http2'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 import type { Job } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.ts'
@@ -31,10 +33,15 @@ const get = (
 describe.skipIf(!tools)('boot smoke test', () => {
   let server: ServerHandle
   let cleanup: () => Promise<void>
+  let data: string
 
   beforeAll(async () => {
     const tmp = await tempDir('rf-boot-')
     cleanup = tmp.cleanup
+    data = tmp.dir
+    // Left by a start that did not get this far.
+    mkdirSync(path.join(data, 'backups'))
+    writeFileSync(path.join(data, 'backups', 'before-migration.sqlite'), '')
     const config = loadConfig({
       REELFORGE_DATA: tmp.dir,
       HTTP_PORT: '0',
@@ -54,6 +61,10 @@ describe.skipIf(!tools)('boot smoke test', () => {
   afterAll(async () => {
     await server?.close()
     await cleanup?.()
+  })
+
+  it('is up: the copy from before a migration is no way back any more', () => {
+    expect(readdirSync(path.join(data, 'backups'))).toEqual(['last-migration.sqlite'])
   })
 
   it('is alone with its library: a second start leaves it untouched', async () => {

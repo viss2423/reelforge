@@ -13,7 +13,6 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -129,6 +128,8 @@ const until = async (fn: () => Promise<boolean>, ms: number): Promise<void> => {
   for (const end = Date.now() + ms; !(await fn()); await delay(20))
     if (Date.now() > end) throw new Error(`still waiting; the servers said: ${out}`)
 }
+const state = async (): Promise<unknown> =>
+  JSON.parse(await readFile(path.join(data, 'releases', 'keeper.json'), 'utf8'))
 const answered = async (name: string): Promise<Said> => {
   let said: Said | undefined
   await until(async () => (said = await ask())?.name === name, 30_000)
@@ -163,6 +164,8 @@ it('the next version takes over, and only then does the old one stop answering',
   await ask('restart')
   const three = await answered('three')
   expect(three.pid).not.toBe(two.pid)
+  // A copy of the library is no way back any more once a version is up: people have worked since.
+  await until(async () => ((await state()) as { good: string }).good.endsWith('three'), 5_000)
 }, 90_000)
 
 it.each(['load', 'hang'])(
@@ -201,7 +204,7 @@ it.each(['go', 'migrated, crash', 'migrated, hangs'])(
     expect((await ask())!.pid).not.toBe(before.pid)
     expect(await readFile(path.join(data, 'reelforge.sqlite'), 'utf8')).toBe('written by one')
     expect(await realpath(path.join(data, 'app'))).toBe(await realpath(one))
-    expect(existsSync(path.join(data, 'releases', 'swap.json'))).toBe(false)
+    expect(await state()).toEqual({ good: await realpath(one) })
     expect(keeper!.exitCode).toBeNull()
   },
   90_000,
@@ -215,15 +218,15 @@ it.each([undefined, true])(
     await install(two)
     await mkdir(path.join(data, 'releases'))
     await mkdir(path.join(data, 'backups'))
-    const [from, to] = [await realpath(one), await realpath(two)]
-    await writeFile(path.join(data, 'releases', 'swap.json'), JSON.stringify({ from, to, back }))
+    const good = await realpath(one)
+    await writeFile(path.join(data, 'releases', 'keeper.json'), JSON.stringify({ good, back }))
     // Migrated already when the power went.
     await writeFile(path.join(data, 'reelforge.sqlite'), 'migrated by two')
     await writeFile(path.join(data, 'backups', 'before-migration.sqlite'), 'written by one')
     launch(two)
     await answered('one')
     expect(await readFile(path.join(data, 'reelforge.sqlite'), 'utf8')).toBe('written by one')
-    expect(await realpath(path.join(data, 'app'))).toBe(from)
+    expect(await realpath(path.join(data, 'app'))).toBe(good)
   },
   60_000,
 )
@@ -260,6 +263,18 @@ it('leaves to the launcher what only a new start can do', async () => {
   await install(two)
   await ask('restart')
   expect(await ended).toBe(75)
+
+  // The new keeper has the way back as well.
+  const broken = await release('broken', 'go')
+  await appendFile(path.join(broken, 'apps', 'server', 'src', 'keeper.ts'), '\n// newest\n')
+  await install(broken)
+  launch(broken)
+  await answered('one')
+  const over = ended
+  keeper!.kill('SIGKILL')
+  await over
+  await until(async () => (await ask()) === undefined, 10_000)
+  await install(two)
 
   // A long log, put aside between two starts.
   launch(two)
