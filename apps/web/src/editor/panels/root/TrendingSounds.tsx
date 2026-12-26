@@ -14,7 +14,6 @@ import { insertMusicClip, type LibraryTrack } from '@reelforge/core'
 import {
   Copy,
   ExternalLink,
-  MoreHorizontal,
   Music2,
   Pause,
   Play,
@@ -425,20 +424,27 @@ function SoundRow({
             target="_blank"
             rel="noreferrer noopener"
             aria-label={`Listen to ${sound.title} on Deezer`}
-            className={cn(lead, 'bg-surface-2 text-fg hover:bg-surface-3')}
+            className={cn(lead, 'text-muted hover:bg-surface-2 hover:text-fg')}
             data-testid="listen-sound"
           >
             <ExternalLink size={16} />
           </a>
         )}
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-small font-medium">
+        {/* The rarely needed rest is behind the name: one more button in every row was too many. */}
+        <button
+          type="button"
+          className="min-h-11 min-w-0 flex-1 text-left"
+          aria-label={`More for ${sound.title}`}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="flex items-center gap-1.5 text-small font-medium">
             <span className="truncate">{sound.title}</span>
             {sound.fresh && (
               <span className="shrink-0 text-label font-medium text-muted">{freshness(sound)}</span>
             )}
-          </p>
-          <p className="truncate text-xs text-muted" title={sources}>
+          </span>
+          <span className="block truncate text-xs text-muted" title={sources}>
             {[
               sound.artist,
               tempoKnown(sound) && `${Math.round(sound.bpm)} BPM${sound.measured ? '' : ' (est.)'}`,
@@ -446,8 +452,8 @@ function SoundRow({
             ]
               .filter(Boolean)
               .join(' · ')}
-          </p>
-        </div>
+          </span>
+        </button>
         <FileButton
           testId="add-sound-file"
           accept="audio/*"
@@ -465,7 +471,7 @@ function SoundRow({
           <Button
             size="sm"
             className="min-h-11 shrink-0"
-            variant="secondary"
+            variant="ghost"
             onClick={() => void copy()}
             aria-label={`Copy the name of ${sound.title}`}
           >
@@ -475,7 +481,7 @@ function SoundRow({
           <Button
             size="sm"
             className="min-h-11 shrink-0"
-            variant="secondary"
+            variant="ghost"
             loading={busy === 'use'}
             disabled={pending}
             onClick={() => void use()}
@@ -485,13 +491,6 @@ function SoundRow({
             Use
           </Button>
         )}
-        <IconButton
-          size="sm"
-          label={`More for ${sound.title}`}
-          icon={<MoreHorizontal size={18} />}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        />
       </div>
       {free && (
         <div className="mt-1 flex items-center gap-2.5" data-testid="free-like-it">
