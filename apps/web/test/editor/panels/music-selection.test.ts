@@ -207,7 +207,7 @@ describe('music for Auto Edit', () => {
 
   it('asks the host for it and passes on where the music opens up', async () => {
     const section = { start: 14_000_000, end: 24_000_000, rise: 19_000_000 }
-    const request = vi.fn<Parameters<typeof musicOver>[0]>(
+    const request = vi.fn<(method: string, path: string, opts?: object) => Promise<never>>(
       async () => ({ asset: makeAsset(), section }) as never,
     )
     const music = musicOver(request)

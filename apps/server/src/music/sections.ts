@@ -240,7 +240,8 @@ export const findBuild = (
       db: inside ? decibel(power(f, f + near), power(f - near, f)) : 0,
     }
   })
-  for (const [from, to] of RISE_AT) {
+  // In a very short reel the wider place is on top of its opening or its end.
+  for (const [from, to] of opts.length < 7_000_000 ? RISE_AT.slice(0, 1) : RISE_AT) {
     let best: Section | undefined
     for (const start of bars) {
       const end = start.f + w
