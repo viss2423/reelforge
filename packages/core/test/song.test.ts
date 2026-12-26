@@ -50,6 +50,17 @@ describe('the song that goes with the pictures', () => {
     ).toBe('festival')
   })
 
+  it('puts nothing sad under playful pets and nothing calm under a concert', () => {
+    const pets = all(4, { occasions: { pets: 0.9 }, moods: { playful: 0.6 } })
+    expect(songWish(pets).not).toContain('sad')
+    expect(songWish(pets, undefined, 'chill').not).toContain('sad')
+    expect(songWish(all(4, { subjects: ['stage'], occasions: { party: 0.8 } })).not).toContain(
+      'calm',
+    )
+    // A wedding takes a tender song the catalogues call sad.
+    expect(songWish(all(4, { occasions: { wedding: 0.8 } })).not).not.toContain('sad')
+  })
+
   it('takes one lamp at night for a lamp', () => {
     const night = { light: 'night' as const, occasions: { city: 0.6 } }
     expect(songScene(reel({ ...night, subjects: ['oil lamps'] }, night, night))).toBe('night')

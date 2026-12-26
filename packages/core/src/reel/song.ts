@@ -27,7 +27,7 @@ const CLUB = [
 ]
 const DANCE = ['house', 'disco', 'club']
 const LOUD = ['metal', 'punk', 'heavy', 'aggressive', 'intense', 'industrial', 'dark']
-/** Not "sad": the catalogues file every folk song and every piano under it. */
+/** "sad" is named where it matters: the catalogues file every folk song and every piano under it. */
 const DOWN = ['dark', 'ambient', 'suspense']
 const SCORE = ['orchestral', 'epic', 'classical', 'soundtrack']
 const STREET = ['trap', 'phonk', 'drill', 'rap']
@@ -65,7 +65,7 @@ const CELEBRATION: Sound = {
     ['latin', 'afrobeat', 'afro', 'reggaeton', 'soul', 'hiphop', 'indiepop'],
     ['happy', 'upbeat'],
   ],
-  not: [...CLUB, ...LOUD, ...DOWN, ...SCORE],
+  not: ['sad', 'calm', ...CLUB, ...LOUD, ...DOWN, ...SCORE],
 }
 const EASY: Sound = {
   styles: [
@@ -89,7 +89,7 @@ const LIVELY: Sound = {
     ['hiphop', 'dnb', 'dubstep', 'techhouse', 'dance', 'synthwave'],
     ['energetic'],
   ],
-  not: [...DOWN, ...SCORE, 'lofi'],
+  not: ['sad', 'calm', ...DOWN, ...SCORE, 'lofi'],
 }
 const NIGHT: Sound = {
   styles: [
@@ -118,7 +118,7 @@ const SCENES = {
       ['house', 'funk', 'disco', 'nudisco', 'indiepop', 'chillwave', 'pop', 'summer'],
       ['chill', 'electropop', 'synthpop'],
     ], // prettier-ignore
-    not: [...CLUB, ...LOUD, ...DOWN, ...SCORE],
+    not: ['sad', ...CLUB, ...LOUD, ...DOWN, ...SCORE],
   },
   food: EASY,
   pets: {
@@ -127,7 +127,7 @@ const SCENES = {
       ['pop', 'acoustic', 'folk', 'disco', 'hiphopbeats'],
       ['happy', 'upbeat', 'playful'],
     ],
-    not: [...CLUB, ...LOUD, ...SCORE, 'raga'],
+    not: ['sad', ...CLUB, ...LOUD, ...SCORE, 'raga'],
   },
   night: NIGHT,
   city: {
@@ -144,7 +144,7 @@ const SCENES = {
       ['pop', 'electropop', 'hiphop', 'trap', 'dubstep', 'dnb'],
       ['energetic', 'upbeat'],
     ],
-    not: [...DOWN, ...SCORE, 'lofi'],
+    not: ['sad', 'calm', ...DOWN, ...SCORE, 'lofi'],
   },
   party: CELEBRATION,
   sport: LIVELY,
