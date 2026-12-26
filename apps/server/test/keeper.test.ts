@@ -31,6 +31,11 @@ const MAIN = `
   const copy = path.join(dir, 'backups', 'before-migration.sqlite')
   if (FAIL === 'load') throw new Error('broken release')
   if (FAIL === 'hang') await new Promise(() => setInterval(() => {}, 1000))
+  const hung = path.join(dir, 'hung')
+  if (FAIL === 'hang once' && !existsSync(hung)) {
+    writeFileSync(hung, '')
+    await new Promise(() => setInterval(() => {}, 1000))
+  }
   let stayed = process.env.REELFORGE_STAYED === '1'
   const server = createServer((req, res) => {
     if (req.url === '/restart') kept.say('restart')
@@ -309,6 +314,25 @@ it('starts the installed version again after a crash, and ends together with the
   await answered('two')
   await ask('end')
   expect(await ended).toBe(0)
+}, 60_000)
+
+it('ends a server that hangs on the very first start, when there is no version to go back to', async () => {
+  await install(await release('one', 'hang once'))
+  launch(path.join(data, 'one'))
+  await answered('one')
+  expect(out).toContain('it took too long')
+  keeper!.kill('SIGKILL')
+  await until(async () => (await ask()) === undefined, 10_000)
+  await rm(path.join(data, 'releases'), { recursive: true })
+
+  // The updater gave it up and has put the version before in place, but finds nobody to end.
+  const two = await release('two', 'hang')
+  await install(two)
+  launch(two)
+  await delay(500)
+  await install(await release('three'))
+  await answered('three')
+  expect(out).toContain('another version is installed')
 }, 60_000)
 
 it('a keeper that does not load is done without', async () => {

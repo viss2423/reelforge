@@ -148,12 +148,33 @@ const switchOver = (): void => {
   say('the new version takes over')
 }
 
+/**
+ * With no version to go back to (the first start with a keeper, or after a crash) a server that
+ * hangs before it listens is still ended: the updater cannot, it finds nobody on the port. At once
+ * when it has put another version in place, otherwise after READY_MS. Then `again` starts what is
+ * installed. (Seconds are counted, not the clock: the computer may sleep meanwhile.)
+ */
+const watch = ({ child, release }: Server): NodeJS.Timeout => {
+  let seconds = 0
+  return setInterval(() => {
+    let replaced = false
+    try {
+      replaced = releaseNow() !== release
+    } catch {
+      // The link is being changed.
+    }
+    if (!replaced && ++seconds * 1_000 < READY_MS) return
+    say(`the server is not up (${replaced ? 'another version is installed' : 'it took too long'})`)
+    child.kill()
+  }, 1_000)
+}
+
 /** `from`: where to go back to when it is not up within `ms`. */
 const run = (server: Server, from?: string, ms = UP_MS): void => {
   current = server
   former = from
   clearTimeout(late)
-  if (from) late = setTimeout(() => server.child.kill(), ms)
+  late = from ? setTimeout(() => server.child.kill(), ms) : watch(server)
   const { child } = server
   child.on('message', (message: ToKeeper) => {
     if (server !== current) return
