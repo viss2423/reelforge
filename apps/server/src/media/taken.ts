@@ -13,6 +13,7 @@ const HEAD = 1024 * 1024
 const EXIF = Buffer.from('Exif\0\0', 'latin1')
 const EXIF_IFD = 0x8769
 const TAKEN = 0x9003
+const ORIENTATION = 0x0112
 
 /** `YYYY-MM-DDTHH:MM:SS` out of its numbers; undefined for a clock that was never set. */
 const wallClock = (text: string): string | undefined => {
@@ -36,7 +37,22 @@ export const exifTaken = (file: Buffer): string | undefined => {
   return undefined
 }
 
-const readNotes = (t: Buffer): string | undefined => {
+/**
+ * How the camera was held, as its notes have it: 1 (upright) to 8. From 5 on the picture lies on
+ * its side in the file, and everything that shows it turns it. Pure.
+ */
+export const exifOrientation = (file: Buffer): number => {
+  for (let at = file.indexOf(EXIF); at >= 0; at = file.indexOf(EXIF, at + 1)) {
+    const notes = openNotes(file.subarray(at + EXIF.length))
+    if (!notes) continue
+    const e = notes.entry(notes.u32(4), ORIENTATION)
+    const v = e === undefined ? 1 : notes.u16(e + 8)
+    return v >= 1 && v <= 8 ? v : 1
+  }
+  return 1
+}
+
+const openNotes = (t: Buffer) => {
   if (t.length < 8) return undefined
   const order = t.toString('latin1', 0, 2)
   if (order !== 'II' && order !== 'MM') return undefined
@@ -54,6 +70,13 @@ const readNotes = (t: Buffer): string | undefined => {
     }
     return undefined
   }
+  return { u16, u32, entry }
+}
+
+const readNotes = (t: Buffer): string | undefined => {
+  const notes = openNotes(t)
+  if (!notes) return undefined
+  const { u32, entry } = notes
   const more = entry(u32(4), EXIF_IFD)
   const taken = more === undefined ? undefined : entry(u32(more + 8), TAKEN)
   if (taken === undefined) return undefined
@@ -61,16 +84,20 @@ const readNotes = (t: Buffer): string | undefined => {
   return from + 19 <= t.length ? wallClock(t.toString('latin1', from, from + 19)) : undefined
 }
 
-export const photoTaken = async (file: string): Promise<string | undefined> => {
+/** The start of a photo, where the camera's notes are. */
+export const photoHead = async (file: string): Promise<Buffer> => {
   const f = await open(file, 'r')
   try {
     const head = Buffer.alloc(HEAD)
     const { bytesRead } = await f.read(head, 0, HEAD, 0)
-    return exifTaken(head.subarray(0, bytesRead))
+    return head.subarray(0, bytesRead)
   } finally {
     await f.close()
   }
 }
+
+export const photoTaken = async (file: string): Promise<string | undefined> =>
+  exifTaken(await photoHead(file))
 
 /** From the tags of a video: an iPhone notes the local time, others the time in Greenwich. Pure. */
 export const videoTaken = (tags: Readonly<Record<string, string>> = {}): string | undefined => {

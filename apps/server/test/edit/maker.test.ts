@@ -183,6 +183,13 @@ it('makes the reel from fifteen photos after the phone has gone, as long as aske
     { reel?: ReelStatus }[]
   >()
   expect(list[0]!.reel?.state).toBe('ready')
+  // Put right by the host at a start: still the reel that was made, with the same way back.
+  const next = h.store.saveProject(made, made.revision)
+  h.reels!.corrected(p.id, made.revision, next, (q) => (q.name = 'Right'))
+  expect(h.reels!.status(p.id)!.revision).toBe(next)
+  const after = JSON.parse(h.reels!.outcome(p.id)!) as typeof outcome
+  expect(after).toMatchObject({ revision: next, before: { name: 'Right' } })
+  expect(after.result).toEqual(outcome.result)
 })
 
 it('asks for a song again when the catalogues did not answer in time', async () => {

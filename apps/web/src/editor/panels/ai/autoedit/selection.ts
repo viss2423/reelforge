@@ -1,6 +1,6 @@
 /** Choose one chart reference locally. Audio always comes from the host's
  * licensed library, never from the chart, its preview or a template URL. */
-import { MusicMood, type Us } from '@reelforge/core'
+import { MusicMood, type SongWish, type Us } from '@reelforge/core'
 import type { MusicPort, MusicSuggestRequest, MusicTrack, TrendingSound, Trends } from './ports.ts'
 import type { ReelSong } from './song.ts'
 import type { Vibe } from './style.ts'
@@ -11,6 +11,8 @@ interface Selection {
   target: Us
   hasSpeech: boolean
   vibe: Vibe
+  /** What goes with the pictures. */
+  wish?: SongWish | undefined
   mood?: string | undefined
   song?: ReelSong | undefined
   musicHint?: MusicHint | undefined
@@ -131,6 +133,12 @@ function clean(hint: MusicHint): MusicHint {
   }
 }
 
+/** For many short shots: a song with the beats for them before one a little better, no more. */
+export const quickFirst = (tracks: readonly MusicTrack[]): MusicTrack[] => {
+  const at = (t: MusicTrack): number => (t.score ?? 0) + ((t.bpm ?? 0) >= 115 ? 0.12 : 0)
+  return tracks.toSorted((a, b) => at(b) - at(a))
+}
+
 /** Called only for automatic library music, after checking manual audio,
  * explicit track picks, no-music mode and Instagram-only beat matching. */
 export async function suggestMusic(
@@ -144,7 +152,7 @@ export async function suggestMusic(
   const hint = chooseReference(o, feed)
   const profile = hint && clean(hint)
   const sound = profile?.title && !/^any track at\b/i.test(profile.title) ? profile : undefined
-  if (sound) {
+  if (sound && !(o.wish && !o.song && !o.mood)) {
     const { title, ...rest } = sound
     o.onReference?.({ name: title, ...rest })
   }
@@ -155,6 +163,16 @@ export async function suggestMusic(
     limit: 5,
     fast: true,
     analyze: 0,
+  }
+  // Nobody named a song or a mood: the pictures say what goes with them, not today's biggest hit.
+  // The tempo of a template or an idea still counts.
+  if (o.wish && !o.song && !o.mood) {
+    const { mood: feel = o.vibe.mood, styles, not } = o.wish
+    const tempo = o.musicHint || o.topic ? profile?.bpm : undefined
+    return music.suggest(
+      { ...base, mood: feel, styles, not, ...(tempo ? { targetBpm: tempo } : {}) },
+      signal,
+    )
   }
   const mood = moodOf(o.mood) ?? profile?.mood ?? o.vibe.mood
   const tracks = await music.suggest(

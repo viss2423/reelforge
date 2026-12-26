@@ -31,7 +31,7 @@ const CLEAR = /^(rgba|bgra|argb|abgr|ya|yuva|gbrap|pal8)/
 export const photoArgs = (
   input: string,
   outputs: readonly { side: number; file: string }[],
-  o: { p3: boolean; clear: boolean },
+  o: { p3: boolean; clear: boolean; tiles?: number | undefined },
 ): string[] => {
   const planar = o.clear ? 'gbrap' : 'gbrp'
   // Never larger than it is; the longer side is the limit, however it is held.
@@ -51,7 +51,7 @@ export const photoArgs = (
   const [largest] = outputs
   const names = outputs.map((_, i) => `[s${i}]`)
   const graph = [
-    `[0:v]${[fit(largest!.side), ...colours, `format=${planar}`, `split=${outputs.length}`].join(',')}${names.join('')}`,
+    `${o.tiles === undefined ? '[0:v]' : `[0:g:${o.tiles}]`}${[fit(largest!.side), ...colours, `format=${planar}`, `split=${outputs.length}`].join(',')}${names.join('')}`,
     ...outputs.map(
       (x, i) => `[s${i}]${[...(i ? [fit(x.side)] : []), ...(i ? small : out)].join(',')}[o${i}]`,
     ),
@@ -91,6 +91,14 @@ const fileOf = (paths: DataPaths, id: string, side: PhotoSide, ext: string): str
 const made = (paths: DataPaths, id: string, side: PhotoSide): string | undefined =>
   ['jpg', 'png'].map((ext) => fileOf(paths, id, side, ext)).find((f) => existsSync(f))
 
+/** Takes the copies away, for photos of which they show something else. */
+export const forgetCopies = (paths: DataPaths, id: string): Promise<unknown> =>
+  Promise.all(
+    PHOTO_SIDES.flatMap((side) =>
+      ['jpg', 'png'].map((ext) => rm(fileOf(paths, id, side, ext), { force: true })),
+    ),
+  )
+
 /** Photos worked on at once: each takes a third of a second on two or three cores. */
 const AT_ONCE = 3
 let busy = 0
@@ -112,7 +120,9 @@ const make = async (d: PhotoDeps, asset: Asset): Promise<void> => {
     })
     parts.push(...outputs.map((x) => x.file))
     const p3 = await inDisplayP3(input)
-    await run(d.ffmpeg, photoArgs(input, outputs, { p3, clear }), { timeoutMs: 60_000 })
+    await run(d.ffmpeg, photoArgs(input, outputs, { p3, clear, tiles: info?.tiles }), {
+      timeoutMs: 60_000,
+    })
     // The large one last: where it is, all are.
     for (const x of outputs.toReversed()) await rename(x.file, x.to)
   } finally {

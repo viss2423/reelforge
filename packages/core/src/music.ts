@@ -129,6 +129,12 @@ export const MusicSuggestRequest = z.object({
   energy: z.number().min(0).max(1).optional(),
   /** `trend` (default): rank by similarity to today's trending sounds as well as the vibe. */
   order: MusicOrder.default('trend'),
+  /** Styles that go with the pictures, best fitting first, and what does not (`songWish`). */
+  styles: z
+    .array(z.array(z.string().max(40)).max(30))
+    .max(5)
+    .default([]),
+  not: z.array(z.string().max(40)).max(80).default([]),
   /** Match this one trending sound ("Find similar free track") instead of today's top list. */
   sound: TrendSoundProfile.optional(),
   /** Length of the reel to fill. */

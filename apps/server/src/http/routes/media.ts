@@ -285,8 +285,10 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const spec = FILES[params.file]
     if (!spec) throw notFound('file')
     const asset = getAsset(params.id)
+    // One that is being made again is not to be kept.
+    const made = spec.variant === 'waveform' || asset.thumbnails === 'ready'
     return sendFile(req, reply, assetFile(paths, asset, spec.variant), {
-      cache: 'immutable',
+      cache: made ? 'immutable' : 'revalidate',
       ...(spec.type ? { type: spec.type } : {}),
     })
   })

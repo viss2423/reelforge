@@ -20,12 +20,13 @@ import { runMaintenance } from './jobs/maintenance.ts'
 import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import { isPushService, PushService } from './push/service.ts'
-import { ReelMaker, reelJob } from './reels/maker.ts'
+import { HOST_ORIGIN, ReelMaker, reelJob } from './reels/maker.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
 import { backfillSongs, backfillSubjects } from './media/jobs.ts'
 import { backfillTaken } from './media/taken.ts'
+import { uprightPhotos } from './media/upright.ts'
 import { Uploads } from './media/uploads.ts'
 import { CertManager, hostSans } from './net/certs.ts'
 import { hostAddresses, hostName, httpsUrls, primaryLanAddress } from './net/interfaces.ts'
@@ -64,6 +65,8 @@ const ENCODER_CACHE_KEY = 'toolchain.encoders'
 /** The song library is filled once the app has settled, some songs at a time until it is full. */
 const STOCK_DELAY_MS = 60_000
 const STOCK_EVERY_MS = 20 * 60_000
+/** An upload without a chunk for this long is not going on (a chunk takes long on a phone). */
+const UPLOAD_QUIET_MS = 60_000
 const MAINTENANCE_INTERVAL_MS = 3_600_000
 const INTERFACE_POLL_MS = 30_000
 
@@ -182,7 +185,8 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
           if (a.music) used.set(a.music.trackId, (used.get(a.music.trackId) ?? 0) + 1)
         return used
       },
-      busy: () => queue.busyJobs().length > 0,
+      // Photos on their way need the line as much as a reel needs the processor.
+      busy: () => queue.busyJobs().length > 0 || uploads.activeCount(UPLOAD_QUIET_MS) > 0,
       mains: () => onMains(),
     })
     cleanup.push(() => trends.close())
@@ -233,6 +237,22 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
           void push.notify(`reel-${s.state}`, s.projectId)
       })
     }
+    // Before anything is edited: reels are laid out by the size of their photos.
+    const turned = await uprightPhotos({
+      store,
+      paths,
+      ffprobe: tools.ffprobe,
+      remake: (id, anew) => {
+        queue.enqueue('thumbnails', { assetId: id, pictureOnly: !anew }, { assetId: id })
+        if (anew && store.getAsset(id)?.matte)
+          queue.enqueue('matte', { assetId: id, model: 'auto', force: true }, { assetId: id })
+      },
+      onProject: (projectId, revision) =>
+        bus.emit({ type: 'project', projectId, revision, origin: HOST_ORIGIN }),
+      onReel: (id, from, to, fix) => reels.corrected(id, from, to, fix),
+      warn: (err, assetId) => log.warn({ err, assetId }, 'size of a photo not read again'),
+    })
+    if (turned) log.info({ photos: turned }, 'photos kept on their side have their true shape now')
     reels.start()
     void push?.resume()
     queue.start()
