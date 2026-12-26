@@ -29,7 +29,7 @@ import { sampledCommands, sendcmdFilter } from './cmd.ts'
 import { isHdr, tonemapFilters, displaySize } from './color.ts'
 import { applyPixelEffects, effectMotion, resolveEffects, type ResolvedEffect } from './effects.ts'
 import { filter } from './escape.ts'
-import { num } from './expr.ts'
+import { num, piecewise } from './expr.ts'
 import { inverseAffinePoint, perspectiveFilter, rotateZoomInverse } from './geometry.ts'
 import type { Graph } from './graph.ts'
 import type { ClipWindow } from './layout.ts'
@@ -289,7 +289,7 @@ export function decode(
   const { g, fps } = env
   const exact = [`tpad=stop_mode=clone:stop=${win.frames}`, `trim=end_frame=${win.frames}`]
   if (src.kind === 'image' || clip.type === 'sticker') {
-    const i = g.input({ path: src.path })
+    const i = g.input({ path: src.path, still: true })
     // Timestamps are rebuilt in a 1/fps time base: `N/(fps*TB)` in the image demuxer's
     // 1/25 base rounds two frames onto one pts and `fps` would drop one.
     return g.chain(pre(`${i}:v`), [
@@ -618,7 +618,7 @@ function imageLayer(
   const fh = even(size.h / Math.max(1e-6, r.y1 - r.y0))
   const x = clamp(Math.round(r.x0 * fw), 0, Math.max(0, fw - size.w))
   const y = clamp(Math.round(r.y0 * fh), 0, Math.max(0, fh - size.h))
-  const i = g.input({ path })
+  const i = g.input({ path, still: true })
   return g.chain(`${i}:v`, [
     filter('scale', {
       w: fw,
@@ -747,6 +747,51 @@ function applyOpacity(env: VideoEnv, label: string, opacity: Signal, win: ClipWi
   return env.g.chain(label, [sendcmdFilter(cmds), filter(id, { a: `val*${num(first, 3)}` })])
 }
 
+/** A still that turns or grows in steps (stop motion) and holds between them. */
+interface Pose {
+  /** First frame of the window it is held from. */
+  from: number
+  z: number
+  rot: number
+}
+
+/**
+ * The poses of a still when they are clearly fewer than its frames: the warp, by far the dearest
+ * step, is then worked out once for each. Undefined for motion that goes on in every frame.
+ */
+export function heldPoses(m: ClipMotion, win: ClipWindow, fps: number): Pose[] | undefined {
+  const poses: Pose[] = []
+  for (let from = 0; from < win.frames; from++) {
+    const us = framesToUs(win.head + from, fps)
+    const [z, rot] = [m.z.at(us), m.rot.at(us)]
+    const last = poses.at(-1)
+    if (last && Math.abs(last.z - z) < 1e-6 && Math.abs(last.rot - rot) < 1e-6) continue
+    poses.push({ from, z, rot })
+    if (poses.length * 1.5 > win.frames) return undefined
+  }
+  return poses
+}
+
+/** The size that holds a turned w×h rectangle in every frame of the window. */
+function turnedBox(
+  m: ClipMotion,
+  w: number,
+  h: number,
+  q: number,
+  win: ClipWindow,
+  fps: number,
+): { w: number; h: number } {
+  const box = { w: 0, h: 0 }
+  for (let k = 0; k < win.frames; k++) {
+    const us = framesToUs(win.head + k, fps)
+    const [z, rot] = [m.z.at(us) / q, m.rot.at(us)]
+    const [c, s] = [Math.abs(Math.cos(rot)), Math.abs(Math.sin(rot))]
+    box.w = Math.max(box.w, (w * c + h * s) * z)
+    box.h = Math.max(box.h, (w * s + h * c) * z)
+  }
+  return box
+}
+
 /**
  * Build a sprite: decoded, looked, keyed, warped (only when scale/rotation animate),
  * opacity applied. Returns the sprite and (optionally) a fill copy of the decoded frames.
@@ -763,11 +808,18 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   const q = zStatic ? Math.max(0.01, zr.max) : clamp(zr.max, 0.05, 2)
   const PW = even(s.base.w * q * S)
   const PH = even(s.base.h * q * S)
+  const warps = !zStatic || !rotStatic
+  const poses =
+    warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill
+      ? heldPoses(m, win, fps)
+      : undefined
+  // One frame for each pose until they are warped; then each is held as long as it lasts.
+  const shot = poses ? { ...win, frames: poses.length } : win
   let label: string
   if (clip.type === 'sticker') {
-    label = decode(env, clip, s.src, win, stickerPre(env, PW))
+    label = decode(env, clip, s.src, shot, stickerPre(env, PW))
   } else {
-    label = decodeMedia(env, clip, s.src, win, { w: PW, h: PH, alpha: s.keepAlpha })
+    label = decodeMedia(env, clip, s.src, shot, { w: PW, h: PH, alpha: s.keepAlpha })
   }
   let fill: string | undefined
   if (s.wantFill) [label, fill] = g.pair(label)
@@ -790,15 +842,21 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   if (needsAlpha && !key && clip.type !== 'sticker') label = g.chain(label, ['format=yuva420p'])
   // perspective counts its frames from 1
   const T = localTime(headUs, `((in-1)/${fps})`)
-  if (!zStatic || !rotStatic) {
+  const posed = (of: (p: Pose) => number): string | undefined =>
+    poses &&
+    piecewise(
+      'in',
+      poses.slice(1).map((_, i) => i + 2),
+      poses.map((p) => num(of(p))),
+    )
+  if (warps) {
     // Fixed-size bounding box; the sprite is padded with transparency so the warp's edge
     // clamping samples transparent pixels outside the sprite.
-    const grow = zr.max / q
     const rotating = !rotStatic || m.rot.constant !== 0
-    const bw = rotating ? Math.hypot(PW, PH) * grow : PW * grow
-    const bh = rotating ? Math.hypot(PW, PH) * grow : PH * grow
-    const BW = even(Math.max(bw, PW) + 4)
-    const BH = even(Math.max(bh, PH) + 4)
+    const box = turnedBox(m, PW, PH, q, win, fps)
+    // (`pad` moves an odd offset by a pixel: a multiple of 4 more keeps the sprite in the middle.)
+    const BW = PW + 4 * Math.ceil(Math.max(4, box.w + 4 - PW) / 4)
+    const BH = PH + 4 * Math.ceil(Math.max(4, box.h + 4 - PH) / 4)
     label = g.chain(label, [
       `pad=${BW}:${BH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
       perspectiveFilter(
@@ -809,10 +867,27 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
           ocy: num(BH / 2),
           scx: num(BW / 2),
           scy: num(BH / 2),
-          z: zStatic ? num(zr.max / q) : `(${m.z.expr(T)}/${num(q)})`,
-          theta: rotating ? (rotStatic ? num(m.rot.constant!) : m.rot.expr(T)) : undefined,
+          z: zStatic ? num(zr.max / q) : (posed((p) => p.z / q) ?? `(${m.z.expr(T)}/${num(q)})`),
+          theta: rotating
+            ? rotStatic
+              ? num(m.rot.constant!)
+              : (posed((p) => p.rot) ?? m.rot.expr(T))
+            : undefined,
         }),
       ),
+      ...(poses
+        ? [
+            `setpts='${piecewise(
+              'N',
+              poses.slice(1).map((_, i) => i + 1),
+              poses.map((p) => String(p.from)),
+            )}'`,
+            // Before `fps`, which would let the last pose go at the end of the stream.
+            `tpad=stop_mode=clone:stop=${win.frames - poses.at(-1)!.from}`,
+            `fps=${fps}`,
+            `trim=end_frame=${win.frames}`,
+          ]
+        : []),
     ])
   } else if (m.rot.constant !== 0) {
     const a = num(m.rot.constant!)
@@ -1050,6 +1125,26 @@ export function yuvOf(hex: string): { y: number; u: number; v: number } {
     u: Math.round(128 + (224 * (b - y)) / 1.8556),
     v: Math.round(128 + (224 * (r - y)) / 1.5748),
   }
+}
+
+/** Pictures without a clear spot: photos, and the paper a handmade reel is laid on. */
+const solidPicture = (asset: CompileAsset | undefined): boolean =>
+  asset?.paper ? asset.paper.as === 'sheet' : /^image\/(jpe?g|hei[cf])$/.test(asset?.mime ?? '')
+
+/** True when nothing below an overlay clip can be seen in any frame of the window. */
+export function coversEverything(
+  env: VideoEnv,
+  clip: MediaClip | StickerClip,
+  win: ClipWindow,
+): boolean {
+  if (clip.type !== 'image' || clip.blendMode !== 'normal' || clip.chromaKey?.enabled) return false
+  const src = resolveSource(env.ctx, clip)
+  if (!src || !solidPicture(src.asset) || clip.effects.length > 0) return false
+  if (activeBackground(env.ctx, clip)?.bg.mode === 'remove') return false
+  const cs = croppedSize(src, clip)
+  const base = fitSize(clip.fit, cs.w, cs.h)
+  const m = clipMotion(clip, [], base.w, env.ctx)
+  return (m.opacity.constant ?? 0) >= 0.999 && coversCanvas(m, base.w, base.h, win, env.fps)
 }
 
 /** Composite an overlay-track clip (video/image/sticker) onto `comp`. */
