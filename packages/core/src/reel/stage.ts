@@ -557,7 +557,8 @@ export const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
   if (!st.title) return
   // Until a cut, once it can have been read, and over by the middle of the reel.
   const end = st.shots.at(-1)!.e.end
-  const least = Math.max(1_300_000, st.reading)
+  // Of five seconds a title takes no more than one.
+  const least = end < 7_500_000 ? 1_000_000 : Math.max(1_300_000, st.reading)
   const to = Math.min(
     st.shots.find((s) => s.e.start >= least)?.e.start ?? end,
     Math.max(least, Math.round(end * 0.5)),
