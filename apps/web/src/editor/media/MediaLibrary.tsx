@@ -22,6 +22,7 @@ import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatDuration } from '@/lib/format.ts'
 import { haptic } from '@/lib/haptics.ts'
+import { useMore } from '@/lib/useMore.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { useEditorShallow, useProjectId } from '@/state/selectors.ts'
 import {
@@ -72,6 +73,8 @@ export function MediaLibrary({
     (a) => !isMade(a) && (filter === 'all' || a.kind === filter),
   )
 
+  const { limit, ref: more, showMore, reset } = useMore(shown.length)
+
   /** Ids picked to be added together, in the order they were tapped; null: a tap adds. */
   const [picked, setPicked] = useState<string[] | null>(null)
   const add = (list: Asset[]) => {
@@ -101,7 +104,10 @@ export function MediaLibrary({
           size="sm"
           label="Media type"
           value={filter}
-          onChange={setFilter}
+          onChange={(f) => {
+            setFilter(f)
+            reset()
+          }}
           options={[
             { value: 'all', label: 'All' },
             { value: 'video', label: 'Video' },
@@ -155,7 +161,7 @@ export function MediaLibrary({
                   Add clips
                 </FileButton>
               </li>
-              {shown.map((a) => (
+              {shown.slice(0, limit).map((a) => (
                 <AssetTile
                   key={a.id}
                   asset={a}
@@ -165,6 +171,13 @@ export function MediaLibrary({
                 />
               ))}
             </ul>
+            {shown.length > limit && (
+              <div ref={more} className="pt-2">
+                <Button block variant="secondary" onClick={showMore}>
+                  Show more · {shown.length - limit} remaining
+                </Button>
+              </div>
+            )}
             {shown.length === 0 && active.length === 0 && (
               <p className="mt-4 text-center text-small text-muted">
                 {filter === 'all'

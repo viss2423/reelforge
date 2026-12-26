@@ -1,7 +1,6 @@
 /**
- * Audio tool, in three tabs: Trending (the songs reels use today), Free songs (one-tap music
- * for this reel and the royalty-free library, newest first) and Mine (your uploads and a voiceover recorded on the
- * device). New audio lands at the playhead; a voiceover lands where recording started, so it
+ * Audio tool, in three tabs: Trending (the songs reels use today), Songs (what the host can
+ * fetch by itself) and Mine (your uploads and a voiceover recorded on the device). New audio lands at the playhead; a voiceover lands where recording started, so it
  * lines up with the picture that was playing while it was spoken.
  */
 import {
@@ -17,7 +16,6 @@ import {
 } from '@reelforge/core'
 import { Download, Mic, Music, Square, Upload, X } from 'lucide-react'
 import { api } from '@/api/index.ts'
-import { ReadyMusic } from './ReadyMusic.tsx'
 import { Tabs } from '@/components/Tabs.tsx'
 import { cn } from '@/lib/cn.ts'
 import { useEffect, useRef, useState } from 'react'
@@ -31,8 +29,9 @@ import { useAssetsMap } from '@/state/selectors.ts'
 import { isAssetPlaceable } from '../../actions.ts'
 import { primeSound } from '../../soundPreview.ts'
 import { describeError, edit } from '../model/commands.ts'
+import { musicName, ownMusic } from '../model/music.ts'
 import { uploadAndWait } from '../upload.ts'
-import { AutoMusicSection, MusicLibrarySection } from './AutoMusic.tsx'
+import { SongList } from './SongList.tsx'
 import { TrendingSounds } from './TrendingSounds.tsx'
 import { PanelBody, Section } from '../ui.tsx'
 import { canRecord, startRecording, type ActiveRecording } from './recorder.ts'
@@ -118,9 +117,9 @@ function MineTab() {
     return () => clearInterval(id)
   }, [state])
 
-  const music = Object.values(assets)
-    .filter((a) => a.kind === 'audio' && !isMade(a) && isAssetPlaceable(a))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const music = ownMusic(
+    Object.values(assets).filter((a) => a.kind === 'audio' && !isMade(a) && isAssetPlaceable(a)),
+  )
 
   const upload = async (files: File[]) => {
     const file = files[0]
@@ -228,11 +227,9 @@ function MineTab() {
           </button>
         </div>
       )}
-      <p className="-mt-2 text-small text-muted">
-        {recordable
-          ? 'Recording starts at the playhead and plays your edit.'
-          : 'Recording needs ReelForge opened over HTTPS on your phone.'}
-      </p>
+      {!recordable && (
+        <p className="-mt-2 text-small text-muted">Recording needs an HTTPS address.</p>
+      )}
       {music.length > 0 && (
         <Section title="Your music">
           <ul className="flex flex-col gap-1" aria-label="Audio library">
@@ -246,7 +243,12 @@ function MineTab() {
                   <span className="grid size-10 place-items-center rounded-md bg-surface-2 text-muted">
                     <Music size={18} strokeWidth={1.75} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-small font-medium">{a.name}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-small font-medium">{musicName(a)}</span>
+                    {a.music?.artist && (
+                      <span className="block truncate text-xs text-muted">{a.music.artist}</span>
+                    )}
+                  </span>
                   {a.duration !== undefined && (
                     <span className="text-small text-muted tabular-nums">
                       {formatDuration(a.duration)}
@@ -256,7 +258,7 @@ function MineTab() {
                 <a
                   download={a.name}
                   href={api.mediaUrl(a.id, 'original')}
-                  aria-label={`Download ${a.name}`}
+                  aria-label={`Download ${musicName(a)}`}
                   className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
                 >
                   <Download size={17} />
@@ -270,11 +272,10 @@ function MineTab() {
   )
 }
 
-type AudioTab = 'trending' | 'library' | 'mine' | 'ready'
+type AudioTab = 'trending' | 'songs' | 'mine'
 const AUDIO_TABS = [
   { id: 'trending', label: 'Trending' },
-  { id: 'ready', label: 'Downloads' },
-  { id: 'library', label: 'Free songs' },
+  { id: 'songs', label: 'Songs' },
   { id: 'mine', label: 'Mine' },
 ] as const
 
@@ -283,27 +284,17 @@ let lastTab: AudioTab = 'trending'
 
 export function AudioPanel() {
   const [tab, setTab] = useState<AudioTab>(lastTab)
+  const show = (t: AudioTab) => {
+    lastTab = t
+    setTab(t)
+  }
   return (
     <PanelBody>
-      <Tabs
-        label="Audio"
-        items={AUDIO_TABS}
-        value={tab}
-        onChange={(t) => {
-          lastTab = t
-          setTab(t)
-        }}
-        className="-mt-2"
-      />
+      <Tabs label="Audio" items={AUDIO_TABS} value={tab} onChange={show} className="-mt-2" />
       {tab === 'trending' ? (
         <TrendingSounds />
-      ) : tab === 'ready' ? (
-        <ReadyMusic />
-      ) : tab === 'library' ? (
-        <>
-          <AutoMusicSection />
-          <MusicLibrarySection />
-        </>
+      ) : tab === 'songs' ? (
+        <SongList onOwn={() => show('mine')} />
       ) : (
         <MineTab />
       )}

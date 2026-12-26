@@ -10,10 +10,12 @@ import {
 } from '@reelforge/core'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  autoMusic,
   detectSpeech,
   musicLength,
+  musicName,
+  ownMusic,
   placeTrack,
+  songInReel,
   trendingHint,
   type MusicApi,
 } from '@/editor/panels/model/music.ts'
@@ -25,6 +27,7 @@ import {
   soundProfile,
   type TrendSound,
 } from '@/editor/panels/model/trendSounds.ts'
+import { ApiError } from '@/api/client.ts'
 import { createEditorStore } from '@/state/editorStore.ts'
 import { makeAsset, makeProject } from '../../fixtures.ts'
 import { richAssets, richProject, richStore } from './helpers.ts'
@@ -88,83 +91,54 @@ const musicClips = (store: ReturnType<typeof richStore>): AudioClip[] =>
     t.clips.filter((c): c is AudioClip => c.type === 'audio' && c.role === 'music'),
   )
 
-describe('autoMusic', () => {
-  it('suggests for the reel length, imports the pick and places it from the chorus', async () => {
+describe('placeTrack', () => {
+  it('takes the place of the song in the reel, from its chorus, as one step to undo', async () => {
     const store = richStore() // main track is 5 s long; has an older music clip
-    const api = fakeApi([ranked('openverse:1'), ranked('openverse:2')])
-    const status: string[] = []
-    const r = await autoMusic(api, {
-      mood: 'energetic',
-      vibe: ' gym ',
-      store,
-      onStatus: (s) => status.push(s),
-    })
-    expect(api.musicSuggest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mood: 'energetic',
-        vibe: 'gym',
-        duration: sec(5),
-        hasSpeech: false,
-        analyze: 2,
-        projectId: expect.any(String),
-      }),
-      undefined,
-    )
+    const api = fakeApi([])
+    await placeTrack(api, { id: 'openverse:1' }, { duck: true, store })
     expect(api.musicImport).toHaveBeenCalledWith('openverse:1', sec(5), undefined)
-    expect(r.pick.id).toBe('openverse:1')
-    expect(r.suggestions).toHaveLength(2)
     const clips = musicClips(store)
-    expect(clips).toHaveLength(1) // the old music bed was replaced
+    expect(clips).toHaveLength(1)
     expect(clips[0]).toMatchObject({
       assetId: 'imp-1',
       start: 0,
       duration: sec(5),
       in: sec(40),
-      duckUnderVoice: false,
+      duckUnderVoice: true,
     })
-    expect(store.getState().selection.clipIds).toEqual([clips[0]!.id])
-    expect(store.getState().assets['imp-1']).toBeDefined()
-    expect(
-      store
-        .getState()
-        .project!.markers.filter((m) => m.kind === 'beat')
-        .map((m) => m.t),
-    ).toEqual([0, sec(0.5), sec(1)])
-    expect(status[0]).toMatch(/Finding music/)
-    expect(status[1]).toMatch(/T openverse:1/)
-    // One undo step removes the music again.
-    store.getState().undo()
+    const s = store.getState()
+    expect(s.selection.clipIds).toEqual([clips[0]!.id])
+    expect(songInReel(s.project, s.assets)).toBe('openverse:1')
+    expect(s.project!.markers.filter((m) => m.kind === 'beat').map((m) => m.t)).toEqual([
+      0,
+      sec(0.5),
+      sec(1),
+    ])
+    s.undo()
     expect(musicClips(store).map((c) => c.id)).toEqual(['mus'])
   })
 
-  it('ducks and asks for instrumentals when the reel has speech', async () => {
-    const store = richStore()
-    store.getState().dispatch('captions', (d) => {
-      d.captions = {
-        enabled: true,
-        language: 'en',
-        words: [{ text: 'hi', start: 0, end: 1000, confidence: 1, filler: false, emphasis: false }],
-        style: { base: {} } as never,
-      }
-    })
-    const api = fakeApi([ranked('openverse:1')])
-    await autoMusic(api, { store })
-    expect(api.musicSuggest).toHaveBeenCalledWith(
-      expect.objectContaining({ hasSpeech: true }),
-      undefined,
-    )
-    expect(musicClips(store)[0]!.duckUnderVoice).toBe(true)
+  it('asks again when the phone lost its line, but not when the host says no', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = richStore()
+      const api = fakeApi([])
+      api.musicImport.mockRejectedValueOnce(new ApiError(0, 'Load failed'))
+      const placed = placeTrack(api, { id: 'openverse:1' }, { duck: false, store })
+      await vi.runAllTimersAsync()
+      expect((await placed).clipId).toBeDefined()
+      expect(api.musicImport).toHaveBeenCalledTimes(2)
+
+      api.musicImport.mockClear().mockRejectedValue(new ApiError(502, 'gone there'))
+      await expect(placeTrack(api, { id: 'openverse:1' }, { duck: false, store })).rejects.toThrow(
+        'gone there',
+      )
+      expect(api.musicImport).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('fails with the host warning when nothing matched', async () => {
-    const store = richStore()
-    const api = fakeApi([], ['Openverse: offline'])
-    await expect(autoMusic(api, { store })).rejects.toThrow('Openverse: offline')
-    expect(api.musicImport).not.toHaveBeenCalled()
-  })
-})
-
-describe('placeTrack', () => {
   it('places a browsed track on a project with no video using 30 s', async () => {
     const store = createEditorStore()
     store.getState().load(
@@ -309,5 +283,38 @@ describe('trending sounds', () => {
     )
     expect(ok).toBe(true)
     expect(store.getState().project).not.toBe(before)
+  })
+})
+
+describe('music on the host', () => {
+  const song = (id: string, createdAt: string, trackId?: string): Asset => ({
+    ...makeAsset({ id, kind: 'audio', name: `Artist - ${id}.mp3` }),
+    createdAt,
+    ...(trackId
+      ? {
+          music: {
+            source: 'x',
+            trackId,
+            title: 'Night Drive',
+            artist: 'Artist',
+            licence: { code: 'by', name: 'CC BY 4.0', attributionRequired: true },
+          } as NonNullable<Asset['music']>,
+        }
+      : {}),
+  })
+
+  it('lists a song once however many reels use it, newest first, and every own file', () => {
+    const all = [
+      song('old', '2026-01-01T00:00:00Z', 'x:1'),
+      song('mine', '2026-01-02T00:00:00Z'),
+      song('new', '2026-01-03T00:00:00Z', 'x:1'),
+      song('mine-too', '2026-01-04T00:00:00Z'),
+    ]
+    expect(ownMusic(all).map((a) => a.id)).toEqual(['mine-too', 'new', 'mine'])
+  })
+
+  it('calls it by its title, a file by its name without the ending', () => {
+    expect(musicName(song('a', '2026-01-01T00:00:00Z', 'x:1'))).toBe('Night Drive')
+    expect(musicName(song('Take 2.5', '2026-01-01T00:00:00Z'))).toBe('Artist - Take 2.5')
   })
 })

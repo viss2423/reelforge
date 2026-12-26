@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Server as HttpsServer } from 'node:https'
 import type { FastifyInstance } from 'fastify'
+import { warmCutOuts } from './ai/index.ts'
 import { sharedBatchLlm, sharedLlm, shutdownLlms } from './ai/llm/index.ts'
 import { AuthService } from './auth/index.ts'
 import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
@@ -196,7 +197,18 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       definitions: [...allJobDefinitions(), trendsJob(() => trends), reelJob(() => reels)],
       concurrency: { 'gpu-encode': config.gpuEncodeConcurrency },
     })
-    const reels = new ReelMaker({ store, queue: () => queue, bus, paths, tools, packs, log })
+    const warming = new AbortController()
+    cleanup.push(() => warming.abort())
+    const reels = new ReelMaker({
+      store,
+      queue: () => queue,
+      bus,
+      paths,
+      tools,
+      packs,
+      log,
+      warm: () => warmCutOuts(paths, warming.signal),
+    })
     const recovered = queue.recover()
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
@@ -222,6 +234,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       })
     }
     reels.start()
+    void push?.resume()
     queue.start()
     // Reels do without the effects when they cannot be stored.
     await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(

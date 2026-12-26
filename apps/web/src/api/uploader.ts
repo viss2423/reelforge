@@ -144,6 +144,11 @@ export interface LinkEstimate {
 
 /** Longest pause between retries while the connection is down: recovery is noticed fast. */
 const NETWORK_RETRY_MAX_MS = 10_000
+/**
+ * The most one try and the pause after it take. More on the clock is a phone that was put away:
+ * nothing was tried then, so it does not count as a lost connection.
+ */
+const ROUND_MAX_MS = 60_000
 
 /** No answer at all (as opposed to an error reply from the host). */
 const isNetworkError = (err: unknown): boolean =>
@@ -153,7 +158,7 @@ const isNetworkError = (err: unknown): boolean =>
  * Sleeps `ms`, but wakes as soon as the browser reports it is back online (when it is
  * offline now), so an upload resumes the moment the phone reconnects.
  */
-const pauseForNetwork = (ms: number, signal: AbortSignal | undefined): Promise<void> => {
+export const pauseForNetwork = (ms: number, signal: AbortSignal | undefined): Promise<void> => {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   if (!offline || typeof window === 'undefined') return sleep(ms, signal)
   const ctrl = new AbortController()
@@ -421,7 +426,8 @@ export class Uploader {
     onError?: (err: unknown) => void,
   ): Promise<T> {
     let serverFailures = 0
-    let downSince: number | undefined
+    let down = 0
+    let last: number | undefined
     for (let attempt = 0; ; attempt++) {
       try {
         return await fn()
@@ -430,14 +436,17 @@ export class Uploader {
         onError?.(err)
         if (err instanceof ApiError && !err.retryable) throw err
         if (isNetworkError(err)) {
-          downSince ??= this.now()
-          if (this.now() - downSince >= this.networkGraceMs) throw err
+          const now = this.now()
+          down += Math.min(now - (last ?? now), ROUND_MAX_MS)
+          last = now
+          if (down >= this.networkGraceMs) throw err
           await pauseForNetwork(
             backoffDelay(attempt, { base: this.retryBaseMs, max: NETWORK_RETRY_MAX_MS }),
             signal,
           )
         } else {
-          downSince = undefined
+          down = 0
+          last = undefined
           if (++serverFailures > this.maxRetries) throw err
           await sleep(backoffDelay(attempt, { base: this.retryBaseMs, max: 30_000 }), signal)
         }

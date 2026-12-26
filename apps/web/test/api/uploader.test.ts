@@ -237,6 +237,26 @@ describe('Uploader', () => {
     await expect(strict.upload(makeFile(25))).rejects.toMatchObject({ status: 0 })
   })
 
+  it('a phone put away for ten minutes goes on, though the first try after it fails too', async () => {
+    let clock = 0
+    let tries = 0
+    const uploader = new Uploader({
+      api: makeApi() as unknown as ApiClient,
+      sendChunk: async (req) => {
+        tries++
+        // Failed as the screen went dark, and again before the radio was back.
+        if (tries === 2) clock += 10 * 60_000
+        if (tries <= 2) throw new ApiError(0, 'network error during chunk upload')
+        req.onProgress(req.blob.size)
+      },
+      resume: new MemoryResume(),
+      retryBaseMs: 1,
+      parallel: 1,
+      now: () => clock,
+    })
+    await expect(uploader.upload(makeFile(5))).resolves.toMatchObject({ id: 'asset-u1' })
+  })
+
   it('asks for chunks sized to the learned link speed and learns from each upload', async () => {
     let clock = 0
     const recorded: Array<[number, number]> = []

@@ -1,3 +1,4 @@
+import { copyFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -8,6 +9,7 @@ import {
   parseScdetLine,
   scenesJob,
 } from '../../src/ai/scenes.ts'
+import { assetFile } from '../../src/paths.ts'
 import {
   addAssetFile,
   ffmpeg,
@@ -121,6 +123,20 @@ describe.skipIf(skipBecause(NO_FFMPEG))('scene detection (FFmpeg scdet)', () => 
     await expect(
       scenesJob.handler(makeContext('scenes', { assetId: 'v2', engine: 'transnet' }, paths, store)),
     ).rejects.toThrow(/not installed/)
+  })
+
+  it('reads the light copy when there is one, with and without the model', async () => {
+    const paths = { ...makePaths(tmp.dir), models: path.join(tmp.dir, 'no-models') }
+    const store = new MemoryStore()
+    const asset = makeAsset('v3', 'large.mp4', { duration: 10_000_000, proxy: 'ready' })
+    // Nothing that could be read: the large file has to be left alone.
+    writeFileSync(path.join(tmp.dir, 'large.mp4'), 'large')
+    addAssetFile(paths, store, asset, path.join(tmp.dir, 'large.mp4'))
+    copyFileSync(file, assetFile(paths, asset, 'proxy'))
+    const r = (await scenesJob.handler(
+      makeContext('scenes', { assetId: 'v3', quick: true }, paths, store),
+    )) as { scenes: number[] }
+    expect(r.scenes).toHaveLength(4)
   })
 
   it('a high threshold suppresses weak cuts', async () => {

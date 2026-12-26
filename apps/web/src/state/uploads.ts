@@ -9,7 +9,7 @@
 import type { Asset } from '@reelforge/core'
 import { createStore } from 'zustand/vanilla'
 import { useStore } from 'zustand'
-import { api } from '@/api/index.ts'
+import { api, events } from '@/api/index.ts'
 import { ApiError } from '@/api/client.ts'
 import { Uploader } from '@/api/uploader.ts'
 import { isAbortError } from '@/lib/backoff.ts'
@@ -215,6 +215,8 @@ export const retryFailedUploads = (): void => {
 }
 
 if (typeof window !== 'undefined') window.addEventListener('online', retryFailedUploads)
+// The computer was out of reach while the phone itself had a signal all along.
+events.onReconnect(retryFailedUploads)
 // A phone that was put away mid-upload never went "offline".
 if (typeof document !== 'undefined')
   document.addEventListener('visibilitychange', () => {

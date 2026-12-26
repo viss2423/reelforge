@@ -397,6 +397,12 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
     })
     expect((await again.searchCached(['upbeat'])).map((t) => t.id)).toEqual(['fake:1'])
     expect(await again.searchCached(['jazz'])).toEqual([])
+    // Rules made after it was fetched count too: a title that is not offered any more.
+    const song = (await again.get('fake:1'))!
+    const { title } = song
+    song.title = 'Spank that ass'
+    expect(await again.searchCached(['upbeat'])).toEqual([])
+    song.title = title
 
     const preview = await again.preview('fake:1')
     expect(again.stats.analyses).toBe(0)

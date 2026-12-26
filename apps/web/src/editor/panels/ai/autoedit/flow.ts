@@ -99,6 +99,8 @@ import { distinctViews, type Footage } from './visual.ts'
 import { suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
+/** Said while nothing but the song is waited for. */
+export const SONG_LABEL = 'Getting the song'
 const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
 /** When the edit is already on screen the words may take this long. */
@@ -768,7 +770,11 @@ export const planAutoEdit = async (
 
     return energy
   })
-  energyP.catch(() => undefined)
+  let songHereYet = !!existingMusic || (o.autoMusic === false && !o.song)
+  const settled = () => {
+    songHereYet = true
+  }
+  energyP.then(settled, settled)
 
   // 3. Moments (+ hook copy).
   // The text model never sees pixels. With no transcript or user brief
@@ -788,7 +794,13 @@ export const planAutoEdit = async (
         moments: distinctSources(clips).map((c, i) => ({
           assetId: c.assetId,
           start: 0,
-          end: 2 * SEC,
+          // (Videos: when their moments could not be chosen.)
+          end: Math.max(
+            2 * SEC,
+            assets[c.assetId]?.kind === 'video'
+              ? Math.min(assets[c.assetId]!.duration ?? 0, Math.ceil(target / clips.length))
+              : 0,
+          ),
           role: i === 0 ? 'hook' : 'value',
           reason: '',
         })),
@@ -818,7 +830,13 @@ export const planAutoEdit = async (
     )
     return readHighlights(hl!.result)
   }
-  const highlights = videoAssets.length ? await rank() : inOrder()
+  const highlights = videoAssets.length
+    ? await rank().catch((err: unknown) => {
+        if (ctx.signal.aborted) throw err
+        notes.push('moments not chosen')
+        return inOrder()
+      })
+    : inOrder()
   const visualOnly = !Object.values(transcripts).some((words) => words.some((w) => !w.filler))
   // Wait for the ranker before requesting a strip from one or two cameras.
   // Most short inputs don't yield three windows, and fresh thumbnails can
@@ -878,6 +896,8 @@ export const planAutoEdit = async (
   copyP.catch(() => undefined)
   const copy = o.wordsLater ? undefined : await copyP
 
+  // All that is left: a song that has to come from the internet can take longer than the rest.
+  if (!songHereYet) ctx.report(0.86, SONG_LABEL)
   const [trends, energy] = await Promise.all([trendsP, energyP])
   const trendingSound: TrendingSound | undefined = o.song
     ? { ...songProfile(o.song), name: o.song.title }

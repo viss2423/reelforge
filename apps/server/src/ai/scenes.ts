@@ -215,7 +215,7 @@ export const scenesJob: JobDefinition = {
         (await detectScenes({
           ...collect,
           ffmpeg: ctx.tools.ffmpeg,
-          file,
+          file: analysisFile(ctx, asset, file),
           signal: ctx.signal,
           ...(opts.threshold !== undefined ? { threshold: opts.threshold } : {}),
           onTime,

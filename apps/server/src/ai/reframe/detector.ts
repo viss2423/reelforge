@@ -22,6 +22,8 @@ export interface DetectorOptions {
   /** Minimum face score (default 0.6; OpenCV's demo uses 0.9 for still photos). */
   scoreThreshold?: number
   nmsThreshold?: number
+  /** As in `SessionOptions`: false for single photos, read beside other models. */
+  spin?: boolean
 }
 
 /**
@@ -34,8 +36,8 @@ const AUTO_PROVIDER: ExecutionProvider = 'cpu'
 
 const sessions = new Map<string, Promise<Session>>()
 
-const getSession = (model: string, provider: ExecutionProvider): Promise<Session> => {
-  const key = `${provider}\0${model}`
+const getSession = (model: string, provider: ExecutionProvider, spin = true): Promise<Session> => {
+  const key = `${provider}\0${spin}\0${model}`
   let s = sessions.get(key)
   if (!s) {
     s = createSession(model, {
@@ -44,6 +46,7 @@ const getSession = (model: string, provider: ExecutionProvider): Promise<Session
       // Leave cores for the concurrent FFmpeg decode feeding us frames.
       intraOpNumThreads: Math.max(1, Math.floor(os.availableParallelism() / 4)),
       interOpNumThreads: 1,
+      ...(spin ? {} : { extra: { session: { intra_op: { allow_spinning: '0' } } } }),
     })
     // A failed creation must not poison the cache.
     s.catch(() => sessions.delete(key))
@@ -76,10 +79,10 @@ export class YunetDetector {
     const provider: ExecutionProvider =
       wanted === 'dml' && process.platform !== 'win32' ? 'cpu' : wanted
     try {
-      return new YunetDetector(await getSession(model, provider), provider, o)
+      return new YunetDetector(await getSession(model, provider, o.spin), provider, o)
     } catch (err) {
       if (provider === 'cpu') throw err
-      return new YunetDetector(await getSession(model, 'cpu'), 'cpu', o)
+      return new YunetDetector(await getSession(model, 'cpu', o.spin), 'cpu', o)
     }
   }
 

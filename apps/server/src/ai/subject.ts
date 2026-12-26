@@ -483,7 +483,7 @@ export type SaliencyModel = (frame: RgbFrame) => Promise<Float32Array | undefine
 export const u2netp =
   (model: string): SaliencyModel =>
   (frame) =>
-    withSession(model, { provider: 'cpu', threads: PHOTO_THREADS }, async (s) => {
+    withSession(model, { provider: 'cpu', threads: PHOTO_THREADS, spin: false }, async (s) => {
       const input = new Float32Array(3 * SALIENCY_SIZE * SALIENCY_SIZE)
       preprocessSaliency(frame.data, frame.width, frame.height, input)
       const out = await s.run({
@@ -555,6 +555,7 @@ export const analyzeSubject = async (o: {
       detector = await YunetDetector.create(o.faceModel, {
         provider: 'cpu',
         scoreThreshold: PHOTO_FACE_SCORE,
+        spin: false,
       })
     } catch {
       // A broken model install must not cost the photo its framing: saliency still works.

@@ -90,6 +90,8 @@ export const musicRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const body = parse(ImportBody, req.body)
     const svc = music()
     if (!(await svc.library.get(body.trackId))) throw notFound('track')
+    // A phone that is locked or loses its line asks again: the song is fetched on meanwhile.
+    svc.library.analyze(body.trackId).catch(() => undefined)
     const result = await svc.import(
       {
         paths: deps.paths,

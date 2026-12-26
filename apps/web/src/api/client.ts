@@ -724,6 +724,10 @@ export class ApiClient {
   musicDownloadUrl(trackId: string): string {
     return this.url(`/api/music/tracks/${enc(trackId)}/download`)
   }
+  /** Lets the host fetch a song that will be asked for soon. */
+  async fetchSongAhead(trackId: string): Promise<void> {
+    await fetch(this.musicPreviewUrl(trackId)).catch(() => undefined)
+  }
   musicPreviewUrl(trackId: string): string {
     return this.url(`/api/music/tracks/${enc(trackId)}/preview`)
   }

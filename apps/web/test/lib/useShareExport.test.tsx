@@ -52,3 +52,22 @@ it('fetches again after a failure', async () => {
   await waitFor(() => expect(share).toHaveBeenCalledOnce())
   expect(fetched).toHaveBeenCalledTimes(2)
 })
+
+it('has the song name on the clipboard when Instagram opens, without a second tap failing for it', async () => {
+  const writeText = vi.fn<(t: string) => Promise<void>>().mockRejectedValue(new Error('no'))
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  share.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
+  const { result } = renderHook(() =>
+    useShareExport(job(1000), 'reel.mp4', '', { prefetch: true, copy: 'Espresso' }),
+  )
+  await waitFor(() => expect(fetched).toHaveBeenCalledOnce())
+  await act(async () => undefined)
+  act(() => result.current.share())
+  expect(writeText).toHaveBeenCalledWith('Espresso')
+  expect(share).toHaveBeenCalledOnce()
+  await waitFor(() => expect(result.current.tapAgain).toBe(true))
+  act(() => result.current.share())
+  expect(share).toHaveBeenCalledTimes(2)
+  expect(writeText).toHaveBeenCalledOnce()
+  await act(async () => undefined)
+})

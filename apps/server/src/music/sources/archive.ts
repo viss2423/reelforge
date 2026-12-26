@@ -33,8 +33,6 @@ const WANTED =
   /^(house|techhouse|techno|dance|club|edm|electro|breakbeat|breaks|dnb|jungle|dubstep|dub|hiphop|rap|beats|lofi|trap|triphop|downtempo|chill|lounge|funk|disco|soul|rnb|jazz|nujazz|pop|synthpop|indiepop|electropop|synthwave|latin|cumbia|reggae|dancehall|swing|bossanova|world|chiptune|indian)$/
 const DIFFICULT =
   /experimental|abstract|industrial|punk|horror|witch|harsh|goth|metal|hardcore|weird|random|found sound|collage|poet/i
-/** Names saved in the wrong alphabet: "Âèêòîð Ýé÷èí". */
-const GARBLED = /[\u00c0-\u00ff\u00f7]{4,}|\ufffd/
 
 const Text = z
   .union([z.string(), z.number(), z.array(z.union([z.string(), z.number()]))])
@@ -127,7 +125,6 @@ export const mapRelease = (r: Release, raw: unknown): SourceTrack[] => {
     if (!artist || /^(various|various artists|v\/?a|unknown|an[oó]nimo|anonymous)$/i.test(artist))
       continue
     const title = cleanTitle(f.title || f.name.split('/').at(-1)!, artist).slice(0, 200)
-    if (GARBLED.test(title) || GARBLED.test(artist)) continue
     const tags = [...labels, ...(f.genre ? [f.genre] : [])]
     if (unfit({ title, artist, tags }) || creditsAnother(title, artist)) continue
     const { styles, moods } = stylesIn(tags)

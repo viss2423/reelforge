@@ -26,17 +26,19 @@ export interface ShareExport {
   share: () => void
 }
 
+/** `copy`: the name of the song to add in Instagram, on the clipboard when it opens. */
 export const useShareExport = (
   job: Job,
   fileName: string,
   credits: string,
-  { prefetch = false }: { prefetch?: boolean } = {},
+  { prefetch = false, copy }: { prefetch?: boolean; copy?: string | undefined } = {},
 ): ShareExport => {
   const [busy, setBusy] = useState(false)
   const [tapAgain, setTapAgain] = useState(false)
   const file = useRef<File | undefined>(undefined)
   const pending = useRef<Promise<File> | undefined>(undefined)
   const abort = useRef<AbortController | undefined>(undefined)
+  const copied = useRef<string | undefined>(undefined)
 
   const load = (): Promise<File> => {
     if (pending.current) return pending.current
@@ -80,6 +82,11 @@ export const useShareExport = (
 
   const share = () => {
     if (busy) return
+    // In the tap itself, and once only: opening the sheet must not wait or fail for it.
+    if (copy && copied.current !== copy) {
+      copied.current = copy
+      void navigator.clipboard?.writeText(copy).catch(() => undefined)
+    }
     // Straight from the tap when the video is already here.
     if (file.current) {
       open(file.current).catch(failed)
