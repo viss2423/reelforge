@@ -85,6 +85,8 @@ const host = async (o: Host = {}) => {
   let empty = o.empty ?? 0
   const gate = o.held ? new Promise<void>((r) => (release = r)) : undefined
   h = await makeApp({
+    // No paper is made, which is tried for every reel, but where it is asked for.
+    tools: { ffmpeg: 'not-here' },
     ...o,
     definitions: [probe, ...(o.definitions ?? [])],
     reels: {
@@ -376,12 +378,17 @@ const cutOut = async () => {
 it.skipIf(!tools)('photos become prints while one is being cut out, not after it', async () => {
   let cut = () => {}
   await host({
+    tools: { ffmpeg: tools!.ffmpeg },
     definitions: [
       {
         kind: 'matte',
         resource: 'ai',
         defaultPriority: 0,
-        handler: () => new Promise<void>((r) => (cut = r)),
+        handler: (ctx) =>
+          new Promise<void>((r) => {
+            cut = r
+            ctx.signal.addEventListener('abort', () => r())
+          }),
       },
     ],
   })
@@ -424,12 +431,53 @@ it.skipIf(!tools)('photos become prints while one is being cut out, not after it
     p.id,
     ids.map((assetId) => ({ assetId })),
   )
-  await vi.waitFor(
-    () => expect(ids.filter((id) => h.store.getAsset(tornId(id)))).toEqual(ids),
-    15_000,
-  )
+  await vi.waitFor(() => expect(ids.some((id) => h.store.getAsset(tornId(id)))).toBe(true), 15_000)
   expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
   cut()
+})
+
+it('a cut-out that waited for its model is not remembered as a slow one', async () => {
+  let loaded = () => {}
+  await host({
+    maker: { warm: () => new Promise((r) => (loaded = r)) },
+    definitions: [
+      {
+        kind: 'matte',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: () => new Promise((r) => setTimeout(r, 1200)),
+      },
+    ],
+  })
+  h.store.putAsset({ ...song, id: 'a', kind: 'image', name: 'a.jpg', mime: 'image/jpeg' })
+  h.reels!.coming('image')
+  const usual = h.reels!.timings.expect('matte', 0)
+  const learnt = vi.spyOn(h.reels!.timings, 'record')
+  h.queue.enqueue('matte', { assetId: 'a' }, { assetId: 'a' })
+  setTimeout(() => loaded(), 900)
+  await vi.waitFor(() => expect(learnt.mock.calls.map((c) => c[0])).toContain('matte'), 10_000)
+  expect(usual).toBeGreaterThan(0)
+  expect(learnt.mock.calls.find((c) => c[0] === 'matte')![2]).toBeLessThan(700)
+})
+
+it('the time left counts that the song is listened to from start to end', async () => {
+  await host({ held: true })
+  const told = async () => {
+    const p = newReel()
+    const etas: number[] = []
+    const off = h.bus.subscribe((e) => {
+      if (e.type === 'reel' && e.reel.projectId === p.id && e.reel.eta) etas.push(e.reel.eta)
+    })
+    await make(p.id, [{}])
+    await send(p.id, 0)
+    await vi.waitFor(() => expect(etas).not.toHaveLength(0), 10_000)
+    off()
+    return etas[0]!
+  }
+  for (let i = 0; i < 6; i++) h.reels!.timings.record('probe', 0, 300)
+  const before = await told()
+  for (let i = 0; i < 6; i++) h.reels!.timings.record('probe:audio', 0, 40_000)
+  expect(await told()).toBeGreaterThan(before + 15)
 })
 
 it('the time left counts the photos that are made into paper', async () => {

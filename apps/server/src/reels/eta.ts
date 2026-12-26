@@ -11,6 +11,8 @@ type Line = readonly [base: number, each: number]
 /** Until this computer has done some: measured on a laptop. */
 const FIRST: Readonly<Record<string, Line>> = {
   probe: [300, 0],
+  // How loud a song is, from its first second to its last.
+  'probe:audio': [2000, 0],
   thumbnails: [1500, 20],
   head: [800, 0],
   matte: [2500, 6000],
@@ -48,6 +50,13 @@ const median = (v: number[]): number => {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2
 }
 
+/** The middle one, where those that take longer count for more. */
+const middle = (v: { ratio: number; usual: number }[]): number => {
+  const s = v.toSorted((a, b) => a.ratio - b.ratio)
+  let half = s.reduce((n, x) => n + x.usual, 0) / 2
+  return s.find((x) => (half -= x.usual) <= 0)?.ratio ?? 1
+}
+
 /** The line most of the measurements lie on (Theil and Sen: a few odd ones do not move it). */
 export const fit = (v: readonly { size: number; ms: number }[], first: Line): Line => {
   if (!v.length) return first
@@ -69,7 +78,7 @@ export class Timings {
   readonly #trim: StatementSync
   readonly #lines = new Map<string, Line>()
   readonly #now: () => number
-  #last: { at: number; ratio: number }[] = []
+  #last: { at: number; ratio: number; usual: number }[] = []
 
   constructor(db: DatabaseSync, now: () => number = Date.now) {
     this.#now = now
@@ -118,8 +127,8 @@ export class Timings {
   /** How much longer than usual work takes at the moment (1: as usual). */
   pace(): number {
     const since = this.#now() - PACE_MS
-    const last = this.#last.filter((x) => x.at > since).map((x) => x.ratio)
-    return last.length < 3 ? 1 : Math.min(4, Math.max(0.5, median(last)))
+    const last = this.#last.filter((x) => x.at > since)
+    return last.length < 3 ? 1 : Math.min(4, Math.max(0.5, middle(last)))
   }
 
   /** What a finished job took. */
@@ -128,7 +137,7 @@ export class Timings {
     const ms = Date.parse(job.finishedAt) - Date.parse(job.startedAt)
     const usual = this.expect(kind, size)
     if (usual >= PACE_FROM_MS && ms >= PACE_FROM_MS)
-      this.#last = [...this.#last, { at: this.#now(), ratio: ms / usual }].slice(-PACE_JOBS)
+      this.#last = [...this.#last, { at: this.#now(), ratio: ms / usual, usual }].slice(-PACE_JOBS)
     this.record(kind, size, ms)
   }
 }
@@ -171,7 +180,7 @@ export class Countdown {
       this.#seen += (end - this.#seen) * 0.25
       const off = this.#seen - this.#end
       const shown = Math.max(0, this.#end - now)
-      if (off < 0) this.#end += off * 0.25
+      if (off < 0) this.#end += off * 0.5
       else if (off > Math.max(4000, shown * 0.25)) this.#end += off * 0.25
     }
     const past = now - this.#start

@@ -56,6 +56,8 @@ export const aiJobs: JobDefinition[] = [
 ]
 
 const WARM_AGAIN_MS = 30_000
+/** Until many photos have been read, the first of which may show nothing to cut out. */
+const WARM_FOR_MS = 180_000
 let warmed = 0
 
 /**
@@ -66,7 +68,9 @@ export const warmCutOuts = async (paths: DataPaths, signal: AbortSignal): Promis
   if (!cutsAnything(paths) || Date.now() - warmed < WARM_AGAIN_MS) return
   warmed = Date.now()
   await withExclusiveGpu({ paths, signal }, async () => {
-    const s = await Segmenter.create(MATTE_MODELS.birefnet, matteModelPath(paths, 'birefnet'))
+    const s = await Segmenter.create(MATTE_MODELS.birefnet, matteModelPath(paths, 'birefnet'), {
+      idleMs: WARM_FOR_MS,
+    })
     try {
       // The first picture is the slow one, whatever it shows.
       await s.run(new Uint8Array(64 * 64 * 3), 64, 64)
