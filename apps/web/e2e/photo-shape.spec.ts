@@ -85,10 +85,9 @@ const disc = (page: Page, picture: Buffer, type: string) =>
     [picture.toString('base64'), type] as const,
   )
 
-test('a disc in a photo is round, however the phone held it', async ({ pairedPage: page }) => {
-  test.skip(isDesktop(page), 'phones')
-  test.setTimeout(120_000)
-  for (const o of [6, 1, 2, 3, 4, 5, 7, 8]) {
+for (const o of [1, 2, 3, 4, 5, 6, 7, 8])
+  test(`a disc in a photo is round, held as in note ${o}`, async ({ pairedPage: page }) => {
+    test.skip(isDesktop(page), 'phones')
     await createProject(page)
     await page.getByRole('radio', { name: 'AI', exact: true }).click()
     await page.getByRole('button', { name: 'Add clips' }).last().click()
@@ -115,5 +114,4 @@ test('a disc in a photo is round, however the phone held it', async ({ pairedPag
       expect(d.tall, `${file}, ${o}`).toBe(true)
       expect(Math.abs(d.shape - 1), `${file}, ${o}`).toBeLessThan(0.01)
     }
-  }
-})
+  })
