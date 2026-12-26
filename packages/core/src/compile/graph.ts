@@ -21,6 +21,8 @@ export interface InputSpec {
   audioOnly?: boolean
   /** `-hwaccel <x>` for video decoding. */
   hwaccel?: string
+  /** One picture: it gains nothing from more threads, which each take the memory of a picture. */
+  still?: boolean
 }
 
 export class Graph {
@@ -70,6 +72,7 @@ export class Graph {
       if (s.seek !== undefined && s.seek > 0) args.push('-ss', secs(s.seek))
       if (s.duration !== undefined) args.push('-t', secs(s.duration))
       if (s.audioOnly) args.push('-vn')
+      if (s.still) args.push('-threads', '1')
       args.push('-i', s.path)
     }
     return args
