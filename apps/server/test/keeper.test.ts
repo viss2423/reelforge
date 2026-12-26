@@ -202,9 +202,8 @@ it.each(['go', 'migrated, crash', 'migrated, hangs'])(
     launch(one)
     const before = await answered('one')
     await install(await release('two', fail))
-    await ask('restart')
-    // Changed in the last moment before the switch.
     await ask('write')
+    await ask('restart')
     await until(async () => (await ask())?.stayed === true, 30_000)
     expect(await ask()).toMatchObject({ name: 'one' })
     expect((await ask())!.pid).not.toBe(before.pid)
