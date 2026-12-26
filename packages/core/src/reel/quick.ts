@@ -536,15 +536,20 @@ const PRINT = 0.37
 /** How the prints of a pile are turned, one after the other. */
 const TURNS = [-2, 2.5, 1.5, -3, 2, -1.5] as const
 
-/** How many prints are up at once: each stays until as many more have landed. */
-const upOf = (dense: boolean): number => (dense ? 3 : 2)
+/** How the prints of a run lie. */
+interface Spread {
+  /** How many are up at once: each stays until as many more have landed. */
+  up: number
+  /** Upright ones are among many: they go corner by corner. */
+  corners: boolean
+}
 
 /** Where the `i`th print lies: high and low by turns; with three at once also in the middle. */
-const spotOf = (s: Shot, i: number, dense: boolean): Rect => {
+const spotOf = (s: Shot, i: number, { up, corners }: Spread): Rect => {
   const own = s.w / s.h
   // A very wide one loses a little at its sides and is higher for it.
   const a = own > 1.53 ? Math.max(1.5, own * (1 - LOSS)) : Math.max(own, W / H)
-  if (dense && a < 0.9) {
+  if (corners && a < 0.9) {
     // Upright ones have room beside each other, corner by corner: none lies on the one before.
     const w = Math.min(560, 940 * a)
     const h = w / a
@@ -553,9 +558,10 @@ const spotOf = (s: Shot, i: number, dense: boolean): Rect => {
   }
   // Two narrow ones lie further over each other: larger, or too much around them is bare.
   const share = a < 0.66 ? 0.46 : PRINT
-  const w = Math.min(1016, Math.sqrt((dense ? share * 0.84 : share) * W * H * a))
+  const w = Math.min(1016, Math.sqrt((up > 2 && !corners ? share * 0.84 : share) * W * H * a))
   const h = w / a
-  const place = i % upOf(dense)
+  // Beside corners the wide ones keep to a half, so that none lies on the one just before.
+  const place = i % (corners ? 2 : up)
   const [low, middle] = [place === 1, place === 2]
   const x = middle ? (W - w) / 2 : low ? W - w - 26 : 26
   const y = middle
@@ -620,11 +626,11 @@ const heldOn = (
   st: Stage,
   shots: readonly Shot[],
   stars: ReadonlySet<Shot>,
-  dense: boolean,
+  spread: Spread,
 ): void => {
   const end = shots.at(-1)!.e.end
   const first = shots[0]!
-  const up = upOf(dense)
+  const { up } = spread
   /** When each of them has the canvas. */
   const taken = new Map<Shot, Us>()
   for (const s of shots) {
@@ -649,12 +655,12 @@ const heldOn = (
   if (opens && lostBy(first) > LOSS) {
     // All of it lands on its own close-up, the first of the prints.
     const from = beatFrom(st, first.e.start + Math.min(0.2 * SEC, first.clip.duration * 0.4))
-    allOf(st, first, spotOf(first, k++, dense), from, shots[up]?.e.start ?? end)
+    allOf(st, first, spotOf(first, k++, spread), from, shots[up]?.e.start ?? end)
   }
   shots.forEach((s, i) => {
     if (!i && !filmed) return
     const star = taken.get(s)
-    const r = spotOf(s, k++, dense)
+    const r = spotOf(s, k++, spread)
     const next = [...taken].find(([x]) => x.e.start > s.e.start)?.[1]
     const over = shots[i + up]?.e.start ?? lieUntil(st, shots.at(-1)!)
     const gone = next === undefined ? over : Math.min(over, next + 280_000)
@@ -812,10 +818,10 @@ const pile = (
   st: Stage,
   shots: readonly Shot[],
   grounds: ReadonlyMap<Shot, string>,
-  dense: boolean,
+  spread: Spread,
 ): void => {
   const end = shots.at(-1)!.e.end
-  const up = upOf(dense)
+  const { up } = spread
   const over = shots[up]
   const film = filmUnder(
     st,
@@ -826,7 +832,7 @@ const pile = (
   if (film) layOnTop(st.p, film)
   const laid: MediaClip[] = []
   shots.forEach((s, i) => {
-    const r = spotOf(s, i, dense)
+    const r = spotOf(s, i, spread)
     const turn = TURNS[i % TURNS.length]!
     // It lies there until the ones after it have landed on it.
     const after = shots[i + up]
@@ -948,7 +954,7 @@ const alone = (st: Stage, s: Shot): void => {
     }
     if (isShort(s)) {
       // Close, and on the beat all of it.
-      const r = spotOf(s, 0, false)
+      const r = spotOf(s, 0, { up: 2, corners: false })
       const from = beatFrom(st, s.e.start + c.duration * 0.35)
       goAlong(c, s)
       allOf(
@@ -976,6 +982,10 @@ const alone = (st: Stage, s: Shot): void => {
 /** Lays the scenes over the reel, once its shots are cut and before anything else is. */
 export function layQuick(st: Stage, plan: QuickPlan): void {
   const { scenes, dense, form } = plan
+  const spread: Spread = {
+    up: dense ? 3 : 2,
+    corners: dense && st.shots.some((s) => !s.moving && s.w / s.h < 0.9),
+  }
   for (const s of st.shots) st.touched.add(s.clip.id)
   if (form === 'roll') {
     roll(st, scenes, darkOf(st.shots[0]!))
@@ -1008,9 +1018,9 @@ export function layQuick(st: Stage, plan: QuickPlan): void {
     run = []
     if (!shots.length) return
     if (shots.length === 1 && shots[0]!.e.index === 0) alone(st, shots[0]!)
-    else if (form === 'held') heldOn(st, shots, stars, dense)
+    else if (form === 'held') heldOn(st, shots, stars, spread)
     else if (form === 'split') split(st, shots, stars)
-    else pile(st, shots, grounds, dense)
+    else pile(st, shots, grounds, spread)
   }
   for (const x of all)
     if (x.s.moving) land()

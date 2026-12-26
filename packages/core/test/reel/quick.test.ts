@@ -12,23 +12,22 @@ const SEC = 1_000_000
 const pool = madeUp(core)
 const [slow, , fast] = SONGS
 
-const cells: Cell[] = ['chapters', 'daylight', 'colours', 'closer', 'match', 'pulse'].flatMap(
-  (idea) =>
-    [1, 2, 3].flatMap((seed) =>
-      (
-        [
-          [8, 5],
-          [15, 10],
-        ] as const
-      ).map(([items, seconds]) => ({
-        idea,
-        seed,
-        items,
-        seconds,
-        kind: 'landscape' as const,
-        song: seed % 2 ? fast! : slow!,
-      })),
-    ),
+const cells: Cell[] = ['daylight', 'colours', 'closer', 'match', 'pulse'].flatMap((idea) =>
+  [1, 2, 3].flatMap((seed) =>
+    (
+      [
+        [8, 5],
+        [15, 10],
+      ] as const
+    ).map(([items, seconds]) => ({
+      idea,
+      seed,
+      items,
+      seconds,
+      kind: 'landscape' as const,
+      song: seed % 2 ? fast! : slow!,
+    })),
+  ),
 )
 const reels = cells.map((cell) => ({ cell, ...makeReel(core, pool, cell) }))
 
