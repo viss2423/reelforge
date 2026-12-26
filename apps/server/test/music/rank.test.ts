@@ -1,6 +1,6 @@
 import type { LibraryTrack } from '@reelforge/core'
 import { describe, expect, it } from 'vitest'
-import { dedupeTracks, rankTracks, scoreTrack, tempoMatch } from '../../src/music/rank.ts'
+import { dedupeTracks, rankTracks, scoreTrack, styleFit, tempoMatch } from '../../src/music/rank.ts'
 
 const track = (over: Partial<LibraryTrack> & { id: string }): LibraryTrack => ({
   source: 'x',
@@ -152,5 +152,71 @@ describe('choice', () => {
     expect(upbeat['x:beat']! - upbeat['x:free']!).toBeGreaterThan(0.08)
     const calm = score({ mood: 'chill' })
     expect(calm['x:beat']).toBeCloseTo(calm['x:free']!, 3)
+  })
+})
+
+describe('styles from the pictures', () => {
+  const wish = {
+    styles: [['romantic', 'love'], ['acoustic', 'folk'], ['piano']],
+    not: ['techno', 'chiptune', 'christmas'],
+  }
+  const love = track({ id: 'love', tags: ['love', 'acoustic'], releasedAt: '2024-05-01', bpm: 84 })
+  const folk = track({ id: 'folk', tags: ['folk'], releasedAt: '2023-05-01', bpm: 100 })
+  const game = track({
+    id: 'game',
+    tags: ['chiptune', 'upbeat', 'love'],
+    releasedAt: '2025-01-01',
+    bpm: 128,
+  })
+  const club = track({ id: 'club', tags: ['techno', 'upbeat'], releasedAt: '2025-01-01', bpm: 128 })
+
+  it('lead over the tempo of the hit of the day', () => {
+    const trend = [
+      { title: 'Hit', artist: 'B', bpm: 128, genre: 'techno', mood: 'upbeat', energy: 0.9 },
+    ]
+    const base = { ...q, mood: 'upbeat' as const, trend: trend as never }
+    const songs = [club, game, folk, love]
+    expect(
+      rankTracks(songs, { ...base, ...wish })
+        .map((t) => t.id)
+        .slice(0, 2),
+    ).toEqual(expect.arrayContaining(['love', 'folk']))
+    // Without them the club track wins: what put techno under a wedding.
+    expect(['club', 'game']).toContain(rankTracks(songs, base)[0]!.id)
+  })
+
+  it('finds a carol by its title, out of any reel that did not ask', () => {
+    const carol = track({ id: 'c', title: 'A Christmas Night', tags: ['love', 'folk'] })
+    expect(styleFit(carol, wish)).toBeLessThan(0)
+    expect(styleFit(carol, { ...wish, not: [] })).toBeGreaterThan(0)
+  })
+
+  it('believes a song with one style more than one tagged with all of them', () => {
+    const styles = [['jazz', 'soul'], ['funk']]
+    const fit = (tags: string[]) => styleFit(track({ id: tags.join(), tags }), { styles, not: [] })
+    const every = [
+      'jazz',
+      'soul',
+      'funk',
+      'electro',
+      'hiphop',
+      'reggae',
+      'lounge',
+      'ambient',
+      'house',
+      'folk',
+    ]
+    expect(fit(['jazz'])).toBeGreaterThan(fit(every))
+  })
+
+  it('takes a dated song only when nothing newer fits as well, but old jazz is fine', () => {
+    const styles = [['house', 'jazz']]
+    const at = (tag: string, year: string) =>
+      styleFit(track({ id: tag + year, tags: [tag], releasedAt: `${year}-01-01` }), {
+        styles,
+        not: [],
+      })
+    expect(at('house', '2006')).toBeLessThan(at('house', '2022'))
+    expect(at('jazz', '2006')).toBeGreaterThan(at('house', '2006'))
   })
 })

@@ -16,7 +16,7 @@
  * analysis compete fairly.
  *
  * With `styles` (what goes with the pictures, `songWish`) those lead: they add up to 0.35, a song
- * that does not fit loses 0.6, a dated one a little, and the trend counts 0.15 instead of 0.45:
+ * that does not fit loses 0.6, one from before 2016 0.2, and the trend counts 0.15 instead of 0.45:
  * having the tempo of today's hit does not make techno a wedding song.
  *
  * Trend order (the default for Auto music and Auto Edit): with trending-sound profiles the
@@ -27,6 +27,7 @@
  */
 import type { LibraryTrack, MusicMood, RankedTrack, TrendSoundProfile } from '@reelforge/core'
 import { freshness } from './sources/catalogue.ts'
+import { stylesIn } from './sources/screen.ts'
 import { MOODS, related, tokens, wordsOf } from './types.ts'
 
 export interface RankQuery {
@@ -175,6 +176,14 @@ export const bestTrendMatch = (
 /** Old recordings of these do not sound old. */
 const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'folk', 'indian', 'bossanova']
 
+const counted = new WeakMap<LibraryTrack, number>()
+/** How many styles the catalogue names for it. */
+const stylesOf = (t: LibraryTrack): number => {
+  let n = counted.get(t)
+  if (n === undefined) counted.set(t, (n = stylesIn([...t.genres, ...t.tags]).styles.length))
+  return n
+}
+
 /** How well the song goes with the pictures: -0.6 .. 0.35. */
 export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>): number => {
   if (!q.styles?.length) return 0
@@ -184,9 +193,17 @@ export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>):
   const first = hits.findIndex(Boolean)
   const fit = first < 0 ? 0 : 1 - (0.7 * first) / q.styles.length
   const more = Math.min(1, (hits.reduce((a, b) => a + b, 0) - 1) / 3)
+  // An album tagged with every style there is says little about the song.
+  const many = stylesOf(t)
+  const vague = many > 5 ? 5 / many : 1
   const year = Number(t.releasedAt?.slice(0, 4) ?? 0)
-  const dated = !year || year >= 2016 || TIMELESS.some((w) => style.has(w)) ? 0 : 0.1
-  return 0.29 * fit + (first < 0 ? 0 : 0.06 * more) - dated
+  const dated =
+    !year || year >= 2016
+      ? 0
+      : TIMELESS.some((w) => t.genres.includes(w) || (many <= 3 && style.has(w)))
+        ? 0.05
+        : 0.2
+  return vague * (0.29 * fit + (first < 0 ? 0 : 0.06 * more)) - dated
 }
 
 /** Cuts and energy need a beat that can be heard; a calm reel does well without one. */

@@ -34,7 +34,7 @@ const STREET = ['trap', 'phonk', 'drill', 'rap']
 const NEVER = [
   'chiptune', '8bit', 'bitpop', 'vgm', 'comedy', 'experimental', 'avant-garde', 'noise', 'gabber',
   'hardtechno', 'hardcore', 'raggacore', 'horror', 'eerie', 'unnerving', 'spoken', 'audiobook',
-  'christmas', 'xmas', 'halloween',
+  'christmas', 'xmas', 'carol', 'halloween',
 ] // prettier-ignore
 
 interface Sound {
@@ -104,7 +104,7 @@ const SCENES = {
   festival: {
     styles: [
       ['dhol', 'punjabi', 'bollywood', 'bhangra', 'hindi'],
-      ['indian', 'rabindra', 'sitar', 'tabla'],
+      ['indian', 'tamil', 'rabindra', 'sitar', 'tabla'],
       ['romantic', 'love', 'afro', 'world'],
     ],
     not: [...CLUB, ...LOUD, 'raga', 'carnatic'],

@@ -186,4 +186,20 @@ describe('music for Auto Edit', () => {
       vi.useRealTimers()
     }
   })
+
+  it('asks for what goes with the pictures, and lets a chosen song or mood go first', async () => {
+    const wish = { mood: 'romantic' as const, styles: [['love'], ['folk']], not: ['techno'] }
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    const trends = Promise.resolve(feed)
+    await suggestMusic({ suggest }, { ...options, wish, trends }, signal)
+    expect(suggest.mock.calls[0]![0]).toMatchObject(wish)
+    // The style of today's hit says nothing about these pictures.
+    expect(suggest.mock.calls[0]![0]).not.toHaveProperty('sound')
+
+    for (const own of [{ song }, { mood: 'energetic' }]) {
+      suggest.mockClear()
+      await suggestMusic({ suggest }, { ...options, wish, trends, ...own }, signal)
+      expect(suggest.mock.calls[0]![0]).not.toHaveProperty('styles')
+    }
+  })
 })

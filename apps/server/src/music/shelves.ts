@@ -26,6 +26,8 @@ export interface Shelf {
   energy?: readonly [number, number]
   /** Least clear beat (0..1). */
   beat?: number
+  /** Oldest year; songs without a date are not on such a shelf. */
+  since?: number
   /** Songs by one artist (default 2). */
   perArtist?: number
 }
@@ -48,6 +50,12 @@ const BAND = [
 
 export const SHELVES: readonly Shelf[] = [
   // What people say a reel should feel like.
+  // What goes with the pictures of a reel (`songWish` in core): today's sound, one shelf each.
+  { id: 'seaside', songs: 14, first: 8, words: ['afrohouse', 'afrobeat', 'afro', 'tropical', 'tropicalhouse', 'deephouse', 'reggaeton', 'dancehall', 'summer'], not: ['techno', 'experimental', 'sad'], bpm: [88, 130], beat: 0.5, since: 2017 }, // prettier-ignore
+  { id: 'evening', songs: 14, first: 8, words: ['phonk', 'synthwave', 'retrowave', 'deephouse', 'rnb', 'triphop'], not: ['experimental', 'comedy'], beat: 0.4, since: 2017 }, // prettier-ignore
+  { id: 'heartfelt', songs: 14, first: 8, words: ['love', 'romantic', 'acoustic', 'indiefolk', 'singersongwriter', 'indiepop'], not: [...CLUB, 'chiptune', 'rap', 'trap', 'experimental', 'raga'], since: 2017 }, // prettier-ignore
+  { id: 'outdoors', songs: 14, first: 8, words: ['folk', 'indiefolk', 'inspiring', 'uplifting', 'postrock', 'indierock', 'acoustic'], not: [...CLUB, 'chiptune', 'rap', 'trap', 'experimental', 'raga'], since: 2017 }, // prettier-ignore
+  { id: 'feast', songs: 14, first: 8, words: ['funk', 'nudisco', 'disco', 'house', 'electropop', 'pop'], not: ['techno', 'experimental', 'sad', 'dark'], bpm: [95, 135], beat: 0.5, since: 2017 }, // prettier-ignore
   { id: 'happy', songs: 20, words: ['upbeat', 'happy', 'positive', 'fun'], not: ['sad', 'dark'], bpm: [85, 180], energy: [0.45, 1], beat: 0.4 }, // prettier-ignore
   { id: 'party', songs: 20, words: ['dance', 'house', 'club', 'disco', 'edm', 'party', 'techhouse'], bpm: [98, 150], energy: [0.55, 1], beat: 0.6 }, // prettier-ignore
   { id: 'energetic', songs: 20, words: ['energetic', 'energy', 'workout', 'powerful'], not: CALM, bpm: [95, 185], energy: [0.6, 1], beat: 0.45 }, // prettier-ignore
@@ -81,10 +89,15 @@ export const SHELVES: readonly Shelf[] = [
     not: CLUB,
   },
   { id: 'latin', songs: 14, words: ['latin', 'cumbia', 'reggaeton', 'salsa', 'reggae', 'dancehall', 'afro', 'afrobeat', 'tropical'] }, // prettier-ignore
-  { id: 'indian', songs: 40, first: 10, words: ['indian', 'raga', 'rabindra', 'carnatic', 'dhol', 'sitar', 'tabla', 'punjabi', 'hindi', 'bollywood', 'tamil'], perArtist: 14 }, // prettier-ignore
+  { id: 'indian', songs: 40, first: 10, words: ['indian', 'raga', 'rabindra', 'carnatic', 'dhol', 'sitar', 'tabla', 'punjabi', 'hindi', 'bollywood', 'tamil'], perArtist: 9 }, // prettier-ignore
   { id: 'piano', songs: 12, words: ['piano', 'contemporaryclassical'], not: [...CLUB, 'indian'] },
   { id: 'games', songs: 8, words: ['chiptune', '8bit'] },
 ]
+
+/** Nothing for a shelf that is used all year. */
+const SEASONAL = ['christmas', 'xmas', 'carol', 'halloween']
+/** From here on a recording sounds like today's; older ones come after them. */
+const MODERN = 2016
 
 const REEL_SECONDS = 30
 /** Beyond this a file is an album side. Ragas are long and are used by the half minute. */
@@ -103,7 +116,9 @@ export const wants = (shelf: Shelf, t: LibraryTrack): boolean =>
   t.duration >= REEL_SECONDS * 1e6 &&
   t.duration <= LONGEST * 1e6 &&
   has(t, shelf.words) &&
-  !(shelf.not && has(t, shelf.not))
+  !SEASONAL.some((w) => wordsOf(t).all.has(w)) &&
+  !(shelf.not && has(t, shelf.not)) &&
+  (!shelf.since || Number(t.releasedAt?.slice(0, 4) ?? 0) >= shelf.since)
 
 /** And by how it sounds: tempo (or its half or double), energy, beat. */
 export const holds = (shelf: Shelf, t: LibraryTrack): boolean =>
@@ -122,16 +137,18 @@ const lot = (id: string): number => {
   return ((h >>> 0) % 1000) / 1000
 }
 
-/** The order in which songs are fetched for a shelf: new ones, played ones, then by lot. */
+/** The order in which songs are fetched for a shelf: new ones, modern ones, played ones, by lot. */
 export const line = (shelf: Shelf, songs: readonly SourceTrack[], now: number): SourceTrack[] =>
   songs
     .filter((t) => wants(shelf, t))
     .map((t) => {
       const style = t.genres.some((g) => shelf.words.includes(g)) ? 0.2 : 0
+      const modern = Number(t.releasedAt?.slice(0, 4) ?? 0) >= MODERN ? 0.3 : 0
       return {
         t,
         s:
           0.6 * freshness(t.releasedAt, now) +
+          modern +
           0.3 * (t.popularity ?? 0.3) +
           style +
           0.4 * lot(t.id),

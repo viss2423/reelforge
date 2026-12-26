@@ -158,12 +158,13 @@ export async function suggestMusic(
     fast: true,
     analyze: 0,
   }
-  // Nobody named a song or a mood: the pictures say what goes with them. A template's tempo still
-  // counts, but not the style of whatever hit has that tempo.
+  // Nobody named a song or a mood: the pictures say what goes with them, not today's biggest hit.
+  // The tempo of a template or an idea still counts.
   if (o.wish && !o.song && !o.mood) {
     const { mood: feel = o.vibe.mood, styles, not } = o.wish
+    const tempo = o.musicHint || o.topic ? profile?.bpm : undefined
     return music.suggest(
-      { ...base, mood: feel, styles, not, ...(profile?.bpm ? { targetBpm: profile.bpm } : {}) },
+      { ...base, mood: feel, styles, not, ...(tempo ? { targetBpm: tempo } : {}) },
       signal,
     )
   }
