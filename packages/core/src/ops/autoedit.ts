@@ -1069,6 +1069,7 @@ export function assembleAutoEdit(
       ...(creative.focus ? { focus: creative.focus } : {}),
       captions: captionBand,
       own: (from, to) => areasIn(own, from, to),
+      ...(quick ? { opening: quick.cuts[1] } : {}),
     })
     if (title && lost.has(title.id)) hookText = false
   }

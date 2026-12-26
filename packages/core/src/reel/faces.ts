@@ -110,6 +110,14 @@ const smaller = (style: TextStyle, k: number, apart: boolean): TextStyle => ({
   letterSpacing: style.letterSpacing * k,
 })
 
+/** The words are gone by then. */
+const endAt = (c: TextClip, t: Us, fps: number): void => {
+  if (c.start + c.duration <= t) return
+  c.duration = wholeFrame(t - c.start, fps)
+  for (const k of ['animationIn', 'animationOut'] as const)
+    if (c[k]) c[k].duration = Math.min(c[k].duration, Math.round(c.duration / 3))
+}
+
 /**
  * Where the pictures have come to stand decides where our own words can, and for how long: they
  * lie across no face and no animal, also when the picture under them changes.
@@ -125,6 +133,8 @@ export function wordsOffFaces(
     captions: readonly Rect[]
     /** What the creator has put there. */
     own: (from: Us, to: Us) => readonly Rect[]
+    /** When the opening ends: words that can be read by then go with it. */
+    opening?: Us
   },
 ): ReadonlySet<string> {
   const { run, title, focus, captions } = o
@@ -139,6 +149,11 @@ export function wordsOffFaces(
     set.forEach((c) => done.add(c))
     if (set.some((c) => c.origin?.run !== run || c.behindSubject)) continue
     const still = set.every((c) => !c.transform.y.keyframes.length)
+    const words = set.reduce((n, c) => n + c.text.trim().split(/\s+/).length, 0)
+    const enough = clamp(words * 240_000, WORDS_LEAST, 1_500_000)
+    const { opening } = o
+    if (opening !== undefined && set.every((c) => opening - c.start >= enough))
+      for (const c of set) endAt(c, opening, p.settings.fps)
     const to = Math.max(...set.map((c) => c.start + c.duration))
     const seen = facesSeen(p, assets, from, to, focus)
     const y = (c: TextClip): number => evaluate(c.transform.y, 0)
@@ -191,8 +206,7 @@ export function wordsOffFaces(
         for (let t = SAFE_ZONE.top; t + low - high <= SAFE_ZONE.bottom; t += 16)
           ways.push({ dy: t - high, k })
       }
-    const words = set.reduce((n, c) => n + c.text.trim().split(/\s+/).length, 0)
-    const least = Math.min(to - from, clamp(words * 240_000, WORDS_LEAST, 1_500_000))
+    const least = Math.min(to - from, enough)
     const long = (way: Way): number => Math.min(clear(way) - from, least * 1.6)
     const best = ways.reduce((a, b) => {
       const [x, y] = [long(a), long(b)]
@@ -210,10 +224,8 @@ export function wordsOffFaces(
     if (until - from >= least) {
       // They go with the picture that leaves no room for them.
       for (const c of set) {
-        c.duration = wholeFrame(until - c.start, p.settings.fps)
+        endAt(c, until, p.settings.fps)
         if (c.duration < 200_000) gone.add(c.id)
-        for (const k of ['animationIn', 'animationOut'] as const)
-          if (c[k]) c[k].duration = Math.min(c[k].duration, Math.round(c.duration / 3))
       }
     } else if (!title?.asked || !set.some((c) => c.id === title!.id || c.name === FORM_TEXT))
       for (const c of set) gone.add(c.id)

@@ -353,6 +353,14 @@ const until = (c: MediaClip, at: Us) => {
     : [{ t: 0, pose: poseAt(c, 0) }]
 }
 
+/** The photo on all of the canvas, with a white edge this wide outside of it. */
+const noEdge = (s: Shot, edge: number, zoom: number): Pose => {
+  const least = 1 + (2.2 * edge) / (s.w > s.h * (W / H) ? H : W)
+  const p = filling(s, FULL, least * zoom)
+  const [w, h, m] = [s.w * p.s, s.h * p.s, edge * p.s]
+  return { ...p, x: clamp(p.x, W - w / 2 + m, w / 2 - m), y: clamp(p.y, H - h / 2 + m, h / 2 - m) }
+}
+
 /**
  * A photo that lies on the canvas takes all of it, in the layer it is in: nothing more to draw. One
  * that is not all of its picture there needs a second layer.
@@ -377,7 +385,7 @@ const takeAll = (
   // A clip that is fitted is measured by the size at which all of it shows.
   const unit = c.fit === 'contain' ? Math.min(W / s.w, H / s.h) : 1
   const full = (zoom: number): Pose => {
-    const p = filling(s, FULL, zoom)
+    const p = noEdge(s, (c.border?.width ?? 0) / unit, zoom)
     return { ...p, s: p.s / unit }
   }
   const turn = c.transform.rotation
@@ -848,8 +856,8 @@ const pile = (
       // It goes to its place while the next one lands: there is no half of a canvas without one.
       const at = next.e.start - s.e.start
       setPoses(c, [
-        { t: 0, pose: filling(s, FULL, 1.06) },
-        { t: at, pose: filling(s, FULL) },
+        { t: 0, pose: noEdge(s, c.border.width, 1.06) },
+        { t: at, pose: noEdge(s, c.border.width, 1) },
         {
           t: at + Math.min(140_000, next.clip.duration * 0.7),
           pose: filling(s, r),
