@@ -22,9 +22,8 @@
 import { clone } from '../ops/errors.ts'
 import { LOSS } from '../ops/framing.ts'
 import type { MusicGrid } from '../ops/rhythm.ts'
-import { hashSeed } from '../ops/seed.ts'
 import type { MediaClip, Project, Us } from '../schema.ts'
-import type { ConceptId } from './concept.ts'
+import { CONCEPT_IDS, type ConceptId } from './concept.ts'
 import { clamp, H, layOnTop, poseAt, RUNS, setPoses, W, wholeFrame, type Pose } from './layers.ts'
 import { hueGap, hueOf } from './read.ts'
 import {
@@ -105,7 +104,8 @@ const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean 
       // Two beside each other would be a wall of small ones, and all of them to draw at once.
       return !videos && items.length >= 5 && each >= 0.34 * SEC
     case 'pile':
-      return true
+      // Three upright ones at once leave too much colour, or lie over each other.
+      return each >= DENSE || items.filter((i) => i.aspect < 1.2).length <= items.length * 0.25
     case 'held':
       return items.length - videos >= 5
     case 'split':
@@ -113,7 +113,7 @@ const suits = (form: QuickForm, items: readonly QuickItem[], each: Us): boolean 
       return (
         items.length - videos >= 5 &&
         each >= DENSE &&
-        items.every((i) => i.moving || i.aspect >= 1.2)
+        items.every((i) => i.moving || i.aspect >= 0.97)
       )
   }
 }
@@ -231,9 +231,10 @@ export function planQuick(
   // on colours.
   const more =
     o.idea === 'colours' ? [] : LIGHT.filter((f) => fit.includes(f) && !liked.includes(f))
-  const may = [...liked, ...more.slice(0, Math.max(0, 3 - liked.length))]
+  const some = [...liked, ...more.slice(0, Math.max(0, 3 - liked.length))]
+  const may = some.length ? some : fit.length ? fit : (['pile'] as const)
   // Two takes with one idea still run in different forms.
-  const form = may[(hashSeed(o.idea ?? 'quick') + o.seed) % may.length]!
+  const form = may[((o.idea ? CONCEPT_IDS.indexOf(o.idea) : 0) + o.seed) % may.length]!
   const alone = (i: number): Scene => ({
     at: i,
     n: 1,
@@ -543,6 +544,13 @@ const spotOf = (s: Shot, i: number, dense: boolean): Rect => {
   const own = s.w / s.h
   // A very wide one loses a little at its sides and is higher for it.
   const a = own > 1.53 ? Math.max(1.5, own * (1 - LOSS)) : Math.max(own, W / H)
+  if (dense && a < 0.9) {
+    // Upright ones have room beside each other, corner by corner: none lies on the one before.
+    const w = Math.min(560, 940 * a)
+    const h = w / a
+    const [right, low] = [i % 4 === 1 || i % 4 === 2, i % 4 === 1 || i % 4 === 3]
+    return { x: right ? W - w - 14 : 14, y: low ? H - h - 60 : 60, w, h }
+  }
   // Two narrow ones lie further over each other: larger, or too much around them is bare.
   const share = a < 0.66 ? 0.46 : PRINT
   const w = Math.min(1016, Math.sqrt((dense ? share * 0.84 : share) * W * H * a))
@@ -585,6 +593,28 @@ const goAlong = (c: MediaClip, s: Shot): void => {
 
 const isLast = (st: Stage, s: Shot): boolean => s === st.shots.at(-1)
 
+/** All of a photo, as a print on its own close-up. */
+const allOf = (st: Stage, s: Shot, r: Rect, from: Us, to: Us): void => {
+  const c = st.layer(s, RUNS.print, from, to)
+  c.border = { width: 12, color: '#FBFAF6' }
+  windowOn(c, s, filling(s, r), r)
+  const there = placed(r)
+  setPoses(c, [
+    { t: 0, pose: { ...there, s: there.s * 1.25 } },
+    { t: 120_000, pose: there, easing: 'easeOut' },
+  ])
+  layOnTop(st.p, c)
+}
+
+/** Until when the prints of a run lie there: those that had little time a moment longer, over the
+ * beginning of the video after them. */
+const lieUntil = (st: Stage, last: Shot): Us => {
+  const next = st.shots[last.e.index + 1]
+  if (!next?.moving || next.clip.duration < 0.4 * SEC) return last.e.end
+  const more = Math.min(0.42 * SEC - last.clip.duration, next.clip.duration * 0.45)
+  return more > 40_000 ? wholeFrame(last.e.end + more, st.fps) : last.e.end
+}
+
 /** One photo holds the canvas and the others land on it; those of `stars` take it over. */
 const heldOn = (
   st: Stage,
@@ -618,25 +648,15 @@ const heldOn = (
   let k = 0
   if (opens && lostBy(first) > LOSS) {
     // All of it lands on its own close-up, the first of the prints.
-    const r = spotOf(first, k++, dense)
     const from = beatFrom(st, first.e.start + Math.min(0.2 * SEC, first.clip.duration * 0.4))
-    const to = shots[up]?.e.start ?? end
-    const c = st.layer(first, RUNS.print, from, to)
-    c.border = { width: 12, color: '#FBFAF6' }
-    windowOn(c, first, filling(first, r), r)
-    const there = placed(r)
-    setPoses(c, [
-      { t: 0, pose: { ...there, s: there.s * 1.25 } },
-      { t: 120_000, pose: there, easing: 'easeOut' },
-    ])
-    layOnTop(st.p, c)
+    allOf(st, first, spotOf(first, k++, dense), from, shots[up]?.e.start ?? end)
   }
   shots.forEach((s, i) => {
     if (!i && !filmed) return
     const star = taken.get(s)
     const r = spotOf(s, k++, dense)
     const next = [...taken].find(([x]) => x.e.start > s.e.start)?.[1]
-    const over = shots[i + up]?.e.start ?? end
+    const over = shots[i + up]?.e.start ?? lieUntil(st, shots.at(-1)!)
     const gone = next === undefined ? over : Math.min(over, next + 280_000)
     const c = layerFrom(st, s, RUNS.print, star === undefined ? wholeFrame(gone, st.fps) : end)
     c.border = { width: 12, color: '#FBFAF6' }
@@ -812,7 +832,7 @@ const pile = (
     const after = shots[i + up]
     const to = after
       ? wholeFrame(after.e.start + Math.min(180_000, after.clip.duration * 0.7), st.fps)
-      : end
+      : lieUntil(st, shots.at(-1)!)
     const c = layerFrom(st, s, RUNS.print, to)
     c.border = { width: 14, color: '#FBFAF6' }
     const next = shots[i + 1]
@@ -847,7 +867,9 @@ const pile = (
     s.clip.motionOrigin = clone(st.run.origin)
     laid.push(c)
     if (isLast(st, s)) {
-      sweepAway(st, s, laid, r, grounds.get(s)!)
+      const go = sweepAway(st, s, laid, r, grounds.get(s)!)
+      // The film they lie on goes with them.
+      if (film) film.duration = Math.min(film.duration, go - film.start)
       return
     }
     // Now and then one of them takes the canvas, and the next ones land on it. So does one the
@@ -864,14 +886,9 @@ const pile = (
   })
 }
 
-/** On the beat every print leaves the canvas, and behind them is the last one, as large as it. */
-const sweepAway = (
-  st: Stage,
-  s: Shot,
-  laid: readonly MediaClip[],
-  r: Rect,
-  ground: string,
-): void => {
+/** On the beat every print leaves the canvas, and behind them is the last one, as large as it.
+ * Returns when. */
+const sweepAway = (st: Stage, s: Shot, laid: readonly MediaClip[], r: Rect, ground: string): Us => {
   const { start, end } = s.e
   const long = end - start
   const go = Math.min(
@@ -916,6 +933,7 @@ const sweepAway = (
     { t: at, pose: filling(s, FULL, 1.12), easing: 'hold' },
     { t: c.duration, pose: filling(s, FULL), easing: 'easeOut' },
   ])
+  return go
 }
 
 /** A photo that opens the reel by itself, before a video. */
@@ -924,8 +942,22 @@ const alone = (st: Stage, s: Shot): void => {
   const c = s.clip
   c.motionOrigin = clone(st.run.origin)
   if (lostBy(s) > LOSS) {
+    if (isShort(s) && c.duration >= 1.3 * SEC) {
+      showAlone(st.p, s, 'open', st.run, s.e.index)
+      return
+    }
     if (isShort(s)) {
-      showAlone(st.p, s, c.duration >= 1.3 * SEC ? 'open' : 'beside', st.run, s.e.index)
+      // Close, and on the beat all of it.
+      const r = spotOf(s, 0, false)
+      const from = beatFrom(st, s.e.start + c.duration * 0.35)
+      goAlong(c, s)
+      allOf(
+        st,
+        s,
+        { ...r, x: (W - r.w) / 2, y: (H - r.h) / 2 },
+        Math.min(from, s.e.start + c.duration * 0.5),
+        s.e.end,
+      )
       return
     }
     c.backdrop = darkOf(s)
@@ -954,7 +986,11 @@ export function layQuick(st: Stage, plan: QuickPlan): void {
     Array.from({ length: scene.n }, (_, i) => ({
       s: st.shots[scene.at + i]!,
       group: Math.max(0, k - 1),
-      star: scene.at > 0 && i === scene.n - 1,
+      star:
+        scene.at > 0 &&
+        i === scene.n - 1 &&
+        // Two halves are left to slide apart from the last one of the reel.
+        !(form === 'split' && k === scenes.length - 2 && scene.n > 1),
     })),
   )
   const photos = all.filter((x) => !x.s.moving)

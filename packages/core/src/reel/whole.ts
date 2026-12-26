@@ -107,7 +107,7 @@ export function rowsOf(
 
 /* ------------------------------------------------------------------ one photo by itself */
 
-type View = 'rest' | 'open' | 'near' | 'travel' | 'beside'
+type View = 'rest' | 'open' | 'near' | 'full' | 'travel' | 'beside'
 
 /** The part of the canvas filled with the photo's subject; `zoom` times closer than needed. */
 const closeOn = (s: Shot, zoom: number): Pose => filling(s, { x: 0, y: 0, w: W, h: H }, zoom)
@@ -282,6 +282,14 @@ const viewOf = (
         beside: [],
       }
     }
+    case 'full':
+      return {
+        keys: [
+          { t: from, pose: closeOn(s, 1) },
+          { t: to, pose: closeOn(s, 1.06) },
+        ],
+        beside: [],
+      }
     case 'near':
       return {
         keys: [
@@ -524,7 +532,18 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
     const own = free(s)
     const bare = own.to - own.from >= long - 1000
     // Filling costs next to nothing: only a long look needs more than its slow move.
-    if (fills && own.to - own.from <= VIEW_MOST * 1.25) continue
+    if (fills && own.to - own.from <= VIEW_MOST * 1.25) {
+      // It came in close to hold its subject where the last one had it: then it opens.
+      if (bare && !s.e.overlap && !inLayers(s) && wholeFor(s.clip, a, 0, long) < enough(s)) {
+        const opens = Math.min(0.45 * SEC, long * 0.3)
+        setPoses(s.clip, [
+          { t: 0, pose: poseAt(s.clip, 0) },
+          { t: opens, pose: filling(s, FULL), easing: 'easeOut' },
+          { t: long, pose: filling(s, FULL, 1.03) },
+        ])
+      }
+      continue
+    }
     // Seen whole in what lies over it; where the shot itself is whole, only the rows are missing.
     // With much time left it goes on, though: nothing would happen until the next.
     if (
@@ -583,7 +602,7 @@ export function showWhole(p: Project, shots: readonly Shot[], run: WholeRun): vo
       const views: View[] = between
         ? ['open', 'beside', 'near']
         : blends && isShort(s)
-          ? ['near']
+          ? [canTravel(s, long) ? 'travel' : 'full']
           : viewsOf(s, long, first)
       const { keys, beside } = show(s, views, 0, long, beatsIn(s), turn)
       setPoses(s.clip, keysOf(keys, fps))

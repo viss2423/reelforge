@@ -61,6 +61,10 @@ const photos = (n: number): Asset[] =>
     })
   })
 
+/** The same of things: words may lie on them. */
+const things = (n: number): Asset[] =>
+  photos(n).map((a) => ({ ...a, read: { ...a.read!, subjects: ['cake'] } }))
+
 const make = (
   id: ConceptId,
   n = 9,
@@ -135,7 +139,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
   )
 
   it('runs through the whole reel when many pictures pass in a few seconds', () => {
-    const { p, assets, images } = make(id, 15, 5, { title: 'and then cake' })
+    const { p, assets, images } = make(id, 15, 5, { title: 'and then cake', images: things(15) })
     const shots = mainTrackLayout(p)
     expect(validateProject(p, assets)).toEqual([])
     expect(projectDuration(p)).toBe(5 * SEC)
@@ -199,7 +203,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
   })
 
   it('sets the title once, inside the frame', () => {
-    const { p } = make(id, 9, 15, { title: 'and then cake' })
+    const { p } = make(id, 9, 15, { title: 'and then cake', images: things(9) })
     const said = texts(p)
       .filter((c) => c.start < SEC * 2)
       .toSorted((a, b) => a.start - b.start || a.transform.y.value - b.transform.y.value)
@@ -320,10 +324,10 @@ describe('What a form takes from the pictures', () => {
   })
 
   it('a date stays in one piece in pulse', () => {
-    const { p } = make('pulse', 9, 15, { title: '14 – 15 October' })
+    const { p } = make('pulse', 9, 15, { title: '14 – 15 October', images: things(9) })
     const said = texts(p).filter((c) => c.start < SEC)
     expect(said.map((c) => c.text)).toEqual(['14 – 15 October'])
-    const three = texts(make('pulse', 9, 15, { title: 'and then cake' }).p)
+    const three = texts(make('pulse', 9, 15, { title: 'and then cake', images: things(9) }).p)
     expect(three.filter((c) => c.start < SEC)).toHaveLength(3)
   })
 

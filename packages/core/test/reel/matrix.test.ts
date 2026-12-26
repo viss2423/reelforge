@@ -128,6 +128,24 @@ describe('A reel of many photos', () => {
 })
 
 describe('A photo that is up for long', () => {
+  it('is looked at anew every few seconds, on a canvas that is full also beside a dissolve', () => {
+    const [still, bare]: string[][] = [[], []]
+    for (const style of ['natural', 'cinematic'])
+      for (const idea of ['chapters', 'daylight', 'match'])
+        for (const [items, seconds] of [
+          [3, 30],
+          [8, 30],
+        ] as const) {
+          const cell = { seconds, items, kind: 'landscape' as const, song: slow!, seed: 1 }
+          const { project, assets } = makeReel(core, pool, { ...cell, style, idea })
+          const m = measureReel(project, assets)
+          const name = `${items} in ${seconds} s, ${style} ${idea}`
+          if (m.idle > 4 * SEC) still!.push(`${name}: ${m.idle / SEC} s`)
+          if (m.empty > 150_000) bare!.push(`${name}: ${m.emptiest}`)
+        }
+    expect({ still, bare }).toEqual({ still: [], bare: [] })
+  })
+
   it('never stands frozen: each look at it has moved all its way before the cut to the next', () => {
     const waits: number[] = []
     for (const [items, seconds] of [
