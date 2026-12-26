@@ -158,7 +158,37 @@ const shared = (a: Box, b: Box): number =>
   Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) *
   Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))
 
-export const collage = (st: Stage, seed = 0, held?: number): void => {
+const boxOf = (a: Asset, s: Pick<Spot, 'x' | 'y' | 'w'>): Box => ({
+  x0: s.x - s.w / 2,
+  x1: s.x + s.w / 2,
+  y0: s.y - tall(a, s.w) / 2,
+  y1: s.y + tall(a, s.w) / 2,
+})
+/** The part of a photo its print shows (the server's `printCrop`). */
+const printed = (a: Asset): { x: number; y: number; w: number; h: number } => {
+  const [w, h] = [
+    Math.min(1, (1.25 * a.height!) / a.width!),
+    Math.min(1, (1.3 * a.width!) / a.height!),
+  ]
+  const from = (part: number, f: number): number => clamp(f - part / 2, 0, 1 - part)
+  return { x: from(w, a.subject?.fx ?? 0.5), y: from(h, a.subject?.fy ?? 0.45), w, h }
+}
+/** The face in the box of a body: about as large as the body is wide, where it was found. */
+const faceIn = (b: Box, x: number, y: number): Box => {
+  const half = 0.35 * Math.min(b.x1 - b.x0, b.y1 - b.y0)
+  const [cx, cy] = [clamp(x, b.x0 + half, b.x1 - half), clamp(y, b.y0 + half, b.y1 - half)]
+  return { x0: cx - half, x1: cx + half, y0: cy - half, y1: cy + half }
+}
+/** Every order of a few things. */
+const orders = <T>(all: readonly T[]): T[][] =>
+  all.length < 2
+    ? [[...all]]
+    : all.flatMap((x, i) => orders(all.filter((_, k) => k !== i)).map((o) => [x, ...o]))
+
+/** A group is at least these, and the one of the shot. */
+const GROUP = 3
+
+export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const { shots } = st
   const { assets } = st.run
   const papers = papersOf(assets)
@@ -227,8 +257,11 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
   const before = (s: Shot): Shot[] => photos.filter((x) => x.e.index < s.e.index).toReversed()
 
   const crowd = held === undefined ? undefined : shots[held + 1]
+  /** While the title is up nobody looks over the top, where it is. */
+  const titled = st.title ? titleEnd(st) : 0
   let page = seed % 3
   let turn = 0
+  let brief = 0
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
   for (const s of shots) {
@@ -252,9 +285,23 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
       since = -1e9
       continue
     }
-    if (s === crowd && mine?.torn) {
-      layers.push(...gathered(s, mine))
+    const group = s === crowd && mine?.cut ? familiar(s) : []
+    if (group.length >= GROUP) {
+      layers.push(...gathered(s, mine!.cut!, group))
       since = -1e9
+    } else if (long < BRIEF && s !== shots[0] && s !== last && mine?.torn) {
+      // Gone in a moment: one large picture, on paper and on all of the canvas in turn.
+      const b = s.subject
+      if (brief++ % 2 && s.h > s.w && (!b || b.w * s.w <= W * 1.05)) {
+        wholeCanvas(s, 0)
+        st.touched.add(s.clip.id)
+        continue
+      }
+      const w = within(mine.torn, 1060, 1500)
+      layers.push(
+        ground(s, sheet),
+        lay(s, mine.torn, s, { x: W / 2, y: 960, w, turn: 2 * side }, 'above'),
+      )
     } else if (s === last && held !== undefined && mine?.torn) {
       // Laid down once more, and on the beat it has the canvas.
       const go = st.frame(
@@ -336,7 +383,7 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
         const y = 1000
         // Others look over its upper edge, with their faces above it.
         old
-          .filter(known)
+          .filter((x) => start >= titled && known(x))
           .slice(0, 2)
           .forEach((x, i) => {
             const c = own(x)!.cut!
@@ -414,56 +461,130 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
     )
   }
 
+  function near(s: Shot): number {
+    const b = assets[s.clip.assetId]?.subject
+    return b ? Number(b.source === 'face') + b.h : 0
+  }
+
+  /** Whom one has seen by then and knows again: a face, or a thing that is there as a whole. */
+  function familiar(s: Shot): Shot[] {
+    return (
+      before(s)
+        .filter((x) => {
+          const b = own(x)?.cut?.paper?.box
+          if (!b) return false
+          const inside = b.x > 0.01 && b.y > 0.01 && b.x + b.w < 0.99 && b.y + b.h < 0.99
+          return known(x) || inside
+        })
+        // Who is near and looks at us before the others.
+        .toSorted((x, y) => near(y) - near(x))
+    )
+  }
+
   /** On a paper of the strongest colour: whom one has seen, all at once, and this one before them. */
-  function gathered(s: Shot, p: PaperPieces): MediaClip[] {
+  function gathered(s: Shot, cut: Asset, all: Shot[]): MediaClip[] {
+    // The arrangement of this take, unless another one shows more of them.
+    const ways = [0, 2, 1].map((k) => arranged(cut, all, (take + k) % 3))
+    const most = Math.max(...ways.map((x) => x.pieces.length))
+    const { mine, way, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
     const { start, end } = s.e
-    const long = end - start
-    const all = before(s)
-      .filter((x) => own(x)?.cut)
-      .slice(0, 5)
-    // The large one covers the inner side of the lower two: their faces are on the outer one.
-    const face = (x: Shot): number => {
-      const b = own(x)!.cut!.paper?.box
-      return b ? ((assets[x.clip.assetId]?.subject?.fx ?? b.x + b.w / 2) - b.x) / b.w : 0.5
-    }
-    if (all.length > 3 && face(all[2]!) > face(all[3]!)) all.splice(2, 2, all[3]!, all[2]!)
-    const every = st.frame(clamp((long * 0.34) / (all.length + 1), 34_000, 100_000))
-    // Round the middle, upper ones first, so that the lower ones stand before them.
-    const places = [
-      { x: 250, y: 420 },
-      { x: 800, y: 380 },
-      { x: 190, y: 1010 },
-      { x: 890, y: 980 },
-      { x: 540, y: 270 },
-    ]
-    const others = all.map((x, i) => {
-      const a = own(x)!.cut!
-      const at = places[i]!
-      const w = within(a, 560, 620)
-      return lay(
-        x,
-        a,
-        s,
-        { ...at, w, turn: (at.x < W / 2 ? -1 : 1) * (4 + rng.next() * 6) },
-        'above',
-        st.frame(start + every * i),
-      )
-    })
-    const a = p.cut ?? p.torn!
-    const w = within(a, p.cut ? 1040 : 820, p.cut ? 1080 : 1060)
-    const y = Math.max(1320, 1860 - tall(a, w) / 2)
+    const every = st.frame(clamp(((end - start) * 0.34) / (pieces.length + 1), 34_000, 100_000))
     return [
       ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!),
-      ...others,
-      lay(
-        s,
-        a,
-        s,
-        { x: W / 2, y, w, turn: 2 * side },
-        'below',
-        st.frame(start + every * all.length),
+      ...pieces.map(({ x, at }, i) =>
+        lay(
+          x,
+          own(x)!.cut!,
+          s,
+          { ...at, turn: (at.x < W / 2 ? -1 : 1) * (4 + rng.next() * 6) },
+          'above',
+          st.frame(start + every * i),
+        ),
       ),
+      lay(s, cut, s, mine, way === 2 ? 'above' : 'below', st.frame(start + every * pieces.length)),
     ]
+  }
+
+  /** One way to lay a group so that as many as possible can be seen with their faces. */
+  function arranged(cut: Asset, all: readonly Shot[], way: number) {
+    // Round the one of this shot, those further back first.
+    const places = [
+      [
+        { x: 250, y: 420 },
+        { x: 800, y: 380 },
+        { x: 190, y: 1010 },
+        { x: 890, y: 980 },
+        { x: 540, y: 270 },
+      ],
+      [
+        { x: 240, y: 330 },
+        { x: 830, y: 390 },
+        { x: 220, y: 1600 },
+        { x: 860, y: 1560 },
+      ],
+      [
+        { x: 270, y: 1500 },
+        { x: 800, y: 1290 },
+        { x: 850, y: 1660 },
+        { x: 210, y: 1180 },
+      ],
+    ][way]!.map((q) => ({ ...q, x: side > 0 ? q.x : W - q.x }))
+    const w = within(cut, way === 1 ? 900 : 1040, way === 1 ? 900 : 1080)
+    const high = tall(cut, w)
+    const mine: Spot = {
+      x: W / 2,
+      y:
+        way === 0
+          ? Math.max(1320, 1860 - high / 2)
+          : way === 1
+            ? 970
+            : Math.max(620, high / 2 + 90),
+      w,
+      turn: 2 * side,
+    }
+    const front = boxOf(cut, mine)
+    const size = (x: Shot): number => within(own(x)!.cut!, 560, 620)
+    /** How much of a face there the ones before it cover. */
+    const hidden = (order: readonly Shot[]): number[] =>
+      order.map((x, i) => {
+        const a = own(x)!.cut!
+        const face = faceOn(a, { ...places[i]!, w: size(x) })
+        if (!face) return 0
+        const over = order
+          .slice(i + 1)
+          .map((o, k) => boxOf(own(o)!.cut!, { ...places[i + 1 + k]!, w: size(o) }))
+        const area = (face.x1 - face.x0) * (face.y1 - face.y0)
+        const off = area - shared(face, { x0: 0, y0: 0, x1: W, y1: H })
+        return ([front, ...over].reduce((n, b) => n + shared(face, b), 0) + off) / area
+      })
+    let best = all.slice(0, places.length)
+    let least = Infinity
+    const cost = (order: readonly Shot[]): number => hidden(order).reduce((n, v) => n + v * v, 0)
+    for (const order of orders(best)) {
+      const c = cost(order)
+      if (c < least - 1e-6) [best, least] = [order, c]
+    }
+    const seen = hidden(best).map((v) => v < 0.4)
+    const pieces = best.flatMap((x, i) =>
+      seen[i] ? [{ x, at: { ...places[i]!, w: size(x) } }] : [],
+    )
+    return { mine, way, pieces }
+  }
+
+  /** Where the face of whoever a piece shows is on the canvas, as far as one can tell. */
+  function faceOn(a: Asset, at: Pick<Spot, 'x' | 'y' | 'w'>): Box | undefined {
+    const of = assets[a.paper?.of ?? '']
+    const b = of?.subject
+    if (!b || !of.width || !of.height) return undefined
+    const part = a.paper?.box ?? printed(of)
+    const [w, h] = [at.w, tall(a, at.w)]
+    const px = (x: number): number => at.x - w / 2 + ((x - part.x) / part.w) * w
+    const py = (y: number): number => at.y - h / 2 + ((y - part.y) / part.h) * h
+    return faceIn(
+      { x0: px(b.x), y0: py(b.y), x1: px(b.x + b.w), y1: py(b.y + b.h) },
+      px(b.fx),
+      py(b.fy),
+    )
   }
 
   /** Over the photo itself: its subject in the same place, a little larger, cut out. */
@@ -525,26 +646,28 @@ export const collage = (st: Stage, seed = 0, held?: number): void => {
   }
 
   if (!st.touched.size) return
-  /** Heads on the canvas while the title is up: of the pieces laid, else of the shot. */
+  /** Who is on the canvas while the title is up, and how much it matters: a face above all. */
   const heads = (to: Us): { box: Box; long: number }[] =>
     shots
       .filter((s) => s.e.start < to)
       .flatMap((s) => {
         const long = Math.min(s.e.end, to) - s.e.start
-        const top = st.p.tracks
+        const pieces = st.p.tracks
           .flatMap((t) => (t.kind === 'overlay' ? t.clips : []))
           .flatMap((c) => {
             const a = 'assetId' in c && c.assetId ? assets[c.assetId] : undefined
-            if (c.type !== 'image' || a?.paper?.as !== 'cut') return []
+            if (c.type !== 'image' || !a?.paper?.of) return []
             if (c.start < s.e.start || c.start >= s.e.end) return []
             const pose = poseAt(c, c.duration)
-            const w = wide(a) * pose.s
-            const h = tall(a, w)
-            const y0 = pose.y - h / 2
-            return [{ x0: pose.x - w / 2, x1: pose.x + w / 2, y0, y1: y0 + h }]
+            const at = { x: pose.x, y: pose.y, w: wide(a) * pose.s }
+            const face = faceOn(a, at)
+            return [
+              ...(face ? [{ box: face, long: 6 * long }] : []),
+              ...(a.paper.as === 'cut' ? [{ box: boxOf(a, at), long }] : []),
+            ]
           })
-        const own = head(s)
-        return (top.length ? top : own ? [own] : []).map((box) => ({ box, long }))
+        const alone = head(s)
+        return pieces.length ? pieces : alone ? [{ box: alone, long: 6 * long }] : []
       })
   labels(st, heads)
 }
@@ -567,12 +690,30 @@ const spread = (n: number, rng: Rng): Spot[] => {
   return rng.shuffle(cells)
 }
 
+/** The title is up until the cut after one has read it. */
+const titleEnd = (st: Stage): Us => {
+  const end = st.shots.at(-1)!.e.end
+  const least = Math.max(1_300_000, st.reading)
+  return st.frame(
+    Math.min(
+      st.shots.find((s) => s.e.start >= least)?.e.start ?? end,
+      Math.max(least, Math.round(end * 0.5)),
+    ),
+  )
+}
+
 /** The title on strips of paper, one line each, laid down one after the other. */
 const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): void => {
   if (!st.title) return
   st.takeTitle()
   const words = st.title.trim().split(/\s+/)
-  const n = st.asked ? 1 : words.length <= 1 ? 1 : words.length <= 4 ? 2 : 3
+  const n = st.asked
+    ? 1
+    : words.length <= 1 || st.title.length <= 14
+      ? 1
+      : words.length <= 4
+        ? 2
+        : 3
   const lines: string[] = []
   // Lines about as long as each other.
   const each = st.title.length / n
@@ -583,26 +724,25 @@ const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): voi
       line += ` ${left.shift()!}`
     lines.push(line)
   }
-  const end = st.shots.at(-1)!.e.end
-  const least = Math.max(1_300_000, st.reading)
-  const to = st.frame(
-    Math.min(
-      st.shots.find((s) => s.e.start >= least)?.e.start ?? end,
-      Math.max(least, Math.round(end * 0.5)),
-    ),
-  )
-  const size = clamp(Math.floor(1500 / Math.max(...lines.map((l) => l.length))), 64, 124)
+  const to = titleEnd(st)
+  const longest = Math.max(...lines.map((l) => l.length))
+  const size = clamp(Math.min(Math.floor(1450 / longest), Math.floor(190 / lines.length)), 60, 116)
   const high = size * 1.62
   const all = high * lines.length
+  const reach = Math.min(500, longest * size * 0.33 + 90)
   const over = heads(to)
+  // Where it lies on nobody's face and on as little of them as there is a place for: from below
+  // the phone's own bar to above what the apps write at the bottom.
   const cost = (y: number): number =>
     over.reduce(
       (n, { box, long }) =>
-        n + long * shared(box, { x0: 100, x1: 980, y0: y - all / 2, y1: y + all / 2 }),
+        n +
+        long *
+          shared(box, { x0: W / 2 - reach, x1: W / 2 + reach, y0: y - all / 2, y1: y + all / 2 }),
       0,
     )
-  // Below what the phone's own bar covers.
-  const middle = [1420, 130 + all / 2, 380, 1240, 560].toSorted((a, b) => cost(a) - cost(b))[0]!
+  let middle = 120 + all / 2
+  for (let y = middle; y <= 1600 - all / 2; y += 40) if (cost(y) < cost(middle) * 0.98) middle = y
   const top = middle - all / 2
   lines.forEach((text, i) => {
     const dark = i % 2 === 1

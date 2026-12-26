@@ -224,24 +224,30 @@ describe('A reel made by hand', () => {
 })
 
 /** As the idea itself is made: 15 photos in 10 s, a cut-out of each. */
-const whole = (over: (i: number) => Partial<Asset> = () => ({}), n = 15) => {
+const whole = (
+  over: (i: number) => Partial<Asset> = () => ({}),
+  {
+    n = 15,
+    take = 0,
+    cut = () => true,
+  }: { n?: number; take?: number; cut?: (i: number) => boolean } = {},
+) => {
   const images = Array.from({ length: n }, (_, i) => photo(i, over(i)))
-  const assets = Object.fromEntries(
-    [...images, ...paperOf(images, () => true)].map((a) => [a.id, a]),
-  )
+  const assets = Object.fromEntries([...images, ...paperOf(images, cut)].map((a) => [a.id, a]))
   const moments = images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC }))
   const parts = reelOfParts(moments, assets)!
   const concept = makeConcepts(parts.reel, {
     target: 10 * SEC,
     style: 'aesthetic',
-    paper: { torn: n, cut: n },
+    seed: 1,
+    paper: { torn: n, cut: images.filter((_, i) => cut(i)).length },
   }).find((c) => c.id === 'collage')!
   const beats = Array.from({ length: 200 }, (_, i) => i * 0.5 * SEC)
   const plan = applyConcept(
     {
       moments: parts.moments,
       music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
-      creative: { style: 'aesthetic', seed: 1, target: 10 * SEC, ending: false },
+      creative: { style: 'aesthetic', seed: 1 + take, target: 10 * SEC, ending: false },
     },
     concept,
     parts.reel,
@@ -320,6 +326,49 @@ describe('What it shows first and last', () => {
     const { shots } = whole(looks)
     const ends = [shots[0]!, shots.at(-1)!].map((e) => (e.clip as MediaClip).assetId)
     expect(ends.toSorted()).toEqual(['p6', 'p9'])
+  })
+
+  it('is another pair in every other take, and the group lies another way', () => {
+    const takes = [0, 1, 2, 3, 5, 10].map((take) => {
+      const { p, shots, concept } = whole(looks, { take })
+      const ids = shots.map((e) => (e.clip as MediaClip).assetId)
+      expect(ids.toSorted()).toEqual(Array.from({ length: 15 }, (_, i) => `p${i}`).toSorted())
+      const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
+      const places = layers(p)
+        .filter((c) => c.start >= crowd.start - 1000 && c.start < crowd.end - 1000)
+        .map((c) => Math.round(c.transform.y.value / 60))
+      return {
+        ends: `${ids[0]} ${ids.at(-1)}`,
+        middle: ids.slice(1, -1).join(),
+        places: places.join(),
+      }
+    })
+    for (const k of ['ends', 'middle'] as const)
+      expect(new Set(takes.map((x) => x[k])).size).toBe(takes.length)
+    expect(new Set(takes.slice(0, 3).map((x) => x.places)).size).toBe(3)
+  })
+
+  it('has no group where there are too few good cut-outs', () => {
+    const { p, assets, concept, shots } = whole(looks, { cut: (i) => i < 2 })
+    const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
+    const cuts = layers(p).filter(
+      (c) =>
+        c.start >= crowd.start - 1000 &&
+        c.start < crowd.end - 1000 &&
+        assets[c.assetId]?.paper?.as === 'cut',
+    )
+    expect(cuts.length).toBeLessThan(3)
+  })
+
+  it('is one large picture where a page is gone in a moment', () => {
+    const { p, assets, shots } = whole(looks, { n: 24 })
+    const short = shots.slice(1, -1).filter((e) => e.end - e.start < 0.4 * SEC)
+    expect(short.length).toBeGreaterThan(3)
+    for (const e of short) {
+      const over = layers(p).filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)
+      const pieces = over.filter((c) => assets[c.assetId]?.paper?.of)
+      expect(pieces.length).toBeLessThan(2)
+    }
   })
 
   it('has a photo once that is there twice under two names', () => {

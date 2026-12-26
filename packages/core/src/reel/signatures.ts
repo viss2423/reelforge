@@ -75,6 +75,8 @@ export interface Signature {
   turns: readonly number[]
   /** Another one gives another version of it. */
   seed?: number
+  /** How many times this reel has been asked for again. */
+  take?: number
   /** Words may be added that say what is seen (they are English). */
   words?: boolean
   /** The pictures go by quickly: the form runs through all of them. */
@@ -1439,7 +1441,7 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   const all = mainTrackLayout(p)
   if (st.shots.length !== all.length || all.length < 4) return new Set()
   // Made of its own pictures, it runs through the whole reel at any pace.
-  if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0])
+  if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0], sign.take)
   // Without room for it at the opening there is none later either: it would come from nowhere.
   else if (!sign.fast && st.room(st.shots[0]!, 700_000))
     FORMS[sign.id](

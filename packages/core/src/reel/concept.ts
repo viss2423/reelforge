@@ -66,6 +66,8 @@ export interface Concept {
   shots: readonly ConceptShot[]
   /** The mood it is cut to. */
   mood?: PictureMood
+  /** What it was made with: a reel with another seed is another take of it. */
+  seed?: number
 }
 
 const SEC = 1_000_000
@@ -707,6 +709,50 @@ const strongEnds = (
   return out
 }
 
+/** Among this many of the best another take looks for how it begins and ends. */
+const TAKES = 5
+
+/**
+ * The same idea once more, as another reel: it begins and ends on others of the best pictures, holds
+ * another one, and starts somewhere else in between. The first take is the best one and stays.
+ */
+const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
+  const n = given.shots.length
+  if (!take || given.id !== 'collage' || n < 6) return given
+  const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const worth = (id: string): number => {
+    const p = read.get(id)
+    return p && !p.moving ? stopping(p.read, p.presence) + 0.35 * (p.presence?.fits ?? 0.5) : -1
+  }
+  const ids = given.shots.map((s) => s.assetId)
+  const [first, last] = [ids[0]!, ids[n - 1]!]
+  // As the first take has them, then the best of the others.
+  const best = [first, last, ...ids.slice(1, -1).toSorted((a, b) => worth(b) - worth(a))].slice(
+    0,
+    Math.min(TAKES, n - 1),
+  )
+  if (best.some((id) => read.get(id)?.moving)) return given
+  const m = best.length
+  // Whether one asks for it at once or comes back to it after other ideas, it is another pair.
+  const a = (take + Math.floor(take / m)) % m
+  const b = (a + 1 + ((take + Math.floor(take / 3)) % (m - 1))) % m
+  const held = given.shots.findIndex((s) => s.part === 'peak')
+  const rest = best.filter((_, i) => i !== a && i !== b)
+  const peak = held > 0 ? rest[take % rest.length]! : undefined
+  const taken = new Set([best[a]!, best[b]!, ...(peak ? [peak] : [])])
+  const others = ids.filter((id) => !taken.has(id))
+  const turn = Math.round((others.length * ((take * 5) % 13)) / 13)
+  const line = [...others.slice(turn), ...others.slice(0, turn)]
+  return {
+    ...given,
+    shots: given.shots.map((s, i) => ({
+      ...s,
+      assetId:
+        i === 0 ? best[a]! : i === n - 1 ? best[b]! : i === held && peak ? peak : line.shift()!,
+    })),
+  }
+}
+
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
@@ -733,7 +779,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     )
     return [
       {
-        concept: { id, fit, shots, ...(mood ? { mood } : {}) },
+        concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
         asked,
         score: fit - USUAL[id] + asked + suits + chance - (asked ? 0 : again(id)),
       },
@@ -1044,11 +1090,13 @@ const HARD: ReadonlySet<EditStyleId> = new Set(['energetic', 'hype', 'beatdrop',
  */
 export function applyConcept(
   plan: AutoEditPlan,
-  given: Concept,
+  first: Concept,
   reel: ReelRead,
   assets: Readonly<Record<string, Asset>>,
 ): AutoEditPlan | undefined {
   const creative = plan.creative
+  const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
+  const given = anotherTake(first, reel, take)
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
@@ -1137,7 +1185,13 @@ export function applyConcept(
     creative: {
       ...rest,
       techniques: TOLD_WITH[concept.id],
-      signature: { id: concept.id, turns, seed: creative.seed, ...(formed ? {} : { fast: true }) },
+      signature: {
+        id: concept.id,
+        turns,
+        seed: creative.seed,
+        take,
+        ...(formed ? {} : { fast: true }),
+      },
       template: {
         slots: concept.shots.map((s, i, all) => ({
           duration: Math.round(each * s.weight),
