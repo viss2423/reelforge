@@ -13,7 +13,7 @@ import { edit } from '../model/commands.ts'
 import { isAudioClip } from '../model/draft.ts'
 import { replaceMedia } from '../model/edits.ts'
 import { uploadAndWait } from '../upload.ts'
-import { Gallery, Hint, Section, Tile } from '../ui.tsx'
+import { Hint, LongGallery, Section, Tile } from '../ui.tsx'
 
 export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
   const assets = useAssetsMap()
@@ -59,8 +59,8 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
       {candidates.length === 0 ? (
         <Hint>Upload another {audio ? 'audio file' : 'video or photo'} to swap it in.</Hint>
       ) : (
-        <Gallery label="Library">
-          {candidates.map((a) => (
+        <LongGallery label="Library" items={candidates}>
+          {(a) => (
             <Tile
               key={a.id}
               label={a.name}
@@ -85,8 +85,8 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
                 </span>
               )}
             </Tile>
-          ))}
-        </Gallery>
+          )}
+        </LongGallery>
       )}
     </Section>
   )

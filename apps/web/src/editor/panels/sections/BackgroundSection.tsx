@@ -27,7 +27,7 @@ import { matteJobs, useMatteJob, type MatteModel } from '../model/matteJobs.ts'
 import {
   Advanced,
   ChoiceTiles,
-  Gallery,
+  LongGallery,
   Hint,
   Section,
   SwatchPicker,
@@ -116,8 +116,8 @@ function ImagePicker({ clip, value }: { clip: MediaClip; value: string | undefin
   if (images.length === 0)
     return <Hint>Upload a photo to your media to use it as the background.</Hint>
   return (
-    <Gallery label="Background image">
-      {images.map((a) => (
+    <LongGallery label="Background image" items={images}>
+      {(a) => (
         <Tile
           key={a.id}
           label={a.name}
@@ -130,12 +130,14 @@ function ImagePicker({ clip, value }: { clip: MediaClip; value: string | undefin
           <img
             src={api.posterUrl(a.id)}
             alt=""
+            loading="lazy"
+            decoding="async"
             className="size-full object-cover"
             draggable={false}
           />
         </Tile>
-      ))}
-    </Gallery>
+      )}
+    </LongGallery>
   )
 }
 
