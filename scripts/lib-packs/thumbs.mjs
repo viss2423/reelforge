@@ -23,12 +23,13 @@ export const TEXT_THUMB = { w: 360, h: 200 }
 export const thumbPath = (kind, id) => `thumbs/${kind}-${id}.webp`
 
 /** Run ffmpeg, rejecting with its stderr on failure. */
-export function ffmpeg(args, cwd, bin = 'ffmpeg') {
+export function ffmpeg(args, cwd, bin = 'ffmpeg', signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
       cwd,
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
+      ...(signal ? { signal } : {}),
     })
     let stderr = ''
     child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d))
@@ -80,6 +81,7 @@ function textChain(ass, y) {
  *   refManifests?: { dir: string, manifest: any }[],
  *   ffmpegPath?: string,
  *   concurrency?: number,
+ *   signal?: AbortSignal,
  * }} opts
  *   `manifests` are raw pack.json objects whose thumbs are (re)generated; `refManifests`
  *   (default: `manifests`) are searched for the filters/text presets templates reference;
@@ -92,6 +94,7 @@ export async function generateThumbs({
   refManifests = manifests,
   ffmpegPath = 'ffmpeg',
   concurrency = availableParallelism(),
+  signal,
 }) {
   const lookup = [...manifests, ...refManifests]
   const tmp = await mkdtemp(path.join(tmpdir(), 'reelforge-thumbs-'))
@@ -176,13 +179,19 @@ export async function generateThumbs({
       encodes.map(
         ([vf, file]) =>
           () =>
-            ffmpeg(['-i', 'scene.png', '-vf', vf, ...WEBP, ...BITEXACT, file], tmp, ffmpegPath),
+            ffmpeg(
+              ['-i', 'scene.png', '-vf', vf, ...WEBP, ...BITEXACT, file],
+              tmp,
+              ffmpegPath,
+              signal,
+            ),
       ),
       concurrency,
     )
     return encodes.length
   } finally {
-    await rm(tmp, { recursive: true, force: true })
+    // (A process that was just ended may hold its file for a moment.)
+    await rm(tmp, { recursive: true, force: true, maxRetries: 5 })
   }
 }
 

@@ -12,5 +12,6 @@ export declare function generateThumbs(opts: {
   refManifests?: ThumbManifest[]
   ffmpegPath?: string
   concurrency?: number
+  signal?: AbortSignal
 }): Promise<number>
 export declare function listFontFiles(fontsDir: string): Promise<string[]>
