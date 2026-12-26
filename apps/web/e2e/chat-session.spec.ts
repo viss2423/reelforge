@@ -125,7 +125,7 @@ const previewStats = (page: Page) =>
 
 const visiblePhoto = async (canvas: Locator, step: string) => {
   const picture = await grayPng(await canvas.screenshot(), 90, 160)
-  expect(brightFraction(picture, 0.25, 0.75, 60), step).toBeGreaterThan(0.5)
+  expect(brightFraction(picture, 40, 120, 60), step).toBeGreaterThan(0.5)
 }
 
 test('a delayed video keeps the preceding picture visible until decoding resumes', async ({
@@ -383,7 +383,7 @@ test('Auto Edit and repeated edits preserve picture and sound through reload and
   expect(await integratedLoudness(video)).toBeGreaterThan(-50)
   for (const time of [0.2, pictureEnd(edited) / 2e6, pictureEnd(edited) / 1e6 - 0.3]) {
     const frame = await grayFrameAt(video, time, 90, 160)
-    expect(brightFraction(frame, 0.25, 0.75, 60)).toBeGreaterThan(0.5)
+    expect(brightFraction(frame, frame.height / 4, (frame.height * 3) / 4, 60)).toBeGreaterThan(0.5)
   }
 })
 
