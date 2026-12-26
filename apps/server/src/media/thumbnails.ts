@@ -36,7 +36,7 @@ export const MAX_TILES = 200
 export const TILE_WIDTH = 96
 const MAX_COLUMNS = 10
 const MIN_INTERVAL_US = 500_000
-const POSTER_LONG_SIDE = 720
+export const POSTER_LONG_SIDE = 720
 
 /** Chooses tile interval/count/grid so that there are at most MAX_TILES tiles. */
 export const thumbsLayout = (durationUs: number, width: number, height: number): ThumbsIndex => {

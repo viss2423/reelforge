@@ -28,8 +28,10 @@ export const noiseOf = (seed: number): Noise => {
   }
   const soft = (t: number): number => t * t * (3 - 2 * t)
   return (x, y) => {
-    const [x0, y0] = [Math.floor(x), Math.floor(y)]
-    const [u, v] = [soft(x - x0), soft(y - y0)]
+    const x0 = Math.floor(x)
+    const y0 = Math.floor(y)
+    const u = soft(x - x0)
+    const v = soft(y - y0)
     const top = at(x0, y0) * (1 - u) + at(x0 + 1, y0) * u
     return top * (1 - v) + (at(x0, y0 + 1) * (1 - u) + at(x0 + 1, y0 + 1) * u) * v
   }
@@ -164,13 +166,24 @@ const finish = (rgb: Uint8Array, cover: Float32Array, w: number, h: number): Pie
   for (let y = 0, i = 0; y < h; y++)
     for (let x = 0; x < w; x++, i++) {
       const c = cover[i]!
-      const [sx, sy] = [x - DROP.x, y - DROP.y]
-      const s = sx >= 0 && sy >= 0 ? soft[sy * w + sx]! * DROP.dark : 0
+      const to = i * 4
+      const from = i * 3
+      if (c === 1) {
+        data[to] = rgb[from]!
+        data[to + 1] = rgb[from + 1]!
+        data[to + 2] = rgb[from + 2]!
+        data[to + 3] = 255
+        continue
+      }
+      const s = x >= DROP.x && y >= DROP.y ? soft[i - DROP.y * w - DROP.x]! * DROP.dark : 0
       const a = c + s * (1 - c)
       // The shadow is nearly black: it only takes light away from the colour.
       const k = a ? c / a : 0
-      for (let j = 0; j < 3; j++) data[i * 4 + j] = Math.round(rgb[i * 3 + j]! * k + 18 * (1 - k))
-      data[i * 4 + 3] = Math.round(a * 255)
+      const dark = 18 * (1 - k)
+      data[to] = Math.round(rgb[from]! * k + dark)
+      data[to + 1] = Math.round(rgb[from + 1]! * k + dark)
+      data[to + 2] = Math.round(rgb[from + 2]! * k + dark)
+      data[to + 3] = Math.round(a * 255)
     }
   return { data, width: w, height: h }
 }
@@ -211,7 +224,8 @@ export const cutPiece = (
   // Closing needs its own room around the shape, given back below.
   const [cw, ch] = [bw + 2 * pad, bh + 2 * pad]
   const at = (x: number, y: number): number => {
-    const [sx, sy] = [x + x0 - pad, y + y0 - pad]
+    const sx = x + x0 - pad
+    const sy = y + y0 - pad
     return sx < 0 || sy < 0 || sx >= w || sy >= h ? -1 : sy * w + sx
   }
   const shape = new Uint8Array(cw * ch)
@@ -295,31 +309,36 @@ export const tornPiece = (
     const core = size * 0.017 * (1.1 + noise(t / 48, s + 14)) + 3 * noise(t / 8, s + 21)
     return [edge, Math.max(1.5, core)]
   }
-  const along = (side: number, len: number): Array<[number, number]> =>
-    Array.from({ length: len }, (_, t) => reach(side, t))
-  const [top, bottom, left, right] = [along(0, cw), along(1, cw), along(2, ch), along(3, ch)] as [
-    Array<[number, number]>,
-    Array<[number, number]>,
-    Array<[number, number]>,
-    Array<[number, number]>,
-  ]
+  /** Both for every place along a side, one after the other. */
+  const along = (side: number, len: number): Float64Array => {
+    const out = new Float64Array(len * 2)
+    for (let t = 0; t < len; t++) out.set(reach(side, t), t * 2)
+    return out
+  }
+  const top = along(0, cw)
+  const bottom = along(1, cw)
+  const left = along(2, ch)
+  const right = along(3, ch)
   const cover = new Float32Array(cw * ch)
   const paper = new Uint8Array(cw * ch * 3)
   for (let y = 0, i = 0; y < ch; y++)
     for (let x = 0; x < cw; x++, i++) {
-      const [px, py] = [x - ROOM, y - ROOM]
-      const [t, b, l, r] = [top[x]!, bottom[x]!, left[y]!, right[y]!]
-      const [up, down, fore, aft] = [
-        py - t[0],
-        crop.h - 1 - py - b[0],
-        px - l[0],
-        crop.w - 1 - px - r[0],
-      ]
+      const px = x - ROOM
+      const py = y - ROOM
+      const up = py - top[x * 2]!
+      const down = crop.h - 1 - py - bottom[x * 2]!
+      const fore = px - left[y * 2]!
+      const aft = crop.w - 1 - px - right[y * 2]!
       const deep = Math.min(up, down, fore, aft)
-      const ink = Math.min(up - t[1], down - b[1], fore - l[1], aft - r[1])
       const c = clamp01(deep + 0.5)
       if (!c) continue
       cover[i] = c
+      const ink = Math.min(
+        up - top[x * 2 + 1]!,
+        down - bottom[x * 2 + 1]!,
+        fore - left[y * 2 + 1]!,
+        aft - right[y * 2 + 1]!,
+      )
       const fibre = 8 * grainAt(x, y)
       const m = clamp01(ink * 0.7 + 0.5)
       const p =
