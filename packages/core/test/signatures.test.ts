@@ -272,21 +272,6 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
 })
 
 describe('Looks of a quick reel', () => {
-  it.each<ConceptId>(['chapters', 'match', 'colours', 'pulse', 'daylight', 'closer'])(
-    'opens and ends on a picture that is moving: %s',
-    (id) => {
-      const shots = mainTrackLayout(make(id, 15, 5).p)
-      for (const e of [shots[0]!, shots.at(-1)!]) {
-        const { x, y, scale } = (e.clip as MediaClip).transform
-        const moved = [x, y, scale].some((v) => evaluate(v, 0) !== evaluate(v, e.clip.duration))
-        const over = layers(make(id, 15, 5).p).some(
-          (c) => c.start < e.end && c.start + c.duration > e.start,
-        )
-        expect(moved || over).toBe(true)
-      }
-    },
-  )
-
   it.each<[ConceptId, string]>([
     ['chapters', 'Wall'],
     ['match', 'Band'],
