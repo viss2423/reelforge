@@ -85,7 +85,11 @@ it.skipIf(!ffmpegAvailable())(
         projectId: project.id,
         settings: ExportSettings.parse({ resolution: '720p', quality: 'draft', fps: FPS }),
       })
-      const { file } = await runExport(job.ctx)
+      const { file, layered } = await runExport(job.ctx)
+      expect(layered).toBe(true)
+      // There is always time told, and never none while there is work.
+      const told = job.progress.filter((x) => x.p < 0.98).map((x) => x.eta ?? 0)
+      expect(Math.min(...told)).toBeGreaterThanOrEqual(1_000_000)
       expect(Number(videoStream(await probe(file)).nb_frames)).toBe(FRAMES)
       const shown = job.progress.map((x) => x.p)
       expect(shown).toEqual(shown.toSorted((a, b) => a - b))

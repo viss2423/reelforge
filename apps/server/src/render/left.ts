@@ -17,19 +17,21 @@ export interface ExportSize {
   width: number
   height: number
   fps?: number
+  /** Many layers, rendered stretch by stretch: another kind of work. */
+  layered?: boolean
 }
 
 const sizeOf = (e: ExportSize): number =>
   ((e.duration / 1e6) * (e.width * e.height) * (e.fps ?? 30)) / (1080 * 1920 * 30)
 
-/** Milliseconds such an export takes, by the finished ones (newest first). */
+/** Milliseconds such an export takes, by the finished ones of its kind (newest first). */
 export const exportTime = (jobs: readonly Job[], size: ExportSize): number => {
   const done = jobs
     .filter((j) => j.kind === 'export' && j.status === 'done' && j.startedAt && j.finishedAt)
     .slice(0, KEEP)
     .flatMap((j) => {
       const r = j.result as Partial<ExportSize> | undefined
-      if (!r?.duration || !r.width || !r.height) return []
+      if (!r?.duration || !r.width || !r.height || !r.layered !== !size.layered) return []
       const ms = Date.parse(j.finishedAt!) - Date.parse(j.startedAt!)
       return [{ size: sizeOf(r as ExportSize), ms }]
     })
@@ -37,14 +39,13 @@ export const exportTime = (jobs: readonly Job[], size: ExportSize): number => {
   return base + each * sizeOf(size)
 }
 
+export type TellLeft = (done?: number, rest?: number) => number
+
 /**
  * Answers with the microseconds to tell. `done` is the part of the picture that is encoded, and
  * `rest` what the encoder needs for the others at its speed; neither is there before it starts.
  */
-export const exportLeft = (
-  expected: number,
-  now: () => number = Date.now,
-): ((done?: number, rest?: number) => number) => {
+export const exportLeft = (expected: number, now: () => number = Date.now): TellLeft => {
   const from = now()
   const countdown = new Countdown(now)
   return (done = 0, rest) => {

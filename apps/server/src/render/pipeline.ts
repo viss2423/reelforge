@@ -50,7 +50,7 @@ import {
   type FfmpegProgress,
 } from './ffmpeg.ts'
 import { bakeLutMix, quantizeIntensity } from './lut.ts'
-import { exportLeft, exportTime } from './left.ts'
+import { exportLeft, exportTime, type TellLeft } from './left.ts'
 import { loadPackResolvers, projectRefs, type PackResolvers } from './packs.ts'
 
 /** Pluggable collaborators (tests substitute a handwritten ASS until core's builder lands). */
@@ -81,6 +81,8 @@ export interface RenderOutcome {
   width: number
   height: number
   fps: number
+  /** It has many layers and was rendered stretch by stretch. */
+  layered?: true
   encoder: string
   fallbackUsed: boolean
   /** Why the hardware encoder was abandoned (when `fallbackUsed`). */
@@ -135,7 +137,7 @@ function passProgress(
   to: number,
   label: string,
   /** For more than this pass: what is told instead of its own time. */
-  left?: (done?: number, rest?: number) => number,
+  left?: TellLeft,
 ): (p: FfmpegProgress) => void {
   return (p) => {
     if (p.outTimeUs === undefined) return
@@ -163,7 +165,14 @@ async function encodePieces(
   ctx: JobContext,
   project: Project,
   context: CompileContext,
-  o: { pieces: { start: number; end: number }[]; work: string; from: number },
+  o: {
+    pieces: { start: number; end: number }[]
+    work: string
+    from: number
+    left: TellLeft
+    /** Milliseconds the sound will take in the end. */
+    sound: number
+  },
 ): Promise<number> {
   const stop = new AbortController()
   const signal = AbortSignal.any([ctx.signal, stop.signal])
@@ -172,9 +181,14 @@ async function encodePieces(
   const done = o.pieces.map(() => 0)
   const report = (): void => {
     const us = done.reduce((n, d) => n + d, 0)
-    const speed = us / 1000 / Math.max(1, performance.now() - started)
-    const left = speed > 0 ? Math.round((total - us) / speed) : undefined
-    ctx.progress(o.from + (0.95 - o.from) * Math.min(1, us / total), 'Encoding', left)
+    const part = Math.min(1, us / total)
+    // As fast as all of them were together so far.
+    const rest = part > 0 ? ((performance.now() - started) * (1 - part)) / part : undefined
+    ctx.progress(
+      o.from + (0.95 - o.from) * part,
+      'Encoding',
+      o.left(part, rest === undefined ? undefined : rest + o.sound),
+    )
   }
   const file = (i: number): string => path.join(o.work, `piece-${i}.mp4`)
   const render = async (i: number): Promise<void> => {
@@ -224,7 +238,9 @@ async function encodePieces(
     bin: ctx.tools.ffmpeg,
     args: ['-progress', 'pipe:1', '-nostats', ...plan.args],
     signal: ctx.signal,
-    onProgress: passProgress(ctx, plan.duration, 0.95, 0.98, 'Adding the sound'),
+    onProgress: passProgress(ctx, plan.duration, 0.95, 0.98, 'Adding the sound', (_, rest) =>
+      o.left(1, rest ?? o.sound),
+    ),
   })
   return plan.duration
 }
@@ -246,11 +262,10 @@ export async function renderProject(
   const { project, settings } = req
   const work = path.join(ctx.paths.tmp, `render-${ctx.job.id}`)
   const partial = `${req.output}.part`
-  await mkdir(work, { recursive: true })
-  await mkdir(path.dirname(req.output), { recursive: true })
   const size = req.size ?? exportSize(settings.resolution)
   const fps = settings.fps ?? project.settings.fps
   const { start = 0, end = Infinity } = settings.range ?? {}
+  const pieces = req.preview ? undefined : renderPieces(project, { settings })
   const left = req.preview
     ? undefined
     : exportLeft(
@@ -258,8 +273,11 @@ export async function renderProject(
           duration: Math.max(0, Math.min(end, reelLength(project)) - start),
           ...size,
           fps,
+          layered: pieces !== undefined,
         }),
       )
+  await mkdir(work, { recursive: true })
+  await mkdir(path.dirname(req.output), { recursive: true })
   try {
     ctx.progress(0, 'Preparing', left?.())
     const [assets, packs] = await Promise.all([
@@ -334,6 +352,8 @@ export async function renderProject(
     }
 
     let encodeFrom = 0
+    /** How long it took to go through the sound once. */
+    let sounded = 0
     let loudness: LoudnessMeasurement | undefined
     let effective = settings
     if (settings.normalizeLoudness && !req.preview) {
@@ -351,6 +371,7 @@ export async function renderProject(
         if (!analysis) return undefined
         encodeFrom = 0.1
         await writeFile(analysis.filterGraphPath, analysis.filterGraph)
+        const from = performance.now()
         const { stderr } = await runFfmpeg({
           bin: ctx.tools.ffmpeg,
           args: ['-progress', 'pipe:1', '-nostats', ...analysis.args],
@@ -364,6 +385,7 @@ export async function renderProject(
             left && (() => left()),
           ),
         })
+        sounded = performance.now() - from
         return stderr
       }
       // Most mixes only need one constant gain, for which the quick measurement is enough.
@@ -389,8 +411,14 @@ export async function renderProject(
         filterGraphPath: path.join(work, 'graph.txt'),
         output: partial,
       }
-      const pieces = req.preview ? undefined : renderPieces(project, context)
-      if (pieces) return encodePieces(ctx, project, context, { pieces, work, from: encodeFrom })
+      if (pieces && left)
+        return encodePieces(ctx, project, context, {
+          pieces,
+          work,
+          from: encodeFrom,
+          left,
+          sound: sounded,
+        })
       const plan = compileRender(project, context)
       await writeFile(plan.filterGraphPath, plan.filterGraph)
       await runFfmpeg({
@@ -449,6 +477,7 @@ export async function renderProject(
       width: size.width,
       height: size.height,
       fps,
+      ...(pieces ? { layered: true } : {}),
       encoder: encoder.video,
       fallbackUsed: fallbackReason !== undefined,
       ...(fallbackReason !== undefined ? { fallbackReason } : {}),

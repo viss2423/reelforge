@@ -24,6 +24,17 @@ it('knows from earlier exports what one takes, and has a guess before', () => {
   )
 })
 
+it('knows reels of many layers by themselves: they take much longer', () => {
+  const plain = [made(10, 30), made(10, 30), made(20, 45), made(20, 45), made(15, 38)]
+  const paper = [made(10, 200), made(10, 210), made(20, 400), made(20, 390), made(15, 300)].map(
+    (j): Job => ({ ...j, result: { ...(j.result as object), layered: true } }),
+  )
+  const jobs = [...plain, ...paper]
+  expect(exportTime(jobs, size(10))).toBeLessThan(35_000)
+  expect(exportTime(jobs, { ...size(10), layered: true })).toBeGreaterThan(180_000)
+  expect(exportTime(plain, { ...size(10), layered: true })).toBe(exportTime([], size(10)))
+})
+
 it('never says that nothing is left while there is work to do', () => {
   let now = 0
   const left = exportLeft(50_000, () => now)
