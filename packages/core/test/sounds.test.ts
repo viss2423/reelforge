@@ -78,19 +78,22 @@ describe('The sound kit', () => {
         peak = Math.max(peak, Math.abs(v.getInt16(44 + i * 2, true)) / 32768)
       return peak
     }
-    for (const s of Object.values(SOUND_KIT)) {
+    for (const [name, s] of Object.entries(SOUND_KIT)) {
       expect(level(s.in, s.in + s.duration)).toBeCloseTo(0.7, 1)
       expect(level(s.in + s.duration + 1000, s.in + s.duration + 99_000)).toBe(0)
-      // At full loudness where it is put to the picture (as heard: over 10 ms).
-      const loud = Array.from({ length: s.duration / 1000 - 10 }, (_, ms) => {
-        const from = Math.round((s.in + ms * 1000) * 0.048)
+      // Struck, or at its crest, where it is put to the picture. Noise that swells is loudest
+      // here and there by chance: over 50 ms, as the ear does, it has one crest.
+      const swells = ['slide', 'slideBack', 'whoosh', 'rise'].includes(name)
+      const over = swells ? 50 : 10
+      const loud = Array.from({ length: s.duration / 1000 }, (_, ms) => {
+        const from = Math.round(((s.in / 1000 + ms - over / 2) * SOUND_KIT_RATE) / 1000)
         let sum = 0
-        for (let i = from; i < from + 480; i++) sum += v.getInt16(44 + i * 2, true) ** 2
+        for (let i = from; i < from + over * 48; i++) sum += v.getInt16(44 + i * 2, true) ** 2
         return sum
       })
-      const full = Math.max(...loud) * 0.95 ** 2
-      const attack = loud.findIndex((v) => v >= full) + 5
-      expect(Math.abs(attack - s.hit / 1000)).toBeLessThanOrEqual(12)
+      const full = Math.max(...loud) * (swells ? 1 : 0.95 ** 2)
+      const hit = loud.findIndex((x) => x >= full)
+      expect(Math.abs(hit - s.hit / 1000)).toBeLessThanOrEqual(12)
     }
     expect((wav.length - 44) / 2 / SOUND_KIT_RATE).toBeCloseTo(SOUND_KIT_DURATION / SEC, 3)
     expect(soundKitWav()).toEqual(wav)
@@ -137,6 +140,20 @@ describe('Sound for the pictures', () => {
     ;(e.clip as MediaClip).transitionIn = { type: 'whip', duration: 260_000 }
     scoreReel(p, assets, { origin, calm: true })
     expect(sounds(p).map(nameOf)).toEqual(['whoosh', 'land'])
+  })
+
+  it('lets a whip be heard to its end before the last picture builds up', () => {
+    const p = reel(undefined, 1_700_000)
+    const e = mainTrackLayout(p).at(-2)!
+    // The build-up is due just as the whip is loudest.
+    e.clip.duration = 1_200_000
+    ;(e.clip as MediaClip).transitionIn = { type: 'whip', duration: 260_000 }
+    scoreReel(p, assets, { origin })
+    const [whip, rise, land] = sounds(p)
+    expect([whip, rise, land].map((c) => nameOf(c!))).toEqual(['whoosh', 'rise', 'land'])
+    expect(whip!.duration).toBe(SOUND_KIT.whoosh.duration)
+    expect(rise!.start).toBe(whip!.start + whip!.duration)
+    expect(rise!.start + rise!.duration).toBe(land!.start)
   })
 
   it('never rattles, overlaps or outlasts the reel, however quick the cuts', () => {

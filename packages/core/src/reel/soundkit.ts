@@ -16,7 +16,7 @@ export interface KitSound {
   /** Where it is in the file. */
   in: Us
   duration: Us
-  /** Its attack, from its start: when it is at full loudness. This is what falls on the cut. */
+  /** From its start to what falls on the cut: the strike, or the crest of what swells. */
   hit: Us
 }
 
@@ -28,8 +28,8 @@ const LENGTHS: ReadonlyArray<readonly [SoundName, Us, Us]> = [
   ['paper', ms(140), ms(6)],
   ['paperLow', ms(160), ms(6)],
   ['shutter', ms(160), ms(6)],
-  ['whoosh', ms(520), ms(250)],
-  ['rise', ms(1100), ms(1060)],
+  ['whoosh', ms(520), ms(280)],
+  ['rise', ms(1100), ms(1065)],
   ['land', ms(1000), ms(8)],
 ]
 

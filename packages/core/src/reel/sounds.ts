@@ -136,9 +136,11 @@ export function scoreReel(
     .toSorted((a, b) => a.from - b.from)
   for (const [i, w] of clips.entries()) {
     const s = SOUND_KIT[w.name]
-    // One at a time on their track: a tail gives way to the next sound.
+    // One at a time on their track: a tail gives way to the next sound, but not to a build-up.
+    // That begins in silence, and would take a whip away at its crest.
     const start = Math.max(free, 0, w.from)
-    const until = Math.min(length, w.from + s.duration, clips[i + 1]?.from ?? Infinity)
+    const next = clips.slice(i + 1).find((x) => x.name !== 'rise')
+    const until = Math.min(length, w.from + s.duration, next?.from ?? Infinity)
     if (until - start < 60_000) continue
     track ??= addTrack(p, 'audio')
     track.muted = muted
