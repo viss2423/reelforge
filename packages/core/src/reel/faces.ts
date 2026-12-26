@@ -101,7 +101,7 @@ interface Way {
 }
 /** Large type has no room beside a face that fills the canvas; smaller type has, up to a point. */
 const SIZES = [1, 0.8, 0.62, 0.5, 0.4] as const
-const SMALLEST = 96
+const SMALLEST = 140
 /** `apart`: one of several that keep their places to each other; else it gets fewer lines. */
 const smaller = (style: TextStyle, k: number, apart: boolean): TextStyle => ({
   ...style,
