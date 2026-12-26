@@ -293,6 +293,41 @@ it('plays again after the app was in the background, on the same device', async 
   expect(made).toHaveBeenCalledOnce()
   audio.destroy()
 })
+it.each(['never finishes resuming', 'says it runs and stands still'])(
+  'opens a new device when the old one %s after the background',
+  async (how) => {
+    const { ctx, audio, ready, made, taps } = harness()
+    audio.wake()
+    await vi.advanceTimersByTimeAsync(0)
+    ctx.currentTime = 40
+    audio.idle(true)
+    await vi.advanceTimersByTimeAsync(0)
+    if (how === 'never finishes resuming') ctx.resume.mockReturnValue(new Promise<void>(() => {}))
+    // The new one starts only in a tap, as on iPhones.
+    const fresh = new Output()
+    fresh.resume.mockReturnValueOnce(new Promise<void>(() => {}))
+    made.mockReturnValue(fresh)
+    audio.wake()
+    audio.play(1_000_000)
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(made).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ctx.state).toBe('closed')
+    expect(made).toHaveBeenCalledTimes(2)
+    ready.mockClear()
+    taps.dispatchEvent(new Event('pointerdown'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ready).toHaveBeenCalledOnce()
+    fresh.currentTime = 1
+    expect(audio.play(2_000_000)).toBeCloseTo(1.05)
+    // One that plays is kept.
+    audio.wake()
+    fresh.currentTime = 4
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(made).toHaveBeenCalledTimes(2)
+    audio.destroy()
+  },
+)
 it('starts with the next tap when Play came from code and the browser refused', async () => {
   const { ctx, audio, ready, taps } = harness()
   ctx.resume.mockImplementationOnce(() => new Promise<void>(() => {}))

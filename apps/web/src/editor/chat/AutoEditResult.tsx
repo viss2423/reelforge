@@ -11,6 +11,7 @@ import { Button } from '@/components/Button.tsx'
 import { IconButton } from '@/components/IconButton.tsx'
 import { cn } from '@/lib/cn.ts'
 import { useIsPhone } from '@/lib/useMediaQuery.ts'
+import { lostFrom, useReel } from '@/state/reels.ts'
 import { useActivePanel, useEditor } from '@/state/selectors.ts'
 import {
   swapSong,
@@ -120,9 +121,18 @@ const formatOf = (session: AutoEditSession): string | undefined => {
   return preset.name.startsWith(source + ' ') ? preset.name : `${source} · ${preset.name}`
 }
 
+/** Clips the reel had to do without: that comes before everything else about it. */
+const useLost = (): string | undefined => {
+  const id = useEditor((s) => s.project?.id)
+  useReel(id)
+  return useEditor((s) => lostFrom(s.project))
+}
+
 /** The style and what became of the music. */
 function ResultText({ session }: { session: AutoEditSession }) {
   const { music, style } = session.result
+  const lost = useLost()
+  if (lost) return <span data-testid="autoedit-lost">{lost}</span>
   return (
     <>
       <span data-testid="autoedit-style">{vibeById(style).label}</span>
@@ -146,8 +156,9 @@ function ResultText({ session }: { session: AutoEditSession }) {
 /** What the last Auto edit made, as one quiet line above the chat (phones). */
 export function AutoEditSummary() {
   const session = useAutoEditSession(useEditor((s) => s.project?.id))
+  const lost = useLost()
   if (!session) return null
-  const format = formatOf(session)
+  const format = lost ? undefined : formatOf(session)
   return (
     <p className="truncate text-small font-medium" role="status">
       {format && <span data-testid="applied-format">{format} · </span>}
