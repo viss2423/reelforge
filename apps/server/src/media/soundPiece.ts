@@ -65,13 +65,19 @@ const pieceArgs = (input: string, index: number, output: string, ogg: boolean): 
   ]
 }
 
+const pieces = (paths: DataPaths, id: string) => path.join(assetDir(paths, id), 'sound')
+
+/** The light version is there: nobody asks for these again. One being sent just now may stay. */
+export const dropPieces = (paths: DataPaths, id: string): Promise<void> =>
+  rm(pieces(paths, id), { recursive: true, force: true }).catch(() => undefined)
+
 /** The file of piece `index`, made when it is first asked for and kept with the asset. */
 export const soundPiece = (
   d: { paths: DataPaths; ffmpeg: string },
   asset: Asset,
   index: number,
 ): Promise<string> => {
-  const dir = path.join(assetDir(d.paths, asset.id), 'sound')
+  const dir = pieces(d.paths, asset.id)
   const out = path.join(dir, `${index}.mp4`)
   if (existsSync(out)) return Promise.resolve(out)
   const begun = making.get(out)
