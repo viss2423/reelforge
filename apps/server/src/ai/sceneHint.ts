@@ -97,7 +97,7 @@ export async function inferScene(file: string, frame: RgbFrame): Promise<Hint> {
 
 /** Keep the model's existing image vector for within-video comparisons. */
 export async function inferSceneSample(file: string, frame: RgbFrame) {
-  return withSession(file, { provider: 'cpu', threads: 2 }, async (s) => {
+  return withSession(file, { provider: 'cpu', threads: 2, spin: false }, async (s) => {
     const tensors = {
       input_ids: new ort.Tensor('int64', ids, shape),
       attention_mask: new ort.Tensor('int64', mask, shape),

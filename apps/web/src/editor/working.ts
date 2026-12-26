@@ -4,6 +4,7 @@
  */
 import type { Project } from '@reelforge/core'
 import { useEffect } from 'react'
+import { onConnection, outOfReach } from '@/state/connection.ts'
 import { editorStore, type Working } from '@/state/editorStore.ts'
 import { lostClips } from '@/state/imports.ts'
 import { isBehind, reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
@@ -30,7 +31,7 @@ const away = (projectId: string): Pick<Working, 'detail' | 'note'> => {
 const busyHere = (project: Project): boolean => {
   const { status } = editorStore.getState().sync
   const waiting = status !== 'saved' && status !== 'idle'
-  return mainMediaClips(project).length > 0 && (waiting || navigator.onLine === false)
+  return mainMediaClips(project).length > 0 && (waiting || outOfReach())
 }
 
 /** Files on their way to a reel the host makes: only the open app can send them. */
@@ -51,7 +52,7 @@ const sending = (projectId: string): Working | null => {
   const size = all.reduce((n, t) => n + t.size, 0)
   const sent = all.reduce((n, t) => n + Math.min(t.loaded, t.size), 0)
   return {
-    message: 'Keep the app open',
+    message: outOfReach() ? 'No connection' : 'Keep the app open',
     detail: `${all.length - open.length} of ${all.length} sent`,
     progress: whole(size ? sent / size : 0),
   }
@@ -97,6 +98,7 @@ export const watchWorking = (projectId: string): (() => void) => {
     chatStore.subscribe(check),
     uploadsStore.subscribe(check),
     reelsStore.subscribe(check),
+    onConnection(check),
     editorStore.subscribe((s, prev) => {
       if (s.project !== prev.project) check()
     }),

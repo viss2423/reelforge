@@ -98,6 +98,9 @@ describe('what is said', () => {
       message: 'Keep the app open',
       detail: '1 of 3 sent',
     })
+    const line = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    expect(workingOn('p1')).toMatchObject({ message: 'No connection', detail: '1 of 3 sent' })
+    line.mockRestore()
     noteReel(reel())
     expect(workingOn('p1')).toMatchObject({
       detail: 'About 40 s left',
