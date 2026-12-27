@@ -106,14 +106,6 @@ const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: stri
     name: 'Handmade',
     description: 'Your photos cut out, torn and laid down on paper, frame by frame.',
   },
-  zoom: {
-    name: 'Photo in a photo',
-    description: 'Each photo lies on the next one, and the camera pulls back through all of them.',
-  },
-  throw: {
-    name: 'Thrown off',
-    description: 'On the beat a photo flies off, and the one behind it steps back into view.',
-  },
 }
 
 const routes = {

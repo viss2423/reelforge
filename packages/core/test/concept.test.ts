@@ -486,8 +486,7 @@ describe('An idea on the timeline', () => {
     const moments = media.map((a) => ({ assetId: a.id, start: 0, end: SEC }))
     for (const c of makeConcepts(reel, o)) {
       const told = applyConcept({ moments, creative: { style: o.style, seed: 1 } }, c, reel, {})!
-      // One that is a single move of the camera has no room for another.
-      expect(told.creative!.techniques!.length > 1).toBe(!['zoom', 'throw'].includes(c.id))
+      expect(told.creative!.techniques!.length).toBeGreaterThan(1)
       for (const id of told.creative!.techniques!) expect(TECHNIQUES[id]).toBeDefined()
     }
   })
