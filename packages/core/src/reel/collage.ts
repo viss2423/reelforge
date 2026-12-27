@@ -908,13 +908,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       const a = own(x)!.cut!
       const corners = [-1, 1].flatMap((to) => [-1, 1].map((up) => ({ to, up })))
       const ways = corners.flatMap(({ to, up }) =>
-        [1, 0.82, 0.66].flatMap((size) => {
+        [1, 0.86, 0.74].flatMap((size) => {
           const from = full.get(`${to}${up}`)!
-          const v = within(a, 680, clamp((H / 2 - from) / 0.84, 340, 700)) * size
+          const v = within(a, 620, clamp((H / 2 - from) / 0.84, 340, 700)) * size
           const h = tall(a, v)
           // Over the edge of what is there, which lies on its feet and not on its head.
           const y = H / 2 + up * (from + h / 2 - (up < 0 ? 0.16 : 0.06) * h)
-          const at = { x: W / 2 + to * side * (W / 2 - v / 2 + 20), y, w: v }
+          const at = { x: W / 2 + to * side * (W / 2 - v / 2 - 6), y, w: v }
           const face = faceOn(a, at)
           const page = { x0: 30, y0: 60, x1: W - 30, y1: H - 60 }
           const area = face ? (face.x1 - face.x0) * (face.y1 - face.y0) : 0
@@ -930,7 +930,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
                 !under || shared(under, on) < 0.12 * (under.x1 - under.x0) * (under.y1 - under.y0)
               )
             })
-          const seen = shared(boxOf(a, at), { x0: 0, y0: 0, x1: W, y1: H }) > 0.8 * v * h
+          const seen = shared(boxOf(a, at), { x0: 0, y0: 0, x1: W, y1: H }) > 0.94 * v * h
           return inside && free && seen ? [{ key: `${to}${up}`, from, h, at, size }] : []
         }),
       )
