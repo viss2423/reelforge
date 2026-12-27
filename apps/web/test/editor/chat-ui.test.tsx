@@ -96,6 +96,18 @@ describe('reel chat on a phone', () => {
 it('says what a reel waits for that nobody sends, and makes it without', async () => {
   const go = vi.spyOn(api, 'reelAction').mockResolvedValue(undefined)
   const { id } = s().project!
+  const fresh = (): void =>
+    s().load(
+      {
+        ...richProject(),
+        tracks: richProject()
+          .tracks.filter((t) => t.kind === 'main')
+          .map((t) => ({ ...t, clips: [] })),
+        captions: undefined,
+      },
+      Object.values(richAssets()),
+    )
+  fresh()
   noteReel({
     projectId: id,
     run: 'r1',
@@ -112,6 +124,16 @@ it('says what a reel waits for that nobody sends, and makes it without', async (
   )
   fireEvent.click(screen.getByRole('button', { name: 'Make it without' }))
   expect(go).toHaveBeenCalledWith(id, 'go')
+  // A reel that is there and only takes in a late photo does not wait. (Loading closes the chat.)
+  const open = async (load: () => void): Promise<void> => {
+    act(load)
+    act(() => s().setActivePanel(ROOT_PANEL.chat))
+    await screen.findByTestId('chat-input')
+  }
+  await open(() => s().load(richProject(), Object.values(richAssets())))
+  expect(screen.queryByTestId('chat-waits')).toBeNull()
+  await open(fresh)
+  expect(screen.getByTestId('chat-waits')).toBeTruthy()
   act(() => reelsStore.setState({}, true))
   expect(screen.queryByTestId('chat-waits')).toBeNull()
 })

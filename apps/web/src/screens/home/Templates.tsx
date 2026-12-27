@@ -21,7 +21,7 @@ import { Skeleton } from '@/components/Skeleton.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { PackText } from '@/editor/panels/PackText.tsx'
 import { cn } from '@/lib/cn.ts'
-import { formatDuration } from '@/lib/format.ts'
+import { formatDuration, songHint } from '@/lib/format.ts'
 import { listTemplates, type TemplateEntry } from '@/lib/packs.ts'
 import { enqueueUploads, useUploads } from '@/state/uploads.ts'
 import { SectionTitle } from '../AppFrame.tsx'
@@ -366,10 +366,7 @@ export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClos
               {template.musicHint && (
                 <span className="flex min-w-0 items-center gap-1">
                   <Music size={12} aria-hidden />
-                  <span className="truncate">
-                    {template.musicHint.title}
-                    {template.musicHint.bpm ? ` · ${template.musicHint.bpm} BPM` : ''}
-                  </span>
+                  <span className="truncate">{songHint(template.musicHint)}</span>
                 </span>
               )}
             </div>

@@ -33,7 +33,7 @@ import { IconButton } from '@/components/IconButton.tsx'
 import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
-import { formatAgo } from '@/lib/format.ts'
+import { formatAgo, songHint } from '@/lib/format.ts'
 import { chartRecordings } from '@/screens/trending/chartKey.ts'
 import { sourceLabel } from '@/lib/trends.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -173,9 +173,7 @@ function TemplateSong() {
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-xs text-muted">Your template&rsquo;s song</span>
-        <span className="truncate text-small font-medium">
-          {hint.bpm ? `${hint.title} · ${hint.bpm} BPM` : hint.title}
-        </span>
+        <span className="truncate text-small font-medium">{songHint(hint)}</span>
       </span>
       <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={() => void copy()}>
         Copy

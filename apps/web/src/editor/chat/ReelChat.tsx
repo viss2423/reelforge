@@ -312,8 +312,10 @@ function Start({
   const importing = sending && reel?.state !== 'working'
   const queued =
     !!project && (reel?.state === 'waiting' || pendingAutoEdit(project.id) !== undefined)
-  const missing = (!sending && reel?.state === 'waiting' && reel.clips?.missing.length) || 0
-  // Nothing is on its way any more: what it waits for, and the way on.
+  // Nothing is on its way any more: what it waits for, and the way on. (A reel that is there
+  // and only takes in a late clip does not wait: the bar above tells of the others.)
+  const waits = !sending && reel?.state === 'waiting' && (!project || isUntouched(project))
+  const missing = (waits && reel.clips?.missing.length) || 0
   if (missing)
     return (
       <li className="flex items-center gap-3 py-1" data-testid="chat-waits">
