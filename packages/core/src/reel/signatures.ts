@@ -25,6 +25,7 @@
  *
  *   zoom      each photo lies as a print on the next one (zoom.ts)
  *   table     over a table with all of them on it, and up at the rise and at the end (table.ts)
+ *   throw     each is thrown off the next one, which was behind it on all of the canvas (throw.ts)
  *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
  * framing, length and order, so each picture is still shown by itself.
@@ -73,6 +74,7 @@ import {
 } from './layers.ts'
 import { collage } from './collage.ts'
 import { table } from './table.ts'
+import { thrown } from './throw.ts'
 import { zoom } from './zoom.ts'
 import { readAt } from './film.ts'
 import { hueOf, sameMoment, type PictureRead } from './read.ts'
@@ -1275,7 +1277,8 @@ const clearOf = (st: Stage, to: Us): number => {
         (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
       )
       // What lies round the photo in turn is far too near to be anybody, or very small.
-      if ([RUNS.zoom, RUNS.table].some((r) => c.name === PREFIX + r) && own !== s) continue
+      if ([RUNS.zoom, RUNS.table, RUNS.throw].some((r) => c.name === PREFIX + r) && own !== s)
+        continue
       if (own && c.type === 'image') add(own, c, c.start, c.start + c.duration)
     }
   }
@@ -1327,6 +1330,7 @@ const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
   pulse: { fontFamily: 'Anton', uppercase: true },
   zoom: { fontFamily: 'Anton', uppercase: true },
   table: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
+  throw: { fontFamily: 'Anton', uppercase: true },
 }
 
 /** A video plays in its own shot only; what stays on the canvas after its shot is a photo. */
@@ -1512,6 +1516,7 @@ const RUNNING: Readonly<Record<ConceptId, (st: Stage) => void>> = {
   collage: pile,
   zoom: pile,
   table: pile,
+  throw: pile,
   pulse: bands,
 }
 
@@ -1524,6 +1529,7 @@ const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => v
   collage: () => undefined,
   zoom: () => undefined,
   table: () => undefined,
+  throw: () => undefined,
   pulse,
 }
 
@@ -1537,9 +1543,9 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   if (st.shots.length !== all.length || all.length < 4) return new Set()
   // Made of its own pictures, it runs through the whole reel at any pace.
   if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0], sign.take)
-  else if (sign.id === 'zoom' || sign.id === 'table') {
+  else if (sign.id === 'zoom' || sign.id === 'table' || sign.id === 'throw') {
     st.takeTitle()
-    const over = sign.id === 'zoom' ? zoom : table
+    const over = { zoom, table, throw: thrown }[sign.id]
     over(st, sign.turns[0], sign.seed)
     if (st.touched.size) typeOver(st, BIG[sign.id])
   }

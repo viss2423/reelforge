@@ -188,6 +188,7 @@ export const RUNS = {
   paper: 'Paper',
   zoom: 'Zoom',
   table: 'Table',
+  throw: 'Throw',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)

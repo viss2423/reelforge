@@ -114,6 +114,10 @@ const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: stri
     name: 'Over the table',
     description: 'All your photos lie side by side, and the camera flies from one to the next.',
   },
+  throw: {
+    name: 'Thrown off',
+    description: 'On the beat a photo flies off, and the one behind it steps back into view.',
+  },
 }
 
 const routes = {

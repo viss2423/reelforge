@@ -455,7 +455,7 @@ describe('An idea on the timeline', () => {
     for (const c of makeConcepts(reel, o)) {
       const told = applyConcept({ moments, creative: { style: o.style, seed: 1 } }, c, reel, {})!
       // One that is a single move of the camera has no room for another.
-      expect(told.creative!.techniques!.length > 1).toBe(!['zoom', 'table'].includes(c.id))
+      expect(told.creative!.techniques!.length > 1).toBe(!['zoom', 'table', 'throw'].includes(c.id))
       for (const id of told.creative!.techniques!) expect(TECHNIQUES[id]).toBeDefined()
     }
   })
