@@ -703,7 +703,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   throw: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
-const AGAIN = 3
+const AGAIN = 4
 /** One that suits less than this never comes first for the sake of variety. */
 const FIT_LEAD = 0.42
 
