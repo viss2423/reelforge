@@ -157,6 +157,31 @@ const fit = (t: LibraryTrack, words: readonly string[]): number => {
   return hit || (related(words).some((w) => all.has(w)) ? 0.5 : 0)
 }
 
+/** How many of the words a song has: in its style, or at least in its name. */
+const has = (t: LibraryTrack, words: readonly string[]): number => {
+  const { style, all } = wordsOf(t)
+  return words.reduce((n, w) => n + (style.has(w) ? 1 : all.has(w) ? 0.7 : 0), 0)
+}
+
+/** Whether somebody means this song: "kesariya", "blinding lights by the weeknd". */
+const names = (said: string, s: { title: string; artist?: string | undefined }): boolean => {
+  const key = (x: string) => tokens(x.replace(/[([].*$/, '')).join(' ')
+  const [title, by] = said.split(/ by /i)
+  return (
+    key(s.title).length > 1 &&
+    key(s.title) === key(title!) &&
+    (!by || key(s.artist ?? '').includes(key(by)))
+  )
+}
+
+/** Words of a wish that every song meets. */
+const ANY_SONG = new Set(
+  (
+    'song songs music track tracks tune soundtrack audio beat beats some any the and with for from ' +
+    'like that this please good nice best cool another different other new newer more something vibe vibes background'
+  ).split(' '),
+)
+
 const newestFirst = (tracks: readonly LibraryTrack[], now: number): LibraryTrack[] => {
   const score = (t: LibraryTrack) => freshness(t.releasedAt, now) + 0.8 * (t.popularity ?? 0)
   return spreadArtists(
@@ -329,7 +354,10 @@ export class MusicService {
     opts: { signal?: AbortSignal; onProgress?: (p: number, msg: string) => void } = {},
   ): Promise<MusicSuggestResult> {
     const started = performance.now()
-    const r = MusicSuggestRequest.parse(input)
+    const { asked, ...rest } = input
+    if (asked && rest.vibe && !rest.sound)
+      return this.#asked({ ...rest, vibe: rest.vibe }, asked, opts)
+    const r = MusicSuggestRequest.parse(rest)
     const trend = r.sound
       ? [r.sound]
       : r.order === 'trend'
@@ -534,6 +562,95 @@ export class MusicService {
       }),
     )
     return { tracks: out, terms, warnings, tookMs: Math.round(performance.now() - started) }
+  }
+
+  /**
+   * A song somebody asked for in words. One that is all of it comes first, then one that is most
+   * of it, then one close to it ("hindi": Indian); what the song is not is said with it.
+   */
+  async #asked(
+    input: MusicSuggestRequest & { vibe: string },
+    how: 'words' | 'like',
+    opts: { signal?: AbortSignal; onProgress?: (p: number, msg: string) => void },
+  ): Promise<MusicSuggestResult> {
+    const started = performance.now()
+    const { vibe, ...rest } = input
+    if (how === 'like') {
+      // How the songs in the charts sound is known.
+      const sound = this.#trendSounds().find((s) => names(vibe, s))
+      const { tracks, ...other } = await this.suggest(sound ? { ...rest, sound } : rest, opts)
+      return { ...other, tracks: sound ? tracks : tracks.map((t) => ({ ...t, misses: [vibe] })) }
+    }
+    const r = MusicSuggestRequest.parse(rest)
+    const words = [...new Set(tokens(vibe))].filter((w) => !ANY_SONG.has(w))
+    if (!words.length) return this.suggest(rest, opts)
+
+    const look = async (terms: readonly string[]) => {
+      const { tracks } = await this.library.search(
+        { terms: terms.join(' '), tags: [...terms], instrumental: r.hasSpeech, limit: 60 },
+        { timeoutMs: 2200, ...(opts.signal ? { signal: opts.signal } : {}) },
+      )
+      const here = await this.library.searchCached(terms)
+      return (await this.library.toWire(dedupeTracks([...tracks, ...here]))).filter(
+        (t) => t.duration >= r.duration && has(t, terms) > 0,
+      )
+    }
+    const free = (ts: LibraryTrack[]) =>
+      ts.filter((t) => !r.exclude.includes(t.id) && !mayClaim(t.id))
+    const found = await look(words)
+    const held = found.some((t) => mayClaim(t.id))
+    let wanted = words
+    let songs = free(found)
+    if (!songs.length) {
+      wanted = related(words)
+      songs = wanted.length ? free(await look(wanted)) : []
+    }
+    if (!songs.length) {
+      const other = await this.suggest(rest, opts)
+      return {
+        ...other,
+        tracks: other.tracks.map((t) => ({ ...t, misses: words, ...(held ? { held } : {}) })),
+      }
+    }
+    const most = Math.max(...songs.map((t) => has(t, wanted)))
+    const ranked = rankTracks(songs, {
+      mood: r.mood,
+      vibe: wanted.join(' '),
+      duration: r.duration,
+      hasSpeech: r.hasSpeech,
+      used: this.#usedTracks(),
+      now: this.#now(),
+      styles: r.styles,
+      not: r.not,
+    })
+    // Near enough to the most fitting one, and here already: heard at once.
+    const near = (t: LibraryTrack) => has(t, wanted) >= most - 0.3
+    const tracks = await Promise.all(
+      ranked
+        .toSorted(
+          (a, b) =>
+            Number(near(b)) - Number(near(a)) ||
+            Number(r.avoid.includes(a.id)) - Number(r.avoid.includes(b.id)) ||
+            Number(b.analyzed) - Number(a.analyzed) ||
+            Number(this.library.resting(a.id)) - Number(this.library.resting(b.id)),
+        )
+        .slice(0, r.limit)
+        .map(async (t) => {
+          const section = await this.#section(t.id, r.duration, r.build)
+          const misses = words.filter((w) => !wordsOf(t).all.has(w))
+          return {
+            ...t,
+            ...(section ? { section } : {}),
+            ...(misses.length ? { misses, ...(held ? { held } : {}) } : {}),
+          }
+        }),
+    )
+    return {
+      tracks,
+      terms: wanted.join(' '),
+      warnings: [],
+      tookMs: Math.round(performance.now() - started),
+    }
   }
 
   /**

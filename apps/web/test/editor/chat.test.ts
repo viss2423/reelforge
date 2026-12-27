@@ -24,7 +24,7 @@ import {
   type ChatHost,
 } from '@/editor/chat/chat.ts'
 import { keepAsk, openAsk } from '@/editor/chat/ask.ts'
-import type { MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
+import type { MusicPort, MusicTrack } from '@/editor/panels/ai/autoedit/ports.ts'
 import { idbClear, idbGet } from '@/lib/idb.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import type { JobInput } from '@/editor/panels/ai/jobs.ts'
@@ -422,6 +422,48 @@ describe('reel chat', () => {
     const audio = store.getState().project!.tracks.find((t) => t.kind === 'audio')!.clips
     expect(audio.map((c) => ('assetId' in c ? c.assetId : ''))).toEqual(['lib'])
     expect(last().changes!.join(' ')).toMatch(/Night Drive/)
+  })
+
+  describe('a certain kind of song', () => {
+    const song = makeAsset({ id: 'lib', kind: 'audio', duration: sec(60), hasVideo: false })
+    const ask = async (text: string, track: Partial<MusicTrack> = {}, llm = true) => {
+      const suggest = vi.fn<MusicPort['suggest']>(async () => [
+        { id: 'jamendo:1', title: 'Night Drive', ...track },
+      ])
+      const load = vi.fn<MusicPort['import']>(async () => ({ asset: song }))
+      await sendChat(text, { llm }, { ...deps, music: { suggest, import: load } })
+      return { asked: suggest.mock.calls[0]?.[0], length: load.mock.calls[0]?.[2] }
+    }
+
+    // With the model too: it is not waited for (a call to it fails this test).
+    it('"add a hindi song" looks for one at once, for the length of the reel', async () => {
+      const { asked, length } = await ask('add a hindi song')
+      expect(asked).toMatchObject({ vibe: 'hindi', asked: 'words' })
+      expect(length).toBe(asked!.duration)
+      expect(last().text).not.toMatch(/no free song|claim/)
+    })
+
+    it('says so when the song is not what was asked for', async () => {
+      await ask('add a hindi song', { misses: ['hindi'], held: true })
+      expect(last().text).toMatch(/free songs for “hindi” may get a copyright claim on Instagram/)
+      await ask('a harp song', { misses: ['harp'] }, false)
+      expect(last().text).toMatch(/found no free song for “harp”/)
+      await ask('a song like Blinding Lights', { misses: ['blinding lights'] })
+      expect(last().text).toMatch(/don’t know how “blinding lights” sounds/)
+    })
+
+    it('says that a chart song cannot be had, and still gives a free one', async () => {
+      await ask('add the song calm down')
+      expect(last().text).toMatch(/can’t add “calm down”: only free-to-use songs/)
+      expect(last().changes!.join(' ')).toMatch(/Night Drive/)
+      await ask('trending song please')
+      expect(last().text).toMatch(/Songs from the charts can’t be saved in the reel/)
+    })
+
+    it('"something calmer" right after a new song is the next song', async () => {
+      await ask('another song')
+      expect((await ask('something calmer')).asked).toMatchObject({ mood: 'chill' })
+    })
   })
 
   describe('a reel without a song', () => {

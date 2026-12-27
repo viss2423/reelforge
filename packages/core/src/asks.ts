@@ -2,6 +2,7 @@
  * Two wishes people say in a hundred ways, most of them no command at all: a reel without a
  * song that should have one ("where is the music?"), and an edit that is not creative enough.
  */
+import type { MusicMood } from './music.ts'
 import { normalizeRequest } from './spelling.ts'
 
 const SONG = '(?:music|songs?|sound|soundtrack|audio|tune|track|bgm)'
@@ -70,6 +71,133 @@ export const wantsSong = (
     return rest.split(' ').every((w) => WORDS.has(w))
   }
   return o.silent && MISSING.some((re) => re.test(q))
+}
+
+/* ------------------------------------------------------------------ which song */
+
+export interface AskedSong {
+  mood?: MusicMood
+  /** What it should be ("hindi", "acoustic guitar"). */
+  query?: string
+  /** It should sound like this one. */
+  like?: string
+  /** This very song was asked for. */
+  named?: string
+  /** One from the charts was asked for. */
+  chart?: true
+}
+
+const MOOD_OF: ReadonlyArray<[MusicMood, RegExp]> = [
+  ['romantic', /^(?:romantic|love|lovely|tender)$/],
+  ['emotional', /^(?:sad|sadder|emotional|melancholic|moving|heartfelt|touching)$/],
+  ['chill', /^(?:calm|calmer|chill|chilled|relaxed|relaxing|soft|softer|quieter|slow|slower|peaceful|mellow|gentle)$/],
+  ['upbeat', /^(?:happy|happier|cheerful|joyful|fun|upbeat|positive|summer|summery|feelgood)$/],
+  ['energetic', /^(?:energetic|hype|hyped|fast|faster|intense|powerful|party|energy|workout|gym)$/],
+  ['cinematic', /^(?:cinematic|epic|dramatic)$/],
+  ['inspiring', /^(?:inspiring|inspirational|motivational|motivating|uplifting)$/],
+  ['dark', /^(?:dark|darker|moody|mysterious|creepy)$/],
+  ['funny', /^(?:funny|silly|goofy|playful)$/],
+  ['lofi', /^lofi$/],
+] // prettier-ignore
+/** Kinds of music, instruments and languages, as people say them. */
+const KIND = new Set(
+  (
+    'hindi bollywood punjabi bhangra tamil telugu malayalam kannada bengali bangla marathi gujarati ' +
+    'urdu desi indian sufi qawwali carnatic hindustani classical raga garba dhol sitar tabla flute ' +
+    'guitar piano violin cello drum drums ukulele saxophone sax trumpet harp strings acoustic ' +
+    'electric electronic instrumental vocal vocals lyrics hiphop rap trap drill phonk house techno trance edm dance club ' +
+    'disco funk soul rnb jazz blues swing rock indie metal punk pop kpop jpop folk country reggae ' +
+    'reggaeton latin spanish salsa samba bossanova arabic turkish african afro afrobeat afrobeats ' +
+    'amapiano synthwave retrowave vaporwave ambient dubstep dnb garage orchestral soundtrack ' +
+    'christmas diwali holi navratri wedding birthday festival festive travel vlog retro 80s 90s'
+  ).split(' '),
+)
+const LOOKS_TOO = /^(?:dark|darker|moody|mysterious|creepy|cinematic|epic|dramatic|retro|electric)$/
+const CHART =
+  /^(?:trending|viral|popular|famous|chart|charts|top|hit|hits|instagram|insta|tiktok|reel|reels|latest)$/
+const ANY =
+  /^(?:a|an|the|some|any|this|that|my|new|newer|fresh|other|another|different|better|good|nice|great|cool|best|more|much|very|really|kind|type|style|of|bit|little|lot|with|in|for|and|something|one|background|beat|beats|vibe|vibes|sounding)$/
+const SONG_WORD = /^(?:music|songs?|soundtrack|tune|track|bgm)$/
+/** "Change the song to", "I want", "can you put on". */
+const WISHES =
+  /^(?:(?:add|put|give|get|find|pick|choose|play|use|include|insert|set|select|want|need|try|make|change|switch|swap|replace)\b|i(?:'d| would)? (?:want|need|like)\b|(?:it|this|the reel|my reel) (?:needs|wants)\b|let'?s (?:have|use|try)\b)(?: (?:me|us|on|in|it|to|have))*/
+/** The song that is there now, on the way to the one that should be: "the song to something …". */
+const PRESENT =
+  /^ ?(?:the|this|that|my)? ?(?:music|song|track|soundtrack|tune) (?:to|for|with|into)\b/
+
+/** Not this one: the next, faster or slower when that is what is wrong with it. */
+const NOT_THIS =
+  /^(?:not (?:this|that)|i (?:don'?t|do not|didn'?t) (?:like|love|want)(?: this| that| the)?|i hate(?: this| that| the)?|(?:this|that|the)) (?:music|song|track|tune)(?: (?:is|sounds|feels)(?: (?:so|too|really|very|a bit|just))* (\w+)| sucks| (?:doesn'?t|does not) (?:fit|match|go)\b.*)?$/
+const WRONG = /^(?:bad|boring|wrong|old|awful|terrible|ugly|annoying|weird|lame|meh|horrible)$/
+
+const titled = (s: string | undefined): string | undefined => {
+  const t = s
+    ?.replace(/^["“'’]+|["”'’]+$/g, '')
+    .replace(/^the song /, '')
+    .trim()
+  return t && t.length > 1 && t.length <= 60 ? t : undefined
+}
+
+/**
+ * The song a message asks for, when it asks for that and nothing else: "a hindi song", "calmer
+ * music", "a song like Blinding Lights". `about`: the last change was the song, so "something
+ * calmer" means the next one.
+ */
+export const songAsked = (text: string, o: { about?: boolean } = {}): AskedSong | undefined => {
+  const q = plain(text)
+    .replace(/\bhip[ -]?hop\b/g, 'hiphop')
+    .replace(/\blo[ -]?fi\b/g, 'lofi')
+    .replace(/\br ?(?:&|n|and) ?b\b/g, 'rnb')
+    .replace(/\bbossa nova\b/g, 'bossanova')
+    .replace(/\bfeel[ -]good\b/g, 'feelgood')
+  const no = NOT_THIS.exec(q)
+  if (no && (no[1] || !/^(?:this|that|the) \w+$/.test(q))) {
+    if (!no[1] || WRONG.test(no[1])) return {}
+    if (/^(?:slow|sad|calm|sleepy|soft)$/.test(no[1])) return { mood: 'energetic' }
+    return /^(?:fast|hectic|intense|aggressive)$/.test(no[1]) ? { mood: 'chill' } : undefined
+  }
+  if (!q || q.split(' ').length > 14 || /\b(?:no|not|don'?t|without|remove|delete|keep)\b/.test(q))
+    return undefined
+  const like =
+    /\b(?:music|song|track|tune)s? (?:that (?:is|sounds) )?(?:just )?(?:like|similar to) (.+)$/.exec(
+      q,
+    )
+  if (like) {
+    const t = titled(like[1])
+    return t && !/^(?:this|that|it|the (?:last|old|first) one)\b/.test(t) ? { like: t } : undefined
+  }
+  const rest = q.replace(WISHES, '').replace(PRESENT, '').trim()
+  const wished = rest !== q
+  const by = /^the (?:song|track) (.+)$/.exec(rest)
+  const words = rest.split(' ').filter(Boolean)
+  const known = (w: string) =>
+    ANY.test(w) ||
+    SONG_WORD.test(w) ||
+    CHART.test(w) ||
+    KIND.has(w) ||
+    MOOD_OF.some(([, re]) => re.test(w))
+  if (!words.every(known)) {
+    const t = wished && /^(?:add|put|play|use|try)\b/.test(q) ? titled(by?.[1]) : undefined
+    return t ? { named: t } : undefined
+  }
+  const said = words.filter((w) => !ANY.test(w) && !SONG_WORD.test(w))
+  const names =
+    words.some((w) => SONG_WORD.test(w)) ||
+    PRESENT.test(q.replace(WISHES, '')) ||
+    /^(?:some )?lofi beats?$/.test(rest)
+  if (!said.length)
+    return names && words.some((w) => /^(?:new|newer|fresh|better)$/.test(w)) ? {} : undefined
+  // "Something calmer" is the whole reel, unless the talk is of its song. Even then "darker" and
+  // "more cinematic" are said of the picture.
+  if (!names && (!o.about || said.some((w) => LOOKS_TOO.test(w)))) return undefined
+  const mood = MOOD_OF.find(([, re]) => said.some((w) => re.test(w)))?.[0]
+  const kinds = said.filter((w) => KIND.has(w))
+  const chart = said.some((w) => CHART.test(w))
+  return {
+    ...(mood ? { mood } : {}),
+    ...(kinds.length ? { query: kinds.join(' ') } : {}),
+    ...(chart ? { chart } : {}),
+  }
 }
 
 /** Whether an answer of the chat was about a missing song. */
