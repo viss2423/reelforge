@@ -173,6 +173,17 @@ describe('layout', () => {
     expect(long.join('').replaceAll(' ', '')).toBe('xsupercalifragilisticy')
   })
 
+  it('does not tear a word apart that fits in its own font', () => {
+    // The title of a real reel read "27 / DECEMBE / R": by the estimate it was too wide.
+    const narrow = { size: 204, weight: 400, letterSpacing: 0, family: 'Bebas Neue', italic: false }
+    expect(measureText('DECEMBER', narrow)).toBeGreaterThan(1080)
+    expect(wrapText('27 DECEMBER', narrow, 1080)).toEqual(['27', 'DECEMBER'])
+    // One that is really too wide still goes on in the next line.
+    expect(wrapText('DECEMBERDECEMBERDECEMBER', narrow, 1080).length).toBeGreaterThan(1)
+    const unknown = { ...narrow, family: 'Somewhere Sans' }
+    expect(wrapText('DECEMBER', unknown, 1080).length).toBeGreaterThan(1)
+  })
+
   it('detects sentence ends and formats caption words', () => {
     expect(endsSentence('done.')).toBe(true)
     expect(endsSentence('what?"')).toBe(true)

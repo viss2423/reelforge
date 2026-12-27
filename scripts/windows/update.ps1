@@ -33,7 +33,9 @@
    9. AI model: `setup.mjs --llm-only` in the new release, so a changed default model (or
       llama.cpp pin) is downloaded; a model chosen with --llm-model is kept.
   10. Log (logs\update.log, one JSON object per line), state (releases\state.json, shown in
-      Settings), prune to 3 releases and 14 backups, optional ntfy notification.
+      Settings), optional ntfy notification.
+  11. With the lock free again, keep 3 releases and 14 backups: a minute of every run at most
+      (tidy.mjs), and only while nobody uses the app.
 
   Nothing here needs administrator rights. It never touches the development checkout.
 
@@ -99,6 +101,40 @@ public static class RfTrustLoopback {
 '@
 }
 [RfTrustLoopback]::Enable()
+
+# The task scheduler starts this with low disk priority, and git, pnpm and Node inherit it: next to
+# other work, taking away an old release then went at 110 file operations a second instead of 1700.
+# The processor's priority stays below normal. While somebody uses the app the disk is theirs.
+if (-not ([System.Management.Automation.PSTypeName]'RfDisk').Type) {
+  Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RfDisk {
+  [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr h, int what, ref int value, int size);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  // 33: disk (1 low, 2 normal), 39: memory (2 low, 5 normal)
+  public static void Set(bool low) {
+    int disk = low ? 1 : 2, memory = low ? 2 : 5;
+    NtSetInformationProcess(GetCurrentProcess(), 33, ref disk, 4);
+    NtSetInformationProcess(GetCurrentProcess(), 39, ref memory, 4);
+  }
+}
+'@
+}
+
+# True while the app works, or was used in the last minutes. (Versions before `seen` only say the first.)
+function Test-InUse($Status) {
+  if (-not $Status) { return $false }
+  if (-not $Status.idle) { return $true }
+  $seen = if ($Status.PSObject.Properties['seen']) { $Status.seen } else { $null }
+  return $null -ne $seen -and [double]$seen -lt 600
+}
+
+# Before each long step: programs started from here on have this priority.
+function Set-DiskPriority {
+  $status = try { Invoke-Local GET '/api/admin/status' } catch { $null }
+  try { [RfDisk]::Set((Test-InUse $status)) } catch { }
+}
 
 function Write-Log([string]$Step, [hashtable]$Data = @{}) {
   $entry = [ordered]@{ at = (Get-Date).ToUniversalTime().ToString('o'); step = $Step }
@@ -307,6 +343,7 @@ function Get-Release([string]$Commit) {
   $short = $Commit.Substring(0, 12)
   $dir = Join-Path $Releases $short
   $bare = Join-Path $Releases 'repo.git'
+  Set-DiskPriority
   if (-not (Test-Path $bare)) {
     Invoke-Checked git @('clone', '--bare', '--filter=blob:none', "https://github.com/$Repo.git", $bare) $Releases
   }
@@ -320,8 +357,10 @@ function Get-Release([string]$Commit) {
   (@{ sha = $short; date = $date } | ConvertTo-Json -Compress) | Set-Content (Join-Path $dir 'build.json') -Encoding ASCII
   $env:REELFORGE_BUILD_SHA = $short
   $env:REELFORGE_BUILD_DATE = $date
+  Set-DiskPriority
   Write-Log 'install' @{ sha = $short }
   Invoke-Checked pnpm.cmd @('install', '--frozen-lockfile', '--prefer-offline') $dir
+  Set-DiskPriority
   Write-Log 'build' @{ sha = $short }
   Invoke-Checked pnpm.cmd @('--filter', '@reelforge/web', 'build') $dir
   # keep the previous release's hashed chunks: tabs that have not reloaded still need them
@@ -337,6 +376,7 @@ function Get-Release([string]$Commit) {
 }
 
 function Test-Release([string]$Dir, [string]$Short) {
+  Set-DiskPriority
   $smokeData = Join-Path $Releases "smoke-$Short"
   if (Test-Path $smokeData) { Remove-Item -Recurse -Force $smokeData }
   New-Item -ItemType Directory -Force -Path $smokeData | Out-Null
@@ -378,17 +418,22 @@ function Test-Release([string]$Dir, [string]$Short) {
   }
 }
 
+# After the lock is free, and for a minute at most: the next run goes on with it, so a version that
+# is waiting never waits for this. (Once it took 40 minutes, and no update could begin.)
+$TidySeconds = 60
 function Remove-OldReleases {
+  $status = try { Invoke-Local GET '/api/admin/status' } catch { $null }
+  if (Test-InUse $status) { return }
+  try { [RfDisk]::Set($false) } catch { }
+  $tidy = Join-Path $PSScriptRoot 'tidy.mjs'
+  # (Windows PowerShell leaves out an empty argument.)
   $current = Get-JunctionTarget
-  $bare = Join-Path $Releases 'repo.git'
-  $dirs = @(Get-ChildItem $Releases -Directory | Where-Object { $_.Name -match '^[0-9a-f]{12}$' } |
-      Sort-Object LastWriteTime -Descending)
-  $keep = @($dirs | Select-Object -First $KeepReleases | ForEach-Object { $_.FullName })
-  foreach ($d in $dirs) {
-    if ($keep -contains $d.FullName -or ($current -and ($d.FullName -eq $current))) { continue }
-    Write-Log 'prune-release' @{ dir = $d.Name }
-    & { $ErrorActionPreference = 'Continue'; & git -C $bare worktree remove --force $d.FullName 2>&1 | Out-Null }
-    if (Test-Path $d.FullName) { Remove-Item -Recurse -Force $d.FullName -ErrorAction SilentlyContinue }
+  if (-not $current) { $current = 'none' }
+  & (Find-Node) $tidy $Releases $current $KeepReleases $TidySeconds | ForEach-Object {
+    $said = $_ | ConvertFrom-Json
+    $data = @{}
+    foreach ($p in $said.PSObject.Properties) { if ($p.Name -ne 'step') { $data[$p.Name] = $p.Value } }
+    Write-Log $said.step $data
   }
   Get-ChildItem $Backups -Filter 'pre-*.sqlite' | Sort-Object LastWriteTime -Descending |
     Select-Object -Skip $KeepBackups | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -538,11 +583,13 @@ try {
     Save-State @{ result = 'rolled-back'; currentSha = $current; deferredSince = $null; message = "$short did not come up healthy; back on $current" }
     Send-Notice "ReelForge update to $short failed and was rolled back."
   }
-  Remove-OldReleases
 } catch {
   Write-Log 'error' @{ error = "$_" }
   Save-State @{ result = 'failed'; message = "$_" }
   exit 1
 } finally {
   if ($lock) { $lock.Close() }
+  if (-not $Watchdog -and -not $Prepare) {
+    try { Remove-OldReleases } catch { Write-Log 'tidy-failed' @{ error = "$_" } }
+  }
 }

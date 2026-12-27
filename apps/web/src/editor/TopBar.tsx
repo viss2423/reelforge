@@ -29,6 +29,7 @@ const JOB_LABEL: Record<Job['kind'], string> = {
   thumbnails: 'Making thumbnails',
   waveform: 'Analyzing audio',
   export: 'Exporting',
+  'export.ahead': 'Exporting',
   transcribe: 'Transcribing',
   silence: 'Finding silences',
   beats: 'Detecting beats',

@@ -48,7 +48,9 @@ it('knows reels of many layers by themselves: they take much longer', () => {
   const jobs = [...plain, ...paper]
   expect(exportTime(jobs, size(10))).toBeLessThan(35_000)
   expect(exportTime(jobs, { ...size(10), layered: true })).toBeGreaterThan(180_000)
-  expect(exportTime(plain, { ...size(10), layered: true })).toBe(exportTime([], size(10)))
+  const layered = { ...size(10), layered: true }
+  expect(exportTime(plain, layered)).toBe(exportTime([], layered))
+  expect(exportTime([], layered)).toBeGreaterThan(exportTime([], size(10)))
 })
 
 it('never says that nothing is left while there is work to do', () => {
@@ -96,6 +98,23 @@ it('moves on every second while the first picture is still to come, and says whe
   expect(seen[80]!.eta! / 1e6).toBeGreaterThan(5)
   expect(seen.at(-1)!.progress).toBeGreaterThan(0.9)
   expect(seen.every((s, i) => i === 0 || s.progress >= seen[i - 1]!.progress)).toBe(true)
+})
+
+it('does not make minutes of the first pictures when they come after the usual time', () => {
+  // A save of 118 seconds. All stretches open their files first, and the first picture is done
+  // after 41: by the pace until then it would take seven minutes.
+  let now = 0
+  const left = exportLeft(40_000, () => now)
+  left()
+  const told: number[] = []
+  for (let t = 1; t <= 110; t++) {
+    now = t * 1000
+    const part = Math.min(1, Math.max(0, t - 41) / 72)
+    if (part > 0) left(part, ((t - 27) * 1000 * (1 - part)) / part)
+    const { eta } = left.shown()
+    if (eta) told.push(eta / 1e6 / Math.max(20, 118 - t))
+  }
+  expect(Math.max(...told)).toBeLessThan(1.5)
 })
 
 it('does not run ahead of the pictures when the encoder stands still', () => {

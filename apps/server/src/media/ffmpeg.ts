@@ -7,6 +7,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import os from 'node:os'
+import { lowDisk } from '../diskPriority.ts'
 import { killTree } from './kill.ts'
 
 const STDERR_TAIL = 8 * 1024
@@ -37,7 +38,7 @@ export interface RunOptions {
   onProgress?: (p: FfmpegProgress) => void
   /** Hard timeout (ms); the process is killed and the promise rejects. */
   timeoutMs?: number
-  /** Run below normal priority so interactive work (UI, preview) stays smooth. */
+  /** Run below normal priority, and last to the disk, so interactive work (UI, preview) stays smooth. */
   lowPriority?: boolean
   /** Collect stdout as a Buffer (ffprobe JSON, small outputs). */
   captureStdout?: boolean
@@ -101,6 +102,7 @@ export const run = (
       windowsHide: true,
     })
     if (opts.lowPriority && child.pid !== undefined) {
+      lowDisk(child.pid)
       try {
         os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
       } catch {
