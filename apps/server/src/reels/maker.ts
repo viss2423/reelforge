@@ -132,6 +132,8 @@ export interface MakerDeps {
   llm?: () => boolean
   /** Gets ready what photos need, while they are still being sent. */
   warm?: () => Promise<void>
+  /** Lets go of that when no more photos are cut out: it holds gigabytes. */
+  cool?: () => void
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
   waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
@@ -637,6 +639,15 @@ export class ReelMaker {
       })
   }
 
+  /** Unless photos for another reel are still to come or being cut out. */
+  #cool(): void {
+    const { store, cool } = this.#d
+    if (!cool || this.#warming !== undefined) return
+    if (store.listJobs({ active: true }).some((j) => LOOKS.has(j.kind) || CUTS.has(j.kind))) return
+    if (this.#all(true).some((r) => r.state === 'waiting' && !r.reminded)) return
+    cool()
+  }
+
   #hear(e: ServerEvent): void {
     if (e.type === 'asset') {
       if (e.asset.kind === 'video')
@@ -954,7 +965,36 @@ export class ReelMaker {
     for (const run of this.#all(true))
       if ((run.state === 'working' || run.state === 'waiting') && !run.edited)
         if (maybePaper(run) && run.slots.length >= PAPER_FROM)
-          if (run.slots.some((s) => s.assetId === photo.id && !s.out)) this.#paper(run, [photo])
+          if (run.slots.some((s) => s.assetId === photo.id && !s.out)) {
+            this.#paper(run, [photo])
+            this.#cutNext(run)
+          }
+  }
+
+  /**
+   * While photos are still looked at, the clearest of those seen so far is cut out next: a
+   * handmade edit then has most of the cut-outs it wants when it begins.
+   */
+  #cutNext(run: Run): void {
+    const { store, paths, queue } = this.#d
+    if (!cutsAnything(paths)) return
+    const photos = this.#photos(run)
+    // Then the edit asks for those it wants.
+    const seen = photos.every((a) => a.subject || a.thumbnails === 'failed')
+    if (seen && run.state !== 'waiting') return
+    const line = store.listJobs({ active: true }).filter((j) => j.kind === 'matte')
+    const mine = new Set(line.map((j) => j.assetId))
+    const had = photos.filter((a) => a.matte || mine.has(a.id)).length
+    if (line.length >= CUT_AHEAD || had >= ENOUGH_CUT) return
+    const [best] = photos
+      .filter((a) => canCutOut(a.subject) && !a.matte && !mine.has(a.id))
+      .toSorted((a, b) => b.subject!.confidence - a.subject!.confidence)
+    if (best)
+      queue().enqueue(
+        'matte',
+        { assetId: best.id, model: 'auto' },
+        { assetId: best.id, priority: 70 },
+      )
   }
 
   #paper(run: Run, photos: readonly Asset[]): void {
@@ -1063,6 +1103,7 @@ export class ReelMaker {
       const slots = run.slots.filter((s) => !s.soundtrack)
       if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
       enter('edit', 'Editing')
+      if (!this.#toCut(run)) this.#cool()
       const began = Date.now()
       const live = this.#live.get(id)!
       let alone = 0
@@ -1095,6 +1136,7 @@ export class ReelMaker {
         if (b.to) this.timings.record(kind, b.size, b.to - b.from)
     }
     enter('finish', 'Finishing')
+    this.#cool()
     this.#say(mine())
     if (!(await this.#quiet(id, NEEDS, signal, cap)))
       ctx.log.warn({ projectId: id }, 'reel called ready with work left')

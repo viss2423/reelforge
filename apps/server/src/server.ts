@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Server as HttpsServer } from 'node:https'
 import type { FastifyInstance } from 'fastify'
-import { warmCutOuts } from './ai/index.ts'
+import { coolCutOuts, warmCutOuts } from './ai/index.ts'
 import { sharedBatchLlm, sharedLlm, shutdownLlms } from './ai/llm/index.ts'
 import { AuthService } from './auth/index.ts'
 import { detectServerBuild, webBuildReader, type BuildInfo } from './build.ts'
@@ -278,6 +278,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       packs,
       log,
       warm: () => warmCutOuts(paths, warming.signal),
+      cool: coolCutOuts,
     })
     const recovered = queue.recover()
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
