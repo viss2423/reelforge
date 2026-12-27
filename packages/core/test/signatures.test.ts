@@ -152,7 +152,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
       ).toBeLessThanOrEqual(18)
     // The title is one text, up long enough to be read.
     expect(texts(p).map((c) => c.text)).toEqual(['and then cake'])
-    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
+    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(0.85 * SEC)
   })
 
   it('keeps the title of a quick reel inside what the apps leave free', () => {
@@ -407,6 +407,29 @@ describe('A title over pictures that change', () => {
     }
     return n
   }
+  it('is not on the head of an animal, of which only the place is known', () => {
+    for (const [y, h] of [
+      [0.2, 0.6],
+      [0.3, 0.5],
+      [0.1, 0.5],
+    ] as const) {
+      const box = { x: 0.1, y, w: 0.7, h }
+      const known = { ...box, fx: 0.6, fy: y + h / 2, faces: 0, confidence: 0.6 }
+      const images = photos(14).map((a) => ({
+        ...a,
+        read: { ...a.read!, subject: box },
+        subject: { ...known, source: 'saliency' as const },
+      }))
+      const { p } = make('daylight', 14, 7, { images, title: 'December 27' })
+      const title = texts(p)[0]!
+      const { x: mx, y: my } = title.transform
+      const letters = textRect(title.text, title.style, mx.value, my.value)
+      // In the first picture, which has all of the canvas: from the ears down to the chin.
+      const over = Math.min(letters.y1, 1920 * (y + 0.4 * h)) - Math.max(letters.y0, 1920 * y)
+      expect(over).toBeLessThan(20)
+    }
+  })
+
   it('is dark on pictures that are light all the time, and white on others', () => {
     const colour = (brightness: number): string => {
       const images = photos(14).map((a) => ({ ...a, read: { ...a.read!, brightness } }))

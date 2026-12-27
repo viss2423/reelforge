@@ -1304,10 +1304,14 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
     if (b) {
       const half = 0.28 * Math.min(b.w * s.w, b.h * s.h)
       const [hw, hh] = [half / s.w, half / s.h]
-      // Heads are at the top of who is in the picture.
-      const face = f ? part(f.fx - hw, f.fy - hh, 2 * hw, 2 * hh) : part(b.x, b.y, b.w, b.h * 0.6)
+      // An animal has a head too, at the top of what was found.
+      const face =
+        f?.source === 'face'
+          ? part(f.fx - hw, f.fy - hh, 2 * hw, 2 * hh)
+          : part(b.x, b.y, b.w, b.h * 0.5)
       things.push(
-        { at: face, much: 3 * (0.4 + share), face: true },
+        // The picture it opens on is the cover too.
+        { at: face, much: (from <= 0 ? 8 : 3) * (0.4 + share), face: true },
         { at: part(b.x, b.y, b.w, b.h), much: 0.5 * share },
       )
     }
