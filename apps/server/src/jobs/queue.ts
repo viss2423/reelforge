@@ -199,6 +199,8 @@ export class JobQueue {
   cancel(id: string): Job | undefined {
     const running = this.#running.get(id)
     if (running) {
+      // (Also one that is just making room for another: it must not come back.)
+      running.preempted = false
       running.ac.abort(new Error('cancelled'))
       return running.entry.job
     }
@@ -446,7 +448,7 @@ export class JobQueue {
   /** Stops the quiet job: it runs again when the machine is free. */
   #hush(waiting: Entry): void {
     for (const r of this.#running.values())
-      if (r.entry.def.quiet && !r.preempted && !r.shutdown) this.#pause(r, waiting)
+      if (r.entry.def.quiet && !r.ac.signal.aborted && !r.shutdown) this.#pause(r, waiting)
   }
 
   /** Asks the least urgent preemptible job of the class to yield to `waiting`, if any. */
@@ -456,7 +458,7 @@ export class JobQueue {
       const e = r.entry
       if (!e.def.preemptible) continue
       if (mediaOnly ? !e.def.yieldDuringMedia : e.def.resource !== waiting.def.resource) continue
-      if (r.preempted || r.shutdown || e.priority <= waiting.priority) continue
+      if (r.ac.signal.aborted || r.shutdown || e.priority <= waiting.priority) continue
       if (!victim || e.priority > victim.entry.priority) victim = r
     }
     if (victim) this.#pause(victim, waiting)

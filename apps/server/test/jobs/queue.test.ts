@@ -299,6 +299,25 @@ describe('JobQueue', () => {
     expect([one, two].map((j) => store.getJob(j.id)?.status)).toEqual(['done', 'done'])
   })
 
+  it('a job cancelled while it makes room for another does not come back', async () => {
+    const c = controllable()
+    const { queue, store } = await setup([
+      { ...def('film', 'cpu', c.handler, 60), preemptible: true, quiet: true },
+      def('proxy', 'cpu', c.handler, 20),
+    ])
+    queue.start()
+    const film = queue.enqueue('film', { name: 'film' })
+    await waitFor(() => c.gates.has(film.id))
+    const proxy = queue.enqueue('proxy', { name: 'proxy' })
+    // (The queue asks it to stop, and only then it is cancelled.)
+    queueMicrotask(() => queue.cancel(film.id))
+    await waitFor(() => c.gates.has(proxy.id))
+    c.release(proxy.id)
+    await queue.idle()
+    expect(c.started).toEqual(['film', 'proxy'])
+    expect(store.getJob(film.id)?.status).toBe('cancelled')
+  })
+
   it('cancelWhere cancels every matching active job', async () => {
     const c = controllable()
     const { queue, store } = await setup([def('proxy', 'gpu-encode', c.handler)])
