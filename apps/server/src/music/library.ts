@@ -29,6 +29,9 @@ import { assertPublicHttps, type FetchLike, HostRest, USER_AGENT } from './net.t
 import {
   EnergyEnvelope,
   findBestSection,
+  findBuilds,
+  GAP_DB,
+  VoiceGaps,
   phraseStarts,
   type Section,
   trackEnergy,
@@ -982,8 +985,46 @@ export class MusicLibrary {
     })
   }
 
-  /** Best `length` µs section (chorus), starting on a bar when bars are known. */
-  static section(a: TrackAnalysis, length: number): Section {
+  /**
+   * Best `length` µs section (chorus), starting on a bar when bars are known. `build`: one that
+   * opens up in its middle, when the song has it.
+   */
+  static section(a: TrackAnalysis, length: number, build = false): Section {
+    return (build && MusicLibrary.#builds(a, length)[0]) || MusicLibrary.#loud(a, length)
+  }
+
+  static #builds(a: TrackAnalysis, length: number): Section[] {
+    if (a.downbeats.length < 4) return []
+    const env = Float32Array.from(a.envelope)
+    const low = a.low ? Float32Array.from(a.low) : undefined
+    const phrases = phraseStarts(env, a.beats, a.downbeats, low)
+    return findBuilds(env, { length, bars: a.downbeats, phrases, low })
+  }
+
+  /**
+   * The part that opens up for a song that is on the disk: of the places it could start, one where
+   * nobody is in the middle of a word.
+   */
+  async opening(id: string, a: TrackAnalysis, length: number, signal?: AbortSignal) {
+    const places = MusicLibrary.#builds(a, length).slice(0, 8)
+    if (!places.length) return undefined
+    const gaps = new VoiceGaps(
+      BEAT_SAMPLE_RATE,
+      places.map((p) => p.start),
+    )
+    await streamPcm({
+      ffmpeg: this.#opts.ffmpeg,
+      file: await this.ensureAudio(id, signal),
+      sampleRate: BEAT_SAMPLE_RATE,
+      until: Math.max(...places.map((p) => p.start)) + 1_000_000,
+      onSamples: (s) => gaps.push(s),
+      ...(signal ? { signal } : {}),
+    })
+    const clear = gaps.finish().findIndex((db, i) => db >= GAP_DB || places[i]!.start === 0)
+    return clear < 0 ? { ...places[0]!, soft: true } : places[clear]!
+  }
+
+  static #loud(a: TrackAnalysis, length: number): Section {
     const candidates = a.downbeats.length >= 4 ? a.downbeats : a.beats
     const env = Float32Array.from(a.envelope)
     const low = a.low ? Float32Array.from(a.low) : undefined

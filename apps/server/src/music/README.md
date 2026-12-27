@@ -176,6 +176,14 @@ loudness rises most (core `musicGrids`); a phrase start gets a small bonus, so t
 where a chorus or drop actually begins. The import's section is chosen for the reel's length
 (`length`), and core `pickMusicSection` does the same on the client from waveform energy.
 
+Quick reels (under 1.3 s a picture, the energetic styles, or asked for as handmade) send
+`build: true` and get a part that opens up in the middle (`findBuild`): on a bar at 40 to 60 % of
+the reel, else 30 to 65 %, the music gets at least 3 dB louder and fuller and stays so. That bar is
+`section.rise`. A song without such a place gets none and keeps the rule above; about half of the
+songs have one. It decides only between songs that go with the pictures as well. The part starts
+on a bar whose first beat is heard, if it can where the band of the voice has a gap; otherwise
+`section.soft` makes the music come up over 80 ms, for a word may run across the start.
+
 ## 3. Music options and the edit (core `ops/music.ts`, `ops/musicgrid.ts`)
 
 | Op                                               | What it does                                                                                                                                                                                                                                          |
@@ -292,7 +300,7 @@ the last run are in the PR description / result JSON.
 | GET    | `/api/music/sources`                                        | sources and availability                                                                                                                                                    |
 | GET    | `/api/music/search?q&mood&genre&bpmMin&bpmMax&source&limit` | metadata only                                                                                                                                                               |
 | POST   | `/api/music/suggest`                                        | `{vibe?, mood?, genre?, targetBpm?, energy?, order?, sound?, duration, hasSpeech, limit, analyze, projectId?}` → ranked tracks with `trendMatch` (runs job `music.suggest`) |
-| POST   | `/api/music/import`                                         | `{trackId, length?}` → `{asset, bpm, beats, downbeats, section}`                                                                                                            |
+| POST   | `/api/music/import`                                         | `{trackId, length?, build?}` → `{asset, bpm, beats, downbeats, section}`                                                                                                    |
 | GET    | `/api/music/tracks/:id`                                     | one track                                                                                                                                                                   |
 | GET    | `/api/music/tracks/:id/preview`                             | 10 s AAC from the chorus, Range supported                                                                                                                                   |
 

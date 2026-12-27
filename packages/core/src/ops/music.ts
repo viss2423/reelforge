@@ -37,6 +37,8 @@ export const MUSIC_FADE_IN: Us = 300_000
  * short enough that the downbeat still hits.
  */
 export const MUSIC_FADE_IN_ON_BEAT: Us = 30_000
+/** On a beat where a word may be cut in two: it comes up instead of starting in the middle. */
+export const MUSIC_FADE_IN_SOFT: Us = 80_000
 /** Longest fade-out at the end of the reel. */
 export const MUSIC_FADE_OUT_MAX: Us = 1_500_000
 /** Music length used when the project has no video yet. */
@@ -152,14 +154,14 @@ function bedFades(
   clip: AudioClipT,
   beats: readonly Us[],
   downbeats: readonly Us[],
+  section?: NonNullable<Asset['music']>['section'],
 ): { fadeIn: Us; fadeOut: Us } {
   const start = clip.in
   const duration = clip.duration
   const onBeat = beats.some((b) => Math.abs(b - start) <= ON_BEAT)
-  const fadeIn =
-    start > 0
-      ? Math.min(onBeat ? MUSIC_FADE_IN_ON_BEAT : MUSIC_FADE_IN, Math.floor(duration / 4))
-      : 0
+  const soft = section?.soft && Math.abs(section.start - start) <= ON_BEAT
+  const short = soft ? MUSIC_FADE_IN_SOFT : MUSIC_FADE_IN_ON_BEAT
+  const fadeIn = start > 0 ? Math.min(onBeat ? short : MUSIC_FADE_IN, Math.floor(duration / 4)) : 0
   let fadeOut = Math.min(MUSIC_FADE_OUT_MAX, Math.floor(duration / 4))
   if (downbeats.length >= 2 && beats.length >= 8) {
     const g = timelineGrid(clip, beats, downbeats)
@@ -217,7 +219,7 @@ export function insertMusicClip(p: Project, args: InsertMusicArgs): AudioClipT {
     }),
   )
   if (args.volume !== undefined) clip.audio.volume = clamp(args.volume, 0, 4)
-  const fades = bedFades(clip, beats, downbeats)
+  const fades = bedFades(clip, beats, downbeats, asset.music?.section)
   clip.audio.fadeIn = fades.fadeIn
   clip.audio.fadeOut = fades.fadeOut
   placeClip(p, defaultTrack(p, 'audio'), clip)
@@ -320,7 +322,7 @@ export function startMusicFrom(
     minClipDuration(p.settings.fps),
     Math.min(bed.duration, Math.floor((total - at) / bed.speed)),
   )
-  const fades = bedFades(bed, beats, downbeats)
+  const fades = bedFades(bed, beats, downbeats, asset?.music?.section)
   bed.audio.fadeIn = fades.fadeIn
   bed.audio.fadeOut = fades.fadeOut
   setBeatMarkers(p, bed, beats, downbeats)

@@ -4,6 +4,9 @@ import {
   ENVELOPE_RATE,
   EnergyEnvelope,
   findBestSection,
+  findBuild,
+  GAP_DB,
+  VoiceGaps,
   normalizeEnvelope,
   phraseStarts,
   trackEnergy,
@@ -156,5 +159,75 @@ describe('drops', () => {
     const drop = findBestSection(env, { length: s(10), candidates, low: e.low })
     expect(loud.start).toBeLessThan(s(29))
     expect(drop.start).toBe(30_030_000)
+  })
+})
+
+describe('findBuild', () => {
+  // Bars of 2 s; a quiet part, then a loud one.
+  const bars = Array.from({ length: 40 }, (_, i) => s(i * 2))
+  const flat = (...blocks: [number, number][]) =>
+    Float32Array.from(blocks.flatMap(([sec, db]) => Array<number>(sec * ENVELOPE_RATE).fill(db)))
+  const verse: [number, number][] = [
+    [2, -60],
+    [22, -22],
+    [32, -12],
+    [2, -60],
+  ]
+
+  it.each([5, 10, 15, 30])('puts the rise near the middle of %i s, both on a bar', (length) => {
+    const b = findBuild(flat(...verse), { length: s(length), bars })!
+    expect(b.rise).toBe(s(24))
+    expect(bars).toContain(b.start)
+    expect(b.end - b.start).toBe(s(length))
+    const at = (b.rise! - b.start) / s(length)
+    expect(at).toBeGreaterThanOrEqual(0.4)
+    expect(at).toBeLessThanOrEqual(0.6)
+  })
+
+  it('starts where the music starts something: with a phrase, not on a weak first beat', () => {
+    const at = (opts: { phrases?: number[]; env?: Float32Array }) =>
+      findBuild(opts.env ?? flat(...verse), { length: s(10), bars, phrases: opts.phrases ?? [] })!
+        .start
+    expect(at({ phrases: [s(18)] })).toBe(s(18))
+    expect(at({ phrases: [s(20)] })).toBe(s(20))
+    // Its first beat at 20 s is swallowed: no start, not even with a phrase.
+    const env = flat(...verse)
+    env.fill(-28, 200, 202)
+    expect(at({ env, phrases: [s(20)] })).toBe(s(18))
+  })
+
+  it('finds nothing where nothing clear happens', () => {
+    const none = (...blocks: [number, number][]) =>
+      expect(findBuild(flat(...blocks), { length: s(10), bars })).toBeUndefined()
+    // One level all the way.
+    none([4, -60], [50, -12], [10, -60])
+    // A step too small to hear as one, though it is all the song has.
+    none([30, -14], [30, -12])
+    // Loud for a moment only.
+    none([4, -60], [20, -22], [3, -12], [23, -22], [10, -60])
+    // Silence before it is no opening for a reel.
+    none([24, -60], [30, -12])
+  })
+})
+
+describe('VoiceGaps', () => {
+  it('tells a word that runs across a start from one that begins there, whatever the kick does', () => {
+    const sung = (from: number, to: number) => (t: number) =>
+      t >= from && t < to
+        ? 0.2 * Math.sin(2 * Math.PI * 440 * t) + 0.1 * Math.sin(2 * Math.PI * 1320 * t)
+        : 0
+    const across = sung(1.5, 2.5)
+    const begins = sung(4, 5)
+    const pcm = Float32Array.from({ length: 6 * SR }, (_, i) => {
+      const t = i / SR
+      return (
+        across(t) + begins(t) + 0.6 * Math.exp(-25 * (t % 0.5)) * Math.sin(2 * Math.PI * 50 * t)
+      )
+    })
+    const gaps = new VoiceGaps(SR, [s(2), s(4)])
+    for (let i = 0; i < pcm.length; i += 7919) gaps.push(pcm.subarray(i, i + 7919))
+    const [mid, clear] = gaps.finish()
+    expect(Math.abs(mid!)).toBeLessThan(GAP_DB)
+    expect(clear).toBeGreaterThan(GAP_DB)
   })
 })

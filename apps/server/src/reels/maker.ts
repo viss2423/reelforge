@@ -1052,7 +1052,7 @@ export class ReelMaker {
             await h.sleep(this.#d.waits?.song ?? SONG_AGAIN_MS, signal)
           }
         }),
-      import: (track, signal, length) => timed(() => music.import(track, signal, length)),
+      import: (...song) => timed(() => music.import(...song)),
     }
   }
 

@@ -17,6 +17,8 @@ const ImportBody = z.object({
   trackId: z.string().min(3).max(160),
   /** Reel length (µs) the chorus section is chosen for. */
   length: z.number().int().min(1_000_000).max(600_000_000).optional(),
+  /** As in `MusicSuggestRequest`. */
+  build: z.boolean().default(false),
 })
 const SuggestBody = MusicSuggestRequest.extend({ projectId: z.string().max(64).optional() })
 
@@ -100,7 +102,11 @@ export const musicRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         enqueue: (kind, payload, opts) => deps.queue.enqueue(kind, payload, opts ?? {}),
       },
       body.trackId,
-      { signal: clientGone(reply), ...(body.length !== undefined ? { length: body.length } : {}) },
+      {
+        signal: clientGone(reply),
+        build: body.build,
+        ...(body.length !== undefined ? { length: body.length } : {}),
+      },
     )
     return reply.code(201).send(result)
   })

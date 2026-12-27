@@ -272,10 +272,12 @@ export const swapSong = (
     ensureCurrentEdit()
     const length = plan.creative?.target ?? variant.duration
     const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)])
-    const picked = await importFirst(deps, [track], signal, length).catch((err: unknown) => {
-      if (ctx.signal.aborted || !signal.aborted) throw err
-      throw new Error('The song took too long to load. Your original music is still in place.')
-    })
+    const picked = await importFirst(deps, [track], signal, length, s.result.build).catch(
+      (err: unknown) => {
+        if (ctx.signal.aborted || !signal.aborted) throw err
+        throw new Error('The song took too long to load. Your original music is still in place.')
+      },
+    )
     if (!picked) throw new OpError('no_music', 'This song is unavailable')
     const { imported, asset } = picked
     const beats = imported.beats ?? asset.beats ?? []

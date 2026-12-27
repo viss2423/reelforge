@@ -1,6 +1,6 @@
 /** Choose one chart reference locally. Audio always comes from the host's
  * licensed library, never from the chart, its preview or a template URL. */
-import { MusicMood, type SongWish, type Us } from '@reelforge/core'
+import { MusicMood, wantsHandmade, type SongWish, type Us } from '@reelforge/core'
 import type { MusicPort, MusicSuggestRequest, MusicTrack, TrendingSound, Trends } from './ports.ts'
 import type { ReelSong } from './song.ts'
 import type { Vibe } from './style.ts'
@@ -10,6 +10,7 @@ export type MusicHint = NonNullable<MusicSuggestRequest['sound']>
 interface Selection {
   target: Us
   hasSpeech: boolean
+  build?: boolean | undefined
   vibe: Vibe
   /** What goes with the pictures. */
   wish?: SongWish | undefined
@@ -133,6 +134,25 @@ function clean(hint: MusicHint): MusicHint {
   }
 }
 
+/**
+ * A quick reel builds up to something, so its music should too. Told by its pace, the style or the
+ * words, because the song is chosen before the idea of the reel.
+ */
+export const buildsUp = (o: {
+  length: Us
+  pictures: number
+  hasSpeech: boolean
+  style: Vibe['id']
+  words?: string | undefined
+}): boolean =>
+  !o.hasSpeech &&
+  o.pictures >= 4 &&
+  (o.length / o.pictures < 1_300_000 ||
+    o.style === 'energetic' ||
+    o.style === 'hype' ||
+    o.style === 'beatdrop' ||
+    wantsHandmade(o.words))
+
 /** For many short shots: a song with the beats for them before one a little better, no more. */
 export const quickFirst = (tracks: readonly MusicTrack[]): MusicTrack[] => {
   const at = (t: MusicTrack): number => (t.score ?? 0) + ((t.bpm ?? 0) >= 115 ? 0.12 : 0)
@@ -160,6 +180,7 @@ export async function suggestMusic(
     order: 'trend',
     duration: o.target,
     hasSpeech: o.hasSpeech,
+    ...(o.build ? { build: true } : {}),
     limit: 5,
     fast: true,
     analyze: 0,
