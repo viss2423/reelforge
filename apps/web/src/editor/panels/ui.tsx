@@ -15,11 +15,13 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '@/api/index.ts'
+import { Button } from '@/components/Button.tsx'
 import { ColorPicker, type ColorPickerProps } from '@/components/ColorPicker.tsx'
 import { Slider, type SliderProps } from '@/components/Slider.tsx'
 import { nextIndex } from '@/components/Tabs.tsx'
 import { cn } from '@/lib/cn.ts'
 import { haptic } from '@/lib/haptics.ts'
+import { useMore } from '@/lib/useMore.ts'
 import { useEditor } from '@/state/selectors.ts'
 import type { GestureHandlers } from './model/commands.ts'
 import { reelColours } from './model/reelColours.ts'
@@ -285,6 +287,37 @@ export function Gallery({ children, label }: { children: ReactNode; label: strin
     >
       {children}
     </div>
+  )
+}
+
+/** A gallery as long as the library: built a page at a time, as it is scrolled. */
+export function LongGallery<T>({
+  items,
+  label,
+  first,
+  children,
+}: {
+  items: readonly T[]
+  label: string
+  /** Before the items, such as an upload button. */
+  first?: ReactNode
+  children: (item: T) => ReactNode
+}) {
+  const { limit, ref, showMore } = useMore(items.length)
+  return (
+    <>
+      <Gallery label={label}>
+        {first}
+        {items.slice(0, limit).map(children)}
+      </Gallery>
+      {items.length > limit && (
+        <div ref={ref} className="pt-2">
+          <Button block variant="secondary" onClick={showMore}>
+            Show more · {items.length - limit} remaining
+          </Button>
+        </div>
+      )}
+    </>
   )
 }
 

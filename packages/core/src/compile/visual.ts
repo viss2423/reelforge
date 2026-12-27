@@ -450,6 +450,13 @@ function sampleTimes(win: ClipWindow, fps: number): number[] {
 }
 
 /**
+ * What a photo that ends exactly at the canvas edge can fall short by, in canvas px: its place is
+ * kept to 0.1 and its scale to 0.0001. The warp repeats the edge there. (Taken for a gap, such a
+ * photo was warped whole, laid down in whole-pixel steps, with a trace of black along the edge.)
+ */
+const ROUNDING = 0.15
+
+/**
  * True when the transformed clip (base size bw×bh canvas px) covers the whole canvas in
  * every frame of the window, i.e. every canvas corner maps inside the clip.
  */
@@ -459,6 +466,8 @@ export function coversCanvas(
   bh: number,
   win: ClipWindow,
   fps: number,
+  /** How far an edge may miss the canvas edge, in canvas px. */
+  slack = 0.01,
 ): boolean {
   const corners = [
     [0, 0],
@@ -473,8 +482,8 @@ export function coversCanvas(
     const th = m.rot.at(us)
     const c = Math.cos(th)
     const s = Math.sin(th)
-    const hw = (bw * z) / 2 + 0.01
-    const hh = (bh * z) / 2 + 0.01
+    const hw = (bw * z) / 2 + slack
+    const hh = (bh * z) / 2 + slack
     for (const [u, v] of corners) {
       const dx = u - cx
       const dy = v - cy
@@ -1022,7 +1031,7 @@ export function renderMainClip(
     !clip.chromaKey?.enabled &&
     !printedBorder(env, clip) &&
     cutout?.bg.mode !== 'remove'
-  const covers = opaque && coversCanvas(m, base.w, base.h, win, fps)
+  const covers = opaque && coversCanvas(m, base.w, base.h, win, fps, ROUNDING)
   let label: string
   if (covers && isStatic(m.cx) && isStatic(m.cy) && isStatic(m.z) && m.rot.constant === 0) {
     // crop path: only the canvas window of the zoomed frame is cropped out of the source and

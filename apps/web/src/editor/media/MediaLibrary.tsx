@@ -1,4 +1,4 @@
-import { isMade, type Asset } from '@reelforge/core'
+import { isMade, withoutDoubles, type Asset } from '@reelforge/core'
 import {
   CircleAlert,
   CircleCheck,
@@ -68,9 +68,15 @@ export function MediaLibrary({
       t.clips.flatMap((c) => ('assetId' in c && c.assetId ? [c.assetId] : [])),
     ),
   )
-  const usedSet = useMemo(() => new Set(used), [used])
-  const shown = (assets.data ?? []).filter(
-    (a) => !isMade(a) && (filter === 'all' || a.kind === filter),
+  const usedSet = useMemo(() => {
+    const ids = new Set(used)
+    // One photo that is there twice is one photo, whichever of the two is in the reel.
+    const pictures = new Set(assets.data?.flatMap((a) => (ids.has(a.id) && a.picture) || []))
+    for (const a of assets.data ?? []) if (a.picture && pictures.has(a.picture)) ids.add(a.id)
+    return ids
+  }, [used, assets.data])
+  const shown = withoutDoubles(
+    (assets.data ?? []).filter((a) => !isMade(a) && (filter === 'all' || a.kind === filter)),
   )
 
   const { limit, ref: more, showMore, reset } = useMore(shown.length)

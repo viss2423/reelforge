@@ -1,5 +1,5 @@
 /** Replace a clip's media with another library asset (or a new upload), keeping its timing. */
-import { isMade, type Asset, type AudioClip, type MediaClip } from '@reelforge/core'
+import { isMade, type Asset, type AudioClip, type MediaClip, withoutDoubles } from '@reelforge/core'
 import { Music, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '@/api/index.ts'
@@ -13,13 +13,13 @@ import { edit } from '../model/commands.ts'
 import { isAudioClip } from '../model/draft.ts'
 import { replaceMedia } from '../model/edits.ts'
 import { uploadAndWait } from '../upload.ts'
-import { Gallery, Hint, Section, Tile } from '../ui.tsx'
+import { Hint, LongGallery, Section, Tile } from '../ui.tsx'
 
 export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
   const assets = useAssetsMap()
   const audio = isAudioClip(clip)
   const [busy, setBusy] = useState(false)
-  const candidates = Object.values(assets)
+  const candidates = withoutDoubles(Object.values(assets))
     .filter(
       (a) =>
         a.id !== clip.assetId &&
@@ -59,8 +59,8 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
       {candidates.length === 0 ? (
         <Hint>Upload another {audio ? 'audio file' : 'video or photo'} to swap it in.</Hint>
       ) : (
-        <Gallery label="Library">
-          {candidates.map((a) => (
+        <LongGallery label="Library" items={candidates}>
+          {(a) => (
             <Tile
               key={a.id}
               label={a.name}
@@ -85,8 +85,8 @@ export function ReplaceSection({ clip }: { clip: MediaClip | AudioClip }) {
                 </span>
               )}
             </Tile>
-          ))}
-        </Gallery>
+          )}
+        </LongGallery>
       )}
     </Section>
   )
