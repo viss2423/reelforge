@@ -139,6 +139,14 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE uploads ADD COLUMN fingerprint TEXT;
     `,
   },
+  {
+    version: 7,
+    name: 'photos known by their picture',
+    // Only an index over what is in the data: an older build does not notice it.
+    sql: /* sql */ `
+      CREATE INDEX assets_picture ON assets (data ->> '$.picture');
+    `,
+  },
 ]
 
 /** Applies pending migrations; returns the versions that were applied. */

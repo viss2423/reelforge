@@ -79,6 +79,8 @@ export interface PcmStreamOptions {
    * FFmpeg's `-ac 1` downmix, which preserves energy and comes out √2 louder for stereo.
    */
   channels?: number
+  /** Stop decoding at this media time in us (default: the end). */
+  until?: number
 }
 
 /** `pan` filter that averages `n` channels into one (the arithmetic-mean downmix). */
@@ -108,6 +110,7 @@ export const streamPcm = async (opts: PcmStreamOptions): Promise<number> => {
     '1',
     '-ar',
     String(opts.sampleRate),
+    ...(opts.until === undefined ? [] : ['-t', String(opts.until / 1e6)]),
     '-f',
     'f32le',
     'pipe:1',

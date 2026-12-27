@@ -6,7 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { matteProxyFile } from '../../ai/matte/index.ts'
 import { kindFor } from '../../media/uploads.ts'
-import { findDuplicate } from '../../media/fingerprint.ts'
+import { findDuplicate, samePicture } from '../../media/fingerprint.ts'
 import { papersFor } from '../../media/paper/all.ts'
 import { PHOTO_SIDES, photoFile } from '../../media/photo.ts'
 import { soundPiece } from '../../media/soundPiece.ts'
@@ -23,15 +23,15 @@ const UploadPlace = z.object({
   projectId: z.string().min(1).max(64),
   slot: z.number().int().min(0).max(1000),
 })
+const Sha = z.string().regex(/^[0-9a-f]{64}$/)
 const CreateUpload = z.object({
   name: z.string().min(1).max(1000),
   size: z.number().int().positive(),
   mime: z.string().max(200).default(''),
   /** Content fingerprint (core `fingerprintPlan`, hex SHA-256): reuse a library copy. */
-  fingerprint: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/)
-    .optional(),
+  fingerprint: Sha.optional(),
+  /** The same of the picture of a photo alone (`pictureFingerprintPlan`). */
+  picture: Sha.optional(),
   /** Preferred chunk size (slow links ask for smaller chunks); clamped by the host. */
   chunkSize: z.number().int().positive().optional(),
   /** The place in a reel the host makes. */
@@ -88,12 +88,12 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   app.post('/api/uploads', async (req, reply) => {
     const body = parse(CreateUpload, req.body)
     // Already in the library (same content): nothing to send, the existing asset is reused.
-    if (body.fingerprint) {
-      const existing = await findDuplicate(store, paths, body.fingerprint, body.size)
-      if (existing) {
-        if (body.reel) deps.reels?.fill(body.reel, existing.id)
-        return reply.code(200).send({ duplicate: true, asset: existing })
-      }
+    const existing =
+      (body.fingerprint && (await findDuplicate(store, paths, body.fingerprint, body.size))) ||
+      (body.picture && samePicture(store, paths, body.picture, body.size))
+    if (existing) {
+      if (body.reel) deps.reels?.fill(body.reel, existing.id)
+      return reply.code(200).send({ duplicate: true, asset: existing })
     }
     const status = await uploads.create(body, deviceOf(req).id)
     if (body.reel) deps.reels?.coming(kindFor(body.mime, body.name))

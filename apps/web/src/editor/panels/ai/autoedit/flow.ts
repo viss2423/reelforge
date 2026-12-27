@@ -99,7 +99,7 @@ import {
 } from './creative.ts'
 import { compatibleTempo, type ReferenceTiming } from './reference.ts'
 import { distinctViews, type Footage } from './visual.ts'
-import { quickFirst, suggestMusic } from './selection.ts'
+import { buildsUp, quickFirst, suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 
 /** Said while nothing but the song is waited for. */
@@ -239,6 +239,8 @@ export interface AutoEditResult {
   musicChoices?: MusicTrack[]
   /** Keep the selected entry mode when changing songs. */
   musicStart?: AutoEditMusicOptions['start']
+  /** Its music opens up in the middle: another song should too. */
+  build?: boolean
   /** Today's trending sound to add when posting (never bundled or generated). */
   trendingSound?: TrendingSound
   /** Non-fatal problems ("no music library", "hook text unavailable"). */
@@ -620,6 +622,9 @@ export const planAutoEdit = async (
   let musicChoices: MusicTrack[] | undefined
   let loudness: number[] | undefined
   const mo = o.music ?? {}
+  const build =
+    mo.start !== 'start' &&
+    buildsUp({ length: target, pictures: media.length, hasSpeech, style: vibe.id, words })
   const musicOpts = {
     ...(mo.volume !== undefined ? { volume: Math.min(1, Math.max(0, mo.volume)) } : {}),
     ...(mo.beatSync === false ? { beatSync: false } : {}),
@@ -667,6 +672,7 @@ export const planAutoEdit = async (
               {
                 target,
                 hasSpeech,
+                build,
                 vibe:
                   !hasSpeech && vibe.id === 'natural' && mood && !mo.mood && !o.song
                     ? { ...vibe, mood }
@@ -696,6 +702,7 @@ export const planAutoEdit = async (
           mo.track ? [mo.track] : tracks.slice(0, 3),
           signal,
           target,
+          build,
         )
         if (first) {
           const { imported, asset, track } = first
@@ -1130,6 +1137,7 @@ export const planAutoEdit = async (
     ...(musicInfo ? { music: musicInfo } : {}),
     ...(musicChoices?.length ? { musicChoices } : {}),
     ...(mo.start ? { musicStart: mo.start } : {}),
+    ...(build ? { build } : {}),
     ...(trendingSound ? { trendingSound } : {}),
     notes,
   }

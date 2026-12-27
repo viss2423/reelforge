@@ -79,6 +79,64 @@ describe('background music stocking', () => {
     }
   })
 
+  it('gives a quick reel, of songs that fit equally well, one that opens up in the middle', async () => {
+    const tmp = makeTempDir('rf-build-')
+    try {
+      const svc = new MusicService({ dir: tmp.dir, ffmpeg: 'unused', sources: [] })
+      const level = Array<number>(600).fill(-12)
+      const opens = level.map((db, i) => (i < 20 ? -60 : i < 240 ? -22 : db))
+      const songs: Record<string, number[]> = {
+        'x:level': level,
+        'x:opens': opens,
+        'x:other': opens,
+      }
+      const tracks = Object.keys(songs).map((id) =>
+        sourceTrack({
+          id,
+          analyzed: true,
+          artist: id,
+          tags: id === 'x:other' ? ['funeral'] : ['happy', 'pop'],
+        }),
+      )
+      vi.spyOn(svc.library, 'searchCached').mockResolvedValue(tracks)
+      vi.spyOn(svc.library, 'toWire').mockImplementation(async (ts) => ts.map((t) => ({ ...t })))
+      vi.spyOn(svc.library, 'describe').mockImplementation(async (id) =>
+        tracks.find((t) => t.id === id)!,
+      )
+      vi.spyOn(svc.library, 'analyze').mockImplementation(async (id) => ({
+        bpm: 120,
+        beats: Array.from({ length: 120 }, (_, i) => i * 500_000),
+        downbeats: Array.from({ length: 30 }, (_, i) => i * 2_000_000),
+        envelope: songs[id]!,
+        energy: 0.6,
+        ms: 1,
+      }))
+      const ask = async (build: boolean) => {
+        const { tracks: out } = await svc.suggest({
+          styles: [['happy', 'pop']],
+          not: ['funeral'],
+          duration: 10_000_000,
+          fast: true,
+          build,
+        })
+        return out.map((t) => [t.id, t.section!.rise])
+      }
+      expect(await ask(false)).toEqual([
+        ['x:level', undefined],
+        ['x:opens', undefined],
+        ['x:other', undefined],
+      ])
+      // The one that does not fit stays last, however well it builds up.
+      expect(await ask(true)).toEqual([
+        ['x:opens', 24_000_000],
+        ['x:level', undefined],
+        ['x:other', 24_000_000],
+      ])
+    } finally {
+      tmp.cleanup()
+    }
+  })
+
   it('asks a server that does not answer once, not once per song, and again after a rest', async () => {
     const tmp = makeTempDir('rf-dead-')
     try {

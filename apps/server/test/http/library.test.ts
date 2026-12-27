@@ -2,11 +2,13 @@
  * Reel chat persistence, upload dedupe (content fingerprints), asset usage, safe deletes and
  * "make another reel from these".
  */
+import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import {
   createProject,
   fingerprintPlan,
+  withoutDoubles,
   insertMediaClip,
   mainTrack,
   sheetId,
@@ -17,7 +19,11 @@ import {
   type Project,
 } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { fileFingerprint } from '../../src/media/fingerprint.ts'
+import {
+  backfillPictures,
+  fileFingerprint,
+  pictureFingerprint,
+} from '../../src/media/fingerprint.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { makeApp, type Harness } from './harness.ts'
 
@@ -86,12 +92,13 @@ const saveProject = (name: string, assets: Asset[]): Project => {
 }
 
 /** Uploads `bytes` through the chunk API (optionally announcing the fingerprint). */
-const upload = async (bytes: Buffer, fingerprint?: string) => {
+const upload = async (bytes: Buffer, fingerprint?: string, more: object = {}) => {
   const init = await api('POST', '/api/uploads', {
     name: 'again.mp4',
     size: bytes.length,
     mime: 'video/mp4',
     ...(fingerprint ? { fingerprint } : {}),
+    ...more,
   })
   if (init.statusCode === 200) return { init, chunks: 0 }
   expect(init.statusCode).toBe(201)
@@ -223,6 +230,71 @@ describe('upload dedupe', () => {
     expect(again.complete!.statusCode).toBe(200)
     expect((again.complete!.json() as Asset).id).toBe(first.id)
     expect(h.store.listAssets()).toHaveLength(1)
+  })
+
+  describe('the same photo, picked again', () => {
+    // An iPhone writes a new UUID into the notes each time.
+    const picture = randomBytes(3000)
+    const picked = (id: string): Buffer => Buffer.concat([Buffer.from(`notes ${id} `), picture])
+    const A = '0F8FAD5B-D9CB-469F-A165-70867728950E'
+    const B = '7C9E6679-7425-40DE-944B-E07FC1F90AE7'
+    const seen = async (id: string) => {
+      const file = path.join(h.paths.tmp, id)
+      await writeFile(file, picked(id))
+      return (await pictureFingerprint(file, picked(id).length))!
+    }
+    const photo = { name: 'again.jpg', mime: 'image/jpeg' }
+
+    it('is not sent again, and is in the reel at once', async () => {
+      const first = (await upload(picked(A), undefined, photo)).complete!.json() as Asset
+      expect(first.picture).toBe(await seen(A))
+      const again = await upload(picked(B), fp(picked(B)), { ...photo, picture: await seen(B) })
+      expect(again.init.json()).toMatchObject({ duplicate: true, asset: { id: first.id } })
+      expect(h.store.listAssets()).toHaveLength(1)
+    })
+
+    it('is recognised when it is here, from a phone that says nothing of it', async () => {
+      const first = (await upload(picked(A), undefined, photo)).complete!.json() as Asset
+      const again = await upload(picked(B), fp(picked(B)), photo)
+      expect((again.complete!.json() as Asset).id).toBe(first.id)
+      expect(h.store.listAssets()).toHaveLength(1)
+    })
+
+    it.each([
+      ['one byte of the picture', 2000],
+      ['one letter of another note', 2],
+    ])('%s is not the same: another photo', async (_, at) => {
+      await upload(picked(A), undefined, photo)
+      const ids: string[] = []
+      for (const id of [A, B]) {
+        const other = picked(id)
+        other[at]! ^= 1
+        const file = path.join(h.paths.tmp, 'other')
+        await writeFile(file, other)
+        const picture = await pictureFingerprint(file, other.length)
+        const { init, complete } = await upload(other, fp(other), { ...photo, picture })
+        ids.push(((complete?.json() ?? init.json().asset) as Asset).id)
+      }
+      // New, and then that one picked again.
+      expect(ids[0]).toBe(ids[1])
+      expect(h.store.listAssets()).toHaveLength(2)
+    })
+
+    it('those that are there already are recognised from now on, and all stay', async () => {
+      const image = { ...photo, kind: 'image' } as const
+      const old = await addAsset(picked(A), { ...image, createdAt: '2026-01-01T00:00:00.000Z' })
+      await addAsset(picked(B), { ...image, createdAt: '2026-01-02T00:00:00.000Z' })
+      await backfillPictures(h.store.listAssets(), h.paths, (id, p) =>
+        h.store.patchAsset(id, { picture: p }),
+      )
+      expect(h.store.listAssets()).toHaveLength(2)
+      expect(withoutDoubles(h.store.listAssets()).map((a) => a.id)).toEqual([old.id])
+      const again = await upload(picked(B.toLowerCase()), undefined, {
+        ...photo,
+        picture: await seen(B),
+      })
+      expect(again.init.json()).toMatchObject({ duplicate: true, asset: { id: old.id } })
+    })
   })
 
   it('rejects malformed fingerprints', async () => {

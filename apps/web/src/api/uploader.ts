@@ -9,7 +9,13 @@
  * IndexedDB so an interrupted upload (tab closed, network lost) resumes from the chunks the
  * server already has (`GET /api/uploads/:id`).
  */
-import { fingerprintPlan, type Asset } from '@reelforge/core'
+import {
+  fingerprintPlan,
+  PHOTO_HEAD,
+  pictureFingerprintPlan,
+  type Asset,
+  type FingerprintPlan,
+} from '@reelforge/core'
 import { backoffDelay, isAbortError, sleep } from '@/lib/backoff.ts'
 import { idbDelete, idbGet, idbSet } from '@/lib/idb.ts'
 import { chunkSizeFor, recordUplink, uplinkEstimate } from '@/lib/uplink.ts'
@@ -194,11 +200,13 @@ export const fileFingerprint = (file: File): string =>
 export const contentFingerprint = async (
   file: Blob,
   signal?: AbortSignal,
+  planOf?: (file: Blob) => Promise<FingerprintPlan | undefined>,
 ): Promise<string | undefined> => {
   const subtle = globalThis.crypto?.subtle
   if (!subtle) return undefined
   try {
-    const plan = fingerprintPlan(file.size)
+    const plan = planOf ? await planOf(file) : fingerprintPlan(file.size)
+    if (!plan) return undefined
     const prefix = new TextEncoder().encode(plan.prefix)
     const hashes = new Uint8Array(prefix.length + plan.ranges.length * 32)
     hashes.set(prefix)
@@ -214,6 +222,10 @@ export const contentFingerprint = async (
     return undefined
   }
 }
+
+/** Of the picture alone: the notes of a photo are not the same each time it is picked. */
+const ofPicture = async (file: Blob): Promise<FingerprintPlan | undefined> =>
+  pictureFingerprintPlan(file.size, new Uint8Array(await file.slice(0, PHOTO_HEAD).arrayBuffer()))
 
 /** Thrown inside an attempt when the host already has the file. */
 class AlreadyUploaded extends Error {
@@ -413,6 +425,9 @@ export class Uploader {
       }
     }
     const fingerprint = await contentFingerprint(file, signal)
+    const picture = file.type.startsWith('image/')
+      ? await contentFingerprint(file, signal, ofPicture)
+      : undefined
     signal?.throwIfAborted()
     // Smaller chunks on a slow link: a dropped connection then loses less work.
     const preferred = chunkSizeFor(this.link.estimate(), this.parallel)
@@ -423,6 +438,7 @@ export class Uploader {
           size: file.size,
           mime: file.type || 'application/octet-stream',
           ...(fingerprint ? { fingerprint } : {}),
+          ...(picture ? { picture } : {}),
           ...(preferred ? { chunkSize: preferred } : {}),
           ...(reel ? { reel } : {}),
         }),

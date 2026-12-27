@@ -2,6 +2,7 @@ import path from 'node:path'
 import { fMeasure, STYLES, SYNTH_RATE, synthesize } from './music-synth.ts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { analyzeBeats, beatsJob } from '../../src/ai/beats/index.ts'
+import { streamPcm } from '../../src/ai/media.ts'
 import {
   BEAT_SAMPLE_RATE,
   BeatAnalyzer,
@@ -233,6 +234,19 @@ describe.skipIf(skipBecause(NO_FFMPEG))('beats job (FFmpeg + worker thread)', ()
     expect(Math.abs(r.bpm - 120)).toBeLessThanOrEqual(1)
     const truth = Array.from({ length: 40 }, (_, k) => 0.25 + 0.5 * k)
     expect(Math.max(...errors(r.beats, truth))).toBeLessThanOrEqual(0.015)
+  })
+
+  it('decodes no further than it was asked to', async () => {
+    const read = (until?: number) =>
+      streamPcm({
+        ffmpeg: FFMPEG_BIN,
+        file: wav,
+        sampleRate: 22_050,
+        onSamples: () => {},
+        ...(until === undefined ? {} : { until }),
+      })
+    expect(await read(3_000_000)).toBe(3 * 22_050)
+    expect(await read()).toBe(20 * 22_050)
   })
 
   it('runs as a job, caches beats on the asset and emits an asset event', async () => {

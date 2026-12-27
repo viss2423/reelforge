@@ -30,7 +30,7 @@ export interface ImportedMusic {
   beats?: Us[]
   downbeats?: Us[]
   /** Energetic section (chorus) in source time. */
-  section?: { start: Us; end: Us }
+  section?: { start: Us; end: Us; rise?: Us }
   /** Loudness (dBFS) per 0.1 s. */
   loudness?: number[]
 }
@@ -58,6 +58,8 @@ export interface MusicSuggestRequest {
   /** Reel length the music must cover (µs). */
   duration: Us
   hasSpeech: boolean
+  /** Quick cuts: a song, and the part of it, that opens up in the middle of the reel. */
+  build?: boolean
   /** How many suggestions (host default 6) and how many of them to analyse (default 2). */
   limit?: number
   analyze?: number
@@ -74,9 +76,14 @@ export interface MusicPort {
   suggest(req: MusicSuggestRequest, signal?: AbortSignal): Promise<MusicTrack[]>
   /**
    * Turns a suggestion into a project asset. `length` (µs): the reel length its best section
-   * (hook / chorus / drop) is chosen for (host default 30 s).
+   * (hook / chorus / drop) is chosen for (host default 30 s). `build`: as in `suggest`.
    */
-  import(track: MusicTrack, signal?: AbortSignal, length?: Us): Promise<ImportedMusic>
+  import(
+    track: MusicTrack,
+    signal?: AbortSignal,
+    length?: Us,
+    build?: boolean,
+  ): Promise<ImportedMusic>
 }
 
 /** A trend-feed item that maps to a pack-style ref, newest first. */
@@ -357,9 +364,13 @@ export const musicOver = (request: Request): MusicPort => ({
       throw err
     }
   },
-  async import(track, signal, length) {
+  async import(track, signal, length, build) {
     const data = await request<unknown>('POST', '/api/music/import', {
-      body: { trackId: track.id, ...(length ? { length: Math.round(length) } : {}) },
+      body: {
+        trackId: track.id,
+        ...(length ? { length: Math.round(length) } : {}),
+        ...(build ? { build } : {}),
+      },
       ...(signal ? { signal } : {}),
     })
     const asset = isObj(data) && isObj(data.asset) ? data.asset : data
@@ -374,12 +385,15 @@ export const musicOver = (request: Request): MusicPort => ({
     const sec = isObj(data) && isObj(data.section) ? data.section : undefined
     const start = sec ? num(sec.start) : undefined
     const end = sec ? num(sec.end) : undefined
+    const rise = sec ? num(sec.rise) : undefined
     return {
       asset: asset as unknown as Asset,
       ...(beats?.length ? { beats } : {}),
       ...(downbeats?.length ? { downbeats } : {}),
       ...(loudness?.length ? { loudness } : {}),
-      ...(start !== undefined && end !== undefined ? { section: { start, end } } : {}),
+      ...(start !== undefined && end !== undefined
+        ? { section: { start, end, ...(rise !== undefined ? { rise } : {}) } }
+        : {}),
     }
   },
 })

@@ -52,6 +52,23 @@ describe('groupLibrary', () => {
       ['Not in a reel yet', ['l']],
     ])
   })
+  it('shows a photo that is there twice once, in every reel it is in', () => {
+    const picture = 'p'
+    const first = makeAsset({ ...beach, id: 'first', picture })
+    const again = makeAsset({ ...beach, id: 'again', picture, createdAt: '2026-12-02T10:00:00Z' })
+    const all = [again, first, city]
+    const by = (group: 'date' | 'project', used = usage) =>
+      groupLibrary(all, used, { kind: 'all', query: '', group }).map((g) => [
+        g.label,
+        g.assets.map((a) => a.id),
+      ])
+    expect(by('date').flatMap(([, ids]) => ids)).toEqual(['c', 'first'])
+    const inReel = { ...usage, again: [{ id: 'p2', name: 'City' }] }
+    expect(by('project', inReel)).toEqual([
+      ['City', ['again', 'c']],
+      ['Trip', ['c']],
+    ])
+  })
 })
 
 describe('library assets in the upload queue', () => {

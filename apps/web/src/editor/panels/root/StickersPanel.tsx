@@ -1,4 +1,4 @@
-import { isMade } from '@reelforge/core'
+import { isMade, withoutDoubles } from '@reelforge/core'
 /** Stickers: trending pack stickers and the user's own images, dropped at the playhead. */
 import { ImagePlus } from 'lucide-react'
 import { useState } from 'react'
@@ -13,7 +13,7 @@ import { catalog, stickerPath } from '../model/catalog.ts'
 import { describeError, edit } from '../model/commands.ts'
 import { addSticker } from '../model/edits.ts'
 import { uploadAndWait } from '../upload.ts'
-import { Gallery, Hint, PanelBody, Section, Tile } from '../ui.tsx'
+import { Gallery, Hint, LongGallery, PanelBody, Section, Tile } from '../ui.tsx'
 
 const insert = (source: { ref: string } | { assetId: string }, name: string) => {
   const s = editorStore.getState()
@@ -25,7 +25,9 @@ export function StickersPanel() {
   const packs = usePacksData()
   const stickers = catalog(packs, 'stickers')
   const assets = useAssetsMap()
-  const images = Object.values(assets).filter((a) => a.kind === 'image' && !isMade(a))
+  const images = withoutDoubles(
+    Object.values(assets).filter((a) => a.kind === 'image' && !isMade(a)),
+  )
   const [busy, setBusy] = useState(false)
   const upload = async (files: File[]) => {
     const file = files[0]
@@ -67,19 +69,24 @@ export function StickersPanel() {
         )}
       </Section>
       <Section title="Your images">
-        <Gallery label="Your images">
-          <FileButton
-            onFiles={(f) => void upload(f)}
-            accept="image/*"
-            multiple={false}
-            disabled={busy}
-            label="Upload an image"
-            className="aspect-square w-full flex-col gap-1 self-start rounded-md border border-dashed border-line-strong text-xs font-medium text-muted hover:text-fg"
-          >
-            {busy ? <Spinner /> : <ImagePlus size={22} strokeWidth={1.75} />}
-            Upload
-          </FileButton>
-          {images.map((a) => (
+        <LongGallery
+          label="Your images"
+          items={images}
+          first={
+            <FileButton
+              onFiles={(f) => void upload(f)}
+              accept="image/*"
+              multiple={false}
+              disabled={busy}
+              label="Upload an image"
+              className="aspect-square w-full flex-col gap-1 self-start rounded-md border border-dashed border-line-strong text-xs font-medium text-muted hover:text-fg"
+            >
+              {busy ? <Spinner /> : <ImagePlus size={22} strokeWidth={1.75} />}
+              Upload
+            </FileButton>
+          }
+        >
+          {(a) => (
             <Tile key={a.id} label={a.name} onClick={() => insert({ assetId: a.id }, a.name)}>
               <img
                 src={api.posterUrl(a.id)}
@@ -89,8 +96,8 @@ export function StickersPanel() {
                 className="size-4/5 object-contain"
               />
             </Tile>
-          ))}
-        </Gallery>
+          )}
+        </LongGallery>
         {images.length === 0 && (
           <p className="text-xs text-muted">PNG logos and cut-outs work great as stickers.</p>
         )}

@@ -2,12 +2,13 @@ import { importFirst } from '@/editor/panels/ai/autoedit/song.ts'
 import { makeAsset } from '../../fixtures.ts'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  musicOver,
   parseTrends,
   type MusicPort,
   type Trends,
   type TrendingSound,
 } from '@/editor/panels/ai/autoedit/ports.ts'
-import { quickFirst, suggestMusic } from '@/editor/panels/ai/autoedit/selection.ts'
+import { buildsUp, quickFirst, suggestMusic } from '@/editor/panels/ai/autoedit/selection.ts'
 import { vibeById } from '@/editor/panels/ai/autoedit/style.ts'
 
 const options = { target: 15_000_000, hasSpeech: false, vibe: vibeById('chill') }
@@ -192,6 +193,30 @@ describe('music for Auto Edit', () => {
     const ids = (...l: ReturnType<typeof t>[]) => quickFirst(l).map((x) => x.id)
     expect(ids(t('slow', 84, 0.8), t('fast', 124, 0.75))).toEqual(['fast', 'slow'])
     expect(ids(t('fits', 84, 0.8), t('techno', 130, 0.4))).toEqual(['fits', 'techno'])
+  })
+
+  it('wants music that builds up for quick, hard and handmade reels only', () => {
+    const reel = { length: 10_000_000, pictures: 6, hasSpeech: false, style: 'natural' as const }
+    expect(buildsUp(reel)).toBe(false)
+    expect(buildsUp({ ...reel, pictures: 8 })).toBe(true)
+    expect(buildsUp({ ...reel, style: 'beatdrop' })).toBe(true)
+    expect(buildsUp({ ...reel, words: 'a handmade collage' })).toBe(true)
+    expect(buildsUp({ ...reel, pictures: 8, hasSpeech: true })).toBe(false)
+    expect(buildsUp({ ...reel, length: 3_000_000, pictures: 3 })).toBe(false)
+  })
+
+  it('asks the host for it and passes on where the music opens up', async () => {
+    const section = { start: 14_000_000, end: 24_000_000, rise: 19_000_000 }
+    const request = vi.fn<(method: string, path: string, opts?: object) => Promise<never>>(
+      async () => ({ asset: makeAsset(), section }) as never,
+    )
+    const music = musicOver(request)
+    const got = await music.import({ id: 'x:1', title: 'x' }, signal, 10_000_000, true)
+    expect(got.section).toEqual(section)
+    expect(request.mock.calls[0]![2]).toMatchObject({ body: { build: true, length: 10_000_000 } })
+    const suggest = vi.fn<MusicPort['suggest']>(async () => [])
+    await suggestMusic({ suggest }, { ...options, build: true }, signal)
+    expect(suggest.mock.calls[0]![0]).toMatchObject({ build: true })
   })
 
   it('asks for what goes with the pictures, and lets a chosen song or mood go first', async () => {

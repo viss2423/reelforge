@@ -1238,9 +1238,9 @@ export class ReelMaker {
             await h.sleep(this.#d.waits?.song ?? SONG_AGAIN_MS, signal)
           }
         }),
-      import: (track, signal, length) =>
+      import: (...song) =>
         timed(async () => {
-          const got = await music.import(track, signal, length)
+          const got = await music.import(...song)
           const live = this.#live.get(id)
           if (live) live.song = got.asset.id
           return got
