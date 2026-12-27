@@ -148,3 +148,29 @@ describe.each(CASES)('%d photos in %d s, %s', (n, seconds, shape) => {
     }
   })
 })
+
+it('lets nobody look out under a print without a head', () => {
+  // Wide ones over upright ones of somebody standing in the middle.
+  const who = { x: 0.35, y: 0.38, w: 0.3, h: 0.55 }
+  const { p, assets, shots } = make(12, 10, 'mixed', 0, (a) => ({
+    ...a,
+    read: { ...a.read!, subject: who },
+  }))
+  let pages = 0
+  for (const e of shots) {
+    if (assets[e.clip.assetId]!.width! < 4000 || e.end - e.start < 500_000) continue
+    const t = e.end - 60_000
+    const on = at(p, t)
+    const mine = on.findIndex((c) => c.assetId === e.clip.assetId)
+    const under = on[0]!
+    if (mine < 1 || assets[under.assetId]!.width! > 4000) continue
+    pages++
+    const [card, back] = [box(on[mine]!, assets, t), box(under, assets, t)]
+    const [top, foot] = [back.y0 + who.y * back.h, back.y0 + (who.y + who.h) * back.h]
+    const neck = top + 0.3 * (foot - top)
+    const covered = Math.max(0, Math.min(neck, card.y1) - Math.max(top, card.y0)) / (neck - top)
+    const out = Math.max(0, foot - Math.max(card.y1, neck)) / (foot - top)
+    expect(covered < 0.35 || out < 0.2).toBe(true)
+  }
+  expect(pages).toBeGreaterThan(1)
+})

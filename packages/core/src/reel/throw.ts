@@ -36,11 +36,40 @@ export function thrown(st: Stage, turn: number | undefined, seed = 0): void {
   ]
   const first = Math.floor(rng.next() * ways.length)
   const lean = shots.map((_, i) => (i % 2 ? 1 : -1) * (0.6 + rng.next() * 1.6))
-  /** As a print in the middle, whole. */
+  /** A phone plays few videos at once: only the one in turn. */
+  const plays = (x: Shot | undefined): x is Shot => !!x && !x.moving
+  // Whatever is behind has the canvas: the next photo, else the first one that is another.
+  const behindOf = (i: number): Shot | undefined =>
+    [shots[i + 1], shots[i + 2], ...shots].find(
+      (x): x is Shot => plays(x) && x !== shots[i] && x !== shots[i - 1],
+    )
+  /** How far from the middle a print lies: nobody looks out from under it without a head. */
+  const down = shots.map((s, i) => {
+    const b = behindOf(i)
+    const who = b?.subject
+    if (!b || !who || alone(i)) return 0
+    const pose = filling(b, FULL, NEAR)
+    const at = (y: number): number => pose.y + (y - 0.5) * b.h * pose.s
+    const [top, foot] = [at(who.y), at(who.y + who.h)]
+    const head = top + 0.3 * (foot - top)
+    const h = widthOf(s) * shapeOf(s)
+    const most = Math.max(0, (H - h) / 2 - 60)
+    /** How much of the head it hides while more than that looks out below. */
+    const cost = (y: number): number => {
+      const [y0, y1] = [H / 2 + y - h / 2, H / 2 + y + h / 2]
+      const hidden = Math.max(0, Math.min(head, y1) - Math.max(top, y0)) / (head - top)
+      const out = Math.max(0, foot - Math.max(y1, head)) / (foot - top)
+      return hidden * (out > 0.15 ? 1 : 0)
+    }
+    return [0, 0.35 * most, -0.35 * most, 0.7 * most, -0.7 * most, most, -most].toSorted(
+      (p, q) => Math.round(8 * cost(p)) - Math.round(8 * cost(q)) || Math.abs(p) - Math.abs(q),
+    )[0]!
+  })
+  /** As a print, whole. */
   const card = (s: Shot, k = 1): Pose => {
     const w = widthOf(s) * k
     const h = w * shapeOf(s)
-    return placed({ x: (W - w) / 2, y: (H - h) / 2, w, h })
+    return placed({ x: (W - w) / 2, y: (H - h) / 2 + (down[shots.indexOf(s)] ?? 0), w, h })
   }
   // A layer is measured in its own shape (`contain`), a photo of the main track by what it fills.
   const full = (s: Shot, zoomed: number): Pose => {
@@ -59,13 +88,8 @@ export function thrown(st: Stage, turn: number | undefined, seed = 0): void {
       c.fit = 'contain'
       return c
     }
-    const [before, next] = [shots[i - 1], shots[i + 1]]
-    /** A phone plays few videos at once: only the one in turn. */
-    const plays = (x: Shot | undefined): x is Shot => !!x && !x.moving
-    // Whatever is behind has the canvas: the next photo, else the first one that is another.
-    const behind = [next, shots[i + 2], ...shots].find(
-      (x): x is Shot => plays(x) && x !== s && x !== before,
-    )
+    const before = shots[i - 1]
+    const behind = behindOf(i)
     if (!alone(i) && behind) {
       const c = layer(behind)
       setPoses(c, [

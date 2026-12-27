@@ -1398,7 +1398,11 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
       .filter((x) => x >= 850_000 && x < to)
       .toReversed(),
   ].map((x) => ({ x, ...clearOf(st, st.title!, own, x) }))
-  const { x: over, y, way } = until.find((o) => !o.hit) ?? until[0]!
+  const {
+    x: over,
+    y,
+    way,
+  } = until.find((o) => !o.hit) ?? until.toSorted((a, b) => a.cost - b.cost)[0]!
   st.type(st.title, 0, st.frame(over), own, {
     x: W / 2,
     y,
