@@ -24,8 +24,13 @@ import { runExport } from './index.ts'
 import type { RenderOutcome } from './pipeline.ts'
 
 export const AHEAD = 'export.ahead'
-/** Left alone for this long. */
-export const CALM_MS = 8_000
+/**
+ * Left alone for this long: the first save of a reel, the second and so on, until it is exported.
+ * One that is changed again and again and never exported costs a few saves, not one per change.
+ */
+export const CALM_MS = [8_000, 45_000, 180_000, 600_000] as const
+/** Told of a change: how long it waits, for a reel that was saved ahead `times` before. */
+export const calmFor = (times: number): number => CALM_MS[Math.min(times, CALM_MS.length - 1)]!
 /** With less room than this on the disk nothing is saved that nobody asked for. */
 const ROOM = 3 * 1024 ** 3
 
@@ -78,6 +83,8 @@ export const keyOf = (
 export class SaveAhead {
   readonly #d: AheadDeps
   #timer: ReturnType<typeof setTimeout> | undefined
+  /** Saves begun for the reel touched last, since it was exported. */
+  #begun: { projectId: string; times: number } | undefined
   #stopped = false
   /** One change after the other. */
   #turn: Promise<void> = Promise.resolve()
@@ -91,7 +98,7 @@ export class SaveAhead {
     if (e.type === 'project') this.touch(e.projectId)
   }
 
-  touch(projectId: string, wait = CALM_MS): void {
+  touch(projectId: string, wait = calmFor(this.#timesOf(projectId))): void {
     if (this.#stopped) return
     clearTimeout(this.#timer)
     // What is being made of an earlier version only takes the computer's time.
@@ -102,6 +109,10 @@ export class SaveAhead {
         .catch((err: unknown) => this.#d.log.warn({ err, projectId }, 'video not saved ahead'))
     }, wait)
     this.#timer.unref()
+  }
+
+  #timesOf(projectId: string): number {
+    return this.#begun?.projectId === projectId ? this.#begun.times : 0
   }
 
   stop(): void {
@@ -123,6 +134,7 @@ export class SaveAhead {
       return undefined
     }
     const job = this.#d.queue().promote(made.job.id, 'export')
+    if (job) this.#begun = undefined
     if (job) this.#d.log.info({ job: job.id, at: job.progress }, 'export was made ahead')
     return job
   }
@@ -179,6 +191,7 @@ export class SaveAhead {
     for (const { job } of others) await this.#remove(job.id)
     const room = this.#d.room ?? (() => statfs(paths.root).then((s) => s.bavail * s.bsize))
     if ((await room()) < ROOM) return
+    this.#begun = { projectId, times: this.#timesOf(projectId) + 1 }
     queue().enqueue(AHEAD, { projectId, settings, key } satisfies AheadPayload, { projectId })
   }
 }
