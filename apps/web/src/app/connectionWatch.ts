@@ -124,22 +124,26 @@ export function ConnectionWatch() {
 
   useEffect(() => {
     const open = () => void navigate(CHECK_PATH)
-    const watch = new FailureWatch((reason) => {
+    let shown: number | undefined
+    const watch = new FailureWatch(() => {
       if (location.pathname === CHECK_PATH) return
-      toast("Can't reach your computer", {
+      shown = toast("Can't reach your computer", {
         tone: 'error',
         duration: 15_000,
-        description:
-          reason === 'api'
-            ? 'Requests keep failing. The connection check finds out why.'
-            : 'Live updates keep failing to connect. The connection check finds out why.',
+        description: 'Trying again.',
         action: { label: 'Check', onClick: open },
       })
     })
+    const back = () => {
+      if (shown !== undefined) dismissToast(shown)
+      shown = undefined
+    }
     api.onNetwork = (ok) => {
+      if (ok) back()
       if (ok || !events.updating) watch.api(ok)
     }
     const offState = events.onState((s) => {
+      if (s === 'open') back()
       if (!events.updating) watch.socket(s)
     })
     const offUpdate = tellUpdate()

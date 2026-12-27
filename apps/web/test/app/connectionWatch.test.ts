@@ -1,9 +1,11 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SocketState } from '@/api/index.ts'
+import { MemoryRouter } from 'react-router'
+import { api, events, type SocketState } from '@/api/index.ts'
 import {
   API_FAILURES,
+  ConnectionWatch,
   FailureWatch,
   OFFER_INTERVAL_MS,
   SOCKET_FAILURES,
@@ -54,6 +56,28 @@ describe('FailureWatch', () => {
     for (let i = 0; i < API_FAILURES * 2; i++) w.api(false)
     expect(offer).not.toHaveBeenCalled()
   })
+})
+
+it('says in plain words that the computer is away, until it is back', () => {
+  let on!: (s: SocketState) => void
+  vi.spyOn(events, 'onState').mockImplementation((cb) => {
+    on = cb
+    return () => undefined
+  })
+  render(createElement(MemoryRouter, {}, createElement(ConnectionWatch), createElement(Toaster)))
+  const away = () => {
+    act(() => {
+      for (let i = 0; i < API_FAILURES; i++) api.onNetwork!(false)
+    })
+  }
+  away()
+  screen.getByText("Can't reach your computer")
+  screen.getByText('Trying again.')
+  screen.getByRole('button', { name: 'Check' })
+  act(() => on('open'))
+  expect(screen.queryByText('Trying again.')).toBeNull()
+  cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('an update of the host', () => {
