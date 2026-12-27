@@ -31,6 +31,7 @@ import {
   sheetsOf,
   type PaperPieces,
   type PaperSheet,
+  WALL,
 } from './paper.ts'
 import { FOOD, hueGap, hueOf, LIVING, sameScene, SETTINGS, signature } from './read.ts'
 import { filling, FULL, type Shot, type Stage } from './signatures.ts'
@@ -136,9 +137,15 @@ const papersFor = (
     .toSorted((a, b) => b.score - a.score)
   const fitting = cards.filter((c) => c.score >= cards[0]!.score * 0.6)
   const card = fitting[seed % (fitting.length || 1)]?.n
-  // Dark for a night, else brown and a plain one.
-  const base: PaperSheet[] = light < 0.33 ? ['black', 'kraft'] : ['kraft', 'grid']
-  const wanted = [...base, 'cream', 'black'] as PaperSheet[]
+  // Dark for a night, else a plain one; and with it brown or the next best colour, so that not
+  // every reel lies on the same table.
+  const next = cards.filter((c) => c.n !== card).slice(0, 2)
+  const pick = seededRng(hashSeed(`${seed}|${st.shots.map((s) => s.clip.assetId).join()}|paper`))
+  const base: PaperSheet[] = [
+    light < 0.33 ? 'black' : pick.chance(0.5) ? 'grid' : 'cream',
+    next.length && pick.chance(0.6) ? next[pick.chance(0.5) ? 0 : next.length - 1]!.n : 'kraft',
+  ]
+  const wanted = [...base, 'kraft', 'grid', 'cream', 'black'] as PaperSheet[]
   // A title the creator has set must be readable on them.
   const clear = wanted.filter((n) => have.includes(n) && st.legible(PAPER_COLOURS[n]))
   const on = [...new Set(clear.length ? clear : wanted.filter((n) => have.includes(n)))].slice(0, 2)
@@ -212,6 +219,15 @@ export const oneThing = (of: Asset | undefined, cut: Asset): boolean => {
 
 /** A group is at least these, and the one of the shot. */
 const GROUP = 3
+/** How a photo is laid down. */
+const PAGES = ['spill', 'stand', 'bands', 'guests', 'pair', 'full', 'travel', 'back'] as const
+type Page = (typeof PAGES)[number]
+/** The papers of the pages one after the other: two sheets and the colour (2), never just in turns. */
+const GROUNDS = [0, 1, 1, 2, 0, 0, 1, 2]
+/** A print that goes by needs this long. */
+const TRAVEL: Us = 900_000
+/** A piece covers no more than this of one that was there before it. */
+const HIDES = 0.36
 /** So often one of the cut-outs comes by on the pages of others. */
 const GUEST_MOST = 3
 
@@ -266,7 +282,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   /** Torn card behind a print, reaching out past two of its sides. */
   const scrap = (on: Shot, y: number, start = on.e.start, end = on.e.end): MediaClip => {
     const a = assets[scrapId(card)]!
-    const spot = { x: W / 2 + 90 * side, y, w: 1180, turn: 78 * side }
+    // Behind another corner each time, and now and then across.
+    const [to, up] = [rng.chance(0.5) ? 1 : -1, rng.chance(0.5) ? 1 : -1]
+    const spot = {
+      x: W / 2 + (60 + 80 * rng.next()) * to,
+      y: y + 90 * up * rng.next(),
+      w: 1180,
+      turn: rng.chance(0.3) ? 12 * up : (68 + 24 * rng.next()) * to,
+    }
     const c = lay(photos[0]!, a, on, spot, 'there', start, end)
     c.adjustments = Adjustments.parse({})
     delete c.filter
@@ -306,9 +329,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
 
   /** Who came by as a cut-out, how often, and on which page last. */
   const been = new Map<Shot, { times: number; page: number }>()
+  /** On how many pages each moment was seen: a copy of a photo looks like that photo again. */
+  const shown = new Map<number, number>()
   let pages = 0
   /** Of these, who may come by on the page of `s`: from the same scene, and not again and again. */
-  const guests = (s: Shot, from: readonly Shot[], most: number): Shot[] => {
+  const visit = (x: Shot): void =>
+    void been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+  const guests = (s: Shot, from: readonly Shot[], most: number, only = false): Shot[] => {
     const come = from
       .filter((x) => {
         const b = been.get(x)
@@ -318,17 +345,23 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         )
       })
       .slice(0, most)
-    for (const x of come) been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+    if (!only) come.forEach(visit)
     return come
   }
 
   const crowd = held === undefined ? undefined : shots[held + 1]
   /** While the title is up nobody looks over the top, where it is. */
   const titled = st.title ? titleEnd(st) : 0
-  let page = seed % 3
+  /** On which page each way to lay one was there last; where to begin is up to the seed. */
+  const used = new Map<Page, number>()
+  for (const [i, k] of PAGES.entries()) used.set(k, -1 - ((i + seed) % PAGES.length))
   let turn = 0
+  /** Those that had all of the canvas: not again on the next page. */
+  const filled = new Set<Shot>()
+  /** Pages with two prints: how many, and how many running. */
+  const pairs = { all: 0, running: 0 }
+  let passed: boolean = false
   let brief = 0
-  let paired: boolean = false
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
   for (const s of shots) {
@@ -341,7 +374,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       turn++
       since = start
     }
-    const sheet = sheets[turn % sheets.length]!
+    // The colour is a page of its own now and then, but not next to the one with all of them.
+    const near = held !== undefined && Math.abs(s.e.index - held - 1) < 3
+    const next = GROUNDS[(turn - 1 + seed) % GROUNDS.length]!
+    const tint = next === 2 && !near && s !== shots[0] && s !== last
+    const sheet = tint && sheetsOf(assets).includes(card) ? card : sheets[next % sheets.length]!
     side = -side
     const mine = own(s)
     const layers: MediaClip[] = []
@@ -349,6 +386,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     if (held !== undefined && s === shots[held]) {
       // Nothing on it, and nothing else on the canvas.
       wholeCanvas(s, 0)
+      filled.add(s)
       st.touched.add(s.clip.id)
       since = -1e9
       continue
@@ -356,20 +394,22 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const group = s === crowd && mine?.torn ? familiar(s) : []
     if (group.length >= GROUP) {
       layers.push(...gathered(s, mine!.cut ?? mine!.torn!, group))
-      for (const x of group) been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+      group.forEach(visit)
       since = -1e9
     } else if (long < BRIEF && s !== shots[0] && s !== last && mine?.torn) {
-      // Gone in a moment: one large picture, on paper and on all of the canvas in turn.
-      if (brief++ % 2 && upright(s)) {
+      // Gone in a moment: an upright one has all of the canvas, a wide one is a band across it.
+      if (upright(s)) {
         wholeCanvas(s, 0)
+        filled.add(s)
         st.touched.add(s.clip.id)
         continue
       }
-      const w = within(mine.torn, 1060, 1500)
-      layers.push(
-        ground(s, sheet),
-        lay(s, mine.torn, s, { x: W / 2, y: 960, w, turn: 2 * side }, 'above'),
-      )
+      const flat = s.w > s.h
+      const w = flat ? (1080 * mine.torn.width!) / mine.torn.height! : within(mine.torn, 1060, 1500)
+      const y = flat ? (brief++ % 2 ? 1170 : 750) : 960
+      layers.push(ground(s, sheet), lay(s, mine.torn, s, { x: W / 2, y, w, turn: 0 }, 'there'))
+    } else if (s === last && held !== undefined && photos.length >= WALL && mine?.torn) {
+      layers.push(...wall(s))
     } else if (s === last && held !== undefined && mine?.torn) {
       // Laid down once more, and on the beat it has the canvas.
       const go = st.frame(
@@ -389,10 +429,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           start + Math.max(0.5 * long, long - 1_600_000),
         ),
       )
+      const round = mine?.cut && go - start >= SECOND ? familiar(s) : []
       const every = clamp(Math.floor((go - start - 420_000) / all.length), 0, 170_000)
-      if (go - start >= 420_000 && all.length > 2) {
+      if (round.length >= GROUP) {
+        layers.push(...gathered(s, mine!.cut!, round, go))
+        wholeCanvas(s, go - start)
+      } else if (go - start >= 420_000 && all.length > 2) {
         layers.push(ground(s, sheet, start, go), scrap(s, 940, start, go))
-        // The one of this shot is the last to be laid, in the middle.
+        // The one of this shot is there in the middle, and the others come round it.
         const others = all.filter((x) => x !== s)
         const spots = spread(others.length, rng)
         const piece = (x: Shot): Asset => {
@@ -403,14 +447,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           const a = i % 3 === 2 ? own(x)!.torn! : piece(x)
           const spot = spots[i]!
           const w = within(a, spot.w, 580)
-          const at = st.frame(start + every * i)
+          const at = st.frame(start + every * (i + 1))
           layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at, go))
         })
         if (mine?.torn) {
           const a = piece(s)
-          const at = st.frame(start + every * others.length)
           const spot = { x: W / 2, y: 940, w: within(a, 820, 780), turn: -2 * side }
-          layers.push(lay(s, a, s, spot, 'above', at, go))
+          layers.push(lay(s, a, s, spot, 'there', start, go))
         }
         if (!s.moving) wholeCanvas(s, go - start)
       }
@@ -418,57 +461,135 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       // A video plays on by itself, with pieces of the photos around it stuck to its edges.
       layers.push(...edges(s, guests(s, before(s), 2)))
     } else {
-      const old = before(s)
+      // One that was on two pages has been seen, as long as there are others.
+      const seen = before(s)
+      const fresh = seen.filter((x) => (shown.get(x.moment) ?? 0) < 2)
+      const old = fresh.length ? fresh : seen
       const up = mine.cut && risen(s, mine.cut)
-      const turns = mine.cut
-        ? (['stand', up ? 'spill' : 'pair', 'spread'] as const)
-        : (['spread', 'pair'] as const)
-      const next = turns[page++ % turns.length]!
-      const over = next === 'spread' && start >= titled ? guests(s, old.filter(known), 2) : []
-      // With nobody to look over its edge a wide one lands beside the one before.
-      const lone = next === 'spread' && !over.length && !upright(s)
-      // Not two of those in a row.
-      const beside: boolean = next === 'pair' || (lone && !paired)
-      const kind: (typeof turns)[number] = beside
-        ? old.length && !paired
-          ? 'pair'
-          : 'stand'
-        : next
-      paired = kind === 'pair'
+      const come = start >= titled ? guests(s, old.filter(known), 2, true) : []
+      const flat = s.w > 1.15 * s.h
+      const after = shots[s.e.index + 1]
+      // Beside one that had all of the canvas just before it would only be there again.
+      const two = beside(
+        s,
+        old.filter((x) => !filled.has(x) || x.e.index < s.e.index - 3).slice(0, 2),
+      )
+      const three = flat
+        ? bands(
+            s,
+            old.filter((x) => x.w > 1.15 * x.h),
+          )
+        : undefined
+      const back = flat
+        ? behind(
+            s,
+            old.filter((x) => x.w > x.h && x.e.index < s.e.index - 1),
+          )
+        : undefined
+      // What this photo can be laid as; of those the one that was not there for longest.
+      const can: Page[] = [
+        // A wide one by itself leaves most of the page bare.
+        ...(mine.cut && !flat ? (['stand'] as const) : []),
+        // It opens on paper.
+        ...(up && s !== shots[0] ? (['spill'] as const) : []),
+        ...(come.length ? (['guests'] as const) : []),
+        ...(three ? (['bands'] as const) : []),
+        ...(two && pairs.running < 2 && pairs.all < Math.max(1, Math.floor(shots.length / 3))
+          ? (['pair'] as const)
+          : []),
+        ...(back ? (['back'] as const) : []),
+        // Never beside the one that is held, which has the canvas too.
+        ...(upright(s) && !mine.cut && s !== shots[0] && Math.abs(s.e.index - (held ?? -9)) > 1
+          ? (['full'] as const)
+          : []),
+        // It is there as a whole on the page after it.
+        ...(flat &&
+        !mine.cut &&
+        long >= TRAVEL &&
+        after &&
+        after !== last &&
+        after !== shots[held ?? -1]
+          ? (['travel'] as const)
+          : []),
+      ]
+      const unused = (k: Page): number =>
+        pages -
+        used.get(k)! +
+        (k === 'spill' ? 2 : 0) +
+        (passed && (k === 'pair' || k === 'bands') ? 99 : 0)
+      const kind = can.toSorted((x, y) => unused(y) - unused(x))[0] ?? 'stand'
+      passed = kind === 'travel'
+      used.set(kind, pages)
+      pairs.running = kind === 'pair' ? pairs.running + 1 : 0
+      if (kind === 'pair') pairs.all++
+      if (kind === 'full' || kind === 'spill') filled.add(s)
+      if (kind === 'full') {
+        wholeCanvas(s, 0)
+        st.touched.add(s.clip.id)
+        continue
+      }
       if (kind === 'stand') stand(s, mine, sheet, layers)
+      else if (kind === 'spill') layers.push(...edges(s, guests(s, old, 1)), up!)
       else if (kind === 'pair') {
-        // The one before it is still there, and this one lands beside it.
-        const x = old[0]!
-        const [a, b] = [own(x)!.torn!, mine.torn]
-        const [v, w] = [within(a, 800, 900), within(b, 860, 960)]
+        const { x, at, on } = two!
+        const from = side > 0 ? 'right' : 'left'
         layers.push(
           ground(s, sheet),
-          lay(x, a, s, { x: v / 2 + 40, y: 120 + tall(a, v) / 2, w: v, turn: -4 }, 'there'),
-          lay(
-            s,
-            b,
-            s,
-            { x: W - w / 2 - 30, y: 1780 - tall(b, w) / 2, w, turn: 3 },
-            side > 0 ? 'right' : 'below',
-          ),
+          lay(x, own(x)!.torn!, s, at, 'there'),
+          lay(s, mine.torn, s, on, from),
         )
-      } else if (kind === 'spill') {
-        layers.push(...edges(s, guests(s, old, up ? 1 : 2)), ...(up ? [up] : []))
-      } else {
-        if (!over.length && start >= titled && upright(s)) {
-          // With nobody to look over its edge a tall one has all of the canvas.
-          wholeCanvas(s, 0)
-          st.touched.add(s.clip.id)
-          continue
+      } else if (kind === 'bands') {
+        // Three wide ones one under the other: no paper at all.
+        const { over, under, on } = three!
+        layers.push(
+          lay(over.x, own(over.x)!.torn!, s, over.at, 'there'),
+          lay(under.x, own(under.x)!.torn!, s, under.at, 'there'),
+          lay(s, mine.torn, s, on, side > 0 ? 'right' : 'left'),
+        )
+      } else if (kind === 'back') {
+        const c = st.layer(back!.x, RUNS.sheet, start, end)
+        c.motionOrigin = clone(st.run.origin)
+        setPoses(c, [
+          { t: 0, pose: filling(back!.x, FULL, 1.02) },
+          { t: long, pose: filling(back!.x, FULL, 1.08) },
+        ])
+        layers.push(c, lay(s, mine.torn, s, back!.on, 'above'))
+        if (mine.cut && long >= SECOND) {
+          const spot = { ...over(s, mine.torn, mine.cut, back!.on), turn: -1.5 * side }
+          layers.push(lay(s, mine.cut, s, spot, 'above', landings(start, start + long / 2, 1)[0]!))
         }
+      } else if (kind === 'travel') {
+        // Larger than the page: it goes by from one edge to the other, whole on the way.
+        const w = (1500 * mine.torn.width!) / mine.torn.height!
+        const c = lay(s, mine.torn, s, { x: W / 2, y: 960, w, turn: 0 }, 'there')
+        const far = Math.min((w - W) / 2 + 20, (0.42 * long) / 1000 / 2)
+        c.transform.x = {
+          value: r1(W / 2 + side * far),
+          keyframes: [
+            key(0, r1(W / 2 + side * far)),
+            key(st.frame(long), r1(W / 2 - side * far), 'easeInOut'),
+          ],
+        }
+        c.transform.y = { value: 960, keyframes: [] }
+        layers.push(ground(s, sheet), c)
+      } else {
         layers.push(ground(s, sheet))
+        for (const x of come) visit(x)
         const a = mine.torn
         const w = within(a, 1060, 1240)
-        const y = 1000
+        // A wide one leaves room for the print before it, which stays lying at the foot.
+        const foot = tall(a, w) < 1000 ? old.find((x) => !come.includes(x)) : undefined
+        const y = foot ? 340 + tall(a, w) / 2 : 1000
+        if (foot) {
+          const b = own(foot)!.torn!
+          const v = within(b, 1000, 1000)
+          const at = { x: W / 2 - 30 * side, y: H - 40 - tall(b, v) / 2, w: v, turn: 3 * side }
+          layers.push(lay(foot, b, s, at, 'there'))
+        }
         // Others look over its upper edge, with their faces above it.
-        over.forEach((x, i) => {
+        come.forEach((x, i) => {
           const c = own(x)!.cut!
-          const v = within(c, 520, 520)
+          const v = within(c, 560, 560)
           const high = Math.min(0.62 * tall(c, v), y - tall(a, w) / 2 - 30)
           layers.push(
             lay(
@@ -485,11 +606,15 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
             ),
           )
         })
-        layers.push(
-          lay(s, a, s, { x: W / 2, y, w, turn: -2.2 * side }, side > 0 ? 'right' : 'left'),
-        )
+        layers.push(lay(s, a, s, { x: W / 2, y, w, turn: -2.2 * side }, 'above'))
       }
     }
+    const on = new Set([s.moment])
+    for (const c of layers) {
+      const of = shots.find((x) => x.clip.assetId === assets[c.assetId]?.paper?.of)
+      if (of) on.add(of.moment)
+    }
+    for (const m of on) shown.set(m, (shown.get(m) ?? 0) + 1)
     if (layers.length) st.lay(layers, s)
   }
 
@@ -522,8 +647,8 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   ): void {
     layers.push(ground(s, sheet, s.e.start, to))
     const a = p.torn!
-    const w = within(a, p.cut ? 1000 : 1060, p.cut ? 1080 : 1240)
-    const y = p.cut ? 780 : 950
+    const w = within(a, 1060, 1360)
+    const y = p.cut ? 860 : 950
     layers.push(scrap(s, y + 60, s.e.start, to))
     const first = s === shots[0] ? 'there' : 'above'
     layers.push(lay(s, a, s, { x: W / 2 - 40 * side, y, w, turn: 3 * side }, first, s.e.start, to))
@@ -532,19 +657,100 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const beat = st.run.beats.find((b) => b >= s.e.start + 300_000) ?? s.e.start + 400_000
     const at =
       long >= SECOND + 200_000 ? st.frame(Math.min(beat, s.e.start + long * 0.5)) : s.e.start
-    const size = within(p.cut, 1040, 1180)
-    const foot = Math.min(1700, y + tall(a, w) / 2 + 380)
+    const spot = over(s, a, p.cut, { x: W / 2 - 40 * side, y, w })
     layers.push(
       lay(
         s,
         p.cut,
         s,
-        { x: W / 2 + 50 * side, y: foot - tall(p.cut, size) / 2, w: size, turn: -2.5 * side },
+        { ...spot, turn: -1.5 * side },
         at === s.e.start ? 'above' : 'below',
         at,
         to,
       ),
     )
+  }
+
+  /**
+   * Where a cut-out lies over the print of its own photo: larger, and on the very place where it
+   * is in the print, so that nobody is there twice.
+   */
+  function over(s: Shot, print: Asset, cut: Asset, at: Omit<Spot, 'turn'>): Omit<Spot, 'turn'> {
+    const box = cut.paper?.box ?? { x: 0, y: 0, w: 1, h: 1 }
+    const part = printed(assets[s.clip.assetId]!)
+    const mid = {
+      x: at.x + ((box.x + box.w / 2 - part.x) / part.w - 0.5) * at.w,
+      y: at.y + ((box.y + box.h / 2 - part.y) / part.h - 0.5) * tall(print, at.w),
+    }
+    const small = (box.w / part.w) * at.w
+    const w = Math.max(1.15 * small, Math.min(2.6 * small, within(cut, 1000, 1120)))
+    // A little towards the middle of the page: what is under it stays under it.
+    const [dx, dy] = [(w - small) * 0.1, (tall(cut, w) - tall(cut, small)) * 0.1]
+    return { x: clamp(W / 2, mid.x - dx, mid.x + dx), y: clamp(1040, mid.y - dy, mid.y + dy), w }
+  }
+
+  /** How much of a piece there one laid on it hides; all of it when that is a face. */
+  function hides(a: Asset, at: Spot, on: Box): number {
+    const [all, face] = [boxOf(a, at), faceOn(a, at)]
+    if (face && shared(face, on) > 0.15 * (face.x1 - face.x0) * (face.y1 - face.y0)) return 1
+    return shared(all, on) / ((all.x1 - all.x0) * (all.y1 - all.y0))
+  }
+
+  /** One of these lies there already and this one lands beside it; both as large as goes. */
+  function beside(s: Shot, of: readonly Shot[]): { x: Shot; at: Spot; on: Spot } | undefined {
+    const b = own(s)!.torn!
+    for (const x of of) {
+      const a = own(x)!.torn!
+      const high = tall(a, 1) + tall(b, 1)
+      // Two tall ones lie over each other's corner, where that hides nobody.
+      for (const more of high > 2.2 ? [1.16, 1.08, 1] : [1]) {
+        const w = Math.min(1040, ((H - 60) * more) / high)
+        const v = Math.min(1020, w)
+        const [m, n] = [tall(a, v), tall(b, w)]
+        const top = Math.max(30, (H - m - n) / 2 + 20)
+        const to = (z: number): number => (side > 0 ? z / 2 + 24 : W - z / 2 - 24)
+        const at = { x: to(v), y: top + m / 2, w: v, turn: -3 * side }
+        const on = { x: W - to(w), y: H - top - n / 2, w, turn: 2.4 * side }
+        if (hides(a, at, boxOf(b, on)) < HIDES) return { x, at, on }
+      }
+    }
+    return undefined
+  }
+
+  /** Two of these at the top and at the foot, over the whole width, and this one between them. */
+  function bands(s: Shot, of: readonly Shot[]) {
+    const [b, w] = [own(s)!.torn!, 1010]
+    const on = { x: W / 2, y: H / 2, w, turn: 1.2 * side }
+    const near = of.slice(0, 3)
+    for (const x of near)
+      for (const y of near) {
+        if (x === y) continue
+        const [m, n] = [own(x)!.torn!, own(y)!.torn!]
+        const over = { x, at: { x: W / 2, y: tall(m, 1150) / 2 - 80, w: 1150, turn: -1 * side } }
+        const under = { x: y, at: { x: W / 2, y: H - tall(n, 1150) / 2 + 80, w: 1150, turn: side } }
+        const front = boxOf(b, on)
+        if (Math.max(hides(m, over.at, front), hides(n, under.at, front)) < HIDES)
+          return { over, under, on }
+      }
+    return undefined
+  }
+
+  /** One of these over the whole canvas, and this one as a print on it where it hides nobody. */
+  function behind(s: Shot, of: readonly Shot[]): { x: Shot; on: Spot } | undefined {
+    const b = own(s)!.torn!
+    const w = within(b, 960, 860)
+    for (const x of of) {
+      const pose = filling(x, FULL, 1.05)
+      const f = assets[x.clip.assetId]?.subject
+      const [u, v] = [x.w * pose.s, x.h * pose.s]
+      const [fx, fy] = [pose.x + ((f?.fx ?? 0) - 0.5) * u, pose.y + ((f?.fy ?? 0) - 0.5) * v]
+      for (const y of [1380, 540]) {
+        const on = { x: W / 2, y, w, turn: 2.5 * side }
+        const { y0, y1 } = boxOf(b, on)
+        if (!f || fx < 0 || fx > W || fy < y0 - 120 || fy > y1 + 120) return { x, on }
+      }
+    }
+    return undefined
   }
 
   function near(s: Shot): number {
@@ -564,27 +770,88 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     )
   }
 
-  /** On a paper of the strongest colour: whom one has seen, all at once, and this one before them. */
-  function gathered(s: Shot, cut: Asset, all: Shot[]): MediaClip[] {
-    // The arrangement of this take, unless another one shows more of them.
-    const ways = [0, 2, 1].map((k) => arranged(cut, all, (take + k) % 3))
-    const most = Math.max(...ways.map((x) => x.pieces.length))
-    const { mine, way, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
+  /** When `n` pieces land from `from` to `to`: on the beats and between them, some together. */
+  function landings(from: Us, to: Us, n: number): Us[] {
+    const { beats } = st.run
+    const on = beats
+      .flatMap((b, i) => [b, ...(beats[i + 1] ? [(b + beats[i + 1]!) / 2] : [])])
+      .filter((b) => b > from + 60_000 && b <= to)
+    const at = on.length > 1 ? on : [0.3, 0.6, 1].map((k) => from + k * (to - from))
+    // The last one lands by itself.
+    const step = (at.length - 1) / Math.max(1, n - 1)
+    return Array.from({ length: n }, (_, i) => st.frame(at[Math.floor(i * step + 1e-6)]!))
+  }
+
+  /** The end of many: more of them on every beat until the canvas is full, and this one last. */
+  function wall(s: Shot): MediaClip[] {
     const { start, end } = s.e
-    const every = st.frame(clamp(((end - start) * 0.34) / (pieces.length + 1), 34_000, 100_000))
+    const long = end - start
+    const all = st.once(photos, [s]).filter((x) => x !== s)
+    const flat = (x: Shot): boolean => x.w > 1.15 * x.h
+    // Two columns, and as many rows as prints of the shape most of them have fill.
+    const wides = all.filter(flat).length > all.length / 2
+    const rows = wides ? 4 : 3
+    const on = all.toSorted((x, y) => Number(flat(y) === wides) - Number(flat(x) === wides))
+    const cells = Array.from({ length: Math.min(on.length, 2 * rows) }, (_, i) => ({
+      x: W * (i % 2 ? 0.75 : 0.25) + (rng.next() - 0.5) * 50,
+      y: ((Math.floor(i / 2) + 0.5) * H) / rows + (rng.next() - 0.5) * 50,
+      turn: (rng.next() - 0.5) * 9,
+    }))
+      // From the middle out, so that it is never a frame round nothing.
+      .toSorted((a, b) => Math.abs(a.y - H / 2) - Math.abs(b.y - H / 2))
+    // With little time they are all there, and only the last one lands.
+    const first = long < 1_400_000 ? cells.length : wides ? 4 : 2
+    const done = Math.max(start + 0.4 * long, end - 900_000)
+    const at = landings(start, done, cells.length - first + 1)
+    const { cut, torn } = own(s)!
+    const front = cut && known(s) ? cut : torn!
+    // Over the seam of two rows, where it hides least of each.
+    const spot = {
+      x: W / 2,
+      y: wides ? H / 2 : (H * 2) / 3,
+      w: within(front, 760, wides ? 820 : 880),
+      turn: -2 * side,
+    }
     return [
       ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!),
-      ...pieces.map(({ x, at }, i) =>
+      ...cells.map((cell, i) => {
+        const x = on[i]!
+        const a = own(x)!.torn!
+        const w = within(a, 620, (1.2 * H) / rows)
+        const lands = i < first ? start : at[i - first]!
+        return lay(x, a, s, { ...cell, w }, i < first ? 'there' : 'above', lands)
+      }),
+      lay(s, front, s, spot, 'above', at.at(-1)!),
+    ]
+  }
+
+  /** On a paper of the strongest colour: whom one has seen, all at once, and this one before them. */
+  function gathered(s: Shot, cut: Asset, all: Shot[], end = s.e.end): MediaClip[] {
+    // The arrangement of this take, unless another one shows more of them.
+    // A low one stands in the middle, or that would be empty.
+    const low = tall(cut, within(cut, 1040, 1080)) < 900
+    const ways = (low ? [1] : [0, 2, 1].map((k) => (take + k) % 3)).map((k) =>
+      arranged(cut, all, k),
+    )
+    const most = Math.max(...ways.map((x) => x.pieces.length))
+    const { mine, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
+    const { start } = s.e
+    // The one of this shot is there from the cut on, the others come round it.
+    const at = landings(start, start + 0.7 * (end - start), pieces.length)
+    return [
+      ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!, start, end),
+      ...pieces.map((p, i) =>
         lay(
-          x,
-          own(x)!.cut!,
+          p.x,
+          own(p.x)!.cut!,
           s,
-          { ...at, turn: (at.x < W / 2 ? -1 : 1) * (4 + rng.next() * 6) },
+          { ...p.at, turn: (p.at.x < W / 2 ? -1 : 1) * (4 + rng.next() * 6) },
           'above',
-          st.frame(start + every * i),
+          at[i]!,
+          end,
         ),
       ),
-      lay(s, cut, s, mine, way === 2 ? 'above' : 'below', st.frame(start + every * pieces.length)),
+      lay(s, cut, s, mine, 'there', start, end),
     ]
   }
 
@@ -651,7 +918,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const pieces = best.flatMap((x, i) =>
       seen[i] ? [{ x, at: { ...places[i]!, w: size(x) } }] : [],
     )
-    return { mine, way, pieces }
+    return { mine, pieces }
   }
 
   /** Where the face of whoever a piece shows is on the canvas, as far as one can tell. */
@@ -770,8 +1037,9 @@ const spread = (n: number, rng: Rng): Spot[] => {
   return rng.shuffle(cells)
 }
 
-/** The title is up until the cut after one has read it. */
+/** The title is up until the cut after one has read it; one nobody asked for on its page only. */
 const titleEnd = (st: Stage): Us => {
+  if (!st.asked) return st.shots[0]!.e.end
   const end = st.shots.at(-1)!.e.end
   const least = Math.max(1_300_000, st.reading)
   return st.frame(
@@ -786,6 +1054,7 @@ const titleEnd = (st: Stage): Us => {
 const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): void => {
   if (!st.title) return
   st.takeTitle()
+  if (!st.asked && titleEnd(st) < 0.75 * st.reading) return
   const words = st.title.trim().split(/\s+/)
   // Half a date reads as another one.
   const n =

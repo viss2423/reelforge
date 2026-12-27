@@ -1,0 +1,238 @@
+/** A photo in a photo (reel/zoom.ts): one move of the camera, every photo whole, nothing bare. */
+import { describe, expect, it } from 'vitest'
+import {
+  applyConcept,
+  assembleAutoEdit,
+  createProject,
+  evaluate,
+  mainTrackLayout,
+  makeConcepts,
+  meetGoal,
+  READ_VERSION,
+  readReel,
+  validateProject,
+  type Asset,
+  type MediaClip,
+  type Project,
+} from '../src/index.ts'
+import { asset } from './helpers.ts'
+
+const SEC = 1_000_000
+const [W, H] = [1080, 1920]
+type Shape = 'upright' | 'wide' | 'mixed'
+const photo = (i: number, shape: Shape): Asset => {
+  const wide = shape === 'wide' || (shape === 'mixed' && i % 2 === 0)
+  return asset({
+    id: `p${i}`,
+    kind: 'image',
+    width: wide ? 4032 : 3024,
+    height: wide ? 3024 : 4032,
+    read: {
+      v: READ_VERSION,
+      seen: true,
+      palette: [{ hex: '#3366aa', share: 0.7 }],
+      warmth: (i % 3) / 3,
+      contrast: 0.5,
+      brightness: 0.2 + ((i * 7) % 10) / 14,
+      colour: 0.5,
+      light: 'day',
+      shot: 'medium',
+      motion: 0.3,
+      moods: {},
+      subjects: ['tree'],
+      occasions: {},
+      stages: {},
+      quality: 0.5,
+      subject: { x: 0.35, y: 0.3, w: 0.3, h: 0.4 },
+    },
+  })
+}
+const make = (
+  n: number,
+  seconds: number,
+  shape: Shape,
+  take = 0,
+  over: (a: Asset) => Asset = (a) => a,
+) => {
+  const images = Array.from({ length: n }, (_, i) => over(photo(i, shape)))
+  const assets = Object.fromEntries(images.map((a) => [a.id, a]))
+  const reel = readReel(images)!
+  const o = { target: seconds * SEC, style: 'aesthetic' as const, seed: 1 }
+  const concept = makeConcepts(reel, o).find((c) => c.id === 'zoom')!
+  const beats = Array.from({ length: 200 }, (_, i) => i * 0.5 * SEC)
+  const plan = applyConcept(
+    {
+      moments: images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC })),
+      music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
+      creative: { ...o, seed: 1 + take, ending: false },
+    },
+    concept,
+    reel,
+    assets,
+  )!
+  const p = createProject({ name: 'zoom' })
+  assembleAutoEdit(p, plan, assets)
+  meetGoal(p, { seconds, atMost: false }, assets)
+  expect(validateProject(p, assets)).toEqual([])
+  const shots = mainTrackLayout(p).map((e) => ({ ...e, clip: e.clip as MediaClip }))
+  return { p, assets, shots, held: concept.shots.findIndex((s) => s.part === 'peak') }
+}
+/** From the lowest up. */
+const layers = (p: Project): MediaClip[] =>
+  p.tracks.flatMap((t) => (t.kind === 'overlay' ? (t.clips as MediaClip[]) : []))
+const at = (p: Project, t: number): MediaClip[] =>
+  layers(p).filter((c) => c.start <= t && c.start + c.duration > t)
+const box = (c: MediaClip, assets: Record<string, Asset>, t: number) => {
+  const a = assets[c.assetId]!
+  const [x, y, s] = (['x', 'y', 'scale'] as const).map((k) => evaluate(c.transform[k], t - c.start))
+  const fit = Math.min(W / a.width!, H / a.height!) * s!
+  const [w, h] = [a.width! * fit, a.height! * fit]
+  return { x0: x! - w / 2, x1: x! + w / 2, y0: y! - h / 2, y1: y! + h / 2, w, h }
+}
+
+const CASES: [number, number, Shape][] = [
+  [4, 5, 'mixed'],
+  [8, 15, 'wide'],
+  [12, 10, 'mixed'],
+  [21, 10, 'upright'],
+  [21, 5, 'mixed'],
+  [40, 30, 'wide'],
+]
+
+describe.each(CASES)('%d photos in %d s, %s', (n, seconds, shape) => {
+  const { p, assets, shots, held } = make(n, seconds, shape)
+
+  it('shows each of them whole, over nearly all of the width', () => {
+    for (const [i, e] of shots.entries()) {
+      if (i === held || i === n - 1) continue
+      const t = e.end - 1000
+      const own = at(p, t).find((c) => c.assetId === e.clip.assetId)!
+      const b = box(own, assets, t)
+      expect(Object.values(own.crop).some(Boolean)).toBe(false)
+      expect(b.w).toBeGreaterThan(0.9 * W)
+      expect(Math.min(b.x0, b.y0, W - b.x1, H - b.y1)).toBeGreaterThan(-2)
+    }
+  })
+
+  it('is one move: over a cut everything stays where it is', () => {
+    let seen = 0
+    for (const [i, e] of shots.entries()) {
+      if (!i) continue
+      const [a, b] = [at(p, e.start - 1), at(p, e.start)]
+      for (const c of a) {
+        const next = b.find((x) => x.assetId === c.assetId)
+        if (!next || n === 4) continue
+        const [was, is] = [box(c, assets, e.start - 1), box(next, assets, e.start)]
+        // What is seen of it: far off the canvas a rounded scale is many pixels.
+        const off = Math.max(Math.abs(was.x0 - is.x0), Math.abs(was.y0 - is.y0)) / (is.w / W)
+        expect(off).toBeLessThan(6)
+        seen++
+      }
+    }
+    expect(seen).toBeGreaterThanOrEqual(n === 4 ? 0 : n - 1)
+  })
+
+  it('leaves nothing bare, with few pictures at once', () => {
+    const end = shots.at(-1)!.end
+    for (let t = 0; t < end; t += 100_000) {
+      const on = at(p, t)
+      expect(on.length).toBeLessThan(6)
+      const boxes = on.map((c) => box(c, assets, t))
+      const main = shots.find((e) => t >= e.start && t < e.end)!
+      // Under them is the photo itself, which fills the canvas.
+      const covered = [20, W / 2, W - 20].flatMap((x) =>
+        [20, H / 2, H - 20].map((y) =>
+          boxes.some((b) => b.x0 <= x && b.x1 >= x && b.y0 <= y && b.y1 >= y),
+        ),
+      )
+      expect([main.clip.fit, covered.every(Boolean)]).toEqual(['cover', true])
+    }
+  })
+
+  it('stops on one, and at the end, with nothing on it', () => {
+    const alone = [held, n - 1].filter(
+      (i) => i > 0 && assets[shots[i]!.clip.assetId]!.height! > 3500,
+    )
+    for (const i of alone) {
+      const e = shots[i]!
+      if (e.end - e.start < 1.2 * SEC) continue
+      const on = at(p, e.end - 1000)
+      // What is under it is hidden by it.
+      const own = on.findIndex((c) => c.assetId === e.clip.assetId)
+      const seen = on.slice(own).filter((c) => {
+        const b = box(c, assets, e.end - 1000)
+        return b.x1 > 0 && b.x0 < W && b.y1 > 0 && b.y0 < H
+      })
+      expect(seen.map((c) => c.assetId)).toEqual([e.clip.assetId])
+      const b = box(seen[0]!, assets, e.end - 1000)
+      expect(b.w).toBeGreaterThan(W)
+      expect(b.h).toBeGreaterThan(H)
+    }
+  })
+})
+
+it('goes into the photos after the one it stops on, and comes out of them before', () => {
+  const { p, assets, shots, held } = make(21, 10, 'upright')
+  const grows = (i: number): boolean => {
+    const e = shots[i]!
+    const own = at(p, e.start).find((c) => c.assetId === e.clip.assetId)!
+    return box(own, assets, e.start).w < box(own, assets, e.end - 1000).w
+  }
+  expect(shots.slice(1, held).map((_, i) => grows(i + 1))).not.toContain(true)
+  expect(shots.slice(held + 1).map((_, i) => grows(held + 1 + i))).not.toContain(false)
+})
+
+it('has no print on the face of anybody', () => {
+  for (const [fx, fy] of [
+    [0.3, 0.3],
+    [0.72, 0.35],
+    [0.5, 0.2],
+    [0.6, 0.62],
+  ] as const) {
+    const face = (a: Asset): Asset => ({
+      ...a,
+      read: { ...a.read!, subject: { x: fx - 0.18, y: fy - 0.12, w: 0.36, h: 0.36 } },
+      subject: {
+        fx,
+        fy,
+        x: fx - 0.18,
+        y: fy - 0.12,
+        w: 0.36,
+        h: 0.36,
+        faces: 1,
+        confidence: 0.9,
+        source: 'face',
+      },
+    })
+    const { p, assets, shots } = make(21, 15, 'mixed', 0, face)
+    for (const e of shots) {
+      const t = e.end - 1000
+      const on = at(p, t)
+      const i = on.findIndex((c) => c.assetId === e.clip.assetId)
+      const own = box(on[i]!, assets, t)
+      const [x, y] = [own.x0 + fx * own.w, own.y0 + fy * own.h]
+      const half = 0.05 * own.w
+      for (const c of on.slice(i + 1)) {
+        const b = box(c, assets, t)
+        const off = b.x0 > x + half || b.x1 < x - half || b.y0 > y + half || b.y1 < y - half
+        expect(off).toBe(true)
+      }
+    }
+  }
+})
+
+it('stands on one and goes straight through the next ones, but not where all are quick', () => {
+  const long = (n: number, seconds: number): number[] =>
+    make(n, seconds, 'upright').shots.map((e) => (e.end - e.start) / SEC)
+  const some = long(21, 15).slice(1, -1)
+  expect(Math.max(...some) / Math.min(...some)).toBeGreaterThan(2)
+  expect(Math.min(...long(12, 4).slice(1, -1))).toBeGreaterThan(0.2)
+})
+
+it('stops on an upright one when there is any', () => {
+  for (const take of [0, 1, 2]) {
+    const { assets, shots, held } = make(12, 10, 'mixed', take)
+    const a = assets[shots[held]!.clip.assetId]!
+    expect(a.height!).toBeGreaterThan(a.width!)
+  }
+})
