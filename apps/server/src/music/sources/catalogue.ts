@@ -112,6 +112,11 @@ export abstract class CatalogueSource implements MusicSource {
     this.#now = o.now ?? Date.now
   }
 
+  /** Which songs of the list may be offered. */
+  protected async takes(): Promise<(t: SourceTrack) => boolean> {
+    return () => true
+  }
+
   /** Reads the whole list from the source. */
   protected abstract load(signal?: AbortSignal): Promise<SourceTrack[]>
 
@@ -141,7 +146,7 @@ export abstract class CatalogueSource implements MusicSource {
   async all(): Promise<readonly SourceTrack[]> {
     this.#read ??= this.#fromDisk()
     await this.#read
-    return this.#current()
+    return this.#current().filter(await this.takes())
   }
 
   #current(): readonly SourceTrack[] {
@@ -227,6 +232,6 @@ export abstract class CatalogueSource implements MusicSource {
       void this.refresh().catch(() => undefined)
     const tracks = this.#current()
     if (!tracks.length) signal?.throwIfAborted()
-    return searchCatalogue(tracks, q, this.#now(), this.artistLimit)
+    return searchCatalogue(tracks.filter(await this.takes()), q, this.#now(), this.artistLimit)
   }
 }

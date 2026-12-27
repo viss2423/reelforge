@@ -212,7 +212,7 @@ export class MusicService {
       (opts.online === false
         ? []
         : [
-            new AudiusSource({ ...f, file: list('audius-3') }),
+            new AudiusSource({ ...f, file: list('audius-4'), seed: list('audius-3') }),
             new CommonsSource({ ...f, file: list('commons-2'), seed: list('commons') }),
             new OpenAudioSource({ ...f, file: list('openaudio') }),
             new ArchiveSource({ ...f, file: list('archive') }),
@@ -246,6 +246,14 @@ export class MusicService {
       ...(opts.now ? { now: opts.now } : {}),
       ...(opts.beatModel ? { beatModel: opts.beatModel } : {}),
     })
+  }
+
+  /** The media of the host, with the songs marked that no new reel should get. */
+  async marked(assets: Asset[]): Promise<Asset[]> {
+    const left = await this.library.leftOut()
+    return assets.map((a) =>
+      a.music && left(a.music) ? { ...a, music: { ...a.music, leftOut: true } } : a,
+    )
   }
 
   sources(): MusicSourceInfo[] {
