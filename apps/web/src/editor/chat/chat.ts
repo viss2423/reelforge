@@ -7,6 +7,7 @@
  * after reload or after unrelated edits.
  */
 import {
+  ideasOf,
   applyLook,
   adjustBrightness,
   aspectKey,
@@ -105,12 +106,7 @@ import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic } from '../panels/ai/autoedit/httpPorts.ts'
-import {
-  ideaOf,
-  rememberIdea,
-  type MusicPort,
-  type MusicTrack,
-} from '../panels/ai/autoedit/ports.ts'
+import type { MusicPort, MusicTrack } from '../panels/ai/autoedit/ports.ts'
 import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
 import { buildsUp } from '../panels/ai/autoedit/selection.ts'
 import { songHere } from '../panels/ai/autoedit/song.ts'
@@ -1670,7 +1666,8 @@ const autoRecipe = async (
   const seconds = i.seconds ?? (edited ? Math.max(1, reelLength(p) / SEC) : autoSeconds(p))
   // "More creative": every time another idea, as long as there are any.
   const more = wishesOf(request).some(asksForCreative)
-  const had = hadIdeas.get(p.id) ?? [ideaOf(p.id)].filter((x) => x !== undefined)
+  // (One that was undone was seen as well.)
+  const had = [...new Set([...ideasOf(p), ...(hadIdeas.get(p.id) ?? [])])]
   const result = await planAutoEdit(
     ctx,
     {
@@ -1702,10 +1699,7 @@ const autoRecipe = async (
           ? `New idea: ${idea.name}`
           : `${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`,
       )
-      if (idea) {
-        hadIdeas.set(p.id, [idea.id, ...had.filter((x) => x !== idea.id)])
-        rememberIdea(p.id, idea.id)
-      }
+      if (idea) hadIdeas.set(p.id, [idea.id, ...had.filter((x) => x !== idea.id)])
       if (result.music) ch.push(`Music: “${result.music.title}”`)
     },
     notes: [

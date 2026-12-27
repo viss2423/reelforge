@@ -16,6 +16,7 @@
  *
  * Analysis (transcripts, beats, ranking) is the caller's job; this is pure data in → data out.
  */
+import { noteIdea } from './ideas.ts'
 import {
   Adjustments,
   type Asset,
@@ -137,6 +138,8 @@ export interface ShotDirection {
 export interface AutoEditCreative {
   style: EditStyleId
   seed: number
+  /** The idea behind the edit (reel/concept.ts), noted in the reel. */
+  idea?: string
   /** Follow a pack's shot lengths and cut accents, without copying its text or effects. */
   template?: {
     slots: readonly {
@@ -417,6 +420,7 @@ export function assembleAutoEdit(
   const generated = origin('autoedit', run)
   // The shots are cut anew: a look's pacing is no longer in them (its colour is).
   if (p.look) delete p.look.pace
+  noteIdea(p, plan.creative?.idea)
   clearBands(p)
   clearTechniques(p)
   const lengthBefore = reelLength(p)

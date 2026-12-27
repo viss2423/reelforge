@@ -45,6 +45,9 @@ import {
   readReel,
   reelOfParts,
   PAPER_WAIT_MS,
+  CONCEPT_IDS,
+  ideasOf,
+  namedIdea,
   wantsHandmade,
   type ReelRead,
   type TrendRecipe,
@@ -78,7 +81,7 @@ import {
   type Highlights,
 } from '../results.ts'
 import {
-  recentIdeas,
+  type IdeasPort,
   type MusicPort,
   type MusicTrack,
   type TrendingSound,
@@ -195,6 +198,8 @@ export interface AutoEditDeps {
   waitForAsset?: (asset: Asset, signal: AbortSignal) => Promise<Asset>
   /** Has the clearest photos' subjects cut out on the host, for the versions after this one. */
   cutOut?: (projectId: string, photos: readonly Asset[]) => void
+  /** What the last reels were, so that this one is something else. */
+  ideas?: IdeasPort
   /** The photos as paper pieces (core reel/paper.ts), for an edit made by hand. */
   papers?: (assetIds: readonly string[], signal: AbortSignal) => Promise<Asset[]>
   /** The music's waveform peaks (`waveform.json`), for its loudness per beat. */
@@ -544,6 +549,11 @@ export const planAutoEdit = async (
       ctx.report(((parts[0]! + parts[1]! + parts[2]!) / 3) * 0.55, label)
     },
   })
+  // What this reel is now and what the last ones are.
+  const lately = deps.ideas?.(
+    AbortSignal.any([ctx.signal, AbortSignal.timeout(METADATA_BUDGET_MS)]),
+  )
+  const othersP = lately?.catch(() => []) ?? Promise.resolve([])
   const label = 'Analysing your clips'
   const trendSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(METADATA_BUDGET_MS)])
   const trendsP = deps.trends?.get(trendSignal).catch(() => undefined) ?? Promise.resolve(undefined)
@@ -1027,6 +1037,11 @@ export const planAutoEdit = async (
       assets[a.id] = { ...assets[a.id]!, ...(read ? { read } : {}), ...(film ? { film } : {}) }
     }
     const parts = reelOfParts(selected, assets)
+    const [now] = ideasOf(p)
+    const others = (await othersP).filter((r) => r.id !== p.id).map((r) => r.idea)
+    const recent = [...(now ? [now] : []), ...others].flatMap((r) =>
+      CONCEPT_IDS.filter((id) => id === r),
+    )
     // What has been made by now, whether or not the rest is.
     const asked = wantsHandmade(words)
     const pick = (paper: { torn: number; cut: number }): CreativeChoices => {
@@ -1036,11 +1051,11 @@ export const planAutoEdit = async (
             target,
             style: vibe.id,
             seed,
-            recent: recentIdeas(),
+            recent,
             paper,
             ...(words ? { words } : {}),
           })
-      return o.had ? freshIdea(c, o.had) : c
+      return o.had && !namedIdea(words) ? freshIdea(c, o.had, others[0]) : c
     }
     // Paper is worth waiting for only where it would be the best idea with all of it there.
     const cuts = photos.filter((id) => canCutOut(assets[id]?.subject)).length
@@ -1188,8 +1203,11 @@ export const applyAutoEdit = (
   store: EditorStoreApi,
   result: Pick<AutoEditResult, 'assets' | 'cleanVoice'>,
   variant: AutoEditVariant,
+  /** What the edit it takes the place of had noted: that one was seen, too. */
+  seen?: Project['ideas'],
 ): AutoEditStats =>
   store.getState().dispatch(AUTO_EDIT_LABEL, (d: Project) => {
+    if (seen) d.ideas = structuredClone(seen)
     const assets = { ...result.assets, ...store.getState().assets }
     // The scenes job can finish before its asset event reaches this device.
     for (const a of Object.values(result.assets)) {

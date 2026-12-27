@@ -62,6 +62,7 @@ import type { AppLogger } from '../logger.ts'
 import { musicServiceFor } from '../music/index.ts'
 import type { PacksService } from '../packs/service.ts'
 import { Countdown, Timings } from './eta.ts'
+import { reelIdeas } from './ideas.ts'
 import { sampleFilmstrips } from './filmstrips.ts'
 
 type Headless = typeof import('../../../web/src/headless.ts')
@@ -133,7 +134,7 @@ export interface MakerDeps {
   waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
 
-/** Where songs and ideas of the last reels are kept: the next one gets others. */
+/** Where the songs of the last reels are kept: the next one gets another. */
 const MEMORY_KEY = 'reels.memory'
 const TICK_MS = 1000
 const REMIND_TICKS = 10
@@ -1219,8 +1220,6 @@ export class ReelMaker {
       })
       off()
       bus.emit({ type: 'project', projectId: id, revision, origin: HOST_ORIGIN })
-      const idea = result?.creativeChoices && h.activeConcept(result.creativeChoices)
-      if (idea) h.rememberIdea(id, idea.id)
       return true
     } finally {
       off()
@@ -1272,6 +1271,7 @@ export class ReelMaker {
         )
       },
       music: this.#music(h, request, id),
+      ideas: async () => reelIdeas(store),
       trends: h.trendsOver(request),
       soundBeats: (sound, signal) =>
         request('POST', '/api/trends/sounds/beats', { body: sound, signal }),
