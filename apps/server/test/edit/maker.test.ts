@@ -72,11 +72,14 @@ let h: Harness
 let release: (() => void) | undefined
 /** What was asked of the songs that were taken. */
 const taken: { length?: number; build?: boolean }[] = []
+/** The songs that were taken; the library offers another one every time. */
+const songs: string[] = []
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
   release?.()
   release = undefined
   taken.length = 0
+  songs.length = 0
   await h.cleanup()
   for (const c of cleanups.splice(0)) await c()
 })
@@ -106,10 +109,11 @@ const host = async (o: Host = {}) => {
                   signal?.addEventListener('abort', () => no(signal.reason as Error)),
                 ),
               ])
-              return empty-- > 0 ? [] : [{ id: 't1', title: 'One' }]
+              return empty-- > 0 ? [] : [{ id: `t${songs.length + 1}`, title: 'One' }]
             },
-            import: async (_track, _signal, length, build) => {
+            import: async (track, _signal, length, build) => {
               taken.push({ length, build })
+              songs.push(track.id)
               h.store.putAsset(song)
               return { asset: song, beats: song.beats! }
             },
@@ -790,6 +794,134 @@ it('goes on without a clip that never came, and one that cannot be read', async 
     clips: { lost: 1 },
   })
 })
+
+/** Seven of eight arrive before the phone is put away. */
+const nearlyAll = async (): Promise<[Project, string[]]> => {
+  await host({ maker: { waits: { clips: 1500 } } })
+  const p = newReel()
+  const said: string[] = []
+  h.reels!.onDone((s) => said.push(`${s.state} ${s.message}`))
+  await make(
+    p.id,
+    Array.from({ length: 8 }, () => ({})),
+  )
+  for (const i of [0, 1, 2, 4, 5, 6, 7]) await send(p.id, i)
+  await until(p.id, 'ready')
+  expect(said).toEqual(['ready 1 clip did not arrive'])
+  expect(h.reels!.status(p.id)!.clips).toEqual({ there: 7, of: 8, missing: [3] })
+  expect(new Set(names(p.id)).size).toBe(7)
+  return [p, said]
+}
+const complete = (id: string) =>
+  vi.waitFor(
+    () =>
+      expect(h.reels!.status(id)).toMatchObject({
+        state: 'ready',
+        message: 'Ready',
+        clips: { missing: [] },
+      }),
+    { timeout: 20_000, interval: 20 },
+  )
+const EIGHT = Array.from({ length: 8 }, (_, i) => `${i}.jpg`)
+
+it('one clip never came: made without it, and once more when it comes by itself', async () => {
+  const [p, said] = await nearlyAll()
+  const first = h.store.getProject(p.id)!
+  const seen: string[] = []
+  const there: (Project | undefined)[] = []
+  h.bus.subscribe((e) => {
+    if (e.type === 'project') seen.push(`revision ${e.revision - first.revision}`)
+    if (e.type === 'reel' && e.reel.state === 'working' && !seen.includes(e.reel.message)) {
+      seen.push(e.reel.message)
+      there.push(h.store.getProject(p.id))
+    }
+  })
+  await send(p.id, 3)
+  await complete(p.id)
+  expect(seen).toEqual(['Adding the photo that arrived late', 'revision 1'])
+  // Until then the finished reel is there to look at, and to save.
+  expect(there).toEqual([first])
+  const made = h.store.getProject(p.id)!
+  expect([new Set(names(p.id)).size, reelLength(made)]).toEqual([8, 5_000_000])
+  // The same reel with one photo more: not another song.
+  expect(songs).toEqual(['t1', 't1'])
+  // As if it had been there from the start, also after Undo.
+  const { before } = JSON.parse(h.reels!.outcome(p.id)!) as { before: Project }
+  expect(namesIn(before)).toEqual(EIGHT)
+  expect(headless.isEdited(before)).toBe(false)
+  // They know already.
+  expect(said).toHaveLength(1)
+}, 60_000)
+
+it('one clip never came: added by a tap it is made with it, or stays when none is sent', async () => {
+  const [p, said] = await nearlyAll()
+  const { revision } = h.store.getProject(p.id)!
+  // Tapped, and the connection is gone: the finished reel is not touched.
+  const asked = await post(`/api/projects/${p.id}/make/clips`, { count: 0 })
+  expect(asked.json()).toEqual({ slots: [] })
+  expect(state(p.id)).toBe('waiting')
+  await until(p.id, 'ready')
+  expect(h.store.getProject(p.id)!.revision).toBe(revision)
+  await post(`/api/projects/${p.id}/make/clips`, { count: 1 })
+  await send(p.id, 3)
+  await send(p.id, 8)
+  await complete(p.id)
+  expect(new Set(names(p.id)).size).toBe(9)
+  expect(said).toEqual(['ready 1 clip did not arrive', 'ready Ready'])
+}, 60_000)
+
+it('one clip never came: a reel gone on with keeps its edit and gets the clip', async () => {
+  const [p] = await nearlyAll()
+  const theirs = h.store.getProject(p.id)!
+  h.store.saveProject({ ...theirs, name: 'Mine' }, theirs.revision)
+  await send(p.id, 3)
+  await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'))
+  await h.queue.idle()
+  const now = h.store.getProject(p.id)!
+  expect([now.name, state(p.id)]).toEqual(['Mine', undefined])
+  // Their shots, as they were, and the new one.
+  const ids = (q: Project) => mainTrack(q).clips.map((c) => c.id)
+  expect(ids(now)).toEqual(expect.arrayContaining(ids(theirs)))
+  expect(ids(now)).toHaveLength(ids(theirs).length + 1)
+}, 60_000)
+
+it('a late clip is not wanted any more while it is added: the finished reel stays', async () => {
+  const [p] = await nearlyAll()
+  const first = h.store.getProject(p.id)!
+  const off = h.bus.subscribe((e) => {
+    if (e.type === 'reel' && e.reel.state === 'working') h.reels!.cancel(p.id)
+  })
+  await send(p.id, 3)
+  await complete(p.id)
+  off()
+  await h.queue.idle()
+  expect(h.store.getProject(p.id)).toEqual(first)
+}, 60_000)
+
+it('gone on with while a late clip is added: their reel stays, and gets the clip', async () => {
+  const [p] = await nearlyAll()
+  const theirs = h.store.getProject(p.id)!
+  let named = false
+  h.bus.subscribe((e) => {
+    if (e.type !== 'reel' || e.reel.state !== 'working' || named) return
+    named = true
+    h.store.saveProject({ ...theirs, name: 'Mine' }, theirs.revision)
+  })
+  await send(p.id, 3)
+  await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'), 20_000)
+  const now = h.store.getProject(p.id)!
+  expect([now.name, state(p.id)]).toEqual(['Mine', undefined])
+  // Their shots, as they were, and the new one.
+  const ids = (q: Project) => mainTrack(q).clips.map((c) => c.id)
+  expect(ids(now)).toEqual(expect.arrayContaining(ids(theirs)))
+  expect(ids(now)).toHaveLength(ids(theirs).length + 1)
+}, 60_000)
+
+it('one clip never came, and the creator does without: nothing more is said of it', async () => {
+  const [p] = await nearlyAll()
+  await post(`/api/projects/${p.id}/make/go`)
+  expect(h.reels!.status(p.id)).toMatchObject({ state: 'ready', message: 'Ready' })
+}, 60_000)
 
 it('photos of the library and added ones are in the order picked', async () => {
   await host()

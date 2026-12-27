@@ -21,6 +21,8 @@ export const PREFETCH_MAX_BYTES = 64 * 1024 * 1024
 const PART_BYTES = 4 * 1024 * 1024
 /** A transfer that brings nothing for this long is given up and begun again where it stopped. */
 const SILENT_MS = 15_000
+/** Said long before that: a number that stands still looks broken. */
+const SAY_MS = 3_500
 const AGAIN_MS = [500, 1000, 2000, 4000, 8000]
 const KEEP_MS = 5 * 60_000
 
@@ -88,7 +90,19 @@ const fetchVideo = async (
   }
   /** One try, from what is here on. */
   const read = async (stop: AbortController): Promise<void> => {
-    let quiet = setTimeout(() => stop.abort(), SILENT_MS)
+    const part = () => (total ? Math.min(1, got / total) : 0)
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    let say: ReturnType<typeof setTimeout> | undefined
+    const still = () => {
+      clearTimeout(quiet)
+      clearTimeout(say)
+    }
+    const alive = () => {
+      still()
+      quiet = setTimeout(() => stop.abort(), SILENT_MS)
+      say = setTimeout(() => tell(part(), true), SAY_MS)
+    }
+    alive()
     try {
       const res = await fetch(api.exportFileUrl(jobId), {
         credentials: 'include',
@@ -114,18 +128,17 @@ const fetchVideo = async (
         // oxlint-disable-next-line no-await-in-loop -- one after the other by nature
         const { done, value } = await reader.read()
         if (done) break
-        clearTimeout(quiet)
-        quiet = setTimeout(() => stop.abort(), SILENT_MS)
+        alive()
         failed = 0
         loose.push(value)
         looseBytes += value.byteLength
         got += value.byteLength
         if (looseBytes >= PART_BYTES) pack()
-        tell(total ? Math.min(1, got / total) : 0, false)
+        tell(part(), false)
       }
       if (total !== undefined && got < total) throw new Error('Ended early')
     } finally {
-      clearTimeout(quiet)
+      still()
     }
   }
   const whole = (): Blob => {

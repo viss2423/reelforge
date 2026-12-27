@@ -16,6 +16,7 @@ import { modeStore, setEditorMode } from '@/editor/mode.ts'
 import { ToolPanels } from '@/editor/panels/index.tsx'
 import { ROOT_PANEL } from '@/editor/panels/panelIds.ts'
 import { editorStore } from '@/state/editorStore.ts'
+import { noteReel, reelsStore } from '@/state/reels.ts'
 import { packsFixture, richAssets, richProject } from './panels/helpers.ts'
 
 const s = () => editorStore.getState()
@@ -90,6 +91,51 @@ describe('reel chat on a phone', () => {
     fireEvent.click(open)
     await waitFor(() => expect(s().activePanel).toBe(ROOT_PANEL.stickers))
   })
+})
+
+it('says what a reel waits for that nobody sends, and makes it without', async () => {
+  const go = vi.spyOn(api, 'reelAction').mockResolvedValue(undefined)
+  const { id } = s().project!
+  const fresh = (): void =>
+    s().load(
+      {
+        ...richProject(),
+        tracks: richProject()
+          .tracks.filter((t) => t.kind === 'main')
+          .map((t) => ({ ...t, clips: [] })),
+        captions: undefined,
+      },
+      Object.values(richAssets()),
+    )
+  fresh()
+  noteReel({
+    projectId: id,
+    run: 'r1',
+    state: 'waiting',
+    message: '',
+    progress: 0,
+    clips: { there: 8, of: 14, missing: [8, 9, 10, 11, 12, 13] },
+    since: '2026-01-01T00:00:00Z',
+  })
+  act(() => s().setActivePanel(ROOT_PANEL.chat))
+  wrap(<ToolPanels variant="mobile" />)
+  expect((await screen.findByTestId('chat-waits')).textContent).toContain(
+    'Your reel waits for 6 clips',
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Make it without' }))
+  expect(go).toHaveBeenCalledWith(id, 'go')
+  // A reel that is there and only takes in a late photo does not wait. (Loading closes the chat.)
+  const open = async (load: () => void): Promise<void> => {
+    act(load)
+    act(() => s().setActivePanel(ROOT_PANEL.chat))
+    await screen.findByTestId('chat-input')
+  }
+  await open(() => s().load(richProject(), Object.values(richAssets())))
+  expect(screen.queryByTestId('chat-waits')).toBeNull()
+  await open(fresh)
+  expect(screen.getByTestId('chat-waits')).toBeTruthy()
+  act(() => reelsStore.setState({}, true))
+  expect(screen.queryByTestId('chat-waits')).toBeNull()
 })
 
 describe('AI mode', () => {

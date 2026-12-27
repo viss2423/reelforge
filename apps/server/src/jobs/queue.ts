@@ -267,6 +267,12 @@ export class JobQueue {
     )
   }
 
+  /** Cancelled, and only still coming to its end. */
+  ending(id: string): boolean {
+    const r = this.#running.get(id)
+    return !!r && r.ac.signal.aborted && !r.preempted
+  }
+
   /** Reloads persisted queued/running jobs after a restart. Call once before `start()`. */
   recover(): { queued: number; requeued: number; failed: number } {
     const { store } = this.#deps

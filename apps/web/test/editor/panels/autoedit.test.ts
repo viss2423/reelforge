@@ -22,6 +22,7 @@ import {
   buildPlan,
   fallbackHookText,
   planAutoEdit,
+  speechNote,
   type AutoEditDeps,
 } from '@/editor/panels/ai/autoedit/flow.ts'
 import { parseTracks, parseTrends, type MusicPort } from '@/editor/panels/ai/autoedit/ports.ts'
@@ -699,13 +700,15 @@ describe('Auto edit flow', () => {
           : job
       },
     }
-    const { result } = await autoEdit(ctx(), {
-      target: 30,
-      vibe: 'natural',
-      language: 'en',
-      llm: false,
-    })
-    expect(result.notes).toContain('speech could not be read, so no captions')
+    const edit = async (words?: string) => {
+      const o = { target: 30, vibe: 'natural', language: 'en', llm: false }
+      return (await autoEdit(ctx(), { ...o, ...(words ? { words } : {}) })).result
+    }
+    // Nobody asked for captions: nothing is said of them.
+    expect(speechNote(await edit())).toBeUndefined()
+    expect(speechNote(await edit('calm, with captions'))).toBe(
+      'speech could not be read, so no captions',
+    )
     expect(store.getState().history.undoLabel).toBe('Auto edit')
   })
 
