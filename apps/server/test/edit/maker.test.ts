@@ -822,8 +822,21 @@ const EIGHT = Array.from({ length: 8 }, (_, i) => `${i}.jpg`)
 
 it('one clip never came: made without it, and once more when it comes by itself', async () => {
   const [p, said] = await nearlyAll()
+  const first = h.store.getProject(p.id)!
+  const seen: string[] = []
+  const there: (Project | undefined)[] = []
+  h.bus.subscribe((e) => {
+    if (e.type === 'project') seen.push(`revision ${e.revision - first.revision}`)
+    if (e.type === 'reel' && e.reel.state === 'working' && !seen.includes(e.reel.message)) {
+      seen.push(e.reel.message)
+      there.push(h.store.getProject(p.id))
+    }
+  })
   await send(p.id, 3)
   await complete(p.id)
+  expect(seen).toEqual(['Adding the photo that arrived late', 'revision 1'])
+  // Until then the finished reel is there to look at, and to save.
+  expect(there).toEqual([first])
   const made = h.store.getProject(p.id)!
   expect([new Set(names(p.id)).size, reelLength(made)]).toEqual([8, 5_000_000])
   // As if it had been there from the start, also after Undo.
@@ -858,6 +871,34 @@ it('one clip never came: a reel gone on with keeps its edit and gets the clip', 
   await send(p.id, 3)
   await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'))
   await h.queue.idle()
+  const now = h.store.getProject(p.id)!
+  expect([now.name, headless.isEdited(now), state(p.id)]).toEqual(['Mine', true, undefined])
+}, 60_000)
+
+it('a late clip is not wanted any more while it is added: the finished reel stays', async () => {
+  const [p] = await nearlyAll()
+  const first = h.store.getProject(p.id)!
+  const off = h.bus.subscribe((e) => {
+    if (e.type === 'reel' && e.reel.state === 'working') h.reels!.cancel(p.id)
+  })
+  await send(p.id, 3)
+  await complete(p.id)
+  off()
+  await h.queue.idle()
+  expect(h.store.getProject(p.id)).toEqual(first)
+}, 60_000)
+
+it('gone on with while a late clip is added: their reel stays, and gets the clip', async () => {
+  const [p] = await nearlyAll()
+  const theirs = h.store.getProject(p.id)!
+  let named = false
+  h.bus.subscribe((e) => {
+    if (e.type !== 'reel' || e.reel.state !== 'working' || named) return
+    named = true
+    h.store.saveProject({ ...theirs, name: 'Mine' }, theirs.revision)
+  })
+  await send(p.id, 3)
+  await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'), 20_000)
   const now = h.store.getProject(p.id)!
   expect([now.name, headless.isEdited(now), state(p.id)]).toEqual(['Mine', true, undefined])
 }, 60_000)

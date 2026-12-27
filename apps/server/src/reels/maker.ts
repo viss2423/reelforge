@@ -93,6 +93,8 @@ interface Slot extends MakeClip {
    * any more; it goes in when it comes after all.
    */
   out?: 'unreadable' | 'dropped' | 'late'
+  /** Came when the reel was made already. */
+  late?: boolean
 }
 
 interface Run {
@@ -111,6 +113,11 @@ interface Run {
   reminded?: boolean
   /** Made once more for a clip that came by itself: they know that it is ready. */
   known?: boolean
+  /**
+   * Made once more with late clips. The reel as it is stays in the project until then, to look
+   * at and to save; the clips are laid out in the outcome's `before`.
+   */
+  adding?: boolean
 }
 
 /** The edit as the app goes on with it: undo, another version, another song. */
@@ -202,6 +209,12 @@ const sizeFor = (kind: JobKind, a: Asset | undefined): number => {
   const { width = 1080, height = 1920, fps = 30 } = a
   return s * Math.max(0.25, (width * height * fps) / (1080 * 1920 * 30))
 }
+
+const base = (outcome: ReelOutcome, now: Project): Project => ({
+  ...outcome.before,
+  name: now.name,
+  revision: now.revision,
+})
 
 const isFinal = (j: Job): boolean =>
   j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
@@ -324,7 +337,9 @@ export class ReelMaker {
         run.state === 'waiting'
           ? 'Adding your clips'
           : working
-            ? (live?.message ?? 'Looking at your clips')
+            ? run.adding
+              ? this.#addingNote(run)
+              : (live?.message ?? 'Looking at your clips')
             : run.state === 'ready'
               ? [notArrivedNote(missing.length), unreadableNote(lost)]
                   .filter(Boolean)
@@ -342,6 +357,19 @@ export class ReelMaker {
       ...(run.revision !== undefined ? { revision: run.revision } : {}),
       since: run.since,
     }
+  }
+
+  /** Why a reel that was ready is being made again. */
+  #addingNote(run: Run): string {
+    const late = run.slots.filter((s) => s.late)
+    const kinds = new Set(
+      late.map((s) => (s.assetId ? this.#d.store.getAsset(s.assetId)?.kind : undefined)),
+    )
+    const [kind] = kinds.size === 1 ? kinds : []
+    const what = kind === 'image' ? 'photo' : kind === 'video' ? 'video' : 'clip'
+    return late.length === 1
+      ? `Adding the ${what} that arrived late`
+      : `Adding ${late.length} ${what}s that arrived late`
   }
 
   status(projectId: string): ReelStatus | undefined {
@@ -450,7 +478,14 @@ export class ReelMaker {
     }
     // Given up and here after all: it goes in, unless the edit is under way without it.
     if (slot.out === 'dropped' && run.state === 'waiting') delete slot.out
-    if (run.state === 'waiting' && run.edited) this.#unedit(run)
+    if (run.state === 'waiting' && run.edited) {
+      // It was made and is waiting for this one, or its creator has gone on with it.
+      if (this.#d.store.getProject(run.projectId)?.revision === run.revision) {
+        delete run.edited
+        run.adding = true
+      } else run.state = 'cancelled'
+    }
+    if (run.adding) slot.late = true
     this.#put(run)
     this.#proceed(run)
   }
@@ -465,28 +500,6 @@ export class ReelMaker {
     run.run = newId('r')
     this.#enter(run, 'waiting')
     if (jobId) this.#d.queue().cancel(jobId)
-  }
-
-  /** The clips as they were sent. A reel its creator has gone on with stays as it is. */
-  #unedit(run: Run): void {
-    const { store, bus } = this.#d
-    const project = store.getProject(run.projectId)
-    const text = this.outcome(run.projectId)
-    if (!project || !text || project.revision !== run.revision) {
-      run.state = 'cancelled'
-      return
-    }
-    const { before } = JSON.parse(text) as ReelOutcome
-    delete run.edited
-    delete run.revision
-    const revision = store.transaction(() => {
-      this.#put(run)
-      store.db
-        .prepare('UPDATE reel_runs SET outcome = NULL WHERE project_id = ?')
-        .run(run.projectId)
-      return store.saveProject({ ...before, updatedAt: new Date().toISOString() }, project.revision)
-    })
-    bus.emit({ type: 'project', projectId: run.projectId, revision, origin: HOST_ORIGIN })
   }
 
   /**
@@ -527,7 +540,17 @@ export class ReelMaker {
     if (!run || (run.state !== 'waiting' && run.state !== 'working')) return
     const { jobId } = run
     delete run.jobId
-    this.#enter(run, 'cancelled')
+    if (run.adding) {
+      // The reel is there, only without them.
+      for (const s of run.slots)
+        if (s.late && s.clipId) {
+          delete s.clipId
+          s.out = 'dropped'
+        }
+      delete run.adding
+      run.edited = true
+      this.#enter(run, 'ready')
+    } else this.#enter(run, 'cancelled')
     if (jobId) this.#d.queue().cancel(jobId)
   }
 
@@ -558,10 +581,7 @@ export class ReelMaker {
     const outcome = JSON.parse(text) as ReelOutcome
     if (outcome.revision === from) outcome.revision = to
     fix(outcome.before)
-    // (Bytes are packed already.)
-    this.#d.store.db
-      .prepare('UPDATE reel_runs SET outcome = ? WHERE project_id = ?')
-      .run(JSON.stringify(outcome), projectId)
+    this.#keep(projectId, outcome)
   }
 
   /** The project is gone. */
@@ -590,8 +610,10 @@ export class ReelMaker {
     const { store, bus, log } = this.#d
     const open = run.slots.filter((s) => s.assetId && !s.clipId && !s.out)
     if (!open.length) return
-    const project = store.getProject(run.projectId)
-    if (!project) return
+    const now = store.getProject(run.projectId)
+    if (!now) return
+    const outcome = run.adding ? this.#made(run) : undefined
+    const project = outcome ? base(outcome, now) : now
     let changed = false
     for (const slot of open) {
       const asset = store.getAsset(slot.assetId!)
@@ -608,6 +630,10 @@ export class ReelMaker {
     }
     if (!changed) return
     const placed = open.some((s) => s.clipId)
+    if (outcome) {
+      this.#put(run)
+      return this.#keep(run.projectId, { ...outcome, before: project })
+    }
     const revision = store.transaction(() => {
       this.#put(run)
       return placed
@@ -616,6 +642,18 @@ export class ReelMaker {
     })
     if (revision !== undefined)
       bus.emit({ type: 'project', projectId: run.projectId, revision, origin: HOST_ORIGIN })
+  }
+
+  /** (Bytes stay packed.) */
+  #made(run: Run): ReelOutcome | undefined {
+    const text = this.outcome(run.projectId)
+    return text ? (JSON.parse(text) as ReelOutcome) : undefined
+  }
+
+  #keep(projectId: string, outcome: ReelOutcome): void {
+    this.#d.store.db
+      .prepare('UPDATE reel_runs SET outcome = ? WHERE project_id = ?')
+      .run(JSON.stringify(outcome), projectId)
   }
 
   #insert(p: Project, run: Run, slot: Slot, asset: Asset): string {
@@ -1128,7 +1166,10 @@ export class ReelMaker {
         // The creator went on with it by hand: that is the reel now.
         const now = mine()
         delete now.jobId
-        return this.#enter(now, 'cancelled')
+        if (now.adding) for (const s of now.slots) if (s.late) delete s.clipId
+        delete now.adding
+        this.#enter(now, 'cancelled')
+        return this.#proceed(now)
       }
       this.timings.record('plan', this.#size(run), Date.now() - began - alone)
       for (const [kind, b] of Object.entries(live.beside))
@@ -1182,7 +1223,7 @@ export class ReelMaker {
   async #cutOuts(ctx: JobContext, run: Run): Promise<void> {
     if (run.options.by === 'pro') return
     const { store, paths, queue } = { ...this.#d, queue: this.#d.queue() }
-    const p = store.getProject(run.projectId)
+    const p = (run.adding && this.#made(run)?.before) || store.getProject(run.projectId)
     if (!p) return
     const h = await this.#load()
     this.#print(run)
@@ -1204,15 +1245,17 @@ export class ReelMaker {
     const { signal } = ctx
     const id = run.projectId
     const [h, request] = [await this.#load(), await this.#request()]
-    const project = store.getProject(id)
-    if (!project) throw new Error('The project is gone')
+    const now = store.getProject(id)
+    if (!now) throw new Error('The project is gone')
+    const last = run.adding ? this.#made(run) : undefined
+    const project = last ? base(last, now) : now
     const editor = h.createEditorStore()
     const music = musicServiceFor(paths, this.#d.tools)
     editor.getState().load(project, await music.marked(store.listAssets()))
     const off = bus.subscribe((e) => {
       if (e.type === 'asset') editor.getState().upsertAsset(e.asset)
       // Nothing here is unsaved until the edit itself: theirs is simply the newer one.
-      if (e.type === 'project' && e.projectId === id) {
+      if (e.type === 'project' && e.projectId === id && !last) {
         const now = store.getProject(id)
         if (now) editor.getState().replaceProject(now)
       }
@@ -1265,6 +1308,7 @@ export class ReelMaker {
         throw err
       }
       signal.throwIfAborted()
+      if (last && store.getProject(id)?.revision !== run.revision) return false
       // In the same turn as the edit was laid on the newest revision: nothing can come between.
       const after = editor.getState().project!
       editor.getState().undo()
@@ -1278,6 +1322,8 @@ export class ReelMaker {
         if (now?.jobId !== ctx.job.id) throw new Error('This reel is made anew')
         now.edited = true
         now.revision = next
+        delete now.adding
+        for (const s of now.slots) delete s.late
         this.#put(now)
         const {
           assets: _assets,
