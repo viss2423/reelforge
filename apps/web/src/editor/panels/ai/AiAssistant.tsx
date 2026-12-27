@@ -13,6 +13,7 @@ import { useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { LengthPicker } from '@/components/LengthPicker.tsx'
 import { toast } from '@/components/Toast.tsx'
+import { useHashtags } from '@/exports/hashtags.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { Chips } from '../ui.tsx'
@@ -242,6 +243,7 @@ export const copyText = async (text: string, what: string): Promise<void> => {
 export function CopyResult() {
   const projectId = useEditor((s) => s.project?.id)
   const copy = useCopyResult(projectId)
+  const tags = useHashtags(copy?.hashtags)
   const packs = usePacksData()
   if (!copy) return null
   return (
@@ -265,7 +267,7 @@ export function CopyResult() {
         </div>
       ))}
       {copy.caption && <p className="mt-1 text-sm">{copy.caption}</p>}
-      {copy.hashtags.length > 0 && <p className="text-sm text-accent">{copy.hashtags.join(' ')}</p>}
+      {tags.length > 0 && <p className="text-sm text-accent">{tags.join(' ')}</p>}
       <div className="flex gap-2">
         <Button
           size="sm"
@@ -275,14 +277,16 @@ export function CopyResult() {
         >
           Copy caption
         </Button>
-        <Button
-          size="sm"
-          block
-          icon={<ClipboardCopy size={14} />}
-          onClick={() => void copyText(copy.hashtags.join(' '), 'Hashtags')}
-        >
-          Copy hashtags
-        </Button>
+        {tags.length > 0 && (
+          <Button
+            size="sm"
+            block
+            icon={<ClipboardCopy size={14} />}
+            onClick={() => void copyText(tags.join(' '), 'Hashtags')}
+          >
+            Copy hashtags
+          </Button>
+        )}
       </div>
     </div>
   )

@@ -255,7 +255,8 @@ test.describe('pro features', () => {
     await expect.poll(() => kinds(mock)).toContain('copywriter')
     await kit.getByTestId('share-copy-caption').click()
     expect(await page.evaluate(() => (window as { __copied?: string }).__copied)).toBe(
-      'This changes everything\n\n#news #fyp',
+      // Nothing is known of the clip, so no hashtags are made up for it.
+      'This changes everything',
     )
     await expect(kit.getByTestId('share-choose-cover')).toBeVisible()
     await page.getByTestId('export-back-to-edit').click()
@@ -278,7 +279,7 @@ test.describe('pro features', () => {
     await page.getByTestId('share-write-caption').click()
     await page.getByTestId('share-copy-caption').click()
     expect(await page.evaluate(() => Reflect.get(window, '__copied'))).toBe(
-      `This changes everything\n\nMusic: ${credit} — mixed for this reel.\n\n#news #fyp`,
+      `This changes everything\n\nMusic: ${credit} — mixed for this reel.`,
     )
   })
 
