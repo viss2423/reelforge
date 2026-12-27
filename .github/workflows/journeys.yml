@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: ["6", "6new"]
+        n: ["7"]
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4

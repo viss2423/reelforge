@@ -59,8 +59,6 @@ const save = async (page: Page, w: Watch, quality: string, during: () => Promise
   w.log(
     `${(await page.getByTestId('export-failed').isVisible()) ? 'FAILED' : 'SAVED'} ${((Date.now() - from) / 1000).toFixed(1)} s after`,
   )
-  const jobs = await get(page, '/exports').catch(() => [])
-  w.log(`exports: ${JSON.stringify(jobs).slice(0, 300)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(3000)
 }
@@ -75,6 +73,13 @@ test('journey 7: the app is updated while a reel is saved', async ({ page, w }) 
   await expect(page.getByTestId('play-toggle').first()).toBeEnabled({ timeout: 300_000 })
   await page.waitForTimeout(6000)
   const stop = watchHost(page, w)
+  const before = await get(page, '/admin/status')
+  await update(page, w, true)
+  await expect
+    .poll(async () => (await get(page, '/admin/status').catch(() => before)).pid, { timeout: 120_000 })
+    .not.toBe(before.pid)
+  w.log('KEEPER changes versions when nothing runs')
+  await page.waitForTimeout(8000)
   const part = async (name: string, f: () => Promise<unknown>) => {
     w.log(`==== ${name}`)
     await w.step(name, f)
