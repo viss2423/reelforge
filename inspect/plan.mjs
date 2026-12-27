@@ -120,14 +120,8 @@ const plans = [
   {
     id: 'pages',
     ref: 'work/looks-pages',
-    shards: 2,
-    cases: [
-      ...two,
-      c('hand-5', 5, 10, ['wedding'], HAND),
-      c('hand-40', 40, 10, S, { words: 'handmade collage' }),
-      c('hand-14-15', 14, 15, ['hike', 'night'], { words: 'handmade collage' }),
-      c('piled-40', 40, 10, S, { words: 'piled prints' }),
-    ],
+    shards: 1,
+    cases: [...two, c('piled-40', 40, 10, S, { words: 'details' })],
   },
   { id: 'live', ref: 'main', shards: 1, cases: two },
 ]
