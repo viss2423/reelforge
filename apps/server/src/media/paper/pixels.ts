@@ -2,7 +2,8 @@
  * Paper made of pixels: a subject cut out by hand with a rim of paper left around it, a print
  * torn out of a page, and the sheets they are laid on. Pure functions of their input and a seed.
  */
-import { PAPER_COLOURS, type PaperSheet } from '@reelforge/core'
+// (Not all of core: the worker is loaded anew for most reels, and that alone took two seconds.)
+import { PAPER_COLOURS, type PaperSheet } from '@reelforge/core/paper'
 import { boxMean } from '../../ai/matte/image.ts'
 
 /** Straight (not premultiplied) RGBA. */

@@ -227,6 +227,10 @@ interface Live {
   told: { eta: number; late: boolean; progress: number }
 }
 
+/** An edit that follows something else has no look of its own. */
+const maybePaper = ({ options: { by, templateRef, reference } }: Run): boolean =>
+  by !== 'pro' && !templateRef && !reference
+
 export class ReelMaker {
   readonly #d: MakerDeps
   readonly timings: Timings
@@ -657,7 +661,7 @@ export class ReelMaker {
       told: { eta: 0, late: false, progress: 0 },
     }
     this.#live.set(run.projectId, live)
-    live.told = live.countdown.tell(this.#left(run, live))
+    this.#clock(run, live)
   }
 
   /** The phone was put away before everything was sent: only its owner can change that. */
@@ -711,7 +715,8 @@ export class ReelMaker {
   #clock(run: Run, live: Live): void {
     const told = live.countdown.tell(this.#left(run, live))
     // As long as the look may still be one of paper, it is not nearly done.
-    const open = live.phase !== 'finish' && !live.beside.paper && this.#printed(run).length > 0
+    const some = run.slots.filter((s) => !s.out).length >= PAPER_FROM && maybePaper(run)
+    const open = some && live.phase !== 'finish' && !live.beside.paper
     const eta = open ? Math.max(OPEN_LEAST_S, told.eta) : told.eta
     // Coarse, and never back: not every second is news for a phone.
     live.told = {
@@ -893,8 +898,7 @@ export class ReelMaker {
 
   /** Photos the edit wants on paper. */
   #printed(run: Run): Asset[] {
-    const { by, templateRef, reference } = run.options
-    if (by === 'pro' || templateRef || reference) return []
+    if (!maybePaper(run)) return []
     const photos = this.#photos(run)
     return photos.length < PAPER_FROM ? [] : photos
   }
