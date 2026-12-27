@@ -137,6 +137,8 @@ export class LlamaServer {
   private load: AbortController | undefined
   private idleTimer: NodeJS.Timeout | undefined
   private busy = 0
+  /** Somebody asked it something since it was loaded. */
+  private asked = false
   /** Devices the model did not load on, and until when they are passed over. */
   private readonly avoid = new Map<string, number>()
   private mtpFailed = false
@@ -176,10 +178,10 @@ export class LlamaServer {
 
   /**
    * Loads the model ahead of the first request (e.g. while ASR runs, or when the user opens
-   * the AI panel). Idle-unloads as usual if nothing follows.
+   * the AI panel). When nothing follows it does not stay as long as after a request.
    */
   async warm(signal?: AbortSignal): Promise<void> {
-    await this.acquire(signal)
+    await this.hold(signal)
     this.release()
   }
 
@@ -189,7 +191,12 @@ export class LlamaServer {
   }
 
   /** Marks a request as running (no idle unload until `release`). Starts the server if needed. */
-  async acquire(signal?: AbortSignal): Promise<LlamaEndpoint> {
+  acquire(signal?: AbortSignal): Promise<LlamaEndpoint> {
+    this.asked = true
+    return this.hold(signal)
+  }
+
+  private async hold(signal?: AbortSignal): Promise<LlamaEndpoint> {
     this.busy++
     clearTimeout(this.idleTimer)
     try {
@@ -209,7 +216,8 @@ export class LlamaServer {
     this.busy = Math.max(0, this.busy - 1)
     if (this.busy > 0 || !this.endpoint) return
     clearTimeout(this.idleTimer)
-    const ram = this.endpoint.backend === 'cpu' || this.devicePick?.gpu?.integrated === true
+    const ram =
+      this.asked && (this.endpoint.backend === 'cpu' || this.devicePick?.gpu?.integrated === true)
     const idle = (ram ? this.o.sharedIdleMs : undefined) ?? this.o.idleMs ?? DEFAULT_IDLE_MS
     this.idleTimer = setTimeout(() => void this.stop(), idle)
     this.idleTimer.unref()
@@ -428,6 +436,7 @@ export class LlamaServer {
     const child = this.child
     this.child = undefined
     this.endpoint = undefined
+    this.asked = false
     if (!child) return
     const done = new Promise<void>((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) resolve()
