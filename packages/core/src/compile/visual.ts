@@ -859,6 +859,23 @@ function settled(
   }
 }
 
+/**
+ * Up to so many frames in which a clip moves, each gets its own place and kernel in the graph;
+ * FFmpeg reads that in no time. One that moves for longer is warped by a sum over the time: dearer
+ * for each frame, but the graph stays short (a minute of lists takes seconds to read).
+ */
+const LISTED = 240
+
+/** In how many frames of the window a clip is elsewhere than in the frame before. */
+function stepsOf(m: ClipMotion, win: ClipWindow, fps: number): number {
+  let n = 0
+  for (let k = 1; k < win.frames; k++) {
+    const [a, b] = [framesToUs(win.head + k - 1, fps), framesToUs(win.head + k, fps)]
+    if (m.cx.at(a) !== m.cx.at(b) || m.cy.at(a) !== m.cy.at(b)) n++
+  }
+  return n
+}
+
 /** Weights of a 3×3 kernel that moves a picture by x/y pixels (−1…1), in 4096ths. */
 function shiftKernel(x: number, y: number): string {
   const taps = (f: number): number[] => {
@@ -924,9 +941,10 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   const zStatic = isStatic(m.z)
   const rotStatic = isStatic(m.rot)
   const { q, PW, PH } = prescaled(m, s.base, win, fps, S)
-  const warps = !zStatic || !rotStatic
+  const steps = s.glides ? stepsOf(m, win, fps) : 0
+  const warps = !zStatic || !rotStatic || steps > LISTED
   const poses =
-    warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill
+    warps && steps <= LISTED && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill
       ? heldPoses(m, win, fps)
       : undefined
   // A still that keeps its size and tilt is worked out once, then held.

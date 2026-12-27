@@ -206,11 +206,44 @@ describe('a piece that glides and then rests', () => {
     // The whole way is moved by less than a pixel, so that it ends on an even one.
     const off = at[29]!.centre - to
     expect(Math.abs(off)).toBeLessThanOrEqual(1)
-    at.forEach(({ by, centre }, k) => {
+    expect(at.slice(15).every(({ by }) => by === 0)).toBe(true)
+    at.forEach(({ centre }, k) => {
       const want = from + (to - from) * Math.min(1, k / 15) + off
       expect(Math.abs(centre - want)).toBeLessThan(0.02)
-      if (k >= 15) expect(by).toBe(0)
     })
+  })
+
+  it('keeps the graph short for ten pieces that glide for a minute', () => {
+    const long = 60_000_000
+    const lanes = Array.from({ length: 10 }, (_, i) => ({
+      id: `o${i}`,
+      kind: 'overlay',
+      clips: [
+        {
+          id: `g${i}`,
+          type: 'image',
+          assetId: 'img',
+          start: 0,
+          duration: long,
+          fit: 'contain',
+          transform: {
+            x: {
+              value: from,
+              keyframes: [
+                { t: 0, value: from },
+                { t: long, value: 900 + i },
+              ],
+            },
+            scale: { value: 0.2 },
+          },
+        },
+      ],
+    }))
+    const p = project([main([{ duration: long }]), ...lanes])
+    const c = ctx()
+    const graph = compileRender(p, { ...c, settings: { ...c.settings, fps: 60 } }).filterGraph
+    expect(graph.length).toBeLessThan(50_000)
+    expect(filtersNamed(graph, 'perspective')).toHaveLength(10)
   })
 
   it('leaves a piece that never moves as it was', () => {
