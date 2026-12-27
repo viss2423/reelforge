@@ -105,8 +105,8 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(() => Project.parse(p)).not.toThrow()
   })
 
-  // The collage has no such places: it is made of the pictures from end to end.
-  it.skipIf(id === 'collage')(
+  // These have no such places: they are one thing from end to end.
+  it.skipIf(id === 'collage' || id === 'zoom')(
     'loses no picture, keeps the length and leaves each one time by itself',
     () => {
       const { p, images } = make(id)

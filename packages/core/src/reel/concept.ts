@@ -36,8 +36,11 @@ export const CONCEPT_IDS = [
   'match',
   'pulse',
   'collage',
+  'zoom',
 ] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
+/** These are one thing from the first shot to the last, at any pace. */
+const THROUGH: ReadonlySet<ConceptId> = new Set(['collage', 'zoom'])
 
 export interface ConceptRequest {
   target: Us
@@ -107,6 +110,7 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
   pulse: /\b(rhythm|bursts?|loud|contrast)\b/i,
   collage:
     /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
+  zoom: /\b(zoom(ing)?[- ]?out|(photo|picture)s? (in|inside|within) (a |the )?(photo|picture)s?|infinite zoom)\b/i,
 }
 
 /** The idea these words ask for by name: they get that one, however often they had it. */
@@ -288,7 +292,7 @@ const spread = (
 
 interface Idea {
   fit: (reel: ReelRead, o: ConceptRequest) => number
-  shots: (reel: ReelRead, tempo: number, turn: number) => ConceptShot[]
+  shots: (reel: ReelRead, tempo: number, turn: number, target: Us) => ConceptShot[]
 }
 
 /** Moment of the occasion a picture belongs to, 0..1. */
@@ -328,6 +332,65 @@ const timesOf = (reel: ReelRead): ReadonlyMap<string, number> | undefined => {
   let sum = 0
   const steps = at.map(({ t }, i) => (sum += i ? Math.log1p((t - at[i - 1]!.t) / 600_000) : 0))
   return new Map(at.map(({ p }, i) => [p.assetId, steps[i]! / sum]))
+}
+
+/**
+ * A reel that is one thing from its opening to its end: it gets quicker up to one that is held,
+ * stops there, and is calm again by the last.
+ */
+function built(
+  reel: ReelRead,
+  turn: number,
+  ordered: (pool: ReelPicture[], first: ReelPicture | undefined) => ReelPicture[],
+  /** The one after the held one is a stop of its own. */
+  two = false,
+  /** It stands on one and then goes straight through three, over and over. */
+  dives = false,
+): ConceptShot[] {
+  const pool = [...reel.pictures]
+  const last = take(pool, (p) => standing(p.read))
+  // Another take of it begins somewhere else in the same story.
+  const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
+  const line = [...ordered(pool, first), last]
+  const n = line.length
+  // Enough of them build up to something: one is held, and then many are there at once.
+  const middle = Math.round(n * 0.52)
+  const held =
+    n >= HELD_LEAST
+      ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
+      : undefined
+  // Few photos have time enough each: held as long as among many it would stand still.
+  const calm = n > 14 ? 1 : 0.7
+  return line.map((p, i): ConceptShot => {
+    // Faster and faster up to the one that is held, and from the quickest back to calm.
+    const build =
+      dives && n >= HELD_LEAST
+        ? ((held ?? n - 1) - i) % 4 === 0
+          ? 1.5
+          : 0.55
+        : held === undefined
+          ? 1
+          : i < held
+            ? 1.5 - (0.8 * i) / held
+            : 0.65 + (0.6 * (i - held)) / (n - held)
+    return {
+      assetId: p.assetId,
+      part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
+      weight: i === 0 ? 2.1 : i === held ? 3 * calm : two && i - 1 === held ? 2.6 * calm : build,
+    }
+  })
+}
+
+/** Each as different as can be from the one before it, so that it stands out from it. */
+const unlike = (pool: ReelPicture[], first: ReelPicture | undefined): ReelPicture[] => {
+  const left = [...pool]
+  const out = first ? left.splice(left.indexOf(first), 1) : left.splice(0, 1)
+  const apart = (a: ReelPicture, b: ReelPicture): number =>
+    Math.abs(a.read.brightness - b.read.brightness) +
+    Math.abs(a.read.warmth - b.read.warmth) +
+    (1 - (likeness(a.read, b.read) ?? 0))
+  while (left.length) out.push(take(left, (p) => apart(out.at(-1)!, p)))
+  return out
 }
 
 const IDEAS: Readonly<Record<ConceptId, Idea>> = {
@@ -574,36 +637,14 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const suits = mood && mood.share > 0.2 && HANDMADE.has(mood.mood) ? 0.1 : 0
       return clamp(0.46 + 0.3 * Math.min(1, paper.cut / stills) + suits, 0, 0.85)
     },
-    shots: (reel, _tempo, turn) => {
-      const pool = [...reel.pictures]
-      const last = take(pool, (p) => standing(p.read))
-      // Another take of it begins somewhere else in the same story.
-      const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
-      const line = [...chained(pool, first), last]
-      const n = line.length
-      // Enough of them build up to something: one is held, and then many are there at once.
-      const middle = Math.round(n * 0.52)
-      const held =
-        n >= HELD_LEAST
-          ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
-          : undefined
-      // Few photos have time enough each: held as long as among many it would stand still.
-      const calm = n > 14 ? 1 : 0.7
-      return line.map((p, i): ConceptShot => {
-        // Faster and faster up to the one that is held, and from the quickest back to calm.
-        const build =
-          held === undefined
-            ? 1
-            : i < held
-              ? 1.5 - (0.8 * i) / held
-              : 0.65 + (0.6 * (i - held)) / (n - held)
-        return {
-          assetId: p.assetId,
-          part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-          weight: i === 0 ? 2.1 : i === held ? 3 * calm : i - 1 === held ? 2.6 * calm : build,
-        }
-      })
-    },
+    shots: (reel, _tempo, turn) => built(reel, turn, chained, true),
+  },
+  // One move of the camera through all of them: that suits whatever they are of.
+  zoom: {
+    fit: (reel) => (reel.pictures.length >= 4 ? 0.66 : 0),
+    // So many in so little time that a shorter one could not be seen: all are up as long.
+    shots: (reel, _tempo, turn, target) =>
+      built(reel, turn, unlike, false, target / reel.pictures.length >= 420_000),
   },
 }
 
@@ -614,17 +655,17 @@ const HANDMADE: ReadonlySet<PictureMood> = new Set(['playful', 'joyful', 'nostal
 
 /** The ideas that go with an edit style. */
 const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
-  energetic: ['match', 'pulse', 'colours'],
-  hype: ['match', 'pulse'],
-  beatdrop: ['pulse', 'match'],
-  cinematic: ['daylight', 'chapters', 'closer'],
-  travel: ['chapters', 'collage', 'closer', 'daylight'],
-  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight'],
+  energetic: ['match', 'pulse', 'colours', 'zoom'],
+  hype: ['match', 'pulse', 'zoom'],
+  beatdrop: ['pulse', 'match', 'zoom'],
+  cinematic: ['daylight', 'chapters', 'closer', 'zoom'],
+  travel: ['chapters', 'collage', 'closer', 'daylight', 'zoom'],
+  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight', 'zoom'],
   chill: ['daylight', 'colours'],
-  minimal: ['closer', 'colours'],
-  vlog: ['chapters', 'collage'],
-  story: ['chapters', 'collage'],
-  retro: ['chapters', 'colours', 'closer', 'collage'],
+  minimal: ['closer', 'colours', 'zoom'],
+  vlog: ['chapters', 'collage', 'zoom'],
+  story: ['chapters', 'collage', 'zoom'],
+  retro: ['chapters', 'colours', 'closer', 'collage', 'zoom'],
 }
 
 /** The least an idea has to suit the pictures to be tried on them. */
@@ -638,6 +679,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   match: 0,
   pulse: 0.05,
   collage: 0,
+  zoom: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
 const AGAIN = 3
@@ -656,6 +698,7 @@ const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
   match: 3,
   pulse: 2,
   collage: 3,
+  zoom: 4,
 }
 const NO_FORM = 0.35
 
@@ -715,6 +758,10 @@ const aptIn = (reel: ReelRead): ((p: ReelPicture) => number) => {
   }
 }
 
+/** Two takes of one moment, or as good as the same picture. */
+const alike = (a: ReelPicture | undefined, b: ReelPicture | undefined): boolean =>
+  !!a && !!b && a !== b && (a.group === b.group || (likeness(a.read, b.read) ?? 0) > 0.9)
+
 /**
  * By hand, where nothing is told in order: the first picture is the one to stop at, the last one the
  * best of the others and the held one the next. They only change places. A video stays where it is.
@@ -727,7 +774,7 @@ const strongEnds = (
 ): ConceptShot[] => {
   const n = shots.length
   const out = [...shots]
-  if (id !== 'collage' || n < 4) return out
+  if (!THROUGH.has(id) || n < 4) return out
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const swap = (a: number, b: number): void => {
     const [x, y] = [out[a]!, out[b]!]
@@ -742,7 +789,7 @@ const strongEnds = (
   ): number => {
     const worth = (i: number): number => {
       const p = read.get(out[i]!.assetId)
-      return p && !p.moving ? score(p) : -1
+      return p && !p.moving ? score(p) : -9
     }
     let best = stay
     // What the idea chose stays unless another one is clearly better.
@@ -757,24 +804,49 @@ const strongEnds = (
     apt(p) +
     ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? 0.16 : 0)
   /** By hand these two have all of the canvas: there as much of whoever it is should be on it. */
-  const tall = (p: ReelPicture): number => 0.35 * (p.presence?.fits ?? 0.5)
+  const tall = (p: ReelPicture): number =>
+    0.35 * (p.presence?.fits ?? 0.5) - (id === 'zoom' && p.wide ? 2 : 0)
   if (!read.get(out[0]!.assetId)?.moving) {
     const at = pick(1, n, 0, best)
     if (at) swap(at, 0)
   }
   if (!read.get(out[n - 1]!.assetId)?.moving) {
     const first = read.get(out[0]!.assetId)
-    /** It would end as it began. */
-    const same = (p: ReelPicture): boolean =>
-      !!first && first !== p && (likeness(first.read, p.read) ?? 0) > 0.9
-    const at = pick(1, n - 1, n - 1, (p) => (same(p) ? 0 : best(p) + tall(p)))
+    // Not one it would end on as it began.
+    const at = pick(1, n - 1, n - 1, (p) => (alike(first, p) ? 0 : best(p) + tall(p)))
     if (at !== n - 1) swap(at, n - 1)
   }
   // One that is held in the middle has to be worth it.
   const held = out.findIndex((s) => s.part === 'peak')
   if (held > 0 && !read.get(out[held]!.assetId)?.moving) {
-    const at = pick(1, n - 1, held, (p) => best(p) + tall(p))
+    const ends = [out[0]!, out[n - 1]!].map((s) => read.get(s.assetId))
+    const at = pick(1, n - 1, held, (p) => (ends.some((e) => alike(e, p)) ? 0 : best(p) + tall(p)))
     if (at !== held) swap(at, held)
+  }
+  return out
+}
+
+/** Two weak ones never follow each other where a stronger one can come between them. */
+const upAndDown = (shots: readonly ConceptShot[], reel: ReelRead, id: ConceptId): ConceptShot[] => {
+  const out = [...shots]
+  if (id !== 'zoom' || out.length < 8) return out
+  const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const worth = new Map(reel.pictures.map((p) => [p.assetId, stopping(p.read, p.presence)]))
+  const line = [...worth.values()].toSorted((a, b) => a - b)
+  const least = line[Math.floor(line.length * 0.3)]!
+  const weak = (i: number): boolean => !!out[i] && worth.get(out[i].assetId)! < least
+  const free = (i: number): boolean =>
+    i > 0 && i < out.length - 1 && out[i]!.part !== 'peak' && !read.get(out[i]!.assetId)?.moving
+  for (let i = 1; i < out.length; i++) {
+    if (!weak(i) || !weak(i - 1) || !free(i)) continue
+    const j = out
+      .map((_, k) => k)
+      .filter((k) => free(k) && !weak(k) && !weak(k - 1) && !weak(k + 1))
+      .toSorted((a, b) => Math.abs(a - i) - Math.abs(b - i))[0]
+    if (j === undefined) continue
+    const [a, b] = [out[i]!, out[j]!]
+    out[i] = { ...a, assetId: b.assetId }
+    out[j] = { ...b, assetId: a.assetId }
   }
   return out
 }
@@ -788,22 +860,27 @@ const TAKES = 5
  */
 const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const n = given.shots.length
-  if (!take || given.id !== 'collage' || n < 6) return given
+  if (!take || !THROUGH.has(given.id) || n < 6) return given
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const apt = aptIn(reel)
   const worth = (id: string): number => {
     const p = read.get(id)
     return p && !p.moving
-      ? stopping(p.read, p.presence) + apt(p) + 0.35 * (p.presence?.fits ?? 0.5)
-      : -1
+      ? stopping(p.read, p.presence) +
+          apt(p) +
+          0.35 * (p.presence?.fits ?? 0.5) -
+          (given.id === 'zoom' && p.wide ? 2 : 0)
+      : -9
   }
   const ids = given.shots.map((s) => s.assetId)
   const [first, last] = [ids[0]!, ids[n - 1]!]
   // As the first take has them, then the best of the others.
-  const best = [first, last, ...ids.slice(1, -1).toSorted((a, b) => worth(b) - worth(a))].slice(
-    0,
-    Math.min(TAKES, n - 1),
+  const ranked = [first, last, ...ids.slice(1, -1).toSorted((a, b) => worth(b) - worth(a))]
+  // Each moment once, where there are enough others.
+  const single = ranked.filter(
+    (id, i) => !ranked.slice(0, i).some((x) => alike(read.get(x), read.get(id))),
   )
+  const best = (single.length >= 3 ? single : ranked).slice(0, Math.min(TAKES, n - 1))
   if (best.some((id) => read.get(id)?.moving)) return given
   const m = best.length
   // Whether one asks for it at once or comes back to it after other ideas, it is another pair.
@@ -811,7 +888,10 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const b = (a + 1 + ((take + Math.floor(take / 3)) % (m - 1))) % m
   const held = given.shots.findIndex((s) => s.part === 'peak')
   const rest = best.filter((_, i) => i !== a && i !== b)
-  const peak = held > 0 ? rest[take % rest.length]! : undefined
+  const ends = [best[a]!, best[b]!].map((id) => read.get(id))
+  const other = rest.filter((id) => !ends.some((e) => alike(e, read.get(id))))
+  const free = other.length ? other : rest
+  const peak = held > 0 ? free[take % free.length]! : undefined
   const taken = new Set([best[a]!, best[b]!, ...(peak ? [peak] : [])])
   const others = ids.filter((id) => !taken.has(id))
   const turn = Math.round((others.length * ((take * 5) % 13)) / 13)
@@ -859,8 +939,13 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0)
-    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target, id)
+    const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0, o.target)
+    const shots = spread(
+      upAndDown(strongEnds(told, reel, id, o.seed ?? 0), reel, id),
+      reel,
+      o.target,
+      id,
+    )
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
@@ -1011,7 +1096,8 @@ function moveOf(
     case 'pulse':
       return own
     case 'collage':
-      // The paper is what moves.
+    case 'zoom':
+      // The paper, or the camera, is what moves.
       return shot.part === 'close' ? 'in' : 'still'
     case 'daylight':
       // The camera turns one way, like the sun.
@@ -1089,6 +1175,7 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   match: ['match', 'whip', 'poster-title'],
   pulse: ['inside', 'stand-out', 'whip', 'word-behind', 'poster-title'],
   collage: [],
+  zoom: [],
 }
 
 /* ------------------------------------------------------------------ onto the plan */
@@ -1128,6 +1215,7 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
         .map((x) => x.i)
     }
     case 'collage':
+    case 'zoom':
       return []
     case 'match':
       return middle.slice(0, 1).map((x) => x.i)
@@ -1145,6 +1233,7 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   match: 1.6,
   pulse: 1.6,
   collage: 4,
+  zoom: 2.6,
 }
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
@@ -1183,15 +1272,18 @@ export function applyConcept(
   const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
   const target = creative?.target ?? 30 * SEC
   const another = anotherTake(first, reel, take)
-  const given = { ...another, shots: spread(another.shots, reel, target, another.id) }
+  const given = {
+    ...another,
+    shots: spread(upAndDown(another.shots, reel, another.id), reel, target, another.id),
+  }
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
-  const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
+  const formed = !THROUGH.has(given.id) && target / given.shots.length >= FORM_LEAST
   const turns = formed
     ? turnsOf(given, reel)
-    : given.id === 'collage'
+    : THROUGH.has(given.id)
       ? given.shots.flatMap((s, i) => (s.part === 'peak' ? [i] : []))
       : []
   const weights = formed
@@ -1299,7 +1391,7 @@ export function applyConcept(
         slots: concept.shots.map((s, i, all) => ({
           duration: Math.round(slots[i]!),
           // It opens, stops and ends for longer than the others are up, on beats or between them.
-          ...(concept.id === 'collage' && (s.weight > 1.5 || i === all.length - 1)
+          ...(THROUGH.has(concept.id) && (s.weight > 1.5 || i === all.length - 1)
             ? { firm: true }
             : {}),
         })),
@@ -1307,6 +1399,8 @@ export function applyConcept(
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
       // The page of many after the one that is held: where a song opens up, if it says so.
       ...(peak >= 2 && concept.id === 'collage' ? { riseAt: peak + 1 } : {}),
+      // There the camera stops, on one that has all of the canvas.
+      ...(peak >= 2 && concept.id === 'zoom' ? { riseAt: peak } : {}),
     },
   }
 }
