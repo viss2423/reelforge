@@ -210,8 +210,17 @@ export const oneThing = (of: Asset | undefined, cut: Asset): boolean => {
   return alive || subjects.some((s) => FOOD.has(s)) || labels.some((l) => ALIVE.test(l.what))
 }
 
+/** The room round a print for its shadow (the server's `ROOM`). */
+const PRINT_ROOM = 26
 /** A group is at least these, and the one of the shot. */
 const GROUP = 3
+/** How a photo is laid down. */
+const PAGES = ['stand', 'spill', 'guests', 'pair', 'third', 'full', 'travel'] as const
+type Page = (typeof PAGES)[number]
+/** The papers of the pages one after the other: two sheets and the colour (2), never just in turns. */
+const GROUNDS = [0, 1, 1, 2, 0, 0, 1, 2]
+/** A print that goes by needs this long. */
+const TRAVEL: Us = 1_100_000
 /** So often one of the cut-outs comes by on the pages of others. */
 const GUEST_MOST = 3
 
@@ -266,7 +275,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   /** Torn card behind a print, reaching out past two of its sides. */
   const scrap = (on: Shot, y: number, start = on.e.start, end = on.e.end): MediaClip => {
     const a = assets[scrapId(card)]!
-    const spot = { x: W / 2 + 90 * side, y, w: 1180, turn: 78 * side }
+    // Behind another corner each time, and now and then across.
+    const [to, up] = [rng.chance(0.5) ? 1 : -1, rng.chance(0.5) ? 1 : -1]
+    const spot = {
+      x: W / 2 + (60 + 80 * rng.next()) * to,
+      y: y + 90 * up * rng.next(),
+      w: 1180,
+      turn: rng.chance(0.3) ? 12 * up : (68 + 24 * rng.next()) * to,
+    }
     const c = lay(photos[0]!, a, on, spot, 'there', start, end)
     c.adjustments = Adjustments.parse({})
     delete c.filter
@@ -308,7 +324,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const been = new Map<Shot, { times: number; page: number }>()
   let pages = 0
   /** Of these, who may come by on the page of `s`: from the same scene, and not again and again. */
-  const guests = (s: Shot, from: readonly Shot[], most: number): Shot[] => {
+  const visit = (x: Shot): void =>
+    void been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+  const guests = (s: Shot, from: readonly Shot[], most: number, only = false): Shot[] => {
     const come = from
       .filter((x) => {
         const b = been.get(x)
@@ -318,17 +336,21 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         )
       })
       .slice(0, most)
-    for (const x of come) been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+    if (!only) come.forEach(visit)
     return come
   }
 
   const crowd = held === undefined ? undefined : shots[held + 1]
   /** While the title is up nobody looks over the top, where it is. */
   const titled = st.title ? titleEnd(st) : 0
-  let page = seed % 3
+  /** Two prints that lie on a page a third can land on. */
+  let lying: { sheet: PaperSheet; on: [Shot, Asset, MediaClip][] } | undefined
+  /** On which page each way to lay one was there last; where to begin is up to the seed. */
+  const used = new Map<Page, number>()
+  for (const [i, k] of PAGES.entries()) used.set(k, -1 - ((i + seed) % PAGES.length))
   let turn = 0
+  let passed: boolean = false
   let brief = 0
-  let paired: boolean = false
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
   for (const s of shots) {
@@ -341,7 +363,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       turn++
       since = start
     }
-    const sheet = sheets[turn % sheets.length]!
+    // The colour is a page of its own now and then, but not next to the one with all of them.
+    const near = held !== undefined && Math.abs(s.e.index - held - 1) < 3
+    const next = GROUNDS[(turn - 1 + seed) % GROUNDS.length]!
+    const tint = next === 2 && !near && s !== shots[0] && s !== last
+    const sheet = tint && sheetsOf(assets).includes(card) ? card : sheets[next % sheets.length]!
     side = -side
     const mine = own(s)
     const layers: MediaClip[] = []
@@ -356,7 +382,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const group = s === crowd && mine?.torn ? familiar(s) : []
     if (group.length >= GROUP) {
       layers.push(...gathered(s, mine!.cut ?? mine!.torn!, group))
-      for (const x of group) been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+      group.forEach(visit)
       since = -1e9
     } else if (long < BRIEF && s !== shots[0] && s !== last && mine?.torn) {
       // Gone in a moment: one large picture, on paper and on all of the canvas in turn.
@@ -420,55 +446,123 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     } else {
       const old = before(s)
       const up = mine.cut && risen(s, mine.cut)
-      const turns = mine.cut
-        ? (['stand', up ? 'spill' : 'pair', 'spread'] as const)
-        : (['spread', 'pair'] as const)
-      const next = turns[page++ % turns.length]!
-      const over = next === 'spread' && start >= titled ? guests(s, old.filter(known), 2) : []
-      // With nobody to look over its edge a wide one lands beside the one before.
-      const lone = next === 'spread' && !over.length && !upright(s)
-      // Not two of those in a row.
-      const beside: boolean = next === 'pair' || (lone && !paired)
-      const kind: (typeof turns)[number] = beside
-        ? old.length && !paired
+      const come = start >= titled ? guests(s, old.filter(known), 2, true) : []
+      // What this photo can be laid as; of those the one that was not there for longest.
+      const can: Page[] = [
+        ...(mine.cut ? (['stand'] as const) : []),
+        // It opens on paper.
+        ...(up && s !== shots[0] ? (['spill'] as const) : []),
+        ...(come.length ? (['guests'] as const) : []),
+        ...(lying && long >= SECOND && !upright(s) ? (['third'] as const) : []),
+        ...(old.length ? (['pair'] as const) : []),
+        // Never beside the one that is held, which has the canvas too.
+        ...(upright(s) && !mine.cut && s !== shots[0] && Math.abs(s.e.index - (held ?? -9)) > 1
+          ? (['full'] as const)
+          : []),
+        ...(long >= TRAVEL && s.w > 1.15 * s.h && !mine.cut ? (['travel'] as const) : []),
+      ]
+      const unused = (k: Page): number => pages - (used.get(k) ?? -9) + (k === 'spill' ? 2 : 0)
+      // One that only went by is there as a whole on the next page.
+      const kind: Page =
+        passed && old.length
           ? 'pair'
-          : 'stand'
-        : next
-      paired = kind === 'pair'
+          : (can.toSorted((x, y) => unused(y) - unused(x))[0] ?? 'stand')
+      passed = kind === 'travel'
+      used.set(kind, pages)
+      const lay2 = lying
+      lying = undefined
+      if (kind === 'full') {
+        wholeCanvas(s, 0)
+        st.touched.add(s.clip.id)
+        continue
+      }
       if (kind === 'stand') stand(s, mine, sheet, layers)
+      else if (kind === 'spill') layers.push(...edges(s, guests(s, old, 1)), up!)
       else if (kind === 'pair') {
-        // The one before it is still there, and this one lands beside it.
+        // The one before it is still there, and this one lands beside it; both as large as goes.
         const x = old[0]!
         const [a, b] = [own(x)!.torn!, mine.torn]
-        const [v, w] = [within(a, 800, 900), within(b, 860, 960)]
-        layers.push(
-          ground(s, sheet),
-          lay(x, a, s, { x: v / 2 + 40, y: 120 + tall(a, v) / 2, w: v, turn: -4 }, 'there'),
-          lay(
-            s,
-            b,
-            s,
-            { x: W - w / 2 - 30, y: 1780 - tall(b, w) / 2, w, turn: 3 },
-            side > 0 ? 'right' : 'below',
-          ),
+        const high = tall(a, 1) + tall(b, 1)
+        // Two tall ones lie over each other's corner: side by side they would be small.
+        const w = Math.min(1040, ((H - 60) * (high > 2.2 ? 1.16 : 1)) / high)
+        const [v, z] = [Math.min(1020, w), w]
+        const [m, n] = [tall(a, v), tall(b, z)]
+        // Where there is room they lie apart to the sides, and never leave a gap between them.
+        const top = Math.max(30, (H - m - n) / 2 + 20)
+        const first = lay(
+          x,
+          a,
+          s,
+          { x: side > 0 ? v / 2 + 24 : W - v / 2 - 24, y: top + m / 2, w: v, turn: -3 * side },
+          'there',
         )
-      } else if (kind === 'spill') {
-        layers.push(...edges(s, guests(s, old, up ? 1 : 2)), ...(up ? [up] : []))
-      } else {
-        if (!over.length && start >= titled && upright(s)) {
-          // With nobody to look over its edge a tall one has all of the canvas.
-          wholeCanvas(s, 0)
-          st.touched.add(s.clip.id)
-          continue
+        const second = lay(
+          s,
+          b,
+          s,
+          {
+            x: side > 0 ? W - z / 2 - 24 : z / 2 + 24,
+            y: H - top - n / 2,
+            w: z,
+            turn: 2.4 * side,
+          },
+          side > 0 ? 'right' : 'left',
+        )
+        layers.push(ground(s, sheet), first, second)
+        if (z > 900)
+          lying = {
+            sheet,
+            on: [
+              [x, a, first],
+              [s, b, second],
+            ],
+          }
+      } else if (kind === 'third') {
+        // On the two that lie there already, just as they were left.
+        layers.push(ground(s, lay2!.sheet))
+        for (const [x, a, was] of lay2!.on) {
+          const c = lay(x, a, s, { x: 0, y: 0, w: 100, turn: 0 }, 'there')
+          for (const k of ['x', 'y', 'scale', 'rotation'] as const) {
+            const p = was.transform[k]
+            c.transform[k] = { value: p.keyframes.at(-1)?.value ?? p.value, keyframes: [] }
+          }
+          layers.push(c)
         }
+        const w = within(mine.torn, 980, 900)
+        layers.push(lay(s, mine.torn, s, { x: W / 2, y: 960, w, turn: -4 * side }, 'above'))
+        since = start
+      } else if (kind === 'travel') {
+        // Larger than the page: it goes by from one edge to the other, whole on the way.
+        const w = (1500 * mine.torn.width!) / mine.torn.height!
+        const c = lay(s, mine.torn, s, { x: W / 2, y: 960, w, turn: 0 }, 'there')
+        const far = Math.min((w - W) / 2 + 20, (0.42 * long) / 1000 / 2)
+        c.transform.x = {
+          value: r1(W / 2 + side * far),
+          keyframes: [
+            key(0, r1(W / 2 + side * far)),
+            key(st.frame(long), r1(W / 2 - side * far), 'easeInOut'),
+          ],
+        }
+        c.transform.y = { value: 960, keyframes: [] }
+        layers.push(ground(s, sheet), c)
+      } else {
         layers.push(ground(s, sheet))
+        for (const x of come) visit(x)
         const a = mine.torn
         const w = within(a, 1060, 1240)
-        const y = 1000
+        // A wide one leaves room for the print before it, which stays lying at the foot.
+        const foot = tall(a, w) < 1000 ? old.find((x) => !come.includes(x)) : undefined
+        const y = foot ? 340 + tall(a, w) / 2 : 1000
+        if (foot) {
+          const b = own(foot)!.torn!
+          const v = within(b, 1000, 1000)
+          const at = { x: W / 2 - 30 * side, y: H - 40 - tall(b, v) / 2, w: v, turn: 3 * side }
+          layers.push(lay(foot, b, s, at, 'there'))
+        }
         // Others look over its upper edge, with their faces above it.
-        over.forEach((x, i) => {
+        come.forEach((x, i) => {
           const c = own(x)!.cut!
-          const v = within(c, 520, 520)
+          const v = within(c, 560, 560)
           const high = Math.min(0.62 * tall(c, v), y - tall(a, w) / 2 - 30)
           layers.push(
             lay(
@@ -532,19 +626,45 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const beat = st.run.beats.find((b) => b >= s.e.start + 300_000) ?? s.e.start + 400_000
     const at =
       long >= SECOND + 200_000 ? st.frame(Math.min(beat, s.e.start + long * 0.5)) : s.e.start
-    const size = within(p.cut, 1040, 1180)
-    const foot = Math.min(1700, y + tall(a, w) / 2 + 380)
+    const spot = over(s, a, p.cut, { x: W / 2 - 40 * side, y, w })
     layers.push(
       lay(
         s,
         p.cut,
         s,
-        { x: W / 2 + 50 * side, y: foot - tall(p.cut, size) / 2, w: size, turn: -2.5 * side },
+        { ...spot, turn: -1.5 * side },
         at === s.e.start ? 'above' : 'below',
         at,
         to,
       ),
     )
+  }
+
+  /**
+   * Where a cut-out lies over the print of its own photo: larger, and on the very place where it
+   * is in the print, so that nobody is there twice.
+   */
+  function over(s: Shot, print: Asset, cut: Asset, at: Omit<Spot, 'turn'>): Omit<Spot, 'turn'> {
+    const box = cut.paper?.box ?? { x: 0, y: 0, w: 1, h: 1 }
+    // The part of the photo the print shows (the server's `printCrop`), inside its room for a shadow.
+    const [pw, ph] = [print.width! - 2 * PRINT_ROOM, print.height! - 2 * PRINT_ROOM]
+    const [shape, own] = [pw / ph, s.w / s.h]
+    const part = { w: Math.min(1, shape / own), h: Math.min(1, own / shape) }
+    const from = (f: number, n: number): number => clamp(f - n / 2, 0, 1 - n)
+    const k = at.w / print.width!
+    const mid = {
+      x: at.x + ((box.x + box.w / 2 - from(s.fx, part.w)) / part.w - 0.5) * pw * k,
+      y: at.y + ((box.y + box.h / 2 - from(s.fy, part.h)) / part.h - 0.5) * ph * k,
+    }
+    const small = (box.w / part.w) * pw * k
+    const w = Math.max(1.15 * small, Math.min(2.6 * small, within(cut, 1000, 1120)))
+    // Towards the middle of the page, as far as what is under it stays under it.
+    const [dx, dy] = [(w - small) * 0.3, (tall(cut, w) - tall(cut, small)) * 0.3]
+    return {
+      x: clamp(W / 2, mid.x - dx, mid.x + dx),
+      y: clamp(1040, mid.y - dy, mid.y + dy),
+      w,
+    }
   }
 
   function near(s: Shot): number {

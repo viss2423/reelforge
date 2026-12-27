@@ -578,7 +578,13 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
           ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
           : undefined
       return line.map((p, i): ConceptShot => {
-        const build = held === undefined ? 1 : i < held ? 1.1 : 0.9
+        // Faster and faster up to the one that is held, and from the quickest back to calm.
+        const build =
+          held === undefined
+            ? 1
+            : i < held
+              ? 1.5 - (0.8 * i) / held
+              : 0.65 + (0.6 * (i - held)) / (n - held)
         return {
           assetId: p.assetId,
           part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',

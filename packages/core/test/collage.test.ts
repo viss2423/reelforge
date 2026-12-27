@@ -363,7 +363,9 @@ describe('A longer one builds up to something', () => {
     expect(crowd.filter((c) => assets[c.assetId]?.paper?.as === 'cut').length).toBeGreaterThan(4)
     const sheets = (i: number): string[] =>
       over(i).flatMap((c) => (assets[c.assetId]?.paper?.as === 'sheet' ? [c.assetId] : []))
-    const others = shots.flatMap((_, i) => (i === held + 1 ? [] : sheets(i)))
+    const others = shots.flatMap((_, i) =>
+      i !== held + 1 && Math.abs(i - held - 1) < 3 ? sheets(i) : [],
+    )
     expect(others).not.toContain(sheets(held + 1)[0])
   })
 

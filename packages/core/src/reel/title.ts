@@ -69,6 +69,12 @@ export function dateOf(reel: ReelRead, locale: string): string | undefined {
   }
 }
 
+/** The one occasion that shows in nearly every picture of it. */
+const ofWedding = (reads: readonly PictureRead[]): boolean => {
+  const sure = reads.map((r) => r.occasions?.wedding ?? 0)
+  return sure[0]! >= 0.7 && sure.filter((x) => x >= 0.5).length >= 0.8 * sure.length
+}
+
 /** What can be said about the pictures in this order; undefined: nothing worth saying. */
 export function titleOf(
   reel: ReelRead,
@@ -91,7 +97,8 @@ export function titleOf(
   if (about === 'whole') {
     // All of them is not worth saying, half of them is not most; and it has to be true of the
     // picture it stands on.
-    if (!most || most.share < 0.55 || most.share > 0.95) return undefined
+    if (!most || most.share < 0.55 || most.share > 0.95)
+      return ofWedding(reads) ? 'the wedding' : undefined
     if (!shows(reads[0]!, most.thing, true)) return undefined
     // Lamps and shop windows are taken for neon now and then: too little to call it most.
     if (most.thing === 'neon') return undefined
