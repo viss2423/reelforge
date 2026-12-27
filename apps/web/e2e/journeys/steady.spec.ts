@@ -64,7 +64,15 @@ const read = async (page: Page, from: number) => {
     if (w0 || w) waits += t - t0
   }
   const f = (n: number) => (n / 1000).toFixed(2)
-  return `reel still at most ${f(still)} s (from ${f(stillAt)}), stops over 0.15 s: ${stops}, page still at most ${f(page_)} s (from ${f(pageAt)}, reel at ${reelAt.toFixed(2)}), waited ${f(waits)} s, jumps ${jumps}, ${rows.length} frames in ${f(rows.at(-1)![0] - rows[0]![0])} s, quality ${rows.at(-1)![3]}, at the end ${(rows.at(-1)![1] / 1e6).toFixed(1)} s`
+  const slow = (await page.evaluate(() => (globalThis as any).__slow.splice(0))) as [
+    number,
+    number,
+    string,
+  ][]
+  const said = slow
+    .filter(([t]) => t > rows[0]![0])
+    .map(([t, ms, what]) => `${what} ${ms.toFixed(0)} ms at ${f(t - from)}`)
+  return `SLOW [${said.join('; ')}] reel still at most ${f(still)} s (from ${f(stillAt)}), stops over 0.15 s: ${stops}, page still at most ${f(page_)} s (from ${f(pageAt)}, reel at ${reelAt.toFixed(2)}), waited ${f(waits)} s, jumps ${jumps}, ${rows.length} frames in ${f(rows.at(-1)![0] - rows[0]![0])} s, quality ${rows.at(-1)![3]}, at the end ${(rows.at(-1)![1] / 1e6).toFixed(1)} s`
 }
 
 /** Plays from the start, does `what` after 2.5 s, and looks for `ms` more. */
@@ -119,7 +127,35 @@ const ask = async (page: Page, words: string) => {
     .toBeGreaterThan(before)
 }
 
+/** Which call holds the page up: every graphics call and frame callback over 60 ms. */
+const spy = (page: Page) =>
+  page.addInitScript(() => {
+    const g = globalThis as any
+    g.__slow = []
+    const timed = (name: string, f: any) =>
+      function (this: any, ...a: any[]) {
+        const t = performance.now()
+        try {
+          return f.apply(this, a)
+        } finally {
+          const ms = performance.now() - t
+          if (ms > 60) {
+            const big = a.find((x) => x?.width > 1)
+            g.__slow.push([t, ms, big ? `${name} ${big.width}x${big.height}` : name])
+          }
+        }
+      }
+    const P = WebGL2RenderingContext.prototype as any
+    for (const k of Object.getOwnPropertyNames(P)) {
+      const d = Object.getOwnPropertyDescriptor(P, k)!
+      if (typeof d.value === 'function' && d.writable) P[k] = timed(k, d.value)
+    }
+    const raf = g.requestAnimationFrame.bind(g)
+    g.requestAnimationFrame = (cb: any) => raf(timed('frame', cb))
+  })
+
 test('journey 6: the reel goes on playing', async ({ page, w }) => {
+  await spy(page)
   await page.goto(BASE + '/')
   await page.getByTestId('auto-edit').click()
   await page.getByTestId('autoedit-clips').setInputFiles(stock(12))
