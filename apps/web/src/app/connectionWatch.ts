@@ -124,19 +124,21 @@ export function ConnectionWatch() {
 
   useEffect(() => {
     const open = () => void navigate(CHECK_PATH)
-    let shown: number | undefined
+    const shown = new Set<number>()
     const watch = new FailureWatch(() => {
       if (location.pathname === CHECK_PATH) return
-      shown = toast("Can't reach your computer", {
-        tone: 'error',
-        duration: 15_000,
-        description: 'Trying again.',
-        action: { label: 'Check', onClick: open },
-      })
+      shown.add(
+        toast("Can't reach your computer", {
+          tone: 'error',
+          duration: 15_000,
+          description: 'Trying again.',
+          action: { label: 'Check', onClick: open },
+        }),
+      )
     })
     const back = () => {
-      if (shown !== undefined) dismissToast(shown)
-      shown = undefined
+      for (const id of shown) dismissToast(id)
+      shown.clear()
     }
     api.onNetwork = (ok) => {
       if (ok) back()
