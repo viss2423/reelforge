@@ -107,7 +107,7 @@ export function SongRow({
           {about}
         </p>
         {track.mayClaim && (
-          <p className="text-xs text-muted">May get an automatic copyright claim on Instagram</p>
+          <p className="text-xs text-muted">May get a copyright claim on Instagram</p>
         )}
       </div>
       <Button
@@ -199,7 +199,7 @@ export function SongList({
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="song-list">
-      <div className="flex h-12 items-center gap-2 rounded-lg bg-surface-2 pr-1 pl-3 focus-within:ring-2 focus-within:ring-accent-line">
+      <div className="flex h-12 items-center gap-2 rounded-lg bg-surface-2 pr-1 pl-3 focus-within:ring-2 focus-within:ring-accent-line focus-within:ring-inset">
         <Search size={16} className="shrink-0 text-muted" />
         <input
           type="search"

@@ -20,7 +20,7 @@ const song = (over: Partial<LibraryTrack>): LibraryTrack => ({
 it('says before a song is taken that a post with it may be claimed, and only then', () => {
   const row = (t: LibraryTrack) => <SongRow track={t} onAdd={() => undefined} busy={false} />
   const { rerender } = render(row(song({ mayClaim: true })))
-  screen.getByText('May get an automatic copyright claim on Instagram')
+  screen.getByText('May get a copyright claim on Instagram')
   rerender(row(song({})))
   expect(screen.queryByText(/copyright claim/)).toBeNull()
 })
