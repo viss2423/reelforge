@@ -1,4 +1,5 @@
 /** Photos keep their colours and their detail, with real FFmpeg on made-up pictures. */
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
@@ -6,10 +7,9 @@ import { newId, type Asset } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
 import { run } from '../../src/media/ffmpeg.ts'
-import { PpmStreamParser, type RgbFrame } from '../../src/ai/reframe/frames.ts'
-import { decodeFrame } from '../../src/ai/subject.ts'
-import { photoArgs, photoCopies, photoFile } from '../../src/media/photo.ts'
-import { probeFile, readMediaInfo, writeMediaInfo } from '../../src/media/probe.ts'
+import { readFrame } from '../../src/ai/reframe/frames.ts'
+import { frameFile, photoArgs, photoCopies, photoFile, soonPaper } from '../../src/media/photo.ts'
+import { probeFile, writeMediaInfo } from '../../src/media/probe.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { realToolchain, tempDir } from '../helpers.ts'
 
@@ -68,7 +68,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
 
   beforeAll(async () => {
     ;({ dir: root, cleanup } = await tempDir('rf-photo-'))
-    paths = { root, media: path.join(root, 'media') } as DataPaths
+    paths = { root, media: path.join(root, 'media'), tmp: root } as DataPaths
   })
   afterAll(() => cleanup())
 
@@ -152,7 +152,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
   // With a thread per core each size kept room for a picture per core: 3.6 GB for one photo.
   it.each([false, true])('takes the memory of one picture for each size (clear: %s)', (clear) => {
     const outputs = [3240, 2160, 1440].map((side) => ({ side, file: `${side}` }))
-    const args = photoArgs('in', outputs, { p3: false, clear })
+    const args = photoArgs([{ input: 'in', outputs, p3: false, clear }])
     let from = 0
     for (const { file } of outputs) {
       const its = args.slice(from, args.indexOf(file))
@@ -198,8 +198,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     const j = await readFile(f)
     await writeFile(f, Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]))
     const a = await added(f, 'image/jpeg')
-    const info = await readMediaInfo(paths, a.id)
-    const layout = await photoCopies(deps(), a, info)
+    const layout = await photoCopies(deps(), a)
     expect(layout).toMatchObject({ count: 1, tileWidth: 96, tileHeight: 128 })
     expect(JSON.parse(await readFile(assetFile(paths, a, 'thumbsIndex'), 'utf8'))).toEqual(layout)
     expect(await sizeOf(assetFile(paths, a, 'poster'))).toEqual([540, 720])
@@ -207,24 +206,55 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     near(await pixels(assetFile(paths, a, 'poster'), 'crop=2:2:300:300'), P3_IN_SRGB)
     expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
     // They are there: nothing is made twice.
-    expect(await photoCopies(deps(), a, info)).toBeUndefined()
+    expect(await photoCopies(deps(), a)).toBeUndefined()
   })
 
-  it('gives out what the models look at in the same go, upright and in colour', async () => {
+  it('puts aside what works on it next in the same go, upright and in colour', async () => {
     const f = path.join(root, 'seen.jpg')
     await still('2400x1800', { p3: true, out: f })
     const a = await added(f, 'image/jpeg')
-    const seen: RgbFrame[] = []
-    const ppm = new PpmStreamParser((frame) => seen.push(frame))
-    await photoCopies(deps(), a, await readMediaInfo(paths, a.id), {
-      side: 640,
-      data: (c) => ppm.push(c),
-    })
-    expect(seen.map((x) => [x.width, x.height])).toEqual([[640, 480]])
-    // The same as when it is read from the copy.
-    const read = await decodeFrame(t.ffmpeg, await photoFile(deps(), a, 1440))
-    const off = seen[0]!.data.reduce((n, v, i) => n + Math.abs(v - read.data[i]!), 0)
-    expect(off / read.data.length).toBeLessThan(2)
+    soonPaper.add(a.id)
+    await photoCopies(deps(), a)
+    const copy = await photoFile(deps(), a, 1440)
+    const near = async (what: 'look' | 'paper', width: number) => {
+      const seen = await readFrame(frameFile(paths, a.id, what))
+      expect([seen.width, seen.height]).toEqual([width, Math.ceil((width * 3) / 8) * 2])
+      // The same as when it is read from the copy.
+      const { stdout } = await run(
+        t.ffmpeg,
+        ['-v', 'error', '-i', copy, '-vf', `scale=${width}:-2:flags=area`, '-f', 'rawvideo'].concat(
+          ['-pix_fmt', 'rgb24', 'pipe:1'],
+        ),
+        { captureStdout: true },
+      )
+      const off = seen.data.reduce((n, v, i) => n + Math.abs(v - stdout[i]!), 0)
+      expect(off / stdout.length).toBeLessThan(2)
+    }
+    await near('look', 640)
+    await near('paper', 1100)
+  })
+
+  it('makes several photos in one start, and one that is broken takes none along', async () => {
+    const all = await Promise.all(
+      [0, 1, 2, 3, 4, 5].map(async (i) => {
+        const f = path.join(root, `many-${i}.jpg`)
+        await still(`${800 + i * 40}x600`, { out: f })
+        return added(f, 'image/jpeg')
+      }),
+    )
+    const [first, second, broken, fourth, fifth] = all as [Asset, Asset, Asset, Asset, Asset]
+    await writeFile(assetFile(paths, broken, 'original'), 'not a photo')
+    const layout = await photoCopies(deps(), first, () => all.slice(1))
+    expect(layout).toMatchObject({ count: 1 })
+    // Three more came with it; those that follow are made when it is their turn.
+    for (const a of [first, second, fourth])
+      expect((await sizeOf(assetFile(paths, a, 'poster')))[0]).toBe(720)
+    expect(existsSync(assetFile(paths, fifth, 'poster'))).toBe(false)
+    expect(existsSync(assetFile(paths, broken, 'poster'))).toBe(false)
+    const none = { ...deps(), ffmpeg: 'no such program' }
+    expect(await photoCopies(none, second)).toMatchObject({ count: 1 })
+    expect(await photoCopies(none, broken)).toBeUndefined()
+    expect(await photoCopies(none, fourth)).toMatchObject({ count: 1 })
   })
 
   it('keeps what is see-through, and corrects its colours too', async () => {

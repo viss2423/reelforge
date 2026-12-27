@@ -17,7 +17,7 @@ import { assetDir, assetFile } from '../paths.ts'
 import { FFMPEG_BASE, run } from './ffmpeg.ts'
 import { inDisplayP3 } from './icc.ts'
 import { fitEven } from './filters.ts'
-import { readMediaInfo, type MediaInfo } from './probe.ts'
+import { readMediaInfo } from './probe.ts'
 import { POSTER_LONG_SIDE, thumbsLayout, type ThumbsIndex } from './thumbnails.ts'
 
 /** Long sides kept. The first fills 1080×1920 with a 4:3 photo lying on its side, zoomed 1.25×. */
@@ -29,88 +29,96 @@ const VERSION = 1
 
 const CLEAR = /^(rgba|bgra|argb|abgr|ya|yuva|gbrap|pal8)/
 
+/** Long side of the picture that the models look at. */
+export const LOOK_SIDE = 640
 /** A picture as the models look at it. */
 export const lookScale = (side: number): string =>
-  `scale='if(gte(iw,ih),${side},-2)':'if(gte(iw,ih),-2,${side})':flags=area,format=rgb24`
+  `scale='if(gte(iw,ih),${side},-2)':'if(gte(iw,ih),-2,${side})':flags=area`
 
-/** FFmpeg argv that makes all sizes at once. Pure (unit-tested). */
-export const photoArgs = (
-  input: string,
-  outputs: readonly { side: number; file: string }[],
-  o: {
-    p3: boolean
-    clear: boolean
-    /** The group that makes the whole of a picture kept in tiles (HEIC). */
-    tiles?: number | undefined
-    /** JPEGs of an exact size beside them: what lists and the timeline show. */
-    small?: readonly { width: number; height: number; quality: number; file: string }[]
-    /** Also gives the picture out, as RGB of this long side: what looks at it needs no other read. */
-    look?: number | undefined
-  },
-): string[] => {
-  const planar = o.clear ? 'gbrap' : 'gbrp'
-  // Never larger than it is; the longer side is the limit, however it is held.
-  const fit = (side: number): string =>
-    `scale=w='if(gte(iw,ih),min(iw,${side}),-2)':h='if(gte(iw,ih),-2,min(ih,${side}))':flags=lanczos`
-  const colours = o.p3
+/** A photo and all that is made of it in one go. */
+export interface PhotoWork {
+  input: string
+  outputs: readonly { side: number; file: string }[]
+  p3: boolean
+  clear: boolean
+  /** The group that makes the whole of a picture kept in tiles (HEIC). */
+  tiles?: number | undefined
+  /** JPEGs of an exact size beside them: what lists and the timeline show. */
+  small?: readonly { width: number; height: number; quality: number; file: string }[]
+  /** The picture itself (PPM), for what works on it next: that needs no other read. */
+  frames?: readonly { scale: string; file: string }[]
+}
+
+/** Never larger than it is; the longer side is the limit, however it is held. */
+const fit = (side: number): string =>
+  `scale=w='if(gte(iw,ih),min(iw,${side}),-2)':h='if(gte(iw,ih),-2,min(ih,${side}))':flags=lanczos`
+
+/** One photo of a start: `k` is which. */
+const oneOf = (x: PhotoWork, k: number): { graph: string[]; args: string[] } => {
+  const planar = x.clear ? 'gbrap' : 'gbrp'
+  const colours = x.p3
     ? [
         `format=${planar}`,
         // Display P3 has the curve of sRGB and wider primaries.
         'zscale=pin=smpte432:tin=iec61966-2-1:min=gbr:rin=pc:p=bt709:t=iec61966-2-1:m=gbr:r=pc',
       ]
     : []
-  const out = o.clear
-    ? ['format=rgba']
-    : ['scale=out_color_matrix=bt601:out_range=pc', 'format=yuvj444p']
-  const small = o.clear ? out : [out[0]!, 'format=yuvj420p']
-  const [largest] = outputs
-  const extra = o.small ?? []
-  const all = outputs.length + extra.length + (o.look ? 1 : 0)
-  const seen = all - 1
-  const names = Array.from({ length: all }, (_, i) => `[s${i}]`)
-  const graph = [
-    `${o.tiles === undefined ? '[0:v]' : `[0:g:${o.tiles}]`}${[fit(largest!.side), ...colours, `format=${planar}`, `split=${all}`].join(',')}${names.join('')}`,
-    ...outputs.map(
-      (x, i) => `[s${i}]${[...(i ? [fit(x.side)] : []), ...(i ? small : out)].join(',')}[o${i}]`,
-    ),
-    ...extra.map(
-      (x, i) =>
-        `[s${outputs.length + i}]scale=${x.width}:${x.height}:out_color_matrix=bt601:out_range=pc,format=yuvj420p[o${outputs.length + i}]`,
-    ),
-    ...(o.look ? [`[s${seen}]${lookScale(o.look)}[o${seen}]`] : []),
-  ].join(';')
-  const output = (i: number, codec: readonly string[], file: string): string[] => [
-    '-map',
-    `[o${i}]`,
-    '-map_metadata',
-    '-1',
-    '-frames:v',
-    '1',
-    // Else room for one picture per core, for the one there is: 3.6 GB for a photo.
-    '-threads',
-    '1',
-    ...codec,
-    '-update',
-    '1',
-    '-f',
-    'image2',
-    file,
-  ]
+  const full = 'scale=out_color_matrix=bt601:out_range=pc'
   const jpeg = (q: number): string[] => ['-c:v', 'mjpeg', '-q:v', String(q)]
+  const made = [
+    ...x.outputs.map(({ side, file }, i) => ({
+      steps: [
+        ...(i ? [fit(side)] : []),
+        ...(x.clear ? ['format=rgba'] : [full, `format=${i ? 'yuvj420p' : 'yuvj444p'}`]),
+      ],
+      codec: x.clear ? ['-c:v', 'png'] : jpeg(i ? 3 : 2),
+      file,
+    })),
+    ...(x.small ?? []).map((s) => ({
+      steps: [
+        `scale=${s.width}:${s.height}:out_color_matrix=bt601:out_range=pc`,
+        'format=yuvj420p',
+      ],
+      codec: jpeg(s.quality),
+      file: s.file,
+    })),
+    ...(x.frames ?? []).map((f) => ({
+      steps: [f.scale, 'format=rgb24'],
+      codec: ['-c:v', 'ppm'],
+      file: f.file,
+    })),
+  ]
+  const first = [fit(x.outputs[0]!.side), ...colours, `format=${planar}`, `split=${made.length}`]
+  return {
+    graph: [
+      `${x.tiles === undefined ? `[${k}:v]` : `[${k}:g:${x.tiles}]`}${first.join(',')}${made.map((_, i) => `[s${k}_${i}]`).join('')}`,
+      ...made.map(({ steps }, i) => `[s${k}_${i}]${steps.join(',')}[o${k}_${i}]`),
+    ],
+    args: made.flatMap(({ codec, file }, i) =>
+      [
+        `-map [o${k}_${i}] -map_metadata -1 -frames:v 1`.split(' '),
+        // Else room for one picture per core, for the one there is: 3.6 GB for a photo.
+        ['-threads', '1', ...codec, '-update', '1', '-f', 'image2', file],
+      ].flat(),
+    ),
+  }
+}
+
+/**
+ * FFmpeg argv that makes all of several photos at once: starting it takes longer than the work
+ * on a computer that is busy. Pure (unit-tested).
+ */
+export const photoArgs = (photos: readonly PhotoWork[]): string[] => {
+  const all = photos.map(oneOf)
   return [
     ...FFMPEG_BASE,
     // More make it slower: the threads wait for each other.
     '-filter_complex_threads',
     '4',
-    '-i',
-    input,
+    ...photos.flatMap((x) => ['-i', x.input]),
     '-filter_complex',
-    graph,
-    ...outputs.flatMap((x, i) => output(i, o.clear ? ['-c:v', 'png'] : jpeg(i ? 3 : 2), x.file)),
-    ...extra.flatMap((x, i) => output(outputs.length + i, jpeg(x.quality), x.file)),
-    ...(o.look
-      ? `-map [o${seen}] -frames:v 1 -threads 1 -c:v ppm -f image2pipe pipe:1`.split(' ')
-      : []),
+    all.flatMap((x) => x.graph).join(';'),
+    ...all.flatMap((x) => x.args),
   ]
 }
 
@@ -128,50 +136,56 @@ export const forgetCopies = (paths: DataPaths, id: string): Promise<unknown> =>
     ),
   )
 
-/** Photos worked on at once: each takes a third of a second on two or three cores. */
+/** Starts at once: each takes a third of a second a photo on two or three cores. */
 const AT_ONCE = 3
 let busy = 0
 const waiting: (() => void)[] = []
 /** What is being made, so that a photo asked for twice is made once. */
 const making = new Map<string, Promise<void>>()
 
-const make = async (d: PhotoDeps, asset: Asset, small?: SmallPictures): Promise<void> => {
+/** Files are written beside where they belong, and are there at once. */
+interface Order {
+  work: PhotoWork
+  /** From where to where, the one that says that all are there last. */
+  moves: { from: string; to: string }[]
+}
+
+const orderOf = async (d: PhotoDeps, asset: Asset, wants: Wants = {}): Promise<Order> => {
+  const input = assetFile(d.paths, asset, 'original')
+  const info = await readMediaInfo(d.paths, asset.id).catch(() => undefined)
+  const clear = info ? CLEAR.test(info.pixFmt ?? '') : asset.mime !== 'image/jpeg'
+  const moves: Order['moves'] = []
+  const part = <T extends { file: string }>(x: T): T => {
+    const from = `${x.file}.part`
+    moves.unshift({ from, to: x.file })
+    return { ...x, file: from }
+  }
+  const work = {
+    input,
+    outputs: PHOTO_SIDES.map((side) =>
+      part({ side, file: fileOf(d.paths, asset.id, side, clear ? 'png' : 'jpg') }),
+    ),
+    small: (wants.sizes ?? []).map(part),
+    frames: (wants.frames ?? []).map(part),
+    p3: await inDisplayP3(input),
+    clear,
+    tiles: info?.tiles,
+  }
+  return { work, moves }
+}
+
+const make = async (d: PhotoDeps, orders: readonly Order[]): Promise<void> => {
   if (busy >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve))
   else busy++
-  const input = assetFile(d.paths, asset, 'original')
-  const parts: string[] = []
+  const moves = orders.flatMap((o) => o.moves)
   try {
-    const info = await readMediaInfo(d.paths, asset.id).catch(() => undefined)
-    const clear = info ? CLEAR.test(info.pixFmt ?? '') : asset.mime !== 'image/jpeg'
-    const outputs = PHOTO_SIDES.map((side) => {
-      const file = fileOf(d.paths, asset.id, side, clear ? 'png' : 'jpg')
-      return { side, to: file, file: `${file}.part` }
-    })
-    const little = small?.sizes.map((x) => ({ ...x, to: x.file, file: `${x.file}.part` })) ?? []
-    parts.push(...[...outputs, ...little].map((x) => x.file))
-    const p3 = await inDisplayP3(input)
-    await run(
-      d.ffmpeg,
-      photoArgs(input, outputs, {
-        p3,
-        clear,
-        small: little,
-        tiles: info?.tiles,
-        look: small?.look?.side,
-      }),
-      {
-        timeoutMs: 60_000,
-        ...(small?.look ? { onStdout: small.look.data } : {}),
-      },
-    )
-    for (const x of little) await rename(x.file, x.to)
-    // The large one last: where it is, all are.
-    for (const x of outputs.toReversed()) await rename(x.file, x.to)
+    await run(d.ffmpeg, photoArgs(orders.map((o) => o.work)), { timeoutMs: 60_000 })
+    for (const { from, to } of moves) await rename(from, to)
   } finally {
     const next = waiting.shift()
     if (next) next()
     else busy--
-    await Promise.all(parts.map((f) => rm(f, { force: true })))
+    await Promise.all(moves.map(({ from }) => rm(from, { force: true })))
   }
 }
 
@@ -183,47 +197,113 @@ export interface PhotoDeps {
 /** The pieces made here (paper, cut-outs) have their colours already. */
 const isPhoto = (a: Asset): boolean => a.kind === 'image' && !a.paper && a.mime !== 'image/svg+xml'
 
-interface SmallPictures {
-  sizes: { width: number; height: number; quality: number; file: string }[]
-  look?: { side: number; data: (chunk: Buffer) => void } | undefined
+/** What is made beside the copies. */
+interface Wants {
+  sizes?: { width: number; height: number; quality: number; file: string }[]
+  frames?: { scale: string; file: string }[]
+}
+
+/** Photos that may become paper: their picture is kept for that when it is read. */
+export const soonPaper = new Set<string>()
+/** Long side of the photo of a piece of paper: a print is never larger than the canvas is wide. */
+export const PAPER_SIDE = 1100
+/** The picture of a photo as something works on it next, for as long as it is needed. */
+export const frameFile = (paths: DataPaths, id: string, what: 'look' | 'paper'): string =>
+  path.join(paths.tmp, `${what}-${id}.ppm`)
+/** Its width as a piece of paper is made of it. */
+export const paperWidth = (w: number, h: number): number =>
+  Math.max(2, Math.round((w * Math.min(1, PAPER_SIDE / Math.max(w, h))) / 2) * 2)
+
+/** Photos in one start. */
+export const PER_START = 4
+/** Made together with one before them, until they are asked for. */
+const ahead = new Map<string, Promise<ThumbsIndex | undefined>>()
+
+interface Needed {
+  id: string
+  order: Order
+  done: () => Promise<ThumbsIndex>
+}
+
+/** Everything a new photo needs, or undefined when it has it or is not a photo. */
+const everything = async (d: PhotoDeps, asset: Asset): Promise<Needed | undefined> => {
+  const { width, height } = asset
+  if (!isPhoto(asset) || !width || !height) return undefined
+  if (made(d.paths, asset.id, PHOTO_SIDES[0]) || making.has(asset.id)) return undefined
+  const layout = { ...thumbsLayout(1, width, height), count: 1, columns: 1, rows: 1 }
+  const file = (v: 'poster' | 'thumbs' | 'thumbsIndex') => assetFile(d.paths, asset, v)
+  const order = await orderOf(d, asset, {
+    sizes: [
+      { ...fitEven(width, height, POSTER_LONG_SIDE), quality: 3, file: file('poster') },
+      { width: layout.tileWidth, height: layout.tileHeight, quality: 5, file: file('thumbs') },
+    ],
+    frames: [
+      { scale: lookScale(LOOK_SIDE), file: frameFile(d.paths, asset.id, 'look') },
+      ...(soonPaper.has(asset.id)
+        ? [
+            {
+              scale: `scale=${paperWidth(width, height)}:-2:flags=area`,
+              file: frameFile(d.paths, asset.id, 'paper'),
+            },
+          ]
+        : []),
+    ],
+  })
+  const done = async () => {
+    await writeFile(file('thumbsIndex'), JSON.stringify(layout))
+    return layout
+  }
+  return { id: asset.id, order, done }
 }
 
 /**
- * All copies of a new photo in one go, with its poster and its picture in the timeline: it is
- * read once, and what follows reads the copies. Undefined when they are there already or it is
- * not a photo; the small ones are then made by themselves (thumbnails.ts).
+ * All copies of a new photo in one go, with its poster, its picture in the timeline and what
+ * looks at it: it is read once, and what follows reads those. Undefined when they are there
+ * already or it is not a photo; the small ones are then made by themselves (thumbnails.ts).
  */
 export const photoCopies = async (
   d: PhotoDeps,
   asset: Asset,
-  info: MediaInfo,
-  /** Gets the picture as the models look at it (PPM). */
-  look?: SmallPictures['look'],
+  /** Those that come next are made in the same start. */
+  next: () => readonly Asset[] = () => [],
 ): Promise<ThumbsIndex | undefined> => {
-  if (!isPhoto(asset) || !info.width || !info.height) return undefined
-  if (made(d.paths, asset.id, PHOTO_SIDES[0]) || making.has(asset.id)) return undefined
-  const layout = { ...thumbsLayout(1, info.width, info.height), count: 1, columns: 1, rows: 1 }
-  const file = (v: 'poster' | 'thumbs' | 'thumbsIndex') => assetFile(d.paths, asset, v)
-  const work = make(d, asset, {
-    look,
-    sizes: [
-      { ...fitEven(info.width, info.height, POSTER_LONG_SIDE), quality: 3, file: file('poster') },
-      {
-        width: layout.tileWidth,
-        height: layout.tileHeight,
-        quality: 5,
-        file: file('thumbs'),
-      },
-    ],
-  }).finally(() => making.delete(asset.id))
-  making.set(asset.id, work)
-  try {
-    await work
-  } catch {
-    return undefined
+  const before = ahead.get(asset.id)
+  if (before) {
+    ahead.delete(asset.id)
+    return before
   }
-  await writeFile(file('thumbsIndex'), JSON.stringify(layout))
-  return layout
+  // Taken before anything is waited for: two of them never make the same photo.
+  const all = [asset, ...next().filter((a) => !ahead.has(a.id))].slice(0, PER_START)
+  const together = Promise.all(all.map((a) => everything(d, a).catch(() => undefined))).then(
+    async (found) => {
+      const orders = found.flatMap((x) => x ?? [])
+      if (!orders.length) return new Map<string, ThumbsIndex>()
+      const work = make(
+        d,
+        orders.map((x) => x.order),
+      )
+      // One that cannot be read takes none of the others along.
+      const each = orders.map(async (x) => {
+        const alone = orders.length > 1 ? work.catch(() => make(d, [x.order])) : work
+        making.set(x.id, alone)
+        try {
+          await alone
+          return [[x.id, await x.done()] as const]
+        } catch {
+          return []
+        } finally {
+          making.delete(x.id)
+        }
+      })
+      return new Map((await Promise.all(each)).flat())
+    },
+  )
+  for (const a of all.slice(1))
+    ahead.set(
+      a.id,
+      together.then((m) => m.get(a.id)),
+    )
+  return (await together).get(asset.id)
 }
 
 /**
@@ -240,7 +320,9 @@ export const photoFile = async (
   if (!made(d.paths, asset.id, PHOTO_SIDES[0])) {
     let work = making.get(asset.id)
     if (!work) {
-      work = make(d, asset).finally(() => making.delete(asset.id))
+      work = orderOf(d, asset)
+        .then((o) => make(d, [o]))
+        .finally(() => making.delete(asset.id))
       making.set(asset.id, work)
     }
     await work.catch(() => undefined)

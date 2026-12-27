@@ -31,11 +31,11 @@ const still = (
       }
     : undefined
 
-/** How often the colours are kept, by the sampling of the three planes. */
+/** How much larger the light is kept than the two colours, across and down. */
 const JPEG_COLOURS: Record<string, string> = {
-  '22 11 11': 'yuvj420p',
-  '21 11 11': 'yuvj422p',
-  '11 11 11': 'yuvj444p',
+  '2 2': 'yuvj420p',
+  '2 1': 'yuvj422p',
+  '1 1': 'yuvj444p',
 }
 
 const jpeg = (b: Buffer): MediaInfo | undefined => {
@@ -56,8 +56,11 @@ const jpeg = (b: Buffer): MediaInfo | undefined => {
     // Baseline and progressive, as cameras and phones write them, in 8 bits.
     if (mark >= 0xc0 && mark <= 0xc2) {
       if (size || at + 2 + n > b.length || n !== 17 || b[at + 4] !== 8) return undefined
-      const planes = [11, 14, 17].map((o) => b[at + o]!.toString(16)).join(' ')
-      const pixFmt = JPEG_COLOURS[planes]
+      const [light, blue, red] = [11, 14, 17].map((o) => b[at + o]!) as [number, number, number]
+      const pixFmt =
+        blue === red
+          ? JPEG_COLOURS[`${(light >> 4) / (blue >> 4)} ${(light & 15) / (blue & 15)}`]
+          : undefined
       if (!pixFmt) return undefined
       size = { w: b.readUInt16BE(at + 7), h: b.readUInt16BE(at + 5), pixFmt }
     } else if (mark >= 0xc3 && mark <= 0xcf && mark !== 0xc4 && mark !== 0xcc) return undefined
