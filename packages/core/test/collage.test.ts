@@ -316,16 +316,21 @@ const whole = (
     seconds = 10,
     cut = () => true,
     high,
+    rise,
   }: {
     n?: number
     take?: number
     seconds?: number
     cut?: (i: number) => boolean
     high?: (photo: Asset) => number
+    /** Where the song opens up, in the time of the song. */
+    rise?: number
   } = {},
 ) => {
   const images = Array.from({ length: n }, (_, i) => photo(i, over(i)))
-  const assets = Object.fromEntries([...images, ...paperOf(images, cut, high)].map((a) => [a.id, a]))
+  const assets = Object.fromEntries(
+    [...images, ...paperOf(images, cut, high)].map((a) => [a.id, a]),
+  )
   const moments = images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC }))
   const parts = reelOfParts(moments, assets)!
   const concept = makeConcepts(parts.reel, {
@@ -335,10 +340,26 @@ const whole = (
     paper: { torn: n, cut: images.filter((_, i) => cut(i)).length },
   }).find((c) => c.id === 'collage')!
   const beats = Array.from({ length: 200 }, (_, i) => i * 0.5 * SEC)
+  const song = asset({
+    id: 'song',
+    kind: 'audio',
+    hasAudio: true,
+    duration: 100 * SEC,
+    beats,
+    music: {
+      source: 'generated',
+      trackId: 'generated:1',
+      title: 'Song',
+      artist: '',
+      licence: { code: 'generated', name: 'Made here', attributionRequired: false },
+      section: { start: 20 * SEC, end: 60 * SEC, ...(rise === undefined ? {} : { rise }) },
+    },
+  })
+  assets[song.id] = song
   const plan = applyConcept(
     {
       moments: parts.moments,
-      music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
+      music: { asset: song, beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
       creative: { style: 'aesthetic', seed: 1 + take, target: seconds * SEC, ending: false },
     },
     concept,
@@ -391,6 +412,32 @@ describe('A longer one builds up to something', () => {
     expect(Math.min(...long)).toBeGreaterThan(0.24 * SEC)
   })
 
+  it.each([4.5, 5, 6])('has its page of many where the song opens up, at %d s', (at) => {
+    const { shots, concept } = whole(() => ({}), { n: 21, rise: (20 + at) * SEC })
+    const many = concept.shots.findIndex((s) => s.part === 'peak') + 1
+    expect(Math.abs(shots[many]!.start - at * SEC)).toBeLessThan(34_000)
+  })
+
+  it('has two prints on a third of its pages at most, and never three times running', () => {
+    for (const take of [0, 1, 2, 3]) {
+      // Nobody to cut out.
+      const { p, assets, shots } = whole(() => ({}), {
+        n: 12,
+        seconds: 15,
+        take,
+        cut: () => false,
+      })
+      const two = shots.map((e) => {
+        const on = layers(p)
+          .filter((c) => c.start < e.end - 1000 && c.start + c.duration > e.start + 1000)
+          .flatMap((c) => assets[c.assetId]?.paper?.as ?? [])
+        return on.includes('sheet') && on.filter((x) => x === 'torn').length === 2
+      })
+      expect(two.filter(Boolean).length).toBeLessThan(5)
+      expect(two.some((x, i) => x && two[i + 1] && two[i + 2])).toBe(false)
+    }
+  })
+
   it('changes its paper, but not from page to page in turns', () => {
     const { p, assets } = whole(() => ({}), { n: 24, seconds: 20 })
     const sheets = layers(p)
@@ -436,7 +483,23 @@ describe('A longer one builds up to something', () => {
     expect(seen).toBeGreaterThan(5)
   })
 
-  it('ends on a photo that has all of the canvas', () => {
+  it('ends on a wall of them, on the beat, and then stops to look', () => {
+    const { start, end } = shots.at(-1)!
+    const on = over(shots.length - 1).filter((c) => assets[c.assetId]?.paper?.of)
+    const at = on.map((c) => c.start - start).toSorted((a, b) => a - b)
+    expect(on.length).toBeGreaterThan(8)
+    // Never a frame round nothing, and never all at once.
+    expect(at[2]).toBeLessThan(50_000)
+    expect(new Set(at).size).toBeGreaterThan(3)
+    expect(end - start - at.at(-1)!).toBeGreaterThan(0.6 * SEC)
+    // The one of the shot is laid down last, on top of the others.
+    const front = on.toSorted((a, b) => b.start - a.start)[0]!
+    expect(assets[front.assetId]!.paper!.of).toBe((shots.at(-1)!.clip as MediaClip).assetId)
+    expect(Math.max(...layers(p).map((c) => c.start + c.duration))).toBe(end)
+  })
+
+  it('with a few ends on one that has all of the canvas', () => {
+    const { p, shots } = whole(() => ({}), { n: 10 })
     const { start, end } = shots.at(-1)!
     const last = Math.max(...layers(p).map((c) => c.start + c.duration))
     expect(end - last).toBeGreaterThan(0.45 * SEC)
@@ -629,10 +692,10 @@ describe('What it shows first and last', () => {
         subject: { ...own.subject!, ...box, source: 'face', fy: i % 2 ? 0.65 : 0.25 },
       }
     })
-    // Those of the crowd are there as a whole.
+    // Those of the crowd and of the wall are there as a whole.
     const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
     const guests = shots.flatMap((e) =>
-      e === crowd
+      e === crowd || e === shots.at(-1)
         ? []
         : layers(p)
             .filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)

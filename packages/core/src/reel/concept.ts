@@ -5,7 +5,7 @@
  * `assembleAutoEdit` carries out. Another idea of the same pictures is another edit: its own
  * order, rhythm, movement and cuts.
  */
-import { enoughPrints } from './paper.ts'
+import { enoughPrints, WALL } from './paper.ts'
 import type { MusicMood } from '../music.ts'
 import type { AutoEditMoment, AutoEditPlan, ShotDirection } from '../ops/autoedit.ts'
 import type { EditStyleId } from '../ops/editstyle.ts'
@@ -1237,8 +1237,22 @@ export function applyConcept(
       direction,
     }
   })
-  const { montage: _montage, wrapOpening: _wrap, revealAt: _reveal, ...rest } = creative
+  const {
+    montage: _montage,
+    wrapOpening: _wrap,
+    revealAt: _reveal,
+    riseAt: _rise,
+    ...rest
+  } = creative
   const peak = concept.shots.findIndex((s) => s.part === 'peak')
+  const slots = concept.shots.map((s) => each * s.weight)
+  // So many by hand end on a wall of them that needs its time, where the others have enough.
+  if (concept.id === 'collage' && slots.length >= WALL) {
+    const quick = each < 0.55 * SEC ? 0.27 * SEC : 0.5 * SEC
+    const end = clamp(target - 3 * SEC - quick * (slots.length - 4), 1.2 * SEC, 2.4 * SEC)
+    const rest = slots.slice(0, -1).reduce((a, b) => a + b, 0)
+    slots[slots.length - 1] = (end * rest) / (target - end)
+  }
   return {
     ...plan,
     moments,
@@ -1254,7 +1268,7 @@ export function applyConcept(
       },
       template: {
         slots: concept.shots.map((s, i, all) => ({
-          duration: Math.round(each * s.weight),
+          duration: Math.round(slots[i]!),
           // It opens, stops and ends for longer than the others are up, on beats or between them.
           ...(concept.id === 'collage' && (s.weight > 1.5 || i === all.length - 1)
             ? { firm: true }
@@ -1262,6 +1276,8 @@ export function applyConcept(
         })),
       },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
+      // The page of many after the one that is held: where a song opens up, if it says so.
+      ...(peak >= 2 && concept.id === 'collage' ? { riseAt: peak + 1 } : {}),
     },
   }
 }

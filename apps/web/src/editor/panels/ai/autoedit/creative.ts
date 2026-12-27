@@ -492,10 +492,7 @@ type Moment = AutoEditPlan['moments'][number]
 /** The opening has to be on screen this long for a title. */
 const TITLE_LEAST = 900_000
 
-/**
- * The plan with a small title about these pictures, where there is one to give. Ideas that tell
- * something in order get one about the order, the others one about the whole.
- */
+/** The plan with a small title about these pictures, where there is one to give. */
 const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): AutoEditPlan => {
   const opening = given.creative?.template?.slots[0]?.duration ?? 0
   if (!c.titles) return given
@@ -513,7 +510,6 @@ const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): Auto
     titleOf(
       c.reel!,
       x.shots.map((s) => s.assetId),
-      x.id === 'chapters' ? 'order' : 'whole',
     )
   const own = c.english ? saying(concept) : undefined
   // Another idea does not come with the same words.
