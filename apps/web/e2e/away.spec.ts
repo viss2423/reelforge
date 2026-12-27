@@ -36,7 +36,7 @@ test('fifteen photos and a song, and the app closed: the reel is there', async (
   await page.getByTestId('autoedit-start').click()
   const working = page.getByTestId('preview-working')
   await expect(working).toContainText('Keep the app open')
-  await expect(working).toContainText(/\d+ of 16 sent/)
+  await expect(working).toContainText(/Sending \d+ of 16/)
   await expect(page.getByTestId('play-toggle').first()).toBeDisabled()
   await shot(page, 'sending')
   await expect(working).toContainText('You can close the app', { timeout: 60_000 })
