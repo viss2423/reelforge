@@ -70,6 +70,9 @@ export interface PaperPieces {
   cut?: Asset
 }
 
+/** A handmade reel of so many photos ends on a wall of them. */
+export const WALL = 12
+
 /** One or two without a print are shown whole between the others; more would stand out. */
 export const enoughPrints = (prints: number, photos: number): boolean =>
   prints >= 3 && prints >= photos * 0.8

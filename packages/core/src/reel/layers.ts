@@ -186,6 +186,7 @@ export const RUNS = {
   print: 'Print',
   sheet: 'Sheet',
   paper: 'Paper',
+  zoom: 'Zoom',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
@@ -242,7 +243,10 @@ export function holdLayers(was: Project): (p: Project) => void {
         }
         if (e.from === was.from && e.to === was.to && e.seen === was.seen) continue
         const to = h.over ? e.to : e.seen
-        const at = h.by === 'end' ? to - h.duration : e.from + h.start - was.from
+        // One that came in later and has no room for its time any more comes in sooner.
+        const late = (h.start - was.from) * Math.min(1, (to - e.from) / (was.seen - was.from))
+        const at =
+          h.by === 'end' ? Math.max(to - h.duration, e.from + late) : e.from + h.start - was.from
         // Edges inside a shot are on whole frames, as in holdToCuts; one that begins with its shot
         // begins with it to the microsecond, or it would lie over the end of the page before.
         const first = h.by !== 'end' && near(h.start, was.from)
