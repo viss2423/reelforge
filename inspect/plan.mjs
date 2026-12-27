@@ -130,7 +130,33 @@ const torn = {
     c('torn-closer', 8, 10, ['hike', 'pets'], { words: 'details' }),
   ],
 }
+/** One, two and three photos, as large as a phone takes them and small. */
+const [DOG, MAN, LAND] = [
+  ['big-corgi', 'big-dog', 'big-bulldog'],
+  ['big-pipe', 'big-scarf', 'big-man'],
+  ['big-lake', 'big-valley', 'big-bay'],
+]
+const few = []
+for (const t of [5, 10, 15]) {
+  for (const [name, set] of Object.entries({ dog: DOG, man: MAN, land: LAND }))
+    few.push(c(`f1-${name}-${t}`, 1, t, [], { ids: [set[(t / 5) % 3]] }))
+  few.push(
+    c(`f2-dog-${t}`, 2, t, [], { ids: [DOG[t === 10 ? 2 : 0], DOG[1]] }),
+    c(`f2-both-${t}`, 2, t, [], { ids: [MAN[t === 5 ? 1 : 0], LAND[(t / 5) % 3]] }),
+    c(`f3-land-${t}`, 3, t, [], { ids: LAND }),
+    c(`f3-all-${t}`, 3, t, [], { ids: [DOG[(t / 5) % 3], MAN[(t / 5) % 3], LAND[0]] }),
+  )
+}
+few.push(
+  c('m1-dog', 1, 10, [], { ids: ['big-dog'], times: 5, more: true }),
+  c('m2-both', 2, 10, [], { ids: ['big-man', 'big-lake'], times: 5, more: true }),
+  c('m3-all', 3, 10, [], { ids: ['big-corgi', 'big-scarf', 'big-bay'], times: 5, more: true }),
+  c('s1-pets', 1, 10, ['pets']),
+  c('s2-beach', 2, 10, ['beach'], { people: true }),
+  c('s3-food', 3, 10, ['food']),
+)
 const ROUNDS = {
+  few: [{ id: 'few', ref: 'work/few-views', shards: 4, cases: few }],
   try: [
     {
       id: 'try',

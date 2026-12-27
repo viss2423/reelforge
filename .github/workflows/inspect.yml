@@ -7,7 +7,7 @@ concurrency:
   group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
 env:
-  ROUND: ${{ github.ref_name == 'work/inspector-try' && 'try' || 'repairs' }}
+  ROUND: ${{ github.ref_name == 'work/inspector-try' && 'try' || 'few' }}
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:
@@ -81,6 +81,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with: { path: ~/inspect-videos, key: inspect-videos-v1, fail-on-cache-miss: true }
       - run: ln -s ~/inspect-videos ~/inspect/videos
+      - if: matrix.job.plan == 'few'
+        run: node tool/inspect/big.mjs ~/inspect/photos
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - run: (cd tool/inspect && node plan.mjs)

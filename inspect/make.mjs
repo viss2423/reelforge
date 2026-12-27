@@ -66,6 +66,7 @@ export const pairing = pair
 
 /** The photos of a case: `sets` in turn, only those with the wanted shape and people. */
 const pick = (c) => {
+  if (c.ids) return c.ids.map((id) => ({ id }))
   const pools = c.sets.map((s) =>
     POOL[s].filter(
       (p) =>
