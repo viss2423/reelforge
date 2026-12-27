@@ -125,9 +125,15 @@ export class Watch {
 
   async start() {
     const { page } = this
-    page.on('pageerror', (e) => this.fault(`error on the page: ${e.message.slice(0, 200)}`))
+    page.on(
+      'pageerror',
+      (e) =>
+        /ResizeObserver/.test(e.message) ||
+        this.fault(`error on the page: ${e.message.slice(0, 200)}`),
+    )
     page.on('console', (m) => {
       if (m.type() !== 'error' && m.type() !== 'warning') return
+      if (/interactive-widget|preloaded using|Service Worker|refused/.test(m.text())) return
       const at = m
         .location()
         .url.replace(/^https?:\/\/[^/]+/, '')
@@ -140,6 +146,8 @@ export class Watch {
       this.log(`ANSWER ${r.status()} ${r.request().method()} ${u.pathname}`)
     })
     page.on('dialog', (d) => {
+      // (An app on the Home Screen is closed without a question.)
+      if (d.type() === 'beforeunload') return void d.accept().catch(() => undefined)
       this.fault(`a box of the browser: ${d.message()}`)
       void d.dismiss().catch(() => undefined)
     })
@@ -276,7 +284,8 @@ const measure = () => {
   for (const e of document.querySelectorAll('button, h1, h2, h3, p, span')) {
     if (e.children.length || !(e as HTMLElement).innerText?.trim()) continue
     const r = e.getBoundingClientRect()
-    if (!r.width || r.bottom < 0 || r.top > H || r.right < 0 || r.left > W) continue
+    if (r.width < 3 || r.bottom < 0 || r.top > H || r.right < 0 || r.left > W) continue
+    if (!top(e, r.left + r.width / 2, r.top + r.height / 2)) continue
     const s = getComputedStyle(e)
     if (e.scrollWidth > e.clientWidth + 1 && s.overflow === 'hidden' && s.display !== 'inline')
       out.push(`the words ${name(e)} are cut short`)

@@ -1,4 +1,5 @@
 /** From the first tap to the video in the share sheet, and the same with bad luck. */
+import { readFileSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
 import { BASE, clip, Line, pair, stock, Watch } from './kit.ts'
 
@@ -22,6 +23,8 @@ const idOf = (page: Page) => /\/p\/([^/?#]+)/.exec(page.url())?.[1]
 const api = async (page: Page, path: string) =>
   (await page.request.get(`${BASE}/api${path}`)).json()
 const reel = async (page: Page) => (await api(page, `/projects/${idOf(page)}`)) as any
+const made = async (page: Page) =>
+  (await api(page, `/projects/${idOf(page)}/make`).catch(() => ({}))) as any
 const facts = async (page: Page) => {
   const p = await reel(page)
   const main = p.tracks.find((t: any) => t.kind === 'main')?.clips ?? []
@@ -167,6 +170,7 @@ test('journey 1b: the app is closed while photos are sent, and opened after 3 mi
   await closeApp(page, w, 180_000)
   line.bits = 1e9
   await page.waitForTimeout(3000)
+  w.log(`made meanwhile: ${await facts(page)}, ${JSON.stringify((await made(page)).clips)}`)
   await w.shot('back')
   await w.layout('back in the reel')
   await w.step('pick the missing ones again', async () => {
@@ -178,6 +182,78 @@ test('journey 1b: the app is closed while photos are sent, and opened after 3 mi
   await watchIt(page, w)
   await save(page, w)
   await share(page, w)
+})
+
+/** A photo the closed app gets through all by itself. */
+const trickle = async (page: Page, w: Watch, slot: number, file: string) => {
+  const bytes = readFileSync(file)
+  const at = `${BASE}/api/uploads`
+  const headers = {
+    authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('rf.token'))}`,
+  }
+  const res = await page.request.post(at, {
+    headers,
+    data: {
+      name: file.split(/[\\/]/).at(-1),
+      size: bytes.length,
+      mime: 'image/jpeg',
+      reel: { projectId: idOf(page), slot },
+    },
+  })
+  const { uploadId, chunkSize } = (await res.json()) as { uploadId: string; chunkSize: number }
+  for (let i = 0; i * chunkSize < bytes.length; i++)
+    await page.request.put(`${at}/${uploadId}/chunks/${i}`, {
+      headers: { ...headers, 'content-type': 'application/octet-stream' },
+      data: bytes.subarray(i * chunkSize, (i + 1) * chunkSize),
+    })
+  w.log(`the photo for place ${slot} has arrived`)
+}
+
+test('journey 1e: two photos arrive one by one, long after the others', async ({ page, w }) => {
+  const files = stock(14)
+  const held = [files[5]!, files[9]!].map((f) => f.split(/[\\/]/).at(-1)!)
+  const hold = /\/api\/uploads$/
+  await page.route(hold, async (route) => {
+    const { name } = route.request().postDataJSON() as { name: string }
+    if (!held.includes(name)) await route.continue()
+  })
+  await begin(page, w, files)
+  await page.waitForTimeout(12_000)
+  await closeApp(page, w, 100_000)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await page.waitForTimeout(3000)
+  w.log(`made meanwhile: ${await facts(page)}, ${JSON.stringify((await made(page)).clips)}`)
+  await w.shot('back')
+  await w.layout('made without two')
+  await w.step('a photo arrives while the reel is played', async () => {
+    await play(page).click()
+    await trickle(page, w, 5, files[5]!)
+    for (const n of [1, 2, 3]) {
+      await page.waitForTimeout(1500)
+      await w.shot(`adding-${n}`)
+      w.log(`the reel meanwhile: ${await facts(page)}`)
+    }
+  })
+  await untilReady(page, w)
+  w.log(`with 13: ${await facts(page)}`)
+  await w.shot('with-13')
+  await w.step('a photo arrives while the reel is saved', async () => {
+    await page.getByTestId('export-open').click()
+    await page.getByTestId('export-start').click()
+    await page.waitForTimeout(3000)
+    await trickle(page, w, 9, files[9]!)
+    await page.waitForTimeout(3000)
+    await w.shot('saving-and-adding')
+    await expect(page.getByTestId('export-done')).toBeVisible({ timeout: 900_000 })
+    await page.waitForTimeout(1000)
+    await w.shot('saved')
+  })
+  await share(page, w)
+  await untilReady(page, w)
+  w.log(`with 14: ${await facts(page)}`)
+  await page.goto(page.url())
+  await page.waitForTimeout(3000)
+  await w.shot('with-14')
 })
 
 test('journey 1c: no connection for 30 seconds while photos are sent', async ({
@@ -296,7 +372,8 @@ test('journey 3: save, leave, come back, change, save again', async ({ page, w }
     await page.getByTestId('export-open').click()
     await page.getByTestId('export-start').click()
     await page.waitForTimeout(1500)
-    await page.getByRole('button', { name: 'Close' }).first().click()
+    await page.mouse.click(220, 90)
+    await expect(page.getByRole('dialog')).toBeHidden()
     await page.waitForTimeout(1200)
     await w.shot('sheet-closed')
   })
@@ -450,6 +527,9 @@ const sweep = async (page: Page, w: Watch, where: string, open: () => Promise<un
           e.closest('[aria-hidden=true], [inert]')
         )
           continue
+        // Behind a sheet: not for a finger.
+        const sheet = [...document.querySelectorAll('[role=dialog]')].at(-1)
+        if (sheet && !sheet.contains(e)) continue
         const name = (
           e.getAttribute('aria-label') ||
           e.innerText ||
