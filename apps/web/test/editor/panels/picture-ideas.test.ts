@@ -2,6 +2,7 @@
 import {
   createProject,
   FILM_VERSION,
+  ideasOf,
   insertMediaClip,
   mainTrack,
   mainTrackLayout,
@@ -69,8 +70,6 @@ let store: EditorStoreApi
 let tasks: AiTasks
 const open = (assets: Asset[]) => {
   autoEditSessions.setState({ session: null })
-  // The ideas of the last reels step back: each test is somebody's first reel.
-  localStorage.removeItem('rf.recentIdeas')
   suggest.mockClear()
   const p = createProject({ name: 'Hike' })
   for (const a of assets)
@@ -352,7 +351,7 @@ it('has a new idea each time the chat is asked for more creativity', async () =>
     const text = store.getState().history.undoLabel
     expect(text).toMatch(/^Chat: /)
     seen.push(order().join())
-    names.add(localStorage.getItem('rf.recentIdeas')!)
+    names.add(ideasOf(store.getState().project!)[0]!)
     expect(order().toSorted()).toEqual(every.map((a) => a.id))
     // The length they chose stays.
     expect(layout().at(-1)!.end).toBe(sec(10))

@@ -15,10 +15,8 @@ export {
 } from './editor/panels/ai/autoedit/flow.ts'
 export { layOutReel, type ProReelOptions } from './editor/panels/ai/autoedit/song.ts'
 export {
-  IDEAS_KEY,
   musicOver,
   RECENT_KEY,
-  rememberIdea,
   rememberIn,
   trendsOver,
   type Memory,
@@ -28,6 +26,5 @@ export {
 export { worthCutting } from './editor/panels/ai/autoedit/worthCutting.ts'
 export { isEdited } from './editor/panels/ai/autoedit/flow.ts'
 export { describeFrame, type Footage } from './editor/panels/ai/autoedit/visual.ts'
-export { activeConcept } from './editor/panels/ai/autoedit/creative.ts'
 export type { FlowContext } from './editor/panels/ai/flows.ts'
 export type { JobDeps, JobInput } from './editor/panels/ai/jobs.ts'

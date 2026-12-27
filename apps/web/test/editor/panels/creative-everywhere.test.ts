@@ -73,7 +73,6 @@ const song = (bpm: number): AutoEditDeps['music'] => {
 
 beforeEach(() => {
   autoEditSessions.setState({ session: null })
-  localStorage.removeItem('rf.recentIdeas')
 })
 
 describe('Edit my reel', () => {
