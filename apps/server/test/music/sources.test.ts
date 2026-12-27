@@ -1,5 +1,5 @@
 /** Source adapters against recorded API responses (no network). */
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -152,6 +152,7 @@ describe('AudiusSource', () => {
       { title: 'sicko mode (dj remix)' },
       { title: 'star shopping cover' },
       { title: 'Vocal Sample 37' },
+      { title: 'Dance (Some Film)-(FreeSongs.in)' },
       { tags: 'bootleg' },
     ])
       expect(mapAudius(song(over))).toBeUndefined()
@@ -255,7 +256,7 @@ describe('AudiusSource', () => {
           const data = u.includes('/users/flood/')
             ? flood
             : u.includes('/tracks?id=')
-              ? [flood.at(-1), ...many.map((m) => m.songs[0])].filter((r) =>
+              ? [...flood, ...many.flatMap((m) => m.songs)].filter((r) =>
                   u.includes(`id=${(r as { id: string }).id}&`),
                 )
               : []
@@ -283,6 +284,26 @@ describe('AudiusSource', () => {
       expect(await artists(later)).toEqual(['once'])
       const found = await later.deeper({ terms: 'sitar', tags: [], limit: 10 })
       expect(new Set(found.map((t) => t.artist))).toEqual(new Set(['once']))
+      // An older list with a song of theirs is still being read again.
+      const seed = path.join(path.dirname(file), 'old.json')
+      const stale = {
+        at: Date.now(),
+        tracks: [mapAudius(all.flood.at(-1)), mapAudius(all.once[5])],
+      }
+      writeFileSync(seed, JSON.stringify(stale))
+      writeFileSync(
+        `${path.join(path.dirname(file), 'new.json')}.uploaders`,
+        readFileSync(`${file}.uploaders`),
+      )
+      const waiting = new AudiusSource({
+        file: path.join(path.dirname(file), 'new.json'),
+        seed,
+        gate: new RateGate(0),
+        fetch: () => new Promise(() => undefined),
+      })
+      const now = await waiting.search({ terms: '', tags: ['chill'], limit: 10 })
+      expect(now.map((t) => t.artist)).toEqual(['once'])
+      expect((await waiting.all()).map((t) => t.artist)).toEqual(['once'])
       const left = await later.leftOut()
       expect(left(mapAudius(all.flood.at(-1))!)).toBe(true)
       expect(left(mapAudius(all.once.at(-1))!)).toBe(false)

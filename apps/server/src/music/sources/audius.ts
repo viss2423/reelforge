@@ -13,7 +13,7 @@ import { creditLine, licenceFromCode } from '../licence.ts'
 import { type FetchLike, getJson, RateGate } from '../net.ts'
 import type { SourceQuery, SourceTrack } from '../types.ts'
 import { CatalogueSource, moodTags, type CatalogueOptions } from './catalogue.ts'
-import { creditsAnother, GENERATOR_LABEL, stylesIn, unfit } from './screen.ts'
+import { COPIED, creditsAnother, GENERATOR_LABEL, stylesIn, unfit } from './screen.ts'
 
 const API = 'https://api.audius.co/v1'
 const APP = 'app_name=ReelForge'
@@ -327,6 +327,12 @@ export class AudiusSource extends CatalogueSource {
     await rename(tmp, this.#judgedFile)
   }
 
+  /** The list may be from before an uploader was looked through. */
+  protected override async takes(): Promise<(t: SourceTrack) => boolean> {
+    const left = await this.leftOut()
+    return (t) => !left(t)
+  }
+
   /** Also for songs fetched before their uploader was looked through. */
   async leftOut(): Promise<(t: Pick<SourceTrack, 'artist'>) => boolean> {
     const names = namesOut(await this.#uploaders())
@@ -514,7 +520,7 @@ const carriesLabels = (songs: readonly Upload[]): boolean => {
 /** Somebody else made the song, and it is given away as free. */
 const passesOff = (t: Upload): boolean =>
   (t.license === 'Attribution CC BY' || /CC0/i.test(t.license ?? '')) &&
-  creditsAnother(t.title, t.user?.name ?? '')
+  (creditsAnother(t.title, t.user?.name ?? '') || COPIED.test(t.title))
 
 /** The network's own mark, or the uploader's profile: enough by itself. */
 const declared = (t: Upload): boolean =>
