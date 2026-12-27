@@ -24,7 +24,6 @@ import {
   type AssContext,
   type CompileContext,
   type ExportSettings,
-  type LoudnessMeasurement,
   type LoudnessPass,
   type Project,
 } from '@reelforge/core'
@@ -170,8 +169,10 @@ async function encodePieces(
     work: string
     from: number
     left: TellLeft
-    /** Milliseconds the sound will take in the end. */
-    sound: number
+    /** What is measured of the sound meanwhile, for adding it in the end. */
+    loudness: Promise<Partial<CompileContext>>
+    /** Milliseconds adding it will take. */
+    sound: () => number
   },
 ): Promise<number> {
   const stop = new AbortController()
@@ -187,7 +188,7 @@ async function encodePieces(
     ctx.progress(
       o.from + (0.95 - o.from) * part,
       'Encoding',
-      o.left(part, rest === undefined ? undefined : rest + o.sound),
+      o.left(part, rest === undefined ? undefined : rest + o.sound()),
     )
   }
   const file = (i: number): string => path.join(o.work, `piece-${i}.mp4`)
@@ -223,7 +224,8 @@ async function encodePieces(
   }
   const workers = Array.from({ length: Math.min(AT_ONCE, o.pieces.length) }, worker)
   try {
-    await Promise.all(workers)
+    // (A sound that cannot be measured ends the pictures too.)
+    await Promise.all([...workers, o.loudness])
   } catch (err) {
     stop.abort()
     await Promise.allSettled(workers)
@@ -232,14 +234,14 @@ async function encodePieces(
   const list = path.join(o.work, 'pieces.txt')
   // (Its own folder: file names need no escaping.)
   await writeFile(list, o.pieces.map((_, i) => `file 'piece-${i}.mp4'`).join('\n'))
-  const plan = compileRender(project, context, { sound: list })
+  const plan = compileRender(project, { ...context, ...(await o.loudness) }, { sound: list })
   await writeFile(plan.filterGraphPath, plan.filterGraph)
   await runFfmpeg({
     bin: ctx.tools.ffmpeg,
     args: ['-progress', 'pipe:1', '-nostats', ...plan.args],
     signal: ctx.signal,
     onProgress: passProgress(ctx, plan.duration, 0.95, 0.98, 'Adding the sound', (_, rest) =>
-      o.left(1, rest ?? o.sound),
+      o.left(1, rest ?? o.sound()),
     ),
   })
   return plan.duration
@@ -262,6 +264,9 @@ export async function renderProject(
   const { project, settings } = req
   const work = path.join(ctx.paths.tmp, `render-${ctx.job.id}`)
   const partial = `${req.output}.part`
+  /** What is measured of the sound, and its end when the pictures failed. */
+  const stopSound = new AbortController()
+  let sound: Promise<Partial<CompileContext>> = Promise.resolve({})
   const size = req.size ?? exportSize(settings.resolution)
   const fps = settings.fps ?? project.settings.fps
   const { start = 0, end = Infinity } = settings.range ?? {}
@@ -352,61 +357,65 @@ export async function renderProject(
     }
 
     let encodeFrom = 0
+    const soundFrom = performance.now()
     /** How long it took to go through the sound once. */
-    let sounded = 0
-    let loudness: LoudnessMeasurement | undefined
-    let effective = settings
-    if (settings.normalizeLoudness && !req.preview) {
-      const measure = async (pass: LoudnessPass): Promise<string | undefined> => {
-        const analysis = compileLoudnessAnalysis(
-          project,
-          {
-            ...base,
-            encoder: { video: 'none', args: [] },
-            filterGraphPath: path.join(work, 'loudness.txt'),
-            output: '-',
-          },
-          pass,
-        )
-        if (!analysis) return undefined
-        encodeFrom = 0.1
-        await writeFile(analysis.filterGraphPath, analysis.filterGraph)
-        const from = performance.now()
-        const { stderr } = await runFfmpeg({
-          bin: ctx.tools.ffmpeg,
-          args: ['-progress', 'pipe:1', '-nostats', ...analysis.args],
-          signal: ctx.signal,
-          onProgress: passProgress(
-            ctx,
-            analysis.duration,
-            0,
-            encodeFrom,
-            'Analysing audio',
-            left && (() => left()),
-          ),
-        })
-        sounded = performance.now() - from
-        return stderr
-      }
+    let sounded: number | undefined
+    const measure = async (pass: LoudnessPass): Promise<string | undefined> => {
+      const analysis = compileLoudnessAnalysis(
+        project,
+        {
+          ...base,
+          encoder: { video: 'none', args: [] },
+          filterGraphPath: path.join(work, 'loudness.txt'),
+          output: '-',
+        },
+        pass,
+      )
+      if (!analysis) return undefined
+      if (!pieces) encodeFrom = 0.1
+      await writeFile(analysis.filterGraphPath, analysis.filterGraph)
+      const from = performance.now()
+      const { stderr } = await runFfmpeg({
+        bin: ctx.tools.ffmpeg,
+        args: ['-progress', 'pipe:1', '-nostats', ...analysis.args],
+        signal: AbortSignal.any([ctx.signal, stopSound.signal]),
+        // (Beside the pictures, those say how far it is.)
+        onProgress: pieces
+          ? undefined
+          : passProgress(
+              ctx,
+              analysis.duration,
+              0,
+              encodeFrom,
+              'Analysing audio',
+              left && (() => left()),
+            ),
+      })
+      sounded = performance.now() - from
+      return stderr
+    }
+    const measureSound = async (): Promise<Partial<CompileContext>> => {
+      if (!settings.normalizeLoudness || req.preview) return {}
       // Most mixes only need one constant gain, for which the quick measurement is enough.
       // The slow loudnorm pass runs when the export has to use its dynamic mode.
       const quick = await measure('quick')
-      if (quick !== undefined) {
-        loudness = parseEbur128(quick)
-        if (!loudness || !isLinearLoudness(loudness, settings.loudnessTarget))
-          loudness = parseLoudnorm((await measure('full')) ?? '')
-        // Unmeasurable (digital silence): normalising would only amplify noise.
-        if (!loudness) effective = { ...settings, normalizeLoudness: false }
-      }
+      if (quick === undefined) return {}
+      let loudness = parseEbur128(quick)
+      if (!loudness || !isLinearLoudness(loudness, settings.loudnessTarget))
+        loudness = parseLoudnorm((await measure('full')) ?? '')
+      // Unmeasurable (digital silence): normalising would only amplify noise.
+      return loudness ? { loudness } : { settings: { ...settings, normalizeLoudness: false } }
     }
+    sound = measureSound()
+    // Pictures rendered by themselves do not need to wait for it.
+    const measured = pieces ? {} : await sound
 
     let hwDecode = base.hwaccel !== undefined
     const encodeOnce = async (encoder: EncoderPick): Promise<number> => {
       const { hwaccel: _hw, hwaccelCodecs: _codecs, ...soft } = base
       const context: CompileContext = {
         ...(hwDecode ? base : soft),
-        settings: effective,
-        loudness,
+        ...measured,
         encoder,
         filterGraphPath: path.join(work, 'graph.txt'),
         output: partial,
@@ -417,7 +426,8 @@ export async function renderProject(
           work,
           from: encodeFrom,
           left,
-          sound: sounded,
+          loudness: sound,
+          sound: () => sounded ?? performance.now() - soundFrom,
         })
       const plan = compileRender(project, context)
       await writeFile(plan.filterGraphPath, plan.filterGraph)
@@ -491,6 +501,8 @@ export async function renderProject(
     }
     throw err
   } finally {
+    stopSound.abort()
+    await sound.catch(() => undefined)
     await rm(work, { recursive: true, force: true }).catch(() => undefined)
   }
 }
