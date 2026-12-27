@@ -1,6 +1,6 @@
 // The reels to make. `node plan.mjs` writes one file of cases per app version and prints the jobs.
 import fs from 'node:fs'
-const NOW = process.env.NOW_REF || 'main'
+const NOW = process.env.NOW_REF || 'work/keep-colour'
 const S = ['beach', 'food', 'pets', 'wedding', 'hike', 'night']
 const c = (name, n, target, sets, more = {}) => ({ name, n, target, sets, ...more })
 const coarse = [
@@ -103,9 +103,16 @@ wide.push(
   }),
   c('hd-21', 21, 10, ['night', 'food'], { resolution: '1080p', fps: 60 }),
 )
+/** Main before the grey effect went: the colour check has to find it. */
+const grey = [
+  c('one-5', 1, 5, ['pets']),
+  c('two-5', 2, 5, ['beach'], { people: true }),
+  c('three-10', 3, 10, ['food']),
+]
 const plans = JSON.parse(process.env.PLANS || 'null') ?? [
   { id: 'wide', ref: NOW, shards: 6, cases: wide },
   { id: 'known', ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2', shards: 1, cases: known },
+  { id: 'grey', ref: 'c355ee45926cfe08a46494cc8ecd03a60ae281fd', shards: 1, cases: grey },
 ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans)
