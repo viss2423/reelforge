@@ -48,13 +48,14 @@ const read = async (page: Page, from: number) => {
   let since = rows[0]![0]
   let stillAt = 0
   let pageAt = 0
+  let reelAt = 0
   let waits = 0
   let stops = 0
   let jumps = 0
   for (let i = 1; i < rows.length; i++) {
     const [t, at, w] = rows[i]!
     const [t0, at0, w0] = rows[i - 1]!
-    if (t - t0 > page_) [page_, pageAt] = [t - t0, t0 - from]
+    if (t - t0 > page_) [page_, pageAt, reelAt] = [t - t0, t0 - from, at0 / 1e6]
     if (at !== at0) {
       if (t - since > 150) stops++
       if (Math.abs(at - at0) > (t - t0) * 1000 + 300_000) jumps++
@@ -63,7 +64,7 @@ const read = async (page: Page, from: number) => {
     if (w0 || w) waits += t - t0
   }
   const f = (n: number) => (n / 1000).toFixed(2)
-  return `reel still at most ${f(still)} s (from ${f(stillAt)}), stops over 0.15 s: ${stops}, page still at most ${f(page_)} s (from ${f(pageAt)}), waited ${f(waits)} s, jumps ${jumps}, ${rows.length} frames in ${f(rows.at(-1)![0] - rows[0]![0])} s, quality ${rows.at(-1)![3]}, at the end ${(rows.at(-1)![1] / 1e6).toFixed(1)} s`
+  return `reel still at most ${f(still)} s (from ${f(stillAt)}), stops over 0.15 s: ${stops}, page still at most ${f(page_)} s (from ${f(pageAt)}, reel at ${reelAt.toFixed(2)}), waited ${f(waits)} s, jumps ${jumps}, ${rows.length} frames in ${f(rows.at(-1)![0] - rows[0]![0])} s, quality ${rows.at(-1)![3]}, at the end ${(rows.at(-1)![1] / 1e6).toFixed(1)} s`
 }
 
 /** Plays from the start, does `what` after 2.5 s, and looks for `ms` more. */
@@ -134,6 +135,13 @@ test('journey 6: the reel goes on playing', async ({ page, w }) => {
   const id = idOf(page)
   const versions = [await get(page, `/projects/${id}`)]
   const lateOnes = stock(20).slice(12)
+  const told = (versions[0].project ?? versions[0]).tracks
+    .flatMap((t: any) => t.clips.map((c: any) => [t.kind, c] as const))
+    .map(
+      ([k, c]: any) =>
+        `${k} ${c.type} ${(c.start / 1e6).toFixed(2)}+${(c.duration / 1e6).toFixed(2)}${c.transitionIn ? ` ${c.transitionIn.type}` : ''}${(c.effects ?? []).length ? ` [${c.effects.map((e: any) => e.type ?? e.ref ?? e.id).join()}]` : ''}`,
+    )
+  w.log(told.join(' | '))
 
   await while_(page, w, 'first time played', async () => undefined)
   for (let i = 0; i < TIMES; i++) await while_(page, w, 'only played', async () => undefined)

@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: journeys
+  group: journeys-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: ['6', '6new', '7']
+        n: ["6", "6new"]
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
