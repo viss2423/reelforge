@@ -787,9 +787,9 @@ const labels = (st: Stage, heads: (to: Us) => { box: Box; long: number }[]): voi
   if (!st.title) return
   st.takeTitle()
   const words = st.title.trim().split(/\s+/)
-  const n = st.asked
-    ? 1
-    : words.length <= 1 || st.title.length <= 14
+  // Half a date reads as another one.
+  const n =
+    st.asked || /\d/.test(st.title) || words.length <= 1 || st.title.length <= 14
       ? 1
       : words.length <= 4
         ? 2

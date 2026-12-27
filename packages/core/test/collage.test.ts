@@ -277,6 +277,10 @@ describe('A reel made by hand', () => {
     expect(layers(p).some((c) => assets[c.assetId]?.paper)).toBe(false)
   })
 
+  it('leaves a date in one piece', () => {
+    const strips = texts(make({ title: '28 October – 3 November' }).p)
+    expect(strips.map((c) => c.text)).toEqual(['28 October – 3 November'])
+  })
   it('sets its own title on strips and leaves one that was asked for whole', () => {
     const strips = texts(make({ title: 'mostly dogs, some cats' }).p)
     expect(strips.map((c) => c.text).join(' ')).toBe('mostly dogs, some cats')
