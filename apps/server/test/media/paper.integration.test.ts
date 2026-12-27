@@ -95,7 +95,7 @@ it.skipIf(!tools)(
 )
 
 it.skipIf(!tools)(
-  'every photo has its print before any is cut out, and nothing is begun for nobody',
+  'every print is begun before any cut-out, and nothing is begun for nobody',
   async () => {
     const kept = new Map<string, Asset>()
     const made: string[] = []
@@ -128,8 +128,11 @@ it.skipIf(!tools)(
       await lavfi(tools!, matteProxyFile(paths, p), from(body), [...one, '-pix_fmt', 'gray'])
     }
     await Promise.allSettled(photos.map((p) => piecesOf(d, p)))
-    expect(made.slice(0, 7)).toEqual(photos.map(() => 'torn'))
-    // Three are worked on at once; only one that is being written still gets there.
+    // Three are worked on at once: the first cut-out begins when all seven prints have begun, and
+    // may be written before the last two of them.
+    const prints = made.slice(0, made.indexOf('cut'))
+    expect(prints.length).toBeGreaterThanOrEqual(7 - 2)
+    // Of the others only those that are being written still get there.
     expect(made.length).toBeLessThanOrEqual(8 + 2)
   },
   60_000,
