@@ -236,3 +236,39 @@ it('stops on an upright one when there is any', () => {
     expect(a.height!).toBeGreaterThan(a.width!)
   }
 })
+
+const print = (i: number): string =>
+  btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === i ? 100 : 3))))
+
+it('holds another moment in the middle than it begins and ends with', () => {
+  const best = ['p3', 'p9', 'p15']
+  for (const take of [0, 1, 2, 3, 4]) {
+    // The best one is there three times, as copies are.
+    const { shots, held } = make(21, 10, 'upright', take, (a) => ({
+      ...a,
+      read: {
+        ...a.read!,
+        print: print(best.includes(a.id) ? 3 : Number(a.id.slice(1))),
+        ...(best.includes(a.id) ? { shot: 'close' as const, quality: 0.95 } : {}),
+      },
+    }))
+    const there = [0, held, shots.length - 1].filter((i) => best.includes(shots[i]!.clip.assetId))
+    expect(there.length).toBeLessThan(2)
+  }
+})
+
+it('puts a strong one between two weak ones', () => {
+  const pale = ['p2', 'p3', 'p4', 'p5', 'p6', 'p7']
+  for (const take of [0, 1, 2]) {
+    const { shots } = make(21, 10, 'upright', take, (a) => ({
+      ...a,
+      read: {
+        ...a.read!,
+        print: print(Number(a.id.slice(1))),
+        ...(pale.includes(a.id) ? { quality: 0.05, colour: 0.05, contrast: 0.1 } : {}),
+      },
+    }))
+    const at = shots.flatMap((e, i) => (pale.includes(e.clip.assetId) ? [i] : []))
+    for (const i of at) expect(at).not.toContain(i + 1)
+  }
+})

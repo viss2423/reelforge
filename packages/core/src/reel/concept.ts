@@ -758,6 +758,10 @@ const aptIn = (reel: ReelRead): ((p: ReelPicture) => number) => {
   }
 }
 
+/** Two takes of one moment, or as good as the same picture. */
+const alike = (a: ReelPicture | undefined, b: ReelPicture | undefined): boolean =>
+  !!a && !!b && a !== b && (a.group === b.group || (likeness(a.read, b.read) ?? 0) > 0.9)
+
 /**
  * By hand, where nothing is told in order: the first picture is the one to stop at, the last one the
  * best of the others and the held one the next. They only change places. A video stays where it is.
@@ -808,17 +812,41 @@ const strongEnds = (
   }
   if (!read.get(out[n - 1]!.assetId)?.moving) {
     const first = read.get(out[0]!.assetId)
-    /** It would end as it began. */
-    const same = (p: ReelPicture): boolean =>
-      !!first && first !== p && (likeness(first.read, p.read) ?? 0) > 0.9
-    const at = pick(1, n - 1, n - 1, (p) => (same(p) ? 0 : best(p) + tall(p)))
+    // Not one it would end on as it began.
+    const at = pick(1, n - 1, n - 1, (p) => (alike(first, p) ? 0 : best(p) + tall(p)))
     if (at !== n - 1) swap(at, n - 1)
   }
   // One that is held in the middle has to be worth it.
   const held = out.findIndex((s) => s.part === 'peak')
   if (held > 0 && !read.get(out[held]!.assetId)?.moving) {
-    const at = pick(1, n - 1, held, (p) => best(p) + tall(p))
+    const ends = [out[0]!, out[n - 1]!].map((s) => read.get(s.assetId))
+    const at = pick(1, n - 1, held, (p) => (ends.some((e) => alike(e, p)) ? 0 : best(p) + tall(p)))
     if (at !== held) swap(at, held)
+  }
+  return out
+}
+
+/** Two weak ones never follow each other where a stronger one can come between them. */
+const upAndDown = (shots: readonly ConceptShot[], reel: ReelRead, id: ConceptId): ConceptShot[] => {
+  const out = [...shots]
+  if (id !== 'zoom' || out.length < 8) return out
+  const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const worth = new Map(reel.pictures.map((p) => [p.assetId, stopping(p.read, p.presence)]))
+  const line = [...worth.values()].toSorted((a, b) => a - b)
+  const least = line[Math.floor(line.length * 0.3)]!
+  const weak = (i: number): boolean => !!out[i] && worth.get(out[i].assetId)! < least
+  const free = (i: number): boolean =>
+    i > 0 && i < out.length - 1 && out[i]!.part !== 'peak' && !read.get(out[i]!.assetId)?.moving
+  for (let i = 1; i < out.length; i++) {
+    if (!weak(i) || !weak(i - 1) || !free(i)) continue
+    const j = out
+      .map((_, k) => k)
+      .filter((k) => free(k) && !weak(k) && !weak(k - 1) && !weak(k + 1))
+      .toSorted((a, b) => Math.abs(a - i) - Math.abs(b - i))[0]
+    if (j === undefined) continue
+    const [a, b] = [out[i]!, out[j]!]
+    out[i] = { ...a, assetId: b.assetId }
+    out[j] = { ...b, assetId: a.assetId }
   }
   return out
 }
@@ -847,10 +875,12 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const ids = given.shots.map((s) => s.assetId)
   const [first, last] = [ids[0]!, ids[n - 1]!]
   // As the first take has them, then the best of the others.
-  const best = [first, last, ...ids.slice(1, -1).toSorted((a, b) => worth(b) - worth(a))].slice(
-    0,
-    Math.min(TAKES, n - 1),
+  const ranked = [first, last, ...ids.slice(1, -1).toSorted((a, b) => worth(b) - worth(a))]
+  // Each moment once, where there are enough others.
+  const single = ranked.filter(
+    (id, i) => !ranked.slice(0, i).some((x) => alike(read.get(x), read.get(id))),
   )
+  const best = (single.length >= 3 ? single : ranked).slice(0, Math.min(TAKES, n - 1))
   if (best.some((id) => read.get(id)?.moving)) return given
   const m = best.length
   // Whether one asks for it at once or comes back to it after other ideas, it is another pair.
@@ -858,7 +888,10 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const b = (a + 1 + ((take + Math.floor(take / 3)) % (m - 1))) % m
   const held = given.shots.findIndex((s) => s.part === 'peak')
   const rest = best.filter((_, i) => i !== a && i !== b)
-  const peak = held > 0 ? rest[take % rest.length]! : undefined
+  const ends = [best[a]!, best[b]!].map((id) => read.get(id))
+  const other = rest.filter((id) => !ends.some((e) => alike(e, read.get(id))))
+  const free = other.length ? other : rest
+  const peak = held > 0 ? free[take % free.length]! : undefined
   const taken = new Set([best[a]!, best[b]!, ...(peak ? [peak] : [])])
   const others = ids.filter((id) => !taken.has(id))
   const turn = Math.round((others.length * ((take * 5) % 13)) / 13)
@@ -899,7 +932,12 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
     const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0, o.target)
-    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target, id)
+    const shots = spread(
+      upAndDown(strongEnds(told, reel, id, o.seed ?? 0), reel, id),
+      reel,
+      o.target,
+      id,
+    )
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
@@ -1226,7 +1264,10 @@ export function applyConcept(
   const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
   const target = creative?.target ?? 30 * SEC
   const another = anotherTake(first, reel, take)
-  const given = { ...another, shots: spread(another.shots, reel, target, another.id) }
+  const given = {
+    ...another,
+    shots: spread(upAndDown(another.shots, reel, another.id), reel, target, another.id),
+  }
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))

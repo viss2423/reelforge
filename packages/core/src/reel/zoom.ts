@@ -73,6 +73,8 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
       ? [(f.fx - 0.5) * wide, (f.fy - 0.5) * high]
       : [body.x + body.w / 2, body.y + body.h * 0.3]
     const face = { x: cx - half, y: cy - half, w: 2 * half, h: 2 * half }
+    // Whoever looks away has a head all the same: at the top of who it is.
+    const crown = { ...body, h: 0.35 * body.h }
     const hides = (at: Lying, h: number, box: typeof body): number => {
       const over = (a: number, l: number, q: number, m: number): number =>
         Math.max(0, Math.min(a + l / 2, q + m) - Math.max(a - l / 2, q))
@@ -96,7 +98,11 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
         [1, 0.7, 0.4, -0.4, -0.7, -1].map((sy) => {
           const at = { x: sx * far.x, y: sy * far.y, w }
           const cost =
-            6 * hides(at, h, face) + hides(at, h, body) + (sx === to ? 0 : 0.12) + 0.15 * z
+            6 * hides(at, h, face) +
+            (f?.source === 'face' ? 0 : 3 * hides(at, h, crown)) +
+            hides(at, h, body) +
+            (sx === to ? 0 : 0.12) +
+            0.15 * z
           return { at, cost }
         }),
       )
