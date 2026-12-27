@@ -48,6 +48,18 @@ try {
       },
       [s.token, s.deviceId],
     )
+    // Pictures are asked for by the browser itself, which shows the token as a cookie.
+    await c.addCookies([
+      {
+        name: 'rf_token',
+        value: s.token,
+        domain: 'localhost',
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'Strict',
+      },
+    ])
     const page = await c.newPage()
     const errors = []
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
