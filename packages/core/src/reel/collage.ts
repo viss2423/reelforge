@@ -737,7 +737,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   function cornered(s: Shot, x: Shot): { x: Shot; at: Spot; on: Spot } | undefined {
     const [a, b] = [own(x)!.torn!, own(s)!.torn!]
     const w = within(b, 1040, 1320)
-    const v = within(a, 700, 760)
+    const v = within(a, x.w > x.h ? 860 : 700, 760)
     const [m, n] = [tall(a, v), tall(b, w)]
     // As much of it beside the large one as the page has room for.
     const all = Math.min(H - 80, n + 0.72 * m)
@@ -906,10 +906,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const full = new Map([-1, 1].flatMap((to) => [-1, 1].map((up) => [`${to}${up}`, high / 2])))
     for (const x of all.slice(0, 6)) {
       const a = own(x)!.cut!
-      const ways = [-1, 1].flatMap((to) =>
-        [-1, 1].flatMap((up) => {
+      const corners = [-1, 1].flatMap((to) => [-1, 1].map((up) => ({ to, up })))
+      const ways = corners.flatMap(({ to, up }) =>
+        [1, 0.82, 0.66].flatMap((size) => {
           const from = full.get(`${to}${up}`)!
-          const v = within(a, 680, clamp((H / 2 - from) / 0.84, 340, 700))
+          const v = within(a, 680, clamp((H / 2 - from) / 0.84, 340, 700)) * size
           const h = tall(a, v)
           // Over the edge of what is there, which lies on its feet and not on its head.
           const y = H / 2 + up * (from + h / 2 - (up < 0 ? 0.16 : 0.06) * h)
@@ -930,10 +931,10 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
               )
             })
           const seen = shared(boxOf(a, at), { x0: 0, y0: 0, x1: W, y1: H }) > 0.8 * v * h
-          return inside && free && seen ? [{ key: `${to}${up}`, from, h, at }] : []
+          return inside && free && seen ? [{ key: `${to}${up}`, from, h, at, size }] : []
         }),
       )
-      const best = ways.toSorted((p, q) => p.from - q.from)[0]
+      const best = ways.toSorted((p, q) => p.from - q.from || q.size - p.size)[0]
       if (!best) continue
       full.set(best.key, best.from + 0.9 * best.h)
       pieces.push({ x, at: best.at })

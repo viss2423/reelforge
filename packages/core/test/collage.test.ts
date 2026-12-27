@@ -844,6 +844,31 @@ describe('What it shows first and last', () => {
           }
   })
 
+  it('piles five of them round a low one, close together', () => {
+    let piles = 0
+    for (const take of [0, 1, 2, 3]) {
+      const { p, assets, shots, concept } = whole(looks, { take, high: () => 640 })
+      const { start, end } = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
+      const on = layers(p).filter(
+        (c) => c.start >= start - 1000 && c.start < end && assets[c.assetId]?.paper?.as === 'cut',
+      )
+      if (on.length < 3) continue
+      piles++
+      expect(on.length).toBeGreaterThanOrEqual(5)
+      // From close to the top of the page to close to its foot.
+      const boxes = on.map((c) => {
+        const a = assets[c.assetId]!
+        const { y, scale } = c.transform
+        const last = (v: typeof y): number => v.keyframes.at(-1)?.value ?? v.value
+        const h = a.height! * Math.min(1080 / a.width!, 1920 / a.height!) * last(scale)
+        return { y0: last(y) - h / 2, y1: last(y) + h / 2 }
+      })
+      expect(Math.min(...boxes.map((b) => b.y0))).toBeLessThan(420)
+      expect(Math.max(...boxes.map((b) => b.y1))).toBeGreaterThan(1500)
+    }
+    expect(piles).toBeGreaterThan(1)
+  })
+
   it('gives no photo a page to itself twice, also not as its copy', () => {
     for (const copies of [1, 2, 3, 4])
       for (const take of [0, 1, 2, 3, 4, 5]) {
