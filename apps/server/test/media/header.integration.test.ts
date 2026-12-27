@@ -67,6 +67,13 @@ describe.skipIf(!tools)('the header of a photo', () => {
     const webp = await make('a.webp', [])
     expect(photoFromHeader(await readFile(webp))).toBeUndefined()
     expect(await probeFile(t.ffprobe, webp, { mime: 'image/webp' })).toMatchObject({ width: 642 })
+    // Four colours for print (CMYK), and three that are red, green and blue.
+    const four = Buffer.from('ffd8ffc00014080010001004011100021100031100041100ffda0008', 'hex')
+    expect(photoFromHeader(four)).toBeUndefined()
+    const plain = 'ffc00011080010001003011100021100031100ffda0008'
+    expect(photoFromHeader(Buffer.from(`ffd8${plain}`, 'hex'))).toMatchObject({ width: 16 })
+    const rgb = Buffer.from(`ffd8ffee000e41646f626500640000000000${plain}`, 'hex')
+    expect(photoFromHeader(rgb)).toBeUndefined()
     const half = (await readFile(await make('half.jpg', ['-pix_fmt', 'yuvj420p']))).subarray(0, 200)
     expect(photoFromHeader(half)).toBeUndefined()
     expect(photoFromHeader(Buffer.from('ffd8ffe0', 'hex'))).toBeUndefined()
