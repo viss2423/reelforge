@@ -27,12 +27,21 @@ export const startServer = async (env = {}) => {
       REELFORGE_TEST_PAIR_CODE: '246810',
       REELFORGE_MUSIC_ONLINE: '0',
       NODE_ENV: 'test',
+      // Dates as they are written here: "27 December".
+      LANG: 'en_GB.UTF-8',
+      LC_ALL: 'en_GB.UTF-8',
       ...env,
     },
   })
   for (let i = 0; i < 180; i++) {
     if (srv.exitCode !== null) throw new Error('the server ended, see server.log')
-    if (await fetch(B + '/api/health').then((r) => r.ok, () => false)) return srv
+    if (
+      await fetch(B + '/api/health').then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      return srv
     await nap(1000)
   }
   throw new Error('the server did not start')
@@ -51,7 +60,9 @@ export const J = async (method, url, body) => {
 export const pair = async () => {
   const p = await J('POST', '/api/pair', { code: '246810', deviceName: 'inspector' })
   H = { authorization: 'Bearer ' + p.token }
+  return p
 }
+export const pairing = pair
 
 /** The photos of a case: `sets` in turn, only those with the wanted shape and people. */
 const pick = (c) => {
@@ -110,7 +121,10 @@ const upload = async (projectId, slot, file, mime, day) => {
   const box = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('free'), tail])
   const b = Buffer.concat([
     mime === 'image/jpeg' && day
-      ? taken(fs.readFileSync(file), `${day} ${two(9 + Math.floor(slot / 6))}:${two((slot * 7) % 60)}:00`)
+      ? taken(
+          fs.readFileSync(file),
+          `${day} ${two(9 + Math.floor(slot / 6))}:${two((slot * 7) % 60)}:00`,
+        )
       : fs.readFileSync(file),
     mime === 'video/mp4' ? box : tail,
   ])
@@ -147,15 +161,21 @@ const ready = (id) =>
     return s?.state === 'ready' && s
   })
 
-const save = async (id, dir, c) => {
+const save = async (id, dir, c, sent) => {
   fs.mkdirSync(dir, { recursive: true })
   const project = await J('GET', `/api/projects/${id}`)
   const assets = await J('GET', '/api/assets')
-  const ids = new Set(project.tracks.flatMap((t) => t.clips.map((x) => x.assetId)))
+  const plain = (x) => /^paper-(.+)-(?:t\d+|c\d+-\d+)$/.exec(x ?? '')?.[1] ?? x
+  const ids = new Set(
+    project.tracks.flatMap((t) => t.clips.flatMap((x) => [x.assetId, plain(x.assetId)])),
+  )
   const outcome = await J('GET', `/api/projects/${id}/make/outcome`).catch(() => ({}))
   const r = outcome.result ?? {}
   fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify(project))
-  fs.writeFileSync(path.join(dir, 'assets.json'), JSON.stringify(assets.filter((a) => ids.has(a.id))))
+  fs.writeFileSync(
+    path.join(dir, 'assets.json'),
+    JSON.stringify(assets.filter((a) => ids.has(a.id))),
+  )
   const ass = await fetch(`${B}/api/projects/${id}/ass`, { headers: H })
   fs.writeFileSync(path.join(dir, 'text.ass'), await ass.text())
   const t0 = Date.now()
@@ -164,7 +184,12 @@ const save = async (id, dir, c) => {
     projectId: id,
     payload: {
       projectId: id,
-      settings: { resolution: c.resolution ?? '720p', fps: c.fps ?? 30, quality: 'standard', encoder: 'cpu' },
+      settings: {
+        resolution: c.resolution ?? '720p',
+        fps: c.fps ?? 30,
+        quality: 'standard',
+        encoder: 'cpu',
+      },
     },
   })
   await until('saving', 1_500_000, async () => {
@@ -175,11 +200,22 @@ const save = async (id, dir, c) => {
   const film = await fetch(`${B}/api/exports/${job.id}/file`, { headers: H })
   fs.writeFileSync(path.join(dir, 'film.mp4'), Buffer.from(await film.arrayBuffer()))
   return {
+    // Which photo sent is which one of the project.
+    assetIds: sent.map(
+      (n) =>
+        assets.find((a) => ids.has(a.id) && a.name?.startsWith(n.replace(/\.\w+$/, '')))?.id ??
+        null,
+    ),
     idea: project.ideas?.had?.[0],
     offered: r.creativeChoices?.ideas?.map((x) => x.id) ?? r.creativeChoices?.alternatives,
-    signature: r.variants?.[0]?.plan?.creative?.signature?.id ?? r.variants?.[0]?.plan?.creative?.signature?.name,
+    signature:
+      r.variants?.[0]?.plan?.creative?.signature?.id ??
+      r.variants?.[0]?.plan?.creative?.signature?.name,
     song: r.music?.title,
-    texts: project.tracks.flatMap((t) => t.clips).filter((x) => x.type === 'text').map((x) => x.text),
+    texts: project.tracks
+      .flatMap((t) => t.clips)
+      .filter((x) => x.type === 'text')
+      .map((x) => x.text),
     saving: Math.round((Date.now() - t0) / 1000),
   }
 }
@@ -188,14 +224,18 @@ const main = async () => {
   const cases = read(casesFile).cases.filter((_, i) => i % +shards === +shard)
   const srv = await startServer()
   const rows = []
-  const note = () => fs.writeFileSync(path.join(out, `reels-${shard}.json`), JSON.stringify(rows, null, 1))
+  const note = () =>
+    fs.writeFileSync(path.join(out, `reels-${shard}.json`), JSON.stringify(rows, null, 1))
   try {
     await pair()
     for (const c of cases) {
       const photos = pick(c)
       const files = photos.map((p) => [path.join(photosDir, p.id + '.jpg'), 'image/jpeg'])
       for (const [i, v] of (c.videos ?? []).entries())
-        files.splice(Math.min(files.length, i * 3 + 1), 0, [path.join(photosDir, v), 'video/mp4'])
+        files.splice(Math.min(files.length, i * 3 + 1), 0, [
+          path.join(photosDir, '..', 'videos', v),
+          'video/mp4',
+        ])
       const options = {
         target: c.target,
         vibe: c.vibe ?? 'natural',
@@ -207,32 +247,56 @@ const main = async () => {
       let id
       for (let k = 0; k < (c.times ?? 1); k++) {
         const name = c.name + (c.times > 1 ? `-${k + 1}` : '')
-        const row = { name, case: c, target: c.target, photos: files.length, photoIds: photos.map((p) => p.id), sent: files.map((f) => path.basename(f[0])) }
+        const row = {
+          name,
+          case: c,
+          target: c.target,
+          photos: files.length,
+          photoIds: photos.map((p) => p.id),
+          sent: files.map((f) => path.basename(f[0])),
+        }
         const t0 = Date.now()
         try {
           if (c.more && id) {
             // "More creative" in the chat of the same reel.
-            await make(id, { ...options, words: 'more creative', had: [...had], seed: had.length + 1 }, [])
+            await make(
+              id,
+              { ...options, words: 'more creative', had: [...had], seed: had.length + 1 },
+              [],
+            )
           } else {
             const p = await J('POST', '/api/projects', { name })
             id = p.id ?? p.project.id
-            await make(id, options, files.map(() => ({})))
-            for (const [slot, [f, mime]] of files.entries()) await upload(id, slot, f, mime, c.day ?? '2026:12:27')
+            await make(
+              id,
+              options,
+              files.map(() => ({})),
+            )
+            for (const [slot, [f, mime]] of files.entries())
+              await upload(id, slot, f, mime, c.day ?? '2026:12:27')
           }
           await ready(id)
           row.making = Math.round((Date.now() - t0) / 1000)
-          Object.assign(row, await save(id, path.join(out, name), c))
+          Object.assign(row, await save(id, path.join(out, name), c, row.sent))
           if (row.idea) had.unshift(row.idea)
         } catch (err) {
           row.error = String(err?.message ?? err)
         }
         rows.push(row)
         note()
-        console.log(JSON.stringify({ ...row, case: undefined, photoIds: undefined, sent: undefined }))
+        console.log(
+          JSON.stringify({
+            ...row,
+            case: undefined,
+            photoIds: undefined,
+            sent: undefined,
+            assetIds: undefined,
+          }),
+        )
       }
     }
   } finally {
     srv.kill()
   }
 }
-if (casesFile) await main()
+if (casesFile?.endsWith('.json')) await main()

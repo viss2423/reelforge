@@ -15,7 +15,10 @@ const coarse = [
   c('forty-30', 40, 30, ['beach', 'food', 'night', 'pets']),
   c('forty-10', 40, 10, S),
   c('eight-15-handmade', 8, 15, ['pets'], { words: 'handmade collage' }),
-  c('fourteen-15-handmade', 14, 15, ['wedding', 'beach'], { words: 'handmade collage', people: true }),
+  c('fourteen-15-handmade', 14, 15, ['wedding', 'beach'], {
+    words: 'handmade collage',
+    people: true,
+  }),
   c('five-5-handmade', 5, 5, ['food'], { words: 'handmade collage' }),
   c('eight-10-colours', 8, 10, ['food', 'beach'], { words: 'colours' }),
   c('eight-10-closer', 8, 10, ['food'], { words: 'details' }),
@@ -28,15 +31,95 @@ const coarse = [
   c('fourteen-10-hd', 14, 10, ['beach', 'food'], { resolution: '1080p', fps: 60 }),
 ]
 /** Made with the app as it was before faults that are known: the checks have to find them. */
+// (Photos in three rows; a title of two lines in a narrow face.)
 const known = [
   c('known-date', 14, 15, ['beach', 'food'], { words: 'handmade collage' }),
-  c('known-glide', 14, 10, ['wedding', 'beach'], { words: 'handmade collage', people: true, resolution: '1080p', fps: 60 }),
+  c('known-glide', 14, 10, ['wedding', 'beach'], {
+    words: 'handmade collage',
+    people: true,
+    resolution: '1080p',
+    fps: 60,
+  }),
   c('known-date-5', 5, 10, ['food', 'pets'], { words: 'handmade collage' }),
 ]
+/** Every number of photos with every length, then every look by name, videos, and the same wish again. */
+const wide = []
+const NUMBERS = [1, 2, 3, 5, 8, 14, 21, 40]
+const LENGTHS = [5, 10, 15, 30]
+const DAYS = ['2026:12:27', '2026:09:14', '2026:05:03', '2025:11:30']
+for (const [i, n] of NUMBERS.entries())
+  for (const [j, t] of LENGTHS.entries()) {
+    const k = i + j
+    const sets =
+      n >= 14
+        ? [S[k % 6], S[(k + 2) % 6], S[(k + 4) % 6]]
+        : [S[k % 6], ...(k % 2 ? [S[(k + 1) % 6]] : [])]
+    // No photos of the same rows everywhere, and now and then no date.
+    wide.push(
+      c(`n${n}-${t}s`, n, t, sets, {
+        from: n <= 8 ? j * 3 : 0,
+        day: k % 5 === 4 ? '' : DAYS[k % 4],
+        ...(k % 3 === 2 && n <= 8 ? { shape: 'mixed' } : {}),
+      }),
+    )
+  }
+const LOOKS = {
+  chapters: 'the story of our day',
+  daylight: 'sunset',
+  colours: 'colours',
+  closer: 'details',
+  match: 'match cut, same frame',
+  pulse: 'rhythm',
+  collage: 'handmade collage',
+}
+for (const [i, [id, words]] of Object.entries(LOOKS).entries())
+  for (const [j, n] of [5, 8, 14, 21].entries())
+    wide.push(
+      c(`${id}-${n}`, n, [5, 10, 15, 30][(i + j) % 4], [S[(i + j) % 6], S[(i + j + 3) % 6]], {
+        words,
+        day: DAYS[(i + j) % 4],
+        from: j,
+        ...(j === 1 ? { people: true } : {}),
+      }),
+    )
+const V = ['up-water.mp4', 'wide-bikes.mp4', 'wide-hills.mp4', 'wide-valley.mp4']
+wide.push(
+  c('video-1-5', 0, 5, S, { videos: V.slice(1, 2) }),
+  c('video-2-10', 0, 10, S, { videos: V.slice(0, 2) }),
+  c('video-4-15', 0, 15, S, { videos: V }),
+  c('both-4-10', 3, 10, ['hike'], { videos: V.slice(0, 1) }),
+  c('both-10-15', 8, 15, ['hike', 'beach'], { videos: V.slice(0, 2) }),
+  c('both-14-15-handmade', 10, 15, ['hike', 'beach'], { videos: V, words: 'handmade collage' }),
+  c('both-18-10', 14, 10, ['hike', 'beach'], { videos: V }),
+  c('again-5', 5, 10, ['wedding'], { times: 3 }),
+  c('again-14', 14, 15, ['food', 'night'], { times: 3 }),
+  c('more-3', 3, 10, ['pets'], { times: 3, more: true }),
+  c('more-14', 14, 15, ['beach', 'wedding'], { times: 4, more: true }),
+  c('hd-8', 8, 10, ['beach', 'hike'], { resolution: '1080p', fps: 60 }),
+  c('hd-14-handmade', 14, 15, ['beach', 'wedding'], {
+    resolution: '1080p',
+    fps: 60,
+    words: 'handmade collage',
+  }),
+  c('hd-21', 21, 10, ['night', 'food'], { resolution: '1080p', fps: 60 }),
+)
 const plans = JSON.parse(process.env.PLANS || 'null') ?? [
-  { id: 'now', ref: NOW, shards: 5, cases: coarse },
+  { id: 'wide', ref: NOW, shards: 6, cases: wide },
   { id: 'known', ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2', shards: 1, cases: known },
 ]
 fs.mkdirSync('cases', { recursive: true })
-for (const p of plans) fs.writeFileSync(`cases/${p.id}.json`, JSON.stringify({ cases: p.cases }, null, 1))
-console.log('jobs=' + JSON.stringify(plans.flatMap((p) => Array.from({ length: p.shards }, (_, i) => ({ plan: p.id, ref: p.ref, shard: i, shards: p.shards })))))
+for (const p of plans)
+  fs.writeFileSync(`cases/${p.id}.json`, JSON.stringify({ cases: p.cases }, null, 1))
+console.log(
+  'jobs=' +
+    JSON.stringify(
+      plans.flatMap((p) =>
+        Array.from({ length: p.shards }, (_, i) => ({
+          plan: p.id,
+          ref: p.ref,
+          shard: i,
+          shards: p.shards,
+        })),
+      ),
+    ),
+)

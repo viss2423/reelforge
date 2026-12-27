@@ -42,11 +42,21 @@ jobs:
       - if: steps.have.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: { path: ~/inspect, key: '${{ env.DATA_KEY }}' }
+      - id: films
+        uses: actions/cache/restore@v4
+        with: { path: ~/inspect-videos, key: inspect-videos-v1, lookup-only: true }
+      - if: steps.films.outputs.cache-hit != 'true'
+        run: |
+          command -v ffmpeg || sudo bash scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
+          node inspect/videos.mjs ~/inspect-videos
+      - if: steps.films.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/inspect-videos, key: inspect-videos-v1 }
   reels:
     needs: prepare
     name: ${{ matrix.job.plan }} ${{ matrix.job.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -67,15 +77,24 @@ jobs:
       - run: pip install -q numpy opencv-python-headless librosa
       - uses: actions/cache/restore@v4
         with: { path: ~/inspect, key: '${{ env.DATA_KEY }}', fail-on-cache-miss: true }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/inspect-videos, key: inspect-videos-v1, fail-on-cache-miss: true }
+      - run: ln -s ~/inspect-videos ~/inspect/videos
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - run: (cd tool/inspect && node plan.mjs)
       - run: git -C app log -1 --oneline
       - name: Make the reels
         run: node --no-warnings tool/inspect/make.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" tool/inspect/cases/${{ matrix.job.plan }}.json ${{ matrix.job.shard }} ${{ matrix.job.shards }}
+      - name: Open them in the editor
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          (cd app && pnpm build && pnpm --filter @reelforge/web exec playwright install --with-deps chromium) > out/build.log 2>&1 || tail -20 out/build.log
+          node --no-warnings tool/inspect/preview.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" - "$PWD/app/apps/web/dist"
       - name: Look at them
         if: always()
-        run: python tool/inspect/look.py out ~/inspect/data/models/face/yunet.onnx ~/inspect/data
+        run: python tool/inspect/look.py out ~/inspect/data/models/face/yunet.onnx ~/inspect/data ~/inspect/photos
       - if: always()
         run: grep -E '"level":(50|60)' out/server.log | cut -c1-600 | head -20 || true
       - uses: actions/upload-artifact@v5
@@ -84,6 +103,11 @@ jobs:
           name: seen-${{ matrix.job.plan }}-${{ matrix.job.shard }}
           path: |
             out/seen.json
+            out/worst.jpg
+            out/reels-*.json
+            out/*/preview*
+            out/*/text.ass
+            out/build.log
             out/pictures
             out/sheets
             out/*/project.json

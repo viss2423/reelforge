@@ -4,6 +4,8 @@ import json, os, re, subprocess, sys, glob
 import numpy as np, cv2
 OUT, YUNET = sys.argv[1], sys.argv[2]
 W, H = 360, 640
+SIFT = cv2.SIFT_create(1500)
+PHOTOS = sys.argv[4]
 
 def sh(*a):
     return subprocess.run(a, capture_output=True)
@@ -85,10 +87,15 @@ class Reel:
         for i in range(0, s.n, max(1, round(s.fps / 10))):
             t = s.f[i].reshape(gy, th, gx, tw, 3).transpose(0, 2, 1, 3, 4).reshape(gy, gx, -1, 3).astype(np.float32)
             flat = ((t.std(axis=2).max(axis=2) < 3.2)).astype(np.uint8)
+            if s.row.get('idea') == 'collage':
+                # Paper has a grain and lines: whatever looks like most of the page is page.
+                m = t.mean(axis=2); hist = [tuple(v) for v in (m.reshape(-1, 3) // 24).astype(int)]; top = max(set(hist), key=hist.count)
+                page = np.median(m.reshape(-1, 3)[[h == top for h in hist]], axis=0)
+                flat = ((np.abs(m - page).max(axis=2) < 16) & (t.std(axis=2).max(axis=2) < 16)).astype(np.uint8)
             n, _, st, _ = cv2.connectedComponentsWithStats(flat, connectivity=4)
             area[i:i + round(s.fps / 10) + 1] = max([st[j][4] for j in range(1, n)] or [0]) / (gx * gy)
         s.facts['largest empty area'] = round(float(area.max()), 2)
-        for i, k in runs(area > 0.4):
+        for i, k in runs(area > (0.6 if s.row.get('idea') == 'collage' else 0.4)):
             if k > 0.5 * s.fps: s.say('large empty area', 3 if area[i:i + k].max() < 0.55 else 4, f'{area[i:i + k].max():.0%} of the picture is empty for {k / s.fps:.1f} s', frame=i + int(area[i:i + k].argmax()))
     def movement(s):
         d = steps(s.film)
@@ -135,33 +142,42 @@ class Reel:
                    f'format=rgb24,setpts=PTS+{t}/TB,ass={s.dir}/text.ass:fontsdir={s.fonts}', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-').stdout
             return np.frombuffer(o, np.uint8).reshape(H * 2, W * 2, 3).astype(np.int16)
         det = cv2.FaceDetectorYN.create(YUNET, '', (W, H), 0.75)
+        light = lambda im: np.where(im <= .04045, im / 12.92, ((im + .055) / 1.055) ** 2.4) @ np.array([.2126, .7152, .0722])
+        ratio = lambda a, b: (max(a, b) + .05) / (min(a, b) + .05)
         for c in s.texts:
-            t = c['start'] / 1e6 + c['duration'] * 0.5e-6
-            # What the letters cover: on black and on white they look the same.
-            cover = 1 - (drawn(t, 'white') - drawn(t, 'black')).mean(axis=2) / 255
-            ink = cover > 0.9
-            if ink.sum() < 60: continue
-            ys, xs = np.where(ink); H2, W2 = ink.shape
-            if xs.min() <= 1 or xs.max() >= W2 - 2 or ys.min() <= 1 or ys.max() >= H2 - 2: s.say('title cut off', 5, f'"{c["text"][:40]}" touches the edge', at=t)
-            elif xs.min() < 0.02 * W2 or xs.max() > 0.98 * W2: s.say('title at the edge', 2, f'"{c["text"][:40]}"', at=t)
-            pic = cv2.resize(s.f[min(s.n - 1, round(t * s.fps))], (W2, H2)).astype(np.float32) / 255
-            lum = np.where(pic <= .04045, pic / 12.92, ((pic + .055) / 1.055) ** 2.4) @ np.array([.2126, .7152, .0722])
-            core = cv2.erode(ink.astype(np.uint8), np.ones((3, 3))) > 0
-            if core.sum() < 40: core = ink
-            near = (cv2.dilate(ink.astype(np.uint8), np.ones((25, 25))) > 0) & (cover < 0.05)
-            # Column by column: a title half over the sky and half over a dark wall fails where it fails.
-            bad = tot = 0
-            for x in range(xs.min(), xs.max() + 1, 24):
-                a, b = lum[:, x:x + 24][core[:, x:x + 24]], lum[:, x:x + 24][near[:, x:x + 24]]
-                if len(a) < 12 or len(b) < 12: continue
-                a, b = np.median(a), np.median(b); tot += 1; bad += (max(a, b) + .05) / (min(a, b) + .05) < 2
-            if tot and bad / tot > 0.34: s.say('title hard to read', 4, f'"{c["text"][:40]}": too little contrast in {bad / tot:.0%} of its width', at=t)
-            fr = s.f[min(s.n - 1, round(t * s.fps))][:, :, ::-1]; _, fa = det.detect(fr)
-            small = cv2.resize(ink.astype(np.uint8), (W, H)) > 0
-            for q in (fa if fa is not None else []):
-                x, y, fw, fh = [int(v) for v in q[:4]]
-                box = small[max(0, y):y + fh, max(0, x):x + fw]
-                if fh > 0.06 * H and box.size and box.mean() > 0.08: s.say('title over a face', 4, f'"{c["text"][:40]}"', at=t); break
+            told = set(); name = f'"{c["text"][:40]}"'
+            # The pictures change while a title stays: so not only once.
+            for part in (.15, .4, .6, .85):
+                t = (c['start'] + c['duration'] * part) / 1e6; i = min(s.n - 1, round(t * s.fps))
+                on_black = drawn(t, 'black'); cover = 1 - (drawn(t, 'white') - on_black).mean(axis=2) / 255
+                ink = cover > 0.9
+                if ink.sum() < 60: continue
+                ys, xs = np.where(ink); H2, W2 = ink.shape
+                def once(kind, weight, text):
+                    if kind not in told: told.add(kind); s.say(kind, weight, text, at=t)
+                if xs.min() <= 1 or xs.max() >= W2 - 2 or ys.min() <= 1 or ys.max() >= H2 - 2: once('title cut off', 5, name + ' touches the edge')
+                elif xs.min() < 0.02 * W2 or xs.max() > 0.98 * W2: once('title at the edge', 2, name)
+                own = light(np.clip(on_black, 0, 255).astype(np.float32) / 255)[ink]
+                label = ratio(*np.percentile(own, (6, 94))) > 3
+                pic = cv2.resize(s.f[i], (W2, H2)).astype(np.float32) / 255; lum = light(pic)
+                if not label:
+                    core = cv2.erode(ink.astype(np.uint8), np.ones((3, 3))) > 0
+                    if core.sum() < 40: core = ink
+                    near = (cv2.dilate(ink.astype(np.uint8), np.ones((25, 25))) > 0) & (cover < 0.05)
+                    bad = tot = 0; rough = []
+                    for x in range(xs.min(), xs.max() + 1, 24):
+                        a, b = lum[:, x:x + 24][core[:, x:x + 24]], lum[:, x:x + 24][near[:, x:x + 24]]
+                        if len(a) < 12 or len(b) < 12: continue
+                        # Against the part of the surroundings that is most like the letters.
+                        a, b2 = np.median(a), np.percentile(b, 80 if np.median(a) > np.median(b) else 20); rough.append(b.std())
+                        tot += 1; bad += ratio(a, b2) < 2
+                    if tot and bad / tot > 0.34: once('title hard to read', 4, f'{name}: too little contrast in {bad / tot:.0%} of its width')
+                    elif rough and np.median(rough) > .17: once('title on a busy picture', 3, name)
+                _, fa = det.detect(s.f[i][:, :, ::-1]); small = cv2.resize(ink.astype(np.uint8), (W, H)) > 0
+                # A face under letters is not found there, but just before them.
+                for q in list(fa if fa is not None else []):
+                    x, y, fw, fh = [int(v) for v in q[:4]]; box = small[max(0, y):y + fh, max(0, x):x + fw]
+                    if fh > 0.05 * H and box.size and box.mean() > 0.06: once('title over a face', 5, name)
     def faces(s):
         det = cv2.FaceDetectorYN.create(YUNET, '', (W, H), 0.8)
         step = max(1, round(s.fps / 6)); hit = []
@@ -202,15 +218,104 @@ class Reel:
             on = librosa.onset.onset_detect(onset_envelope=env, sr=sr, hop_length=256, units='time')
             near = lambda t, g: np.abs(g - t).min() if len(g) else 9
             cuts = [t / 1e6 for t in s.cuts]
-            ok = [t for t in cuts if min(near(t, half), near(t, on)) <= 0.06]
-            # By chance alone some cuts lie near something heard.
-            grid = np.arange(0.2, s.n / s.fps - .2, .01); chance = np.mean([min(near(t, half), near(t, on)) <= .06 for t in grid])
+            ok = [t for t in cuts if near(t, half) <= 0.06]
+            grid = np.arange(0.2, s.n / s.fps - .2, .01); chance = np.mean([near(t, half) <= .06 for t in grid])
             if cuts:
-                s.facts['cuts on something heard'] = f'{len(ok)}/{len(cuts)} (by chance {chance:.0%})'
-                if len(cuts) >= 4 and len(ok) / len(cuts) < 0.6: s.say('cuts beside the beat', 3, f'{len(ok)} of {len(cuts)} within 60 ms')
+                s.facts['cuts on a beat or half beat'] = f'{len(ok)}/{len(cuts)} (by chance {chance:.0%})'
+                if len(cuts) >= 6 and len(ok) / len(cuts) < min(.6, chance + .1): s.say('cuts beside the beat', 3, f'{len(ok)} of {len(cuts)} within 60 ms')
+    def source(s, id):
+        """The photo as it was sent, with what is needed to find it in a frame."""
+        if id not in s.src:
+            i = s.order.get(id); im = None
+            if i is not None and s.row['sent'][i].endswith('.jpg'): im = cv2.imread(f'{PHOTOS}/{s.row["sent"][i]}')
+            if im is not None:
+                k = 900 / max(im.shape[:2]); im = cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+                s.src[id] = (im, *SIFT.detectAndCompute(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), None))
+            else: s.src[id] = None
+        return s.src[id]
+    def find(s, frame, id):
+        """The photo laid over the frame exactly where it is shown, and where that is."""
+        src = s.source(id)
+        if src is None or src[2] is None: return None
+        k, d = SIFT.detectAndCompute(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), None)
+        if d is None or len(d) < 8: return None
+        good = [a for a, b in (m for m in cv2.BFMatcher().knnMatch(src[2], d, k=2) if len(m) == 2) if a.distance < .72 * b.distance]
+        if len(good) < 12: return None
+        M, ok = cv2.estimateAffinePartial2D(np.float32([src[1][g.queryIdx].pt for g in good]), np.float32([k[g.trainIdx].pt for g in good]), ransacReprojThreshold=2.5)
+        if M is None or ok.sum() < 12: return None
+        lay = cv2.warpAffine(src[0], M, (W, H), flags=cv2.INTER_AREA); mask = cv2.warpAffine(np.full(src[0].shape[:2], 255, np.uint8), M, (W, H)) > 250
+        return lay, cv2.erode(mask.astype(np.uint8), np.ones((7, 7))) > 0
+    def untouched(s):
+        """Photos are shown as they were sent: no colour taken away, no tint, blur, grain or dark corners."""
+        s.src, s.order = {}, {c: i for i, c in enumerate(s.row.get('assetIds') or [])}
+        changed = {}
+        for c in s.main + s.over:
+            if c['type'] != 'image' or c['assetId'].startswith(('paper-sheet', 'paper-scrap')): continue
+            a = {k: v for k, v in (c.get('adjustments') or {}).items() if v}; f = [e.get('ref') or e.get('id') or str(e)[:40] for e in c.get('effects') or []]
+            if a or f or c.get('filter'): changed.setdefault(json.dumps([a, f, c.get('filter')]), []).append(c)
+        for k, cs in changed.items(): s.say('photo changed by a setting', 5, f'{len(cs)} clips: {k[:160]}', at=cs[0]['start'] / 1e6 + min(.5, cs[0]['duration'] / 2e6))
+        found = tried = 0
+        for c in s.main:
+            if c['type'] != 'image': continue
+            row = []
+            for part in (.2, .5, .85):
+                i = min(s.n - 1, round((c['start'] + part * c['duration']) / 1e6 * s.fps)); fr = s.f[i][:, :, ::-1].copy(); tried += 1
+                hit = s.find(fr, photo_of(c['assetId']))
+                if hit is None or hit[1].mean() < .08: continue
+                found += 1; lay, mask = hit
+                A, B = (cv2.cvtColor(cv2.GaussianBlur(x, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.float32) for x in (lay, fr))
+                ch = lambda x: np.hypot(x[:, :, 1] - 128, x[:, :, 2] - 128)
+                t = lambda x: x[:640, :360].reshape(32, 20, 18, 20).mean(axis=(1, 3)); m = t(mask.astype(np.float32)) > .98
+                if m.sum() < 20: continue
+                ca, cb, la, lb = t(ch(A))[m], t(ch(B))[m], t(A[:, :, 0])[m], t(B[:, :, 0])[m]
+                # Other pieces and titles lie over some of it: those tiles differ in light too.
+                same = np.abs(la - lb) < 40; strong = same & (ca > 9)
+                grey = float((cb[strong] < .55 * ca[strong]).mean()) if strong.sum() > 8 else 0
+                tint = float(np.median(np.hypot(t(A[:, :, 1])[m] - t(B[:, :, 1])[m], t(A[:, :, 2])[m] - t(B[:, :, 2])[m])))
+                sharp = lambda x: cv2.Laplacian(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY).astype(np.float32), cv2.CV_32F)[mask].std()
+                row.append((i, grey, tint, float(np.median(lb - la)), sharp(fr) / max(.1, sharp(lay))))
+            if not row: continue
+            worst = max(row, key=lambda r: r[1])
+            if worst[1] > .12: s.say('photo loses its colour', 5, f'{worst[1]:.0%} of what was coloured is grey', frame=worst[0])
+            elif np.median([r[2] for r in row]) > 6: s.say('photo is tinted', 4, f'by {np.median([r[2] for r in row]):.0f}', frame=row[0][0])
+            if abs(np.median([r[3] for r in row])) > 12: s.say('photo is lighter or darker', 4, f'by {np.median([r[3] for r in row]):.0f} of 255', frame=row[0][0])
+            if len(row) > 1 and max(r[4] for r in row) < .5: s.say('photo is blurred', 4, f'{max(r[4] for r in row):.0%} of its detail', frame=row[1][0])
+        s.facts['photos compared with the originals'] = f'{found}/{tried}'
+    def wish(s):
+        asked = dict(p.split('=') for p in ('the story of our day=chapters', 'sunset=daylight', 'colours=colours', 'details=closer', 'match cut, same frame=match', 'rhythm=pulse', 'handmade collage=collage')).get(s.row['case'].get('words'))
+        if asked and s.row.get('idea') != asked: s.say('another look than asked for', 2, f'"{s.row["case"]["words"]}" gave {s.row.get("idea")}')
+    def cover(s):
+        """The first frame is what one sees of the reel in a list."""
+        first = [c for c in s.pictures if c['start'] == 0 and c['type'] == 'image']
+        if any(c['type'] == 'video' and c['start'] == 0 for c in s.pictures): return
+        hits = [h for c in first for h in [s.find(s.f[0][:, :, ::-1].copy(), photo_of(c['assetId']))] if h is not None]
+        part = max([h[1].mean() for h in hits] or [0])
+        s.facts['photo in the first frame'] = f'{part:.0%}'
+        if part < .1:
+            later = next((i for i in range(1, min(s.n, 40)) if any((h := s.find(s.f[i][:, :, ::-1].copy(), photo_of(c['assetId']))) is not None and h[1].mean() > .1 for c in first)), None)
+            s.say('first frame without a photo', 4, f'it is there after {later} frames' if later else 'none found in the first second', at=0)
+    def preview(s):
+        f = s.dir + '/preview.json'
+        if not os.path.exists(f): return
+        q = json.load(open(f, encoding='utf8')); worst = []
+        for e in q['errors'][:2]: s.say('editor error', 4, e)
+        for x in q['shots']:
+            if not x['ok']: s.say('preview not ready', 3, f'at {x["wanted"] / 1e6:.1f} s after 40 s'); continue
+            a = cv2.imread(x['file']); i = min(s.n - 1, max(0, int(x['at'] / 1e6 * s.fps + 1e-3)))
+            if a is None: continue
+            a = cv2.GaussianBlur(cv2.resize(a, (90, 160), interpolation=cv2.INTER_AREA), (3, 3), 0).astype(np.float32)
+            # The nearest of three frames: which one is shown is not the question.
+            best = min((np.abs(cv2.GaussianBlur(cv2.resize(s.f[j][:, :, ::-1], (90, 160), interpolation=cv2.INTER_AREA), (3, 3), 0).astype(np.float32) - a).mean(axis=2) for j in range(max(0, i - 1), min(s.n, i + 2))), key=lambda m: m.mean())
+            # (The preview's corners are round.)
+            best[:6, :6] = best[:6, -6:] = best[-6:, :6] = best[-6:, -6:] = 0
+            tiles = best.reshape(16, 10, 9, 10).mean(axis=(1, 3)); worst.append(round(float(best.mean()), 1))
+            if best.mean() > 14 or (tiles > 40).mean() > .06:
+                s.say('preview differs', 4, f'mean {best.mean():.0f}, {(tiles > 40).mean():.0%} of the picture is another', at=x['at'] / 1e6)
+                n = s.faults[-1]['picture']; pic = cv2.imread(f'{OUT}/pictures/{n}'); cv2.imwrite(f'{OUT}/pictures/{n}', np.concatenate([pic, cv2.resize(cv2.imread(x['file']), (W, H))], axis=1))
+        s.facts['preview against film'] = worst
     def look(s, fonts):
         s.dir, s.fonts = s.d, fonts
-        for f in (s.length, s.photos, s.empty, s.movement, s.titles, s.faces, s.music):
+        for f in (s.length, s.photos, s.wish, s.untouched, s.cover, s.empty, s.movement, s.titles, s.faces, s.music, s.preview):
             try: f()
             except Exception as e: s.faults.append(dict(kind='check broke', weight=0, text=f'{f.__name__}: {type(e).__name__} {e}'))
         n = 12; idx = np.linspace(0, s.n - 1, n).astype(int)
@@ -241,3 +346,14 @@ for name, xs in kin.items():
     q = next(d for d in done if d['name'] == xs[0].row['name'])
     if len(set(ideas)) < min(3, len(ideas)): q['faults'].append(dict(kind='same look again', weight=4, text=' '.join(map(str, ideas))))
 json.dump(done, open(OUT + '/seen.json', 'w', encoding='utf8'), indent=1, ensure_ascii=False, default=str)
+
+# The worst faults side by side, one of each kind and reel first.
+worst, seen = [], set()
+for q, d in sorted(((q, d) for d in done for q in d['faults'] if q.get('picture')), key=lambda x: -x[0]['weight']):
+    if (q['kind'], d['name']) in seen: continue
+    seen.add((q['kind'], d['name'])); worst.append((q, d))
+row = []
+for q, d in worst[:10]:
+    im = cv2.imread(f'{OUT}/pictures/{q["picture"]}')[:, :W]; im = cv2.copyMakeBorder(im, 44, 0, 0, 6, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+    cv2.putText(im, f'{d["name"]} {q.get("at")} s', (4, 17), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0), 1, cv2.LINE_AA); cv2.putText(im, q['kind'], (4, 37), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 0, 0), 1, cv2.LINE_AA); row.append(im)
+if row: cv2.imwrite(OUT + '/worst.jpg', np.concatenate(row, axis=1), [cv2.IMWRITE_JPEG_QUALITY, 80])
