@@ -1,18 +1,20 @@
 /** The sources with their own lists: rows as their servers send them, no network. */
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MusicService } from '../../src/music/index.ts'
 import { RateGate } from '../../src/music/net.ts'
 import { ArchiveSource, chooseReleases, mapRelease } from '../../src/music/sources/archive.ts'
 import { mapAudius } from '../../src/music/sources/audius.ts'
 import { CommonsSource, mapCommons } from '../../src/music/sources/commons.ts'
+import { HANDPICKED, HandpickedSource } from '../../src/music/sources/handpicked.ts'
 import { mapOpenAudio, OpenAudioSource } from '../../src/music/sources/openaudio.ts'
 import { cleanTitle, creditsAnother, stylesIn, unfit } from '../../src/music/sources/screen.ts'
 import { ScottBuckleySource } from '../../src/music/sources/scottbuckley.ts'
 import { searchCatalogue } from '../../src/music/sources/catalogue.ts'
-import { tokens } from '../../src/music/types.ts'
-import { scriptedFetch, sourceTrack } from './helpers.ts'
+import { tokens, type MusicSource } from '../../src/music/types.ts'
+import { FakeSource, scriptedFetch, sourceTrack } from './helpers.ts'
 
 const gate = () => new RateGate(0)
 const address = (input: string | URL | Request): string =>
@@ -82,6 +84,30 @@ describe('Wikimedia Commons', () => {
       mapCommons(commons({ ...raga, Categories: waiting }), ['raga', 'indian']),
     ).toBeUndefined()
     expect(mapCommons(commons({ Credit: 'Own work' }))).toBeUndefined()
+  })
+
+  it('takes the sitar pieces of a composer with 1,800, dated by the day he gave them away', () => {
+    const his = (name: string) =>
+      commons({
+        ObjectName: `${name} (Antti Luode)`,
+        Artist: '<a href="https://twitter.com/aluode">Antti Luode</a>',
+        Categories: 'Audio files by Antti Luode',
+        LicenseUrl: 'https://creativecommons.org/licenses/by/3.0',
+        Credit: '<a href="https://drive.google.com/open?id=1">[1]</a>',
+        DateTimeOriginal: undefined,
+      })
+    const labels = ['indianfusion', 'indian', 'instrumental']
+    const t = mapCommons(his('Upbeat Sitar'), labels)!
+    expect(t).toMatchObject({
+      title: 'Upbeat Sitar',
+      artist: 'Antti Luode',
+      releasedAt: '2019-12-07',
+      instrumental: true,
+      licence: { code: 'by', attributionRequired: true },
+    })
+    expect(t.tags).toEqual(expect.arrayContaining(['indianfusion', 'upbeat']))
+    // Nothing says what the others are.
+    expect(mapCommons(his('Hologram'), labels)).toBeUndefined()
   })
 
   it('leaves out other licences, unknown artists, films, field recordings and noise', () => {
@@ -333,8 +359,11 @@ describe('what no source offers', () => {
       { cover_original_artist: 'Somebody' },
       { allowed_api_keys: ['x'] },
       { orig_filename: 'YTDown.com_YouTube_Night.mp3' },
+      { user: { name: 'K', bio: 'Songwriter and AI-Assisted Music Content Creator.' } },
     ])
       expect(mapAudius({ ...song, ...over })).toBeUndefined()
+    const byHand = { description: 'Made by human hands, no AI.', user: { name: 'K', bio: 'DJ' } }
+    expect(mapAudius({ ...song, ...byHand })).toBeDefined()
   })
 })
 
@@ -362,5 +391,85 @@ describe('one name for one thing', () => {
     expect(
       searchCatalogue(songs, { terms: 'Hip-Hop', tags: ['hip-hop'], limit: 9 }, 0).map((t) => t.id),
     ).toEqual(['x:1'])
+  })
+})
+
+it('goes on with the list of the version before, and reads it again soon', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rf-seed-'))
+  const seed = path.join(dir, 'commons.json')
+  const old = mapCommons(commons())!
+  writeFileSync(seed, JSON.stringify({ at: Date.now(), tracks: [old] }))
+  const src = new CommonsSource({ gate: gate(), file: path.join(dir, 'commons-2.json'), seed })
+  expect((await src.all()).map((t) => t.id)).toEqual([old.id])
+  expect(src.updatedAt).toBe(0)
+})
+
+describe('songs from artists’ own sites', () => {
+  it('finds sung Hindi songs, with the credit the artist asks for', async () => {
+    const src = new HandpickedSource()
+    const all = await src.search({ terms: 'hindi', tags: ['hindi'], limit: 20 })
+    const found = all.filter((t) => t.tags.includes('hindi'))
+    expect(found).toHaveLength(8)
+    expect(all.slice(0, 8)).toEqual(found)
+    for (const t of found) {
+      expect(t.attribution).toContain('abhishekchaudhary.com/music/')
+      expect(t.licence).toMatchObject({ code: 'by', attributionRequired: true })
+      expect(t.instrumental).toBe(false)
+      expect(unfit(t)).toBeUndefined()
+    }
+    const love = await src.search({
+      terms: 'hindi romantic',
+      tags: ['hindi', 'romantic'],
+      limit: 2,
+    })
+    expect(love.map((t) => t.title).toSorted()).toEqual(['Aaj Se', 'Tu'])
+    // Not for the ear of somebody who asked for no singing.
+    const calm = await src.search({
+      terms: 'hindi',
+      tags: ['hindi'],
+      instrumental: true,
+      limit: 20,
+    })
+    expect(calm.some((t) => t.tags.includes('vocal'))).toBe(false)
+  })
+
+  it('has bhangra for a wedding, under the name Openverse gives it', async () => {
+    const [first] = await new HandpickedSource().search({ terms: 'bhangra', tags: ['bhangra'], limit: 3 }) // prettier-ignore
+    expect(first).toMatchObject({ title: 'Reaggeton Bhangra', source: 'openverse' })
+    expect(first!.id).toMatch(/^openverse:[0-9a-f-]{36}$/)
+  })
+
+  it('says that a post may be claimed, and never chooses such a song by itself', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'rf-claim-'))
+    const own = sourceTrack({ id: 'fake:1', title: 'Hindi beat', tags: ['hindi', 'romantic'] })
+    const service = (sources: MusicSource[]) =>
+      new MusicService({ dir, ffmpeg: 'unused', sources, fetch: scriptedFetch({}).fetch })
+    const both = service([
+      new HandpickedSource(),
+      Object.assign(new FakeSource('fake', [own]), { searchTtlMs: 0 }),
+    ])
+    const found = await both.search({ q: 'hindi', limit: 20 })
+    expect(found.tracks.filter((t) => t.mayClaim)).toHaveLength(HANDPICKED.length)
+    expect(found.tracks.find((t) => t.id === own.id)!.mayClaim).toBeUndefined()
+    const ask = { vibe: 'hindi romantic', duration: 15_000_000, limit: 10, analyze: 0 }
+    expect((await both.suggest(ask)).tracks.map((t) => t.id)).toEqual([own.id])
+    expect((await service([new HandpickedSource()]).suggest(ask)).tracks).toEqual([])
+  })
+
+  it('is never fetched ahead, not even when a shelf has nothing else', async () => {
+    const { fetch, calls } = scriptedFetch({})
+    const run = async (sources: MusicSource[]) => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'rf-ahead-'))
+      await new MusicService({ dir, ffmpeg: 'unused', sources, fetch }).stock()
+    }
+    await run([new HandpickedSource()])
+    expect(calls).toEqual([])
+    // The same songs from a source without the mark are what the shelves would take.
+    await run([new FakeSource('fake', HANDPICKED.map((t) => ({ ...t })))]) // prettier-ignore
+    expect(calls.length).toBeGreaterThan(0)
+  })
+
+  it('never has the generated versions of the same songs', () => {
+    expect(HANDPICKED.some((t) => /reimagined/i.test(t.audioUrl + t.title))).toBe(false)
   })
 })

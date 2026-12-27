@@ -181,7 +181,7 @@ export const bestTrendMatch = (
 const TIMELESS = ['jazz', 'swing', 'blues', 'soul', 'classical', 'indian', 'bossanova']
 
 /** So rare in these catalogues that they say what the song is, whatever else is tagged. */
-const TELLING = ['dhol', 'sitar']
+const TELLING = ['dhol', 'sitar', 'indianfusion']
 
 const counted = new WeakMap<object, { genres: readonly string[]; n: number }>()
 /** How many styles the catalogue names for it. */

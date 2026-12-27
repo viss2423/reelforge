@@ -40,6 +40,7 @@ import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
 import { CommonsSource } from './sources/commons.ts'
+import { HandpickedSource, mayClaim } from './sources/handpicked.ts'
 import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenAudioSource } from './sources/openaudio.ts'
@@ -191,10 +192,11 @@ export class MusicService {
         ? []
         : [
             new AudiusSource({ ...f, file: list('audius-3') }),
-            new CommonsSource({ ...f, file: list('commons') }),
+            new CommonsSource({ ...f, file: list('commons-2'), seed: list('commons') }),
             new OpenAudioSource({ ...f, file: list('openaudio') }),
             new ArchiveSource({ ...f, file: list('archive') }),
             new ScottBuckleySource({ ...f, file: list('scottbuckley') }),
+            new HandpickedSource(),
             new IncompetechSource({ ...f, file: list('incompetech') }),
             new OpenverseSource({
               ...f,
@@ -333,7 +335,8 @@ export class MusicService {
       unlike: r.styles.length && r.avoid[0] ? await this.library.get(r.avoid[0]) : undefined,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
-      ts.filter((t) => !r.exclude.includes(t.id))
+      // One that may bring a claim is for the person to take, who is told so in the list.
+      ts.filter((t) => !r.exclude.includes(t.id) && !mayClaim(t.id))
     const fresh = <T extends { id: string }>(ts: T[]) => ts.filter((t) => !r.avoid.includes(t.id))
     if (r.fast) {
       // With no mood asked for, any song on the host will do: the ranking picks.

@@ -104,7 +104,7 @@ const SCENES = {
   /** A celebration in India: the songs we may use are few, and these are the ones that dance. */
   festival: {
     styles: [
-      ['dhol', 'punjabi', 'bollywood', 'bhangra', 'hindi', 'sitar'],
+      ['dhol', 'punjabi', 'bollywood', 'bhangra', 'indianfusion', 'sitar'],
       ['tabla', 'tamil'],
       ['indian', 'rabindra'],
     ],

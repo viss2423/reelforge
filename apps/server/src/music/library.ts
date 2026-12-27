@@ -33,6 +33,7 @@ import {
   type Section,
   trackEnergy,
 } from './sections.ts'
+import { mayClaim } from './sources/handpicked.ts'
 import { oggPiece } from './ogg.ts'
 import { faultOf, measureSound, type SongSound } from './quality.ts'
 import { unfit } from './sources/screen.ts'
@@ -162,6 +163,8 @@ export const trackKey = (id: string): string => {
 const toWire = (t: SourceTrack | StoredMeta, cached: boolean, heard?: Heard): LibraryTrack => {
   const { audioUrl: _url, ...rest } = t
   const out: LibraryTrack = { ...rest, cached, analyzed: Boolean(heard) }
+  // By its name: Openverse may have found the same song, and older files do not say it.
+  if (mayClaim(t.id)) out.mayClaim = true
   for (const own of ['ext', 'lastUsedAt', 'heard', 'sound'] as const)
     delete (out as Partial<StoredMeta>)[own]
   if (heard) {
