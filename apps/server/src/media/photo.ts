@@ -29,6 +29,10 @@ const VERSION = 1
 
 const CLEAR = /^(rgba|bgra|argb|abgr|ya|yuva|gbrap|pal8)/
 
+/** A picture as the models look at it. */
+export const lookScale = (side: number): string =>
+  `scale='if(gte(iw,ih),${side},-2)':'if(gte(iw,ih),-2,${side})':flags=area,format=rgb24`
+
 /** FFmpeg argv that makes all sizes at once. Pure (unit-tested). */
 export const photoArgs = (
   input: string,
@@ -40,6 +44,8 @@ export const photoArgs = (
     tiles?: number | undefined
     /** JPEGs of an exact size beside them: what lists and the timeline show. */
     small?: readonly { width: number; height: number; quality: number; file: string }[]
+    /** Also gives the picture out, as RGB of this long side: what looks at it needs no other read. */
+    look?: number | undefined
   },
 ): string[] => {
   const planar = o.clear ? 'gbrap' : 'gbrp'
@@ -59,7 +65,8 @@ export const photoArgs = (
   const small = o.clear ? out : [out[0]!, 'format=yuvj420p']
   const [largest] = outputs
   const extra = o.small ?? []
-  const all = outputs.length + extra.length
+  const all = outputs.length + extra.length + (o.look ? 1 : 0)
+  const seen = all - 1
   const names = Array.from({ length: all }, (_, i) => `[s${i}]`)
   const graph = [
     `${o.tiles === undefined ? '[0:v]' : `[0:g:${o.tiles}]`}${[fit(largest!.side), ...colours, `format=${planar}`, `split=${all}`].join(',')}${names.join('')}`,
@@ -70,6 +77,7 @@ export const photoArgs = (
       (x, i) =>
         `[s${outputs.length + i}]scale=${x.width}:${x.height}:out_color_matrix=bt601:out_range=pc,format=yuvj420p[o${outputs.length + i}]`,
     ),
+    ...(o.look ? [`[s${seen}]${lookScale(o.look)}[o${seen}]`] : []),
   ].join(';')
   const output = (i: number, codec: readonly string[], file: string): string[] => [
     '-map',
@@ -100,6 +108,9 @@ export const photoArgs = (
     graph,
     ...outputs.flatMap((x, i) => output(i, o.clear ? ['-c:v', 'png'] : jpeg(i ? 3 : 2), x.file)),
     ...extra.flatMap((x, i) => output(outputs.length + i, jpeg(x.quality), x.file)),
+    ...(o.look
+      ? `-map [o${seen}] -frames:v 1 -threads 1 -c:v ppm -f image2pipe pipe:1`.split(' ')
+      : []),
   ]
 }
 
@@ -141,9 +152,16 @@ const make = async (d: PhotoDeps, asset: Asset, small?: SmallPictures): Promise<
     const p3 = await inDisplayP3(input)
     await run(
       d.ffmpeg,
-      photoArgs(input, outputs, { p3, clear, small: little, tiles: info?.tiles }),
+      photoArgs(input, outputs, {
+        p3,
+        clear,
+        small: little,
+        tiles: info?.tiles,
+        look: small?.look?.side,
+      }),
       {
         timeoutMs: 60_000,
+        ...(small?.look ? { onStdout: small.look.data } : {}),
       },
     )
     for (const x of little) await rename(x.file, x.to)
@@ -167,6 +185,7 @@ const isPhoto = (a: Asset): boolean => a.kind === 'image' && !a.paper && a.mime 
 
 interface SmallPictures {
   sizes: { width: number; height: number; quality: number; file: string }[]
+  look?: { side: number; data: (chunk: Buffer) => void } | undefined
 }
 
 /**
@@ -178,12 +197,15 @@ export const photoCopies = async (
   d: PhotoDeps,
   asset: Asset,
   info: MediaInfo,
+  /** Gets the picture as the models look at it (PPM). */
+  look?: SmallPictures['look'],
 ): Promise<ThumbsIndex | undefined> => {
   if (!isPhoto(asset) || !info.width || !info.height) return undefined
   if (made(d.paths, asset.id, PHOTO_SIDES[0]) || making.has(asset.id)) return undefined
   const layout = { ...thumbsLayout(1, info.width, info.height), count: 1, columns: 1, rows: 1 }
   const file = (v: 'poster' | 'thumbs' | 'thumbsIndex') => assetFile(d.paths, asset, v)
   const work = make(d, asset, {
+    look,
     sizes: [
       { ...fitEven(info.width, info.height, POSTER_LONG_SIDE), quality: 3, file: file('poster') },
       {

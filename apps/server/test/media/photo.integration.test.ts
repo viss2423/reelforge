@@ -6,6 +6,8 @@ import { newId, type Asset } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
 import { run } from '../../src/media/ffmpeg.ts'
+import { PpmStreamParser, type RgbFrame } from '../../src/ai/reframe/frames.ts'
+import { decodeFrame } from '../../src/ai/subject.ts'
 import { photoArgs, photoCopies, photoFile } from '../../src/media/photo.ts'
 import { probeFile, readMediaInfo, writeMediaInfo } from '../../src/media/probe.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
@@ -206,6 +208,23 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
     // They are there: nothing is made twice.
     expect(await photoCopies(deps(), a, info)).toBeUndefined()
+  })
+
+  it('gives out what the models look at in the same go, upright and in colour', async () => {
+    const f = path.join(root, 'seen.jpg')
+    await still('2400x1800', { p3: true, out: f })
+    const a = await added(f, 'image/jpeg')
+    const seen: RgbFrame[] = []
+    const ppm = new PpmStreamParser((frame) => seen.push(frame))
+    await photoCopies(deps(), a, await readMediaInfo(paths, a.id), {
+      side: 640,
+      data: (c) => ppm.push(c),
+    })
+    expect(seen.map((x) => [x.width, x.height])).toEqual([[640, 480]])
+    // The same as when it is read from the copy.
+    const read = await decodeFrame(t.ffmpeg, await photoFile(deps(), a, 1440))
+    const off = seen[0]!.data.reduce((n, v, i) => n + Math.abs(v - read.data[i]!), 0)
+    expect(off / read.data.length).toBeLessThan(2)
   })
 
   it('keeps what is see-through, and corrects its colours too', async () => {
