@@ -37,7 +37,7 @@ const PACE_FROM_MS = 200
 /** Fewer than this say little: the first guess counts as much. */
 const ENOUGH = 5
 
-const median = (v: number[]): number => {
+export const median = (v: number[]): number => {
   const s = v.toSorted((a, b) => a - b)
   const m = s.length >> 1
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2
