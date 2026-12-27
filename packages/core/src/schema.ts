@@ -750,6 +750,8 @@ export const Asset = z.object({
    * asset instead of storing it again.
    */
   fingerprint: z.string().max(80).optional(),
+  /** The same of the picture alone, for photos that differ each time they are picked. */
+  picture: z.string().max(80).optional(),
 })
 export type Asset = z.infer<typeof Asset>
 
