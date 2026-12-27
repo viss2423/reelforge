@@ -13,6 +13,7 @@ import {
   soundtrackFailure,
   retryUpload,
   secondsToSend,
+  steadySeconds,
   uploadsStore,
   whenSettled,
   type UploadTask,
@@ -76,6 +77,29 @@ describe('the time that sending still takes', () => {
     expect(secondsToSend(6000)).toBeCloseTo(6, 0)
     await send(5000, 600_000)
     expect(secondsToSend(5000)).toBeLessThan(9)
+  })
+
+  it('is told as a countdown, though news of the bytes comes in large pieces', async () => {
+    vi.useFakeTimers()
+    localStorage.clear()
+    enqueueUploads([file('a.jpg', 40_000)])
+    const said: number[] = []
+    const bare: number[] = []
+    // 1000 bytes a second, 4000 at a time.
+    for (let s = 1; s <= 32; s++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      const loaded = s - (s % 4)
+      up.calls[0]!.opts.onProgress!({ loaded: loaded * 1000, total: 40_000 })
+      const left = steadySeconds(40_000 - loaded * 1000)
+      if (s < 8) continue
+      bare.push(secondsToSend(40_000 - loaded * 1000)!)
+      said.push(left!)
+    }
+    const rise = (l: number[]) => Math.max(...l.slice(1).map((x, i) => x - l[i]!))
+    expect(rise(bare)).toBeGreaterThan(2)
+    expect(rise(said)).toBeLessThan(0.5)
+    expect(said.at(-1)).toBeGreaterThan(6)
+    expect(said.at(-1)).toBeLessThan(14)
   })
 })
 
