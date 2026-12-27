@@ -291,15 +291,16 @@ const whole = (
   {
     n = 15,
     take = 0,
+    seconds = 10,
     cut = () => true,
-  }: { n?: number; take?: number; cut?: (i: number) => boolean } = {},
+  }: { n?: number; take?: number; seconds?: number; cut?: (i: number) => boolean } = {},
 ) => {
   const images = Array.from({ length: n }, (_, i) => photo(i, over(i)))
   const assets = Object.fromEntries([...images, ...paperOf(images, cut)].map((a) => [a.id, a]))
   const moments = images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC }))
   const parts = reelOfParts(moments, assets)!
   const concept = makeConcepts(parts.reel, {
-    target: 10 * SEC,
+    target: seconds * SEC,
     style: 'aesthetic',
     seed: 1,
     paper: { torn: n, cut: images.filter((_, i) => cut(i)).length },
@@ -309,7 +310,7 @@ const whole = (
     {
       moments: parts.moments,
       music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
-      creative: { style: 'aesthetic', seed: 1 + take, target: 10 * SEC, ending: false },
+      creative: { style: 'aesthetic', seed: 1 + take, target: seconds * SEC, ending: false },
     },
     concept,
     parts.reel,
@@ -317,7 +318,7 @@ const whole = (
   )!
   const p = createProject({ name: 'by hand' })
   assembleAutoEdit(p, plan, assets)
-  meetGoal(p, { seconds: 10, atMost: false }, assets)
+  meetGoal(p, { seconds, atMost: false }, assets)
   expect(validateProject(p, assets)).toEqual([])
   return { p, assets, concept, shots: mainTrackLayout(p) }
 }
@@ -555,6 +556,67 @@ describe('What it shows first and last', () => {
     )
     expect(guests.length).toBeGreaterThan(2)
     expect(guests.filter((id) => Number(id.slice(1)) % 2)).toEqual([])
+  })
+})
+
+describe('Who comes by on the pages of others', () => {
+  /** By day at the sea and by night in the city, in turn, with a face in every cut-out. */
+  const night = (i: number): boolean => i % 4 > 1
+  const at = (id: string): number => Number(id.slice(1))
+  /** The photo of each page, and whose cut-outs are on it besides. */
+  const pages = (cut: (i: number) => boolean, dark: (i: number) => boolean) => {
+    const { p, assets, shots } = whole(
+      (i) => {
+        const box = { x: 0.3, y: 0.2, w: 0.35, h: 0.5 }
+        return {
+          subject: {
+            ...box,
+            fx: 0.45,
+            fy: 0.3,
+            source: 'face',
+            faces: 1,
+            confidence: 0.9,
+            labels: ['person'],
+          },
+          read: {
+            ...photo(i).read!,
+            print: print(i),
+            subject: box,
+            light: dark(i) ? 'night' : 'day',
+            occasions: dark(i) ? { city: 0.9 } : { beach: 0.9 },
+          },
+        }
+      },
+      { n: 30, seconds: 30, cut },
+    )
+    return shots.map((e) => {
+      const own = (e.clip as MediaClip).assetId
+      const on = layers(p)
+        .filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)
+        .flatMap((c) => assets[c.assetId]?.paper ?? [])
+      const cuts = on.flatMap((a) => (a.as === 'cut' && a.of !== own ? [at(a.of!)] : []))
+      return { own: at(own), guests: [...new Set(cuts)] }
+    })
+  }
+
+  it('is from the same scene', () => {
+    // All at once is a page of its own.
+    const some = pages(() => true, night).filter((x) => x.guests.length < 3)
+    expect(some.flatMap((x) => x.guests).length).toBeGreaterThan(3)
+    for (const { own, guests } of some) for (const g of guests) expect(night(g)).toBe(night(own))
+  })
+
+  it.each([
+    ['all of them', () => true],
+    ['a few', (i: number) => i % 4 === 0],
+  ])('comes three times at most and never twice running, with cut-outs of %s', (_, cut) => {
+    const all = pages(cut, () => false).map((x) => x.guests)
+    expect(all.flat().length).toBeGreaterThan(5)
+    for (const g of new Set(all.flat())) {
+      const on = all.flatMap((x, i) => (x.includes(g) ? [i] : []))
+      expect(on.length).toBeLessThan(4)
+      expect(on.some((i) => on.includes(i + 1))).toBe(false)
+    }
   })
 })
 

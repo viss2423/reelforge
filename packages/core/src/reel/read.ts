@@ -168,6 +168,23 @@ export function likeness(
 export const SAME_MOMENT = 0.9
 export const sameMoment = (a: PictureRead | undefined, b: PictureRead | undefined): boolean =>
   !!a && !!b && (likeness(a, b) ?? 0) >= SAME_MOMENT
+
+/**
+ * Whether two pictures can be from one scene: what the one is above all, the other is as well, and
+ * night goes with night. Where nothing is known about one of them only the light says it.
+ */
+export function sameScene(a: PictureRead | undefined, b: PictureRead | undefined): boolean {
+  if (!a || !b) return true
+  if ((a.light === 'night') !== (b.light === 'night')) return false
+  const main = (r: PictureRead) =>
+    PICTURE_OCCASIONS.toSorted((x, y) => (r.occasions[y] ?? 0) - (r.occasions[x] ?? 0)).find(
+      (o) => (r.occasions[o] ?? 0) >= 0.5 && o !== 'family',
+    )
+  const [x, y] = [main(a), main(b)]
+  if (!x && !y) return !a.subjects.length || a.subjects.some((s) => b.subjects.includes(s))
+  return (!!x && (b.occasions[x] ?? 0) >= 0.5) || (!!y && (a.occasions[y] ?? 0) >= 0.5)
+}
+
 /** Fewer pictures than this have no story to tell. */
 export const REEL_MIN = 4
 

@@ -31,7 +31,7 @@ import {
   type PaperPieces,
   type PaperSheet,
 } from './paper.ts'
-import { FOOD, hueGap, hueOf, LIVING, SETTINGS, signature } from './read.ts'
+import { FOOD, hueGap, hueOf, LIVING, sameScene, SETTINGS, signature } from './read.ts'
 import { filling, FULL, type Shot, type Stage } from './signatures.ts'
 
 /** Where a piece lies: its middle, its width and how far it is turned, in degrees. */
@@ -211,6 +211,8 @@ export const oneThing = (of: Asset | undefined, cut: Asset): boolean => {
 
 /** A group is at least these, and the one of the shot. */
 const GROUP = 3
+/** So often one of the cut-outs comes by on the pages of others. */
+const GUEST_MOST = 3
 
 export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const { shots } = st
@@ -300,16 +302,36 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const before = (s: Shot): Shot[] =>
     st.once(photos.filter((x) => x.e.index < s.e.index && x.moment !== s.moment).toReversed())
 
+  /** Who came by as a cut-out, how often, and on which page last. */
+  const been = new Map<Shot, { times: number; page: number }>()
+  let pages = 0
+  /** Of these, who may come by on the page of `s`: from the same scene, and not again and again. */
+  const guests = (s: Shot, from: readonly Shot[], most: number): Shot[] => {
+    const come = from
+      .filter((x) => {
+        const b = been.get(x)
+        return (
+          (!b || (b.times < GUEST_MOST && b.page < pages - 1)) &&
+          sameScene(assets[x.clip.assetId]?.read, assets[s.clip.assetId]?.read)
+        )
+      })
+      .slice(0, most)
+    for (const x of come) been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
+    return come
+  }
+
   const crowd = held === undefined ? undefined : shots[held + 1]
   /** While the title is up nobody looks over the top, where it is. */
   const titled = st.title ? titleEnd(st) : 0
   let page = seed % 3
   let turn = 0
   let brief = 0
+  let paired: boolean = false
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
   for (const s of shots) {
     if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    pages++
     const { start, end } = s.e
     const long = end - start
     // Another sheet is another page, but never faster than one can look at it.
@@ -332,6 +354,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const group = s === crowd && mine?.torn ? familiar(s) : []
     if (group.length >= GROUP) {
       layers.push(...gathered(s, mine!.cut ?? mine!.torn!, group))
+      for (const x of group) been.set(x, { times: (been.get(x)?.times ?? 0) + 1, page: pages })
       since = -1e9
     } else if (long < BRIEF && s !== shots[0] && s !== last && mine?.torn) {
       // Gone in a moment: one large picture, on paper and on all of the canvas in turn.
@@ -391,7 +414,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       }
     } else if (!mine?.torn) {
       // A video plays on by itself, with pieces of the photos around it stuck to its edges.
-      layers.push(...edges(s, before(s).slice(0, 2)))
+      layers.push(...edges(s, guests(s, before(s), 2)))
     } else {
       const old = before(s)
       const up = mine.cut && risen(s, mine.cut)
@@ -399,7 +422,17 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         ? (['stand', up ? 'spill' : 'pair', 'spread'] as const)
         : (['spread', 'pair'] as const)
       const next = turns[page++ % turns.length]!
-      const kind = next === 'pair' && !old.length ? 'stand' : next
+      const over = next === 'spread' && start >= titled ? guests(s, old.filter(known), 2) : []
+      // With nobody to look over its edge a wide one lands beside the one before.
+      const lone = next === 'spread' && !over.length && !upright(s)
+      // Not two of those in a row.
+      const beside: boolean = next === 'pair' || (lone && !paired)
+      const kind: (typeof turns)[number] = beside
+        ? old.length && !paired
+          ? 'pair'
+          : 'stand'
+        : next
+      paired = kind === 'pair'
       if (kind === 'stand') stand(s, mine, sheet, layers)
       else if (kind === 'pair') {
         // The one before it is still there, and this one lands beside it.
@@ -418,10 +451,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           ),
         )
       } else if (kind === 'spill') {
-        layers.push(...edges(s, old.slice(0, up ? 1 : 2)), ...(up ? [up] : []))
+        layers.push(...edges(s, guests(s, old, up ? 1 : 2)), ...(up ? [up] : []))
       } else {
-        const guests = old.filter((x) => start >= titled && known(x)).slice(0, 2)
-        if (!guests.length && start >= titled && upright(s)) {
+        if (!over.length && start >= titled && upright(s)) {
           // With nobody to look over its edge a tall one has all of the canvas.
           wholeCanvas(s, 0)
           st.touched.add(s.clip.id)
@@ -432,10 +464,10 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         const w = within(a, 1060, 1240)
         const y = 1000
         // Others look over its upper edge, with their faces above it.
-        guests.forEach((x, i) => {
+        over.forEach((x, i) => {
           const c = own(x)!.cut!
           const v = within(c, 520, 520)
-          const over = Math.min(0.62 * tall(c, v), y - tall(a, w) / 2 - 30)
+          const high = Math.min(0.62 * tall(c, v), y - tall(a, w) / 2 - 30)
           layers.push(
             lay(
               x,
@@ -443,7 +475,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
               s,
               {
                 x: W / 2 + (i ? -side : side) * 285,
-                y: y - tall(a, w) / 2 - over + tall(c, v) / 2,
+                y: y - tall(a, w) / 2 - high + tall(c, v) / 2,
                 w: v,
                 turn: (i ? -side : side) * 6,
               },
@@ -522,7 +554,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   function familiar(s: Shot): Shot[] {
     return (
       before(s)
-        .filter((x) => !!own(x)?.cut && (known(x) || entire(x)))
+        .filter(
+          (x) => !!own(x)?.cut && (known(x) || entire(x)) && (been.get(x)?.times ?? 0) < GUEST_MOST,
+        )
         // Who is near and looks at us before the others.
         .toSorted((x, y) => near(y) - near(x))
     )
