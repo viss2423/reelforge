@@ -14,9 +14,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
+import { piecesOf, sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
-import { tempData } from '../helpers.ts'
+import { log, tempData } from '../helpers.ts'
 import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
+
+/** Paper is asked for with every reel; making it is FFmpeg's work, and tested by itself. */
+vi.mock(import('../../src/media/paper/index.ts'), async (load) => ({
+  ...(await load()),
+  sheets: vi.fn<typeof sheets>(async () => []),
+  piecesOf: vi.fn<typeof piecesOf>(async () => []),
+}))
 
 const song: Asset = {
   id: 'song',
@@ -368,9 +376,7 @@ it('the time left counts how large a video is, and the search for its cuts', asy
 it('the time left counts the model that has to be loaded first', async () => {
   const told = async (warm: () => Promise<void>) => {
     await host({ maker: { warm } })
-    const model = matteModelPath(h.paths, 'birefnet')
-    await mkdir(path.dirname(model), { recursive: true })
-    await writeFile(model, '')
+    await cutOut()
     const etas: number[] = []
     h.bus.subscribe((e) => {
       if (e.type === 'reel' && e.reel.eta) etas.push(e.reel.eta)
@@ -384,6 +390,210 @@ it('the time left counts the model that has to be loaded first', async () => {
   const loaded = await told(() => Promise.resolve())
   await h.cleanup()
   expect(await told(() => new Promise(() => undefined))).toBeGreaterThan(loaded + 3)
+})
+
+const cutOut = async () => {
+  const model = matteModelPath(h.paths, 'birefnet')
+  await mkdir(path.dirname(model), { recursive: true })
+  await writeFile(model, '')
+}
+
+it('no paper can be made: the reel is there as long as asked, with every photo', async () => {
+  const broken = () => Promise.reject(new Error('no memory for a worker'))
+  vi.mocked(piecesOf).mockImplementation(broken)
+  vi.mocked(sheets).mockImplementation(broken)
+  try {
+    await host()
+    const p = newReel()
+    await make(
+      p.id,
+      Array.from({ length: 6 }, () => ({})),
+      { words: 'a handmade collage' },
+    )
+    for (let i = 0; i < 6; i++) await send(p.id, i)
+    await until(p.id, 'ready')
+    expect(vi.mocked(piecesOf)).toHaveBeenCalled()
+    expect(reelLength(h.store.getProject(p.id)!)).toBe(5_000_000)
+    expect(new Set(names(p.id)).size).toBe(6)
+  } finally {
+    vi.mocked(piecesOf).mockImplementation(async () => [])
+    vi.mocked(sheets).mockImplementation(async () => [])
+  }
+})
+
+it('an edit of another kind stops the prints nobody needs', async () => {
+  const asked: (AbortSignal | undefined)[] = []
+  vi.mocked(piecesOf).mockImplementation(({ signal }) => {
+    asked.push(signal)
+    return new Promise((_, no) => signal?.addEventListener('abort', () => no(new Error('left'))))
+  })
+  try {
+    await host()
+    const p = newReel()
+    await make(p.id, [{}, {}, {}])
+    for (const i of [0, 1, 2]) await send(p.id, i)
+    await until(p.id, 'ready')
+    expect(asked.length).toBeGreaterThanOrEqual(3)
+    expect(asked.map((s) => s?.aborted)).toEqual(asked.map(() => true))
+  } finally {
+    vi.mocked(piecesOf).mockImplementation(async () => [])
+  }
+})
+
+it('photos become prints while one is being cut out, not after it', async () => {
+  vi.mocked(piecesOf).mockClear()
+  let cut = () => {}
+  await host({
+    definitions: [
+      {
+        kind: 'matte',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: (ctx) =>
+          new Promise<void>((r) => {
+            cut = r
+            ctx.signal.addEventListener('abort', () => r())
+          }),
+      },
+    ],
+  })
+  await cutOut()
+  const ids = ['a', 'b', 'c']
+  for (const id of ids) {
+    const photo: Asset = {
+      ...song,
+      id,
+      kind: 'image',
+      name: `${id}.jpg`,
+      mime: 'image/jpeg',
+      width: 640,
+      height: 800,
+      hasAudio: false,
+      hasVideo: true,
+      subject: {
+        x: 0.2,
+        y: 0.1,
+        w: 0.5,
+        h: 0.8,
+        fx: 0.5,
+        fy: 0.3,
+        confidence: 0.95,
+        source: 'face',
+        faces: 1,
+      },
+    }
+    h.store.putAsset(photo)
+  }
+  const p = newReel()
+  await make(
+    p.id,
+    ids.map((assetId) => ({ assetId })),
+  )
+  await vi.waitFor(
+    () => expect(vi.mocked(piecesOf).mock.calls.map(([, a]) => a.id)).toEqual(ids),
+    10_000,
+  )
+  expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
+  cut()
+})
+
+it('a cut-out that waited for its model is not remembered as a slow one', async () => {
+  let loaded = () => {}
+  await host({
+    maker: { warm: () => new Promise((r) => (loaded = r)) },
+    definitions: [
+      {
+        kind: 'matte',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: () => new Promise((r) => setTimeout(r, 1200)),
+      },
+    ],
+  })
+  h.store.putAsset({ ...song, id: 'a', kind: 'image', name: 'a.jpg', mime: 'image/jpeg' })
+  h.reels!.coming('image')
+  const usual = h.reels!.timings.expect('matte', 0)
+  const learnt = vi.spyOn(h.reels!.timings, 'record')
+  h.queue.enqueue('matte', { assetId: 'a' }, { assetId: 'a' })
+  setTimeout(() => loaded(), 900)
+  await vi.waitFor(() => expect(learnt.mock.calls.map((c) => c[0])).toContain('matte'), 10_000)
+  expect(usual).toBeGreaterThan(0)
+  expect(learnt.mock.calls.find((c) => c[0] === 'matte')![2]).toBeLessThan(700)
+})
+
+it('the time left counts that the song is listened to from start to end', async () => {
+  await host({ held: true })
+  const told = async () => {
+    const p = newReel()
+    const etas: number[] = []
+    const off = h.bus.subscribe((e) => {
+      if (e.type === 'reel' && e.reel.projectId === p.id && e.reel.eta) etas.push(e.reel.eta)
+    })
+    await make(p.id, [{}])
+    await send(p.id, 0)
+    await vi.waitFor(() => expect(etas).not.toHaveLength(0), 10_000)
+    off()
+    return etas[0]!
+  }
+  for (let i = 0; i < 6; i++) h.reels!.timings.record('probe', 0, 300)
+  const before = await told()
+  for (let i = 0; i < 6; i++) h.reels!.timings.record('probe:audio', 0, 40_000)
+  expect(await told()).toBeGreaterThan(before + 15)
+})
+
+it('the time left counts paper when it is asked for, or chosen, and not before', async () => {
+  let choose: ((handmade: boolean) => Promise<void>) | undefined
+  await host({
+    maker: {
+      load: () =>
+        Promise.resolve({
+          ...headless,
+          autoEdit: async (flow: headless.FlowContext) => {
+            const handmade = await new Promise<boolean>((r) => {
+              choose = async (yes) => r(yes)
+            })
+            if (handmade) flow.report(0.9, 'Cutting out your photos…')
+            await headless.sleep(handmade ? 3000 : 0, flow.signal)
+            flow.report(0.97, 'Editing…')
+            await headless.sleep(100, flow.signal)
+            throw new Error('that is enough')
+          },
+        } as unknown as typeof headless),
+    },
+  })
+  for (let i = 0; i < 6; i++) {
+    h.reels!.timings.record('plan', 3, 2000)
+    h.reels!.timings.record('song', 0, 300)
+    h.reels!.timings.record('paper', 3, 20_000)
+  }
+  const told = async (options: object) => {
+    choose = undefined
+    const p = newReel()
+    const said: { eta: number; message: string }[] = []
+    h.bus.subscribe((e) => {
+      const { projectId, eta, message } = e.type === 'reel' ? e.reel : {}
+      if (projectId === p.id && eta) said.push({ eta, message: message ?? '' })
+    })
+    await make(p.id, [{}, {}, {}], { autoMusic: false, ...options })
+    for (const i of [0, 1, 2]) await send(p.id, i)
+    await vi.waitFor(() => expect(choose).toBeDefined(), 10_000)
+    return said
+  }
+  expect((await told({ words: 'a handmade collage' }))[0]!.eta).toBeGreaterThan(18)
+  await choose!(false)
+  const said = await told({})
+  await headless.sleep(4000)
+  expect(Math.max(...said.map((x) => x.eta))).toBeLessThan(12)
+  // It may still go up: until then it is never said to be nearly done.
+  expect(Math.min(...said.map((x) => x.eta))).toBeGreaterThan(5)
+  // The handmade look is the best for these photos: told anew, together with that message.
+  await choose!(true)
+  await vi.waitFor(() => expect(Math.max(...said.map((x) => x.eta))).toBeGreaterThan(15), 5000)
+  await headless.sleep(2000)
+  const up = said.filter((x, i) => i > 0 && x.eta > said[i - 1]!.eta + 2)
+  expect(up).toHaveLength(1)
+  expect(up[0]!.message).toBe('Cutting out your photos')
+  expect(said.findIndex((x) => x.message === up[0]!.message)).toBe(said.indexOf(up[0]!))
 })
 
 it('is not ready while something it plays is still being made', async () => {
@@ -528,6 +738,40 @@ it('cancelled: no edit, and no photo is lost', async () => {
   await vi.waitFor(() => expect(names(p.id)).toEqual(['0.jpg', '1.jpg', '2.jpg']))
   await h.queue.idle()
   expect(headless.isEdited(h.store.getProject(p.id)!)).toBe(false)
+})
+
+it('cancelled in the middle of the edit, which still says something: it is only cancelled', async () => {
+  let editing: (() => void) | undefined
+  const said = vi.fn<() => void>()
+  await host({
+    maker: {
+      load: () =>
+        Promise.resolve({
+          ...headless,
+          autoEdit: async (flow: headless.FlowContext) => {
+            await new Promise<void>((r) => (editing = r))
+            flow.report(0.9, 'Cutting out your photos…')
+            said()
+            flow.signal.throwIfAborted()
+            throw new Error('not cancelled')
+          },
+        } as unknown as typeof headless),
+    },
+  })
+  const p = newReel()
+  await make(p.id, [{}, {}, {}])
+  for (const i of [0, 1, 2]) await send(p.id, i)
+  await vi.waitFor(() => expect(editing).toBeDefined(), 10_000)
+  const errors = vi.spyOn(log, 'error')
+  const [job] = h.store.listJobs({ active: true }).filter((j) => j.kind === 'autoedit')
+  await post(`/api/projects/${p.id}/make/cancel`)
+  editing!()
+  await h.queue.idle()
+  expect(said).toHaveBeenCalledOnce()
+  expect(h.store.getJob(job!.id)!.status).toBe('cancelled')
+  expect(state(p.id)).toBeUndefined()
+  expect(errors).not.toHaveBeenCalled()
+  errors.mockRestore()
 })
 
 it('goes on without a clip that never came, and one that cannot be read', async () => {

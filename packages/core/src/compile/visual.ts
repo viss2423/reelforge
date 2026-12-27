@@ -270,6 +270,14 @@ export function sourceWindow(
   return { start: Math.round(start), span: map.sourceSpan, map }
 }
 
+/** One frame repeated: `frames` of them, timestamps from 0. */
+const holdStill = (frames: number, fps: number): (string | undefined)[] => [
+  frames > 1 ? `loop=loop=${frames - 1}:size=1:start=0` : undefined,
+  'setpts=N',
+  `fps=${fps}`,
+  `trim=end_frame=${frames}`,
+]
+
 /** Extra source read past the window so `fps`/`tpad` always have a closing frame. */
 export const SOURCE_MARGIN_US = 100_000
 
@@ -292,13 +300,7 @@ export function decode(
     const i = g.input({ path: src.path, still: true })
     // Timestamps are rebuilt in a 1/fps time base: `N/(fps*TB)` in the image demuxer's
     // 1/25 base rounds two frames onto one pts and `fps` would drop one.
-    return g.chain(pre(`${i}:v`), [
-      `settb=1/${fps}`,
-      win.frames > 1 ? `loop=loop=${win.frames - 1}:size=1:start=0` : undefined,
-      'setpts=N',
-      `fps=${fps}`,
-      `trim=end_frame=${win.frames}`,
-    ])
+    return g.chain(pre(`${i}:v`), [`settb=1/${fps}`, ...holdStill(win.frames, fps)])
   }
   const headUs = framesToUs(win.head, fps)
   const lenUs = framesToUs(win.frames, fps)
@@ -450,6 +452,13 @@ function sampleTimes(win: ClipWindow, fps: number): number[] {
 }
 
 /**
+ * What a photo that ends exactly at the canvas edge can fall short by, in canvas px: its place is
+ * kept to 0.1 and its scale to 0.0001. The warp repeats the edge there. (Taken for a gap, such a
+ * photo was warped whole, laid down in whole-pixel steps, with a trace of black along the edge.)
+ */
+const ROUNDING = 0.15
+
+/**
  * True when the transformed clip (base size bw×bh canvas px) covers the whole canvas in
  * every frame of the window, i.e. every canvas corner maps inside the clip.
  */
@@ -459,6 +468,8 @@ export function coversCanvas(
   bh: number,
   win: ClipWindow,
   fps: number,
+  /** How far an edge may miss the canvas edge, in canvas px. */
+  slack = 0.01,
 ): boolean {
   const corners = [
     [0, 0],
@@ -473,8 +484,8 @@ export function coversCanvas(
     const th = m.rot.at(us)
     const c = Math.cos(th)
     const s = Math.sin(th)
-    const hw = (bw * z) / 2 + 0.01
-    const hh = (bh * z) / 2 + 0.01
+    const hw = (bw * z) / 2 + slack
+    const hh = (bh * z) / 2 + slack
     for (const [u, v] of corners) {
       const dx = u - cx
       const dy = v - cy
@@ -632,10 +643,7 @@ function imageLayer(
     fw === size.w && fh === size.h ? undefined : `crop=${size.w}:${size.h}:${x}:${y}`,
     'format=yuv420p',
     `settb=1/${fps}`,
-    frames > 1 ? `loop=loop=${frames - 1}:size=1:start=0` : undefined,
-    'setpts=N',
-    `fps=${fps}`,
-    `trim=end_frame=${frames}`,
+    ...holdStill(frames, fps),
   ])
 }
 
@@ -823,8 +831,11 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
     warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill
       ? heldPoses(m, win, fps)
       : undefined
+  // A still that keeps its size and tilt is worked out once, then held.
+  const once =
+    !warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill && win.frames > 1
   // One frame for each pose until they are warped; then each is held as long as it lasts.
-  const shot = poses ? { ...win, frames: poses.length } : win
+  const shot = poses || once ? { ...win, frames: poses?.length ?? 1 } : win
   let label: string
   if (clip.type === 'sticker') {
     label = decode(env, clip, s.src, shot, stickerPre(env, PW))
@@ -905,7 +916,11 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
       filter('rotate', { a, ow: `rotw(${a})`, oh: `roth(${a})`, c: 'none', bilinear: 1 }),
     ])
   }
-  label = applyOpacity(env, label, m.opacity, win)
+  const hold = (l: string): string => (once ? g.chain(l, holdStill(win.frames, fps)) : l)
+  label =
+    m.opacity.constant === undefined
+      ? applyOpacity(env, hold(label), m.opacity, win)
+      : hold(applyOpacity(env, label, m.opacity, win))
   const animated = !isStatic(m.cx) || !isStatic(m.cy)
   const sprite: Sprite = {
     label,
@@ -1022,7 +1037,7 @@ export function renderMainClip(
     !clip.chromaKey?.enabled &&
     !printedBorder(env, clip) &&
     cutout?.bg.mode !== 'remove'
-  const covers = opaque && coversCanvas(m, base.w, base.h, win, fps)
+  const covers = opaque && coversCanvas(m, base.w, base.h, win, fps, ROUNDING)
   let label: string
   if (covers && isStatic(m.cx) && isStatic(m.cy) && isStatic(m.z) && m.rot.constant === 0) {
     // crop path: only the canvas window of the zoomed frame is cropped out of the source and
@@ -1147,6 +1162,8 @@ export function coversEverything(
   clip: MediaClip | StickerClip,
   win: ClipWindow,
 ): boolean {
+  // Its page is painted over all there is, however small the piece on it.
+  if (clip.type !== 'sticker' && clip.backdrop) return resolveSource(env.ctx, clip) !== undefined
   if (clip.type !== 'image' || clip.blendMode !== 'normal' || clip.chromaKey?.enabled) return false
   const src = resolveSource(env.ctx, clip)
   if (!src || !solidPicture(src.asset) || clip.effects.length > 0) return false

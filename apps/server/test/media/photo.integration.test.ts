@@ -6,8 +6,8 @@ import { newId, type Asset } from '@reelforge/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
 import { run } from '../../src/media/ffmpeg.ts'
-import { photoArgs, photoFile } from '../../src/media/photo.ts'
-import { probeFile, writeMediaInfo } from '../../src/media/probe.ts'
+import { photoArgs, photoCopies, photoFile } from '../../src/media/photo.ts'
+import { probeFile, readMediaInfo, writeMediaInfo } from '../../src/media/probe.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { realToolchain, tempDir } from '../helpers.ts'
 
@@ -184,6 +184,28 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     await writeFile(f, Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]))
     const a = await added(f, 'image/jpeg')
     expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
+  })
+
+  it('makes the poster and the picture in the timeline in the same go, upright and in colour', async () => {
+    const f = path.join(root, 'once.jpg')
+    await still('2400x1800', { p3: true, out: f })
+    const exif = Buffer.from(
+      'ffe1002245786966000049492a0008000000010012010300010000000600000000000000',
+      'hex',
+    )
+    const j = await readFile(f)
+    await writeFile(f, Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]))
+    const a = await added(f, 'image/jpeg')
+    const info = await readMediaInfo(paths, a.id)
+    const layout = await photoCopies(deps(), a, info)
+    expect(layout).toMatchObject({ count: 1, tileWidth: 96, tileHeight: 128 })
+    expect(JSON.parse(await readFile(assetFile(paths, a, 'thumbsIndex'), 'utf8'))).toEqual(layout)
+    expect(await sizeOf(assetFile(paths, a, 'poster'))).toEqual([540, 720])
+    expect(await sizeOf(assetFile(paths, a, 'thumbs'))).toEqual([96, 128])
+    near(await pixels(assetFile(paths, a, 'poster'), 'crop=2:2:300:300'), P3_IN_SRGB)
+    expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
+    // They are there: nothing is made twice.
+    expect(await photoCopies(deps(), a, info)).toBeUndefined()
   })
 
   it('keeps what is see-through, and corrects its colours too', async () => {
