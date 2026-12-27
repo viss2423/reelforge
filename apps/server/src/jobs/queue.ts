@@ -156,6 +156,45 @@ export class JobQueue {
     return job
   }
 
+  /**
+   * Work done before anybody asked becomes the job they ask for, at the point it has reached.
+   * Undefined when it failed or is being stopped. One that is finished already makes no event:
+   * nobody has to be told about what they are given in the same moment.
+   */
+  promote(id: string, kind: JobKind): Job | undefined {
+    const def = this.#defs.get(kind)
+    if (!def) throw new UnknownJobKindError(kind)
+    const { store } = this.#deps
+    const rename = (job: Job): Job => {
+      job.kind = kind
+      job.createdAt = new Date().toISOString()
+      store.renameJob(job, def.defaultPriority)
+      return job
+    }
+    const r = this.#running.get(id)
+    if (r) {
+      if (r.ac.signal.aborted) return undefined
+      r.entry.def = def
+      r.entry.priority = def.defaultPriority
+      this.#emit(rename(r.entry.job))
+      this.#schedulePump()
+      return r.entry.job
+    }
+    for (const list of this.#pending.values()) {
+      const i = list.findIndex((e) => e.job.id === id)
+      if (i < 0) continue
+      const [entry] = list.splice(i, 1)
+      delete entry!.job.message
+      Object.assign(entry!, { def, priority: def.defaultPriority })
+      this.#insert(entry!)
+      this.#emit(rename(entry!.job))
+      this.#schedulePump()
+      return entry!.job
+    }
+    const job = store.getJob(id)
+    return job?.status === 'done' ? rename(job) : undefined
+  }
+
   /** Cancels a queued or running job. Returns the job, or undefined if unknown. */
   cancel(id: string): Job | undefined {
     const running = this.#running.get(id)

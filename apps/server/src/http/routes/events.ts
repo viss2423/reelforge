@@ -69,6 +69,8 @@ export const eventRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   const unsubscribe = deps.bus.subscribe((event) => {
     if (clients.size === 0) return
+    // Nobody asked for it, and it may never be needed.
+    if (event.type === 'job' && event.job.kind === 'export.ahead') return
     const data = JSON.stringify(event)
     const canDrop = droppable(event)
     for (const client of clients) send(client, data, canDrop)

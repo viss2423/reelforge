@@ -13,6 +13,7 @@ import type { TailscaleStatus } from '../net/tailscale.ts'
 import type { PacksService } from '../packs/service.ts'
 import type { PushService } from '../push/service.ts'
 import type { ReelMaker } from '../reels/maker.ts'
+import type { SaveAhead } from '../render/ahead.ts'
 import type { Restart } from '../restart.ts'
 import type { PlatformToolchain } from '../toolchain.ts'
 import type { TrendsService } from '../trends/service.ts'
@@ -45,6 +46,8 @@ export interface AppDeps {
   trends?: TrendsService
   /** Makes reels by itself; absent in minimal test apps. */
   reels?: ReelMaker
+  /** Videos saved before they are asked for; absent in minimal test apps. */
+  ahead?: Pick<SaveAhead, 'take'>
   /** Notifications; absent in minimal test apps. */
   push?: PushService
   log: AppLogger
