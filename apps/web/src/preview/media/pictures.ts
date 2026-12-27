@@ -14,7 +14,7 @@ export const onPage: PictureLoader = async (url, max, known) => {
 }
 
 interface Waiting {
-  done: (b: ImageBitmap) => void
+  done: (b: ImageBitmap | Promise<ImageBitmap>) => void
   fail: (e: Error) => void
   page: () => void
 }
@@ -58,7 +58,7 @@ export function pictureLoader(start: () => Worker, page: PictureLoader = onPage)
     if (!w) return page(url, max, known)
     return new Promise((done, fail) => {
       const id = next++
-      waiting.set(id, { done, fail, page: () => void page(url, max, known).then(done, fail) })
+      waiting.set(id, { done, fail, page: () => done(page(url, max, known)) })
       const ask: PictureAsk = { id, url, max, ...(known ? { known } : {}) }
       w.postMessage(ask)
     })
