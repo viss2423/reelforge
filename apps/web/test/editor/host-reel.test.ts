@@ -201,6 +201,39 @@ describe('what is said', () => {
 })
 
 describe('going on with it', () => {
+  it('playing is stopped by work somebody asked for, not by a photo that comes late', async () => {
+    const { after } = edited()
+    for (const c of mainTrack(after).clips) c.origin = { by: 'autoedit' } as never
+    const with4 = structuredClone({ ...after, revision: 5 })
+    mainTrack(with4).clips[0]!.duration = 700_000
+    const said = vi.spyOn(api, 'reel').mockResolvedValue(reel({ state: 'ready', revision: 4 }))
+    vi.spyOn(api, 'reelOutcome').mockResolvedValue({ revision: 5, options: {}, before: after })
+    const s = () => editorStore.getState()
+    s().load(after, [photo('a')])
+    autoEditSessions.setState({ session: { projectId: 'p1' } as never })
+    const stops = [watchHostReel('p1'), watchWorking('p1')]
+    await vi.waitFor(() => expect(said).toHaveBeenCalled())
+    s().setPlaying(true)
+    const heard: unknown[] = []
+    stops.push(editorStore.subscribe((x) => void heard.push(x.playing, x.working)))
+    // As it comes from the host, step by step.
+    noteReel(reel({ adding: true, since: '2026-01-01T00:01:00Z' }))
+    expect(aiTasks.store.getState().tasks.autoedit?.status).toBe('running')
+    noteReel(reel({ adding: true, progress: 0.8, since: '2026-01-01T00:01:01Z' }))
+    noteReel(reel({ state: 'ready', revision: 5, since: '2026-01-01T00:01:02Z' }))
+    s().replaceProject(with4)
+    await vi.waitFor(() => expect(aiTasks.store.getState().tasks.autoedit).toBeFalsy())
+    expect(new Set(heard)).toEqual(new Set([true, null]))
+    // Asked for, it does stop.
+    aiTasks.start('autoedit', 'Auto edit', () => new Promise(() => undefined))
+    expect(s().playing).toBe(false)
+    aiTasks.cancel('autoedit')
+    // And the same photo while nobody plays: it is said, and Play waits for it.
+    noteReel(reel({ adding: true, since: '2026-01-01T00:02:00Z' }))
+    expect(s().working).toMatchObject({ message: 'Looking at your clips' })
+    for (const stop of stops) stop()
+  })
+
   it('Undo takes the whole edit back, whoever made it', async () => {
     const { before, after } = edited()
     vi.spyOn(api, 'reel').mockResolvedValue(reel({ state: 'ready' }))
