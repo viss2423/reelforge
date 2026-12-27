@@ -209,6 +209,25 @@ describe('styles from the pictures', () => {
     expect(a!.score).toBeGreaterThan(b!.score)
   })
 
+  it('takes a song that fits before one that only has the tempo', () => {
+    const fast = track({ id: 'fast', tags: ['upbeat', 'energetic'], bpm: 132 })
+    const slow = track({ id: 'slow', tags: ['folk'], bpm: 97 })
+    const quick = { ...q, ...wish, mood: 'upbeat' as const, targetBpm: 132 }
+    expect(rankTracks([fast, slow], quick)[0]!.id).toBe('slow')
+  })
+
+  it('takes an old song that fits before one of this week that does not, and of two that fit the newer', () => {
+    const now = Date.parse('2026-12-27')
+    const week = track({ id: 'week', tags: ['pop'], bpm: 118, releasedAt: '2026-12-24' })
+    const old = track({ id: 'old', tags: ['folk'], bpm: 90, releasedAt: '2017-05-01' })
+    const late = track({ id: 'late', tags: ['folk'], bpm: 90, releasedAt: '2026-12-01' })
+    for (const mood of ['upbeat', 'romantic', undefined] as const) {
+      const reel = { ...q, ...wish, ...(mood ? { mood } : {}), now }
+      expect(rankTracks([week, old], reel)[0]!.id).toBe('old')
+      expect(rankTracks([old, late], reel)[0]!.id).toBe('late')
+    }
+  })
+
   it('finds a carol by its title, out of any reel that did not ask', () => {
     const carol = track({ id: 'c', title: 'A Christmas Night', tags: ['love', 'folk'] })
     expect(styleFit(carol, wish)).toBeLessThan(0)

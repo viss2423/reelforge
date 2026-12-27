@@ -165,7 +165,7 @@ export class PushService {
       kind,
       at: Date.now(),
     }))
-    if (!due.length) return
+    if (!due.length) return this.#note(kind, 'for nobody: no device asked for any', projectId)
     // Where the reel stands now takes the place of where it stood.
     const old = (d: Due) =>
       d.projectId === projectId && d.kind.startsWith('reel-') && kind.startsWith('reel-')
@@ -192,8 +192,15 @@ export class PushService {
   async #tell(due: Due): Promise<void> {
     const seen = await this.watching(due.deviceId, due.projectId).catch(() => false)
     if (this.#stop.signal.aborted) return
-    if (seen) this.#settle(due)
-    else await this.#send(due.deviceId, due.kind, due)
+    if (seen) {
+      this.#settle(due)
+      this.#note(due.kind, 'held back: the reel is open on that device', due.projectId)
+    } else await this.#send(due.deviceId, due.kind, due)
+  }
+
+  /** What became of it, for the log: no name, no address, no device. */
+  #note(kind: PushKind, what: string, projectId?: string): void {
+    this.#o.log.info({ kind, ...(projectId ? { projectId } : {}) }, `notification ${what}`)
   }
 
   #settle(due: Due | undefined): void {
@@ -251,10 +258,12 @@ export class PushService {
     }
     if (status >= 200 && status < 300) {
       this.#settle(due)
+      this.#note(kind, 'handed to the push service', due?.projectId)
       return true
     }
     if (status === 404 || status === 410) {
       this.#settle(due)
+      this.#note(kind, 'not sent: the device no longer takes any', due?.projectId)
       // Only if the device has not subscribed anew meanwhile.
       if (this.#all()[deviceId]?.endpoint === to.endpoint) this.unsubscribe(deviceId)
       return false
@@ -267,6 +276,7 @@ export class PushService {
       }, wait)
       timer.unref()
       this.#timers.add(timer)
+      this.#note(kind, `is tried again in ${Math.ceil(wait / 1000)} s`, due?.projectId)
     } else {
       this.#settle(due)
       this.#o.log.warn({ status, kind }, 'notification not accepted')

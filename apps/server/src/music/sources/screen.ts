@@ -15,9 +15,13 @@ const NOT_A_SONG =
  */
 const SOMEONE_ELSES =
   /\b(remix(es|ed)?|rmx|bootleg|flip|mash-?ups?|cover(ed|s)?|rework(ed)?|re-?edit|vip edit|sped up|slowed|nightcore|unreleased|leak(ed)?|type beat|tribute|karaoke|plunderphonics?|prod\.? for)\b/i
+/** "Song-(SomeMusic.in)": the name of the site it was copied from. */
+export const COPIED = /\b[a-z\d-]{3,}\.(in|com|net|org|me|mobi|info|pk|cc|biz)\b/i
 /** No generated music (owner rule). */
 const GENERATED =
   /\b(suno|udio|a\.?i\.?[\s_-]?(music|generated|song|cover|assisted|artist|creator|producer|powered)|(made|generated|created)[\s_-](with|by|using)[\s_-]a\.?i|(high|minimal|low)-output ai|human-mastered ai|algorithmic noise|remastered[\s_-]?x\d)\b/i
+/** The numbered name a song generator gives to a version; people write "(Remastered)". */
+export const GENERATOR_LABEL = /\bremastered[\s_-]?x\d+\b/i
 /** An uploader or album named after the tool or saying it: "AI-EmeraldApple", "Artist (AI)". */
 const GENERATED_BY = /^ai[\s_-]|[([]\s*a\.?i\.?\s*[)\]]/i
 /** Tagged so by the uploader. */
@@ -98,6 +102,7 @@ export const unfit = (t: Screened): string | undefined => {
   if (GENERATED_BY.test(t.title) || GENERATED_BY.test(t.artist ?? '')) return 'generated'
   if (t.tags?.some((x) => GENERATED_TAG.test(x))) return 'generated'
   if (SOMEONE_ELSES.test(about)) return 'built on another song'
+  if (COPIED.test(t.title)) return 'copied from a site'
   if (NOT_A_SONG.test(about) || LOOP.test(t.title)) return 'not a song'
   if (OFFENSIVE.test(`${t.title} ${t.artist ?? ''}`)) return 'offensive'
   const names = t.title.replace(/\s*[([].*$/, '').split(/\s+[-–—]\s+/)

@@ -456,6 +456,64 @@ describe('songs from artists’ own sites', () => {
     expect((await service([new HandpickedSource()]).suggest(ask)).tracks).toEqual([])
   })
 
+  it('answers a wish for a kind of song with one, or says what the song is not', async () => {
+    const all = [
+      sourceTrack({ id: 'fake:raga', title: 'Evening', tags: ['raga', 'indian', 'classical'] }),
+      sourceTrack({ id: 'fake:rap', title: 'Block', tags: ['tabla', 'rap'] }),
+      sourceTrack({ id: 'fake:sitar', title: 'Morning', tags: ['sitar', 'indian'] }),
+      sourceTrack({ id: 'fake:guitar', title: 'Porch', tags: ['guitar', 'folk'] }),
+      sourceTrack({ id: 'fake:sad', title: 'Rain', tags: ['guitar', 'sad'] }),
+    ]
+    const service = (sources: MusicSource[]) =>
+      new MusicService({
+        dir: mkdtempSync(path.join(tmpdir(), 'rf-asked-')),
+        ffmpeg: 'unused',
+        sources,
+        fetch: scriptedFetch({}).fetch,
+        trendSounds: () => [
+          { title: 'Kesariya (From "Film")', artist: 'Somebody', mood: 'romantic' },
+        ],
+      })
+    const mine = service([
+      new HandpickedSource(),
+      Object.assign(new FakeSource('fake', all), { searchTtlMs: 0 }),
+    ])
+    const ask = async (vibe: string, asked: 'words' | 'like' = 'words', exclude: string[] = []) =>
+      (
+        await mine.suggest({
+          vibe,
+          asked,
+          exclude,
+          duration: 15_000_000,
+          limit: 5,
+          analyze: 0,
+          // From pictures of a beach: they do not forbid what somebody asks for.
+          styles: [['house'], ['happy']],
+          not: ['sad'],
+          ...(vibe.startsWith('sad') ? { mood: 'emotional' as const } : {}),
+        })
+      ).tracks.map(({ id, misses, held }) => ({ id, misses, held }))
+
+    expect((await ask('sitar song'))[0]).toEqual({ id: 'fake:sitar' })
+    // The one that is all of it, not just any with a guitar.
+    expect((await ask('sad guitar'))[0]).toEqual({ id: 'fake:sad' })
+    // Those in Hindi may bring a claim: the nearest one, and it is said. Not an evening raga, and
+    // not whatever has a tabla in it.
+    expect((await ask('a hindi song'))[0]).toEqual({
+      id: 'fake:sitar',
+      misses: ['hindi'],
+      held: true,
+    })
+    const none = await ask('harp')
+    expect(none.length).toBeGreaterThan(0)
+    expect(none.every((t) => t.misses?.[0] === 'harp' && !t.held)).toBe(true)
+    // A song from the charts is known by its sound, others are not.
+    expect((await ask('kesariya', 'like'))[0]!.misses).toBeUndefined()
+    expect((await ask('nobody knows this', 'like'))[0]!.misses).toEqual(['nobody knows this'])
+    // Asked again: another one, never the same.
+    expect((await ask('guitar', 'words', ['fake:sad'])).map((t) => t.id)).toEqual(['fake:guitar'])
+  })
+
   it('is never fetched ahead, not even when a shelf has nothing else', async () => {
     const { fetch, calls } = scriptedFetch({})
     const run = async (sources: MusicSource[]) => {

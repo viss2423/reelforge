@@ -22,6 +22,10 @@ export interface MusicTrack {
   trendMatch?: { title: string; artist?: string }
   /** Short reasons for the pick ("128 BPM", "instrumental"). */
   reasons?: string[]
+  /** Words asked for that this song does not have. */
+  misses?: string[]
+  /** There are songs with these words, but posts with them may get a copyright claim. */
+  held?: boolean
 }
 
 /** A library track turned into a project asset, with the host's analysis. */
@@ -36,6 +40,9 @@ export interface ImportedMusic {
 }
 
 export interface MusicSuggestRequest {
+  /** `vibe` is what the person asked for: words the song has to have, or a song it is like. */
+  asked?: 'words' | 'like'
+  vibe?: string
   mood?: string
   targetBpm?: number
   /** Today's trending sound this pick should match (genre/mood/energy 0..1). */
@@ -167,6 +174,7 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
     const tmTitle = tm ? str(tm.title) : undefined
     const tmArtist = tm ? str(tm.artist) : undefined
     const reasons = tags(t.reasons).slice(0, 4)
+    const misses = tags(t.misses)
     out.push({
       id,
       title: str(t.title) ?? str(t.name) ?? 'Track',
@@ -179,6 +187,8 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
         ? { trendMatch: { title: tmTitle, ...(tmArtist ? { artist: tmArtist } : {}) } }
         : {}),
       ...(reasons.length ? { reasons } : {}),
+      ...(misses.length ? { misses } : {}),
+      ...(t.held === true ? { held: true } : {}),
     })
   }
   return out

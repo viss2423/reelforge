@@ -674,6 +674,8 @@ export const MusicMeta = z.object({
     attributionRequired: z.boolean().default(false),
   }),
   attribution: z.string().max(1000).optional(),
+  /** The library no longer offers it. Reels keep it, but it is not chosen again. */
+  leftOut: z.boolean().optional(),
   pageUrl: z.string().max(500).optional(),
   bpm: z.number().min(0).max(400).optional(),
   key: z.string().max(20).optional(),

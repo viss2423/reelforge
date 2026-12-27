@@ -29,13 +29,17 @@ const DANCE = ['house', 'disco', 'club']
 const LOUD = ['metal', 'punk', 'heavy', 'aggressive', 'intense', 'industrial', 'dark']
 /** "sad" is named where it matters: the catalogues file every folk song and every piano under it. */
 const DOWN = ['dark', 'ambient', 'suspense']
+const BLUE = ['melancholic', 'melancholy']
 const SCORE = ['orchestral', 'epic', 'classical', 'soundtrack']
 const STREET = ['trap', 'phonk', 'drill', 'rap']
 /** In nobody's reel unless asked for. */
 const NEVER = [
   'chiptune', '8bit', 'bitpop', 'vgm', 'comedy', 'experimental', 'avant-garde', 'noise', 'gabber',
   'hardtechno', 'hardcore', 'raggacore', 'horror', 'eerie', 'unnerving', 'spoken', 'audiobook',
-  'christmas', 'xmas', 'carol', 'halloween', 'sexy',
+  'christmas', 'xmas', 'carol', 'halloween', 'sexy', 'explicit',
+  // A love song about the end of it is filed under "love" all the same.
+  'pain', 'heartbreak', 'heartbroken', 'heartache', 'breakup', 'lonely', 'loneliness', 'tears', 'crying',
+  'grief', 'sorrow', 'mourning', 'funeral', 'death', 'dying', 'suicide', 'depressed', 'depression',
 ] // prettier-ignore
 
 interface Sound {
@@ -49,12 +53,12 @@ const LOVE: Sound = {
     ['acoustic', 'folk', 'indiefolk', 'singersongwriter', 'soul', 'rnb', 'indiepop', 'strings'],
     ['piano', 'inspiring', 'uplifting', 'chill'],
   ],
-  not: [...DANCE, 'lofi', ...CLUB, ...LOUD, ...STREET, 'raga'],
+  not: [...DANCE, 'lofi', ...CLUB, ...LOUD, ...STREET, ...BLUE, 'raga'],
 }
 const OUTDOORS: Sound = {
   styles: [
-    ['folk', 'indiefolk', 'acoustic', 'inspiring', 'uplifting', 'hopeful'],
-    ['indierock', 'postrock', 'indiepop', 'dreampop', 'chillwave', 'cinematic'],
+    ['folk', 'indiefolk', 'acoustic', 'indierock', 'postrock'],
+    ['indiepop', 'dreampop', 'chillwave', 'cinematic', 'inspiring', 'uplifting', 'hopeful'],
     ['chill', 'downtempo', 'electronica', 'lofi'],
   ],
   not: [...DANCE, ...CLUB, ...LOUD, ...STREET, 'raga'],
@@ -65,7 +69,7 @@ const CELEBRATION: Sound = {
     ['latin', 'afrobeat', 'afro', 'reggaeton', 'soul', 'hiphop', 'indiepop'],
     ['happy', 'upbeat'],
   ],
-  not: ['sad', 'calm', ...CLUB, ...LOUD, ...DOWN, ...SCORE],
+  not: ['sad', 'calm', ...CLUB, ...LOUD, ...DOWN, ...SCORE, ...BLUE],
 }
 const EASY: Sound = {
   styles: [
@@ -157,7 +161,7 @@ const SCENES = {
       ['pop', 'electropop', 'hiphop', 'trap', 'dubstep', 'dnb'],
       ['energetic', 'upbeat'],
     ],
-    not: ['techno', 'sad', 'calm', ...DOWN, ...SCORE, 'lofi'],
+    not: ['techno', 'sad', 'calm', 'chill', 'chillout', 'tropical', ...DOWN, ...SCORE, 'lofi'],
   },
   party: CELEBRATION,
   sport: LIVELY,
@@ -304,9 +308,10 @@ export const songWish = (reel: ReelRead, words?: string, taste?: MusicMood): Son
     .flat()
     .filter((w) => own.includes(w))
   const styles = taste ? [both, [...own], scenes[0] ?? []].filter((s) => s.length) : scenes
-  const asked = (words?.toLowerCase().match(/[\p{L}\d-]+/gu) ?? []).filter((w) => STYLES.has(w))
+  const tokens = words?.toLowerCase().match(/[\p{L}\d-]+/gu) ?? []
+  const asked = tokens.filter((w) => STYLES.has(w))
   const not = new Set([...(sound.not ?? []), ...NEVER])
-  for (const w of [...asked, ...own]) not.delete(w)
+  for (const w of [...tokens, ...own]) not.delete(w)
   const mood =
     taste ??
     (wantedMood(words) ? undefined : scene && OWN_MOOD[scene]) ??

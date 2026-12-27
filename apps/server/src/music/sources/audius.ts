@@ -5,13 +5,15 @@
  * the other songs of the artists found there (who gives away one song gives away more, and few
  * of them chart), with the tempo, key and mood the network measured.
  */
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import type { MusicMood } from '@reelforge/core'
 import { z } from 'zod'
 import { creditLine, licenceFromCode } from '../licence.ts'
 import { type FetchLike, getJson, RateGate } from '../net.ts'
 import type { SourceQuery, SourceTrack } from '../types.ts'
 import { CatalogueSource, moodTags, type CatalogueOptions } from './catalogue.ts'
-import { creditsAnother, stylesIn, unfit } from './screen.ts'
+import { COPIED, creditsAnother, GENERATOR_LABEL, stylesIn, unfit } from './screen.ts'
 
 const API = 'https://api.audius.co/v1'
 const APP = 'app_name=ReelForge'
@@ -137,7 +139,11 @@ const Track = z.object({
   id: z.string(),
   title: z.string(),
   user: z
-    .object({ id: z.string().nullish(), name: z.string().nullish(), bio: z.string().nullish() })
+    .object({
+      id: z.string().nullish(),
+      name: z.string().nullish(),
+      bio: z.string().nullish(),
+    })
     .nullish(),
   genre: z.string().nullish(),
   mood: z.string().nullish(),
@@ -181,6 +187,8 @@ const turnOf = <T>(all: readonly T[], turn: number | undefined): T[] =>
   turn === undefined ? [...all] : all.filter((_, i) => i % TURNS === turn)
 
 const SONGS_PER_ARTIST = 60
+/** Songs asked about in one request. */
+const AT_ONCE = 50
 /** More uploads than this in three months is a feed, not releases: only its best are kept. */
 const FLOOD = 20
 const FLOOD_KEEPS = 3
@@ -198,6 +206,8 @@ const words = (s: string): string[] =>
     .split(/[,/&\s]+/)
     .filter((w) => w.length > 1)
 
+const nameOf = (t: z.infer<typeof Track>): string => t.user?.name?.trim().slice(0, 200) ?? ''
+
 export const mapAudius = (raw: unknown, trending = 0): SourceTrack | undefined => {
   const r = Track.safeParse(raw)
   if (!r.success) return undefined
@@ -214,14 +224,14 @@ export const mapAudius = (raw: unknown, trending = 0): SourceTrack | undefined =
     return undefined
   if (t.allowed_api_keys?.length) return undefined
   // Saved off a video site by the uploader: not theirs, whatever the licence box says.
-  if (RIPPED.test(t.orig_filename ?? '')) return undefined
+  if (RIPPED.test(t.orig_filename ?? '') || labelled(t)) return undefined
   // The profile too: "AI-assisted music creator" is said there and on none of the songs.
   const note = `${t.genre ?? ''} | ${t.description?.slice(0, 600) ?? ''} | ${t.user?.bio ?? ''}`
   if (unfit({ title: t.title, artist: t.user?.name ?? '', tags: (t.tags ?? '').split(','), note }))
     return undefined
   if (creditsAnother(t.title, t.user?.name ?? '')) return undefined
   const title = t.title.trim().slice(0, 200) || 'Untitled'
-  const artist = t.user?.name?.trim().slice(0, 200) ?? ''
+  const artist = nameOf(t)
   const pageUrl = t.permalink ? `https://audius.co${t.permalink}` : undefined
   const genres = t.genre ? [t.genre.toLowerCase(), ...words(t.genre)] : []
   const lofi = /lo-?fi/i.test(`${t.genre} ${t.tags}`)
@@ -262,6 +272,12 @@ export const mapAudius = (raw: unknown, trending = 0): SourceTrack | undefined =
   }
 }
 
+const Verdict = z.object({ name: z.string(), out: z.boolean() })
+type Verdict = z.infer<typeof Verdict>
+
+const namesOut = (judged: ReadonlyMap<string, Verdict>): Set<string> =>
+  new Set([...judged.values()].filter((v) => v.out).map((v) => v.name))
+
 export class AudiusSource extends CatalogueSource {
   readonly id = 'audius'
   readonly name = 'Audius'
@@ -271,8 +287,13 @@ export class AudiusSource extends CatalogueSource {
   /** Answers of the network's own search: the same words are asked once a day. */
   readonly #asked = new Map<string, { at: number; tracks: SourceTrack[] }>()
 
+  readonly #judgedFile: string | undefined
+  /** Uploaders whose songs were looked through, by id; kept between runs. */
+  #judged: Promise<Map<string, Verdict>> | undefined
+
   constructor(opts: CatalogueOptions & { fetch?: FetchLike; gate?: RateGate } = {}) {
     super(opts)
+    this.#judgedFile = opts.file && `${opts.file}.uploaders`
     this.#fetch = opts.fetch ?? fetch
     this.#gate = opts.gate ?? new RateGate(250)
   }
@@ -286,6 +307,38 @@ export class AudiusSource extends CatalogueSource {
     return List.safeParse(body).data?.data ?? []
   }
 
+  #uploaders(): Promise<Map<string, Verdict>> {
+    return (this.#judged ??= (async () => {
+      try {
+        const saved: unknown = JSON.parse(await readFile(this.#judgedFile!, 'utf8'))
+        return new Map(z.array(z.tuple([z.string(), Verdict])).parse(saved))
+      } catch {
+        // None so far.
+        return new Map<string, Verdict>()
+      }
+    })())
+  }
+
+  async #remember(judged: ReadonlyMap<string, Verdict>): Promise<void> {
+    if (!this.#judgedFile) return
+    await mkdir(path.dirname(this.#judgedFile), { recursive: true })
+    const tmp = `${this.#judgedFile}.${process.pid}.tmp`
+    await writeFile(tmp, JSON.stringify([...judged]))
+    await rename(tmp, this.#judgedFile)
+  }
+
+  /** The list may be from before an uploader was looked through. */
+  protected override async takes(): Promise<(t: SourceTrack) => boolean> {
+    const left = await this.leftOut()
+    return (t) => !left(t)
+  }
+
+  /** Also for songs fetched before their uploader was looked through. */
+  async leftOut(): Promise<(t: Pick<SourceTrack, 'artist'>) => boolean> {
+    const names = namesOut(await this.#uploaders())
+    return (t) => names.has(t.artist)
+  }
+
   protected async load(signal?: AbortSignal): Promise<SourceTrack[]> {
     // What was found before stays, with what is read about it now.
     const doubtful = new Set(
@@ -295,16 +348,18 @@ export class AudiusSource extends CatalogueSource {
       this.known.filter((t) => !doubtful.has(t.artist)).map((t) => [t.id, t] as const),
     )
     const again = new Set<string>()
+    const judged = await this.#uploaders()
     const turn = out.size >= SETTLED ? Math.floor(Date.now() / 43_200_000) % TURNS : undefined
     let read = 0
     let failed: unknown
     const artists = new Map<string, string>()
-    /** Uploaders who passed off someone else's or a machine's song once: nothing of theirs is used. */
+    /** Uploaders who passed off someone else's song once: nothing of theirs is used. */
     const distrusted = new Set<string>()
     const add = (row: unknown, place: number): void => {
       const user = Track.safeParse(row).data
       const id = user?.user?.id
       if (id && passesOff(user)) distrusted.add(id)
+      if (id && declared(user)) judged.set(id, { name: nameOf(user), out: true })
       const t = mapAudius(row, place)
       if (!t) return
       if (id) artists.set(id, t.artist)
@@ -312,7 +367,8 @@ export class AudiusSource extends CatalogueSource {
       again.add(t.id)
     }
     const kept = (): SourceTrack[] => {
-      const bad = new Set([...distrusted].map((id) => artists.get(id)))
+      const bad = namesOut(judged)
+      for (const id of distrusted) bad.add(artists.get(id) ?? '')
       return withoutFloods(
         [...out.values()].filter((t) => !bad.has(t.artist)),
         Date.now(),
@@ -365,22 +421,41 @@ export class AudiusSource extends CatalogueSource {
         }
       }),
     )
+    // Whose songs were in the list before and nobody looked through: one song of each tells who.
+    const names = new Set([...artists.values(), ...[...judged.values()].map((v) => v.name)])
+    const whose = new Map<string, string>()
+    for (const t of out.values()) if (!names.has(t.artist)) whose.set(t.artist, t.id.split(':')[1]!)
+    const some = [...whose.values()].slice(0, ARTISTS)
+    for (let i = 0; i < some.length; i += AT_ONCE)
+      try {
+        const ids = some.slice(i, i + AT_ONCE).map((id) => `id=${encodeURIComponent(id)}`)
+        for (const row of await this.#list(`${API}/tracks?${ids.join('&')}&${APP}`, signal))
+          add(row, 0)
+      } catch (err) {
+        if (signal?.aborted) throw err
+      }
+    const open = [...artists.keys()].filter((id) => !distrusted.has(id) && !judged.get(id)?.out)
+    // Somebody new is read at once: what they are shows in their other uploads.
+    const unread = open.filter((id) => !judged.has(id))
+    const readBefore = open.filter((id) => judged.has(id)).slice(0, ARTISTS)
     await Promise.all(
-      turnOf([...artists.keys()].filter((id) => !distrusted.has(id)).slice(0, ARTISTS), turn).map(
-        async (id) => {
-          try {
-            const rows = await this.#list(
-              `${API}/users/${encodeURIComponent(id)}/tracks?sort=date&limit=${SONGS_PER_ARTIST}&${APP}`,
-              signal,
-            )
-            for (const row of rows) add(row, 0)
-          } catch (err) {
-            // The charts are enough of a list.
-            if (signal?.aborted) throw err
-          }
-        },
-      ),
+      [...unread.slice(0, ARTISTS), ...turnOf(readBefore, turn)].map(async (id) => {
+        try {
+          const rows = await this.#list(
+            `${API}/users/${encodeURIComponent(id)}/tracks?sort=date&limit=${SONGS_PER_ARTIST}&${APP}`,
+            signal,
+          )
+          for (const row of rows) add(row, 0)
+          const uploads = rows.flatMap((row) => Track.safeParse(row).data ?? [])
+          if (!judged.get(id)?.out)
+            judged.set(id, { name: artists.get(id)!, out: carriesLabels(uploads) })
+        } catch (err) {
+          // The charts are enough of a list.
+          if (signal?.aborted) throw err
+        }
+      }),
     )
+    await this.#remember(judged)
     return kept()
   }
 
@@ -393,20 +468,64 @@ export class AudiusSource extends CatalogueSource {
       `${API}/tracks/search?query=${encodeURIComponent(q.terms)}&limit=100&${APP}`,
       signal,
     )
-    const tracks = rows.map((r) => mapAudius(r)).filter((t) => t !== undefined)
+    const judged = await this.#uploaders()
+    let found = false
+    for (const row of rows) {
+      const t = Track.safeParse(row).data
+      if (!t?.user?.id || judged.get(t.user.id)?.out || !declared(t)) continue
+      judged.set(t.user.id, { name: nameOf(t), out: true })
+      found = true
+    }
+    if (found) await this.#remember(judged)
+    const bad = namesOut(judged)
+    const tracks = rows
+      .map((r) => mapAudius(r))
+      .filter((t) => t !== undefined)
+      .filter((t) => !bad.has(t.artist))
     this.#asked.set(q.terms, { at: Date.now(), tracks })
     if (this.#asked.size > 200) this.#asked.delete(this.#asked.keys().next().value!)
     return tracks
   }
 }
 
-/** The upload is under a free licence, but somebody else (or a machine) made the song. */
-const passesOff = (t: z.infer<typeof Track>): boolean =>
+type Upload = z.infer<typeof Track>
+
+/** Carries a generator's label, in the title or the name of the file, or its uploader says so. */
+const labelled = (t: Upload): boolean =>
+  (t.orig_filename ?? '').search(GENERATOR_LABEL) >= 0 ||
+  unfit({ title: t.title, tags: (t.tags ?? '').split(',') }) === 'generated'
+
+/**
+ * Uploaders whose songs carry a generator's labels: on a good part of what they put out, or on
+ * some of it while more comes out every month than anybody writes. By the day of release, not of
+ * upload: a musician who joins with the work of years puts it all up in a day.
+ */
+const FEW = 3
+const GOOD_PART = 0.2
+const SOME = 0.05
+const PER_MONTH = 20
+const MONTH_MS = 30 * 86_400_000
+const carriesLabels = (songs: readonly Upload[]): boolean => {
+  const marked = songs.filter(labelled).length
+  if (marked < FEW) return false
+  const share = marked / songs.length
+  if (share >= GOOD_PART) return true
+  const days = songs
+    .map((t) => Date.parse(t.release_date ?? t.created_at ?? ''))
+    .filter((d) => Number.isFinite(d))
+  const months = Math.max(1, (Math.max(...days) - Math.min(...days)) / MONTH_MS)
+  return share >= SOME && days.length / months > PER_MONTH
+}
+
+/** Somebody else made the song, and it is given away as free. */
+const passesOff = (t: Upload): boolean =>
   (t.license === 'Attribution CC BY' || /CC0/i.test(t.license ?? '')) &&
-  (creditsAnother(t.title, t.user?.name ?? '') ||
-    Boolean(t.is_ai_generated || t.is_ai_labeled || t.ai_attribution_user_id) ||
-    unfit({ title: t.title, tags: (t.tags ?? '').split(','), note: t.user?.bio ?? '' }) ===
-      'generated')
+  (creditsAnother(t.title, t.user?.name ?? '') || COPIED.test(t.title))
+
+/** The network's own mark, or the uploader's profile: enough by itself. */
+const declared = (t: Upload): boolean =>
+  Boolean(t.is_ai_generated || t.is_ai_labeled || t.ai_attribution_user_id) ||
+  unfit({ title: '', artist: t.user?.name ?? '', note: t.user?.bio ?? '' }) === 'generated'
 
 /** Someone who uploads every day gets their most played songs in, not all of them. */
 const withoutFloods = (tracks: readonly SourceTrack[], now: number): SourceTrack[] => {
