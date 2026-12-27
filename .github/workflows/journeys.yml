@@ -1,0 +1,61 @@
+name: Journeys
+
+on:
+  push:
+    branches: [work/journeys-run]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: journeys
+  cancel-in-progress: true
+
+jobs:
+  journey:
+    name: Journey ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        n: ['1a', '1b', '1c', '1d', '2', '3', '4', '5']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install FFmpeg
+        timeout-minutes: 20
+        run: sudo bash scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright browsers
+        timeout-minutes: 28
+        run: bash scripts/ci-install.sh 510 pnpm --filter @reelforge/web exec playwright install --with-deps webkit
+      - name: Stock photos
+        working-directory: apps/web
+        run: |
+          mkdir -p journey-photos
+          for id in 64 65 91 177 338 342 349 399 433 237 1025 659 823 836 718 453 473 1011 1027 1062; do
+            curl -fsSL --retry 3 -o journey-photos/$(printf %04d $id).jpg "https://picsum.photos/id/$id/2268/3024.jpg" || echo "no $id"
+          done
+          file journey-photos/* | head -30
+          first=$(ls journey-photos/*.jpg | head -1)
+          ffmpeg -v error -loop 1 -i "$first" -f lavfi -i "sine=f=300:r=48000" -t 6 -vf "scale=1296:-2,crop=1080:1920:x='(iw-1080)*t/6':y=0,fps=30" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -shortest journey-photos/clip.mp4
+      - run: pnpm --filter @reelforge/web exec playwright test -c playwright.journeys.config.ts --project "iPhone 17 Pro Max" --grep "journey ${{ matrix.n }}:"
+        env:
+          RF_JOURNEY_OUT: ${{ github.workspace }}/apps/web/journey-out
+      - name: Moments without a picture
+        if: always()
+        working-directory: apps/web
+        run: |
+          i=0; for v in $(find test-results -name '*.webm'); do i=$((i+1)); cp $v journey-out/${{ matrix.n }}-$i.webm
+          ffmpeg -hide_banner -i $v -vf "fps=4,signalstats,metadata=print:file=-" -an -f null - 2>/dev/null | awk '/pts_time/{sub(/.*pts_time:/,"");t=$0} /YMIN/{split($0,a,"=");lo=a[2]} /YMAX/{split($0,a,"=");if(a[2]-lo<12)print "one colour at " t " s"}' | tee -a journey-out/${{ matrix.n }}-empty.txt | head -40; done
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: journey-${{ matrix.n }}
+          path: apps/web/journey-out
+          retention-days: 3
