@@ -158,6 +158,8 @@ export interface ShotRequest {
   hero?: boolean
   /** May be split into a punch-in double cut. */
   canPunch?: boolean
+  /** The time asked for it is part of the idea, and not only its share. */
+  firm?: boolean
 }
 
 export interface Shot {
@@ -421,7 +423,8 @@ function settleOnBeats(
     return d <= most && d >= Math.min(hold, most, cutLength(i))
   }
   const cutLength = (i: number): number => (cuts[i + 1] ?? end) - cuts[i]!
-  const off = (i: number, d: number): number => Math.log(d / Math.max(1, want[i]!)) ** 2 * 0.6
+  const off = (i: number, d: number): number =>
+    Math.log(d / Math.max(1, want[i]!)) ** 2 * (requests[i]!.firm ? 4 : 0.6)
   // best[k]: the cheapest way to have cut `i` at point k.
   let best = at.map((t, k) =>
     fits(0, t) ? off(0, t) + OFF_BEAT[level[k]!]! + drift(0, t) : Infinity,

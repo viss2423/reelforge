@@ -39,6 +39,22 @@ describe('paper pieces', () => {
     expect(p.data[3]).toBe(0)
   })
 
+  it('leaves out what stands far off and is much smaller', () => {
+    const a = matte(false)
+    // A third of the body's size, by itself in the corner.
+    for (let y = 320; y < 390; y++) for (let x = 230; x < 295; x++) a[y * W + x] = 255
+    const alone = cutPiece(rgb, matte(false), W, H, 1)!
+    const both = cutPiece(rgb, a, W, H, 1)!
+    expect(both.box).toEqual(alone.box)
+  })
+
+  it('cuts nothing out where it cannot tell which of two parts is meant', () => {
+    const a = matte(false)
+    // Half the body's size: too much to drop, too little to be the same thing.
+    for (let y = 310; y < 395; y++) for (let x = 170; x < 295; x++) a[y * W + x] = 255
+    expect(cutPiece(rgb, a, W, H, 1)).toBeUndefined()
+  })
+
   it('has nothing to cut out of an empty matte, or one that is all subject', () => {
     expect(cutPiece(rgb, new Uint8Array(W * H), W, H, 1)).toBeUndefined()
     expect(cutPiece(rgb, new Uint8Array(W * H).fill(255), W, H, 1)).toBeUndefined()

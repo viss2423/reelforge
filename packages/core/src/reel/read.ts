@@ -84,6 +84,55 @@ export const PictureRead = z.object({
 })
 export type PictureRead = z.infer<typeof PictureRead>
 
+/** A face or a body can be held in one spot; a view or a plate has no such middle. */
+export const LIVING: ReadonlySet<string> = new Set([
+  'person',
+  'people',
+  'friends',
+  'couple',
+  'child',
+  'baby',
+  'selfie',
+  'bride',
+  'dog',
+  'cat',
+  'horse',
+  'bird',
+])
+
+/** What one eats or drinks. */
+export const FOOD: ReadonlySet<string> = new Set([
+  'pizza',
+  'burger',
+  'pasta',
+  'sushi',
+  'soup',
+  'salad',
+  'meat',
+  'breakfast',
+  'fruit',
+  'dessert',
+  'cake',
+  'coffee',
+  'drinks',
+])
+/** Rooms, signs and things to read: what is around the subject of a reel, never the subject. */
+export const SETTINGS: ReadonlySet<string> = new Set([
+  'table',
+  'kitchen',
+  'neon',
+  'lights',
+  'street',
+  'building',
+  'shop',
+  'museum',
+  'market',
+  'home',
+  'stage',
+  'screen',
+  'document',
+])
+
 /** Bytes in `PictureRead.print`. */
 export const PRINT_SIZE = 128
 
@@ -117,8 +166,42 @@ export function likeness(
 
 /** From this likeness two pictures are the same moment, taken twice. */
 export const SAME_MOMENT = 0.9
+export const sameMoment = (a: PictureRead | undefined, b: PictureRead | undefined): boolean =>
+  !!a && !!b && (likeness(a, b) ?? 0) >= SAME_MOMENT
+
+/**
+ * Whether two pictures can be from one scene: what the one is above all, the other is as well, and
+ * night goes with night. Where nothing is known about one of them only the light says it.
+ */
+export function sameScene(a: PictureRead | undefined, b: PictureRead | undefined): boolean {
+  if (!a || !b) return true
+  if ((a.light === 'night') !== (b.light === 'night')) return false
+  const main = (r: PictureRead) =>
+    PICTURE_OCCASIONS.toSorted((x, y) => (r.occasions[y] ?? 0) - (r.occasions[x] ?? 0)).find(
+      (o) => (r.occasions[o] ?? 0) >= 0.5 && o !== 'family',
+    )
+  const [x, y] = [main(a), main(b)]
+  if (!x && !y) return !a.subjects.length || a.subjects.some((s) => b.subjects.includes(s))
+  return (!!x && (b.occasions[x] ?? 0) >= 0.5) || (!!y && (a.occasions[y] ?? 0) >= 0.5)
+}
+
 /** Fewer pictures than this have no story to tell. */
 export const REEL_MIN = 4
+
+export interface Presence {
+  /** A face was found. */
+  faced: boolean
+  /** The share of the subject's width that is left on an upright canvas, 0..1. */
+  fits: number
+}
+
+export const presenceOf = (a: Pick<Asset, 'subject' | 'width' | 'height'>): Presence => ({
+  faced: a.subject?.source === 'face',
+  fits:
+    a.subject && a.width && a.height
+      ? Math.min(1, ((9 / 16) * a.height) / a.width / Math.max(0.05, a.subject.w))
+      : 1,
+})
 
 export interface ReelPicture {
   assetId: string
@@ -127,6 +210,8 @@ export interface ReelPicture {
   group: number
   /** A video, or part of one. */
   moving?: boolean
+  /** How whoever it is of is seen where the photo fills the canvas. */
+  presence?: Presence
   /** When it was taken by the clock there, in ms as if that were Greenwich. */
   taken?: number
 }
@@ -194,12 +279,13 @@ export function readReel(assets: readonly Asset[]): ReelRead | undefined {
   const pictures: ReelPicture[] = []
   for (const a of seen) {
     const read = looked(a) ? a.read! : standIn(a, known)
-    const twin = pictures.find((p) => (likeness(p.read, read) ?? 0) >= SAME_MOMENT)
+    const twin = pictures.find((p) => sameMoment(p.read, read))
     pictures.push({
       assetId: a.id,
       read,
       group: twin?.group ?? pictures.length,
       ...(a.kind === 'video' ? { moving: true } : {}),
+      ...(a.subject ? { presence: presenceOf(a) } : {}),
       ...(a.taken ? { taken: Date.parse(`${a.taken}Z`) } : {}),
     })
   }

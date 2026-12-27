@@ -321,6 +321,29 @@ describe('Looks of a quick reel', () => {
   })
 })
 
+describe('A photo that was added twice', () => {
+  // Every fifth one is the one two places before it, under another name.
+  const moment = (i: number): number => (i % 5 === 4 ? i - 2 : i)
+  const print = (n: number): string =>
+    btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === n ? 100 : 3))))
+  it.each<[ConceptId, number]>([
+    ['chapters', 5],
+    ['chapters', 30],
+  ])('is not on a page with itself: %s in %i s', (id, seconds) => {
+    const images = photos(15).map((a, i) => ({
+      ...a,
+      read: { ...a.read!, print: print(moment(i)) },
+    }))
+    const { p } = make(id, 15, seconds, { images })
+    const of = (c: MediaClip): number => moment(images.findIndex((a) => a.id === c.assetId))
+    const pages = [...Map.groupBy(layers(p), (c) => c.start).values()].filter((on) => on.length > 1)
+    expect(pages.length).toBeGreaterThan(1)
+    for (const on of pages)
+      expect(new Set(on.map(of)).size).toBe(new Set(on.map((c) => c.assetId)).size)
+    expect(new Set(mainTrackLayout(p).map((e) => (e.clip as MediaClip).assetId)).size).toBe(15)
+  })
+})
+
 describe('What a form takes from the pictures', () => {
   const paper = (over: Partial<PictureRead>): string => {
     const images = photos(9).map((a) => ({ ...a, read: { ...a.read!, ...over } }))
