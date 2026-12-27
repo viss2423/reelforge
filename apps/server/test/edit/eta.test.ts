@@ -72,6 +72,26 @@ describe('what work takes on this computer', () => {
     expect(t.pace()).toBe(1)
   })
 
+  it('long work says more about the computer than short work', () => {
+    const t = open()
+    for (let i = 0; i < 8; i++) {
+      t.record('thumbnails', 0, 6000)
+      t.record('probe', 0, 600)
+    }
+    const at = (ms: number) => new Date(ms).toISOString()
+    const job = {
+      id: 'j',
+      status: 'done',
+      progress: 1,
+      createdAt: at(0),
+      startedAt: at(0),
+    } as const
+    for (let i = 0; i < 2; i++)
+      t.learn({ ...job, kind: 'thumbnails', finishedAt: at(12_000) }, 0, 'thumbnails')
+    for (let i = 0; i < 4; i++) t.learn({ ...job, kind: 'probe', finishedAt: at(600) }, 0)
+    expect(t.pace()).toBeCloseTo(2, 1)
+  })
+
   it('a song and a video are remembered apart', () => {
     const t = open()
     const at = (ms: number) => new Date(ms).toISOString()

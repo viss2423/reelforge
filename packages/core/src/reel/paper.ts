@@ -48,6 +48,12 @@ const HANDMADE_ASK = new RegExp(
 /** One wish, in lower case: a new edit made by hand ("turn these into a scrapbook"). */
 export const asksForHandmade = (wish: string): boolean => HANDMADE_ASK.test(wish.trim())
 
+/**
+ * So long an edit waits for its paper when it is asked for by name, or when nobody has to look
+ * on: the first cut-outs take the host a while.
+ */
+export const PAPER_WAIT_MS = 40_000
+
 /** Whether a photo shows somebody or something that can be cut out of it. */
 export const canCutOut = (s: AssetSubject | undefined): boolean => {
   if (!s) return false
@@ -59,6 +65,10 @@ export interface PaperPieces {
   torn?: Asset
   cut?: Asset
 }
+
+/** One or two without a print are shown whole between the others; more would stand out. */
+export const enoughPrints = (prints: number, photos: number): boolean =>
+  prints >= 3 && prints >= photos * 0.8
 
 /** The paper pieces there are, by the photo they are of; the newest cut-out of each. */
 export function papersOf(assets: Readonly<Record<string, Asset>>): Map<string, PaperPieces> {
