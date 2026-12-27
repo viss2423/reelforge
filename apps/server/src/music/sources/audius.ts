@@ -71,8 +71,14 @@ const TIMES = ['week', 'month', 'allTime'] as const
  */
 const DEEPER = [
   ...[0, 100, 200, 300, 400].map((offset) => ({ sort: 'popular', offset })),
-  ...[0, 100].map((offset) => ({ sort: 'recent', offset })),
+  { sort: 'recent', offset: 100 },
 ] as const
+/** Everything new of a genre fits in one answer a day, and one in 400 songs is free: none is missed. */
+const NEWEST = GENRES.filter(Boolean).map(
+  (genre) => `genre=${encodeURIComponent(genre)}&sort_method=recent&offset=0`,
+)
+/** Somebody who gave a song away in the last year is looked at on every reading. */
+const ACTIVE_MS = 365 * 86_400_000
 /** Styles that are a word in the title or tags there, not a genre of their own. */
 const WORDS = [
   'indian',
@@ -163,6 +169,7 @@ const Track = z.object({
   is_available: z.boolean().nullish(),
   is_ai_generated: z.boolean().nullish(),
   is_ai_labeled: z.boolean().nullish(),
+  parental_warning_type: z.string().nullish(),
   ai_attribution_user_id: z.union([z.string(), z.number()]).nullish(),
   cover_original_song_title: z.string().nullish(),
   cover_original_artist: z.string().nullish(),
@@ -239,6 +246,7 @@ export const mapAudius = (raw: unknown, trending = 0): SourceTrack | undefined =
   const tags = [
     ...new Set([
       ...words(t.tags ?? ''),
+      ...(/^explicit$/i.test(t.parental_warning_type ?? '') ? ['explicit'] : []),
       ...moodTags([
         ...(MOOD[(t.mood ?? '').toLowerCase()] ?? []),
         ...(lofi ? (['lofi', 'chill'] as const) : []),
@@ -411,7 +419,10 @@ export class AudiusSource extends CatalogueSource {
       ),
     ]
     await Promise.all(
-      turnOf(found, turn).map(async (q) => {
+      [
+        ...NEWEST.filter((_, i) => turn === undefined || i % 2 === turn % 2),
+        ...turnOf(found, turn),
+      ].map(async (q) => {
         try {
           for (const row of await this.#list(`${API}/tracks/search?${q}&limit=100&${APP}`, signal))
             add(row, 0)
@@ -437,9 +448,16 @@ export class AudiusSource extends CatalogueSource {
     const open = [...artists.keys()].filter((id) => !distrusted.has(id) && !judged.get(id)?.out)
     // Somebody new is read at once: what they are shows in their other uploads.
     const unread = open.filter((id) => !judged.has(id))
+    const lately = new Set(
+      [...out.values()]
+        .filter((t) => Date.now() - Date.parse(t.releasedAt ?? '') < ACTIVE_MS)
+        .map((t) => t.artist),
+    )
     const readBefore = open.filter((id) => judged.has(id)).slice(0, ARTISTS)
+    const active = readBefore.filter((id) => lately.has(artists.get(id)!))
+    const others = readBefore.filter((id) => !lately.has(artists.get(id)!))
     await Promise.all(
-      [...unread.slice(0, ARTISTS), ...turnOf(readBefore, turn)].map(async (id) => {
+      [...unread.slice(0, ARTISTS), ...active, ...turnOf(others, turn)].map(async (id) => {
         try {
           const rows = await this.#list(
             `${API}/users/${encodeURIComponent(id)}/tracks?sort=date&limit=${SONGS_PER_ARTIST}&${APP}`,

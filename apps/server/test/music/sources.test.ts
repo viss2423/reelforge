@@ -180,12 +180,19 @@ describe('AudiusSource', () => {
   describe('uploaders whose songs carry a generator’s labels', () => {
     const day = (n: number) => new Date(Date.parse('2026-12-20') - n * 86_400_000).toISOString()
     /** `n` songs, one every `every` days, the first `marked` with a numbered label. */
-    const uploads = (id: string, n: number, every: number, marked: number, name = 'Remastered') =>
+    const uploads = (
+      id: string,
+      n: number,
+      every: number,
+      marked: number,
+      name = 'Remastered',
+      ago = 0,
+    ) =>
       Array.from({ length: n }, (_, i) =>
         song({
           id: `${id}${i}`,
           title: i < marked ? `Song ${i} (Remastered x2)` : `Song ${i} (${name})`,
-          release_date: day(i * every),
+          release_date: day(ago + i * every),
           user: { id, name: id },
         }),
       )
@@ -239,8 +246,11 @@ describe('AudiusSource', () => {
 
     it('looks through everybody in a list from before, not only those in the charts', async () => {
       const dir = mkdtempSync(path.join(tmpdir(), 'rf-audius-'))
-      const from = (id: string, n: number) => ({ id, songs: uploads(id, n, 20, 0, 'Live') })
-      const many = Array.from({ length: 40 }, (_, i) => from(`a${i}`, 3))
+      // Five who put out songs this year, and 35 who have not for years.
+      const many = Array.from({ length: 40 }, (_, i) => {
+        const id = `a${i}`
+        return { id, songs: uploads(id, 3, 20, 0, 'Live', i < 5 ? 0 : 2000) }
+      })
       const flood = uploads('flood', 60, 1, 7)
       const old = [...many.flatMap((m) => m.songs), ...flood.slice(20)].map((r) => mapAudius(r)!)
       const seed = path.join(dir, 'old.json')
@@ -272,7 +282,11 @@ describe('AudiusSource', () => {
       asked.length = 0
       await src.refresh()
       expect(asked.filter((u) => u.includes('/tracks?id='))).toHaveLength(0)
-      expect(asked.filter((u) => u.includes('/users/')).length).toBeLessThan(10)
+      const again = asked.filter((u) => u.includes('/users/'))
+      expect(again.length).toBeLessThan(10)
+      // Whoever gave a song away this year is looked at every time, and so is what is new.
+      for (let i = 0; i < 5; i++) expect(again.join()).toContain(`/users/a${i}/`)
+      expect(asked.filter((u) => u.includes('sort_method=recent&offset=0')).length).toBe(21)
     })
 
     it('still knows them after a restart, in a search and for songs fetched before', async () => {

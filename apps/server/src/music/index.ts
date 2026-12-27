@@ -43,7 +43,19 @@ import {
   styleFit,
   type RankQuery,
 } from './rank.ts'
-import { holds, line, type Shelf, FIRST_SONGS, SHELVES, wants } from './shelves.ts'
+import {
+  comesByItself,
+  DAILY,
+  DAILY_PER_ARTIST,
+  FIRST_SONGS,
+  holds,
+  line,
+  newest,
+  type Shelf,
+  SHELVES,
+  songOf,
+  wants,
+} from './shelves.ts'
 import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
@@ -172,6 +184,11 @@ interface StockLog {
   /** Start of the day counted, and the songs fetched in it beyond the first ones. */
   day?: number
   songs?: number
+  /** Of that day: styles that had their new song, and whose songs came in. */
+  styles?: string[]
+  artists?: string[]
+  /** Whose songs came in as the new one of a style in the last seven days. */
+  daily?: { artist: string; at: number }[]
 }
 
 /**
@@ -607,7 +624,7 @@ export class MusicService {
     )
     const used = this.#usedTracks()
     const open = dedupeTracks(lists.flat()).filter(
-      (t) => !used.has(t.id) && !this.library.refused(t.id),
+      (t) => !used.has(t.id) && !this.library.refused(t.id) && comesByItself(t),
     )
     const here = (await this.library.toWire(await this.library.searchCached([]))).filter(
       (t) => t.analyzed && !used.has(t.id),
@@ -615,6 +632,14 @@ export class MusicService {
     const most = atMost ?? (here.length < ENOUGH_SONGS ? SONGS_PER_RUN : SONGS_PER_RUN_LATER)
     const tried = new Set(here.map((t) => t.id))
     const lines = new Map<string, SourceTrack[]>()
+    /** After the first songs of a host: one song by an artist a day. */
+    const cameToday = new Set<string>()
+    const songs = new Set(here.map(songOf))
+    const free = (t: SourceTrack): boolean =>
+      !tried.has(t.id) &&
+      !cameToday.has(t.artist) &&
+      !songs.has(songOf(t)) &&
+      !this.library.resting(t.id, t.audioUrl)
     const next = (shelf: Shelf, onlyNew: boolean): SourceTrack | undefined => {
       const all = lines.get(shelf.id) ?? line(shelf, open, this.#now())
       lines.set(shelf.id, all)
@@ -622,17 +647,20 @@ export class MusicService {
       for (const t of here) if (wants(shelf, t)) by.set(t.artist, (by.get(t.artist) ?? 0) + 1)
       return all.find(
         (t) =>
-          !tried.has(t.id) &&
-          !this.library.resting(t.id, t.audioUrl) &&
+          free(t) &&
           (by.get(t.artist) ?? 0) < (shelf.perArtist ?? 2) &&
           (!onlyNew || freshness(t.releasedAt, this.#now()) > 0),
       )
     }
     let added = 0
     let lost = 0
+    let counting = false
     /** Fetches one song for the shelf; false when there is none to try. */
-    const fill = async (shelf: Shelf, onlyNew = false): Promise<boolean> => {
-      const t = next(shelf, onlyNew)
+    const fill = async (
+      shelf: Shelf,
+      onlyNew = false,
+      t: SourceTrack | undefined = next(shelf, onlyNew),
+    ): Promise<boolean> => {
       if (!t) return false
       tried.add(t.id)
       this.library.offer(t)
@@ -645,7 +673,11 @@ export class MusicService {
           return true
         }
         const heard = await this.library.describe(t.id)
-        if (heard) here.push(heard)
+        if (heard) {
+          here.push(heard)
+          songs.add(songOf(heard))
+        }
+        if (counting) cameToday.add(t.artist)
         this.#stocked = ++added
       } catch (err) {
         signal.throwIfAborted()
@@ -684,14 +716,41 @@ export class MusicService {
     if (this.#now() - (log.day ?? 0) >= DAY_MS || this.#now() < (log.day ?? 0)) {
       log.day = this.#now()
       log.songs = 0
+      log.styles = []
+      log.artists = []
     }
+    for (const a of log.artists ?? []) cameToday.add(a)
+    counting = true
     const today = log.songs ?? 0
     const dayDone = (): boolean => stop() || today + added - first >= this.#perDay
+    /** The newest song of every style people make reels with, once a day. */
+    const daily = async (): Promise<void> => {
+      const by = new Map<string, number>()
+      for (const t of here) by.set(t.artist, (by.get(t.artist) ?? 0) + 1)
+      const week = (log.daily ?? []).filter((x) => this.#now() - x.at < 7 * DAY_MS)
+      log.daily = week
+      const often = (t: SourceTrack): boolean =>
+        week.filter((x) => x.artist === t.artist).length >= DAILY_PER_ARTIST
+      for (const shelf of DAILY) {
+        if (log.styles?.includes(shelf.id)) continue
+        const candidates = newest(shelf, open, this.#now(), by)
+        const before = added
+        let t: SourceTrack | undefined
+        while (added === before && !dayDone() && (t = candidates.find((x) => free(x) && !often(x))))
+          // eslint-disable-next-line no-await-in-loop -- one download at a time
+          await fill(shelf, false, t)
+        if (dayDone() && added === before) return
+        if (added > before && t) week.push({ artist: t.artist, at: this.#now() })
+        ;(log.styles ??= []).push(shelf.id)
+      }
+    }
     try {
+      await daily()
       await even((s) => s.songs, dayDone)
       if (!dayDone()) await this.#exchange(fill, dayDone, log)
     } finally {
       log.songs = today + added - first
+      log.artists = [...cameToday]
       await this.#saveStockLog(log)
     }
     if (added) this.#rest(undefined)
