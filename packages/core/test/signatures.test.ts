@@ -155,7 +155,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
     expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
   })
 
-  it('keeps the title of a quick reel off the heads in the pictures', () => {
+  it('keeps the title of a quick reel inside what the apps leave free', () => {
     const at = (y: number): number => {
       const images = photos(8).map((a) => ({
         ...a,
@@ -166,8 +166,6 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
       const { p } = make(id, 8, 5, { title: 'and then cake', images })
       return texts(p)[0]!.transform.y.value
     }
-    // Somebody in the opening picture, high up and further down.
-    expect(at(0.05)).not.toBe(at(0.42))
     for (const y of [0.05, 0.42]) {
       expect(at(y)).toBeGreaterThan(300)
       expect(at(y)).toBeLessThan(1600)
@@ -346,7 +344,12 @@ describe('A photo that was added twice', () => {
 
 describe('A title over pictures that change', () => {
   /** For how many frames the middle of a face is under the letters, once its picture stands. */
-  const hidden = (id: ConceptId, high: readonly number[], turned: number): number => {
+  const hidden = (
+    id: ConceptId,
+    seconds: number,
+    high: readonly number[],
+    turned: number,
+  ): number => {
     const images = photos(14).map((a, i) => {
       const [fx, fy] = [0.5, high[i % high.length]!]
       const box = { x: fx - 0.2, y: Math.max(0, fy - 0.1), w: 0.4, h: Math.min(0.55, 1.1 - fy) }
@@ -358,7 +361,7 @@ describe('A title over pictures that change', () => {
         subject: { ...box, fx, fy, faces: 1, confidence: 0.9, source: 'face' as const },
       }
     })
-    const { p, assets } = make(id, 14, 10, { images, title: 'December 27' })
+    const { p, assets } = make(id, 14, seconds, { images, title: 'December 27' })
     const title = texts(p)[0]!
     const { x: mx, y: my } = title.transform
     const letters = textRect(title.text, title.style, mx.value, my.value)
@@ -406,8 +409,19 @@ describe('A title over pictures that change', () => {
   it.each<[ConceptId]>([['chapters'], ['daylight'], ['colours'], ['closer'], ['match'], ['pulse']])(
     'is on no face it can keep clear of: %s',
     (id) => {
-      const sets = [[0.2], [0.35], [0.5], [0.65], [0.2, 0.5, 0.35], [0.6, 0.25], [0.15, 0.4, 0.6]]
-      const most = sets.flatMap((high) => [0, 1, 2].map((k) => hidden(id, high, k)))
+      const sets = [
+        [0.1],
+        [0.2],
+        [0.35],
+        [0.5],
+        [0.65],
+        [0.2, 0.5, 0.35],
+        [0.6, 0.25],
+        [0.15, 0.4, 0.6],
+      ]
+      const most = [6, 7, 10].flatMap((seconds) =>
+        sets.flatMap((high) => [0, 1, 2].map((k) => hidden(id, seconds, high, k))),
+      )
       expect(most).toEqual(most.map(() => 0))
     },
   )

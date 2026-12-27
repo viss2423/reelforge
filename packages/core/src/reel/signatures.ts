@@ -31,7 +31,7 @@ import { clone } from '../ops/errors.ts'
 import { insertTextClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
-import { fitText, textBlock } from '../ops/textfit.ts'
+import { fitText, SAFE_ZONE, textBlock } from '../ops/textfit.ts'
 import {
   contrastRatio,
   luminance,
@@ -502,7 +502,11 @@ export class Stage {
         : edge === 'bottom'
           ? spot.y - b.height / 2
           : // However tall it is, it stays clear of what the apps lay over a reel.
-            clamp(spot.y, Math.min(960, 240 + b.height / 2), Math.max(960, 1680 - b.height / 2))
+            clamp(
+              spot.y,
+              Math.min(960, SAFE_ZONE.top + b.height / 2),
+              Math.max(960, SAFE_ZONE.bottom - b.height / 2),
+            )
     const track = roomyTextTrack(this.p, from, to)
     const clip = insertTextClip(this.p, {
       at: from,
@@ -1163,9 +1167,10 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
       )
       // A date or a long word is not taken apart.
       const whole = st.asked || /\d/.test(st.title ?? '') || lines.some((l) => l.length > 9)
-      if (st.title && whole)
-        st.type(st.title, from, to, type, { ...spot, y: 960, cap: [90, 240], lines: 3 })
-      else
+      if (st.title && whole) {
+        const { y, way } = clearOf(st, st.title, type, to)
+        st.type(st.title, from, to, type, { ...spot, y, ...way })
+      } else
         for (const [i, line] of lines.entries())
           st.type(line, from, to, type, {
             ...spot,
@@ -1251,6 +1256,7 @@ const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaCli
 const WAYS = [
   { cap: [110, 270], lines: 3 },
   { cap: [70, 150], lines: 1 },
+  { cap: [56, 84], lines: 1 },
 ] as const
 
 /**
@@ -1320,9 +1326,9 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
       lineHeight: Math.min(fit.lineHeight, look.lineHeight ?? 3),
     })
     // Inside what the buttons and captions of the apps leave free.
-    const room = Math.max(0, Math.floor((1680 - 240 - block.height) / 40))
+    const room = Math.max(0, Math.floor((SAFE_ZONE.bottom - SAFE_ZONE.top - block.height) / 20))
     return Array.from({ length: room + 1 }, (_, n) => {
-      const y = room ? 240 + block.height / 2 + n * 40 : 960
+      const y = room ? SAFE_ZONE.top + block.height / 2 + n * 20 : 960
       const cost = things.reduce((sum, { at, much, edge }) => {
         const x = over(W / 2 - block.width / 2, block.width, at.x, at.w)
         const z = over(y - block.height / 2, block.height, at.y, at.h)
@@ -1568,6 +1574,15 @@ const pile = (st: Stage): void => {
     c.transform.rotation.value = place.turn
     return c
   }
+  /** Under a wide one without a title there is another one from the start: no half-empty page. */
+  const first = photos[0]
+  const begun =
+    first === shots[0] && !titled && rectOf(first!, PLACES[0]).h < 1000 && photos.length > 4
+      ? photos
+          .slice(3)
+          .filter((x) => x.moment !== first!.moment)
+          .toSorted((a, b) => b.h / b.w - a.h / a.w)[0]
+      : undefined
   let ground = ''
   /** The last two of them. */
   const were: string[] = []
@@ -1605,6 +1620,18 @@ const pile = (st: Stage): void => {
     if (n) land(top, s, { ...there, s: there.s * 1.28 }, way(s))
     else adrift(top, down(s), way(s))
     layers.push(top)
+    if (begun && n < 2) {
+      const h = Math.min(1020, 760 * (begun.h / begun.w))
+      const at = { x: 220, y: H - 60 - h, w: 760, h }
+      const c = windowOn(
+        st.layer(begun, RUNS.print, s.e.start, s.e.end),
+        begun,
+        filling(begun, at),
+        at,
+      )
+      c.transform.rotation.value = 3
+      layers.unshift(adrift(c, 0, { x: -1, y: 0 }))
+    }
     layers[0]!.backdrop = ground
     st.lay(layers, s)
   }
