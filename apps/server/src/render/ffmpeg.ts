@@ -5,6 +5,7 @@
  */
 import { spawn } from 'node:child_process'
 import { killTree } from '../media/kill.ts'
+import { workDone } from '../media/alive.ts'
 
 /** Keeps the last `capacity` characters of a stream (error context without unbounded memory). */
 export class RingBuffer {
@@ -114,6 +115,15 @@ export class FfmpegError extends Error {
   }
 }
 
+/** The program was there, but did nothing any more: it was ended. */
+export class FfmpegStalledError extends FfmpegError {
+  constructor(stderr: string) {
+    super(null, stderr)
+    this.name = 'FfmpegStalledError'
+    this.message = 'The computer stopped working on this video. Try again.'
+  }
+}
+
 /** The run was cancelled through its AbortSignal. */
 export class FfmpegAbortError extends Error {
   constructor() {
@@ -141,6 +151,8 @@ export interface RunFfmpegOptions {
   onProgress?: (p: FfmpegProgress) => void
   /** Bytes of stderr kept for errors and for callers that parse it (default 64 KiB). */
   stderrLimit?: number
+  /** Ends it when it reports nothing new, uses no processor and reads nothing for this long. */
+  stalledMs?: number
 }
 
 export interface RunFfmpegResult {
@@ -162,11 +174,40 @@ export function runFfmpeg(o: RunFfmpegOptions): Promise<RunFfmpegResult> {
       stdio: ['ignore', o.onProgress ? 'pipe' : 'ignore', 'pipe'],
       windowsHide: true,
     })
+    let reached: number | undefined
+    let stalled = false
+    let watch: ReturnType<typeof setTimeout> | undefined
+    /** A sign of life. After a long silence the system is asked whether it works: twice. */
+    const heard = (): void => {
+      clearTimeout(watch)
+      if (!o.stalledMs) return
+      const pid = child.pid!
+      const [quiet, apart] = [o.stalledMs * 0.75, o.stalledMs * 0.25]
+      const mine = setTimeout(() => {
+        void (async () => {
+          const before = await workDone(pid)
+          await new Promise((r) => setTimeout(r, apart).unref())
+          const after = await workDone(pid)
+          if (watch !== mine) return
+          // (What cannot be asked counts as alive.)
+          if (before === undefined || after === undefined || after - before > 1) return heard()
+          stalled = true
+          killTree(child)
+        })()
+      }, quiet)
+      mine.unref()
+      watch = mine
+    }
+    if (o.stalledMs && child.pid !== undefined) heard()
     const stderr = new RingBuffer(o.stderrLimit ?? 64 * 1024)
     child.stderr!.setEncoding('utf8')
     child.stderr!.on('data', (d: string) => stderr.push(d))
     if (o.onProgress && child.stdout) {
-      const parser = new ProgressParser(o.onProgress)
+      const parser = new ProgressParser((p) => {
+        if (p.outTimeUs !== reached) heard()
+        reached = p.outTimeUs
+        o.onProgress!(p)
+      })
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (d: string) => parser.push(d))
     }
@@ -179,11 +220,16 @@ export function runFfmpeg(o: RunFfmpegOptions): Promise<RunFfmpegResult> {
     o.signal?.addEventListener('abort', onAbort, { once: true })
     child.once('error', (err) => {
       o.signal?.removeEventListener('abort', onAbort)
+      clearTimeout(watch)
+      watch = undefined
       reject(err)
     })
     child.once('close', (code) => {
       o.signal?.removeEventListener('abort', onAbort)
-      if (aborted) reject(new FfmpegAbortError())
+      clearTimeout(watch)
+      watch = undefined
+      if (stalled && !aborted) reject(new FfmpegStalledError(stderr.toString()))
+      else if (aborted) reject(new FfmpegAbortError())
       else if (code === 0) resolve({ stderr: stderr.toString() })
       else reject(new FfmpegError(code, stderr.toString()))
     })

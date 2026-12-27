@@ -9,8 +9,9 @@
 import { spawn } from 'node:child_process'
 import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { Asset, CompileAsset, Project } from '@reelforge/core'
+import { photoOfPiece, type Asset, type CompileAsset, type Project } from '@reelforge/core'
 import type { DataPaths, Store } from '../contracts.ts'
+import { makeAgain } from '../media/paper/again.ts'
 import { photoFile } from '../media/photo.ts'
 import { assetDir, assetFile } from '../paths.ts'
 
@@ -103,30 +104,49 @@ async function colorOf(
   return probeColor(o.ffprobe, file, o.signal)
 }
 
-/** Raised when a referenced asset is missing from the store or the disk. */
+/** Raised when a referenced asset is missing from the store or the disk. The message is shown. */
 export class MissingAssetError extends Error {
   readonly assetId: string
-  constructor(assetId: string, why: string) {
-    super(`asset ${assetId} ${why}`)
+  /** For the log. */
+  readonly why: string
+  constructor(assetId: string, why: string, kind?: Asset['kind']) {
+    const picture = kind === 'image' || photoOfPiece(assetId) !== undefined
+    super(`Some ${picture ? 'pictures' : 'files'} of this reel are missing`)
     this.name = 'MissingAssetError'
     this.assetId = assetId
+    this.why = why
   }
 }
 
 /** Resolve every referenced asset to a compiler asset (path + colour info), in parallel. */
 export async function collectAssets(
   p: Project,
-  o: { store: Store; paths: DataPaths; ffprobe: string; ffmpeg: string; signal?: AbortSignal },
+  o: {
+    store: Store
+    paths: DataPaths
+    ffprobe: string
+    ffmpeg: string
+    signal?: AbortSignal
+    /** Told of each piece of paper that had to be made again. */
+    onMade?: (asset: Asset) => void
+  },
 ): Promise<Record<string, CompileAsset>> {
+  const ids = projectAssetIds(p)
+  await makeAgain(o, ids)
   const entries = await Promise.all(
-    [...projectAssetIds(p)].map(async (id): Promise<[string, CompileAsset]> => {
+    [...ids].map(async (id): Promise<[string, CompileAsset]> => {
       const asset = o.store.getAsset(id)
-      if (!asset) throw new MissingAssetError(id, 'is not in the library')
+      if (!asset) {
+        const shown = p.tracks.some((t) =>
+          t.clips.some((c) => c.type === 'image' && c.assetId === id),
+        )
+        throw new MissingAssetError(id, 'is not in the library', shown ? 'image' : undefined)
+      }
       const file = assetFile(o.paths, asset, 'original')
       try {
         await access(file)
       } catch {
-        throw new MissingAssetError(id, `original is missing (${file})`)
+        throw new MissingAssetError(id, `original is missing (${file})`, asset.kind)
       }
       const color = await colorOf(asset, file, o)
       return [id, { ...asset, ...color, path: await photoFile(o, asset) }]

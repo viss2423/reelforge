@@ -4,7 +4,7 @@
  * against these small interfaces: tests inject fakes, and when the host does not offer an
  * endpoint (older host, feature off) the HTTP implementations degrade to "nothing found".
  */
-import { CONCEPT_IDS, type Asset, type ConceptId, type Us } from '@reelforge/core'
+import type { Asset, Us } from '@reelforge/core'
 
 export interface MusicTrack {
   id: string
@@ -22,6 +22,10 @@ export interface MusicTrack {
   trendMatch?: { title: string; artist?: string }
   /** Short reasons for the pick ("128 BPM", "instrumental"). */
   reasons?: string[]
+  /** Words asked for that this song does not have. */
+  misses?: string[]
+  /** There are songs with these words, but posts with them may get a copyright claim. */
+  held?: boolean
 }
 
 /** A library track turned into a project asset, with the host's analysis. */
@@ -36,6 +40,9 @@ export interface ImportedMusic {
 }
 
 export interface MusicSuggestRequest {
+  /** `vibe` is what the person asked for: words the song has to have, or a song it is like. */
+  asked?: 'words' | 'like'
+  vibe?: string
   mood?: string
   targetBpm?: number
   /** Today's trending sound this pick should match (genre/mood/energy 0..1). */
@@ -167,6 +174,7 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
     const tmTitle = tm ? str(tm.title) : undefined
     const tmArtist = tm ? str(tm.artist) : undefined
     const reasons = tags(t.reasons).slice(0, 4)
+    const misses = tags(t.misses)
     out.push({
       id,
       title: str(t.title) ?? str(t.name) ?? 'Track',
@@ -179,6 +187,8 @@ export const parseTracks = (data: unknown): MusicTrack[] => {
         ? { trendMatch: { title: tmTitle, ...(tmArtist ? { artist: tmArtist } : {}) } }
         : {}),
       ...(reasons.length ? { reasons } : {}),
+      ...(misses.length ? { misses } : {}),
+      ...(t.held === true ? { held: true } : {}),
     })
   }
   return out
@@ -277,12 +287,12 @@ export type Request = <T>(
   init?: { body?: unknown; signal?: AbortSignal },
 ) => Promise<T>
 
-/** Where the songs and ideas of the last reels are kept: on the device, or by the host. */
+/** Where the songs of the last reels are kept: on the device, or by the host. */
 export interface Memory {
   get(key: string): unknown
   set(key: string, value: unknown): void
 }
-// (Throws in private windows: then songs and ideas may repeat.)
+// (Throws in private windows: then songs may repeat.)
 let memory: Memory = {
   get: (key) => JSON.parse(localStorage.getItem(key) ?? '[]'),
   set: (key, value) => localStorage.setItem(key, JSON.stringify(value)),
@@ -314,38 +324,13 @@ const rememberSong = (id: string): void => {
   }
 }
 
-/**
- * The ideas of the last reels on this device, newest first and one for each reel, so that the
- * next one does not look like them. The idea a reel ends up with counts, not all it tried.
- */
-export const IDEAS_KEY = 'rf.recentIdeas'
-const IDEAS_MAX = 3
-const ideasOfReels = (): [reel: string, idea: string][] => {
-  try {
-    const v = memory.get(IDEAS_KEY)
-    return Array.isArray(v)
-      ? v.filter(
-          (x): x is [string, string] =>
-            Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string',
-        )
-      : []
-  } catch {
-    return []
-  }
+/** The idea behind a reel, as the host reads it out of the saved ones. */
+export interface ReelIdea {
+  id: string
+  idea: string
 }
-export const recentIdeas = (): ConceptId[] =>
-  ideasOfReels().flatMap(([, idea]) => CONCEPT_IDS.filter((id) => id === idea))
-/** The idea a reel has now. */
-export const ideaOf = (reel: string): string | undefined =>
-  ideasOfReels().find(([r]) => r === reel)?.[1]
-export const rememberIdea = (reel: string, idea: string): void => {
-  try {
-    const next = [[reel, idea], ...ideasOfReels().filter(([r]) => r !== reel)].slice(0, IDEAS_MAX)
-    memory.set(IDEAS_KEY, next)
-  } catch {
-    // Private windows: ideas may repeat.
-  }
-}
+/** The last reels with an automatic edit, newest first, wherever they were edited. */
+export type IdeasPort = (signal: AbortSignal) => Promise<ReelIdea[]>
 
 export const musicOver = (request: Request): MusicPort => ({
   async suggest(req, signal) {

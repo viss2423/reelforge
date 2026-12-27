@@ -365,12 +365,41 @@ describe('An idea on the timeline', () => {
     const next = makeConcepts(reel, { ...o, recent: [best!.id] })
     // Nothing is lost by it: they are all a tap away.
     expect(next.map((c) => c.id).toSorted()).toEqual(all.map((c) => c.id).toSorted())
-    const others = all.filter((c) => c.id !== best!.id && c.fit >= 0.42)
-    expect(next[0]!.id === best!.id).toBe(others.length === 0)
-    expect(next[0]!.fit).toBeGreaterThanOrEqual(0.42)
+    // Never the same twice running, however well it suits.
+    expect(next.at(-1)!.id).toBe(best!.id)
     // What they ask for comes first, however often they had it.
     const words = 'tell it in chapters'
     expect(makeConcepts(reel, { ...o, words, recent: ['chapters'] })[0]!.id).toBe('chapters')
+  })
+
+  it('brings an idea of the last three reels only after all others that suit', () => {
+    const reel = readReel(
+      photos(
+        wedding.map((r, i) => ({
+          ...r,
+          shot: (['wide', 'medium', 'close', 'detail'] as const)[i % 4]!,
+          palette: [{ hex: ['#d03020', '#2050d0', '#20a040', '#e0b020'][i % 4]!, share: 0.9 }],
+          brightness: i % 2 ? 0.9 : 0.2,
+          colour: 0.8,
+        })),
+      ),
+    )!
+    const o = { target: 15 * SEC, style: 'natural' as const, seed: 1, paper: { torn: 8, cut: 8 } }
+    const good = makeConcepts(reel, o).flatMap((c) => (c.fit >= 0.42 ? [c.id] : []))
+    expect(good.length).toBeGreaterThan(3)
+    const recent = good.slice(0, 3)
+    const now = makeConcepts(reel, { ...o, recent }).map((c) => c.id)
+    expect(recent).not.toContain(now[0])
+    // Then the one from longest ago.
+    expect(now.indexOf(good[2]!)).toBe(good.length - 3)
+    expect(now.indexOf(good[1]!)).toBe(good.length - 2)
+    expect(now.at(-1)).toBe(good[0])
+    // Reel after reel they all have their turn.
+    const row: ConceptId[] = []
+    for (let i = 0; i < 12; i++)
+      row.unshift(makeConcepts(reel, { ...o, seed: i, recent: row.slice(0, 3) })[0]!.id)
+    expect(row.filter((x, i) => row.slice(i + 1, i + 4).includes(x))).toEqual([])
+    expect(new Set(row).size).toBeGreaterThan(3)
   })
 
   it('travels over a view toward what is in it', () => {

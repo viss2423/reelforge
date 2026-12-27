@@ -1,6 +1,6 @@
 /** Wishes that are no command: a silent reel should have a song, an edit more ideas. */
 import { describe, expect, it } from 'vitest'
-import { asksForCreative, offersSong, wantsSong } from '../src/asks.ts'
+import { asksForCreative, offersSong, songAsked, wantsSong } from '../src/asks.ts'
 
 const silent = { silent: true }
 const offered = { silent: true, offered: true }
@@ -99,4 +99,47 @@ describe('more creative', () => {
     'make clip 2 plain',
     '',
   ])('not: %s', (q) => expect(asksForCreative(q)).toBe(false))
+})
+
+describe('which song is asked for', () => {
+  it.each([
+    ['a hindi song', { query: 'hindi' }],
+    ['put a bollywood song pls', { query: 'bollywood' }],
+    ['Change the song to a Punjabi one', { query: 'punjabi' }],
+    ['song with sitar', { query: 'sitar' }],
+    ['hip hop song', { query: 'hiphop' }],
+    ['add a sad piano track', { mood: 'emotional', query: 'piano' }],
+    ['a calmer song', { mood: 'chill' }],
+    ['make the music calmer', { mood: 'chill' }],
+    ['this song is too slow', { mood: 'energetic' }],
+    ['not this song', {}],
+    ['I don’t like the music', {}],
+    ['newer song', {}],
+    ['a song like Blinding Lights', { like: 'blinding lights' }],
+    ['add the song calm down', { named: 'calm down' }],
+    ['add a trending instagram song', { chart: true }],
+  ])('%s', (q, song) => expect(songAsked(q)).toEqual(song))
+
+  it('takes "something calmer" for the song only when the talk is of the song', () => {
+    expect(songAsked('something calmer')).toBeUndefined()
+    expect(songAsked('something calmer', { about: true })).toEqual({ mood: 'chill' })
+    // These are said of the picture all the same.
+    for (const q of ['darker', 'more cinematic', 'something retro'])
+      expect(songAsked(q, { about: true })).toBeUndefined()
+  })
+
+  it.each([
+    'keep the song',
+    'dont change the song',
+    'no hindi song',
+    'make the song louder',
+    'make the song shorter',
+    'start the song at the drop',
+    'this song is perfect',
+    'put the text happy song',
+    'pop music and a title hello',
+    'a song like this',
+    'make a song about my dog',
+    'change the song to something romantic and make it 15 seconds',
+  ])('leaves "%s" to the others', (q) => expect(songAsked(q)).toBeUndefined())
 })

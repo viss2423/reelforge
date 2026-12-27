@@ -328,6 +328,78 @@ describe('filling the shelves', () => {
     }
   })
 
+  it('takes in the newest song of every style each day, one by an artist, no second version', async () => {
+    let now = Date.parse('2026-12-20')
+    // Enough for the first songs of every shelf, all of them older.
+    const old = ['pop', 'folk', 'lofi', 'house', 'rabindra', 'love', 'phonk', 'rock'].flatMap(
+      (tag) => many(tag, 60, { releasedAt: '2018-01-01' }),
+    )
+    const song = (id: string, title: string, artist: string, tag: string, day: string) =>
+      sourceTrack({ id: `fake:${id}`, title, artist, tags: [tag], releasedAt: day })
+    const fresh = [
+      song('p1', 'Sun', 'Ann', 'pop', '2026-12-18'),
+      song('p2', 'Sun (slow version)', 'Ann', 'pop', '2026-12-17'),
+      song('p3', 'Rain', 'Ann', 'pop', '2026-12-10'),
+      song('s1', 'Letter', 'Ann', 'folk', '2026-12-16'),
+      song('s2', 'Field', 'Ben', 'folk', '2026-11-01'),
+      song('l1', 'Tea', 'Cat', 'lofi', '2026-10-01'),
+      song('d1', 'Floor', 'Dan', 'house', '2026-09-01'),
+      song('i1', 'Song of Rain', 'Eva', 'rabindra', '2025-06-01'),
+      song('m1', 'Blood', 'Fay', 'metal', '2026-12-19'),
+    ]
+    const h = host(old, () => ({}), { now: () => now, stockPerDay: 5 })
+    const came = () => fresh.filter((t) => h.here.has(t.id)).map((t) => t.title)
+    try {
+      while ((await h.svc.stock(undefined, 40)) > 5);
+      now += 86_400_000
+      h.songs.push(...fresh)
+      await h.svc.stock(undefined, 500)
+      expect(came()).toEqual(['Sun', 'Field', 'Tea', 'Floor', 'Song of Rain'])
+      await h.svc.stock(undefined, 500)
+      expect(came()).toHaveLength(5)
+      now += 86_400_000
+      await h.svc.stock(undefined, 500)
+      expect(came()).toContain('Rain')
+      expect(came()).not.toContain('Sun (slow version)')
+      expect(came()).not.toContain('Blood')
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
+  it('takes two new songs a week of one artist, and rather none than a third', async () => {
+    let now = Date.parse('2026-12-20')
+    const old = ['lofi', 'chill'].flatMap((tag) => many(tag, 80, { releasedAt: '2018-01-01' }))
+    const h = host(old, () => ({}), { now: () => now, stockPerDay: 1 })
+    const mine = () => [...h.here.values()].filter((t) => t.artist === 'Cat').length
+    try {
+      while ((await h.svc.stock(undefined, 40)) > 1);
+      h.songs.push(
+        ...Array.from({ length: 9 }, (_, i) =>
+          sourceTrack({
+            id: `fake:cat-${i}`,
+            title: `Tea ${i}`,
+            artist: 'Cat',
+            tags: ['lofi'],
+            releasedAt: '2026-12-01',
+            bpm: 90,
+          }),
+        ),
+      )
+      const days: number[] = []
+      for (let day = 0; day < 8; day++) {
+        now += 86_400_000
+        // eslint-disable-next-line no-await-in-loop -- one day after the other
+        await h.svc.stock(undefined, 500)
+        days.push(mine())
+      }
+      expect(days.slice(0, 2)).toEqual([1, 2])
+      expect(days.at(-1)).toBeGreaterThan(2)
+    } finally {
+      h.tmp.cleanup()
+    }
+  })
+
   it('exchanges some songs for new ones once a day when all is full', async () => {
     let now = Date.parse('2026-12-20')
     const songs = many('happy', 40, { releasedAt: '2026-12-01' })

@@ -1,6 +1,7 @@
 /** Reels the host makes by itself: asking for one, how far it is, and what the edit was. */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { reelIdeas } from '../../reels/ideas.ts'
 import type { MakeOptions, ReelMaker } from '../../reels/maker.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -29,6 +30,8 @@ const ClipsBody = z.object({ count: z.number().int().min(1).max(500) })
 
 export const reelRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   const { store, reels } = deps
+  app.get('/api/reels/ideas', async () => reelIdeas(store))
+
   // (404: the app then makes the edit itself.)
   if (!reels) return
 

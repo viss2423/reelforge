@@ -27,6 +27,7 @@ import { useAutoEditSession } from '../panels/ai/autoedit/session.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { useSoundPreview } from '../soundPreview.ts'
 import { creditsCaption, exportCredits } from '@/exports/credits.ts'
+import { useHashtags } from '@/exports/hashtags.ts'
 import { MusicCredits } from './MusicCredits.tsx'
 
 /** Caption + hashtags as one paste-ready block. */
@@ -79,8 +80,9 @@ function CaptionRow({ credits }: { credits: string }) {
   const llm = useLlmInstalled()
   const writing = useAiTask('copy')?.status === 'running'
   const trends = useTrends()
+  const tags = useHashtags(copy?.hashtags, trends.data?.hashtags)
   if (copy) {
-    const text = postText(copy.caption, copy.hashtags, credits)
+    const text = postText(copy.caption, tags, credits)
     return (
       <Row testId="share-caption">
         <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
@@ -89,10 +91,10 @@ function CaptionRow({ credits }: { credits: string }) {
         <Button
           size="sm"
           icon={<ClipboardCopy size={16} />}
-          onClick={() => void copyText(text, 'Caption and hashtags')}
+          onClick={() => void copyText(text, tags.length ? 'Caption and hashtags' : 'Caption')}
           data-testid="share-copy-caption"
         >
-          Copy caption + hashtags
+          {tags.length ? 'Copy caption + hashtags' : 'Copy caption'}
         </Button>
       </Row>
     )
@@ -111,13 +113,8 @@ function CaptionRow({ credits }: { credits: string }) {
         </Button>
       </Row>
     )
-  const tags = (trends.data?.hashtags ?? []).slice(0, 8)
   if (!tags.length) return null
-  const text = postText(
-    '',
-    tags.map((t) => (t.startsWith('#') ? t : `#${t}`)),
-    credits,
-  )
+  const text = postText('', tags, credits)
   return (
     <Row testId="share-caption">
       <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
