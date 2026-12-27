@@ -2,10 +2,10 @@
 name: Inspect reels
 on:
   push:
-    branches: [work/inspector]
+    branches: [work/creative-draw]
 concurrency:
-  group: inspect
-  cancel-in-progress: true
+  group: creative-draw
+  cancel-in-progress: false
 env:
   DATA_KEY: inspect-data-v1
 jobs:

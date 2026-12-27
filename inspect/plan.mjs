@@ -109,10 +109,23 @@ const grey = [
   c('two-5', 2, 5, ['beach'], { people: true }),
   c('three-10', 3, 10, ['food']),
 ]
-const plans = JSON.parse(process.env.PLANS || 'null') ?? [
-  { id: 'wide', ref: NOW, shards: 6, cases: wide },
-  { id: 'known', ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2', shards: 1, cases: known },
-  { id: 'grey', ref: 'c355ee45926cfe08a46494cc8ecd03a60ae281fd', shards: 1, cases: grey },
+const TITLED = Object.entries(LOOKS).filter(([id]) => id !== 'collage')
+const plans = [
+  {
+    id: 'titles',
+    ref: 'work/titles-clear',
+    shards: 3,
+    cases: [
+      ...TITLED.map(([id, words]) =>
+        c(`${id}-14-10`, 14, 10, ['wedding', 'beach'], { people: true, words }),
+      ),
+      ...TITLED.map(([id, words]) =>
+        c(`${id}-14-6`, 14, 6, ['beach', 'wedding'], { people: true, words, from: 3 }),
+      ),
+      c('eight-10-sunset', 8, 10, ['beach'], { words: 'sunset' }),
+      c('fourteen-10-people', 14, 10, ['wedding', 'beach'], { people: true }),
+    ],
+  },
 ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans)
