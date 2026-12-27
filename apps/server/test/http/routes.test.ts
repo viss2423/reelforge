@@ -700,6 +700,8 @@ describe('REST API', () => {
 
       const cancelled = await api('POST', `/api/jobs/${job.id}/cancel`)
       expect(cancelled.statusCode).toBe(200)
+      // Exporting again at once must not join the one that is ending.
+      expect((await api('GET', '/api/jobs?active=1')).json()).toEqual([])
       gates.get(job.id)!()
       await h.queue.idle()
       expect((await api('GET', `/api/jobs/${job.id}`)).json()).toMatchObject({

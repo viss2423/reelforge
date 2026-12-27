@@ -73,6 +73,7 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         ...(active !== undefined ? { active } : {}),
         ...(q.limit ? { limit: q.limit } : {}),
       })
+      .filter((j) => !active || !queue.ending(j.id))
       .map(fresh)
   })
 
