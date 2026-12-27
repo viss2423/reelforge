@@ -31,7 +31,7 @@ import { clone } from '../ops/errors.ts'
 import { insertTextClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
-import { fitText, textBlock } from '../ops/textfit.ts'
+import { fitText, SAFE_ZONE, textBlock } from '../ops/textfit.ts'
 import {
   contrastRatio,
   luminance,
@@ -491,7 +491,11 @@ export class Stage {
         : edge === 'bottom'
           ? spot.y - b.height / 2
           : // However tall it is, it stays clear of what the apps lay over a reel.
-            clamp(spot.y, Math.min(960, 240 + b.height / 2), Math.max(960, 1680 - b.height / 2))
+            clamp(
+              spot.y,
+              Math.min(960, SAFE_ZONE.top + b.height / 2),
+              Math.max(960, SAFE_ZONE.bottom - b.height / 2),
+            )
     const track = roomyTextTrack(this.p, from, to)
     const clip = insertTextClip(this.p, {
       at: from,
@@ -1241,6 +1245,7 @@ const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaCli
 const WAYS = [
   { cap: [110, 270], lines: 3 },
   { cap: [70, 150], lines: 1 },
+  { cap: [56, 84], lines: 1 },
 ] as const
 
 /**
@@ -1310,9 +1315,9 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
       lineHeight: Math.min(fit.lineHeight, look.lineHeight ?? 3),
     })
     // Inside what the buttons and captions of the apps leave free.
-    const room = Math.max(0, Math.floor((1680 - 240 - block.height) / 40))
+    const room = Math.max(0, Math.floor((SAFE_ZONE.bottom - SAFE_ZONE.top - block.height) / 20))
     return Array.from({ length: room + 1 }, (_, n) => {
-      const y = room ? 240 + block.height / 2 + n * 40 : 960
+      const y = room ? SAFE_ZONE.top + block.height / 2 + n * 20 : 960
       const cost = things.reduce((sum, { at, much, edge }) => {
         const x = over(W / 2 - block.width / 2, block.width, at.x, at.w)
         const z = over(y - block.height / 2, block.height, at.y, at.h)
