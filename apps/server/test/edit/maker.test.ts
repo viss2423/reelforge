@@ -904,7 +904,11 @@ it('gone on with while a late clip is added: their reel stays, and gets the clip
   await send(p.id, 3)
   await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'), 20_000)
   const now = h.store.getProject(p.id)!
-  expect([now.name, headless.isEdited(now), state(p.id)]).toEqual(['Mine', true, undefined])
+  expect([now.name, state(p.id)]).toEqual(['Mine', undefined])
+  // Their shots, as they were, and the new one.
+  const ids = (q: Project) => mainTrack(q).clips.map((c) => c.id)
+  expect(ids(now)).toEqual(expect.arrayContaining(ids(theirs)))
+  expect(ids(now)).toHaveLength(ids(theirs).length + 1)
 }, 60_000)
 
 it('one clip never came, and the creator does without: nothing more is said of it', async () => {
