@@ -14,6 +14,7 @@ import {
   type Asset,
   type ChatMessage,
   type Job,
+  type JobKind,
   type JobStatus,
   type Project,
 } from '@reelforge/core'
@@ -212,6 +213,10 @@ export class SqliteStore implements Store {
       finishedBefore: p(
         "SELECT id, kind, finished_at FROM jobs WHERE status IN ('done','failed','cancelled') AND finished_at < ?",
       ),
+      jobsOfKind: p(
+        'SELECT data, payload, priority, attempts, seq FROM jobs WHERE kind = ? ORDER BY created_at DESC, seq DESC LIMIT ?',
+      ),
+      renameJob: p('UPDATE jobs SET kind = ?, priority = ?, created_at = ?, data = ? WHERE id = ?'),
       deleteJob: p('DELETE FROM jobs WHERE id = ?'),
       projectJobs: p('SELECT id, kind FROM jobs WHERE project_id = ?'),
       deleteProjectJobs: p('DELETE FROM jobs WHERE project_id = ?'),
@@ -530,6 +535,16 @@ export class SqliteStore implements Store {
       kind: String(r.kind),
       finishedAt: String(r.finished_at),
     }))
+  }
+
+  /** Newest first. */
+  jobsOfKind(kind: JobKind, limit = 20): JobRecord[] {
+    return (this.#stmt('jobsOfKind').all(kind, limit) as Row[]).map((r) => this.#jobRecord(r))
+  }
+
+  /** Another kind, made now: work done ahead that somebody asked for. */
+  renameJob(job: Job, priority: number): void {
+    this.#stmt('renameJob').run(job.kind, priority, job.createdAt, JSON.stringify(job), job.id)
   }
 
   deleteJob(id: string): void {

@@ -16,7 +16,7 @@ import { matteModelPath } from '../../src/ai/matte/models.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
 import { piecesOf, sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
-import { log, tempData } from '../helpers.ts'
+import { delay, log, tempData } from '../helpers.ts'
 import { makeApp, type Harness, type HarnessOptions } from '../http/harness.ts'
 
 /** Paper is asked for with every reel; making it is FFmpeg's work, and tested by itself. */
@@ -856,7 +856,7 @@ it('only its own requests get in without a paired device', async () => {
   expect((await ask(h.reels!.token)).statusCode).toBe(200)
 })
 
-it('says once that the rest is still on the phone, and again when it stops again', async () => {
+it('says once that the rest is still on the phone, also when single photos still trickle in', async () => {
   await host({ maker: { waits: { clips: 150 } } })
   const p = newReel()
   const said: string[] = []
@@ -864,12 +864,18 @@ it('says once that the rest is still on the phone, and again when it stops again
   await make(p.id, [{}, {}, {}])
   await send(p.id, 0)
   await vi.waitFor(() => expect(said).toEqual(['waiting 2']), 15_000)
+  // A closed app gets one through now and then: that is no reason to say it again.
   await send(p.id, 1)
-  await vi.waitFor(() => expect(said).toEqual(['waiting 2', 'waiting 1']), 15_000)
+  await delay(12_000)
+  expect(said).toEqual(['waiting 2'])
+  // More photos can only be added in the open app.
+  h.reels!.expect(p.id, 1)
+  await vi.waitFor(() => expect(said).toEqual(['waiting 2', 'waiting 2']), 15_000)
   await send(p.id, 2)
+  await send(p.id, 3)
   await until(p.id, 'ready')
-  expect(said).toEqual(['waiting 2', 'waiting 1', 'ready 0'])
-}, 40_000)
+  expect(said.at(-1)).toBe('ready 0')
+}, 60_000)
 
 it('tells of a reel that was interrupted too often', async () => {
   const { paths, cleanup } = await tempData()

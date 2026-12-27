@@ -14,6 +14,7 @@ import { ApiError } from '@/api/client.ts'
 import { Uploader } from '@/api/uploader.ts'
 import { isAbortError } from '@/lib/backoff.ts'
 import { keepAwake, letSleep } from '@/lib/keepAwake.ts'
+import { uplinkEstimate } from '@/lib/uplink.ts'
 
 export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled'
 
@@ -59,6 +60,33 @@ export const uploadsStore = createStore<UploadsState>()(() => ({ tasks: [] }))
 const patch = (id: string, p: Partial<UploadTask>) =>
   uploadsStore.setState((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...p } : t)) }))
 
+/** How fast it goes: what was sent, and the time it took. The latest seconds count most. */
+const pace = { bytes: 0, ms: 0, at: 0 }
+/** More than this without news is a phone that was put away, not a slow line. */
+const PACE_GAP_MS = 3000
+const PACE_MS = 15_000
+
+const loadedOf = (id: string): number =>
+  uploadsStore.getState().tasks.find((t) => t.id === id)?.loaded ?? 0
+
+const notePace = (bytes: number): void => {
+  const now = Date.now()
+  pace.ms += Math.min(PACE_GAP_MS, Math.max(0, now - pace.at))
+  pace.at = now
+  pace.bytes += Math.max(0, bytes)
+  if (pace.ms > PACE_MS) {
+    pace.ms /= 2
+    pace.bytes /= 2
+  }
+}
+
+/** Seconds that sending so many bytes still takes. Undefined until something was sent. */
+export const secondsToSend = (bytes: number): number | undefined => {
+  if (pace.ms >= 2000 && pace.bytes > 0) return bytes / (pace.bytes / pace.ms) / 1000
+  const usual = uplinkEstimate()
+  return usual ? bytes / usual : undefined
+}
+
 const pump = () => {
   while (running < MAX_CONCURRENT_FILES) {
     const next = uploadsStore.getState().tasks.find((t) => t.status === 'queued')
@@ -66,7 +94,7 @@ const pump = () => {
       if (running === 0) letSleep('upload')
       return
     }
-    running++
+    if (running++ === 0) Object.assign(pace, { bytes: 0, ms: 0, at: Date.now() })
     // Phones stop sending when the screen locks.
     keepAwake('upload')
     patch(next.id, { status: 'uploading', loaded: 0 })
@@ -91,6 +119,7 @@ const run = async (id: string): Promise<void> => {
     raf = 0
     if (pendingLoaded < 0) return
     keepAwake('upload')
+    notePace(pendingLoaded - loadedOf(id))
     patch(id, { loaded: pendingLoaded })
   }
   try {
@@ -105,6 +134,7 @@ const run = async (id: string): Promise<void> => {
     })
     ctrl.signal.throwIfAborted()
     cancelAnimationFrame(raf)
+    notePace(file.size - loadedOf(id))
     patch(id, { status: 'done', loaded: file.size, asset })
     files.delete(id)
     const task = uploadsStore.getState().tasks.find((t) => t.id === id)
