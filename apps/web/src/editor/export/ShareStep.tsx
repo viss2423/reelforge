@@ -13,7 +13,7 @@ import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { ExportPlayer } from '@/exports/ExportResult.tsx'
 import { canShareFiles, canStreamSave, exportFileName, saveExportToDisk } from '@/exports/share.ts'
-import { shareLabels } from '@/exports/shareLabels.ts'
+import { gettingLabel, shareLabels } from '@/exports/shareLabels.ts'
 import { useShareExport } from '@/exports/useShareExport.ts'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -234,9 +234,9 @@ function FileActions({
   const name = exportFileName(projectName, job.id)
   const share = canShareFiles()
   const save = !share && canStreamSave()
-  // Just exported: sharing is what comes next, so a small video is fetched ahead of the tap.
+  // Just exported: sharing is what comes next, so the video is fetched ahead of the tap.
   const sharing = useShareExport(job, name, credits, { prefetch: true, copy: sound })
-  const labels = shareLabels(share, sharing.tapAgain)
+  const labels = shareLabels(share, sharing.tapAgain, gettingLabel(sharing.video))
   const saveToDisk = async () => {
     setSaving(true)
     try {
@@ -248,14 +248,13 @@ function FileActions({
     }
   }
   return (
-    <div className="flex w-full gap-2">
+    <div className="flex w-full flex-wrap gap-2">
       {share && (
         <Button
           variant="primary"
           size="lg"
-          className="flex-1"
+          className="w-full tabular-nums"
           icon={<Share2 size={20} />}
-          loading={sharing.busy}
           onClick={sharing.share}
           data-testid="export-share"
         >
