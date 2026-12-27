@@ -5,8 +5,9 @@ import { queueAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { aiTasks, type AiTaskId } from '@/editor/panels/ai/tasks.ts'
 import { watchWorking, workingOn } from '@/editor/working.ts'
 import { editorStore } from '@/state/editorStore.ts'
+import { noteReel, reelsStore } from '@/state/reels.ts'
 import { resetUploadsForTests, uploadsStore, type UploadTask } from '@/state/uploads.ts'
-import { makeProject } from '../fixtures.ts'
+import { makeProject, videoClip } from '../fixtures.ts'
 
 const s = () => editorStore.getState()
 beforeEach(() => {
@@ -82,6 +83,39 @@ it('waits for the clips of a reel that is edited as soon as they are in', () => 
   // One failed: the creator decides, nothing is blocked.
   uploadsStore.setState({ tasks: [up({ status: 'error' }), up({ id: 'v' })] })
   expect(workingOn('p1')).toBeNull()
+})
+
+it('a finished reel that gets a late photo is played to its end', () => {
+  const at = (o: object) =>
+    noteReel({
+      projectId: 'p1',
+      run: 'r1',
+      state: 'working',
+      message: 'Adding the photo that arrived late',
+      progress: 0.2,
+      since: new Date().toISOString(),
+      ...o,
+    })
+  // (Edited: there is more than clips in a row.)
+  s().dispatch('Edit', (d) => void d.tracks[1]!.clips.push(videoClip(0, 1_000_000)))
+  const off = watchWorking('p1')
+  s().setPlaying(true)
+  at({ adding: true })
+  expect([s().working, s().playing]).toEqual([null, true])
+  // The new version is ready before it is here.
+  at({ state: 'ready', revision: s().project!.revision + 1 })
+  expect([s().working, s().playing]).toEqual([null, true])
+  s().setPlaying(false)
+  at({ adding: true })
+  expect(s().working).toMatchObject({ message: 'Adding the photo that arrived late' })
+  // Made anew it is another reel.
+  reelsStore.setState({}, true)
+  s().setWorking(null)
+  s().setPlaying(true)
+  at({ run: 'r2' })
+  expect(s().playing).toBe(false)
+  off()
+  reelsStore.setState({}, true)
 })
 
 it('is over when the editor closes', () => {

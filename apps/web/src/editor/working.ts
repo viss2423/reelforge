@@ -2,7 +2,7 @@
  * What the app is doing to the open reel. While it is at it the picture says so and Play is
  * off: a half-made reel would play without its song or change under the viewer.
  */
-import type { Project } from '@reelforge/core'
+import { isUntouched, type Project } from '@reelforge/core'
 import { useEffect } from 'react'
 import { api } from '@/api/index.ts'
 import { onConnection, outOfReach } from '@/state/connection.ts'
@@ -47,9 +47,12 @@ let sentAll: { projectId: string; at: number } | undefined
 const sending = (projectId: string): Working | null => {
   const reel = reelOf(projectId)
   if (reel?.state !== 'waiting') sentAll = undefined
+  // A finished reel that is played goes on: the one with the late photo comes at its end.
+  const { project, playing } = editorStore.getState()
+  const watched = playing && project?.id === projectId && !isUntouched(project)
+  if (watched && (reel?.adding || reel?.state === 'ready')) return null
   if (reel?.state === 'working') return { message: reel.message, progress: 0, ...away(projectId) }
   // Never an empty reel without a word, whatever news got lost on the way.
-  const { project } = editorStore.getState()
   if (project?.id === projectId && isBehind(project) && !busyHere(project))
     return { message: 'Opening your reel', progress: 0 }
   if (reel?.state !== 'waiting') return null
