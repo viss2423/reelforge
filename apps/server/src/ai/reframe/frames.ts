@@ -13,6 +13,7 @@
  * portable path. Without a usable D3D11 device (CI, VMs, session 0) both paths decode in
  * software; a device failure at run time retries in software (media/hwdecode.ts).
  */
+import { readFile } from 'node:fs/promises'
 import { analysisHwaccelArgs, disableHwDecode, isHwDecodeFailure } from '../../media/hwdecode.ts'
 import { FF_PROGRESS, parseProgressLine } from '../media.ts'
 import { run, ToolError, type RunResult } from '../proc.ts'
@@ -28,6 +29,14 @@ export interface RgbFrame {
 }
 
 const isSpace = (c: number): boolean => c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09
+
+/** A picture that was put aside (PPM). */
+export const readFrame = async (file: string): Promise<RgbFrame> => {
+  let frame: RgbFrame | undefined
+  new PpmStreamParser((f) => (frame ??= f)).push(await readFile(file))
+  if (!frame) throw new Error('no picture in the file')
+  return frame
+}
 
 /**
  * Incremental parser for a concatenated stream of binary PPM (P6, maxval ≤ 255) images.
@@ -208,7 +217,8 @@ export const streamFrames = async (o: FrameStreamOptions): Promise<number> => {
   const head = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'error', ...FF_PROGRESS]
   const tail = ['-map', '0:v:0', '-an', '-sn', '-dn', '-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1']
   const sample = o.fps > 0 ? `fps=${o.fps},` : ''
-  const hw = await analysisHwaccelArgs(o.ffmpeg)
+  // A photo (no rate): the video decoder of the GPU cannot read it, and trying takes two starts.
+  const hw = o.fps > 0 ? await analysisHwaccelArgs(o.ffmpeg) : []
   const portableWith = (hwArgs: readonly string[]): string[] => [
     ...head,
     ...hwArgs,

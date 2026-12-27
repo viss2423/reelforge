@@ -69,6 +69,19 @@ const release = (file: string, provider: MatteProvider, idleMs: number): void =>
   }
 }
 
+/**
+ * Lets go of the models nobody uses at the moment: after its first photo the one that cuts out
+ * anything holds 3.6 GB.
+ */
+export const releaseSegmenters = (): void => {
+  for (const [key, e] of sessions) {
+    if (e.users > 0) continue
+    clearTimeout(e.timer)
+    sessions.delete(key)
+    void e.session.then((s) => s.release()).catch(() => undefined)
+  }
+}
+
 /** Number of sessions currently loaded (tests / diagnostics). */
 export const loadedSessions = (): number => sessions.size
 

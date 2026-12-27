@@ -3,18 +3,18 @@
  * state field and emits an `asset` event so every connected device sees progress live.
  */
 import { existsSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { canCutOut, needsFilm, needsRead, type Asset, type AssetSubject } from '@reelforge/core'
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
 import { cutsAnything } from '../ai/matte/models.ts'
-import type { RgbFrame } from '../ai/reframe/frames.ts'
+import { readFrame, type RgbFrame } from '../ai/reframe/frames.ts'
 import { findHead, maybeHead, pictureModel, readPicture } from '../ai/pictureRead.ts'
 import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { photoCopies, photoFile } from './photo.ts'
+import { frameFile, photoCopies, photoFile } from './photo.ts'
 import { makeAudioProxy, makeProxy, wantsAudioProxy } from './proxy.ts'
 import {
   assetFieldsFromInfo,
@@ -231,13 +231,19 @@ const analysePicture = async (
 /** The copy of a photo that is looked at: more than any model sees. */
 const LOOKED_AT = 1440
 
-const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
+const analysePhoto = async (
+  ctx: JobContext,
+  asset: Asset,
+  /** Read together with its copies. */
+  frame?: RgbFrame,
+): Promise<void> => {
   try {
     const objects = objectModel(ctx.paths)
     let seen: RgbFrame | undefined
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
       file: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset, LOOKED_AT),
+      frame,
       onFrame: (frame) => {
         seen = frame
         return analyseScene(ctx, asset, frame)
@@ -301,6 +307,15 @@ const cutOutAhead = (ctx: JobContext, assetId: string): void => {
   ctx.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 70 })
 }
 
+/** Photos whose turn comes next, in that order. */
+const newPhotos = (ctx: JobContext): Asset[] =>
+  ctx.store
+    .listJobs({ active: true })
+    .filter((j) => j.kind === 'thumbnails' && j.status === 'queued')
+    .toSorted((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
+    .flatMap((j) => (j.assetId && ctx.store.getAsset(j.assetId)) || [])
+    .filter((a) => a.kind === 'image' && a.thumbnails === 'pending')
+
 const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: boolean }>({
   kind: 'thumbnails',
   resource: 'cpu',
@@ -315,9 +330,14 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
+    let seen: RgbFrame | undefined
+    const looks = asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly
     const layout = await tracked(ctx, asset, 'thumbnails', async (info) => {
       const at = { paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }
-      const quick = await photoCopies(at, asset, info)
+      const quick = await photoCopies(at, asset, () => newPhotos(ctx))
+      const look = frameFile(ctx.paths, asset.id, 'look')
+      if (quick && looks) seen = await readFrame(look).catch(() => undefined)
+      await rm(look, { force: true })
       if (quick) return quick
       return makeThumbnails({
         tools: ctx.tools,
@@ -335,8 +355,8 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
         },
       })
     })
-    if (asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly) {
-      await analysePhoto(ctx, asset)
+    if (looks) {
+      await analysePhoto(ctx, asset, seen)
       if (!looksCloser(ctx.store.getAsset(asset.id))) cutOutAhead(ctx, asset.id)
       else if (!ctx.signal.aborted)
         ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })

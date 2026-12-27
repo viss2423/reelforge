@@ -6,6 +6,7 @@ import {
   type Asset,
   type Project,
   type ReelStatus,
+  type Job,
 } from '@reelforge/core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -398,6 +399,20 @@ const cutOut = async () => {
   await writeFile(model, '')
 }
 
+it('lets go of the model for cut-outs, unless photos for another reel are still to come', async () => {
+  const cool = vi.fn<() => void>()
+  await host({ maker: { cool } })
+  const [first, second] = [newReel(), newReel()]
+  await make(first.id, [{}, {}])
+  await make(second.id, [{}])
+  for (const i of [0, 1]) await send(first.id, i)
+  await until(first.id, 'ready')
+  expect(cool).not.toHaveBeenCalled()
+  await send(second.id, 0)
+  await until(second.id, 'ready')
+  expect(cool).toHaveBeenCalled()
+})
+
 it('no paper can be made: the reel is there as long as asked, with every photo', async () => {
   const broken = () => Promise.reject(new Error('no memory for a worker'))
   vi.mocked(piecesOf).mockImplementation(broken)
@@ -495,6 +510,114 @@ it('photos become prints while one is being cut out, not after it', async () => 
   )
   expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
   cut()
+})
+
+it('a photo is a print as soon as it is looked at, while others are still being sent', async () => {
+  const asked: [string, AbortSignal | undefined][] = []
+  vi.mocked(piecesOf).mockImplementation(async ({ signal }, a) => {
+    asked.push([a.id, signal])
+    return []
+  })
+  try {
+    await host()
+    const seen: Asset = {
+      ...song,
+      id: 'seen',
+      kind: 'image',
+      name: 'seen.jpg',
+      mime: 'image/jpeg',
+      width: 640,
+      height: 800,
+      hasAudio: false,
+      hasVideo: true,
+      thumbnails: 'pending',
+    }
+    h.store.putAsset(seen)
+    const p = newReel()
+    await make(p.id, [{ assetId: 'seen' }, {}, {}])
+    const looked = (kind: Job['kind'], subject?: Asset['subject']) => {
+      if (subject) h.store.putAsset({ ...seen, subject })
+      const at = new Date().toISOString()
+      const job = { id: `j-${kind}`, kind, assetId: 'seen', status: 'done', progress: 1 } as const
+      h.bus.emit({ type: 'job', job: { ...job, createdAt: at, startedAt: at, finishedAt: at } })
+    }
+    looked('thumbnails')
+    expect(asked).toEqual([])
+    const box = { x: 0.2, y: 0.1, w: 0.5, h: 0.8, fx: 0.5, fy: 0.3 }
+    looked('thumbnails', { ...box, confidence: 0.95, source: 'face', faces: 1 })
+    expect(asked.map(([id]) => id)).toEqual(['seen'])
+    expect(h.reels!.status(p.id)?.state).toBe('waiting')
+    // Its subject is separated: the cut-out follows.
+    looked('matte')
+    expect(asked).toHaveLength(2)
+    expect(asked[1]![1]?.aborted).toBe(false)
+    h.reels!.cancel(p.id)
+    expect(asked[1]![1]?.aborted).toBe(true)
+  } finally {
+    vi.mocked(piecesOf).mockImplementation(async () => [])
+  }
+})
+
+it('the clearest photos seen so far are cut out while others are still being sent', async () => {
+  const cut: string[] = []
+  await host({
+    definitions: [
+      {
+        kind: 'matte',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: (ctx) => {
+          const a = h.store.getAsset(ctx.job.assetId!)!
+          cut.push(a.id)
+          h.store.putAsset({ ...a, matte: { status: 'ready', model: 'birefnet', version: 1 } })
+          return Promise.resolve()
+        },
+      },
+    ],
+  })
+  await cutOut()
+  const at = new Date().toISOString()
+  const photo = (id: string, confidence: number, faces: number): void =>
+    h.store.putAsset({
+      ...song,
+      id,
+      kind: 'image',
+      name: `${id}.jpg`,
+      mime: 'image/jpeg',
+      width: 640,
+      height: 800,
+      hasAudio: false,
+      hasVideo: true,
+      subject: {
+        x: 0.2,
+        y: 0.1,
+        w: 0.5,
+        h: 0.8,
+        fx: 0.5,
+        fy: 0.3,
+        confidence,
+        source: 'face',
+        faces,
+      },
+    })
+  photo('fair', 0.6, 1)
+  photo('clear', 0.9, 1)
+  photo('crowd', 1, 9)
+  photo('good', 0.8, 1)
+  const p = newReel()
+  const ids = ['fair', 'clear', 'crowd', 'good']
+  await make(p.id, [...ids.map((assetId) => ({ assetId })), {}])
+  expect(h.reels!.status(p.id)?.state).toBe('waiting')
+  const job = {
+    id: 'j1',
+    kind: 'thumbnails',
+    assetId: 'fair',
+    status: 'done',
+    progress: 1,
+  } as const
+  h.bus.emit({ type: 'job', job: { ...job, createdAt: at, startedAt: at, finishedAt: at } })
+  // One after the other, each as the one before it is done; one with a crowd is not.
+  await vi.waitFor(() => expect(cut).toEqual(['clear', 'good', 'fair']), 10_000)
 })
 
 it('a cut-out that waited for its model is not remembered as a slow one', async () => {

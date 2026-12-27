@@ -14,6 +14,7 @@
  * creator has reworked the reel in the meantime.
  */
 import { randomBytes } from 'node:crypto'
+import { rm } from 'node:fs/promises'
 import {
   canCutOut,
   cutId,
@@ -55,9 +56,10 @@ import type {
 import type { SqliteStore, UploadPlace } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
-import { CUT_AHEAD } from '../media/jobs.ts'
+import { CUT_AHEAD, looksCloser } from '../media/jobs.ts'
 import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
+import { frameFile, soonPaper } from '../media/photo.ts'
 import type { AppLogger } from '../logger.ts'
 import type { PacksService } from '../packs/service.ts'
 import { Countdown, Timings } from './eta.ts'
@@ -128,6 +130,8 @@ export interface MakerDeps {
   llm?: () => boolean
   /** Gets ready what photos need, while they are still being sent. */
   warm?: () => Promise<void>
+  /** Lets go of that when no more photos are cut out: it holds gigabytes. */
+  cool?: () => void
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
   waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
@@ -147,6 +151,8 @@ const SONG_LABEL = 'Getting the song'
 /** The edit does nothing else meanwhile: what it takes itself is measured without that. */
 const PAPER_LABEL = 'Cutting out your photos'
 const WAITS: ReadonlySet<string> = new Set([SONG_LABEL, PAPER_LABEL])
+/** After these a photo has what its pieces of paper are made of. */
+const PAPER_AFTER: ReadonlySet<JobKind> = new Set(['thumbnails', 'head', 'matte'])
 /** The edit asks for paper from this many photos on. */
 const PAPER_FROM = 3
 /** The time left goes up once when the look turns out to be one of paper: never from less. */
@@ -239,6 +245,8 @@ export class ReelMaker {
   /** Videos whose cuts were asked for: once, even when they cannot be found. */
   readonly #scanned = new Set<string>()
   readonly #live = new Map<string, Live>()
+  /** Ends the paper of reels whose files are still being sent. */
+  readonly #early = new Map<string, AbortController>()
   readonly #said = new Map<string, string>()
   readonly #listeners = new Set<(s: ReelStatus) => void>()
   #app: ((app: FastifyInstance) => void) | undefined
@@ -293,6 +301,13 @@ export class ReelMaker {
     if (state !== 'working') {
       this.#live.get(run.projectId)?.paper.abort()
       this.#live.delete(run.projectId)
+    }
+    if (state !== 'working' && state !== 'waiting') {
+      this.#early.get(run.projectId)?.abort()
+      this.#early.delete(run.projectId)
+      for (const { assetId } of run.slots)
+        if (assetId && soonPaper.delete(assetId))
+          void rm(frameFile(this.#d.paths, assetId, 'paper'), { force: true })
     }
     this.#say(run)
   }
@@ -533,6 +548,8 @@ export class ReelMaker {
       const read = asset && (asset.kind === 'image' ? !!asset.width : (asset.duration ?? 0) > 0)
       if (asset && !read && asset.thumbnails !== 'failed') continue
       changed = true
+      if (asset?.kind === 'image' && maybePaper(run) && run.slots.length >= PAPER_FROM)
+        soonPaper.add(asset.id)
       try {
         if (!asset || !read) throw new Error('the file could not be read')
         slot.clipId = this.#insert(project, run, slot, asset)
@@ -620,6 +637,15 @@ export class ReelMaker {
       })
   }
 
+  /** Unless photos for another reel are still to come or being cut out. */
+  #cool(): void {
+    const { store, cool } = this.#d
+    if (!cool || this.#warming !== undefined) return
+    if (store.listJobs({ active: true }).some((j) => LOOKS.has(j.kind) || CUTS.has(j.kind))) return
+    if (this.#all(true).some((r) => r.state === 'waiting' && !r.reminded)) return
+    cool()
+  }
+
   #hear(e: ServerEvent): void {
     if (e.type === 'asset') {
       if (e.asset.kind === 'video')
@@ -635,6 +661,7 @@ export class ReelMaker {
       if (e.job.kind === 'autoedit') return this.#jobEnded(e.job)
       if (e.job.assetId && COUNTED.has(e.job.kind))
         this.#learn(e.job, this.#d.store.getAsset(e.job.assetId))
+      if (e.job.assetId && PAPER_AFTER.has(e.job.kind)) this.#lookedAt(e.job)
     }
   }
 
@@ -655,12 +682,13 @@ export class ReelMaker {
       phase: run.edited ? 'finish' : 'look',
       message: run.edited ? 'Finishing' : 'Looking at your clips',
       beside: {},
-      paper: new AbortController(),
+      paper: this.#early.get(run.projectId) ?? new AbortController(),
       waiting: false,
       countdown: new Countdown(),
       told: { eta: 0, late: false, progress: 0 },
     }
     this.#live.set(run.projectId, live)
+    this.#early.delete(run.projectId)
     this.#clock(run, live)
   }
 
@@ -920,12 +948,61 @@ export class ReelMaker {
    * Nothing of it goes on when the edit does without.
    */
   #print(run: Run): void {
+    const photos = this.#printed(run).filter((a) => !this.#d.store.getAsset(tornId(a.id)))
+    if (photos.length) this.#paper(run, photos)
+  }
+
+  /**
+   * A photo of a reel being made is known well enough for its print, or its subject is separated:
+   * its pieces are made at once, while the others are still looked at.
+   */
+  #lookedAt({ kind, assetId }: Job): void {
+    const photo = this.#d.store.getAsset(assetId!)
+    // Where an animal looks at us decides how it is torn, and is found next.
+    if (!photo?.subject || (kind === 'thumbnails' && looksCloser(photo))) return
+    for (const run of this.#all(true))
+      if ((run.state === 'working' || run.state === 'waiting') && !run.edited)
+        if (maybePaper(run) && run.slots.length >= PAPER_FROM)
+          if (run.slots.some((s) => s.assetId === photo.id && !s.out)) {
+            this.#paper(run, [photo])
+            this.#cutNext(run)
+          }
+  }
+
+  /**
+   * While photos are still looked at, the clearest of those seen so far is cut out next: a
+   * handmade edit then has most of the cut-outs it wants when it begins.
+   */
+  #cutNext(run: Run): void {
+    const { store, paths, queue } = this.#d
+    if (!cutsAnything(paths)) return
+    const photos = this.#photos(run)
+    // Then the edit asks for those it wants.
+    const seen = photos.every((a) => a.subject || a.thumbnails === 'failed')
+    if (seen && run.state !== 'waiting') return
+    const line = store.listJobs({ active: true }).filter((j) => j.kind === 'matte')
+    const mine = new Set(line.map((j) => j.assetId))
+    const had = photos.filter((a) => a.matte || mine.has(a.id)).length
+    if (line.length >= CUT_AHEAD || had >= ENOUGH_CUT) return
+    const [best] = photos
+      .filter((a) => canCutOut(a.subject) && !a.matte && !mine.has(a.id))
+      .toSorted((a, b) => b.subject!.confidence - a.subject!.confidence)
+    if (best)
+      queue().enqueue(
+        'matte',
+        { assetId: best.id, model: 'auto' },
+        { assetId: best.id, priority: 70 },
+      )
+  }
+
+  #paper(run: Run, photos: readonly Asset[]): void {
     const { store, paths, tools, bus, log } = this.#d
-    const photos = this.#printed(run).filter((a) => !store.getAsset(tornId(a.id)))
-    if (!photos.length) return
-    const signal = this.#live.get(run.projectId)?.paper.signal
+    const id = run.projectId
+    const ends = this.#live.get(id)?.paper ?? this.#early.get(id) ?? new AbortController()
+    if (!this.#live.has(id)) this.#early.set(id, ends)
+    const { signal } = ends
     const d = {
-      ...(signal ? { signal } : {}),
+      signal,
       paths,
       store,
       ffmpeg: tools.ffmpeg,
@@ -933,7 +1010,7 @@ export class ReelMaker {
     }
     void Promise.allSettled([sheets(d), ...photos.map((a) => piecesOf(d, a))]).then((made) => {
       for (const m of made)
-        if (m.status === 'rejected' && !signal?.aborted)
+        if (m.status === 'rejected' && !signal.aborted)
           log.warn({ err: m.reason as unknown }, 'no paper')
     })
   }
@@ -1024,6 +1101,7 @@ export class ReelMaker {
       const slots = run.slots.filter((s) => !s.soundtrack)
       if (slots.length && slots.every((s) => s.out)) throw new Error('No clip could be read')
       enter('edit', 'Editing')
+      if (!this.#toCut(run)) this.#cool()
       const began = Date.now()
       const live = this.#live.get(id)!
       let alone = 0
@@ -1056,6 +1134,7 @@ export class ReelMaker {
         if (b.to) this.timings.record(kind, b.size, b.to - b.from)
     }
     enter('finish', 'Finishing')
+    this.#cool()
     this.#say(mine())
     if (!(await this.#quiet(id, NEEDS, signal, cap)))
       ctx.log.warn({ projectId: id }, 'reel called ready with work left')

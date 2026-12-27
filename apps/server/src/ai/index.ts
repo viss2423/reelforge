@@ -33,7 +33,7 @@ import { silenceJob } from './silence.ts'
 import { createAssistJobs } from './assist/jobs.ts'
 import { exclusiveAi, llmJobs, sharedLlm, withExclusiveGpu } from './llm/index.ts'
 import { cutsAnything, MATTE_MODELS, matteModelPath } from './matte/models.ts'
-import { Segmenter } from './matte/segmenter.ts'
+import { releaseSegmenters, Segmenter } from './matte/segmenter.ts'
 import { createTranscribeJob } from './transcribe/index.ts'
 
 /**
@@ -78,4 +78,10 @@ export const warmCutOuts = async (paths: DataPaths, signal: AbortSignal): Promis
       s.close()
     }
   })
+}
+
+/** Lets go of it again: it holds gigabytes, and the next photos get it ready anew. */
+export const coolCutOuts = (): void => {
+  warmed = 0
+  releaseSegmenters()
 }
