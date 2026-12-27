@@ -1,5 +1,5 @@
 /** Source adapters against recorded API responses (no network). */
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -234,6 +234,44 @@ describe('AudiusSource', () => {
       expect((await src.all()).some((t) => t.title === 'Words')).toBe(false)
       // The one song with the label is not used.
       expect((await src.all()).some((t) => t.title.includes('x2'))).toBe(false)
+    })
+
+    it('looks through everybody in a list from before, not only those in the charts', async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'rf-audius-'))
+      const from = (id: string, n: number) => ({ id, songs: uploads(id, n, 20, 0, 'Live') })
+      const many = Array.from({ length: 40 }, (_, i) => from(`a${i}`, 3))
+      const flood = uploads('flood', 60, 1, 7)
+      const old = [...many.flatMap((m) => m.songs), ...flood.slice(20)].map((r) => mapAudius(r)!)
+      const seed = path.join(dir, 'old.json')
+      writeFileSync(seed, JSON.stringify({ at: Date.now(), tracks: old }))
+      const asked: string[] = []
+      const src = new AudiusSource({
+        file: path.join(dir, 'audius.json'),
+        seed,
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          asked.push(u)
+          const data = u.includes('/users/flood/')
+            ? flood
+            : u.includes('/tracks?id=')
+              ? [flood.at(-1), ...many.map((m) => m.songs[0])].filter((r) =>
+                  u.includes(`id=${(r as { id: string }).id}&`),
+                )
+              : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      const left = new Set((await src.all()).map((t) => t.artist))
+      expect(left.has('flood')).toBe(false)
+      expect(left.size).toBe(40)
+      expect(asked.filter((u) => u.includes('/users/'))).toHaveLength(41)
+      // Only once: after that a share of them at a time.
+      asked.length = 0
+      await src.refresh()
+      expect(asked.filter((u) => u.includes('/tracks?id='))).toHaveLength(0)
+      expect(asked.filter((u) => u.includes('/users/')).length).toBeLessThan(10)
     })
 
     it('still knows them after a restart, in a search and for songs fetched before', async () => {

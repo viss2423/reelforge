@@ -19,7 +19,7 @@ const SOMEONE_ELSES =
 const GENERATED =
   /\b(suno|udio|a\.?i\.?[\s_-]?(music|generated|song|cover|assisted|artist|creator|producer|powered)|(made|generated|created)[\s_-](with|by|using)[\s_-]a\.?i|(high|minimal|low)-output ai|human-mastered ai|algorithmic noise|remastered[\s_-]?x\d)\b/i
 /** The numbered name a song generator gives to a version; people write "(Remastered)". */
-export const GENERATOR_LABEL = /\bremastered[\s_-]?x\d+\b/gi
+export const GENERATOR_LABEL = /\bremastered[\s_-]?x\d+\b/i
 /** An uploader or album named after the tool or saying it: "AI-EmeraldApple", "Artist (AI)". */
 const GENERATED_BY = /^ai[\s_-]|[([]\s*a\.?i\.?\s*[)\]]/i
 /** Tagged so by the uploader. */
