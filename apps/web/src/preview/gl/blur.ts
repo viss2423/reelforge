@@ -181,6 +181,10 @@ export class DualKawase {
     this.#quad = quad
   }
 
+  get programs(): readonly Program[] {
+    return [this.#down, this.#up]
+  }
+
   /**
    * Blur `src` (w×h) by `plan`; returns a texture of the same size valid until the same
    * pool slot is reused. `slot` distinguishes concurrent results of equal size in a frame.
