@@ -2,11 +2,12 @@
 name: Inspect reels
 on:
   push:
-    branches: [work/inspector]
+    branches: [work/inspector, work/inspector-try]
 concurrency:
-  group: inspect
+  group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
 env:
+  ROUND: ${{ github.ref_name == 'work/inspector-try' && 'try' || 'repairs' }}
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:

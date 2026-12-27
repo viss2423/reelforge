@@ -51,6 +51,18 @@ try {
     const page = await c.newPage()
     const errors = []
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)))
+    const heard = []
+    page.on(
+      'console',
+      (m) => ['error', 'warning'].includes(m.type()) && heard.push(m.text().slice(0, 300)),
+    )
+    page.on('requestfailed', (q) =>
+      heard.push(`failed ${q.url().slice(-90)} ${q.failure()?.errorText}`),
+    )
+    page.on(
+      'response',
+      (q) => q.status() >= 400 && heard.push(`${q.status()} ${q.url().slice(-90)}`),
+    )
     const shots = []
     try {
       await page.goto('/p/' + p.id)
@@ -92,7 +104,21 @@ try {
         })
         const f = path.join(out, r.name, `preview-${shots.length}.png`)
         await canvas.screenshot({ path: f })
+        if (!ok) {
+          // It does not come: say why, and do not wait for the other moments as well.
+          const all = await page.evaluate(
+            () => globalThis.__rfPreviewStats && { ...globalThis.__rfPreviewStats },
+          )
+          console.log(
+            r.name,
+            'not ready',
+            JSON.stringify(all),
+            [...new Set(heard)].slice(0, 12).join('\n   '),
+          )
+          await page.screenshot({ path: path.join(out, r.name, 'preview-page.png') })
+        }
         shots.push({ at: st?.time ?? at, wanted: at, ok, file: f })
+        if (!ok) break
       }
     } catch (e) {
       errors.push(String(e).slice(0, 300))

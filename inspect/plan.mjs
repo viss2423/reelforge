@@ -109,11 +109,38 @@ const grey = [
   c('two-5', 2, 5, ['beach'], { people: true }),
   c('three-10', 3, 10, ['food']),
 ]
-const plans = JSON.parse(process.env.PLANS || 'null') ?? [
-  { id: 'wide', ref: NOW, shards: 6, cases: wide },
-  { id: 'known', ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2', shards: 1, cases: known },
-  { id: 'grey', ref: 'c355ee45926cfe08a46494cc8ecd03a60ae281fd', shards: 1, cases: grey },
+/** The reels whose titles and openings were faulty, on the version before and on each repair. */
+const OF = [
+  'fourteen-10-people',
+  'eight-10-sunset',
+  'forty-30',
+  'fourteen-10-hd',
+  'five-5-upright',
+  'twentyone-15',
 ]
+const faulty = coarse.filter((x) => OF.includes(x.name))
+const ROUNDS = {
+  try: [
+    {
+      id: 'try',
+      ref: 'main',
+      shards: 1,
+      cases: [c('one-5', 1, 5, ['pets']), c('video-2-10', 0, 10, S, { videos: V.slice(0, 2) })],
+    },
+  ],
+  repairs: ['main', 'work/titles-clear', 'work/closer-faces'].map((ref) => ({
+    id: ref.replace(/.*\//, ''),
+    ref,
+    shards: 1,
+    cases: faulty,
+  })),
+}
+const plans = ROUNDS[process.env.ROUND] ??
+  JSON.parse(process.env.PLANS || 'null') ?? [
+    { id: 'wide', ref: NOW, shards: 6, cases: wide },
+    { id: 'known', ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2', shards: 1, cases: known },
+    { id: 'grey', ref: 'c355ee45926cfe08a46494cc8ecd03a60ae281fd', shards: 1, cases: grey },
+  ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans)
   fs.writeFileSync(`cases/${p.id}.json`, JSON.stringify({ cases: p.cases }, null, 1))
