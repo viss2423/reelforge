@@ -43,6 +43,8 @@ export interface MusicSource {
   deeper?(query: SourceQuery, signal?: AbortSignal): Promise<SourceTrack[]>
   /** Every song of its own list, for choosing what to keep ready. */
   all?(): Promise<readonly SourceTrack[]>
+  /** Songs of its own it would not take any more, for those fetched earlier. */
+  leftOut?(): Promise<(t: SourceTrack) => boolean>
   /**
    * The provider's terms rule out keeping songs ready before anyone asked for them: they are
    * fetched when a person picks them, and never in the background.
