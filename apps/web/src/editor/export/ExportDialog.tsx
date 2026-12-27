@@ -368,6 +368,7 @@ function Progress({ job }: { job: Job }) {
   const queued = job.status === 'queued'
   const pct = Math.round(job.progress * 100)
   const eta = formatEta(job.eta)
+  const late = job.message === 'Taking longer than usual'
   return (
     <div className="flex flex-col items-center gap-3 py-4 text-center">
       <span className="relative grid place-items-center">
@@ -386,7 +387,9 @@ function Progress({ job }: { job: Job }) {
       </span>
       <div className="flex flex-col gap-0.5">
         <p className="text-headline">{queued ? 'Waiting to start…' : 'Exporting…'}</p>
-        <p className="min-h-5 text-small text-muted tabular-nums">{eta || job.message || ' '}</p>
+        <p className="min-h-5 text-small text-muted tabular-nums">
+          {(late && eta ? `${job.message}. ${eta}` : eta) || job.message || ' '}
+        </p>
       </div>
       <Button
         variant="ghost"
