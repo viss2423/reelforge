@@ -709,6 +709,13 @@ class Engine implements PreviewEngine {
     }
   }
 
+  retryPicture(): void {
+    if (!this.#pictureUnavailable) return
+    for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
+    this.#pool.retryFailed()
+    this.#invalidate()
+  }
+
   play(): void {
     if (this.#playing) return
     if (this.#hidden) {
@@ -722,10 +729,7 @@ class Engine implements PreviewEngine {
     this.#soundWaited = 0
     this.#soundSeen = undefined
     this.#audio?.retryLost()
-    if (this.#pictureUnavailable) {
-      for (const url of this.#sourceUrls.values()) this.#images.retryFailed(url)
-      this.#pool.retryFailed()
-    }
+    this.retryPicture()
     if (this.#time >= this.duration) this.#time = 0
     this.#playing = true
     this.#startWhenReady()

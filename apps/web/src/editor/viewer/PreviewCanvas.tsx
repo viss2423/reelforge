@@ -1,6 +1,6 @@
 import { MonitorOff, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api } from '@/api/index.ts'
+import { api, events } from '@/api/index.ts'
 import { useQueryClient } from '@tanstack/react-query'
 import { qk, usePacks } from '@/api/queries.ts'
 import type { Packs } from '@/api/schemas.ts'
@@ -88,6 +88,15 @@ export function PreviewCanvas({ className }: { className?: string }) {
       onWaiting: setWaiting,
       onPictureUnavailable: setPictureUnavailable,
       onSoundUnavailable: setSoundUnavailable,
+      onReconnect: (cb) => {
+        const off = events.onReconnect(cb)
+        // (A short loss does not end the socket.)
+        window.addEventListener('online', cb)
+        return () => {
+          off()
+          window.removeEventListener('online', cb)
+        }
+      },
     })
     return () => {
       unbind()
