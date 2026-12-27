@@ -24,6 +24,21 @@ it('knows from earlier exports what one takes, and has a guess before', () => {
   )
 })
 
+it('follows the last saves when the app or the computer got faster, not a single odd one', () => {
+  const before = [5, 10, 15, 20, 30, 10, 15, 20, 5, 10].map((s) => made(s, 10 + 2 * s))
+  const faster = [10, 15].map((s) => made(s, (10 + 2 * s) * 0.65))
+  expect(exportTime(before, size(10))).toBeCloseTo(30_000, -2)
+  expect(exportTime([faster[0]!, ...before], size(10))).toBeCloseTo(30_000, -2)
+  expect(exportTime([...faster, ...before], size(10))).toBeCloseTo(19_500, -2)
+  // The first one made here says more than any guess.
+  expect(exportTime([made(10, 18)], size(10))).toBeCloseTo(18_000, -2)
+})
+
+it('does not learn from exports that do not say how many pictures a second they had', () => {
+  const { fps: _, ...old } = size(10)
+  expect(exportTime([{ ...made(10, 90), result: old }], size(10))).toBe(exportTime([], size(10)))
+})
+
 it('knows reels of many layers by themselves: they take much longer', () => {
   const plain = [made(10, 30), made(10, 30), made(20, 45), made(20, 45), made(15, 38)]
   const paper = [made(10, 200), made(10, 210), made(20, 400), made(20, 390), made(15, 300)].map(
