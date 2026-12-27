@@ -248,6 +248,14 @@ export class MusicService {
     })
   }
 
+  /** The media of the host, with the songs marked that no new reel should get. */
+  async marked(assets: Asset[]): Promise<Asset[]> {
+    const left = await this.library.leftOut()
+    return assets.map((a) =>
+      a.music && left(a.music) ? { ...a, music: { ...a.music, leftOut: true } } : a,
+    )
+  }
+
   sources(): MusicSourceInfo[] {
     return this.library.sources.map((s) => {
       const why = s.unavailable()

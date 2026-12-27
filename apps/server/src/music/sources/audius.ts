@@ -328,7 +328,7 @@ export class AudiusSource extends CatalogueSource {
   }
 
   /** Also for songs fetched before their uploader was looked through. */
-  async leftOut(): Promise<(t: SourceTrack) => boolean> {
+  async leftOut(): Promise<(t: Pick<SourceTrack, 'artist'>) => boolean> {
     const names = namesOut(await this.#uploaders())
     return (t) => names.has(t.artist)
   }

@@ -51,6 +51,7 @@ import type { SqliteStore, UploadPlace } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
 import type { AppLogger } from '../logger.ts'
+import { musicServiceFor } from '../music/index.ts'
 import type { PacksService } from '../packs/service.ts'
 import { Countdown, Timings } from './eta.ts'
 import { sampleFilmstrips } from './filmstrips.ts'
@@ -934,7 +935,8 @@ export class ReelMaker {
     const project = store.getProject(id)
     if (!project) throw new Error('The project is gone')
     const editor = h.createEditorStore()
-    editor.getState().load(project, store.listAssets())
+    const music = musicServiceFor(paths, this.#d.tools)
+    editor.getState().load(project, await music.marked(store.listAssets()))
     const off = bus.subscribe((e) => {
       if (e.type === 'asset') editor.getState().upsertAsset(e.asset)
       // Nothing here is unsaved until the edit itself: theirs is simply the newer one.

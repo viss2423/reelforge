@@ -12,6 +12,7 @@ import { findDuplicate, samePicture } from '../../media/fingerprint.ts'
 import { piecesOf, sheets } from '../../media/paper/index.ts'
 import { PHOTO_SIDES, photoFile } from '../../media/photo.ts'
 import { soundPiece } from '../../media/soundPiece.ts'
+import { musicServiceFor } from '../../music/index.ts'
 import { assetDir, assetFile, type AssetVariant } from '../../paths.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -162,7 +163,7 @@ export const mediaRoutes = (app: FastifyInstance, deps: AppDeps): void => {
 
   /* ------------------------------------------------------------ assets */
 
-  app.get('/api/assets', async () => store.listAssets())
+  app.get('/api/assets', async () => musicServiceFor(paths, deps.tools).marked(store.listAssets()))
 
   // Which projects use each asset: { [assetId]: [{ id, name }] } (unused assets are absent).
   app.get('/api/assets/usage', async () => Object.fromEntries(store.assetUsage()))

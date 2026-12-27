@@ -565,6 +565,14 @@ export class MusicLibrary {
     }
   }
 
+  /** Whether a song fetched earlier would not be taken any more. */
+  async leftOut(): Promise<(t: Pick<SourceTrack, 'source' | 'artist'>) => boolean> {
+    const of = new Map(
+      await Promise.all(this.sources.map(async (s) => [s.id, await s.leftOut?.()] as const)),
+    )
+    return (t) => of.get(t.source)?.(t) ?? false
+  }
+
   /** Cached (downloaded) tracks matching any of `words` — works fully offline. */
   async searchCached(
     words: readonly string[],
@@ -572,12 +580,10 @@ export class MusicLibrary {
   ): Promise<SourceTrack[]> {
     await this.#load()
     const out: SourceTrack[] = []
-    const left = new Map(
-      await Promise.all(this.sources.map(async (s) => [s.id, await s.leftOut?.()] as const)),
-    )
+    const left = await this.leftOut()
     for (const t of this.#known.values()) {
       // The rules for what is offered get stricter: songs fetched earlier follow them too.
-      if (unfit(t) || !this.#seen(t.id) || left.get(t.source)?.(t)) continue
+      if (unfit(t) || !this.#seen(t.id) || left(t)) continue
       if (words.length === 0) {
         out.push(t)
         continue
