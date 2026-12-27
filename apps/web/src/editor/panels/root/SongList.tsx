@@ -226,8 +226,13 @@ export function SongList({
       <Chips
         label="Kind of music"
         options={KINDS}
-        value={kind}
+        // "New" is the list before anything is asked for; words are looked for in all songs.
+        value={kind === 'new' && q.trim().length >= 2 ? undefined : kind}
         onChange={(k) => {
+          if (k === 'new') {
+            setQ('')
+            setQuery('')
+          }
           setKind(k)
           setCount(FIRST)
         }}
