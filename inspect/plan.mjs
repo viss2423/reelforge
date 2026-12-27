@@ -155,7 +155,29 @@ few.push(
   c('s2-beach', 2, 10, ['beach'], { people: true }),
   c('s3-food', 3, 10, ['food']),
 )
+/** The last look at what is live: every look once, few and many photos, short and long, videos. */
+const last = [
+  ...Object.entries(LOOKS).map(([id, words], i) =>
+    c(`${id}-8`, 8, [10, 15, 10, 15, 10, 5, 10][i], [S[i % 6], S[(i + 2) % 6]], {
+      words,
+      day: DAYS[i % 4],
+      ...(i % 3 === 1 ? { people: true } : {}),
+    }),
+  ),
+  c('one-5', 1, 5, [], { ids: ['big-dog'] }),
+  c('one-15', 1, 15, [], { ids: ['big-valley'] }),
+  c('three-10', 3, 10, [], { ids: ['big-corgi', 'big-man', 'big-lake'] }),
+  c('eight-30', 8, 30, ['hike', 'food']),
+  c('fourteen-5', 14, 5, ['wedding', 'beach']),
+  c('fourteen-15-hd', 14, 15, ['wedding', 'night'], { resolution: '1080p', fps: 60 }),
+  c('forty-10', 40, 10, S),
+  c('forty-30', 40, 30, ['beach', 'food', 'night', 'pets']),
+  c('video-2-10', 0, 10, S, { videos: V.slice(0, 2) }),
+  c('both-10-15', 8, 15, ['hike', 'beach'], { videos: V.slice(0, 2) }),
+  c('more-14', 14, 10, ['pets', 'food'], { times: 4, more: true }),
+]
 const ROUNDS = {
+  last: [{ id: 'last', ref: 'main', shards: 7, cases: last }],
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
   ],
