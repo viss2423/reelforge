@@ -882,7 +882,7 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
   }
   print(first, 2, !!st.title)
   turns.forEach((s, k) => print(s, k, false))
-  // All of them side by side: the reel as a row of colours, that parts for the last one.
+  // All of them side by side, as sharp as they are, in a row that parts for the last one.
   const long = st.room(last, 1_500_000, 800_000)
   const all = st.with(last)
   if (all.length < 4) {
@@ -901,9 +901,7 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
     st.lay(
       row.map((s, i) => {
         const at = { x: Math.floor(i * wide) - 1, y: 0, w: Math.ceil(wide) + 2, h: H }
-        // Out of focus and close: what is left of a picture is its colour, however busy it is.
-        const c = windowOn(st.layer(s, 'Row of colours', from, to), s, filling(s, at, 2.4), at)
-        c.adjustments = { ...c.adjustments, blur: 100, sharpen: 0, grain: 0 }
+        const c = windowOn(st.layer(s, 'Row of pictures', from, to), s, filling(s, at), at)
         const home = placed(at)
         const start = go + (i / row.length) * (long - go) * 0.4
         move(
@@ -940,10 +938,11 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
     }
     const dark = darkOf(s)
     if (s === first && !st.legible(dark)) return
+    // (Large enough from the first frame: it is the picture on the cover.)
     const sizes = [
-      { w: 400, h: 400 },
-      { w: 660, h: 860 },
-      { w: 900, h: 1380 },
+      { w: 760, h: 1060 },
+      { w: 870, h: 1300 },
+      { w: 960, h: 1500 },
     ]
     st.lay(
       sizes.map((size, i) => {
