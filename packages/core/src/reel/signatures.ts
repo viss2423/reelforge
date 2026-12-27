@@ -1554,11 +1554,11 @@ const pile = (st: Stage): void => {
   const rectOf = (s: Shot, place: (typeof PLACES)[number]): Rect => {
     if (s === photos[0] && s === shots[0]) {
       const ratio = s.h / s.w
-      const w = Math.min(titled ? 900 : 960, 1300 / ratio)
+      const w = Math.min(titled && ratio < 1 ? 900 : 960, 1300 / ratio)
       return { x: (W - w) / 2, y: 130, w, h: w * ratio }
     }
     const ratio = clamp(s.h / s.w, 0.8, 1.3)
-    const w = ratio > 1 ? 720 : 860
+    const w = ratio > 1 ? 720 : 960
     return {
       x: W / 2 - w / 2 + place.x,
       y: H / 2 - (w * ratio) / 2 + place.y,
@@ -1612,10 +1612,10 @@ const pile = (st: Stage): void => {
     c.transform.rotation.value = place.turn
     return c
   }
-  /** Under a wide one without a title there is another one from the start: no half-empty page. */
+  /** Under a wide one there is another one from the start: no half-empty page. */
   const first = photos[0]
   const begun =
-    first === shots[0] && !titled && rectOf(first!, PLACES[0]).h < 1000 && photos.length > 4
+    first === shots[0] && rectOf(first!, PLACES[0]).h < 1000 && photos.length > 4
       ? photos
           .slice(3)
           .filter((x) => x.moment !== first!.moment)
@@ -1659,8 +1659,8 @@ const pile = (st: Stage): void => {
     else adrift(top, down(s), way(s))
     layers.push(top)
     if (begun && n < 2) {
-      const h = Math.min(1020, 760 * (begun.h / begun.w))
-      const at = { x: 220, y: H - 60 - h, w: 760, h }
+      const h = Math.min(titled ? 860 : 1020, 860 * (begun.h / begun.w))
+      const at = { x: 170, y: H - 50 - h, w: 860, h }
       const c = windowOn(
         st.layer(begun, RUNS.print, s.e.start, s.e.end),
         begun,

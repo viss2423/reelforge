@@ -440,6 +440,42 @@ describe('A title over pictures that change', () => {
   )
 })
 
+/** How much of the canvas nothing lies on at `t`. */
+const bareAt = (p: Project, assets: Record<string, Asset>, t: number): number => {
+  const on = layers(p)
+    .filter((c) => c.start <= t && c.start + c.duration > t)
+    .map((c) => {
+      const a = assets[c.assetId]!
+      const { left, right, top, bottom } = c.crop
+      const [u, v] = [a.width! * (1 - left - right), a.height! * (1 - top - bottom)]
+      const s = Math.min(1080 / u, 1920 / v) * evaluate(c.transform.scale, t - c.start)
+      const [x, y] = [evaluate(c.transform.x, t - c.start), evaluate(c.transform.y, t - c.start)]
+      return { x0: x - (u * s) / 2, x1: x + (u * s) / 2, y0: y - (v * s) / 2, y1: y + (v * s) / 2 }
+    })
+  let n = 0
+  for (let x = 20; x < 1080; x += 40)
+    for (let y = 20; y < 1920; y += 40)
+      if (!on.some((b) => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1)) n++
+  return n / (27 * 48)
+}
+
+it.each<[string, string | undefined]>([
+  ['with a title', 'December 27'],
+  ['without one', undefined],
+])('a pile is never half empty, %s', (_, title) => {
+  for (const id of ['colours', 'closer'] as const)
+    for (const wide of [0, 1, 2]) {
+      const images = photos(14).map((a, i) => ({
+        ...a,
+        width: wide === 2 || i % 2 === wide ? 4032 : 3024,
+        height: wide === 2 || i % 2 === wide ? 3024 : 4032,
+      }))
+      const { p, assets } = make(id, 14, 7, { images, ...(title ? { title } : {}) })
+      for (const e of mainTrackLayout(p).slice(0, -1))
+        expect(bareAt(p, assets, e.end - 40_000)).toBeLessThan(0.46)
+    }
+})
+
 describe('Prints on a pile', () => {
   const lime = [{ hex: '#8cc220', share: 1 }]
   /** Where a part of a photo is on the canvas when its print lies there. */
