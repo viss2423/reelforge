@@ -22,6 +22,7 @@ const FIRST: Readonly<Record<string, Line>> = {
   'thumbnails:video': [1500, 40],
   'proxy:video': [1500, 80],
   scenes: [1500, 100],
+  transcribe: [4000, 80],
   waveform: [500, 5],
   // A song: only its sound is made lighter.
   'proxy:audio': [1500, 20],

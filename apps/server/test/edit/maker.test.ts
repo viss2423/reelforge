@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import { matteModelPath } from '../../src/ai/matte/models.ts'
+import { parakeetFiles } from '../../src/ai/transcribe/parakeet.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
 import { piecesOf, sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
@@ -328,6 +329,48 @@ it('looks for the cuts of a video in its light copy, before the edit and once', 
   lighten()
   await until(p.id, 'ready')
   expect(asked).toEqual([['ready', { assetId: 'film', quick: true }]])
+})
+
+it('listens to a video before its light copy is there, and once', async () => {
+  let lighten = () => {}
+  const heard: unknown[] = []
+  await host({
+    definitions: [
+      highlights,
+      {
+        kind: 'proxy',
+        resource: 'gpu-proxy',
+        defaultPriority: 0,
+        handler: async (ctx) => {
+          await new Promise<void>((r) => (lighten = r))
+          const asset = ctx.store.patchAsset('film', { proxy: 'ready', scenes: [] })
+          ctx.emit({ type: 'asset', asset })
+        },
+      },
+      {
+        kind: 'transcribe',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: (ctx) => {
+          heard.push([ctx.store.getAsset('film')!.proxy, ctx.payload])
+          ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { transcript: [] }) })
+          return Promise.resolve({ words: [], language: 'en', segments: [] })
+        },
+      },
+    ],
+  })
+  const { dir } = parakeetFiles(h.paths.models)
+  await mkdir(dir, { recursive: true })
+  for (const f of Object.values(parakeetFiles(h.paths.models)))
+    if (f !== dir) await writeFile(f, '')
+  h.store.putAsset(film({ hasAudio: true }))
+  h.queue.enqueue('proxy', { assetId: 'film' }, { assetId: 'film' })
+  const p = newReel()
+  await make(p.id, [{ assetId: 'film' }])
+  await vi.waitFor(() => expect(heard).toEqual([['pending', { assetId: 'film' }]]))
+  lighten()
+  await until(p.id, 'ready')
+  expect(heard).toHaveLength(1)
 })
 
 it('a video whose cuts and best moments cannot be found still becomes a reel, as long as asked', async () => {

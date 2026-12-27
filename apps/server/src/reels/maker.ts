@@ -55,6 +55,7 @@ import type {
 import type { SqliteStore, UploadPlace } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
+import { findParakeet } from '../ai/transcribe/parakeet.ts'
 import { CUT_AHEAD } from '../media/jobs.ts'
 import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
@@ -173,11 +174,12 @@ const NEEDS: ReadonlySet<JobKind> = new Set([
   'denoise',
 ])
 /** What the time left is made of. */
-const COUNTED: ReadonlySet<JobKind> = new Set([...NEEDS, 'scenes'])
+const COUNTED: ReadonlySet<JobKind> = new Set([...NEEDS, 'scenes', 'transcribe'])
 const CLASS: Partial<Record<JobKind, ResourceClass>> = {
   probe: 'io',
   proxy: 'gpu-proxy',
   matte: 'ai',
+  transcribe: 'ai',
 }
 
 /** What a job's time is remembered as: songs are not videos. */
@@ -240,6 +242,7 @@ export class ReelMaker {
   readonly token = randomBytes(32).toString('hex')
   /** Videos whose cuts were asked for: once, even when they cannot be found. */
   readonly #scanned = new Set<string>()
+  readonly #heard = new Set<string>()
   readonly #live = new Map<string, Live>()
   readonly #said = new Map<string, string>()
   readonly #listeners = new Set<(s: ReelStatus) => void>()
@@ -626,7 +629,10 @@ export class ReelMaker {
     if (e.type === 'asset') {
       if (e.asset.kind === 'video')
         for (const run of this.#all(true))
-          if (run.slots.some((s) => s.assetId === e.asset.id)) this.#scan(run)
+          if (run.slots.some((s) => s.assetId === e.asset.id)) {
+            this.#listen(run)
+            this.#scan(run)
+          }
       if (!e.asset.width && !e.asset.duration && e.asset.thumbnails !== 'failed') return
       for (const run of this.#all(true))
         if (run.slots.some((s) => s.assetId === e.asset.id && !s.clipId && !s.out)) {
@@ -1093,12 +1099,30 @@ export class ReelMaker {
     }
   }
 
+  /**
+   * What is said in a video, as soon as it is here. The edit asks for it anyway, and would wait
+   * in line behind the photos that are cut out by then.
+   */
+  #listen(run: Run): void {
+    if (run.options.by === 'pro' || run.edited || run.state === 'cancelled') return
+    // (With another language, or the model for the graphics chip, the edit asks for it itself.)
+    if ((run.options.language ?? 'auto') !== 'auto' || !findParakeet(this.#d.paths.models)) return
+    for (const a of this.#videos(run)) {
+      if (!a.duration || a.hasAudio === false || a.transcript || this.#heard.has(a.id)) continue
+      this.#heard.add(a.id)
+      this.#d.queue().enqueue('transcribe', { assetId: a.id }, { assetId: a.id, priority: 12 })
+    }
+  }
+
   /** Before the edit, which would otherwise look for them itself, in the large file. */
   async #cuts(run: Run, signal: AbortSignal, cap: number): Promise<void> {
-    if (run.options.by === 'pro' || !this.#videos(run).some((a) => a.scenes === undefined)) return
-    await this.#quiet(run.projectId, new Set(['proxy']), signal, cap)
-    this.#scan(run)
-    await this.#quiet(run.projectId, new Set(['scenes']), signal, cap)
+    if (run.options.by === 'pro') return
+    this.#listen(run)
+    if (this.#videos(run).some((a) => a.scenes === undefined)) {
+      await this.#quiet(run.projectId, new Set(['proxy']), signal, cap)
+      this.#scan(run)
+    }
+    await this.#quiet(run.projectId, new Set(['scenes', 'transcribe']), signal, cap)
   }
 
   /** The clearest photos cut out before the edit, which can then use them. */
