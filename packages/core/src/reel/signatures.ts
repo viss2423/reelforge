@@ -1256,6 +1256,7 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
   interface Thing {
     at: Rect
     much: number
+    face?: boolean
     edge?: boolean
   }
   const things: Thing[] = []
@@ -1286,7 +1287,7 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
       // Heads are at the top of who is in the picture.
       const face = f ? part(f.fx - hw, f.fy - hh, 2 * hw, 2 * hh) : part(b.x, b.y, b.w, b.h * 0.6)
       things.push(
-        { at: face, much: 3 * share },
+        { at: face, much: 3 * (0.4 + share), face: true },
         { at: part(b.x, b.y, b.w, b.h), much: 0.5 * share },
       )
     }
@@ -1296,7 +1297,10 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
   for (const s of st.shots) {
     if (s.e.start >= to) break
     const over = laid.filter((c) => c.start < s.e.end && c.start + c.duration > s.e.start)
+    // The shot itself, from when the first of its layers is gone.
+    const bare = Math.min(s.e.end, ...over.map((c) => c.start + c.duration))
     if (!over.length) add(s, undefined, s.e.start, s.e.end)
+    else if (bare < s.e.end - 40_000) add(s, undefined, bare, s.e.end)
     for (const c of over) {
       const own = st.shots.find(
         (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
@@ -1318,19 +1322,23 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
     const room = Math.max(0, Math.floor((SAFE_ZONE.bottom - SAFE_ZONE.top - block.height) / 20))
     return Array.from({ length: room + 1 }, (_, n) => {
       const y = room ? SAFE_ZONE.top + block.height / 2 + n * 20 : 960
-      const cost = things.reduce((sum, { at, much, edge }) => {
+      let hit = false
+      const cost = things.reduce((sum, { at, much, edge, face }) => {
         const x = over(W / 2 - block.width / 2, block.width, at.x, at.w)
         const z = over(y - block.height / 2, block.height, at.y, at.h)
         if (!x || !z || !at.w || !at.h) return sum
         // On a print is worse than beside it, half on it the worst.
         if (edge) return sum + much * (z < block.height - 8 ? 1 : 0.5)
-        return (
-          sum +
-          much * Math.min(1, (x * z) / (0.5 * Math.min(at.w * at.h, block.width * block.height)))
+        const part = Math.min(
+          1,
+          (x * z) / (0.5 * Math.min(at.w * at.h, block.width * block.height)),
         )
+        // On a chin or on the hair for a moment is on a face.
+        if (face && part > 0.01) hit = true
+        return sum + much * (face && part > 0.01 ? 0.5 + 0.5 * part : part)
       }, 0)
       // The middle when all are equal, and large where that is as good.
-      return { y, way, cost: cost + 0.12 * k + (0.05 * Math.abs(y - 960)) / 720 }
+      return { y, way, hit, cost: cost + 0.12 * k + (0.05 * Math.abs(y - 960)) / 720 }
     })
   }).toSorted((a, b) => a.cost - b.cost)[0]!
 }
@@ -1346,15 +1354,30 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
     Math.max(least, Math.round(end * 0.5)),
   )
   if (to > end) return
+  // Dark on what is light all the time, else white; a little heavier than the face is drawn.
+  const lights = st.shots.filter((s) => s.e.start < to).map((s) => s.read?.brightness ?? 0.5)
+  const mean = lights.reduce((a, b) => a + b, 0) / lights.length
+  const dark = mean > 0.62 && Math.min(...lights) > 0.5
+  const color = dark ? INK : '#FFFFFF'
   const own = {
     fontWeight: 400,
-    color: '#FFFFFF',
-    shadowColor: '#00000080',
-    shadowBlur: 30,
+    color,
+    strokeColor: color,
+    strokeWidth: look.fontFamily === 'Instrument Serif' ? 3 : 0,
+    shadowColor: dark ? '#FFFFFF99' : '#000000B8',
+    shadowBlur: 34,
     ...look,
   }
-  const { y, way } = clearOf(st, st.title, own, to)
-  st.type(st.title, 0, st.frame(to), own, {
+  // Until then, or until an earlier cut when only that keeps every face free.
+  const until = [
+    to,
+    ...st.shots
+      .map((s) => s.e.start)
+      .filter((x) => x >= 850_000 && x < to)
+      .toReversed(),
+  ].map((x) => ({ x, ...clearOf(st, st.title!, own, x) }))
+  const { x: over, y, way } = until.find((o) => !o.hit) ?? until[0]!
+  st.type(st.title, 0, st.frame(over), own, {
     x: W / 2,
     y,
     align: 'center',

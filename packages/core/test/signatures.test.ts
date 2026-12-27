@@ -343,7 +343,7 @@ describe('A photo that was added twice', () => {
 })
 
 describe('A title over pictures that change', () => {
-  /** For how many frames the middle of a face is under the letters, once its picture stands. */
+  /** For how many frames some of a face, chin or hair, is under the letters, once its picture stands. */
   const hidden = (
     id: ConceptId,
     seconds: number,
@@ -390,6 +390,7 @@ describe('A title over pictures that change', () => {
           y1: y + (v * s) / 2,
           fx: x - (u * s) / 2 + (fx - left) * a.width! * s,
           fy: y - (v * s) / 2 + (fy - top) * a.height! * s,
+          half: 0.22 * Math.min(0.4 * a.width!, a.subject!.h * a.height!) * s,
         }
       })
       const on = boxes.some(
@@ -397,8 +398,8 @@ describe('A title over pictures that change', () => {
           b.seen &&
           b.fx > letters.x0 &&
           b.fx < letters.x1 &&
-          b.fy > letters.y0 &&
-          b.fy < letters.y1 &&
+          b.fy + b.half > letters.y0 &&
+          b.fy - b.half < letters.y1 &&
           // Not under a later picture.
           !boxes.slice(k + 1).some((o) => b.fx > o.x0 && b.fx < o.x1 && b.fy > o.y0 && b.fy < o.y1),
       )
@@ -406,6 +407,16 @@ describe('A title over pictures that change', () => {
     }
     return n
   }
+  it('is dark on pictures that are light all the time, and white on others', () => {
+    const colour = (brightness: number): string => {
+      const images = photos(14).map((a) => ({ ...a, read: { ...a.read!, brightness } }))
+      const { p } = make('chapters', 14, 6, { images, title: 'beach until sunset' })
+      return texts(p)[0]!.style.color
+    }
+    expect(colour(0.8)).toBe('#191714')
+    expect(colour(0.4).toUpperCase()).toBe('#FFFFFF')
+  })
+
   it.each<[ConceptId]>([['chapters'], ['daylight'], ['colours'], ['closer'], ['match'], ['pulse']])(
     'is on no face it can keep clear of: %s',
     (id) => {
