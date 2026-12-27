@@ -1016,6 +1016,7 @@ export class MusicLibrary {
       ffmpeg: this.#opts.ffmpeg,
       file: await this.ensureAudio(id, signal),
       sampleRate: BEAT_SAMPLE_RATE,
+      until: Math.max(...places.map((p) => p.start)) + 1_000_000,
       onSamples: (s) => gaps.push(s),
       ...(signal ? { signal } : {}),
     })
