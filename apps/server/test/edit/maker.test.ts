@@ -791,6 +791,83 @@ it('goes on without a clip that never came, and one that cannot be read', async 
   })
 })
 
+/** Seven of eight arrive before the phone is put away. */
+const nearlyAll = async (): Promise<[Project, string[]]> => {
+  await host({ maker: { waits: { clips: 1500 } } })
+  const p = newReel()
+  const said: string[] = []
+  h.reels!.onDone((s) => said.push(`${s.state} ${s.message}`))
+  await make(
+    p.id,
+    Array.from({ length: 8 }, () => ({})),
+  )
+  for (const i of [0, 1, 2, 4, 5, 6, 7]) await send(p.id, i)
+  await until(p.id, 'ready')
+  expect(said).toEqual(['ready 1 clip did not arrive'])
+  expect(h.reels!.status(p.id)!.clips).toEqual({ there: 7, of: 8, missing: [3] })
+  expect(new Set(names(p.id)).size).toBe(7)
+  return [p, said]
+}
+const complete = (id: string) =>
+  vi.waitFor(
+    () =>
+      expect(h.reels!.status(id)).toMatchObject({
+        state: 'ready',
+        message: 'Ready',
+        clips: { missing: [] },
+      }),
+    { timeout: 20_000, interval: 20 },
+  )
+const EIGHT = Array.from({ length: 8 }, (_, i) => `${i}.jpg`)
+
+it('one clip never came: made without it, and once more when it comes by itself', async () => {
+  const [p, said] = await nearlyAll()
+  await send(p.id, 3)
+  await complete(p.id)
+  const made = h.store.getProject(p.id)!
+  expect([new Set(names(p.id)).size, reelLength(made)]).toEqual([8, 5_000_000])
+  // As if it had been there from the start, also after Undo.
+  const { before } = JSON.parse(h.reels!.outcome(p.id)!) as { before: Project }
+  expect(namesIn(before)).toEqual(EIGHT)
+  expect(headless.isEdited(before)).toBe(false)
+  // They know already.
+  expect(said).toHaveLength(1)
+}, 60_000)
+
+it('one clip never came: added by a tap it is made with it, or stays when none is sent', async () => {
+  const [p, said] = await nearlyAll()
+  const { revision } = h.store.getProject(p.id)!
+  // Tapped, and the connection is gone: the finished reel is not touched.
+  const asked = await post(`/api/projects/${p.id}/make/clips`, { count: 0 })
+  expect(asked.json()).toEqual({ slots: [] })
+  expect(state(p.id)).toBe('waiting')
+  await until(p.id, 'ready')
+  expect(h.store.getProject(p.id)!.revision).toBe(revision)
+  await post(`/api/projects/${p.id}/make/clips`, { count: 1 })
+  await send(p.id, 3)
+  await send(p.id, 8)
+  await complete(p.id)
+  expect(new Set(names(p.id)).size).toBe(9)
+  expect(said).toEqual(['ready 1 clip did not arrive', 'ready Ready'])
+}, 60_000)
+
+it('one clip never came: a reel gone on with keeps its edit and gets the clip', async () => {
+  const [p] = await nearlyAll()
+  const theirs = h.store.getProject(p.id)!
+  h.store.saveProject({ ...theirs, name: 'Mine' }, theirs.revision)
+  await send(p.id, 3)
+  await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'))
+  await h.queue.idle()
+  const now = h.store.getProject(p.id)!
+  expect([now.name, headless.isEdited(now), state(p.id)]).toEqual(['Mine', true, undefined])
+}, 60_000)
+
+it('one clip never came, and the creator does without: nothing more is said of it', async () => {
+  const [p] = await nearlyAll()
+  await post(`/api/projects/${p.id}/make/go`)
+  expect(h.reels!.status(p.id)).toMatchObject({ state: 'ready', message: 'Ready' })
+}, 60_000)
+
 it('photos of the library and added ones are in the order picked', async () => {
   await host()
   const p = newReel()

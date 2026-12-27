@@ -20,6 +20,7 @@ import {
   insertAudioClip,
   insertMediaClip,
   insertMusicClip,
+  notArrivedNote,
   unreadableNote,
   mainTrack,
   newId,
@@ -87,8 +88,11 @@ export interface MakeClip {
 
 interface Slot extends MakeClip {
   clipId?: string
-  /** Cannot be read, or the creator goes on without it. */
-  out?: 'unreadable' | 'dropped'
+  /**
+   * Cannot be read, or the creator goes on without it. `late`: the host did, since nothing came
+   * any more; it goes in when it comes after all.
+   */
+  out?: 'unreadable' | 'dropped' | 'late'
 }
 
 interface Run {
@@ -105,6 +109,8 @@ interface Run {
   error?: string
   /** Its creator has been told that the rest is still on the phone. */
   reminded?: boolean
+  /** Made once more for a clip that came by itself: they know that it is ready. */
+  known?: boolean
 }
 
 /** The edit as the app goes on with it: undo, another version, another song. */
@@ -157,6 +163,8 @@ const OPEN_LEAST_S = 6
 const SEEN = 3
 /** Nothing has come from the phone for this long: the app was closed too early. */
 const CLIPS_WAIT_MS = 60_000
+/** With more than this share missing it would be another reel: that is for its creator to say. */
+const MAY_LACK = 1 / 4
 
 /** What looks at a clip before the edit. */
 const LOOKS: ReadonlySet<JobKind> = new Set(['probe', 'thumbnails', 'head'])
@@ -304,7 +312,9 @@ export class ReelMaker {
     if (run.state === 'cancelled') return undefined
     const live = this.#live.get(run.projectId)
     const working = run.state === 'working'
-    const missing = run.slots.flatMap((s, i) => (s.assetId || s.out ? [] : [i]))
+    const missing = run.slots.flatMap((s, i) =>
+      s.assetId || (s.out && s.out !== 'late') ? [] : [i],
+    )
     const lost = run.slots.filter((s) => s.out === 'unreadable').length
     return {
       projectId: run.projectId,
@@ -316,7 +326,9 @@ export class ReelMaker {
           : working
             ? (live?.message ?? 'Looking at your clips')
             : run.state === 'ready'
-              ? (unreadableNote(lost) ?? 'Ready')
+              ? [notArrivedNote(missing.length), unreadableNote(lost)]
+                  .filter(Boolean)
+                  .join(' · ') || 'Ready'
               : 'Not finished',
       progress: run.state === 'ready' ? 1 : working ? (live?.told.progress ?? 0) : 0,
       ...(working && live ? { eta: live.told.eta, ...(live.told.late ? { late: true } : {}) } : {}),
@@ -431,16 +443,61 @@ export class ReelMaker {
     const slot = run?.slots[place.slot]
     if (!run || !slot || slot.assetId) return
     slot.assetId = assetId
+    if (slot.out === 'late') {
+      delete slot.out
+      if (run.state === 'ready') run.known = true
+      this.#reopen(run)
+    }
     // Given up and here after all: it goes in, unless the edit is under way without it.
     if (slot.out === 'dropped' && run.state === 'waiting') delete slot.out
+    if (run.state === 'waiting' && run.edited) this.#unedit(run)
     this.#put(run)
     this.#proceed(run)
   }
 
-  /** More clips for a reel that still waits: their places. */
+  /** What was made without the late clips is made again with them. */
+  #reopen(run: Run): void {
+    if (run.state === 'waiting' || run.state === 'cancelled') return
+    const { jobId } = run
+    delete run.jobId
+    delete run.error
+    for (const s of run.slots) if (s.out === 'late') delete s.out
+    run.run = newId('r')
+    this.#enter(run, 'waiting')
+    if (jobId) this.#d.queue().cancel(jobId)
+  }
+
+  /** The clips as they were sent. A reel its creator has gone on with stays as it is. */
+  #unedit(run: Run): void {
+    const { store, bus } = this.#d
+    const project = store.getProject(run.projectId)
+    const text = this.outcome(run.projectId)
+    if (!project || !text || project.revision !== run.revision) {
+      run.state = 'cancelled'
+      return
+    }
+    const { before } = JSON.parse(text) as ReelOutcome
+    delete run.edited
+    delete run.revision
+    const revision = store.transaction(() => {
+      this.#put(run)
+      store.db
+        .prepare('UPDATE reel_runs SET outcome = NULL WHERE project_id = ?')
+        .run(run.projectId)
+      return store.saveProject({ ...before, updatedAt: new Date().toISOString() }, project.revision)
+    })
+    bus.emit({ type: 'project', projectId: run.projectId, revision, origin: HOST_ORIGIN })
+  }
+
+  /**
+   * Clips for a reel that still waits, or that was made without some: these are sent now, and
+   * `clips` more, whose places are returned.
+   */
   expect(projectId: string, clips: number): number[] {
     const run = this.#get(projectId)
-    if (!run || run.state !== 'waiting') return []
+    if (!run || (run.state !== 'waiting' && !run.slots.some((s) => s.out === 'late'))) return []
+    delete run.known
+    this.#reopen(run)
     const from = run.slots.length
     for (let i = 0; i < clips; i++) run.slots.push({})
     delete run.reminded
@@ -452,10 +509,16 @@ export class ReelMaker {
   /** Without the clips that did not arrive. */
   goOn(projectId: string): void {
     const run = this.#get(projectId)
-    if (!run || run.state !== 'waiting') return
-    for (const s of run.slots) if (!s.assetId) s.out = 'dropped'
+    if (run) this.#without(run, 'dropped')
+  }
+
+  #without(run: Run, out: 'dropped' | 'late'): void {
+    for (const s of run.slots) if (!s.assetId && (!s.out || s.out === 'late')) s.out = out
+    // It was made without them before.
+    if (run.state === 'waiting' && run.edited) return this.#enter(run, 'ready')
     this.#put(run)
-    this.#proceed(run)
+    if (run.state === 'waiting') this.#proceed(run)
+    else this.#say(run)
   }
 
   /** No edit. The clips stay, and the ones on their way still go in. */
@@ -568,7 +631,12 @@ export class ReelMaker {
     const main = mainTrack(p)
     const earlier = run.slots.slice(0, run.slots.indexOf(slot)).map((s) => s.clipId)
     const at = main.clips.findLastIndex((c) => earlier.includes(c.id))
-    return insertMediaClip(p, { trackId: main.id, asset, index: at + 1 }).id
+    const first = !earlier.some(Boolean)
+    return insertMediaClip(p, {
+      trackId: main.id,
+      asset,
+      index: at < 0 && !first ? main.clips.length : at + 1,
+    }).id
   }
 
   /* ------------------------------------------------------------ life of the server */
@@ -666,20 +734,29 @@ export class ReelMaker {
     this.#clock(run, live)
   }
 
-  /** The phone was put away before everything was sent: only its owner can change that. */
+  /**
+   * The phone was put away before everything was sent. With nearly all of it here the reel is
+   * made; otherwise only its owner can change that, and is told.
+   */
   #remind(): void {
     const { db } = this.#d.store
     const since = new Date(Date.now() - (this.#d.waits?.clips ?? CLIPS_WAIT_MS)).toISOString()
     const silent = db
       .prepare(
         `SELECT data FROM reel_runs r
-         WHERE data ->> '$.state' = 'waiting' AND data ->> '$.reminded' IS NULL AND updated_at < ?
+         WHERE data ->> '$.state' = 'waiting' AND updated_at < ?
          AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.project_id = r.project_id AND u.updated_at >= ?)`,
       )
       .all(since, since) as { data: string }[]
     for (const { data } of silent) {
       const run = JSON.parse(data) as Run
-      if (run.slots.every((s) => s.assetId || s.out)) continue
+      const missing = run.slots.filter((s) => !s.assetId && !s.out)
+      if (!missing.length) continue
+      if (missing.length <= run.slots.length * MAY_LACK && !missing.some((s) => s.soundtrack)) {
+        this.#without(run, 'late')
+        continue
+      }
+      if (run.reminded) continue
       run.reminded = true
       this.#put(run)
       this.#tellDone(run)
@@ -1064,7 +1141,7 @@ export class ReelMaker {
     const run = mine()
     delete run.jobId
     this.#enter(run, 'ready')
-    this.#tellDone(run)
+    if (!run.known) this.#tellDone(run)
   }
 
   #videos(run: Run): Asset[] {

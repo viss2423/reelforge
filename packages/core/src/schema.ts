@@ -872,7 +872,7 @@ export const ReelStatus = z.object({
   eta: z.number().nonnegative().optional(),
   /** It takes longer than such a reel normally does. */
   late: z.boolean().optional(),
-  /** Clips that are here, of how many, and the places of the others. */
+  /** Clips that are here, of how many, and the places of the others (also of a finished reel). */
   clips: z
     .object({
       there: z.number().int(),
@@ -893,6 +893,9 @@ export type ReelStatus = z.infer<typeof ReelStatus>
 /** Said wherever such a reel is: a clip never goes missing without a word. */
 export const unreadableNote = (n: number | undefined): string | undefined =>
   n ? `${n === 1 ? '1 clip' : `${n} clips`} could not be read` : undefined
+
+export const notArrivedNote = (n: number | undefined): string | undefined =>
+  n ? `${n === 1 ? '1 clip' : `${n} clips`} did not arrive` : undefined
 
 /* ------------------------------------------------------------------ realtime events (server -> client, WebSocket) */
 
