@@ -242,7 +242,7 @@ export class MusicService {
       (opts.online === false
         ? []
         : [
-            new AudiusSource({ ...f, file: list('audius-3') }),
+            new AudiusSource({ ...f, file: list('audius-4'), seed: list('audius-3') }),
             new CommonsSource({ ...f, file: list('commons-2'), seed: list('commons') }),
             new OpenAudioSource({ ...f, file: list('openaudio') }),
             new ArchiveSource({ ...f, file: list('archive') }),

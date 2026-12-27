@@ -187,6 +187,8 @@ const turnOf = <T>(all: readonly T[], turn: number | undefined): T[] =>
   turn === undefined ? [...all] : all.filter((_, i) => i % TURNS === turn)
 
 const SONGS_PER_ARTIST = 60
+/** Songs asked about in one request. */
+const AT_ONCE = 50
 /** More uploads than this in three months is a feed, not releases: only its best are kept. */
 const FLOOD = 20
 const FLOOD_KEEPS = 3
@@ -340,14 +342,13 @@ export class AudiusSource extends CatalogueSource {
       this.known.filter((t) => !doubtful.has(t.artist)).map((t) => [t.id, t] as const),
     )
     const again = new Set<string>()
+    const judged = await this.#uploaders()
     const turn = out.size >= SETTLED ? Math.floor(Date.now() / 43_200_000) % TURNS : undefined
     let read = 0
     let failed: unknown
     const artists = new Map<string, string>()
-    /** Uploaders who passed off someone else's or a machine's song once: nothing of theirs is used. */
     /** Uploaders who passed off someone else's song once: nothing of theirs is used. */
     const distrusted = new Set<string>()
-    const judged = await this.#uploaders()
     const add = (row: unknown, place: number): void => {
       const user = Track.safeParse(row).data
       const id = user?.user?.id
@@ -414,6 +415,19 @@ export class AudiusSource extends CatalogueSource {
         }
       }),
     )
+    // Whose songs were in the list before and nobody looked through: one song of each tells who.
+    const names = new Set([...artists.values(), ...[...judged.values()].map((v) => v.name)])
+    const whose = new Map<string, string>()
+    for (const t of out.values()) if (!names.has(t.artist)) whose.set(t.artist, t.id.split(':')[1]!)
+    const some = [...whose.values()].slice(0, ARTISTS)
+    for (let i = 0; i < some.length; i += AT_ONCE)
+      try {
+        const ids = some.slice(i, i + AT_ONCE).map((id) => `id=${encodeURIComponent(id)}`)
+        for (const row of await this.#list(`${API}/tracks?${ids.join('&')}&${APP}`, signal))
+          add(row, 0)
+      } catch (err) {
+        if (signal?.aborted) throw err
+      }
     const open = [...artists.keys()].filter((id) => !distrusted.has(id) && !judged.get(id)?.out)
     // Somebody new is read at once: what they are shows in their other uploads.
     const unread = open.filter((id) => !judged.has(id))
@@ -486,8 +500,9 @@ const SOME = 0.05
 const PER_MONTH = 20
 const MONTH_MS = 30 * 86_400_000
 const carriesLabels = (songs: readonly Upload[]): boolean => {
-  const share = songs.filter(labelled).length / songs.length
-  if (share * songs.length < FEW) return false
+  const marked = songs.filter(labelled).length
+  if (marked < FEW) return false
+  const share = marked / songs.length
   if (share >= GOOD_PART) return true
   const days = songs
     .map((t) => Date.parse(t.release_date ?? t.created_at ?? ''))
