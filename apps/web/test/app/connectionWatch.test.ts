@@ -59,9 +59,9 @@ describe('FailureWatch', () => {
 })
 
 it('says in plain words that the computer is away, until it is back', () => {
-  let on!: (s: SocketState) => void
+  const heard: ((s: SocketState) => void)[] = []
   vi.spyOn(events, 'onState').mockImplementation((cb) => {
-    on = cb
+    heard.push(cb)
     return () => undefined
   })
   render(createElement(MemoryRouter, {}, createElement(ConnectionWatch), createElement(Toaster)))
@@ -74,7 +74,9 @@ it('says in plain words that the computer is away, until it is back', () => {
   screen.getByText("Can't reach your computer")
   screen.getByText('Trying again.')
   screen.getByRole('button', { name: 'Check' })
-  act(() => on('open'))
+  act(() => {
+    for (const cb of heard) cb('open')
+  })
   expect(screen.queryByText('Trying again.')).toBeNull()
   cleanup()
   vi.restoreAllMocks()
