@@ -1,5 +1,5 @@
 /** Source adapters against recorded API responses (no network). */
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -152,6 +152,7 @@ describe('AudiusSource', () => {
       { title: 'sicko mode (dj remix)' },
       { title: 'star shopping cover' },
       { title: 'Vocal Sample 37' },
+      { title: 'Dance (Some Film)-(FreeSongs.in)' },
       { tags: 'bootleg' },
     ])
       expect(mapAudius(song(over))).toBeUndefined()
@@ -174,6 +175,139 @@ describe('AudiusSource', () => {
     const calls = f.calls.length
     await src.search(q)
     expect(f.calls).toHaveLength(calls)
+  })
+
+  describe('uploaders whose songs carry a generator’s labels', () => {
+    const day = (n: number) => new Date(Date.parse('2026-12-20') - n * 86_400_000).toISOString()
+    /** `n` songs, one every `every` days, the first `marked` with a numbered label. */
+    const uploads = (id: string, n: number, every: number, marked: number, name = 'Remastered') =>
+      Array.from({ length: n }, (_, i) =>
+        song({
+          id: `${id}${i}`,
+          title: i < marked ? `Song ${i} (Remastered x2)` : `Song ${i} (${name})`,
+          release_date: day(i * every),
+          user: { id, name: id },
+        }),
+      )
+    /** The list made from charts with each uploader's last song, and their other uploads. */
+    const list = async (all: Record<string, unknown[]>, file?: string) => {
+      const src = new AudiusSource({
+        ...(file ? { file } : {}),
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          const id = /\/users\/(\w+)\//.exec(u)?.[1]
+          const data = id
+            ? all[id]
+            : u.includes('/trending')
+              ? Object.values(all).map((songs) => songs.at(-1))
+              : u.includes('query=sitar')
+                ? Object.values(all).flat()
+                : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      return src
+    }
+    const artists = async (src: AudiusSource) =>
+      [...new Set((await src.all()).map((t) => t.artist))].toSorted()
+
+    it('leaves out all of theirs, and nobody else’s', async () => {
+      const src = await list({
+        // Labels on some, and more songs a month than anybody writes.
+        flood: uploads('flood', 60, 1, 7),
+        // Labels on a good part.
+        part: uploads('part', 12, 20, 4),
+        // "(Remastered)" is what people write too, however many there are.
+        honest: uploads('honest', 40, 1, 0),
+        // The work of years, put up in one day.
+        joined: uploads('joined', 60, 20, 0, 'Live'),
+        // One such name in years.
+        once: uploads('once', 30, 20, 1),
+        // One song says that a machine helped.
+        helped: uploads('helped', 30, 20, 0, 'Live').with(
+          3,
+          song({ id: 'h', title: 'Words', tags: 'pop,ai', user: { id: 'helped', name: 'helped' } }),
+        ),
+      })
+      expect(await artists(src)).toEqual(['helped', 'honest', 'joined', 'once'])
+      expect((await src.all()).some((t) => t.title === 'Words')).toBe(false)
+      // The one song with the label is not used.
+      expect((await src.all()).some((t) => t.title.includes('x2'))).toBe(false)
+    })
+
+    it('looks through everybody in a list from before, not only those in the charts', async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'rf-audius-'))
+      const from = (id: string, n: number) => ({ id, songs: uploads(id, n, 20, 0, 'Live') })
+      const many = Array.from({ length: 40 }, (_, i) => from(`a${i}`, 3))
+      const flood = uploads('flood', 60, 1, 7)
+      const old = [...many.flatMap((m) => m.songs), ...flood.slice(20)].map((r) => mapAudius(r)!)
+      const seed = path.join(dir, 'old.json')
+      writeFileSync(seed, JSON.stringify({ at: Date.now(), tracks: old }))
+      const asked: string[] = []
+      const src = new AudiusSource({
+        file: path.join(dir, 'audius.json'),
+        seed,
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          asked.push(u)
+          const data = u.includes('/users/flood/')
+            ? flood
+            : u.includes('/tracks?id=')
+              ? [...flood, ...many.flatMap((m) => m.songs)].filter((r) =>
+                  u.includes(`id=${(r as { id: string }).id}&`),
+                )
+              : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      const left = new Set((await src.all()).map((t) => t.artist))
+      expect(left.has('flood')).toBe(false)
+      expect(left.size).toBe(40)
+      expect(asked.filter((u) => u.includes('/users/'))).toHaveLength(41)
+      // Only once: after that a share of them at a time.
+      asked.length = 0
+      await src.refresh()
+      expect(asked.filter((u) => u.includes('/tracks?id='))).toHaveLength(0)
+      expect(asked.filter((u) => u.includes('/users/')).length).toBeLessThan(10)
+    })
+
+    it('still knows them after a restart, in a search and for songs fetched before', async () => {
+      const file = path.join(mkdtempSync(path.join(tmpdir(), 'rf-audius-')), 'audius.json')
+      const all = { flood: uploads('flood', 60, 1, 7), once: uploads('once', 30, 20, 1) }
+      await list(all, file)
+      // Only songs of theirs without a label are left to be seen.
+      const later = await list({ flood: all.flood.slice(20), once: all.once }, file)
+      expect(await artists(later)).toEqual(['once'])
+      const found = await later.deeper({ terms: 'sitar', tags: [], limit: 10 })
+      expect(new Set(found.map((t) => t.artist))).toEqual(new Set(['once']))
+      // An older list with a song of theirs is still being read again.
+      const seed = path.join(path.dirname(file), 'old.json')
+      const stale = {
+        at: Date.now(),
+        tracks: [mapAudius(all.flood.at(-1)), mapAudius(all.once[5])],
+      }
+      writeFileSync(seed, JSON.stringify(stale))
+      writeFileSync(
+        `${path.join(path.dirname(file), 'new.json')}.uploaders`,
+        readFileSync(`${file}.uploaders`),
+      )
+      const waiting = new AudiusSource({
+        file: path.join(path.dirname(file), 'new.json'),
+        seed,
+        gate: new RateGate(0),
+        fetch: () => new Promise(() => undefined),
+      })
+      const now = await waiting.search({ terms: '', tags: ['chill'], limit: 10 })
+      expect(now.map((t) => t.artist)).toEqual(['once'])
+      expect((await waiting.all()).map((t) => t.artist)).toEqual(['once'])
+      const left = await later.leftOut()
+      expect(left(mapAudius(all.flood.at(-1))!)).toBe(true)
+      expect(left(mapAudius(all.once.at(-1))!)).toBe(false)
+    })
   })
 
   it('one artist never fills the list', () => {

@@ -36,7 +36,14 @@ export type ChatIntent =
   /** Shorter / longer; `seconds` when a length was named. */
   | { kind: 'length'; direction: 'shorter' | 'longer' }
   /** A new royalty-free track (optionally in a mood). */
-  | { kind: 'music'; mood?: MusicMood; /** What to search for ("90s hip hop"). */ query?: string }
+  | {
+      kind: 'music'
+      mood?: MusicMood
+      /** What to search for ("90s hip hop"). */
+      query?: string
+      /** The song it should sound like. */
+      like?: string
+    }
   /** A music option on the current bed (volume, ducking, where the song starts…). */
   | { kind: 'musicSet'; setting: MusicSetting }
   | { kind: 'bestFirst' }
@@ -290,7 +297,13 @@ export function normalizeIntents(raw: unknown): ChatIntent[] {
           break
         case 'music': {
           const mood = MOODS.find((m) => m === text.toLowerCase())
-          i = { kind: 'music', ...(mood ? { mood } : {}), ...(query ? { query } : {}) }
+          const like = typeof o.like === 'string' ? o.like.trim().slice(0, 60) : ''
+          i = {
+            kind: 'music',
+            ...(mood ? { mood } : {}),
+            ...(query ? { query } : {}),
+            ...(like ? { like } : {}),
+          }
           break
         }
         case 'do': {
@@ -1812,7 +1825,12 @@ export function intentToRaw(i: ChatIntent): Record<string, unknown> {
     case 'length':
       return { intent: i.direction }
     case 'music':
-      return { intent: 'music', text: i.mood ?? '', ...(i.query ? { query: i.query } : {}) }
+      return {
+        intent: 'music',
+        text: i.mood ?? '',
+        ...(i.query ? { query: i.query } : {}),
+        ...(i.like ? { like: i.like } : {}),
+      }
     case 'do':
       return { intent: 'do', step: i.step }
     case 'fit':
@@ -2039,7 +2057,13 @@ export function describeIntent(i: ChatIntent): string {
     case 'length':
       return i.direction === 'shorter' ? 'Shorter' : 'Longer'
     case 'music':
-      return i.query ? `Music: ${i.query}` : i.mood ? `New ${i.mood} music` : 'Different music'
+      return i.like
+        ? `Music like “${i.like}”`
+        : i.query
+          ? `Music: ${i.query}`
+          : i.mood
+            ? `New ${i.mood} music`
+            : 'Different music'
     case 'do':
       return i.step.do.replaceAll('_', ' ')
     case 'fit':

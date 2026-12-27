@@ -350,4 +350,31 @@ describe.skipIf(skipBecause(NO_FFMPEG))('music routes', () => {
     expect(body.tracks).toEqual([])
     expect(body.warnings.join(' ')).toMatch(/offline/)
   })
+
+  it('a song the library leaves out later stays in the reels that have it', async () => {
+    const { headers } = h
+    const made = await h.app.inject({
+      method: 'POST',
+      url: '/api/music/import',
+      headers,
+      payload: { trackId: 'fake:2' },
+    })
+    const { asset } = made.json() as MusicImportResult
+    const listed = async () =>
+      ((await h.app.inject({ url: '/api/assets', headers })).json() as Asset[]).find(
+        (a) => a.id === asset.id,
+      )
+    expect((await listed())!.music!.leftOut).toBeUndefined()
+    const leaving = Object.assign(source, { leftOut: async () => () => true })
+    try {
+      // Marked, so that nobody chooses it again; its file is still there.
+      expect((await listed())!.music!.leftOut).toBe(true)
+      expect(
+        (await h.app.inject({ url: `/api/assets/${asset.id}/original`, headers })).statusCode,
+      ).toBe(200)
+      expect((await h.app.inject({ url: '/api/music/available', headers })).json()).toEqual([])
+    } finally {
+      Reflect.deleteProperty(leaving, 'leftOut')
+    }
+  })
 })
