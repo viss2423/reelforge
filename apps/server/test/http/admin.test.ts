@@ -48,6 +48,10 @@ describe('admin routes', () => {
     const idle = (await h.app.inject({ url: '/api/admin/status' })).json()
     expect(idle).toMatchObject({ idle: true, jobs: 0, uploads: 0, build: { sha: 'abcabcabcabc' } })
 
+    // How long ago somebody used it.
+    await h.app.inject({ url: '/api/projects', headers: h.headers })
+    expect((await h.app.inject({ url: '/api/admin/status' })).json().seen).toBeLessThan(60)
+
     h.queue.enqueue('probe', { assetId: 'a' })
     await waitFor(() => h!.queue.busyJobs().length === 1)
     const busy = (await h.app.inject({ url: '/api/admin/status' })).json()

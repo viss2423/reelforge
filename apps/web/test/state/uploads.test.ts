@@ -12,6 +12,7 @@ import {
   resetUploadsForTests,
   soundtrackFailure,
   retryUpload,
+  secondsToSend,
   uploadsStore,
   whenSettled,
   type UploadTask,
@@ -56,6 +57,27 @@ beforeEach(() => {
   resetUploadsForTests(up as unknown as Uploader)
 })
 afterEach(() => resetUploadsForTests())
+
+describe('the time that sending still takes', () => {
+  afterEach(() => void vi.useRealTimers())
+
+  it('follows the line, and does not count the time the phone was put away', async () => {
+    vi.useFakeTimers()
+    localStorage.clear()
+    enqueueUploads([file('a.jpg', 10_000)])
+    expect(secondsToSend(10_000)).toBeUndefined()
+    const send = async (loaded: number, ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms)
+      up.calls[0]!.opts.onProgress!({ loaded, total: 10_000 })
+      await vi.advanceTimersByTimeAsync(20)
+    }
+    // 1000 bytes a second.
+    for (let s = 1; s <= 4; s++) await send(s * 1000, 980)
+    expect(secondsToSend(6000)).toBeCloseTo(6, 0)
+    await send(5000, 600_000)
+    expect(secondsToSend(5000)).toBeLessThan(9)
+  })
+})
 
 describe('upload queue', () => {
   it('queues files in pick order and uploads two at a time', async () => {

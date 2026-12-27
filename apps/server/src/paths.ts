@@ -25,6 +25,10 @@ export const exportFile = (paths: DataPaths, jobId: string): string => {
   return path.join(paths.exports, `${jobId}.mp4`)
 }
 
+/** The picture the render job puts next to it. */
+export const exportPoster = (paths: DataPaths, jobId: string): string =>
+  exportFile(paths, jobId).replace(/\.mp4$/, '.jpg')
+
 export type AssetVariant =
   'original' | 'proxy' | 'thumbs' | 'thumbsIndex' | 'poster' | 'waveform' | 'pcm'
 

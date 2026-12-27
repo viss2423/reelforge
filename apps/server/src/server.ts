@@ -24,6 +24,7 @@ import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import { isPushService, PushService } from './push/service.ts'
 import { HOST_ORIGIN, ReelMaker, reelJob } from './reels/maker.ts'
+import { AHEAD, aheadJob, keyOf, SaveAhead } from './render/ahead.ts'
 import { waitForLock } from './lock.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
@@ -264,7 +265,12 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       paths: () => ({ ...paths, packs: packs.dir ?? paths.packs }),
       tools,
       log,
-      definitions: [...allJobDefinitions(), trendsJob(() => trends), reelJob(() => reels)],
+      definitions: [
+        ...allJobDefinitions(),
+        trendsJob(() => trends),
+        reelJob(() => reels),
+        aheadJob((project, settings) => keyOf({ store, build: build.sha }, project, settings)),
+      ],
       concurrency: { 'gpu-encode': config.gpuEncodeConcurrency },
     })
     const warming = new AbortController()
@@ -279,6 +285,16 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       log,
       warm: () => warmCutOuts(paths, warming.signal),
     })
+    const ahead = new SaveAhead({
+      store,
+      queue: () => queue,
+      paths,
+      log,
+      build: build.sha,
+      working: (id) => reels.status(id)?.state === 'working',
+      mains: () => onMains(),
+    })
+    cleanup.push(() => ahead.stop())
     const recovered = queue.recover()
     if (recovered.queued + recovered.requeued + recovered.failed > 0)
       log.info(recovered, 'recovered jobs from previous run')
@@ -322,6 +338,10 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     reels.start()
     void push?.resume()
     queue.start()
+    bus.subscribe((e) => ahead.onEvent(e))
+    // Made by the version before this one: once more, when the start is over.
+    for (const { job } of store.jobsOfKind(AHEAD))
+      if (job.projectId) ahead.touch(job.projectId, 60_000)
     // Reels do without the effects when they cannot be stored.
     await ensureSoundKit(paths, store, (kind, payload, o) => queue.enqueue(kind, payload, o)).catch(
       (err: unknown) => log.warn({ err }, 'sound effects unavailable'),
@@ -460,6 +480,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
       packs,
       trends,
       reels,
+      ahead,
       ...(push ? { push } : {}),
       log,
       urls,

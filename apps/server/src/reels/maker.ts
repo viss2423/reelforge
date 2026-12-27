@@ -431,7 +431,6 @@ export class ReelMaker {
     const slot = run?.slots[place.slot]
     if (!run || !slot || slot.assetId) return
     slot.assetId = assetId
-    delete run.reminded
     // Given up and here after all: it goes in, unless the edit is under way without it.
     if (slot.out === 'dropped' && run.state === 'waiting') delete slot.out
     this.#put(run)
@@ -444,6 +443,7 @@ export class ReelMaker {
     if (!run || run.state !== 'waiting') return []
     const from = run.slots.length
     for (let i = 0; i < clips; i++) run.slots.push({})
+    delete run.reminded
     this.#put(run)
     this.#say(run)
     return Array.from({ length: clips }, (_, i) => from + i)
