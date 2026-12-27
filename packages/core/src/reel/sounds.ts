@@ -32,7 +32,7 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   [RUNS.print]: 'paper',
   [RUNS.paper]: 'paper',
   'Band of the day': 'slide',
-  'Row of colours': 'slide',
+  'Row of pictures': 'slide',
   Strip: 'slide',
   'Film strip': 'slide',
   'Four at once': 'shutter',
