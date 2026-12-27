@@ -43,7 +43,7 @@ jobs:
           done
           file journey-photos/* | head -30
           first=$(ls journey-photos/*.jpg | head -1)
-          ffmpeg -v error -loop 1 -i "$first" -f lavfi -i "sine=f=300:r=48000" -t 6 -vf "scale=1296:-2,crop=1080:1920:x='(iw-1080)*t/6':y=0,fps=30" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -shortest journey-photos/clip.mp4
+          ffmpeg -v error -loop 1 -i "$first" -f lavfi -i "sine=f=300:r=48000" -t 6 -vf "scale=-2:2100,crop=1080:1920:x='(iw-1080)*t/6':y=60,fps=30" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -shortest journey-photos/clip.mp4
       - run: pnpm --filter @reelforge/web exec playwright test -c playwright.journeys.config.ts --project "iPhone 17 Pro Max" --grep "journey ${{ matrix.n }}:"
         env:
           RF_JOURNEY_OUT: ${{ github.workspace }}/apps/web/journey-out
