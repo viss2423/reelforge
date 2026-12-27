@@ -210,3 +210,88 @@ test('journey 6: the reel goes on playing', async ({ page, w }) => {
     })
   }
 })
+
+test('journey 8: a late photo comes while the finished reel is played', async ({ page, w }) => {
+  const files = stock(13)
+  const late = files[12]!
+  const hold = late.split(/[\\/]/).at(-1)!
+  for (let i = 0; i < TIMES; i++) {
+    await page.route(/\/api\/uploads$/, async (route) => {
+      const { name } = route.request().postDataJSON() as { name: string }
+      if (name !== hold) await route.continue()
+    })
+    await page.goto(BASE + '/')
+    await page.getByTestId('auto-edit').click()
+    await page.getByTestId('autoedit-clips').setInputFiles(files)
+    await page.waitForTimeout(700)
+    await page.getByRole('radio', { name: '15 s', exact: true }).click()
+    await page.getByTestId('autoedit-start').click()
+    await page.waitForTimeout(12_000)
+    const url = page.url()
+    const id = idOf(page)
+    await page.goto('about:blank')
+    await page.waitForTimeout(100_000)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.goto(url)
+    await expect(play(page)).toBeEnabled({ timeout: 60_000 })
+    // The slow first dissolves of software graphics are over then.
+    for (let n = 0; n < 3; n++) {
+      await play(page).click()
+      await expect
+        .poll(() => isPlaying(page), { timeout: 40_000, intervals: [500] })
+        .toBe(false)
+      await page.waitForTimeout(500)
+    }
+    const revision = (await get(page, `/projects/${id}`)).revision
+    await play(page).click()
+    await page.waitForTimeout(1000)
+    await record(page)
+    await page.waitForTimeout(500)
+    const from = await mark(page)
+    const h = await headers(page)
+    const bytes = readFileSync(late)
+    const at = `${BASE}/api/uploads`
+    const res = await page.request.post(at, {
+      headers: h,
+      data: {
+        name: hold,
+        size: bytes.length,
+        mime: 'image/jpeg',
+        reel: { projectId: id, slot: 12 },
+      },
+    })
+    const { uploadId, chunkSize } = (await res.json()) as { uploadId: string; chunkSize: number }
+    for (let c = 0; c * chunkSize < bytes.length; c++)
+      await page.request.put(`${at}/${uploadId}/chunks/${c}`, {
+        headers: { ...h, 'content-type': 'application/octet-stream' },
+        data: bytes.subarray(c * chunkSize, (c + 1) * chunkSize),
+      })
+    const steps: string[] = []
+    const t0 = Date.now()
+    let was = ''
+    while (Date.now() - t0 < 14_500) {
+      const now = await page.evaluate(() => {
+        const said = document.querySelector('[data-testid="preview-working"]')?.textContent ?? ''
+        const s = (globalThis as any).__rfPreviewStats
+        const b = document.querySelector('[data-testid="play-toggle"]')
+        return `${b?.getAttribute('aria-label') === 'Play' ? 'stands' : 'plays'}${said ? ` "${said.slice(0, 50)}"` : ''}|${((s?.time ?? 0) / 1e6).toFixed(1)}`
+      })
+      const [state, reel] = now.split('|')
+      if (state !== was)
+        steps.push(`${((Date.now() - t0) / 1000).toFixed(1)} s (reel ${reel}): ${state}`)
+      was = state!
+      await page.waitForTimeout(100)
+    }
+    w.log(`late photo ${i + 1}: ${await read(page, from)}`)
+    w.log(`late photo ${i + 1}: ${steps.join(' -> ')}`)
+    await expect
+      .poll(async () => (await get(page, `/projects/${id}/make`)).state, { timeout: 120_000 })
+      .toBe('ready')
+    const now = await get(page, `/projects/${id}`)
+    await page.waitForTimeout(2000)
+    w.log(
+      `late photo ${i + 1}: version ${revision} -> ${now.revision}, pictures ${new Set(now.tracks.flatMap((t: any) => t.clips.map((c: any) => c.assetId))).size}, Play ${(await play(page).isEnabled()) ? 'can be tapped' : 'is off'}`,
+    )
+    await w.shot(`late-${i + 1}`)
+  }
+})
