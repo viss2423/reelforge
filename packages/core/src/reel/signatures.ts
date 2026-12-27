@@ -883,41 +883,7 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
   }
   print(first, 2, !!st.title)
   turns.forEach((s, k) => print(s, k, false))
-  // All of them side by side, as sharp as they are, in a row that parts for the last one.
-  const long = st.room(last, 1_500_000, 800_000)
-  const all = st.with(last)
-  if (all.length < 4) {
-    if (last !== first) print(last, 1, false)
-  } else if (long && last !== first) {
-    const from = last.e.start
-    const to = st.frame(from + long)
-    if (!st.free(from, to)) return
-    const row = pick(
-      all,
-      5,
-      [first, last].filter((s) => all.includes(s)),
-    )
-    const wide = W / row.length
-    const go = st.frame(long * 0.5)
-    st.lay(
-      row.map((s, i) => {
-        const at = { x: Math.floor(i * wide) - 1, y: 0, w: Math.ceil(wide) + 2, h: H }
-        const c = windowOn(st.layer(s, 'Row of pictures', from, to), s, filling(s, at), at)
-        const home = placed(at)
-        const start = go + (i / row.length) * (long - go) * 0.4
-        move(
-          c,
-          home,
-          { ...home, y: home.y + (i % 2 ? H : -H) },
-          st.frame(start),
-          Math.min(to - from, st.frame(start + (long - go) * 0.6)),
-          'easeIn',
-        )
-        return c
-      }),
-      last,
-    )
-  }
+  if (last !== first) print(last, 1, false)
 }
 
 /* ------------------------------------------------------------------ closer */
