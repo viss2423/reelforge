@@ -243,12 +243,18 @@ const AT_ONCE = 4
 /**
  * Two takes of one moment, or a picture that was added twice, are kept apart: next to each other
  * they look like one picture shown again. In a quick reel, where several are seen together, by
- * more than one other picture. The opening, the peak and the end stay what they are.
+ * more than one other picture, and where a page shows earlier ones again as far as it goes. The
+ * opening, the peak and the end stay what they are.
  */
-const spread = (shots: readonly ConceptShot[], reel: ReelRead, target: Us): ConceptShot[] => {
+const spread = (
+  shots: readonly ConceptShot[],
+  reel: ReelRead,
+  target: Us,
+  id: ConceptId,
+): ConceptShot[] => {
   const group = new Map(reel.pictures.map((p) => [p.assetId, p.group]))
   const out = [...shots]
-  const reach = target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
+  const reach = id === 'collage' ? 6 : target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
   const of = (i: number): number | undefined => group.get(out[i]!.assetId)
   /** How close the picture of `a` would be to others of its moment, standing at `i`. */
   const near = (a: number, i: number): number => {
@@ -286,7 +292,7 @@ const spread = (shots: readonly ConceptShot[], reel: ReelRead, target: Us): Conc
 
 interface Idea {
   fit: (reel: ReelRead, o: ConceptRequest) => number
-  shots: (reel: ReelRead, tempo: number, turn: number) => ConceptShot[]
+  shots: (reel: ReelRead, tempo: number, turn: number, target: Us) => ConceptShot[]
 }
 
 /** Moment of the occasion a picture belongs to, 0..1. */
@@ -338,6 +344,8 @@ function built(
   ordered: (pool: ReelPicture[], first: ReelPicture | undefined) => ReelPicture[],
   /** The one after the held one is a stop of its own. */
   two = false,
+  /** It stands on one and then goes straight through three, over and over. */
+  dives = false,
 ): ConceptShot[] {
   const pool = [...reel.pictures]
   const last = take(pool, (p) => standing(p.read))
@@ -351,18 +359,24 @@ function built(
     n >= HELD_LEAST
       ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
       : undefined
+  // Few photos have time enough each: held as long as among many it would stand still.
+  const calm = n > 14 ? 1 : 0.7
   return line.map((p, i): ConceptShot => {
     // Faster and faster up to the one that is held, and from the quickest back to calm.
     const build =
-      held === undefined
-        ? 1
-        : i < held
-          ? 1.5 - (0.8 * i) / held
-          : 0.65 + (0.6 * (i - held)) / (n - held)
+      dives && n >= HELD_LEAST
+        ? ((held ?? n - 1) - i) % 4 === 0
+          ? 1.5
+          : 0.55
+        : held === undefined
+          ? 1
+          : i < held
+            ? 1.5 - (0.8 * i) / held
+            : 0.65 + (0.6 * (i - held)) / (n - held)
     return {
       assetId: p.assetId,
       part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-      weight: i === 0 ? 2.1 : i === held ? 3 : two && i - 1 === held ? 2.6 : build,
+      weight: i === 0 ? 2.1 : i === held ? 3 * calm : two && i - 1 === held ? 2.6 * calm : build,
     }
   })
 }
@@ -628,7 +642,9 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   // One move of the camera through all of them: that suits whatever they are of.
   zoom: {
     fit: (reel) => (reel.pictures.length >= 4 ? 0.66 : 0),
-    shots: (reel, _tempo, turn) => built(reel, turn, unlike),
+    // So many in so little time that a shorter one could not be seen: all are up as long.
+    shots: (reel, _tempo, turn, target) =>
+      built(reel, turn, unlike, false, target / reel.pictures.length >= 420_000),
   },
 }
 
@@ -769,7 +785,7 @@ const strongEnds = (
   ): number => {
     const worth = (i: number): number => {
       const p = read.get(out[i]!.assetId)
-      return p && !p.moving ? score(p) : -1
+      return p && !p.moving ? score(p) : -9
     }
     let best = stay
     // What the idea chose stays unless another one is clearly better.
@@ -784,7 +800,8 @@ const strongEnds = (
     apt(p) +
     ((hashSeed(`${seed}|${id}|${p.assetId}`) % 1000) / 1000) * (p.read.seen ? 0.16 : 0)
   /** By hand these two have all of the canvas: there as much of whoever it is should be on it. */
-  const tall = (p: ReelPicture): number => 0.35 * (p.presence?.fits ?? 0.5)
+  const tall = (p: ReelPicture): number =>
+    0.35 * (p.presence?.fits ?? 0.5) - (id === 'zoom' && p.wide ? 2 : 0)
   if (!read.get(out[0]!.assetId)?.moving) {
     const at = pick(1, n, 0, best)
     if (at) swap(at, 0)
@@ -821,8 +838,11 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const worth = (id: string): number => {
     const p = read.get(id)
     return p && !p.moving
-      ? stopping(p.read, p.presence) + apt(p) + 0.35 * (p.presence?.fits ?? 0.5)
-      : -1
+      ? stopping(p.read, p.presence) +
+          apt(p) +
+          0.35 * (p.presence?.fits ?? 0.5) -
+          (given.id === 'zoom' && p.wide ? 2 : 0)
+      : -9
   }
   const ids = given.shots.map((s) => s.assetId)
   const [first, last] = [ids[0]!, ids[n - 1]!]
@@ -878,8 +898,8 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
-    const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0)
-    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target)
+    const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0, o.target)
+    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target, id)
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
@@ -1206,7 +1226,7 @@ export function applyConcept(
   const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
   const target = creative?.target ?? 30 * SEC
   const another = anotherTake(first, reel, take)
-  const given = { ...another, shots: spread(another.shots, reel, target) }
+  const given = { ...another, shots: spread(another.shots, reel, target, another.id) }
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))

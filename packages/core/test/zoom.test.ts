@@ -47,8 +47,14 @@ const photo = (i: number, shape: Shape): Asset => {
     },
   })
 }
-const make = (n: number, seconds: number, shape: Shape, take = 0) => {
-  const images = Array.from({ length: n }, (_, i) => photo(i, shape))
+const make = (
+  n: number,
+  seconds: number,
+  shape: Shape,
+  take = 0,
+  over: (a: Asset) => Asset = (a) => a,
+) => {
+  const images = Array.from({ length: n }, (_, i) => over(photo(i, shape)))
   const assets = Object.fromEntries(images.map((a) => [a.id, a]))
   const reel = readReel(images)!
   const o = { target: seconds * SEC, style: 'aesthetic' as const, seed: 1 }
@@ -150,7 +156,10 @@ describe.each(CASES)('%d photos in %d s, %s', (n, seconds, shape) => {
     for (const i of alone) {
       const e = shots[i]!
       if (e.end - e.start < 1.2 * SEC) continue
-      const seen = at(p, e.end - 1000).filter((c) => {
+      const on = at(p, e.end - 1000)
+      // What is under it is hidden by it.
+      const own = on.findIndex((c) => c.assetId === e.clip.assetId)
+      const seen = on.slice(own).filter((c) => {
         const b = box(c, assets, e.end - 1000)
         return b.x1 > 0 && b.x0 < W && b.y1 > 0 && b.y0 < H
       })
@@ -171,4 +180,59 @@ it('goes into the photos after the one it stops on, and comes out of them before
   }
   expect(shots.slice(1, held).map((_, i) => grows(i + 1))).not.toContain(true)
   expect(shots.slice(held + 1).map((_, i) => grows(held + 1 + i))).not.toContain(false)
+})
+
+it('has no print on the face of anybody', () => {
+  for (const [fx, fy] of [
+    [0.3, 0.3],
+    [0.72, 0.35],
+    [0.5, 0.2],
+    [0.6, 0.62],
+  ] as const) {
+    const face = (a: Asset): Asset => ({
+      ...a,
+      read: { ...a.read!, subject: { x: fx - 0.18, y: fy - 0.12, w: 0.36, h: 0.36 } },
+      subject: {
+        fx,
+        fy,
+        x: fx - 0.18,
+        y: fy - 0.12,
+        w: 0.36,
+        h: 0.36,
+        faces: 1,
+        confidence: 0.9,
+        source: 'face',
+      },
+    })
+    const { p, assets, shots } = make(21, 15, 'mixed', 0, face)
+    for (const e of shots) {
+      const t = e.end - 1000
+      const on = at(p, t)
+      const i = on.findIndex((c) => c.assetId === e.clip.assetId)
+      const own = box(on[i]!, assets, t)
+      const [x, y] = [own.x0 + fx * own.w, own.y0 + fy * own.h]
+      const half = 0.05 * own.w
+      for (const c of on.slice(i + 1)) {
+        const b = box(c, assets, t)
+        const off = b.x0 > x + half || b.x1 < x - half || b.y0 > y + half || b.y1 < y - half
+        expect(off).toBe(true)
+      }
+    }
+  }
+})
+
+it('stands on one and goes straight through the next ones, but not where all are quick', () => {
+  const long = (n: number, seconds: number): number[] =>
+    make(n, seconds, 'upright').shots.map((e) => (e.end - e.start) / SEC)
+  const some = long(21, 15).slice(1, -1)
+  expect(Math.max(...some) / Math.min(...some)).toBeGreaterThan(2)
+  expect(Math.min(...long(12, 4).slice(1, -1))).toBeGreaterThan(0.2)
+})
+
+it('stops on an upright one when there is any', () => {
+  for (const take of [0, 1, 2]) {
+    const { assets, shots, held } = make(12, 10, 'mixed', take)
+    const a = assets[shots[held]!.clip.assetId]!
+    expect(a.height!).toBeGreaterThan(a.width!)
+  }
 })
