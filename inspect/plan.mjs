@@ -119,6 +119,17 @@ const OF = [
   'twentyone-15',
 ]
 const faulty = coarse.filter((x) => OF.includes(x.name))
+/** Before #153 a long word in narrow capitals was torn: "27 / DECEMBE / R". */
+const torn = {
+  id: 'torn',
+  ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2',
+  shards: 1,
+  cases: [
+    c('torn-pulse', 14, 10, ['night'], { words: 'rhythm' }),
+    c('torn-pulse-8', 8, 10, ['beach', 'hike'], { words: 'rhythm' }),
+    c('torn-closer', 8, 10, ['hike', 'pets'], { words: 'details' }),
+  ],
+}
 const ROUNDS = {
   try: [
     {
@@ -128,12 +139,15 @@ const ROUNDS = {
       cases: [c('one-5', 1, 5, ['pets']), c('video-2-10', 0, 10, S, { videos: V.slice(0, 2) })],
     },
   ],
-  repairs: ['main', 'work/titles-clear', 'work/closer-faces'].map((ref) => ({
-    id: ref.replace(/.*\//, ''),
-    ref,
-    shards: 1,
-    cases: faulty,
-  })),
+  repairs: [
+    ...['main', 'work/titles-clear', 'work/closer-faces'].map((ref) => ({
+      id: ref.replace(/.*\//, ''),
+      ref,
+      shards: 1,
+      cases: faulty,
+    })),
+    torn,
+  ],
 }
 const plans = ROUNDS[process.env.ROUND] ??
   JSON.parse(process.env.PLANS || 'null') ?? [

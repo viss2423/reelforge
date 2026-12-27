@@ -273,7 +273,9 @@ class Reel:
                 grey = float((cb[strong] < .55 * ca[strong]).mean()) if strong.sum() > 8 else 0
                 tint = float(np.median(np.hypot(t(A[:, :, 1])[m] - t(B[:, :, 1])[m], t(A[:, :, 2])[m] - t(B[:, :, 2])[m])))
                 sharp = lambda x: cv2.Laplacian(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY).astype(np.float32), cv2.CV_32F)[mask].std()
-                row.append((i, grey, tint, float(np.median(lb - la)), sharp(fr) / max(.1, sharp(lay))))
+                # Another piece laid over it differs here and there, a photo made lighter differs everywhere.
+                even = np.subtract(*np.percentile(lb - la, (75, 25))) < 14
+                row.append((i, grey, tint, float(np.median(lb - la)) if even else 0, sharp(fr) / max(.1, sharp(lay))))
             if not row: continue
             worst = max(row, key=lambda r: r[1])
             if worst[1] > .12: s.say('photo loses its colour', 5, f'{worst[1]:.0%} of what was coloured is grey', frame=worst[0])
