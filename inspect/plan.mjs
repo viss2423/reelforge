@@ -35,7 +35,7 @@ const known = [
 ]
 const plans = JSON.parse(process.env.PLANS || 'null') ?? [
   { id: 'now', ref: NOW, shards: 5, cases: coarse },
-  { id: 'known', ref: '71ff3abd', shards: 1, cases: known },
+  { id: 'known', ref: '71ff3abdbe73db235531cdaec520badaf18f1ff2', shards: 1, cases: known },
 ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans) fs.writeFileSync(`cases/${p.id}.json`, JSON.stringify({ cases: p.cases }, null, 1))
