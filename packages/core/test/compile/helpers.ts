@@ -193,7 +193,7 @@ function parseFilter(text: string): ParsedFilter {
     while (i <= args.length) {
       const tok = getToken(args, i, ':')
       const raw = tok.value
-      const kv = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(raw)
+      const kv = /^([A-Za-z0-9_]+)=([\s\S]*)$/.exec(raw)
       if (kv) options[kv[1]!] = kv[2]!
       else positional.push(raw)
       i = tok.end + 1
