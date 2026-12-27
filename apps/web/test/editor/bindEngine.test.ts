@@ -65,6 +65,21 @@ describe('bindPreviewEngine', () => {
     setPreviewOverride(null)
   })
 
+  it('asks for the picture again when the computer is back, until it is unbound', () => {
+    const e = { ...fakeEngine(), retryPicture: vi.fn<() => void>() }
+    const back = new Set<() => void>()
+    const unbind = bindPreviewEngine(e, store, {
+      onReconnect: (cb) => {
+        back.add(cb)
+        return () => back.delete(cb)
+      },
+    })
+    for (const cb of back) cb()
+    expect(e.retryPicture).toHaveBeenCalledOnce()
+    unbind()
+    expect(back.size).toBe(0)
+  })
+
   it('pushes the initial project, playhead and play state', () => {
     s().setPlayhead(sec(1))
     s().setPlaying(true)

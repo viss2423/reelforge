@@ -211,3 +211,25 @@ test('no signal while photos are sent: it says so, and goes on by itself', async
   await expect(page.getByTestId('autoedit-result')).toBeVisible({ timeout: 150_000 })
   expect(await kept(page)).toEqual([8, 8])
 })
+
+test('a reel opened while the computer is away shows its picture when it is back', async ({
+  pairedPage: page,
+  context,
+}) => {
+  await createProject(page)
+  await page.getByRole('radio', { name: 'AI', exact: true }).click()
+  await addFirstClips(page)
+  await page.getByTestId('library-upload').setInputFiles(await photos(page, 3, 'came-back'))
+  await expect.poll(async () => pictures(await saved(page)), { timeout: 30_000 }).toBe(3)
+  const id = /\/p\/([^/?#]+)/.exec(page.url())![1]
+  await page.goto('/')
+  const card = page.getByTestId('project-card').filter({ has: page.locator(`a[href="/p/${id}"]`) })
+  await expect(card).toBeVisible()
+  await context.setOffline(true)
+  await card.getByRole('link').click()
+  const lost = page.getByText('Picture unavailable')
+  await expect(lost).toBeVisible({ timeout: 30_000 })
+  await context.setOffline(false)
+  // Without a tap on Play.
+  await expect(lost).toBeHidden({ timeout: 30_000 })
+})
