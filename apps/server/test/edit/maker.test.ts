@@ -62,10 +62,13 @@ const probe: JobDefinition = {
 
 let h: Harness
 let release: (() => void) | undefined
+/** What was asked of the songs that were taken. */
+const taken: { length?: number; build?: boolean }[] = []
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
   release?.()
   release = undefined
+  taken.length = 0
   await h.cleanup()
   for (const c of cleanups.splice(0)) await c()
 })
@@ -97,7 +100,8 @@ const host = async (o: Host = {}) => {
               ])
               return empty-- > 0 ? [] : [{ id: 't1', title: 'One' }]
             },
-            import: async () => {
+            import: async (_track, _signal, length, build) => {
+              taken.push({ length, build })
               h.store.putAsset(song)
               return { asset: song, beats: song.beats! }
             },
@@ -190,6 +194,23 @@ it('makes the reel from fifteen photos after the phone has gone, as long as aske
   const after = JSON.parse(h.reels!.outcome(p.id)!) as typeof outcome
   expect(after).toMatchObject({ revision: next, before: { name: 'Right' } })
   expect(after.result).toEqual(outcome.result)
+})
+
+it('asks for the part of the song that opens up when the pictures are quick', async () => {
+  await host()
+  for (const [n, build] of [
+    [8, true],
+    [3, false],
+  ] as const) {
+    const p = newReel()
+    await make(
+      p.id,
+      Array.from({ length: n }, () => ({})),
+    )
+    for (let i = 0; i < n; i++) await send(p.id, i)
+    await vi.waitFor(() => expect(taken).toHaveLength(1), { timeout: 20_000 })
+    expect(taken.splice(0)).toEqual([{ length: 5_000_000, build }])
+  }
 })
 
 it('asks for a song again when the catalogues did not answer in time', async () => {

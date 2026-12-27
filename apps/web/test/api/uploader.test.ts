@@ -99,6 +99,21 @@ describe('Uploader', () => {
     expect(await contentFingerprint(new Blob([bytes]))).not.toBe(original)
   })
 
+  it('says what the picture of a photo is, whatever the phone wrote into its notes', async () => {
+    const { api, uploader } = setup()
+    const sent = async (id: string, type: string) => {
+      const file = new File([`notes ${id} picture`], `${id}.jpg`, { type })
+      await uploader.upload(file)
+      return api.initUpload.mock.lastCall![0] as { fingerprint: string; picture?: string }
+    }
+    const a = await sent('0F8FAD5B-D9CB-469F-A165-70867728950E', 'image/jpeg')
+    const b = await sent('7C9E6679-7425-40DE-944B-E07FC1F90AE7', 'image/jpeg')
+    expect(a.picture).toMatch(/^[0-9a-f]{64}$/)
+    expect(b.picture).toBe(a.picture)
+    expect(b.fingerprint).not.toBe(a.fingerprint)
+    expect((await sent('no id', 'image/jpeg')).picture).toBeUndefined()
+  })
+
   it('sends a file again, read here first, when it did not arrive as it is', async () => {
     const file = makeFile(25)
     const slices: Blob[] = []

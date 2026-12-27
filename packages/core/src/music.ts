@@ -43,6 +43,11 @@ export const LibraryTrack = z.object({
   /** Credit line to add to the post caption (when the licence requires attribution). */
   attribution: z.string().optional(),
   pageUrl: z.string().optional(),
+  /**
+   * The artist also sells it through services that report posts with it by themselves. Free to
+   * use all the same; said before it is taken, and never chosen by the app.
+   */
+  mayClaim: z.boolean().optional(),
   duration: Us,
   bpm: z.number().optional(),
   key: z.string().optional(),
@@ -60,7 +65,9 @@ export const LibraryTrack = z.object({
   /** 0..1: how much it is played now, where the catalogue says. */
   popularity: z.number().optional(),
   /** Most energetic section in source time (host analysis). */
-  section: z.object({ start: Us, end: Us }).optional(),
+  section: z
+    .object({ start: Us, end: Us, rise: Us.optional(), soft: z.boolean().optional() })
+    .optional(),
   /** Audio is in the host cache (instant preview/import). */
   cached: z.boolean().default(false),
   /** BPM/energy/section come from the host analysis rather than the catalogue. */
@@ -141,6 +148,8 @@ export const MusicSuggestRequest = z.object({
   duration: Us.default(30_000_000),
   /** The reel has speech: prefer instrumentals, duck under the voice. */
   hasSpeech: z.boolean().default(false),
+  /** Quick cuts: of songs that fit equally well, one that opens up in the middle of the reel. */
+  build: z.boolean().default(false),
   limit: z.number().int().min(1).max(20).default(6),
   /**
    * The creator is waiting: answer from the songs already on the host when some fit, and
@@ -195,7 +204,7 @@ export const MusicImportResult = z.object({
   bpm: z.number(),
   beats: z.array(Us),
   downbeats: z.array(Us),
-  section: z.object({ start: Us, end: Us }),
+  section: z.object({ start: Us, end: Us, rise: Us.optional(), soft: z.boolean().optional() }),
   /** Loudness (dBFS) per 0.1 s, so an edit can follow the song before its waveform is drawn. */
   loudness: z.array(z.number()).optional(),
 })

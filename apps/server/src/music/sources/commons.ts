@@ -78,6 +78,15 @@ const GENRES = [
   'Soundtrack music',
   'Ambient music',
 ] as const
+/**
+ * A composer who gave his 1,800 instrumentals away (his announcement is linked on every page).
+ * They come without genre; those whose title says they are Indian are what the lists lack most:
+ * sitar and tabla over a beat.
+ */
+const FUSION = 'Audio files by Antti Luode'
+const FUSION_YEAR = '2019-12-07'
+const FUSION_TITLE = /sitar|tabla|sarod|veena|shenai|\bindia\b|\bindian\b|ganges|bombay|delhi/i
+const FUSION_LABELS = ['indianfusion', 'indian', 'instrumental']
 /** Indian music from other places, with the words it is asked for by. */
 const INDIAN: Readonly<Record<string, readonly string[]>> = {
   // Not "classical": that is filed as sad piano music.
@@ -85,6 +94,7 @@ const INDIAN: Readonly<Record<string, readonly string[]>> = {
   'Audio files of Rabindra Sangeet': ['rabindra', 'bengali', 'indian'],
   Dhol: ['dhol', 'punjabi', 'indian'],
   'Audio files of Carnatic music': ['carnatic', 'indian'],
+  [FUSION]: FUSION_LABELS,
 }
 const MIN_SECONDS = 40
 const MAX_SECONDS = 600
@@ -157,6 +167,7 @@ export const mapCommons = (
   const name = plainText(m.ObjectName?.value) || p.title.replace(/^File:/, '')
   const title = cleanTitle(name, artist)
     .replace(/\s+-\s+NCERT$/i, '')
+    .replace(/\s*\(Antti Luode\)$/i, '')
     .slice(0, 200)
   const labels = [
     ...archived.map((c) => c.slice(0, -ARCHIVE.length).replace(/ music(?= beats$|$)/, '')),
@@ -169,7 +180,11 @@ export const mapCommons = (
   const url = new URL(f.url)
   url.search = ''
   const pageUrl = f.descriptionurl ?? `${HOST}/?curid=${p.pageid}`
-  const released = /\b(19[5-9]\d|20\d\d)(-\d\d-\d\d)?\b/.exec(m.DateTimeOriginal?.value ?? '')?.[0]
+  const ofFusion = categories.includes(FUSION)
+  if (ofFusion && !FUSION_TITLE.test(title)) return undefined
+  const released =
+    /\b(19[5-9]\d|20\d\d)(-\d\d-\d\d)?\b/.exec(m.DateTimeOriginal?.value ?? '')?.[0] ??
+    (ofFusion ? FUSION_YEAR : undefined)
   return {
     id: `commons:${p.pageid}`,
     source: 'commons',

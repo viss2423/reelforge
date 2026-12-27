@@ -1,4 +1,4 @@
-import { isMade, type Asset } from '@reelforge/core'
+import { isMade, type Asset, withoutDoubles } from '@reelforge/core'
 import { ChevronLeft, ChevronRight, ImagePlus, Music } from 'lucide-react'
 import {
   lazy,
@@ -252,7 +252,7 @@ const isVisual = (a: Asset) => (a.kind === 'video' || a.kind === 'image') && !is
 export function TemplateSheet({ entry, onClose }: { entry: TemplateEntry; onClose: () => void }) {
   const { template } = entry
   const slots = template.slots.length
-  const assets = useAssets((l) => l.filter(isVisual))
+  const assets = useAssets((l) => withoutDoubles(l.filter(isVisual)))
   const create = useCreateProject()
   const navigate = useNavigate()
   const [automatic, setAutomatic] = useState<AutoEditPrefill>()

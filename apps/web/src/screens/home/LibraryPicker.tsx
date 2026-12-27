@@ -4,7 +4,7 @@
  * the project that uses them, multi-select with order numbers (the pick order is the reel
  * order), filter by type and search by file name.
  */
-import { isMade, type Asset } from '@reelforge/core'
+import { isMade, type Asset, withoutDoubles } from '@reelforge/core'
 import { ChevronLeft, ChevronRight, X, Check, Image as ImageIcon, Search } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/api/index.ts'
@@ -62,6 +62,7 @@ export const groupLibrary = (
     .filter((a) => o.kind === 'all' || a.kind === o.kind)
     .filter((a) => !q || a.name.toLowerCase().includes(q))
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const inReels = new Set(list.flatMap((a) => (usage[a.id]?.length && a.picture) || []))
   const groups = new Map<string, LibraryGroup>()
   const labels = new Map<number, string>()
   const now = new Date()
@@ -70,7 +71,8 @@ export const groupLibrary = (
     if (g) g.assets.push(a)
     else groups.set(key, { key, label, assets: [a] })
   }
-  for (const a of list) {
+  // (A photo picked again on another day would be shown under both.)
+  for (const a of o.group === 'date' ? withoutDoubles(list) : list) {
     if (o.group === 'date') {
       const d = new Date(a.createdAt)
       const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate()
@@ -83,9 +85,11 @@ export const groupLibrary = (
       continue
     }
     const users = usage[a.id] ?? []
-    if (!users.length) add('~unused', 'Not in a reel yet', a)
+    if (!users.length && !(a.picture && inReels.has(a.picture)))
+      add('~unused', 'Not in a reel yet', a)
     for (const u of users) add(u.id, u.name, a)
   }
+  for (const g of groups.values()) g.assets = withoutDoubles(g.assets)
   const out = [...groups.values()]
   return o.group === 'project'
     ? [...out.filter((g) => g.key !== '~unused'), ...out.filter((g) => g.key === '~unused')]

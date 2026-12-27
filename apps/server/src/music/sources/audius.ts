@@ -81,6 +81,9 @@ const WORDS = [
   'tabla',
   'bhangra',
   'desi',
+  'desi hip hop',
+  'malayalam rap',
+  'carnatic',
   'phonk',
   'drill',
   'afrobeat',
@@ -92,6 +95,11 @@ const WORDS = [
   'boom bap',
   'uk garage',
   'instrumental',
+  'indie pop',
+  'female vocals',
+  'acoustic song',
+  'original song',
+  'soul singer',
   'royalty free',
   'creative commons',
   'summer',
@@ -128,7 +136,9 @@ const MOOD: Readonly<Record<string, readonly MusicMood[]>> = {
 const Track = z.object({
   id: z.string(),
   title: z.string(),
-  user: z.object({ id: z.string().nullish(), name: z.string().nullish() }).nullish(),
+  user: z
+    .object({ id: z.string().nullish(), name: z.string().nullish(), bio: z.string().nullish() })
+    .nullish(),
   genre: z.string().nullish(),
   mood: z.string().nullish(),
   tags: z.string().nullish(),
@@ -205,7 +215,8 @@ export const mapAudius = (raw: unknown, trending = 0): SourceTrack | undefined =
   if (t.allowed_api_keys?.length) return undefined
   // Saved off a video site by the uploader: not theirs, whatever the licence box says.
   if (RIPPED.test(t.orig_filename ?? '')) return undefined
-  const note = `${t.genre ?? ''} | ${t.description?.slice(0, 600) ?? ''}`
+  // The profile too: "AI-assisted music creator" is said there and on none of the songs.
+  const note = `${t.genre ?? ''} | ${t.description?.slice(0, 600) ?? ''} | ${t.user?.bio ?? ''}`
   if (unfit({ title: t.title, artist: t.user?.name ?? '', tags: (t.tags ?? '').split(','), note }))
     return undefined
   if (creditsAnother(t.title, t.user?.name ?? '')) return undefined
@@ -394,7 +405,8 @@ const passesOff = (t: z.infer<typeof Track>): boolean =>
   (t.license === 'Attribution CC BY' || /CC0/i.test(t.license ?? '')) &&
   (creditsAnother(t.title, t.user?.name ?? '') ||
     Boolean(t.is_ai_generated || t.is_ai_labeled || t.ai_attribution_user_id) ||
-    unfit({ title: t.title, tags: (t.tags ?? '').split(',') }) === 'generated')
+    unfit({ title: t.title, tags: (t.tags ?? '').split(','), note: t.user?.bio ?? '' }) ===
+      'generated')
 
 /** Someone who uploads every day gets their most played songs in, not all of them. */
 const withoutFloods = (tracks: readonly SourceTrack[], now: number): SourceTrack[] => {

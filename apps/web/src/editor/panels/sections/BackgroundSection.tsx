@@ -3,7 +3,13 @@
  * subject of a video or photo. The host separates the subject once per asset (`matte` job,
  * cached); the preview and the export then apply the chosen background live.
  */
-import { isMade, type Asset, type BackgroundMode, type MediaClip } from '@reelforge/core'
+import {
+  isMade,
+  type Asset,
+  type BackgroundMode,
+  type MediaClip,
+  withoutDoubles,
+} from '@reelforge/core'
 import {
   AlertTriangle,
   Ban,
@@ -27,7 +33,7 @@ import { matteJobs, useMatteJob, type MatteModel } from '../model/matteJobs.ts'
 import {
   Advanced,
   ChoiceTiles,
-  Gallery,
+  LongGallery,
   Hint,
   Section,
   SwatchPicker,
@@ -110,14 +116,14 @@ export function MatteStatus({ clip, asset }: { clip: MediaClip; asset: Asset | u
 
 function ImagePicker({ clip, value }: { clip: MediaClip; value: string | undefined }) {
   const assets = useAssetsMap()
-  const images = Object.values(assets).filter(
+  const images = withoutDoubles(Object.values(assets)).filter(
     (a) => a.kind === 'image' && !isMade(a) && a.id !== clip.assetId,
   )
   if (images.length === 0)
     return <Hint>Upload a photo to your media to use it as the background.</Hint>
   return (
-    <Gallery label="Background image">
-      {images.map((a) => (
+    <LongGallery label="Background image" items={images}>
+      {(a) => (
         <Tile
           key={a.id}
           label={a.name}
@@ -130,12 +136,14 @@ function ImagePicker({ clip, value }: { clip: MediaClip; value: string | undefin
           <img
             src={api.posterUrl(a.id)}
             alt=""
+            loading="lazy"
+            decoding="async"
             className="size-full object-cover"
             draggable={false}
           />
         </Tile>
-      ))}
-    </Gallery>
+      )}
+    </LongGallery>
   )
 }
 

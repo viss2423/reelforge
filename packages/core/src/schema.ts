@@ -671,8 +671,15 @@ export const MusicMeta = z.object({
   key: z.string().max(20).optional(),
   /** 0..1 overall energy (loudness/onset density), from the host analysis. */
   energy: z.number().min(0).max(1).optional(),
-  /** Most energetic section (chorus) in source time, from the host analysis. */
-  section: z.object({ start: Us, end: Us }).optional(),
+  /**
+   * The part a reel uses, in source time, from the host analysis: the most energetic one, or for
+   * a quick reel one that opens up in the middle. `rise` is the bar on which it does; missing when
+   * the part has no such moment. In the reel it falls at `rise` less the music clip's `in`.
+   * `soft`: somebody may be singing across its start.
+   */
+  section: z
+    .object({ start: Us, end: Us, rise: Us.optional(), soft: z.boolean().optional() })
+    .optional(),
   /** Bar starts in source time (subset of `Asset.beats`). */
   downbeats: z.array(Us).optional(),
 })
@@ -750,6 +757,8 @@ export const Asset = z.object({
    * asset instead of storing it again.
    */
   fingerprint: z.string().max(80).optional(),
+  /** The same of the picture alone, for photos that differ each time they are picked. */
+  picture: z.string().max(80).optional(),
 })
 export type Asset = z.infer<typeof Asset>
 

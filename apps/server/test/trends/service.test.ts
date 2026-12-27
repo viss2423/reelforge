@@ -321,6 +321,7 @@ describe('TrendsService', () => {
           retries: 0,
           hostGapMs: 0,
         }),
+        clock: () => t.clock.now,
         skipThumbs: true,
         // A host that never fetched anything (no snapshot history to fall back on).
         snapshotsFile: ':memory:',

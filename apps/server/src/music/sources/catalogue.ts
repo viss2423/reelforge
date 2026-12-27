@@ -79,6 +79,8 @@ export const searchCatalogue = (
 export interface CatalogueOptions {
   /** Where the list is kept between runs. */
   file?: string | undefined
+  /** The list of an older version: used at once, and read again as soon as possible. */
+  seed?: string | undefined
   now?: (() => number) | undefined
 }
 
@@ -87,6 +89,7 @@ export abstract class CatalogueSource implements MusicSource {
   abstract readonly name: string
   abstract readonly homepage: string
   readonly #file: string | undefined
+  readonly #seed: string | undefined
   readonly #now: () => number
   #list: { at: number; tracks: SourceTrack[] } | undefined
   /** What the very first read has so far, and who is waiting for it. */
@@ -105,6 +108,7 @@ export abstract class CatalogueSource implements MusicSource {
 
   constructor(o: CatalogueOptions) {
     this.#file = o.file
+    this.#seed = o.seed
     this.#now = o.now ?? Date.now
   }
 
@@ -170,15 +174,24 @@ export abstract class CatalogueSource implements MusicSource {
 
   async #fromDisk(): Promise<void> {
     if (!this.#file) return
-    try {
-      const saved = JSON.parse(await readFile(this.#file, 'utf8')) as {
-        at: number
-        tracks: SourceTrack[]
+    const read = async (
+      file: string,
+    ): Promise<{ at: number; tracks: SourceTrack[] } | undefined> => {
+      try {
+        const saved = JSON.parse(await readFile(file, 'utf8')) as {
+          at: number
+          tracks: SourceTrack[]
+        }
+        return Array.isArray(saved.tracks) && saved.tracks.length ? saved : undefined
+      } catch {
+        // First run, or a half-written file: the list is read again.
+        return undefined
       }
-      if (Array.isArray(saved.tracks) && saved.tracks.length) this.#list = saved
-    } catch {
-      // First run, or a half-written file: the list is read again.
     }
+    this.#list = await read(this.#file)
+    if (this.#list || !this.#seed) return
+    const old = await read(this.#seed)
+    if (old) this.#list = { at: 0, tracks: old.tracks }
   }
 
   /** Reads the list again; a failure keeps the one there is. */

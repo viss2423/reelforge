@@ -27,6 +27,7 @@ The app reads these lists and fetches the songs itself; nobody handles a file. S
 | Scott Buckley                | 267        | 16                   | cinematic, piano; a new piece every month                                | 6 requests a day                                              |
 | Openverse                    | on request |                      | only when the lists above have fewer than six songs                      | 10 searches a day are allowed; kept for a week                |
 | Jamendo                      | off        |                      | see "A free key" below                                                   | on request only, never in the background                      |
+| Artists' own sites           | 10         | 0                    | Hindi songs with a voice, two bhangra pieces                             | only when searched for, with a note about claims              |
 
 Policy (`licence.ts`): CC0, Public Domain Mark and CC BY are accepted. **NC** (forbids
 sponsored/monetised posts), **ND** (syncing is an adaptation) and **SA** (the reel would have to
@@ -35,7 +36,7 @@ be share-alike) are rejected, as is anything unparseable. CC BY tracks store a T
 copyable caption line (`musicCredits` in core).
 
 `sources/screen.ts` is the same for every source: no remixes, covers, songs credited to somebody
-else, generated music, sample packs, talk or noise. A Commons file whose licence nobody has reviewed
+else, generated music (the uploader's profile on Audius is read too), sample packs, talk or noise. A Commons file whose licence nobody has reviewed
 is taken only when it names its page on the Free Music Archive, where artists set the licence
 themselves.
 
@@ -74,13 +75,25 @@ a video that may be sponsored.
 | hearthis.at, Mirlo                                                             | no                    | third-party key; nearly all songs keep all rights                                                                                                                                                                                                    |
 | Meta Sound Collection, Instagram's own library                                 | no                    | only for people logged in, only in Meta's apps                                                                                                                                                                                                       |
 | Indian research sets (Saraga, Sanidha, Kaggle)                                 | no                    | non-commercial or share-alike; separate tracks for study, not songs                                                                                                                                                                                  |
+| [Abhishek Chaudhary](https://abhishekchaudhary.com/license), own site          | **added, by search**  | eight Hindi and Urdu songs he wrote and sings, CC BY 4.0, "Instagram Reels" named. The same recordings "sit inside Content ID", so the app never chooses them and the list says so. His "reimagined" songs are generated: never                      |
+| Antti Luode, on Commons                                                        | **added**             | about 1,800 instrumentals, CC BY 3.0; only the two dozen whose titles name an Indian instrument or place                                                                                                                                             |
+| [CreatorChords](https://creatorchords.com/licensing-info/)                     | no                    | CC BY 4.0, but videos on Facebook and Instagram are claimed when the credit is missing; cinematic, nothing Indian                                                                                                                                    |
+| [Silverman Sound](https://www.silvermansound.com)                              | no                    | CC BY 4.0, but forbids "scraping or bulk-downloading the catalogue with automated tools"                                                                                                                                                             |
+| [Fesliyan Studios](https://www.fesliyanstudios.com/policy)                     | no                    | free only for videos that earn nothing                                                                                                                                                                                                               |
+| Purple Planet                                                                  | no                    | sold through a licensing platform; no free licence an app could read                                                                                                                                                                                 |
+| StockTune, ElevenLabs music                                                    | no                    | StockTune refuses programs (403); ElevenLabs is generated music                                                                                                                                                                                      |
+| PeerTube servers                                                               | no                    | searched for bhangra, dhol and Punjabi music under CC BY: none                                                                                                                                                                                       |
+| Zenodo, MTG-Jamendo, the FMA research set                                      | no                    | measurements or copies for research, "non-commercial research and academic use"                                                                                                                                                                      |
+| Indian public archives (IGNCA, NCAA, Prasar Bharati, Sangeet Natak Akademi)    | no                    | no open licence found, or non-commercial; IGNCA's site refuses programs                                                                                                                                                                              |
+| Indian film songs before 1966                                                  | no                    | the recording is free in India, the tune and words are protected until 60 years after their authors died                                                                                                                                             |
 | YouTube, Spotify, Instagram, TikTok, SoundCloud                                | never                 | taking songs from there is copying without permission                                                                                                                                                                                                |
 
 **Chart songs cannot be fetched legally by any app of this kind.** The way that works: cut the reel
 to the song's beat, export without it, and pick the song inside Instagram, whose licence covers it.
 
-**Indian music:** about 76 songs, nearly all classical or folk: NCERT's ragas, Rabindra Sangeet, dhol,
-veena, some Tamil pop. No free catalogue has Bollywood or Punjabi chart music.
+**Indian music:** about 110 songs: NCERT's ragas, Rabindra Sangeet, dhol, veena, some Tamil pop, sitar and
+tabla over a beat (Antti Luode), eight Hindi songs with a voice, two bhangra pieces. No free catalogue
+has Bollywood or Punjabi chart music, and none has more than a handful of festive dance songs.
 
 **A free key.** Jamendo (devportal.jamendo.com → new application → client id →
 `REELFORGE_JAMENDO_CLIENT_ID`) searches a very large pop, electronic and world catalogue when
@@ -162,6 +175,14 @@ Phrases: `phraseStarts` groups the bars into 4-bar phrases, phase chosen where t
 loudness rises most (core `musicGrids`); a phrase start gets a small bonus, so the bed enters
 where a chorus or drop actually begins. The import's section is chosen for the reel's length
 (`length`), and core `pickMusicSection` does the same on the client from waveform energy.
+
+Quick reels (under 1.3 s a picture, the energetic styles, or asked for as handmade) send
+`build: true` and get a part that opens up in the middle (`findBuild`): on a bar at 40 to 60 % of
+the reel, else 30 to 65 %, the music gets at least 3 dB louder and fuller and stays so. That bar is
+`section.rise`. A song without such a place gets none and keeps the rule above; about half of the
+songs have one. It decides only between songs that go with the pictures as well. The part starts
+on a bar whose first beat is heard, if it can where the band of the voice has a gap; otherwise
+`section.soft` makes the music come up over 80 ms, for a word may run across the start.
 
 ## 3. Music options and the edit (core `ops/music.ts`, `ops/musicgrid.ts`)
 
@@ -279,7 +300,7 @@ the last run are in the PR description / result JSON.
 | GET    | `/api/music/sources`                                        | sources and availability                                                                                                                                                    |
 | GET    | `/api/music/search?q&mood&genre&bpmMin&bpmMax&source&limit` | metadata only                                                                                                                                                               |
 | POST   | `/api/music/suggest`                                        | `{vibe?, mood?, genre?, targetBpm?, energy?, order?, sound?, duration, hasSpeech, limit, analyze, projectId?}` → ranked tracks with `trendMatch` (runs job `music.suggest`) |
-| POST   | `/api/music/import`                                         | `{trackId, length?}` → `{asset, bpm, beats, downbeats, section}`                                                                                                            |
+| POST   | `/api/music/import`                                         | `{trackId, length?, build?}` → `{asset, bpm, beats, downbeats, section}`                                                                                                    |
 | GET    | `/api/music/tracks/:id`                                     | one track                                                                                                                                                                   |
 | GET    | `/api/music/tracks/:id/preview`                             | 10 s AAC from the chorus, Range supported                                                                                                                                   |
 

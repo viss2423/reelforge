@@ -32,14 +32,23 @@ import {
 import type { DataPaths, JobDefinition, Logger, Store, Toolchain } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { MusicLibrary, type TrackAnalysis } from './library.ts'
+import type { Section } from './sections.ts'
 import { findBeatModel, type NeuralBeatModel } from '../ai/beats/index.ts'
 import { type FetchLike, RateGate } from './net.ts'
-import { dedupeTracks, rankTracks, spreadArtists } from './rank.ts'
+import {
+  dedupeTracks,
+  rankTracks,
+  spreadArtists,
+  newness,
+  styleFit,
+  type RankQuery,
+} from './rank.ts'
 import { holds, line, type Shelf, FIRST_SONGS, SHELVES, wants } from './shelves.ts'
 import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
 import { CommonsSource } from './sources/commons.ts'
+import { HandpickedSource, mayClaim } from './sources/handpicked.ts'
 import { IncompetechSource } from './sources/incompetech.ts'
 import { JamendoSource } from './sources/jamendo.ts'
 import { OpenAudioSource } from './sources/openaudio.ts'
@@ -165,6 +174,19 @@ interface StockLog {
   songs?: number
 }
 
+/**
+ * How far behind the best a song may be for its rise to decide. What lies between them is newness
+ * and how much it is played: it has to go with the pictures at least as well.
+ */
+const BUILDS = 0.15
+
+const part = (s: Section) => ({
+  start: s.start,
+  end: s.end,
+  ...(s.rise === undefined ? {} : { rise: s.rise }),
+  ...(s.soft ? { soft: true } : {}),
+})
+
 export class MusicService {
   readonly library: MusicLibrary
   readonly #log: Logger | undefined
@@ -191,10 +213,11 @@ export class MusicService {
         ? []
         : [
             new AudiusSource({ ...f, file: list('audius-3') }),
-            new CommonsSource({ ...f, file: list('commons') }),
+            new CommonsSource({ ...f, file: list('commons-2'), seed: list('commons') }),
             new OpenAudioSource({ ...f, file: list('openaudio') }),
             new ArchiveSource({ ...f, file: list('archive') }),
             new ScottBuckleySource({ ...f, file: list('scottbuckley') }),
+            new HandpickedSource(),
             new IncompetechSource({ ...f, file: list('incompetech') }),
             new OpenverseSource({
               ...f,
@@ -333,7 +356,8 @@ export class MusicService {
       unlike: r.styles.length && r.avoid[0] ? await this.library.get(r.avoid[0]) : undefined,
     }
     const allowed = <T extends { id: string }>(ts: T[]) =>
-      ts.filter((t) => !r.exclude.includes(t.id))
+      // One that may bring a claim is for the person to take, who is told so in the list.
+      ts.filter((t) => !r.exclude.includes(t.id) && !mayClaim(t.id))
     const fresh = <T extends { id: string }>(ts: T[]) => ts.filter((t) => !r.avoid.includes(t.id))
     if (r.fast) {
       // With no mood asked for, any song on the host will do: the ranking picks.
@@ -370,7 +394,10 @@ export class MusicService {
           ready = dedupeTracks([...ready, ...others])
         }
         const tracks = await Promise.all(
-          rankTracks(ready, rq)
+          (r.build
+            ? await this.#building(rq, rankTracks(ready, rq), r.duration)
+            : rankTracks(ready, rq)
+          )
             // When all were heard lately, the one longest ago (`avoid` is newest first).
             .toSorted(
               (x, y) =>
@@ -380,7 +407,7 @@ export class MusicService {
             )
             .slice(0, r.limit)
             .map(async (t) => {
-              const section = await this.#section(t.id, r.duration)
+              const section = await this.#section(t.id, r.duration, r.build)
               return section ? { ...t, section } : t
             }),
         )
@@ -502,7 +529,7 @@ export class MusicService {
     }
     const out = await Promise.all(
       order.slice(0, r.limit).map(async (t) => {
-        const section = await this.#section(t.id, r.duration)
+        const section = await this.#section(t.id, r.duration, r.build)
         return section ? { ...t, section } : t
       }),
     )
@@ -728,11 +755,33 @@ export class MusicService {
     }
   }
 
-  async #section(id: string, length: number) {
+  async #section(id: string, length: number, build: boolean) {
     const a = await this.#analysisIfAny(id)
-    if (!a) return undefined
-    const s = MusicLibrary.section(a, length)
-    return { start: s.start, end: s.end }
+    return a && part(MusicLibrary.section(a, length, build))
+  }
+
+  /**
+   * Of songs that fit about equally well, first those that open up in the middle of the reel: never
+   * one that goes less well with the pictures.
+   */
+  async #building(q: RankQuery, ranked: RankedTrack[], length: number): Promise<RankedTrack[]> {
+    const [best] = ranked
+    if (!best) return ranked
+    const now = this.#now()
+    const opens = await Promise.all(
+      ranked
+        .filter(
+          (t) =>
+            t.score >= best.score - BUILDS &&
+            styleFit(t, q) >= styleFit(best, q) &&
+            (newness(t.releasedAt, now) > 0 || !newness(best.releasedAt, now)),
+        )
+        .slice(0, 16)
+        .map(async (t) => ((await this.#section(t.id, length, true))?.rise ? t.id : '')),
+    )
+    return ranked
+      .map((t) => (opens.includes(t.id) ? { ...t, score: t.score + BUILDS } : t))
+      .toSorted((a, b) => b.score - a.score)
   }
 
   async #analysisIfAny(id: string): Promise<TrackAnalysis | undefined> {
@@ -744,14 +793,18 @@ export class MusicService {
   async import(
     ctx: ImportContext,
     trackId: string,
-    opts: { length?: number; signal?: AbortSignal } = {},
+    opts: { length?: number; build?: boolean; signal?: AbortSignal } = {},
   ): Promise<MusicImportResult> {
     const track = await this.library.get(trackId)
     if (!track) throw new Error(`unknown track ${trackId} — search again`)
     const analysis = await this.library.analyze(trackId, opts.signal)
     const file = await this.library.ensureAudio(trackId, opts.signal)
     const ext = path.extname(file).toLowerCase() || '.mp3'
-    const section = MusicLibrary.section(analysis, opts.length ?? 30_000_000)
+    const length = opts.length ?? 30_000_000
+    const section = part(
+      (opts.build && (await this.library.opening(trackId, analysis, length, opts.signal))) ||
+        MusicLibrary.section(analysis, length),
+    )
     const name = `${safeName(track.artist ? `${track.artist} - ${track.title}` : track.title)}${ext}`
     const asset: Asset = {
       id: newId('a'),
@@ -778,7 +831,7 @@ export class MusicService {
         ...(track.pageUrl ? { pageUrl: track.pageUrl.slice(0, 500) } : {}),
         ...(analysis.bpm > 0 ? { bpm: Math.round(analysis.bpm * 10) / 10 } : {}),
         energy: analysis.energy,
-        section: { start: section.start, end: section.end },
+        section,
         downbeats: analysis.downbeats,
       },
     }
@@ -803,7 +856,7 @@ export class MusicService {
       bpm: analysis.bpm,
       beats: analysis.beats,
       downbeats: analysis.downbeats,
-      section: { start: section.start, end: section.end },
+      section,
       loudness: analysis.envelope,
     }
   }

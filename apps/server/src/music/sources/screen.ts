@@ -17,7 +17,7 @@ const SOMEONE_ELSES =
   /\b(remix(es|ed)?|rmx|bootleg|flip|mash-?ups?|cover(ed|s)?|rework(ed)?|re-?edit|vip edit|sped up|slowed|nightcore|unreleased|leak(ed)?|type beat|tribute|karaoke|plunderphonics?|prod\.? for)\b/i
 /** No generated music (owner rule). */
 const GENERATED =
-  /\b(suno|udio|a\.?i\.?[\s_-]?(music|generated|song|cover|assisted|artist)|(made|generated|created)[\s_-](with|by)[\s_-]a\.?i|(high|minimal|low)-output ai|human-mastered ai|algorithmic noise|remastered[\s_-]?x\d)\b/i
+  /\b(suno|udio|a\.?i\.?[\s_-]?(music|generated|song|cover|assisted|artist|creator|producer|powered)|(made|generated|created)[\s_-](with|by|using)[\s_-]a\.?i|(high|minimal|low)-output ai|human-mastered ai|algorithmic noise|remastered[\s_-]?x\d)\b/i
 /** An uploader or album named after the tool or saying it: "AI-EmeraldApple", "Artist (AI)". */
 const GENERATED_BY = /^ai[\s_-]|[([]\s*a\.?i\.?\s*[)\]]/i
 /** Tagged so by the uploader. */
@@ -141,7 +141,7 @@ const STYLES: ReadonlyArray<[RegExp, readonly MusicMood[]]> = [
   [/^(phonk|trap|drill)$/, ['energetic', 'dark']],
   [/^(rap|hiphop|boombap|turntablism|abstracthiphop)$/, ['energetic']],
   [/^(hiphopbeats|beats|lofi|jazzhop)$/, ['lofi', 'chill']],
-  [/^(pop|electropop|synthpop|indiepop|funk|disco|swing|electroswing|ska|kpop|jpop|afrobeat|afro|latin|cumbia|salsa|reggaeton|reggae|dancehall|dhol|bhangra|bollywood)$/, ['upbeat']],
+  [/^(pop|electropop|synthpop|indiepop|funk|disco|swing|electroswing|ska|kpop|jpop|afrobeat|afro|latin|cumbia|salsa|reggaeton|reggae|dancehall|dhol|bhangra|bollywood|indianfusion)$/, ['upbeat']],
   [/^(chill|downtempo|triphop|lounge|ambient|easylistening|bossanova|dub|chillwave|vaporwave|dreampop|psychill)$/, ['chill']],
   [/^(synthwave|retrowave|electronic|electronica|idm|triphop)$/, ['chill']],
   [/^(jazz|nujazz|blues|soul|rnb|neosoul)$/, ['chill', 'romantic']],

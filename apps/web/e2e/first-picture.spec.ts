@@ -111,8 +111,7 @@ test('the poster is there while the video still loads', async ({ pairedPage: pag
   await expect.poll(async () => (await stats(page))?.framesComposited ?? 0).toBeGreaterThan(0)
   expect(await stats(page)).toMatchObject({ frameExact: false, time: 0 })
   const canvas = page.getByTestId('preview-canvas')
-  const lit = async () =>
-    brightFraction(await grayPng(await canvas.screenshot(), 90, 160), 0.3, 0.7)
+  const lit = async () => brightFraction(await grayPng(await canvas.screenshot(), 90, 160), 48, 112)
   expect(await lit()).toBeGreaterThan(0.3)
   release()
 })
