@@ -487,14 +487,13 @@ describe('A longer one builds up to something', () => {
     const { p, assets, concept, shots } = whole(() => ({}), { n: 27 })
     const held = concept.shots.findIndex((s) => s.part === 'peak')
     const heights: number[] = []
-    let alone = 0
+    const alone: MediaClip[][] = []
     for (const [i, e] of shots.entries()) {
       if (!i || i === held || i > shots.length - 2 || e.end - e.start > 0.3 * SEC) continue
       const on = layers(p).filter((c) => c.start < e.end - 1000 && c.start + c.duration > e.start)
       const a = assets[(e.clip as MediaClip).assetId]!
       if (a.height! > a.width!) {
-        expect(on).toEqual([])
-        alone++
+        alone.push(on)
         continue
       }
       const band = on.filter((c) => assets[c.assetId]!.paper!.as === 'torn')
@@ -504,11 +503,12 @@ describe('A longer one builds up to something', () => {
       expect(print.width! * fit * band[0]!.transform.scale.value).toBeGreaterThan(1080)
       heights.push(band[0]!.transform.y.value)
     }
-    expect(alone).toBeGreaterThan(3)
+    expect(alone.length).toBeGreaterThan(3)
+    expect(alone.flat()).toEqual([])
     expect(heights.length).toBeGreaterThan(3)
     // High and low in turns.
-    for (const [i, y] of heights.entries())
-      if (i) expect(Math.abs(y - heights[i - 1]!)).toBeGreaterThan(200)
+    const steps = heights.slice(1).map((y, i) => Math.abs(y - heights[i]!))
+    expect(Math.min(...steps)).toBeGreaterThan(200)
   })
 
   it('has a print there from the cut on when many gather, and the others come round it', () => {
@@ -563,7 +563,7 @@ describe('A longer one builds up to something', () => {
             Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0),
           ]
           pages++
-          if (a.y0 < b.y0) expect(b.y0).toBeGreaterThan(a.y0 + 0.75 * (a.y1 - a.y0))
+          expect(a.y0 >= b.y0 || b.y0 > a.y0 + 0.75 * (a.y1 - a.y0)).toBe(true)
           expect((Math.max(0, w) * Math.max(0, h)) / ((a.x1 - a.x0) * (a.y1 - a.y0))).toBeLessThan(
             0.4,
           )
