@@ -136,6 +136,17 @@ class Reel:
             for i, line in enumerate((parts := re.split(r'\\[Nn]', clean(x)))[1:]):
                 l, r = parts[i].split(' ')[-1], line.split(' ')[0]
                 if l and r and l.lower() not in words and any((l + r).lower() in w for w in words): torn.add((l, r, a, b))
+        # Every line may also be an entry of its own: a word of which only pieces are drawn at one time.
+        at = {}
+        for a, b, x in ev:
+            if '\\p' in x and re.search(r'\\p[1-9]', x): continue
+            for w in re.split(r'\\[Nn]|\s+', clean(x)):
+                if w: at.setdefault((round(a, 2), round(b, 2)), []).append(w.lower())
+        for (a, b), ws in at.items():
+            for w in words:
+                if w in ws or len(w) < 4: continue
+                for l in sorted({x for x in ws if len(x) < len(w) and w.startswith(x)}):
+                    if w[len(l):] in ws and w[len(l):] not in words: torn.add((l, w[len(l):], a, b)); break
         for l, r, a, b in list(torn)[:3]: s.say('torn word', 5, f'"{l} / {r}"', at=(a + b) / 2)
         if not s.texts: return
         fonts = s.fonts
