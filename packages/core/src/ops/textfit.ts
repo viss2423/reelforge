@@ -31,6 +31,7 @@ import {
   type Us,
 } from '../schema.ts'
 import { coverSize, subjectFocus, type Focus } from './kenburns.ts'
+import { boxIn, isWhole } from './part.ts'
 import { mainTrackLayout } from './project.ts'
 
 const CANVAS_W = 1080
@@ -237,7 +238,7 @@ export const focusOfAsset = (
 
 /**
  * The subject's box on the canvas at clip time `t` (for cover / contain / fill clips without
- * crop or rotation); undefined when the asset has no subject box.
+ * rotation); undefined when the asset has no subject box.
  */
 export function subjectRect(
   clip: MediaClip,
@@ -245,13 +246,13 @@ export function subjectRect(
   t: Us,
   focus?: Focus,
 ): Rect | undefined {
-  const box = (focus ?? focusOfAsset(asset))?.box
-  if (!box || !asset) return undefined
   const c = clip.crop
-  if (c.left || c.right || c.top || c.bottom) return undefined
+  const all = (focus ?? focusOfAsset(asset))?.box
+  const box = all && (isWhole(c) ? all : boxIn(all, c))
+  if (!box || !asset) return undefined
   if (evaluate(clip.transform.rotation, t) % 360 !== 0) return undefined
-  const sw = asset.width ?? CANVAS_W
-  const sh = asset.height ?? CANVAS_H
+  const sw = (asset.width ?? CANVAS_W) * (1 - c.left - c.right)
+  const sh = (asset.height ?? CANVAS_H) * (1 - c.top - c.bottom)
   const fit =
     clip.fit === 'fill'
       ? { w: CANVAS_W, h: CANVAS_H }

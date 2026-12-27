@@ -89,6 +89,7 @@ import {
   asksForCreative,
   offersSong,
   wantsSong,
+  lookMissed,
 } from '@reelforge/core'
 import { applyPatches, type Patch } from 'immer'
 import { useStore } from 'zustand'
@@ -1646,9 +1647,17 @@ export const autoSeconds = (p: Project): number => {
   return each <= 6 ? 5 : each <= 12 ? 10 : 15
 }
 
+/** How many clips the reel is of: a photo that is seen several times is one. */
+const shownOf = (p: Project): number =>
+  mainMediaClips(p).filter(
+    (c, i, all) => c.type === 'video' || all.findIndex((x) => x.assetId === c.assetId) === i,
+  ).length
+
 /** Auto edit as one step of a chat turn. */
 /** Ideas each reel has had in this session, newest first. */
 const hadIdeas = new Map<string, string[]>()
+/** How often another idea was asked for since the page was loaded. */
+let asked = 0
 const wishesOf = (request: string): string[] =>
   request.toLowerCase().split(/ ?[,.;!] ?| and (?:then )?/)
 
@@ -1668,10 +1677,12 @@ const autoRecipe = async (
   const more = wishesOf(request).some(asksForCreative)
   // (One that was undone was seen as well.)
   const had = [...new Set([...ideasOf(p), ...(hadIdeas.get(p.id) ?? [])])]
+  const { revision } = deps.store.getState().sync
   const result = await planAutoEdit(
     ctx,
     {
-      ...(more ? { had, seed: had.length + 1 } : {}),
+      // Another one each time, also after the app was closed: every edit is saved as a revision.
+      ...(more ? { had, seed: revision + had.length + ++asked } : {}),
       target: seconds,
       vibe: i.style ?? 'natural',
       ...(i.style ? { look: true } : {}),
@@ -1691,13 +1702,14 @@ const autoRecipe = async (
   const idea = choices?.ideas.find((x) => x.id === choices.ideaId)
   const speech = !!variant.plan.captions
   const unread = speechNote(result)
+  const missed = speech ? undefined : lookMissed(request, variant.plan.creative?.idea)
   return {
     recipe: (d, ch) => {
       assembleToLength(d, variant.plan, { ...result.assets, ...deps.store.getState().assets })
       ch.push(
         more && idea
           ? `New idea: ${idea.name}`
-          : `${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`,
+          : `${vibeById(result.style).label} edit of ${shownOf(d)} clips`,
       )
       if (idea) hadIdeas.set(p.id, [idea.id, ...had.filter((x) => x !== idea.id)])
       if (result.music) ch.push(`Music: “${result.music.title}”`)
@@ -1707,6 +1719,7 @@ const autoRecipe = async (
         ? ['The music library is not reachable right now']
         : []),
       ...(unread ? [unread.charAt(0).toUpperCase() + unread.slice(1)] : []),
+      ...(missed ? [missed] : []),
     ],
     ...(i.seconds ? { goal: { seconds, atMost: speech } } : {}),
   }

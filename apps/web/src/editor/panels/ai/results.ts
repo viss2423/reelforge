@@ -3,7 +3,15 @@
  * malformed result becomes a clear error instead of a crash deep inside an op. Shapes match
  * the server's AI handlers (apps/server/src/ai).
  */
-import { Asset, type Focus, type Range, type Sighting, type Us, type Word } from '@reelforge/core'
+import {
+  Asset,
+  type Crop,
+  type Focus,
+  type Range,
+  type Sighting,
+  type Us,
+  type Word,
+} from '@reelforge/core'
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const isUs = (v: unknown): v is Us => typeof v === 'number' && Number.isFinite(v) && v >= 0
@@ -91,6 +99,8 @@ export interface HighlightMoment {
   score?: number
   /** The subject at this moment, for framing. */
   focus?: Focus
+  /** The part of a photo that is shown (core reel/views.ts). */
+  view?: Crop
 }
 
 export interface HighlightVariant {

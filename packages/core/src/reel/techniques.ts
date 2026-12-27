@@ -185,6 +185,17 @@ const boxOn = (r: TechniqueRead, pose: Pose): Rect | undefined => {
     y1: pose.y + (b.y + b.h - 0.5) * h,
   }
 }
+/** The head: round the face where there is one, else the top of whoever it is. */
+const headOn = (r: TechniqueRead, pose: Pose, box: Rect): Rect | undefined => {
+  const [w, h] = [box.x1 - box.x0, box.y1 - box.y0]
+  if (!r.subject?.face)
+    return r.alive
+      ? { x0: box.x0 + 0.2 * w, x1: box.x1 - 0.2 * w, y0: box.y0, y1: box.y0 + 0.35 * h }
+      : undefined
+  const { x, y } = focusOn(r, pose)
+  const half = 0.2 * Math.min(w, h)
+  return { x0: x - half, x1: x + half, y0: y - half, y1: y + half }
+}
 const focusOn = (r: TechniqueRead, pose: Pose): { x: number; y: number } => {
   const size = coverSize(r.width, r.height)
   const f = r.subject ?? { fx: 0.5, fy: 0.45 }
@@ -539,17 +550,24 @@ const insideWay = (
   if (!slot.free(start, e.start) || slot.worded(start, e.start)) return undefined
   const dive = Math.round(clamp(slot.beat * 0.7, 260_000, 400_000) / slot.frame) * slot.frame
   // Where it hides least of who is in the picture; clear of the app's own buttons below.
-  const box = boxOn(a, poseAt(prev.clip, prev.clip.duration - dive))
+  const pose = poseAt(prev.clip, prev.clip.duration - dive)
+  const box = boxOn(a, pose)
+  const head = box && headOn(a, pose, box)
   const [hw, hh] = [(W * INSIDE) / 2, (H * INSIDE) / 2]
-  const spots = [0.7, 0.3].flatMap((x) =>
-    [0.3, 0.42, 0.56].map((y) => {
-      const at = { x: x * W, y: y * H }
-      const rect = { x0: at.x - hw, x1: at.x + hw, y0: at.y - hh, y1: at.y + hh }
-      return { spot: at, hides: box ? overlapShare(box, rect) : 0 }
-    }),
-  )
-  const best = spots.toSorted((x, y) => x.hides - y.hides)[0]!
-  return best.hides > 0.3 ? undefined : { start, dive, ...best }
+  const spots = (across: number[]): { spot: { x: number; y: number }; hides: number }[] =>
+    across.flatMap((x) =>
+      [0.3, 0.42, 0.56].flatMap((y) => {
+        const at = { x: x * W, y: y * H }
+        const rect = { x0: at.x - hw, x1: at.x + hw, y0: at.y - hh, y1: at.y + hh }
+        // (Little of a body can be all of a face.)
+        if (head && overlapShare(head, rect) > 0.08) return []
+        return [{ spot: at, hides: box ? overlapShare(box, rect) : 0 }]
+      }),
+    )
+  // (Nearer the edge only where a face in the middle leaves no other room.)
+  const inner = spots([0.7, 0.3])
+  const best = (inner.length ? inner : spots([0.78, 0.22])).toSorted((x, y) => x.hides - y.hides)[0]
+  return !best || best.hides > 0.3 ? undefined : { start, dive, ...best }
 }
 
 /** Prints of the shots before land on the picture, one a beat. */

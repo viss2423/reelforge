@@ -8,6 +8,7 @@ import {
   mainTrack,
   PAPER_SHEETS,
   READ_VERSION,
+  reelLength,
   scrapId,
   sec,
   sheetId,
@@ -17,12 +18,13 @@ import {
 } from '@reelforge/core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/api/index.ts'
-import { resetChatForTests, sendChat } from '@/editor/chat/chat.ts'
+import { chatStore, resetChatForTests, sendChat } from '@/editor/chat/chat.ts'
 import { autoEditSessions, startAutoEdit, tryAnother } from '@/editor/panels/ai/autoedit/session.ts'
 import type { JobApi } from '@/editor/panels/ai/jobs.ts'
 import { createAiTasks } from '@/editor/panels/ai/tasks.ts'
 import { createEditorStore } from '@/state/editorStore.ts'
 import { makeAsset } from '../../fixtures.ts'
+import { mainMediaClips } from '@/editor/panels/model/draft.ts'
 import { packsFixture } from './helpers.ts'
 
 vi.mock('@/components/Toast.tsx', () => ({
@@ -106,11 +108,11 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-const reel = (name: string) => {
+const reel = (name: string, of: readonly Asset[] = cats) => {
   const p = createProject({ name })
-  for (const a of cats) insertMediaClip(p, { trackId: mainTrack(p).id, asset: a, duration: sec(2) })
+  for (const a of of) insertMediaClip(p, { trackId: mainTrack(p).id, asset: a, duration: sec(2) })
   const store = createEditorStore()
-  store.getState().load(p, cats)
+  store.getState().load(p, [...of])
   return store
 }
 type Store = ReturnType<typeof reel>
@@ -131,6 +133,19 @@ const ask = async (s: Store, words: string): Promise<void> => {
   await sendChat(words, { llm: false, packs: packsFixture() }, { store: s, jobs, host, music })
   save(project(s))
 }
+/** All that is seen of a reel. */
+const shape = (s: Store): string =>
+  JSON.stringify(
+    project(s).tracks.map((t) =>
+      t.clips.map((c) => [
+        c.type,
+        c.start,
+        c.duration,
+        ...('assetId' in c ? [c.assetId] : []),
+        ...('crop' in c ? [c.crop, c.transform] : []),
+      ]),
+    ),
+  )
 const idea = (s: Store): string => ideasOf(project(s))[0]!
 
 it('gives twelve reels in a row at least five looks, and never the same twice running', async () => {
@@ -189,4 +204,43 @@ it('sees a handmade reel from before ideas were noted', async () => {
   const next = reel('New')
   await byHost(next, 'aesthetic')
   expect(idea(next)).not.toBe('collage')
+}, 30_000)
+
+it.each([1, 2, 3])(
+  '%i photos: every "more creative" is another reel',
+  async (n) => {
+    const s = reel('Few', cats.slice(0, n))
+    await byHost(s, 'aesthetic')
+    const seen = [shape(s)]
+    const looks = [idea(s)]
+    for (let i = 0; i < 5; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, as they are asked for
+      await ask(s, 'make it more creative')
+      seen.push(shape(s))
+      looks.push(idea(s))
+      // Every photo is there, in four to eight pictures, and the length is the one asked for.
+      const clips = mainMediaClips(project(s))
+      expect(new Set(clips.map((c) => c.assetId)).size).toBe(n)
+      expect(clips.length).toBeGreaterThanOrEqual(4)
+      expect(clips.length).toBeLessThanOrEqual(8)
+      // Not the same picture four times over.
+      expect(new Set(clips.map((c) => JSON.stringify([c.assetId, c.crop]))).size).toBeGreaterThan(n)
+      expect(reelLength(project(s)) / sec(1)).toBeCloseTo(10, 1)
+      if (i === 2) resetChatForTests()
+    }
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(looks.filter((x, i) => x === looks[i + 1])).toEqual([])
+    expect(new Set(looks).size).toBeGreaterThanOrEqual(3)
+  },
+  60_000,
+)
+
+it('says so when a look asked for by name cannot be made', async () => {
+  vi.spyOn(api, 'papers').mockResolvedValue([])
+  const s = reel('Few', cats.slice(0, 2))
+  await ask(s, 'make it a handmade collage')
+  const said = () => chatStore.getState().messages.at(-1)!
+  expect(JSON.stringify(said())).toContain('not enough for a handmade reel')
+  await ask(s, 'edit this into a 10 second aesthetic reel')
+  expect(JSON.stringify(said())).not.toContain('not enough')
 }, 30_000)

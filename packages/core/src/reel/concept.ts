@@ -113,6 +113,27 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
 export const namedIdea = (words: string | undefined): ConceptId | undefined =>
   words ? CONCEPT_IDS.find((id) => IDEA_WORDS[id].test(words)) : undefined
 
+/** Words that can mean nothing but the look itself, and what to call it. */
+const CALLED: Readonly<Partial<Record<ConceptId, readonly [RegExp, string]>>> = {
+  collage: [IDEA_WORDS.collage, 'a handmade reel'],
+  daylight: [/\b(sunset|sunrise|day (in)?to night)\b/i, 'a reel from day to night'],
+  match: [/\b(match[- ]?cuts?|same frame)\b/i, 'a match cut'],
+  closer: [/\b(close[- ]?ups|details)\b/i, 'a reel of details'],
+  chapters: [/\bchapters\b/i, 'a reel in chapters'],
+}
+
+/** What to say when a look was asked for by name and the reel has got another one. */
+export const lookMissed = (
+  words: string | undefined,
+  got: string | undefined,
+): string | undefined => {
+  const id = namedIdea(words)
+  const called = id && id !== got ? CALLED[id] : undefined
+  return called?.[0].test(words!)
+    ? `These pictures are not enough for ${called[1]}, so it has another look`
+    : undefined
+}
+
 /** The words ask for a reel made by hand: worth waiting for its paper. */
 export const wantsHandmade = (words: string | undefined): boolean =>
   !!words && IDEA_WORDS.collage.test(words)
@@ -711,6 +732,23 @@ const aptIn = (reel: ReelRead): ((p: ReelPicture) => number) => {
 const alike = (a: ReelPicture | undefined, b: ReelPicture | undefined): boolean =>
   !!a && !!b && a !== b && (a.group === b.group || (likeness(a.read, b.read) ?? 0) > 0.9)
 
+/** It begins and ends with all of a photo, not with a part of it. */
+const wholeEnds = (shots: readonly ConceptShot[], reel: ReelRead): ConceptShot[] => {
+  const parts = new Set(reel.pictures.flatMap((p) => (p.part ? [p.assetId] : [])))
+  const out = [...shots]
+  const isAll = (x: ConceptShot): boolean => !parts.has(x.assetId)
+  const swap = (a: number, b: number): void => {
+    const [x, y] = [out[a], out[b]]
+    if (!x || !y || a === b) return
+    out[a] = { ...x, assetId: y.assetId }
+    out[b] = { ...y, assetId: x.assetId }
+  }
+  swap(0, out.findIndex(isAll))
+  const last = out.findLastIndex(isAll)
+  if (last > 0) swap(out.length - 1, last)
+  return out
+}
+
 /**
  * By hand, where nothing is told in order: the first picture is the one to stop at, the last one the
  * best of the others and the held one the next. They only change places. A video stays where it is.
@@ -826,6 +864,9 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   }
 }
 
+/** The ideas that need no more than views of a photo or two. */
+const FEW: ReadonlySet<ConceptId> = new Set(['chapters', 'colours', 'closer', 'match', 'pulse'])
+
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
@@ -852,15 +893,33 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const at = (o.recent ?? []).slice(0, AGAIN).indexOf(id)
     return at < 0 ? 0 : AGAIN - at
   }
+  // Parts of one, two or three photos (reel/views.ts): most ideas can be made of them.
+  const few = reel.pictures.every((p) => p.group < 0)
+  const least = (id: ConceptId): number =>
+    few && FEW.has(id) && (id !== 'match' || reel.pictures.every((p) => canPin(p.read))) ? 0.45 : 0
+  // A pile of one and the same photo looks like a mistake.
+  const single = few && new Set(reel.pictures.map((p) => p.group)).size < 2
+  // Of so few none is up for long, nor gone in a moment.
+  const evenly = (shots: ConceptShot[]): ConceptShot[] =>
+    few ? shots.map((x) => ({ ...x, weight: clamp(x.weight, 0.85, 1.3) })) : shots
   return CONCEPT_IDS.flatMap((id) => {
-    const fit = IDEAS[id].fit(reel, o) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0)
+    if (single && id === 'collage') return []
+    const fit = Math.max(
+      least(id),
+      IDEAS[id].fit(reel, o) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0),
+    )
     if (fit < FIT_MIN) return []
     const asked = o.words && IDEA_WORDS[id].test(o.words) ? 0.5 : 0
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
     const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0)
-    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target, id)
+    const shots = spread(
+      evenly(wholeEnds(strongEnds(told, reel, id, o.seed ?? 0), reel)),
+      reel,
+      o.target,
+      id,
+    )
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
