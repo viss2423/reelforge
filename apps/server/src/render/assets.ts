@@ -136,7 +136,12 @@ export async function collectAssets(
   const entries = await Promise.all(
     [...ids].map(async (id): Promise<[string, CompileAsset]> => {
       const asset = o.store.getAsset(id)
-      if (!asset) throw new MissingAssetError(id, 'is not in the library')
+      if (!asset) {
+        const shown = p.tracks.some((t) =>
+          t.clips.some((c) => c.type === 'image' && c.assetId === id),
+        )
+        throw new MissingAssetError(id, 'is not in the library', shown ? 'image' : undefined)
+      }
       const file = assetFile(o.paths, asset, 'original')
       try {
         await access(file)

@@ -207,14 +207,14 @@ it.skipIf(!tools)(
     const before = await readFile(assetFile(paths, kept.get(tornId(p.id))!, 'original'))
 
     const reel = createProject({ name: 'Paper' })
-    for (const id of [tornId(p.id), cutId(p.id, 1), sheetId('kraft')])
+    for (const id of [p.id, tornId(p.id), cutId(p.id, 1), sheetId('kraft')])
       insertMediaClip(reel, { trackId: mainTrack(reel).id, asset: kept.get(id)! })
     // One is no longer known, of another only the file is gone.
     for (const a of made) await rm(assetDir(paths, a.id), { recursive: true, force: true })
     kept.delete(tornId(p.id))
     const all = await collectAssets(reel, o)
     expect(Object.keys(all).toSorted()).toEqual(
-      [tornId(p.id), cutId(p.id, 1), sheetId('kraft')].toSorted(),
+      [p.id, tornId(p.id), cutId(p.id, 1), sheetId('kraft')].toSorted(),
     )
     expect(await readFile(all[tornId(p.id)]!.path)).toEqual(before)
 
