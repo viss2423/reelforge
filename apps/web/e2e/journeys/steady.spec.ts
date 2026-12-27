@@ -1,0 +1,168 @@
+/** Does the reel go on playing while something else happens? By its own frames, three times each. */
+import { readFileSync } from 'node:fs'
+import { test as base, expect, type Page } from '@playwright/test'
+import { BASE, Line, pair, stock, Watch } from './kit.ts'
+
+const test = base.extend<{ w: Watch }>({
+  w: async ({ page, context }, use) => {
+    const line = new Line()
+    await pair(context, page)
+    await use(new Watch('6', page))
+    line.close()
+  },
+})
+test.use({ video: 'off' })
+const TIMES = Number(process.env.RF_STEADY_TIMES ?? 3)
+const idOf = (page: Page) => /\/p\/([^/?#]+)/.exec(page.url())![1]!
+const get = async (page: Page, path: string) =>
+  (await (await page.request.get(`${BASE}/api${path}`)).json()) as any
+const headers = async (page: Page) => ({
+  authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('rf.token'))}`,
+})
+const play = (page: Page) => page.getByTestId('play-toggle').first()
+const isPlaying = async (page: Page) => (await play(page).getAttribute('aria-label')) !== 'Play'
+
+/** Every frame of the page, with where the reel was and whether it waited. */
+const record = (page: Page) =>
+  page.evaluate(() => {
+    const g = globalThis as any
+    g.__rows = []
+    g.__stop = false
+    const row = () => {
+      const s = g.__rfPreviewStats
+      g.__rows.push([performance.now(), s?.time ?? -1, s?.waiting ? 1 : 0, s?.qualityLevel ?? 0])
+      if (!g.__stop) requestAnimationFrame(row)
+    }
+    requestAnimationFrame(row)
+  })
+const mark = (page: Page) => page.evaluate(() => performance.now())
+
+const read = async (page: Page, from: number) => {
+  const rows = (await page.evaluate(() => {
+    const g = globalThis as any
+    g.__stop = true
+    return g.__rows
+  })) as [number, number, number, number][]
+  let page_ = 0
+  let still = 0
+  let since = rows[0]![0]
+  let stillAt = 0
+  let pageAt = 0
+  let waits = 0
+  let stops = 0
+  let jumps = 0
+  for (let i = 1; i < rows.length; i++) {
+    const [t, at, w] = rows[i]!
+    const [t0, at0, w0] = rows[i - 1]!
+    if (t - t0 > page_) [page_, pageAt] = [t - t0, t0 - from]
+    if (at !== at0) {
+      if (t - since > 150) stops++
+      if (Math.abs(at - at0) > (t - t0) * 1000 + 300_000) jumps++
+      since = t
+    } else if (t - since > still) [still, stillAt] = [t - since, since - from]
+    if (w0 || w) waits += t - t0
+  }
+  const f = (n: number) => (n / 1000).toFixed(2)
+  return `reel still at most ${f(still)} s (from ${f(stillAt)}), stops over 0.15 s: ${stops}, page still at most ${f(page_)} s (from ${f(pageAt)}), waited ${f(waits)} s, jumps ${jumps}, ${rows.length} frames in ${f(rows.at(-1)![0] - rows[0]![0])} s, quality ${rows.at(-1)![3]}, at the end ${(rows.at(-1)![1] / 1e6).toFixed(1)} s`
+}
+
+/** Plays from the start, does `what` after 2.5 s, and looks for `ms` more. */
+const while_ = async (
+  page: Page,
+  w: Watch,
+  name: string,
+  what: () => Promise<unknown>,
+  ms = 5000,
+) => {
+  if (await isPlaying(page)) await play(page).click()
+  await page.waitForTimeout(1500)
+  await page.keyboard.press('Home').catch(() => undefined)
+  await play(page).click()
+  await page.waitForTimeout(1500)
+  await record(page)
+  await page.waitForTimeout(1000)
+  const from = await mark(page)
+  await what()
+  await page.waitForTimeout(ms)
+  const goes = await isPlaying(page)
+  w.log(`${name}: ${await read(page, from)}${goes ? '' : ', not playing any more'}`)
+}
+
+const upload = async (page: Page, file: string) => {
+  const bytes = readFileSync(file)
+  const at = `${BASE}/api/uploads`
+  const h = await headers(page)
+  const res = await page.request.post(at, {
+    headers: h,
+    data: { name: `late-${Date.now()}.jpg`, size: bytes.length, mime: 'image/jpeg' },
+  })
+  const { uploadId, chunkSize } = (await res.json()) as { uploadId: string; chunkSize: number }
+  for (let i = 0; i * chunkSize < bytes.length; i++)
+    await page.request.put(`${at}/${uploadId}/chunks/${i}`, {
+      headers: { ...h, 'content-type': 'application/octet-stream' },
+      data: bytes.subarray(i * chunkSize, (i + 1) * chunkSize),
+    })
+  const done = await page.request.post(`${at}/${uploadId}/complete`, { headers: h, data: {} })
+  if (!done.ok()) throw new Error(`upload ${done.status()} ${await done.text()}`)
+}
+
+const ask = async (page: Page, words: string) => {
+  const chat = page.getByTestId('reel-chat')
+  if (!(await chat.isVisible()))
+    await page.getByRole('toolbar', { name: 'Tools' }).locator('[data-tool="ai"]').click()
+  const before = await page.getByTestId('chat-reply').count()
+  await page.getByTestId('chat-input').fill(words)
+  await page.getByTestId('chat-send').click()
+  await expect
+    .poll(() => page.getByTestId('chat-reply').count(), { timeout: 120_000 })
+    .toBeGreaterThan(before)
+}
+
+test('journey 6: the reel goes on playing', async ({ page, w }) => {
+  await page.goto(BASE + '/')
+  await page.getByTestId('auto-edit').click()
+  await page.getByTestId('autoedit-clips').setInputFiles(stock(12))
+  await page.waitForTimeout(700)
+  await page.getByRole('radio', { name: '15 s', exact: true }).click()
+  await page.getByTestId('autoedit-start').click()
+  await expect
+    .poll(async () => (await get(page, `/projects/${idOf(page)}/make`)).state, { timeout: 300_000 })
+    .toBe('ready')
+    .catch(() => undefined)
+  await expect(play(page)).toBeEnabled({ timeout: 60_000 })
+  await page.waitForTimeout(4000)
+  const id = idOf(page)
+  const versions = [await get(page, `/projects/${id}`)]
+  const lateOnes = stock(20).slice(12)
+
+  await while_(page, w, 'first time played', async () => undefined)
+  for (let i = 0; i < TIMES; i++) await while_(page, w, 'only played', async () => undefined)
+  for (let i = 0; i < TIMES; i++)
+    await while_(page, w, 'a photo comes into the library', () =>
+      upload(page, lateOnes[i % lateOnes.length]!),
+    )
+  for (let i = 0; i < TIMES; i++) {
+    await while_(
+      page,
+      w,
+      'asked "more creative"',
+      () => ask(page, i % 2 ? 'another song' : 'more creative'),
+      4000,
+    )
+    await page.waitForTimeout(3000)
+    versions.push(await get(page, `/projects/${id}`))
+  }
+  for (let i = 0; i < TIMES; i++) {
+    const old = versions[i]!
+    const p = old.project ?? old
+    await while_(page, w, 'another version takes its place', async () => {
+      const now = await get(page, `/projects/${id}`)
+      const { revision } = now.project ?? now
+      const res = await page.request.put(`${BASE}/api/projects/${id}`, {
+        headers: await headers(page),
+        data: { project: { ...p, revision }, expectedRevision: revision, deviceId: 'host' },
+      })
+      if (!res.ok()) w.log(`not taken: ${res.status()} ${(await res.text()).slice(0, 200)}`)
+    })
+  }
+})
