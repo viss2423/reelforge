@@ -816,9 +816,17 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
   const tempo = tempoOf(o.style, mood)
-  // Those that suit, those of the last reels, those that suit badly, that of the last one.
+  const named = namedIdea(o.words)
+  // The one asked for by name, those that suit, those of the last reels, those that suit badly,
+  // that of the last one.
   const rank = (c: { concept: Concept; asked: number; again: number }): number =>
-    c.again === AGAIN ? 9 : c.concept.fit < FIT_LEAD && !c.asked ? 8 : c.again
+    c.concept.id === named
+      ? -1
+      : c.again === AGAIN
+        ? 9
+        : c.concept.fit < FIT_LEAD && !c.asked
+          ? 8
+          : c.again
   const stills = reel.pictures.some((p) => p.moving)
     ? reel.pictures.filter((p) => !p.moving).length
     : Infinity

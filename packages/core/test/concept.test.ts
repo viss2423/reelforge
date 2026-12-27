@@ -214,6 +214,38 @@ describe('The idea of an edit', () => {
     expect(makeConcept(reel, { ...o, words: 'from day to night' })!.id).toBe('daylight')
   })
 
+  it('is the one asked for by name wherever that can be made, whatever else would suit better', () => {
+    const wishes = [
+      ['the story of our day', 'chapters'],
+      ['sunset', 'daylight'],
+      ['colours', 'colours'],
+      ['details', 'closer'],
+      ['match cut, same frame', 'match'],
+      ['rhythm', 'pulse'],
+    ] as const
+    let made = 0
+    for (const set of [
+      wedding,
+      wedding.map((r) => ({ ...r, contrast: 0.1, moods: { calm: 0.9 } })),
+    ])
+      for (const seed of [1, 2, 3]) {
+        const reel = readReel(photos(set))!
+        const o = {
+          target: 10 * SEC,
+          style: 'natural' as const,
+          seed,
+          recent: ['daylight' as const],
+        }
+        for (const [words, id] of wishes) {
+          const all = makeConcepts(reel, { ...o, words })
+          if (!all.some((c) => c.id === id)) continue
+          made++
+          expect({ words, id: all[0]!.id }).toEqual({ words, id })
+        }
+      }
+    expect(made).toBeGreaterThan(10)
+  })
+
   it('keeps two takes of one moment apart', () => {
     const media = photos(day.map((d, i) => (i === 3 ? { ...d, print: print(1) } : d)))
     const { concept } = run(media, { idea: 'daylight' })
