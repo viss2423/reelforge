@@ -265,7 +265,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const c = st.layer(of, RUNS.paper, start, end)
     c.assetId = a.id
     c.fit = 'contain'
-    byHand(c, a, spot, from, rng, st.fps)
+    // The first frame is what a reel is judged by: its photo lies there, it does not come in.
+    const opens = of === on && on === shots[0] && start === on.e.start
+    byHand(c, a, spot, opens ? 'there' : from, rng, st.fps)
     return c
   }
   const ground = (on: Shot, name: PaperSheet, start = on.e.start, end = on.e.end): MediaClip => {
@@ -663,8 +665,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const w = within(a, 1060, 1360)
     const y = p.cut ? 860 : 950
     layers.push(scrap(s, y + 60, s.e.start, to))
-    const first = s === shots[0] ? 'there' : 'above'
-    layers.push(lay(s, a, s, { x: W / 2 - 40 * side, y, w, turn: 3 * side }, first, s.e.start, to))
+    layers.push(
+      lay(s, a, s, { x: W / 2 - 40 * side, y, w, turn: 3 * side }, 'above', s.e.start, to),
+    )
     if (!p.cut) return
     const long = to - s.e.start
     const beat = st.run.beats.find((b) => b >= s.e.start + 300_000) ?? s.e.start + 400_000

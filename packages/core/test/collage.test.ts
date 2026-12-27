@@ -821,6 +821,29 @@ describe('What it shows first and last', () => {
     }
   })
 
+  it('has its photo on the canvas in the very first frame, whatever the page', () => {
+    for (const n of [5, 8, 12])
+      for (const take of [0, 1, 2, 3, 4, 5])
+        for (const cut of [() => true, () => false])
+          for (const [width, height] of [
+            [3024, 4032],
+            [4032, 3024],
+          ]) {
+            const o = { n, seconds: n === 5 ? 5 : 10, take, cut }
+            const { p, assets, shots } = whole((i) => ({ ...looks(i), width, height }), o)
+            const id = (shots[0]!.clip as MediaClip).assetId
+            const on = layers(p).filter((c) => c.start === 0)
+            const mine = on.filter((c) => assets[c.assetId]?.paper?.of === id)
+            // No paper over it, or its own print, whole and in its place.
+            if (!on.length) continue
+            expect(mine.length).toBeGreaterThan(0)
+            const x = mine[0]!.transform.x
+            expect(Math.abs((x.keyframes[0]?.value ?? x.value) - 540)).toBeLessThan(400)
+            // Lying there, not still on its way down.
+            expect(mine[0]!.transform.scale.keyframes.length).toBe(0)
+          }
+  })
+
   it('gives no photo a page to itself twice, also not as its copy', () => {
     for (const copies of [1, 2, 3, 4])
       for (const take of [0, 1, 2, 3, 4, 5]) {
