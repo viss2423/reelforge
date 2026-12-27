@@ -593,19 +593,21 @@ describe('A longer one builds up to something', () => {
     expect(pages).toBeGreaterThan(8)
   })
 
-  it('ends on a wall of them, on the beat, and then stops to look', () => {
-    const { start, end } = shots.at(-1)!
+  it('ends on a wall of them for a beat, and then the last one has the canvas', () => {
+    const { start, end, clip } = shots.at(-1)!
     const on = over(shots.length - 1).filter((c) => assets[c.assetId]?.paper?.of)
-    const at = on.map((c) => c.start - start).toSorted((a, b) => a - b)
-    expect(on.length).toBeGreaterThan(6)
-    // Never a frame round nothing, and never all at once.
-    expect(at[1]).toBeLessThan(50_000)
-    expect(new Set(at).size).toBeGreaterThan(2)
-    expect(end - start - at.at(-1)!).toBeGreaterThan(0.6 * SEC)
-    // The one of the shot is laid down last, on top of the others.
-    const front = on.toSorted((a, b) => b.start - a.start)[0]!
-    expect(assets[front.assetId]!.paper!.of).toBe((shots.at(-1)!.clip as MediaClip).assetId)
-    expect(Math.max(...layers(p).map((c) => c.start + c.duration))).toBe(end)
+    // All there from the cut on, few enough to be played and saved quickly.
+    expect(on.length).toBe(7)
+    for (const c of on) expect(c.start - start).toBeLessThan(50_000)
+    // The one of the shot lies on top of the others.
+    const lies = (c: MediaClip): number => p.tracks.findIndex((t) => t.clips.includes(c))
+    const front = on.toSorted((a, b) => lies(b) - lies(a))[0]!
+    expect(assets[front.assetId]!.paper!.of).toBe((clip as MediaClip).assetId)
+    // Then nothing is on it any more, for long enough to look.
+    const last = Math.max(...layers(p).map((c) => c.start + c.duration))
+    expect(last - start).toBeGreaterThan(0.3 * SEC)
+    expect(end - last).toBeGreaterThan(0.6 * SEC)
+    expect(end - last).toBeGreaterThanOrEqual(0.49 * (end - start))
   })
 
   it('with a few ends on one that has all of the canvas', () => {

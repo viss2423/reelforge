@@ -425,7 +425,15 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       const y = flat ? (brief++ % 2 ? 1170 : 750) : 960
       layers.push(ground(s, sheet), lay(s, mine.torn, s, { x: W / 2, y, w, turn: 0 }, 'there'))
     } else if (s === last && held !== undefined && photos.length >= WALL && mine?.torn) {
-      layers.push(...wall(s))
+      // All of them at once for a beat, and on the next one it has the canvas.
+      const go = st.frame(
+        Math.min(
+          st.run.beats.find((b) => b >= start + Math.min(0.24 * long, 420_000)) ?? end,
+          start + long * 0.5,
+        ),
+      )
+      layers.push(...wall(s, go))
+      wholeCanvas(s, go - start)
     } else if (s === last && held !== undefined && mine?.torn) {
       // Laid down once more, and on the beat it has the canvas.
       const go = st.frame(
@@ -838,46 +846,46 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   }
 
   /** The end of many: more of them on every beat until the canvas is full, and this one last. */
-  function wall(s: Shot): MediaClip[] {
-    const { start, end } = s.e
-    const long = end - start
+  function wall(s: Shot, end: Us): MediaClip[] {
+    const { start } = s.e
     const all = st.once(photos, [s]).filter((x) => x !== s)
     const flat = (x: Shot): boolean => x.w > 1.15 * x.h
     // Two columns, and as many rows as prints of the shape most of them have fill.
     const wides = all.filter(flat).length > all.length / 2
-    const rows = wides ? 4 : 3
+    const rows = 3
     const on = all.toSorted((x, y) => Number(flat(y) === wides) - Number(flat(x) === wides))
-    const cells = Array.from({ length: Math.min(on.length, 2 * rows) }, (_, i) => ({
-      x: W * (i % 2 ? 0.75 : 0.25) + (rng.next() - 0.5) * 50,
-      y: ((Math.floor(i / 2) + 0.5) * H) / rows + (rng.next() - 0.5) * 50,
-      turn: (rng.next() - 0.5) * 9,
-    }))
-      // From the middle out, so that it is never a frame round nothing.
-      .toSorted((a, b) => Math.abs(a.y - H / 2) - Math.abs(b.y - H / 2))
-    // With little time they are all there, and only the last one lands.
-    const first = long < 1_400_000 ? cells.length : wides ? 4 : 2
-    const done = Math.max(start + 0.4 * long, end - 900_000)
-    const at = landings(start, done, cells.length - first + 1)
     const { cut, torn } = own(s)!
-    const front = cut && known(s) ? cut : torn!
-    // Over the seam of two rows, where it hides least of each.
-    const spot = {
-      x: W / 2,
-      y: wides ? H / 2 : (H * 2) / 3,
-      w: within(front, 760, wides ? 820 : 880),
-      turn: -2 * side,
-    }
-    return [
-      ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!),
-      ...cells.map((cell, i) => {
-        const x = on[i]!
+    // A wide one is seen as a whole here, before the canvas takes the middle of it.
+    const front = cut && known(s) && upright(s) ? cut : torn!
+    const layers = [
+      ...on.slice(0, 2 * rows).map((x, i) => {
         const a = own(x)!.torn!
-        const w = within(a, 620, (1.2 * H) / rows)
-        const lands = i < first ? start : at[i - first]!
-        return lay(x, a, s, { ...cell, w }, i < first ? 'there' : 'above', lands)
+        const spot = {
+          x: W * (i % 2 ? 0.75 : 0.25) + (rng.next() - 0.5) * 50,
+          y: ((Math.floor(i / 2) + 0.5) * H) / rows + (rng.next() - 0.5) * 50,
+          w: Math.max(within(a, 620, (1.2 * H) / rows), wides ? 700 : 0),
+          turn: (rng.next() - 0.5) * 9,
+        }
+        return lay(x, a, s, spot, 'there', start, end)
       }),
-      lay(s, front, s, spot, 'above', at.at(-1)!),
+      // Over the seam of two rows, where it hides least of each.
+      lay(
+        s,
+        front,
+        s,
+        {
+          x: W / 2,
+          y: wides ? H / 2 : (H * 2) / 3,
+          w: within(front, 760, wides ? 820 : 880),
+          turn: -2 * side,
+        },
+        'above',
+        start,
+        end,
+      ),
     ]
+    layers[0]!.backdrop = PAPER_COLOURS[card]
+    return layers
   }
 
   /** On a paper of the strongest colour: whom one has seen, all at once, and this one before them. */
