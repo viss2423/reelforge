@@ -1356,7 +1356,7 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
     Math.max(least, Math.round(end * 0.5)),
   )
   if (to > end) return
-  // Dark on what is light all the time, else white; a little heavier than the face is drawn.
+  // Dark on what is light all the time, else white, on a soft shadow.
   const lights = st.shots.filter((s) => s.e.start < to).map((s) => s.read?.brightness ?? 0.5)
   const mean = lights.reduce((a, b) => a + b, 0) / lights.length
   const dark = mean > 0.62 && Math.min(...lights) > 0.5
@@ -1364,8 +1364,6 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
   const own = {
     fontWeight: 400,
     color,
-    strokeColor: color,
-    strokeWidth: look.fontFamily === 'Instrument Serif' ? 3 : 0,
     shadowColor: dark ? '#FFFFFF99' : '#000000B8',
     shadowBlur: 34,
     ...look,
