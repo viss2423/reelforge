@@ -496,6 +496,38 @@ describe('clip processing', () => {
     expect(names(plan.filterGraph)).not.toContain('zoompan')
   })
 
+  // 1188 x 2112 on a canvas of 1080 x 1920: at these places it ends exactly at an edge.
+  const EDGES = { left: { x: 594 }, right: { x: 486 }, top: { y: 1056 }, bottom: { y: 864 } }
+  const glide = (at: { x?: number; y?: number }, off: number, scale = 1.1) => {
+    const away = (v: number | undefined, middle: number) =>
+      v === undefined ? middle : v + (v > middle ? off : -off)
+    const transform = {
+      x: { value: away(at.x, 540) },
+      y: { value: away(at.y, 960) },
+      scale: {
+        value: scale,
+        keyframes: [
+          { t: 0, value: scale, easing: 'linear' },
+          { t: 1_000_000, value: 1.2, easing: 'linear' },
+        ],
+      },
+    }
+    const plan = compile(project([main([{ duration: 1_000_000, assetId: 'port', transform }])]))
+    return names(plan.filterGraph)
+  }
+  it.each(Object.entries(EDGES))(
+    'fills the picture with a photo that glides along its own %s edge',
+    (_side, at) => {
+      // Its place is kept to 0.1 and its size to 0.0001. Laid on a background for the gap that
+      // leaves, it moved in whole pixels and had a dark line there.
+      expect(glide(at, 0)).not.toContain('overlay')
+      expect(glide(at, 0.05)).not.toContain('overlay')
+      expect(glide(at, 0, 1.0999)).not.toContain('overlay')
+      // One that somebody can see keeps its background.
+      expect(glide(at, 0.5)).toContain('overlay')
+    },
+  )
+
   it('contain fit composites a sprite over the background (or a blurred fill)', () => {
     const contain = compile(
       project([main([{ duration: 500_000, fit: 'contain' }])], {
