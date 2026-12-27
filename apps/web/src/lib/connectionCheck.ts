@@ -357,7 +357,7 @@ export const runConnectionCheck = async (
       status: 'fail',
       summary: certError
         ? 'Blocked because the certificate is not trusted (see Certificate).'
-        : `Could not start: ${sw.error}`,
+        : 'It could not be set up on this device.',
       fix: certError
         ? certSteps
         : {

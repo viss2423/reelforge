@@ -89,6 +89,8 @@ export interface PreviewEngine {
   readonly playing: boolean
   readonly time: Us
   readonly pictureUnavailable: boolean
+  /** Asks for a picture that did not arrive again (Play does as well). */
+  retryPicture?(): void
   /** The song did not arrive: Play asks for it again. */
   readonly soundUnavailable: boolean
   /** What 'waiting' is about. */

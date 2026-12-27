@@ -12,7 +12,7 @@ import type { Asset, Job, JobKind, Project, ServerEvent } from '@reelforge/core'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { JobDefinition } from '../../src/contracts.ts'
 import { animationResolver } from '../../src/http/routes/projects.ts'
-import { coverFile, exportFile } from '../../src/paths.ts'
+import { coverFile, exportFile, exportPoster } from '../../src/paths.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { delay, tempDir, waitFor } from '../helpers.ts'
 import { cube } from '../render/harness.ts'
@@ -700,6 +700,8 @@ describe('REST API', () => {
 
       const cancelled = await api('POST', `/api/jobs/${job.id}/cancel`)
       expect(cancelled.statusCode).toBe(200)
+      // Exporting again at once must not join the one that is ending.
+      expect((await api('GET', '/api/jobs?active=1')).json()).toEqual([])
       gates.get(job.id)!()
       await h.queue.idle()
       expect((await api('GET', `/api/jobs/${job.id}`)).json()).toMatchObject({
@@ -737,8 +739,15 @@ describe('REST API', () => {
         `attachment; filename="Summer best reel.mp4"; filename*=UTF-8''Summer%20best%20reel.mp4`,
       )
 
+      expect((await api('GET', `/api/exports/${job.id}/poster.jpg`)).statusCode).toBe(404)
+      await writeFile(exportPoster(h.paths, job.id), randomBytes(50))
+      const picture = await api('GET', `/api/exports/${job.id}/poster.jpg`)
+      expect(picture.headers['content-type']).toBe('image/jpeg')
+      expect(picture.rawPayload.length).toBe(50)
+
       const probe = h.queue.enqueue('probe', {})
       expect((await api('GET', `/api/exports/${probe.id}/file`)).statusCode).toBe(404)
+      expect((await api('GET', `/api/exports/${probe.id}/poster.jpg`)).statusCode).toBe(404)
       expect((await api('GET', '/api/exports/j_nope/file')).statusCode).toBe(404)
     })
   })

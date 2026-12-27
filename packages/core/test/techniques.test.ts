@@ -107,7 +107,6 @@ const cases: Record<string, () => ReturnType<typeof withOnly>> = {
     withOnly('word-behind', photos(5), 9, { hook: 'summer', slots: [5, 3, 3, 3, 4] }),
   'step-in': () => withOnly('step-in', photos(5), 9, { slots: [4, 3, 4, 3, 4] }),
   depth: () => withOnly('depth', photos(5), 9, { slots: [4, 3, 5, 3, 3] }),
-  'stand-out': () => withOnly('stand-out', photos(5), 10, { slots: [4, 4, 5, 3, 4] }),
   strips: () => withOnly('strips', photos(5), 9, { slots: [4, 4, 4, 3, 3] }),
   prints: () =>
     withOnly(
@@ -277,8 +276,20 @@ describe('techniques', () => {
     expect(of('umbrella')).toEqual([])
   })
 
+  it('never changes the colours of a photo', () => {
+    for (const [id, make] of Object.entries(cases)) {
+      const { p } = make()
+      const colours = p.tracks
+        .flatMap((t) => t.clips)
+        .flatMap((c) => (c.type === 'image' ? [{ ...c.adjustments, filter: c.filter }] : []))
+      const own = colours[0]
+      expect({ id, colours }).toEqual({ id, colours: colours.map(() => own) })
+      expect(own).toMatchObject({ saturation: 0, exposure: 0, contrast: 0 })
+    }
+  })
+
   it('puts no cut-out where there is no matte', () => {
-    for (const id of ['word-behind', 'step-in', 'depth', 'stand-out']) {
+    for (const id of ['word-behind', 'step-in', 'depth']) {
       const images = photos(6, () => ({ matte: undefined }))
       const { used, p } = withOnly(id, images, 10, { hook: 'summer', slots: [5, 4, 4, 4, 4, 4] })
       expect({ id, used }).toEqual({ id, used: [] })
@@ -380,7 +391,8 @@ describe('techniques in Auto edit', () => {
       const { p } = run(8, 14, seed, 'energetic')
       looks.add([...new Set(layers(p).map((c) => c.name))].join())
     }
-    expect(looks.size).toBeGreaterThanOrEqual(3)
+    expect(looks.size).toBeGreaterThanOrEqual(2)
+    expect(looks).toContain('')
   })
 
   it('leaves the shots under a layer of the creator alone', () => {

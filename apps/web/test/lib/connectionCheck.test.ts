@@ -110,6 +110,22 @@ describe('connection check', () => {
     expect(blockingProblems(report.results).map((p) => p.id)).toEqual(['certificate', 'offline'])
   })
 
+  it('says of an offline app that failed what to do, not what the browser said', async () => {
+    const { results } = await runConnectionCheck(
+      env({
+        serviceWorker: async () => ({
+          supported: true,
+          registered: false,
+          controlling: false,
+          error: "TypeError: undefined is not an object (evaluating 'r.fn')",
+        }),
+      }),
+    )
+    const offline = byId(results).get('offline')
+    expect(offline?.summary).toBe('It could not be set up on this device.')
+    expect(offline?.fix?.steps[0]).toBe('Reload the app.')
+  })
+
   it('explains an unreachable host and points to the last known address', async () => {
     const e = env({
       origin: 'https://192.168.1.10:8443',

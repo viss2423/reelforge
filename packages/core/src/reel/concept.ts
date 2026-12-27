@@ -1063,9 +1063,9 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   chapters: ['inside', 'prints', 'depth', 'word-behind', 'poster-title'],
   daylight: ['inside', 'depth', 'word-behind', 'poster-title'],
   colours: ['inside', 'prints', 'match', 'poster-title'],
-  closer: ['inside', 'closer', 'stand-out', 'word-behind', 'poster-title'],
+  closer: ['inside', 'closer', 'word-behind', 'poster-title'],
   match: ['match', 'whip', 'poster-title'],
-  pulse: ['inside', 'stand-out', 'whip', 'word-behind', 'poster-title'],
+  pulse: ['inside', 'whip', 'word-behind', 'poster-title'],
   collage: [],
 }
 

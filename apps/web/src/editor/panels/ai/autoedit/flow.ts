@@ -598,8 +598,10 @@ export const planAutoEdit = async (
       : Promise.resolve(undefined),
   ])
   const transcripts = speech.results
-  if (speech.missing.length) notes.push(speechUnread(speech.missing.length, videoAssets.length))
   const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
+  // Only news for somebody who wants captions, or sees them on some of the clips.
+  if (speech.missing.length && (hasSpeech || p.captions || WANTS_CAPTIONS.test(o.words ?? '')))
+    notes.push(speechUnread(speech.missing.length, videoAssets.length))
   const seed = o.seed ?? hashSeed(p.id)
   // Consume poster hints arriving during analysis without waiting for extra jobs.
   const readMedia = () =>
@@ -1157,6 +1159,8 @@ export const planAutoEdit = async (
     notes,
   }
 }
+
+const WANTS_CAPTIONS = /caption|subtitle/i
 
 /** Said when the host could not listen to some of the videos: those have no captions. */
 const speechUnread = (n: number, of: number): string =>
