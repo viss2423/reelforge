@@ -37,14 +37,13 @@ export const CONCEPT_IDS = [
   'pulse',
   'collage',
   'zoom',
-  'table',
   'throw',
 ] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
 /** These are one thing from the first shot to the last, at any pace. */
-const THROUGH: ReadonlySet<ConceptId> = new Set(['collage', 'zoom', 'table', 'throw'])
+const THROUGH: ReadonlySet<ConceptId> = new Set(['collage', 'zoom', 'throw'])
 /** Of those, the ones that are a camera over whole photos: only the held one has all of the canvas. */
-const ALONE_IN: ReadonlySet<ConceptId> = new Set(['zoom', 'table', 'throw'])
+const ALONE_IN: ReadonlySet<ConceptId> = new Set(['zoom', 'throw'])
 
 export interface ConceptRequest {
   target: Us
@@ -115,8 +114,6 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
   collage:
     /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
   zoom: /\b(zoom(ing)?[- ]?out|(photo|picture)s? (in|inside|within) (a |the )?(photo|picture)s?|infinite zoom)\b/i,
-  table:
-    /\b(photo ?wall|(over|on) (a |the )?table|fly(ing)?[- ]?over|from above|lay (them )?(all )?out)\b/i,
   throw: /\b(swip(e|es|ing)|thrown?|toss(ed|es)?|deck|flick(ed|s)?)\b/i,
 }
 
@@ -653,13 +650,6 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
     shots: (reel, _tempo, turn, target) =>
       built(reel, turn, unlike, false, target / reel.pictures.length >= 420_000),
   },
-  // The more there are, the more there is to fly over.
-  table: {
-    fit: (reel) =>
-      reel.pictures.length >= 5 ? 0.6 + Math.min(0.08, reel.pictures.length / 250) : 0,
-    shots: (reel, _tempo, turn, target) =>
-      built(reel, turn, chained, false, target / reel.pictures.length >= 420_000),
-  },
   // One in front and one behind it is all it takes.
   throw: {
     fit: (reel) => (reel.pictures.length >= 4 ? 0.62 : 0),
@@ -674,17 +664,17 @@ const HANDMADE: ReadonlySet<PictureMood> = new Set(['playful', 'joyful', 'nostal
 
 /** The ideas that go with an edit style. */
 const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
-  energetic: ['match', 'pulse', 'colours', 'zoom', 'table', 'throw'],
-  hype: ['match', 'pulse', 'zoom', 'table', 'throw'],
-  beatdrop: ['pulse', 'match', 'zoom', 'table', 'throw'],
-  cinematic: ['daylight', 'chapters', 'closer', 'zoom', 'table', 'throw'],
-  travel: ['chapters', 'collage', 'closer', 'daylight', 'zoom', 'table', 'throw'],
-  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight', 'zoom', 'table', 'throw'],
+  energetic: ['match', 'pulse', 'colours', 'zoom', 'throw'],
+  hype: ['match', 'pulse', 'zoom', 'throw'],
+  beatdrop: ['pulse', 'match', 'zoom', 'throw'],
+  cinematic: ['daylight', 'chapters', 'closer', 'zoom', 'throw'],
+  travel: ['chapters', 'collage', 'closer', 'daylight', 'zoom', 'throw'],
+  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight', 'zoom', 'throw'],
   chill: ['daylight', 'colours'],
-  minimal: ['closer', 'colours', 'zoom', 'table', 'throw'],
-  vlog: ['chapters', 'collage', 'zoom', 'table', 'throw'],
-  story: ['chapters', 'collage', 'zoom', 'table', 'throw'],
-  retro: ['chapters', 'colours', 'closer', 'collage', 'zoom', 'table', 'throw'],
+  minimal: ['closer', 'colours', 'zoom', 'throw'],
+  vlog: ['chapters', 'collage', 'zoom', 'throw'],
+  story: ['chapters', 'collage', 'zoom', 'throw'],
+  retro: ['chapters', 'colours', 'closer', 'collage', 'zoom', 'throw'],
 }
 
 /** The least an idea has to suit the pictures to be tried on them. */
@@ -699,7 +689,6 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   pulse: 0.05,
   collage: 0,
   zoom: 0,
-  table: 0,
   throw: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
@@ -720,7 +709,6 @@ const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
   pulse: 2,
   collage: 3,
   zoom: 4,
-  table: 4,
   throw: 4,
 }
 const NO_FORM = 0.35
@@ -1120,7 +1108,6 @@ function moveOf(
       return own
     case 'collage':
     case 'zoom':
-    case 'table':
     case 'throw':
       // The paper, or the camera, is what moves.
       return shot.part === 'close' ? 'in' : 'still'
@@ -1201,7 +1188,6 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   pulse: ['inside', 'stand-out', 'whip', 'word-behind', 'poster-title'],
   collage: [],
   zoom: [],
-  table: [],
   throw: [],
 }
 
@@ -1243,7 +1229,6 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
     }
     case 'collage':
     case 'zoom':
-    case 'table':
     case 'throw':
       return []
     case 'match':
@@ -1263,7 +1248,6 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   pulse: 1.6,
   collage: 4,
   zoom: 2.6,
-  table: 3.4,
   throw: 2.6,
 }
 
