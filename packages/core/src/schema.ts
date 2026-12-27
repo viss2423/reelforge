@@ -806,6 +806,7 @@ export const JobKind = z.enum([
   'head',
   'waveform',
   'export',
+  'export.ahead',
   'transcribe',
   'silence',
   'beats',
