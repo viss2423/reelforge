@@ -78,7 +78,7 @@ export const SALIENCY_MODEL: PinnedFile = {
 }
 
 /** Parakeet-TDT-0.6B-v3 int8 ONNX export (istupakov/parakeet-tdt-0.6b-v3-onnx, CC-BY-4.0). */
-const PARAKEET_BASE = `${HF}/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce`
+const PARAKEET_BASE = `${HF}/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/96a516af41686ac16739edcdf3f3292d8cab5789`
 const PARAKEET_DIR = 'models/asr/parakeet-tdt-0.6b-v3-int8'
 
 export const PARAKEET_MODELS: readonly PinnedFile[] = [
