@@ -572,9 +572,12 @@ export class MusicLibrary {
   ): Promise<SourceTrack[]> {
     await this.#load()
     const out: SourceTrack[] = []
+    const left = new Map(
+      await Promise.all(this.sources.map(async (s) => [s.id, await s.leftOut?.()] as const)),
+    )
     for (const t of this.#known.values()) {
       // The rules for what is offered get stricter: songs fetched earlier follow them too.
-      if (unfit(t) || !this.#seen(t.id)) continue
+      if (unfit(t) || !this.#seen(t.id) || left.get(t.source)?.(t)) continue
       if (words.length === 0) {
         out.push(t)
         continue

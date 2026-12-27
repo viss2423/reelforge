@@ -174,6 +174,11 @@ const names = (said: string, s: { title: string; artist?: string | undefined }):
   )
 }
 
+/** For listening, not for a reel; only when it is asked for by name. */
+const SOLEMN = ['raga', 'hindustani', 'carnatic']
+const LIVELY = ['bhangra', 'dhol', 'bollywood', 'desi', 'indianfusion', 'festive']
+const HOME_OF_INDIAN = ['indian', ...LIVELY]
+
 /** Words of a wish that every song meets. */
 const ANY_SONG = new Set(
   (
@@ -481,58 +486,7 @@ export class MusicService {
       return { tracks: [], terms, warnings, tookMs: Math.round(performance.now() - started) }
     }
 
-    // Analyse the best few. Some sources send a song in 3 s and others take a minute, so a
-    // few more than needed are started. The best are waited for a moment; after that the first
-    // that is ready wins, and the slow ones finish in the background for the next request.
-    // Songs from a server that is not answering are tried only when there are no others.
-    const answering = ranked.filter((t) => !this.library.resting(t.id))
-    const runners =
-      r.analyze > 0 ? (answering.length ? answering : ranked).slice(0, r.analyze + SPARES) : []
-    let ready = 0
-    let ended = 0
-    /** How many of the best-ranked are still on their way. */
-    let best = r.analyze
-    await new Promise<void>((resolve, reject) => {
-      if (!runners.length) return resolve()
-      const enough = () => {
-        if ((best <= 0 && ready > 0) || ended >= runners.length) resolve()
-      }
-      const patience = setTimeout(() => {
-        if (ready > 0) resolve()
-      }, PATIENCE_MS)
-      const limit = setTimeout(resolve, ANALYZE_MAX_MS)
-      const stop = () => reject(opts.signal!.reason as Error)
-      if (opts.signal?.aborted) return stop()
-      opts.signal?.addEventListener('abort', stop, { once: true })
-      const begun = Date.now()
-      for (const [i, t] of runners.entries())
-        void this.library
-          .analyze(t.id)
-          .then(
-            () => {
-              ready++
-              opts.onProgress?.(
-                0.2 + 0.75 * Math.min(1, ready / Math.max(1, r.analyze)),
-                `Analysing ${Math.min(ready, r.analyze)}/${r.analyze}`,
-              )
-              if (Date.now() - begun > PATIENCE_MS) resolve()
-            },
-            (err: unknown) => {
-              warnings.push(`${t.title}: ${err instanceof Error ? err.message : String(err)}`)
-              this.#log?.warn({ err, track: t.id }, 'music analysis failed')
-            },
-          )
-          .finally(() => {
-            ended++
-            if (i < r.analyze) best--
-            enough()
-            if (ended === runners.length) {
-              clearTimeout(patience)
-              clearTimeout(limit)
-              opts.signal?.removeEventListener('abort', stop)
-            }
-          })
-    })
+    await this.#firstReady(ranked, r.analyze, warnings, opts)
     const top = ranked.slice(0, Math.max(r.limit, r.analyze + SPARES) + 4)
     const refreshed = await this.library.toWire(
       (await Promise.all(top.map((t) => this.library.get(t.id)))).filter((t) => t !== undefined),
@@ -562,6 +516,70 @@ export class MusicService {
       }),
     )
     return { tracks: out, terms, warnings, tookMs: Math.round(performance.now() - started) }
+  }
+
+  /**
+   * Analyse the best few. Some sources send a song in 3 s and others take a minute, so a
+   * few more than needed are started. The best are waited for a moment; after that the first
+   * that is ready wins, and the slow ones finish in the background for the next request.
+   * Songs from a server that is not answering are tried only when there are no others.
+   */
+  async #firstReady(
+    ranked: readonly LibraryTrack[],
+    analyze: number,
+    warnings: string[],
+    opts: { signal?: AbortSignal; onProgress?: (p: number, msg: string) => void },
+    /** Songs that will do are here already: no longer than a moment. */
+    spare = false,
+  ): Promise<void> {
+    const answering = ranked.filter((t) => !this.library.resting(t.id))
+    const runners =
+      analyze > 0 ? (answering.length ? answering : ranked).slice(0, analyze + SPARES) : []
+    let ready = 0
+    let ended = 0
+    /** How many of the best-ranked are still on their way. */
+    let best = analyze
+    await new Promise<void>((resolve, reject) => {
+      if (!runners.length) return resolve()
+      const enough = () => {
+        if ((best <= 0 && ready > 0) || ended >= runners.length) resolve()
+      }
+      const patience = setTimeout(() => {
+        if (ready > 0 || spare) resolve()
+      }, PATIENCE_MS)
+      const limit = setTimeout(resolve, ANALYZE_MAX_MS)
+      const stop = () => reject(opts.signal!.reason as Error)
+      if (opts.signal?.aborted) return stop()
+      opts.signal?.addEventListener('abort', stop, { once: true })
+      const begun = Date.now()
+      for (const [i, t] of runners.entries())
+        void this.library
+          .analyze(t.id)
+          .then(
+            () => {
+              ready++
+              opts.onProgress?.(
+                0.2 + 0.75 * Math.min(1, ready / Math.max(1, analyze)),
+                `Analysing ${Math.min(ready, analyze)}/${analyze}`,
+              )
+              if (Date.now() - begun > PATIENCE_MS) resolve()
+            },
+            (err: unknown) => {
+              warnings.push(`${t.title}: ${err instanceof Error ? err.message : String(err)}`)
+              this.#log?.warn({ err, track: t.id }, 'music analysis failed')
+            },
+          )
+          .finally(() => {
+            ended++
+            if (i < analyze) best--
+            enough()
+            if (ended === runners.length) {
+              clearTimeout(patience)
+              clearTimeout(limit)
+              opts.signal?.removeEventListener('abort', stop)
+            }
+          })
+    })
   }
 
   /**
@@ -598,12 +616,21 @@ export class MusicService {
     const free = (ts: LibraryTrack[]) =>
       ts.filter((t) => !r.exclude.includes(t.id) && !mayClaim(t.id))
     const found = await look(words)
-    const held = found.some((t) => mayClaim(t.id))
     let wanted = words
     let songs = free(found)
+    // Those that may bring a claim are more of what was asked for than any other.
+    const most = (ts: LibraryTrack[]) => Math.max(0, ...ts.map((t) => has(t, words)))
+    const held = most(found.filter((t) => mayClaim(t.id))) > most(songs)
     if (!songs.length) {
       wanted = related(words)
       songs = wanted.length ? free(await look(wanted)) : []
+      // Something Indian for "a hindi song" is neither an evening raga nor any song with a sitar.
+      if (wanted.includes('indian'))
+        for (const good of [
+          (t: LibraryTrack) => has(t, HOME_OF_INDIAN) > 0,
+          (t: LibraryTrack) => !has(t, SOLEMN),
+        ])
+          songs = songs.some(good) ? songs.filter(good) : songs
     }
     if (!songs.length) {
       const other = await this.suggest(rest, opts)
@@ -612,43 +639,66 @@ export class MusicService {
         tracks: other.tracks.map((t) => ({ ...t, misses: words, ...(held ? { held } : {}) })),
       }
     }
-    const most = Math.max(...songs.map((t) => has(t, wanted)))
-    const ranked = rankTracks(songs, {
-      mood: r.mood,
-      vibe: wanted.join(' '),
-      duration: r.duration,
-      hasSpeech: r.hasSpeech,
-      used: this.#usedTracks(),
-      now: this.#now(),
-      styles: r.styles,
-      not: r.not,
-    })
-    // Near enough to the most fitting one, and here already: heard at once.
-    const near = (t: LibraryTrack) => has(t, wanted) >= most - 0.3
+    const feel = r.mood ? MOODS[r.mood].tags : []
+    const all = Math.max(...songs.map((t) => has(t, wanted)))
+    const rank = (ts: LibraryTrack[]) =>
+      rankTracks(ts, {
+        mood: r.mood,
+        duration: r.duration,
+        hasSpeech: r.hasSpeech,
+        used: this.#usedTracks(),
+        now: this.#now(),
+        // What it is comes first, then what goes with the pictures.
+        styles: [
+          ...(wanted === words ? [words] : wanted.includes('indian') ? [LIVELY, wanted] : [wanted]),
+          ...r.styles,
+        ].slice(0, 5),
+        not: r.not.filter((w) => !wanted.includes(w) && !feel.includes(w)),
+        heard: r.avoid,
+      })
+        .map((t) => ({
+          t,
+          at:
+            t.score +
+            (wanted === words && has(t, wanted) < all - 0.3 ? -1 : 0) +
+            (feel.some((w) => wordsOf(t).style.has(w)) ? 0.35 : 0) +
+            // Filed under it by the artist, not one of twenty labels.
+            (wanted.some((w) => t.genres.some((g) => tokens(g).includes(w))) ? 0.1 : 0) +
+            // Here already: heard at once.
+            (t.analyzed ? 0.2 : 0),
+        }))
+        .toSorted((a, b) => b.at - a.at)
+        .map((x) => x.t)
+    let ranked = rank(songs)
+    const warnings: string[] = []
+    if (!ranked[0]!.analyzed) {
+      await this.#firstReady(
+        ranked,
+        Math.min(1, r.analyze),
+        warnings,
+        opts,
+        songs.some((t) => t.analyzed),
+      )
+      const near = [...ranked.slice(0, 12), ...ranked.slice(12).filter((t) => t.analyzed)]
+      const top = await Promise.all(near.map((t) => this.library.get(t.id)))
+      const now = rank(await this.library.toWire(top.filter((t) => t !== undefined)))
+      ranked = [...now.filter((t) => t.analyzed), ...now.filter((t) => !t.analyzed)]
+    }
     const tracks = await Promise.all(
-      ranked
-        .toSorted(
-          (a, b) =>
-            Number(near(b)) - Number(near(a)) ||
-            Number(r.avoid.includes(a.id)) - Number(r.avoid.includes(b.id)) ||
-            Number(b.analyzed) - Number(a.analyzed) ||
-            Number(this.library.resting(a.id)) - Number(this.library.resting(b.id)),
-        )
-        .slice(0, r.limit)
-        .map(async (t) => {
-          const section = await this.#section(t.id, r.duration, r.build)
-          const misses = words.filter((w) => !wordsOf(t).all.has(w))
-          return {
-            ...t,
-            ...(section ? { section } : {}),
-            ...(misses.length ? { misses, ...(held ? { held } : {}) } : {}),
-          }
-        }),
+      ranked.slice(0, r.limit).map(async (t) => {
+        const section = await this.#section(t.id, r.duration, r.build)
+        const misses = words.filter((w) => !wordsOf(t).all.has(w))
+        return {
+          ...t,
+          ...(section ? { section } : {}),
+          ...(misses.length ? { misses, ...(held ? { held } : {}) } : {}),
+        }
+      }),
     )
     return {
       tracks,
       terms: wanted.join(' '),
-      warnings: [],
+      warnings,
       tookMs: Math.round(performance.now() - started),
     }
   }

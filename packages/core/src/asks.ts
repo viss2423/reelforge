@@ -88,10 +88,10 @@ export interface AskedSong {
 }
 
 const MOOD_OF: ReadonlyArray<[MusicMood, RegExp]> = [
-  ['romantic', /^(?:romantic|love|lovely|tender)$/],
+  ['romantic', /^(?:romantic|love|lovely|tender|wedding)$/],
   ['emotional', /^(?:sad|sadder|emotional|melancholic|moving|heartfelt|touching)$/],
   ['chill', /^(?:calm|calmer|chill|chilled|relaxed|relaxing|soft|softer|quieter|slow|slower|peaceful|mellow|gentle)$/],
-  ['upbeat', /^(?:happy|happier|cheerful|joyful|fun|upbeat|positive|summer|summery|feelgood)$/],
+  ['upbeat', /^(?:happy|happier|cheerful|joyful|fun|upbeat|positive|summer|summery|feelgood|birthday|travel|vlog|festive)$/],
   ['energetic', /^(?:energetic|hype|hyped|fast|faster|intense|powerful|party|energy|workout|gym)$/],
   ['cinematic', /^(?:cinematic|epic|dramatic)$/],
   ['inspiring', /^(?:inspiring|inspirational|motivational|motivating|uplifting)$/],
@@ -109,7 +109,7 @@ const KIND = new Set(
     'disco funk soul rnb jazz blues swing rock indie metal punk pop kpop jpop folk country reggae ' +
     'reggaeton latin spanish salsa samba bossanova arabic turkish african afro afrobeat afrobeats ' +
     'amapiano synthwave retrowave vaporwave ambient dubstep dnb garage orchestral soundtrack ' +
-    'christmas diwali holi navratri wedding birthday festival festive travel vlog retro 80s 90s'
+    'christmas diwali holi navratri lofi retro 80s 90s'
   ).split(' '),
 )
 const LOOKS_TOO = /^(?:dark|darker|moody|mysterious|creepy|cinematic|epic|dramatic|retro|electric)$/

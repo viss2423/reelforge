@@ -47,6 +47,7 @@ import {
   meetGoal,
   planIntents,
   readPlain,
+  readReel,
   reconcile,
   runStep,
   spokenLanguage,
@@ -65,6 +66,7 @@ import {
   scaleCaptions,
   shotSpeed,
   songAsked,
+  songWish,
   swapMusic,
   trimShot,
   validateProject,
@@ -110,6 +112,7 @@ import {
   type MusicTrack,
 } from '../panels/ai/autoedit/ports.ts'
 import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
+import { buildsUp } from '../panels/ai/autoedit/selection.ts'
 import { songHere } from '../panels/ai/autoedit/song.ts'
 import { soundPreviewStore } from '../soundPreview.ts'
 import { dropAsk, keepAsk, openAsk } from './ask.ts'
@@ -1168,13 +1171,26 @@ const applyIntents = async (
       }
       return true
     }
+    // What goes with these pictures, as when the reel was made; a mood asked for stays.
+    const pictures = readReel(
+      mainMediaClips(p).flatMap((c) => (assets()[c.assetId] ? [assets()[c.assetId]!] : [])),
+    )
+    const fitting = pictures && songWish(pictures, undefined, musicMood)
+    const build = buildsUp({
+      length: reel,
+      pictures: mainMediaClips(p).length,
+      hasSpeech,
+      style: 'natural',
+    })
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
       const search = async (exclude: string[]) =>
         (
           await deps.music.suggest(
             {
-              ...(musicMood ? { mood: musicMood } : {}),
+              ...(fitting ? { styles: fitting.styles, not: fitting.not } : {}),
+              ...(musicMood || fitting?.mood ? { mood: musicMood ?? fitting!.mood } : {}),
+              ...(build ? { build } : {}),
               ...(musicLike
                 ? { vibe: musicLike, asked: 'like' }
                 : musicQuery
@@ -1202,10 +1218,12 @@ const applyIntents = async (
       let lacks: string | undefined
       for (const pick of found.slice(0, Math.max(3, syncNew ? BEAT_TRIES : 1))) {
         if (track && (!syncNew || Date.now() - searching > BEAT_SEARCH_MS)) break
-        const imported = await deps.music.import(pick, signal, reel).catch((err: unknown) => {
-          if (signal.aborted) throw err
-          failed = err
-        })
+        const imported = await deps.music
+          .import(pick, signal, reel, build)
+          .catch((err: unknown) => {
+            if (signal.aborted) throw err
+            failed = err
+          })
         if (!imported) continue
         const next: NonNullable<typeof track> = {
           asset: imported.asset,
