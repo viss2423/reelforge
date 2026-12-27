@@ -111,20 +111,25 @@ const grey = [
 ]
 const HD = { resolution: '1080p', fps: 60 }
 const both = ['wedding', 'beach']
+const HAND = { words: 'handmade collage', people: true }
+const two = [
+  c('hand-14-hd', 14, 10, both, { ...HAND, ...HD }),
+  c('piled-14-hd', 14, 10, ['beach', 'food'], HD),
+]
 const plans = [
   {
-    id: 'looks',
-    ref: 'work/zoom-throw',
+    id: 'pages',
+    ref: 'work/looks-pages',
     shards: 2,
     cases: [
-      c('zoom-14-hd', 14, 10, both, { words: 'zoom out', people: true, ...HD }),
-      c('zoom-video-hd', 8, 10, ['hike', 'beach'], { words: 'zoom out', videos: V.slice(0, 2), ...HD }),
-      c('colours-14-hd', 14, 10, both, { words: 'colours', people: true, ...HD }),
-      c('throw-14-hd', 14, 10, both, { words: 'swipe', people: true, ...HD }),
-      c('zoom-40-hd', 40, 10, S, { words: 'zoom out', ...HD }),
-      c('usual-14-hd', 14, 10, ['beach', 'food'], HD),
+      ...two,
+      c('hand-5', 5, 10, ['wedding'], HAND),
+      c('hand-40', 40, 10, S, { words: 'handmade collage' }),
+      c('hand-14-15', 14, 15, ['hike', 'night'], { words: 'handmade collage' }),
+      c('piled-40', 40, 10, S, { words: 'piled prints' }),
     ],
   },
+  { id: 'live', ref: 'main', shards: 1, cases: two },
 ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans)
