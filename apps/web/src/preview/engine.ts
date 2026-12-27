@@ -67,8 +67,6 @@ import { sourceRateAt, sourceTimeAt } from './timeline/sourceTime.ts'
 const PLAY_HORIZON_US = 1_000_000
 /** Look-ahead while paused: pre-roll the next clip's first frame for instant play. */
 const PAUSE_HORIZON_US = 300_000
-/** Between two programs made ready ahead: a tap comes first. */
-const WARM_GAP_MS = 30
 /** Consecutive starved frames before playback stalls and emits 'waiting'. */
 const STALL_FRAMES = 8
 /** A nearby frame can bridge decoder jitter. A frame from an old seek cannot. */
@@ -236,9 +234,6 @@ class Engine implements PreviewEngine {
   #destroyed = false
   #assTimer: ReturnType<typeof setTimeout> | undefined
   #recheckTimer: ReturnType<typeof setTimeout> | undefined
-  /** What is left of getting the graphics chip ready (compositor.ts). */
-  #warm: Generator<void> | undefined
-  #warmTimer: ReturnType<typeof setTimeout> | undefined
   #sourceUrls = new Map<string, string>()
   /** Of the open masks: whose they are and where from. */
   #matteUrls = new Map<string, [assetId: string, url: string]>()
@@ -334,18 +329,6 @@ class Engine implements PreviewEngine {
     this.#comp = new Compositor(this.#gl)
     this.#luts = new LutStore(this.#gl, (ref) => this.#opts.resolveLut?.(ref))
     this.#luts.onLoad = () => this.#invalidate()
-    this.#warm = this.#comp.warm()
-  }
-
-  /** The programs of the first dissolve or blur, once the picture is there: one at a time. */
-  #warmLater(): void {
-    if (!this.#warm || this.#warmTimer) return
-    this.#warmTimer = setTimeout(() => {
-      this.#warmTimer = undefined
-      if (this.#playing || this.#hidden || this.#lost || this.#destroyed) return
-      if (this.#warm?.next().done) this.#warm = undefined
-      this.#warmLater()
-    }, WARM_GAP_MS)
   }
 
   readonly #onLost = (e: Event): void => {
@@ -357,7 +340,6 @@ class Engine implements PreviewEngine {
     if (this.#playing) this.#buffer()
     this.#comp = undefined
     this.#luts = undefined
-    this.#warm = undefined
   }
 
   readonly #onRestored = (): void => {
@@ -966,7 +948,6 @@ class Engine implements PreviewEngine {
       const cost = performance.now() - t0
       this.#updateStats(cost, dt)
     }
-    if (this.#complete && !this.#playing) this.#warmLater()
     if (this.#soundDue && this.#complete) {
       this.#soundDue = false
       this.#audio?.prefetch(this.#time)
@@ -975,9 +956,6 @@ class Engine implements PreviewEngine {
       if (this.#waiting) {
         this.#holding = this.#complete && this.#holdForSound()
         if (this.#complete && !this.#holding) {
-          // Better a moment later than a stop in the middle.
-          while (this.#warm && !this.#warm.next().done);
-          this.#warm = undefined
           this.#waiting = false
           this.stats.waiting = false
           this.#starved = 0
@@ -1487,7 +1465,6 @@ class Engine implements PreviewEngine {
     cancelAnimationFrame(this.#raf)
     clearTimeout(this.#assTimer)
     clearTimeout(this.#recheckTimer)
-    clearTimeout(this.#warmTimer)
     this.#canvas.removeEventListener('webglcontextlost', this.#onLost)
     this.#canvas.removeEventListener('webglcontextrestored', this.#onRestored)
     this.#pool.closeAll()

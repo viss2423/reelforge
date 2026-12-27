@@ -475,45 +475,6 @@ export class Compositor {
     this.stats.draws++
   }
 
-  /**
-   * Draws a few pixels with every program and blend mode, away from the picture. A driver finishes
-   * a program at its first use, which can take longer than many frames: without this the first
-   * dissolve or blur of a reel stops it. One step a call, so that a page can breathe in between.
-   */
-  *warm(): Generator<void> {
-    const gl = this.gl
-    const t = createTarget(gl, 2, 2)
-    const px = new Uint8Array(4)
-    try {
-      const programs = [this.#layer, this.#layer, this.#trans, this.#copy, ...this.#blur.programs]
-      for (const [i, p] of programs.entries()) {
-        if (gl.isContextLost()) return
-        bindTarget(gl, t, 0, 0)
-        // A layer is drawn over the others, or mixed with a copy of them.
-        if (i === 0) gl.enable(gl.BLEND)
-        else gl.disable(gl.BLEND)
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-        gl.useProgram(p.program)
-        gl.bindVertexArray(this.#quad)
-        for (const unit of [0, 1, 2, 5, 6]) {
-          gl.activeTexture(gl.TEXTURE0 + unit)
-          gl.bindTexture(gl.TEXTURE_2D, this.#dummy2d)
-        }
-        gl.activeTexture(gl.TEXTURE3)
-        gl.bindTexture(gl.TEXTURE_3D, this.#dummy3d)
-        gl.activeTexture(gl.TEXTURE0)
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-        // Reading a pixel waits until it is really drawn.
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.fbo)
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
-        yield
-      }
-    } finally {
-      deleteTarget(gl, t)
-    }
-  }
-
   /** Copy 'acc' to the display canvas, scaling to its backing size. */
   present(): void {
     const gl = this.gl

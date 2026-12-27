@@ -22,7 +22,6 @@ const fake = vi.hoisted(() => ({
   prefetch: vi.fn<(t: number) => void>(),
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
-  warmed: vi.fn<() => void>(),
   lag: 0,
   sound: undefined as { urlOf(id: string): string | undefined } | undefined,
 }))
@@ -36,12 +35,6 @@ vi.mock('./gl/compositor.ts', async (orig) => ({
     transition() {}
     present = fake.present
     dispose() {}
-    *warm() {
-      for (let i = 0; i < 3; i++) {
-        fake.warmed()
-        yield
-      }
-    }
   },
 }))
 vi.mock('./gl/lut.ts', () => ({
@@ -361,29 +354,6 @@ it('news of another photo leaves the cut-outs that are shown open, a new cut-out
     expect(fake.closed).toHaveBeenCalledOnce()
   } finally {
     engine.destroy()
-  }
-})
-
-it('the graphics chip is ready for every effect before the reel moves', () => {
-  vi.useFakeTimers()
-  const { engine, frame } = harness()
-  try {
-    engine.setProject(project([mainTrack([video()])]), { a1: asset() })
-    frame()
-    // One after the other while the reel stands ...
-    vi.advanceTimersByTime(40)
-    expect(fake.warmed).toHaveBeenCalledOnce()
-    expect(fake.play).not.toHaveBeenCalled()
-    fake.play.mockImplementationOnce(() => expect(fake.warmed).toHaveBeenCalledTimes(3))
-    // ... and the rest of them when Play comes earlier.
-    engine.play()
-    frame()
-    expect(fake.play).toHaveBeenCalledOnce()
-    vi.advanceTimersByTime(1000)
-    expect(fake.warmed).toHaveBeenCalledTimes(3)
-  } finally {
-    engine.destroy()
-    vi.useRealTimers()
   }
 })
 

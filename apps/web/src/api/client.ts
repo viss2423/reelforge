@@ -648,9 +648,14 @@ export class ApiClient {
     retryBaseMs?: number,
   ): Promise<Job> {
     const requestId = crypto.randomUUID()
+    return this.patiently(() => this.exportProject(projectId, settings, requestId), retryBaseMs)
+  }
+
+  /** Asks again when nobody answers: a new version of the app takes over in less than a second. */
+  async patiently<T>(ask: () => Promise<T>, retryBaseMs?: number): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.exportProject(projectId, settings, requestId)
+        return await ask()
       } catch (err) {
         if (!(err instanceof ApiError) || !err.retryable || attempt >= EXPORT_RETRIES) throw err
         await sleep(backoffDelay(attempt, { base: retryBaseMs ?? 500, max: 8_000 }))

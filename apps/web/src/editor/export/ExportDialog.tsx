@@ -1,7 +1,7 @@
 import type { ExportSettings, Job } from '@reelforge/core'
 import { CircleAlert, Clapperboard, Cpu, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api } from '@/api/index.ts'
+import { api, ApiError } from '@/api/index.ts'
 import { isRunningExport, useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
@@ -153,7 +153,11 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
       const shown = await start.mutateAsync({ projectId, settings: { ...settings, music } })
       setJobId(shown.id)
     } catch (err) {
-      toast.error('Could not start the export', err instanceof Error ? err.message : undefined)
+      const away = err instanceof ApiError && err.status === 0
+      toast.error(
+        'Could not start the export',
+        away ? "Can't reach your computer" : err instanceof Error ? err.message : undefined,
+      )
     } finally {
       setPreparing(false)
     }
