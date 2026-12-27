@@ -225,10 +225,14 @@ test('a reel opened while the computer is away shows its picture when it is back
   await page.goto('/')
   const card = page.getByTestId('project-card').filter({ has: page.locator(`a[href="/p/${id}"]`) })
   await expect(card).toBeVisible()
+  // (Also what the browser itself kept of the photos.)
+  const files = /\/api\/assets\/[^/]+\/(original|photo\?)/
+  await page.route(files, (route) => route.abort())
   await context.setOffline(true)
   await card.getByRole('link').click()
   const lost = page.getByText('Picture unavailable')
   await expect(lost).toBeVisible({ timeout: 30_000 })
+  await page.unroute(files)
   await context.setOffline(false)
   // Without a tap on Play.
   await expect(lost).toBeHidden({ timeout: 30_000 })
