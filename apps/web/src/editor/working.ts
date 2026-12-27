@@ -8,8 +8,9 @@ import { api } from '@/api/index.ts'
 import { onConnection, outOfReach } from '@/state/connection.ts'
 import { editorStore, type Working } from '@/state/editorStore.ts'
 import { lostClips } from '@/state/imports.ts'
+import { secondsLeft } from '@/lib/format.ts'
 import { isBehind, noteReel, reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
-import { uploadsStore } from '@/state/uploads.ts'
+import { secondsToSend, uploadsStore } from '@/state/uploads.ts'
 import { cancelChat, chatStore } from './chat/chat.ts'
 import { pendingAutoEdit } from './panels/ai/autoedit/session.ts'
 import { mainMediaClips } from './panels/model/draft.ts'
@@ -67,12 +68,16 @@ const sending = (projectId: string): Working | null => {
   sentAll = undefined
   const size = all.reduce((n, t) => n + t.size, 0)
   const sent = all.reduce((n, t) => n + Math.min(t.loaded, t.size), 0)
+  const left = secondsToSend(size - sent)
+  const detail = outOfReach()
+    ? `${all.length - open.length} of ${all.length} sent`
+    : left && secondsLeft(left)
   return {
     message: outOfReach()
       ? 'No connection'
       : `Sending ${all.length - open.length + 1} of ${all.length}`,
-    ...(outOfReach() ? { detail: `${all.length - open.length} of ${all.length} sent` } : {}),
-    note: 'Keep the app open',
+    ...(detail ? { detail } : {}),
+    note: 'Keep the app open until they are sent',
     progress: whole(size ? sent / size : 0),
   }
 }
