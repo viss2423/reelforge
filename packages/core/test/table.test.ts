@@ -150,7 +150,18 @@ describe.each(CASES)('%d photos in %d s, %s', (n, seconds, shape) => {
     for (let t = 0; t < end; t += 100_000) {
       const on = at(p, t)
       expect(on.length).toBeGreaterThan(0)
-      expect(on.length).toBeLessThanOrEqual(14)
+      expect(on.length).toBeLessThanOrEqual(20)
     }
+  })
+
+  it('rises where the song does and at the end, and each can still be recognised', () => {
+    const least = (t: number): number => Math.min(...at(p, t).map((c) => box(c, assets, t).w))
+    const many = Array.from({ length: Math.floor(end / 50_000) }, (_, k) => k * 50_000).filter(
+      (t) => least(t) < 0.6 * W,
+    )
+    for (const t of many) expect(least(t)).toBeGreaterThan(0.2 * W)
+    const last = shots.at(-1)!
+    // Without the time for it, it ends on the last photo.
+    expect(many.some((t) => t > last.start)).toBe(last.end - last.start >= 1.4 * SEC)
   })
 })

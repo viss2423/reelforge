@@ -25,15 +25,20 @@ import { filling, FULL, type Shot, type Stage } from './signatures.ts'
 
 /** How much of the width of the one it lies on a print takes. */
 const PRINT = 0.44
+/** Smaller where it would lie on a face. */
+const SIZES = [1, 0.84, 0.7]
 /** The way from one to the next; shorter ones are never at rest. */
 const WAY: Us = 560_000
 const QUICK: Us = 420_000
+/** Among longer ones it goes straight through those that are this much shorter than most. */
+const DIVE = 0.68
 /** A print that is in the way of the last look goes off in this time. */
 const OFF: Us = 340_000
 const REST: Camera = { x: 0, y: 0, k: 1 }
 
 export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
   const { shots } = st
+  const { assets } = st.run
   const n = shots.length
   const rng = seededRng(seed + 1)
   /** It can have all of the canvas and still show whoever it is of. */
@@ -46,6 +51,8 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
   const out = (i: number): boolean => held === undefined || i <= held
   const alone = (i: number): boolean => (i === held || i === n - 1) && fits(shots[i]!)
 
+  const mean = last.e.end / n
+
   let to = rng.next() < 0.5 ? 1 : -1
   const spots = new Map<string, Lying>()
   /** Where print `c` lies on `p`, off whoever is in that, in turns left and right. */
@@ -57,31 +64,44 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     const [child, on] = [shots[c]!, shots[p]!]
     const wide = widthOf(on)
     const high = wide * shapeOf(on)
-    const w = Math.min(
-      wide * PRINT * (child.w > child.h ? 1.16 : 1),
-      (0.62 * high) / shapeOf(child),
-      // So small that the one below is all there is round it: a wide one has to be very near.
-      (widthOf(child) * high) / (H * 1.02),
-    )
-    const h = w * shapeOf(child)
-    const near = widthOf(child) / w
-    // As far out as it can lie with the canvas still full when the camera is on it.
-    const far = {
-      x: Math.max(0, Math.min((wide - w) / 2, wide / 2 - W / 2 / near)),
-      y: Math.max(0, Math.min((high - h) / 2, high / 2 - H / 2 / near)),
-    }
     const b = on.subject ?? { x: 0.3, y: 0.28, w: 0.4, h: 0.44 }
-    const box = { x: (b.x - 0.5) * wide, y: (b.y - 0.5) * high, w: b.w * wide, h: b.h * high }
-    const hides = (x: number, y: number): number => {
+    const f = assets[on.clip.assetId]?.subject
+    /** Who it is of, and of that where one looks: the face, else the upper half. */
+    const body = { x: (b.x - 0.5) * wide, y: (b.y - 0.5) * high, w: b.w * wide, h: b.h * high }
+    const half = 0.24 * Math.min(body.w, body.h)
+    const [cx, cy] = f
+      ? [(f.fx - 0.5) * wide, (f.fy - 0.5) * high]
+      : [body.x + body.w / 2, body.y + body.h * 0.3]
+    const face = { x: cx - half, y: cy - half, w: 2 * half, h: 2 * half }
+    const hides = (at: Lying, h: number, box: typeof body): number => {
       const over = (a: number, l: number, q: number, m: number): number =>
         Math.max(0, Math.min(a + l / 2, q + m) - Math.max(a - l / 2, q))
-      return (over(x, w, box.x, box.w) * over(y, h, box.y, box.h)) / (box.w * box.h)
+      return (over(at.x, at.w, box.x, box.w) * over(at.y, h, box.y, box.h)) / (box.w * box.h)
     }
-    const all = [-1, 1].flatMap((sx) =>
-      [1, 0.4, -0.4, -1].map((sy) => ({ x: sx * far.x, y: sy * far.y, own: sx === to ? 0 : 0.12 })),
-    )
-    const spot = all.toSorted((q, r) => hides(q.x, q.y) + q.own - hides(r.x, r.y) - r.own)[0]!
-    const lying = { x: spot.x, y: spot.y, w }
+    const all = SIZES.flatMap((size, z) => {
+      const w = Math.min(
+        wide * PRINT * size * (child.w > child.h ? 1.16 : 1),
+        (0.62 * size * high) / shapeOf(child),
+        // So small that the one below is all there is round it: a wide one has to be very near.
+        (widthOf(child) * high) / (H * 1.02),
+      )
+      const h = w * shapeOf(child)
+      const near = widthOf(child) / w
+      // As far out as it can lie with the canvas still full when the camera is on it.
+      const far = {
+        x: Math.max(0, Math.min((wide - w) / 2, wide / 2 - W / 2 / near)),
+        y: Math.max(0, Math.min((high - h) / 2, high / 2 - H / 2 / near)),
+      }
+      return [-1, 1].flatMap((sx) =>
+        [1, 0.7, 0.4, -0.4, -0.7, -1].map((sy) => {
+          const at = { x: sx * far.x, y: sy * far.y, w }
+          const cost =
+            6 * hides(at, h, face) + hides(at, h, body) + (sx === to ? 0 : 0.12) + 0.15 * z
+          return { at, cost }
+        }),
+      )
+    })
+    const lying = all.toSorted((q, r) => q.cost - r.cost)[0]!.at
     spots.set(id, lying)
     return lying
   }
@@ -116,7 +136,8 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     const { start, end } = s.e
     if (s.fixed || s.e.overlap || !st.free(start, end)) continue
     const long = end - start
-    const quick = long < QUICK && i > 0 && i < n - 1 && i !== held
+    const quick =
+      long < Math.max(QUICK, Math.min(700_000, DIVE * mean)) && i > 0 && i < n - 1 && i !== held
     const [there, then] = stay(i)
 
     /* The camera, in the measure of this photo. */
@@ -166,6 +187,8 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
         const [a, b, before] = [j - dir, j, at]
         at = (x) => before(from(a, b, x))
         rank += aLiesOn(b, a) ? 1 : -1
+        // Those before the held one and those after it both lie on it: never there together.
+        if (held !== undefined && (j - held) * (i - held) < 0) break
         // A phone plays few videos at once: this one, or the one it comes from.
         if (shots[j]!.moving && !(j === i - 1 && !s.moving)) continue
         seen.push({ j, at: at(whole(j)), rank })
