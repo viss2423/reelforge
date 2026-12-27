@@ -44,6 +44,7 @@ import {
   type RankQuery,
 } from './rank.ts'
 import { holds, line, type Shelf, FIRST_SONGS, SHELVES, wants } from './shelves.ts'
+import { rude, unasked } from './unasked.ts'
 import { freshness } from './sources/catalogue.ts'
 import { ArchiveSource } from './sources/archive.ts'
 import { AudiusSource } from './sources/audius.ts'
@@ -396,9 +397,11 @@ export class MusicService {
       heard: r.styles.length ? r.avoid : undefined,
       unlike: r.styles.length && r.avoid[0] ? await this.library.get(r.avoid[0]) : undefined,
     }
-    const allowed = <T extends { id: string }>(ts: T[]) =>
+    const allowed = <T extends SourceTrack>(ts: T[]) =>
       // One that may bring a claim is for the person to take, who is told so in the list.
-      ts.filter((t) => !r.exclude.includes(t.id) && !mayClaim(t.id))
+      ts.filter(
+        (t) => !r.exclude.includes(t.id) && !mayClaim(t.id) && (r.vibe ? !rude(t) : unasked(t)),
+      )
     const fresh = <T extends { id: string }>(ts: T[]) => ts.filter((t) => !r.avoid.includes(t.id))
     if (r.fast) {
       // With no mood asked for, any song on the host will do: the ranking picks.
@@ -622,7 +625,10 @@ export class MusicService {
       )
     }
     const free = (ts: LibraryTrack[]) =>
-      ts.filter((t) => !r.exclude.includes(t.id) && !mayClaim(t.id))
+      ts.filter(
+        // Somebody who asks for a Spanish song gets one.
+        (t) => !r.exclude.includes(t.id) && !mayClaim(t.id) && !rude(t),
+      )
     const found = await look(words)
     let wanted = words
     let songs = free(found)
