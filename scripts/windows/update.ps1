@@ -13,7 +13,9 @@
       HTTPS port is killed (the launcher restarts it) or the "ReelForge" task is started.
    1. Poll: latest commit of <Branch> through the public GitHub API (no token needed).
       Stops when it is the deployed commit or listed in releases\bad.txt.
-   2. CI gate: every check run of that commit completed with success/skipped/neutral.
+   2. CI gate: every check run of that commit completed with success/skipped/neutral. If they
+      still run or one failed, the newest commit of <Branch> that did pass is taken, when it is
+      newer than the deployed one: merges in quick succession must not hold each other up.
    3. Build out of place: releases\repo.git (bare cache) -> worktree releases\<sha>,
       pnpm install --frozen-lockfile, web build; the previous release's hashed assets are
       copied in so open tabs can still lazy-load their chunks.
@@ -51,6 +53,8 @@
 param(
   [string]$DataDir = $(if ($env:REELFORGE_DATA) { $env:REELFORGE_DATA } else { Join-Path $env:USERPROFILE '.reelforge' }),
   [string]$Repo = 'viss2423/reelforge',
+  # (Another address only in tests.)
+  [string]$GitHubApi = 'https://api.github.com',
   [string]$Branch = 'main',
   [ValidateRange(1, 65535)][int]$HttpsPort = 8443,
   [ValidateRange(1, 65535)][int]$SmokeHttpsPort = 38443,
@@ -286,11 +290,11 @@ function Test-Bad([string]$Commit) {
   return (Test-Path $BadFile) -and ((Get-Content $BadFile) -contains $Commit)
 }
 
-# --- GitHub (public API, unauthenticated: 60 requests/hour, a 5-minute poll uses <= 24) ----
+# --- GitHub (public API, unauthenticated: 60 requests/hour, a 5-minute poll uses <= 36) ----
 function Invoke-GitHub([string]$Path) {
   $headers = @{ 'User-Agent' = 'reelforge-updater'; Accept = 'application/vnd.github+json' }
   if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
-  return Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo$Path" -Headers $headers -TimeoutSec 20
+  return Invoke-RestMethod -Uri "$GitHubApi/repos/$Repo$Path" -Headers $headers -TimeoutSec 20
 }
 
 function Get-CiStatus([string]$Commit) {
@@ -300,6 +304,25 @@ function Get-CiStatus([string]$Commit) {
   $bad = @($runs | Where-Object { @('success', 'skipped', 'neutral') -notcontains $_.conclusion })
   if ($bad.Count -gt 0) { return 'failed' }
   return 'success'
+}
+
+# The newest commit of the branch that passed, or '' when it is the deployed one, was rolled back,
+# or does not lie between the deployed one and the head: this must never go back.
+function Get-LastGreen([string]$Head, [string]$Current) {
+  if ($Current -notmatch '^[0-9a-f]{12}$') { return '' }
+  # (`push` only: a pull request from a branch of the same name in a fork is none of ours.)
+  $runs = @((Invoke-GitHub "/actions/workflows/ci.yml/runs?branch=$Branch&event=push&status=success&per_page=1").workflow_runs)
+  if ($runs.Count -eq 0) { return '' }
+  $green = ([string]$runs[0].head_sha).ToLower()
+  if ($green -notmatch '^[0-9a-f]{40}$' -or $green -eq $Head) { return '' }
+  $name = $green.Substring(0, 12)
+  if ($name -eq $Current -or (Test-Bad $name)) { return '' }
+  $bare = Get-Repository
+  foreach ($pair in @(@($Current, $green), @($green, $Head))) {
+    & { $ErrorActionPreference = 'Continue'; & git -C $bare merge-base --is-ancestor $pair[0] $pair[1] 2>&1 | Out-Null }
+    if ($LASTEXITCODE -ne 0) { return '' }
+  }
+  return $green
 }
 
 # --- Watchdog -------------------------------------------------------------------------------
@@ -339,15 +362,21 @@ $StartSeconds = 300
 $PrepareSeconds = 1800
 
 # --- Build + smoke test ---------------------------------------------------------------------
-function Get-Release([string]$Commit) {
-  $short = $Commit.Substring(0, 12)
-  $dir = Join-Path $Releases $short
+# The bare copy of the repository, with the newest commits of the branch.
+function Get-Repository {
   $bare = Join-Path $Releases 'repo.git'
-  Set-DiskPriority
   if (-not (Test-Path $bare)) {
     Invoke-Checked git @('clone', '--bare', '--filter=blob:none', "https://github.com/$Repo.git", $bare) $Releases
   }
   Invoke-Checked git @('fetch', '--force', 'origin', "+refs/heads/${Branch}:refs/heads/$Branch") $bare
+  return $bare
+}
+
+function Get-Release([string]$Commit) {
+  $short = $Commit.Substring(0, 12)
+  $dir = Join-Path $Releases $short
+  Set-DiskPriority
+  $bare = Get-Repository
   if (-not (Test-Path (Join-Path $dir 'package.json'))) {
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     Invoke-Checked git @('worktree', 'prune') $bare
@@ -469,7 +498,16 @@ try {
   }
   if (-not $SkipCi) {
     $ci = Get-CiStatus $Sha
+    # Merges in quick succession: what passed before this one does not wait for it.
+    $green = ''
     if ($ci -ne 'success') {
+      try { $green = Get-LastGreen $Sha $current } catch { Write-Log 'last-green-unknown' @{ error = "$_" } }
+    }
+    if ($green) {
+      Write-Log 'last-green' @{ head = $short; ci = $ci; sha = $green.Substring(0, 12) }
+      $Sha = $green
+      $short = $Sha.Substring(0, 12)
+    } elseif ($ci -ne 'success') {
       Save-State @{ result = $(if ($ci -eq 'failed') { 'failed' } else { 'waiting-ci' }); availableSha = $short; currentSha = $current
         message = $(if ($ci -eq 'failed') { "CI failed for $short; waiting for a fixed commit" } else { "CI is still running for $short" }) }
       exit 0
