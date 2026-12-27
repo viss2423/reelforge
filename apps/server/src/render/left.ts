@@ -7,6 +7,8 @@ import { Countdown, fit, median } from '../reels/eta.ts'
 
 /** Until this computer has made some, in milliseconds: at once, and per second of 1080p at 30. */
 const FIRST = [10_000, 1_500] as const
+/** The same for many layers. */
+const FIRST_LAYERED = [20_000, 3_500] as const
 /** The latest say how much longer one takes; how fast it is now, only the very last ones. */
 const KEEP = 10
 const NOW = 3
@@ -38,7 +40,7 @@ export const exportTime = (jobs: readonly Job[], size: ExportSize): number => {
       return [{ size: sizeOf(r as ExportSize), ms }]
     })
     .slice(0, KEEP)
-  const [base, each] = fit(done, FIRST)
+  const [base, each] = fit(done, size.layered ? FIRST_LAYERED : FIRST)
   const usual = (s: number): number => base + each * s
   // A new version can be a third faster from one save to the next.
   const pace = done.length
@@ -74,9 +76,12 @@ export const exportLeft = (expected: number, now: () => number = Date.now): Tell
   const report = (done = 0, rest?: number): number => {
     part = Math.max(part, done)
     encoding ||= rest !== undefined && done > 0
-    const usual = expected - (now() - from)
-    // Slow at first: the encoder's speed says little before it has got somewhere.
-    const sure = usual <= 0 ? 1 : Math.min(1, (done * 2) ** 2)
+    const past = now() - from
+    // Slow at first: the encoder's speed says little before it has got somewhere. Also when the
+    // usual time is up by then: the first pictures would make minutes of a few seconds.
+    const sure = Math.min(1, (done * 2) ** 2)
+    const usual =
+      past < expected || rest === undefined ? expected - past : Math.min(rest, past * (1 - done))
     const left = rest === undefined ? usual : rest * sure + usual * (1 - sure) + END_MS
     return tell(left).eta * 1_000_000
   }

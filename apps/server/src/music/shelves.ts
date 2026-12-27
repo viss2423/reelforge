@@ -50,6 +50,8 @@ const BAND = [
   'rock', 'rap', 'hiphop', 'trap', 'pop', 'reggae', 'lofi', 'chiptune', '8bit', 'synthpop',
 ] // prettier-ignore
 
+const HEAVY = ['metal', 'heavymetal', 'deathmetal', 'blackmetal', 'djent', 'hardcore', 'punk']
+
 export const SHELVES: readonly Shelf[] = [
   // What people say a reel should feel like.
   // What goes with the pictures of a reel (`songWish` in core): today's sound, one shelf each.
@@ -61,8 +63,8 @@ export const SHELVES: readonly Shelf[] = [
   { id: 'festive', songs: 16, first: 14, words: ['dhol', 'punjabi', 'bhangra', 'bollywood', 'indianfusion', 'sitar', 'rabindra'], before: ['dhol', 'punjabi', 'bhangra', 'bollywood', 'indianfusion', 'sitar'], not: ['raga', 'lofi', 'experimental', 'guzheng', 'aggressive', 'dark'], perArtist: 9 }, // prettier-ignore
   { id: 'happy', songs: 20, words: ['upbeat', 'happy', 'positive', 'fun'], not: ['sad', 'dark'], bpm: [85, 180], energy: [0.45, 1], beat: 0.4 }, // prettier-ignore
   { id: 'party', songs: 20, words: ['dance', 'house', 'club', 'disco', 'edm', 'party', 'techhouse'], bpm: [98, 150], energy: [0.55, 1], beat: 0.6 }, // prettier-ignore
-  { id: 'energetic', songs: 20, words: ['energetic', 'energy', 'workout', 'powerful'], not: CALM, bpm: [95, 185], energy: [0.6, 1], beat: 0.45 }, // prettier-ignore
-  { id: 'fast', songs: 14, words: ['dnb', 'jungle', 'techno', 'trance', 'dubstep', 'breakbeat', 'punk', 'electro'], bpm: [128, 200], beat: 0.4 }, // prettier-ignore
+  { id: 'energetic', songs: 20, words: ['energetic', 'energy', 'workout', 'powerful'], not: [...CALM, ...HEAVY], bpm: [95, 185], energy: [0.6, 1], beat: 0.45 }, // prettier-ignore
+  { id: 'fast', songs: 14, words: ['dnb', 'jungle', 'techno', 'trance', 'dubstep', 'breakbeat', 'electro'], not: HEAVY, bpm: [128, 200], beat: 0.4 }, // prettier-ignore
   { id: 'slow', songs: 14, words: ['downtempo', 'triphop', 'soul', 'rnb', 'dub', 'blues', 'ballad'], bpm: [50, 98] }, // prettier-ignore
   { id: 'chill', songs: 18, words: ['chill', 'relaxing', 'calm', 'lounge', 'chillwave'], not: [...CLUB, 'energetic'] }, // prettier-ignore
   { id: 'sad', songs: 18, words: ['sad', 'emotional', 'melancholic', 'nostalgic'], not: [...CLUB, 'chiptune', 'upbeat', 'energetic'], energy: [0, 0.9] }, // prettier-ignore
@@ -84,7 +86,13 @@ export const SHELVES: readonly Shelf[] = [
   { id: 'pop', songs: 16, words: ['pop', 'indiepop', 'electropop', 'dreampop'], not: ['experimental'], beat: 0.35 }, // prettier-ignore
   { id: 'funk', songs: 12, words: ['funk', 'disco', 'soul', 'nudisco'], beat: 0.4 },
   { id: 'jazz', songs: 12, words: ['jazz', 'nujazz', 'swing', 'bossanova'] },
-  { id: 'rock', songs: 14, words: ['rock', 'indierock', 'alternative', 'surf'], beat: 0.3 },
+  {
+    id: 'rock',
+    songs: 14,
+    words: ['rock', 'indierock', 'alternative', 'surf'],
+    not: HEAVY,
+    beat: 0.3,
+  },
   {
     id: 'acoustic',
     songs: 16,
@@ -96,6 +104,18 @@ export const SHELVES: readonly Shelf[] = [
   { id: 'piano', songs: 12, words: ['piano', 'contemporaryclassical'], not: [...CLUB, 'indian'] },
   { id: 'games', songs: 8, words: ['chiptune', '8bit'] },
 ]
+
+const ODD = [...HEAVY, 'chiptune', '8bit', 'experimental', 'noise', 'comedy', 'hardtechno', 'raga', 'carnatic', 'dark'] // prettier-ignore
+/** One song of each comes in every day, the newest there is, whatever the shelves still lack. */
+export const DAILY: readonly Shelf[] = [
+  { id: 'pop', words: ['pop', 'indiepop', 'electropop', 'synthpop', 'funk', 'disco', 'nudisco', 'jerseyclub'], not: [...ODD, 'sad', 'techno', 'dnb'] }, // prettier-ignore
+  { id: 'soft', words: ['acoustic', 'folk', 'indiefolk', 'singersongwriter', 'rnb', 'soul', 'romantic', 'piano'], not: [...ODD, 'epic'] }, // prettier-ignore
+  { id: 'lofi', words: ['lofi', 'chillhop', 'jazzhop', 'hiphopbeats', 'chillwave'], not: ODD },
+  { id: 'dance', words: ['house', 'deephouse', 'techhouse', 'dance', 'edm', 'tropicalhouse', 'afrobeat', 'amapiano', 'synthwave', 'phonk', 'trap', 'hiphop'], not: [...ODD, 'lofi'] }, // prettier-ignore
+  { id: 'indian', words: ['bollywood', 'punjabi', 'bhangra', 'dhol', 'sitar', 'hindi', 'tamil', 'indianfusion', 'rabindra', 'indian'], not: ODD }, // prettier-ignore
+].map((s) => ({ ...s, songs: 1, since: s.id === 'indian' ? 2017 : 2021 }))
+/** Of one artist in seven days: a style with one busy artist rather stays without a song. */
+export const DAILY_PER_ARTIST = 2
 
 /** Nothing for a shelf that is used all year. */
 const SEASONAL = ['christmas', 'xmas', 'carol', 'halloween']
@@ -140,19 +160,39 @@ const lot = (id: string): number => {
   return ((h >>> 0) % 1000) / 1000
 }
 
+/** Another song of somebody the host has much of counts as this many days older for each. */
+const VARIETY = 60
+const DAY = 86_400_000
+/** The songs of a style by age, those of artists the host has little of first. */
+export const newest = (
+  shelf: Shelf,
+  songs: readonly SourceTrack[],
+  now: number,
+  by: ReadonlyMap<string, number>,
+): SourceTrack[] => {
+  const age = (t: SourceTrack): number =>
+    Math.max(0, (now - Date.parse(t.releasedAt!)) / DAY) + VARIETY * (by.get(t.artist) ?? 0)
+  return songs.filter((t) => wants(shelf, t)).toSorted((a, b) => age(a) - age(b))
+}
+
+/** "Song (slow version)" and "Song" by one artist are the same song to a listener. */
+export const songOf = (t: Pick<LibraryTrack, 'title' | 'artist'>): string =>
+  `${t.artist}|${t.title.replace(/\s*[([].*$/, '') || t.title}`.toLowerCase()
+
 /** The order in which songs are fetched for a shelf: new ones, modern ones, played ones, by lot. */
 export const line = (shelf: Shelf, songs: readonly SourceTrack[], now: number): SourceTrack[] =>
   songs
     .filter((t) => wants(shelf, t))
     .map((t) => {
       const style = t.genres.some((g) => shelf.words.includes(g)) ? 0.2 : 0
-      const modern = Number(t.releasedAt?.slice(0, 4) ?? 0) >= MODERN ? 0.3 : 0
+      const years = Number(t.releasedAt?.slice(0, 4) ?? 0) - MODERN + 1
+      const modern = years > 0 ? 0.3 + 0.05 * Math.min(10, years) : 0
       return {
         t,
         s:
           0.6 * freshness(t.releasedAt, now) +
           modern +
-          (shelf.before && has(t, shelf.before) ? 1 : 0) +
+          (shelf.before && has(t, shelf.before) ? 2 : 0) +
           0.3 * (t.popularity ?? 0.3) +
           style +
           0.4 * lot(t.id),

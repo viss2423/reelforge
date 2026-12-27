@@ -98,15 +98,15 @@ export function AutoEditSheet({
   const footage = clips.some((c) =>
     c instanceof File ? c.type.startsWith('video/') : c.kind === 'video',
   )
-  // A file picker cannot tell whether video contains speech. Avoid racing
-  // the first visual scan with a multi-GB model load. Speech jobs load on
-  // demand once the host has probed the clip.
+  // A new video is looked through and cut out first, on the graphics chip, and the model has to
+  // leave memory for that: loaded now, it would be thrown away unused. It is loaded once asked.
   const needsModel =
     by === 'ai' &&
-    asksLanguageModel({ vibe, footage, photos: footage ? 0 : clips.length, topic, trendHook })
+    !footage &&
+    asksLanguageModel({ vibe, footage, photos: clips.length, topic, trendHook })
   useEffect(() => {
-    if (open && needsModel) void api.warmAi(footage)
-  }, [open, needsModel, footage])
+    if (open && needsModel) void api.warmAi()
+  }, [open, needsModel])
 
   const addClips = (files: Array<File | Asset>) => {
     setClips((c) => [...c, ...files])
