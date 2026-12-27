@@ -16,7 +16,7 @@ import { clone } from '../ops/errors.ts'
 import { normalizeMainTrack } from '../ops/main.ts'
 import { isMediaClip, mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
 import { hashSeed, seededRng, type Rng } from '../ops/seed.ts'
-import { scaleClipContent, subClip } from '../ops/slice.ts'
+import { scaleClipContent } from '../ops/slice.ts'
 import {
   capHeight,
   chooseTextY,
@@ -45,7 +45,6 @@ import {
 import type { Asset, MediaClip, Origin, Project, TextClip, TransitionType, Us } from '../schema.ts'
 
 const SEC = 1_000_000
-const QUIET = 'Quiet background'
 
 /* ------------------------------------------------------------------ what is known */
 
