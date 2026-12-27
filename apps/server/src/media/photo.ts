@@ -214,8 +214,18 @@ export const frameFile = (paths: DataPaths, id: string, what: 'look' | 'paper'):
 export const paperWidth = (w: number, h: number): number =>
   Math.max(2, Math.round((w * Math.min(1, PAPER_SIDE / Math.max(w, h))) / 2) * 2)
 
-/** Photos in one start. */
+/** Photos in one start: four of 12 megapixels take 0.7 GB, and larger ones no more than that. */
 export const PER_START = 4
+const PIXELS_PER_START = 52_000_000
+/** As many of them, in their order, as go together. Pure (unit-tested). */
+export const together = <T extends Pick<Asset, 'width' | 'height'>>(photos: readonly T[]): T[] => {
+  let sum = 0
+  const fit = photos.slice(0, PER_START).findIndex((a, i) => {
+    sum += (a.width ?? 0) * (a.height ?? 0)
+    return i > 0 && sum > PIXELS_PER_START
+  })
+  return photos.slice(0, fit < 0 ? PER_START : fit)
+}
 /** Made together with one before them, until they are asked for. */
 const ahead = new Map<string, Promise<ThumbsIndex | undefined>>()
 
@@ -273,18 +283,18 @@ export const photoCopies = async (
     return before
   }
   // Taken before anything is waited for: two of them never make the same photo.
-  const all = [asset, ...next().filter((a) => !ahead.has(a.id))].slice(0, PER_START)
-  const together = Promise.all(all.map((a) => everything(d, a).catch(() => undefined))).then(
+  const all = together([asset, ...next().filter((a) => !ahead.has(a.id))])
+  const work = Promise.all(all.map((a) => everything(d, a).catch(() => undefined))).then(
     async (found) => {
       const orders = found.flatMap((x) => x ?? [])
       if (!orders.length) return new Map<string, ThumbsIndex>()
-      const work = make(
+      const start = make(
         d,
         orders.map((x) => x.order),
       )
       // One that cannot be read takes none of the others along.
       const each = orders.map(async (x) => {
-        const alone = orders.length > 1 ? work.catch(() => make(d, [x.order])) : work
+        const alone = orders.length > 1 ? start.catch(() => make(d, [x.order])) : start
         making.set(x.id, alone)
         try {
           await alone
@@ -301,9 +311,9 @@ export const photoCopies = async (
   for (const a of all.slice(1))
     ahead.set(
       a.id,
-      together.then((m) => m.get(a.id)),
+      work.then((m) => m.get(a.id)),
     )
-  return (await together).get(asset.id)
+  return (await work).get(asset.id)
 }
 
 /**
