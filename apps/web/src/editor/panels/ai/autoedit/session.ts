@@ -51,9 +51,9 @@ import {
   isEdited,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
-import { activeConcept, nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
+import { nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
 import { httpMusic, httpTrends } from './httpPorts.ts'
-import { rememberIdea, type MusicTrack } from './ports.ts'
+import { type MusicTrack } from './ports.ts'
 import type { FlowContext } from '../flows.ts'
 import { importFirst, layOutReel, type ProReelOptions, type ReelSong } from './song.ts'
 
@@ -69,13 +69,6 @@ export interface AutoEditSession {
 export const autoEditSessions = createStore<{ session: AutoEditSession | null }>()(() => ({
   session: null,
 }))
-
-// Whatever way an edit came to its idea, the next reel should get another one.
-autoEditSessions.subscribe(({ session }, before) => {
-  const choices = session?.result.creativeChoices
-  const idea = choices && activeConcept(choices)
-  if (idea && session !== before.session) rememberIdea(session.projectId, idea.id)
-})
 
 export const useAutoEditSession = (projectId: string | undefined): AutoEditSession | null =>
   useStore(autoEditSessions, (s) => (s.session?.projectId === projectId ? s.session : null))
@@ -102,7 +95,7 @@ export const switchVariant = (index: number, store: EditorStoreApi = editorStore
     return false
   }
   store.getState().undo()
-  applyAutoEdit(store, s.result, variant)
+  applyAutoEdit(store, s.result, variant, project.ideas)
   autoEditSessions.setState({ session: { ...s, active: index } })
   return true
 }
@@ -153,7 +146,7 @@ export function remixAutoEdit(
   const result = { ...s.result, creativeChoices: choices, variants }
   store.getState().undo()
   try {
-    applyAutoEdit(store, result, variant)
+    applyAutoEdit(store, result, variant, project.ideas)
   } catch {
     store.getState().redo()
     toast.error('Could not remix', 'Your previous edit is still here.')
@@ -231,7 +224,7 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
       break
     }
   }
-  applyAutoEdit(store, s.result, next)
+  applyAutoEdit(store, s.result, next, project.ideas)
   const variants = s.result.variants.map((v, i) => (i === s.active ? next : v))
   autoEditSessions.setState({ session: { ...s, result: { ...s.result, variants } } })
   return true
@@ -322,10 +315,11 @@ export const swapSong = (
       variants,
     }
     delete result.trendingSound
+    const seen = store.getState().project?.ideas
     store.getState().undo()
     let stats
     try {
-      stats = applyAutoEdit(store, result, variants[s.active]!)
+      stats = applyAutoEdit(store, result, variants[s.active]!, seen)
     } catch (err) {
       store.getState().redo()
       throw err
@@ -369,6 +363,7 @@ export const autoEditDeps: AutoEditDeps = {
   sampleFilmstrips,
   cutOut: cutOutSubjects,
   papers: (ids, signal) => api.papers(ids, signal),
+  ideas: (signal) => api.reelIdeas(signal),
   music: httpMusic,
   trends: httpTrends,
   waitForAsset: waitForProbe,
@@ -390,7 +385,7 @@ const addWords = async (result: AutoEditResult, store: EditorStoreApi): Promise<
   const next: AutoEditResult = { ...result, variants: late.variants, copy: late.copy }
   const { playhead } = store.getState()
   store.getState().undo()
-  applyAutoEdit(store, next, next.variants[s.active] ?? next.variants[0]!)
+  applyAutoEdit(store, next, next.variants[s.active] ?? next.variants[0]!, project?.ideas)
   store.getState().setPlayhead(playhead)
   autoEditSessions.setState({ session: { ...s, result: next } })
 }

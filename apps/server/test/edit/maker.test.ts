@@ -889,3 +889,32 @@ it('tells of a reel that was interrupted too often', async () => {
   await host({ data: paths, listen: onDone })
   expect([state(p.id), said]).toEqual(['failed', ['failed']])
 })
+
+it('tells what the last reels look like, whoever edited them', async () => {
+  await host()
+  const save = (name: string, had: string[], at: string) => {
+    const p = newReel()
+    const now = h.store.getProject(p.id)!
+    h.store.saveProject({ ...now, name, ideas: { had, at } }, now.revision)
+    return p.id
+  }
+  const phone = save('Phone', ['collage', 'chapters'], '2026-01-02T00:00:00.000Z')
+  const made = save('Host', ['match'], '2026-01-01T00:00:00.000Z')
+  newReel()
+  const ask = async (): Promise<unknown> =>
+    (await h.app.inject({ method: 'GET', url: '/api/reels/ideas', headers: h.headers })).json()
+  expect(await ask()).toEqual([
+    { id: phone, idea: 'collage' },
+    { id: made, idea: 'match' },
+  ])
+  // The phone has it edited anew: that is what the reel is now.
+  const p = h.store.getProject(phone)!
+  h.store.saveProject(
+    { ...p, ideas: { had: ['closer', ...p.ideas!.had], at: '2026-01-03T00:00:00.000Z' } },
+    p.revision,
+  )
+  expect(await ask()).toEqual([
+    { id: phone, idea: 'closer' },
+    { id: made, idea: 'match' },
+  ])
+})

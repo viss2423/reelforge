@@ -137,7 +137,7 @@ const keep = async (
 }
 
 /** A piece that is there with its file. */
-const known = (d: PaperDeps, id: string): Asset | undefined => {
+export const known = (d: PaperDeps, id: string): Asset | undefined => {
   const a = d.store.getAsset(id)
   return a && existsSync(assetFile(d.paths, a, 'original')) ? a : undefined
 }
@@ -183,9 +183,9 @@ const once = (
 }
 
 /** What the pieces are laid on: made once on a computer, for all reels. */
-export const sheets = async (d: PaperDeps): Promise<Asset[]> => {
+export const sheets = async (d: PaperDeps, names = PAPER_SHEETS): Promise<Asset[]> => {
   const [width, height] = [1080, 1920]
-  const made = PAPER_SHEETS.map((name) =>
+  const made = names.map((name) =>
     once(name, d.signal, async () => {
       const [sheet, scrap] = [sheetId(name), scrapId(name)]
       const whole = async () => ({

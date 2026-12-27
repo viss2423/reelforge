@@ -585,6 +585,14 @@ export const Project = z.object({
       type: z.record(z.string(), LookType).optional(),
     })
     .optional(),
+  /**
+   * The ideas behind the automatic edits this reel has had (reel/concept.ts), newest first, and
+   * when it got that one. In the reel itself, so that whatever edits it, on whichever device,
+   * and whoever undoes it, the next edit knows (`ideasOf`).
+   */
+  ideas: z
+    .object({ had: z.array(z.string().max(40)).min(1).max(12), at: z.string().max(40) })
+    .optional(),
 })
 export type Project = z.infer<typeof Project>
 

@@ -903,6 +903,6 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     const project = makeProject([
       { kind: 'main', clips: mainClips([{ duration: 1_000_000, assetId: 'nope' }]) },
     ])
-    await expect(exportProject(project)).rejects.toThrow(/asset nope/)
+    await expect(exportProject(project)).rejects.toThrow(/Some files of this reel are missing/)
   })
 })
