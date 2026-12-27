@@ -344,6 +344,82 @@ describe('A photo that was added twice', () => {
   })
 })
 
+describe('Prints on a pile', () => {
+  const lime = [{ hex: '#8cc220', share: 1 }]
+  /** Where a part of a photo is on the canvas when its print lies there. */
+  const boxOf = (c: MediaClip, a: Asset, part = { x: 0, y: 0, w: 1, h: 1 }) => {
+    const { left, right, top, bottom } = c.crop
+    const [w, h] = [a.width! * (1 - left - right), a.height! * (1 - top - bottom)]
+    const at = (v: MediaClip['transform']['x']): number => evaluate(v, c.duration)
+    const k = Math.min(1080 / w, 1920 / h) * at(c.transform.scale)
+    const x = at(c.transform.x) - (w * k) / 2 - left * a.width! * k
+    const y = at(c.transform.y) - (h * k) / 2 - top * a.height! * k
+    const all = {
+      x0: x + part.x * a.width! * k,
+      x1: x + (part.x + part.w) * a.width! * k,
+      y0: y + part.y * a.height! * k,
+      y1: y + (part.y + part.h) * a.height! * k,
+    }
+    const [r, b] = [x + (1 - right) * a.width! * k, y + (1 - bottom) * a.height! * k]
+    return {
+      x0: Math.max(all.x0, x + left * a.width! * k),
+      x1: Math.min(all.x1, r),
+      y0: Math.max(all.y0, y + top * a.height! * k),
+      y1: Math.min(all.y1, b),
+    }
+  }
+  it.each<[ConceptId, number, number]>([
+    ['closer', 0.5, 0.25],
+    ['closer', 0.35, 0.6],
+    ['closer', 0.6, 0.75],
+    ['colours', 0.5, 0.4],
+  ])('leave the face of the one before free: %s, faces at %d %d', (id, fx, fy) => {
+    const box = { x: fx - 0.15, y: fy - 0.12, w: 0.3, h: 0.24 }
+    const images = photos(15).map((a, i) => ({
+      ...a,
+      width: i % 3 ? 3024 : 4032,
+      height: i % 3 ? 4032 : 3024,
+      read: { ...a.read!, subject: box, palette: lime, colour: 0.6 },
+      subject: { ...box, fx, fy, faces: 1, confidence: 0.9, source: 'face' as const },
+    }))
+    const { p, assets } = make(id, 15, 7, { images })
+    let seen = 0
+    for (const e of mainTrackLayout(p).slice(1, -1)) {
+      const on = layers(p).filter((c) => Math.abs(c.start - e.start) < 1000)
+      if (on.length < 2) continue
+      const [under, top] = on.slice(-2) as [MediaClip, MediaClip]
+      const face = boxOf(under, assets[under.assetId]!, {
+        x: fx - 0.06,
+        y: fy - 0.05,
+        w: 0.12,
+        h: 0.1,
+      })
+      const over = boxOf(top, assets[top.assetId]!)
+      const hidden =
+        Math.max(0, Math.min(face.x1, over.x1) - Math.max(face.x0, over.x0)) *
+        Math.max(0, Math.min(face.y1, over.y1) - Math.max(face.y0, over.y0))
+      expect(hidden).toBeLessThan(0.3 * (face.x1 - face.x0) * (face.y1 - face.y0))
+      seen++
+    }
+    expect(seen).toBeGreaterThan(8)
+  })
+
+  it('lie on quiet colours, and never on one for more than two pages', () => {
+    const images = photos(15).map((a) => ({
+      ...a,
+      read: { ...a.read!, palette: lime, colour: 0.7 },
+    }))
+    const { p } = make('closer', 15, 9, { images })
+    const grounds = layers(p).flatMap((c) => c.backdrop ?? [])
+    const pages = grounds.filter((c, i) => c !== grounds[i - 1])
+    expect(pages.length).toBeGreaterThan(2)
+    for (const c of grounds) {
+      const [r, g, b] = [1, 3, 5].map((k) => Number.parseInt(c.slice(k, k + 2), 16))
+      expect(Math.max(r!, g!, b!) - Math.min(r!, g!, b!)).toBeLessThan(100)
+    }
+  })
+})
+
 describe('What a form takes from the pictures', () => {
   const paper = (over: Partial<PictureRead>): string => {
     const images = photos(9).map((a) => ({ ...a, read: { ...a.read!, ...over } }))
