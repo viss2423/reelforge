@@ -183,6 +183,9 @@ export class SqliteStore implements Store {
         'INSERT INTO assets (id, created_at, fingerprint, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint, data = excluded.data',
       ),
       assetsByFingerprint: p('SELECT data FROM assets WHERE fingerprint = ? ORDER BY created_at'),
+      assetsByPicture: p(
+        "SELECT data FROM assets WHERE data ->> '$.picture' = ? ORDER BY created_at",
+      ),
       projectDocs: p('SELECT data FROM projects'),
       listChat: p('SELECT data FROM chat_messages WHERE project_id = ? ORDER BY seq'),
       getChat: p('SELECT data FROM chat_messages WHERE project_id = ? AND id = ?'),
@@ -402,6 +405,13 @@ export class SqliteStore implements Store {
   /** Assets with this content fingerprint, oldest first. */
   assetsByFingerprint(fingerprint: string): Asset[] {
     return (this.#stmt('assetsByFingerprint').all(fingerprint) as Row[]).map(
+      (r) => JSON.parse(String(r.data)) as Asset,
+    )
+  }
+
+  /** Photos with this picture, oldest first. */
+  assetsByPicture(picture: string): Asset[] {
+    return (this.#stmt('assetsByPicture').all(picture) as Row[]).map(
       (r) => JSON.parse(String(r.data)) as Asset,
     )
   }

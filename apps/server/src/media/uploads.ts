@@ -20,7 +20,13 @@ import {
   type UploadRecord,
 } from '../db/store.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { fileFingerprint, findDuplicate, indexedDuplicate } from './fingerprint.ts'
+import {
+  fileFingerprint,
+  findDuplicate,
+  indexedDuplicate,
+  pictureFingerprint,
+  samePicture,
+} from './fingerprint.ts'
 
 export const CHUNK_SIZE = 8 * 1024 * 1024
 /** Smallest chunk a client may ask for. */
@@ -411,6 +417,11 @@ export class Uploads {
       asset.fingerprint = fingerprint
       await findDuplicate(store, paths, fingerprint, u.size)
     }
+    const picture =
+      asset.kind === 'image'
+        ? await pictureFingerprint(temp, u.size).catch(() => undefined)
+        : undefined
+    if (picture) asset.picture = picture
     await mkdir(assetDir(paths, asset.id), { recursive: true })
     const file = assetFile(paths, asset, 'original')
     await rename(temp, file)
@@ -418,9 +429,9 @@ export class Uploads {
     try {
       existing = store.transaction(() => {
         // Another upload may have registered these bytes while we checked legacy assets.
-        const already = fingerprint
-          ? indexedDuplicate(store, paths, fingerprint, u.size)
-          : undefined
+        const already =
+          (fingerprint ? indexedDuplicate(store, paths, fingerprint, u.size) : undefined) ??
+          (picture ? samePicture(store, paths, picture, u.size) : undefined)
         if (!already) store.putAsset(asset)
         store.deleteUpload(id)
         return already

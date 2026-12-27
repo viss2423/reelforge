@@ -29,6 +29,7 @@ import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
 import { pictureModel } from './ai/pictureRead.ts'
 import { backfillSongs, backfillSubjects } from './media/jobs.ts'
+import { backfillPictures } from './media/fingerprint.ts'
 import { backfillTaken } from './media/taken.ts'
 import { uprightPhotos } from './media/upright.ts'
 import { Uploads } from './media/uploads.ts'
@@ -352,6 +353,9 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     void backfillTaken(store.listAssets(), paths, (id, taken) => {
       if (store.getAsset(id)) store.patchAsset(id, { taken })
     }).catch((err: unknown) => log.warn({ err }, 'dates of earlier photos not read'))
+    void backfillPictures(store.listAssets(), paths, (id, picture) => {
+      if (store.getAsset(id)) bus.emit({ type: 'asset', asset: store.patchAsset(id, { picture }) })
+    }).catch((err: unknown) => log.warn({ err }, 'earlier photos not recognised'))
     if (films) log.info({ films }, 'looking through earlier videos for Auto edit')
     if (backfill) log.info({ assets: backfill }, 'analysing earlier media for Auto edit')
     // Reverse order: the queue stops (aborting LLM jobs) before the model process is killed.

@@ -541,6 +541,8 @@ export class ApiClient {
     size: number
     mime: string
     fingerprint?: string
+    /** Of the picture of a photo alone. */
+    picture?: string
     /** Preferred chunk size (the host clamps it). */
     chunkSize?: number
     /** The place in a reel the host makes. */
