@@ -4,15 +4,19 @@
  */
 import type { Project } from '@reelforge/core'
 import { useEffect } from 'react'
+import { api } from '@/api/index.ts'
 import { onConnection, outOfReach } from '@/state/connection.ts'
 import { editorStore, type Working } from '@/state/editorStore.ts'
 import { lostClips } from '@/state/imports.ts'
-import { isBehind, reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
-import { uploadsStore } from '@/state/uploads.ts'
+import { secondsLeft } from '@/lib/format.ts'
+import { isBehind, noteReel, reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
+import { secondsToSend, uploadsStore } from '@/state/uploads.ts'
 import { cancelChat, chatStore } from './chat/chat.ts'
 import { pendingAutoEdit } from './panels/ai/autoedit/session.ts'
 import { mainMediaClips } from './panels/model/draft.ts'
 import { aiTasks, type AiTaskId } from './panels/ai/tasks.ts'
+
+const GAP = 'Getting ready'
 
 /** These leave the reel as it is. */
 const ASIDE: ReadonlySet<AiTaskId> = new Set(['copy', 'shorts', 'highlights'])
@@ -34,9 +38,15 @@ const busyHere = (project: Project): boolean => {
   return mainMediaClips(project).length > 0 && (waiting || outOfReach())
 }
 
+/** How long the host may take to say that it begins, once it has every file. */
+export const GAP_MS = 15_000
+/** Since when a reel has all its files. */
+let sentAll: { projectId: string; at: number } | undefined
+
 /** Files on their way to a reel the host makes: only the open app can send them. */
 const sending = (projectId: string): Working | null => {
   const reel = reelOf(projectId)
+  if (reel?.state !== 'waiting') sentAll = undefined
   if (reel?.state === 'working') return { message: reel.message, progress: 0, ...away(projectId) }
   // Never an empty reel without a word, whatever news got lost on the way.
   const { project } = editorStore.getState()
@@ -47,13 +57,27 @@ const sending = (projectId: string): Working | null => {
     .getState()
     .tasks.filter((t) => t.projectId === projectId && t.slot !== undefined)
   const open = mine.filter((t) => t.status === 'queued' || t.status === 'uploading')
-  if (!open.length) return null
   const all = mine.filter((t) => t.status !== 'cancelled')
+  // The last one is there, and the host has not said yet that it begins. It has a moment for that:
+  // whatever went wrong then, Play is not held up by it.
+  if (!open.length) {
+    if (!all.length || all.some((t) => t.status !== 'done')) return null
+    if (sentAll?.projectId !== projectId) sentAll = { projectId, at: Date.now() }
+    return Date.now() - sentAll.at < GAP_MS ? { message: GAP, progress: 0 } : null
+  }
+  sentAll = undefined
   const size = all.reduce((n, t) => n + t.size, 0)
   const sent = all.reduce((n, t) => n + Math.min(t.loaded, t.size), 0)
+  const left = secondsToSend(size - sent)
+  const detail = outOfReach()
+    ? `${all.length - open.length} of ${all.length} sent`
+    : left && secondsLeft(left)
   return {
-    message: outOfReach() ? 'No connection' : 'Keep the app open',
-    detail: `${all.length - open.length} of ${all.length} sent`,
+    message: outOfReach()
+      ? 'No connection'
+      : `Sending ${all.length - open.length + 1} of ${all.length}`,
+    ...(detail ? { detail } : {}),
+    note: 'Keep the app open until they are sent',
     progress: whole(size ? sent / size : 0),
   }
 }
@@ -86,12 +110,32 @@ export const workingOn = (projectId: string): Working | null => {
   }
   const { project } = editorStore.getState()
   return project?.id === projectId && mainMediaClips(project).length
-    ? { message: 'Getting ready', progress: 0 }
+    ? { message: GAP, progress: 0 }
     : null
 }
 
 export const watchWorking = (projectId: string): (() => void) => {
-  const check = () => editorStore.getState().setWorking(workingOn(projectId))
+  let end: ReturnType<typeof setTimeout> | undefined
+  const check = () => {
+    const now = workingOn(projectId)
+    editorStore.getState().setWorking(now)
+    if (now?.message !== GAP || !sentAll) {
+      clearTimeout(end)
+      end = undefined
+    } else
+      // The news can have got lost: ask, then say what is so.
+      end ??= setTimeout(
+        () => {
+          end = undefined
+          check()
+          void api.reel(projectId).then(
+            (s) => s && noteReel(s),
+            () => undefined,
+          )
+        },
+        Math.max(0, sentAll.at + GAP_MS - Date.now()),
+      )
+  }
   check()
   const offs = [
     aiTasks.store.subscribe(check),
@@ -104,6 +148,8 @@ export const watchWorking = (projectId: string): (() => void) => {
     }),
   ]
   return () => {
+    clearTimeout(end)
+    sentAll = undefined
     for (const off of offs) off()
     editorStore.getState().setWorking(null)
   }
