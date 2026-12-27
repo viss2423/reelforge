@@ -109,6 +109,10 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
     /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
 }
 
+/** The idea these words ask for by name: they get that one, however often they had it. */
+export const namedIdea = (words: string | undefined): ConceptId | undefined =>
+  words ? CONCEPT_IDS.find((id) => IDEA_WORDS[id].test(words)) : undefined
+
 /** The words ask for a reel made by hand: worth waiting for its paper. */
 export const wantsHandmade = (words: string | undefined): boolean =>
   !!words && IDEA_WORDS.collage.test(words)
@@ -607,12 +611,12 @@ const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
   beatdrop: ['pulse', 'match'],
   cinematic: ['daylight', 'chapters', 'closer'],
   travel: ['chapters', 'collage', 'closer', 'daylight'],
-  aesthetic: ['collage', 'colours', 'closer'],
+  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight'],
   chill: ['daylight', 'colours'],
   minimal: ['closer', 'colours'],
   vlog: ['chapters', 'collage'],
   story: ['chapters', 'collage'],
-  retro: ['collage', 'chapters', 'colours'],
+  retro: ['chapters', 'colours', 'closer', 'collage'],
 }
 
 /** The least an idea has to suit the pictures to be tried on them. */
@@ -627,8 +631,8 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   pulse: 0.05,
   collage: 0,
 }
-/** What the idea of the last reel loses, of the one before it, and so on. */
-const AGAIN = [0.45, 0.25, 0.12]
+/** So many reels go by before an idea comes back, as long as others suit the pictures. */
+const AGAIN = 3
 /** One that suits less than this never comes first for the sake of variety. */
 const FIT_LEAD = 0.42
 
@@ -818,13 +822,20 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
   const tempo = tempoOf(o.style, mood)
-  const poor = (c: { concept: Concept; asked: number }): boolean =>
-    c.concept.fit < FIT_LEAD && !c.asked
+  // Those that suit, those of the last reels, those that suit badly, that of the last one.
+  const rank = (c: { concept: Concept; asked: number; again: number }): number =>
+    c.again === AGAIN ? 9 : c.concept.fit < FIT_LEAD && !c.asked ? 8 : c.again
   const stills = reel.pictures.some((p) => p.moving)
     ? reel.pictures.filter((p) => !p.moving).length
     : Infinity
-  /** An idea of the last reels steps back, the more so the later it was. */
-  const again = (id: ConceptId): number => AGAIN[(o.recent ?? []).indexOf(id)] ?? 0
+  /**
+   * One of the last reels had it: only after all others that suit, the latest of them last of
+   * all. Never the same twice running, however well it suits.
+   */
+  const again = (id: ConceptId): number => {
+    const at = (o.recent ?? []).slice(0, AGAIN).indexOf(id)
+    return at < 0 ? 0 : AGAIN - at
+  }
   return CONCEPT_IDS.flatMap((id) => {
     const fit = IDEAS[id].fit(reel, o) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0)
     if (fit < FIT_MIN) return []
@@ -838,11 +849,12 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
         asked,
-        score: fit - USUAL[id] + asked + suits + chance - (asked ? 0 : again(id)),
+        again: asked ? 0 : again(id),
+        score: fit - USUAL[id] + asked + suits + chance,
       },
     ]
   })
-    .toSorted((a, b) => Number(poor(a)) - Number(poor(b)) || b.score - a.score)
+    .toSorted((a, b) => rank(a) - rank(b) || b.score - a.score)
     .map((c) => c.concept)
 }
 
@@ -1258,6 +1270,7 @@ export function applyConcept(
     moments,
     creative: {
       ...rest,
+      idea: concept.id,
       techniques: TOLD_WITH[concept.id],
       signature: {
         id: concept.id,
