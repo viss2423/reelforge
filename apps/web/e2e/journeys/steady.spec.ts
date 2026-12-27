@@ -64,7 +64,7 @@ const read = async (page: Page, from: number) => {
     if (w0 || w) waits += t - t0
   }
   const f = (n: number) => (n / 1000).toFixed(2)
-  const slow = (await page.evaluate(() => (globalThis as any).__slow.splice(0))) as [
+  const slow = (await page.evaluate(() => (globalThis as any).__slow?.splice(0) ?? [])) as [
     number,
     number,
     string,
@@ -212,6 +212,7 @@ test('journey 6: the reel goes on playing', async ({ page, w }) => {
 })
 
 test('journey 8: a late photo comes while the finished reel is played', async ({ page, w }) => {
+  await spy(page)
   const files = stock(13)
   const late = files[12]!
   const hold = late.split(/[\\/]/).at(-1)!
@@ -293,5 +294,56 @@ test('journey 8: a late photo comes while the finished reel is played', async ({
       `late photo ${i + 1}: version ${revision} -> ${now.revision}, pictures ${new Set(now.tracks.flatMap((t: any) => t.clips.map((c: any) => c.assetId))).size}, Play ${(await play(page).isEnabled()) ? 'can be tapped' : 'is off'}`,
     )
     await w.shot(`late-${i + 1}`)
+  }
+})
+
+test('journey 9: a change is asked for while the reel is played', async ({ page, w }) => {
+  await spy(page)
+  await page.goto(BASE + '/')
+  await page.getByTestId('auto-edit').click()
+  await page.getByTestId('autoedit-clips').setInputFiles(stock(12))
+  await page.waitForTimeout(700)
+  await page.getByRole('radio', { name: '15 s', exact: true }).click()
+  await page.getByTestId('autoedit-start').click()
+  await expect(play(page)).toBeEnabled({ timeout: 300_000 })
+  await page.waitForTimeout(6000)
+  const id = idOf(page)
+  const at = () =>
+    page.evaluate(() => ((globalThis as any).__rfPreviewStats?.time ?? -1) / 1e6) as Promise<number>
+  for (const [words, long] of [
+    ['make it 5 seconds', 5],
+    ['make it 15 seconds', 15],
+    ['make it 5 seconds', 5],
+  ] as const) {
+    await play(page).click()
+    const wait = long === 5 ? 7 : 3
+    await expect.poll(at, { timeout: 60_000, intervals: [100] }).toBeGreaterThan(wait)
+    const before = (await get(page, `/projects/${id}`)).revision
+    const asked = Date.now()
+    await ask(page, words)
+    const done = Date.now()
+    // Nothing is touched: does the picture belong to the new version?
+    await page.waitForTimeout(700)
+    const shown = await at()
+    const plays = await isPlaying(page)
+    const p = await get(page, `/projects/${id}`)
+    const picture = page.locator('canvas').first()
+    const now = await picture.screenshot()
+    await w.shot(`asked-${long}`)
+    // From the start to its end: as long as the new version.
+    await page.keyboard.press('Home').catch(() => undefined)
+    await play(page).click()
+    let most = 0
+    const t0 = Date.now()
+    while (Date.now() - t0 < 30_000) {
+      most = Math.max(most, await at())
+      if (Date.now() - t0 > 1500 && !(await isPlaying(page))) break
+      await page.waitForTimeout(100)
+    }
+    w.log(
+      `"${words}" at ${wait} s: answered after ${((done - asked) / 1000).toFixed(1)} s, version ${before} -> ${p.revision}, 0.7 s later the picture is at ${shown.toFixed(2)} s and ${plays ? 'PLAYS' : 'stands'}; played from the start it ends at ${most.toFixed(2)} s (picture ${now.length} bytes)`,
+    )
+    await page.keyboard.press('Home').catch(() => undefined)
+    await page.waitForTimeout(1000)
   }
 })
