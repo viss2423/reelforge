@@ -109,7 +109,7 @@ export function ExportPlayer({
   className?: string
 }) {
   const video = useExportVideo(job, true)
-  const getting = comesAhead(job) && !video.url && !video.error
+  const getting = comesAhead(job) && !video.url && !video.error && !video.lost
   return (
     <div className={cn('relative aspect-[9/16] overflow-hidden bg-black', className)}>
       <video

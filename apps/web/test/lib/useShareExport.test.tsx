@@ -1,12 +1,14 @@
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { Job } from '@reelforge/core'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useShareExport } from '@/exports/useShareExport.ts'
-import { PREFETCH_MAX_BYTES, videoStore } from '@/exports/video.ts'
+import { fetchAhead, PREFETCH_MAX_BYTES, videoStore } from '@/exports/video.ts'
 
 const share = vi.fn<(d: ShareData) => Promise<void>>()
 const fetched = vi.fn<() => Promise<Response>>()
 
+// The place of the video is one for the whole app.
+afterEach(cleanup)
 beforeEach(() => {
   share.mockReset().mockResolvedValue(undefined)
   fetched.mockReset().mockImplementation(async () => new Response('video'))
@@ -118,5 +120,35 @@ it('keeps the video when the sheet is closed and opened again', async () => {
   await waitFor(() => expect(first.result.current.video.url).toBe('blob:video'))
   first.unmount()
   expect(show().result.current.video.file).toBeDefined()
+  expect(asked).toHaveLength(1)
+})
+
+it('leaves the video that is looked at alone when another save finishes', async () => {
+  const asked = host([])
+  const { result, unmount } = render(100, true)
+  fetchAhead(job(100))
+  await waitFor(() => expect(result.current.video.file).toBeDefined())
+  expect(asked).toHaveLength(1)
+  unmount()
+  fetchAhead(job(100))
+  await waitFor(() => expect(asked).toHaveLength(2))
+})
+
+it('does not wait for a video that lost its place to another', async () => {
+  host([])
+  const first = render(100, true)
+  await waitFor(() => expect(first.result.current.video.file).toBeDefined())
+  const second = render(100, true)
+  await waitFor(() => expect(second.result.current.video.file).toBeDefined())
+  expect(first.result.current.video).toMatchObject({ lost: true })
+  // A tap brings it back.
+  act(() => first.result.current.share())
+  await waitFor(() => expect(share).toHaveBeenCalledOnce())
+})
+
+it('is finished with the last byte, also when the connection ends without a word', async () => {
+  const asked = host([100])
+  const { result } = render(100, true)
+  await waitFor(() => expect(result.current.video.file?.size).toBe(100))
   expect(asked).toHaveLength(1)
 })

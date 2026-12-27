@@ -7,7 +7,7 @@
  * long as somebody looks at it. One video at a time, let go some minutes after the last look.
  */
 import type { Job } from '@reelforge/core'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { api } from '@/api/index.ts'
@@ -34,9 +34,12 @@ export interface ExportVideo {
   /** To play it from. */
   url?: string
   error?: string
+  /** Another video took its place: this one is streamed, and fetched again after a tap. */
+  lost?: boolean
 }
 
 const NONE: ExportVideo = { part: 0 }
+const LOST: ExportVideo = { part: 0, lost: true }
 export const videoStore = createStore<ExportVideo>()(() => NONE)
 
 class NoVideoError extends Error {}
@@ -125,6 +128,10 @@ const fetchVideo = async (
       clearTimeout(quiet)
     }
   }
+  const whole = (): Blob => {
+    pack()
+    return new Blob(parts, { type: 'video/mp4' })
+  }
   for (;;) {
     const stop = new AbortController()
     const end = () => stop.abort()
@@ -132,10 +139,11 @@ const fetchVideo = async (
     try {
       // oxlint-disable-next-line no-await-in-loop -- a try after the other
       await read(stop)
-      pack()
-      return new Blob(parts, { type: 'video/mp4' })
+      return whole()
     } catch (err) {
       signal.throwIfAborted()
+      // Everything is here, only the end was not said: there is nothing left to ask for.
+      if (total !== undefined && got > 0 && got >= total) return whole()
       if (err instanceof NoVideoError) throw err
       if (failed++ > 0) tell(total ? got / total : 0, true)
       // oxlint-disable-next-line no-await-in-loop -- (as above)
@@ -200,9 +208,9 @@ export const getVideo = (jobId: string): Promise<Blob> => {
   return got
 }
 
-/** As soon as it is made, also when its sheet was closed meanwhile. */
+/** As soon as it is made, also when its sheet was closed meanwhile; not in place of another. */
 export const fetchAhead = (job: Job): void => {
-  if (comesAhead(job)) getVideo(job.id).catch(() => undefined)
+  if (comesAhead(job) && !looking) getVideo(job.id).catch(() => undefined)
 }
 
 /** `ahead`: do not wait for a tap. */
@@ -217,5 +225,9 @@ export const useExportVideo = (job: Job, ahead: boolean): ExportVideo => {
       if (--looking === 0) dropLater()
     }
   }, [job.id, now])
-  return useStore(videoStore, (v) => (v.jobId === job.id ? v : NONE))
+  const video = useStore(videoStore, (v) => (v.jobId === job.id ? v : NONE))
+  // Its own place was seen once, and now somebody else has it.
+  const [had, setHad] = useState<string>()
+  if (video.jobId && had !== video.jobId) setHad(video.jobId)
+  return !video.jobId && had === job.id ? LOST : video
 }
