@@ -329,6 +329,8 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
 
   /** Who came by as a cut-out, how often, and on which page last. */
   const been = new Map<Shot, { times: number; page: number }>()
+  /** On how many pages each moment was seen: a copy of a photo looks like that photo again. */
+  const shown = new Map<number, number>()
   let pages = 0
   /** Of these, who may come by on the page of `s`: from the same scene, and not again and again. */
   const visit = (x: Shot): void =>
@@ -427,10 +429,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           start + Math.max(0.5 * long, long - 1_600_000),
         ),
       )
+      const round = mine?.cut && go - start >= SECOND ? familiar(s) : []
       const every = clamp(Math.floor((go - start - 420_000) / all.length), 0, 170_000)
-      if (go - start >= 420_000 && all.length > 2) {
+      if (round.length >= GROUP) {
+        layers.push(...gathered(s, mine!.cut!, round, go))
+        wholeCanvas(s, go - start)
+      } else if (go - start >= 420_000 && all.length > 2) {
         layers.push(ground(s, sheet, start, go), scrap(s, 940, start, go))
-        // The one of this shot is the last to be laid, in the middle.
+        // The one of this shot is there in the middle, and the others come round it.
         const others = all.filter((x) => x !== s)
         const spots = spread(others.length, rng)
         const piece = (x: Shot): Asset => {
@@ -441,14 +447,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           const a = i % 3 === 2 ? own(x)!.torn! : piece(x)
           const spot = spots[i]!
           const w = within(a, spot.w, 580)
-          const at = st.frame(start + every * i)
+          const at = st.frame(start + every * (i + 1))
           layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at, go))
         })
         if (mine?.torn) {
           const a = piece(s)
-          const at = st.frame(start + every * others.length)
           const spot = { x: W / 2, y: 940, w: within(a, 820, 780), turn: -2 * side }
-          layers.push(lay(s, a, s, spot, 'above', at, go))
+          layers.push(lay(s, a, s, spot, 'there', start, go))
         }
         if (!s.moving) wholeCanvas(s, go - start)
       }
@@ -456,7 +461,10 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       // A video plays on by itself, with pieces of the photos around it stuck to its edges.
       layers.push(...edges(s, guests(s, before(s), 2)))
     } else {
-      const old = before(s)
+      // One that was on two pages has been seen, as long as there are others.
+      const seen = before(s)
+      const fresh = seen.filter((x) => (shown.get(x.moment) ?? 0) < 2)
+      const old = fresh.length ? fresh : seen
       const up = mine.cut && risen(s, mine.cut)
       const come = start >= titled ? guests(s, old.filter(known), 2, true) : []
       const flat = s.w > 1.15 * s.h
@@ -601,6 +609,12 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         layers.push(lay(s, a, s, { x: W / 2, y, w, turn: -2.2 * side }, 'above'))
       }
     }
+    const on = new Set([s.moment])
+    for (const c of layers) {
+      const of = shots.find((x) => x.clip.assetId === assets[c.assetId]?.paper?.of)
+      if (of) on.add(of.moment)
+    }
+    for (const m of on) shown.set(m, (shown.get(m) ?? 0) + 1)
     if (layers.length) st.lay(layers, s)
   }
 
@@ -795,7 +809,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const spot = {
       x: W / 2,
       y: wides ? H / 2 : (H * 2) / 3,
-      w: within(front, 760, wides ? 700 : 880),
+      w: within(front, 760, wides ? 820 : 880),
       turn: -2 * side,
     }
     return [
@@ -812,7 +826,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   }
 
   /** On a paper of the strongest colour: whom one has seen, all at once, and this one before them. */
-  function gathered(s: Shot, cut: Asset, all: Shot[]): MediaClip[] {
+  function gathered(s: Shot, cut: Asset, all: Shot[], end = s.e.end): MediaClip[] {
     // The arrangement of this take, unless another one shows more of them.
     // A low one stands in the middle, or that would be empty.
     const low = tall(cut, within(cut, 1040, 1080)) < 900
@@ -821,11 +835,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     )
     const most = Math.max(...ways.map((x) => x.pieces.length))
     const { mine, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
-    const { start, end } = s.e
+    const { start } = s.e
     // The one of this shot is there from the cut on, the others come round it.
     const at = landings(start, start + 0.7 * (end - start), pieces.length)
     return [
-      ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!),
+      ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!, start, end),
       ...pieces.map((p, i) =>
         lay(
           p.x,
@@ -834,9 +848,10 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           { ...p.at, turn: (p.at.x < W / 2 ? -1 : 1) * (4 + rng.next() * 6) },
           'above',
           at[i]!,
+          end,
         ),
       ),
-      lay(s, cut, s, mine, 'there'),
+      lay(s, cut, s, mine, 'there', start, end),
     ]
   }
 

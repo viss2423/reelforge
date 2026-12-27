@@ -239,12 +239,18 @@ const AT_ONCE = 4
 /**
  * Two takes of one moment, or a picture that was added twice, are kept apart: next to each other
  * they look like one picture shown again. In a quick reel, where several are seen together, by
- * more than one other picture. The opening, the peak and the end stay what they are.
+ * more than one other picture, and where a page shows earlier ones again as far as it goes. The
+ * opening, the peak and the end stay what they are.
  */
-const spread = (shots: readonly ConceptShot[], reel: ReelRead, target: Us): ConceptShot[] => {
+const spread = (
+  shots: readonly ConceptShot[],
+  reel: ReelRead,
+  target: Us,
+  id: ConceptId,
+): ConceptShot[] => {
   const group = new Map(reel.pictures.map((p) => [p.assetId, p.group]))
   const out = [...shots]
-  const reach = target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
+  const reach = id === 'collage' ? 6 : target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
   const of = (i: number): number | undefined => group.get(out[i]!.assetId)
   /** How close the picture of `a` would be to others of its moment, standing at `i`. */
   const near = (a: number, i: number): number => {
@@ -581,6 +587,8 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
         n >= HELD_LEAST
           ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
           : undefined
+      // Few photos have time enough each: held as long as among many it would stand still.
+      const calm = n > 14 ? 1 : 0.7
       return line.map((p, i): ConceptShot => {
         // Faster and faster up to the one that is held, and from the quickest back to calm.
         const build =
@@ -592,7 +600,7 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
         return {
           assetId: p.assetId,
           part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-          weight: i === 0 ? 2.1 : i === held ? 3 : i - 1 === held ? 2.6 : build,
+          weight: i === 0 ? 2.1 : i === held ? 3 * calm : i - 1 === held ? 2.6 * calm : build,
         }
       })
     },
@@ -844,7 +852,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
     const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0)
-    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target)
+    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target, id)
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
@@ -1167,7 +1175,7 @@ export function applyConcept(
   const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
   const target = creative?.target ?? 30 * SEC
   const another = anotherTake(first, reel, take)
-  const given = { ...another, shots: spread(another.shots, reel, target) }
+  const given = { ...another, shots: spread(another.shots, reel, target, another.id) }
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))

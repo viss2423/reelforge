@@ -206,7 +206,7 @@ describe('A reel made by hand', () => {
   })
 
   it('gathers every photo on one page and ends on one of them by itself', () => {
-    const { p, assets, images } = make()
+    const { p, assets, images } = make({ cut: () => false })
     const last = mainTrackLayout(p).at(-1)!
     const of = layers(p)
       .filter((c) => c.start >= last.start - 1000)
@@ -218,7 +218,7 @@ describe('A reel made by hand', () => {
   })
 
   it.each([4, 5, 6, 8])('lays nothing on the others on the page of all %i', (n) => {
-    const { p, assets } = make({ images: Array.from({ length: n }, (_, i) => photo(i)) })
+    const { p, assets } = make({ n, cut: () => false })
     const last = mainTrackLayout(p).at(-1)!
     const page = layers(p).filter(
       (c) => c.start >= last.start - 1000 && assets[c.assetId]?.paper?.of !== undefined,
@@ -237,6 +237,23 @@ describe('A reel made by hand', () => {
       const w = Math.min(b.x1, front.x1) - Math.max(b.x0, front.x0)
       const h = Math.min(b.y1, front.y1) - Math.max(b.y0, front.y0)
       expect(Math.max(0, w) * Math.max(0, h)).toBeLessThan(0.35 * b.area)
+    }
+  })
+
+  it('begins that page with the last one in the middle, and never with an empty one', () => {
+    for (const cut of [() => true, () => false]) {
+      const { p, assets, images } = make({ n: 8, seconds: 15, cut })
+      const last = mainTrackLayout(p).at(-1)!
+      const page = layers(p).filter(
+        (c) => assets[c.assetId]?.paper?.of && c.start >= last.start - 1000,
+      )
+      const there = page.filter((c) => c.start < last.start + 1000)
+      expect(there.map((c) => assets[c.assetId]!.paper!.of)).toEqual([images.at(-1)!.id])
+      const a = assets[there[0]!.assetId]!
+      const wide = Math.min(1080, (1920 * a.width!) / a.height!) * there[0]!.transform.scale.value
+      expect(wide).toBeGreaterThan(0.55 * 1080)
+      // At least a group round it.
+      expect(new Set(page.map((c) => assets[c.assetId]!.paper!.of)).size).toBeGreaterThanOrEqual(4)
     }
   })
 
@@ -771,6 +788,43 @@ describe('What it shows first and last', () => {
       const seen = [...new Set(on)].map(of)
       expect(new Set(seen).size).toBe(seen.length)
     }
+  })
+
+  it('has no photo on page after page when there are few, also not as its copy', () => {
+    for (const take of [0, 1, 2, 3]) {
+      const moment = (i: number): number => (i === 7 ? 0 : i)
+      const { p, assets, shots } = whole(
+        (i) => {
+          const own = looks(moment(i))
+          return { ...own, read: { ...own.read!, print: print(moment(i)) } }
+        },
+        { n: 8, seconds: 15, take },
+      )
+      const of = (id: string): number => moment(Number(id.slice(1)))
+      const own = shots.map((e) => of((e.clip as MediaClip).assetId))
+      expect(own.lastIndexOf(0) - own.indexOf(0)).toBeGreaterThan(2)
+      const pages = shots.map(
+        (e) =>
+          new Set([
+            of((e.clip as MediaClip).assetId),
+            ...layers(p)
+              .filter((c) => c.start < e.end - 1000 && c.start + c.duration > e.start + 1000)
+              .flatMap((c) => assets[c.assetId]?.paper?.of ?? [])
+              .map(of),
+          ]),
+      )
+      for (let m = 0; m < 7; m++)
+        expect(pages.filter((on) => on.has(m)).length).toBeLessThanOrEqual(m ? 3 : 4)
+    }
+  })
+
+  it('does not stand still in the middle when there are few', () => {
+    const { concept, shots } = whole(looks, { n: 12, seconds: 15 })
+    const held = concept.shots.findIndex((s) => s.part === 'peak')
+    const long = shots.map((e) => (e.end - e.start) / SEC)
+    expect(long[held]).toBeGreaterThanOrEqual(1.5)
+    expect(long[held]).toBeLessThanOrEqual(2.01)
+    expect(long[held + 1]).toBeLessThanOrEqual(1.51)
   })
 
   it('lets nobody look over an edge without a face', () => {
