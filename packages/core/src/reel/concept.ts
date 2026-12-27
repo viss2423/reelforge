@@ -36,8 +36,11 @@ export const CONCEPT_IDS = [
   'match',
   'pulse',
   'collage',
+  'zoom',
 ] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
+/** These are one thing from the first shot to the last, at any pace. */
+const THROUGH: ReadonlySet<ConceptId> = new Set(['collage', 'zoom'])
 
 export interface ConceptRequest {
   target: Us
@@ -107,6 +110,7 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
   pulse: /\b(rhythm|bursts?|loud|contrast)\b/i,
   collage:
     /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
+  zoom: /\b(zoom(ing)?[- ]?out|(photo|picture)s? (in|inside|within) (a |the )?(photo|picture)s?|infinite zoom)\b/i,
 }
 
 /** The idea these words ask for by name: they get that one, however often they had it. */
@@ -322,6 +326,57 @@ const timesOf = (reel: ReelRead): ReadonlyMap<string, number> | undefined => {
   let sum = 0
   const steps = at.map(({ t }, i) => (sum += i ? Math.log1p((t - at[i - 1]!.t) / 600_000) : 0))
   return new Map(at.map(({ p }, i) => [p.assetId, steps[i]! / sum]))
+}
+
+/**
+ * A reel that is one thing from its opening to its end: it gets quicker up to one that is held,
+ * stops there, and is calm again by the last.
+ */
+function built(
+  reel: ReelRead,
+  turn: number,
+  ordered: (pool: ReelPicture[], first: ReelPicture | undefined) => ReelPicture[],
+  /** The one after the held one is a stop of its own. */
+  two = false,
+): ConceptShot[] {
+  const pool = [...reel.pictures]
+  const last = take(pool, (p) => standing(p.read))
+  // Another take of it begins somewhere else in the same story.
+  const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
+  const line = [...ordered(pool, first), last]
+  const n = line.length
+  // Enough of them build up to something: one is held, and then many are there at once.
+  const middle = Math.round(n * 0.52)
+  const held =
+    n >= HELD_LEAST
+      ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
+      : undefined
+  return line.map((p, i): ConceptShot => {
+    // Faster and faster up to the one that is held, and from the quickest back to calm.
+    const build =
+      held === undefined
+        ? 1
+        : i < held
+          ? 1.5 - (0.8 * i) / held
+          : 0.65 + (0.6 * (i - held)) / (n - held)
+    return {
+      assetId: p.assetId,
+      part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
+      weight: i === 0 ? 2.1 : i === held ? 3 : two && i - 1 === held ? 2.6 : build,
+    }
+  })
+}
+
+/** Each as different as can be from the one before it, so that it stands out from it. */
+const unlike = (pool: ReelPicture[], first: ReelPicture | undefined): ReelPicture[] => {
+  const left = [...pool]
+  const out = first ? left.splice(left.indexOf(first), 1) : left.splice(0, 1)
+  const apart = (a: ReelPicture, b: ReelPicture): number =>
+    Math.abs(a.read.brightness - b.read.brightness) +
+    Math.abs(a.read.warmth - b.read.warmth) +
+    (1 - (likeness(a.read, b.read) ?? 0))
+  while (left.length) out.push(take(left, (p) => apart(out.at(-1)!, p)))
+  return out
 }
 
 const IDEAS: Readonly<Record<ConceptId, Idea>> = {
@@ -568,34 +623,12 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const suits = mood && mood.share > 0.2 && HANDMADE.has(mood.mood) ? 0.1 : 0
       return clamp(0.46 + 0.3 * Math.min(1, paper.cut / stills) + suits, 0, 0.85)
     },
-    shots: (reel, _tempo, turn) => {
-      const pool = [...reel.pictures]
-      const last = take(pool, (p) => standing(p.read))
-      // Another take of it begins somewhere else in the same story.
-      const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
-      const line = [...chained(pool, first), last]
-      const n = line.length
-      // Enough of them build up to something: one is held, and then many are there at once.
-      const middle = Math.round(n * 0.52)
-      const held =
-        n >= HELD_LEAST
-          ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
-          : undefined
-      return line.map((p, i): ConceptShot => {
-        // Faster and faster up to the one that is held, and from the quickest back to calm.
-        const build =
-          held === undefined
-            ? 1
-            : i < held
-              ? 1.5 - (0.8 * i) / held
-              : 0.65 + (0.6 * (i - held)) / (n - held)
-        return {
-          assetId: p.assetId,
-          part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-          weight: i === 0 ? 2.1 : i === held ? 3 : i - 1 === held ? 2.6 : build,
-        }
-      })
-    },
+    shots: (reel, _tempo, turn) => built(reel, turn, chained, true),
+  },
+  // One move of the camera through all of them: that suits whatever they are of.
+  zoom: {
+    fit: (reel) => (reel.pictures.length >= 4 ? 0.66 : 0),
+    shots: (reel, _tempo, turn) => built(reel, turn, unlike),
   },
 }
 
@@ -606,17 +639,17 @@ const HANDMADE: ReadonlySet<PictureMood> = new Set(['playful', 'joyful', 'nostal
 
 /** The ideas that go with an edit style. */
 const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
-  energetic: ['match', 'pulse', 'colours'],
-  hype: ['match', 'pulse'],
-  beatdrop: ['pulse', 'match'],
-  cinematic: ['daylight', 'chapters', 'closer'],
-  travel: ['chapters', 'collage', 'closer', 'daylight'],
-  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight'],
+  energetic: ['match', 'pulse', 'colours', 'zoom'],
+  hype: ['match', 'pulse', 'zoom'],
+  beatdrop: ['pulse', 'match', 'zoom'],
+  cinematic: ['daylight', 'chapters', 'closer', 'zoom'],
+  travel: ['chapters', 'collage', 'closer', 'daylight', 'zoom'],
+  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight', 'zoom'],
   chill: ['daylight', 'colours'],
-  minimal: ['closer', 'colours'],
-  vlog: ['chapters', 'collage'],
-  story: ['chapters', 'collage'],
-  retro: ['chapters', 'colours', 'closer', 'collage'],
+  minimal: ['closer', 'colours', 'zoom'],
+  vlog: ['chapters', 'collage', 'zoom'],
+  story: ['chapters', 'collage', 'zoom'],
+  retro: ['chapters', 'colours', 'closer', 'collage', 'zoom'],
 }
 
 /** The least an idea has to suit the pictures to be tried on them. */
@@ -630,6 +663,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   match: 0,
   pulse: 0.05,
   collage: 0,
+  zoom: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
 const AGAIN = 3
@@ -648,6 +682,7 @@ const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
   match: 3,
   pulse: 2,
   collage: 3,
+  zoom: 4,
 }
 const NO_FORM = 0.35
 
@@ -719,7 +754,7 @@ const strongEnds = (
 ): ConceptShot[] => {
   const n = shots.length
   const out = [...shots]
-  if (id !== 'collage' || n < 4) return out
+  if (!THROUGH.has(id) || n < 4) return out
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const swap = (a: number, b: number): void => {
     const [x, y] = [out[a]!, out[b]!]
@@ -780,7 +815,7 @@ const TAKES = 5
  */
 const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const n = given.shots.length
-  if (!take || given.id !== 'collage' || n < 6) return given
+  if (!take || !THROUGH.has(given.id) || n < 6) return given
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const apt = aptIn(reel)
   const worth = (id: string): number => {
@@ -995,7 +1030,8 @@ function moveOf(
     case 'pulse':
       return own
     case 'collage':
-      // The paper is what moves.
+    case 'zoom':
+      // The paper, or the camera, is what moves.
       return shot.part === 'close' ? 'in' : 'still'
     case 'daylight':
       // The camera turns one way, like the sun.
@@ -1073,6 +1109,7 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   match: ['match', 'whip', 'poster-title'],
   pulse: ['inside', 'stand-out', 'whip', 'word-behind', 'poster-title'],
   collage: [],
+  zoom: [],
 }
 
 /* ------------------------------------------------------------------ onto the plan */
@@ -1112,6 +1149,7 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
         .map((x) => x.i)
     }
     case 'collage':
+    case 'zoom':
       return []
     case 'match':
       return middle.slice(0, 1).map((x) => x.i)
@@ -1129,6 +1167,7 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   match: 1.6,
   pulse: 1.6,
   collage: 4,
+  zoom: 2.6,
 }
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
@@ -1172,10 +1211,10 @@ export function applyConcept(
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
-  const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
+  const formed = !THROUGH.has(given.id) && target / given.shots.length >= FORM_LEAST
   const turns = formed
     ? turnsOf(given, reel)
-    : given.id === 'collage'
+    : THROUGH.has(given.id)
       ? given.shots.flatMap((s, i) => (s.part === 'peak' ? [i] : []))
       : []
   const weights = formed
@@ -1283,7 +1322,7 @@ export function applyConcept(
         slots: concept.shots.map((s, i, all) => ({
           duration: Math.round(slots[i]!),
           // It opens, stops and ends for longer than the others are up, on beats or between them.
-          ...(concept.id === 'collage' && (s.weight > 1.5 || i === all.length - 1)
+          ...(THROUGH.has(concept.id) && (s.weight > 1.5 || i === all.length - 1)
             ? { firm: true }
             : {}),
         })),
@@ -1291,6 +1330,8 @@ export function applyConcept(
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
       // The page of many after the one that is held: where a song opens up, if it says so.
       ...(peak >= 2 && concept.id === 'collage' ? { riseAt: peak + 1 } : {}),
+      // There the camera stops, on one that has all of the canvas.
+      ...(peak >= 2 && concept.id === 'zoom' ? { riseAt: peak } : {}),
     },
   }
 }
