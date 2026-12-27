@@ -886,7 +886,7 @@ describe('What it shows first and last', () => {
         const solo = shots.slice(0, -1).flatMap((e) => {
           const on = layers(p).filter((c) => c.start < e.end - 1000 && c.start >= e.start - 1000)
           const of = new Set(on.flatMap((c) => assets[c.assetId]?.paper?.of ?? []))
-          const paper = on.some((c) => /^paper-sheet/.test(c.assetId))
+          const paper = on.some((c) => c.assetId.startsWith('paper-sheet'))
           return paper && of.size === 1 ? [moment(Number([...of][0]!.slice(1)))] : []
         })
         expect(new Set(solo).size).toBe(solo.length)
