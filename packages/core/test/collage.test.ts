@@ -571,16 +571,19 @@ describe('A longer one builds up to something', () => {
           (c) => assets[c.assetId]!.paper?.of === (e.clip as MediaClip).assetId,
         )
         if (!mine) continue
-        const b = box(mine)
-        for (const old of prints) {
-          if (old === mine) continue
-          const a = box(old)
+        for (const other of prints) {
+          if (other === mine) continue
+          // The later one lies on the earlier one.
+          const mineOver = prints.indexOf(mine) > prints.indexOf(other)
+          const [a, b] = mineOver ? [box(other), box(mine)] : [box(mine), box(other)]
           const [w, h] = [
             Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0),
             Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0),
           ]
           pages++
-          expect(a.y0 >= b.y0 || b.y0 > a.y0 + 0.75 * (a.y1 - a.y0)).toBe(true)
+          const below = b.y0 > a.y0 + 0.75 * (a.y1 - a.y0)
+          const above = b.y1 < a.y0 + 0.78 * (a.y1 - a.y0)
+          expect(below || above).toBe(true)
           expect((Math.max(0, w) * Math.max(0, h)) / ((a.x1 - a.x0) * (a.y1 - a.y0))).toBeLessThan(
             0.4,
           )
@@ -815,6 +818,51 @@ describe('What it shows first and last', () => {
       )
       for (let m = 0; m < 7; m++)
         expect(pages.filter((on) => on.has(m)).length).toBeLessThanOrEqual(m ? 3 : 4)
+    }
+  })
+
+  it('gives no photo a page to itself twice, also not as its copy', () => {
+    for (const copies of [1, 2, 3, 4])
+      for (const take of [0, 1, 2, 3, 4, 5]) {
+        const moment = (i: number): number => (i >= 8 - copies ? i - 8 + copies : i)
+        const { p, assets, shots } = whole(
+          (i) => ({
+            ...looks(moment(i)),
+            width: 3024,
+            height: 4032,
+            read: { ...looks(moment(i)).read!, print: print(moment(i)) },
+          }),
+          { n: 8, seconds: 15, take },
+        )
+        // The last one is laid down once more on purpose.
+        const solo = shots.slice(0, -1).flatMap((e) => {
+          const on = layers(p).filter((c) => c.start < e.end - 1000 && c.start >= e.start - 1000)
+          const of = new Set(on.flatMap((c) => assets[c.assetId]?.paper?.of ?? []))
+          const paper = on.some((c) => /^paper-sheet/.test(c.assetId))
+          return paper && of.size === 1 ? [moment(Number([...of][0]!.slice(1)))] : []
+        })
+        expect(new Set(solo).size).toBe(solo.length)
+      }
+  })
+
+  it.each([
+    ['brown and cream', ['#8a5a2b', '#c9a36a'], ['yellow', 'red']],
+    ['the sky and the sea', ['#2f6fb5', '#4a86c5'], ['blue']],
+    ['grass and woods', ['#3f7a3a', '#5a8f4a'], ['green']],
+  ])('is laid on a colour that is in the photos: %s', (_, colours, wanted) => {
+    for (const take of [0, 1, 2, 3, 4, 5]) {
+      const { p } = whole(
+        (i) => ({
+          read: { ...looks(i).read!, palette: [{ hex: colours[i % 2]!, share: 0.7 }] },
+        }),
+        { n: 12, seconds: 15, take },
+      )
+      const on = new Set(
+        layers(p).map((c) => /^paper-(?:sheet|scrap)-(\w+?)-/.exec(c.assetId)?.[1]),
+      )
+      const loud = ['red', 'yellow', 'blue', 'green'].filter((n) => on.has(n))
+      expect(loud.length).toBeGreaterThan(0)
+      for (const n of loud) expect(wanted).toContain(n)
     }
   })
 

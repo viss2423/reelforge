@@ -109,8 +109,8 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, by: From, rng: Rng, fps: num
 
 /**
  * The papers of a reel: two it is laid on and the card torn up behind the prints. Its colour is
- * one that stands off from most of the photos or comes back in a few of them; which of those is
- * up to the seed. (The one furthest from the photos is blue for nearly every reel there is.)
+ * one that is in the photos; where several are, which of those is up to the seed. The papers beside
+ * it are plain, or a colour next to it: never two opposites.
  */
 const papersFor = (
   st: Stage,
@@ -120,30 +120,30 @@ const papersFor = (
   const reads = st.shots.flatMap((s) => s.read ?? [])
   const light = reads.reduce((n, r) => n + r.brightness, 0) / (reads.length || 1)
   const hues = reads.flatMap((r) => signature(r) ?? [])
-  const apart = (n: PaperSheet): number => {
+  const all = hues.reduce((k, x) => k + x.weight, 0) || 1
+  /** How much of the colour in the photos is about this one. */
+  const kin = (n: PaperSheet): number => {
     const h = hueOf(PAPER_COLOURS[n]).h
-    const all = hues.reduce((k, x) => k + x.weight, 0)
-    return hues.reduce((k, x) => k + hueGap(h, x.h) * x.weight, 0) / (all || 1)
-  }
-  /** Some of the photos have this colour, but it is not what most of them are. */
-  const echo = (n: PaperSheet): number => {
-    const h = hueOf(PAPER_COLOURS[n]).h
-    const some = hues.filter((x) => hueGap(h, x.h) < 28).length / (hues.length || 1)
-    return some > 0.05 && some < 0.45 ? 1 : 0
+    return hues.reduce((k, x) => k + Math.max(0, 1 - hueGap(h, x.h) / 60) * x.weight, 0) / all
   }
   const cards = (['red', 'yellow', 'blue', 'green'] as const)
     .filter((n) => have.includes(n))
-    .map((n) => ({ n, score: Math.min(apart(n), 80) / 80 + 0.5 * echo(n) }))
+    .map((n) => ({ n, score: 0.05 + kin(n) }))
     .toSorted((a, b) => b.score - a.score)
-  const fitting = cards.filter((c) => c.score >= cards[0]!.score * 0.6)
+  const fitting = cards.filter((c) => c.score >= cards[0]!.score * 0.7)
   const card = fitting[seed % (fitting.length || 1)]?.n
-  // Dark for a night, else a plain one; and with it brown or the next best colour, so that not
+  // Dark for a night, else a plain one; and with it brown or the colour beside it, so that not
   // every reel lies on the same table.
-  const next = cards.filter((c) => c.n !== card).slice(0, 2)
+  const next = cards.filter(
+    (c) =>
+      card &&
+      c.n !== card &&
+      hueGap(hueOf(PAPER_COLOURS[c.n]).h, hueOf(PAPER_COLOURS[card]).h) < 60,
+  )
   const pick = seededRng(hashSeed(`${seed}|${st.shots.map((s) => s.clip.assetId).join()}|paper`))
   const base: PaperSheet[] = [
     light < 0.33 ? 'black' : pick.chance(0.5) ? 'grid' : 'cream',
-    next.length && pick.chance(0.6) ? next[pick.chance(0.5) ? 0 : next.length - 1]!.n : 'kraft',
+    next.length && pick.chance(0.6) ? next[0]!.n : 'kraft',
   ]
   const wanted = [...base, 'kraft', 'grid', 'cream', 'black'] as PaperSheet[]
   // A title the creator has set must be readable on them.
@@ -331,6 +331,8 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const been = new Map<Shot, { times: number; page: number }>()
   /** On how many pages each moment was seen: a copy of a photo looks like that photo again. */
   const shown = new Map<number, number>()
+  /** Moments that had a page to themselves: once is a page, twice the same page again. */
+  const alone = new Set<number>()
   let pages = 0
   /** Of these, who may come by on the page of `s`: from the same scene, and not again and again. */
   const visit = (x: Shot): void =>
@@ -489,7 +491,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       // What this photo can be laid as; of those the one that was not there for longest.
       const can: Page[] = [
         // A wide one by itself leaves most of the page bare.
-        ...(mine.cut && !flat ? (['stand'] as const) : []),
+        ...(mine.cut && !flat && !alone.has(s.moment) ? (['stand'] as const) : []),
         // It opens on paper.
         ...(up && s !== shots[0] ? (['spill'] as const) : []),
         ...(come.length ? (['guests'] as const) : []),
@@ -499,7 +501,10 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           : []),
         ...(back ? (['back'] as const) : []),
         // Never beside the one that is held, which has the canvas too.
-        ...(upright(s) && !mine.cut && s !== shots[0] && Math.abs(s.e.index - (held ?? -9)) > 1
+        ...(upright(s) &&
+        (!mine.cut || alone.has(s.moment)) &&
+        s !== shots[0] &&
+        Math.abs(s.e.index - (held ?? -9)) > 1
           ? (['full'] as const)
           : []),
         // It is there as a whole on the page after it.
@@ -517,7 +522,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         used.get(k)! +
         (k === 'spill' ? 2 : 0) +
         (passed && (k === 'pair' || k === 'bands') ? 99 : 0)
-      const kind = can.toSorted((x, y) => unused(y) - unused(x))[0] ?? 'stand'
+      const kind =
+        can.toSorted((x, y) => unused(y) - unused(x))[0] ??
+        (alone.has(s.moment) ? 'guests' : 'stand')
       passed = kind === 'travel'
       used.set(kind, pages)
       pairs.running = kind === 'pair' ? pairs.running + 1 : 0
@@ -528,16 +535,22 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         st.touched.add(s.clip.id)
         continue
       }
-      if (kind === 'stand') stand(s, mine, sheet, layers)
-      else if (kind === 'spill') layers.push(...edges(s, guests(s, old, 1)), up!)
+      if (kind === 'stand') {
+        alone.add(s.moment)
+        stand(s, mine, sheet, layers)
+      } else if (kind === 'spill') layers.push(...edges(s, guests(s, old, 1)), up!)
       else if (kind === 'pair') {
-        const { x, at, on } = two!
         const from = side > 0 ? 'right' : 'left'
-        layers.push(
-          ground(s, sheet),
-          lay(x, own(x)!.torn!, s, at, 'there'),
-          lay(s, mine.torn, s, on, from),
-        )
+        // Two of one size, and the next time a large one with a small one on its corner.
+        const corner = pairs.all % 2 ? undefined : cornered(s, two!.x)
+        const { x, at, on } = corner ?? two!
+        layers.push(ground(s, sheet))
+        if (corner)
+          layers.push(
+            lay(s, mine.torn, s, on, 'there'),
+            lay(x, own(x)!.torn!, s, at, from, landings(start, start + long * 0.45, 1)[0]!),
+          )
+        else layers.push(lay(x, own(x)!.torn!, s, at, 'there'), lay(s, mine.torn, s, on, from))
       } else if (kind === 'bands') {
         // Three wide ones one under the other: no paper at all.
         const { over, under, on } = three!
@@ -717,6 +730,31 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     return undefined
   }
 
+  /** This one large, and that one smaller on the corner where it hides least of it. */
+  function cornered(s: Shot, x: Shot): { x: Shot; at: Spot; on: Spot } | undefined {
+    const [a, b] = [own(x)!.torn!, own(s)!.torn!]
+    const w = within(b, 1040, 1320)
+    const v = within(a, 700, 760)
+    const [m, n] = [tall(a, v), tall(b, w)]
+    // As much of it beside the large one as the page has room for.
+    const all = Math.min(H - 80, n + 0.72 * m)
+    const top = (H - all) / 2
+    const ways = [1, -1].flatMap((up) =>
+      [side, -side].map((to) => {
+        const on = { x: W / 2, y: up > 0 ? top + n / 2 : H - top - n / 2, w, turn: -1.6 * side }
+        const at = {
+          x: W / 2 + to * (W / 2 - v / 2 - 24),
+          y: up > 0 ? H - top - m / 2 : top + m / 2,
+          w: v,
+          turn: 5 * to,
+        }
+        return { x, at, on, hidden: hides(b, on, boxOf(a, at)) }
+      }),
+    )
+    const best = ways.toSorted((p, q) => p.hidden - q.hidden)[0]!
+    return best.hidden < HIDES ? best : undefined
+  }
+
   /** Two of these at the top and at the foot, over the whole width, and this one between them. */
   function bands(s: Shot, of: readonly Shot[]) {
     const [b, w] = [own(s)!.torn!, 1010]
@@ -831,7 +869,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     // A low one stands in the middle, or that would be empty.
     const low = tall(cut, within(cut, 1040, 1080)) < 900
     const ways = (low ? [1] : [0, 2, 1].map((k) => (take + k) % 3)).map((k) =>
-      arranged(cut, all, k),
+      k === 1 ? piled(cut, all) : arranged(cut, all, k ? 2 : 0),
     )
     const most = Math.max(...ways.map((x) => x.pieces.length))
     const { mine, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
@@ -855,8 +893,53 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     ]
   }
 
+  /** A pile of stickers: this one in the middle, the others touching it above and below. */
+  function piled(cut: Asset, all: readonly Shot[]) {
+    const w = within(cut, 1040, 860)
+    const high = tall(cut, w)
+    const mine: Spot = { x: W / 2, y: H / 2, w, turn: 2 * side }
+    const pieces: { x: Shot; at: Omit<Spot, 'turn'> }[] = []
+    /** How far each corner of the page is filled, counted from the middle. */
+    const full = new Map([-1, 1].flatMap((to) => [-1, 1].map((up) => [`${to}${up}`, high / 2])))
+    for (const x of all.slice(0, 6)) {
+      const a = own(x)!.cut!
+      const ways = [-1, 1].flatMap((to) =>
+        [-1, 1].flatMap((up) => {
+          const from = full.get(`${to}${up}`)!
+          const v = within(a, 680, clamp((H / 2 - from) / 0.84, 340, 700))
+          const h = tall(a, v)
+          // Over the edge of what is there, which lies on its feet and not on its head.
+          const y = H / 2 + up * (from + h / 2 - (up < 0 ? 0.16 : 0.06) * h)
+          const at = { x: W / 2 + to * side * (W / 2 - v / 2 + 20), y, w: v }
+          const face = faceOn(a, at)
+          const page = { x0: 30, y0: 60, x1: W - 30, y1: H - 60 }
+          const area = face ? (face.x1 - face.x0) * (face.y1 - face.y0) : 0
+          const inside = !face || shared(face, page) > 0.9 * area
+          const free = [
+            { a: cut, at: mine },
+            ...pieces.map((p) => ({ a: own(p.x)!.cut!, at: p.at })),
+          ]
+            // It is laid under the one in the middle, and over the ones before it.
+            .every(({ a: b, at: o }, i) => {
+              const [under, on] = i ? [faceOn(b, o), boxOf(a, at)] : [face, boxOf(b, o)]
+              return (
+                !under || shared(under, on) < 0.12 * (under.x1 - under.x0) * (under.y1 - under.y0)
+              )
+            })
+          const seen = shared(boxOf(a, at), { x0: 0, y0: 0, x1: W, y1: H }) > 0.8 * v * h
+          return inside && free && seen ? [{ key: `${to}${up}`, from, h, at }] : []
+        }),
+      )
+      const best = ways.toSorted((p, q) => p.from - q.from)[0]
+      if (!best) continue
+      full.set(best.key, best.from + 0.9 * best.h)
+      pieces.push({ x, at: best.at })
+    }
+    return { mine, pieces }
+  }
+
   /** One way to lay a group so that as many as possible can be seen with their faces. */
-  function arranged(cut: Asset, all: readonly Shot[], way: number) {
+  function arranged(cut: Asset, all: readonly Shot[], way: 0 | 2) {
     // Round the one of this shot, those further back first.
     const places = [
       [
@@ -867,28 +950,17 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         { x: 540, y: 270 },
       ],
       [
-        { x: 240, y: 330 },
-        { x: 830, y: 390 },
-        { x: 220, y: 1600 },
-        { x: 860, y: 1560 },
-      ],
-      [
         { x: 270, y: 1500 },
         { x: 800, y: 1290 },
         { x: 850, y: 1660 },
         { x: 210, y: 1180 },
       ],
-    ][way]!.map((q) => ({ ...q, x: side > 0 ? q.x : W - q.x }))
-    const w = within(cut, way === 1 ? 900 : 1040, way === 1 ? 900 : 1080)
+    ][way ? 1 : 0]!.map((q) => ({ ...q, x: side > 0 ? q.x : W - q.x }))
+    const w = within(cut, 1040, 1080)
     const high = tall(cut, w)
     const mine: Spot = {
       x: W / 2,
-      y:
-        way === 0
-          ? Math.max(1320, 1860 - high / 2)
-          : way === 1
-            ? 970
-            : Math.max(620, high / 2 + 90),
+      y: way === 0 ? Math.max(1320, 1860 - high / 2) : Math.max(620, high / 2 + 90),
       w,
       turn: 2 * side,
     }
