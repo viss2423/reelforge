@@ -2,7 +2,7 @@
 import { ExportSettings, JobKind, type Job } from '@reelforge/core'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { exportFile } from '../../paths.ts'
+import { exportFile, exportPoster } from '../../paths.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
 import { sendFile } from '../send.ts'
@@ -110,6 +110,17 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       cache: 'immutable',
       type: 'video/mp4',
       ...(download ? { downloadName: `${safeFileName(project?.name ?? 'reel')}.mp4` } : {}),
+    })
+  })
+
+  /** A picture out of the finished video: what a player shows until it is played. */
+  app.get('/api/exports/:jobId/poster.jpg', async (req, reply) => {
+    const { jobId } = parse(ExportParams, req.params)
+    const job = store.getJob(jobId)
+    if (job?.kind !== 'export' || job.status !== 'done') throw notFound('export')
+    return sendFile(req, reply, exportPoster(paths, jobId), {
+      cache: 'immutable',
+      type: 'image/jpeg',
     })
   })
 }

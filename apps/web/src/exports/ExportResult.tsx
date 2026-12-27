@@ -94,6 +94,10 @@ export function ExportActions({
   )
 }
 
+/** The first photo instead looks as if the video had black bars: it has another shape. */
+const hasPoster = (job: Job): boolean =>
+  typeof (job.result as { poster?: unknown } | null | undefined)?.poster === 'string'
+
 /**
  * Inline player for a finished export. On phones it plays the file that is fetched for sharing
  * anyway; elsewhere it streams (HTTP Range, metadata only until played).
@@ -104,7 +108,7 @@ export function ExportPlayer({
   className,
 }: {
   job: Job
-  /** Picture shown until it plays: without one an iPhone shows black. */
+  /** For a video that has no picture of its own: without one an iPhone shows black. */
   poster?: string | undefined
   className?: string
 }) {
@@ -114,7 +118,7 @@ export function ExportPlayer({
     <div className={cn('relative aspect-[9/16] overflow-hidden bg-black', className)}>
       <video
         src={getting ? undefined : (video.url ?? api.exportFileUrl(job.id))}
-        poster={poster}
+        poster={hasPoster(job) ? api.exportPosterUrl(job.id) : poster}
         controls={!getting}
         playsInline
         preload="metadata"
