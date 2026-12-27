@@ -8,7 +8,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { DataPaths } from '../../src/contracts.ts'
 import { run } from '../../src/media/ffmpeg.ts'
 import { readFrame } from '../../src/ai/reframe/frames.ts'
-import { frameFile, photoArgs, photoCopies, photoFile, soonPaper } from '../../src/media/photo.ts'
+import {
+  frameFile,
+  photoArgs,
+  photoCopies,
+  photoFile,
+  soonPaper,
+  together,
+} from '../../src/media/photo.ts'
 import { probeFile, writeMediaInfo } from '../../src/media/probe.ts'
 import { assetDir, assetFile } from '../../src/paths.ts'
 import { realToolchain, tempDir } from '../helpers.ts'
@@ -232,6 +239,14 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     }
     await near('look', 640)
     await near('paper', 1100)
+  })
+
+  it('takes only so many large photos together', () => {
+    const of = (...mp: number[]) => together(mp.map((x) => ({ width: 1000, height: x * 1000 })))
+    expect(of(12, 12, 12, 12, 12)).toHaveLength(4)
+    expect(of(48, 48, 12)).toHaveLength(1)
+    expect(of(12, 24, 24)).toHaveLength(2)
+    expect(of(108)).toHaveLength(1)
   })
 
   it('makes several photos in one start, and one that is broken takes none along', async () => {
