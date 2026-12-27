@@ -45,7 +45,10 @@ import {
   FfmpegError,
   parseEbur128,
   parseLoudnorm,
+  FfmpegStalledError,
   runFfmpeg,
+  type RunFfmpegOptions,
+  type RunFfmpegResult,
   type FfmpegProgress,
 } from './ffmpeg.ts'
 import { bakeLutMix, quantizeIntensity } from './lut.ts'
@@ -136,7 +139,7 @@ function passProgress(
   to: number,
   label: string,
   /** For more than this pass: what is told instead of its own time. */
-  left?: TellLeft,
+  left?: (done?: number, rest?: number) => number,
 ): (p: FfmpegProgress) => void {
   return (p) => {
     if (p.outTimeUs === undefined) return
@@ -150,6 +153,51 @@ function passProgress(
         : undefined
     const eta = left ? left(f, rest === undefined ? undefined : rest / 1000) : rest
     ctx.progress(from + (to - from) * f, parts.join(' · '), eta)
+  }
+}
+
+/** So long a program may do nothing at all before it counts as hung. */
+const STALLED_MS = 45_000
+
+/** FFmpeg for a save. One that hangs is started once more before it counts as failed. */
+async function runWatched(
+  ctx: JobContext,
+  o: Omit<RunFfmpegOptions, 'bin' | 'stalledMs'>,
+): Promise<RunFfmpegResult> {
+  const run = (): Promise<RunFfmpegResult> =>
+    runFfmpeg({ ...o, bin: ctx.tools.ffmpeg, stalledMs: STALLED_MS })
+  try {
+    return await run()
+  } catch (err) {
+    if (!(err instanceof FfmpegStalledError)) throw err
+    ctx.log.warn({ job: ctx.job.id, stderr: err.stderr.slice(-500) }, 'FFmpeg hung; once more')
+    return run()
+  }
+}
+
+/**
+ * A save whose progress goes on by the clock between two reports: the first can take a minute, and
+ * a bar that stands still looks broken. Something that really hangs is ended by `runWatched`.
+ */
+function clocked(ctx: JobContext, left: TellLeft): { ctx: JobContext; stop: () => void } {
+  let message = 'Preparing'
+  const say = (): void => {
+    const { progress, eta, late } = left.shown()
+    if (eta === undefined) delete ctx.job.eta
+    ctx.progress(progress, late ? 'Taking longer than usual' : message, eta)
+  }
+  const timer = setInterval(say, 1000)
+  timer.unref()
+  return {
+    ctx: {
+      ...ctx,
+      progress: (p, now) => {
+        if (p >= 1) return ctx.progress(p, now)
+        message = now ?? message
+        say()
+      },
+    },
+    stop: () => clearInterval(timer),
   }
 }
 
@@ -205,8 +253,7 @@ async function encodePieces(
       'picture',
     )
     await writeFile(plan.filterGraphPath, plan.filterGraph)
-    await runFfmpeg({
-      bin: ctx.tools.ffmpeg,
+    await runWatched(ctx, {
       args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
       signal,
       onProgress: (p) => {
@@ -236,8 +283,7 @@ async function encodePieces(
   await writeFile(list, o.pieces.map((_, i) => `file 'piece-${i}.mp4'`).join('\n'))
   const plan = compileRender(project, { ...context, ...(await o.loudness) }, { sound: list })
   await writeFile(plan.filterGraphPath, plan.filterGraph)
-  await runFfmpeg({
-    bin: ctx.tools.ffmpeg,
+  await runWatched(ctx, {
     args: ['-progress', 'pipe:1', '-nostats', ...plan.args],
     signal: ctx.signal,
     onProgress: passProgress(ctx, plan.duration, 0.95, 0.98, 'Adding the sound', (_, rest) =>
@@ -256,13 +302,13 @@ async function removeQuietly(file: string): Promise<void> {
 
 /** Render a project to `req.output`. Honours `ctx.signal`; never leaves a partial output. */
 export async function renderProject(
-  ctx: JobContext,
+  job: JobContext,
   req: RenderRequest,
   deps: RenderDeps = defaultDeps,
 ): Promise<RenderOutcome> {
   const started = performance.now()
   const { project, settings } = req
-  const work = path.join(ctx.paths.tmp, `render-${ctx.job.id}`)
+  const work = path.join(job.paths.tmp, `render-${job.job.id}`)
   const partial = `${req.output}.part`
   /** What is measured of the sound, and its end when the pictures failed. */
   const stopSound = new AbortController()
@@ -274,13 +320,15 @@ export async function renderProject(
   const left = req.preview
     ? undefined
     : exportLeft(
-        exportTime(ctx.store.listJobs({ active: false }), {
+        exportTime(job.store.listJobs({ active: false }), {
           duration: Math.max(0, Math.min(end, reelLength(project)) - start),
           ...size,
           fps,
           layered: pieces !== undefined,
         }),
       )
+  const clock = left && clocked(job, left)
+  const ctx = clock?.ctx ?? job
   await mkdir(work, { recursive: true })
   await mkdir(path.dirname(req.output), { recursive: true })
   try {
@@ -375,8 +423,7 @@ export async function renderProject(
       if (!pieces) encodeFrom = 0.1
       await writeFile(analysis.filterGraphPath, analysis.filterGraph)
       const from = performance.now()
-      const { stderr } = await runFfmpeg({
-        bin: ctx.tools.ffmpeg,
+      const { stderr } = await runWatched(ctx, {
         args: ['-progress', 'pipe:1', '-nostats', ...analysis.args],
         signal: AbortSignal.any([ctx.signal, stopSound.signal]),
         // (Beside the pictures, those say how far it is.)
@@ -431,8 +478,7 @@ export async function renderProject(
         })
       const plan = compileRender(project, context)
       await writeFile(plan.filterGraphPath, plan.filterGraph)
-      await runFfmpeg({
-        bin: ctx.tools.ffmpeg,
+      await runWatched(ctx, {
         args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
         signal: ctx.signal,
         onProgress: passProgress(ctx, plan.duration, encodeFrom, 0.98, 'Encoding', left),
@@ -501,6 +547,7 @@ export async function renderProject(
     }
     throw err
   } finally {
+    clock?.stop()
     stopSound.abort()
     await sound.catch(() => undefined)
     await rm(work, { recursive: true, force: true }).catch(() => undefined)
@@ -522,8 +569,7 @@ async function findRnnoiseModel(models: string): Promise<string | undefined> {
 async function writePoster(ctx: JobContext, video: string, durationUs: number): Promise<string> {
   const poster = video.replace(/\.mp4$/i, '') + '.jpg'
   const at = Math.min(durationUs / 3, 3_000_000) / 1e6
-  await runFfmpeg({
-    bin: ctx.tools.ffmpeg,
+  await runWatched(ctx, {
     args: [
       '-hide_banner',
       '-nostdin',
