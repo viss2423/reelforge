@@ -17,7 +17,7 @@ import {
 import { autoEditSessions } from '@/editor/panels/ai/autoedit/session.ts'
 import { aiTasks } from '@/editor/panels/ai/tasks.ts'
 import * as session from '@/editor/session.ts'
-import { workingOn } from '@/editor/working.ts'
+import { GAP_MS, watchWorking, workingOn } from '@/editor/working.ts'
 import { editorStore, YOUR_VERSION } from '@/state/editorStore.ts'
 import { noteReel, reelsStore, timeLeft } from '@/state/reels.ts'
 import { resetUploadsForTests, uploadsStore } from '@/state/uploads.ts'
@@ -95,12 +95,16 @@ describe('what is said', () => {
       [2, false],
     ])
     expect(workingOn('p1')).toMatchObject({
-      message: 'Keep the app open',
-      detail: '1 of 3 sent',
+      message: 'Sending 2 of 3',
+      note: 'Keep the app open',
     })
     const line = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     expect(workingOn('p1')).toMatchObject({ message: 'No connection', detail: '1 of 3 sent' })
     line.mockRestore()
+    // The last one is sent and the host has not begun: never a moment without a word.
+    const { tasks } = uploadsStore.getState()
+    uploadsStore.setState({ tasks: tasks.map((t) => ({ ...t, status: 'done' as const })) })
+    expect(workingOn('p1')).toEqual({ message: 'Getting ready', progress: 0 })
     noteReel(reel())
     expect(workingOn('p1')).toMatchObject({
       detail: 'About 40 s left',
@@ -108,6 +112,44 @@ describe('what is said', () => {
     })
     noteReel(reel({ state: 'ready', since: '2026-01-01T00:01:00Z' }))
     expect(workingOn('p1')).toBeNull()
+  })
+
+  describe('when every file is sent and the host says nothing', () => {
+    const sentAll = (state?: ReelStatus['state']) => {
+      if (state) noteReel(reel({ state, eta: undefined }))
+      const task = { projectId: 'p1', slot: 0, size: 1, loaded: 1, status: 'done' }
+      uploadsStore.setState({ tasks: [task] as never })
+    }
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    it('says so for a moment, asks, and then lets go of Play', async () => {
+      const ask = vi.spyOn(api, 'reel').mockRejectedValue(new ApiError(0, 'offline'))
+      sentAll('waiting')
+      const stop = watchWorking('p1')
+      expect(editorStore.getState().working?.message).toBe('Getting ready')
+      await vi.advanceTimersByTimeAsync(GAP_MS + 10)
+      expect(editorStore.getState().working).toBeNull()
+      expect(ask).toHaveBeenCalledOnce()
+      stop()
+    })
+
+    it('hears by asking that the reel is being made after all', async () => {
+      vi.spyOn(api, 'reel').mockResolvedValue(reel({ since: '2026-01-01T00:02:00Z' }))
+      sentAll('waiting')
+      const stop = watchWorking('p1')
+      await vi.advanceTimersByTimeAsync(GAP_MS + 10)
+      expect(editorStore.getState().working).toMatchObject({ detail: 'About 40 s left' })
+      stop()
+    })
+
+    it.each([undefined, 'cancelled', 'failed', 'ready'] as const)(
+      'says nothing where the host makes no reel (%s)',
+      (state) => {
+        sentAll(state)
+        expect(workingOn('p1')).toBeNull()
+      },
+    )
   })
 
   it('is never empty without a word: a finished reel that is not here yet is fetched', async () => {
