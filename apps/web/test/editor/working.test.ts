@@ -81,7 +81,9 @@ it('a finished reel that gets a late photo is played to its end', () => {
   // The new version is ready before it is here.
   at({ state: 'ready', revision: s().project!.revision + 1 })
   expect([s().working, s().playing]).toEqual([null, true])
+  // Stopped before that: it is said at once.
   s().setPlaying(false)
+  expect(s().working).toMatchObject({ message: 'Opening your reel' })
   at({ adding: true })
   expect(s().working).toMatchObject({ message: 'Adding the photo that arrived late' })
   // Made anew it is another reel.

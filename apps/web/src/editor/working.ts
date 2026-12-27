@@ -147,7 +147,7 @@ export const watchWorking = (projectId: string): (() => void) => {
     reelsStore.subscribe(check),
     onConnection(check),
     editorStore.subscribe((s, prev) => {
-      if (s.project !== prev.project) check()
+      if (s.project !== prev.project || (prev.playing && !s.playing)) check()
     }),
   ]
   return () => {
