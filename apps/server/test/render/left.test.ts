@@ -1,5 +1,6 @@
 import type { Job } from '@reelforge/core'
 import { expect, it } from 'vitest'
+import { workOf } from '../../src/media/alive.ts'
 import { exportLeft, exportTime } from '../../src/render/left.ts'
 
 const size = (s: number) => ({ duration: s * 1e6, width: 1080, height: 1920, fps: 30 })
@@ -47,7 +48,9 @@ it('knows reels of many layers by themselves: they take much longer', () => {
   const jobs = [...plain, ...paper]
   expect(exportTime(jobs, size(10))).toBeLessThan(35_000)
   expect(exportTime(jobs, { ...size(10), layered: true })).toBeGreaterThan(180_000)
-  expect(exportTime(plain, { ...size(10), layered: true })).toBe(exportTime([], size(10)))
+  const layered = { ...size(10), layered: true }
+  expect(exportTime(plain, layered)).toBe(exportTime([], layered))
+  expect(exportTime([], layered)).toBeGreaterThan(exportTime([], size(10)))
 })
 
 it('never says that nothing is left while there is work to do', () => {
@@ -70,4 +73,63 @@ it('never says that nothing is left while there is work to do', () => {
   expect(told.at(-1)).toBeLessThanOrEqual(6)
   expect(Math.min(...told.slice(0, -5))).toBeGreaterThan(3)
   expect(Math.max(...told.slice(1).map((s, i) => s - told[i]!))).toBeLessThan(15)
+})
+
+it('moves on every second while the first picture is still to come, and says when it is late', () => {
+  let now = 0
+  const left = exportLeft(40_000, () => now)
+  left()
+  const seen: ReturnType<typeof left.shown>[] = []
+  for (let t = 1; t <= 70; t++) {
+    now = t * 1000
+    seen.push(left.shown())
+  }
+  expect(seen.every((s, i) => i === 0 || s.progress > seen[i - 1]!.progress)).toBe(true)
+  // Nothing is known of the pictures yet: that must not look like nearly done.
+  expect(seen.at(-1)!.progress).toBeLessThan(0.5)
+  expect(seen[10]!.late).toBe(false)
+  expect(seen.at(-1)).toMatchObject({ late: true, eta: undefined })
+  // Then the encoder says how far it is: the time is told again, and the bar follows.
+  for (let t = 71; t <= 100; t++) {
+    now = t * 1000
+    left((t - 70) / 31, (101 - t) * 1000)
+    seen.push(left.shown())
+  }
+  expect(seen[80]!.eta! / 1e6).toBeGreaterThan(5)
+  expect(seen.at(-1)!.progress).toBeGreaterThan(0.9)
+  expect(seen.every((s, i) => i === 0 || s.progress >= seen[i - 1]!.progress)).toBe(true)
+})
+
+it('does not make minutes of the first pictures when they come after the usual time', () => {
+  // A save of 118 seconds. All stretches open their files first, and the first picture is done
+  // after 41: by the pace until then it would take seven minutes.
+  let now = 0
+  const left = exportLeft(40_000, () => now)
+  left()
+  const told: number[] = []
+  for (let t = 1; t <= 110; t++) {
+    now = t * 1000
+    const part = Math.min(1, Math.max(0, t - 41) / 72)
+    if (part > 0) left(part, ((t - 27) * 1000 * (1 - part)) / part)
+    const { eta } = left.shown()
+    if (eta) told.push(eta / 1e6 / Math.max(20, 118 - t))
+  }
+  expect(Math.max(...told)).toBeLessThan(1.5)
+})
+
+it('does not run ahead of the pictures when the encoder stands still', () => {
+  let now = 0
+  const left = exportLeft(20_000, () => now)
+  left()
+  now = 5000
+  left(0.2, 20_000)
+  now = 200_000
+  expect(left.shown().progress).toBeLessThanOrEqual(0.6)
+})
+
+it('counts the work of a program together with what it started', () => {
+  const row = (id: number, parent: number, cpu = 0, read = 0) => ({ id, parent, cpu, read })
+  const rows = [row(12, 11, 3e5), row(11, 10, 0, 2e5), row(10, 1, 1e5), row(20, 1, 9e9)]
+  expect(workOf(10, rows)).toBe(6)
+  expect(workOf(99, rows)).toBeUndefined()
 })

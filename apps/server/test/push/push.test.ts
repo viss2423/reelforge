@@ -268,6 +268,35 @@ describe('the host', () => {
     ws.terminate()
   }, 15_000)
 
+  it('the log says what became of each, and nothing about the person', async () => {
+    const info = vi.spyOn(log, 'info')
+    const said = () => info.mock.calls.map((c) => String(c[1])).filter((t) => t.startsWith('notif'))
+    try {
+      await push.notify('reel-ready', projectId)
+      await subscribe()
+      push.watching = () => Promise.resolve(true)
+      await push.notify('reel-ready', projectId)
+      push.watching = () => Promise.resolve(false)
+      answers.push(503)
+      await push.notify('reel-ready', projectId)
+      await vi.waitFor(() => expect(said()).toHaveLength(4))
+      answers.push(410)
+      await push.notify('reel-ready', projectId)
+      expect(said()).toEqual([
+        'notification for nobody: no device asked for any',
+        'notification held back: the reel is open on that device',
+        'notification is tried again in 1 s',
+        'notification handed to the push service',
+        'notification not sent: the device no longer takes any',
+      ])
+      const all = JSON.stringify(info.mock.calls.filter((c) => String(c[1]).startsWith('notif')))
+      for (const secret of ['Summer', 'studio.example', endpoint, h.deviceId])
+        expect(all).not.toContain(secret)
+    } finally {
+      info.mockRestore()
+    }
+  })
+
   it('a subscription that is gone is forgotten; a service in trouble is asked again', async () => {
     await subscribe()
     answers.push(503, 0)

@@ -169,6 +169,8 @@ const RELATED: Readonly<Record<string, readonly string[]>> = {
   marathi: INDIAN,
   gujarati: INDIAN,
   urdu: ['qawwali', ...INDIAN],
+  qawwali: ['sufi', ...INDIAN],
+  sufi: ['qawwali', ...INDIAN],
   desi: INDIAN,
   indian: INDIAN,
   india: INDIAN,

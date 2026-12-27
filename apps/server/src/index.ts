@@ -3,7 +3,7 @@
  *
  * - The priority. Windows' task scheduler starts its programs below normal, and on a computer
  *   busy with other work loading the server then took a minute or more, with nobody answering
- *   the phone meanwhile.
+ *   the phone meanwhile. The same for the disk, which every save and first edit inherits.
  * - Whether this is the installed release (`<data>/app` leads here). Then a keeper runs the
  *   server, so that an update is ready before the version it replaces stops (keeper.ts).
  */
@@ -17,6 +17,13 @@ try {
   os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL)
 } catch {
   // Not permitted for this user: normal priority.
+}
+try {
+  // The disk likewise, for itself and for every program it starts.
+  const { normalDisk } = await import('./diskPriority.ts')
+  normalDisk()
+} catch (err) {
+  console.error('disk priority stays as the launcher set it:', String(err))
 }
 
 const installed = (data: string | undefined): boolean => {

@@ -602,6 +602,10 @@ export class ApiClient {
   papers(assetIds: readonly string[], signal?: AbortSignal): Promise<Asset[]> {
     return this.request('POST', '/api/papers', { body: { assetIds }, signal })
   }
+  /** The ideas behind the last reels, newest first. */
+  reelIdeas(signal?: AbortSignal): Promise<{ id: string; idea: string }[]> {
+    return this.request('GET', '/api/reels/ideas', { signal })
+  }
   /** Which projects use each asset (unused assets are absent). */
   assetUsage(signal?: AbortSignal): Promise<AssetUsage> {
     return this.request('GET', '/api/assets/usage', { signal })

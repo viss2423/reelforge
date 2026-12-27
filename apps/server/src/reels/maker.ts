@@ -62,6 +62,7 @@ import type { AppLogger } from '../logger.ts'
 import { musicServiceFor } from '../music/index.ts'
 import type { PacksService } from '../packs/service.ts'
 import { Countdown, Timings } from './eta.ts'
+import { reelIdeas } from './ideas.ts'
 import { sampleFilmstrips } from './filmstrips.ts'
 
 type Headless = typeof import('../../../web/src/headless.ts')
@@ -133,7 +134,7 @@ export interface MakerDeps {
   waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
 }
 
-/** Where songs and ideas of the last reels are kept: the next one gets others. */
+/** Where the songs of the last reels are kept: the next one gets another. */
 const MEMORY_KEY = 'reels.memory'
 const TICK_MS = 1000
 const REMIND_TICKS = 10
@@ -430,7 +431,6 @@ export class ReelMaker {
     const slot = run?.slots[place.slot]
     if (!run || !slot || slot.assetId) return
     slot.assetId = assetId
-    delete run.reminded
     // Given up and here after all: it goes in, unless the edit is under way without it.
     if (slot.out === 'dropped' && run.state === 'waiting') delete slot.out
     this.#put(run)
@@ -443,6 +443,7 @@ export class ReelMaker {
     if (!run || run.state !== 'waiting') return []
     const from = run.slots.length
     for (let i = 0; i < clips; i++) run.slots.push({})
+    delete run.reminded
     this.#put(run)
     this.#say(run)
     return Array.from({ length: clips }, (_, i) => from + i)
@@ -1219,8 +1220,6 @@ export class ReelMaker {
       })
       off()
       bus.emit({ type: 'project', projectId: id, revision, origin: HOST_ORIGIN })
-      const idea = result?.creativeChoices && h.activeConcept(result.creativeChoices)
-      if (idea) h.rememberIdea(id, idea.id)
       return true
     } finally {
       off()
@@ -1272,6 +1271,7 @@ export class ReelMaker {
         )
       },
       music: this.#music(h, request, id),
+      ideas: async () => reelIdeas(store),
       trends: h.trendsOver(request),
       soundBeats: (sound, signal) =>
         request('POST', '/api/trends/sounds/beats', { body: sound, signal }),
