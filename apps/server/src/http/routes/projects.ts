@@ -16,7 +16,7 @@ import { rm } from 'node:fs/promises'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { RevisionConflictError } from '../../contracts.ts'
-import { coverFile, exportFile } from '../../paths.ts'
+import { coverFile, exportFile, exportPoster } from '../../paths.ts'
 import type { PacksService } from '../../packs/service.ts'
 import { type AppDeps, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
@@ -199,7 +199,8 @@ export const projectRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       .then(async () => {
         const files = [coverFile(deps.paths, id), coverFile(deps.paths, id, true)]
         for (const job of store.deleteProjectJobs(id))
-          if (job.kind === 'export') files.push(exportFile(deps.paths, job.id))
+          if (job.kind.startsWith('export'))
+            files.push(exportFile(deps.paths, job.id), exportPoster(deps.paths, job.id))
         await Promise.all(files.map((file) => rm(file, { force: true })))
       })
     // Remove the unused media records before yielding, while this usage snapshot is current.
