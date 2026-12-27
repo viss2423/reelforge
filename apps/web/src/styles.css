@@ -477,6 +477,10 @@ html[data-ios-app]:not([data-bleed])::before {
     outline: 2px solid var(--rf-accent-line);
     outline-offset: 2px;
   }
+  /* The browser's own cross in a search field is blue. */
+  ::-webkit-search-cancel-button {
+    filter: grayscale(1);
+  }
   button {
     cursor: pointer;
   }

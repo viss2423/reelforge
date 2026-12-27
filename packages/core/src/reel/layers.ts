@@ -3,7 +3,7 @@
  * so that they can be changed or deleted like any other clip, are replaced by the next run and
  * stay with their shots when the reel gets another length.
  */
-import { evaluate } from '../animation.ts'
+import { ease, evaluate } from '../animation.ts'
 import { newId } from '../ids.ts'
 import { clone } from '../ops/errors.ts'
 import { makeMediaClip } from '../ops/insert.ts'
@@ -72,6 +72,31 @@ export const setPoses = (
   t.x.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.x), k.easing)) : []
   t.y.keyframes = many ? poses.map((k) => key(k.t, r1(k.pose.y), k.easing)) : []
   t.scale.keyframes = many ? poses.map((k) => key(k.t, r4(k.pose.s), k.easing)) : []
+}
+
+/** How far (px) what was laid down runs on, slower and slower, and for how long. */
+const RUN = 27
+const RUN_OUT: Us = 1_000_000
+/** px a second it never gets slower than: a save places it on every second pixel, so 4 a second. */
+const CREEP = 9
+/** The furthest that pictures with an edge to hide may come. */
+export const DRIFT_MOST = 54
+/**
+ * How far (px) something has come `after` it was laid down: a page that stands still until the
+ * next cut looks like a video that stutters. By its place alone: a save works out every frame
+ * anew in which a layer turns or grows.
+ */
+export const drifted = (after: Us, most = DRIFT_MOST): number =>
+  Math.min(most, RUN * ease('easeOut', clamp(after / RUN_OUT, 0, 1)) + (CREEP * after) / RUN_OUT)
+
+/** The points between which it goes evenly, from `from` until `to` after it was laid down. */
+export const driftOf = (from: Us, to: Us, most = DRIFT_MOST): { t: Us; far: number }[] => {
+  const full = ((most - RUN) / CREEP) * RUN_OUT
+  const bends = [...[1, 2, 3, 4].map((n) => (n * RUN_OUT) / 4), full]
+  return [from, ...bends.filter((t) => t > from && t < to), to].map((t) => ({
+    t: Math.round(t - from),
+    far: drifted(t, most),
+  }))
 }
 
 /** A copy of a shot's picture as a layer of its own, with the shot's look. */

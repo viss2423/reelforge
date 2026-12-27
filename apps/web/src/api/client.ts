@@ -184,6 +184,8 @@ export class ApiClient {
   onUnauthorized: (() => void) | undefined
   /** Every request's transport outcome: false = no answer at all (status 0), true = any reply. */
   onNetwork: ((ok: boolean) => void) | undefined
+  /** While the host installs an update, requests wait for it here instead of failing. */
+  whileUpdating: (() => Promise<void>) | undefined
   #avoidUntil = 0
   readonly #open = new Set<{ at: number; ctl: AbortController }>()
 
@@ -278,6 +280,8 @@ export class ApiClient {
     let res: Response
     let text: string
     try {
+      if (this.whileUpdating) await this.whileUpdating()
+      opts.signal?.throwIfAborted()
       ;({ res, text } = await send(false))
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw err

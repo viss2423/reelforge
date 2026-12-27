@@ -8,6 +8,7 @@ import {
   createLayerState,
   displayToTexture,
   quadToCanvas,
+  trueShape,
   type SourceInfo,
 } from './layers.ts'
 
@@ -32,6 +33,39 @@ describe('computeLayer geometry', () => {
     close(br, [1080, 1920])
     expect(L.opacity).toBe(1)
     expect(L.texelsPerPx).toBeCloseTo(0.5)
+  })
+
+  it('a photo gliding along its top edge leaves no line there, whatever its copy was rounded to', () => {
+    // 71 × 130 is sent as 72 × 130, 1125 × 2436 as 998 × 2160.
+    for (const [w, h, cw, ch] of [
+      [71, 130, 72, 130],
+      [1125, 2436, 998, 2160],
+    ] as const) {
+      const half = (1080 * h) / w / 2
+      const still = { value: 0, keyframes: [] }
+      const clip = image({
+        fit: 'cover',
+        transform: {
+          x: { ...still, value: 540 },
+          y: { value: 960, keyframes: [kf(0, half), kf(2 * S, half * 1.09)] },
+          scale: { value: 1, keyframes: [kf(0, 1), kf(2 * S, 1.09)] },
+          rotation: still,
+          opacity: { ...still, value: 1 },
+          flipH: false,
+          flipV: false,
+        },
+      })
+      const copy: SourceInfo = { width: cw, height: ch, rotation: 0 }
+      for (const t of [0, S, 2 * S - 1]) {
+        const info = trueShape(copy, { width: w, height: h })
+        const { tl } = corners(computeLayer(clip, t, info, {}, createLayerState()).m)
+        expect(tl[1]).toBeCloseTo(0, 1)
+        expect(tl[0]).toBeLessThanOrEqual(0.01)
+      }
+    }
+    // Another shape (held upright, or a size that was wrong): the picture itself counts.
+    expect(trueShape(landscape, { width: 1080, height: 1920 })).toBe(landscape)
+    expect(trueShape(portrait, undefined)).toBe(portrait)
   })
 
   it('cover vs contain vs fill for a 16:9 source', () => {

@@ -78,12 +78,22 @@ describe('The sound kit', () => {
         peak = Math.max(peak, Math.abs(v.getInt16(44 + i * 2, true)) / 32768)
       return peak
     }
-    for (const s of Object.values(SOUND_KIT)) {
+    for (const [name, s] of Object.entries(SOUND_KIT)) {
       expect(level(s.in, s.in + s.duration)).toBeCloseTo(0.7, 1)
       expect(level(s.in + s.duration + 1000, s.in + s.duration + 99_000)).toBe(0)
-      // Loudest about where it is put to the picture.
-      const near = level(s.in + s.hit - 60_000, s.in + s.hit + 60_000)
-      expect(near).toBeGreaterThan(0.45)
+      // Struck, or at its crest, where it is put to the picture. Noise that swells is loudest
+      // here and there by chance: over 50 ms, as the ear does, it has one crest.
+      const swells = ['slide', 'slideBack', 'whoosh', 'rise'].includes(name)
+      const over = swells ? 50 : 10
+      const loud = Array.from({ length: s.duration / 1000 }, (_, ms) => {
+        const from = Math.round(((s.in / 1000 + ms - over / 2) * SOUND_KIT_RATE) / 1000)
+        let sum = 0
+        for (let i = from; i < from + over * 48; i++) sum += v.getInt16(44 + i * 2, true) ** 2
+        return sum
+      })
+      const full = Math.max(...loud) * (swells ? 1 : 0.95 ** 2)
+      const hit = loud.findIndex((x) => x >= full)
+      expect(Math.abs(hit - s.hit / 1000)).toBeLessThanOrEqual(12)
     }
     expect((wav.length - 44) / 2 / SOUND_KIT_RATE).toBeCloseTo(SOUND_KIT_DURATION / SEC, 3)
     expect(soundKitWav()).toEqual(wav)
@@ -104,8 +114,7 @@ describe('Sound for the pictures', () => {
     expect(small.map(nameOf)).toEqual([names[0], names[1], names[0], names[1]])
     const cuts = mainTrackLayout(p).slice(1, -1)
     small.forEach((c, i) => {
-      expect(heard(c) - cuts[i]!.start).toBeGreaterThanOrEqual(0)
-      expect(heard(c) - cuts[i]!.start).toBeLessThan(180_000)
+      expect(Math.abs(heard(c) - cuts[i]!.start)).toBeLessThanOrEqual(1)
     })
     expect(validateProject(p, assets)).toEqual([])
     expect(() => Project.parse(p)).not.toThrow()
@@ -133,6 +142,20 @@ describe('Sound for the pictures', () => {
     expect(sounds(p).map(nameOf)).toEqual(['whoosh', 'land'])
   })
 
+  it('lets a whip be heard to its end before the last picture builds up', () => {
+    const p = reel(undefined, 1_700_000)
+    const e = mainTrackLayout(p).at(-2)!
+    // The build-up is due just as the whip is loudest.
+    e.clip.duration = 1_200_000
+    ;(e.clip as MediaClip).transitionIn = { type: 'whip', duration: 260_000 }
+    scoreReel(p, assets, { origin })
+    const [whip, rise, land] = sounds(p)
+    expect([whip, rise, land].map((c) => nameOf(c!))).toEqual(['whoosh', 'rise', 'land'])
+    expect(whip!.duration).toBe(SOUND_KIT.whoosh.duration)
+    expect(rise!.start).toBe(whip!.start + whip!.duration)
+    expect(rise!.start + rise!.duration).toBe(land!.start)
+  })
+
   it('never rattles, overlaps or outlasts the reel, however quick the cuts', () => {
     for (const each of [120_000, 250_000, 400_000, 1_500_000]) {
       const p = reel(RUNS.print, each)
@@ -144,6 +167,9 @@ describe('Sound for the pictures', () => {
       })
       const taps = all.filter((c) => nameOf(c) !== 'rise').map(heard)
       taps.slice(1).forEach((t, i) => expect(t - taps[i]!).toBeGreaterThanOrEqual(259_000))
+      // Each on a cut, whatever the pace.
+      const cuts = mainTrackLayout(p).map((e) => e.start)
+      for (const t of taps) expect(Math.min(...cuts.map((x) => Math.abs(x - t)))).toBeLessThan(2)
       expect(reelLength(p)).toBe(long)
       expect(validateProject(p, assets)).toEqual([])
     }
