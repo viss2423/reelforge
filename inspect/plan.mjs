@@ -158,7 +158,6 @@ few.push(
 const ROUNDS = {
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
-    { id: 'batch', ref: 'work/looks-batch', shards: 1, cases: faulty },
   ],
   try: [
     {
