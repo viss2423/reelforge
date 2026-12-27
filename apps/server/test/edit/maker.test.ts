@@ -72,11 +72,14 @@ let h: Harness
 let release: (() => void) | undefined
 /** What was asked of the songs that were taken. */
 const taken: { length?: number; build?: boolean }[] = []
+/** The songs that were taken; the library offers another one every time. */
+const songs: string[] = []
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {
   release?.()
   release = undefined
   taken.length = 0
+  songs.length = 0
   await h.cleanup()
   for (const c of cleanups.splice(0)) await c()
 })
@@ -106,10 +109,11 @@ const host = async (o: Host = {}) => {
                   signal?.addEventListener('abort', () => no(signal.reason as Error)),
                 ),
               ])
-              return empty-- > 0 ? [] : [{ id: 't1', title: 'One' }]
+              return empty-- > 0 ? [] : [{ id: `t${songs.length + 1}`, title: 'One' }]
             },
-            import: async (_track, _signal, length, build) => {
+            import: async (track, _signal, length, build) => {
               taken.push({ length, build })
+              songs.push(track.id)
               h.store.putAsset(song)
               return { asset: song, beats: song.beats! }
             },
@@ -839,6 +843,8 @@ it('one clip never came: made without it, and once more when it comes by itself'
   expect(there).toEqual([first])
   const made = h.store.getProject(p.id)!
   expect([new Set(names(p.id)).size, reelLength(made)]).toEqual([8, 5_000_000])
+  // The same reel with one photo more: not another song.
+  expect(songs).toEqual(['t1', 't1'])
   // As if it had been there from the start, also after Undo.
   const { before } = JSON.parse(h.reels!.outcome(p.id)!) as { before: Project }
   expect(namesIn(before)).toEqual(EIGHT)
