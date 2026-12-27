@@ -1,5 +1,6 @@
 /** A reel is finished by the host from the moment its clips are there, whatever the phone does. */
 import {
+  READ_VERSION,
   createProject,
   mainTrack,
   reelLength,
@@ -589,6 +590,24 @@ it('is ready while a cut-out it does not use is still being made', async () => {
   matte.end()
 })
 
+const known: Asset['read'] = {
+  v: READ_VERSION,
+  seen: true,
+  palette: [{ hex: '#3366aa', share: 0.7 }],
+  warmth: 0,
+  contrast: 0.5,
+  brightness: 0.5,
+  colour: 0.5,
+  light: 'day',
+  shot: 'medium',
+  motion: 0.3,
+  moods: { playful: 0.6 },
+  subjects: ['people'],
+  occasions: {},
+  stages: {},
+  quality: 0.5,
+  subject: { x: 0.2, y: 0.1, w: 0.5, h: 0.8 },
+}
 const isCut = (id: string): void => {
   h.store.putAsset({
     ...h.store.getAsset(id)!,
@@ -678,7 +697,9 @@ it('a handmade reel with a video has as many cut-outs as when they went before t
     await cutOut()
     const p = newReel()
     const ids = seenPhotos(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i'])
-    h.store.putAsset(film({ proxy: 'ready', scenes: [] }))
+    // Only what was read shows whether a reel can be made by hand.
+    for (const id of ids) h.store.putAsset({ ...h.store.getAsset(id)!, read: known })
+    h.store.putAsset(film({ proxy: 'ready', scenes: [], read: known }))
     await make(
       p.id,
       [...ids, 'film'].map((assetId) => ({ assetId })),
