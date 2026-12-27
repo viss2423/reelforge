@@ -1,61 +1,14 @@
 /**
- * Still images and stickers. Bitmaps are decoded off the main thread by
+ * Still images and stickers. Bitmaps are fetched and decoded in a worker (pictures.ts) by
  * `createImageBitmap` (EXIF orientation applied, straight alpha, no colour conversion so the
  * pixels match what FFmpeg reads), downscaled to {@link MAX_IMAGE_SIDE} so a 48 MP phone photo
  * never costs 190 MB of GPU memory, and shared between clips through an LRU keyed by URL. The
  * host sends photos no larger than needed (engine `#photoOf`), so this limit is for the rest.
  */
 import { LruCache } from '../lru.ts'
+import { MAX_IMAGE_SIDE, type Size } from './decode.ts'
+import { loadPicture, type PictureLoader } from './pictures.ts'
 import type { FrameHandle, PixelSource, SourceInfo } from './source.ts'
-
-/** Longest side kept for stills: the canvas is 1080×1920, autoMotion zooms ≤ 1.15×. */
-export const MAX_IMAGE_SIDE = 2304
-
-type Size = { width: number; height: number }
-
-/** Size (w, h) that fits `MAX_IMAGE_SIDE` preserving aspect, or null when no resize needed. */
-export function fitImageSize(w: number, h: number, max = MAX_IMAGE_SIDE): [number, number] | null {
-  const long = Math.max(w, h)
-  if (long <= max || long <= 0) return null
-  const k = max / long
-  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]
-}
-
-type Fetcher = (url: string) => Promise<Blob>
-
-const defaultFetch: Fetcher = async (url) => {
-  const res = await fetch(url, { credentials: 'include' })
-  if (!res.ok) throw new Error(`GET ${url} → HTTP ${res.status}`)
-  return res.blob()
-}
-
-/**
- * Shrinks while decoding when the size is known: browsers do that beside the page, and shrinking
- * a bitmap afterwards stops the picture for as long as it takes (100 ms for 12 MP).
- */
-async function decodeBitmap(blob: Blob, max: number, known?: Size): Promise<ImageBitmap> {
-  const opts: ImageBitmapOptions = {
-    imageOrientation: 'from-image',
-    premultiplyAlpha: 'none',
-    colorSpaceConversion: 'none',
-  }
-  const fit = known && fitImageSize(known.width, known.height, max)
-  const full = await createImageBitmap(
-    blob,
-    // The width alone: a photo is never pulled out of shape by a size that was wrong.
-    fit ? { ...opts, resizeWidth: fit[0], resizeQuality: 'high' } : opts,
-  )
-  const size = fitImageSize(full.width, full.height, max)
-  if (!size) return full
-  const small = await createImageBitmap(full, {
-    ...opts,
-    resizeWidth: size[0],
-    resizeHeight: size[1],
-    resizeQuality: 'high',
-  })
-  full.close()
-  return small
-}
 
 interface Entry {
   bitmap: ImageBitmap | undefined
@@ -66,17 +19,17 @@ interface Entry {
 /** URL → decoded bitmap, bounded by bytes (w·h·4). */
 export class ImageCache {
   readonly #lru: LruCache<string, Entry>
-  readonly #fetch: Fetcher
+  readonly #load: PictureLoader
   readonly #side: number
   /** Called when a bitmap finishes loading (or fails). */
   onLoad: (() => void) | undefined
 
   constructor(
     maxBytes = 192 * 1024 * 1024,
-    fetcher: Fetcher = defaultFetch,
+    load: PictureLoader = loadPicture,
     side: number = MAX_IMAGE_SIDE,
   ) {
-    this.#fetch = fetcher
+    this.#load = load
     this.#side = side
     this.#lru = new LruCache(maxBytes, (_k, e) => e.bitmap?.close())
   }
@@ -86,8 +39,7 @@ export class ImageCache {
     let e = this.#lru.get(url)
     if (!e) {
       const entry: Entry = { bitmap: undefined, error: undefined, promise: Promise.resolve() }
-      entry.promise = this.#fetch(url)
-        .then((blob) => decodeBitmap(blob, this.#side, known))
+      entry.promise = this.#load(url, this.#side, known)
         .then((bmp) => {
           entry.bitmap = bmp
           // re-insert with the real size so the byte budget is accurate
