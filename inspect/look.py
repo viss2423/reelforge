@@ -94,11 +94,14 @@ class Reel:
                 flat = ((np.abs(m - page).max(axis=2) < 16) & (t.std(axis=2).max(axis=2) < 16)).astype(np.uint8)
             n, _, st, _ = cv2.connectedComponentsWithStats(flat, connectivity=4)
             area[i:i + round(s.fps / 10) + 1] = max([st[j][4] for j in range(1, n)] or [0]) / (gx * gy)
+        s.bare = float(area[0])
         s.facts['largest empty area'] = round(float(area.max()), 2)
         for i, k in runs(area > (0.6 if s.row.get('idea') == 'collage' else 0.4)):
             if k > 0.5 * s.fps: s.say('large empty area', 3 if area[i:i + k].max() < 0.55 else 4, f'{area[i:i + k].max():.0%} of the picture is empty for {k / s.fps:.1f} s', frame=i + int(area[i:i + k].argmax()))
     def movement(s):
         d = steps(s.film)
+        clips = [f'{PHOTOS}/../videos/{n}' for n in s.row['sent'] if n.endswith('.mp4')]
+        if clips: s.facts['standing frames in the clips sent'] = [sum(1 for i in range(3, len(e) - 3) if min(np.median(e[i - 3:i]), np.median(e[i + 1:i + 4])) > .3 and e[i] < min(np.median(e[i - 3:i]), np.median(e[i + 1:i + 4])) / 3) for e in map(steps, clips)]
         if len(d) != s.n: s.facts['steps'] = f'{len(d)} for {s.n}'
         marks = {round(t * s.fps / 1e6) + k for t in s.starts for k in (-1, 0, 1)}
         still, jump = [], []
@@ -265,7 +268,12 @@ class Reel:
                 found += 1; lay, mask = hit
                 A, B = (cv2.cvtColor(cv2.GaussianBlur(x, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.float32) for x in (lay, fr))
                 ch = lambda x: np.hypot(x[:, :, 1] - 128, x[:, :, 2] - 128)
-                t = lambda x: x[:640, :360].reshape(32, 20, 18, 20).mean(axis=(1, 3)); m = t(mask.astype(np.float32)) > .98
+                t = lambda x: x[:640, :360].reshape(32, 20, 18, 20).mean(axis=(1, 3))
+                # Only where this photo is really what one sees: other pieces and titles lie over some of it.
+                z = lambda x: x[:640, :360].reshape(32, 20, 18, 20).transpose(0, 2, 1, 3).reshape(32, 18, 400)
+                g, k = z(A[:, :, 0]), z(B[:, :, 0]); g, k = g - g.mean(axis=2, keepdims=True), k - k.mean(axis=2, keepdims=True)
+                alike = (g * k).sum(axis=2) / (np.sqrt((g ** 2).sum(axis=2) * (k ** 2).sum(axis=2)) + 1e-3)
+                m = (t(mask.astype(np.float32)) > .98) & (alike > .8)
                 if m.sum() < 20: continue
                 ca, cb, la, lb = t(ch(A))[m], t(ch(B))[m], t(A[:, :, 0])[m], t(B[:, :, 0])[m]
                 # Other pieces and titles lie over some of it: those tiles differ in light too.
@@ -293,7 +301,8 @@ class Reel:
         hits = [h for c in first for h in [s.find(s.f[0][:, :, ::-1].copy(), photo_of(c['assetId']))] if h is not None]
         part = max([h[1].mean() for h in hits] or [0])
         s.facts['photo in the first frame'] = f'{part:.0%}'
-        if part < .1:
+        # (A photo of sky and sea has nothing to find it by: then it counts that the frame is not bare.)
+        if part < .1 and s.bare > .7:
             later = next((i for i in range(1, min(s.n, 40)) if any((h := s.find(s.f[i][:, :, ::-1].copy(), photo_of(c['assetId']))) is not None and h[1].mean() > .1 for c in first)), None)
             s.say('first frame without a photo', 4, f'it is there after {later} frames' if later else 'none found in the first second', at=0)
     def preview(s):
@@ -317,7 +326,7 @@ class Reel:
         s.facts['preview against film'] = worst
     def look(s, fonts):
         s.dir, s.fonts = s.d, fonts
-        for f in (s.length, s.photos, s.wish, s.untouched, s.cover, s.empty, s.movement, s.titles, s.faces, s.music, s.preview):
+        for f in (s.length, s.photos, s.wish, s.untouched, s.empty, s.cover, s.movement, s.titles, s.faces, s.music, s.preview):
             try: f()
             except Exception as e: s.faults.append(dict(kind='check broke', weight=0, text=f'{f.__name__}: {type(e).__name__} {e}'))
         n = 12; idx = np.linspace(0, s.n - 1, n).astype(int)
