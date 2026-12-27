@@ -152,3 +152,26 @@ it('is finished with the last byte, also when the connection ends without a word
   await waitFor(() => expect(result.current.video.file?.size).toBe(100))
   expect(asked).toHaveLength(1)
 })
+
+it('says after a few seconds that it waits, and stops saying so when more arrives', async () => {
+  vi.useFakeTimers()
+  try {
+    let line!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (line = c) })
+    fetched.mockResolvedValueOnce(new Response(body, { headers: { 'content-length': '4' } }))
+    render(4, true)
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    line.enqueue(new Uint8Array(1))
+    await wait(1000)
+    expect(videoStore.getState()).toMatchObject({ part: 0.25, waiting: false })
+    // Nothing breaks, nothing comes: a phone that lost its signal.
+    await wait(4000)
+    expect(videoStore.getState()).toMatchObject({ part: 0.25, waiting: true })
+    line.enqueue(new Uint8Array(1))
+    await wait(100)
+    expect(videoStore.getState()).toMatchObject({ part: 0.5, waiting: false })
+    expect(fetched).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
+})

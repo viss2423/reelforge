@@ -6,6 +6,7 @@
  * a fresh run.
  */
 import {
+  ArrowUpRight,
   ChevronDown,
   Copy,
   Eye,
@@ -727,9 +728,11 @@ function Songs({ sounds, previews }: { sounds: readonly Sound[]; previews: boole
                       rel="noreferrer noopener"
                       aria-label={`Listen to ${s.title}`}
                       title="Listen"
-                      className="pressable grid size-11 shrink-0 -ml-2 place-items-center font-display text-headline tabular-nums hover:text-muted"
+                      className="pressable flex size-11 shrink-0 -ml-2 items-center justify-center gap-0.5 font-display text-headline tabular-nums hover:text-muted"
                     >
                       {i + 1}
+                      {/* It opens the song outside the app: a bare number did not say so. */}
+                      <ArrowUpRight size={13} aria-hidden className="shrink-0 text-muted" />
                     </a>
                   )}
                   <div className="min-w-0 flex-1">

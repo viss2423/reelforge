@@ -59,6 +59,7 @@ import {
   clamp,
   DRIFT_MOST,
   driftOf,
+  landOn,
   H,
   lay,
   layerOf,
@@ -1242,10 +1243,12 @@ const land = (c: MediaClip, s: Shot, a: Pose, to: { x: number; y: number }): voi
   setPoses(c, [
     { t: 0, pose: a },
     { t: at, pose: there, easing: 'easeOut' },
-    ...driftOf(0, c.duration - at)
-      .slice(1)
-      .map((w) => ({ t: at + w.t, pose: gone(there, to, w.far) })),
   ])
+  const way = driftOf(0, c.duration - at)
+  const { x, y } = c.transform
+  x.keyframes = landOn(a.x, there.x, at, way, to.x)
+  y.keyframes = landOn(a.y, there.y, at, way, to.y)
+  for (const axis of [x, y]) axis.value = axis.keyframes[0]!.value
 }
 /** Lies there since `since`, and is still drifting. */
 const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaClip => {

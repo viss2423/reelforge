@@ -63,6 +63,26 @@ export const upsertById = <T extends { id: string }>(
   return next
 }
 
+/**
+ * What the socket said lately, and when. A list that left the host before that can arrive after
+ * it: a save that was cancelled then counted as running for good, since no more news came of it.
+ */
+const heard = new Map<string, { nr: number; item: Job | Asset }>()
+let news = 0
+
+const hear = (item: Job | Asset): void => {
+  heard.delete(item.id)
+  heard.set(item.id, { nr: ++news, item })
+  if (heard.size > 500) heard.delete(heard.keys().next().value!)
+}
+
+/** The answer to a request made after `since` news, with what was heard while it was under way. */
+const withHeard = <T extends Job | Asset>(list: T[], since: number): T[] =>
+  list.map((x) => {
+    const h = heard.get(x.id)
+    return h && h.nr > since ? (h.item as T) : x
+  })
+
 /** A single change must never turn an incomplete or stale snapshot into a fresh library. */
 export function patchAssets(qc: QueryClient, patch: (list: Asset[]) => Asset[] | undefined) {
   const stale = qc.getQueryState(qk.assets)?.isInvalidated
@@ -74,11 +94,13 @@ export function patchAssets(qc: QueryClient, patch: (list: Asset[]) => Asset[] |
 export const applyServerEvent = (qc: QueryClient, e: ServerEvent): void => {
   switch (e.type) {
     case 'job':
+      hear(e.job)
       qc.setQueryData<Job[]>(qk.jobs, (l) => upsertById(l, e.job))
       if (e.job.kind === 'trends' && e.job.status !== 'queued')
         void qc.invalidateQueries({ queryKey: qk.trends })
       return
     case 'asset':
+      hear(e.asset)
       patchAssets(qc, (l) => upsertById(l, e.asset))
       return
     case 'project':
@@ -144,7 +166,10 @@ export const useProjects = () => useQuery(projectsOptions)
 
 const assetListOptions = {
   queryKey: qk.assets,
-  queryFn: ({ signal }: { signal: AbortSignal }) => api.assets(signal),
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const since = news
+    return withHeard(await api.assets(signal), since)
+  },
   staleTime: Number.POSITIVE_INFINITY,
 }
 
@@ -190,13 +215,17 @@ export const useAssetUsage = (enabled = true) =>
     enabled,
   })
 
+export const jobsOptions = {
+  queryKey: qk.jobs,
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const since = news
+    return withHeard(await api.jobs({}, signal), since)
+  },
+  staleTime: Number.POSITIVE_INFINITY,
+}
+
 export const useJobs = <T = Job[]>(select?: (j: Job[]) => T): UseQueryResult<T> =>
-  useQuery({
-    queryKey: qk.jobs,
-    queryFn: ({ signal }) => api.jobs({}, signal),
-    staleTime: Number.POSITIVE_INFINITY,
-    select,
-  })
+  useQuery({ ...jobsOptions, select })
 
 export const isActiveJob = (j: Job): boolean => j.status === 'queued' || j.status === 'running'
 

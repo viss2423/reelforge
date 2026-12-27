@@ -26,7 +26,7 @@ const MakeBody = z.object({
     .max(500)
     .default([]),
 })
-const ClipsBody = z.object({ count: z.number().int().min(1).max(500) })
+const ClipsBody = z.object({ count: z.number().int().min(0).max(500) })
 
 export const reelRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   const { store, reels } = deps

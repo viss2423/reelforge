@@ -87,6 +87,25 @@ export const secondsToSend = (bytes: number): number | undefined => {
   return usual ? bytes / usual : undefined
 }
 
+/** What was told last. It counts down, and follows a new estimate only over some seconds. */
+let told: { at: number; s: number } | undefined
+const STEADY_MS = 6000
+
+/**
+ * `secondsToSend` for people. News comes a whole piece of a file at a time: the bare estimate
+ * climbs between two of them and then falls by half.
+ */
+export const steadySeconds = (bytes: number): number | undefined => {
+  const now = secondsToSend(bytes)
+  const at = Date.now()
+  if (now === undefined) return undefined
+  if (!told) told = { at, s: now }
+  const past = Math.max(0, at - told.at)
+  const s = Math.max(0, told.s - past / 1000)
+  told = { at, s: now + (s - now) * Math.exp(-past / STEADY_MS) }
+  return told.s
+}
+
 const pump = () => {
   while (running < MAX_CONCURRENT_FILES) {
     const next = uploadsStore.getState().tasks.find((t) => t.status === 'queued')
@@ -94,7 +113,10 @@ const pump = () => {
       if (running === 0) letSleep('upload')
       return
     }
-    if (running++ === 0) Object.assign(pace, { bytes: 0, ms: 0, at: Date.now() })
+    if (running++ === 0) {
+      Object.assign(pace, { bytes: 0, ms: 0, at: Date.now() })
+      told = undefined
+    }
     // Phones stop sending when the screen locks.
     keepAwake('upload')
     patch(next.id, { status: 'uploading', loaded: 0 })
