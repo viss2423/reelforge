@@ -795,6 +795,21 @@ export function heldPoses(m: ClipMotion, win: ClipWindow, fps: number): Pose[] |
   return poses
 }
 
+/** How many canvases of pixels a layer may have to be worked out in full. */
+const LARGEST = 4
+
+/** Drawn far larger than the canvas: only the part of it on the canvas is worked out. */
+const outgrows = (
+  m: ClipMotion,
+  base: { w: number; h: number },
+  win: ClipWindow,
+  fps: number,
+): boolean => {
+  const box = turnedBox(m, base.w, base.h, 1, win, fps)
+  const [across, up] = [box.w / CANVAS_W, box.h / CANVAS_H]
+  return across * up > LARGEST || Math.max(across, up) > 2 * LARGEST
+}
+
 /** The size a clip is scaled to before any warp: its static zoom, or the largest one in the window
  * (capped: beyond 2× the warp upsamples, which costs area without adding detail). */
 function prescaled(
@@ -805,7 +820,8 @@ function prescaled(
   S: number,
 ): { q: number; PW: number; PH: number } {
   const { max } = windowRange(m.z, win, fps)
-  const q = isStatic(m.z) ? Math.max(0.01, max) : clamp(max, 0.05, 2)
+  const q =
+    isStatic(m.z) && !outgrows(m, base, win, fps) ? Math.max(0.01, max) : clamp(max, 0.05, 2)
   return { q, PW: even(base.w * q * S), PH: even(base.h * q * S) }
 }
 
@@ -942,14 +958,25 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   const rotStatic = isStatic(m.rot)
   const { q, PW, PH } = prescaled(m, s.base, win, fps, S)
   const steps = s.glides ? stepsOf(m, win, fps) : 0
-  const warps = !zStatic || !rotStatic || steps > LISTED
+  // Then its frame is the canvas, and the warp puts it in its place there.
+  const large = outgrows(m, s.base, win, fps)
+  const warps = large || !zStatic || !rotStatic || steps > LISTED
   const poses =
-    warps && steps <= LISTED && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill
+    !large &&
+    warps &&
+    steps <= LISTED &&
+    s.src.kind === 'image' &&
+    s.effects.length === 0 &&
+    !s.wantFill
       ? heldPoses(m, win, fps)
       : undefined
   // A still that keeps its size and tilt is worked out once, then held.
   const once =
-    !warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill && win.frames > 1
+    (large ? !moves(m) : !warps) &&
+    s.src.kind === 'image' &&
+    s.effects.length === 0 &&
+    !s.wantFill &&
+    win.frames > 1
   // One frame for each pose until they are warped; then each is held as long as it lasts.
   const shot = poses || once ? { ...win, frames: poses?.length ?? 1 } : win
   let label: string
@@ -991,8 +1018,10 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   // fraction of a pixel, samples transparent pixels outside of it.
   // (`pad` moves an odd offset by a pixel: a multiple of 4 more keeps the sprite in the middle.)
   const box = turnedBox(m, PW, PH, q, win, fps)
-  const BW = s.glides ? PW + 4 * Math.ceil(Math.max(4, box.w + 6 - PW) / 4) : PW
-  const BH = s.glides ? PH + 4 * Math.ceil(Math.max(4, box.h + 6 - PH) / 4) : PH
+  const room = (inside: number, needed: number): number =>
+    inside + 4 * Math.ceil(Math.max(4, needed - inside) / 4)
+  const BW = large ? room(PW, env.W) : s.glides ? room(PW, box.w + 6) : PW
+  const BH = large ? room(PH, env.H) : s.glides ? room(PH, box.h + 6) : PH
   /** Where its top left corner belongs, in fractions of a pixel. */
   const left = (t: string): string => `(${m.cx.expr(t)}*${num(S)}-${num(BW / 2)})`
   const top = (t: string): string => `(${m.cy.expr(t)}*${num(S)}-${num(BH / 2)})`
@@ -1006,8 +1035,8 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
         BW,
         BH,
         rotateZoomInverse({
-          ocx: `(${num(BW / 2)}${rest(left(T))})`,
-          ocy: `(${num(BH / 2)}${rest(top(T))})`,
+          ocx: large ? `(${m.cx.expr(T)}*${num(S)})` : `(${num(BW / 2)}${rest(left(T))})`,
+          ocy: large ? `(${m.cy.expr(T)}*${num(S)})` : `(${num(BH / 2)}${rest(top(T))})`,
           scx: num(BW / 2),
           scy: num(BH / 2),
           z: zStatic
@@ -1053,6 +1082,7 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
     m.opacity.constant === undefined
       ? applyOpacity(env, hold(label), m.opacity, win)
       : hold(applyOpacity(env, label, m.opacity, win))
+  if (large) return { sprite: { label, animated: false, x: () => '0', y: () => '0' }, fill }
   const animated = !isStatic(m.cx) || !isStatic(m.cy)
   if (!s.glides) {
     const x = `${num(m.cx.constant!)}*${num(S)}-overlay_w/2`
