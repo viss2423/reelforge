@@ -487,10 +487,10 @@ describe('A longer one builds up to something', () => {
     const { start, end } = shots.at(-1)!
     const on = over(shots.length - 1).filter((c) => assets[c.assetId]?.paper?.of)
     const at = on.map((c) => c.start - start).toSorted((a, b) => a - b)
-    expect(on.length).toBeGreaterThan(8)
+    expect(on.length).toBeGreaterThan(6)
     // Never a frame round nothing, and never all at once.
-    expect(at[2]).toBeLessThan(50_000)
-    expect(new Set(at).size).toBeGreaterThan(3)
+    expect(at[1]).toBeLessThan(50_000)
+    expect(new Set(at).size).toBeGreaterThan(2)
     expect(end - start - at.at(-1)!).toBeGreaterThan(0.6 * SEC)
     // The one of the shot is laid down last, on top of the others.
     const front = on.toSorted((a, b) => b.start - a.start)[0]!
@@ -595,7 +595,8 @@ describe('What it shows first and last', () => {
 
   it('is another pair in every other take, and the group lies another way', () => {
     const takes = [0, 1, 2, 3, 5, 10].map((take) => {
-      const { p, shots, concept } = whole(looks, { take })
+      // Tall ones: a low one stands in the middle in every take.
+      const { p, shots, concept } = whole(looks, { take, high: () => 1292 })
       const ids = shots.map((e) => (e.clip as MediaClip).assetId)
       expect(ids.toSorted()).toEqual(Array.from({ length: 15 }, (_, i) => `p${i}`).toSorted())
       const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!

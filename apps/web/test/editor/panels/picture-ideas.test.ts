@@ -150,23 +150,13 @@ const upward = every.map((a, i) => ({
   read: { ...a.read!, subjects: [read(i).stages.hike! > 0.65 ? 'snow' : 'forest'] },
 }))
 
-it('has a small title about these pictures, without the language model', async () => {
+it('gives no title that only says what everybody sees, and asks no model for one', async () => {
   open(upward)
   const model = jobs.api.createJob
   model.mockClear()
   await edit({ llm: true, vibe: 'cinematic' })
-  expect(texts()).toEqual(['forest, then snow'])
-  const p = store.getState().project!
-  const title = p.tracks.filter((t) => t.kind === 'text').flatMap((t) => t.clips)[0]!
-  // On the contact sheet: long enough to read, and gone when it opens into the first picture.
-  expect(title.name).toBe('Auto edit · Type')
-  expect(title.start).toBe(0)
-  expect(title.duration).toBeGreaterThan(850_000)
-  expect(title.duration).toBeLessThan(mainTrackLayout(p)[0]!.end - 700_000)
+  expect(texts()).toEqual([])
   expect(model.mock.calls.filter(([j]) => j.kind === 'copywriter')).toEqual([])
-  // Another idea is not in that order.
-  tryAnother(store)
-  expect(texts()).not.toContain('forest, then snow')
 })
 
 it('gives no title in a language it cannot write, nor over the words of the person', async () => {

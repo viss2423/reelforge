@@ -633,8 +633,8 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   ): void {
     layers.push(ground(s, sheet, s.e.start, to))
     const a = p.torn!
-    const w = within(a, p.cut ? 1000 : 1060, p.cut ? 1080 : 1240)
-    const y = p.cut ? 780 : 950
+    const w = within(a, 1060, 1360)
+    const y = p.cut ? 860 : 950
     layers.push(scrap(s, y + 60, s.e.start, to))
     const first = s === shots[0] ? 'there' : 'above'
     layers.push(lay(s, a, s, { x: W / 2 - 40 * side, y, w, turn: 3 * side }, first, s.e.start, to))
@@ -768,49 +768,57 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     return Array.from({ length: n }, (_, i) => st.frame(at[Math.floor(i * step + 1e-6)]!))
   }
 
-  /** The end of many: all of them, more on every beat, and this one on top of them last. */
+  /** The end of many: more of them on every beat until the canvas is full, and this one last. */
   function wall(s: Shot): MediaClip[] {
     const { start, end } = s.e
-    const all = st
-      .once(photos, [s])
-      .filter((x) => x !== s)
-      .slice(-MOST)
-    const piece = (x: Shot, i: number): Asset => {
-      const p = own(x)!
-      return i % 3 !== 2 && p.cut && (known(x) || entire(x)) ? p.cut : p.torn!
+    const long = end - start
+    const all = st.once(photos, [s]).filter((x) => x !== s)
+    const flat = (x: Shot): boolean => x.w > 1.15 * x.h
+    // Two columns, and as many rows as prints of the shape most of them have fill.
+    const wides = all.filter(flat).length > all.length / 2
+    const rows = wides ? 4 : 3
+    const on = all.toSorted((x, y) => Number(flat(y) === wides) - Number(flat(x) === wides))
+    const cells = Array.from({ length: Math.min(on.length, 2 * rows) }, (_, i) => ({
+      x: W * (i % 2 ? 0.75 : 0.25) + (rng.next() - 0.5) * 50,
+      y: ((Math.floor(i / 2) + 0.5) * H) / rows + (rng.next() - 0.5) * 50,
+      turn: (rng.next() - 0.5) * 9,
+    }))
+      // From the middle out, so that it is never a frame round nothing.
+      .toSorted((a, b) => Math.abs(a.y - H / 2) - Math.abs(b.y - H / 2))
+    // With little time they are all there, and only the last one lands.
+    const first = long < 1_400_000 ? cells.length : wides ? 4 : 2
+    const done = Math.max(start + 0.4 * long, end - 900_000)
+    const at = landings(start, done, cells.length - first + 1)
+    const { cut, torn } = own(s)!
+    const front = cut && known(s) ? cut : torn!
+    // Over the seam of two rows, where it hides least of each.
+    const spot = {
+      x: W / 2,
+      y: wides ? H / 2 : (H * 2) / 3,
+      w: within(front, 760, wides ? 700 : 880),
+      turn: -2 * side,
     }
-    // From the middle out, so that it is never a frame round nothing.
-    const off = (q: Spot): number => Math.abs(q.y - H / 2) + Math.abs(q.x - W / 2) / 2
-    const spots = scattered(all.length, rng).toSorted((a, b) => off(a) - off(b))
-    const done = Math.max(start + 0.4 * (end - start), end - 800_000)
-    const first = Math.min(3, all.length)
-    const at = [
-      ...Array.from({ length: first }, () => start),
-      ...landings(start, done, all.length - first + 1),
-    ]
-    const front = own(s)!.cut && known(s) ? own(s)!.cut! : own(s)!.torn!
     return [
       ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!),
-      ...all.map((x, i) => {
-        const a = piece(x, i)
-        const w = within(a, spots[i]!.w, 640)
-        return lay(x, a, s, { ...spots[i]!, w }, i < first ? 'there' : 'above', at[i]!)
+      ...cells.map((cell, i) => {
+        const x = on[i]!
+        const a = own(x)!.torn!
+        const w = within(a, 620, (1.2 * H) / rows)
+        const lands = i < first ? start : at[i - first]!
+        return lay(x, a, s, { ...cell, w }, i < first ? 'there' : 'above', lands)
       }),
-      lay(
-        s,
-        front,
-        s,
-        { x: W / 2, y: 980, w: within(front, 860, 860), turn: -2 * side },
-        'above',
-        at.at(-1)!,
-      ),
+      lay(s, front, s, spot, 'above', at.at(-1)!),
     ]
   }
 
   /** On a paper of the strongest colour: whom one has seen, all at once, and this one before them. */
   function gathered(s: Shot, cut: Asset, all: Shot[]): MediaClip[] {
     // The arrangement of this take, unless another one shows more of them.
-    const ways = [0, 2, 1].map((k) => arranged(cut, all, (take + k) % 3))
+    // A low one stands in the middle, or that would be empty.
+    const low = tall(cut, within(cut, 1040, 1080)) < 900
+    const ways = (low ? [1] : [0, 2, 1].map((k) => (take + k) % 3)).map((k) =>
+      arranged(cut, all, k),
+    )
     const most = Math.max(...ways.map((x) => x.pieces.length))
     const { mine, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
     const { start, end } = s.e
@@ -1012,21 +1020,6 @@ const spread = (n: number, rng: Rng): Spot[] => {
     }
   })
   return rng.shuffle(cells)
-}
-
-/** Places all over the canvas, in three rows that leave nothing free. */
-const scattered = (n: number, rng: Rng): Spot[] => {
-  const rows = n > 6 ? 3 : 2
-  return Array.from({ length: n }, (_, i) => {
-    const row = i % rows
-    const [col, many] = [Math.floor(i / rows), Math.ceil((n - row) / rows)]
-    return {
-      x: (W * (col + 0.5)) / many + (rng.next() - 0.5) * 60,
-      y: ((row + 0.5) * H) / rows + (rng.next() - 0.5) * 80,
-      w: many <= 2 ? 660 : many === 3 ? 500 : 430,
-      turn: (rng.next() - 0.5) * 16,
-    }
-  })
 }
 
 /** The title is up until the cut after one has read it; one nobody asked for on its page only. */
