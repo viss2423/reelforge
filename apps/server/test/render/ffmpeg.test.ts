@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   FfmpegAbortError,
   FfmpegError,
+  FfmpegStalledError,
   ProgressParser,
   RingBuffer,
   parseEbur128,
@@ -228,5 +229,21 @@ describe.skipIf(!ffmpegAvailable())('runFfmpeg', () => {
     await expect(runFfmpeg({ bin: 'definitely-not-ffmpeg-xyz', args: [] })).rejects.toThrow(
       /ENOENT/,
     )
+  })
+})
+
+describe('a program that is silent', () => {
+  const run = (script: string, stalledMs: number) =>
+    runFfmpeg({ bin: process.execPath, args: ['-e', script], stalledMs })
+
+  it('is ended when it does nothing at all', { timeout: 60_000 }, async () => {
+    const err = await run('setInterval(() => {}, 1e9)', 6000).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(FfmpegStalledError)
+    expect((err as Error).message).not.toMatch(/ffmpeg|exit/i)
+  })
+
+  it('is left alone while it works', { timeout: 60_000 }, async () => {
+    const busy = run('const t = Date.now(); while (Date.now() - t < 12000);', 3000)
+    await expect(busy).resolves.toBeDefined()
   })
 })

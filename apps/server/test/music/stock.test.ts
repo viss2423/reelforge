@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/contracts.ts'
 import { MusicLibrary, MusicService } from '../../src/music/index.ts'
 import { faultOf, measureSound } from '../../src/music/quality.ts'
-import { comesByItself, holds, line, SHELVES, wants } from '../../src/music/shelves.ts'
+import { holds, line, SHELVES, wants } from '../../src/music/shelves.ts'
 import type { SourceTrack } from '../../src/music/types.ts'
 import { ffmpeg, FFMPEG_BIN, makeTempDir, NO_FFMPEG } from '../ai/helpers.ts'
 import { FakeSource, scriptedFetch, sourceTrack } from './helpers.ts'
@@ -365,19 +365,6 @@ describe('filling the shelves', () => {
     } finally {
       h.tmp.cleanup()
     }
-  })
-
-  it('lets in English, Indian and instrumental songs, the rest only by search', () => {
-    const by = (over: Partial<SourceTrack>) =>
-      comesByItself(sourceTrack({ id: `x:${JSON.stringify(over)}`, ...over }))
-    expect(by({ title: 'Home Again' })).toBe(true)
-    expect(by({ title: 'El Dorado' })).toBe(true)
-    expect(by({ title: 'आज से', tags: ['hindi'] })).toBe(true)
-    expect(by({ title: 'Там, где сны' })).toBe(false)
-    expect(by({ title: 'Там, где сны', tags: ['instrumental'] })).toBe(true)
-    expect(by({ title: 'La palabra del pueblo' })).toBe(false)
-    expect(by({ title: 'Home Again', tags: ['spanish'] })).toBe(false)
-    expect(by({ title: 'Home Again', tags: ['explicit', 'instrumental'] })).toBe(false)
   })
 
   it('takes two new songs a week of one artist, and rather none than a third', async () => {

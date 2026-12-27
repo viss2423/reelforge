@@ -160,33 +160,6 @@ const lot = (id: string): number => {
   return ((h >>> 0) % 1000) / 1000
 }
 
-/** Scripts of languages the user does not post in; Indian ones and the Latin alphabet pass. */
-const SCRIPT =
-  /[\u0370-\u03ff\u0400-\u04ff\u0590-\u06ff\u0e00-\u0e7f\u1100-\u11ff\u1200-\u137f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/
-const LANGUAGES = [
-  'spanish', 'español', 'french', 'français', 'german', 'deutsch', 'russian', 'portuguese', 'italian',
-  'japanese', 'korean', 'kpop', 'jpop', 'chinese', 'arabic', 'turkish', 'persian', 'polish', 'greek',
-] // prettier-ignore
-/** Two of these in a title: it is sung in Spanish, Portuguese, French, Italian or German. */
-const FOREIGN = new Set([
-  'mi', 'el', 'la', 'los', 'las', 'una', 'por', 'para', 'con', 'que', 'del', 'amor', 'und', 'ich', 'nicht',
-  'der', 'das', 'die', 'je', 'les', 'une', 'dans', 'pour', 'não', 'meu', 'você', 'il', 'che', 'della',
-]) // prettier-ignore
-const RUDE = /\b(?:explicit|f+u+c+k\w*|motherf\w*|shit\w*|bitch\w*|pussy|nigg\w*)\b/i
-
-/**
- * May come in without being asked for: instrumental, English or an Indian language, as far as the
- * source says, and nothing explicit. The rest is found by searching.
- */
-export const comesByItself = (t: LibraryTrack): boolean => {
-  const { style } = wordsOf(t)
-  if (style.has('explicit') || RUDE.test(t.title)) return false
-  if (t.instrumental || style.has('instrumental')) return true
-  if (SCRIPT.test(t.title) || LANGUAGES.some((w) => style.has(w))) return false
-  const said = t.title.toLowerCase().match(/[\p{L}]+/gu) ?? []
-  return new Set(said.filter((w) => FOREIGN.has(w))).size < 2
-}
-
 /** Another song of somebody the host has much of counts as this many days older for each. */
 const VARIETY = 60
 const DAY = 86_400_000
