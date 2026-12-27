@@ -371,69 +371,6 @@ const depthPoses = (r: TechniqueRead, b: Rect) => {
   return { begin, foot, far: covering(r, about(begin, 1.03 / begin.s, foot)) }
 }
 
-/** On a beat inside the shot the world goes dark and grey; only the subject keeps its colour. */
-const standOut: Technique = {
-  id: 'stand-out',
-  name: 'Stand out',
-  role: 'main',
-  needs: ['subject', 'cutout'],
-  layers: 2,
-  max: 1,
-  fits(reads, slot) {
-    const e = shotOf(slot)
-    const r = reads[e.clip.assetId]
-    const { from, to } = clear(slot)
-    if (!r?.image || !r.cutout || !isPlain(e.clip) || to !== e.end) return 0
-    const at = standOutAt(slot)
-    if (at === undefined || !slot.free(at, to)) return 0
-    const b = boxOn(r, openingOf(r, slot))
-    if (!b || from >= to || !r.thing) return 0
-    const seen = (Math.min(W, b.x1) - Math.max(0, b.x0)) * (Math.min(H, b.y1) - Math.max(0, b.y0))
-    if (seen > 0.9 * W * H || seen < 0.05 * W * H) return 0
-    return clamp(0.25 + 0.35 * r.confidence + 0.2 * slot.lively, 0, 1)
-  },
-  apply(p, slot, { reads, origin }) {
-    const e = shotOf(slot)
-    const at = standOutAt(slot)
-    const r = reads[e.clip.assetId]
-    if (at === undefined || !r) return false
-    const a = at - e.start
-    const long = e.end - at
-    if (canFrame(slot)) pushFrom(e, r, openingOf(r, slot), origin)
-    const world = layerOf(e.clip, QUIET, origin, at, long)
-    world.transform = subClip(e.clip, a, e.clip.duration, {
-      keepId: false,
-      head: false,
-      tail: false,
-    }).transform
-    world.adjustments = {
-      ...world.adjustments,
-      saturation: -100,
-      exposure: clamp(world.adjustments.exposure - 32, -100, 100),
-      contrast: clamp(world.adjustments.contrast - 8, -100, 100),
-    }
-    const one = cutOut(layerOf(e.clip, standOut.name, origin, at, long))
-    const start = poseAt(e.clip, a)
-    const b = boxOn(r, start)!
-    const foot = { x: clamp((b.x0 + b.x1) / 2, 0, W), y: Math.min(b.y1, H) }
-    setPoses(one, [
-      { t: 0, pose: start },
-      { t: 150_000, pose: about(start, 1.07, foot), easing: 'easeOut' },
-      { t: long, pose: about(start, 1.1, foot) },
-    ])
-    lay(p, [world, one])
-    return true
-  },
-}
-/** The beat it happens on: the shot is seen as it is first, and the change long enough. */
-const standOutAt = (slot: TechniqueSlot): Us | undefined => {
-  const e = shotOf(slot)
-  const { from, to } = clear(slot)
-  if (to - from < 1.3 * SEC) return undefined
-  const on = beatsIn(slot, Math.max(from + 450_000, e.start + 0.35 * (to - from)), to - 600_000)[0]
-  return on === undefined ? undefined : onFrame(slot, on)
-}
-
 /** The next picture is put together over this one, a strip on each half beat. */
 const strips: Technique = {
   id: 'strips',
@@ -1031,9 +968,10 @@ const overlapShare = (a: Rect, b: Rect): number => {
 
 /** Every technique, by id. */
 export const TECHNIQUES: Readonly<Record<string, Technique>> = Object.fromEntries(
-  [behind, stepIn, depth, standOut, strips, prints, inside, matchRun, whip, closer, poster].map(
-    (t) => [t.id, t],
-  ),
+  [behind, stepIn, depth, strips, prints, inside, matchRun, whip, closer, poster].map((t) => [
+    t.id,
+    t,
+  ]),
 )
 
 /* ------------------------------------------------------------------ choosing */
