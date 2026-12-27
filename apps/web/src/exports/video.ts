@@ -1,0 +1,221 @@
+/**
+ * The finished video on this phone. It is fetched once, as soon as it is made, and then both
+ * played and shared from here: a share sheet needs the whole file at the moment of the tap, and
+ * playing 20 Mbit/s over the internet stutters.
+ *
+ * A phone that locks or changes networks breaks a transfer. It goes on where it stopped, for as
+ * long as somebody looks at it. One video at a time, let go some minutes after the last look.
+ */
+import type { Job } from '@reelforge/core'
+import { useEffect } from 'react'
+import { useStore } from 'zustand'
+import { createStore } from 'zustand/vanilla'
+import { api } from '@/api/index.ts'
+import { isAbortError } from '@/lib/backoff.ts'
+import { keepAwake, letSleep } from '@/lib/keepAwake.ts'
+import { canShareFiles } from './share.ts'
+
+/** Largest video fetched before the user asks for it. */
+export const PREFETCH_MAX_BYTES = 64 * 1024 * 1024
+/** Handed over to the browser in parts of this size, which need not stay in the page's memory. */
+const PART_BYTES = 4 * 1024 * 1024
+/** A transfer that brings nothing for this long is given up and begun again where it stopped. */
+const SILENT_MS = 15_000
+const AGAIN_MS = [500, 1000, 2000, 4000, 8000]
+const KEEP_MS = 5 * 60_000
+
+export interface ExportVideo {
+  jobId?: string
+  /** 0..1 */
+  part: number
+  /** No connection at the moment: it goes on by itself. */
+  waiting?: boolean
+  file?: Blob
+  /** To play it from. */
+  url?: string
+  error?: string
+}
+
+const NONE: ExportVideo = { part: 0 }
+export const videoStore = createStore<ExportVideo>()(() => NONE)
+
+class NoVideoError extends Error {}
+
+const sizeOf = (job: Job): number => {
+  const size = (job.result as { size?: unknown } | null | undefined)?.size
+  return typeof size === 'number' ? size : Number.POSITIVE_INFINITY
+}
+
+/** Whether it comes by itself: on phones, unless it is very large. */
+export const comesAhead = (job: Job): boolean =>
+  canShareFiles() && sizeOf(job) <= PREFETCH_MAX_BYTES
+
+/** Until the time is up, or the phone is back online or awake. */
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      window.removeEventListener('online', done)
+      document.removeEventListener('visibilitychange', done)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    window.addEventListener('online', done)
+    document.addEventListener('visibilitychange', done)
+    signal.addEventListener('abort', done)
+  })
+
+const fetchVideo = async (
+  jobId: string,
+  signal: AbortSignal,
+  tell: (part: number, waiting: boolean) => void,
+): Promise<Blob> => {
+  const parts: Blob[] = []
+  let loose: Uint8Array<ArrayBuffer>[] = []
+  let looseBytes = 0
+  let got = 0
+  let total: number | undefined
+  let etag: string | null = null
+  let failed = 0
+  const pack = () => {
+    if (looseBytes) parts.push(new Blob(loose))
+    loose = []
+    looseBytes = 0
+  }
+  /** One try, from what is here on. */
+  const read = async (stop: AbortController): Promise<void> => {
+    let quiet = setTimeout(() => stop.abort(), SILENT_MS)
+    try {
+      const res = await fetch(api.exportFileUrl(jobId), {
+        credentials: 'include',
+        headers: {
+          ...api.authHeaders(),
+          ...(got ? { range: `bytes=${got}-`, ...(etag ? { 'if-range': etag } : {}) } : {}),
+        },
+        signal: stop.signal,
+      })
+      if (!res.ok) {
+        const passing = res.status >= 500 || res.status === 408 || res.status === 429
+        throw new (passing ? Error : NoVideoError)(`Download failed (${res.status})`)
+      }
+      if (got && res.status !== 206) {
+        // The whole of it again: another file than before, or a proxy that knows no parts.
+        parts.length = loose.length = looseBytes = got = 0
+      }
+      etag = res.headers.get('etag')
+      const length = Number(res.headers.get('content-length') ?? Number.NaN)
+      if (Number.isFinite(length)) total = got + length
+      const reader = res.body!.getReader()
+      for (;;) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other by nature
+        const { done, value } = await reader.read()
+        if (done) break
+        clearTimeout(quiet)
+        quiet = setTimeout(() => stop.abort(), SILENT_MS)
+        failed = 0
+        loose.push(value)
+        looseBytes += value.byteLength
+        got += value.byteLength
+        if (looseBytes >= PART_BYTES) pack()
+        tell(total ? Math.min(1, got / total) : 0, false)
+      }
+      if (total !== undefined && got < total) throw new Error('Ended early')
+    } finally {
+      clearTimeout(quiet)
+    }
+  }
+  for (;;) {
+    const stop = new AbortController()
+    const end = () => stop.abort()
+    signal.addEventListener('abort', end)
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- a try after the other
+      await read(stop)
+      pack()
+      return new Blob(parts, { type: 'video/mp4' })
+    } catch (err) {
+      signal.throwIfAborted()
+      if (err instanceof NoVideoError) throw err
+      if (failed++ > 0) tell(total ? got / total : 0, true)
+      // oxlint-disable-next-line no-await-in-loop -- (as above)
+      await pause(AGAIN_MS[Math.min(failed, AGAIN_MS.length) - 1]!, signal)
+      signal.throwIfAborted()
+    } finally {
+      signal.removeEventListener('abort', end)
+    }
+  }
+}
+
+let abort: AbortController | undefined
+let coming: Promise<Blob> | undefined
+let looking = 0
+let later: ReturnType<typeof setTimeout> | undefined
+
+const drop = () => {
+  clearTimeout(later)
+  abort?.abort()
+  abort = coming = undefined
+  const { url } = videoStore.getState()
+  videoStore.setState(NONE, true)
+  if (url) URL.revokeObjectURL(url)
+}
+
+const dropLater = () => {
+  clearTimeout(later)
+  later = setTimeout(drop, KEEP_MS)
+}
+
+/** The video of this export: here already, on its way, or fetched from now on. */
+export const getVideo = (jobId: string): Promise<Blob> => {
+  if (coming && videoStore.getState().jobId === jobId) return coming
+  drop()
+  const ac = (abort = new AbortController())
+  videoStore.setState({ jobId, part: 0 }, true)
+  const key = `video:${jobId}`
+  const tell = (part: number, waiting: boolean) => {
+    const was = videoStore.getState()
+    if (ac.signal.aborted) return
+    if (was.waiting === waiting && Math.floor(was.part * 100) === Math.floor(part * 100)) return
+    // The screen stays on while it moves.
+    if (!waiting) keepAwake(key)
+    videoStore.setState({ part, waiting })
+  }
+  const got = fetchVideo(jobId, ac.signal, tell)
+  coming = got
+  got
+    .then(
+      (file) => {
+        if (ac.signal.aborted) return
+        videoStore.setState({ part: 1, waiting: false, file, url: URL.createObjectURL(file) })
+      },
+      (err: unknown) => {
+        if (coming === got) coming = undefined
+        if (isAbortError(err) || ac.signal.aborted) return
+        videoStore.setState({ waiting: false, error: String((err as Error).message) })
+      },
+    )
+    .finally(() => letSleep(key))
+  if (!looking) dropLater()
+  return got
+}
+
+/** As soon as it is made, also when its sheet was closed meanwhile. */
+export const fetchAhead = (job: Job): void => {
+  if (comesAhead(job)) getVideo(job.id).catch(() => undefined)
+}
+
+/** `ahead`: do not wait for a tap. */
+export const useExportVideo = (job: Job, ahead: boolean): ExportVideo => {
+  const now = ahead && comesAhead(job)
+  useEffect(() => {
+    looking++
+    clearTimeout(later)
+    // A failure here is silent: the tap tries again and reports it.
+    if (now) getVideo(job.id).catch(() => undefined)
+    return () => {
+      if (--looking === 0) dropLater()
+    }
+  }, [job.id, now])
+  return useStore(videoStore, (v) => (v.jobId === job.id ? v : NONE))
+}

@@ -12,7 +12,7 @@ import {
   upsertById,
 } from '@/api/queries.ts'
 import { toast } from '@/components/Toast.tsx'
-import { isExportWatched } from '@/exports/watch.ts'
+import { isExportWatched, wasExportWatched } from '@/exports/watch.ts'
 import { onOpenFromNotification } from '@/lib/notification.ts'
 import { afterUpload, onAssetUploaded } from '@/state/uploads.ts'
 import { wantsPush } from './pushFlag.ts'
@@ -71,6 +71,8 @@ export function Realtime() {
 const notifyExport = (qc: ReturnType<typeof useQueryClient>, job: Job, open: () => void): void => {
   const prev = qc.getQueryData<Job[]>(qk.jobs)?.find((j) => j.id === job.id)
   if (prev?.status === job.status) return
+  if (job.status === 'done' && wasExportWatched(job.id))
+    void import('@/exports/video.ts').then((m) => m.fetchAhead(job)).catch(() => undefined)
   // The open Export dialog already shows this job's result (and a toast would cover it).
   if (isExportWatched(job.id)) return
   if (job.status === 'done') {

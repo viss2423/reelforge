@@ -10,7 +10,8 @@ import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatEta } from '@/lib/format.ts'
 import { canShareFiles, canStreamSave, exportFileName, saveExportToDisk } from './share.ts'
-import { shareLabels } from './shareLabels.ts'
+import { gettingLabel, shareLabels } from './shareLabels.ts'
+import { comesAhead, useExportVideo } from './video.ts'
 import { useShareExport } from './useShareExport.ts'
 
 /** Download / Share / Save actions for a finished export. */
@@ -26,8 +27,8 @@ export function ExportActions({
   const credits = creditsCaption(exportCredits(job.result))
   const share = canShareFiles()
   const save = canStreamSave()
-  const sharing = useShareExport(job, name, credits)
-  const labels = shareLabels(share, sharing.tapAgain)
+  const sharing = useShareExport(job, name, credits, { prefetch: true })
+  const labels = shareLabels(share, sharing.tapAgain, gettingLabel(sharing.video))
 
   const saveToDisk = async () => {
     setSaving(true)
@@ -46,7 +47,6 @@ export function ExportActions({
         <Button
           variant="primary"
           icon={<Share2 size={18} />}
-          loading={sharing.busy}
           onClick={sharing.share}
           data-testid="export-share"
         >
@@ -94,7 +94,10 @@ export function ExportActions({
   )
 }
 
-/** Inline player for a finished export (streams via HTTP Range; metadata only until played). */
+/**
+ * Inline player for a finished export. On phones it plays the file that is fetched for sharing
+ * anyway; elsewhere it streams (HTTP Range, metadata only until played).
+ */
 export function ExportPlayer({
   job,
   poster,
@@ -105,15 +108,24 @@ export function ExportPlayer({
   poster?: string | undefined
   className?: string
 }) {
+  const video = useExportVideo(job, true)
+  const getting = comesAhead(job) && !video.url && !video.error
   return (
-    <video
-      src={api.exportFileUrl(job.id)}
-      poster={poster}
-      controls
-      playsInline
-      preload="metadata"
-      className={cn('aspect-[9/16] bg-black object-contain', className)}
-    />
+    <div className={cn('relative aspect-[9/16] overflow-hidden bg-black', className)}>
+      <video
+        src={getting ? undefined : (video.url ?? api.exportFileUrl(job.id))}
+        poster={poster}
+        controls={!getting}
+        playsInline
+        preload="metadata"
+        className="size-full object-contain"
+      />
+      {getting && (
+        <span className="absolute inset-0 grid place-items-center bg-black/40 text-white">
+          <ProgressRing value={video.part} size={64} label="Getting the video" showLabel />
+        </span>
+      )}
+    </div>
   )
 }
 
