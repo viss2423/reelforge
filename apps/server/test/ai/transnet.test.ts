@@ -241,6 +241,21 @@ describe.skipIf(skipBecause(NO_FFMPEG || (!model && 'TransNetV2 missing (run `pn
       expect(r.cuts).toHaveLength(3)
     })
 
+    it('a short clip does not wait for whoever has the GPU alone', async () => {
+      const gpu = new GpuLock()
+      let release!: () => void
+      const exclusive = gpu.exclusive(() => new Promise<void>((r) => (release = r)))
+      const o = { ffmpeg: FFMPEG_BIN, file, model: model!, fps: 25, provider: 'dml' as const, gpu }
+      try {
+        const r = await detectShots({ ...o, seconds: 8.6 })
+        expect(r.provider).toBe('cpu')
+        expect(r.cuts).toHaveLength(3)
+      } finally {
+        release()
+        await exclusive
+      }
+    })
+
     it('the scenes job uses TransNetV2 by default and caches the cuts', async () => {
       const store = new MemoryStore()
       addAssetFile(

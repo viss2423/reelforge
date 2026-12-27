@@ -198,6 +198,7 @@ export const scenesJob: JobDefinition = {
           file: analysisFile(ctx, asset, file),
           model,
           ...(asset.fps ? { fps: asset.fps } : {}),
+          ...(total > 0 ? { seconds: total / 1e6 } : {}),
           ...(opts.provider && opts.provider !== 'auto' ? { provider: opts.provider } : {}),
           signal: ctx.signal,
           onTime,
