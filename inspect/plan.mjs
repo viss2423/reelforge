@@ -148,7 +148,7 @@ for (const t of [5, 10, 15]) {
   )
 }
 few.push(
-  c('m1-dog', 1, 10, [], { ids: ['big-dog'], times: 5, more: true }),
+  c('m1-dog', 1, 10, [], { ids: ['big-dog'], times: 7, more: true }),
   c('m2-both', 2, 10, [], { ids: ['big-man', 'big-lake'], times: 5, more: true }),
   c('m3-all', 3, 10, [], { ids: ['big-corgi', 'big-scarf', 'big-bay'], times: 5, more: true }),
   c('s1-pets', 1, 10, ['pets']),
@@ -156,7 +156,10 @@ few.push(
   c('s3-food', 3, 10, ['food']),
 )
 const ROUNDS = {
-  few: [{ id: 'few', ref: 'work/few-views', shards: 4, cases: few }],
+  few: [
+    { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
+    { id: 'batch', ref: 'work/looks-batch', shards: 1, cases: faulty },
+  ],
   try: [
     {
       id: 'try',

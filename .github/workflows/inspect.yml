@@ -114,5 +114,6 @@ jobs:
             out/pictures
             out/sheets
             out/*/project.json
+            out/*/assets.json
             out/*/film.mp4
           retention-days: 4

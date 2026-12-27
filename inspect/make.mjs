@@ -262,7 +262,7 @@ const main = async () => {
             // "More creative" in the chat of the same reel.
             await make(
               id,
-              { ...options, words: 'more creative', had: [...had], seed: had.length + 1 },
+              { ...options, words: 'more creative', had: [...had], seed: k + 1 },
               [],
             )
           } else {
