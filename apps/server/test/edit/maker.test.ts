@@ -859,7 +859,11 @@ it('one clip never came: a reel gone on with keeps its edit and gets the clip', 
   await vi.waitFor(() => expect(names(p.id)).toContain('3.jpg'))
   await h.queue.idle()
   const now = h.store.getProject(p.id)!
-  expect([now.name, headless.isEdited(now), state(p.id)]).toEqual(['Mine', true, undefined])
+  expect([now.name, state(p.id)]).toEqual(['Mine', undefined])
+  // Their shots, as they were, and the new one.
+  const ids = (q: Project) => mainTrack(q).clips.map((c) => c.id)
+  expect(ids(now)).toEqual(expect.arrayContaining(ids(theirs)))
+  expect(ids(now)).toHaveLength(ids(theirs).length + 1)
 }, 60_000)
 
 it('one clip never came, and the creator does without: nothing more is said of it', async () => {
