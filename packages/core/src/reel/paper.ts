@@ -32,6 +32,10 @@ export const sheetId = (name: PaperSheet): string => `paper-sheet-${name}-${LOOK
 /** A torn piece of the same paper. */
 export const scrapId = (name: PaperSheet): string => `paper-scrap-${name}-${LOOK}`
 
+/** The photo a piece with this id was made of. */
+export const photoOfPiece = (id: string): string | undefined =>
+  /^paper-(.+)-(?:t\d+|c\d+-\d+)$/.exec(id)?.[1]
+
 /** Made by the app for its own edits: not something of the creator's to choose from. */
 export const isMade = (a: Pick<Asset, 'id' | 'paper'>): boolean => isSoundKit(a) || !!a.paper
 

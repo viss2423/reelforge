@@ -11,7 +11,7 @@ import {
   startAutoEdit,
   startProReel,
 } from '@/editor/panels/ai/autoedit/session.ts'
-import type { ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
+import { songHere, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
 import type { JobApi, JobDeps, JobInput } from '@/editor/panels/ai/jobs.ts'
 import { createAiTasks, type AiTasks } from '@/editor/panels/ai/tasks.ts'
 import { modeStore, setEditorMode } from '@/editor/mode.ts'
@@ -175,6 +175,31 @@ it.each(['', 'The Wicklow coast'])(
     expect(texts()).toEqual(topic ? [topic] : [])
   },
 )
+describe('a song of an earlier reel, when the library does not answer', () => {
+  it('is the one heard longest ago that the library still offers', () => {
+    const song = (id: string, createdAt: string, leftOut?: true) =>
+      makeAsset({
+        id,
+        kind: 'audio',
+        createdAt,
+        duration: sec(60),
+        beats: every(500_000, 100),
+        music: {
+          source: 'fake',
+          trackId: `fake:${id}`,
+          title: id,
+          artist: 'x',
+          licence: { code: 'cc0', name: 'CC0', attributionRequired: false },
+          ...(leftOut ? { leftOut } : {}),
+        },
+      })
+    const gone = song('gone', '2026-12-16T00:00:00Z', true)
+    const kept = song('kept', '2026-12-20T00:00:00Z')
+    expect(songHere([gone, kept])?.id).toBe('kept')
+    expect(songHere([gone])).toBeUndefined()
+  })
+})
+
 describe('hook text that comes later', () => {
   let finish: (v: unknown) => void
   beforeEach(() => {

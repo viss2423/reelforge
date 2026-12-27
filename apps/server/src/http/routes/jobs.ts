@@ -87,6 +87,8 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     const { id } = parse(IdParams, req.params)
     const job = queue.cancel(id)
     if (!job) throw notFound('job')
+    // (When somebody says "it stopped": was it the button?)
+    req.log.info({ job: id, kind: job.kind, by: req.device?.id, at: job.progress }, 'job cancelled')
     return job
   })
 

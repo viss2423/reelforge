@@ -7,6 +7,7 @@
  * after reload or after unrelated edits.
  */
 import {
+  ideasOf,
   applyLook,
   adjustBrightness,
   aspectKey,
@@ -47,6 +48,7 @@ import {
   meetGoal,
   planIntents,
   readPlain,
+  readReel,
   reconcile,
   runStep,
   spokenLanguage,
@@ -64,6 +66,8 @@ import {
   retimeShots,
   scaleCaptions,
   shotSpeed,
+  songAsked,
+  songWish,
   swapMusic,
   trimShot,
   validateProject,
@@ -102,8 +106,9 @@ import { ROOT_PANEL } from '../panels/panelIds.ts'
 import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic } from '../panels/ai/autoedit/httpPorts.ts'
-import { ideaOf, rememberIdea, type MusicPort } from '../panels/ai/autoedit/ports.ts'
+import type { MusicPort, MusicTrack } from '../panels/ai/autoedit/ports.ts'
 import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
+import { buildsUp } from '../panels/ai/autoedit/selection.ts'
 import { songHere } from '../panels/ai/autoedit/song.ts'
 import { soundPreviewStore } from '../soundPreview.ts'
 import { dropAsk, keepAsk, openAsk } from './ask.ts'
@@ -636,6 +641,22 @@ const runTurn = async (
       await applyIntents(typed, [{ kind: 'music' }], o, deps, ctx, true),
       'keywords',
     )
+  // "A hindi song", "calmer music", "a song like …": known without the model, too.
+  const song = keepsMusic(typed)
+    ? undefined
+    : songAsked(typed, { about: lastIntents(before).some((i) => i.kind === 'music') })
+  if (song) {
+    const { named, chart, ...wish } = song
+    const done = rememberReader(
+      await applyIntents(typed, [{ kind: 'music', ...wish }], o, deps, ctx, true),
+      'keywords',
+    )
+    if (!named && !chart) return done
+    const why = named
+      ? `I can’t add “${named}”: only free-to-use songs are possible here.`
+      : 'Songs from the charts can’t be saved in the reel, so this one is free to use.'
+    return { ...done, text: `${done.text} ${why} You can add it in Instagram when you post.` }
+  }
   // Understood word for word: no need to wait for the model.
   const read = readPlain(named, plainReel(p, store.getState().assets, before.slice(0, -1)))
   const run = (steps: EditStep[], note = '') =>
@@ -748,6 +769,18 @@ export const withoutClaims = (text: string): string =>
     })
     .filter(Boolean)
     .join(' ')
+
+/** What was asked for and the song that was found is not. */
+const lackNote = (t: MusicTrack, request: string, like: string | undefined): string | undefined => {
+  // The model may look for words of its own: only what was said is answered for.
+  const missed = t.misses?.filter((w) => request.toLowerCase().includes(w.slice(0, 3)))
+  if (!missed?.length) return undefined
+  if (like) return `I don’t know how “${like}” sounds, so this one goes with your reel`
+  const what = missed.join(' ')
+  return t.held
+    ? `The free songs for “${what}” may get a copyright claim on Instagram, so I took another. They are in Pro, Audio, Songs`
+    : `I found no free song for “${what}”, so this one comes closest`
+}
 
 const NOTHING_CHANGED = 'Nothing in the reel has changed. Try saying it another way.'
 
@@ -954,6 +987,7 @@ const applyIntents = async (
   let syncNew = false
   let musicMood: MusicMood | undefined
   let musicQuery: string | undefined
+  let musicLike: string | undefined
   let wantMusic = false
   let goal: LengthGoal | undefined
   if (keeps.has('length') && !intents.some((i) => i.kind === 'fit'))
@@ -975,6 +1009,7 @@ const applyIntents = async (
       wantMusic = true
       musicMood = i.mood ?? musicMood
       musicQuery = i.query
+      musicLike = i.like
     }
     if (i.kind === 'fit') {
       // "Each photo 1 second" already says how long the reel is, whatever sum came with it.
@@ -1132,14 +1167,31 @@ const applyIntents = async (
       }
       return true
     }
+    // What goes with these pictures, as when the reel was made; a mood asked for stays.
+    const pictures = readReel(
+      mainMediaClips(p).flatMap((c) => (assets()[c.assetId] ? [assets()[c.assetId]!] : [])),
+    )
+    const fitting = pictures && songWish(pictures, undefined, musicMood)
+    const build = buildsUp({
+      length: reel,
+      pictures: mainMediaClips(p).length,
+      hasSpeech,
+      style: 'natural',
+    })
     try {
       // Royalty-free only, ranked by similarity to today's trending sounds. Never generated.
       const search = async (exclude: string[]) =>
         (
           await deps.music.suggest(
             {
-              ...(musicMood ? { mood: musicMood } : {}),
-              ...(musicQuery ? { vibe: musicQuery } : {}),
+              ...(fitting ? { styles: fitting.styles, not: fitting.not } : {}),
+              ...(musicMood || fitting?.mood ? { mood: musicMood ?? fitting!.mood } : {}),
+              ...(build ? { build } : {}),
+              ...(musicLike
+                ? { vibe: musicLike, asked: 'like' }
+                : musicQuery
+                  ? { vibe: musicQuery, asked: 'words' }
+                  : {}),
               order: 'trend',
               duration: reel,
               hasSpeech,
@@ -1159,12 +1211,15 @@ const applyIntents = async (
       // For a cut to the beat the song needs one: a few are tried, the first is the fallback.
       // A song that will not download gives way to the next one.
       let failed: unknown
+      let lacks: string | undefined
       for (const pick of found.slice(0, Math.max(3, syncNew ? BEAT_TRIES : 1))) {
         if (track && (!syncNew || Date.now() - searching > BEAT_SEARCH_MS)) break
-        const imported = await deps.music.import(pick, signal).catch((err: unknown) => {
-          if (signal.aborted) throw err
-          failed = err
-        })
+        const imported = await deps.music
+          .import(pick, signal, reel, build)
+          .catch((err: unknown) => {
+            if (signal.aborted) throw err
+            failed = err
+          })
         if (!imported) continue
         const next: NonNullable<typeof track> = {
           asset: imported.asset,
@@ -1184,10 +1239,12 @@ const applyIntents = async (
           Object.assign(next, await detectBeats(ctx, projectId, next.asset.id))
         const steady = hasBeatFor(next.beats ?? next.asset.beats, next.start ?? 0, reel, shots)
         if (!track?.asset.duration || steady) track = next
+        if (track === next) lacks = lackNote(pick, request, musicLike)
         if (steady) break
       }
       if (track) {
         if (!track.asset.duration) notes.push('The new track is still being processed')
+        if (lacks) notes.push(lacks)
       } else if (failed) throw failed
       else if (!songOfHost())
         notes.push(
@@ -1609,7 +1666,8 @@ const autoRecipe = async (
   const seconds = i.seconds ?? (edited ? Math.max(1, reelLength(p) / SEC) : autoSeconds(p))
   // "More creative": every time another idea, as long as there are any.
   const more = wishesOf(request).some(asksForCreative)
-  const had = hadIdeas.get(p.id) ?? [ideaOf(p.id)].filter((x) => x !== undefined)
+  // (One that was undone was seen as well.)
+  const had = [...new Set([...ideasOf(p), ...(hadIdeas.get(p.id) ?? [])])]
   const result = await planAutoEdit(
     ctx,
     {
@@ -1641,10 +1699,7 @@ const autoRecipe = async (
           ? `New idea: ${idea.name}`
           : `${vibeById(result.style).label} edit of ${mainMediaClips(d).length} clips`,
       )
-      if (idea) {
-        hadIdeas.set(p.id, [idea.id, ...had.filter((x) => x !== idea.id)])
-        rememberIdea(p.id, idea.id)
-      }
+      if (idea) hadIdeas.set(p.id, [idea.id, ...had.filter((x) => x !== idea.id)])
       if (result.music) ch.push(`Music: “${result.music.title}”`)
     },
     notes: [

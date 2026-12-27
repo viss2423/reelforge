@@ -69,6 +69,7 @@ export const songHere = (
       (a) =>
         a.kind === 'audio' &&
         a.music &&
+        !a.music.leftOut &&
         a.duration &&
         (a.beats?.length ?? 0) >= 8 &&
         !not.has(a.music.trackId),

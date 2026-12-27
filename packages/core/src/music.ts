@@ -129,6 +129,12 @@ export type MusicOrder = z.infer<typeof MusicOrder>
 export const MusicSuggestRequest = z.object({
   /** Free-text vibe ("summer road trip", "gym motivation"). */
   vibe: z.string().max(200).optional(),
+  /**
+   * `vibe` is what the person asked for, not what the reel is like: words the song has to have
+   * ("hindi guitar"), or the name of a song it should sound like. What the answer is not is said
+   * with it (`RankedTrack.misses`).
+   */
+  asked: z.enum(['words', 'like']).optional(),
   mood: MusicMood.optional(),
   genre: z.string().max(40).optional(),
   targetBpm: z.number().min(30).max(300).optional(),
@@ -174,6 +180,10 @@ export const RankedTrack = LibraryTrack.extend({
   trendMatch: z
     .object({ title: z.string(), artist: z.string().optional(), similarity: z.number() })
     .optional(),
+  /** Words asked for that this song does not have (`asked` requests only). */
+  misses: z.array(z.string()).optional(),
+  /** There are songs with these words, but posts with them may get a copyright claim. */
+  held: z.boolean().optional(),
 })
 export type RankedTrack = z.infer<typeof RankedTrack>
 

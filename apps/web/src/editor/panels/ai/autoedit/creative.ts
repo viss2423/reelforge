@@ -419,16 +419,22 @@ export function nextIdea(c: CreativeChoices): string | undefined {
 
 /**
  * "Make it more creative" is a new idea, not the best one once more: the best this reel has not
- * had yet (`had`, newest first), and when it had them all the one from longest ago.
+ * had yet (`had`, newest first) nor the reel before it (`before`), and when it had them all the
+ * one from longest ago.
  */
-export function freshIdea(c: CreativeChoices, had: readonly string[]): CreativeChoices {
+export function freshIdea(
+  c: CreativeChoices,
+  had: readonly string[],
+  before?: string,
+): CreativeChoices {
   if (c.preserveOrder || !had.length) return c
   const ids = [...(c.concepts ?? []).map((x) => x.id), ...(c.concepts ? [] : ROTATION)].filter(
     (id) => c.ideas.some((i) => i.id === id),
   )
   const ideaId =
+    ids.find((id) => !had.includes(id) && id !== before) ??
     ids.find((id) => !had.includes(id)) ??
-    ids.toSorted((a, b) => had.indexOf(b) - had.indexOf(a))[0]
+    ids.toSorted((a, b) => had.indexOf(b) - had.indexOf(a)).find((id) => id !== before)
   return ideaId ? { ...c, ideaId } : c
 }
 
@@ -551,6 +557,7 @@ export function shapeVariant(
   else delete creative.montage
   delete creative.revealAt
   delete creative.wrapOpening
+  delete creative.idea
   if (id === 'strip' && !creative.template)
     creative.template = {
       slots: original.map((_, i) => ({ duration: i % 2 ? 1_500_000 : 1_000_000 })),
