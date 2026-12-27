@@ -180,12 +180,19 @@ describe('AudiusSource', () => {
   describe('uploaders whose songs carry a generator’s labels', () => {
     const day = (n: number) => new Date(Date.parse('2026-12-20') - n * 86_400_000).toISOString()
     /** `n` songs, one every `every` days, the first `marked` with a numbered label. */
-    const uploads = (id: string, n: number, every: number, marked: number, name = 'Remastered') =>
+    const uploads = (
+      id: string,
+      n: number,
+      every: number,
+      marked: number,
+      name = 'Remastered',
+      ago = 0,
+    ) =>
       Array.from({ length: n }, (_, i) =>
         song({
           id: `${id}${i}`,
           title: i < marked ? `Song ${i} (Remastered x2)` : `Song ${i} (${name})`,
-          release_date: day(i * every),
+          release_date: day(ago + i * every),
           user: { id, name: id },
         }),
       )
@@ -239,8 +246,11 @@ describe('AudiusSource', () => {
 
     it('looks through everybody in a list from before, not only those in the charts', async () => {
       const dir = mkdtempSync(path.join(tmpdir(), 'rf-audius-'))
-      const from = (id: string, n: number) => ({ id, songs: uploads(id, n, 20, 0, 'Live') })
-      const many = Array.from({ length: 40 }, (_, i) => from(`a${i}`, 3))
+      // Five who put out songs this year, and 35 who have not for years.
+      const many = Array.from({ length: 40 }, (_, i) => {
+        const id = `a${i}`
+        return { id, songs: uploads(id, 3, 20, 0, 'Live', i < 5 ? 0 : 2000) }
+      })
       const flood = uploads('flood', 60, 1, 7)
       const old = [...many.flatMap((m) => m.songs), ...flood.slice(20)].map((r) => mapAudius(r)!)
       const seed = path.join(dir, 'old.json')
@@ -272,7 +282,90 @@ describe('AudiusSource', () => {
       asked.length = 0
       await src.refresh()
       expect(asked.filter((u) => u.includes('/tracks?id='))).toHaveLength(0)
-      expect(asked.filter((u) => u.includes('/users/')).length).toBeLessThan(10)
+      const again = asked.filter((u) => u.includes('/users/'))
+      expect(again.length).toBeLessThan(10)
+      // Whoever gave a song away this year is looked at every time, and so is what is new.
+      for (let i = 0; i < 5; i++) expect(again.join()).toContain(`/users/a${i}/`)
+      expect(asked.filter((u) => u.includes('sort_method=recent&offset=0')).length).toBe(21)
+    })
+
+    it('has the other songs of artists in the charts when the network ends a long reading', async () => {
+      const songs = uploads('ann', 12, 20, 0, 'Live')
+      const src = new AudiusSource({
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          if (u.includes('sort_method=popular')) return new Response('', { status: 429 })
+          const data = u.includes('/users/ann/') ? songs : u.includes('/trending') ? [songs[0]] : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      expect(await src.all()).toHaveLength(12)
+    })
+
+    it('stops asking at the first refusal, keeps its list and asks again only later', async () => {
+      let now = 0
+      let asked = 0
+      let open = Infinity
+      const songs = uploads('ann', 12, 20, 0, 'Live')
+      const src = new AudiusSource({
+        gate: new RateGate(1, () => now),
+        fetch: async () => {
+          if (++asked > open)
+            return new Response('', { status: 429, headers: { 'retry-after': '600' } })
+          return new Response(JSON.stringify({ data: songs }))
+        },
+      })
+      await src.refresh()
+      const all = asked
+      expect(all).toBeGreaterThan(100)
+
+      // Refused in the middle, with a hundred more already waiting for their turn.
+      asked = 0
+      open = 20
+      await src.refresh()
+      expect(asked).toBeLessThan(30)
+      expect(await src.all()).toHaveLength(12)
+
+      // Asked again at once: nothing is sent, the list stays.
+      asked = 0
+      await src.refresh().catch(() => undefined)
+      expect(asked).toBe(0)
+      expect(await src.all()).toHaveLength(12)
+
+      now += 601_000
+      open = Infinity
+      await src.refresh()
+      expect(asked).toBeGreaterThan(30)
+    })
+
+    it('lets nobody new in whom it could not look through', async () => {
+      const crowd = Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [`old${i}`, uploads(`old${i}`, 10, 20, 0, 'Live')]),
+      )
+      const all: Record<string, unknown[]> = { ...crowd }
+      let refused = false
+      const src = new AudiusSource({
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          const id = /\/users\/(\w+)\//.exec(u)?.[1]
+          if (id && refused) return new Response('', { status: 429 })
+          const data = id
+            ? all[id]
+            : u.includes('/trending')
+              ? Object.values(all).map((songs) => songs[0])
+              : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      expect(await src.all()).toHaveLength(120)
+      all.new = uploads('new', 3, 20, 0, 'Live')
+      refused = true
+      await src.refresh()
+      expect(await src.all()).toHaveLength(120)
     })
 
     it('still knows them after a restart, in a search and for songs fetched before', async () => {

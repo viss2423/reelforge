@@ -17,17 +17,17 @@ The app reads these lists and fetches the songs itself; nobody handles a file. S
 25 December 2026, after licence, rights and length checks (7,138 different songs in all, by about
 850 artists; it was 1,396 from two sources before):
 
-| Source                       | Songs      | Newer than 12 months | What it is good for                                                      | How it is asked                                               |
-| ---------------------------- | ---------- | -------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Wikimedia Commons            | 3,061      | 0                    | every genre (it mirrors the Free Music Archive), ragas, Rabindra Sangeet | 1 request at a time, weekly; 2 downloads at once              |
-| Incompetech                  | 1,374      | 1                    | instrumentals for every mood                                             | one list, twice a day                                         |
-| Netlabels (Internet Archive) | 1,210      | 0                    | house, techno, hip hop, dub                                              | 1 request a second, each record once                          |
-| Open Audio                   | 827        | 1                    | rock, soundtrack, hip hop, chiptune                                      | 80 requests a week (10,000 a day allowed)                     |
-| Audius                       | 675        | 49                   | current lo-fi, house, hip hop, trap                                      | 4 requests a second; charts twice a day, the rest over a week |
-| Scott Buckley                | 267        | 16                   | cinematic, piano; a new piece every month                                | 6 requests a day                                              |
-| Openverse                    | on request |                      | only when the lists above have fewer than six songs                      | 10 searches a day are allowed; kept for a week                |
-| Jamendo                      | off        |                      | see "A free key" below                                                   | on request only, never in the background                      |
-| Artists' own sites           | 10         | 0                    | Hindi songs with a voice, two bhangra pieces                             | only when searched for, with a note about claims              |
+| Source                       | Songs      | Newer than 12 months | What it is good for                                                      | How it is asked                                                  |
+| ---------------------------- | ---------- | -------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Wikimedia Commons            | 3,061      | 0                    | every genre (it mirrors the Free Music Archive), ragas, Rabindra Sangeet | 1 request at a time, weekly; 2 downloads at once                 |
+| Incompetech                  | 1,374      | 1                    | instrumentals for every mood                                             | one list, twice a day                                            |
+| Netlabels (Internet Archive) | 1,210      | 0                    | house, techno, hip hop, dub                                              | 1 request a second, each record once                             |
+| Open Audio                   | 827        | 1                    | rock, soundtrack, hip hop, chiptune                                      | 80 requests a week (10,000 a day allowed)                        |
+| Audius                       | 675        | 49                   | current lo-fi, house, hip hop, trap                                      | 4 requests a second; charts and new songs daily, the rest weekly |
+| Scott Buckley                | 267        | 16                   | cinematic, piano; a new piece every month                                | 6 requests a day                                                 |
+| Openverse                    | on request |                      | only when the lists above have fewer than six songs                      | 10 searches a day are allowed; kept for a week                   |
+| Jamendo                      | off        |                      | see "A free key" below                                                   | on request only, never in the background                         |
+| Artists' own sites           | 10         | 0                    | Hindi songs with a voice, two bhangra pieces                             | only when searched for, with a note about claims                 |
 
 Policy (`licence.ts`): CC0, Public Domain Mark and CC BY are accepted. **NC** (forbids
 sponsored/monetised posts), **ND** (syncing is an adaptation) and **SA** (the reel would have to
@@ -130,6 +130,16 @@ song is measured on arrival (`quality.ts`, `inspect`): songs that are cut short,
 quiet or missing one side are thrown away and never offered again (`refused.json`). Tempo, energy, how
 clear the beat is (`beat`) and how far the best part stands out (`lift`) decide whether a song counts
 for a shelf and how it is ranked.
+
+After the first songs, each day begins with the newest song each of pop, soft, lo-fi, dance and hip hop,
+and Indian (`DAILY`): one by an artist a day, two a week, none rather than one that does not fit. What
+comes in by itself is instrumental, English or in an Indian language as far as title and tags say so, and
+not marked explicit; everything else is found by searching.
+
+How much new free music there is (counted 27 December 2026): of 12,506 songs of the last 60 days on
+Audius, 37 are CC BY and 16, by 9 artists, pass every check, about one every four days. The netlabels had
+none that was usable, Commons reissues, Scott Buckley one a month. Five really new songs a day do not
+exist in the sources above.
 
 A song the host does not have plays all the same: a 450 kB piece from its middle becomes a 10 s
 sample (`samples/`, the last 200), and the whole song is fetched and analysed meanwhile, so adding it
