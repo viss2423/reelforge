@@ -9,6 +9,7 @@ import type { Asset, AssetKind } from '@reelforge/core'
 import type { DataPaths } from '../contracts.ts'
 import { assetDir } from '../paths.ts'
 import { run } from './ffmpeg.ts'
+import { photoFromHeader } from './header.ts'
 import { exifOrientation, exifTaken, photoHead, videoTaken } from './taken.ts'
 
 export type HdrKind = 'hlg' | 'pq'
@@ -254,12 +255,20 @@ export const assetFieldsFromInfo = (info: MediaInfo): Partial<Asset> => {
   return out
 }
 
-/** Runs ffprobe on a file and parses it. */
+/** Reads what a file is: photos by themselves where that is enough, all else with ffprobe. */
 export const probeFile = async (
   ffprobe: string,
   file: string,
   opts: { mime?: string; signal?: AbortSignal } = {},
 ): Promise<MediaInfo> => {
+  if (opts.mime?.startsWith('image/')) {
+    const head = await photoHead(file).catch(() => undefined)
+    const quick = head && photoFromHeader(head)
+    if (quick) {
+      const taken = exifTaken(head)
+      return taken ? { ...quick, taken } : quick
+    }
+  }
   const { stdout } = await run(
     ffprobe,
     ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', file],
