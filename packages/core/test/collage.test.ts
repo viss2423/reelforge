@@ -420,8 +420,8 @@ describe('A longer one builds up to something', () => {
 
   it('has two prints on a third of its pages at most, and never three times running', () => {
     for (const take of [0, 1, 2, 3]) {
-      // Nobody to cut out.
-      const { p, assets, shots } = whole(() => ({}), {
+      // Nobody to cut out, and square ones, which are not much else than prints.
+      const { p, assets, shots } = whole(() => ({ width: 3000, height: 3000 }), {
         n: 12,
         seconds: 15,
         take,
@@ -481,6 +481,96 @@ describe('A longer one builds up to something', () => {
       }
     }
     expect(seen).toBeGreaterThan(5)
+  })
+
+  it('fills the canvas with each of a quick run: an upright one alone, a wide one as a band', () => {
+    const { p, assets, concept, shots } = whole(() => ({}), { n: 27 })
+    const held = concept.shots.findIndex((s) => s.part === 'peak')
+    const heights: number[] = []
+    let alone = 0
+    for (const [i, e] of shots.entries()) {
+      if (!i || i === held || i > shots.length - 2 || e.end - e.start > 0.3 * SEC) continue
+      const on = layers(p).filter((c) => c.start < e.end - 1000 && c.start + c.duration > e.start)
+      const a = assets[(e.clip as MediaClip).assetId]!
+      if (a.height! > a.width!) {
+        expect(on).toEqual([])
+        alone++
+        continue
+      }
+      const band = on.filter((c) => assets[c.assetId]!.paper!.as === 'torn')
+      expect(band.map((c) => assets[c.assetId]!.paper!.of)).toEqual([a.id])
+      const print = assets[band[0]!.assetId]!
+      const fit = Math.min(1080 / print.width!, 1920 / print.height!)
+      expect(print.width! * fit * band[0]!.transform.scale.value).toBeGreaterThan(1080)
+      heights.push(band[0]!.transform.y.value)
+    }
+    expect(alone).toBeGreaterThan(3)
+    expect(heights.length).toBeGreaterThan(3)
+    // High and low in turns.
+    for (const [i, y] of heights.entries())
+      if (i) expect(Math.abs(y - heights[i - 1]!)).toBeGreaterThan(200)
+  })
+
+  it('has a print there from the cut on when many gather, and the others come round it', () => {
+    const { start } = shots[held + 1]!
+    const on = over(held + 1).filter((c) => assets[c.assetId]?.paper?.as === 'cut')
+    const first = on.filter((c) => c.start < start + 40_000)
+    const name = (shots[held + 1]!.clip as MediaClip).assetId
+    expect(first.map((c) => assets[c.assetId]!.paper!.of)).toContain(name)
+    expect(first.length).toBeLessThan(on.length)
+  })
+
+  it('leaves most of a print to be seen, and its face, when another one is laid beside it', () => {
+    let pages = 0
+    // Upright ones, which lie over each other's corner, with somebody low in the picture.
+    const face = { x: 0.1, y: 0.7, w: 0.8, h: 0.28, fx: 0.5, fy: 0.84, faces: 1 }
+    const subject = { ...face, source: 'face' as const, confidence: 1, labels: ['person'] }
+    for (const take of [0, 1, 2, 3]) {
+      const { p, assets, shots } = whole(() => ({ width: 3024, height: 4032, subject }), {
+        n: 12,
+        seconds: 15,
+        take,
+        cut: () => false,
+      })
+      const box = (c: MediaClip) => {
+        const a = assets[c.assetId]!
+        const at = (k: 'x' | 'y' | 'scale'): number =>
+          c.transform[k].keyframes.at(-1)?.value ?? c.transform[k].value
+        const fit = Math.min(1080 / a.width!, 1920 / a.height!) * at('scale')
+        const [w, h] = [a.width! * fit, a.height! * fit]
+        return {
+          x0: at('x') - w / 2,
+          x1: at('x') + w / 2,
+          y0: at('y') - h / 2,
+          y1: at('y') + h / 2,
+        }
+      }
+      for (const e of shots.slice(0, -1)) {
+        const own = layers(p).filter(
+          (c) => c.start < e.end - 1000 && c.start + c.duration > e.start,
+        )
+        const prints = own.filter((c) => assets[c.assetId]!.paper?.as === 'torn')
+        const mine = prints.find(
+          (c) => assets[c.assetId]!.paper?.of === (e.clip as MediaClip).assetId,
+        )
+        if (!mine) continue
+        const b = box(mine)
+        for (const old of prints) {
+          if (old === mine) continue
+          const a = box(old)
+          const [w, h] = [
+            Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0),
+            Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0),
+          ]
+          pages++
+          if (a.y0 < b.y0) expect(b.y0).toBeGreaterThan(a.y0 + 0.75 * (a.y1 - a.y0))
+          expect((Math.max(0, w) * Math.max(0, h)) / ((a.x1 - a.x0) * (a.y1 - a.y0))).toBeLessThan(
+            0.4,
+          )
+        }
+      }
+    }
+    expect(pages).toBeGreaterThan(8)
   })
 
   it('ends on a wall of them, on the beat, and then stops to look', () => {
