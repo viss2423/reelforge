@@ -451,7 +451,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         layers.push(...gathered(s, mine!.cut!, round, go))
         wholeCanvas(s, go - start)
       } else if (go - start >= 420_000 && all.length > 2) {
-        layers.push(ground(s, sheet, start, go), scrap(s, 940, start, go))
+        // The coloured sheet comes with who lies on it, never empty.
+        layers.push(ground(s, sheet, start, go))
+        if (mine?.torn) layers.push(scrap(s, 940, start, go))
         // The one of this shot is there in the middle, and the others come round it.
         const others = all.filter((x) => x !== s)
         const spots = spread(others.length, rng)

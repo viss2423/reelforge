@@ -34,7 +34,6 @@ const KINDS: Readonly<Record<string, SoundKind>> = {
   [RUNS.zoom]: 'slide',
   [RUNS.throw]: 'slide',
   'Band of the day': 'slide',
-  'Row of pictures': 'slide',
   Strip: 'slide',
   'Film strip': 'slide',
   'Four at once': 'shutter',

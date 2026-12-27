@@ -482,6 +482,23 @@ const bareAt = (p: Project, assets: Record<string, Asset>, t: number): number =>
   return n / (27 * 48)
 }
 
+it.each([
+  [8, 16],
+  [10, 25],
+])('a calm reel of colours has no strips: %i photos in %i s', (n, seconds) => {
+  const { p, assets } = make('colours', n, seconds)
+  const on = layers(p)
+  expect(on.length).toBeGreaterThan(0)
+  for (const c of on) {
+    const a = assets[c.assetId]!
+    const [w, h] = [
+      a.width! * (1 - c.crop.left - c.crop.right),
+      a.height! * (1 - c.crop.top - c.crop.bottom),
+    ]
+    expect(w / h).toBeGreaterThan(0.5)
+  }
+})
+
 it.each<[string, string | undefined]>([
   ['with a title', 'December 27'],
   ['without one', undefined],
