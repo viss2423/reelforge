@@ -1,0 +1,92 @@
+# Makes real reels with stock photos and looks at the finished films. Only on its own branch.
+name: Inspect reels
+on:
+  push:
+    branches: [work/inspector]
+concurrency:
+  group: inspect
+  cancel-in-progress: true
+env:
+  DATA_KEY: inspect-data-v1
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 26 }
+      - id: plan
+        run: node inspect/plan.mjs | grep '^jobs=' >> "$GITHUB_OUTPUT"
+      - id: have
+        uses: actions/cache/restore@v4
+        with: { path: ~/inspect, key: '${{ env.DATA_KEY }}', lookup-only: true }
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: sudo bash scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          node inspect/photos.mjs ~/inspect/photos
+          node scripts/setup.mjs --data ~/inspect/data --llm-model none --models tiny || true
+          rm -rf ~/inspect/data/models/asr ~/inspect/data/models/whisper ~/inspect/data/bin
+          node inspect/songs.mjs . ~/inspect/data ~/inspect/photos ~/songs
+          tail -5 ~/songs/server.log | cut -c1-300
+          # Only the songs and the models: every job begins with an empty app.
+          find ~/inspect/data -mindepth 1 -maxdepth 1 ! -name models ! -name music -exec rm -rf {} +
+          rm -rf ~/inspect/data/music/catalogues
+          du -sh ~/inspect/* ~/inspect/data/*; ls ~/inspect/data/models ~/inspect/data/music/tracks | head -40
+          test "$(ls ~/inspect/data/music/tracks | wc -l)" -ge 6
+      - if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: { path: ~/inspect, key: '${{ env.DATA_KEY }}' }
+  reels:
+    needs: prepare
+    name: ${{ matrix.job.plan }} ${{ matrix.job.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        job: ${{ fromJson(needs.prepare.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: tool }
+      - uses: actions/checkout@v5
+        with: { path: app, ref: '${{ matrix.job.ref }}', fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: app/package.json }
+      - uses: actions/setup-node@v5
+        with: { node-version: 26, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.13' }
+      - run: sudo bash tool/scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
+      - run: pip install -q numpy opencv-python-headless librosa
+      - uses: actions/cache/restore@v4
+        with: { path: ~/inspect, key: '${{ env.DATA_KEY }}', fail-on-cache-miss: true }
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      - run: (cd tool/inspect && node plan.mjs)
+      - run: git -C app log -1 --oneline
+      - name: Make the reels
+        run: node --no-warnings tool/inspect/make.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" tool/inspect/cases/${{ matrix.job.plan }}.json ${{ matrix.job.shard }} ${{ matrix.job.shards }}
+      - name: Look at them
+        if: always()
+        run: python tool/inspect/look.py out ~/inspect/data/models/face/yunet.onnx ~/inspect/data
+      - if: always()
+        run: grep -E '"level":(50|60)' out/server.log | cut -c1-600 | head -20 || true
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: seen-${{ matrix.job.plan }}-${{ matrix.job.shard }}
+          path: |
+            out/seen.json
+            out/pictures
+            out/sheets
+            out/*/project.json
+            out/*/film.mp4
+          retention-days: 4
