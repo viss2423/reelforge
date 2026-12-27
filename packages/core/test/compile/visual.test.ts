@@ -8,7 +8,8 @@ import {
   type ClipMotion,
 } from '../../src/compile/visual.ts'
 import type { MediaClip } from '../../src/schema.ts'
-import { main, project } from './helpers.ts'
+import { compileRender } from '../../src/compile/index.ts'
+import { ctx, evalExpr, filtersNamed, main, project } from './helpers.ts'
 
 /** A parsed main-track clip with the given overrides. */
 const clipWith = (spec: Record<string, unknown>): MediaClip => {
@@ -150,5 +151,71 @@ describe('warpReach', () => {
     const late = warpReach(m, { start: 0, frames: 3, head: 27 }, 30, o)
     expect(late.x0).toBeGreaterThan(0.05)
     expect(late.x1).toBeLessThan(0.95)
+  })
+})
+
+describe('a piece that glides and then rests', () => {
+  const way = (from: number, to: number) => ({
+    value: from,
+    keyframes: [
+      { t: 0, value: from, easing: 'linear' },
+      { t: 500_000, value: to, easing: 'linear' },
+    ],
+  })
+  const [from, to] = [500.3, 537.6]
+  const layer = (over: object) => {
+    const clips = [
+      {
+        id: 'glide',
+        type: 'image',
+        assetId: 'img',
+        start: 500_000,
+        duration: 1_000_000,
+        fit: 'contain',
+        transform: { x: way(from, to), scale: { value: 0.5 }, ...over },
+      },
+    ]
+    const p = project([main([{ duration: 2_000_000 }]), { id: 'o', kind: 'overlay', clips }])
+    return compileRender(p, ctx()).filterGraph
+  }
+  /** Shift to the right of a 3×3 kernel. */
+  const shiftOf = (kernel: string): number => {
+    const k = kernel.split('|').map(Number)
+    expect(k.reduce((a, b) => a + b)).toBe(4096)
+    return [0, 3, 6].reduce((sum, row) => sum + k[row]! - k[row + 2]!, 0) / 4096
+  }
+
+  it('is placed by fractions on the way, and on whole pixels where it rests', () => {
+    const graph = layer({})
+    const [moved] = filtersNamed(graph, 'convolution')
+    const [lay] = filtersNamed(graph, 'overlay')
+    const [cmds] = filtersNamed(graph, 'sendcmd')
+    const pad = filtersNamed(graph, 'pad')[0]!
+    const half = Number(pad.positional[0]) / 2
+    const fps = 30
+    const at = Array.from({ length: 30 }, (_, k) => {
+      const sent = cmds!.options
+        .c!.split(';')
+        .map((c) => c.split(' '))
+        .filter(([t, , plane]) => plane === '0m' && Number(t) <= k / fps)
+      const by = shiftOf(sent.at(-1)?.[3] ?? moved!.options['0m']!)
+      const x = evalExpr(lay!.options.x!, { t: 0.5 + k / fps })
+      expect(x % 2).toBe(0)
+      return { by, centre: x + by + half }
+    })
+    // The whole way is moved by less than a pixel, so that it ends on an even one.
+    const off = at[29]!.centre - to
+    expect(Math.abs(off)).toBeLessThanOrEqual(1)
+    at.forEach(({ by, centre }, k) => {
+      const want = from + (to - from) * Math.min(1, k / 15) + off
+      expect(Math.abs(centre - want)).toBeLessThan(0.02)
+      if (k >= 15) expect(by).toBe(0)
+    })
+  })
+
+  it('leaves a piece that never moves as it was', () => {
+    const graph = layer({ x: { value: from } })
+    expect(filtersNamed(graph, 'convolution')).toEqual([])
+    expect(filtersNamed(graph, 'overlay')[0]!.options.x).toBe(`${from}*1-overlay_w/2`)
   })
 })

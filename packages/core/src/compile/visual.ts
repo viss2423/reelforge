@@ -97,6 +97,9 @@ const framesToUs = (frames: number, fps: number): number => (frames * 1e6) / fps
 export const localTime = (headUs: number, t = 't'): string =>
   headUs > 0 ? `(${t}+${num(headUs / 1e6)})` : t
 
+/** The frame `overlay` is at, counted from frame `from` of its stream. */
+const frameAt = (fps: number, from = 0): string => `(floor(t*${fps}+0.5)-${from})`
+
 /** `0xRRGGBB` for FFmpeg colour options (alpha of 8-digit hex dropped). */
 export const ffColor = (hex: string): string => `0x${hex.slice(1, 7)}`
 
@@ -517,9 +520,9 @@ function windowRange(s: Signal, win: ClipWindow, fps: number): { min: number; ma
 /** A sprite stream ready for `overlay`, with its centre position in export px. */
 export interface Sprite {
   label: string
-  /** Overlay x/y expressions (top-left), using `t` = the overlay's time variable. */
-  x: (t: string) => string
-  y: (t: string) => string
+  /** Overlay x/y expressions (top-left); `frame` counts the frames of the sprite from 0. */
+  x: (frame: string) => string
+  y: (frame: string) => string
   /** True when x/y change over time (overlay needs eval=frame). */
   animated: boolean
 }
@@ -536,6 +539,8 @@ export interface SpriteInput {
   effects: readonly ResolvedEffect[]
   /** Split off a copy of the decoded frames for a blurred background fill. */
   wantFill: boolean
+  /** It moves, grows or turns at some time: placed by fractions of a pixel. */
+  glides: boolean
   /** Keep still-image transparency (overlay tracks). */
   keepAlpha: boolean
 }
@@ -790,6 +795,104 @@ export function heldPoses(m: ClipMotion, win: ClipWindow, fps: number): Pose[] |
   return poses
 }
 
+/** The size a clip is scaled to before any warp: its static zoom, or the largest one in the window
+ * (capped: beyond 2× the warp upsamples, which costs area without adding detail). */
+function prescaled(
+  m: ClipMotion,
+  base: { w: number; h: number },
+  win: ClipWindow,
+  fps: number,
+  S: number,
+): { q: number; PW: number; PH: number } {
+  const { max } = windowRange(m.z, win, fps)
+  const q = isStatic(m.z) ? Math.max(0.01, max) : clamp(max, 0.05, 2)
+  return { q, PW: even(base.w * q * S), PH: even(base.h * q * S) }
+}
+
+/** True when anything but the opacity of a clip changes. */
+const moves = (m: ClipMotion): boolean => ![m.cx, m.cy, m.z, m.rot].every(isStatic)
+
+/** The even pixel nearest to `x`: `overlay` places 4:2:0 pictures on even pixels only. */
+const evenPixel = (x: number): number => 2 * Math.floor((x + 1) / 2)
+
+/**
+ * Moves the whole path of a clip by less than a pixel, so that it lies on even pixels where it
+ * rests the longest: sharp there, and without a jump on the way.
+ */
+function settled(
+  m: ClipMotion,
+  base: { w: number; h: number },
+  parts: readonly MotionPart[],
+  fps: number,
+  S: number,
+): ClipMotion {
+  const at: { x: number; y: number }[] = []
+  for (const part of parts) {
+    const { PW, PH } = prescaled(part.motion, base, part.win, fps, S)
+    for (let k = 0; k < part.win.frames; k++) {
+      const us = framesToUs(part.win.head + k, fps)
+      at.push({ x: m.cx.at(us) * S - PW / 2, y: m.cy.at(us) * S - PH / 2 })
+    }
+  }
+  const shift = (values: number[], s: Signal): Signal => {
+    let [rest, longest, run] = [0, 1, 1]
+    values.forEach((v, i) => {
+      run = i > 0 && Math.abs(v - values[i - 1]!) < 1e-3 ? run + 1 : 1
+      if (run > longest) [rest, longest] = [v, run]
+    })
+    const by = longest > 2 ? (evenPixel(rest) - rest) / S : 0
+    if (by === 0) return s
+    return s.constant !== undefined
+      ? constant(s.constant + by)
+      : { constant: undefined, expr: (t) => `(${s.expr(t)}+${num(by)})`, at: (us) => s.at(us) + by }
+  }
+  return {
+    ...m,
+    cx: shift(
+      at.map((p) => p.x),
+      m.cx,
+    ),
+    cy: shift(
+      at.map((p) => p.y),
+      m.cy,
+    ),
+  }
+}
+
+/** Weights of a 3×3 kernel that moves a picture by x/y pixels (−1…1), in 4096ths. */
+function shiftKernel(x: number, y: number): string {
+  const taps = (f: number): number[] => {
+    const n = Math.round(f * 64)
+    return [Math.max(0, n), 64 - Math.abs(n), Math.max(0, -n)]
+  }
+  return taps(y)
+    .flatMap((v) => taps(x).map((h) => v * h))
+    .join('|')
+}
+
+/** Moves the frames of a sprite by fractions of a pixel, each by its own (chroma by half). */
+function shiftBy(env: VideoEnv, by: readonly { x: number; y: number }[]): string[] {
+  const id = `convolution@${env.g.label('mv')}`
+  const of = by.map((p) => [shiftKernel(p.x, p.y), shiftKernel(p.x / 2, p.y / 2)] as const)
+  const planes = [0, 1, 1, 0] as const
+  const cmds = of.flatMap((k, i) =>
+    planes.flatMap((c, plane) =>
+      i === 0 || of[i - 1]![c] === k[c]
+        ? []
+        : [{ t: (i - 0.5) / env.fps, target: id, command: `${plane}m`, arg: k[c] }],
+    ),
+  )
+  const still = shiftKernel(0, 0)
+  if (cmds.length === 0 && of[0]![0] === still) return []
+  const options = Object.fromEntries(
+    planes.flatMap((c, plane) => [
+      [`${plane}m`, of[0]![c]],
+      [`${plane}rdiv`, num(1 / 4096, 12)],
+    ]),
+  )
+  return [sendcmdFilter(cmds), filter(id, options)].filter((f) => f !== undefined)
+}
+
 /** The size that holds a turned w×h rectangle in every frame of the window. */
 function turnedBox(
   m: ClipMotion,
@@ -818,14 +921,9 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   const { g, S, fps } = env
   const { clip, motion: m, win } = s
   const headUs = framesToUs(win.head, fps)
-  const zr = windowRange(m.z, win, fps)
   const zStatic = isStatic(m.z)
   const rotStatic = isStatic(m.rot)
-  // Prescale factor: the static zoom, or the largest animated zoom (capped: beyond 2× the
-  // warp upsamples, which costs area without adding detail).
-  const q = zStatic ? Math.max(0.01, zr.max) : clamp(zr.max, 0.05, 2)
-  const PW = even(s.base.w * q * S)
-  const PH = even(s.base.h * q * S)
+  const { q, PW, PH } = prescaled(m, s.base, win, fps, S)
   const warps = !zStatic || !rotStatic
   const poses =
     warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill
@@ -859,7 +957,8 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   const key = clip.type === 'sticker' ? undefined : chromaKeyFilter(clip.chromaKey)
   if (key) label = g.chain(label, [key])
   // Warps, rotation and opacity need an alpha plane (chromakey already produces one).
-  const needsAlpha = !rotStatic || !zStatic || m.rot.constant !== 0 || m.opacity.constant !== 1
+  const needsAlpha =
+    s.glides || !rotStatic || !zStatic || m.rot.constant !== 0 || m.opacity.constant !== 1
   if (needsAlpha && !key && clip.type !== 'sticker') label = g.chain(label, ['format=yuva420p'])
   // perspective counts its frames from 1
   const T = localTime(headUs, `((in-1)/${fps})`)
@@ -870,25 +969,32 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
       poses.slice(1).map((_, i) => i + 2),
       poses.map((p) => num(of(p))),
     )
+  // The frame of the sprite: padded with transparency, so that turning it, or moving it by a
+  // fraction of a pixel, samples transparent pixels outside of it.
+  // (`pad` moves an odd offset by a pixel: a multiple of 4 more keeps the sprite in the middle.)
+  const box = turnedBox(m, PW, PH, q, win, fps)
+  const BW = s.glides ? PW + 4 * Math.ceil(Math.max(4, box.w + 6 - PW) / 4) : PW
+  const BH = s.glides ? PH + 4 * Math.ceil(Math.max(4, box.h + 6 - PH) / 4) : PH
+  /** Where its top left corner belongs, in fractions of a pixel. */
+  const left = (t: string): string => `(${m.cx.expr(t)}*${num(S)}-${num(BW / 2)})`
+  const top = (t: string): string => `(${m.cy.expr(t)}*${num(S)}-${num(BH / 2)})`
   if (warps) {
-    // Fixed-size bounding box; the sprite is padded with transparency so the warp's edge
-    // clamping samples transparent pixels outside the sprite.
     const rotating = !rotStatic || m.rot.constant !== 0
-    const box = turnedBox(m, PW, PH, q, win, fps)
-    // (`pad` moves an odd offset by a pixel: a multiple of 4 more keeps the sprite in the middle.)
-    const BW = PW + 4 * Math.ceil(Math.max(4, box.w + 4 - PW) / 4)
-    const BH = PH + 4 * Math.ceil(Math.max(4, box.h + 4 - PH) / 4)
+    // What `overlay` cannot place, unless one warp serves several frames.
+    const rest = (of: string): string => (poses ? '' : `+mod(${of}+1,2)-1`)
     label = g.chain(label, [
       `pad=${BW}:${BH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
       perspectiveFilter(
         BW,
         BH,
         rotateZoomInverse({
-          ocx: num(BW / 2),
-          ocy: num(BH / 2),
+          ocx: `(${num(BW / 2)}${rest(left(T))})`,
+          ocy: `(${num(BH / 2)}${rest(top(T))})`,
           scx: num(BW / 2),
           scy: num(BH / 2),
-          z: zStatic ? num(zr.max / q) : (posed((p) => p.z / q) ?? `(${m.z.expr(T)}/${num(q)})`),
+          z: zStatic
+            ? num(m.z.constant! / q)
+            : (posed((p) => p.z / q) ?? `(${m.z.expr(T)}/${num(q)})`),
           theta: rotating
             ? rotStatic
               ? num(m.rot.constant!)
@@ -913,8 +1019,16 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   } else if (m.rot.constant !== 0) {
     const a = num(m.rot.constant!)
     label = g.chain(label, [
-      filter('rotate', { a, ow: `rotw(${a})`, oh: `roth(${a})`, c: 'none', bilinear: 1 }),
+      filter('rotate', {
+        a,
+        ow: s.glides ? BW : `rotw(${a})`,
+        oh: s.glides ? BH : `roth(${a})`,
+        c: 'none',
+        bilinear: 1,
+      }),
     ])
+  } else if (s.glides) {
+    label = g.chain(label, [`pad=${BW}:${BH}:(ow-iw)/2:(oh-ih)/2:color=black@0`])
   }
   const hold = (l: string): string => (once ? g.chain(l, holdStill(win.frames, fps)) : l)
   label =
@@ -922,11 +1036,34 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
       ? applyOpacity(env, hold(label), m.opacity, win)
       : hold(applyOpacity(env, label, m.opacity, win))
   const animated = !isStatic(m.cx) || !isStatic(m.cy)
+  if (!s.glides) {
+    const x = `${num(m.cx.constant!)}*${num(S)}-overlay_w/2`
+    const y = `${num(m.cy.constant!)}*${num(S)}-overlay_h/2`
+    return { sprite: { label, animated, x: () => x, y: () => y }, fill }
+  }
+  if (warps && !poses) {
+    // The same sum as in the warp, so that both change to the next even pixel in the same frame.
+    const place = (of: (t: string) => string) => (frame: string) =>
+      `2*floor((${of(localTime(headUs, `(${frame}/${fps})`))}+1)/2)`
+    return { sprite: { label, animated, x: place(left), y: place(top) }, fill }
+  }
+  const at = Array.from({ length: win.frames }, (_, k) => {
+    const us = framesToUs(win.head + k, fps)
+    return { x: m.cx.at(us) * S - BW / 2, y: m.cy.at(us) * S - BH / 2 }
+  })
+  const by = at.map((p) => ({ x: p.x - evenPixel(p.x), y: p.y - evenPixel(p.y) }))
+  label = g.chain(label, shiftBy(env, by))
+  const place = (values: number[]) => (frame: string) =>
+    piecewise(
+      frame,
+      values.slice(1).map((_, i) => i + 1),
+      values.map((v) => num(evenPixel(v))),
+    )
   const sprite: Sprite = {
     label,
     animated,
-    x: (t) => `${m.cx.expr(t)}*${num(S)}-overlay_w/2`,
-    y: (t) => `${m.cy.expr(t)}*${num(S)}-overlay_h/2`,
+    x: place(at.map((p) => p.x)),
+    y: place(at.map((p) => p.y)),
   }
   return { sprite, fill }
 }
@@ -1099,7 +1236,8 @@ export function renderMainClip(
       src,
       win,
       base,
-      motion: m,
+      motion: moves(m) ? settled(m, base, [{ win, motion: m }], fps, S) : m,
+      glides: moves(m),
       effects: [],
       wantFill: project.backgroundBlur && !env.subject,
       keepAlpha: false,
@@ -1107,13 +1245,13 @@ export function renderMainClip(
     const bg = env.subject
       ? transparent(env, win.frames)
       : background(env, fill, win.frames, project.background)
-    const T = localTime(headUs)
+    const frame = frameAt(fps)
     label = g.add(
       [bg, sprite.label],
       [
         filter('overlay', {
-          x: sprite.x(T),
-          y: sprite.y(T),
+          x: sprite.x(frame),
+          y: sprite.y(frame),
           eval: sprite.animated ? 'frame' : 'init',
           format: 'yuv420',
         }),
@@ -1209,18 +1347,23 @@ export function renderOverlayClip(
   const m = clipMotion(clip, effects, base.w, ctx)
   const mode = clip.type === 'sticker' ? 'normal' : clip.blendMode
   // A still that grows from small to large is worked out in parts, each at the size it has.
-  if (clip.type === 'image' && mode === 'normal' && effects.length === 0) {
-    const parts = motionParts(m, base, win, fps)
-    if (parts)
-      return parts.reduce(
-        (cur, part) => overlayPart(env, cur, { clip, src, base, effects }, part, windowStart),
-        comp,
-      )
-  }
-  return overlayPart(env, comp, { clip, src, base, effects }, { win, motion: m }, windowStart, {
-    mode,
-    compFrames,
-  })
+  const inParts = clip.type === 'image' && mode === 'normal' && effects.length === 0
+  const parts = (inParts ? motionParts(m, base, win, fps) : undefined) ?? [{ win, motion: m }]
+  const glides = moves(m)
+  const path = glides ? settled(m, base, parts, fps, env.S) : m
+  const layer = { clip, src, base, effects, glides }
+  return parts.reduce((cur, part) => {
+    const us = framesToUs(part.win.head, fps)
+    // (A part that stands still has its place as a constant.)
+    const placed = (own: Signal, s: Signal): Signal => (isStatic(own) ? constant(s.at(us)) : s)
+    const motion = {
+      ...part.motion,
+      cx: placed(part.motion.cx, path.cx),
+      cy: placed(part.motion.cy, path.cy),
+    }
+    const blend = { mode, compFrames }
+    return overlayPart(env, cur, layer, { win: part.win, motion }, windowStart, blend)
+  }, comp)
 }
 
 /** A stretch of a layer's time with its motion in it. */
@@ -1303,10 +1446,10 @@ export function motionParts(
 function overlayPart(
   env: VideoEnv,
   comp: string,
-  layer: Pick<SpriteInput, 'clip' | 'src' | 'base' | 'effects'>,
+  layer: Pick<SpriteInput, 'clip' | 'src' | 'base' | 'effects' | 'glides'>,
   { win, motion }: MotionPart,
   windowStart: number,
-  blend?: { mode: MediaClip['blendMode']; compFrames: number },
+  blend: { mode: MediaClip['blendMode']; compFrames: number },
 ): string {
   const { g, fps } = env
   const { sprite } = buildSprite(env, {
@@ -1316,23 +1459,22 @@ function overlayPart(
     wantFill: false,
     keepAlpha: true,
   })
-  const headUs = framesToUs(win.head, fps)
   const a = win.start - windowStart
   const b = a + win.frames
-  const mode = blend?.mode ?? 'normal'
+  const { mode } = blend
   if (mode === 'normal') {
     const off = a / fps
     // Rounded up: setpts cuts off the fraction, and 240.99999 frames would be one too early.
     const shift = Math.ceil(off * 1e6 - 1e-3) / 1e6
     const placed = g.chain(sprite.label, [off > 0 ? `setpts=PTS+${num(shift)}/TB` : undefined])
-    // overlay's t is comp time; clip-local = t − off + head.
-    const T = `(t-${num(off)}+${num(headUs / 1e6)})`
+    // overlay's t is comp time.
+    const frame = frameAt(fps, a)
     return g.add(
       [comp, placed],
       [
         filter('overlay', {
-          x: sprite.x(T),
-          y: sprite.y(T),
+          x: sprite.x(frame),
+          y: sprite.y(frame),
           eval: sprite.animated ? 'frame' : 'init',
           format: 'yuv420',
           eof_action: 'pass',
@@ -1345,8 +1487,7 @@ function overlayPart(
   return blendWindow(env, comp, sprite, mode, {
     a,
     b,
-    compFrames: blend!.compFrames,
-    headUs,
+    compFrames: blend.compFrames,
   })
 }
 
@@ -1369,7 +1510,7 @@ function blendWindow(
   comp: string,
   sprite: Sprite,
   mode: keyof typeof BLEND_MODES,
-  w: { a: number; b: number; compFrames: number; headUs: number },
+  w: { a: number; b: number; compFrames: number },
 ): string {
   const { g, W, H, fps } = env
   const parts: string[] = []
@@ -1389,13 +1530,13 @@ function blendWindow(
     'format=yuva420p',
     `trim=end_frame=${w.b - w.a}`,
   ])
-  const T = localTime(w.headUs)
+  const frame = frameAt(fps)
   const placed = g.add(
     [canvas, sprite.label],
     [
       filter('overlay', {
-        x: sprite.x(T),
-        y: sprite.y(T),
+        x: sprite.x(frame),
+        y: sprite.y(frame),
         eval: sprite.animated ? 'frame' : 'init',
         format: 'yuv420',
       }),
