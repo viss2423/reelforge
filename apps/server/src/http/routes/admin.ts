@@ -39,6 +39,11 @@ export const busyOf = (deps: Pick<AppDeps, 'queue' | 'uploads' | 'writes'>) => {
   }
 }
 
+const seenAgo = (deps: Pick<AppDeps, 'auth'>): number | null => {
+  const last = Math.max(...deps.auth.listDevices().map((d) => Date.parse(d.lastSeenAt)))
+  return Number.isFinite(last) ? Math.max(0, Math.round((Date.now() - last) / 1000)) : null
+}
+
 export const adminRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   const pub = { config: { public: true } }
 
@@ -53,6 +58,8 @@ export const adminRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       pid: process.pid,
       uptime: Math.round(process.uptime()),
       ...busyOf(deps),
+      // Seconds since any device asked for something: the updater keeps out of the way.
+      seen: seenAgo(deps),
       restart: deps.restart?.state ?? null,
       updates: { enabled: deps.updates?.settings.enabled ?? false },
     }

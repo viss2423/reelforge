@@ -49,7 +49,7 @@ const cutShort = async (page: Page, tag: string) => {
   const bar = page.getByTestId('import-bar')
   const working = page.getByTestId('preview-working')
   await expect(working).toContainText('Keep the app open')
-  await expect(working).toContainText('3 of 6 sent', { timeout: 60_000 })
+  await expect(working).toContainText('Sending 4 of 6', { timeout: 60_000 })
   await expect(page.getByTestId('chat-importing')).toBeVisible()
 
   // Held until the page is gone: letting go first would send the others after all.
@@ -196,7 +196,7 @@ test('no signal while photos are sent: it says so, and goes on by itself', async
   await page.getByTestId('autoedit-clips').setInputFiles(await photos(page, 8, 'lift'))
   await page.getByRole('radio', { name: '5 s', exact: true }).click()
   await page.getByTestId('autoedit-start').click()
-  await expect(page.getByText(/[2-5] of 8 sent/)).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText(/Sending [3-6] of 8/)).toBeVisible({ timeout: 60_000 })
   await context.setOffline(true)
   const working = page.getByTestId('preview-working')
   await expect(working).toContainText('No connection', { timeout: 15_000 })
