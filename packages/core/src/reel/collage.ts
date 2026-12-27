@@ -21,7 +21,19 @@ import {
   type TextStyle,
   type Us,
 } from '../schema.ts'
-import { clamp, driftOf, H, key, poseAt, r1, r4, RUNS, setPoses, W, wholeFrame } from './layers.ts'
+import {
+  clamp,
+  driftOf,
+  H,
+  landOn,
+  poseAt,
+  r1,
+  r4,
+  RUNS,
+  setPoses,
+  W,
+  wholeFrame,
+} from './layers.ts'
 import {
   PAPER_COLOURS,
   enoughPrints,
@@ -94,9 +106,8 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, by: From, rng: Rng, fps: num
     there: number,
     to = 0,
   ): void => {
-    p.value = land ? first : there
-    const keys = land ? [key(0, first), key(land, there, 'easeOut')] : [key(0, there)]
-    if (to) keys.push(...way.slice(1).map((w) => key(land + w.t, r1(there + to * w.far))))
+    const keys = landOn(first, there, land, way, to)
+    p.value = keys[0]!.value
     p.keyframes = keys.length > 1 ? keys : []
   }
   lie(t.x, r1(spot.x + off.x), r1(spot.x), on.x)

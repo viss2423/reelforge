@@ -93,7 +93,7 @@ interface Slot extends MakeClip {
    * any more; it goes in when it comes after all.
    */
   out?: 'unreadable' | 'dropped' | 'late'
-  /** Came when the reel was made already. */
+  /** Came when the reel was made already; until it is ready with it. */
   late?: boolean
 }
 
@@ -337,7 +337,7 @@ export class ReelMaker {
         run.state === 'waiting'
           ? 'Adding your clips'
           : working
-            ? run.adding
+            ? run.slots.some((s) => s.late)
               ? this.#addingNote(run)
               : (live?.message ?? 'Looking at your clips')
             : run.state === 'ready'
@@ -482,6 +482,7 @@ export class ReelMaker {
       // It was made and is waiting for this one, or its creator has gone on with it.
       if (this.#d.store.getProject(run.projectId)?.revision === run.revision) {
         delete run.edited
+        for (const s of run.slots) delete s.late
         run.adding = true
       } else run.state = 'cancelled'
     }
@@ -1181,6 +1182,7 @@ export class ReelMaker {
       ctx.log.warn({ projectId: id }, 'reel called ready with work left')
     const run = mine()
     delete run.jobId
+    for (const s of run.slots) delete s.late
     this.#enter(run, 'ready')
     if (!run.known) this.#tellDone(run)
   }
@@ -1323,7 +1325,6 @@ export class ReelMaker {
         now.edited = true
         now.revision = next
         delete now.adding
-        for (const s of now.slots) delete s.late
         this.#put(now)
         const {
           assets: _assets,

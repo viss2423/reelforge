@@ -88,9 +88,10 @@ describe('the date on the album', () => {
     expect(date('de', ...TRIP)).toMatch(/^14\.\s?–\s?15\. Oktober$/)
   })
 
-  it('a night out is one day, also after midnight', () => {
+  it('none for one day, and a night out is one, also after midnight', () => {
     const night = ['2026-10-14T22:00:00', '2026-10-14T23:40:00', '2026-10-15T02:15:00']
-    expect(date('en-GB', ...night, '2026-10-15T03:30:00')).toBe('14 October')
+    expect(date('en-GB', ...night, '2026-10-15T03:30:00')).toBeUndefined()
+    expect(date('en-GB', ...night, '2026-10-15T12:00:00')).toMatch(/^14\s?–\s?15 October$/)
   })
 
   it('none for more than a month, and none where one is missing', () => {
