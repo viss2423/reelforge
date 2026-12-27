@@ -28,6 +28,11 @@ const made = async (page: Page) =>
 const facts = async (page: Page) => {
   const p = await reel(page)
   const main = p.tracks.find((t: any) => t.kind === 'main')?.clips ?? []
+  // Transitions overlap: a clip begins that much before the end of the one before it.
+  const length = main.reduce(
+    (n: number, c: any, i: number) => n + c.duration - (i ? (c.transitionIn?.duration ?? 0) : 0),
+    0,
+  )
   const all = p.tracks.flatMap((t: any) => t.clips)
   const last = (l: any[]) => Math.max(0, ...l.map((c: any) => c.start + c.duration))
   const songs = all
@@ -37,7 +42,7 @@ const facts = async (page: Page) => {
     .filter((t: any) => t.clips.some((c: any) => c.start + c.duration > last(main) + 1000))
     .map((t: any) => `${t.kind} ${(last(t.clips) / 1e6).toFixed(2)}`)
   if (long.length) console.log(`longer than the pictures: ${long.join()}`)
-  return `${(last(main) / 1e6).toFixed(2)} s${long.length ? ` (${long.join()})` : ''}, ${main.length} clips on the main track, ${new Set(all.flatMap((c: any) => (c.type === 'image' || c.type === 'video' ? [c.assetId] : []))).size} different pictures, ${p.tracks.length} tracks, song ${songs.join() || 'none'}`
+  return `${(length / 1e6).toFixed(2)} s${long.length ? ` (${long.join()})` : ''}, ${main.length} clips on the main track, ${new Set(all.flatMap((c: any) => (c.type === 'image' || c.type === 'video' ? [c.assetId] : []))).size} different pictures, ${p.tracks.length} tracks, song ${songs.join() || 'none'}`
 }
 const play = (page: Page) => page.getByTestId('play-toggle').first()
 
@@ -68,10 +73,11 @@ const begin = async (page: Page, w: Watch, files: string[], length = '10 s') => 
   await w.shot('started')
 }
 
-const untilReady = (page: Page, w: Watch, ms = 600_000) =>
+// (`there`: a finished reel that takes in a late photo may be played.)
+const untilReady = (page: Page, w: Watch, ms = 600_000, there = false) =>
   w.step('until the reel is ready', async () => {
     const from = Date.now()
-    let early = false
+    let early = there
     while (Date.now() - from < ms) {
       const state = ((await api(page, `/projects/${idOf(page)}/make`).catch(() => ({}))) as any)
         .state
@@ -237,7 +243,7 @@ test('journey 1e: two photos arrive one by one, long after the others', async ({
       w.log(`the reel meanwhile: ${await facts(page)}`)
     }
   })
-  await untilReady(page, w)
+  await untilReady(page, w, 600_000, true)
   w.log(`with 13: ${await facts(page)}`)
   await w.shot('with-13')
   await w.step('a photo arrives while the reel is saved', async () => {
@@ -252,7 +258,7 @@ test('journey 1e: two photos arrive one by one, long after the others', async ({
     await w.shot('saved')
   })
   await share(page, w)
-  await untilReady(page, w)
+  await untilReady(page, w, 600_000, true)
   w.log(`with 14: ${await facts(page)}`)
   await page.goto(page.url())
   await page.waitForTimeout(3000)

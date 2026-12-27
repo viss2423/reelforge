@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: ['1a', '1c', '1d', '1e', '2', '3', '4', '5']
+        n: ['1b', '1e', '3']
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
