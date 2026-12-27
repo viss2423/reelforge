@@ -70,9 +70,25 @@ const TIMES = ['week', 'month', 'allTime'] as const
  * further down the same genres, most played first and newest first.
  */
 const DEEPER = [
-  ...[0, 100, 200, 300, 400].map((offset) => ({ sort: 'popular', offset })),
+  ...[0, 100, 200].map((offset) => ({ sort: 'popular', offset })),
   { sort: 'recent', offset: 100 },
-] as const
+]
+/** Not in the first reading of a new host: some 600 requests in a row is what the network allows. */
+const DEEPEST = [
+  ...[300, 400].map((offset) => ({ sort: 'popular', offset })),
+  ...[200, 300, 400].map((offset) => ({ sort: 'recent', offset })),
+]
+/** Up to a hundred new songs a day each: two months of them need more than four pages. */
+const BUSY = [
+  'Pop',
+  'Electronic',
+  'Hip-Hop/Rap',
+  'R&B/Soul',
+  'House',
+  'Rock',
+  'Alternative',
+  'Trap',
+]
 /** Everything new of a genre fits in one answer a day, and one in 400 songs is free: none is missed. */
 const NEWEST = GENRES.filter(Boolean).map(
   (genre) => `genre=${encodeURIComponent(genre)}&sort_method=recent&offset=0`,
@@ -410,28 +426,62 @@ export class AudiusSource extends CatalogueSource {
     if (!read && failed) throw failed
     const found = [
       ...GENRES.filter(Boolean).flatMap((genre) =>
-        DEEPER.map(
+        [...DEEPER, ...(turn === undefined ? [] : DEEPEST)].map(
           (d) => `genre=${encodeURIComponent(genre)}&sort_method=${d.sort}&offset=${d.offset}`,
+        ),
+      ),
+      ...(turn === undefined ? [] : BUSY).flatMap((genre) =>
+        [500, 600, 700, 800, 900].map(
+          (offset) => `genre=${encodeURIComponent(genre)}&sort_method=recent&offset=${offset}`,
         ),
       ),
       ...WORDS.flatMap((w) =>
         [0, 100].map((offset) => `query=${encodeURIComponent(w)}&offset=${offset}`),
       ),
     ]
-    await Promise.all(
-      [
-        ...NEWEST.filter((_, i) => turn === undefined || i % 2 === turn % 2),
-        ...turnOf(found, turn),
-      ].map(async (q) => {
-        try {
-          for (const row of await this.#list(`${API}/tracks/search?${q}&limit=100&${APP}`, signal))
-            add(row, 0)
-          this.partial(kept())
-        } catch (err) {
-          if (signal?.aborted) throw err
-        }
-      }),
-    )
+    const search = (list: readonly string[]) =>
+      Promise.all(
+        list.map(async (q) => {
+          try {
+            const rows = await this.#list(`${API}/tracks/search?${q}&limit=100&${APP}`, signal)
+            for (const row of rows) add(row, 0)
+            this.partial(kept())
+          } catch (err) {
+            if (signal?.aborted) throw err
+          }
+        }),
+      )
+    const looked = new Set<string>()
+    const lookAt = (ids: readonly string[]) =>
+      Promise.all(
+        ids.map(async (id) => {
+          if (looked.has(id)) return
+          looked.add(id)
+          try {
+            const rows = await this.#list(
+              `${API}/users/${encodeURIComponent(id)}/tracks?sort=date&limit=${SONGS_PER_ARTIST}&${APP}`,
+              signal,
+            )
+            for (const row of rows) add(row, 0)
+            const uploads = rows.flatMap((row) => Track.safeParse(row).data ?? [])
+            if (!judged.get(id)?.out)
+              judged.set(id, {
+                name: artists.get(id) ?? judged.get(id)!.name,
+                out: carriesLabels(uploads),
+              })
+          } catch (err) {
+            // The charts are enough of a list.
+            if (signal?.aborted) throw err
+          }
+        }),
+      )
+    /** Somebody new is read at once: what they are shows in their other uploads. */
+    const unread = (): string[] =>
+      [...artists.keys()].filter((id) => !distrusted.has(id) && !judged.has(id)).slice(0, ARTISTS)
+    // Those in the charts first: they bring the most songs, and the network may end a long reading.
+    await search(NEWEST.filter((_, i) => turn === undefined || i % 2 === turn % 2))
+    await lookAt(unread())
+    await search(turnOf(found, turn))
     // Whose songs were in the list before and nobody looked through: one song of each tells who.
     const names = new Set([...artists.values(), ...[...judged.values()].map((v) => v.name)])
     const whose = new Map<string, string>()
@@ -445,41 +495,21 @@ export class AudiusSource extends CatalogueSource {
       } catch (err) {
         if (signal?.aborted) throw err
       }
-    const open = [...artists.keys()].filter((id) => !distrusted.has(id) && !judged.get(id)?.out)
-    // Somebody new is read at once: what they are shows in their other uploads.
-    const unread = open.filter((id) => !judged.has(id))
     const lately = new Set(
       [...out.values()]
         .filter((t) => Date.now() - Date.parse(t.releasedAt ?? '') < ACTIVE_MS)
         .map((t) => t.artist),
     )
-    const readBefore = open.filter((id) => judged.has(id)).slice(0, ARTISTS)
     // Also those who are in no chart today.
     const active = [...judged]
       .filter(([id, v]) => !v.out && !distrusted.has(id) && lately.has(v.name))
       .map(([id]) => id)
       .slice(0, ARTISTS)
-    const others = readBefore.filter((id) => !active.includes(id))
-    await Promise.all(
-      [...unread.slice(0, ARTISTS), ...active, ...turnOf(others, turn)].map(async (id) => {
-        try {
-          const rows = await this.#list(
-            `${API}/users/${encodeURIComponent(id)}/tracks?sort=date&limit=${SONGS_PER_ARTIST}&${APP}`,
-            signal,
-          )
-          for (const row of rows) add(row, 0)
-          const uploads = rows.flatMap((row) => Track.safeParse(row).data ?? [])
-          if (!judged.get(id)?.out)
-            judged.set(id, {
-              name: artists.get(id) ?? judged.get(id)!.name,
-              out: carriesLabels(uploads),
-            })
-        } catch (err) {
-          // The charts are enough of a list.
-          if (signal?.aborted) throw err
-        }
-      }),
-    )
+    const others = [...artists.keys()]
+      .filter((id) => judged.has(id) && !judged.get(id)!.out && !distrusted.has(id))
+      .filter((id) => !active.includes(id))
+      .slice(0, ARTISTS)
+    await lookAt([...unread(), ...active, ...turnOf(others, turn)])
     await this.#remember(judged)
     return kept()
   }
