@@ -13,7 +13,7 @@ import {
 import { exportCredits } from '@/exports/credits.ts'
 import { exportFileName, shareFile } from '@/exports/share.ts'
 import { backoffDelay, isAbortError, sleep } from '@/lib/backoff.ts'
-import { formatBytes, formatDuration, formatEta, formatRelative } from '@/lib/format.ts'
+import { formatBytes, formatDuration, formatEta, formatRelative, songHint } from '@/lib/format.ts'
 import { idbDelete, idbGet, idbKeys, idbSet } from '@/lib/idb.ts'
 import { listTemplates, packFonts } from '@/lib/packs.ts'
 import { discardSharedBatch, peekSharedBatch, putSharedBatch } from '@/lib/shareInbox.ts'
@@ -46,6 +46,12 @@ describe('backoff', () => {
 })
 
 describe('format', () => {
+  it('a template says the tempo of its song once', () => {
+    expect(songHint({ title: 'Festive pop, ~120 BPM', bpm: 120 })).toBe('Festive pop, ~120 BPM')
+    expect(songHint({ title: 'Festive pop', bpm: 120 })).toBe('Festive pop · 120 BPM')
+    expect(songHint({ title: 'Festive pop' })).toBe('Festive pop')
+  })
+
   it('formatBytes', () => {
     expect(formatBytes(0)).toBe('0 B')
     expect(formatBytes(512)).toBe('512 B')
