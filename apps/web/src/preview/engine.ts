@@ -56,6 +56,7 @@ import {
   BACKGROUND_BLUR_PX,
   computeFill,
   computeLayer,
+  trueShape,
   type LayerContext,
   type SourceInfo as LayerSource,
 } from './timeline/layers.ts'
@@ -118,7 +119,8 @@ function deviceBudget(): {
   }
 }
 
-const asLayerSource = (src: PixelSource): LayerSource | undefined => src.info
+const asLayerSource = (src: PixelSource, asset?: Asset): LayerSource | undefined =>
+  src.info && trueShape(src.info, asset)
 
 /** Whether anything would be drawn by the text layer (text clips or captions). */
 export const projectHasText = (p: Project): boolean =>
@@ -1205,7 +1207,7 @@ class Engine implements PreviewEngine {
     if (fill && clip && clip.type !== 'sticker') {
       const srcT = sourceTimeAt(clip, main.local)
       const src = this.#sourceOf(clip, srcT)
-      const info = src && asLayerSource(src)
+      const info = src && asLayerSource(src, this.#assets[clip.assetId])
       const frame = src && info ? src.frame(srcT) : null
       if (info && frame) {
         const d = this.#fill
@@ -1250,7 +1252,7 @@ class Engine implements PreviewEngine {
     }
     if (isMedia && clip.backdrop && subject === undefined)
       this.#comp!.clear(target, ...hexToRgb(clip.backdrop))
-    const info = asLayerSource(src)
+    const info = asLayerSource(src, isMedia ? this.#assets[clip.assetId] : undefined)
     const frame = info ? src.frame(srcT) : null
     if (!info || !frame) {
       if (!src.error) this.#complete = false

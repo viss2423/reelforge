@@ -10,6 +10,8 @@
  * - Hidden pages stop client heartbeats and retries. An existing socket can still
  *   deliver job and project events. On return, probe it or reconnect immediately.
  * - Dispatches typed `ServerEvent`s; payloads are zod-validated in development.
+ * - A host that installs an update says so when it closes the socket (`updating`): it is back in
+ *   seconds, so the retries come quickly and requests can wait for it (`back`).
  * - `onWake` fires when the page is shown again and its socket is gone, or probably is: a list
  *   can be asked for at once instead of after the probe and the new socket's four round trips.
  * - `onReconnect` fires after a dropped connection is restored so callers can refetch
@@ -26,6 +28,11 @@ const CONNECT_MS = 8_000
 const DOZE_MS = 10_000
 /** A connect older than this when the network changes belongs to the old network. */
 const STALE_CONNECT_MS = 1_500
+/** What the host closes the socket with when its next version takes over (WS_CLOSE_UPDATE). */
+const CLOSE_UPDATE = 1012
+/** An update that takes longer than this is a host that is gone. */
+const UPDATE_MS = 60_000
+const UPDATE_RETRY = { base: 250, max: 1_000 }
 
 export type SocketState = 'idle' | 'connecting' | 'open' | 'closed'
 type EventOf<K extends ServerEvent['type']> = Extract<ServerEvent, { type: K }>
@@ -65,6 +72,7 @@ export class EventSocket {
   private readonly reconnectListeners = new Set<(silent: boolean) => void>()
   private readonly wakeListeners = new Set<() => void>()
   private _state: SocketState = 'idle'
+  private updatingUntil = 0
 
   constructor(opts: EventSocketOptions) {
     this.opts = {
@@ -81,6 +89,25 @@ export class EventSocket {
 
   get state(): SocketState {
     return this._state
+  }
+
+  /** The host said it is installing an update, and is not back yet. */
+  get updating(): boolean {
+    return this._state !== 'open' && Date.now() < this.updatingUntil
+  }
+
+  /** Settles when the host is back from its update, or after `limitMs`. */
+  back(limitMs: number): Promise<void> {
+    if (!this.updating) return Promise.resolve()
+    return new Promise((resolve) => {
+      const end = (): void => {
+        clearTimeout(timer)
+        off()
+        resolve()
+      }
+      const timer = setTimeout(end, limitMs)
+      const off = this.onState((s) => s === 'open' && end())
+    })
   }
 
   start(): void {
@@ -201,6 +228,7 @@ export class EventSocket {
       const reconnected = this.needsCatchUp
       this.needsCatchUp = true
       this.attempt = 0
+      this.updatingUntil = 0
       this.lastMessageAt = Date.now()
       this.setState('open')
       this.startHeartbeat()
@@ -213,8 +241,9 @@ export class EventSocket {
       this.lastMessageAt = Date.now()
       if (typeof msg.data === 'string') this.handle(msg.data)
     }
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (this.ws !== ws) return
+      if (e.code === CLOSE_UPDATE) this.updatingUntil = Date.now() + UPDATE_MS
       this.ws = undefined
       // Never opened: what changed meanwhile was missed as well.
       this.needsCatchUp = true
@@ -265,6 +294,7 @@ export class EventSocket {
     const delay = backoffDelay(this.attempt++, {
       base: this.opts.backoffBaseMs,
       max: this.opts.backoffMaxMs,
+      ...(this.updating ? UPDATE_RETRY : {}),
     })
     this.reconnectTimer = setTimeout(() => this.connect(), delay)
   }

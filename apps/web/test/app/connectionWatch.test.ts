@@ -1,10 +1,16 @@
-import { describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SocketState } from '@/api/index.ts'
 import {
   API_FAILURES,
   FailureWatch,
   OFFER_INTERVAL_MS,
   SOCKET_FAILURES,
+  tellUpdate,
+  UPDATE_QUIET_MS,
 } from '@/app/connectionWatch.ts'
+import { Toaster } from '@/components/Toast.tsx'
 
 describe('FailureWatch', () => {
   it('offers the check after consecutive unanswered requests, at most every few minutes', () => {
@@ -47,5 +53,60 @@ describe('FailureWatch', () => {
     const w = new FailureWatch(offer, () => 0)
     for (let i = 0; i < API_FAILURES * 2; i++) w.api(false)
     expect(offer).not.toHaveBeenCalled()
+  })
+})
+
+describe('an update of the host', () => {
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
+
+  it('is told only when it takes a moment, and is gone by itself', () => {
+    vi.useFakeTimers()
+    let on: ((s: SocketState) => void) | undefined
+    const socket = {
+      updating: false,
+      onState: (cb: (s: SocketState) => void) => {
+        on = cb
+        return () => undefined
+      },
+    }
+    const say = (state: SocketState, updating: boolean): void => {
+      act(() => {
+        socket.updating = updating
+        on!(state)
+      })
+    }
+    const stop = tellUpdate(socket)
+    render(createElement(Toaster))
+    const pass = (ms: number): void => {
+      act(() => {
+        vi.advanceTimersByTime(ms)
+      })
+    }
+
+    say('closed', true)
+    pass(UPDATE_QUIET_MS - 100)
+    say('open', false)
+    pass(10_000)
+    expect(screen.queryByText('Updating')).toBeNull()
+
+    say('closed', true)
+    pass(UPDATE_QUIET_MS)
+    say('connecting', true)
+    screen.getByText('Updating')
+    pass(5_000)
+    expect(screen.getAllByText('Updating')).toHaveLength(1)
+    say('open', false)
+    expect(screen.queryByText('Updating')).toBeNull()
+
+    // It never came back: the usual words about a lost computer take over.
+    say('closed', true)
+    pass(UPDATE_QUIET_MS)
+    socket.updating = false
+    pass(1_000)
+    expect(screen.queryByText('Updating')).toBeNull()
+    stop()
   })
 })
