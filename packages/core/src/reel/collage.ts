@@ -21,6 +21,7 @@ import {
 import { clamp, driftOf, H, key, poseAt, r1, r4, RUNS, W, wholeFrame } from './layers.ts'
 import {
   PAPER_COLOURS,
+  enoughPrints,
   papersOf,
   scrapId,
   sheetId,
@@ -144,9 +145,10 @@ export const collage = (st: Stage): void => {
   const papers = papersOf(assets)
   const own = (s: Shot): PaperPieces | undefined =>
     s.moving ? undefined : papers.get(s.clip.assetId)
-  const photos = shots.filter((s) => !s.moving)
+  const stills = shots.filter((s) => !s.moving).length
+  const photos = shots.filter((s) => own(s)?.torn)
   const { on: sheets, card } = papersFor(st, sheetsOf(assets))
-  if (!sheets.length || photos.length < 3 || !photos.every((s) => own(s)?.torn)) return
+  if (!sheets.length || !enoughPrints(photos.length, stills)) return
   const rng = seededRng(hashSeed(shots.map((s) => s.clip.assetId).join()))
   const last = shots.at(-1)!
 

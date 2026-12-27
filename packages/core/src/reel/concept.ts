@@ -5,6 +5,7 @@
  * `assembleAutoEdit` carries out. Another idea of the same pictures is another edit: its own
  * order, rhythm, movement and cuts.
  */
+import { enoughPrints } from './paper.ts'
 import type { MusicMood } from '../music.ts'
 import type { AutoEditMoment, AutoEditPlan, ShotDirection } from '../ops/autoedit.ts'
 import type { EditStyleId } from '../ops/editstyle.ts'
@@ -537,8 +538,7 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   collage: {
     fit: (reel, { paper }) => {
       const stills = reel.pictures.filter((p) => !p.moving).length
-      // One without its paper would stand out from all the others.
-      if (!paper || stills < 3 || paper.torn < stills) return 0
+      if (!paper || !enoughPrints(paper.torn, stills)) return 0
       const mood = reel.moods[0]
       const suits = mood && mood.share > 0.2 && HANDMADE.has(mood.mood) ? 0.1 : 0
       return clamp(0.46 + 0.3 * Math.min(1, paper.cut / stills) + suits, 0, 0.85)
