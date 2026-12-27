@@ -1272,6 +1272,8 @@ const clearOf = (st: Stage, to: Us): number => {
       const own = st.shots.find(
         (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
       )
+      // What lies round the photo in turn is far too near to be anybody, or very small.
+      if (c.name === `${PREFIX}${RUNS.zoom}` && own !== s) continue
       if (own && c.type === 'image') add(own, c, c.start, c.start + c.duration)
     }
   }

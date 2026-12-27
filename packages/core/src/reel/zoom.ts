@@ -79,7 +79,12 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     const [child, on] = [shots[c]!, shots[p]!]
     const wide = widthOf(on)
     const high = wide * shape(on)
-    const w = Math.min(wide * PRINT * (child.w > child.h ? 1.16 : 1), (0.62 * high) / shape(child))
+    const w = Math.min(
+      wide * PRINT * (child.w > child.h ? 1.16 : 1),
+      (0.62 * high) / shape(child),
+      // So small that the one below is all there is round it: a wide one has to be very near.
+      (widthOf(child) * high) / (H * 1.02),
+    )
     const h = w * shape(child)
     const near = widthOf(child) / w
     // As far out as it can lie with the canvas still full when the camera is on it.
@@ -148,7 +153,11 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
       for (let q = 0; q <= steps; q++)
         path.push({
           t: Math.round((landed * q) / steps),
-          cam: between(begin, quick ? then : there, quick ? q / steps : ease('easeOut', q / steps)),
+          cam: between(
+            begin,
+            long - landed > 40_000 ? there : then,
+            quick ? q / steps : ease('easeOut', q / steps),
+          ),
         })
     } else {
       // It opens on the photo alone, and on the beat that turns out to lie on another one.
@@ -160,7 +169,7 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
       for (let q = 1; q <= 6; q++)
         path.push({
           t: Math.round(go + ((landed - go) * q) / 6),
-          cam: between(near, there, ease('easeOut', q / 6)),
+          cam: between(near, long - landed > 40_000 ? there : then, ease('easeOut', q / 6)),
         })
     }
     if (long - landed > 40_000) path.push({ t: long, cam: then })
@@ -189,10 +198,8 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     if (!alone(i)) walk(1, 2)
     // The last one lies on the first: the end leads back to the beginning.
     if (i === n - 1 && !alone(i) && out(i) && !shots[0]!.moving) {
-      const r = 1 / PRINT
-      const w = widthOf(shots[0]!) * r
-      const b = whole(i)
-      seen.push({ j: 0, at: { x: 0, y: 0, w: Math.max(w, b.w * r) }, rank: -1 })
+      const w = Math.max(W * 1.5, (H * 1.1) / shape(shots[0]!))
+      seen.push({ j: 0, at: { x: 0, y: 0, w }, rank: -1 })
     }
     seen.sort((a, b) => a.rank - b.rank)
 
