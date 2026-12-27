@@ -511,7 +511,11 @@ export class AudiusSource extends CatalogueSource {
       .slice(0, ARTISTS)
     await lookAt([...unread(), ...active, ...turnOf(others, turn)])
     await this.#remember(judged)
-    return kept()
+    if (turn === undefined) return kept()
+    // A reading that ended early did not look through everybody new: their songs wait for the next.
+    const seen = new Set([...judged.values()].map((v) => v.name))
+    const before = new Set(this.known.map((t) => t.id))
+    return kept().filter((t) => before.has(t.id) || seen.has(t.artist))
   }
 
   /** The network's own search, for words the list does not have ("sitar"). */

@@ -304,6 +304,70 @@ describe('AudiusSource', () => {
       expect(await src.all()).toHaveLength(12)
     })
 
+    it('stops asking at the first refusal, keeps its list and asks again only later', async () => {
+      let now = 0
+      let asked = 0
+      let open = Infinity
+      const songs = uploads('ann', 12, 20, 0, 'Live')
+      const src = new AudiusSource({
+        gate: new RateGate(1, () => now),
+        fetch: async () => {
+          if (++asked > open)
+            return new Response('', { status: 429, headers: { 'retry-after': '600' } })
+          return new Response(JSON.stringify({ data: songs }))
+        },
+      })
+      await src.refresh()
+      const all = asked
+      expect(all).toBeGreaterThan(100)
+
+      // Refused in the middle, with a hundred more already waiting for their turn.
+      asked = 0
+      open = 20
+      await src.refresh()
+      expect(asked).toBeLessThan(30)
+      expect(await src.all()).toHaveLength(12)
+
+      // Asked again at once: nothing is sent, the list stays.
+      asked = 0
+      await src.refresh().catch(() => undefined)
+      expect(asked).toBe(0)
+      expect(await src.all()).toHaveLength(12)
+
+      now += 601_000
+      open = Infinity
+      await src.refresh()
+      expect(asked).toBeGreaterThan(30)
+    })
+
+    it('lets nobody new in whom it could not look through', async () => {
+      const crowd = Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [`old${i}`, uploads(`old${i}`, 10, 20, 0, 'Live')]),
+      )
+      const all: Record<string, unknown[]> = { ...crowd }
+      let refused = false
+      const src = new AudiusSource({
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          const id = /\/users\/(\w+)\//.exec(u)?.[1]
+          if (id && refused) return new Response('', { status: 429 })
+          const data = id
+            ? all[id]
+            : u.includes('/trending')
+              ? Object.values(all).map((songs) => songs[0])
+              : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      expect(await src.all()).toHaveLength(120)
+      all.new = uploads('new', 3, 20, 0, 'Live')
+      refused = true
+      await src.refresh()
+      expect(await src.all()).toHaveLength(120)
+    })
+
     it('still knows them after a restart, in a search and for songs fetched before', async () => {
       const file = path.join(mkdtempSync(path.join(tmpdir(), 'rf-audius-')), 'audius.json')
       const all = { flood: uploads('flood', 60, 1, 7), once: uploads('once', 30, 20, 1) }

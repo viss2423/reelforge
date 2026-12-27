@@ -73,8 +73,7 @@ export class RateGate {
 
   /** Waits for the next slot. Throws when cooling down (callers fall back to the cache). */
   async acquire(signal?: AbortSignal): Promise<void> {
-    if (this.coolingMs > 0)
-      throw new SourceUnavailableError(`rate limited for ${Math.ceil(this.coolingMs / 1000)} s`)
+    this.#open()
     const now = this.#now()
     const at = Math.max(now, this.#next)
     this.#next = at + this.#minIntervalMs
@@ -87,6 +86,13 @@ export class RateGate {
       if (this.#next === at + this.#minIntervalMs) this.#next = at
       throw err
     }
+    // Refused to another one while this one waited: a long reading ends here, not after its rest.
+    this.#open()
+  }
+
+  #open(): void {
+    if (this.coolingMs > 0)
+      throw new SourceUnavailableError(`rate limited for ${Math.ceil(this.coolingMs / 1000)} s`)
   }
 
   coolDown(ms: number): void {
