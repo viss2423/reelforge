@@ -109,21 +109,22 @@ const grey = [
   c('two-5', 2, 5, ['beach'], { people: true }),
   c('three-10', 3, 10, ['food']),
 ]
-const TITLED = Object.entries(LOOKS).filter(([id]) => id !== 'collage')
 const plans = [
   {
-    id: 'titles',
+    id: 'forms',
     ref: 'work/titles-clear',
-    shards: 3,
+    shards: 5,
     cases: [
-      ...TITLED.map(([id, words]) =>
-        c(`${id}-14-10`, 14, 10, ['wedding', 'beach'], { people: true, words }),
-      ),
-      ...TITLED.map(([id, words]) =>
-        c(`${id}-14-6`, 14, 6, ['beach', 'wedding'], { people: true, words, from: 3 }),
-      ),
-      c('eight-10-sunset', 8, 10, ['beach'], { words: 'sunset' }),
-      c('fourteen-10-people', 14, 10, ['wedding', 'beach'], { people: true }),
+      c('colours-8-10', 8, 10, ['beach', 'food'], { words: 'colours' }),
+      c('colours-14-15', 14, 15, ['hike', 'beach'], { words: 'colours' }),
+      c('colours-14-10', 14, 10, ['food', 'pets'], { words: 'colours' }),
+      c('details-8-10', 8, 10, ['food', 'pets'], { words: 'details' }),
+      c('details-14-15', 14, 15, ['wedding', 'beach'], { words: 'details', people: true }),
+      c('details-8-15', 8, 15, ['pets', 'hike'], { words: 'details' }),
+      c('match-14-10', 14, 10, ['wedding', 'beach'], { words: 'match cut, same frame', people: true }),
+      c('daylight-8-10', 8, 10, ['beach'], { words: 'sunset' }),
+      c('chapters-14-15', 14, 15, ['hike'], { words: 'the story of our day' }),
+      c('pulse-8-10', 8, 10, ['wedding'], { words: 'rhythm', people: true }),
     ],
   },
 ]
