@@ -5,7 +5,7 @@
  * `assembleAutoEdit` carries out. Another idea of the same pictures is another edit: its own
  * order, rhythm, movement and cuts.
  */
-import { enoughPrints } from './paper.ts'
+import { enoughPrints, WALL } from './paper.ts'
 import type { MusicMood } from '../music.ts'
 import type { AutoEditMoment, AutoEditPlan, ShotDirection } from '../ops/autoedit.ts'
 import type { EditStyleId } from '../ops/editstyle.ts'
@@ -239,12 +239,18 @@ const AT_ONCE = 4
 /**
  * Two takes of one moment, or a picture that was added twice, are kept apart: next to each other
  * they look like one picture shown again. In a quick reel, where several are seen together, by
- * more than one other picture. The opening, the peak and the end stay what they are.
+ * more than one other picture, and where a page shows earlier ones again as far as it goes. The
+ * opening, the peak and the end stay what they are.
  */
-const spread = (shots: readonly ConceptShot[], reel: ReelRead, target: Us): ConceptShot[] => {
+const spread = (
+  shots: readonly ConceptShot[],
+  reel: ReelRead,
+  target: Us,
+  id: ConceptId,
+): ConceptShot[] => {
   const group = new Map(reel.pictures.map((p) => [p.assetId, p.group]))
   const out = [...shots]
-  const reach = target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
+  const reach = id === 'collage' ? 6 : target / shots.length < FORM_LEAST ? AT_ONCE - 1 : 1
   const of = (i: number): number | undefined => group.get(out[i]!.assetId)
   /** How close the picture of `a` would be to others of its moment, standing at `i`. */
   const near = (a: number, i: number): number => {
@@ -581,12 +587,20 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
         n >= HELD_LEAST
           ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
           : undefined
+      // Few photos have time enough each: held as long as among many it would stand still.
+      const calm = n > 14 ? 1 : 0.7
       return line.map((p, i): ConceptShot => {
-        const build = held === undefined ? 1 : i < held ? 1.1 : 0.9
+        // Faster and faster up to the one that is held, and from the quickest back to calm.
+        const build =
+          held === undefined
+            ? 1
+            : i < held
+              ? 1.5 - (0.8 * i) / held
+              : 0.65 + (0.6 * (i - held)) / (n - held)
         return {
           assetId: p.assetId,
           part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-          weight: i === 0 ? 2.1 : i === held ? 2.4 : i - 1 === held ? 2.2 : build,
+          weight: i === 0 ? 2.1 : i === held ? 3 * calm : i - 1 === held ? 2.6 * calm : build,
         }
       })
     },
@@ -846,7 +860,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     // Sets that suit two ideas equally do not always get the same one.
     const chance = ((hashSeed(`${o.seed ?? 0}|${id}`) % 1000) / 1000) * 0.06
     const told = IDEAS[id].shots(reel, tempo, o.seed ?? 0)
-    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target)
+    const shots = spread(strongEnds(told, reel, id, o.seed ?? 0), reel, o.target, id)
     return [
       {
         concept: { id, fit, shots, seed: o.seed ?? 0, ...(mood ? { mood } : {}) },
@@ -1169,7 +1183,7 @@ export function applyConcept(
   const take = ((creative?.seed ?? 0) - (first.seed ?? creative?.seed ?? 0)) >>> 0
   const target = creative?.target ?? 30 * SEC
   const another = anotherTake(first, reel, take)
-  const given = { ...another, shots: spread(another.shots, reel, target) }
+  const given = { ...another, shots: spread(another.shots, reel, target, another.id) }
   const byAsset = new Map(plan.moments.map((m) => [m.assetId, m]))
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
@@ -1251,8 +1265,22 @@ export function applyConcept(
       direction,
     }
   })
-  const { montage: _montage, wrapOpening: _wrap, revealAt: _reveal, ...rest } = creative
+  const {
+    montage: _montage,
+    wrapOpening: _wrap,
+    revealAt: _reveal,
+    riseAt: _rise,
+    ...rest
+  } = creative
   const peak = concept.shots.findIndex((s) => s.part === 'peak')
+  const slots = concept.shots.map((s) => each * s.weight)
+  // So many by hand end on a wall of them that needs its time, where the others have enough.
+  if (concept.id === 'collage' && slots.length >= WALL) {
+    const quick = each < 0.55 * SEC ? 0.27 * SEC : 0.5 * SEC
+    const end = clamp(target - 3 * SEC - quick * (slots.length - 4), 1.2 * SEC, 2.4 * SEC)
+    const rest = slots.slice(0, -1).reduce((a, b) => a + b, 0)
+    slots[slots.length - 1] = (end * rest) / (target - end)
+  }
   return {
     ...plan,
     moments,
@@ -1269,7 +1297,7 @@ export function applyConcept(
       },
       template: {
         slots: concept.shots.map((s, i, all) => ({
-          duration: Math.round(each * s.weight),
+          duration: Math.round(slots[i]!),
           // It opens, stops and ends for longer than the others are up, on beats or between them.
           ...(concept.id === 'collage' && (s.weight > 1.5 || i === all.length - 1)
             ? { firm: true }
@@ -1277,6 +1305,8 @@ export function applyConcept(
         })),
       },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
+      // The page of many after the one that is held: where a song opens up, if it says so.
+      ...(peak >= 2 && concept.id === 'collage' ? { riseAt: peak + 1 } : {}),
     },
   }
 }
