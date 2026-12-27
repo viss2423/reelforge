@@ -17,15 +17,13 @@ import {
 } from '@reelforge/core'
 import { matteProxyFile } from '../../ai/matte/index.ts'
 import type { DataPaths, Store } from '../../contracts.ts'
-import { streamFrames, type RgbFrame } from '../../ai/reframe/frames.ts'
+import { readFrame, streamFrames, type RgbFrame } from '../../ai/reframe/frames.ts'
 import { assetDir, assetFile } from '../../paths.ts'
-import { photoFile } from '../photo.ts'
+import { frameFile, paperWidth, photoFile } from '../photo.ts'
 import { fitEven } from '../filters.ts'
 import { POSTER_LONG_SIDE, TILE_WIDTH, thumbsLayout } from '../thumbnails.ts'
 import { beside } from './beside.ts'
 
-/** Long side of a piece's photo: a print is never larger than the canvas is wide. */
-const LONG = 1100
 /** The copy of a photo it is made from. */
 const SOURCE = 1440
 
@@ -213,7 +211,10 @@ export const sheets = async (d: PaperDeps, names = PAPER_SHEETS): Promise<Asset[
 const pictureOf = async (d: PaperDeps, photo: Asset): Promise<RgbFrame> => {
   const turned = Math.round((photo.rotation ?? 0) / 90) % 2 !== 0
   const [w, h] = turned ? [photo.height!, photo.width!] : [photo.width!, photo.height!]
-  const width = Math.max(2, Math.round((w * Math.min(1, LONG / Math.max(w, h))) / 2) * 2)
+  const width = paperWidth(w, h)
+  // Put aside when the photo was read.
+  const aside = await readFrame(frameFile(d.paths, photo.id, 'paper')).catch(() => undefined)
+  if (aside?.width === width) return aside
   return still(d.ffmpeg, await photoFile(d, photo, SOURCE), width)
 }
 
