@@ -125,6 +125,7 @@ function harness() {
     soundUrl: (id) => `${id}/{n}`,
     photoUrl: (id, side) => `${id}@${side}`,
     posterUrl: (id) => 'poster/' + id,
+    matteUrl: (id, version) => `${id}/matte/${version}`,
     assUrl: () => '',
     packFileUrl: () => '',
     fonts: [],
@@ -334,6 +335,24 @@ it('stands in the poster while the first video loads, and never again after that
     engine.setProject({ ...p, id: 'other' }, assets)
     frame()
     expect(pictures()).toEqual(['poster/b'])
+  } finally {
+    engine.destroy()
+  }
+})
+
+it('news of another photo leaves the cut-outs that are shown open, a new cut-out does not', () => {
+  const { engine, frame } = harness()
+  try {
+    const cut = (version: number) =>
+      asset({ matte: { status: 'ready', model: 'm', version } })
+    const p = project([mainTrack([video({ background: { mode: 'remove' } } as object)])])
+    engine.setProject(p, { a1: cut(1) })
+    frame()
+    engine.setProject(p, { a1: cut(1), other: asset({ id: 'other' }) })
+    frame()
+    expect(fake.closed).not.toHaveBeenCalled()
+    engine.setProject(p, { a1: cut(2), other: asset({ id: 'other' }) })
+    expect(fake.closed).toHaveBeenCalledOnce()
   } finally {
     engine.destroy()
   }

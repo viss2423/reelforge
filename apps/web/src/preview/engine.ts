@@ -235,6 +235,8 @@ class Engine implements PreviewEngine {
   #assTimer: ReturnType<typeof setTimeout> | undefined
   #recheckTimer: ReturnType<typeof setTimeout> | undefined
   #sourceUrls = new Map<string, string>()
+  /** Of the open masks: whose they are and where from. */
+  #matteUrls = new Map<string, [assetId: string, url: string]>()
   readonly stats: PreviewStats
 
   constructor(canvas: HTMLCanvasElement, opts: PreviewEngineOptions) {
@@ -464,8 +466,9 @@ class Engine implements PreviewEngine {
 
   #openMatte(clip: VisualClip, previous: PixelSource | undefined): PixelSource | null {
     const url = this.#matteUrl(clip)
-    if (!url) return null
-    const asset = clip.type === 'sticker' ? undefined : this.#assets[clip.assetId]
+    if (!url || clip.type === 'sticker') return null
+    this.#matteUrls.set(poolKey(clip), [clip.assetId, url])
+    const asset = this.#assets[clip.assetId]
     if (clip.type !== 'video' || asset?.kind === 'image')
       return previous ? null : new ImageSource(url, this.#images)
     if (previous?.kind === 'element') return null
@@ -525,8 +528,13 @@ class Engine implements PreviewEngine {
       }
       // clips that failed for lack of an asset (the project loaded first) get a fresh try
       this.#pool.retryFailed()
-      // a new or rebuilt matte (version in the URL): reopen the mask decoders
-      this.#mattes.closeAll()
+      // a new or rebuilt matte (version in the URL): reopen its mask decoder
+      for (const [key, [assetId, url]] of this.#matteUrls) {
+        const m = assets[assetId]?.matte
+        if (m?.status === 'ready' && this.#opts.matteUrl?.(assetId, m.version) === url) continue
+        this.#mattes.close(key)
+        this.#matteUrls.delete(key)
+      }
       this.#mattes.retryFailed()
       const urls = new Set<string>()
       for (const id of Object.keys(assets)) {

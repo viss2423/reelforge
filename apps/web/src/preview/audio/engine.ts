@@ -76,6 +76,7 @@ export class AudioEngine {
   readonly #starts: PieceStart[] = []
   readonly #bp: number[] = []
   #voices: Voice[] = []
+  #voicesKey = '[]'
   #duck: Interval[] = []
   #nodes = new Map<Voice, VoiceNode>()
   #sources = new Set<AudioBufferSourceNode>()
@@ -352,7 +353,11 @@ export class AudioEngine {
   onUnlock: (() => void) | undefined
 
   /** Replace the mix (project changed). Running playback is rescheduled seamlessly. */
+  /** The same voices again (news of a photo, say) do not interrupt what is playing. */
   setVoices(voices: Voice[]): void {
+    const key = JSON.stringify(voices.map((v) => [this.#opts.urlOf(v.assetId), v]))
+    if (key === this.#voicesKey) return
+    this.#voicesKey = key
     this.#voices = voices
     this.#duck = duckIntervals(voices)
     const urls = new Set<string>()
