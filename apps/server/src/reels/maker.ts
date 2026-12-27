@@ -14,6 +14,7 @@
  * creator has reworked the reel in the meantime.
  */
 import { randomBytes } from 'node:crypto'
+import { rm } from 'node:fs/promises'
 import {
   canCutOut,
   cutId,
@@ -58,6 +59,7 @@ import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
 import { CUT_AHEAD, looksCloser } from '../media/jobs.ts'
 import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
+import { frameFile, soonPaper } from '../media/photo.ts'
 import type { AppLogger } from '../logger.ts'
 import type { PacksService } from '../packs/service.ts'
 import { Countdown, Timings } from './eta.ts'
@@ -301,6 +303,9 @@ export class ReelMaker {
     if (state !== 'working' && state !== 'waiting') {
       this.#early.get(run.projectId)?.abort()
       this.#early.delete(run.projectId)
+      for (const { assetId } of run.slots)
+        if (assetId && soonPaper.delete(assetId))
+          void rm(frameFile(this.#d.paths, assetId, 'paper'), { force: true })
     }
     this.#say(run)
   }
@@ -541,6 +546,8 @@ export class ReelMaker {
       const read = asset && (asset.kind === 'image' ? !!asset.width : (asset.duration ?? 0) > 0)
       if (asset && !read && asset.thumbnails !== 'failed') continue
       changed = true
+      if (asset?.kind === 'image' && maybePaper(run) && run.slots.length >= PAPER_FROM)
+        soonPaper.add(asset.id)
       try {
         if (!asset || !read) throw new Error('the file could not be read')
         slot.clipId = this.#insert(project, run, slot, asset)

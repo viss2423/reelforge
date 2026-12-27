@@ -413,7 +413,7 @@ describe('a photo in tiles (HEIC)', () => {
   it('is read as a whole, not its first tile', () => {
     const out = [{ side: 1440, file: 'o' }]
     const read = (tiles?: number) =>
-      photoArgs('in', out, { p3: false, clear: false, tiles }).join(' ')
+      photoArgs([{ input: 'in', outputs: out, p3: false, clear: false, tiles }]).join(' ')
     expect(read(1)).toContain('[0:g:1]')
     expect(read()).toContain('[0:v]')
   })
