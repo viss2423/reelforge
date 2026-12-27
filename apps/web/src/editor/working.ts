@@ -10,7 +10,7 @@ import { editorStore, type Working } from '@/state/editorStore.ts'
 import { lostClips } from '@/state/imports.ts'
 import { secondsLeft } from '@/lib/format.ts'
 import { isBehind, noteReel, reelOf, reelsStore, timeLeft } from '@/state/reels.ts'
-import { secondsToSend, uploadsStore } from '@/state/uploads.ts'
+import { steadySeconds, uploadsStore } from '@/state/uploads.ts'
 import { cancelChat, chatStore } from './chat/chat.ts'
 import { pendingAutoEdit } from './panels/ai/autoedit/session.ts'
 import { mainMediaClips } from './panels/model/draft.ts'
@@ -68,7 +68,7 @@ const sending = (projectId: string): Working | null => {
   sentAll = undefined
   const size = all.reduce((n, t) => n + t.size, 0)
   const sent = all.reduce((n, t) => n + Math.min(t.loaded, t.size), 0)
-  const left = secondsToSend(size - sent)
+  const left = steadySeconds(size - sent)
   const detail = outOfReach()
     ? `${all.length - open.length} of ${all.length} sent`
     : left && secondsLeft(left)
