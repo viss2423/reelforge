@@ -145,7 +145,14 @@ export interface MakerDeps {
   /** Gets ready what photos need, while they are still being sent. */
   warm?: () => Promise<void>
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
-  waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
+  waits?: {
+    cutOuts?: number
+    all?: number
+    clips?: number
+    song?: number
+    moments?: number
+    paper?: number
+  }
 }
 
 /** Where the songs of the last reels are kept: the next one gets another. */
@@ -154,6 +161,10 @@ const TICK_MS = 1000
 const REMIND_TICKS = 10
 /** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
 const CUT_OUTS_WAIT_MS = 60_000
+/** So many photos cut out are what most ideas can use. */
+const ENOUGH_AHEAD = 2
+/** The edit asks for its best moments this soon after it began. */
+const MOMENTS_MS = 2_000
 const ALL_WAIT_MS = 30 * 60_000
 const WARM_FROM_MS = 1_000
 const SONG_TRIES = 3
@@ -1278,9 +1289,18 @@ export class ReelMaker {
       const photos = [
         ...new Set(mainTrack(p).clips.flatMap((c) => ('assetId' in c ? (c.assetId ?? []) : []))),
       ]
-      for (const assetId of h.worthCutting(photos.flatMap((id) => store.getAsset(id) ?? [])))
-        if (!busy.has(assetId))
-          queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
+      const assets = photos.flatMap((id) => store.getAsset(id) ?? [])
+      const has = (a: Asset) => a.matte !== undefined || busy.has(a.id)
+      // Those made while the photos came are enough, unless the opening one, which has the title,
+      // is not among them. A handmade reel is made of them: it gets the clearest.
+      const enough =
+        !wantsHandmade(run.options.words) &&
+        assets.filter((a) => a.matte?.status === 'ready').length >= ENOUGH_AHEAD &&
+        (!canCutOut(assets[0]?.subject) || has(assets[0]!))
+      if (!enough)
+        for (const assetId of h.worthCutting(assets))
+          if (!busy.has(assetId))
+            queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
     }
     await this.#quiet(run.projectId, CUTS, ctx.signal, this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS)
   }
@@ -1421,10 +1441,20 @@ export class ReelMaker {
     const { tools, paths, store, bus, log } = this.#d
     return {
       sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
-      papers: (assetIds, signal) => {
+      papers: async (assetIds, signal) => {
         // What is not there when the edit goes on comes too late: the prints begun before it too.
         const { paper } = this.#live.get(id) ?? {}
         signal.addEventListener('abort', () => paper?.abort(), { once: true })
+        // Every edit waits for its best moments, few for cut-outs: one begun first held them up.
+        const run = this.#get(id)
+        const until =
+          Date.now() +
+          (run && this.#videos(run).length ? (this.#d.waits?.moments ?? MOMENTS_MS) : 0)
+        const asked = () =>
+          store
+            .listJobs({ active: true })
+            .some((j) => j.kind === 'highlights' && j.projectId === id)
+        while (Date.now() < until && !asked()) await h.sleep(50, signal)
         return papersFor(
           {
             signal,
@@ -1434,6 +1464,7 @@ export class ReelMaker {
             ffmpeg: tools.ffmpeg,
             onMade: (asset) => bus.emit({ type: 'asset', asset }),
             warn: (err) => log.warn({ err }, 'no paper'),
+            waitMs: this.#d.waits?.paper,
           },
           assetIds,
         )
