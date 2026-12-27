@@ -13,7 +13,7 @@ import {
 import { PICTURE_DIM, PICTURE_VECTORS } from '../../src/ai/pictureVectors.ts'
 import { ALL_PROMPTS } from '../../src/ai/pictureWords.ts'
 import { subjectFromFaces } from '../../src/ai/subject.ts'
-import { backfillSubjects } from '../../src/media/jobs.ts'
+import { backfillSubjects, looksCloser } from '../../src/media/jobs.ts'
 
 type Rgb = readonly [number, number, number]
 const frame = (at: (x: number, y: number) => Rgb, width = 96, height = 64) => {
@@ -201,4 +201,9 @@ it('looks for a head, which takes long, only where an animal may have one', () =
   expect(maybeHead({ ...box, source: 'saliency' }, ['cat'])).toBe(true)
   expect(maybeHead({ ...box, source: 'saliency' }, ['mountains'])).toBe(false)
   expect(maybeHead({ ...box, source: 'face' }, ['dog'])).toBe(false)
+  // Everybody else is cut out while the other photos are still being read.
+  const photo = (source: 'face' | 'saliency', subjects: string[]) =>
+    ({ subject: { ...box, source }, read: { seen: READ_VERSION, subjects } }) as unknown as Asset
+  expect(looksCloser(photo('saliency', ['dog']))).toBe(true)
+  expect(looksCloser(photo('face', ['people']))).toBe(false)
 })

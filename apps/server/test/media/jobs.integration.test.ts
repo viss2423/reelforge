@@ -363,6 +363,8 @@ describe.skipIf(!tools)('platform media jobs (FFmpeg)', () => {
     expect(index).toMatchObject({ count: 1, tileWidth: 96, tileHeight: 72 })
     // Where the subject is, for Auto edit's framing (no face model here: saliency).
     expect(asset.subject).toMatchObject({ source: 'saliency', faces: 0 })
+    // Nothing to look closer at: its cut-out does not wait for the other photos.
+    expect(jobsOf(asset.id).map((j) => j.kind)).not.toContain('head')
   })
 
   it('marks every derived state failed when the file cannot be probed', async () => {

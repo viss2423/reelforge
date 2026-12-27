@@ -93,16 +93,10 @@ describe('the date on the album', () => {
     expect(date('en-GB', ...night, '2026-10-15T03:30:00')).toBe('14 October')
   })
 
-  it('months or years for longer, and none where one is missing', () => {
-    const far = [
-      '2026-05-01T12:00:00',
-      '2026-05-09T12:00:00',
-      '2026-06-01T12:00:00',
-      '2026-10-01T12:00:00',
-    ]
-    expect(date('en-GB', ...far)).toMatch(/^May\s?–\s?October 2026$/)
-    expect(date('en-GB', '2019-05-01T12:00:00', ...far)).toMatch(/^2019\s?–\s?2026$/)
-    expect(date('en-GB', ...far, undefined)).toBeUndefined()
-    expect(date('no such language', ...far)).toBeUndefined()
+  it('none for more than a month, and none where one is missing', () => {
+    const far = ['2026-10-01T12:00:00', '2026-10-09T12:00:00', '2026-11-20T12:00:00']
+    expect(date('en-GB', ...far, '2026-12-20T12:00:00')).toBeUndefined()
+    expect(date('en-GB', ...TRIP, undefined)).toBeUndefined()
+    expect(date('no such language', ...TRIP)).toBeUndefined()
   })
 })

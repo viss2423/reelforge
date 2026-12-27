@@ -147,7 +147,7 @@ busy), so absolute numbers are noisy; A/B pairs were run back to back.
 | kind         | payload                                      | result                                                         |
 | ------------ | -------------------------------------------- | -------------------------------------------------------------- |
 | `highlights` | `{ sources[{assetId,start?,end?}], target }` | variants (`story`, `punchy`, `chrono`) of moments with reasons |
-| `copywriter` | `{ assetIds[], language?, vibe?, topic? }`   | `{ hooks[3], caption, hashtags[5–10] }`                        |
+| `copywriter` | `{ assetIds[], language?, vibe?, topic? }`   | `{ hooks[3], caption, hashtags[3–8] }`                         |
 | `emphasis`   | `{ words[], language?, chapters? }`          | `{ marks[{index,emoji?}], chapters[{index,title}] }`           |
 
 Highlights never shows the model timestamps: footage becomes numbered _segments_

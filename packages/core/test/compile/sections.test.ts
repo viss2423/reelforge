@@ -83,6 +83,18 @@ describe('many short layers', () => {
     expect(read(collage({ duration: CUT - 100_000 }))).toBe(N)
   })
 
+  it('does not read what lies under the coloured page of a small piece', () => {
+    const page = { backdrop: '#d8d0c0', fit: 'contain', transform: { scale: { value: 0.5 } } }
+    const read = (p: Project) => graphOf(p).inputs.filter((f) => f.includes('photo')).length
+    expect(read(collage(page))).toBe(0)
+    // The page is there as long as its piece.
+    expect(read(collage({ ...page, duration: CUT - 100_000 }))).toBe(N)
+    // A piece whose file is gone paints no page.
+    const { sheet: _gone, ...rest } = assets
+    const plan = compileRender(collage(page), c({ assets: rest }))
+    expect(plan.args.filter((a) => a.includes('photo'))).toHaveLength(N)
+  })
+
   it('leaves out layers below the paper, never those above it', () => {
     const p = collage()
     const [photo, sheet, pieces] = p.tracks
@@ -154,6 +166,19 @@ describe('pieces that move in steps', () => {
     while (at && !at.filters.some((f) => f.name === 'trim')) at = of(at.inputs[0]!)
     return Number(at!.filters.find((f) => f.name === 'trim')!.options.end_frame)
   }
+
+  it('are turned once when they lie still, then held', () => {
+    const tilted = { rotation: { value: 5 } }
+    const at = (graph: string, name: string) => graph.indexOf(name)
+    const still = piece(tilted)
+    expect(filtersNamed(still, 'rotate')).toHaveLength(1)
+    expect(at(still, 'rotate=')).toBeLessThan(at(still, 'loop=loop=14'))
+    // One that fades is held first: each frame has its own strength.
+    const fade = [0, 0.5, 1].map((value, i) => ({ t: i * 100_000, value }))
+    const fading = piece({ ...tilted, opacity: { value: 0, keyframes: fade } })
+    expect(at(fading, 'rotate=')).toBeLessThan(at(fading, 'loop=loop=14'))
+    expect(at(fading, 'loop=loop=14')).toBeLessThan(at(fading, 'sendcmd'))
+  })
 
   it('are turned once a step, and held until the next', () => {
     const graph = piece({ rotation: hold([0, 4, -3, 2, 2]) })

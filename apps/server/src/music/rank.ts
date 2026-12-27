@@ -204,6 +204,9 @@ export const newness = (releasedAt: string | undefined, now: number): number => 
   return Number.isFinite(age) ? NEW * Math.min(1, Math.max(0, 1 - age / 5)) : 0
 }
 
+/** What a song costs that has none of the styles: more than the right tempo brings. */
+const NO_STYLE = 0.12
+
 /** How well the song goes with the pictures: -0.6 .. 0.35. */
 export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>): number => {
   if (!q.styles?.length) return 0
@@ -226,7 +229,7 @@ export const styleFit = (t: LibraryTrack, q: Pick<RankQuery, 'styles' | 'not'>):
         : year
           ? 0.2
           : 0.1
-  return vague * (0.29 * fit + (first < 0 ? 0 : 0.06 * more)) - dated
+  return (first < 0 ? -NO_STYLE : vague * (0.29 * fit + 0.06 * more)) - dated
 }
 
 /** Names of kinds, not "upbeat" or "calm": those are on half of all songs. */

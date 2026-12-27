@@ -50,6 +50,15 @@ describe('the song that goes with the pictures', () => {
     ).toBe('festival')
   })
 
+  it('puts no song about heartbreak under a wedding, unless it is asked for', () => {
+    const wedding = all(4, { occasions: { wedding: 0.8 } })
+    expect(songWish(wedding).not).toEqual(expect.arrayContaining(['pain', 'heartbreak', 'tears']))
+    expect(songWish(wedding, 'about heartbreak').not).not.toContain('heartbreak')
+    expect(songWish(all(4, { subjects: ['stage'], occasions: { party: 0.8 } })).not).toEqual(
+      expect.arrayContaining(['chill', 'tropical']),
+    )
+  })
+
   it('puts nothing sad under playful pets and nothing calm under a concert', () => {
     const pets = all(4, { occasions: { pets: 0.9 }, moods: { playful: 0.6 } })
     expect(songWish(pets).not).toContain('sad')

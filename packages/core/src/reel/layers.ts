@@ -243,8 +243,10 @@ export function holdLayers(was: Project): (p: Project) => void {
         if (e.from === was.from && e.to === was.to && e.seen === was.seen) continue
         const to = h.over ? e.to : e.seen
         const at = h.by === 'end' ? to - h.duration : e.from + h.start - was.from
-        // Edges inside a shot are on whole frames, as in holdToCuts.
-        const start = h.by === 'whole' ? e.from : wholeFrame(at, p.settings.fps)
+        // Edges inside a shot are on whole frames, as in holdToCuts; one that begins with its shot
+        // begins with it to the microsecond, or it would lie over the end of the page before.
+        const first = h.by !== 'end' && near(h.start, was.from)
+        const start = first ? e.from : wholeFrame(at, p.settings.fps)
         const duration = h.by === 'whole' ? to - start : Math.min(h.duration, to - start)
         if (duration < 60_000 || start < e.from - 20_000) gone.add(c.id)
         else moves.set(c.id, { start, duration })
@@ -285,6 +287,8 @@ export function holdToCuts(p: Project): () => void {
             shot: e.clip.id,
             by: first && last ? 'whole' : last ? 'end' : 'start',
             after: c.start - e.start,
+            // What was left of the shot without it: a piece may come in a moment after the cut.
+            spare: Math.min(LAYER_LEAST, e.end - e.start - c.duration),
           },
         ] as const,
       ]
@@ -311,7 +315,11 @@ export function holdToCuts(p: Project): () => void {
           continue
         }
         const taken = h.by === 'start' ? h.after + c.duration : c.duration
-        if (!e || room < LAYER_LEAST || (h.by !== 'whole' && taken > room - LAYER_LEAST)) {
+        if (
+          !e ||
+          room < LAYER_LEAST ||
+          (h.by !== 'whole' && taken > room - Math.max(0, h.spare - 20_000))
+        ) {
           if (runs(c)) without.add(c.id)
           else fits = false
           continue

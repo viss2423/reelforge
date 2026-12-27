@@ -1,5 +1,5 @@
 /**
- * Copywriter: three on-screen hook texts, a post caption and 5–10 hashtags, plus two or
+ * Copywriter: three on-screen hook texts, a post caption and 3–8 hashtags, plus two or
  * three short on-screen lines for across the reel and a closing line (Auto edit's kickers and
  * ending), written in the video's language from its transcript (or, for footage without
  * speech, from the topic, vibe and file names).
@@ -62,7 +62,7 @@ export const COPY_SYSTEM =
   'You write viral short-form video copy (Reels, TikTok, Shorts). ' +
   'Hooks are on-screen text for the first seconds: max 8 words, punchy, curiosity or benefit driven, no hashtags, no quotes, no emojis. ' +
   'The caption is 1–3 short sentences with at most 2 emojis that make people watch and comment. ' +
-  'Hashtags: 5–10 relevant ones, a mix of broad and niche, lower case, no spaces. ' +
+  'Hashtags: 3–8, each naming something that is in the video, lower case, no spaces. ' +
   'Lines are 2–3 short on-screen phrases (2–4 words, lower case, no emojis) that carry the story or mood between the hook and the end; they must differ from the hooks. ' +
   'The ending is one short closing line (max 6 words): a soft call to action or a payoff, no hashtags, no emojis.'
 
@@ -124,8 +124,8 @@ export const COPY_SCHEMA = {
     caption: { type: 'string', minLength: 10, maxLength: 300 },
     hashtags: {
       type: 'array',
-      minItems: 5,
-      maxItems: 10,
+      minItems: 3,
+      maxItems: 8,
       items: { type: 'string', pattern: '^#?[^\\s#]{2,30}$' },
     },
     lines: {
@@ -148,7 +148,7 @@ const Answer = z.object({
   ending: z.string().optional(),
 })
 
-/** `Travel Tips` / `#travel` / `travel,` → `#traveltips` style tags, unique, 5–10. */
+/** `Travel Tips` / `#travel` / `travel,` → `#traveltips` style tags, unique, at most 8. */
 export const cleanHashtags = (tags: readonly string[]): string[] => {
   const out: string[] = []
   for (const raw of tags) {
@@ -161,30 +161,7 @@ export const cleanHashtags = (tags: readonly string[]): string[] => {
     const tag = `#${body}`
     if (!out.includes(tag)) out.push(tag)
   }
-  return out.slice(0, 10)
-}
-
-/** The fewest hashtags a result carries (what the UI and the docs promise). */
-export const MIN_HASHTAGS = 5
-
-/** Broad tags that suit any reel: the last resort when the model's own run short. */
-const EVERGREEN = ['#reels', '#reelsinstagram', '#explore', '#viral', '#trending']
-
-/**
- * Cleaning can merge or drop the model's tags ("#Travel" and "travel" are one tag), so
- * a result may come back short: tops it up from the topic and vibe, then broad tags.
- */
-export const topUpHashtags = (
-  tags: readonly string[],
-  ctx: { topic?: string | undefined; vibe?: string | undefined } = {},
-): string[] => {
-  if (tags.length >= MIN_HASHTAGS) return [...tags]
-  const words = [ctx.topic, ctx.vibe].flatMap((t) => (t ? [t, ...t.split(/\s+/)] : []))
-  const extra = cleanHashtags(words).filter((t) => t.length > 3)
-  return cleanHashtags([...tags, ...extra, ...EVERGREEN]).slice(
-    0,
-    Math.max(MIN_HASHTAGS, tags.length),
-  )
+  return out.slice(0, 8)
 }
 
 /** Strips quotes/hashtags/emoji clutter models sometimes add to hook lines. */
@@ -197,7 +174,6 @@ export const cleanHook = (s: string): string =>
 
 export const parseCopy = (
   json: unknown,
-  ctx: { topic?: string | undefined; vibe?: string | undefined } = {},
 ): Pick<CopyResult, 'hooks' | 'caption' | 'hashtags' | 'lines' | 'ending'> => {
   const a = Answer.parse(json)
   const written = [...new Set(a.hooks.map(cleanHook).filter((h) => h.length >= 3))]
@@ -214,7 +190,7 @@ export const parseCopy = (
   return {
     hooks,
     caption: a.caption.trim(),
-    hashtags: topUpHashtags(cleanHashtags(a.hashtags), ctx),
+    hashtags: cleanHashtags(a.hashtags),
     ...(lines.length ? { lines } : {}),
     ...(ending.length >= 3 && ending.length <= 48 ? { ending } : {}),
   }
@@ -238,7 +214,7 @@ export const writeCopy = async (i: CopyInput): Promise<CopyResult> => {
   const info = await i.llm.info?.()
   return {
     language: i.language ?? 'auto',
-    ...parseCopy(r.json, i),
+    ...parseCopy(r.json),
     tokensPerSecond: r.tokensPerSecond,
     ...(info ? { model: info.model } : {}),
     ms: Math.round(performance.now() - started),
