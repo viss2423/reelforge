@@ -823,7 +823,7 @@ const readClause = (c: string, s: State): boolean => {
       s.steps.length === 0)
   ) {
     if (
-      /^(?:no|remove|delete|without|mute|turn off|take off|lose|drop|get rid of)(?: the| any)? (?:song|music|track|soundtrack|audio|bgm)$/.test(
+      /^(?:no|remove|delete|without|mute|turn off|take off|lose|drop|get rid of)(?: the| any)? (?:song|music|track|soundtrack|audio|bgm)$|^(?:turn|switch|take) the (?:song|music|track|soundtrack|audio) off$/.test(
         c,
       )
     )
