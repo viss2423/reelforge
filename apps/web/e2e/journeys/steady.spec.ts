@@ -294,6 +294,10 @@ test('journey 8: a late photo comes while the finished reel is played', async ({
       `late photo ${i + 1}: version ${revision} -> ${now.revision}, pictures ${new Set(now.tracks.flatMap((t: any) => t.clips.map((c: any) => c.assetId))).size}, Play ${(await play(page).isEnabled()) ? 'can be tapped' : 'is off'}`,
     )
     await w.shot(`late-${i + 1}`)
+    // The next time it is played it is the version with the photo.
+    await play(page).click()
+    await page.waitForTimeout(2500)
+    w.log(`late photo ${i + 1}: played again it ${(await isPlaying(page)) ? 'plays' : 'STANDS'}`)
   }
 })
 
