@@ -10,12 +10,19 @@ import { ease } from '../animation.ts'
 import { clone } from '../ops/errors.ts'
 import { seededRng } from '../ops/seed.ts'
 import type { MediaClip, Us } from '../schema.ts'
-import { H, RUNS, setPoses, W, type Pose } from './layers.ts'
-import { filling, FULL, placed, type Shot, type Stage } from './signatures.ts'
+import {
+  between,
+  coversAlong,
+  EDGE,
+  seenFrom,
+  shapeOf,
+  widthOf,
+  type Camera,
+  type Lying,
+} from './camera.ts'
+import { H, RUNS, setPoses, W } from './layers.ts'
+import { filling, FULL, type Shot, type Stage } from './signatures.ts'
 
-/** The width of a photo when it is its turn, and the most it is high. */
-const WIDE = 1010
-const HIGH = 1640
 /** How much of the width of the one it lies on a print takes. */
 const PRINT = 0.44
 /** The way from one to the next; shorter ones are never at rest. */
@@ -23,41 +30,12 @@ const WAY: Us = 560_000
 const QUICK: Us = 420_000
 /** A print that is in the way of the last look goes off in this time. */
 const OFF: Us = 340_000
-const EDGE = 16
-
-/** A point the camera is over and how near it is. */
-interface Camera {
-  x: number
-  y: number
-  k: number
-}
-/** Where a photo lies: its middle and its width, 0/0 being the middle of the photo in turn. */
-interface Lying {
-  x: number
-  y: number
-  w: number
-}
-
 const REST: Camera = { x: 0, y: 0, k: 1 }
-
-/** From one place to another as a camera goes back: evenly for the eye, about one fixed point. */
-const between = (a: Camera, b: Camera, u: number): Camera => {
-  if (Math.abs(Math.log(a.k / b.k)) < 0.01)
-    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, k: a.k + (b.k - a.k) * u }
-  const k = a.k * (b.k / a.k) ** u
-  const at = (p: 'x' | 'y'): number => {
-    const still = (a[p] * a.k - b[p] * b.k) / (a.k - b.k)
-    return still - ((still - a[p]) * a.k) / k
-  }
-  return { x: at('x'), y: at('y'), k }
-}
 
 export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
   const { shots } = st
   const n = shots.length
   const rng = seededRng(seed + 1)
-  const shape = (s: Shot): number => s.h / s.w
-  const widthOf = (s: Shot): number => Math.min(WIDE, HIGH / shape(s))
   /** It can have all of the canvas and still show whoever it is of. */
   const fits = (s: Shot): boolean =>
     s.moving || (s.h > s.w * 1.1 && (!s.subject || s.subject.w * s.w <= W * 1.05))
@@ -78,14 +56,14 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     to = -to
     const [child, on] = [shots[c]!, shots[p]!]
     const wide = widthOf(on)
-    const high = wide * shape(on)
+    const high = wide * shapeOf(on)
     const w = Math.min(
       wide * PRINT * (child.w > child.h ? 1.16 : 1),
-      (0.62 * high) / shape(child),
+      (0.62 * high) / shapeOf(child),
       // So small that the one below is all there is round it: a wide one has to be very near.
       (widthOf(child) * high) / (H * 1.02),
     )
-    const h = w * shape(child)
+    const h = w * shapeOf(child)
     const near = widthOf(child) / w
     // As far out as it can lie with the canvas still full when the camera is on it.
     const far = {
@@ -198,35 +176,20 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     if (!alone(i)) walk(1, 2)
     // The last one lies on the first: the end leads back to the beginning.
     if (i === n - 1 && !alone(i) && out(i) && !shots[0]!.moving) {
-      const w = Math.max(W * 1.5, (H * 1.1) / shape(shots[0]!))
+      const w = Math.max(W * 1.5, (H * 1.1) / shapeOf(shots[0]!))
       seen.push({ j: 0, at: { x: 0, y: 0, w }, rank: -1 })
     }
     seen.sort((a, b) => a.rank - b.rank)
 
-    const pose = (x: Shot, at: Lying, cam: Camera): Pose => {
-      const w = at.w * cam.k
-      const h = w * shape(x)
-      const mid = { x: W / 2 + (at.x - cam.x) * cam.k, y: H / 2 + (at.y - cam.y) * cam.k }
-      return placed({ x: mid.x - w / 2, y: mid.y - h / 2, w, h })
-    }
-    const covers = ({ j, at }: Seen): boolean =>
-      path.every(({ cam }) => {
-        const w = at.w * cam.k
-        const h = w * shape(shots[j]!)
-        return (
-          Math.abs((at.x - cam.x) * cam.k) <= (w - W) / 2 + 1 &&
-          Math.abs((at.y - cam.y) * cam.k) <= (h - H) / 2 + 1
-        )
-      })
     // Under one that fills the canvas all the time nothing can be seen.
-    const lowest = seen.findLastIndex(covers)
+    const lowest = seen.findLastIndex(({ j, at }) => coversAlong(path, shots[j]!, at))
     const layers: MediaClip[] = []
     for (const x of seen.slice(Math.max(0, lowest))) {
       const photo = shots[x.j]!
       const c = st.layer(photo, RUNS.zoom, start, end)
       c.fit = 'contain'
       c.border = { width: EDGE, color: '#FFFFFF' }
-      const poses = path.map(({ t, cam }) => ({ t, pose: pose(photo, x.at, cam) }))
+      const poses = path.map(({ t, cam }) => ({ t, pose: seenFrom(cam, photo, x.at) }))
       // Nothing lies on the one that is looked at alone.
       if (alone(i) && x.rank > 0 && long - landed > OFF + 200_000) {
         const go = landed + 80_000

@@ -110,6 +110,10 @@ const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: stri
     name: 'Photo in a photo',
     description: 'Each photo lies on the next one, and the camera pulls back through all of them.',
   },
+  table: {
+    name: 'Over the table',
+    description: 'All your photos lie side by side, and the camera flies from one to the next.',
+  },
 }
 
 const routes = {

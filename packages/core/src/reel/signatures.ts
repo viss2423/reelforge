@@ -21,9 +21,10 @@
  *
  *   collage   prints and cut-outs laid on a sheet of paper (collage.ts)
  *
- * Another is one single move of the camera:
+ * Two are one single move of the camera:
  *
  *   zoom      each photo lies as a print on the next one (zoom.ts)
+ *   table     over a table with all of them on it, and up at the rise and at the end (table.ts)
  *
  * Everything lies over the shots as ordinary clips (reel/layers.ts); the shots keep their own
  * framing, length and order, so each picture is still shown by itself.
@@ -71,6 +72,7 @@ import {
   type Pose,
 } from './layers.ts'
 import { collage } from './collage.ts'
+import { table } from './table.ts'
 import { zoom } from './zoom.ts'
 import { readAt } from './film.ts'
 import { hueOf, sameMoment, type PictureRead } from './read.ts'
@@ -219,7 +221,7 @@ const INK = '#191714'
  * What the pictures lie on, from their own light and colour: nearly black for a night, white or
  * grey where there is little colour, else a muted tint of the colour they share.
  */
-const paperOf = (st: Stage): string => {
+export const paperOf = (st: Stage): string => {
   const reads = st.shots.flatMap((s) => s.read ?? [])
   const mean = (of: (r: PictureRead) => number): number =>
     reads.reduce((n, r) => n + of(r), 0) / (reads.length || 1)
@@ -1273,7 +1275,7 @@ const clearOf = (st: Stage, to: Us): number => {
         (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
       )
       // What lies round the photo in turn is far too near to be anybody, or very small.
-      if (c.name === `${PREFIX}${RUNS.zoom}` && own !== s) continue
+      if ([RUNS.zoom, RUNS.table].some((r) => c.name === PREFIX + r) && own !== s) continue
       if (own && c.type === 'image') add(own, c, c.start, c.start + c.duration)
     }
   }
@@ -1324,6 +1326,7 @@ const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
   collage: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
   pulse: { fontFamily: 'Anton', uppercase: true },
   zoom: { fontFamily: 'Anton', uppercase: true },
+  table: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
 }
 
 /** A video plays in its own shot only; what stays on the canvas after its shot is a photo. */
@@ -1508,6 +1511,7 @@ const RUNNING: Readonly<Record<ConceptId, (st: Stage) => void>> = {
   match: bands,
   collage: pile,
   zoom: pile,
+  table: pile,
   pulse: bands,
 }
 
@@ -1519,6 +1523,7 @@ const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => v
   match: matched,
   collage: () => undefined,
   zoom: () => undefined,
+  table: () => undefined,
   pulse,
 }
 
@@ -1532,10 +1537,11 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   if (st.shots.length !== all.length || all.length < 4) return new Set()
   // Made of its own pictures, it runs through the whole reel at any pace.
   if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0], sign.take)
-  else if (sign.id === 'zoom') {
+  else if (sign.id === 'zoom' || sign.id === 'table') {
     st.takeTitle()
-    zoom(st, sign.turns[0], sign.seed)
-    if (st.touched.size) typeOver(st, BIG.zoom)
+    const over = sign.id === 'zoom' ? zoom : table
+    over(st, sign.turns[0], sign.seed)
+    if (st.touched.size) typeOver(st, BIG[sign.id])
   }
   // Without room for it at the opening there is none later either: it would come from nowhere.
   else if (!sign.fast && st.room(st.shots[0]!, 700_000))

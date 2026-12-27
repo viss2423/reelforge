@@ -37,10 +37,11 @@ export const CONCEPT_IDS = [
   'pulse',
   'collage',
   'zoom',
+  'table',
 ] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
 /** These are one thing from the first shot to the last, at any pace. */
-const THROUGH: ReadonlySet<ConceptId> = new Set(['collage', 'zoom'])
+const THROUGH: ReadonlySet<ConceptId> = new Set(['collage', 'zoom', 'table'])
 
 export interface ConceptRequest {
   target: Us
@@ -111,6 +112,8 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
   collage:
     /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
   zoom: /\b(zoom(ing)?[- ]?out|(photo|picture)s? (in|inside|within) (a |the )?(photo|picture)s?|infinite zoom)\b/i,
+  table:
+    /\b(photo ?wall|(over|on) (a |the )?table|fly(ing)?[- ]?over|from above|lay (them )?(all )?out)\b/i,
 }
 
 /** The idea these words ask for by name: they get that one, however often they had it. */
@@ -630,6 +633,12 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
     fit: (reel) => (reel.pictures.length >= 4 ? 0.66 : 0),
     shots: (reel, _tempo, turn) => built(reel, turn, unlike),
   },
+  // The more there are, the more there is to fly over.
+  table: {
+    fit: (reel) =>
+      reel.pictures.length >= 5 ? 0.6 + Math.min(0.08, reel.pictures.length / 250) : 0,
+    shots: (reel, _tempo, turn) => built(reel, turn, chained),
+  },
 }
 
 /** With fewer than this each has time enough of its own. */
@@ -639,17 +648,17 @@ const HANDMADE: ReadonlySet<PictureMood> = new Set(['playful', 'joyful', 'nostal
 
 /** The ideas that go with an edit style. */
 const STYLE_IDEAS: Partial<Record<EditStyleId, readonly ConceptId[]>> = {
-  energetic: ['match', 'pulse', 'colours', 'zoom'],
-  hype: ['match', 'pulse', 'zoom'],
-  beatdrop: ['pulse', 'match', 'zoom'],
-  cinematic: ['daylight', 'chapters', 'closer', 'zoom'],
-  travel: ['chapters', 'collage', 'closer', 'daylight', 'zoom'],
-  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight', 'zoom'],
+  energetic: ['match', 'pulse', 'colours', 'zoom', 'table'],
+  hype: ['match', 'pulse', 'zoom', 'table'],
+  beatdrop: ['pulse', 'match', 'zoom', 'table'],
+  cinematic: ['daylight', 'chapters', 'closer', 'zoom', 'table'],
+  travel: ['chapters', 'collage', 'closer', 'daylight', 'zoom', 'table'],
+  aesthetic: ['closer', 'colours', 'match', 'collage', 'daylight', 'zoom', 'table'],
   chill: ['daylight', 'colours'],
-  minimal: ['closer', 'colours', 'zoom'],
-  vlog: ['chapters', 'collage', 'zoom'],
-  story: ['chapters', 'collage', 'zoom'],
-  retro: ['chapters', 'colours', 'closer', 'collage', 'zoom'],
+  minimal: ['closer', 'colours', 'zoom', 'table'],
+  vlog: ['chapters', 'collage', 'zoom', 'table'],
+  story: ['chapters', 'collage', 'zoom', 'table'],
+  retro: ['chapters', 'colours', 'closer', 'collage', 'zoom', 'table'],
 }
 
 /** The least an idea has to suit the pictures to be tried on them. */
@@ -664,6 +673,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   pulse: 0.05,
   collage: 0,
   zoom: 0,
+  table: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
 const AGAIN = 3
@@ -683,6 +693,7 @@ const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
   pulse: 2,
   collage: 3,
   zoom: 4,
+  table: 4,
 }
 const NO_FORM = 0.35
 
@@ -1031,6 +1042,7 @@ function moveOf(
       return own
     case 'collage':
     case 'zoom':
+    case 'table':
       // The paper, or the camera, is what moves.
       return shot.part === 'close' ? 'in' : 'still'
     case 'daylight':
@@ -1110,6 +1122,7 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   pulse: ['inside', 'stand-out', 'whip', 'word-behind', 'poster-title'],
   collage: [],
   zoom: [],
+  table: [],
 }
 
 /* ------------------------------------------------------------------ onto the plan */
@@ -1150,6 +1163,7 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
     }
     case 'collage':
     case 'zoom':
+    case 'table':
       return []
     case 'match':
       return middle.slice(0, 1).map((x) => x.i)
@@ -1168,6 +1182,7 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   pulse: 1.6,
   collage: 4,
   zoom: 2.6,
+  table: 3.4,
 }
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
@@ -1331,7 +1346,7 @@ export function applyConcept(
       // The page of many after the one that is held: where a song opens up, if it says so.
       ...(peak >= 2 && concept.id === 'collage' ? { riseAt: peak + 1 } : {}),
       // There the camera stops, on one that has all of the canvas.
-      ...(peak >= 2 && concept.id === 'zoom' ? { riseAt: peak } : {}),
+      ...(peak >= 2 && (concept.id === 'zoom' || concept.id === 'table') ? { riseAt: peak } : {}),
     },
   }
 }
