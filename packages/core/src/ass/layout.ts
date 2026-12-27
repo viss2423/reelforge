@@ -8,6 +8,7 @@
  * decide where lines break and how wide a left/right aligned block is, never glyph placement.
  */
 import type { CaptionStyle, TextStyle, Us, Word } from '../schema.ts'
+import { exactWidth } from './plate.ts'
 
 /** Inputs of the width estimate. */
 export interface FontSpec {
@@ -16,12 +17,17 @@ export interface FontSpec {
   weight: number
   /** Extra px between characters (ASS `\fsp`). */
   letterSpacing: number
+  /** With these the real width of a word is known. */
+  family?: string
+  italic?: boolean
 }
 
 export const fontSpec = (s: TextStyle): FontSpec => ({
   size: s.fontSize,
   weight: s.fontWeight,
   letterSpacing: s.letterSpacing,
+  family: s.fontFamily,
+  italic: s.italic,
 })
 
 // Sets of single BMP characters (a string iterates by code point, so `new Set(str)` is exact).
@@ -60,6 +66,23 @@ export function measureText(text: string, font: FontSpec): number {
   return em * font.size * weightFactor + Math.max(0, n - 1) * font.letterSpacing
 }
 
+/**
+ * Whether a word has room on a line of its own. In a narrow face it takes hardly more than half
+ * of the estimate: it is not torn apart when it really fits.
+ */
+function wordFits(word: string, font: FontSpec, maxWidth: number): boolean {
+  if (measureText(word, font) <= maxWidth) return true
+  if (font.family === undefined) return false
+  const real = exactWidth(word, {
+    fontFamily: font.family,
+    fontWeight: font.weight,
+    fontSize: font.size,
+    italic: font.italic ?? false,
+    letterSpacing: font.letterSpacing,
+  })
+  return real !== undefined && real <= maxWidth
+}
+
 /** Break a single word wider than `maxWidth` into character chunks that fit. */
 function breakWord(word: string, font: FontSpec, maxWidth: number): string[] {
   const out: string[] = []
@@ -95,7 +118,7 @@ export function wrapText(text: string, font: FontSpec, maxWidth: number): string
         continue
       }
       if (line !== '') lines.push(line)
-      if (measureText(word, font) <= maxWidth) line = word
+      if (wordFits(word, font, maxWidth)) line = word
       else {
         const parts = breakWord(word, font, maxWidth)
         line = parts.pop() ?? ''
