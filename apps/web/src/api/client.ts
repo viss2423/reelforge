@@ -901,6 +901,9 @@ export class ApiClient {
   exportFileUrl(jobId: string, download = false): string {
     return this.url(`/api/exports/${enc(jobId)}/file${download ? '?download=1' : ''}`)
   }
+  exportPosterUrl(jobId: string): string {
+    return this.url(`/api/exports/${enc(jobId)}/poster.jpg`)
+  }
   /** Rendered reel cover (job `cover`); `v` busts the cache after a re-render. */
   coverUrl(projectId: string, o: { thumb?: boolean; download?: boolean; v?: number } = {}): string {
     const q = new URLSearchParams()
