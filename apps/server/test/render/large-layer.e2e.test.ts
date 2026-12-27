@@ -63,6 +63,9 @@ it.skipIf(!ffmpegAvailable())(
         { x: still(540), y: still(near), scale: still(20) },
         { x: still(540), y: to(near, 960), scale: to(20, 1) },
         { x: still(540), y: still(960), scale: to(20, 19), rotation: still(90) },
+        // Three times its size: 3240x2430, going to the right; and a little larger than the canvas.
+        { x: to(440, 740), y: still(1815), scale: still(3) },
+        { x: still(540), y: to(1200, 960), scale: to(1.4, 1.6) },
       ].map((transform, i) => ({
         id: `large${i}`,
         type: 'image',
@@ -76,7 +79,7 @@ it.skipIf(!ffmpegAvailable())(
       const project = makeProject([
         {
           kind: 'main',
-          clips: mainClips([{ assetId: 'black', type: 'image', duration: EACH * 3 }]),
+          clips: mainClips([{ assetId: 'black', type: 'image', duration: EACH * 5 }]),
         },
         { kind: 'overlay', clips: layers },
       ])
@@ -121,6 +124,34 @@ it.skipIf(!ffmpegAvailable())(
           [540, 1600],
         ]),
       ).toEqual(['red', 'blue'])
+      // Going across at one size: its upper edge at 600, and the middle with it.
+      const middle = async (time: number): Promise<number> => {
+        const row = await at(
+          time,
+          Array.from({ length: 107 }, (_, i): [number, number] => [i * 10, 1200]),
+        )
+        return row.indexOf('blue') * 10
+      }
+      expect(
+        await at(1.55, [
+          [300, 580],
+          [300, 612],
+          [300, 700],
+        ]),
+      ).toEqual(['black', 'white', 'red'])
+      expect(Math.abs((await middle(1.35)) - 590)).toBeLessThan(25)
+      expect(Math.abs((await middle(1.55)) - 740)).toBeLessThan(12)
+      // Come to 1728x1296: its upper edge at 312, its lower one at 1608.
+      expect(
+        await at(1.95, [
+          [540, 296],
+          [540, 322],
+          [300, 960],
+          [780, 960],
+          [540, 1594],
+          [540, 1620],
+        ]),
+      ).toEqual(['black', 'white', 'red', 'blue', 'white', 'black'])
     } finally {
       await env.dispose()
     }

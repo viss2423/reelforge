@@ -175,8 +175,10 @@ it('goes into the photos after the one it stops on, and comes out of them before
   const { p, assets, shots, held } = make(21, 10, 'upright')
   const grows = (i: number): boolean => {
     const e = shots[i]!
-    const own = at(p, e.start).find((c) => c.assetId === e.clip.assetId)!
-    return box(own, assets, e.start).w < box(own, assets, e.end - 1000).w
+    const own = (time: number) => at(p, time).find((c) => c.assetId === e.clip.assetId)
+    const first = own(e.start)!
+    const late = e.end - 1000
+    return box(first, assets, e.start).w < box(own(late) ?? first, assets, late).w
   }
   expect(shots.slice(1, held).map((_, i) => grows(i + 1))).not.toContain(true)
   expect(shots.slice(held + 1).map((_, i) => grows(held + 1 + i))).not.toContain(false)

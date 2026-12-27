@@ -35,6 +35,9 @@ const DIVE = 0.68
 /** A print that is in the way of the last look goes off in this time. */
 const OFF: Us = 340_000
 const REST: Camera = { x: 0, y: 0, k: 1 }
+/** How far (px) it runs on while it is over one, and how much of that in a second at most. */
+const RUN = 18
+const RUN_RATE = 30
 
 export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
   const { shots } = st
@@ -134,9 +137,17 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     const k = (s.w * pose.s) / widthOf(s)
     return { x: (W / 2 - pose.x) / k, y: (H / 2 - pose.y) / k, k }
   }
-  /** Where the camera comes to on this one, and where it is when the next one begins. */
-  const stay = (i: number): [Camera, Camera] =>
-    alone(i) ? [over(i), over(i, 1.07)] : [{ ...REST, k: 1.06 }, REST]
+  /**
+   * Where the camera comes to on this one, and where it is when the next one begins. Over the
+   * prints it goes on sideways only: nearer or further, every picture would have to be worked out
+   * anew for each frame of a save.
+   */
+  const stay = (i: number): [Camera, Camera] => {
+    if (alone(i)) return [over(i), over(i, 1.07)]
+    const { duration } = shots[i]!.e.clip
+    const run = Math.min(RUN, (RUN_RATE * Math.max(0.38 * duration, duration - WAY)) / 1e6)
+    return [{ ...REST, x: i % 2 ? run : -run, y: i % 4 < 2 ? run : -run }, REST]
+  }
 
   for (const [i, s] of shots.entries()) {
     const { start, end } = s.e
@@ -153,7 +164,8 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
       const [, left] = stay(i - 1)
       const was = from(i, i - 1, { x: left.x, y: left.y, w: 1 })
       const begin = { x: was.x, y: was.y, k: left.k / was.w }
-      landed = quick ? long : st.frame(Math.min(WAY, long * 0.62))
+      // (Its end on a frame: a layer that ends between two is moved.)
+      landed = quick ? long : st.frame(start + Math.min(WAY, long * 0.62)) - start
       const steps = quick ? 4 : 7
       for (let q = 0; q <= steps; q++)
         path.push({
@@ -215,9 +227,13 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     const layers: MediaClip[] = []
     for (const x of seen.slice(Math.max(0, lowest))) {
       const photo = shots[x.j]!
-      const c = st.layer(photo, RUNS.zoom, start, end)
-      c.fit = 'contain'
-      c.border = { width: EDGE, color: '#FFFFFF' }
+      const layer = (from: Us, until: Us): MediaClip => {
+        const c = st.layer(photo, RUNS.zoom, from, until)
+        c.fit = 'contain'
+        c.border = { width: EDGE, color: '#FFFFFF' }
+        layers.push(c)
+        return c
+      }
       const poses = path.map(({ t, cam }) => ({ t, pose: seenFrom(cam, photo, x.at) }))
       // Nothing lies on the one that is looked at alone.
       if (alone(i) && x.rank > 0 && long - landed > OFF + 200_000) {
@@ -229,9 +245,20 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
           1,
           { t: go, pose: rest },
         )
-        setPoses(c, [...poses, { t: go + OFF, pose: gone, easing: 'easeIn' }])
-      } else setPoses(c, poses)
-      layers.push(c)
+        setPoses(layer(start, end), [...poses, { t: go + OFF, pose: gone, easing: 'easeIn' }])
+      } else if (!alone(i) && long - landed > 40_000) {
+        // On its way, and then at its size: a picture that keeps it is worked out once.
+        setPoses(layer(start, start + landed), poses.slice(0, -1))
+        const still = layer(start + landed, end)
+        setPoses(
+          still,
+          poses.slice(-2).map((q) => ({ ...q, t: q.t - landed })),
+        )
+        still.transform.scale.keyframes = []
+      } else if (alone(i) && x.rank < 0 && landed && long - landed > 40_000) {
+        // From then on the one that is looked at covers it.
+        setPoses(layer(start, start + landed), poses.slice(0, -1))
+      } else setPoses(layer(start, end), poses)
     }
     s.clip.motionOrigin = clone(st.run.origin)
     st.lay(layers, s)
