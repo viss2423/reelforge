@@ -148,7 +148,7 @@ const windowOn = (c: MediaClip, s: Shot, pose: Pose, rect: Rect): MediaClip => {
 }
 
 /** The pose that puts a clip with the shape of `rect` there. */
-const placed = (r: Rect): Pose => ({
+export const placed = (r: Rect): Pose => ({
   x: r.x + r.w / 2,
   y: r.y + r.h / 2,
   s: r.w / Math.min(W, (H * r.w) / r.h),
@@ -203,6 +203,17 @@ const fieldOf = (s: Shot): string => {
   if (!best || best.s < 0.08) return '#E9E4DA'
   return hsl(best.h, clamp(best.s * 1.15, 0.3, 0.78), clamp(best.l, 0.36, 0.66))
 }
+/** The same colour as a paper would have it: under many prints a full one is all one sees. */
+const matOf = (s: Shot): string => {
+  const c = hueOf(fieldOf(s))
+  return c.s < 0.2 ? fieldOf(s) : hsl(c.h, Math.min(0.34, c.s * 0.55), clamp(c.l + 0.04, 0.42, 0.6))
+}
+/** Whether one takes them for the same colour. */
+const sameColour = (a: string, b: string): boolean => {
+  const [x, y] = [hueOf(a), hueOf(b)]
+  const turn = Math.abs(((x.h - y.h + 540) % 360) - 180)
+  return Math.abs(x.l - y.l) < 0.25 && (turn < 28 || Math.min(x.s, y.s) < 0.08)
+}
 /** Nearly black, with a trace of the picture's darkest colour. */
 const darkOf = (s: Shot): string => {
   const d = (s.read?.palette ?? []).map((c) => hueOf(c.hex)).toSorted((a, b) => a.l - b.l)[0]
@@ -215,7 +226,7 @@ const INK = '#191714'
  * What the pictures lie on, from their own light and colour: nearly black for a night, white or
  * grey where there is little colour, else a muted tint of the colour they share.
  */
-const paperOf = (st: Stage): string => {
+export const paperOf = (st: Stage): string => {
   const reads = st.shots.flatMap((s) => s.read ?? [])
   const mean = (of: (r: PictureRead) => number): number =>
     reads.reduce((n, r) => n + of(r), 0) / (reads.length || 1)
@@ -1346,7 +1357,11 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
       .filter((x) => x >= 850_000 && x < to)
       .toReversed(),
   ].map((x) => ({ x, ...clearOf(st, st.title!, own, x) }))
-  const { x: over, y, way } = until.find((o) => !o.hit) ?? until[0]!
+  const {
+    x: over,
+    y,
+    way,
+  } = until.find((o) => !o.hit) ?? until.toSorted((a, b) => a.cost - b.cost)[0]!
   st.type(st.title, 0, st.frame(over), own, {
     x: W / 2,
     y,
@@ -1478,41 +1493,108 @@ const wall = (st: Stage): void => {
   }
 }
 
-/** Where the prints of a pile come to lie, and how far they are turned. */
+/** Where the prints of a pile come to lie, and how far they are turned: high and low in turns. */
 const PLACES = [
-  { x: -20, y: -40, turn: -3.5 },
-  { x: 110, y: 330, turn: 4 },
-  { x: -120, y: -330, turn: -5 },
-  { x: 90, y: -120, turn: 3 },
-  { x: -110, y: 380, turn: 6 },
+  { x: -40, y: -390, turn: -3.5 },
+  { x: 110, y: 440, turn: 4 },
+  { x: -120, y: -340, turn: -5 },
+  { x: -100, y: 390, turn: -2 },
+  { x: 90, y: -380, turn: 3 },
+  { x: -20, y: 420, turn: 5 },
   { x: 120, y: -400, turn: -2.5 },
+  { x: 60, y: 350, turn: -4 },
 ] as const
 
 const pile = (st: Stage): void => {
   const { shots } = st
   const photos = shots.filter((s) => !s.moving)
-  const print = (s: Shot, on: Shot, n: number): MediaClip => {
+  /** It opens on one that is large and whole, with room for the title under it. */
+  const titled = !!st.title
+  const rectOf = (s: Shot, place: (typeof PLACES)[number]): Rect => {
+    if (s === photos[0] && s === shots[0]) {
+      const ratio = s.h / s.w
+      const w = Math.min(titled && ratio < 1 ? 900 : 960, 1300 / ratio)
+      return { x: (W - w) / 2, y: 130, w, h: w * ratio }
+    }
     const ratio = clamp(s.h / s.w, 0.8, 1.3)
-    const w = ratio > 1 ? 720 : 860
-    const place = PLACES[n % PLACES.length]!
-    const at = {
+    const w = ratio > 1 ? 720 : 960
+    return {
       x: W / 2 - w / 2 + place.x,
       y: H / 2 - (w * ratio) / 2 + place.y,
       w,
       h: w * ratio,
     }
+  }
+  /** Where the face in a print is on the canvas, else the upper half of whoever it shows. */
+  const faceIn = (s: Shot, at: Rect): Rect | undefined => {
+    const f = st.run.assets[s.clip.assetId]?.subject
+    const b = f ?? s.subject
+    if (!b) return undefined
+    const pose = filling(s, at)
+    const [w, h] = [s.w * pose.s, s.h * pose.s]
+    const half = 0.3 * Math.min(b.w * w, b.h * h)
+    const x = pose.x + ((f ? f.fx : b.x + b.w / 2) - 0.5) * w
+    const y = pose.y + ((f ? f.fy : b.y + 0.3 * b.h) - 0.5) * h
+    return { x: x - half, y: y - half, w: 2 * half, h: 2 * half }
+  }
+  const hides = (at: Rect, face: Rect): number =>
+    (Math.max(0, Math.min(at.x + at.w, face.x + face.w) - Math.max(at.x, face.x)) *
+      Math.max(0, Math.min(at.y + at.h, face.y + face.h) - Math.max(at.y, face.y))) /
+    (face.w * face.h)
+  /** In turns, but not over the face of one that has only just come. */
+  const places: (typeof PLACES)[number][] = []
+  /** How much of its face there the next one has to hide, wherever that comes to lie. */
+  const spoilt = (s: Shot, place: (typeof PLACES)[number], next: Shot): number => {
+    const face = faceIn(s, rectOf(s, place))
+    return face ? Math.min(...PLACES.map((p) => hides(rectOf(next, p), face))) : 0
+  }
+  for (const [n, s] of photos.entries()) {
+    const next = photos[n + 1]
+    const old = photos.slice(Math.max(0, n - 3), n).map((x, k, all) => {
+      const at = places[n - all.length + k]!
+      const beats = st.run.beats.filter((b) => b > x.e.start + 40_000 && b <= s.e.start).length
+      const fresh = beats < 1 || s.e.start - x.e.start < 600_000 || k === all.length - 1
+      return { at, face: faceIn(x, rectOf(x, at)), much: fresh ? 1 : 0.15 }
+    })
+    const cost = (place: (typeof PLACES)[number], turn: number): number =>
+      old.reduce((sum, x) => sum + (x.face ? x.much * hides(rectOf(s, place), x.face) : 0), 0) +
+      (old.at(-1)?.at === place ? 1 : 0) +
+      (next ? spoilt(s, place, next) : 0) +
+      0.01 * turn
+    const all = PLACES.map((_, k) => PLACES[(n + k) % PLACES.length]!)
+    places.push(all.map((p, k) => ({ p, c: cost(p, k) })).toSorted((a, b) => a.c - b.c)[0]!.p)
+  }
+  const print = (s: Shot, on: Shot, n: number): MediaClip => {
+    const place = places[n]!
+    const at = rectOf(s, place)
     const c = windowOn(st.layer(s, RUNS.print, on.e.start, on.e.end), s, filling(s, at), at)
     c.transform.rotation.value = place.turn
     return c
   }
+  /** Under a wide one there is another one from the start: no half-empty page. */
+  const first = photos[0]
+  const begun =
+    first === shots[0] && rectOf(first!, PLACES[0]).h < 1000 && photos.length > 4
+      ? photos
+          .slice(3)
+          .filter((x) => x.moment !== first!.moment)
+          .toSorted((a, b) => b.h / b.w - a.h / a.w)[0]
+      : undefined
   let ground = ''
+  /** The last two of them. */
+  const were: string[] = []
   let since = 0
   for (const s of shots.slice(0, -1)) {
     const n = photos.indexOf(s)
     // The colour changes with the picture, but never faster than twice a second.
     if (n < 0 || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     if (!ground || s.e.start - since >= 480_000) {
-      ground = [fieldOf(s), darkOf(s), '#FAFAF8'].find((c) => st.legible(c)) ?? fieldOf(s)
+      const all = [matOf(s), darkOf(s), '#FAFAF8'].filter((c) => st.legible(c))
+      // Pictures of one place have one colour: after two pages of it another one.
+      const next = all.find((c) => !(were.length > 1 && were.every((x) => sameColour(x, c))))
+      ground = next ?? all[0] ?? matOf(s)
+      were.push(ground)
+      if (were.length > 2) were.shift()
       since = s.e.start
     }
     /** Since when it lies there: the first one from the start. */
@@ -1528,13 +1610,25 @@ const pile = (st: Stage): void => {
       ][k]!
     }
     const layers = photos
-      .slice(Math.max(0, n - 3), n)
+      .slice(Math.max(0, n - 2), n)
       .map((x) => adrift(print(x, s, photos.indexOf(x)), down(x), way(x)))
     const top = print(s, s, n)
     const there = poseAt(top, 0)
     if (n) land(top, s, { ...there, s: there.s * 1.28 }, way(s))
     else adrift(top, down(s), way(s))
     layers.push(top)
+    if (begun && n < 2) {
+      const h = Math.min(titled ? 860 : 1020, 860 * (begun.h / begun.w))
+      const at = { x: 170, y: H - 50 - h, w: 860, h }
+      const c = windowOn(
+        st.layer(begun, RUNS.print, s.e.start, s.e.end),
+        begun,
+        filling(begun, at),
+        at,
+      )
+      c.transform.rotation.value = 3
+      layers.unshift(adrift(c, 0, { x: -1, y: 0 }))
+    }
     layers[0]!.backdrop = ground
     st.lay(layers, s)
   }
