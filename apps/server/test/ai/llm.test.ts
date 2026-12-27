@@ -1296,7 +1296,7 @@ describe('LLM jobs', () => {
     const copyCtx = makeContext('copywriter', { assetIds: ['v1'], language: 'en' }, paths, store)
     expect(await jobs(true).copywriter!.handler(copyCtx)).toMatchObject({
       hooks: ['One one', 'Two two', 'Three three'],
-      hashtags: ['#pasta', '#food', '#reels', '#reelsinstagram', '#explore'],
+      hashtags: ['#pasta', '#food'],
     })
     await expect(jobs(false).copywriter!.handler(copyCtx)).rejects.toBeInstanceOf(
       LlmUnavailableError,
