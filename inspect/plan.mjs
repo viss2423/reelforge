@@ -111,20 +111,32 @@ const grey = [
 ]
 const plans = [
   {
-    id: 'forms',
-    ref: 'work/titles-clear',
-    shards: 5,
+    id: 'batch',
+    ref: 'work/looks-batch',
+    shards: 6,
     cases: [
+      c('fourteen-10-hd', 14, 10, ['beach', 'food'], { resolution: '1080p', fps: 60 }),
       c('colours-8-10', 8, 10, ['beach', 'food'], { words: 'colours' }),
       c('colours-14-15', 14, 15, ['hike', 'beach'], { words: 'colours' }),
-      c('colours-14-10', 14, 10, ['food', 'pets'], { words: 'colours' }),
-      c('details-8-10', 8, 10, ['food', 'pets'], { words: 'details' }),
       c('details-14-15', 14, 15, ['wedding', 'beach'], { words: 'details', people: true }),
-      c('details-8-15', 8, 15, ['pets', 'hike'], { words: 'details' }),
-      c('match-14-10', 14, 10, ['wedding', 'beach'], { words: 'match cut, same frame', people: true }),
-      c('daylight-8-10', 8, 10, ['beach'], { words: 'sunset' }),
-      c('chapters-14-15', 14, 15, ['hike'], { words: 'the story of our day' }),
-      c('pulse-8-10', 8, 10, ['wedding'], { words: 'rhythm', people: true }),
+      c('zoom-14-10-hd', 14, 10, ['wedding', 'beach'], {
+        words: 'zoom out',
+        people: true,
+        resolution: '1080p',
+        fps: 60,
+      }),
+      c('zoom-video', 8, 15, ['hike', 'beach'], { words: 'zoom out', videos: V.slice(0, 2) }),
+      c('throw-14-10-hd', 14, 10, ['wedding', 'beach'], {
+        words: 'swipe',
+        people: true,
+        resolution: '1080p',
+        fps: 60,
+      }),
+      c('throw-video', 8, 15, ['hike', 'beach'], { words: 'swipe', videos: V.slice(0, 2) }),
+      c('handmade-14-15', 14, 15, ['wedding', 'beach'], { words: 'handmade collage', people: true }),
+      c('handmade-5-5', 5, 5, S, { words: 'handmade collage', shape: 'up' }),
+      c('forty-10', 40, 10, S),
+      c('sunset-8-10', 8, 10, ['beach'], { words: 'sunset' }),
     ],
   },
 ]
