@@ -9,7 +9,7 @@ import path from 'node:path'
 import type { DataPaths, Logger } from '../contracts.ts'
 import type { SqliteStore } from '../db/store.ts'
 import { uploadTempFile } from '../media/uploads.ts'
-import { exportFile } from '../paths.ts'
+import { exportFile, exportPoster } from '../paths.ts'
 
 export interface MaintenanceOptions {
   store: SqliteStore
@@ -46,9 +46,10 @@ export const runMaintenance = async (opts: MaintenanceOptions): Promise<Maintena
     if (job.finishedAt >= (isExport ? exportCutoff : jobCutoff)) continue
     store.deleteJob(job.id)
     report.jobs++
-    if (isExport) {
+    if (isExport || job.kind === 'export.ahead') {
       await rm(exportFile(paths, job.id), { force: true })
-      report.exports++
+      await rm(exportPoster(paths, job.id), { force: true })
+      if (isExport) report.exports++
     }
   }
 

@@ -8,7 +8,7 @@
  * - Share (phones): Web Share Level 2 needs a `File`; that's the only way into
  *   Instagram/TikTok's share targets and iOS "Save Video" (a download lands in Files, not
  *   Photos). It also needs a tap from the last few seconds, which fetching a big export
- *   outlives: see useShareExport.ts.
+ *   outlives: see video.ts.
  */
 import { api } from '@/api/index.ts'
 
@@ -42,21 +42,6 @@ export const canShareFiles = (): boolean => {
 export const canStreamSave = (): boolean =>
   typeof window !== 'undefined' &&
   typeof (window as SaveFilePickerWindow).showSaveFilePicker === 'function'
-
-/** The finished video as a file the share sheet accepts. Fetched whole: Web Share needs it. */
-export const fetchExportFile = async (
-  jobId: string,
-  fileName: string,
-  signal?: AbortSignal,
-): Promise<File> => {
-  const res = await fetch(api.exportFileUrl(jobId), {
-    credentials: 'include',
-    headers: api.authHeaders(),
-    ...(signal ? { signal } : {}),
-  })
-  if (!res.ok) throw new Error(`Download failed (${res.status})`)
-  return new File([await res.blob()], fileName, { type: 'video/mp4' })
-}
 
 /** `blocked`: the browser wants a fresh tap, because the one that asked has expired. */
 export type ShareOutcome = 'shared' | 'cancelled' | 'blocked'

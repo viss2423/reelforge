@@ -13,7 +13,7 @@ import { Spinner } from '@/components/Spinner.tsx'
 import { toast } from '@/components/Toast.tsx'
 import { ExportPlayer } from '@/exports/ExportResult.tsx'
 import { canShareFiles, canStreamSave, exportFileName, saveExportToDisk } from '@/exports/share.ts'
-import { shareLabels } from '@/exports/shareLabels.ts'
+import { gettingLabel, shareLabels } from '@/exports/shareLabels.ts'
 import { useShareExport } from '@/exports/useShareExport.ts'
 import { cn } from '@/lib/cn.ts'
 import { editorStore } from '@/state/editorStore.ts'
@@ -74,6 +74,28 @@ function Row({ children, testId }: { children: ReactNode; testId: string }) {
   )
 }
 
+/** What goes under the post, as wide as it can be, and the button to take it along. */
+function PostText({ text, what, label }: { text: string; what: string; label: string }) {
+  return (
+    <div
+      className="flex flex-col items-start gap-3 border-t border-line py-3"
+      data-testid="share-caption"
+    >
+      <p className="w-full text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
+        {text}
+      </p>
+      <Button
+        size="sm"
+        icon={<ClipboardCopy size={16} />}
+        onClick={() => void copyText(text, what)}
+        data-testid="share-copy-caption"
+      >
+        {label}
+      </Button>
+    </div>
+  )
+}
+
 function CaptionRow({ credits }: { credits: string }) {
   const projectId = useEditor((s) => s.project?.id)
   const copy = useCopyResult(projectId)
@@ -83,20 +105,10 @@ function CaptionRow({ credits }: { credits: string }) {
   const tags = useHashtags(copy?.hashtags, trends.data?.hashtags)
   if (copy) {
     const text = postText(copy.caption, tags, credits)
-    return (
-      <Row testId="share-caption">
-        <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
-          {text}
-        </p>
-        <Button
-          size="sm"
-          icon={<ClipboardCopy size={16} />}
-          onClick={() => void copyText(text, tags.length ? 'Caption and hashtags' : 'Caption')}
-          data-testid="share-copy-caption"
-        >
-          {tags.length ? 'Copy caption + hashtags' : 'Copy caption'}
-        </Button>
-      </Row>
+    return tags.length ? (
+      <PostText text={text} what="Caption and hashtags" label="Copy caption + hashtags" />
+    ) : (
+      <PostText text={text} what="Caption" label="Copy caption" />
     )
   }
   if (llm)
@@ -116,19 +128,11 @@ function CaptionRow({ credits }: { credits: string }) {
   if (!tags.length) return null
   const text = postText('', tags, credits)
   return (
-    <Row testId="share-caption">
-      <p className="min-w-0 flex-1 text-small whitespace-pre-line text-fg [overflow-wrap:anywhere]">
-        {text}
-      </p>
-      <Button
-        size="sm"
-        icon={<ClipboardCopy size={16} />}
-        onClick={() => void copyText(text, 'Hashtags')}
-        data-testid="share-copy-caption"
-      >
-        {credits ? 'Copy credit + hashtags' : 'Copy hashtags'}
-      </Button>
-    </Row>
+    <PostText
+      text={text}
+      what="Hashtags"
+      label={credits ? 'Copy credit + hashtags' : 'Copy hashtags'}
+    />
   )
 }
 
@@ -234,9 +238,9 @@ function FileActions({
   const name = exportFileName(projectName, job.id)
   const share = canShareFiles()
   const save = !share && canStreamSave()
-  // Just exported: sharing is what comes next, so a small video is fetched ahead of the tap.
+  // Just exported: sharing is what comes next, so the video is fetched ahead of the tap.
   const sharing = useShareExport(job, name, credits, { prefetch: true, copy: sound })
-  const labels = shareLabels(share, sharing.tapAgain)
+  const labels = shareLabels(share, sharing.tapAgain, gettingLabel(sharing.video))
   const saveToDisk = async () => {
     setSaving(true)
     try {
@@ -248,14 +252,13 @@ function FileActions({
     }
   }
   return (
-    <div className="flex w-full gap-2">
+    <div className="flex w-full flex-wrap gap-2">
       {share && (
         <Button
           variant="primary"
           size="lg"
-          className="flex-1"
+          className="w-full tabular-nums"
           icon={<Share2 size={20} />}
-          loading={sharing.busy}
           onClick={sharing.share}
           data-testid="export-share"
         >

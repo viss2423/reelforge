@@ -4,6 +4,9 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 
+/** Those this process has. Node closes a database nobody refers to any more, and its lock is gone. */
+const held = new Set<DatabaseSync>()
+
 /** Returns how to let go, or undefined while another process has it. */
 export const takeLock = (file: string): (() => void) | undefined => {
   const db = new DatabaseSync(file)
@@ -15,7 +18,10 @@ export const takeLock = (file: string): (() => void) | undefined => {
     if ((err as { errcode?: number }).errcode === 5) return undefined
     throw err
   }
-  return () => db.close()
+  held.add(db)
+  return () => {
+    if (held.delete(db)) db.close()
+  }
 }
 
 /** Tries for `ms`; `onWait` once, when it has to. */
