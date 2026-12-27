@@ -360,7 +360,7 @@ describe.skipIf(skipBecause(NO_FFMPEG))('MusicLibrary (FFmpeg)', () => {
       fetch: (async () => {
         most = Math.max(most, ++now)
         // Until the next one is here too, however slow the machine is; the last one stays alone.
-        await vi.waitFor(() => expect(now).toBeGreaterThan(1), 500).catch(() => undefined)
+        await vi.waitUntil(() => now > 1, 500).catch(() => undefined)
         await new Promise((r) => setTimeout(r, 15))
         now--
         return new Response(new Uint8Array([1]), { headers: { 'content-type': 'application/ogg' } })
