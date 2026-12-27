@@ -51,8 +51,9 @@ const DAY = 86_400_000
 const NIGHT = 5 * 3_600_000
 
 /**
- * The date on the album, the way it is written in `locale`: "14 October", "14 – 16 October".
- * Undefined where not every picture has one, and where they are from more than a month.
+ * The days on the album, the way they are written in `locale`: "14 – 16 October". Undefined where
+ * not every picture has a date, and where they are from more than a month or from one day: a single
+ * date tells nothing, and with it every reel of the day would begin with the same words.
  */
 export function dateOf(reel: ReelRead, locale: string): string | undefined {
   const at = reel.pictures.flatMap((p) => (p.taken === undefined ? [] : [p.taken - NIGHT]))
@@ -60,7 +61,7 @@ export function dateOf(reel: ReelRead, locale: string): string | undefined {
   const [from, to] = [Math.min(...at), Math.max(...at)]
   const days = Math.floor(to / DAY) - Math.floor(from / DAY)
   // Half a year of somebody's photos is not an occasion.
-  if (days > 31) return undefined
+  if (days < 1 || days > 31) return undefined
   const how = { day: 'numeric', month: 'long', timeZone: 'UTC' } as const
   try {
     return new Intl.DateTimeFormat(locale, how).formatRange(from, to)
