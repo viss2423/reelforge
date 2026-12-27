@@ -1610,7 +1610,7 @@ const pile = (st: Stage): void => {
       ][k]!
     }
     const layers = photos
-      .slice(Math.max(0, n - 3), n)
+      .slice(Math.max(0, n - 2), n)
       .map((x) => adrift(print(x, s, photos.indexOf(x)), down(x), way(x)))
     const top = print(s, s, n)
     const there = poseAt(top, 0)
