@@ -454,8 +454,12 @@ export class AudiusSource extends CatalogueSource {
         .map((t) => t.artist),
     )
     const readBefore = open.filter((id) => judged.has(id)).slice(0, ARTISTS)
-    const active = readBefore.filter((id) => lately.has(artists.get(id)!))
-    const others = readBefore.filter((id) => !lately.has(artists.get(id)!))
+    // Also those who are in no chart today.
+    const active = [...judged]
+      .filter(([id, v]) => !v.out && !distrusted.has(id) && lately.has(v.name))
+      .map(([id]) => id)
+      .slice(0, ARTISTS)
+    const others = readBefore.filter((id) => !active.includes(id))
     await Promise.all(
       [...unread.slice(0, ARTISTS), ...active, ...turnOf(others, turn)].map(async (id) => {
         try {
@@ -466,7 +470,10 @@ export class AudiusSource extends CatalogueSource {
           for (const row of rows) add(row, 0)
           const uploads = rows.flatMap((row) => Track.safeParse(row).data ?? [])
           if (!judged.get(id)?.out)
-            judged.set(id, { name: artists.get(id)!, out: carriesLabels(uploads) })
+            judged.set(id, {
+              name: artists.get(id) ?? judged.get(id)!.name,
+              out: carriesLabels(uploads),
+            })
         } catch (err) {
           // The charts are enough of a list.
           if (signal?.aborted) throw err

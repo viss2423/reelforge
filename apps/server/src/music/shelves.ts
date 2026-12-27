@@ -219,7 +219,7 @@ export const line = (shelf: Shelf, songs: readonly SourceTrack[], now: number): 
         s:
           0.6 * freshness(t.releasedAt, now) +
           modern +
-          (shelf.before && has(t, shelf.before) ? 1 : 0) +
+          (shelf.before && has(t, shelf.before) ? 2 : 0) +
           0.3 * (t.popularity ?? 0.3) +
           style +
           0.4 * lot(t.id),
