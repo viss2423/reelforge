@@ -1,10 +1,12 @@
 import type { Asset, Job } from '@reelforge/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client.ts'
+import { api } from '@/api/index.ts'
 import {
   applyServerEvent,
   createQueryClient,
   isActiveJob,
+  jobsOptions,
   qk,
   refetchAfterReconnect,
   selectExports,
@@ -50,6 +52,20 @@ describe('applyServerEvent', () => {
     applyServerEvent(qc, { type: 'asset', asset: makeAsset({ id: 'new' }) })
     expect(qc.getQueryData(qk.assets)).toHaveLength(2)
     expect(qc.getQueryState(qk.assets)?.isInvalidated).toBe(true)
+  })
+  it('a list that left the host before the news does not undo it', async () => {
+    const qc = createQueryClient()
+    let answer!: (l: Job[]) => void
+    const jobs = vi.spyOn(api, 'jobs').mockReturnValue(new Promise((r) => (answer = r)))
+    const asked = qc.fetchQuery(jobsOptions)
+    applyServerEvent(qc, { type: 'job', job: job('j1', { status: 'cancelled' }) })
+    answer([job('j1'), job('j2')])
+    expect((await asked).map((j) => j.status)).toEqual(['cancelled', 'running'])
+    // A list asked for later knows better.
+    jobs.mockResolvedValue([job('j1', { status: 'done' })])
+    await qc.invalidateQueries({ queryKey: qk.jobs })
+    expect((await qc.fetchQuery(jobsOptions))[0]?.status).toBe('done')
+    jobs.mockRestore()
   })
   it('folds job and asset events into cached lists', () => {
     const qc = createQueryClient()

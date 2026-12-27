@@ -18,6 +18,8 @@ export interface BindOptions {
   onWaiting?: (waiting: false | 'picture' | 'sound') => void
   onSoundUnavailable?: (unavailable: boolean) => void
   onPictureUnavailable?: (unavailable: boolean) => void
+  /** Calls back when the computer is there again. Answers with the stop. */
+  onReconnect?: (cb: () => void) => () => void
 }
 
 export const bindPreviewEngine = (
@@ -76,6 +78,7 @@ export const bindPreviewEngine = (
     engine.on('waiting', () => opts.onWaiting?.(engine.waitingFor ?? 'picture')),
     engine.on('sound-status', () => opts.onSoundUnavailable?.(engine.soundUnavailable)),
     engine.on('picture-status', () => opts.onPictureUnavailable?.(engine.pictureUnavailable)),
+    opts.onReconnect?.(() => engine.retryPicture?.()) ?? (() => undefined),
   ]
 
   return () => {

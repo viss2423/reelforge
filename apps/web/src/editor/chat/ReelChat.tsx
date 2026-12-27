@@ -55,6 +55,7 @@ import { editorStore } from '@/state/editorStore.ts'
 import { useLostClips } from '@/state/imports.ts'
 import { locateClip, useEditor, useSelectedClip } from '@/state/selectors.ts'
 import { chatListHeight, MEDIA_PANEL } from '../layout.ts'
+import { goOnWithout } from '../panels/ai/autoedit/host.ts'
 import { pendingAutoEdit } from '../panels/ai/autoedit/session.ts'
 import { useImporting } from '../ImportBar.tsx'
 import { useReel } from '@/state/reels.ts'
@@ -311,6 +312,21 @@ function Start({
   const importing = sending && reel?.state !== 'working'
   const queued =
     !!project && (reel?.state === 'waiting' || pendingAutoEdit(project.id) !== undefined)
+  const missing = (!sending && reel?.state === 'waiting' && reel.clips?.missing.length) || 0
+  // Nothing is on its way any more: what it waits for, and the way on.
+  if (missing)
+    return (
+      <li className="flex items-center gap-3 py-1" data-testid="chat-waits">
+        <p className={cn('min-w-0 flex-1', compact ? 'text-headline' : 'text-title')}>
+          Your reel waits for {missing === 1 ? '1 clip' : `${missing} clips`}
+        </p>
+        {!!reel?.clips?.there && (
+          <Button className="shrink-0" onClick={() => goOnWithout(reel.projectId)}>
+            Make it without
+          </Button>
+        )}
+      </li>
+    )
   // The bar above counts them in. An edit asked for on Home starts by itself after that.
   if (importing || (queued && (owed || isUnedited(project))))
     return (

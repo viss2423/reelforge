@@ -524,7 +524,7 @@ const titled = (given: AutoEditPlan, concept: Concept, c: CreativeChoices): Auto
   const own = c.english ? saying(concept) : undefined
   // Another idea does not come with the same words.
   const said = c.concepts!.slice(0, c.concepts!.indexOf(concept)).some((x) => saying(x) === own)
-  // With nothing to say about them, the date: as one writes it on an album.
+  // With nothing to say about them, the days of a trip: as one writes them on an album.
   const text = own && !said ? own : dateOf(c.reel!, navigator.language)
   return text ? { ...plan, hookText: { ...c.titles, text, onOpening: true } } : plan
 }

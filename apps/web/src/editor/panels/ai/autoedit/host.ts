@@ -78,8 +78,9 @@ export const sendMissing = async (
   missing: readonly number[],
   files: File[],
 ): Promise<void> => {
-  const more = files.length - missing.length
-  const slots = [...missing, ...(more > 0 ? await api.addReelClips(projectId, more) : [])]
+  // (Said also without more: a reel made without them waits for these again.)
+  const more = await api.addReelClips(projectId, Math.max(0, files.length - missing.length))
+  const slots = [...missing, ...more]
   enqueueUploads(files.slice(0, slots.length), { projectId, slots })
 }
 
@@ -269,7 +270,7 @@ export const watchHostReel = (projectId: string): (() => void) => {
 export const useHostReel = (projectId: string, ready: boolean): void =>
   useEffect(() => (ready ? watchHostReel(projectId) : undefined), [projectId, ready])
 
-/** Go on without the clips that did not arrive. */
+/** Without the clips that did not arrive, for good. */
 export const goOnWithout = (projectId: string): void =>
   void api
     .reelAction(projectId, 'go')
