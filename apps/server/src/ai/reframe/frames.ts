@@ -217,7 +217,8 @@ export const streamFrames = async (o: FrameStreamOptions): Promise<number> => {
   const head = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'error', ...FF_PROGRESS]
   const tail = ['-map', '0:v:0', '-an', '-sn', '-dn', '-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1']
   const sample = o.fps > 0 ? `fps=${o.fps},` : ''
-  const hw = await analysisHwaccelArgs(o.ffmpeg)
+  // A photo (no rate): the video decoder of the GPU cannot read it, and trying takes two starts.
+  const hw = o.fps > 0 ? await analysisHwaccelArgs(o.ffmpeg) : []
   const portableWith = (hwArgs: readonly string[]): string[] => [
     ...head,
     ...hwArgs,
