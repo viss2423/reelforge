@@ -27,6 +27,7 @@ import type { AssetSubject } from '@reelforge/core'
 import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../contracts.ts'
 import { FFMPEG_BASE, run } from '../media/ffmpeg.ts'
+import { lookScale } from '../media/photo.ts'
 import { detectThings, labelsOf, mainThing } from './labels.ts'
 import { PHOTO_THREADS, withSession } from './onnx.ts'
 import { YunetDetector } from './reframe/detector.ts'
@@ -429,7 +430,7 @@ export const decodeArgs = (file: string, seek?: number): string[] => [
   '-frames:v',
   '1',
   '-vf',
-  `scale='if(gte(iw,ih),${DECODE_SIDE},-2)':'if(gte(iw,ih),-2,${DECODE_SIDE})':flags=area,format=rgb24`,
+  lookScale(DECODE_SIDE),
   '-f',
   'image2pipe',
   '-c:v',
@@ -538,12 +539,16 @@ export const analyzeSubject = async (o: {
   onFrame?: (frame: RgbFrame) => Promise<void>
   /** Seconds into a video. */
   seek?: number
+  /** The picture, when it was read already. */
+  frame?: RgbFrame | undefined
   signal?: AbortSignal
 }): Promise<AssetSubject> => {
-  const frame = await decodeFrame(o.ffmpeg, o.file, {
-    ...(o.seek !== undefined ? { seek: o.seek } : {}),
-    ...(o.signal ? { signal: o.signal } : {}),
-  })
+  const frame =
+    o.frame ??
+    (await decodeFrame(o.ffmpeg, o.file, {
+      ...(o.seek !== undefined ? { seek: o.seek } : {}),
+      ...(o.signal ? { signal: o.signal } : {}),
+    }))
   // Side by side: each of them leaves most of the processor idle.
   const also = o.onFrame?.(frame)
   const things = o.objectModel

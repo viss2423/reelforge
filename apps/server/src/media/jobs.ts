@@ -8,10 +8,16 @@ import { canCutOut, needsFilm, needsRead, type Asset, type AssetSubject } from '
 import { z } from 'zod'
 import { objectModel } from '../ai/labels.ts'
 import { cutsAnything } from '../ai/matte/models.ts'
-import type { RgbFrame } from '../ai/reframe/frames.ts'
+import { PpmStreamParser, type RgbFrame } from '../ai/reframe/frames.ts'
 import { findHead, maybeHead, pictureModel, readPicture } from '../ai/pictureRead.ts'
 import { inferScene, sceneModel } from '../ai/sceneHint.ts'
-import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
+import {
+  analyzeSubject,
+  DECODE_SIDE,
+  decodeFrame,
+  faceModel,
+  saliencyModel,
+} from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
 import { photoCopies, photoFile } from './photo.ts'
@@ -231,13 +237,19 @@ const analysePicture = async (
 /** The copy of a photo that is looked at: more than any model sees. */
 const LOOKED_AT = 1440
 
-const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
+const analysePhoto = async (
+  ctx: JobContext,
+  asset: Asset,
+  /** Read together with its copies. */
+  frame?: RgbFrame,
+): Promise<void> => {
   try {
     const objects = objectModel(ctx.paths)
     let seen: RgbFrame | undefined
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
       file: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset, LOOKED_AT),
+      frame,
       onFrame: (frame) => {
         seen = frame
         return analyseScene(ctx, asset, frame)
@@ -315,9 +327,17 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
+    let seen: RgbFrame | undefined
+    const looks = asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly
     const layout = await tracked(ctx, asset, 'thumbnails', async (info) => {
       const at = { paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }
-      const quick = await photoCopies(at, asset, info)
+      const ppm = new PpmStreamParser((f) => (seen ??= f))
+      const quick = await photoCopies(
+        at,
+        asset,
+        info,
+        looks ? { side: DECODE_SIDE, data: (c) => ppm.push(c) } : undefined,
+      )
       if (quick) return quick
       return makeThumbnails({
         tools: ctx.tools,
@@ -335,8 +355,8 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
         },
       })
     })
-    if (asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly) {
-      await analysePhoto(ctx, asset)
+    if (looks) {
+      await analysePhoto(ctx, asset, seen)
       if (!looksCloser(ctx.store.getAsset(asset.id))) cutOutAhead(ctx, asset.id)
       else if (!ctx.signal.aborted)
         ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })
