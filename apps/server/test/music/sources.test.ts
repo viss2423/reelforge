@@ -289,6 +289,21 @@ describe('AudiusSource', () => {
       expect(asked.filter((u) => u.includes('sort_method=recent&offset=0')).length).toBe(21)
     })
 
+    it('has the other songs of artists in the charts when the network ends a long reading', async () => {
+      const songs = uploads('ann', 12, 20, 0, 'Live')
+      const src = new AudiusSource({
+        gate: new RateGate(0),
+        fetch: async (url) => {
+          const u = url instanceof Request ? url.url : url.toString()
+          if (u.includes('sort_method=popular')) return new Response('', { status: 429 })
+          const data = u.includes('/users/ann/') ? songs : u.includes('/trending') ? [songs[0]] : []
+          return new Response(JSON.stringify({ data }))
+        },
+      })
+      await src.refresh()
+      expect(await src.all()).toHaveLength(12)
+    })
+
     it('still knows them after a restart, in a search and for songs fetched before', async () => {
       const file = path.join(mkdtempSync(path.join(tmpdir(), 'rf-audius-')), 'audius.json')
       const all = { flood: uploads('flood', 60, 1, 7), once: uploads('once', 30, 20, 1) }
