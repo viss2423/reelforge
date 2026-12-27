@@ -16,15 +16,14 @@ jobs:
       jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
-        with: { node-version: 26 }
+        with: { node-version: 26, cache: pnpm }
       - id: plan
         run: node inspect/plan.mjs | grep '^jobs=' >> "$GITHUB_OUTPUT"
       - id: have
         uses: actions/cache/restore@v4
         with: { path: ~/inspect, key: '${{ env.DATA_KEY }}', lookup-only: true }
-      - if: steps.have.outputs.cache-hit != 'true'
-        uses: pnpm/action-setup@v4
       - if: steps.have.outputs.cache-hit != 'true'
         run: sudo bash scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
       - if: steps.have.outputs.cache-hit != 'true'
