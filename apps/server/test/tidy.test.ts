@@ -66,6 +66,22 @@ it('keeps the three newest and the one in use, and what others link to', async (
   expect(said.filter((s) => s.step === 'pruned').map((s) => s.dir)).toEqual([sha(4), sha(6)])
 })
 
+it('shared packages go when no release on the disk needs them', async () => {
+  const packages = ['packages-aa', 'packages-bb', 'packages-cc']
+  await Promise.all([1, 2, 3, 4].map((n) => release(n)))
+  await Promise.all(packages.map((name) => mkdir(path.join(at(name), '@'), { recursive: true })))
+  // One is needed by a release that is only kept for going back, one by a release that goes now.
+  await writeFile(path.join(at(sha(3)), '.packages'), 'packages-aa\r\n')
+  await writeFile(path.join(at(sha(4)), '.packages'), 'packages-bb\r\n')
+  await symlink(path.join(at('packages-bb'), '@'), path.join(at(sha(4)), 'linked'), 'junction')
+  await Promise.all([3, 4].map(aged))
+  // Put aside by an install that was cut off.
+  await mkdir(at('old-packages-aa-20260101000000'))
+
+  await tidy(1)
+  expect(await there()).toEqual([...[1, 2, 3].map(sha), 'packages-aa'])
+})
+
 it('stops when its time is up, and goes on at the next run', async () => {
   await Promise.all([1, 2, 3].map((n) => release(n)))
   await release(4, 1500)

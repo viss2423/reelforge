@@ -6,6 +6,7 @@
  *
  * A release is renamed first (`old-<sha>`): half a release must never be taken for one to go back
  * to. One that will not go, because some program works in its folder, is tried once a day.
+ * The packages that releases share (`packages-<lockfile>`) go when no release on the disk needs them.
  * Prints what happened, one JSON object a line.
  */
 import { execFileSync } from 'node:child_process'
@@ -28,7 +29,7 @@ const failed = (() => {
     return {}
   }
 })()
-const mayTry = (sha) => !(Date.now() - failed[sha] < DAY)
+const mayTry = (name) => !(Date.now() - failed[name] < DAY)
 
 /** Deletes a folder, many files at once, until the time is up. True when it is gone. */
 async function clear(dir) {
@@ -67,40 +68,64 @@ async function clear(dir) {
 }
 
 const inUse = path.resolve(current).toLowerCase()
-const found = readdirSync(releases, { withFileTypes: true })
-  .filter((d) => d.isDirectory() && /^(old-)?[0-9a-f]{12}$/.test(d.name))
-  .map((d) => ({ name: d.name, sha: d.name.slice(-12), at: path.join(releases, d.name) }))
-const unused = found
-  .filter((d) => d.name === d.sha)
-  .map((d) => ({ ...d, time: statSync(d.at).mtimeMs }))
-  .toSorted((a, b) => b.time - a.time)
-  .slice(Number(keep))
-  .filter((d) => path.resolve(d.at).toLowerCase() !== inUse)
+const folders = () =>
+  readdirSync(releases, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+const isRelease = (name) => /^[0-9a-f]{12}$/.test(name)
+const isPackages = (name) => /^packages-[0-9a-f]+$/.test(name)
 
-for (const d of [...found.filter((x) => x.name !== x.sha), ...unused]) {
-  if (late()) break
-  if (!mayTry(d.sha)) continue
+/** Whether a release on the disk says it needs these packages, the ones kept for going back too. */
+const needed = (name) =>
+  folders()
+    .filter(isRelease)
+    .some((dir) => {
+      try {
+        return readFileSync(path.join(releases, dir, '.packages'), 'utf8').trim() === name
+      } catch {
+        return false
+      }
+    })
+
+/** Renames it and deletes what the time allows. */
+async function remove(name) {
+  if (late() || !mayTry(name)) return
   const from = Date.now()
-  const at = path.join(releases, `old-${d.sha}`)
+  const aside = name.startsWith('old-') ? name : `old-${name}`
+  const at = path.join(releases, aside)
+  const dir = name.replace(/^old-/, '')
   try {
-    if (d.at !== at) {
-      await rename(d.at, at)
-      say('prune-release', { dir: d.sha })
+    if (aside !== name) {
+      await rename(path.join(releases, name), at)
+      if (isPackages(name) && needed(name)) {
+        // An update that began just now needs them.
+        await rename(at, path.join(releases, name))
+        return
+      }
+      say('prune-release', { dir })
     }
     if (await clear(at)) {
-      delete failed[d.sha]
-      say('pruned', { dir: d.sha, seconds: Math.round((Date.now() - from) / 100) / 10 })
+      delete failed[name]
+      say('pruned', { dir, seconds: Math.round((Date.now() - from) / 100) / 10 })
     }
   } catch (err) {
-    failed[d.sha] = Date.now()
-    say('prune-stuck', { dir: d.sha, error: String(err.code ?? err) })
+    failed[existsSync(at) ? aside : name] = Date.now()
+    say('prune-stuck', { dir, error: String(err.code ?? err) })
   }
 }
 
-// Notes on releases that have gone some other way are not kept.
-const left = Object.entries(failed).filter(([sha]) =>
-  [sha, `old-${sha}`].some((name) => existsSync(path.join(releases, name))),
-)
+for (const name of folders().filter((n) => n.startsWith('old-'))) await remove(name)
+const unused = folders()
+  .filter(isRelease)
+  .map((name) => ({ name, time: statSync(path.join(releases, name)).mtimeMs }))
+  .toSorted((a, b) => b.time - a.time)
+  .slice(Number(keep))
+  .filter(({ name }) => path.resolve(releases, name).toLowerCase() !== inUse)
+for (const { name } of unused) await remove(name)
+for (const name of folders().filter((n) => isPackages(n) && !needed(n))) await remove(name)
+
+// Notes on what has gone some other way are not kept.
+const left = Object.entries(failed).filter(([name]) => existsSync(path.join(releases, name)))
 if (left.length || existsSync(notes)) writeFileSync(notes, JSON.stringify(Object.fromEntries(left)))
 const bare = path.join(releases, 'repo.git')
 if (existsSync(bare))

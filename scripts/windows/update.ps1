@@ -17,7 +17,8 @@
       still run or one failed, the newest commit of <Branch> that did pass is taken, when it is
       newer than the deployed one: merges in quick succession must not hold each other up.
    3. Build out of place: releases\repo.git (bare cache) -> worktree releases\<sha>,
-      pnpm install --frozen-lockfile, web build; the hashed assets of the builds before are
+      pnpm install --frozen-lockfile (packages in releases\packages-<lockfile>, shared by
+      the releases with that lockfile), web build; the hashed assets of the builds before are
       linked in so open tabs can still lazy-load their chunks (web-files.mjs). Each step leaves
       a mark (.checked-out, .installed, .web-built): a run that was cut off is continued.
    4. Wait for idle (GET /api/admin/status): deferred while jobs or uploads run; after 6 h of
@@ -384,6 +385,22 @@ function Complete-Step([string]$Dir, [string]$Step, [string]$Commit) {
   Set-Content (Join-Path $Dir ".$Step") $Commit -Encoding ASCII
 }
 
+# Its name is what decides about the packages. One whose install was cut off is not built upon: a
+# release only links to it once `.complete` is there, so nothing needs it. It is put aside for
+# tidy.mjs, and the install starts afresh. `.packages` in a release says which one it needs; that
+# is written first, so that tidy.mjs leaves the folder alone.
+function Get-PackagesFolder([string]$Dir) {
+  $lock = (Get-FileHash (Join-Path $Dir 'pnpm-lock.yaml') -Algorithm SHA256).Hash
+  $rules = (Get-FileHash (Join-Path $Dir 'pnpm-workspace.yaml') -Algorithm SHA256).Hash
+  $name = 'packages-' + ($lock.Substring(0, 12) + $rules.Substring(0, 6)).ToLower()
+  Set-Content (Join-Path $Dir '.packages') $name -Encoding ASCII
+  $folder = Join-Path $Releases $name
+  if ((Test-Path $folder) -and -not (Test-Path (Join-Path $folder '.complete'))) {
+    Rename-Item $folder ('old-' + $name + '-' + (Get-Date).ToString('yyyyMMddHHmmss'))
+  }
+  return $folder
+}
+
 # The bare copy of the repository, with the newest commits of the branch.
 function Get-Repository {
   $bare = Join-Path $Releases 'repo.git'
@@ -418,7 +435,12 @@ function Get-Release([string]$Commit) {
   if (-not (Test-Step $dir 'installed' $Commit)) {
     Set-Priority
     Write-Log 'install' @{ sha = $short }
-    Invoke-Checked pnpm.cmd @('install', '--frozen-lockfile', '--prefer-offline') $dir
+    # The packages lie in a folder that all releases with the same lockfile link to: the install
+    # then takes seconds instead of minutes.
+    $packages = Get-PackagesFolder $dir
+    Invoke-Checked pnpm.cmd @('install', '--frozen-lockfile', '--prefer-offline',
+      '--config.enableGlobalVirtualStore=true', "--config.virtualStoreDir=$packages") $dir
+    Set-Content (Join-Path $packages '.complete') $Commit -Encoding ASCII
     Complete-Step $dir 'installed' $Commit
   }
   if (-not (Test-Step $dir 'web-built' $Commit)) {
@@ -483,7 +505,11 @@ $TidySeconds = 60
 function Remove-OldReleases {
   # Most looks find nothing to do, and need no other program to know it.
   $folders = @(Get-ChildItem $Releases -Directory | ForEach-Object { $_.Name })
-  $old = @($folders | Where-Object { $_ -like 'old-*' })
+  $needed = @($folders -match '^[0-9a-f]{12}$' | ForEach-Object {
+      $file = Join-Path $Releases "$_\.packages"
+      if (Test-Path $file) { ([string](Get-Content $file -Raw)).Trim() }
+    })
+  $old = @($folders | Where-Object { $_ -like 'old-*' -or ($_ -like 'packages-*' -and $needed -notcontains $_) })
   if ($old.Count -eq 0 -and @($folders -match '^[0-9a-f]{12}$').Count -le $KeepReleases) { return }
   $status = try { Invoke-Local GET '/api/admin/status' } catch { $null }
   if (Test-InUse $status) { return }
