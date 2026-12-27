@@ -211,6 +211,19 @@ export const assetsOf = (p: Project): Set<string> =>
     ),
   )
 
+/** The photos and videos of which only the subject is seen somewhere, or would be with a cut-out. */
+const seenCutOut = (p: Project): Set<string> => {
+  const clips = p.tracks.flatMap((t) => t.clips)
+  // Words behind somebody: whoever is separated on the main track stands in front of them.
+  const all = clips.some((c) => c.type === 'text' && c.behindSubject)
+  return new Set([
+    ...clips.flatMap((c) =>
+      'background' in c && c.background && c.background.mode !== 'keep' ? [c.assetId] : [],
+    ),
+    ...(all ? mainTrack(p).clips.flatMap((c) => ('assetId' in c ? (c.assetId ?? []) : [])) : []),
+  ])
+}
+
 /** What the photos show is not known yet: done sooner than told pleases, later does not. */
 const UNSURE = 1.15
 
@@ -961,9 +974,16 @@ export class ReelMaker {
     const p = store.getProject(run.projectId)
     const ids = p ? assetsOf(p) : new Set<string>()
     for (const s of run.slots) if (s.assetId && !s.out) ids.add(s.assetId)
+    // An edit only uses the cut-outs that were there; the others are for its next version.
+    const seen = p && run.edited ? seenCutOut(p) : ids
     return store
       .listJobs({ active: true })
-      .filter((j) => kinds.has(j.kind) && j.assetId !== undefined && ids.has(j.assetId))
+      .filter(
+        (j) =>
+          kinds.has(j.kind) &&
+          j.assetId !== undefined &&
+          (j.kind === 'matte' ? seen : ids).has(j.assetId),
+      )
   }
 
   /** Resolves when none of those jobs is left; false when that takes longer than `ms`. */
