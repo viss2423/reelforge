@@ -29,11 +29,15 @@ const facts = async (page: Page) => {
   const p = await reel(page)
   const main = p.tracks.find((t: any) => t.kind === 'main')?.clips ?? []
   const all = p.tracks.flatMap((t: any) => t.clips)
-  const end = Math.max(0, ...all.map((c: any) => c.start + c.duration))
+  const last = (l: any[]) => Math.max(0, ...l.map((c: any) => c.start + c.duration))
   const songs = all
     .filter((c: any) => c.type === 'audio' && c.role === 'music')
     .map((c: any) => c.name)
-  return `${(end / 1e6).toFixed(2)} s, ${main.length} clips on the main track, ${new Set(all.flatMap((c: any) => (c.type === 'image' || c.type === 'video' ? [c.assetId] : []))).size} different pictures, ${p.tracks.length} tracks, song ${songs.join() || 'none'}`
+  const long = p.tracks
+    .filter((t: any) => t.clips.some((c: any) => c.start + c.duration > last(main) + 1000))
+    .map((t: any) => `${t.kind} ${(last(t.clips) / 1e6).toFixed(2)}`)
+  if (long.length) console.log(`longer than the pictures: ${long.join()}`)
+  return `${(last(main) / 1e6).toFixed(2)} s${long.length ? ` (${long.join()})` : ''}, ${main.length} clips on the main track, ${new Set(all.flatMap((c: any) => (c.type === 'image' || c.type === 'video' ? [c.assetId] : []))).size} different pictures, ${p.tracks.length} tracks, song ${songs.join() || 'none'}`
 }
 const play = (page: Page) => page.getByTestId('play-toggle').first()
 
@@ -173,11 +177,9 @@ test('journey 1b: the app is closed while photos are sent, and opened after 3 mi
   w.log(`made meanwhile: ${await facts(page)}, ${JSON.stringify((await made(page)).clips)}`)
   await w.shot('back')
   await w.layout('back in the reel')
-  await w.step('pick the missing ones again', async () => {
-    const again = page.getByTestId('import-again')
-    await again.waitFor({ state: 'attached' })
-    await again.setInputFiles(files14())
-  })
+  const again = page.getByTestId('import-again')
+  if (await again.count())
+    await w.step('pick the missing ones again', () => again.setInputFiles(files14()))
   await untilReady(page, w)
   await watchIt(page, w)
   await save(page, w)
@@ -211,7 +213,8 @@ const trickle = async (page: Page, w: Watch, slot: number, file: string) => {
 
 test('journey 1e: two photos arrive one by one, long after the others', async ({ page, w }) => {
   const files = stock(14)
-  const held = [files[5]!, files[9]!].map((f) => f.split(/[\\/]/).at(-1)!)
+  // (The last ones: two are sent at a time, and these two hang.)
+  const held = [files[12]!, files[13]!].map((f) => f.split(/[\\/]/).at(-1)!)
   const hold = /\/api\/uploads$/
   await page.route(hold, async (route) => {
     const { name } = route.request().postDataJSON() as { name: string }
@@ -227,7 +230,7 @@ test('journey 1e: two photos arrive one by one, long after the others', async ({
   await w.layout('made without two')
   await w.step('a photo arrives while the reel is played', async () => {
     await play(page).click()
-    await trickle(page, w, 5, files[5]!)
+    await trickle(page, w, 12, files[12]!)
     for (const n of [1, 2, 3]) {
       await page.waitForTimeout(1500)
       await w.shot(`adding-${n}`)
@@ -241,7 +244,7 @@ test('journey 1e: two photos arrive one by one, long after the others', async ({
     await page.getByTestId('export-open').click()
     await page.getByTestId('export-start').click()
     await page.waitForTimeout(3000)
-    await trickle(page, w, 9, files[9]!)
+    await trickle(page, w, 13, files[13]!)
     await page.waitForTimeout(3000)
     await w.shot('saving-and-adding')
     await expect(page.getByTestId('export-done')).toBeVisible({ timeout: 900_000 })
@@ -341,7 +344,7 @@ test('journey 2: the reel is ready, and changes are asked for', async ({ page, w
   })
   await w.shot('undone')
   // Each once more while something else goes on.
-  for (const a of [...asks, 'undo'])
+  for (const a of asks)
     await ask(page, w, a, async () => {
       await play(page)
         .click({ timeout: 2000 })

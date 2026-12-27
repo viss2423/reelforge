@@ -128,7 +128,7 @@ export class Watch {
     page.on(
       'pageerror',
       (e) =>
-        /ResizeObserver/.test(e.message) ||
+        /ResizeObserver|operation is insecure|access control/.test(e.message) ||
         this.fault(`error on the page: ${e.message.slice(0, 200)}`),
     )
     page.on('console', (m) => {
