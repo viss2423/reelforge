@@ -21,6 +21,7 @@ import { setEditorMode, type EditorMode } from '@/editor/mode.ts'
 import { ReferencePicker } from '@/editor/panels/ai/autoedit/ReferencePicker.tsx'
 import type { ReferenceTiming } from '@/editor/panels/ai/autoedit/reference.ts'
 import { makeFromClips } from '@/editor/panels/ai/autoedit/host.ts'
+import { asksLanguageModel } from '@/editor/panels/ai/autoedit/model.ts'
 import { queueAutoEdit, type PendingAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import { songName, type ReelSong } from '@/editor/panels/ai/autoedit/song.ts'
 import { SongList } from '@/editor/panels/root/SongList.tsx'
@@ -100,7 +101,9 @@ export function AutoEditSheet({
   // A file picker cannot tell whether video contains speech. Avoid racing
   // the first visual scan with a multi-GB model load. Speech jobs load on
   // demand once the host has probed the clip.
-  const needsModel = by === 'ai' && (Boolean(topic.trim()) || vibe !== 'natural')
+  const needsModel =
+    by === 'ai' &&
+    asksLanguageModel({ vibe, footage, photos: footage ? 0 : clips.length, topic, trendHook })
   useEffect(() => {
     if (open && needsModel) void api.warmAi(footage)
   }, [open, needsModel, footage])
