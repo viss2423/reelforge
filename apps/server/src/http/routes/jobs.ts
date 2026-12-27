@@ -1,5 +1,5 @@
 /** Job submission/listing/cancellation and export downloads. */
-import { JobKind, type Job } from '@reelforge/core'
+import { ExportSettings, JobKind, type Job } from '@reelforge/core'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { exportFile, exportPoster } from '../../paths.ts'
@@ -18,6 +18,7 @@ const CreateJob = z.object({
   /** Chosen by the client: repeating it returns the job it already started. */
   requestId: z.string().min(8).max(64).optional(),
 })
+const ExportPayload = z.object({ projectId: z.string(), settings: ExportSettings })
 const ListQuery = z.object({
   active: z.enum(['0', '1', 'true', 'false']).optional(),
   projectId: z.string().max(64).optional(),
@@ -51,11 +52,15 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       throw new HttpError(400, 'unsupported_job', `job kind not available: ${body.kind}`)
     if (body.projectId && !store.getProject(body.projectId)) throw notFound('project')
     if (body.assetId && !store.getAsset(body.assetId)) throw notFound('asset')
-    const job = queue.enqueue(body.kind, body.payload, {
-      ...(body.projectId ? { projectId: body.projectId } : {}),
-      ...(body.assetId ? { assetId: body.assetId } : {}),
-      ...(body.priority !== undefined ? { priority: body.priority } : {}),
-    })
+    const asked = body.kind === 'export' ? ExportPayload.safeParse(body.payload).data : undefined
+    const made = asked && deps.ahead?.take(asked.projectId, asked.settings)
+    const job =
+      made ??
+      queue.enqueue(body.kind, body.payload, {
+        ...(body.projectId ? { projectId: body.projectId } : {}),
+        ...(body.assetId ? { assetId: body.assetId } : {}),
+        ...(body.priority !== undefined ? { priority: body.priority } : {}),
+      })
     if (key) {
       requests.set(key, job.id)
       if (requests.size > 200) requests.delete(requests.keys().next().value!)
@@ -74,6 +79,7 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
         ...(q.limit ? { limit: q.limit } : {}),
       })
       .map(fresh)
+      .filter((j) => j.kind !== 'export.ahead')
   })
 
   app.get('/api/jobs/:id', async (req) => {
