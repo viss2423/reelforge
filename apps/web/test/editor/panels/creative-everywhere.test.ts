@@ -121,8 +121,8 @@ describe('Edit my reel', () => {
       const heard = (q: typeof done) =>
         q.tracks.flatMap((t) => t.clips.filter((c) => c.type === 'audio' && c.role === 'sfx'))
       expect(heard(done).length).toBeGreaterThan(0)
-      // Something to read, too.
-      expect(done.tracks.some((t) => t.kind === 'text' && t.clips.length)).toBe(true)
+      // Nobody asked for a title, and that these are cats everybody sees.
+      expect(done.tracks.some((t) => t.kind === 'text' && t.clips.length)).toBe(false)
       store.getState().undo()
       expect(heard(store.getState().project!)).toEqual([])
     },

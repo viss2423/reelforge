@@ -31,7 +31,7 @@ import { clone } from '../ops/errors.ts'
 import { insertTextClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
-import { fitText, textBlock } from '../ops/textfit.ts'
+import { fitText, SAFE_ZONE, textBlock } from '../ops/textfit.ts'
 import {
   contrastRatio,
   luminance,
@@ -492,7 +492,11 @@ export class Stage {
         : edge === 'bottom'
           ? spot.y - b.height / 2
           : // However tall it is, it stays clear of what the apps lay over a reel.
-            clamp(spot.y, Math.min(960, 240 + b.height / 2), Math.max(960, 1680 - b.height / 2))
+            clamp(
+              spot.y,
+              Math.min(960, SAFE_ZONE.top + b.height / 2),
+              Math.max(960, SAFE_ZONE.bottom - b.height / 2),
+            )
     const track = roomyTextTrack(this.p, from, to)
     const clip = insertTextClip(this.p, {
       at: from,
@@ -879,43 +883,7 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
   }
   print(first, 2, !!st.title)
   turns.forEach((s, k) => print(s, k, false))
-  // All of them side by side: the reel as a row of colours, that parts for the last one.
-  const long = st.room(last, 1_500_000, 800_000)
-  const all = st.with(last)
-  if (all.length < 4) {
-    if (last !== first) print(last, 1, false)
-  } else if (long && last !== first) {
-    const from = last.e.start
-    const to = st.frame(from + long)
-    if (!st.free(from, to)) return
-    const row = pick(
-      all,
-      5,
-      [first, last].filter((s) => all.includes(s)),
-    )
-    const wide = W / row.length
-    const go = st.frame(long * 0.5)
-    st.lay(
-      row.map((s, i) => {
-        const at = { x: Math.floor(i * wide) - 1, y: 0, w: Math.ceil(wide) + 2, h: H }
-        // Out of focus and close: what is left of a picture is its colour, however busy it is.
-        const c = windowOn(st.layer(s, 'Row of colours', from, to), s, filling(s, at, 2.4), at)
-        c.adjustments = { ...c.adjustments, blur: 100, sharpen: 0, grain: 0 }
-        const home = placed(at)
-        const start = go + (i / row.length) * (long - go) * 0.4
-        move(
-          c,
-          home,
-          { ...home, y: home.y + (i % 2 ? H : -H) },
-          st.frame(start),
-          Math.min(to - from, st.frame(start + (long - go) * 0.6)),
-          'easeIn',
-        )
-        return c
-      }),
-      last,
-    )
-  }
+  if (last !== first) print(last, 1, false)
 }
 
 /* ------------------------------------------------------------------ closer */
@@ -937,10 +905,11 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
     }
     const dark = darkOf(s)
     if (s === first && !st.legible(dark)) return
+    // (Large enough from the first frame: it is the picture on the cover.)
     const sizes = [
-      { w: 400, h: 400 },
-      { w: 660, h: 860 },
-      { w: 900, h: 1380 },
+      { w: 760, h: 1060 },
+      { w: 870, h: 1300 },
+      { w: 960, h: 1500 },
     ]
     st.lay(
       sizes.map((size, i) => {
@@ -1153,9 +1122,10 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
       )
       // A date or a long word is not taken apart.
       const whole = st.asked || /\d/.test(st.title ?? '') || lines.some((l) => l.length > 9)
-      if (st.title && whole)
-        st.type(st.title, from, to, type, { ...spot, y: 960, cap: [90, 240], lines: 3 })
-      else
+      if (st.title && whole) {
+        const { y, way } = clearOf(st, st.title, type, to)
+        st.type(st.title, from, to, type, { ...spot, y, ...way })
+      } else
         for (const [i, line] of lines.entries())
           st.type(line, from, to, type, {
             ...spot,
@@ -1239,33 +1209,70 @@ const adrift = (c: MediaClip, since: Us, to: { x: number; y: number }): MediaCli
   return c
 }
 
+/** How the title may stand: large on up to three lines, or smaller on one. */
+const WAYS = [
+  { cap: [110, 270], lines: 3 },
+  { cap: [70, 150], lines: 1 },
+  { cap: [56, 84], lines: 1 },
+] as const
+
 /**
- * The height at which a title covers least of who and what is in the pictures behind it until
- * `to`: over a face it is in the way, however good it looks.
+ * Where a title is in nobody's way for as long as it is up: off the faces of every picture that is
+ * there in that time, then off the bodies, then not half on the edge of a print.
  */
-const clearOf = (st: Stage, to: Us): number => {
-  const high = 460
-  /** What is on the canvas: the subjects of the layers, else of the shot below. */
-  const boxes: Array<{ top: number; bottom: number; long: number }> = []
+const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => {
+  interface Thing {
+    at: Rect
+    much: number
+    face?: boolean
+    edge?: boolean
+  }
+  const things: Thing[] = []
   const add = (s: Shot, c: MediaClip | undefined, from: Us, end: Us): void => {
-    const b = s.subject
     const long = Math.min(end, to) - Math.max(0, from)
-    if (!b || long <= 0) return
+    if (long <= 0) return
     const pose = c ? poseAt(c, c.duration) : st.pose(s, from)
-    const [t, l] = c ? [c.crop.top, 1 - c.crop.top - c.crop.bottom] : [0, 1]
-    if (l <= 0) return
+    const { left, right, top, bottom } = c?.crop ?? { left: 0, right: 0, top: 0, bottom: 0 }
+    const [u, v] = [1 - left - right, 1 - top - bottom]
+    if (u <= 0 || v <= 0) return
     // `contain`: a layer is as high as its cut-out part, in the shape it was given.
-    const wide = c ? s.w * (1 - c.crop.left - c.crop.right) : s.w
-    const tall = c ? s.h * l * Math.min(W / wide, H / (s.h * l)) * pose.s : s.h * pose.s
-    const at = (v: number): number => pose.y + (clamp((v - t) / l, 0, 1) - 0.5) * tall
-    // Heads are at the top of who is in the picture.
-    boxes.push({ top: at(b.y), bottom: at(b.y + b.h * 0.6), long })
+    const k = c ? Math.min(W / (s.w * u), H / (s.h * v)) * pose.s : pose.s
+    const [w, h] = [s.w * u * k, s.h * v * k]
+    const seen = { x: pose.x - w / 2, y: pose.y - h / 2, w, h }
+    /** A part of the picture on the canvas, as far as it is shown. */
+    const part = (x: number, y: number, pw: number, ph: number): Rect => {
+      const at = (n: number, from0: number, size: number): number => clamp((n - from0) / size, 0, 1)
+      const [x0, x1] = [at(x, left, u), at(x + pw, left, u)]
+      const [y0, y1] = [at(y, top, v), at(y + ph, top, v)]
+      return { x: seen.x + x0 * w, y: seen.y + y0 * h, w: (x1 - x0) * w, h: (y1 - y0) * h }
+    }
+    const share = long / to
+    const f = st.run.assets[s.clip.assetId]?.subject
+    const b = f ?? s.subject
+    if (b) {
+      const half = 0.28 * Math.min(b.w * s.w, b.h * s.h)
+      const [hw, hh] = [half / s.w, half / s.h]
+      // An animal has a head too, at the top of what was found.
+      const face =
+        f?.source === 'face'
+          ? part(f.fx - hw, f.fy - hh, 2 * hw, 2 * hh)
+          : part(b.x, b.y, b.w, b.h * 0.5)
+      things.push(
+        // The picture it opens on is the cover too.
+        { at: face, much: (from <= 0 ? 8 : 3) * (0.4 + share), face: true },
+        { at: part(b.x, b.y, b.w, b.h), much: 0.5 * share },
+      )
+    }
+    if (w < W * 0.98 || h < H * 0.6) things.push({ at: seen, much: 0.2 * share, edge: true })
   }
   const laid = st.p.tracks.flatMap((t) => (t.kind === 'overlay' ? t.clips : []))
   for (const s of st.shots) {
     if (s.e.start >= to) break
     const over = laid.filter((c) => c.start < s.e.end && c.start + c.duration > s.e.start)
+    // The shot itself, from when the first of its layers is gone.
+    const bare = Math.min(s.e.end, ...over.map((c) => c.start + c.duration))
     if (!over.length) add(s, undefined, s.e.start, s.e.end)
+    else if (bare < s.e.end - 40_000) add(s, undefined, bare, s.e.end)
     for (const c of over) {
       const own = st.shots.find(
         (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
@@ -1273,15 +1280,39 @@ const clearOf = (st: Stage, to: Us): number => {
       if (own && c.type === 'image') add(own, c, c.start, c.start + c.duration)
     }
   }
-  const cost = (y: number): number =>
-    boxes.reduce((n, b) => {
-      const shared = Math.min(b.bottom, y + high / 2) - Math.max(b.top, y - high / 2)
-      return n + (Math.max(0, shared) / high) * (b.long / to)
-    }, 0)
-  // Inside what the buttons and captions of the apps leave free; the middle when all are equal.
-  return [960, 1240, 700, 500, 1330].toSorted(
-    (a, b) => cost(a) - cost(b) || Math.abs(a - 960) - Math.abs(b - 960),
-  )[0]!
+  const over = (a: number, l: number, b: number, m: number): number =>
+    Math.max(0, Math.min(a + l, b + m) - Math.max(a, b))
+  return WAYS.flatMap((way, k) => {
+    const fit = fitText(title, look, { cap: way.cap, maxLines: way.lines }, 940)
+    const block = textBlock(title, {
+      ...look,
+      fontSize: fit.fontSize,
+      maxWidth: fit.maxWidth,
+      lineHeight: Math.min(fit.lineHeight, look.lineHeight ?? 3),
+    })
+    // Inside what the buttons and captions of the apps leave free.
+    const room = Math.max(0, Math.floor((SAFE_ZONE.bottom - SAFE_ZONE.top - block.height) / 20))
+    return Array.from({ length: room + 1 }, (_, n) => {
+      const y = room ? SAFE_ZONE.top + block.height / 2 + n * 20 : 960
+      let hit = false
+      const cost = things.reduce((sum, { at, much, edge, face }) => {
+        const x = over(W / 2 - block.width / 2, block.width, at.x, at.w)
+        const z = over(y - block.height / 2, block.height, at.y, at.h)
+        if (!x || !z || !at.w || !at.h) return sum
+        // On a print is worse than beside it, half on it the worst.
+        if (edge) return sum + much * (z < block.height - 8 ? 1 : 0.5)
+        const part = Math.min(
+          1,
+          (x * z) / (0.5 * Math.min(at.w * at.h, block.width * block.height)),
+        )
+        // On a chin or on the hair for a moment is on a face.
+        if (face && part > 0.01) hit = true
+        return sum + much * (face && part > 0.01 ? 0.5 + 0.5 * part : part)
+      }, 0)
+      // The middle when all are equal, and large where that is as good.
+      return { y, way, hit, cost: cost + 0.12 * k + (0.05 * Math.abs(y - 960)) / 720 }
+    })
+  }).toSorted((a, b) => a.cost - b.cost)[0]!
 }
 
 /** Type that stands still while the pictures go by behind it. */
@@ -1295,21 +1326,35 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
     Math.max(least, Math.round(end * 0.5)),
   )
   if (to > end) return
-  st.type(
-    st.title,
-    0,
-    st.frame(to),
-    { fontWeight: 400, color: '#FFFFFF', shadowColor: '#00000080', shadowBlur: 30, ...look },
-    {
-      x: W / 2,
-      y: clearOf(st, to),
-      align: 'center',
-      edge: 'middle',
-      width: 940,
-      cap: [110, 270],
-      lines: 3,
-    },
-  )
+  // Dark on what is light all the time, else white, on a soft shadow.
+  const lights = st.shots.filter((s) => s.e.start < to).map((s) => s.read?.brightness ?? 0.5)
+  const mean = lights.reduce((a, b) => a + b, 0) / lights.length
+  const dark = mean > 0.62 && Math.min(...lights) > 0.5
+  const color = dark ? INK : '#FFFFFF'
+  const own = {
+    fontWeight: 400,
+    color,
+    shadowColor: dark ? '#FFFFFF99' : '#000000B8',
+    shadowBlur: 34,
+    ...look,
+  }
+  // Until then, or until an earlier cut when only that keeps every face free.
+  const until = [
+    to,
+    ...st.shots
+      .map((s) => s.e.start)
+      .filter((x) => x >= 850_000 && x < to)
+      .toReversed(),
+  ].map((x) => ({ x, ...clearOf(st, st.title!, own, x) }))
+  const { x: over, y, way } = until.find((o) => !o.hit) ?? until[0]!
+  st.type(st.title, 0, st.frame(over), own, {
+    x: W / 2,
+    y,
+    align: 'center',
+    edge: 'middle',
+    width: 940,
+    ...way,
+  })
 }
 const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
   chapters: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },

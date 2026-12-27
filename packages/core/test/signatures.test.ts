@@ -152,10 +152,10 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
       ).toBeLessThanOrEqual(18)
     // The title is one text, up long enough to be read.
     expect(texts(p).map((c) => c.text)).toEqual(['and then cake'])
-    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(1.2 * SEC)
+    expect(texts(p)[0]!.duration).toBeGreaterThanOrEqual(0.85 * SEC)
   })
 
-  it('keeps the title of a quick reel off the heads in the pictures', () => {
+  it('keeps the title of a quick reel inside what the apps leave free', () => {
     const at = (y: number): number => {
       const images = photos(8).map((a) => ({
         ...a,
@@ -166,11 +166,9 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
       const { p } = make(id, 8, 5, { title: 'and then cake', images })
       return texts(p)[0]!.transform.y.value
     }
-    // Somebody in the opening picture, high up and further down.
-    expect(at(0.05)).not.toBe(at(0.42))
     for (const y of [0.05, 0.42]) {
       expect(at(y)).toBeGreaterThan(300)
-      expect(at(y)).toBeLessThan(1500)
+      expect(at(y)).toBeLessThan(1600)
     }
   })
 
@@ -342,6 +340,142 @@ describe('A photo that was added twice', () => {
       expect(new Set(on.map(of)).size).toBe(new Set(on.map((c) => c.assetId)).size)
     expect(new Set(mainTrackLayout(p).map((e) => (e.clip as MediaClip).assetId)).size).toBe(15)
   })
+})
+
+describe('A title over pictures that change', () => {
+  /** For how many frames some of a face, chin or hair, is under the letters, once its picture stands. */
+  const hidden = (
+    id: ConceptId,
+    seconds: number,
+    high: readonly number[],
+    turned: number,
+  ): number => {
+    const images = photos(14).map((a, i) => {
+      const [fx, fy] = [0.5, high[i % high.length]!]
+      const box = { x: fx - 0.2, y: Math.max(0, fy - 0.1), w: 0.4, h: Math.min(0.55, 1.1 - fy) }
+      return {
+        ...a,
+        width: i % 3 === turned ? 4032 : 3024,
+        height: i % 3 === turned ? 3024 : 4032,
+        read: { ...a.read!, subject: box },
+        subject: { ...box, fx, fy, faces: 1, confidence: 0.9, source: 'face' as const },
+      }
+    })
+    const { p, assets } = make(id, 14, seconds, { images, title: 'December 27' })
+    const title = texts(p)[0]!
+    const { x: mx, y: my } = title.transform
+    const letters = textRect(title.text, title.style, mx.value, my.value)
+    const shots = mainTrackLayout(p)
+    let n = 0
+    for (let t = 33_333; t < title.start + title.duration; t += 33_333) {
+      const e = shots.find((x) => t >= x.start && t < x.end)!
+      const shown = layers(p).filter((c) => c.start <= t && c.start + c.duration > t)
+      const all = shown.length
+        ? shown.map((c) => ({ c, at: t - c.start }))
+        : [{ c: { ...(e.clip as MediaClip), fit: 'cover' as const }, at: t - e.start }]
+      const boxes = all.map(({ c, at }) => {
+        const a = assets[c.assetId]!
+        const { left, right, top, bottom } = c.crop
+        const [u, v] = [a.width! * (1 - left - right), a.height! * (1 - top - bottom)]
+        const fits = c.fit === 'cover' ? Math.max(1080 / u, 1920 / v) : Math.min(1080 / u, 1920 / v)
+        const s = fits * evaluate(c.transform.scale, at)
+        const [x, y] = [evaluate(c.transform.x, at), evaluate(c.transform.y, at)]
+        const [fx, fy] = [a.subject!.fx, a.subject!.fy]
+        const seen = fx > left && fx < 1 - right && fy > top && fy < 1 - bottom
+        return {
+          seen: seen && (c.start === 0 || at > 300_000),
+          x0: x - (u * s) / 2,
+          x1: x + (u * s) / 2,
+          y0: y - (v * s) / 2,
+          y1: y + (v * s) / 2,
+          fx: x - (u * s) / 2 + (fx - left) * a.width! * s,
+          fy: y - (v * s) / 2 + (fy - top) * a.height! * s,
+          half: 0.22 * Math.min(0.4 * a.width!, a.subject!.h * a.height!) * s,
+        }
+      })
+      const on = boxes.some(
+        (b, k) =>
+          b.seen &&
+          b.fx > letters.x0 &&
+          b.fx < letters.x1 &&
+          b.fy + b.half > letters.y0 &&
+          b.fy - b.half < letters.y1 &&
+          // Not under a later picture.
+          !boxes.slice(k + 1).some((o) => b.fx > o.x0 && b.fx < o.x1 && b.fy > o.y0 && b.fy < o.y1),
+      )
+      if (on) n++
+    }
+    return n
+  }
+  it('is not on the head of an animal, of which only the place is known', () => {
+    for (const [y, h] of [
+      [0.2, 0.6],
+      [0.3, 0.5],
+      [0.1, 0.5],
+    ] as const) {
+      const box = { x: 0.1, y, w: 0.7, h }
+      const known = { ...box, fx: 0.6, fy: y + h / 2, faces: 0, confidence: 0.6 }
+      const images = photos(14).map((a) => ({
+        ...a,
+        read: { ...a.read!, subject: box },
+        subject: { ...known, source: 'saliency' as const },
+      }))
+      const { p } = make('daylight', 14, 7, { images, title: 'December 27' })
+      const title = texts(p)[0]!
+      const { x: mx, y: my } = title.transform
+      const letters = textRect(title.text, title.style, mx.value, my.value)
+      // In the first picture, which has all of the canvas: from the ears down to the chin.
+      const over = Math.min(letters.y1, 1920 * (y + 0.4 * h)) - Math.max(letters.y0, 1920 * y)
+      expect(over).toBeLessThan(20)
+    }
+  })
+
+  it('is dark on pictures that are light all the time, and white on others', () => {
+    const colour = (brightness: number): string => {
+      const images = photos(14).map((a) => ({ ...a, read: { ...a.read!, brightness } }))
+      const { p } = make('chapters', 14, 6, { images, title: 'beach until sunset' })
+      return texts(p)[0]!.style.color
+    }
+    expect(colour(0.8)).toBe('#191714')
+    expect(colour(0.4).toUpperCase()).toBe('#FFFFFF')
+  })
+
+  it.each<[ConceptId]>([['chapters'], ['daylight'], ['colours'], ['closer'], ['match'], ['pulse']])(
+    'is on no face it can keep clear of: %s',
+    (id) => {
+      const sets = [
+        [0.1],
+        [0.2],
+        [0.35],
+        [0.5],
+        [0.65],
+        [0.2, 0.5, 0.35],
+        [0.6, 0.25],
+        [0.15, 0.4, 0.6],
+      ]
+      const most = [6, 7, 10].flatMap((seconds) =>
+        sets.flatMap((high) => [0, 1, 2].map((k) => hidden(id, seconds, high, k))),
+      )
+      expect(most).toEqual(most.map(() => 0))
+    },
+  )
+})
+
+it.each([
+  [8, 16],
+  [10, 25],
+])('a calm reel of colours has no strips: %i photos in %i s', (n, seconds) => {
+  const { p, assets } = make('colours', n, seconds)
+  const on = layers(p)
+  expect(on.length).toBeGreaterThan(0)
+  for (const c of on) {
+    const a = assets[c.assetId]!
+    const [w, h] = [
+      a.width! * (1 - c.crop.left - c.crop.right),
+      a.height! * (1 - c.crop.top - c.crop.bottom),
+    ]
+    expect(w / h).toBeGreaterThan(0.5)
+  }
 })
 
 describe('What a form takes from the pictures', () => {

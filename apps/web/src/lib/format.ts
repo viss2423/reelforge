@@ -66,3 +66,7 @@ export const formatAgo = (iso: string, now = Date.now()): string => {
   if (s < 86_400) return `${Math.floor(s / 3600)}h ago`
   return `${Math.floor(s / 86_400)}d ago`
 }
+
+/** The song a template asks for, with its tempo once: many hints already name it. */
+export const songHint = ({ title, bpm }: { title: string; bpm?: number }): string =>
+  bpm && !/\bBPM\b/i.test(title) ? `${title} · ${bpm} BPM` : title

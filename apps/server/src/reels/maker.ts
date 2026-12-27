@@ -1328,6 +1328,10 @@ export class ReelMaker {
     })
     try {
       const { by, ...o } = run.options
+      // One more photo is no other reel: it keeps the song it was heard with.
+      const { music: heard, musicChoices } = (last?.result ?? {}) as Partial<AutoEditResult>
+      const track = musicChoices?.find((t) => t.id === heard?.id)
+      if (track) o.music = { ...o.music, track }
       const flow = {
         store: editor,
         signal,
