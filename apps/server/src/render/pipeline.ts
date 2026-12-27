@@ -292,6 +292,7 @@ export async function renderProject(
         ffprobe: ctx.tools.ffprobe,
         ffmpeg: ctx.tools.ffmpeg,
         signal: ctx.signal,
+        onMade: (asset) => ctx.emit({ type: 'asset', asset }),
       }),
       activeLocalDir(localPacksRoot(ctx.paths.root)).then((local) =>
         loadPackResolvers(ctx.paths.packs, projectRefs(project), ctx.log, local ? [local] : []),
