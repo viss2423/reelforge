@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  evaluate,
   applyLook,
   assembleAutoEdit,
   clipTargets,
@@ -162,14 +163,38 @@ describe('A reel made by hand', () => {
       ).toBe(true)
   })
 
-  it('moves in steps, not smoothly', () => {
+  it('lands in one go and drifts on, by its place alone', () => {
     const pieces = layers(make().p).filter((c) => c.name?.endsWith('Paper'))
     expect(pieces.length).toBeGreaterThan(8)
-    const moving = pieces.filter((c) => c.transform.x.keyframes.length)
-    expect(moving.length).toBeGreaterThan(5)
-    for (const c of moving)
-      for (const k of [...c.transform.x.keyframes, ...c.transform.rotation.keyframes])
-        expect(k.easing).toBe('hold')
+    const landing = pieces.filter((c) => c.transform.scale.keyframes.length)
+    expect(landing.length).toBeGreaterThan(3)
+    for (const c of pieces) {
+      const { x, y, scale, rotation } = c.transform
+      for (const k of [x, y, scale, rotation].flatMap((v) => v.keyframes))
+        expect(k.easing).not.toBe('hold')
+      // It moves until the cut.
+      const at = (t: number): number => evaluate(x, t) + evaluate(y, t)
+      expect(at(c.duration)).not.toBe(at(c.duration - 200_000))
+      // A save works a layer that turns or grows out anew for every frame.
+      for (const v of [scale, rotation]) {
+        const end = v.keyframes.at(-1)?.t ?? 0
+        expect(end).toBeLessThanOrEqual(270_000)
+        expect(end).toBeLessThan(0.65 * c.duration)
+      }
+    }
+  })
+
+  it('never stands for a quarter of a second, on a long page neither', () => {
+    const pages = (n: number, seconds: number): MediaClip[] =>
+      layers(make({ n, seconds }).p).filter((c) => c.name?.endsWith('Paper'))
+    for (const c of [...pages(5, 10), ...pages(15, 10), ...pages(15, 5)]) {
+      const at = (t: number): number => evaluate(c.transform.x, t) + evaluate(c.transform.y, t)
+      const long = Math.min(c.duration, 5_000_000)
+      // A save places it on every second pixel.
+      const lies = c.transform.scale.keyframes.at(-1)?.t ?? 0
+      for (let t = lies + 250_000; t <= long; t += 50_000)
+        expect(Math.abs(at(t) - at(t - 250_000))).toBeGreaterThanOrEqual(2)
+    }
   })
 
   it('gathers every photo on the last page', () => {

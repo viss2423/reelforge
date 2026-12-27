@@ -1,4 +1,7 @@
-/** Whether the computer is out of reach: no signal, or no answer from it for some seconds. */
+/**
+ * Whether the computer is out of reach: no signal, or no answer from it for some seconds. One that
+ * installs an update is not: it said so, and is back in a moment.
+ */
 import { events } from '@/api/index.ts'
 
 /** A phone that wakes up is without its connection for a moment: not worth a word. */
@@ -11,12 +14,18 @@ const tell = () => {
   for (const l of listeners) l()
 }
 
+const look = () => {
+  if (events.updating) {
+    timer = setTimeout(look, CALM_MS)
+    return
+  }
+  silent = true
+  tell()
+}
+
 events.onState((s) => {
   if (s === 'closed') {
-    timer ??= setTimeout(() => {
-      silent = true
-      tell()
-    }, CALM_MS)
+    timer ??= setTimeout(look, CALM_MS)
   } else if (s !== 'connecting') {
     clearTimeout(timer)
     timer = undefined

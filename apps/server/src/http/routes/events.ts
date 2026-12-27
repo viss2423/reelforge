@@ -22,6 +22,19 @@ const SOFT_LIMIT = 256 * 1024
 const HARD_LIMIT = 8 * 1024 * 1024
 /** Close code for revoked devices (4000-4999 are application-defined). */
 export const WS_CLOSE_REVOKED = 4401
+/** The standard's "service restart": the next version is about to answer. */
+export const WS_CLOSE_UPDATE = 1012
+
+/**
+ * What a phone hears when the server ends: 1001 "going away", or that the next version takes over.
+ * The app then waits for that instead of reporting a lost computer.
+ */
+export const goodbye = (deps: Pick<AppDeps, 'restart'>): [code: number, reason: string] => {
+  const state = deps.restart?.state
+  return state && state !== 'failed'
+    ? [WS_CLOSE_UPDATE, 'updating']
+    : [1001, 'server shutting down']
+}
 
 const PING = Buffer.from('{"type":"ping"}')
 const PONG = '{"type":"pong"}'
@@ -115,7 +128,8 @@ export const eventRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     clearInterval(heartbeat)
     unsubscribe()
     offRevoke()
-    for (const client of clients) client.socket.close(1001, 'server shutting down')
+    const bye = goodbye(deps)
+    for (const client of clients) client.socket.close(...bye)
     clients.clear()
   })
 

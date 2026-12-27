@@ -111,6 +111,30 @@ function applyAnimation(
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
 
+const sized: SourceInfo = { width: 0, height: 0, rotation: 0 }
+
+/**
+ * The smaller copies the host sends have an even width and height, so their shape is off by a
+ * pixel. Fitted by it, a photo that glides along its own edge leaves a thin black line there. The
+ * shape of the original counts, as in the export, unless it is another shape altogether. The
+ * result is only good until the next call.
+ */
+export function trueShape(
+  src: SourceInfo,
+  original: { width?: number | undefined; height?: number | undefined } | undefined,
+): SourceInfo {
+  const { width: w, height: h } = original ?? {}
+  if (!w || !h) return src
+  const width = (src.height * w) / h
+  const height = (src.width * h) / w
+  if (width === src.width) return src
+  if (Math.abs(width - src.width) > 2 && Math.abs(height - src.height) > 2) return src
+  sized.width = width
+  sized.height = src.height
+  sized.rotation = src.rotation
+  return sized
+}
+
 /**
  * Compute the layer for `clip` at clip-local time `local` (us). `src` describes the decoded
  * source (texture size and display rotation); for stickers it is the bitmap size.
