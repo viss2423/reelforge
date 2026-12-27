@@ -529,6 +529,28 @@ describe('createLlm', () => {
     await llm.unload()
   })
 
+  it('leaves ordinary memory sooner when it was only loaded ahead', async () => {
+    const rt = fakeRuntime()
+    const cpu = { device: 'none', backend: 'cpu' as const, reason: 'test' }
+    const llm = createLlm({
+      paths: llmPaths(),
+      install,
+      ...rt,
+      idleMs: 30,
+      sharedIdleMs: 60_000,
+      pickDevice: () => Promise.resolve(cpu),
+    })
+    await llm.warm()
+    expect(rt.live.size).toBe(1)
+    await vi.waitFor(() => expect(rt.live.size).toBe(0), { timeout: 2000 })
+    // After an answer the next question may follow.
+    await llm.warm()
+    await llm.complete({ prompt: 'x' })
+    await new Promise((r) => setTimeout(r, 200))
+    expect(rt.live.size).toBe(1)
+    await llm.unload()
+  })
+
   it('honours abort signals', async () => {
     const rt = fakeRuntime({ delayMs: 50 })
     const llm = createLlm({ paths: llmPaths(), install, ...rt })

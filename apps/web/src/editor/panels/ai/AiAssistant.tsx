@@ -17,6 +17,7 @@ import { useEditor } from '@/state/selectors.ts'
 import { usePacksData } from '../hooks.ts'
 import { Chips } from '../ui.tsx'
 import { startReel } from './autoedit/host.ts'
+import { asksLanguageModel } from './autoedit/model.ts'
 import {
   switchVariant,
   tryAnother,
@@ -201,9 +202,15 @@ function StartButton({
 export function AutoEditCard({ onStart }: { onStart?: () => void }) {
   const llm = useLlmInstalled()
   const { seconds, vibe } = useStore(autoEditChoice)
+  const clips = useEditor((s) => s.project?.tracks.find((t) => t.kind === 'main')?.clips)
+  const asks = asksLanguageModel({
+    vibe,
+    footage: clips?.some((c) => c.type === 'video') ?? false,
+    photos: new Set(clips?.flatMap((c) => (c.type === 'image' ? [c.assetId] : []))).size,
+  })
   useEffect(() => {
-    if (llm && vibe !== 'natural') void api.warmAi()
-  }, [llm, vibe])
+    if (llm && asks) void api.warmAi()
+  }, [llm, asks])
   const hasSession = useAutoEditSession(useEditor((s) => s.project?.id)) !== null
   return (
     <section
