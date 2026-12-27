@@ -3,6 +3,7 @@
  * ("make the 2nd one slower"). Tapping one jumps to it and makes it what the next message is
  * about; tapping it again lets go.
  */
+import type { Us } from '@reelforge/core'
 import { useEffect, useRef } from 'react'
 import { api } from '@/api/index.ts'
 import { cn } from '@/lib/cn.ts'
@@ -15,26 +16,71 @@ const NONE: never[] = []
 /** Height of the row on phones taller than 800 px (h-12 tiles and their padding). */
 export const SHOT_STRIP = 56
 
-export function ShotStrip() {
-  const shots = useEditorShallow((s) => (s.project ? mainMediaClips(s.project) : NONE))
-  const assets = useEditor((s) => s.assets)
-  const selected = useSelection().clipIds
-  const row = useRef<HTMLDivElement>(null)
-  // Subscribe to the shot index so playback only repaints the strip at a cut.
-  const current = useEditor((s) =>
-    shots.findIndex((c) => s.playhead >= c.start && s.playhead < c.start + c.duration),
-  )
-  useEffect(() => {
-    const el = row.current?.children[current]
-    if (el instanceof HTMLElement && row.current)
-      row.current.scrollTo({
-        left: el.offsetLeft - row.current.clientWidth / 2 + el.offsetWidth / 2,
-        top: el.offsetTop - row.current.clientHeight / 2 + el.offsetHeight / 2,
+/**
+ * Marks the shot that is playing and keeps it in view. A quick reel cuts every 0.3 s, just when
+ * the player needs the time for its next pictures. So while it plays this touches the two tiles
+ * it is about and nothing else: no React, no fade, no glide, and a jump only to a tile that is
+ * out of sight. The strip of a reel that stands still moves as it always did.
+ */
+function followShots(row: HTMLElement, shots: readonly { start: Us; duration: Us }[]): () => void {
+  const tiles = [...row.children].filter((e) => e instanceof HTMLElement)
+  let places: { x: number; y: number; w: number; h: number }[] = []
+  let [wide, high] = [0, 0]
+  // Known beforehand: reading a place at the cut would make the browser lay out the page there.
+  const measure = (): void => {
+    places = tiles.map((e) => ({
+      x: e.offsetLeft,
+      y: e.offsetTop,
+      w: e.offsetWidth,
+      h: e.offsetHeight,
+    }))
+    wide = row.clientWidth
+    high = row.clientHeight
+  }
+  measure()
+  const resized = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+  resized?.observe(row)
+  let marked = -1
+  const mark = (s: { playhead: Us; playing: boolean }): void => {
+    const c = shots[marked]
+    if (c && s.playhead >= c.start && s.playhead < c.start + c.duration) return
+    const now = shots.findIndex((x) => s.playhead >= x.start && s.playhead < x.start + x.duration)
+    if (now === marked) return
+    const at = places[now]
+    if (at && s.playing) {
+      const [x, y] = [row.scrollLeft, row.scrollTop]
+      const seen = at.x >= x && at.x + at.w <= x + wide && at.y >= y && at.y + at.h <= y + high
+      if (!seen) row.scrollTo({ left: at.x, top: at.y, behavior: 'instant' })
+    } else if (at)
+      row.scrollTo({
+        left: at.x - wide / 2 + at.w / 2,
+        top: at.y - high / 2 + at.h / 2,
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
           ? 'instant'
           : 'smooth',
       })
-  }, [current])
+    tiles[marked]?.removeAttribute('aria-current')
+    tiles[now]?.setAttribute('aria-current', 'time')
+    marked = now
+  }
+  mark(editorStore.getState())
+  const stop = editorStore.subscribe((s, prev) => {
+    if (s.playhead !== prev.playhead) mark(s)
+  })
+  return () => {
+    stop()
+    resized?.disconnect()
+    tiles[marked]?.removeAttribute('aria-current')
+  }
+}
+
+export function ShotStrip() {
+  const shots = useEditorShallow((s) => (s.project ? mainMediaClips(s.project) : NONE))
+  const assets = useEditor((s) => s.assets)
+  const selected = useSelection().clipIds
+  const playing = useEditor((s) => s.playing)
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => (row.current ? followShots(row.current, shots) : undefined), [shots])
   if (shots.length < 2) return null
   return (
     <div
@@ -53,7 +99,6 @@ export function ShotStrip() {
             type="button"
             aria-label={`Shot ${i + 1}, ${seconds}`}
             aria-pressed={on}
-            aria-current={i === current ? 'time' : undefined}
             title={`Shot ${i + 1}, ${seconds}`}
             onClick={() => {
               const s = editorStore.getState()
@@ -63,9 +108,12 @@ export function ShotStrip() {
               s.select([c.id])
             }}
             className={cn(
-              'relative h-12 max-w-24 min-w-12 flex-1 overflow-hidden bg-surface-2 [&>img]:transition-opacity first:ml-auto last:mr-auto lg:max-w-20 beside:mx-0! beside:w-11 beside:flex-none beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
+              'relative h-12 max-w-24 min-w-12 flex-1 overflow-hidden bg-surface-2 first:ml-auto last:mr-auto lg:max-w-20 beside:mx-0! beside:w-11 beside:flex-none beside:first:mt-auto beside:last:mb-auto [@media(max-height:800px)]:h-11',
               // Where you are is at full strength; what the next message is about has a frame.
-              on || i === current ? '' : '[&>img]:opacity-55 hover:[&>img]:opacity-100',
+              !on &&
+                '[&>img]:opacity-55 hover:[&>img]:opacity-100 aria-[current=time]:[&>img]:opacity-100',
+              // A fade at every cut costs the player its frames.
+              !playing && '[&>img]:transition-opacity',
               on &&
                 "after:absolute after:inset-0 after:border-2 after:border-white after:content-['']",
             )}

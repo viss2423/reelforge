@@ -5,7 +5,7 @@
  */
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { Profiler, type ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/index.ts'
@@ -14,6 +14,7 @@ import { resetChatForTests } from '@/editor/chat/chat.ts'
 import { ShotStrip } from '@/editor/chat/ShotStrip.tsx'
 import { modeStore, setEditorMode } from '@/editor/mode.ts'
 import { ToolPanels } from '@/editor/panels/index.tsx'
+import { mainMediaClips } from '@/editor/panels/model/draft.ts'
 import { ROOT_PANEL } from '@/editor/panels/panelIds.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { packsFixture, richAssets, richProject } from './panels/helpers.ts'
@@ -103,6 +104,52 @@ describe('AI mode', () => {
     expect(s().playhead).toBeGreaterThan(0)
     fireEvent.click(shots[1]!)
     expect(s().selection.clipIds).toEqual([])
+  })
+
+  it('marks the shot that plays without drawing the strip again, and jumps only when it must', () => {
+    const drawn = vi.fn<() => void>()
+    // Tiles of 60 px in a row that shows one of them.
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return 60 * [...(this.parentElement?.children ?? [])].indexOf(this)
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
+    act(() => {
+      s().clearSelection()
+      s().setPlayhead(0)
+    })
+    wrap(
+      <Profiler id="strip" onRender={drawn}>
+        <ShotStrip />
+      </Profiler>,
+    )
+    const shots = screen.getAllByRole('button', { name: /^Shot / })
+    const row = screen.getByTestId('shot-strip')
+    const move = vi.spyOn(row, 'scrollTo').mockImplementation(() => undefined)
+    const now = (): number[] =>
+      shots.flatMap((x, i) => (x.getAttribute('aria-current') === 'time' ? [i] : []))
+    expect(now()).toEqual([0])
+    act(() => s().setPlaying(true))
+    drawn.mockClear()
+    const starts = mainMediaClips(s().project!).map((c) => c.start)
+    act(() => s().setPlayhead(starts[1]! - 1, 'engine'))
+    expect(move).not.toHaveBeenCalled()
+    act(() => s().setPlayhead(starts[1]! + 1, 'engine'))
+    expect(now()).toEqual([1])
+    expect(move.mock.calls).toEqual([[{ left: 60, top: 0, behavior: 'instant' }]])
+    // Out of sight on the left, then on the right, then in sight: marked, not moved.
+    row.scrollLeft = 20
+    act(() => s().setPlayhead(starts[0]! + 1, 'engine'))
+    row.scrollLeft = 0
+    act(() => s().setPlayhead(starts[1]! + 1, 'engine'))
+    act(() => s().setPlayhead(starts[0]! + 1, 'engine'))
+    expect(now()).toEqual([0])
+    expect(move).toHaveBeenCalledTimes(3)
+    expect(drawn).not.toHaveBeenCalled()
+    act(() => s().setPlaying(false))
+    vi.restoreAllMocks()
   })
 
   it('the mode is remembered on the device', () => {
