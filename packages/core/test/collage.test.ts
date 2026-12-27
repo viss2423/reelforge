@@ -73,7 +73,11 @@ const photo = (i: number, over: Partial<Asset> = {}): Asset =>
 const made = (id: string, paper: NonNullable<Asset['paper']>, width: number, height: number) =>
   asset({ id, kind: 'image', width, height, paper })
 /** The paper of these photos, with cut-outs of those that `cut` says. */
-const paperOf = (images: readonly Asset[], cut: (i: number) => boolean): Asset[] => [
+const paperOf = (
+  images: readonly Asset[],
+  cut: (i: number) => boolean,
+  high?: (photo: Asset) => number,
+): Asset[] => [
   ...PAPER_SHEETS.flatMap((n) => [
     made(sheetId(n), { as: 'sheet' }, 1080, 1920),
     made(scrapId(n), { as: 'scrap' }, 1152, 672),
@@ -89,7 +93,7 @@ const paperOf = (images: readonly Asset[], cut: (i: number) => boolean): Asset[]
                   cutId(a.id, 1),
                   { as: 'cut', of: a.id, box: { x: 0.28, y: 0.18, w: 0.39, h: 0.54 } },
                   700,
-                  i % 3 ? 900 : 500,
+                  high?.(a) ?? (i % 3 ? 900 : 500),
                 ),
               ]
             : []),
@@ -311,10 +315,17 @@ const whole = (
     take = 0,
     seconds = 10,
     cut = () => true,
-  }: { n?: number; take?: number; seconds?: number; cut?: (i: number) => boolean } = {},
+    high,
+  }: {
+    n?: number
+    take?: number
+    seconds?: number
+    cut?: (i: number) => boolean
+    high?: (photo: Asset) => number
+  } = {},
 ) => {
   const images = Array.from({ length: n }, (_, i) => photo(i, over(i)))
-  const assets = Object.fromEntries([...images, ...paperOf(images, cut)].map((a) => [a.id, a]))
+  const assets = Object.fromEntries([...images, ...paperOf(images, cut, high)].map((a) => [a.id, a]))
   const moments = images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC }))
   const parts = reelOfParts(moments, assets)!
   const concept = makeConcepts(parts.reel, {
@@ -367,6 +378,62 @@ describe('A longer one builds up to something', () => {
       i !== held + 1 && Math.abs(i - held - 1) < 3 ? sheets(i) : [],
     )
     expect(others).not.toContain(sheets(held + 1)[0])
+  })
+
+  it('gets faster up to the one it holds', () => {
+    const { shots, concept } = whole(() => ({}), { n: 21 })
+    const held = concept.shots.findIndex((s) => s.part === 'peak')
+    const long = shots.map((e) => e.end - e.start)
+    const sum = (from: number, to: number): number =>
+      long.slice(from, to).reduce((a, b) => a + b, 0)
+    expect(sum(held - 3, held)).toBeLessThan(0.75 * sum(1, 4))
+    expect(long[held]).toBeGreaterThan(2 * long[held - 1]!)
+    expect(Math.min(...long)).toBeGreaterThan(0.24 * SEC)
+  })
+
+  it('changes its paper, but not from page to page in turns', () => {
+    const { p, assets } = whole(() => ({}), { n: 24, seconds: 20 })
+    const sheets = layers(p)
+      .toSorted((a, b) => a.start - b.start)
+      .flatMap((c) => (assets[c.assetId]?.paper?.as === 'sheet' ? [c.assetId] : []))
+    expect(new Set(sheets).size).toBe(3)
+    // The same one twice running, now and then.
+    expect(sheets.some((s, i) => s === sheets[i + 1])).toBe(true)
+  })
+
+  it('a cut-out over its own print covers whoever is in the print', () => {
+    let seen = 0
+    for (const take of [0, 1, 2]) {
+      // Cut-outs in the shape of their place on the photo.
+      const high = (a: Asset): number => (a.width! > a.height! ? 727 : 1292)
+      const { p, assets, shots } = whole(() => ({}), { n: 18, seconds: 20, take, high })
+      const at = (c: MediaClip, k: 'x' | 'y' | 'scale'): number =>
+        c.transform[k].keyframes.at(-1)?.value ?? c.transform[k].value
+      /** Where a piece lies in the end. */
+      const box = (c: MediaClip) => {
+        const a = assets[c.assetId]!
+        const fit = Math.min(1080 / a.width!, 1920 / a.height!) * at(c, 'scale')
+        return { x: at(c, 'x'), y: at(c, 'y'), w: a.width! * fit, h: a.height! * fit }
+      }
+      for (const e of shots) {
+        const own = layers(p).filter(
+          (c) =>
+            c.start < e.end &&
+            c.start + c.duration > e.start &&
+            assets[c.assetId]?.paper?.of === (e.clip as MediaClip).assetId,
+        )
+        const print = own.find((c) => assets[c.assetId]!.paper!.as === 'torn')
+        const cut = own.find((c) => assets[c.assetId]!.paper!.as === 'cut')
+        if (!print || !cut) continue
+        seen++
+        const [on, over] = [box(print), box(cut)]
+        // The dog is a little left of the middle of the photo and of the print.
+        const dog = { x: on.x - 0.03 * on.w, y: on.y - 0.05 * on.h, w: 0.36 * on.w, h: 0.5 * on.h }
+        expect(Math.abs(over.x - dog.x)).toBeLessThan((over.w - dog.w) / 2)
+        expect(Math.abs(over.y - dog.y)).toBeLessThan((over.h - 0.9 * dog.h) / 2)
+      }
+    }
+    expect(seen).toBeGreaterThan(5)
   })
 
   it('ends on a photo that has all of the canvas', () => {

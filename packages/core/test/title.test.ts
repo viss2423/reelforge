@@ -48,4 +48,19 @@ describe('titleOf', () => {
     expect(title('whole', 'people', 'people', 'people', 'shop')).toBeUndefined()
     expect(title('order', 'beach', 'sunset')).toBeUndefined()
   })
+
+  it('names a wedding when nearly every picture shows it, the first one too', () => {
+    const said = (...sure: number[]) => {
+      const r = reel(...sure.map(() => 'people'))
+      r.pictures.forEach((p, i) => (p.read!.occasions = { wedding: sure[i]! }))
+      return titleOf(
+        r,
+        r.pictures.map((p) => p.assetId),
+        'whole',
+      )
+    }
+    expect(said(0.9, 0.8, 0.2, 0.9, 0.7)).toBe('the wedding')
+    expect(said(0.3, 0.8, 0.9, 0.9, 0.7)).toBeUndefined()
+    expect(said(0.9, 0.8, 0.2, 0.1, 0.7)).toBeUndefined()
+  })
 })

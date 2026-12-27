@@ -588,7 +588,7 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
         return {
           assetId: p.assetId,
           part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-          weight: i === 0 ? 2.1 : i === held ? 2.4 : i - 1 === held ? 2.2 : build,
+          weight: i === 0 ? 2.1 : i === held ? 3 : i - 1 === held ? 2.6 : build,
         }
       })
     },
