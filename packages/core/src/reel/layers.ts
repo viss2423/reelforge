@@ -99,6 +99,37 @@ export const driftOf = (from: Us, to: Us, most = DRIFT_MOST): { t: Us; far: numb
   }))
 }
 
+/** How often the way in is written down where a piece brakes and drifts on along the same line. */
+const BRAKE: Us = 1_000_000 / 60
+/**
+ * One axis of something that comes from `start`, is at its `place` after `land` and drifts on along `way`
+ * in the direction `to`. It brakes to the speed it drifts on with, not to nothing: a piece that
+ * stands still for a frame and then goes on looks like a video that stutters.
+ */
+export const landOn = (
+  start: number,
+  place: number,
+  land: Us,
+  way: readonly { t: Us; far: number }[],
+  to: number,
+): Keyframe[] => {
+  const [first, there] = [r1(start), r1(place)]
+  const on = to ? way.slice(1).map((w) => key(land + w.t, r1(there + to * w.far))) : []
+  if (!land) return [key(0, there), ...on]
+  const next = way[1]
+  const speed = to && next ? (to * next.far) / next.t : 0
+  if (!speed) return [key(0, first), key(land, there, 'easeOut'), ...on]
+  // What it still has to come, besides what it drifts in that time.
+  const rest = first - (there - speed * land)
+  if (first === there) return [key(0, r1(there - speed * land)), key(land, there), ...on]
+  const n = Math.max(2, Math.round(land / BRAKE))
+  const braking = Array.from({ length: n }, (_, i) => {
+    const t = (i * land) / n
+    return key(t, r1(there - speed * (land - t) + rest * (1 - i / n) ** 3))
+  })
+  return [...braking, key(land, there), ...on]
+}
+
 /** A copy of a shot's picture as a layer of its own, with the shot's look. */
 export const layerOf = (
   from: MediaClip,
