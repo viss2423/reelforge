@@ -104,8 +104,9 @@ export function thrown(st: Stage, turn: number | undefined, seed = 0): void {
     layers.push(own)
     // (Over the canvas of a last one there is room for it as well.)
     if (before && plays(before) && (behind || alone(i)) && !before.fixed && !before.e.overlap) {
-      const off = st.frame(Math.min(OFF, long * 0.8))
-      const c = layer(before, start + off)
+      const off = Math.min(OFF, long)
+      // In a short shot it stays, off the canvas: a layer that is over sooner is pushed about.
+      const c = layer(before, long < 700_000 ? end : start + off)
       const way = ways[(first + i * 2) % ways.length]!
       const from = alone(i - 1) ? full(before, NEARER) : card(before, 0.975)
       // As a layer is measured: whole inside the canvas, times its scale.

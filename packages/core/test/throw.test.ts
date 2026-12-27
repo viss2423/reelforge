@@ -143,7 +143,7 @@ describe.each(CASES)('%d photos in %d s, %s', (n, seconds, shape) => {
     for (const e of shots.slice(1)) {
       const off = at(p, e.start + 40_000).at(-1)!
       expect(off.assetId).not.toBe(e.clip.assetId)
-      const b = box(off, assets, off.start + off.duration)
+      const b = box(off, assets, off.start + off.duration - 1000)
       expect(b.x1 < 0 || b.x0 > W || b.y1 < 0 || b.y0 > H).toBe(true)
     }
   })
