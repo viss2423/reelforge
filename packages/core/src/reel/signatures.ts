@@ -1522,8 +1522,7 @@ const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
 }
 
 /** A video plays in its own shot only; what stays on the canvas after its shot is a photo. */
-const bands = (st: Stage): void => {
-  const { shots } = st
+const bands = (st: Stage, shots: readonly Shot[] = st.shots): void => {
   const rects = [0, 1, 2].map((i) => ({ x: 0, y: i * 640 - 1, w: W, h: 642 }))
   /** The same with something over at both sides, for as far as they drift. */
   const wide = rects.map((r) => ({ ...r, x: -DRIFT_MOST, w: W + 2 * DRIFT_MOST }))
@@ -1796,6 +1795,45 @@ const bandsOrPile = (st: Stage): void => {
   const able = photos.filter((s) => showsHeads(s, { ...FULL, h: 640 }))
   return (able.length * 2 < photos.length ? pile : bands)(st)
 }
+/** Keep one visual rhythm until the pictures themselves change shape. A row of
+ * landscapes reads well in bands, while a run of upright portraits needs
+ * the height of a print. Leave a full-frame shot between the two layouts. */
+function pairLayouts(st: Stage, form: (typeof QUICK_FORM)[ConceptId]): boolean {
+  const { shots } = st
+  if (form !== 'bands' && form !== 'pile') return false
+  if (shots.length < 10 || shots.some((s) => s.moving || s.fixed || s.e.overlap)) return false
+  const firstWide = form === 'bands'
+  const fitsBands = (s: Shot) => showsHeads(s, { ...FULL, h: 640 })
+  // Count clear preferences only. A nearly square print can go either way.
+  const scores = shots.map((s) =>
+    s.w > 1.2 * s.h && fitsBands(s) ? 1 : s.h > 1.2 * s.w || !fitsBands(s) ? -1 : 0,
+  )
+  const total = scores.reduce<number>((sum, x) => sum + x, 0)
+  let left = 0
+  let best = 0
+  let cut = 0
+  for (let i = 1; i <= shots.length - 5; i++) {
+    left += scores[i - 1]!
+    if (i < 5) continue
+    const a = firstWide ? left : -left
+    const b = firstWide ? left - total : total - left
+    if (a < i / 2 || b < (shots.length - i) / 2 || a + b <= best) continue
+    cut = i
+    best = a + b
+  }
+  if (!cut) return false
+  const before = shots.slice(0, cut)
+  const after = shots.slice(cut)
+  if (firstWide) {
+    bands(st, before)
+    pile(st, after)
+  } else {
+    pile(st, before)
+    bands(st, after)
+  }
+  return true
+}
+
 const RUNNING = { wall, pile, bands: bandsOrPile, paper: pile, zoom: pile } as const
 
 const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
@@ -1854,7 +1892,8 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   if (!st.touched.size) {
     // The title first: it must not be in the way of what it will stand over.
     st.takeTitle()
-    RUNNING[QUICK_FORM[sign.id]](st)
+    const form = QUICK_FORM[sign.id]
+    if (!sign.fast || !pairLayouts(st, form)) RUNNING[form](st)
     typeOver(st, BIG[sign.id])
   }
   return st.touched

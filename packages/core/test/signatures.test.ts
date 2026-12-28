@@ -64,7 +64,14 @@ const make = (
   id: ConceptId,
   n = 9,
   seconds = 15,
-  o: { title?: string; asked?: boolean; p?: Project; images?: Asset[]; bpm?: number } = {},
+  o: {
+    title?: string
+    asked?: boolean
+    p?: Project
+    images?: Asset[]
+    bpm?: number
+    fast?: boolean
+  } = {},
 ) => {
   const images = o.images ?? photos(n)
   const assets = Object.fromEntries(images.map((a) => [a.id, a]))
@@ -79,7 +86,7 @@ const make = (
       seed: 1,
       target: seconds * SEC,
       ending: false,
-      signature: { id, turns: [4], words: true },
+      signature: { id, turns: [4], words: true, ...(o.fast ? { fast: true } : {}) },
       template: { slots: images.map((_, i) => ({ duration: long(i) * 535_714 })) },
     },
   }
@@ -790,4 +797,40 @@ it('a reel of videos alone still has a form where one picture is enough', () => 
     expect(layers(p).some((c) => c.start < 600_000)).toBe(true)
     expect(most(p)).toBe(1)
   }
+})
+
+describe('A change of picture shape in a quick reel', () => {
+  const roll = (wide: boolean[]) =>
+    photos(wide.length).map((a, i) => ({
+      ...a,
+      width: wide[i] ? 1920 : 1080,
+      height: wide[i] ? 1080 : 1920,
+    }))
+
+  it.each([
+    ['pulse', 'Band', 'Print'],
+    ['colours', 'Print', 'Band'],
+  ] as const)(
+    'keeps the opening of %s and changes the layout at the turn',
+    (id, opening, ending) => {
+      const images = roll(Array.from({ length: 15 }, (_, i) => i < 7 === (id === 'pulse')))
+      const { p, assets } = make(id, 15, 5, { images, fast: true, title: 'Weekend away' })
+      const shots = mainTrackLayout(p)
+      const cut = shots[7]!.start
+      const over = layers(p)
+      expect(over.some((c) => c.name?.endsWith(opening) && c.start < cut)).toBe(true)
+      expect(over.some((c) => c.name?.endsWith(ending) && c.start >= cut)).toBe(true)
+      expect(over.every((c) => (c.start < cut ? c.start + c.duration <= cut : true))).toBe(true)
+      expect(new Set(shots.map((s) => s.clip.assetId))).toEqual(new Set(images.map((a) => a.id)))
+      expect(projectDuration(p)).toBe(5 * SEC)
+      expect(texts(p).filter((c) => c.text === 'Weekend away')).toHaveLength(1)
+      expect(validateProject(p, assets)).toEqual([])
+    },
+  )
+
+  it('does not alternate layouts just because a few photos are upright', () => {
+    const images = roll(Array.from({ length: 15 }, (_, i) => i % 2 === 0))
+    const { p } = make('pulse', 15, 5, { images, fast: true })
+    expect(layers(p).some((c) => c.name?.endsWith('Print'))).toBe(false)
+  })
 })
