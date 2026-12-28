@@ -236,6 +236,27 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
   return out
 }
 
+/**
+ * Whether whoever is in the photo (`box`) is in it as much at every one of these framings as at
+ * the first: a move may not push a face over the edge.
+ */
+export function keepsIn(
+  box: NonNullable<Focus['box']>,
+  size: { width?: number | undefined; height?: number | undefined },
+  framings: readonly { scale: number; x: number; y: number }[],
+): boolean {
+  const { w, h } = coverSize(size.width, size.height)
+  const [first, ...rest] = framings.map(({ scale, x, y }) =>
+    [
+      -(x + (box.x - 0.5) * w * scale),
+      x + (box.x + box.w - 0.5) * w * scale - CANVAS_W,
+      -(y + (box.y - 0.5) * h * scale),
+      y + (box.y + box.h - 0.5) * h * scale - CANVAS_H,
+    ].map((over) => Math.max(0, over)),
+  )
+  return rest.every((over) => over.every((v, side) => v <= first![side]! + 10))
+}
+
 /** Classifies keyframed motion back into a move (variety report, tests). */
 export function classifyMove(m: {
   scale: readonly Keyframe[]
