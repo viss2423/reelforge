@@ -164,6 +164,58 @@ it('waits for the piece of a song it needs, and says when it does not come', asy
   expect([cut.lost(0), cut.loading(0), cut.songMissing(0)]).toEqual([true, false, true])
   cut.destroy()
 })
+
+function delayedSong() {
+  // A non-MP4 file. The probe resolves asynchronously and the decoder then needs the whole file.
+  const asked = vi.fn<() => Promise<Response>>(async () => new Response(new Uint8Array(8)))
+  vi.stubGlobal('fetch', asked)
+  const decoded = {
+    duration: 5,
+    length: 5,
+    sampleRate: 1,
+    numberOfChannels: 1,
+    getChannelData: () => new Float32Array(5),
+  }
+  const decode = vi.fn<() => Promise<typeof decoded>>(async () => decoded)
+  vi.stubGlobal('OfflineAudioContext', function () {
+    const piece = { ...decoded, copyToChannel() {} }
+    return { decodeAudioData: decode, createBuffer: () => piece }
+  })
+  const { audio, made } = harness({ urlOf: () => 'song.mp3', cacheBytes: 1 << 20 })
+  audio.setVoices([
+    {
+      clipId: 'c', assetId: 'song', trackId: 't', start: 0, end: 5_000_000, in: 0, speed: 1,
+      reverse: false, volume: 1, fadeIn: 0, fadeOut: 0, duck: false, dialogue: false,
+      preservePitch: false, music: true,
+    },
+  ]) // prettier-ignore
+  audio.prefetch(0)
+  const finishProbe = () => vi.advanceTimersByTimeAsync(5000)
+  return { audio, asked, made, decode, finishProbe }
+}
+
+it('decodes the song once before Play, even if the file type was unknown at first', async () => {
+  const { audio, made, decode, finishProbe } = delayedSong()
+  await finishProbe()
+  expect(decode).toHaveBeenCalledOnce()
+  expect(audio.songMissing(0)).toBe(false)
+  expect(made).not.toHaveBeenCalled()
+  audio.destroy()
+})
+it.each([
+  ['closing', (audio: AudioEngine) => audio.destroy()],
+  ['hiding the editor', (audio: AudioEngine) => audio.idle(true)],
+  ['seeking past the song', (audio: AudioEngine) => audio.prefetch(6_000_000)],
+  ['changing the mix', (audio: AudioEngine) => audio.setVoices([])],
+] as const)('ignores a late song probe after %s', async (_, change) => {
+  const { audio, asked, decode, finishProbe } = delayedSong()
+  change(audio)
+  await finishProbe()
+  expect(asked).toHaveBeenCalledOnce()
+  expect(decode).not.toHaveBeenCalled()
+  audio.destroy()
+})
+
 it('returns a context to sleep when the tap that opened it never led to Play', async () => {
   const { ctx, audio, ready } = harness()
   audio.idle()
