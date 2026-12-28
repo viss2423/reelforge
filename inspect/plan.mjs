@@ -176,18 +176,20 @@ const last = [
   c('both-10-15', 8, 15, ['hike', 'beach'], { videos: V.slice(0, 2) }),
   c('more-14', 14, 10, ['pets', 'food'], { times: 4, more: true }),
 ]
+/** Eight photos in half a minute: does anything stand still? On the version before and after. */
+const half = [
+  c('eight-30', 8, 30, ['hike', 'food']),
+  c('match-30', 8, 30, ['pets'], { words: 'match cut, same frame' }),
+  c('chapters-30', 8, 30, ['beach', 'pets'], { words: 'the story of our day' }),
+]
 const ROUNDS = {
+  try: [
+    { id: 'after', ref: '8527532059002b7de6c8504222aa21a940895861', shards: 3, cases: half },
+    { id: 'before', ref: '7f10d26aec99fd9ba846a92f254983cb24cc7994', shards: 2, cases: half.slice(1) },
+  ],
 last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
-  ],
-  try: [
-    {
-      id: 'try',
-      ref: 'main',
-      shards: 1,
-      cases: [c('one-5', 1, 5, ['pets']), c('video-2-10', 0, 10, S, { videos: V.slice(0, 2) })],
-    },
   ],
   repairs: [
     ...['main', 'work/titles-clear', 'work/closer-faces'].map((ref) => ({
