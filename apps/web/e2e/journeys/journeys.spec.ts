@@ -699,3 +699,281 @@ test('journey 11: a handmade look with a video', async ({ page, w }) => {
   await share(page, w)
   await keep(page, w, 'handmade')
 })
+
+const texts = async (page: Page) =>
+  (await reel(page)).tracks
+    .flatMap((t: any) => t.clips)
+    .filter((c: any) => c.type === 'text')
+    .map((c: any) => c.text)
+/** One message, and the answer to it; nothing is a fault by itself here: it is read afterwards. */
+const say = async (page: Page, w: Watch, words: string, wait = true) => {
+  await w.step(`say "${words}"`, async () => {
+    const before = await page.getByTestId('chat-reply').count()
+    const was = JSON.stringify((await reel(page)).tracks)
+    await page.getByTestId('chat-input').fill(words)
+    await page.getByTestId('chat-send').click()
+    if (!wait) return
+    await expect
+      .poll(() => page.getByTestId('chat-reply').count(), { timeout: 240_000 })
+      .toBeGreaterThan(before)
+    await expect(page.getByTestId('chat-busy')).toBeHidden({ timeout: 240_000 })
+    await page.waitForTimeout(2000)
+    const now = JSON.stringify((await reel(page)).tracks)
+    w.log(
+      `ANSWER "${words}" => ${(await page.getByTestId('chat-reply').last().innerText()).replace(/\s*\n\s*/g, ' | ')}`,
+    )
+    w.log(
+      `REEL ${now === was ? 'UNCHANGED' : 'changed'}: ${await facts(page)}; texts ${JSON.stringify(await texts(page))}`,
+    )
+    if (!(await play(page).isEnabled())) w.fault('Play cannot be tapped after the answer')
+  })
+  await w.shot(words.replace(/\W+/g, '-').slice(0, 30))
+}
+
+test('journey 12: the changes a person asks for', async ({ page, w }) => {
+  await begin(page, w, files14())
+  await untilReady(page, w)
+  w.log(`reel: ${await facts(page)}; texts ${JSON.stringify(await texts(page))}`)
+  for (const a of [
+    'make it 5 seconds',
+    'undo that',
+    'another song',
+    'more creative',
+    'remove the text',
+    'add a title that says Summer in Rome',
+    'remove the text',
+    'remove the music',
+    'add music',
+    'make it longer',
+    'make it 15 seconds',
+    'faster',
+    'slower',
+    'make it brighter',
+    'black and white',
+    'undo that',
+    'put the video first',
+    'a calmer song',
+    'more creative',
+    'no text please and a new song',
+    'I do not like it, try something else',
+    'give me something completely different',
+    'can you make the photos stay longer',
+    'use a collage style',
+    'remove the last photo',
+    'undo everything',
+  ])
+    await say(page, w, a)
+  await watchIt(page, w)
+  await save(page, w)
+  await share(page, w)
+  await keep(page, w, 'talked')
+})
+
+test('journey 13: two reels at once', async ({ page, w }) => {
+  await begin(page, w, files14())
+  const one = page.url()
+  await page.waitForTimeout(1500)
+  await begin(page, w, stock(8, 6), '5 s')
+  const two = page.url()
+  if (one === two) w.fault('the second one took the place of the first')
+  await page.waitForTimeout(1500)
+  await page.goto(BASE + '/')
+  await page.waitForTimeout(1500)
+  await w.shot('home-two-at-once')
+  await w.layout('home, two at once')
+  await page.goto(two)
+  await untilReady(page, w)
+  w.log(`second: ${await facts(page)}`)
+  await w.shot('second')
+  await w.step('save the second while the first is made', async () => {
+    await page.getByTestId('export-open').click()
+    await page.getByTestId('export-start').click()
+    await page.waitForTimeout(1500)
+  })
+  await page.goto(one)
+  await untilReady(page, w)
+  w.log(`first: ${await facts(page)}`)
+  await w.shot('first')
+  await save(page, w, 'first-saved')
+  await page.goto(BASE + '/exports')
+  await page.waitForTimeout(2500)
+  await w.shot('both-saved')
+  await w.layout('videos, two of them')
+  // A saved reel is deleted, and one that is being made.
+  await begin(page, w, stock(10, 3), '15 s')
+  await page.goto(BASE + '/')
+  await page.waitForTimeout(1500)
+  const cards = page.getByTestId('project-card')
+  await w.shot('before-delete')
+  await w.step('delete the one that is being made', async () => {
+    const n = await cards.count()
+    await cards
+      .first()
+      .getByRole('button', { name: /Options for/ })
+      .click()
+    await page.waitForTimeout(400)
+    await page.getByRole('button', { name: 'Delete…' }).click()
+    await page.waitForTimeout(400)
+    await w.shot('delete-asked')
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Delete/ })
+      .last()
+      .click()
+    await expect(cards).toHaveCount(n - 1)
+    await page.waitForTimeout(12_000)
+    await w.shot('delete-later')
+    if ((await cards.count()) !== n - 1) w.fault('the deleted reel is there again')
+    await page.goto(BASE + '/exports')
+    await page.waitForTimeout(1500)
+    await w.shot('videos-after-delete')
+  })
+})
+
+test('journey 14: the app is closed at every step', async ({ page, w }) => {
+  await w.step('photos chosen, not started', async () => {
+    await page.goto(BASE + '/')
+    await page.getByTestId('auto-edit').click()
+    await page.getByTestId('autoedit-clips').setInputFiles(stock(8))
+    await page.waitForTimeout(1500)
+    await closeApp(page, w, 4000)
+    await page.waitForTimeout(3000)
+    await w.shot('chosen-back')
+    await w.layout('chosen, back')
+  })
+  await begin(page, w, stock(10), '10 s')
+  await closeApp(page, w, 3000)
+  await page.waitForTimeout(3000)
+  await w.shot('started-back')
+  await w.layout('started, back')
+  w.log(JSON.stringify(await made(page)).slice(0, 600))
+  const again = page.getByTestId('import-again')
+  if (await again.count())
+    await w.step('pick the missing ones again', () => again.setInputFiles(stock(10)))
+  await untilReady(page, w)
+  w.log(`reel: ${await facts(page)}`)
+  for (const [words, ms] of [
+    ['more creative', 400],
+    ['another song', 1500],
+    ['make it 5 seconds', 100],
+  ] as const) {
+    const replies = await page.getByTestId('chat-reply').count()
+    await say(page, w, words, false)
+    await page.waitForTimeout(ms)
+    await closeApp(page, w, 5000)
+    await w.step(`"${words}" is answered after all`, async () => {
+      await expect
+        .poll(() => page.getByTestId('chat-reply').count(), { timeout: 60_000 })
+        .toBeGreaterThan(replies)
+      await page.waitForTimeout(1500)
+      w.log(
+        `ANSWER ${(await page.getByTestId('chat-reply').last().innerText()).replace(/\s*\n\s*/g, ' | ')}`,
+      )
+      w.log(`reel: ${await facts(page)}`)
+    })
+    await w.shot(`closed-in-${words.replace(/\W+/g, '-')}`)
+  }
+  await w.step('closed while it is saved', async () => {
+    await page.getByTestId('export-open').click()
+    await page.getByTestId('export-start').click()
+    await page.waitForTimeout(1500)
+    await closeApp(page, w, 5000)
+    await page.waitForTimeout(3000)
+    await w.shot('saving-back')
+    await w.layout('saving, back')
+    await page.waitForTimeout(25_000)
+    await w.shot('saved-back')
+    await page.getByTestId('export-open').click()
+    await page.waitForTimeout(1500)
+    await w.shot('saved-sheet')
+    await w.layout('saved, the sheet')
+  })
+  await page.goto(BASE + '/exports')
+  await page.waitForTimeout(1500)
+  await w.shot('videos')
+})
+
+test('journey 15: no connection at every step', async ({ page, w, line }) => {
+  await begin(page, w, stock(8), '10 s')
+  await untilReady(page, w)
+  await w.step('a wish without a connection', async () => {
+    line.cut(true)
+    await page.waitForTimeout(3000)
+    await page.getByTestId('chat-input').fill('more creative')
+    await page.getByTestId('chat-send').click()
+    await page.waitForTimeout(12_000)
+    await w.shot('wish-no-line')
+    await w.layout('wish, no line')
+    line.cut(false)
+    await page.waitForTimeout(12_000)
+    await w.shot('wish-line-back')
+    w.log(
+      `ANSWER ${(await page.getByTestId('chat-reply').allInnerTexts()).join(' || ').replace(/\s*\n\s*/g, ' | ')}`,
+    )
+    w.log(`reel: ${await facts(page)}`)
+  })
+  await w.step('saving begun without a connection', async () => {
+    line.cut(true)
+    await page.waitForTimeout(3000)
+    await page.getByTestId('export-open').click()
+    await page.waitForTimeout(800)
+    await w.shot('sheet-no-line')
+    await page
+      .getByTestId('export-start')
+      .click({ timeout: 4000 })
+      .catch(() => w.log('Export cannot be tapped'))
+    await page.waitForTimeout(8000)
+    await w.shot('saving-no-line')
+    await w.layout('saving, no line')
+    line.cut(false)
+    await page.waitForTimeout(10_000)
+    await w.shot('saving-line-back')
+  })
+  await page.goto(BASE + '/')
+  await page.waitForTimeout(2000)
+  await w.step('a new reel without a connection', async () => {
+    line.cut(true)
+    await page.waitForTimeout(3000)
+    await w.shot('home-no-line')
+    await page.getByTestId('auto-edit').click()
+    await page.getByTestId('autoedit-clips').setInputFiles(stock(6, 8))
+    await page.waitForTimeout(1500)
+    await w.shot('chosen-no-line')
+    await page
+      .getByTestId('autoedit-start')
+      .click({ timeout: 4000 })
+      .catch(() => w.log('Start cannot be tapped'))
+    await page.waitForTimeout(8000)
+    await w.shot('started-no-line')
+    await w.layout('started, no line')
+    line.cut(false)
+    await page.waitForTimeout(8000)
+    await w.shot('started-line-back')
+    w.log(page.url())
+  })
+  if (idOf(page)) await untilReady(page, w)
+  await page.goto(BASE + '/')
+  await page.waitForTimeout(1500)
+  await w.step('delete without a connection', async () => {
+    const cards = page.getByTestId('project-card')
+    line.cut(true)
+    await page.waitForTimeout(3000)
+    await cards
+      .first()
+      .getByRole('button', { name: /Options for/ })
+      .click()
+    await page.waitForTimeout(400)
+    await page.getByRole('button', { name: 'Delete…' }).click()
+    await page.waitForTimeout(400)
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Delete/ })
+      .last()
+      .click()
+    await page.waitForTimeout(5000)
+    await w.shot('delete-no-line')
+    line.cut(false)
+    await page.waitForTimeout(6000)
+    await w.shot('delete-line-back')
+  })
+})
