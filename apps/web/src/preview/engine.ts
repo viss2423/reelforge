@@ -571,7 +571,8 @@ class Engine implements PreviewEngine {
         for (const c of t.clips) if (c.type === 'audio' && c.role === 'music') music.add(c.id)
       voices = voices.filter((v) => !music.has(v.clipId))
     }
-    this.#audio.setVoices(voices)
+    // Another song in a reel that stands still is fetched before Play asks for it.
+    if (this.#audio.setVoices(voices)) this.#soundDue = true
   }
 
   async setSoundPreview(audio: ArrayBuffer | undefined): Promise<void> {
