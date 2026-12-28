@@ -568,9 +568,9 @@ describe('An idea on the timeline', () => {
       { x: 0.1, y: 0.39, w: 0.477, h: 0.29 },
       { x: 0.82, y: 0.1, w: 0.18, h: 0.35 },
     ]
-    const media = (n: number) =>
+    const media = (n: number, of: readonly Partial<PictureRead>[]) =>
       photos(
-        Array.from({ length: n }, (_, i) => ({ ...day[i % day.length], subject: boxes[i % 3]! })),
+        Array.from({ length: n }, (_, i) => ({ ...of[i % of.length], subject: boxes[i % 3]! })),
       ).map((a, i) => {
         const b = boxes[i % 3]!
         const at = { fx: b.x + b.w * 0.45, fy: b.y + b.h * 0.4, faces: i % 3 === 2 ? 1 : 3 }
@@ -579,11 +579,13 @@ describe('An idea on the timeline', () => {
     const { w, h } = coverSize(1600, 1200)
     const faults: unknown[] = []
     const seen = new Set<ConceptId>()
-    for (const [n, seconds] of [
-      [8, 30],
-      [14, 10],
+    for (const [n, seconds, of] of [
+      [8, 30, day],
+      [14, 10, day],
+      [8, 30, wedding],
+      [14, 10, wedding],
     ] as const) {
-      const all = media(n)
+      const all = media(n, of)
       for (const { id } of makeConcepts(readReel(all)!, {
         target: seconds * SEC,
         style: 'natural',

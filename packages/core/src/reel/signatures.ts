@@ -1517,6 +1517,12 @@ const bands = (st: Stage): void => {
     since: 0,
     to: 0,
   }))
+  /** The bands that its face goes through. */
+  const facing = [0, 1, 2].filter((i) => {
+    const [pose, b] = [st.pose(photo, photo.e.end), photo.head]
+    const top = b ? pose.y + (b.y - 0.5) * photo.h * pose.s : H
+    return !!b && top < (i + 1) * 640 && top + b.h * photo.h * pose.s > i * 640
+  })
   const piece = (h: (typeof held)[number], on: Shot, i: number): MediaClip => {
     const at = h.to ? wide[i]! : rects[i]!
     const pose = h.whole
@@ -1530,6 +1536,8 @@ const bands = (st: Stage): void => {
     // Somebody whose face is higher than a band has the canvas alone.
     if (!s.moving && !showsHeads(s, rects[0]!)) continue
     const turn = [1, 0, 2][k % 3]!
+    // The face of the opening picture is in the bands that are left of it as a whole, or anew.
+    if (facing.includes(turn)) for (const i of facing) held[i]!.whole = false
     // Through the band whose turn it is a video is seen itself.
     const layers = held.flatMap((h, i) => {
       if (s.moving && i === turn) return []
@@ -1540,16 +1548,6 @@ const bands = (st: Stage): void => {
       // On in the direction it came in.
       const to = k % 2 ? 1 : -1
       held[turn] = { s, whole: false, since: s.e.start + landing(s), to }
-      const pose = st.pose(photo, photo.e.end)
-      const b = photo.head
-      if (b) {
-        // The face of the opening picture is in the bands that are left of it as a whole, or anew.
-        const top = pose.y + (b.y - 0.5) * photo.h * pose.s
-        const rows = [0, 1, 2].filter(
-          (i) => top < (i + 1) * 640 && top + b.h * photo.h * pose.s > i * 640,
-        )
-        if (rows.includes(turn)) for (const i of rows) if (held[i]!.whole) held[i]!.whole = false
-      }
       const c = piece(held[turn], s, turn)
       const there = poseAt(c, 0)
       land(c, s, { ...there, x: there.x - to * wide[turn]!.w }, { x: to, y: 0 })

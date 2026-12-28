@@ -130,7 +130,15 @@ function holdFor(box: NonNullable<Focus['box']>, w: number, h: number, rest: Fra
   const right = may(rest.dx + x1 * w * rest.s - X)
   const above = may(-Y - rest.dy - y0 * h * rest.s)
   const below = may(rest.dy + y1 * h * rest.s - Y)
+  const at = (s: number) => ({
+    x: [-X - x0 * w * s - left, X - x1 * w * s + right] as const,
+    y: [-Y - y0 * h * s - above, Y - y1 * h * s + below] as const,
+  })
+  const within = (v: number, [lo, hi]: readonly [number, number]): boolean =>
+    v >= lo - 1 && v <= hi + 1
   return {
+    at,
+    has: ({ s, dx, dy }: Frame): boolean => within(dx, at(s).x) && within(dy, at(s).y),
     most: Math.max(
       1,
       Math.min(
@@ -138,10 +146,6 @@ function holdFor(box: NonNullable<Focus['box']>, w: number, h: number, rest: Fra
         (CANVAS_H + above + below) / (0.8 * box.h * h),
       ),
     ),
-    at: (s: number) => ({
-      x: [-X - x0 * w * s - left, X - x1 * w * s + right] as const,
-      y: [-Y - y0 * h * s - above, Y - y1 * h * s + below] as const,
-    }),
   }
 }
 
@@ -297,7 +301,7 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
     i.punchAt > PUNCH &&
     i.punchAt < d - 2 * PUNCH &&
     // The step on the beat only where everybody stays in the picture.
-    (!held || Math.max(a.s, b.s) * PUNCH_FACTOR <= held.most)
+    (!held || [a, b].every((at) => held.has({ ...at, s: at.s * PUNCH_FACTOR })))
   if (punch && i.punchAt !== undefined) {
     // A quick punch-in on the downbeat: scale steps up and keeps moving from there. Only
     // ever zooms further in, so the frame still covers the canvas.
@@ -341,12 +345,9 @@ export function staysIn(
     dy: still.y[0]!.value - CANVAS_H / 2,
   }
   const held = holdFor(f.box, w, h, rest)
-  const within = (v: number, [lo, hi]: readonly [number, number]): boolean =>
-    v >= lo - 1 && v <= hi + 1
-  return framings.every(({ scale, x, y }) => {
-    const at = held.at(scale)
-    return within(x - CANVAS_W / 2, at.x) && within(y - CANVAS_H / 2, at.y)
-  })
+  return framings.every(({ scale, x, y }) =>
+    held.has({ s: scale, dx: x - CANVAS_W / 2, dy: y - CANVAS_H / 2 }),
+  )
 }
 
 /** Classifies keyframed motion back into a move (variety report, tests). */
