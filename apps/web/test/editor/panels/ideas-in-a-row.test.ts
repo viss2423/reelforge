@@ -280,3 +280,17 @@ it('says so when a look asked for by name cannot be made', async () => {
   await ask(s, 'edit this into a 10 second aesthetic reel')
   expect(JSON.stringify(said())).not.toContain('not enough')
 }, 30_000)
+
+it('does not blame the photos when the computer could not look at them or cut them out', async () => {
+  vi.spyOn(api, 'papers').mockResolvedValue([])
+  const said = () => JSON.stringify(chatStore.getState().messages.at(-1)!)
+  await ask(reel('Uncut'), 'make it a handmade collage')
+  expect(said()).toContain('could not cut out the photos')
+  expect(said()).not.toContain('not enough')
+  resetChatForTests()
+  // The model that looks at pictures is not there.
+  const unread = cats.map((a, i) => ({ ...a, id: `u${i}`, read: { ...a.read!, seen: false } }))
+  await ask(reel('Unread', unread), 'make it a handmade collage')
+  expect(said()).toContain('could not look at the photos')
+  expect(said()).not.toContain('not enough')
+}, 60_000)

@@ -122,16 +122,21 @@ const CALLED: Readonly<Partial<Record<ConceptId, readonly [RegExp, string]>>> = 
   chapters: [/\bchapters\b/i, 'a reel in chapters'],
 }
 
-/** What to say when a look was asked for by name and the reel has got another one. */
+/**
+ * What to say when a look was asked for by name and the reel has got another one. `why`: the
+ * pictures would have done, but nobody could look at them or cut them out.
+ */
 export const lookMissed = (
   words: string | undefined,
   got: string | undefined,
+  why?: 'unread' | 'uncut',
 ): string | undefined => {
   const id = namedIdea(words)
   const called = id && id !== got ? CALLED[id] : undefined
-  return called?.[0].test(words!)
-    ? `These pictures are not enough for ${called[1]}, so it has another look`
-    : undefined
+  if (!called?.[0].test(words!)) return undefined
+  return why
+    ? `${called[1].charAt(0).toUpperCase()}${called[1].slice(1)} did not work this time: the computer could not ${why === 'uncut' ? 'cut out' : 'look at'} the photos. It has another look`
+    : `These pictures are not enough for ${called[1]}, so it has another look`
 }
 
 /** The words ask for a reel made by hand: worth waiting for its paper. */

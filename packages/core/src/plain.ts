@@ -12,7 +12,7 @@ import { colorOf, type EditStep } from './director.ts'
 import { ASPECTS, type Aspect } from './ops/aspects.ts'
 import { LOOK_IDS, type LookId } from './ops/style.ts'
 import { editDistance, normalizeRequest, TYPO_PROTECTED } from './spelling.ts'
-import { asksForCreative } from './asks.ts'
+import { asksForCreative, wantsAnother } from './asks.ts'
 import { asksForHandmade } from './reel/paper.ts'
 
 export interface PlainClip {
@@ -815,6 +815,17 @@ const readClause = (c: string, s: State): boolean => {
       return true
     }
   }
+  // Photos make no sound: "louder", "no sound" can only be the song.
+  if (reel.music && !reel.clips.some((x) => x.type === 'video')) {
+    if (
+      /^(?:no|remove(?: the| all)?|without|mute(?: the)?|turn off(?: the)?) (?:sound|audio)$|^mute(?: it| this| the reel| everything)?$/.test(
+        c,
+      )
+    )
+      return add({ do: 'music_remove' })
+    if (/^(?:(?:make it|it's|a bit|a little|much|way|too) )*(?:louder|quieter|loud|quiet)$/.test(c))
+      c = `music ${c}`
+  }
   if (
     /\b(?:song|songs|music|track|soundtrack|tune|bgm)\b/.test(c) ||
     (said === undefined &&
@@ -1128,6 +1139,7 @@ export function readPlain(message: string, reel: PlainReel): PlainRead {
   }
   if (ASKING.test(q) && !/^(?:can|could|would) (?:you|we)\b/.test(q))
     return { steps: [], keeps: s.keeps, rest: [q] }
+  if (wantsAnother(q)) return { steps: [{ do: 'auto_edit' }], keeps: s.keeps, rest: [] }
   const rest: string[] = []
   let before: { clause: string; steps: number } | undefined
   for (const raw of q.split(SPLIT)) {
