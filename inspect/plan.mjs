@@ -194,7 +194,24 @@ const sides = [
   c(`${id}-8`, 8, 30, [], { ids: SIDES.slice(0, 8), words }),
   c(`${id}-14`, 14, 10, [], { ids: SIDES, words }),
 ])
+/** Piled prints: quick reels in the looks colours and closer, before and after. */
+const piled = [
+  ['closer', 'details'],
+  ['colours', 'colours'],
+].flatMap(([id, words], k) => [
+  c(`${id}-5-5`, 5, 5, [S[k], S[k + 2]], { words, people: true }),
+  c(`${id}-14-10`, 14, 10, k ? ['beach', 'food'] : ['wedding', 'beach'], { words, ...(k ? {} : { people: true }) }),
+  c(`${id}-14-15`, 14, 15, k ? ['night', 'hike'] : ['pets', 'hike'], { words }),
+  c(`${id}-14-5`, 14, 5, k ? ['pets', 'wedding'] : ['food', 'beach'], { words, shape: 'mixed' }),
+  c(`${id}-40-10`, 40, 10, S, { words }),
+  c(`${id}-40-15`, 40, 15, S.toReversed(), { words }),
+])
+const MAIN = 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d'
 const ROUNDS = {
+  piles: [
+    { id: 'before', ref: MAIN, shards: 1, cases: piled },
+    { id: 'after', ref: 'work/piles-light', shards: 1, cases: piled },
+  ],
   try: [
     { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides },
   ],
@@ -219,6 +236,13 @@ const plans = ROUNDS[process.env.ROUND] ??
     { id: 'grey', ref: 'c355ee45926cfe08a46494cc8ecd03a60ae281fd', shards: 1, cases: grey },
   ]
 fs.mkdirSync('cases', { recursive: true })
+/** Played and saved in turns, the version before and the one after on one machine. */
+const PLAY = {
+  0: [c('p-closer-14-10', 14, 10, ['wedding', 'beach'], { idea: 'closer' })],
+  1: [c('p-closer-40-10', 40, 10, S, { idea: 'closer' })],
+}
+for (const [k, cases] of Object.entries(PLAY))
+  fs.writeFileSync(`cases/play-${k}.json`, JSON.stringify({ cases }, null, 1))
 for (const p of plans)
   fs.writeFileSync(`cases/${p.id}.json`, JSON.stringify({ cases: p.cases }, null, 1))
 console.log(

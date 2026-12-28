@@ -2,12 +2,12 @@
 name: Inspect reels
 on:
   push:
-    branches: [work/inspector, work/inspector-try]
+    branches: [work/piles-tools]
 concurrency:
   group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
 env:
-  ROUND: ${{ github.ref_name == 'work/inspector-try' && 'try' || 'last' }}
+  ROUND: piles
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:
@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2
       matrix:
         job: ${{ fromJson(needs.prepare.outputs.jobs) }}
     steps:
@@ -116,4 +116,44 @@ jobs:
             out/*/project.json
             out/*/assets.json
             out/*/film.mp4
+          retention-days: 4
+  play:
+    needs: prepare
+    name: play ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [0, 1]
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: tool }
+      - uses: actions/checkout@v5
+        with: { path: app, ref: work/piles-light, fetch-depth: 0 }
+      - uses: actions/checkout@v5
+        with: { path: old, ref: e9c178c07ebb60e07c645c48b73f9dd0a50a636d }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: app/package.json }
+      - uses: actions/setup-node@v5
+        with: { node-version: 26, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
+      - run: sudo bash tool/scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
+      - uses: actions/cache/restore@v4
+        with: { path: ~/inspect, key: '${{ env.DATA_KEY }}', fail-on-cache-miss: true }
+      - run: |
+          for d in app old; do (cd $d && pnpm install --frozen-lockfile && pnpm --filter @reelforge/web build) > $d.log 2>&1 || tail -20 $d.log; done
+          (cd app && pnpm --filter @reelforge/web exec playwright install --with-deps chromium) >> app.log 2>&1
+          (cd tool/inspect && node plan.mjs > /dev/null)
+          mkdir -p out
+      - run: node --no-warnings tool/inspect/play.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" - "$PWD/old" "$PWD/app/apps/web/dist" "$PWD/old/apps/web/dist" tool/inspect/cases/play-${{ matrix.part }}.json 10 3
+        env: { RATE: '1' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: play-${{ matrix.part }}
+          path: |
+            out/*.json
+            out/*.mp4
+            out/server.log
           retention-days: 4

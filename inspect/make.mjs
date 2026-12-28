@@ -6,8 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 const [app, data, photosDir, out, casesFile, shard = '0', shards = '1'] = process.argv.slice(2)
-const PORT = 19443
-const B = `https://localhost:${PORT}`
+const PORT = +(process.env.INSPECT_PORT ?? 19443)
+export const B = `https://localhost:${PORT}`
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
 const POOL = read(new URL('./photos.json', import.meta.url))
@@ -65,7 +65,7 @@ export const pair = async () => {
 export const pairing = pair
 
 /** The photos of a case: `sets` in turn, only those with the wanted shape and people. */
-const pick = (c) => {
+export const pick = (c) => {
   if (c.ids) return c.ids.map((id) => ({ id }))
   const pools = c.sets.map((s) =>
     POOL[s].filter(
@@ -116,7 +116,7 @@ const taken = (jpeg, when) => {
 }
 const two = (n) => String(n).padStart(2, '0')
 
-const upload = async (projectId, slot, file, mime, day) => {
+export const upload = async (projectId, slot, file, mime, day) => {
   // Never the same bytes twice: the host does not take a photo it already has.
   const tail = randomBytes(8)
   const box = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('free'), tail])
@@ -145,17 +145,17 @@ const upload = async (projectId, slot, file, mime, day) => {
     if (!r.ok) throw new Error('chunk ' + r.status)
   }
 }
-const until = async (what, ms, get) => {
+export const until = async (what, ms, get) => {
   for (const t = Date.now(); Date.now() - t < ms; await nap(500)) {
     const x = await get()
     if (x) return x
   }
   throw new Error(`${what}: not done after ${ms / 1000} s`)
 }
-const make = async (id, options, clips) => {
+export const make = async (id, options, clips) => {
   await J('POST', `/api/projects/${id}/make`, { options, clips })
 }
-const ready = (id) =>
+export const ready = (id) =>
   until('reel', 900_000, async () => {
     const s = await J('GET', `/api/projects/${id}/make`)
     if (s?.state === 'failed') throw new Error('reel failed: ' + s.error)
