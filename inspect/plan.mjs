@@ -112,18 +112,23 @@ const grey = [
 const HD = { resolution: '1080p', fps: 60 }
 const both = ['wedding', 'beach']
 const HAND = { words: 'handmade collage', people: true }
-const two = [
-  c('hand-14-hd', 14, 10, both, { ...HAND, ...HD }),
-  c('piled-14-hd', 14, 10, ['beach', 'food'], HD),
-]
+const hd = c('hand-14-hd', 14, 10, both, { ...HAND, ...HD })
+const more = c('hand-14-15', 14, 15, ['hike', 'night'], { words: 'handmade collage', ...HD })
 const plans = [
   {
-    id: 'pages',
-    ref: 'work/looks-pages',
-    shards: 1,
-    cases: [...two, c('piled-40', 40, 10, S, { words: 'details' })],
+    id: 'hand',
+    ref: 'work/hand-pages',
+    shards: 2,
+    cases: [
+      hd,
+      more,
+      c('hand-5', 5, 10, ['wedding'], HAND),
+      c('hand-40', 40, 10, S, { words: 'handmade collage' }),
+      c('hand-8', 8, 15, ['food', 'beach'], HAND),
+      c('hand-5-5', 5, 5, ['food'], { words: 'handmade collage' }),
+    ],
   },
-  { id: 'live', ref: 'main', shards: 1, cases: two },
+  { id: 'live', ref: 'main', shards: 1, cases: [hd, more] },
 ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans)
