@@ -1573,11 +1573,11 @@ const PLACES = [
   { x: 60, y: 350, turn: -4 },
 ] as const
 
-const pile = (st: Stage): void => {
-  const { shots } = st
+/** Over a whole reel, or over a part of one: the last of `shots` has the canvas to itself. */
+export const pile = (st: Stage, shots: readonly Shot[] = st.shots): void => {
   const photos = shots.filter((s) => !s.moving)
   /** It opens on one that is large and whole, with room for the title under it. */
-  const titled = !!st.title
+  const titled = !!st.title && shots[0] === st.shots[0]
   const rectOf = (s: Shot, place: (typeof PLACES)[number]): Rect => {
     if (s === photos[0] && s === shots[0]) {
       const ratio = s.h / s.w
