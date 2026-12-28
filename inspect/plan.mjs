@@ -204,21 +204,25 @@ const zoomed = [
   c('z14-5', 14, 5, ['beach', 'night'], ZOOM),
   c('z8-30', 8, 30, ['hike', 'wedding'], { ...ZOOM, shape: 'mixed' }),
   c('z21-10', 21, 10, ['night', 'pets', 'food'], ZOOM),
+  c('z15-5', 15, 5, ['beach', 'night'], ZOOM),
 ]
 /** Saving time: the new look and the usual ones, the same photos, on one machine, in turns. */
 const HD = { resolution: '1080p', fps: 60, large: true }
-const LOOKED = { zoom: 'infinite zoom', pulse: 'rhythm', closer: 'details', colours: 'colours' }
+const LOOKED = { auto: '', pulse: 'rhythm', zoom: 'infinite zoom' }
 const timed = [1, 2].flatMap((k) =>
   Object.entries(LOOKED).flatMap(([id, words]) => [
     c(`t14-${id}-${k}`, 14, 15, ['wedding', 'beach'], { ...HD, ...(words ? { words } : {}) }),
     c(`t8v2-${id}-${k}`, 8, 15, ['hike', 'beach'], { ...HD, videos: V.slice(0, 2), ...(words ? { words } : {}) }),
   ]),
 )
-const REF = process.env.APP_REF || 'work/zoom-live'
+const REF = 'bf7fc743006eb5d099ff269911b2a9de50695749'
+const BASE = '0b208f21765f96af97a8ebbca37665991ef14d38'
 const ROUNDS = {
   zoom: [
     { id: 'look', ref: REF, shards: 2, cases: zoomed },
-    { id: 'time', ref: REF, shards: 2, cases: timed },
+    // Only the candidate understands the named zoom. Compare auto and rhythm on both.
+    { id: 'time-before', ref: BASE, shards: 2, cases: timed.filter((x) => x.words !== ZOOM.words) },
+    { id: 'time-after', ref: REF, shards: 2, cases: timed },
   ],
   try: [
     { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides },

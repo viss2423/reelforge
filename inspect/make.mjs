@@ -199,6 +199,8 @@ const save = async (id, dir, c, sent) => {
     return j.status === 'done'
   })
   const film = await fetch(`${B}/api/exports/${job.id}/file`, { headers: H })
+  if (!film.ok || !film.headers.get('content-type')?.startsWith('video/mp4'))
+    throw new Error('Expected an MP4 download, got HTTP ' + film.status)
   fs.writeFileSync(path.join(dir, 'film.mp4'), Buffer.from(await film.arrayBuffer()))
   return {
     // Which photo sent is which one of the project.

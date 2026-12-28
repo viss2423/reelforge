@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-const { startServer, J, pairing } = await import('./make.mjs')
+const { startServer, pairing } = await import('./make.mjs')
 const [app, , , out, , web] = process.argv.slice(2)
 const { chromium } = createRequire(path.join(app, 'apps/web/package.json'))('@playwright/test')
 const rows = fs
@@ -21,15 +21,20 @@ const b = await chromium.launch({
 })
 try {
   const s = await pairing()
-  for (const [n, r] of rows.entries()) {
-    if (n % 2 && !r.case.videos) continue
+  if (!rows.length) throw new Error('No export results to inspect')
+  for (const r of rows) {
     const file = path.join(out, r.name, 'project.json')
-    if (
-      r.error ||
-      !fs.existsSync(file) ||
-      (r.case.times > 1 && r.case.more && !r.name.endsWith('-' + r.case.times))
-    )
+    if (r.error || !fs.existsSync(file) || !fs.existsSync(path.join(out, r.name, 'film.mp4'))) {
+      console.error(r.name, r.error ?? 'missing project or film')
+      process.exitCode = 1
       continue
+    }
+    if (r.case.words === 'infinite zoom' && r.idea !== 'zoom') {
+      console.error(r.name, 'expected zoom, got', r.idea)
+      process.exitCode = 1
+    }
+    // Only the first of two timed exports needs a preview check.
+    if (r.case.large && r.name.endsWith('-2')) continue
     const p = JSON.parse(fs.readFileSync(file, 'utf8'))
     const c = await b.newContext({
       baseURL: 'https://localhost:19443',
@@ -135,6 +140,7 @@ try {
     } catch (e) {
       errors.push(String(e).slice(0, 300))
     }
+    if (errors.length || shots.length !== 5 || shots.some((shot) => !shot.ok)) process.exitCode = 1
     fs.writeFileSync(path.join(out, r.name, 'preview.json'), JSON.stringify({ shots, errors }))
     console.log(
       r.name,
