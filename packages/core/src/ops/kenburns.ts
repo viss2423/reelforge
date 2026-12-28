@@ -25,6 +25,8 @@ export interface Focus {
   head?: { x: number; y: number; w: number; h: number }
   /** An animal too wide for an upright frame, its head not found. */
   cut?: boolean
+  /** The box is of faces: whoever is at its side is somebody. */
+  people?: boolean
 }
 
 /** A focus from an asset's subject analysis (weak saliency results lean to the centre). */
@@ -34,11 +36,21 @@ export function subjectFocus(s: AssetSubject | undefined): Focus | undefined {
     // Nothing clearly stands out: only nudge toward it.
     return { x: (s.fx + DEFAULT_FOCUS.x) / 2, y: (s.fy + DEFAULT_FOCUS.y) / 2 }
   }
-  return { x: s.fx, y: s.fy, box: { x: s.x, y: s.y, w: s.w, h: s.h } }
+  return {
+    x: s.fx,
+    y: s.fy,
+    box: { x: s.x, y: s.y, w: s.w, h: s.h },
+    ...(s.source === 'face' ? { people: true } : {}),
+  }
 }
 
 /** Margin (canvas px) kept between the subject box and the canvas edge where possible. */
 const SUBJECT_MARGIN = 40
+/**
+ * How much further over an edge (canvas px) than in the photo standing still somebody may ever be:
+ * the box begins well beside the face, so nothing of anybody is missing.
+ */
+const OUT_MOST = 24
 
 export interface PhotoMotionInput {
   move: PhotoMove
@@ -103,6 +115,36 @@ interface Frame {
   dy: number
 }
 
+/** How near (`most`) and where the photo may be for whoever is in `box` to stay as whole as at `rest`. */
+function holdFor(box: NonNullable<Focus['box']>, w: number, h: number, rest: Frame) {
+  // Shoulders may go out below, a chin may not.
+  const [x0, x1, y0, y1] = [
+    box.x - 0.5,
+    box.x + box.w - 0.5,
+    box.y - 0.5,
+    box.y + 0.8 * box.h - 0.5,
+  ]
+  const [X, Y] = [CANVAS_W / 2, CANVAS_H / 2]
+  const may = (over: number): number => Math.max(0, over) + OUT_MOST
+  const left = may(-X - rest.dx - x0 * w * rest.s)
+  const right = may(rest.dx + x1 * w * rest.s - X)
+  const above = may(-Y - rest.dy - y0 * h * rest.s)
+  const below = may(rest.dy + y1 * h * rest.s - Y)
+  return {
+    most: Math.max(
+      1,
+      Math.min(
+        (CANVAS_W + left + right) / (box.w * w),
+        (CANVAS_H + above + below) / (0.8 * box.h * h),
+      ),
+    ),
+    at: (s: number) => ({
+      x: [-X - x0 * w * s - left, X - x1 * w * s + right] as const,
+      y: [-Y - y0 * h * s - above, Y - y1 * h * s + below] as const,
+    }),
+  }
+}
+
 /** Keyframes for one photo move. */
 export function photoMotion(i: PhotoMotionInput): PhotoMotion {
   const { w, h } = coverSize(i.width, i.height)
@@ -149,6 +191,9 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
     return { s, dx: clampX(dx, s), dy: clampY(dy, s) }
   }
   const zoom = Math.max(0, i.zoom)
+  /** The camera may go this near, and there from here to there, without cutting anybody off. */
+  const held =
+    box && (f.people || box.w * w <= CANVAS_W) ? holdFor(box, w, h, onFocus(1)) : undefined
   // A zoom-in stops before it crops into the subject (a small push always remains).
   const fits = box
     ? Math.min(CANVAS_W / Math.max(1, box.w * w), CANVAS_H / Math.max(1, box.h * h))
@@ -176,7 +221,7 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
       let end = onFocus(s).dx
       let start = clampX(end + dir * i.travel, s)
       if (Math.abs(start - end) < i.travel * 0.9) end = clampX(start - dir * i.travel, s)
-      const over = box ? box.w * w * s - CANVAS_W : 0
+      const over = box && !f.people ? box.w * w * s - CANVAS_W : 0
       if (box && over > 0) {
         // A subject wider than the canvas: travel along it, from one end toward the other.
         const mid = -(box.x + box.w / 2 - 0.5) * w * s
@@ -205,6 +250,35 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
       b = a
       break
   }
+  if (held) {
+    // As much of the zoom as there is room for, from further away when it began too near.
+    const near = Math.min(Math.max(a.s, b.s), held.most)
+    const far = Math.max(1, near * (Math.min(a.s, b.s) / Math.max(a.s, b.s)))
+    const at = (from: Frame, s: number, slide = 0): Frame => {
+      const { x, y } = held.at(s)
+      const k = s / from.s
+      const within = (v: number, [lo, hi]: readonly [number, number]) =>
+        Math.min(hi, Math.max(lo, v))
+      const across = i.move === 'left' || i.move === 'right'
+      return {
+        s,
+        dx: clampX(within(from.dx * k + (across ? slide : 0), x), s),
+        dy: clampY(within(from.dy * k + (across ? 0 : slide), y), s),
+      }
+    }
+    const [from, to] = [a, b]
+    a = at(from, from.s <= to.s ? far : near)
+    b = at(to, from.s <= to.s ? near : far)
+    if (i.move !== 'in' && i.move !== 'out' && i.move !== 'still') {
+      // The same way along, on the side where there is room for it.
+      const way = Math.hypot(to.dx - from.dx, to.dy - from.dy)
+      const go = i.move === 'left' || i.move === 'up' ? way : -way
+      b = at(a, a.s, go)
+      a = at(b, b.s, -go)
+      if (Math.hypot(b.dx - a.dx, b.dy - a.dy) < way * 0.4)
+        return photoMotion({ ...i, move: i.move === 'left' || i.move === 'up' ? 'out' : 'in' })
+    }
+  }
   const d = Math.max(1, i.duration)
   // A punch keeps every track linear so the punched scale stays above the plain move's.
   const easing: Easing = i.punchAt !== undefined ? 'linear' : i.easing
@@ -218,7 +292,13 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
     x: track(CANVAS_W / 2 + a.dx, CANVAS_W / 2 + b.dx, r1),
     y: track(CANVAS_H / 2 + a.dy, CANVAS_H / 2 + b.dy, r1),
   }
-  if (i.punchAt !== undefined && i.punchAt > PUNCH && i.punchAt < d - 2 * PUNCH) {
+  const punch =
+    i.punchAt !== undefined &&
+    i.punchAt > PUNCH &&
+    i.punchAt < d - 2 * PUNCH &&
+    // The step on the beat only where everybody stays in the picture.
+    (!held || Math.max(a.s, b.s) * PUNCH_FACTOR <= held.most)
+  if (punch && i.punchAt !== undefined) {
     // A quick punch-in on the downbeat: scale steps up and keeps moving from there. Only
     // ever zooms further in, so the frame still covers the canvas.
     const t = Math.round(i.punchAt)
@@ -236,25 +316,37 @@ export function photoMotion(i: PhotoMotionInput): PhotoMotion {
   return out
 }
 
-/**
- * Whether whoever is in the photo (`box`) is in it as much at every one of these framings as at
- * the first: a move may not push a face over the edge.
- */
-export function keepsIn(
-  box: NonNullable<Focus['box']>,
+/** Whether whoever is in the photo is in it as much at every one of these framings as when it stands still. */
+export function staysIn(
+  f: Focus | undefined,
   size: { width?: number | undefined; height?: number | undefined },
   framings: readonly { scale: number; x: number; y: number }[],
 ): boolean {
   const { w, h } = coverSize(size.width, size.height)
-  const [first, ...rest] = framings.map(({ scale, x, y }) =>
-    [
-      -(x + (box.x - 0.5) * w * scale),
-      x + (box.x + box.w - 0.5) * w * scale - CANVAS_W,
-      -(y + (box.y - 0.5) * h * scale),
-      y + (box.y + box.h - 0.5) * h * scale - CANVAS_H,
-    ].map((over) => Math.max(0, over)),
-  )
-  return rest.every((over) => over.every((v, side) => v <= first![side]! + 10))
+  if (!f?.box || !(f.people || f.box.w * w <= CANVAS_W)) return true
+  const still = photoMotion({
+    move: 'still',
+    lockFocus: true,
+    duration: 1,
+    ...(size.width ? { width: size.width } : {}),
+    ...(size.height ? { height: size.height } : {}),
+    focus: f,
+    zoom: 0,
+    travel: 0,
+    easing: 'linear',
+  })
+  const rest = {
+    s: 1,
+    dx: still.x[0]!.value - CANVAS_W / 2,
+    dy: still.y[0]!.value - CANVAS_H / 2,
+  }
+  const held = holdFor(f.box, w, h, rest)
+  const within = (v: number, [lo, hi]: readonly [number, number]): boolean =>
+    v >= lo - 1 && v <= hi + 1
+  return framings.every(({ scale, x, y }) => {
+    const at = held.at(scale)
+    return within(x - CANVAS_W / 2, at.x) && within(y - CANVAS_H / 2, at.y)
+  })
 }
 
 /** Classifies keyframed motion back into a move (variety report, tests). */
